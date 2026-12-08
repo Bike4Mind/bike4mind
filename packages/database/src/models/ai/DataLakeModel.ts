@@ -1347,6 +1347,23 @@ class DataLakeRepository extends BaseRepository<IDataLakeDocument> implements ID
       .sort({ _id: 1 });
   }
 
+  async findPendingPlaceholderLakes(params: {
+    connector: DataLakePendingConnector;
+    placeholder: string;
+    idleBefore?: Date;
+    limit?: number;
+  }): Promise<IDataLakeDocument[]> {
+    const query = this.dataLakeModel
+      .find({
+        status: 'draft',
+        pendingConnector: params.connector,
+        name: params.placeholder,
+        ...(params.idleBefore ? { updatedAt: { $lt: params.idleBefore } } : {}),
+      })
+      .sort({ updatedAt: 1, _id: 1 });
+    return params.limit ? query.limit(params.limit) : query;
+  }
+
   async renameIfPlaceholderAndClearPending(
     id: string,
     placeholder: string,

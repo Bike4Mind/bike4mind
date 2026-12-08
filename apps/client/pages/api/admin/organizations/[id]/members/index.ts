@@ -19,13 +19,11 @@ import {
   recordAdminActionFromRequest,
   userAuditTarget,
 } from '@bike4mind/server-utils/utils/adminAudit';
-import { assertFullAdminForMembership } from '@server/organizations/adminMembership';
 
 const BodySchema = z.object({ userId: z.string().regex(/^[0-9a-f]{24}$/i) });
 
 /** Adds a user to an organization as a member, from the admin user profile. */
-const handler = adminApi({ auth: 'jwtOnly', adminPermissions: { POST: 'users:moderate' } }).post(async (req, res) => {
-  assertFullAdminForMembership(req.user);
+const handler = adminApi({ auth: 'jwtOnly', adminPermissions: { POST: 'orgs:manage' } }).post(async (req, res) => {
   const organizationId = req.query.id;
   if (typeof organizationId !== 'string' || !organizationId) throw new BadRequestError('Organization id required');
   const parsed = BodySchema.safeParse(req.body);

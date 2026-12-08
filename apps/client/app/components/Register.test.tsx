@@ -349,6 +349,28 @@ describe('Register - field errors and rate limiting', () => {
     expect(screen.getByTestId('register-submit-btn')).toBeDisabled();
     expect(screen.getByTestId('register-submit-btn')).toHaveTextContent('auth.retryIn');
   });
+
+  it('shows a failed code send inline in the form, above the Login link, and clears it on dismiss', async () => {
+    const user = userEvent.setup();
+    mocks.sendOTC.mockRejectedValueOnce({ code: 'CLIENT_ERROR_500', message: 'Server down' });
+    renderRegister();
+
+    await fill(user, within(screen.getByTestId('register-username-input')).getByRole('textbox'), 'newbie');
+    await fill(user, within(screen.getByTestId('register-email-input')).getByRole('textbox'), 'new@test.com');
+    await user.click(within(screen.getByTestId('register-aup-tos-checkbox')).getByRole('checkbox'));
+    await user.click(within(screen.getByTestId('register-age-checkbox')).getByRole('checkbox'));
+    await user.click(screen.getByTestId('register-submit-btn'));
+
+    const alert = (await screen.findByText('Server down')).closest('[role="alert"]') as HTMLElement;
+    expect(screen.getByTestId('register-form')).toContainElement(alert);
+    expect(
+      alert.compareDocumentPosition(screen.getByTestId('register-login-btn')) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    expect(getComputedStyle(alert).position).not.toBe('fixed');
+
+    await user.click(screen.getByRole('button', { name: 'Dismiss error' }));
+    expect(screen.queryByText('Server down')).not.toBeInTheDocument();
+  });
 });
 
 describe('Register - second-factor handoff', () => {
@@ -391,6 +413,71 @@ describe('Register - second-factor handoff', () => {
     expect(mocks.verifyOTC).toHaveBeenLastCalledWith(
       expect.objectContaining({ inviteCode: 'INVITE123', pendingToken: 'ptok-retry' })
     );
+  });
+
+  it('renders Resend code and Back as keyboard-operable buttons on the code step', async () => {
+    const user = userEvent.setup();
+    mocks.sendOTC.mockResolvedValue({ pendingToken: 'ptok-1' });
+    renderRegister();
+    await fill(user, within(screen.getByTestId('register-username-input')).getByRole('textbox'), 'newbie');
+    await fill(user, within(screen.getByTestId('register-email-input')).getByRole('textbox'), 'new@test.com');
+    await user.click(within(screen.getByTestId('register-aup-tos-checkbox')).getByRole('checkbox'));
+    await user.click(within(screen.getByTestId('register-age-checkbox')).getByRole('checkbox'));
+    await user.click(screen.getByTestId('register-submit-btn'));
+
+    const resend = await screen.findByTestId('register-resend-btn');
+    const back = screen.getByTestId('register-back-btn');
+    expect(resend.tagName).toBe('BUTTON');
+    expect(resend).toHaveAttribute('type', 'button');
+    expect(resend).toHaveAttribute('aria-disabled', 'true');
+    await user.click(resend);
+    expect(mocks.sendOTC).toHaveBeenCalledTimes(1);
+    expect(back.tagName).toBe('BUTTON');
+    expect(back).toHaveAttribute('type', 'button');
+
+    back.focus();
+    await user.keyboard('{Enter}');
+    expect(await screen.findByTestId('register-form')).toBeInTheDocument();
+  });
+
+  it('returns to the form with the refused invite shown on the invite field, and editing clears it', async () => {
+    mocks.verifyOTC.mockRejectedValueOnce({
+      message: 'Invalid invite code',
+      field: 'inviteCode',
+      pendingToken: 'ptok-retry',
+    });
+    const user = userEvent.setup();
+    renderRegister();
+
+    await fill(user, within(screen.getByTestId('register-invite-input')).getByRole('textbox'), 'BADCODE');
+    await submitCode(user);
+
+    const inlineError = await screen.findByTestId('register-invite-error');
+    expect(inlineError).toHaveTextContent('Invalid invite code');
+    expect(screen.queryByTestId('register-otc-input')).not.toBeInTheDocument();
+    const inviteInput = within(screen.getByTestId('register-invite-input')).getByRole('textbox');
+    expect(inviteInput).toHaveValue('BADCODE');
+    expect(inviteInput).toHaveAttribute('aria-invalid', 'true');
+    expect(inviteInput).toHaveAccessibleDescription('Invalid invite code');
+    expect(screen.queryByTestId('register-invite-optional-hint')).not.toBeInTheDocument();
+    expect(mocks.toast.error).not.toHaveBeenCalled();
+
+    await user.type(inviteInput, 'X');
+    expect(screen.queryByTestId('register-invite-error')).not.toBeInTheDocument();
+    expect(inviteInput).toHaveAttribute('aria-invalid', 'false');
+    expect(screen.getByTestId('register-invite-optional-hint')).toBeInTheDocument();
+  });
+
+  it('keeps other verify failures on the code step as a toast', async () => {
+    mocks.verifyOTC.mockRejectedValueOnce({ message: 'Invalid code.', pendingToken: 'ptok-retry' });
+    const user = userEvent.setup();
+    renderRegister();
+
+    await submitCode(user);
+
+    await waitFor(() => expect(mocks.toast.error).toHaveBeenCalledWith('Invalid code.'));
+    expect(screen.getByTestId('register-otc-input')).toBeInTheDocument();
+    expect(screen.queryByTestId('register-invite-error')).not.toBeInTheDocument();
   });
 
   it('ignores a second Resend click while a resend is still in flight', async () => {

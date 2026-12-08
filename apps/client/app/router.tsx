@@ -645,11 +645,16 @@ export const studioProductionsRoute = createRoute({
 export const studioProductionEditorRoute = createRoute({
   getParentRoute: () => layoutRoute,
   path: '/studio/productions/$compositionId',
+  // `direct` is a Direct run's notebook, shown in the chat panel beside the editor.
+  validateSearch: (search: Record<string, unknown>): { direct?: string } => ({
+    direct: optionalStringParam(search, 'direct'),
+  }),
   component: function StudioProductionEditorRouteComponent() {
     const { compositionId } = studioProductionEditorRoute.useParams();
+    const { direct } = studioProductionEditorRoute.useSearch();
     return (
       <Suspense fallback={<RouteLoadingFallback />}>
-        <StudioProductionEditorPage compositionId={compositionId} />
+        <StudioProductionEditorPage compositionId={compositionId} directSessionId={direct} />
       </Suspense>
     );
   },

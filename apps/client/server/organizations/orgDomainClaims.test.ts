@@ -58,6 +58,7 @@ import {
   recordNameFor,
   recordValueFor,
   verifyDomainClaim,
+  loadOrgForDomainAdmin,
 } from './orgDomainClaims';
 
 const ORG = 'aaaaaaaaaaaaaaaaaaaaaaaa';
@@ -464,5 +465,34 @@ describe('isDomainJoinable and joinableSpaceIdsForEmail', () => {
     spaces.listLiveByParentOrganization.mockResolvedValue([childSpace]);
     await expect(joinableSpaceIdsForEmail('a@acme.com')).resolves.toEqual([OTHER_SPACE, SPACE]);
     await expect(joinableSpaceIdsForEmail('nonsense')).resolves.toEqual([]);
+  });
+});
+
+describe('loadOrgForDomainAdmin', () => {
+  const organization = {
+    id: ORG,
+    userId: 'owner1',
+    adminUserIds: ['mgr'],
+    users: [{ userId: 'mgr', permissions: ['read'] }],
+  };
+
+  beforeEach(() => {
+    orgs.findById.mockResolvedValue(organization);
+  });
+
+  it('refuses an orgs:manage delegate', async () => {
+    await expect(
+      loadOrgForDomainAdmin({ id: 'delegate', isAdmin: false, adminPermissions: ['orgs:manage'] }, ORG)
+    ).rejects.toMatchObject({ statusCode: 403 });
+  });
+
+  it('admits the billing owner, an appointed manager and a full administrator', async () => {
+    for (const actor of [
+      { id: 'owner1', isAdmin: false },
+      { id: 'mgr', isAdmin: false },
+      { id: 'root', isAdmin: true },
+    ]) {
+      await expect(loadOrgForDomainAdmin(actor, ORG)).resolves.toBe(organization);
+    }
   });
 });

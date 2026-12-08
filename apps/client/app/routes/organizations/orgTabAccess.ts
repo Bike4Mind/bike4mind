@@ -1,6 +1,14 @@
 // Tab identity and visibility rules for the organization detail route.
 
-import { canReadOrganizationAudit, hasOrgPermission, type OrgPermission, type OrgRoleSubject } from '@bike4mind/common';
+import {
+  canReadOrganizationAudit,
+  hasOrgPermission,
+  hasTeamOrgPermission,
+  isOrgMember,
+  type OrgPermission,
+  type OrgPermissionActor,
+  type OrgRoleSubject,
+} from '@bike4mind/common';
 
 export enum OrganizationTabs {
   Overview = 'overview',
@@ -18,7 +26,7 @@ export enum OrganizationTabs {
   Audit = 'audit',
 }
 
-type TabViewer = { id: string; isAdmin?: boolean | null } | null | undefined;
+type TabViewer = OrgPermissionActor | null | undefined;
 type TabOrg = OrgRoleSubject | null | undefined;
 
 /**
@@ -107,16 +115,39 @@ export const canManageOrgApiKeys = permissionGate('manageKeys');
 export const canViewOrgBilling = permissionGate('manageBilling');
 
 /**
- * Who may see the Domains tab: the same `manageMembers` check `loadOrgForDomainAdmin` runs for the
- * `organizations/[id]/domains/*` routes; never a personal org.
+ * Who may see the Domains tab: the same team-only `manageMembers` check (hasTeamOrgPermission, no
+ * `orgs:manage` arm) `loadOrgForDomainAdmin` runs for the `organizations/[id]/domains/*` routes;
+ * never a personal org.
  */
 export const canManageOrgDomains = (
   currentUser: TabViewer,
   organization: (OrgRoleSubject & { personal?: boolean }) | null | undefined
+): boolean =>
+  !!currentUser &&
+  !!organization &&
+  !organization.personal &&
+  hasTeamOrgPermission(currentUser, organization, 'manageMembers');
+
+/**
+ * Spaces: `organizations/[id]/spaces/*` (`loadOrgForSpacesAdmin`) check `manageMembers` through
+ * verifyOrgPermission, so unlike Domains an `orgs:manage` delegate is admitted. Never a personal org.
+ * The page also requires EnableSpaces.
+ */
+export const canViewOrgSpaces = (
+  currentUser: TabViewer,
+  organization: (OrgRoleSubject & { personal?: boolean }) | null | undefined
 ): boolean => !!organization && !organization.personal && permissionGate('manageMembers')(currentUser, organization);
 
-/** Spaces: `organizations/[id]/spaces/*` share the Domains gate. The page also requires EnableSpaces. */
-export const canViewOrgSpaces = canManageOrgDomains;
+/**
+ * Who may read the Team's plan (`subscriptions/organization/<id>`, gated by verifyOrgMemberOrManager in
+ * packages/server-utils/src/utils/orgAccess.ts): a member (isOrgMember) or a team manager
+ * (hasTeamOrgPermission). An `orgs:manage` delegate who is not on the roster
+ * opens the page but not the plan, so the page skips the request and the plan chip and card.
+ */
+export const canReadOrgPlan = (currentUser: TabViewer, organization: TabOrg): boolean =>
+  !!currentUser &&
+  !!organization &&
+  (isOrgMember(currentUser, organization) || hasTeamOrgPermission(currentUser, organization, 'manageMembers'));
 
 export interface OrgTabAccess {
   canManageOrg: boolean;

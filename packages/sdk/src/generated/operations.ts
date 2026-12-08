@@ -145,6 +145,10 @@ export const operations = {
     method: 'POST',
     path: '/api/v1/published-pages/uploads',
   },
+  createRelayTicket: {
+    method: 'POST',
+    path: '/api/v1/remote-hosts/relay-ticket',
+  },
   createSceneComposition: {
     method: 'POST',
     path: '/api/v1/scene-compositions',
@@ -224,6 +228,10 @@ export const operations = {
   deletePublishedPageComment: {
     method: 'DELETE',
     path: '/api/v1/published-pages/{public_id}/comments/{comment_id}',
+  },
+  deleteRemoteHost: {
+    method: 'DELETE',
+    path: '/api/v1/remote-hosts/{hostId}',
   },
   deleteSession: {
     method: 'DELETE',
@@ -649,6 +657,14 @@ export const operations = {
     method: 'GET',
     path: '/api/v1/quests/{id}/files',
   },
+  listRemoteHosts: {
+    method: 'GET',
+    path: '/api/v1/remote-hosts',
+  },
+  listRevokedRemoteDevices: {
+    method: 'GET',
+    path: '/api/v1/remote-hosts/devices',
+  },
   listSceneCompositions: {
     method: 'GET',
     path: '/api/v1/scene-compositions',
@@ -733,6 +749,10 @@ export const operations = {
     method: 'POST',
     path: '/api/v1/push-tokens',
   },
+  registerRemoteHost: {
+    method: 'PUT',
+    path: '/api/v1/remote-hosts/{hostId}',
+  },
   removeDataLakeFile: {
     method: 'DELETE',
     path: '/api/v1/data-lakes/{id}/files/{file_id}',
@@ -788,6 +808,10 @@ export const operations = {
   revokePublishedPageShareLink: {
     method: 'DELETE',
     path: '/api/v1/published-pages/{public_id}/share-links/{link_id}',
+  },
+  revokeRemoteDevice: {
+    method: 'POST',
+    path: '/api/v1/remote-hosts/devices/{deviceId}/revoke',
   },
   runFunctionTests: {
     method: 'POST',

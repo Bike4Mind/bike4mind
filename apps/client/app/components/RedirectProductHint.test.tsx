@@ -122,6 +122,28 @@ describe('RedirectProductHint', () => {
       expect(hint.querySelector('b, a')).toBeNull();
     });
 
+    it.each([
+      ['/product', '%2Fproduct%3Furl%3Dexample.com'],
+      ['/product/sub', '%2Fproduct%2Fsub%3Furl%3Dexample.com'],
+      ['/product/sub', '%2Fproduct%2Fx%2F..%2Fsub%3Furl%3Dexample.com'],
+    ])('passes the callback the redirect path %s', (path, redirectTo) => {
+      const seen: string[] = [];
+      nav.items = [
+        {
+          ...item,
+          redirectTargetName: (params: URLSearchParams, pathname: string) => {
+            seen.push(pathname);
+            return pathname === '/product' ? redirectTargetName(params) : null;
+          },
+        },
+      ];
+      renderAt(`/login?redirectTo=${redirectTo}`);
+      expect(seen).toEqual([path]);
+      expect(screen.getByTestId('auth-redirect-product-hint')).toHaveTextContent(
+        path === '/product' ? /^Sign in and Product reads example\.com$/ : /^Sign in to continue to Product$/
+      );
+    });
+
     it('falls back when the callback throws', () => {
       nav.items = [
         {

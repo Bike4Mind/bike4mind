@@ -946,6 +946,110 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/remote-hosts/{hostId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Register or refresh a machine
+     * @description Called by the host daemon on its own machine to add it to the account, or refresh its name, version, phone access state and key. Idempotent; each call also stamps `lastSeenAt`. Only the host daemon may call it. Authenticate with a JWT access token from a first-party app session; API keys and browser sessions are refused with `403` and `errorCode: client_not_allowed`.
+     */
+    put: operations['registerRemoteHost'];
+    post?: never;
+    /**
+     * Remove a machine
+     * @description Removes the machine from the account; relay tickets for it are refused until it registers again. Succeeds whether or not the machine was registered. Authenticate with a JWT access token from a first-party app session; API keys and browser sessions are refused with `403` and `errorCode: client_not_allowed`.
+     */
+    delete: operations['deleteRemoteHost'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/remote-hosts': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List the caller's machines
+     * @description The machines registered to the account, most recently seen first. Carries no keys: clients learn a machine key only from the machine itself. Authenticate with a JWT access token from a first-party app session; API keys and browser sessions are refused with `403` and `errorCode: client_not_allowed`.
+     */
+    get: operations['listRemoteHosts'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/remote-hosts/relay-ticket': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Get a relay ticket
+     * @description Returns a single-use ticket, valid for 60 seconds, to open or re-authenticate one relay socket. `host`: the host daemon for its own registered machine. `client`: a paired app reaching one of the caller's machines with phone access on, from a device that has not been removed. `pair`: a pairing rendezvous. Refused while the server switch is off. Authenticate with a JWT access token from a first-party app session; API keys and browser sessions are refused with `403` and `errorCode: client_not_allowed`.
+     */
+    post: operations['createRelayTicket'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/remote-hosts/devices/{deviceId}/revoke': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Remove a device from the account
+     * @description Adds the device to the account deny list: no relay ticket is issued for it again. Permanent and idempotent; a device that pairs again does so under a new id. Machines keep their own device lists, which this does not change. Authenticate with a JWT access token from a first-party app session; API keys and browser sessions are refused with `403` and `errorCode: client_not_allowed`.
+     */
+    post: operations['revokeRemoteDevice'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/remote-hosts/devices': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List removed devices
+     * @description The ids of the devices removed from the account, newest first, so an app can replay removals to machines it reaches later. Authenticate with a JWT access token from a first-party app session; API keys and browser sessions are refused with `403` and `errorCode: client_not_allowed`.
+     */
+    get: operations['listRevokedRemoteDevices'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/handoff-devices': {
     parameters: {
       query?: never;
@@ -3893,6 +3997,7 @@ export interface components {
         | 'spend_frozen'
         | 'free_quest_limit_reached'
         | 'run_budget_exhausted'
+        | 'admin_ai_budget_exhausted'
         | 'content_blocked';
       reply?: string | null;
       replies?: string[];
@@ -3929,6 +4034,7 @@ export interface components {
         | 'spend_frozen'
         | 'free_quest_limit_reached'
         | 'run_budget_exhausted'
+        | 'admin_ai_budget_exhausted'
         | 'content_blocked';
       reply?: string | null;
       replies?: string[];
@@ -3967,6 +4073,7 @@ export interface components {
         | 'spend_frozen'
         | 'free_quest_limit_reached'
         | 'run_budget_exhausted'
+        | 'admin_ai_budget_exhausted'
         | 'content_blocked';
       reply?: string | null;
       replies?: string[];
@@ -4068,6 +4175,7 @@ export interface components {
             | 'spend_frozen'
             | 'free_quest_limit_reached'
             | 'run_budget_exhausted'
+            | 'admin_ai_budget_exhausted'
             | 'content_blocked';
           tools?: {
             /** @enum {string} */
@@ -4136,6 +4244,7 @@ export interface components {
             | 'spend_frozen'
             | 'free_quest_limit_reached'
             | 'run_budget_exhausted'
+            | 'admin_ai_budget_exhausted'
             | 'content_blocked';
           tools?: {
             /** @enum {string} */
@@ -4676,7 +4785,8 @@ export interface components {
         | 'spend_cap_exceeded'
         | 'spend_frozen'
         | 'free_quest_limit_reached'
-        | 'run_budget_exhausted';
+        | 'run_budget_exhausted'
+        | 'admin_ai_budget_exhausted';
     };
     /**
      * @example {
@@ -4736,7 +4846,8 @@ export interface components {
         | 'spend_cap_exceeded'
         | 'spend_frozen'
         | 'free_quest_limit_reached'
-        | 'run_budget_exhausted';
+        | 'run_budget_exhausted'
+        | 'admin_ai_budget_exhausted';
     };
     /**
      * @example {
@@ -4862,6 +4973,7 @@ export interface components {
             | 'spend_frozen'
             | 'free_quest_limit_reached'
             | 'run_budget_exhausted'
+            | 'admin_ai_budget_exhausted'
             | 'invalid_request'
             | 'provider_error'
             | 'provider_rejected'
@@ -4934,7 +5046,8 @@ export interface components {
         | 'spend_cap_exceeded'
         | 'spend_frozen'
         | 'free_quest_limit_reached'
-        | 'run_budget_exhausted';
+        | 'run_budget_exhausted'
+        | 'admin_ai_budget_exhausted';
     };
     createCompletionResponse503: {
       error: string;
@@ -5298,6 +5411,7 @@ export interface components {
             | 'spend_frozen'
             | 'free_quest_limit_reached'
             | 'run_budget_exhausted'
+            | 'admin_ai_budget_exhausted'
             | 'content_blocked';
         }
       | {
@@ -5312,6 +5426,7 @@ export interface components {
             | 'spend_frozen'
             | 'free_quest_limit_reached'
             | 'run_budget_exhausted'
+            | 'admin_ai_budget_exhausted'
             | 'invalid_request'
             | 'provider_error'
             | 'provider_rejected'
@@ -5378,7 +5493,8 @@ export interface components {
         | 'spend_cap_exceeded'
         | 'spend_frozen'
         | 'free_quest_limit_reached'
-        | 'run_budget_exhausted';
+        | 'run_budget_exhausted'
+        | 'admin_ai_budget_exhausted';
     };
     /**
      * @example {
@@ -6285,7 +6401,8 @@ export interface components {
         | 'spend_cap_exceeded'
         | 'spend_frozen'
         | 'free_quest_limit_reached'
-        | 'run_budget_exhausted';
+        | 'run_budget_exhausted'
+        | 'admin_ai_budget_exhausted';
     };
     /**
      * @example {
@@ -6454,7 +6571,8 @@ export interface components {
         | 'spend_cap_exceeded'
         | 'spend_frozen'
         | 'free_quest_limit_reached'
-        | 'run_budget_exhausted';
+        | 'run_budget_exhausted'
+        | 'admin_ai_budget_exhausted';
     };
     generateSoundEffectResponse502: {
       error: string;
@@ -8589,6 +8707,180 @@ export interface components {
     unregisterPushTokenRequest: {
       token: string;
     };
+    registerRemoteHostResponse403: {
+      error: string;
+      request_id?: string;
+      /** @enum {string} */
+      errorCode?:
+        | 'remote_access_disabled'
+        | 'client_not_allowed'
+        | 'host_not_found'
+        | 'host_relay_disabled'
+        | 'device_revoked'
+        | 'host_limit_reached';
+    };
+    registerRemoteHostResponse409: {
+      error: string;
+      request_id?: string;
+      /** @enum {string} */
+      errorCode?:
+        | 'remote_access_disabled'
+        | 'client_not_allowed'
+        | 'host_not_found'
+        | 'host_relay_disabled'
+        | 'device_revoked'
+        | 'host_limit_reached';
+    };
+    /**
+     * @example {
+     *       "name": "Work laptop",
+     *       "platform": "macos",
+     *       "hostVersion": "1.4.0",
+     *       "relayEnabled": true
+     *     }
+     */
+    registerRemoteHostRequest: {
+      name: string;
+      /** @enum {string} */
+      platform: 'macos' | 'windows' | 'linux';
+      hostVersion: string;
+      relayEnabled: boolean;
+      publicKey?: string;
+    };
+    listRemoteHostsResponse200: {
+      hosts: {
+        hostId: string;
+        name: string;
+        /** @enum {string} */
+        platform: 'macos' | 'windows' | 'linux';
+        hostVersion: string;
+        relayEnabled: boolean;
+        /** Format: date-time */
+        lastSeenAt: string;
+        /** Format: date-time */
+        createdAt: string;
+      }[];
+    };
+    listRemoteHostsResponse403: {
+      error: string;
+      request_id?: string;
+      /** @enum {string} */
+      errorCode?:
+        | 'remote_access_disabled'
+        | 'client_not_allowed'
+        | 'host_not_found'
+        | 'host_relay_disabled'
+        | 'device_revoked'
+        | 'host_limit_reached';
+    };
+    deleteRemoteHostResponse403: {
+      error: string;
+      request_id?: string;
+      /** @enum {string} */
+      errorCode?:
+        | 'remote_access_disabled'
+        | 'client_not_allowed'
+        | 'host_not_found'
+        | 'host_relay_disabled'
+        | 'device_revoked'
+        | 'host_limit_reached';
+    };
+    createRelayTicketResponse200: {
+      ticket: string;
+      /** Format: date-time */
+      expiresAt: string;
+    };
+    createRelayTicketResponse403: {
+      error: string;
+      request_id?: string;
+      /** @enum {string} */
+      errorCode?:
+        | 'remote_access_disabled'
+        | 'client_not_allowed'
+        | 'host_not_found'
+        | 'host_relay_disabled'
+        | 'device_revoked'
+        | 'host_limit_reached';
+    };
+    createRelayTicketResponse404: {
+      error: string;
+      request_id?: string;
+      /** @enum {string} */
+      errorCode?:
+        | 'remote_access_disabled'
+        | 'client_not_allowed'
+        | 'host_not_found'
+        | 'host_relay_disabled'
+        | 'device_revoked'
+        | 'host_limit_reached';
+    };
+    createRelayTicketResponse409: {
+      error: string;
+      request_id?: string;
+      /** @enum {string} */
+      errorCode?:
+        | 'remote_access_disabled'
+        | 'client_not_allowed'
+        | 'host_not_found'
+        | 'host_relay_disabled'
+        | 'device_revoked'
+        | 'host_limit_reached';
+    };
+    /**
+     * @example {
+     *       "role": "client",
+     *       "hostId": "3f1c2a9e-8b7d-4c6e-9a5f-1d2e3c4b5a69",
+     *       "deviceId": "7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0d"
+     *     }
+     */
+    createRelayTicketRequest:
+      | {
+          /** @enum {string} */
+          role: 'host';
+          hostId: string;
+        }
+      | {
+          /** @enum {string} */
+          role: 'client';
+          hostId: string;
+          deviceId: string;
+        }
+      | {
+          /** @enum {string} */
+          role: 'pair';
+          deviceId?: string;
+        };
+    revokeRemoteDeviceResponse403: {
+      error: string;
+      request_id?: string;
+      /** @enum {string} */
+      errorCode?:
+        | 'remote_access_disabled'
+        | 'client_not_allowed'
+        | 'host_not_found'
+        | 'host_relay_disabled'
+        | 'device_revoked'
+        | 'host_limit_reached';
+    };
+    listRevokedRemoteDevicesResponse200: {
+      devices: {
+        deviceId: string;
+        /** Format: date-time */
+        revokedAt: string;
+      }[];
+    };
+    listRevokedRemoteDevicesResponse403: {
+      error: string;
+      request_id?: string;
+      /** @enum {string} */
+      errorCode?:
+        | 'remote_access_disabled'
+        | 'client_not_allowed'
+        | 'host_not_found'
+        | 'host_relay_disabled'
+        | 'device_revoked'
+        | 'host_limit_reached';
+    };
     listHandoffDevicesResponse200: {
       devices: {
         id: string;
@@ -8860,6 +9152,7 @@ export interface components {
           | 'spend_frozen'
           | 'free_quest_limit_reached'
           | 'run_budget_exhausted'
+          | 'admin_ai_budget_exhausted'
           | 'content_blocked';
         reply?: string | null;
         replies?: string[];
@@ -9092,6 +9385,7 @@ export interface components {
         | 'spend_frozen'
         | 'free_quest_limit_reached'
         | 'run_budget_exhausted'
+        | 'admin_ai_budget_exhausted'
         | 'content_blocked';
       reply?: string | null;
       replies?: string[];
@@ -10248,7 +10542,8 @@ export interface components {
         | 'spend_cap_exceeded'
         | 'spend_frozen'
         | 'free_quest_limit_reached'
-        | 'run_budget_exhausted';
+        | 'run_budget_exhausted'
+        | 'admin_ai_budget_exhausted';
     };
     createTextRefinementResponse503: {
       error: string;
@@ -10671,6 +10966,7 @@ export interface components {
         | 'spend_frozen'
         | 'free_quest_limit_reached'
         | 'run_budget_exhausted'
+        | 'admin_ai_budget_exhausted'
         | 'content_blocked';
       reply?: string | null;
       replies?: string[];
@@ -10955,6 +11251,7 @@ export interface components {
           | 'spend_frozen'
           | 'free_quest_limit_reached'
           | 'run_budget_exhausted'
+          | 'admin_ai_budget_exhausted'
           | 'content_blocked';
         /**
          * Format: date-time
@@ -11159,7 +11456,8 @@ export interface components {
         | 'spend_cap_exceeded'
         | 'spend_frozen'
         | 'free_quest_limit_reached'
-        | 'run_budget_exhausted';
+        | 'run_budget_exhausted'
+        | 'admin_ai_budget_exhausted';
     };
     /**
      * @example {
@@ -11508,7 +11806,8 @@ export interface components {
         | 'spend_cap_exceeded'
         | 'spend_frozen'
         | 'free_quest_limit_reached'
-        | 'run_budget_exhausted';
+        | 'run_budget_exhausted'
+        | 'admin_ai_budget_exhausted';
     };
     searchDataLakeResponse503: {
       error: string;
@@ -11601,7 +11900,8 @@ export interface components {
         /** @enum {string} */
         trigger: 'on_demand' | 'periodic' | 'scheduled';
         /** @enum {string} */
-        cadence: 'off' | 'daily' | 'weekly' | 'monthly';
+        cadence:
+          'off' | 'hourly' | 'every_4_hours' | 'every_6_hours' | 'every_8_hours' | 'daily' | 'weekly' | 'monthly';
         /** @description Scheduled runs are held while this many proposals or more are waiting. An integer from 1 to 500. */
         review_backlog_limit: number;
         /** @description Scheduled runs are stopped. The cadence is kept and run-now still works. */
@@ -11689,7 +11989,8 @@ export interface components {
         /** @enum {string} */
         trigger: 'on_demand' | 'periodic' | 'scheduled';
         /** @enum {string} */
-        cadence: 'off' | 'daily' | 'weekly' | 'monthly';
+        cadence:
+          'off' | 'hourly' | 'every_4_hours' | 'every_6_hours' | 'every_8_hours' | 'daily' | 'weekly' | 'monthly';
         /** @description Scheduled runs are held while this many proposals or more are waiting. An integer from 1 to 500. */
         review_backlog_limit: number;
         /** @description Scheduled runs are stopped. The cadence is kept and run-now still works. */
@@ -11780,8 +12081,11 @@ export interface components {
          */
         action: 'block' | 'review';
       }[];
-      /** @enum {string} */
-      cadence?: 'off' | 'daily' | 'weekly' | 'monthly';
+      /**
+       * @description How often the config runs on its own. Web search configs can run every_6_hours or slower; hourly and every_4_hours need a feed source.
+       * @enum {string}
+       */
+      cadence?: 'off' | 'hourly' | 'every_4_hours' | 'every_6_hours' | 'every_8_hours' | 'daily' | 'weekly' | 'monthly';
       /** @description Scheduled runs are held while this many proposals or more are waiting. An integer from 1 to 500. */
       review_backlog_limit?: number;
       schedule_paused?: boolean;
@@ -11829,7 +12133,8 @@ export interface components {
         /** @enum {string} */
         trigger: 'on_demand' | 'periodic' | 'scheduled';
         /** @enum {string} */
-        cadence: 'off' | 'daily' | 'weekly' | 'monthly';
+        cadence:
+          'off' | 'hourly' | 'every_4_hours' | 'every_6_hours' | 'every_8_hours' | 'daily' | 'weekly' | 'monthly';
         /** @description Scheduled runs are held while this many proposals or more are waiting. An integer from 1 to 500. */
         review_backlog_limit: number;
         /** @description Scheduled runs are stopped. The cadence is kept and run-now still works. */
@@ -11916,7 +12221,8 @@ export interface components {
         /** @enum {string} */
         trigger: 'on_demand' | 'periodic' | 'scheduled';
         /** @enum {string} */
-        cadence: 'off' | 'daily' | 'weekly' | 'monthly';
+        cadence:
+          'off' | 'hourly' | 'every_4_hours' | 'every_6_hours' | 'every_8_hours' | 'daily' | 'weekly' | 'monthly';
         /** @description Scheduled runs are held while this many proposals or more are waiting. An integer from 1 to 500. */
         review_backlog_limit: number;
         /** @description Scheduled runs are stopped. The cadence is kept and run-now still works. */
@@ -12000,8 +12306,11 @@ export interface components {
          */
         action: 'block' | 'review';
       }[];
-      /** @enum {string} */
-      cadence?: 'off' | 'daily' | 'weekly' | 'monthly';
+      /**
+       * @description How often the config runs on its own. Web search configs can run every_6_hours or slower; hourly and every_4_hours need a feed source.
+       * @enum {string}
+       */
+      cadence?: 'off' | 'hourly' | 'every_4_hours' | 'every_6_hours' | 'every_8_hours' | 'daily' | 'weekly' | 'monthly';
       /** @description Scheduled runs are held while this many proposals or more are waiting. An integer from 1 to 500. */
       review_backlog_limit?: number;
       schedule_paused?: boolean;
@@ -12049,7 +12358,8 @@ export interface components {
         /** @enum {string} */
         trigger: 'on_demand' | 'periodic' | 'scheduled';
         /** @enum {string} */
-        cadence: 'off' | 'daily' | 'weekly' | 'monthly';
+        cadence:
+          'off' | 'hourly' | 'every_4_hours' | 'every_6_hours' | 'every_8_hours' | 'daily' | 'weekly' | 'monthly';
         /** @description Scheduled runs are held while this many proposals or more are waiting. An integer from 1 to 500. */
         review_backlog_limit: number;
         /** @description Scheduled runs are stopped. The cadence is kept and run-now still works. */
@@ -12232,7 +12542,8 @@ export interface components {
         | 'spend_cap_exceeded'
         | 'spend_frozen'
         | 'free_quest_limit_reached'
-        | 'run_budget_exhausted';
+        | 'run_budget_exhausted'
+        | 'admin_ai_budget_exhausted';
     };
     /**
      * @example {
@@ -14350,7 +14661,8 @@ export interface components {
         | 'spend_cap_exceeded'
         | 'spend_frozen'
         | 'free_quest_limit_reached'
-        | 'run_budget_exhausted';
+        | 'run_budget_exhausted'
+        | 'admin_ai_budget_exhausted';
     };
     createVoiceSessionResponse503: {
       error: string;
@@ -16138,7 +16450,8 @@ export interface components {
         | 'spend_cap_exceeded'
         | 'spend_frozen'
         | 'free_quest_limit_reached'
-        | 'run_budget_exhausted';
+        | 'run_budget_exhausted'
+        | 'admin_ai_budget_exhausted';
     };
     /**
      * @example {
@@ -16198,7 +16511,8 @@ export interface components {
         | 'spend_cap_exceeded'
         | 'spend_frozen'
         | 'free_quest_limit_reached'
-        | 'run_budget_exhausted';
+        | 'run_budget_exhausted'
+        | 'admin_ai_budget_exhausted';
     };
     createTranscriptionResponse503: {
       error: string;
@@ -16651,7 +16965,8 @@ export interface components {
         | 'spend_cap_exceeded'
         | 'spend_frozen'
         | 'free_quest_limit_reached'
-        | 'run_budget_exhausted';
+        | 'run_budget_exhausted'
+        | 'admin_ai_budget_exhausted';
     };
     /** @example {} */
     generateAgentAvatarRequest: {
@@ -16700,7 +17015,8 @@ export interface components {
         | 'spend_cap_exceeded'
         | 'spend_frozen'
         | 'free_quest_limit_reached'
-        | 'run_budget_exhausted';
+        | 'run_budget_exhausted'
+        | 'admin_ai_budget_exhausted';
     };
     generateAgentSystemPromptResponse200: {
       /** @description The generated system prompt, already saved to the agent. */
@@ -16744,7 +17060,8 @@ export interface components {
         | 'spend_cap_exceeded'
         | 'spend_frozen'
         | 'free_quest_limit_reached'
-        | 'run_budget_exhausted';
+        | 'run_budget_exhausted'
+        | 'admin_ai_budget_exhausted';
     };
     enhanceAgentFieldResponse200: {
       /** @description The enhanced text. It is returned, not saved to the agent. */
@@ -16788,7 +17105,8 @@ export interface components {
         | 'spend_cap_exceeded'
         | 'spend_frozen'
         | 'free_quest_limit_reached'
-        | 'run_budget_exhausted';
+        | 'run_budget_exhausted'
+        | 'admin_ai_budget_exhausted';
     };
     /**
      * @example {
@@ -16821,7 +17139,8 @@ export interface components {
         | 'spend_cap_exceeded'
         | 'spend_frozen'
         | 'free_quest_limit_reached'
-        | 'run_budget_exhausted';
+        | 'run_budget_exhausted'
+        | 'admin_ai_budget_exhausted';
     };
     /**
      * @example {
@@ -16893,7 +17212,8 @@ export interface components {
         | 'spend_cap_exceeded'
         | 'spend_frozen'
         | 'free_quest_limit_reached'
-        | 'run_budget_exhausted';
+        | 'run_budget_exhausted'
+        | 'admin_ai_budget_exhausted';
     };
     /**
      * @example {
@@ -28608,6 +28928,576 @@ export interface operations {
       };
     };
   };
+  registerRemoteHost: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        hostId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['registerRemoteHostRequest'];
+      };
+    };
+    responses: {
+      /** @description The machine is registered. */
+      204: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Missing or invalid JWT. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The calling app is not the host daemon. */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['registerRemoteHostResponse403'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The account already has the most machines it may register (`host_limit_reached`). */
+      409: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['registerRemoteHostResponse409'];
+        };
+      };
+      /** @description Request failed validation. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  deleteRemoteHost: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        hostId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The machine is no longer registered. */
+      204: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Missing or invalid JWT. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The calling app may not remove machines. */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['deleteRemoteHostResponse403'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Request failed validation. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  listRemoteHosts: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The machines. */
+      200: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['listRemoteHostsResponse200'];
+        };
+      };
+      /** @description Missing or invalid JWT. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The calling app may not list machines. */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['listRemoteHostsResponse403'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  createRelayTicket: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['createRelayTicketRequest'];
+      };
+    };
+    responses: {
+      /** @description The ticket. */
+      200: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['createRelayTicketResponse200'];
+        };
+      };
+      /** @description Missing or invalid JWT. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Refused: `remote_access_disabled`, `client_not_allowed`, or `device_revoked`. Impersonated sessions are refused too. */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['createRelayTicketResponse403'];
+        };
+      };
+      /** @description The caller has no machine with that id (`host_not_found`). */
+      404: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['createRelayTicketResponse404'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Phone access is off on that machine (`host_relay_disabled`). */
+      409: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['createRelayTicketResponse409'];
+        };
+      };
+      /** @description Request failed validation. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Relay tickets are not configured on this server. */
+      503: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  revokeRemoteDevice: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        deviceId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The device is on the deny list. */
+      204: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Missing or invalid JWT. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The calling app may not remove devices. */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['revokeRemoteDeviceResponse403'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Request failed validation. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  listRevokedRemoteDevices: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The removed devices. */
+      200: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['listRevokedRemoteDevicesResponse200'];
+        };
+      };
+      /** @description Missing or invalid JWT. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The calling app may not list devices. */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['listRevokedRemoteDevicesResponse403'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
   listHandoffDevices: {
     parameters: {
       query?: never;
@@ -33287,7 +34177,7 @@ export interface operations {
       query?: {
         limit?: number;
         cursor?: string;
-        /** @description Case-insensitive substring match on the session name, its summary, or a tag name. */
+        /** @description Case-insensitive substring match on the session name, its summary, or a tag name. Leading and trailing whitespace is ignored; a whitespace-only term lists all sessions. */
         search?: string;
         /** @description Lists only sessions of this product surface. When omitted, only sessions with no surface are listed. */
         surface?: string;

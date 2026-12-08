@@ -1,4 +1,5 @@
 import { mongoose } from '@bike4mind/database';
+import { purgeActivityReportAdmissions } from '../services/activityInsightsReportAdmission';
 import { retainDeletedSignupTraces } from '../auth/signupNetworkLimits';
 import { deleteReviewsOfOwnedCallableFunctions } from '../callableFunctions/reviews';
 import { purgeUserPublishedArtifacts } from '../services/publish/purgeUserPublishedArtifacts';
@@ -16,6 +17,7 @@ import { assertEveryModelClassified } from './subjectMatcher';
 export const BEFORE_ERASURE_HOOKS: Readonly<Record<string, (userId: string) => Promise<unknown>>> = {
   purgeUserPublishedArtifacts: userId => purgeUserPublishedArtifacts(userId, { deletedBy: userId }),
   retainDeletedSignupTraces,
+  purgeActivityReportAdmissions,
   deleteReviewsOfOwnedCallableFunctions,
 };
 

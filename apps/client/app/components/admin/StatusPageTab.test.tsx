@@ -152,13 +152,43 @@ const databaseView = {
     { key: 'connection', label: 'Connection', state: 'pass', detail: 'Connected' },
     { key: 'tls', label: 'TLS', state: 'pass', detail: 'On' },
   ],
+  atlas: {
+    state: 'ok',
+    fetchedAt: '2026-12-04T10:04:00.000Z',
+    stale: false,
+    cluster: {
+      name: 'Cluster0',
+      state: 'IDLE',
+      paused: false,
+      version: '7.0.12',
+      tier: 'M30',
+      clusterType: 'REPLICASET',
+    },
+    members: [{ host: 'a.example.mongodb.net:27017', role: 'primary', version: '7.0.12' }],
+    metrics: {
+      value: [{ key: 'cpu', label: 'Process CPU', value: 12.5, units: 'PERCENT', at: '2026-12-04T10:03:00.000Z' }],
+    },
+    alerts: {
+      value: [
+        {
+          id: 'al1',
+          eventType: 'OUTSIDE_METRIC_THRESHOLD',
+          metric: 'CONNECTIONS',
+          createdAt: '2026-12-04T09:00:00.000Z',
+        },
+      ],
+    },
+    backup: { value: { latestAt: '2026-12-04T06:00:00.000Z', status: 'completed', type: 'scheduled' } },
+    previewDatabases: { value: ['pr9', 'pr12'] },
+  },
 };
 
 let current = incident();
+let tickMode = 'scheduled';
 
 const mockGets = (rows: () => unknown[] = () => [current]) =>
   getMock.mockImplementation(async (url: string) => {
-    if (url === `${BASE}/overview`) return { data: overview };
+    if (url === `${BASE}/overview`) return { data: { ...overview, tickMode } };
     if (url === `${BASE}/incidents`) return { data: { incidents: rows() } };
     if (url === `${BASE}/incidents/${ID}`) return { data: { incident: current, components: [] } };
     if (url === `${BASE}/components`) return { data: { components: [component()] } };
@@ -186,6 +216,7 @@ const axiosError = (status: number, data: unknown) =>
 beforeEach(() => {
   user.currentUser = { isAdmin: false, adminPermissions: ['status:manage'] };
   current = incident();
+  tickMode = 'scheduled';
   getMock.mockReset();
   postMock.mockReset();
   deleteMock.mockReset();
@@ -380,6 +411,89 @@ describe('StatusPageTab', () => {
     expect(await screen.findByTestId('status-component-actions-chat')).toBeDisabled();
   });
 
+  describe('Run checks now', () => {
+    it('is absent where checks run on a schedule', async () => {
+      renderTab();
+      expect(await screen.findByTestId('status-publish-now-btn')).toBeInTheDocument();
+      await screen.findByTestId('status-component-row-chat');
+      expect(screen.queryByTestId('status-run-checks-btn')).toBeNull();
+    });
+
+    it('runs the checks where the tick is manual, disabled while the run is pending', async () => {
+      tickMode = 'manual';
+      let finish: (value: unknown) => void = () => undefined;
+      postMock.mockImplementation(() => new Promise(resolve => (finish = resolve)));
+      renderTab();
+
+      const button = await screen.findByTestId('status-run-checks-btn');
+      fireEvent.click(button);
+      await waitFor(() => expect(button).toBeDisabled());
+      expect(postMock).toHaveBeenCalledWith(`${BASE}/run-checks`);
+      finish({ data: { ran: true, probesRun: 5, published: true, publishError: null } });
+      expect(await screen.findByText('Checks ran: 5 probes, page published.')).toBeInTheDocument();
+    });
+
+    it('tells the admin when to retry a refused run', async () => {
+      tickMode = 'manual';
+      postMock.mockRejectedValue(
+        Object.assign(axiosError(429, { reason: 'busy', retryAfterSeconds: 55 }), {
+          response: { status: 429, data: { reason: 'busy', retryAfterSeconds: 55 }, headers: { 'retry-after': '40' } },
+        })
+      );
+      renderTab();
+
+      fireEvent.click(await screen.findByTestId('status-run-checks-btn'));
+      expect(await screen.findByText('A run is in progress or just finished; try again in 40s.')).toBeInTheDocument();
+    });
+
+    const refusedWith = (status: number, data: object, headers: Record<string, string> = {}) =>
+      Object.assign(axiosError(status, data), { response: { status, data, headers } });
+
+    it.each([
+      [
+        'the route rate limiter',
+        refusedWith(429, { error: 'Rate limit exceeded' }, { 'retry-after': '30' }),
+        'Too many run requests; try again in 30s.',
+      ],
+      ['a disabled page', refusedWith(409, { reason: 'disabled' }), 'The status page is disabled, so no checks ran.'],
+      [
+        'a scheduled stage',
+        refusedWith(409, { reason: 'manual_unavailable' }),
+        'Checks run on a schedule here, so a manual run is not available.',
+      ],
+      [
+        'a run that failed partway',
+        refusedWith(500, { reason: 'run_failed', retryAfterSeconds: 60 }),
+        'The check run failed before it finished, so the public page may not have updated; try again in 60s.',
+      ],
+    ])('names the cause for %s', async (_label, error, text) => {
+      tickMode = 'manual';
+      postMock.mockRejectedValue(error);
+      renderTab();
+
+      fireEvent.click(await screen.findByTestId('status-run-checks-btn'));
+      expect(await screen.findByText(text)).toBeInTheDocument();
+    });
+
+    it.each([
+      [
+        'busy',
+        'Checks ran: 1 probe, but the public page did not update (another publish was running). Use Publish now.',
+      ],
+      [
+        'skipped',
+        'Checks ran: 1 probe, but the public page did not update because the app URL is not an http(s) address.',
+      ],
+    ])('says why the page did not update when the publish was %s', async (publishError, text) => {
+      tickMode = 'manual';
+      postMock.mockResolvedValue({ data: { ran: true, probesRun: 1, published: false, publishError } });
+      renderTab();
+
+      fireEvent.click(await screen.findByTestId('status-run-checks-btn'));
+      expect(await screen.findByText(text)).toBeInTheDocument();
+    });
+  });
+
   it('shows a support reader the ops signals view, loading it only once opened', async () => {
     user.currentUser = { isAdmin: false, adminPermissions: ['support:read'] };
     renderTab();
@@ -396,6 +510,21 @@ describe('StatusPageTab', () => {
     expect(screen.getByTestId('status-ops-cron-creditHoldSweep')).toHaveTextContent('Failing');
     expect(screen.getByTestId('status-ops-external-error')).toHaveTextContent('could not be read');
     expect(screen.queryByTestId('status-incidents-card')).not.toBeInTheDocument();
+  });
+
+  it('shows the Atlas section on a MongoDB Cloud connection', async () => {
+    user.currentUser = { isAdmin: false, adminPermissions: ['status:manage', 'settings:manage'] };
+    renderTab();
+
+    await screen.findByTestId('status-component-row-chat');
+    fireEvent.click(screen.getByTestId('status-tab-view-database'));
+
+    expect(await screen.findByTestId('status-atlas-state')).toHaveTextContent('Connected');
+    expect(screen.getByTestId('status-atlas-cluster')).toHaveTextContent('Cluster0');
+    expect(screen.getByTestId('status-atlas-previews')).toHaveTextContent('pr9, pr12');
+    expect(screen.getByTestId('status-atlas-metric-cpu')).toHaveTextContent('12.5%');
+    expect(screen.getByTestId('status-atlas-alerts-table')).toHaveTextContent('OUTSIDE_METRIC_THRESHOLD');
+    expect(screen.getByTestId('status-atlas-member-role-a.example.mongodb.net:27017')).toHaveTextContent('Primary');
   });
 
   it('hides the database view from a status manager without settings:manage', async () => {
@@ -457,7 +586,7 @@ describe('StatusPageTab', () => {
     });
     getMock.mockImplementation(async (url: string) => {
       if (url === `${BASE}/incidents`) throw new Error('boom');
-      if (url === `${BASE}/overview`) return { data: overview };
+      if (url === `${BASE}/overview`) return { data: { ...overview, tickMode } };
       return { data: { components: [] } };
     });
     renderTab();

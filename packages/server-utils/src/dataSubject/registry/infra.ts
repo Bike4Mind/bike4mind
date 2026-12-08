@@ -47,9 +47,12 @@ export const infraHolders = {
     kind: 'holder',
     references: [{ path: 'decidedBy.userId', matchBy: 'userId', action: 'anonymize', alsoRedact: ['decidedBy.name'] }],
   },
+  // Platform AI call accounting. A platform-paid admin assistant turn names the admin it ran for; erasure
+  // keeps the row so spend totals still add up, and drops the admin and the links to their chat.
+  // suggestionId links a suggestion, not a user account.
   AdminAiAttempt: {
-    kind: 'noUserData',
-    note: 'Platform AI call accounting and outcome metadata; suggestionId links a suggestion, not a user account.',
+    kind: 'holder',
+    references: [{ path: 'actorUserId', matchBy: 'userId', action: 'anonymize', alsoRedact: ['sessionId', 'questId'] }],
   },
   AdminAiClass: {
     kind: 'noUserData',
@@ -299,6 +302,12 @@ export const infraHolders = {
     ],
     // 'model' or 'link_rule': which policy decided, not a person.
     unrelatedPaths: ['decidedBy'],
+  },
+  ActivityInsightsReport: {
+    beforeErasure: ['purgeActivityReportAdmissions'],
+    kind: 'holder',
+    references: [{ path: 'subjectIds', matchBy: 'userId', action: 'deleteDocument' }],
+    secretPaths: ['ownerToken'],
   },
   BusinessMetricState: {
     kind: 'noUserData',

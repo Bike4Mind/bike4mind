@@ -5,6 +5,7 @@ import type { ReactNode } from 'react';
 import type { ISessionDocument } from '@bike4mind/common';
 import { useSessionCacheMigration } from '../useSessionCacheMigration';
 import { useChatInput } from '@client/app/hooks/useChatInput';
+import { useSmartToolMemory } from '../smartToolMemory';
 
 const TMP_ID = 'optimistic-session-123';
 const REAL_ID = 'real-session-456';
@@ -31,6 +32,25 @@ describe('useSessionCacheMigration', () => {
   beforeEach(() => {
     queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     useChatInput.setState({ drafts: {}, programmaticLaunch: null });
+    useSmartToolMemory.setState({ bySession: {} });
+  });
+
+  describe('Smart-mode tool memory', () => {
+    it('moves the optimistic session memory to the real id on migrateSession', () => {
+      useSmartToolMemory.getState().remember(TMP_ID, ['wolfram_alpha']);
+
+      renderMigration().current.migrateSession(TMP_ID, REAL_ID, makeSession(REAL_ID));
+
+      expect(useSmartToolMemory.getState().bySession).toEqual({ [REAL_ID]: ['wolfram_alpha'] });
+    });
+
+    it('drops the optimistic session memory on cleanupOptimistic', () => {
+      useSmartToolMemory.getState().remember(TMP_ID, ['wolfram_alpha']);
+
+      renderMigration().current.cleanupOptimistic(TMP_ID);
+
+      expect(useSmartToolMemory.getState().bySession).toEqual({});
+    });
   });
 
   describe('migrateQuests', () => {

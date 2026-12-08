@@ -17,11 +17,13 @@ import {
   readLayout,
   readPresenter,
   readHideComposer,
+  readHideDoneBubbles,
   readSurface,
   readView,
   writeAmbient,
   writePresenter,
   writeHideComposer,
+  writeHideDoneBubbles,
   writeAmbientHintSeen,
   writeDockOpen,
   writeFinaleSeen,
@@ -368,6 +370,16 @@ describe('orchestratorPrefs', () => {
       expect(readPresenter()).toBe(true);
       writePresenter(false);
       expect(readPresenter()).toBe(false);
+    });
+  });
+
+  describe('hide done bubbles', () => {
+    it('is on for an install without the key, and remembers both ways', () => {
+      expect(readHideDoneBubbles()).toBe(true);
+      writeHideDoneBubbles(false);
+      expect(readHideDoneBubbles()).toBe(false);
+      writeHideDoneBubbles(true);
+      expect(readHideDoneBubbles()).toBe(true);
     });
   });
 

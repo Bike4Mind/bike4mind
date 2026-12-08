@@ -262,6 +262,20 @@ const PublishedArtifactSchema = new Schema(
     externalViewCount: { type: Number, default: 0, min: 0 },
     /** Verified non-owner views recorded after page admission; used for gear rewards. */
     verifiedExternalViewCount: { type: Number, default: 0, min: 0 },
+    /** Visitor events reported by the artifact (apps/client/server/services/publish/recordArtifactEvent.ts). */
+    saveImageCount: { type: Number, default: 0, min: 0 },
+    searchCount: { type: Number, default: 0, min: 0 },
+    /** Visitor-typed place text, normalized and aggregated; never on the hot serve read. */
+    searchTerms: {
+      type: [
+        new Schema(
+          { term: { type: String, required: true }, count: { type: Number, default: 0, min: 0 } },
+          { _id: false }
+        ),
+      ],
+      default: undefined,
+      select: false,
+    },
 
     /** Concurrency lock for AI revise - set while a revision is in flight,
      *  cleared when it finishes (or expires). Prevents two concurrent revisions

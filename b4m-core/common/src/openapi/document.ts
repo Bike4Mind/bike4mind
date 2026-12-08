@@ -440,6 +440,11 @@ export function buildOpenApiDocument(version: string): Record<string, unknown> {
     { name: 'Models', description: 'The models the caller can use, and the parameters each one accepts.' },
     { name: 'Account', description: "The caller's own identity, plan tier, credit balance, and entitlements." },
     {
+      name: 'Remote access',
+      description:
+        "The caller's machines, relay tickets for reaching them, and removed devices. First-party app sessions only.",
+    },
+    {
       name: 'Data Lakes',
       description:
         'Curated document collections: list and inspect the lakes you can reach, manage which files belong ' +

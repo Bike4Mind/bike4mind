@@ -30,20 +30,20 @@ describe('read-only wiring', () => {
 
   it('SessionContainer renders no composer and no drop zone when read-only', () => {
     const source = read('SessionContainer.tsx');
-    const composers = source.match(/<SessionBottom\b/g) ?? [];
-    const gatedComposers = source.match(/\{!readOnly && <SessionBottom\b/g) ?? [];
-    expect(composers.length).toBeGreaterThan(0);
-    expect(gatedComposers).toHaveLength(composers.length);
+    // The one SessionBottom sits behind !readOnly; every composer slot renders that choice.
+    expect(source.match(/<SessionBottom\b/g) ?? []).toHaveLength(1);
+    expect(source).toMatch(/const composer = !readOnly \? \(\s*<SessionBottom\b/);
+    expect((source.match(/\{composer\}/g) ?? []).length).toBeGreaterThan(0);
 
     expect(source).not.toMatch(/onDrop=\{handleDrop\}/);
     expect(source).toMatch(/const dropZoneHandlers = readOnly\s*\?\s*\{\}/);
     expect(source).toMatch(/\{!readOnly && !!pastedFile &&/);
   });
 
-  it('SessionContainer provides the prop, honoring an enclosing provider', () => {
-    expect(read('SessionContainer.tsx')).toMatch(
-      /<SessionReadOnlyProvider readOnly=\{inheritedReadOnly \|\| readOnly\}>/
-    );
+  it('SessionContainer provides the prop, honoring an enclosing provider and a view-only share', () => {
+    const source = read('SessionContainer.tsx');
+    expect(source).toMatch(/const hostReadOnly = inheritedReadOnly \|\| readOnly;/);
+    expect(source).toMatch(/<SessionReadOnlyProvider readOnly=\{hostReadOnly \|\| viewOnly\}>/);
   });
 
   it('SessionMiddle makes send, delete and pin no-ops when read-only', () => {

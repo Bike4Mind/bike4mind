@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { directorStepOn } from '@bike4mind/common';
 import type { ToolContext, ToolDefinition } from '../../base/types';
 import { buildUnavailableTool, toToolParameters } from '../generationJobTool';
 import { isProductionToolConfig, type ProductionToolConfig } from './config';
@@ -28,19 +29,38 @@ async function assemble(config: ProductionToolConfig, args: AssembleArgs): Promi
   const composition = await config.compositions.get(args.compositionId);
   const { slots, totalMs } = layoutShots(composition.shots);
   if (slots.length === 0) throw new ProductionToolError('the production has no shots; storyboard it first.');
-  const missing = slots.filter(slot => !shotPicture(slot.shot)).map(slot => slot.shot.id);
+  const stepOn = (step: Parameters<typeof directorStepOn>[1]) => directorStepOn(composition.directorSteps, step);
+  const clipsOn = stepOn('clips');
+  const missing = slots.filter(slot => !shotPicture(slot.shot, clipsOn)).map(slot => slot.shot.id);
   if (missing.length === slots.length) {
     throw new ProductionToolError('no shot has a take yet; call production_generate_shot first.');
   }
-  const musicShortMs = musicShortfallMs(composition.timeline, totalMs);
-  const video = buildVideoClips(slots);
-  const captions = args.captions === false ? [] : buildCaptionClips(slots);
-  const timeline = withDirectorTracks(composition.timeline, { video, captions }, totalMs);
+  const video = buildVideoClips(slots, clipsOn);
+  const captionsOn = args.captions !== false && stepOn('captions');
+  const captions = captionsOn ? buildCaptionClips(slots) : [];
+  // Audio left from an earlier run stays out of the cut while its step is off, as clips and captions do.
+  const timeline = withDirectorTracks(
+    composition.timeline,
+    {
+      video,
+      captions,
+      ...(!stepOn('voiceover') && { voice: [] }),
+      ...(!stepOn('music') && { music: [] }),
+      ...(!stepOn('soundEffects') && { sfx: [] }),
+    },
+    totalMs
+  );
+  const musicShortMs = musicShortfallMs(timeline, totalMs);
   await config.compositions.update(args.compositionId, { timeline });
   return JSON.stringify({
     durationSeconds: totalMs / 1000,
     clips: video.length,
-    stills: slots.filter(slot => !slot.shot.clipFileId && slot.shot.chosenFileId).map(slot => slot.shot.id),
+    stills: slots
+      .filter(slot => {
+        const picture = shotPicture(slot.shot, clipsOn);
+        return picture !== undefined && picture !== slot.shot.clipFileId;
+      })
+      .map(slot => slot.shot.id),
     captions: captions.length,
     audio: {
       music: directorClips(timeline, 'music').length,

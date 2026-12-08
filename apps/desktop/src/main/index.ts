@@ -3,8 +3,9 @@ import './bootstrapIdentity';
 // Second, before any module that registers an IPC handler; see ipcGate.ts.
 import './installIpcGate';
 import { randomUUID } from 'node:crypto';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { app, BrowserWindow, dialog, ipcMain, screen, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, net, screen, shell } from 'electron';
 import { IPC_CHANNELS, type AppInfo } from '@shared/ipc';
 import { describeBusy, isBusy, type UpdateBusyReport } from '@shared/update';
 import appIcon from '../../build/icon.png?asset';
@@ -12,6 +13,7 @@ import macAppIcon from '../../build/icon-mac.png?asset';
 import { registerAccount } from './account';
 import { registerAppMenu } from './appMenu';
 import { currentVersion, currentVersionBasis } from './appVersion';
+import { BUILD_CHANNEL } from './buildChannel';
 import { onAuthStateChanged, registerAuth } from './auth';
 import { pickAttachmentFiles, registerChat, shrinkImage } from './chat';
 import { LOCAL_HOST_ID } from './host/ConnectionManager';
@@ -25,6 +27,7 @@ import {
   type HostArtifactSource,
 } from './host/remote/install/hostArtifact';
 import { broadcastInstallProgress, registerSshHosts } from './host/remote/registerSshHosts';
+import { createRemoteRuntimeProvider, defaultRemoteRuntimeCacheDir } from './host/remote/runtime';
 import { electronSystemSignals } from './host/systemSignals';
 import { sessionScopeFor, sessionScopeForChat, sessionScopeKey } from './chat/sessionScope';
 import { closeBrowsersOnScopeChange } from './chat/browser/browserScope';
@@ -72,6 +75,10 @@ function buildAppInfo(): AppInfo {
     nodeVersion: process.versions.node,
     chromeVersion: process.versions.chrome,
     homeDirectory: app.getPath('home'),
+    buildChannel: BUILD_CHANNEL,
+    platform: process.platform,
+    arch: process.arch,
+    osVersion: process.getSystemVersion(),
     ...(versionBasis ? { versionBasis } : {}),
   };
 }
@@ -291,6 +298,12 @@ void app.whenReady().then(async () => {
     dataDirectory: app.getPath('userData'),
     version: currentVersion(),
     artifactSource,
+    runtime: createRemoteRuntimeProvider({
+      cacheDir: defaultRemoteRuntimeCacheDir({ platform: process.platform, homeDir: homedir(), env: process.env }),
+      // Electron's fetch, so the system proxy settings apply to the download.
+      fetch: (url, init) => net.fetch(url, init),
+      warn: message => host.logger.warn(message),
+    }),
     ...(localDaemon ? { localProvisioner: localDaemon.provisioner } : {}),
     log: message => host.logger.warn(message),
   });

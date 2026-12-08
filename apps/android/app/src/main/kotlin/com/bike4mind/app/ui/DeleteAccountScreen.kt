@@ -81,13 +81,13 @@ fun DeleteAccountScreen(graph: AppGraph, onBack: () -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.delete_title)) },
+                title = { TopBarTitle(stringResource(R.string.delete_title)) },
                 navigationIcon = { TopBarBackButton(onClick = onBack, enabled = !deleting, modifier = Modifier.testTag("delete-account-back-btn")) },
             )
         },
     ) { padding ->
         Column(
-            modifier = Modifier.fillMaxSize().padding(padding).imePadding().verticalScroll(rememberScrollState()).padding(Spacing.m),
+            modifier = Modifier.fillMaxSize().padding(padding).imePadding().verticalScroll(rememberScrollState()).readableWidth().padding(Spacing.m),
             verticalArrangement = Arrangement.spacedBy(Spacing.m),
         ) {
             Text(stringResource(R.string.delete_what_happens), style = MaterialTheme.typography.titleMedium)

@@ -401,3 +401,15 @@ describe('UploadStep - Drive-only commit (#1916)', () => {
     expect(screen.queryByTestId('drive-only-commit-complete')).toBeNull();
   });
 });
+
+describe('UploadStep - validation failure hint', () => {
+  afterEach(() => {
+    useDataLakeWizardStore.getState().resetWizard();
+  });
+
+  it('names the Latin-letter rule for the lake name', () => {
+    renderComplete({ status: 'error', errorKind: 'validation', errorMessage: 'Validation error' });
+
+    expect(screen.getByText(/Common fixes:/).parentElement).toHaveTextContent('Latin letters (a-z) or digits');
+  });
+});

@@ -255,7 +255,12 @@ const leverShape = {
     .max(RESEARCH_ITEM_RULES_MAX)
     .optional()
     .describe('Plain-language rules the judge checks each candidate against: block drops a match, review queues it'),
-  cadence: z.enum(RESEARCH_SCHEDULE_CADENCES).optional().describe('off, daily, weekly or monthly'),
+  cadence: z
+    .enum(RESEARCH_SCHEDULE_CADENCES)
+    .optional()
+    .describe(
+      'off, hourly, every_4_hours, every_6_hours, every_8_hours, daily, weekly or monthly. Web search sources can run every_6_hours or slower; hourly and every_4_hours need a feed source'
+    ),
   review_backlog_limit: z
     .number()
     .int()

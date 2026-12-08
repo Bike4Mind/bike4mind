@@ -367,8 +367,23 @@ export interface ResearchFeedStatus {
 // schedule is NOT a lever: levers are snapshotted onto the run, the schedule only decides whether
 // a run starts at all.
 
-export const RESEARCH_SCHEDULE_CADENCES = ['off', 'daily', 'weekly', 'monthly'] as const;
+export const RESEARCH_SCHEDULE_CADENCES = [
+  'off',
+  'hourly',
+  'every_4_hours',
+  'every_6_hours',
+  'every_8_hours',
+  'daily',
+  'weekly',
+  'monthly',
+] as const;
 export type ResearchScheduleCadence = (typeof RESEARCH_SCHEDULE_CADENCES)[number];
+
+/** Search cadences shorter than 6 hours are refused: each run pays for web search and judging. */
+const SEARCH_BLOCKED_CADENCES: readonly ResearchScheduleCadence[] = ['hourly', 'every_4_hours'];
+
+export const isCadenceAllowedForSource = (source: ResearchSource, cadence: ResearchScheduleCadence): boolean =>
+  source !== 'search' || !SEARCH_BLOCKED_CADENCES.includes(cadence);
 
 /**
  * A due scheduled run is skipped while the lake holds this many pending proposals or more. Gathering
@@ -779,7 +794,7 @@ export interface IDataLakeResearchRunRepository extends IBaseRepository<IDataLak
    */
   recordProgress(id: string, spentMicroUsd: number, totals: ResearchRunTotals, judgeModel?: string): Promise<void>;
   /** How many runs a lake started since `since`. Backs the per-lake daily spend cap. */
-  countStartedSince(dataLakeId: string, since: Date): Promise<number>;
+  countStartedSince(dataLakeId: string, since: Date, triggers?: readonly ResearchRunTrigger[]): Promise<number>;
   /**
    * Runs for this lake that are `queued` or `running`. Backs the one-at-a-time guard, which is the
    * spend control that matters most: a double-clicked Run button is two ceilings, and two runs of
@@ -787,6 +802,8 @@ export interface IDataLakeResearchRunRepository extends IBaseRepository<IDataLak
    * both find.
    */
   countActiveByLake(dataLakeId: string): Promise<number>;
+  /** The trigger of an active run (same age bound as `countActiveByLake`), or null when none is. */
+  findActiveRunTrigger(dataLakeId: string): Promise<ResearchRunTrigger | null>;
   deleteForLake(dataLakeId: string): Promise<number>;
 }
 

@@ -21,6 +21,7 @@ import type {
   HostInstallApi,
   HostInstallProgressEvent,
   HostInstallResult,
+  HostUninstallResult,
   HostKeyOffer,
   ManualHostAddState,
   SshAliasDescription,
@@ -272,6 +273,29 @@ const routeFor = (
         p => [p.sessionId, p.path],
         r => r
       );
+    case 'background/list':
+      return route(
+        'listBackgroundProcesses',
+        p => [p.sessionId],
+        r => ({ processes: Array.isArray(r) ? r : [] })
+      );
+    case 'background/read':
+      return route(
+        'readBackgroundOutput',
+        p => [p.sessionId, p.processId],
+        (r, p) => ({
+          process: { id: p.processId, sessionId: p.sessionId, status: 'running' },
+          text: typeof r === 'string' ? r : '',
+          cursor: 0,
+          missed: 0,
+        })
+      );
+    case 'background/moveToBackground':
+      return route(
+        'moveCommandToBackground',
+        p => [p.sessionId, p.callId],
+        r => r
+      );
     case 'background/stop':
       return route(
         'stopBackgroundProcess',
@@ -421,6 +445,9 @@ export type FakeHostManagement = {
   installResult: HostInstallResult;
   /** What each update resolves with, in order; the last one repeats. */
   updateResults: HostInstallResult[];
+  uninstalls: { hostId: string; force: boolean }[];
+  /** What each uninstall resolves with, in order; the last one repeats. */
+  uninstallResults: HostUninstallResult[];
   emitProgress(event: HostInstallProgressEvent): void;
   /** Every text handed to addManualSshHost, and how many times the add was cancelled. */
   manualAdds: string[];
@@ -562,10 +589,12 @@ export function chatBackedHostBridge(options: BridgeHostOptions = {}): ChatBacke
     updates: [],
     installResult: { status: 'installed', version: 'test', restarted: false },
     updateResults: [{ status: 'installed', version: 'test', restarted: true }],
+    uninstalls: [],
+    uninstallResults: [{ status: 'uninstalled' }],
     emitProgress: event => {
       // Kept as main keeps it (registerSshHosts broadcastInstallProgress), for the snapshot.
-      if (event.progress.phase === 'done' || event.progress.phase === 'confirmationRequired')
-        unfinished.delete(event.hostId);
+      const { phase } = event.progress;
+      if (phase === 'done' || phase === 'confirmationRequired' || phase === 'removed') unfinished.delete(event.hostId);
       else unfinished.set(event.hostId, event);
       progressListeners.forEach(listener => listener(event));
     },
@@ -654,6 +683,11 @@ export function chatBackedHostBridge(options: BridgeHostOptions = {}): ChatBacke
       management.updates.push({ hostId, force });
       const index = Math.min(management.updates.length - 1, management.updateResults.length - 1);
       return management.updateResults[index] ?? management.installResult;
+    },
+    async uninstall(hostId, { force }) {
+      management.uninstalls.push({ hostId, force });
+      const index = Math.min(management.uninstalls.length - 1, management.uninstallResults.length - 1);
+      return management.uninstallResults[index] ?? { status: 'uninstalled' };
     },
     onInstallProgress(listener, onSnapshot) {
       progressListeners.add(listener);

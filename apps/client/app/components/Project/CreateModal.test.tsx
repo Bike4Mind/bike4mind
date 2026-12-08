@@ -120,3 +120,18 @@ describe('ProjectCreateModal focus and naming', () => {
     expect(project.createProject.mock.calls[0][0]).toMatchObject({ name: ' Foo ' });
   });
 });
+
+describe('ProjectCreateModal long description layout', () => {
+  it('scrolls only the fields box, keeping Cancel and Create Project outside it', () => {
+    openDialog();
+    const fields = screen.getByTestId('create-project-form-fields');
+    expect(getComputedStyle(fields).overflowY).toBe('auto');
+    expect(getComputedStyle(fields.parentElement!).minHeight).toBe('0px');
+    expect(getComputedStyle(fields.closest('form')!).minHeight).toBe('0px');
+    expect(getComputedStyle(fields.closest('form')!).display).toBe('flex');
+    expect(fields).toContainElement(screen.getByTestId('description-textarea'));
+    expect(fields).not.toContainElement(screen.getByRole('button', { name: 'Cancel' }));
+    expect(fields).not.toContainElement(screen.getByTestId('create-project-submit-btn'));
+    expect(fields).not.toContainElement(screen.getByRole('heading', { name: 'Create Project' }));
+  });
+});

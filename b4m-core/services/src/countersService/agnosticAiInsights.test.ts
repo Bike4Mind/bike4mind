@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { insightsHarness } from './activityInsights.test-fixtures';
 import { ModelBackend } from '@bike4mind/common';
 
 // Counters insights can pick a Bedrock model on self-host once BEDROCK_AWS_* lists Bedrock models,
@@ -17,7 +18,7 @@ vi.mock('@aws-sdk/client-bedrock-runtime', () => ({
     async send() {
       const { credentials } = this.config;
       if (typeof credentials === 'function') await credentials();
-      const body = JSON.stringify({ content: [{ text: 'insight' }] });
+      const body = JSON.stringify({ content: [{ text: 'insight' }], usage: { input_tokens: 10, output_tokens: 3 } });
       return { body: new TextEncoder().encode(body) };
     }
   },
@@ -38,7 +39,15 @@ const KEY = 'AKIAIOSFODNN7EXAMPLE';
 const SECRET = 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY';
 const MODEL = 'anthropic.claude-3-haiku-20240307-v1:0';
 
-const run = () => generateAgnosticAiInsights({ logs: [], metrics: {} }, '', ModelBackend.Bedrock, MODEL);
+const run = () =>
+  generateAgnosticAiInsights(
+    { logs: [], metrics: {} },
+    '',
+    ModelBackend.Bedrock,
+    MODEL,
+    false,
+    insightsHarness(ModelBackend.Bedrock, MODEL).context
+  );
 
 describe('generateAgnosticAiInsights on Bedrock', () => {
   afterEach(() => {
@@ -68,18 +77,31 @@ describe('generateAgnosticAiInsights on Bedrock', () => {
     vi.stubEnv('AWS_SECRET_ACCESS_KEY', 'minioadminpass');
     vi.stubEnv('BEDROCK_AWS_ACCESS_KEY_ID', '');
     vi.stubEnv('BEDROCK_AWS_SECRET_ACCESS_KEY', '');
-    expect(await run()).toBeNull();
+    await expect(run()).rejects.toMatchObject({ reason: 'provider_usage_unresolved' });
     expect(clientConfigs[0].credentials).toBeTypeOf('function');
   });
 });
 
 describe('generateAgnosticAiInsights on OpenAI', () => {
   it('opts out of OpenAI-side storage', async () => {
-    openAiCreate.mockResolvedValue({ choices: [{ message: { content: 'insight' } }] });
+    openAiCreate.mockResolvedValue({
+      model: 'gpt-4o',
+      choices: [{ message: { content: 'insight' } }],
+      usage: { prompt_tokens: 10, completion_tokens: 3 },
+    });
 
-    expect(await generateAgnosticAiInsights({ logs: [], metrics: {} }, 'key', ModelBackend.OpenAI, 'gpt-4o')).toBe(
-      'insight'
-    );
-    expect(openAiCreate).toHaveBeenCalledWith(expect.objectContaining({ store: false }));
+    expect(
+      await generateAgnosticAiInsights(
+        { logs: [], metrics: {} },
+        'key',
+        ModelBackend.OpenAI,
+        'gpt-4o',
+        false,
+        insightsHarness(ModelBackend.OpenAI, 'gpt-4o').context
+      )
+    ).toBe('insight');
+    expect(openAiCreate).toHaveBeenCalledWith(expect.objectContaining({ store: false }), {
+      signal: expect.any(AbortSignal),
+    });
   });
 });

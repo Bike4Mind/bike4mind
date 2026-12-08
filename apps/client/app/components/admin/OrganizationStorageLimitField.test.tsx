@@ -11,6 +11,13 @@ vi.mock('@client/app/hooks/data/useOrgStorageUsage', () => ({
   useOrgStorageUsage: (orgId: string) => useOrgStorageUsage(orgId),
 }));
 
+const adminUser = vi.hoisted(() => ({
+  current: { id: 'admin-1', isAdmin: true, adminPermissions: [] as string[], roleAdminPermissions: [] as string[] },
+}));
+vi.mock('@client/app/contexts/UserContext', () => ({ useUser: () => ({ currentUser: adminUser.current }) }));
+const FULL_ADMIN = adminUser.current;
+const DELEGATE = { id: 'delegate-1', isAdmin: false, adminPermissions: ['orgs:manage'], roleAdminPermissions: [] };
+
 const appTheme = extendTheme({ ...getThemeConfig() });
 const Wrapper = ({ children }: { children: ReactNode }) => (
   <CssVarsProvider theme={appTheme}>{children}</CssVarsProvider>
@@ -38,6 +45,7 @@ describe('parseStorageLimitInput', () => {
 
 describe('OrganizationStorageLimitField', () => {
   beforeEach(() => {
+    adminUser.current = FULL_ADMIN;
     useOrgStorageUsage.mockReset();
     useOrgStorageUsage.mockReturnValue({ data: { usedBytes: 2_500_000, limitBytes: 10_000_000_000 }, isError: false });
   });
@@ -64,5 +72,14 @@ describe('OrganizationStorageLimitField', () => {
     render(<OrganizationStorageLimitField orgId="org1" value="-3" onChange={vi.fn()} />, { wrapper: Wrapper });
 
     expect(screen.getByTestId('admin-org-storage-usage').textContent).toContain('Enter a number of MB from 0 to');
+  });
+
+  it('does not fetch usage and disables the input for a delegate who is not a full admin', () => {
+    adminUser.current = DELEGATE;
+    render(<OrganizationStorageLimitField orgId="org1" value="" onChange={vi.fn()} />, { wrapper: Wrapper });
+
+    expect(useOrgStorageUsage).toHaveBeenCalledWith(null);
+    expect(screen.getByTestId('admin-org-storage-limit-input')).toBeDisabled();
+    expect(screen.getByTestId('admin-org-storage-usage').textContent).toContain('Usage unavailable');
   });
 });

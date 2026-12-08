@@ -89,6 +89,7 @@ const Register: React.FC = () => {
   const [createError, setCreateError] = React.useState<string | null>(null);
   const [serverUsernameError, setServerUsernameError] = React.useState<string | null>(null);
   const [serverEmailError, setServerEmailError] = React.useState<string | null>(null);
+  const [serverInviteError, setServerInviteError] = React.useState<string | null>(null);
   const [currentStep, setCurrentStep] = useState<RegisterStep>('form');
   const [otcCode, setOtcCode] = useState('');
   const [pendingToken, setPendingToken] = useState<string | null>(null);
@@ -236,6 +237,7 @@ const Register: React.FC = () => {
     setCreateError(null);
     setServerUsernameError(null);
     setServerEmailError(null);
+    setServerInviteError(null);
 
     try {
       const result = await sendOTC({ email: data.email, ...botFields });
@@ -360,6 +362,16 @@ const Register: React.FC = () => {
       const reissuedToken = (error as { pendingToken?: string })?.pendingToken;
       if (reissuedToken) {
         setPendingToken(reissuedToken);
+      }
+      // The invite code is only checked at account creation, so a refusal returns to the form where
+      // the invite field is, as Back would; Continue then sends a fresh code.
+      if ((error as { field?: string })?.field === 'inviteCode') {
+        dismissOtcCodeSentToast();
+        setServerInviteError(errorMessage);
+        setCurrentStep('form');
+        setOtcCode('');
+        setPendingToken(null);
+        return;
       }
       toast.error(errorMessage);
     }
@@ -663,18 +675,36 @@ const Register: React.FC = () => {
                       </FormControl>
                     </Stack>
 
-                    <FormControl size="sm" required={registrationClosed} sx={{ mt: '16px' }}>
+                    <FormControl
+                      size="sm"
+                      required={registrationClosed}
+                      error={!!serverInviteError}
+                      sx={{ mt: '16px' }}
+                    >
                       <FormLabel htmlFor="register-invite-code">
                         {registrationClosed ? t('auth.inviteCodeLabel') : t('auth.inviteCodeOptionalLabel')}
                       </FormLabel>
                       <Input
                         data-testid="register-invite-input"
-                        slotProps={{ input: { id: 'register-invite-code' } }}
+                        slotProps={{
+                          input: {
+                            id: 'register-invite-code',
+                            'aria-invalid': !!serverInviteError,
+                          },
+                        }}
                         value={inviteCode}
-                        onChange={e => setInviteCode(e.target.value)}
+                        onChange={e => {
+                          setInviteCode(e.target.value);
+                          setServerInviteError(null);
+                        }}
                         sx={inputStyles}
                       />
-                      {!registrationClosed && (
+                      {serverInviteError && (
+                        <FormHelperText data-testid="register-invite-error" role="alert" sx={{ mt: '6px' }}>
+                          {serverInviteError}
+                        </FormHelperText>
+                      )}
+                      {!registrationClosed && !serverInviteError && (
                         <FormHelperText
                           data-testid="register-invite-optional-hint"
                           sx={{ mt: '6px', color: 'text.tertiary' }}
@@ -814,6 +844,7 @@ const Register: React.FC = () => {
                         capped={rateLimit.capped}
                         testId="register-rate-limit-alert"
                       />
+                      <ErrorAlert error={createError} onClose={() => setCreateError(null)} />
                     </FormControl>
 
                     <Box
@@ -823,6 +854,8 @@ const Register: React.FC = () => {
                       <Typography sx={{ color: 'text.tertiary', fontSize: '14px' }}>
                         {t('auth.haveAccount')}{' '}
                         <Link
+                          component="button"
+                          type="button"
                           className="register-login-link"
                           data-testid="register-login-btn"
                           color="primary"
@@ -910,8 +943,11 @@ const Register: React.FC = () => {
 
               <Box sx={{ display: 'flex', justifyContent: 'center', mt: '20px', gap: 2 }}>
                 <Link
+                  component="button"
+                  type="button"
                   className="resend-code-link"
                   data-testid="register-resend-btn"
+                  aria-disabled={resendBlockedSeconds > 0}
                   color="primary"
                   onClick={handleResendCode}
                   sx={{
@@ -937,7 +973,10 @@ const Register: React.FC = () => {
 
               <Box sx={{ display: 'flex', justifyContent: 'center', mt: '12px' }}>
                 <Link
+                  component="button"
+                  type="button"
                   className="back-to-form-link"
+                  data-testid="register-back-btn"
                   onClick={() => {
                     setCurrentStep('form');
                     setOtcCode('');
@@ -958,25 +997,6 @@ const Register: React.FC = () => {
             </form>
           )}
         </Container>
-
-        <ErrorAlert
-          className="register-global-error"
-          error={createError}
-          onClose={() => setCreateError(null)}
-          sx={{
-            position: 'fixed',
-            bottom: '16px',
-            left: '50%',
-            transform: 'translateX(-50%)',
-            width: 'calc(100% - 32px)',
-            maxWidth: '420px',
-            zIndex: 1300,
-            my: 0,
-            p: '8px 4px 8px 12px',
-            alignItems: 'center',
-            boxShadow: 'md',
-          }}
-        />
       </Box>
 
       {/* MFA Modal — only reachable when the verify call resolved to a login of an

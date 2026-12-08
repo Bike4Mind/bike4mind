@@ -41,7 +41,8 @@ export function withDirectedSessionTools(enabledTools: string[], input: Directed
 export async function loadDirectorBriefing(
   input: DirectedSessionInput,
   compositions:
-    { get(id: string): Promise<Pick<StudioCompositionContent, 'template' | 'brief' | 'timeline'>> } | undefined,
+    | { get(id: string): Promise<Pick<StudioCompositionContent, 'template' | 'brief' | 'timeline' | 'directorSteps'>> }
+    | undefined,
   logger: { warn(message: string, meta?: Record<string, unknown>): void }
 ): Promise<StudioDirectorBriefing | undefined> {
   const compositionId = directedCompositionId(input);
