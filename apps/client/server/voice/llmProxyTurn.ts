@@ -19,7 +19,6 @@ import {
   currentTurnUserMessage,
   diffAccumulated,
   extractSystemPrompt,
-  scheduleInitialBuffer,
   openAiSseChunk,
   openAiSseDone,
   stripSpokenThinking,
@@ -395,14 +394,6 @@ export async function handleVoiceLlmProxyTurn({ body: rawBody, res, logger, requ
   const chunkId = `chatcmpl-v2-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
   const created = Math.floor(Date.now() / 1000);
 
-  // A filler ("One moment... ") only when the reply is slow to start, so ElevenLabs has something to
-  // say. Out-of-band: it does not advance `sent`, so the reply diff stays clean.
-  const cancelInitialBuffer = scheduleInitialBuffer(phrase => {
-    if (res.writableEnded || res.destroyed) return;
-    timer.mark('fillerSent');
-    res.write(openAiSseChunk({ id: chunkId, model, created, contentDelta: phrase }));
-  });
-
   // Relay streamed reply updates as OpenAI SSE token deltas. ChatCompletionProcess
   // hands us the full accumulated reply each tick; we strip any <think> reasoning
   // (never spoken), diff against what we've already written, and emit only the new
@@ -414,7 +405,6 @@ export async function handleVoiceLlmProxyTurn({ body: rawBody, res, logger, requ
     const visible = stripSpokenThinking(fullReply);
     const delta = diffAccumulated(sent, visible);
     if (delta) {
-      cancelInitialBuffer();
       timer.mark('firstText');
       res.write(openAiSseChunk({ id: chunkId, model, created, contentDelta: delta }));
     }
@@ -431,7 +421,6 @@ export async function handleVoiceLlmProxyTurn({ body: rawBody, res, logger, requ
   let settled = false;
   let outcome: 'ok' | 'aborted' | 'error' = 'ok';
   res.on('close', () => {
-    cancelInitialBuffer();
     if (settled || !questId) return;
     logger.warn(
       { sessionId: sessionCtx.sessionId, questId },
@@ -529,7 +518,6 @@ export async function handleVoiceLlmProxyTurn({ body: rawBody, res, logger, requ
     // The turn finished on its own - a subsequent connection 'close' is the normal
     // end of the stream, not a client abort, so the disconnect handler must no-op.
     settled = true;
-    cancelInitialBuffer();
     timer.mark('done');
     if (superseded.length > 0) {
       await removeSupersededTurns(sessionCtx, superseded, logger);

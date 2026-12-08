@@ -8,7 +8,6 @@ export type TurnStage =
   | 'questCreated'
   | 'modelRequested'
   | 'firstModelChunk'
-  | 'fillerSent'
   | 'firstText'
   | 'done';
 

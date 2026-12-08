@@ -1,6 +1,6 @@
 // Measures what the caller hears: the gap between the last moment they were speaking and the
-// agent's audio starting. It includes any spoken filler, so it is the perceived latency, not the
-// time to the model's real answer (the LLM proxy's "turn timings" log line covers that).
+// agent's audio starting: the perceived latency. The LLM proxy's "turn timings" log line splits
+// the server's share of it into stages.
 // Marks are wall clock, so a turn lines up with the LLM proxy's arrivedAt and splits there.
 
 const SPEECH_VAD_THRESHOLD = 0.5;

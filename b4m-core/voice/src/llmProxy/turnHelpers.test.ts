@@ -1,13 +1,5 @@
-import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
-import {
-  stripSpokenThinking,
-  currentTurnUserMessage,
-  extractSystemPrompt,
-  scheduleInitialBuffer,
-  INITIAL_BUFFER_DELAY_MS,
-  pickInitialBufferPhrase,
-  INITIAL_BUFFER_PHRASES,
-} from './turnHelpers';
+import { describe, it, expect } from 'vitest';
+import { stripSpokenThinking, currentTurnUserMessage, extractSystemPrompt } from './turnHelpers';
 import type { OpenAIChatRequest } from './translator';
 
 type Messages = OpenAIChatRequest['messages'];
@@ -58,49 +50,5 @@ describe('extractSystemPrompt', () => {
 
   it('returns empty string when there is no system message', () => {
     expect(extractSystemPrompt([{ role: 'user', content: 'hi' }])).toBe('');
-  });
-});
-
-describe('pickInitialBufferPhrase', () => {
-  it('always returns one of the configured phrases', () => {
-    for (let i = 0; i < 30; i++) {
-      expect(INITIAL_BUFFER_PHRASES).toContain(pickInitialBufferPhrase());
-    }
-  });
-
-  it('every phrase ends with the "... " ElevenLabs buffer-words format requires', () => {
-    for (const phrase of INITIAL_BUFFER_PHRASES) {
-      expect(phrase.endsWith('... ')).toBe(true);
-    }
-  });
-});
-
-describe('scheduleInitialBuffer', () => {
-  beforeEach(() => vi.useFakeTimers());
-  afterEach(() => vi.useRealTimers());
-
-  it('speaks a filler when no reply text went out within the delay', () => {
-    const emit = vi.fn();
-    scheduleInitialBuffer(emit, 1500, 'One moment... ');
-    vi.advanceTimersByTime(1499);
-    expect(emit).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(1);
-    expect(emit).toHaveBeenCalledWith('One moment... ');
-  });
-
-  it('stays silent once cancelled by the first reply chunk', () => {
-    const emit = vi.fn();
-    const cancel = scheduleInitialBuffer(emit, 1500);
-    vi.advanceTimersByTime(800);
-    cancel();
-    vi.advanceTimersByTime(5000);
-    expect(emit).not.toHaveBeenCalled();
-  });
-
-  it('defaults to a configured phrase after the default delay', () => {
-    const emit = vi.fn();
-    scheduleInitialBuffer(emit);
-    vi.advanceTimersByTime(INITIAL_BUFFER_DELAY_MS);
-    expect(INITIAL_BUFFER_PHRASES).toContain(emit.mock.calls[0][0]);
   });
 });

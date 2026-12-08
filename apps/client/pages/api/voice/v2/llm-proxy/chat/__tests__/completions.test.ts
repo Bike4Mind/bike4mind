@@ -48,7 +48,6 @@ const {
   processState: {
     terminalError: undefined as Error | undefined,
     options: undefined as unknown,
-    emitFiller: undefined as ((phrase: string) => void) | undefined,
   },
 }));
 
@@ -145,10 +144,6 @@ vi.mock('@bike4mind/voice', () => ({
   currentTurnUserMessage: (...args: unknown[]) => mockCurrentTurnUserMessage(...args),
   diffAccumulated: (sent: string, visible: string) => visible.slice(sent.length),
   extractSystemPrompt: () => '',
-  scheduleInitialBuffer: (emit: (phrase: string) => void) => {
-    processState.emitFiller = emit;
-    return () => {};
-  },
   openAiSseChunk: (...args: unknown[]) => {
     mockSseChunk(...args);
     return 'chunk';
@@ -211,7 +206,6 @@ function primeSuccessfulTurn() {
   mockInvoke.mockResolvedValue({ id: 'quest-1', replies: [], reply: '' });
   mockProcess.mockResolvedValue(undefined);
   processState.terminalError = undefined;
-  processState.emitFiller = undefined;
 }
 
 describe('POST /api/voice/v2/llm-proxy/chat/completions - deniedTools', () => {
@@ -940,22 +934,5 @@ describe('POST /api/voice/v2/llm-proxy/chat/completions - turn timings', () => {
       }),
       '[voice-v2/llm-proxy] turn timings'
     );
-  });
-
-  it('times the filler only when it was written to the stream', async () => {
-    mockProcess.mockImplementation(async () => {
-      processState.emitFiller?.('One moment... ');
-    });
-    const sent = makeReq();
-    await handler(sent as never, makeRes() as never);
-
-    const closed = makeReq();
-    const closedRes = { ...makeRes(), writableEnded: true };
-    await handler(closed as never, closedRes as never);
-
-    const timingsOf = (req: ReturnType<typeof makeReq>) =>
-      req.logger.info.mock.calls.find(call => call[1] === '[voice-v2/llm-proxy] turn timings')?.[0].timings;
-    expect(timingsOf(sent)).toHaveProperty('fillerSent');
-    expect(timingsOf(closed)).not.toHaveProperty('fillerSent');
   });
 });
