@@ -95,7 +95,7 @@ Attach knowledge files to your project for shared reference.
 
 **Upload New Files:**
 1. Go to the **Project Files** tab
-2. Drag and drop files onto the drop zone, or click **Upload Files**
+2. Drag files onto the file list, or click **Upload Files**
 3. Files are processed and added to the project
 
 **Add Existing Files:**
@@ -108,7 +108,7 @@ Attach knowledge files to your project for shared reference.
 - **View** - Click the eye icon on a file to see its contents
 - **Remove from project** - Open the file's **More** menu (three dots) and choose **Remove from project** (doesn't delete the file)
 - **Search** - Type in the **Search files** box to find files by name
-- **Sort** - Use the sort buttons to order files by name or upload date
+- **Sort** - Use the sort buttons to order files by name or by date (most recently updated first, or oldest first)
 
 ---
 
@@ -120,16 +120,18 @@ Share projects with team members for collaborative work.
 
 1. Go to the **Members** tab
 2. Click **Add Members**
-3. Enter your teammate's full email address, then select them, or choose the "Invite ... by email" option if they aren't on Bike4Mind yet
-4. Click **Add N member(s)** to send the invitations
+3. Enter your teammate's full email address
+4. Then either:
+   - Select the matching users and click **Add N member(s)** to send the invitations, or
+   - If no one on Bike4Mind matches, click the **Invite ... by email** option (it shows the address you typed). The invitation is sent right away; there is no separate Add step
 
 Invited users receive a notification and can accept to join the project.
 
 ### Managing Members
 
-- **Members list** - The tab lists active members and pending invitations
-- **Revoke access** - Open a member's **More** menu (three dots) and choose **Revoke access**
-- **Remove invite** - For a pending invitation, open its **More** menu and choose **Remove invite**
+- **Members list** - The tab lists active members. The project owner also sees pending invitations
+- **Revoke access** (project owner only) - Open a member's **More** menu (three dots) and choose **Revoke access**
+- **Remove invite** (project owner only) - For a pending invitation, open its **More** menu and choose **Remove invite**
 - **Leave Project** - Remove yourself from a shared project
 
 ### What Members Can Do
