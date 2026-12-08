@@ -143,9 +143,10 @@ export const cancelAgentExecutionContract = defineEndpoint({
     'permission, a subagent or DAG children) is `aborted` at once and returned with `200`. A run ' +
     'whose executor is mid-iteration stops at its next iteration boundary: that returns `202` with ' +
     'the current status, and the caller polls `GET /api/v1/agent-executions/{id}` until `status` ' +
-    'is `aborted`. A run that already finished (`completed`, `failed` or `aborted`) is returned ' +
-    'unchanged with `200`, so repeating a cancel is safe. Only the user who started the run may ' +
-    'cancel it.',
+    'is terminal (`completed`, `failed` or `aborted`): a run may finish its last iteration before it ' +
+    'stops. A run that already finished is returned unchanged with `200`; only its background ' +
+    'children still running are stopped, so repeating a cancel is safe. Only the user who started ' +
+    'the run may cancel it.',
   tags: ['AI'],
   auth: 'apiKeyOrJwt',
   scopes: [ApiKeyScope.AI_CHAT, ApiKeyScope.AI_GENERATE],
@@ -159,7 +160,7 @@ export const cancelAgentExecutionContract = defineEndpoint({
     202: {
       description:
         'Stop requested; the run is finishing its current iteration. Poll `GET /api/v1/agent-executions/{id}` ' +
-        'until `status` is `aborted`.',
+        'until `status` is terminal (`completed`, `failed` or `aborted`).',
       schema: AgentExecutionStatusResponseSchema,
     },
     403: {
