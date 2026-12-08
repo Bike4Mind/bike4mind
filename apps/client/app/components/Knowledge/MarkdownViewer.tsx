@@ -3,6 +3,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import { remarkGfmNoSingleTilde, promoteInlineLatexDollars, unescapedDelimiter } from '@client/app/utils/remarkPlugins';
 import remarkMath from 'remark-math';
+import remarkBreaks from 'remark-breaks';
 import rehypeKatex from 'rehype-katex';
 import { Box, Typography, IconButton, Tooltip } from '@mui/joy';
 import ContentCopy from '@mui/icons-material/ContentCopy';
@@ -32,6 +33,11 @@ interface Props {
    * and a loose key rule would delete that middle paragraph.
    */
   stripFrontmatter?: boolean;
+  /**
+   * Render a single newline as a line break. For text extracted from a PDF, DOCX or HTML file,
+   * where the source's line breaks carry meaning that markdown would otherwise collapse.
+   */
+  preserveLineBreaks?: boolean;
 }
 
 /** Marks a block the citation covers. The scroll target is simply the first one in DOM order. */
@@ -137,6 +143,7 @@ const MarkdownViewer: React.FC<Props> = ({
   citedPassage,
   // Aliased because the prop name would otherwise shadow the imported `stripFrontmatter` function.
   stripFrontmatter: shouldStripFrontmatter = false,
+  preserveLineBreaks = false,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -265,7 +272,11 @@ const MarkdownViewer: React.FC<Props> = ({
         />
       )}
       <ReactMarkdown
-        remarkPlugins={[remarkGfmNoSingleTilde, [remarkMath, { singleDollarTextMath: false }]]}
+        remarkPlugins={
+          preserveLineBreaks
+            ? [remarkGfmNoSingleTilde, [remarkMath, { singleDollarTextMath: false }], remarkBreaks]
+            : [remarkGfmNoSingleTilde, [remarkMath, { singleDollarTextMath: false }]]
+        }
         rehypePlugins={[rehypeKatex]}
         components={{
           code({ node, className, children, ref, ...props }) {
