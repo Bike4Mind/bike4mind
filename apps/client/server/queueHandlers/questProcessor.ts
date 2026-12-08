@@ -40,6 +40,7 @@ import {
 import { userApiKeyRepository } from '@bike4mind/database/auth';
 import { newAccountSpendCapAdaptersWithAlert } from '@bike4mind/server-utils/billing/newAccountSpendCapWithAlert';
 import { recordUserLimitEvent } from '@bike4mind/server-utils/billing/userLimitEvents';
+import { createAdminAssistantBudget } from '@bike4mind/server-utils/admin/ai/adminAssistantBudget';
 import { lakeWriteToolDb } from '@bike4mind/server-utils/dataLakes/lakeWriteToolDb';
 import { NotFoundError } from '@bike4mind/utils';
 import { Logger } from '@bike4mind/observability';
@@ -197,6 +198,8 @@ export const getStaticOptions = () => {
     slackWebhookUrl: Config.SLACK_WEBHOOK_URL,
     abilityGetter: defineAbilitiesFor,
     workspaceDeniedTools: premiumWorkspaceDeniedTools,
+    // Shared with getDefaultChatCompletionOptions: the admin panel's chat can reach either path.
+    adminAssistantBudget: createAdminAssistantBudget(new Logger({ metadata: { component: 'adminAssistantBudget' } })),
     workspaceSessionSettings: premiumWorkspaceSessionSettings,
     coreTutorialTurns,
     getScopeFilter: (user: IUserDocument, permission: Permission, modelName: string) =>

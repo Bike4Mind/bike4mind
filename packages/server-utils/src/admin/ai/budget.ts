@@ -1,4 +1,4 @@
-import type { AdminAiFeature } from '@bike4mind/common';
+import type { AdminAiSpendFeature } from '@bike4mind/common';
 import { cacheRepository } from '@bike4mind/database';
 import type { Logger } from '@bike4mind/observability';
 import { hasReportedUsage, type CompletionMeter } from '@bike4mind/services/billing/completionMeter';
@@ -6,11 +6,12 @@ import { resolvePlatformDecisionProviderKey } from '../../decisions/providers';
 import { completionCeilingUsd, completionUsd } from '../../billing/meterPlatformCompletion';
 import type { DecisionAccounting } from '../../decisions/executeDecision';
 import { toMicroUsd } from '../../decisions/platformDecision';
-import { AdminAiSkip } from './adminAiSkip';
+import { AdminAiSkip, type AdminAiBudgetLimit } from './adminAiSkip';
 
 /**
  * Platform spend for admin AI: a global cap per UTC calendar month shared by every feature, plus a
- * per-feature call cap and USD budget per fixed 24h window. Each call reserves its worst-case cost
+ * per-feature call cap and USD budget per fixed 24h window, and optionally a USD budget per actor (one
+ * admin) per fixed 24h window within the feature. Each call reserves its worst-case cost
  * first and settles to the actual cost after. A zero cap or budget refuses every call, free models
  * included (same rule as platformDecisionAccounting in packages/server-utils/src/decisions/platformDecision.ts).
  *
@@ -18,7 +19,13 @@ import { AdminAiSkip } from './adminAiSkip';
  * would abort it. Every cache write below opts out of an ambient session explicitly.
  */
 
-export type AdminAiSpendLimits = { monthlyCapUsd: number; dailyBudgetUsd: number; maxCallsPerDay: number };
+export type AdminAiSpendLimits = {
+  monthlyCapUsd: number;
+  dailyBudgetUsd: number;
+  maxCallsPerDay: number;
+  /** Required with an actor: that actor's own daily USD budget within the feature. */
+  perActorDailyUsd?: number;
+};
 
 export type AdminAiReservation = {
   /** Charges `actualUsd` (clamped to the hold) and releases the rest. */
@@ -42,8 +49,12 @@ export const adminAiMonthKey = (now: Date) =>
 export const adminAiMonthWindowMs = (now: Date) =>
   Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1) - now.getTime() + HOUR_MS;
 
-const callsKey = (feature: AdminAiFeature) => `adminAi:${feature}:calls`;
-const dailySpendKey = (feature: AdminAiFeature) => `adminAi:${feature}:spendMicroUsd`;
+const callsKey = (feature: AdminAiSpendFeature) => `adminAi:${feature}:calls`;
+const dailySpendKey = (feature: AdminAiSpendFeature) => `adminAi:${feature}:spendMicroUsd`;
+const actorSpendKey = (feature: AdminAiSpendFeature, actorId: string) =>
+  `adminAi:${feature}:actor:${actorId}:spendMicroUsd`;
+/** The UTC month boundary the monthly window's key rolls over at. */
+const nextMonthStart = (now: Date) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
 const monthlySpendKey = (now: Date) => `adminAi:global:spendMicroUsd:${adminAiMonthKey(now)}`;
 
 type Grant = { key: string; amount: number; expiresAt: Date };
@@ -54,58 +65,82 @@ const release = (grants: Grant[]) =>
     grants.map(g => cacheRepository.releaseFromFixedWindow(g.key, g.amount, g.expiresAt, OUTSIDE_TXN))
   );
 
-/** Reserves one call and `maxCostUsd` against every window, or throws AdminAiSkip with nothing held. */
+/**
+ * Reserves one call and `maxCostUsd` against every window, or throws AdminAiSkip with nothing held. With
+ * `actorId`, the actor's own daily window is reserved too. A refusal names the window that refused and,
+ * for a positive limit, when that window resets.
+ */
 export async function reserveAdminAiSpend({
   feature,
   maxCostUsd,
   limits,
+  actorId,
   now = new Date(),
 }: {
-  feature: AdminAiFeature;
+  feature: AdminAiSpendFeature;
   maxCostUsd: number;
   limits: AdminAiSpendLimits;
+  actorId?: string;
   now?: Date;
 }): Promise<AdminAiReservation> {
-  if (!(limits.monthlyCapUsd > 0) || !(limits.dailyBudgetUsd > 0)) throw new AdminAiSkip('budget');
-  if (!(limits.maxCallsPerDay > 0)) throw new AdminAiSkip('call_cap');
-  const spent = await readAdminAiSpend(feature, now);
-  if (spent.spentThisMonthUsd >= limits.monthlyCapUsd || spent.spentTodayUsd >= limits.dailyBudgetUsd) {
-    throw new AdminAiSkip('budget');
-  }
+  const refuse = (limit: AdminAiBudgetLimit, resetsAt?: Date): never => {
+    throw new AdminAiSkip(limit === 'feature_calls' ? 'call_cap' : 'budget', { limit, resetsAt });
+  };
+  const actorDailyMicroUsd = toMicroUsd(limits.perActorDailyUsd ?? 0);
+  if (!(limits.monthlyCapUsd > 0)) refuse('monthly');
+  if (!(limits.dailyBudgetUsd > 0)) refuse('feature_daily');
+  if (!(limits.maxCallsPerDay > 0)) refuse('feature_calls');
+  if (actorId !== undefined && !(actorDailyMicroUsd > 0)) refuse('actor_daily');
+  const spent = await readAdminAiSpendWindows(feature, now, actorId);
+  if (spent.monthly.count >= toMicroUsd(limits.monthlyCapUsd)) refuse('monthly', nextMonthStart(now));
+  if (spent.daily.count >= toMicroUsd(limits.dailyBudgetUsd)) refuse('feature_daily', spent.daily.expiresAt);
+  if (spent.actor && spent.actor.count >= actorDailyMicroUsd) refuse('actor_daily', spent.actor.expiresAt);
 
   // A free request still needs an atomic claim below the spend cap; settlement releases this unit.
   const hold = Math.max(1, toMicroUsd(maxCostUsd));
+  const windows: { key: string; amount: number; limit: number; ttlMs: number; limitName: AdminAiBudgetLimit }[] = [
+    { key: callsKey(feature), amount: 1, limit: limits.maxCallsPerDay, ttlMs: DAY_MS, limitName: 'feature_calls' },
+    {
+      key: dailySpendKey(feature),
+      amount: hold,
+      limit: toMicroUsd(limits.dailyBudgetUsd),
+      ttlMs: DAY_MS,
+      limitName: 'feature_daily',
+    },
+    ...(actorId !== undefined
+      ? [
+          {
+            key: actorSpendKey(feature, actorId),
+            amount: hold,
+            limit: actorDailyMicroUsd,
+            ttlMs: DAY_MS,
+            limitName: 'actor_daily' as const,
+          },
+        ]
+      : []),
+    {
+      key: monthlySpendKey(now),
+      amount: hold,
+      limit: toMicroUsd(limits.monthlyCapUsd),
+      ttlMs: adminAiMonthWindowMs(now),
+      limitName: 'monthly',
+    },
+  ];
   const granted: Grant[] = [];
   try {
-    const calls = await cacheRepository.tryAddWithinLimitFixedWindow(
-      callsKey(feature),
-      1,
-      limits.maxCallsPerDay,
-      DAY_MS,
-      OUTSIDE_TXN
-    );
-    if (!calls.success) throw new AdminAiSkip('call_cap');
-    granted.push({ key: callsKey(feature), amount: 1, expiresAt: calls.expiresAt });
-
-    const daily = await cacheRepository.tryAddWithinLimitFixedWindow(
-      dailySpendKey(feature),
-      hold,
-      toMicroUsd(limits.dailyBudgetUsd),
-      DAY_MS,
-      OUTSIDE_TXN
-    );
-    if (!daily.success) throw new AdminAiSkip('budget');
-    granted.push({ key: dailySpendKey(feature), amount: hold, expiresAt: daily.expiresAt });
-
-    const monthly = await cacheRepository.tryAddWithinLimitFixedWindow(
-      monthlySpendKey(now),
-      hold,
-      toMicroUsd(limits.monthlyCapUsd),
-      adminAiMonthWindowMs(now),
-      OUTSIDE_TXN
-    );
-    if (!monthly.success) throw new AdminAiSkip('budget');
-    granted.push({ key: monthlySpendKey(now), amount: hold, expiresAt: monthly.expiresAt });
+    for (const window of windows) {
+      const claim = await cacheRepository.tryAddWithinLimitFixedWindow(
+        window.key,
+        window.amount,
+        window.limit,
+        window.ttlMs,
+        OUTSIDE_TXN
+      );
+      if (!claim.success) {
+        refuse(window.limitName, window.limitName === 'monthly' ? nextMonthStart(now) : claim.expiresAt);
+      }
+      granted.push({ key: window.key, amount: window.amount, expiresAt: claim.expiresAt });
+    }
   } catch (error) {
     await release(granted);
     throw error;
@@ -139,23 +174,37 @@ export async function reserveAdminAiSpend({
 
 export type AdminAiSpend = { callsToday: number; spentTodayUsd: number; spentThisMonthUsd: number };
 
-/** Current window totals for one feature and the shared month; spend includes open holds. */
-export async function readAdminAiSpend(feature: AdminAiFeature, now = new Date()): Promise<AdminAiSpend> {
-  const count = async (key: string) => {
-    const doc = await cacheRepository.findByKey(key);
-    const value = (doc?.result as { count?: unknown } | undefined)?.count;
-    return typeof value === 'number' ? value : 0;
-  };
-  const [calls, daily, monthly] = await Promise.all([
-    count(callsKey(feature)),
-    count(dailySpendKey(feature)),
-    count(monthlySpendKey(now)),
+type WindowState = { count: number; expiresAt?: Date };
+
+async function readWindow(key: string, now: Date): Promise<WindowState> {
+  const doc = await cacheRepository.findByKey(key);
+  if (!doc || (doc.expiresAt && doc.expiresAt.getTime() <= now.getTime())) return { count: 0 };
+  const value = (doc.result as { count?: unknown } | undefined)?.count;
+  return { count: typeof value === 'number' ? value : 0, expiresAt: doc.expiresAt ?? undefined };
+}
+
+async function readAdminAiSpendWindows(feature: AdminAiSpendFeature, now: Date, actorId?: string) {
+  const [calls, daily, monthly, actor] = await Promise.all([
+    readWindow(callsKey(feature), now),
+    readWindow(dailySpendKey(feature), now),
+    readWindow(monthlySpendKey(now), now),
+    actorId !== undefined ? readWindow(actorSpendKey(feature, actorId), now) : Promise.resolve(null),
   ]);
-  return { callsToday: calls, spentTodayUsd: fromMicroUsd(daily), spentThisMonthUsd: fromMicroUsd(monthly) };
+  return { calls, daily, monthly, actor };
+}
+
+/** Current window totals for one feature and the shared month; spend includes open holds. */
+export async function readAdminAiSpend(feature: AdminAiSpendFeature, now = new Date()): Promise<AdminAiSpend> {
+  const { calls, daily, monthly } = await readAdminAiSpendWindows(feature, now);
+  return {
+    callsToday: calls.count,
+    spentTodayUsd: fromMicroUsd(daily.count),
+    spentThisMonthUsd: fromMicroUsd(monthly.count),
+  };
 }
 
 type AdapterParams = {
-  feature: AdminAiFeature;
+  feature: AdminAiSpendFeature;
   limits: AdminAiSpendLimits;
   /** Receives each settled call's cost so the caller can record the total. */
   onCost?: (usd: number) => void;

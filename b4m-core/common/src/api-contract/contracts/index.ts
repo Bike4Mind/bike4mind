@@ -53,6 +53,14 @@ import {
   updateObligationContract,
 } from './obligations.contract';
 import { registerPushTokenContract, unregisterPushTokenContract } from './pushTokens.contract';
+import {
+  registerRemoteHostContract,
+  listRemoteHostsContract,
+  deleteRemoteHostContract,
+  createRelayTicketContract,
+  revokeRemoteDeviceContract,
+  listRevokedRemoteDevicesContract,
+} from './remoteHosts.contract';
 import { listHandoffDevicesContract, sendSessionHandoffContract } from './sessionHandoff.contract';
 import {
   listAssistantInstructionsContract,
@@ -327,6 +335,12 @@ export const CONTRACTS: readonly EndpointContract[] = [
   updateObligationContract,
   registerPushTokenContract,
   unregisterPushTokenContract,
+  registerRemoteHostContract,
+  listRemoteHostsContract,
+  deleteRemoteHostContract,
+  createRelayTicketContract,
+  revokeRemoteDeviceContract,
+  listRevokedRemoteDevicesContract,
   listHandoffDevicesContract,
   sendSessionHandoffContract,
   getCreditBalanceContract,

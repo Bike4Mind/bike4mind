@@ -45,6 +45,7 @@ import { detectionClearCaseDigestDeadLetter } from './detectionClearCaseDigestDe
 import './businessMetricAlerts';
 import './sideAppHealthAlerts';
 import './statusPage';
+import './statusBreakGlassOperators';
 import './imageModerationReviewSweep';
 import './adminMorningBrief';
 import './organizationRetention';
@@ -130,7 +131,15 @@ const dailyUserActivityReport = runsScheduledJobs
       // Expressions are in UTC+0. We want to run it every day at 00:00 CST.
       schedule: 'cron(0 5 * * ? *)',
       job: userActivityReportFunction.arn,
-      event: { reportType: 'daily' },
+      transform: {
+        target: args => {
+          args.input = undefined;
+          args.inputTransformer = {
+            inputPaths: { eventId: '$.id', scheduledAt: '$.time' },
+            inputTemplate: '{"reportType":"daily","eventId":<eventId>,"scheduledAt":<scheduledAt>}',
+          };
+        },
+      },
       enabled: $app.stage === 'production',
     })
   : undefined;
@@ -140,7 +149,15 @@ const weeklyUserActivityReport = runsScheduledJobs
   ? new sst.aws.Cron('weeklyUserActivityReport', {
       schedule: 'cron(0 5 ? * MON *)',
       job: userActivityReportFunction.arn,
-      event: { reportType: 'weekly' },
+      transform: {
+        target: args => {
+          args.input = undefined;
+          args.inputTransformer = {
+            inputPaths: { eventId: '$.id', scheduledAt: '$.time' },
+            inputTemplate: '{"reportType":"weekly","eventId":<eventId>,"scheduledAt":<scheduledAt>}',
+          };
+        },
+      },
       enabled: $app.stage === 'production',
     })
   : undefined;
@@ -929,8 +946,9 @@ const deepAgentWakeCron = runsScheduledJobs
   : undefined;
 
 // Data Lake Research Schedule - fires research configs whose cadence is due, skipping any lake whose
-// pending-proposal queue is at the config's review limit. 15 minutes is plenty for a daily-at-most
-// cadence; self-host drives the same tick from apps/workers/src/selfhost/main.ts.
+// pending-proposal queue is at the config's review limit. Runs every 15 minutes; cadences go down to
+// hourly, and a config blocked by a run in flight retries on the next tick. Self-host drives the
+// same tick from apps/workers/src/selfhost/main.ts.
 const dataLakeResearchScheduleCron = runsScheduledJobs
   ? new sst.aws.Cron('dataLakeResearchScheduleCron', {
       schedule: 'rate(15 minutes)',
@@ -1604,6 +1622,30 @@ const lakeConnectorOrphanReapCron = runsScheduledJobs
   : undefined;
 
 /**
+ * Data-Lake Placeholder Sweep
+ * Archives connector placeholder lakes (draft, placeholder name, no files, no binding or claim) that a
+ * connect started and nobody finished, once they have sat untouched for a week.
+ *
+ * Schedule: daily (a bounded batch; see MAX_ARCHIVES_PER_RUN in the handler)
+ * Enabled: production + dev
+ */
+const lakePlaceholderSweepCron = runsScheduledJobs
+  ? new sst.aws.Cron('lakePlaceholderSweep', {
+      schedule: 'rate(1 day)',
+      function: {
+        vpc: lambdaVpc,
+        handler: 'apps/workers/src/cron/lakePlaceholderSweep.handler',
+        runtime: 'nodejs24.x',
+        timeout: '5 minutes',
+        link: [...allSecrets],
+        environment: {
+          ...DEFAULT_LAMBDA_ENVIRONMENT,
+        },
+      },
+    })
+  : undefined;
+
+/**
  * system-help data-lake re-sync
  * Mirrors the public help corpus into the `system-help` lake - the corpus behind in-chat
  * `search_knowledge_base`. Previously this only ever ran when someone remembered to invoke
@@ -1812,6 +1854,7 @@ export {
   driveLakeResyncPollCron,
   githubLakeReconcileCron,
   lakeConnectorOrphanReapCron,
+  lakePlaceholderSweepCron,
   helpDatalakeIngestCron,
   lakeHealthSweepCron,
   lakeInconsistencySweepCron,

@@ -38,6 +38,7 @@
     "lint:md:fix": "markdownlint '**/*.md' '**/*.mdx' --ignore node_modules --fix",
     "lockfile:restore": "bash scripts/restore-tracked-lockfile.sh",
     "migrate": "pnpm --filter scripts migrate",
+    "status:tick": "pnpm --filter @bike4mind/scripts status:tick",
     "pre-push": "node scripts/verify-affected.mjs --tasks typecheck --no-lint --skip-if-verified",
     "prepare": "husky || true",
     "sst": "sst",
@@ -87,7 +88,7 @@
     "semver": "^7.8.5",
     "ts-morph": "^28.0.0",
     "turbo": "^2.10.13",
-    "typescript": "^5.9.3",
+    "typescript": "^6.0.3",
     "typescript-eslint": "^8.63.0",
     "vitest": "^4.1.12"
   },

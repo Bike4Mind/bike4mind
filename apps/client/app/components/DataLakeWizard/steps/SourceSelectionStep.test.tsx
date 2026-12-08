@@ -359,7 +359,20 @@ describe('SourceSelectionStep - lake name', () => {
     // MIN_DATA_LAKE_SLUG_LENGTH, which the component imports from @bike4mind/common. If that
     // ever resolved to undefined the sentence would read "at least  letters" and a presence-only
     // check would still pass, which is the one way this shared bound can break a user-facing string.
-    expect(screen.getByTestId(SLUG_ERROR)).toHaveTextContent('This name needs at least 2 letters or numbers');
+    expect(screen.getByTestId(SLUG_ERROR)).toHaveTextContent(
+      'This name needs at least 2 Latin letters (a-z) or digits for its URL slug'
+    );
+  });
+
+  it('names the Latin-letter rule for a name written only in another script', () => {
+    // Cyrillic "contracts": plenty of letters, none of them a-z, so the slug comes out empty.
+    setName('\u0414\u043e\u0433\u043e\u0432\u043e\u0440\u044b');
+
+    renderStep();
+
+    expect(screen.getByTestId(SLUG)).toHaveTextContent('...');
+    expect(screen.getByTestId(SLUG_ERROR)).toHaveTextContent('Latin letters (a-z) or digits');
+    expect(screen.getByTestId(SLUG_ERROR)).toHaveTextContent('Letters from other scripts');
   });
 
   it('stays silent for a name that yields a valid slug', () => {

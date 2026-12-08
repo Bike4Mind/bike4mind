@@ -25,6 +25,10 @@ vi.mock('./InviteCenter/Packages/GrantPackagesTab', () => ({
   ),
 }));
 
+vi.mock('./InviteCenter/Inviters/InvitersSection', () => ({
+  default: () => <div data-testid="inviters-section-stub" />,
+}));
+
 vi.mock('./InviteCenter/Partners/PartnerRulesSection', () => ({
   default: () => <div data-testid="partner-signup-rules-tab-stub" />,
 }));
@@ -150,6 +154,16 @@ describe('InviteCenterShell', () => {
     expect(screen.getByTestId('invite-center-section-packages')).toContainElement(tab);
     expect(tab).toHaveAttribute('data-embedded', 'true');
     expect(screen.queryByTestId('admin-empty-state')).not.toBeInTheDocument();
+  });
+
+  it('hosts the inviters table in the inviters section', () => {
+    routerMock.search = { inviteSection: 'inviters' };
+    renderShell();
+    expect(screen.getByTestId('invite-center-section-inviters')).toContainElement(
+      screen.getByTestId('inviters-section-stub')
+    );
+    fireEvent.click(screen.getByTestId('invite-center-sections-inviters-btn'));
+    expect(routerMock.navigate.mock.calls[0][0].search({})).toEqual({ inviteSection: 'inviters' });
   });
 
   it('hosts the bulk invite and codes body in the invites section', () => {

@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/server-utils",
-  "version": "0.0.31",
+  "version": "0.0.32",
   "private": true,
   "type": "module",
   "exports": {
@@ -80,7 +80,7 @@
     "mongodb-memory-server": "^11.3.0",
     "next-connect": "^0.13.0",
     "node-mocks-http": "^1.18.1",
-    "typescript": "^5.9.3",
+    "typescript": "^6.0.3",
     "vitest": "^4.1.12"
   }
 }

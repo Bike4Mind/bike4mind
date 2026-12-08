@@ -62,7 +62,7 @@ describe('origin verification wiring', () => {
       'event.request.headers["${ORIGIN_VERIFY_HEADER}"] = { value: "${originVerifySecret.result}" }'
     );
     expect(router).toMatch(
-      /viewerRequest: \{\s*injection: \$interpolate`\$\{usercontentGateInjection\}\$\{originVerifyInjection\}\$\{userFileMarkerInjection\}`/
+      /viewerRequest: \{\s*injection: \$interpolate`\$\{usercontentGateInjection\}\$\{statusRedirectEdgeInjection\}\$\{originVerifyInjection\}\$\{userFileMarkerInjection\}`/
     );
   });
 

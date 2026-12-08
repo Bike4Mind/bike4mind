@@ -725,6 +725,19 @@ The search query is free text, so it is trimmed, lowercased and capped at 64 cha
 
 Integration requests themselves ("request this integration") are product data, not telemetry. Signed-in users see only per-integration counts and their own requests. Requester identity (name, email, organization) is readable only by admins, through `/api/admin/integrations/demand/*`, and an account's requests are removed when the account is deleted.
 
+## Published page events
+
+A published page records aggregate counters on its own record, shown to its owner and to admins. Nothing about the visitor is stored with them: no account id, IP address, cookie or per-event row, and nothing goes to a third party. Link-preview crawlers are not counted. Events from the owner are not counted when the owner is signed in on the page in this browser; an owner who is not signed in counts like any other visitor. Views of a public bundle page are reported by the page itself through `/api/publish/event`, so a visitor whose browser does not run the page script (most bots) is not counted, and an owner signed in on the page in this browser is not counted. Other views are counted by the server when the page is served: a page that requires sign-in leaves the owner out, while a public reply or file page, a share link or an embed is counted before the visitor's sign-in is known, so the owner's own views count there.
+
+| Field            | Contents                                                                                     | Lifetime          |
+| ---------------- | -------------------------------------------------------------------------------------------- | ----------------- |
+| `viewCount`      | Page views                                                                                   | Life of the page  |
+| `saveImageCount` | `save_image` events the page's artifact reported                                             | Life of the page  |
+| `searchCount`    | `search` events the page's artifact reported                                                 | Life of the page  |
+| `searchTerms`    | Per-place counts of visitor-typed search text: `{ term, count }`                             | Life of the page  |
+
+The artifact reports an event through the page wrapper, which forwards it to `/api/publish/event`. Event names are fixed (`save_image`, `search`); anything else is dropped. A search term is visitor-typed place text, so it is trimmed, whitespace-collapsed, lowercased and capped at 60 characters, and a term with control characters is dropped. Terms are aggregated as a count per term, all-time, and capped at 100 distinct terms per page: past the cap a new term is not stored, though `searchCount` still grows. A page load forwards at most 20 events, and the same search repeated within 2 seconds is sent once.
+
 ## Bike4Mind Desktop activity to Fleet
 
 Bike4Mind Desktop can send aggregate activity to a team's Fleet. It sends nothing until two things are true: Fleet's installer has written `~/.claude/fleet/bike4mind-desktop.json` on the machine (mode 0600; Desktop ignores a copy other users can read), and the user has turned on "Share activity with Fleet" in Desktop's Profile. Turning the switch off deletes everything not yet sent. Desktop posts OTLP/HTTP JSON logs to the Fleet origin in that file, at `/v1/logs`, from the main process, with the team telemetry key the file holds. The key never reaches the renderer and is never logged.

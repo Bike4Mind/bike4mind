@@ -70,10 +70,20 @@ const EXPECTED: Record<string, Classification> = {
     onBalanceCapExceeded: ["'refuse'", "'refuse'"],
     why: 'admin-granted individual (via grantIndividualAdminSubscription) and team subscriptions',
   },
+  'apps/client/server/admin/creditGrants/selfCreditAdjustment.ts': {
+    balanceCap: ["'enforce'"],
+    onBalanceCapExceeded: ["'refuse'"],
+    why: 'approved admin credit grant over the immediate limit, including a held self-grant',
+  },
   'apps/client/server/subscriptions/grantIndividualAdminSubscription.ts': {
     balanceCap: ["'enforce'"],
     onBalanceCapExceeded: ['params.onBalanceCapExceeded'],
     why: 'admin-comped subscription credits; the admin route refuses, a partner rule clamps',
+  },
+  'apps/client/pages/api/admin/delegated-invites/apply-to-existing.ts': {
+    balanceCap: ["'enforce'"],
+    onBalanceCapExceeded: ["'refuse'"],
+    why: 'admin applies a grant package to an existing user, refused past the cap',
   },
   'apps/client/pages/api/organizations/[id]/index.ts': {
     balanceCap: ["'enforce'"],

@@ -8,6 +8,7 @@ import {
   StudioRenderJobListSchema,
   type StudioCompositionResponse,
   type StudioCompositionSummaryResponse,
+  type StudioCompositionTemplate,
   type StudioRenderJob,
   type StudioTimeline,
 } from '@bike4mind/common';
@@ -93,6 +94,24 @@ export class ProductionsClient {
         .composition;
     } catch (error) {
       throw toProductionsError(error, 'Opening the production', 'item');
+    }
+  }
+
+  async create(body: { title: string; template: StudioCompositionTemplate }): Promise<StudioCompositionResponse> {
+    try {
+      return ItemResponseSchema.parse(await this.api.post<unknown>(BASE, body, { timeout: TIMEOUT_MS.write }))
+        .composition;
+    } catch (error) {
+      throw toProductionsError(error, 'Creating the production', 'list');
+    }
+  }
+
+  /** 204 with no body; the Library files the production used are kept. */
+  async remove(id: string): Promise<void> {
+    try {
+      await this.api.delete<unknown>(itemPath(id), { timeout: TIMEOUT_MS.write });
+    } catch (error) {
+      throw toProductionsError(error, 'Deleting the production', 'item');
     }
   }
 

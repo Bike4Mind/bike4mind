@@ -26,7 +26,11 @@ vi.mock('@client/app/utils/groupsAPICalls', () => ({
   createStandardGroup: (...args: unknown[]) => createStandardGroup(...args),
 }));
 
-vi.mock('./GroupProjectSharing', () => ({ GroupProjectSharing: () => null }));
+const viewer = vi.hoisted(() => ({ current: { id: 'owner1', isAdmin: true } as Record<string, unknown> }));
+vi.mock('@client/app/contexts/UserContext', () => ({ useUser: () => ({ currentUser: viewer.current }) }));
+vi.mock('./GroupProjectSharing', () => ({
+  GroupProjectSharing: () => <div data-testid="group-project-sharing-stub" />,
+}));
 
 // `owner1` mirrors the real hook, which appends organization.userId to the member list even though
 // the owner is never a users[] row. Without it here the picker filter would be a no-op in tests.
@@ -98,6 +102,23 @@ describe('OrganizationGroups', () => {
     toastSuccess.mockReset();
     toastError.mockReset();
     createStandardGroup.mockReset().mockResolvedValue(undefined);
+  });
+
+  it('offers project sharing to a full admin but not to an orgs:manage delegate', async () => {
+    fetchOrganizationGroups.mockResolvedValue([
+      { id: 'g1', name: 'Sales', type: 'sales', organizationId: 'org1', memberIds: [], memberCount: 0 },
+    ]);
+    viewer.current = { id: 'owner1', isAdmin: true };
+    const first = renderGroups(org, false);
+    await waitFor(() => expect(screen.getByTestId('org-group-card-sales')).toBeInTheDocument());
+    expect(screen.getByTestId('group-project-sharing-stub')).toBeInTheDocument();
+    first.unmount();
+
+    viewer.current = { id: 'delegate', isAdmin: false, adminPermissions: ['orgs:manage'] };
+    renderGroups(org, false);
+    await waitFor(() => expect(screen.getByTestId('org-group-card-sales')).toBeInTheDocument());
+    expect(screen.queryByTestId('group-project-sharing-stub')).toBeNull();
+    viewer.current = { id: 'owner1', isAdmin: true };
   });
 
   it('renders group instances and resolves member ids to names', async () => {

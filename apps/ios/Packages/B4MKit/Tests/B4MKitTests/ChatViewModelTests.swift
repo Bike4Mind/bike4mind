@@ -87,7 +87,11 @@ final class ChatViewModelTests: XCTestCase {
     XCTAssertEqual(model.hapticTrigger?.haptic, .failed)
 
     await api.setSendResult(.success(ChatSendReceipt(questID: "quest-2", sessionID: "s1")))
+    let before = try XCTUnwrap(model.hapticTrigger?.sequence)
+    await model.retry(questID: "no-such-quest")
+    XCTAssertEqual(model.hapticTrigger?.sequence, before, "a retry its guard refuses does not tick")
     await model.retry(questID: failed.id)
+    XCTAssertEqual(model.hapticTrigger, HapticTrigger(haptic: .tap, sequence: before + 1))
 
     XCTAssertNil(model.sendFailure(forQuestID: failed.id))
     XCTAssertEqual(model.liveTurns.map(\.id), ["quest-2"])

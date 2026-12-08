@@ -31,10 +31,17 @@
     <string name="sessions_studio">Studio</string>
     <string name="sessions_artifacts">Artifacts</string>
     <string name="sessions_new_chat">New chat</string>
+    <string name="sessions_open_action">open chat</string>
     <string name="sessions_default_model">Default model: %1$s</string>
-    <string name="sessions_load_failed">Could not load chats</string>
+    <string name="sessions_load_failed">Couldn\'t load your chats</string>
+    <string name="sessions_load_failed_body">Check your connection and try again.</string>
+    <string name="sessions_load_failed_later_body">Something went wrong on our side. Try again in a moment.</string>
+    <string name="sessions_load_failed_rate_limited_body">Too many requests. Try again in a moment.</string>
     <string name="sessions_search_hint">Search chats</string>
     <string name="sessions_search_clear">Clear</string>
+    <string name="sessions_loading">Loading chats</string>
+    <string name="sessions_empty_title">No chats yet</string>
+    <string name="sessions_empty_body">Tap New chat to start a conversation.</string>
     <string name="sessions_no_matches">No chats match \"%1$s\"</string>
 
     <!-- Chat -->
@@ -47,6 +54,7 @@
     <string name="shortcut_quest_long">Start quest</string>
     <string name="chat_title">Chat</string>
     <string name="chat_title_new">New chat</string>
+    <string name="chat_pane_empty">Pick a chat, or start a new one.</string>
     <string name="chat_message_placeholder">Message</string>
     <string name="chat_send">Send</string>
     <string name="chat_refused">The message was refused (%1$s)</string>
@@ -334,6 +342,7 @@
     <string name="settings_notifications_intro">Choose what Bike4Mind tells you about. This applies to every device you\'re signed in on.</string>
     <string name="settings_notifications_off">Notifications are off for Bike4Mind on this device.</string>
     <string name="settings_notifications_open_system">Open notification settings</string>
+    <string name="settings_notifications_open_system_action">open notification settings</string>
     <string name="settings_busy_block_title">Brief after busy blocks</string>
     <string name="settings_busy_block_detail">Hold run updates while a calendar event marks you busy, then get one brief of what happened when it ends. Only event start and end times leave this device.</string>
     <string name="settings_busy_block_denied">Bike4Mind needs calendar access for this. Allow calendar access in system settings, then turn it on again.</string>
@@ -346,6 +355,8 @@
     <string name="settings_server">Server: %1$s</string>
     <string name="settings_sign_out">Sign out</string>
     <string name="settings_delete_account">Delete account</string>
+    <string name="settings_sign_out_action">sign out</string>
+    <string name="settings_delete_account_action">delete account</string>
     <string name="settings_delete_account_detail">Permanently deletes your account after a %1$d-day grace period.</string>
 
     <string name="category_agent_completed_title">Agent finished</string>

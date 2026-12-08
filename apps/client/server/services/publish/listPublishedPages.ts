@@ -1,3 +1,4 @@
+import { topSearchTerms } from '@bike4mind/common';
 import { PublishedArtifact } from '@bike4mind/database/models/content/PublishedArtifactModel';
 import { Project } from '@bike4mind/database/models/content/ProjectModel';
 // Sibling files, not the @server/services/publish barrel: the barrel reaches the annotations service,
@@ -174,6 +175,10 @@ export async function listPublishedPages(input: ListPublishedPagesInput): Promis
               publishedAt: 1,
               updatedAt: 1,
               viewCount: 1,
+              saveImageCount: 1,
+              searchCount: 1,
+              // Trimmed to topSearchTerms below. Only the owner's own listing and admins read it.
+              ...(mine || isAdmin ? { searchTerms: 1 } : {}),
               ownerId: 1,
               previousVersionMeta: 1,
               versionsCount: 1,
@@ -223,7 +228,8 @@ export async function listPublishedPages(input: ListPublishedPagesInput): Promis
 
   const rows = await Promise.all(
     ((result?.rows ?? []) as Array<Record<string, unknown>>).map(
-      async ({ replyTitleBody: body, thumbnailKey, ...row }) => {
+      async ({ replyTitleBody: body, thumbnailKey, searchTerms, ...rest }) => {
+        const row = searchTerms ? { ...rest, topSearchTerms: topSearchTerms(searchTerms) } : rest;
         const titled =
           typeof body === 'string' && typeof row.title === 'string'
             ? { ...row, title: displayReplyTitle(row.title, body) || row.title }

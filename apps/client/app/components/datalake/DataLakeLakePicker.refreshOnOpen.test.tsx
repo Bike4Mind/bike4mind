@@ -68,10 +68,10 @@ const respond = async (url: string) => {
 };
 
 /** The Explorer's wiring of the picker, cut down to the reads the picker shows. */
-function PickerHost() {
-  const lakes = useGetDataLakesWithRetrievability('sess-1');
-  const counts = useGetDataLakeTagCounts('datalakes');
-  const refresh = useRefreshLakePickerReads('sess-1', 'datalakes');
+function PickerHost({ scope }: { scope?: 'panel' }) {
+  const lakes = useGetDataLakesWithRetrievability('sess-1', true, scope);
+  const counts = useGetDataLakeTagCounts('datalakes', scope);
+  const refresh = useRefreshLakePickerReads('sess-1', 'datalakes', scope);
   return (
     <DataLakeLakePicker
       lakes={lakes.data}
@@ -89,14 +89,14 @@ function PickerHost() {
 
 const appTheme = extendTheme({ ...getThemeConfig() });
 
-const renderHost = () => {
+const renderHost = (scope?: 'panel') => {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const Wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={queryClient}>
       <CssVarsProvider theme={appTheme}>{children}</CssVarsProvider>
     </QueryClientProvider>
   );
-  return render(<PickerHost />, { wrapper: Wrapper });
+  return render(<PickerHost scope={scope} />, { wrapper: Wrapper });
 };
 
 const label = () => screen.getByTestId('datalake-lake-picker-label');
@@ -149,5 +149,22 @@ describe('DataLakeLakePicker - refresh on open', () => {
       expect(screen.getByTestId(`datalake-lake-picker-lake-${LAKE_ID}`)).toHaveTextContent('acme/docs')
     );
     expect(count()).toHaveTextContent('204 files');
+  });
+
+  it('refetches the panel-scoped list and tag counts on open', async () => {
+    renderHost('panel');
+    await waitFor(() => expect(label()).toHaveTextContent('New GitHub data lake'));
+    server.name = 'acme/docs';
+    server.fileCount = 204;
+
+    fireEvent.click(screen.getByTestId('datalake-lake-picker-btn'));
+
+    await waitFor(() => expect(label()).toHaveTextContent('acme/docs'));
+    expect(count()).toHaveTextContent('204 files');
+    const listReads = apiGet.mock.calls.filter(([url]) => url === '/api/data-lakes');
+    expect(listReads.length).toBeGreaterThan(1);
+    expect(listReads.every(([, config]) => config?.params?.scope === 'panel')).toBe(true);
+    const countReads = apiGet.mock.calls.filter(([url]) => url === '/api/data-lakes/tag-counts');
+    expect(countReads.every(([, config]) => config?.params?.scope === 'panel')).toBe(true);
   });
 });

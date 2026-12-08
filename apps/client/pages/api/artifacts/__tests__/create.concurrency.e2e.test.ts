@@ -112,41 +112,35 @@ describe('POST /api/artifacts concurrent creates with one id', () => {
     const id = 'artifact_html_landing-page_1733300000123_0';
     const body = { id, type: 'html', title: 'Landing page', content: '<html></html>', identifier: 'landing-page' };
 
-    const mainWriteReached = Promise.withResolvers<void>();
-    const releaseMainWrite = Promise.withResolvers<void>();
-    const createArtifact = artifactRepository.create.bind(artifactRepository);
-    vi.spyOn(artifactRepository, 'create').mockImplementationOnce(async input => {
-      mainWriteReached.resolve();
-      await releaseMainWrite.promise;
-      return createArtifact(input);
+    // Stop the winner after its content/version writes, before the main row exists.
+    // This forces the legitimate 409 loser path instead of depending on scheduler timing.
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const create = artifactRepository.create.bind(artifactRepository);
+    const gate = vi.spyOn(artifactRepository, 'create').mockImplementationOnce(async (...args) => {
+      entered.resolve();
+      await release.promise;
+      return create(...args);
     });
     const winner = postCreate(body);
     try {
-      // Content and version exist, but the artifact row is still pending: the loser must see 409.
-      await Promise.race([
-        mainWriteReached.promise,
-        winner.then(() => {
-          throw new Error('Creation completed without reaching the held main write');
-        }),
-      ]);
+      const finishedBeforeGate = (async () => {
+        const response = await winner;
+        throw new Error(`Winner finished with HTTP ${response._getStatusCode()} before reaching the create gate`);
+      })();
+      await Promise.race([entered.promise, finishedBeforeGate]);
       const loser = await postCreate(body);
       expect(loser._getStatusCode()).toBe(409);
-      releaseMainWrite.resolve();
-      const responses = [await winner, loser];
-
-      const statuses = responses.map(res => res._getStatusCode()).sort((a, b) => a - b);
-      // Exactly one creation succeeds; the other client sees the saved row or a concurrent-create conflict.
-      expect([
-        [200, 201],
-        [201, 409],
-      ]).toContainEqual(statuses);
-      expect(await Artifact.countDocuments({ id })).toBe(1);
-      expect(await ArtifactContent.countDocuments({ artifactId: id })).toBe(1);
-      expect(await ArtifactVersion.countDocuments({ artifactId: id })).toBe(1);
+      release.resolve();
+      expect((await winner)._getStatusCode()).toBe(201);
     } finally {
-      releaseMainWrite.resolve();
+      release.resolve();
       await Promise.allSettled([winner]);
+      gate.mockRestore();
     }
+    expect(await Artifact.countDocuments({ id })).toBe(1);
+    expect(await ArtifactContent.countDocuments({ artifactId: id })).toBe(1);
+    expect(await ArtifactVersion.countDocuments({ artifactId: id })).toBe(1);
   });
 
   it('answers a later repeat create by the same user with the saved row', async () => {

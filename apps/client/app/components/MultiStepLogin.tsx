@@ -988,6 +988,8 @@ const MultiStepLogin: React.FC<MultiStepLoginProps> = ({
                   sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mt: '20px', gap: 2 }}
                 >
                   <Link
+                    component="button"
+                    type="button"
                     className="back-to-email-link"
                     data-testid="login-back-btn"
                     onClick={handleBackToEmail}
@@ -1004,8 +1006,11 @@ const MultiStepLogin: React.FC<MultiStepLoginProps> = ({
                   </Link>
 
                   <Link
+                    component="button"
+                    type="button"
                     className="resend-code-link"
                     data-testid="login-resend-btn"
+                    aria-disabled={resendBlockedSeconds > 0}
                     color={resendBlockedSeconds > 0 ? 'neutral' : 'primary'}
                     onClick={handleResendCode}
                     sx={{
@@ -1152,6 +1157,8 @@ const MultiStepLogin: React.FC<MultiStepLoginProps> = ({
 
                 <Box sx={{ display: 'flex', justifyContent: 'center', mt: '12px' }}>
                   <Link
+                    component="button"
+                    type="button"
                     className="back-to-email-link"
                     data-testid="login-register-back-btn"
                     onClick={handleBackToEmail}
