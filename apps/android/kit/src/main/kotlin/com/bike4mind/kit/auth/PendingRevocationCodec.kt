@@ -2,6 +2,7 @@ package com.bike4mind.kit.auth
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 
 /** Rewrites undated pending revocations once before the existing age limit can inspect them. */
@@ -23,7 +24,11 @@ object PendingRevocationCodec {
         }
         val content = encoded
         val stored = json.decodeFromString<List<Stored>>(content)
-            .filter { it.baseUrl.isNotEmpty() && it.refreshToken.isNotEmpty() }
+            .also { records ->
+                if (records.any { it.baseUrl.isEmpty() || it.refreshToken.isEmpty() }) {
+                    throw SerializationException("Invalid pending revocation record")
+                }
+            }
         val values = stored.map { PendingRevocation(it.baseUrl, it.refreshToken, it.createdAt ?: nowMillis) }
         if (stored.any { it.createdAt == null }) {
             persist(json.encodeToString(values.map { Stored(it.baseUrl, it.refreshToken, it.createdAtMillis) }))

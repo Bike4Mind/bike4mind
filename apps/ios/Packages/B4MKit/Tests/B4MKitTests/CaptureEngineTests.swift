@@ -195,7 +195,7 @@ final class CaptureEngineTests: XCTestCase {
     let listed = await rig.engine.jobs()
     let calls = await rig.api.calls
     XCTAssertEqual(listed, [])
-    XCTAssertNil(try rig.store.load(id: queued.id))
+    XCTAssertEqual(try rig.store.load(id: queued.id), queued)
     XCTAssertEqual(calls, [])
     XCTAssertTrue(rig.uploader.started.isEmpty)
   }
@@ -263,7 +263,9 @@ final class CaptureEngineTests: XCTestCase {
     signedIn.withLock { $0 = otherOwner }
     await rig.engine.resume()
 
-    XCTAssertNil(try rig.store.load(id: job.id))
+    XCTAssertEqual(try rig.store.load(id: job.id)?.owner, alice)
+    let listed = await rig.engine.jobs()
+    XCTAssertTrue(listed.isEmpty)
     let calls = await rig.api.calls
     XCTAssertEqual(calls.count, 1)
     XCTAssertEqual(rig.uploader.started.count, 1)
@@ -344,7 +346,74 @@ final class CaptureEngineTests: XCTestCase {
     XCTAssertNotNil(try rig.store.load(id: queued.id))
   }
 
-  func testCapturesWithNoRecordedOwnerAreDroppedAtSignIn() async throws {
+  func testKnownOwnerCleanupPreservesForeignUnknownCorruptAndOrphanPayloads() throws {
+    let store = FileUploadJobStore(directory: temp.url)
+    let owned = UploadJob(
+      destination: lake, payload: .file(name: "a.bin", mimeType: "application/octet-stream", byteCount: 1), note: nil,
+      now: clock.now, owner: alice)
+    let foreign = UploadJob(
+      destination: lake, payload: .file(name: "b.bin", mimeType: "application/octet-stream", byteCount: 1), note: nil,
+      now: clock.now, owner: bob)
+    let unknown = UploadJob(
+      destination: lake, payload: .file(name: "old.bin", mimeType: "application/octet-stream", byteCount: 1), note: nil,
+      now: clock.now)
+    for job in [owned, foreign, unknown] { try store.save(job) }
+    let ownedPayload = try store.writePayload(Data([1]), jobID: owned.id, fileName: "a.bin")
+    let preserved = try [
+      store.writePayload(Data([2]), jobID: foreign.id, fileName: "b.bin"),
+      store.writePayload(Data([3]), jobID: unknown.id, fileName: "old.bin"),
+      store.writePayload(Data([4]), jobID: UUID(), fileName: "orphan.bin"),
+    ]
+    let corruptID = UUID()
+    let corrupt = temp.url.appending(path: "Capture/jobs/\(corruptID.uuidString).json")
+    let raw = Data("unreadable legacy job".utf8)
+    try raw.write(to: corrupt)
+    let corruptPayload = try store.writePayload(Data([5]), jobID: corruptID, fileName: "unknown.bin")
+    try store.removeForSessionEnd(owner: alice)
+    XCTAssertNil(try store.load(id: owned.id))
+    XCTAssertFalse(FileManager.default.fileExists(atPath: ownedPayload.path()))
+    XCTAssertEqual(try store.load(id: foreign.id), foreign)
+    XCTAssertEqual(try store.load(id: unknown.id), unknown)
+    XCTAssertEqual(try Data(contentsOf: corrupt), raw)
+    for (url, byte) in zip(preserved + [corruptPayload], [2, 3, 4, 5]) {
+      XCTAssertEqual(try Data(contentsOf: url), Data([UInt8(byte)]))
+    }
+    try store.removeForSessionEnd(owner: nil)
+    XCTAssertEqual(try store.load(id: foreign.id), foreign)
+    XCTAssertEqual(try store.load(id: unknown.id), unknown)
+    XCTAssertEqual(try Data(contentsOf: corrupt), raw)
+  }
+
+  func testSharedAdmissionNeverAdoptsOrDeletesUnknownAndForeignJobs() async throws {
+    let store = FileUploadJobStore(directory: temp.url)
+    let unknown = UploadJob(destination: lake, payload: .message("unassigned work"), note: nil, now: clock.now)
+    let foreign = UploadJob(
+      destination: lake, payload: .message("other account work"), note: nil, now: clock.now, owner: bob)
+    try store.save(unknown)
+    try store.save(foreign)
+    let tokens = InMemoryTokenStore()
+    let coordinator = try XCTUnwrap(SharedSessionCoordinator(tokenStore: tokens, baseURL: alice.baseURL))
+    let login = try coordinator.establish(token: "refresh-a", userID: alice.userID, replacing: nil)
+    let admission = try coordinator.admission(incarnation: login.record.incarnation)
+    let api = FakeCaptureAPI()
+    let uploader = FakeUploader()
+    let engine = CaptureEngine(
+      store: store, api: api, ownIdentifier: BackgroundSessionIdentifier.app, makeUploader: { _ in uploader },
+      currentAdmission: { admission }, makeAdmittedAPI: { _ in api })
+    await engine.resume()
+    let jobs = await engine.jobs(admission: admission)
+    XCTAssertTrue(jobs.isEmpty)
+    XCTAssertEqual(try store.load(id: unknown.id), unknown)
+    XCTAssertEqual(try store.load(id: foreign.id), foreign)
+    let calls = await api.calls
+    XCTAssertTrue(calls.isEmpty)
+    XCTAssertTrue(uploader.started.isEmpty)
+    await engine.discardAll()
+    XCTAssertEqual(try store.load(id: unknown.id), unknown)
+    XCTAssertEqual(try store.load(id: foreign.id), foreign)
+  }
+
+  func testCapturesWithNoRecordedOwnerArePreservedButNeverAdoptedAtSignIn() async throws {
     let store = FileUploadJobStore(directory: temp.url)
     let legacy = UploadJob(destination: lake, payload: .message("from before owners"), note: nil, now: clock.now)
     try store.save(legacy)
@@ -354,7 +423,9 @@ final class CaptureEngineTests: XCTestCase {
 
     await rig.engine.resume()
 
-    XCTAssertNil(try store.load(id: legacy.id))
+    XCTAssertEqual(try store.load(id: legacy.id), legacy)
+    let listed = await rig.engine.jobs()
+    XCTAssertTrue(listed.isEmpty)
     let calls = await rig.api.calls
     XCTAssertEqual(calls, [])
   }

@@ -404,16 +404,26 @@ public actor CaptureEngine {
     } catch { logger.notice("Capture discard admission unavailable: \(error, privacy: .private)") }
   }
 
-  /// Session end: every job, staged file and note belongs to the account that queued it, so none may be
-  /// sent or listed under the next one.
+  /// Removes the current account's jobs. Unknown and foreign owners are not this account's to erase.
+  /// Hosts without ownership support retain the explicit whole-store discard contract.
   public func discardAll() {
-    discarded.formUnion(((try? store.loadAll()) ?? []).map(\.id))
-    discarded.formUnion(inFlight)
+    let owner = claimedOwner
     claimedOwner = nil
     claimedAdmission = nil
     ownershipGeneration += 1
     do {
-      try store.removeAll()
+      if hasOwnershipProvider {
+        if let owner {
+          for job in try store.loadAll() where job.owner == owner {
+            discarded.insert(job.id)
+            try store.remove(id: job.id)
+          }
+        }
+      } else {
+        discarded.formUnion(try store.loadAll().map(\.id))
+        discarded.formUnion(inFlight)
+        try store.removeAll()
+      }
     } catch {
       logger.error("Clearing capture jobs failed: \(error, privacy: .public)")
     }
@@ -433,8 +443,8 @@ public actor CaptureEngine {
     releaseOwner()
   }
 
-  /// Makes the signed-in account this engine's owner and discards every job it did not queue, unowned ones
-  /// included. `false` when no account is signed in, in which case nothing may be sent or listed.
+  /// Claims only jobs already attributed to the signed-in account. Foreign and unknown-owner bytes
+  /// remain inaccessible and are never automatically adopted or removed. `false` when signed out.
   private func claim(expected: SharedSessionAdmission? = nil) async throws -> Bool {
     let generation = ownershipGeneration
     if let currentAdmission {
@@ -445,10 +455,6 @@ public actor CaptureEngine {
       do {
         try admission.withCurrent {
           let owner = CaptureOwner(userID: admission.identity.userID, baseURL: admission.identity.baseURL)
-          for job in try store.loadAll() where job.owner != owner {
-            try store.remove(id: job.id)
-            discarded.insert(job.id)
-          }
           if claimedAdmission?.identity != admission.identity { ownershipGeneration += 1 }
           claimedAdmission = admission
           claimedOwner = owner
@@ -464,14 +470,6 @@ public actor CaptureEngine {
     guard generation == ownershipGeneration else { return false }
     if claimedOwner != owner { ownershipGeneration += 1 }
     claimedOwner = owner
-    for job in (try? store.loadAll()) ?? [] where job.owner != owner {
-      discarded.insert(job.id)
-      do {
-        try store.remove(id: job.id)
-      } catch {
-        logger.error("Discarding another account's capture failed: \(error, privacy: .public)")
-      }
-    }
     notify()
     return true
   }

@@ -57,6 +57,7 @@ enum SharedSessionError: LocalizedError {
   case unavailable
   case cleanupPending
   case invalidRecord
+  case recoveryPending
 
   var errorDescription: String? {
     switch self {
@@ -64,6 +65,7 @@ enum SharedSessionError: LocalizedError {
     case .missingIdentity: "Open the app while online to confirm your account, then try again."
     case .cleanupPending: "Session cleanup must finish before signing in again."
     case .invalidRecord: "Stored session data cannot be read safely."
+    case .recoveryPending: "Finish preserving the previous sign-in before continuing."
     case .unavailable: "Device storage is temporarily unavailable. Unlock the device and try again."
     }
   }
@@ -106,7 +108,73 @@ public struct SharedSessionCoordinator: Sendable {
     SHA256.hash(data: Data(token.utf8)).map { String(format: "%02x", $0) }.joined()
   }
 
+  private func requireNoPreparedRecovery() throws {
+    guard let recovery = storage as? any SharedSessionRecoveryStorage else { return }
+    if try recovery.sessionRecoveryJournal()?.phase == .prepared { throw SharedSessionError.recoveryPending }
+  }
+
+  /// Snapshot for a specific explicit consent, never an authorization to discard a later login.
+  func recoveryConsent() throws -> SharedSessionRecoveryConsent {
+    guard let recovery = storage as? any SharedSessionRecoveryStorage else { throw SharedSessionError.unavailable }
+    return try storage.withSharedSessionLock {
+      if let journal = try recovery.sessionRecoveryJournal(), journal.phase == .prepared {
+        return SharedSessionRecoveryConsent(source: journal.source, preparedID: journal.id)
+      }
+      let source = try recoveryConsentUnderLock(recovery)
+      return SharedSessionRecoveryConsent(source: source, preparedID: nil)
+    }
+  }
+
+  /// No network or actor hop inside this critical section. A prepared journal fences every reader.
+  func recoverPreservingData(_ consent: SharedSessionRecoveryConsent) throws {
+    guard let recovery = storage as? any SharedSessionRecoveryStorage else { throw SharedSessionError.unavailable }
+    try storage.withSharedSessionLock {
+      var journal: SharedSessionRecoveryJournal
+      if let pending = try recovery.sessionRecoveryJournal(), pending.phase == .prepared {
+        guard (consent.preparedID == nil || pending.id == consent.preparedID), pending.source == consent.source else {
+          throw SharedSessionError.changed
+        }
+        journal = pending
+      } else {
+        guard consent.preparedID == nil, try recovery.sessionRecoverySource() == consent.source,
+          try recoveryConsentUnderLock(recovery) == consent.source
+        else { throw SharedSessionError.changed }
+        journal = SharedSessionRecoveryJournal(id: UUID(), source: consent.source, phase: .prepared)
+        try recovery.saveSessionRecoveryJournal(journal)
+      }
+      // Check before touching capture bytes, including on restart after a partial credential clear.
+      guard journal.source.permitsPartialClear(try recovery.sessionRecoverySource()) else {
+        throw SharedSessionError.changed
+      }
+      try recovery.archiveCaptureForSessionRecovery(id: journal.id)
+      try recovery.clearSessionRecoverySource(journal.source)
+      journal.phase = .completed
+      try recovery.saveSessionRecoveryJournal(journal)
+    }
+  }
+
+  private func recoveryConsentUnderLock(
+    _ recovery: any SharedSessionRecoveryStorage
+  ) throws
+    -> SharedSessionRecoverySource
+  {
+    let source = try recovery.sessionRecoverySource()
+    var permanentFailure = false
+    for item in source.sessionRecords {
+      let data = item.value
+      if let record = try? JSONDecoder().decode(SharedSessionRecord.self, from: data) {
+        guard record.pendingTermination == nil else { throw SharedSessionError.cleanupPending }
+        permanentFailure = permanentFailure || record.baseURL != baseURL
+      } else {
+        permanentFailure = true
+      }
+    }
+    guard permanentFailure else { throw SharedSessionError.changed }
+    return source
+  }
+
   private func rawRecord() throws -> SharedSessionRecord? {
+    try requireNoPreparedRecovery()
     guard let data = try storage.sharedSessionRecord() else { return nil }
     do { return try JSONDecoder().decode(SharedSessionRecord.self, from: data) } catch {
       throw SharedSessionError.invalidRecord

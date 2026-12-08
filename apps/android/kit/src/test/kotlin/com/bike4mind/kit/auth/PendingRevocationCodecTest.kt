@@ -90,4 +90,14 @@ class PendingRevocationCodecTest {
         assertEquals(1, confirmations)
     }
 
+    @Test
+    fun aBlankRequiredFieldIsUnknownDataRatherThanAnEmptySuccessfulQueue() {
+        val invalid = """[{"baseUrl":"https://example.test","refresh":""}]"""
+        var writes = 0
+        assertFailsWith<kotlinx.serialization.SerializationException> {
+            PendingRevocationCodec.load(invalid, now, persist = { writes++ }, confirmPersisted = { writes++ })
+        }
+        assertEquals(0, writes)
+    }
+
 }

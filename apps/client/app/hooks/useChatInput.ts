@@ -1,6 +1,7 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { createJSONStorage, persist } from 'zustand/middleware';
 import type { IResolvedPromptDispatch } from '@bike4mind/common';
+import { legacySafeDraftStorage, prepareActiveDraftWrite, preserveUnownedDrafts } from '../utils/legacyDraftRecovery';
 import {
   CHAT_INPUT_DRAFTS_STORAGE_KEY,
   getSignedInUserId,
@@ -26,8 +27,9 @@ interface ChatInputStore {
   // Per-session draft storage (persisted to localStorage), readable only by draftsOwnerId
   drafts: Record<string, string>;
   draftsOwnerId: string | null;
-  /** Makes `userId` the drafts' owner, dropping any drafts another (or no) user left behind. */
-  claimDrafts: (userId: string) => void;
+  /** Preserves unowned work separately before starting this user's active draft map. */
+  claimDrafts: (userId: string) => boolean;
+  draftRecoveryError: string | null;
   setDraft: (sessionId: string, value: string) => void;
   getDraft: (sessionId: string) => string;
   clearDraft: (sessionId: string) => void;
@@ -72,16 +74,30 @@ export const useChatInput = create<ChatInputStore>()(
       // Per-session draft storage
       drafts: {},
       draftsOwnerId: null,
+      draftRecoveryError: null,
 
       claimDrafts: (userId: string) => {
-        if (get().draftsOwnerId === userId) return;
-        set({ drafts: {}, draftsOwnerId: userId });
+        try {
+          prepareActiveDraftWrite();
+          if (!get().draftsOwnerId && Object.keys(get().drafts).length > 0) {
+            preserveUnownedDrafts(get().drafts);
+          }
+        } catch {
+          set({ draftRecoveryError: 'Older drafts could not be preserved. Retry recovery before saving new drafts.' });
+          return false;
+        }
+        if (get().draftsOwnerId === userId) {
+          set({ draftRecoveryError: null });
+          return true;
+        }
+        set({ drafts: {}, draftsOwnerId: userId, draftRecoveryError: null });
+        return true;
       },
 
       setDraft: (sessionId: string, value: string) => {
         const userId = getSignedInUserId();
         if (!sessionId || !userId) return;
-        get().claimDrafts(userId);
+        if (!get().claimDrafts(userId)) return;
         set(state => ({
           drafts: {
             ...state.drafts,
@@ -97,7 +113,7 @@ export const useChatInput = create<ChatInputStore>()(
       },
 
       clearDraft: (sessionId: string) => {
-        if (!sessionId) return;
+        if (!sessionId || !get().draftsOwnerId || get().draftsOwnerId !== getSignedInUserId()) return;
         set(state => {
           const { [sessionId]: _, ...remainingDrafts } = state.drafts;
           return { drafts: remainingDrafts };
@@ -131,15 +147,30 @@ export const useChatInput = create<ChatInputStore>()(
     }),
     {
       name: CHAT_INPUT_DRAFTS_STORAGE_KEY,
+      storage: createJSONStorage(() => legacySafeDraftStorage),
       // Only persist the drafts, not the transient state
       partialize: state => ({ drafts: state.drafts, draftsOwnerId: state.draftsOwnerId }),
     }
   )
 );
 
-onIdentityReset(({ sessionExpired }) =>
+onIdentityReset(({ sessionExpired }) => {
+  const state = useChatInput.getState();
+  if (!sessionExpired && !state.draftsOwnerId && Object.keys(state.drafts).length > 0) {
+    try {
+      preserveUnownedDrafts(state.drafts);
+    } catch {
+      useChatInput.setState({
+        chatInputValue: '',
+        draftRecoveryError: 'Older drafts could not be preserved. Retry recovery before saving new drafts.',
+      });
+      return;
+    }
+  }
   useChatInput.setState(
-    sessionExpired ? { chatInputValue: '' } : { drafts: {}, draftsOwnerId: null, chatInputValue: '' }
-  )
-);
+    sessionExpired
+      ? { chatInputValue: '' }
+      : { drafts: {}, draftsOwnerId: null, chatInputValue: '', draftRecoveryError: null }
+  );
+});
 onUserSignedIn(userId => useChatInput.getState().claimDrafts(userId));

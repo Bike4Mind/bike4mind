@@ -37,6 +37,7 @@ import { fabFileKeys } from '@client/app/hooks/data/fabFileKeys';
 import { useGetSessionQuests } from '@client/app/hooks/data/sessions';
 import { useGetSettingsValue } from '@client/app/hooks/data/settings';
 import { useChatInput, NEW_NOTEBOOK_DRAFT_KEY } from '@client/app/hooks/useChatInput';
+import DraftRecoveryNotice from './DraftRecoveryNotice';
 import { useShallow } from 'zustand/react/shallow';
 import { useIsMobile } from '@client/app/hooks/useIsMobile';
 import { useIsPWA } from '@client/app/hooks/useIsPWA';
@@ -650,6 +651,7 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments
       </Box>
       {/* Above the box rather than under it: the file viewer and other embedded chats leave no room
           below, and on phones the box sits on the keyboard. */}
+      <DraftRecoveryNotice />
       <ComposerStatusLine
         left={
           <>

@@ -4,6 +4,7 @@ import { tagCacheManager } from './tagCache';
 import { FIRST_SIGNUP_SESSION_KEY } from './firstSignupSession';
 import { MFA_ENROLLMENT_HINT_KEY } from './mfaEnrollmentHint';
 import { isPrecacheName } from '../swRoutes';
+import { canRemoveActiveDraftStorage } from './legacyDraftRecovery';
 import {
   CHAT_INPUT_DRAFTS_STORAGE_KEY,
   JUPYTER_CONFIG_STORAGE_KEY,
@@ -53,7 +54,7 @@ export async function clearClientCaches({ sessionExpired = false }: { sessionExp
     // removed would put the key back.
     runIdentityResetHooks({ sessionExpired });
     USER_SPECIFIC_LS_KEYS.forEach(key => localStorage.removeItem(key));
-    if (!sessionExpired) localStorage.removeItem(CHAT_INPUT_DRAFTS_STORAGE_KEY);
+    if (!sessionExpired && canRemoveActiveDraftStorage()) localStorage.removeItem(CHAT_INPUT_DRAFTS_STORAGE_KEY);
     removePremiumLocalStorageKeys();
 
     await Promise.all([

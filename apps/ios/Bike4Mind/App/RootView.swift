@@ -11,6 +11,10 @@ struct RootView: View {
   @AppStorage(Onboarding.completedKey) private var isOnboardingCompleted = false
   @State private var lifecycle = AuthLifecycle()
   /// Whether the signed-in shell has been built this session; App Lock then covers it instead of replacing it.
+  @State private var showsRecoveryConsent = false
+  @State private var recoveryConsentID: UUID?
+  @State private var isRecoveringSession = false
+  @State private var recoveryFailed = false
   @State private var hasShownShell = false
 
   var body: some View {
@@ -58,6 +62,49 @@ struct RootView: View {
               .multilineTextAlignment(.center)
               .foregroundStyle(.secondary)
             Button("Try again") { auth.restore() }
+              .disabled(isRecoveringSession)
+            if auth.canRecoverStoredSession {
+              Button("Preserve stored data and sign in again") {
+                do {
+                  recoveryConsentID = try auth.prepareStoredSessionRecovery()
+                  showsRecoveryConsent = true
+                } catch {
+                  recoveryConsentID = nil
+                  recoveryFailed = true
+                }
+              }
+              .disabled(isRecoveringSession)
+              .confirmationDialog("Preserve the previous sign-in?", isPresented: $showsRecoveryConsent) {
+                Button("Preserve and continue") {
+                  guard let consentID = recoveryConsentID else {
+                    recoveryFailed = true
+                    return
+                  }
+                  recoveryConsentID = nil
+                  isRecoveringSession = true
+                  recoveryFailed = false
+                  Task {
+                    defer { isRecoveringSession = false }
+                    do { try await auth.recoverStoredSession(consentID: consentID) } catch { recoveryFailed = true }
+                  }
+                }
+              } message: {
+                Text(
+                  "The previous sign-in and saved captures will stay protected on this device. They will not be sent or assigned to your next account. Server sign-out is not confirmed."
+                )
+              }
+            }
+            if auth.storedSessionRecoveryStatus == .unsupported {
+              Text("Recovery is not supported on this device. Your saved data is kept. Contact support for help.")
+                .foregroundStyle(.secondary)
+            } else if auth.storedSessionRecoveryStatus == .unavailable {
+              Text("Recovery could not be prepared. Unlock the device and try again. Your saved data is kept.")
+                .foregroundStyle(.secondary)
+            }
+            if recoveryFailed {
+              Text("Recovery could not finish. Your previous data is kept. Try again.")
+                .foregroundStyle(.secondary)
+            }
           }
           .padding()
           .accessibilityIdentifier("session-restore-issue")

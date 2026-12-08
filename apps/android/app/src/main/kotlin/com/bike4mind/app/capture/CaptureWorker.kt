@@ -5,6 +5,7 @@ import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
+import androidx.work.ListenableWorker
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
@@ -18,14 +19,19 @@ class CaptureWorker(context: Context, parameters: WorkerParameters) : CoroutineW
     override suspend fun doWork(): Result {
         val app = applicationContext as B4MApplication
         val graph = app.graph.value ?: return Result.retry()
-        graph.session.restore()
-        return when (graph.capture.runPending()) {
-            CaptureEngine.RunResult.SETTLED -> Result.success()
-            CaptureEngine.RunResult.RETRY_LATER -> Result.retry()
-        }
+        return runForGraph(graph)
     }
 
     companion object {
+        /** The worker's real admission sequence, shared with its graph regression fixture. */
+        internal suspend fun runForGraph(graph: com.bike4mind.app.AppGraph): ListenableWorker.Result {
+            graph.session.restore()
+            return when (graph.capture.runPending()) {
+                CaptureEngine.RunResult.SETTLED -> ListenableWorker.Result.success()
+                CaptureEngine.RunResult.RETRY_LATER -> ListenableWorker.Result.retry()
+            }
+        }
+
         private const val NAME = "capture-queue"
 
         /**

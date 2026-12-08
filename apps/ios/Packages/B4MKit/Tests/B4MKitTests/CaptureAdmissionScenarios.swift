@@ -394,8 +394,8 @@ enum CaptureAdmissionScenarios {
     let after = try FileUploadJobStore(directory: directory).loadAll()
     var failures: [String] = []
     if uploader.starts().contains(original.id) { failures.append("stale A work started an upload") }
-    if !sameUser && after.contains(where: { $0.owner?.userID == a }) {
-      failures.append("stale A work resurrected a removed row")
+    if after.first(where: { $0.id == original.id }) != original {
+      failures.append("stale A work changed or removed its preserved row")
     }
     if sameUser && after.first(where: { $0.id == original.id })?.stage != .queued {
       failures.append("old incarnation mutated its retained job")
@@ -891,9 +891,12 @@ enum CaptureAdmissionScenarios {
     if recovery == .anotherAccount {
       let uploads = await api.uploads
       let attachments = await api.attachments
+      let visible = await engine.jobs()
       try require(
-        try store.load(id: job.id) == nil && uploads == 1 && attachments == 0,
-        "Another account registered the retained upload")
+        try store.load(id: job.id)?.stage == .uploading && visible.isEmpty
+          && FileManager.default.fileExists(atPath: store.payloadURL(jobID: job.id, fileName: name).path)
+          && uploads == 1 && attachments == 0,
+        "Another account adopted, deleted, or registered the retained upload")
       return
     }
     if recovery == .exhaustedAttempts {

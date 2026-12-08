@@ -48,6 +48,7 @@ import com.bike4mind.kit.auth.AuthSession
 import com.bike4mind.kit.auth.AuthorizationRequest
 import com.bike4mind.kit.auth.AuthorizationResult
 import com.bike4mind.kit.auth.OAuthConfiguration
+import com.bike4mind.kit.auth.TokenStore
 import com.bike4mind.kit.briefs.BriefController
 import com.bike4mind.kit.briefs.BriefWire
 import com.bike4mind.kit.briefs.BusyBlockBriefController
@@ -89,12 +90,15 @@ import com.bike4mind.kit.studio.StudioCreateController
 import com.bike4mind.kit.studio.StudioModelCatalog
 import com.bike4mind.kit.studio.StudioWire
 import io.ktor.client.HttpClient
+import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.websocket.WebSockets
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.withContext
@@ -103,7 +107,19 @@ import kotlinx.coroutines.withContext
  * Every long-lived object, wired once per server. Twin of apps/ios Bike4Mind/AppModel.swift: the screens get
  * what they need from here and never build HTTP clients of their own.
  */
-class AppGraph(context: Context, val environment: ServerEnvironment) {
+internal class AppGraphAuthOverrides(
+    val engine: HttpClientEngine,
+    val tokenStore: TokenStore,
+    val nowMillis: () -> Long = System::currentTimeMillis,
+    val unregisterPush: suspend () -> Unit,
+)
+
+class AppGraph internal constructor(
+    context: Context,
+    val environment: ServerEnvironment,
+    private val authOverrides: AppGraphAuthOverrides?,
+) {
+    constructor(context: Context, environment: ServerEnvironment) : this(context, environment, null)
     private val appContext = context.applicationContext
     private val identity = ClientIdentity.android(BuildConfig.VERSION_NAME)
     val upgradeSignal = ClientUpgradeSignal()
@@ -111,14 +127,14 @@ class AppGraph(context: Context, val environment: ServerEnvironment) {
     /** Raised by any call while the account waits to be deleted; AppRoot shows the restore screen. */
     val deletionSignal = AccountDeletionSignal()
 
-    private val engine = OkHttp.create()
+    private val engine = authOverrides?.engine ?: OkHttp.create()
 
     // Sign-in calls carry the identity (so the version gate covers them) but never a bearer token: a refresh
     // sent through the authenticated client would answer its own 401 with another refresh.
     private val authHttp = HttpClient(engine) { B4MTransport(identity, upgradeSignal, tokens = null).install(this) }
     private val authApi = AuthApi(environment, authHttp)
-    private val tokenStore = KeystoreTokenStore(context)
-    val session = AuthSession(authApi, tokenStore)
+    private val tokenStore: TokenStore = authOverrides?.tokenStore ?: KeystoreTokenStore(context)
+    val session = AuthSession(authApi, tokenStore, authOverrides?.nowMillis ?: System::currentTimeMillis)
 
     private val transport = B4MTransport(identity, upgradeSignal, session, deletionSignal)
     private val http = HttpClient(engine) {
@@ -332,15 +348,27 @@ class AppGraph(context: Context, val environment: ServerEnvironment) {
         }
     }
 
-    /** Unregisters push, then ends the session on the server; the local sign-out happens even when offline. */
+    private val signOutFailure = MutableStateFlow<String?>(null)
+    val signOutError = signOutFailure.asStateFlow()
+
+    /** A push failure must not skip the session revocation; a storage failure must not erase its retry material. */
     suspend fun signOut() {
         try {
-            push.unregisterBeforeSignOut()
-            session.signOut()
+            val unregister = authOverrides?.unregisterPush
+            if (unregister == null) push.unregisterBeforeSignOut() else unregister()
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (offline: Exception) {
-            endSessionLocally()
+        } catch (failed: Exception) {
+            Log.w("B4MAuth", "Push unregister failed; continuing session sign-out", failed)
+        }
+        try {
+            session.signOut()
+            signOutFailure.value = null
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failed: Exception) {
+            Log.w("B4MAuth", "Sign-out data unavailable; local data kept")
+            signOutFailure.value = "Sign-out could not finish. Your local data has been kept. Retry when storage is available."
         }
     }
 

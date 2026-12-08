@@ -17,7 +17,7 @@ public struct KeychainError: Error, Equatable, Sendable {
 
 /// Generic-password Keychain item, readable after first unlock so background refreshes
 /// (and, later, the share extension via `accessGroup`) work while the device is locked.
-public struct KeychainTokenStore: SharedSessionStorage {
+public struct KeychainTokenStore: SharedSessionRecoveryStorage {
   private let service: String
   private let account: String
   private let accessGroup: String?
@@ -74,6 +74,113 @@ public struct KeychainTokenStore: SharedSessionStorage {
       .withLock(operation)
   }
 
+  private func recoveryItem(_ suffix: String) -> KeychainTokenStore {
+    KeychainTokenStore(service: service, account: "\(account).\(suffix)", accessGroup: accessGroup, now: now)
+  }
+
+  /// Omitting an access group searches ALL accessible groups. Enumerate all, never match-one twice.
+  private func recoveryItems() throws -> [SharedSessionRecoveryItem] {
+    var query = itemQuery(sharedGroup: false)
+    query[kSecMatchLimit as String] = kSecMatchLimitAll
+    query[kSecReturnAttributes as String] = true
+    query[kSecReturnPersistentRef as String] = true
+    var result: CFTypeRef?
+    let status = SecItemCopyMatching(query as CFDictionary, &result)
+    if status == errSecItemNotFound { return [] }
+    guard status == errSecSuccess else { throw KeychainError(status: status) }
+    guard let rows = result as? [[String: Any]] else { throw KeychainError(status: errSecDecode) }
+    return try rows.map { row in
+      guard let reference = row[kSecValuePersistentRef as String] as? Data else {
+        throw KeychainError(status: errSecDecode)
+      }
+      let group = row[kSecAttrAccessGroup as String] as? String
+      // Password match-all cannot return data. Fetch each enumerated item by exact reference instead.
+      var exact: [String: Any] = [
+        kSecClass as String: kSecClassGenericPassword,
+        kSecMatchItemList as String: [reference],
+        kSecMatchLimit as String: kSecMatchLimitOne,
+        kSecReturnData as String: true,
+      ]
+      if let group { exact[kSecAttrAccessGroup as String] = group }
+      var raw: CFTypeRef?
+      let readStatus = SecItemCopyMatching(exact as CFDictionary, &raw)
+      guard readStatus == errSecSuccess else { throw KeychainError(status: readStatus) }
+      guard let value = raw as? Data else { throw KeychainError(status: errSecDecode) }
+      return SharedSessionRecoveryItem(persistentReference: reference, accessGroup: group, value: value)
+    }.sorted { $0.persistentReference.lexicographicallyPrecedes($1.persistentReference) }
+  }
+
+  private func exactRecoveryQuery(_ item: SharedSessionRecoveryItem) -> [String: Any] {
+    var query: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecMatchItemList as String: [item.persistentReference],
+    ]
+    if let group = item.accessGroup { query[kSecAttrAccessGroup as String] = group }
+    return query
+  }
+
+  /// Update only enumerated references. Never use an unqualified SecItemUpdate as a private mirror.
+  private func writeRecoveryItems(_ data: Data) throws {
+    let existing = try recoveryItems()
+    for item in existing {
+      let status = SecItemUpdate(
+        exactRecoveryQuery(item) as CFDictionary,
+        [kSecValueData as String: data, kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
+          as CFDictionary)
+      guard status == errSecSuccess else { throw KeychainError(status: status) }
+    }
+    // Ensure a shared pointer where supported, so the app and extension see the same barrier.
+    if let accessGroup, existing.contains(where: { $0.accessGroup == accessGroup }) { return }
+    if accessGroup == nil, !existing.isEmpty { return }
+    var attributes = itemQuery(sharedGroup: true)
+    attributes[kSecValueData as String] = data
+    attributes[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+    var status = SecItemAdd(attributes as CFDictionary, nil)
+    if Self.shouldFallBackToPrivate(status: status, accessGroup: accessGroup) {
+      // Existing accessible private pointer(s) have already been updated by exact reference.
+      if !existing.isEmpty { return }
+      attributes.removeValue(forKey: kSecAttrAccessGroup as String)
+      status = SecItemAdd(attributes as CFDictionary, nil)
+    }
+    guard status == errSecSuccess else { throw KeychainError(status: status) }
+  }
+
+  public func sessionRecoverySource() throws -> SharedSessionRecoverySource {
+    try SharedSessionRecoverySource(
+      refreshTokens: recoveryItems(), sessionRecords: sessionIdentityItem.recoveryItems())
+  }
+
+  public func sessionRecoveryJournal() throws -> SharedSessionRecoveryJournal? {
+    let journals = try recoveryItem("sessionRecovery.current").recoveryItems().map {
+      try JSONDecoder().decode(SharedSessionRecoveryJournal.self, from: $0.value)
+    }
+    let prepared = journals.filter { $0.phase == .prepared }
+    if let first = prepared.first {
+      guard prepared.allSatisfy({ $0 == first }) else { throw SharedSessionError.invalidRecord }
+      return first
+    }
+    return journals.first
+  }
+
+  public func saveSessionRecoveryJournal(_ journal: SharedSessionRecoveryJournal) throws {
+    let data = try JSONEncoder().encode(journal)
+    try recoveryItem("sessionRecovery.\(journal.id.uuidString)").writeRecoveryItems(data)
+    try recoveryItem("sessionRecovery.current").writeRecoveryItems(data)
+  }
+
+  public func archiveCaptureForSessionRecovery(id: UUID) throws {
+    try FileUploadJobStore(directory: SharedContainer.directory()).archiveForSessionRecovery(id: id)
+  }
+
+  public func clearSessionRecoverySource(_ expected: SharedSessionRecoverySource) throws {
+    let current = try sessionRecoverySource()
+    guard expected.permitsPartialClear(current) else { throw SharedSessionError.changed }
+    for item in current.refreshTokens + current.sessionRecords {
+      let status = SecItemDelete(exactRecoveryQuery(item) as CFDictionary)
+      guard status == errSecSuccess || status == errSecItemNotFound else { throw KeychainError(status: status) }
+    }
+  }
+
   public func pendingRevocations() throws -> [PendingRevocation] {
     try withSharedSessionLock {
       guard let json = try pendingRevocationItem.refreshToken() else { return [] }
@@ -119,6 +226,10 @@ public struct KeychainTokenStore: SharedSessionStorage {
   }
 
   private func readToken(sharedGroup: Bool) throws -> String? {
+    try readData(sharedGroup: sharedGroup).map { String(decoding: $0, as: UTF8.self) }
+  }
+
+  private func readData(sharedGroup: Bool) throws -> Data? {
     var query = itemQuery(sharedGroup: sharedGroup)
     query[kSecReturnData as String] = true
     query[kSecMatchLimit as String] = kSecMatchLimitOne
@@ -128,7 +239,7 @@ public struct KeychainTokenStore: SharedSessionStorage {
     switch status {
     case errSecSuccess:
       guard let data = result as? Data else { throw KeychainError(status: errSecDecode) }
-      return String(decoding: data, as: UTF8.self)
+      return data
     case errSecItemNotFound:
       return nil
     default:
@@ -148,12 +259,16 @@ public struct KeychainTokenStore: SharedSessionStorage {
   }
 
   private func writeToken(_ token: String, sharedGroup: Bool) throws {
+    try writeData(Data(token.utf8), sharedGroup: sharedGroup)
+  }
+
+  private func writeData(_ data: Data, sharedGroup: Bool) throws {
     let base = itemQuery(sharedGroup: sharedGroup)
     // ThisDeviceOnly: a rotating refresh token must not ride an encrypted backup onto a second device,
     // where both copies would race to rotate it. After-first-unlock still lets the share extension and
     // background refreshes read it. The update rewrites the attribute on items stored before this change.
     let attributes: [String: Any] = [
-      kSecValueData as String: Data(token.utf8),
+      kSecValueData as String: data,
       kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
     ]
     let updateStatus = SecItemUpdate(base as CFDictionary, attributes as CFDictionary)

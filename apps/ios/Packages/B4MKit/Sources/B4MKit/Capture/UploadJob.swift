@@ -220,23 +220,40 @@ public struct FileUploadJobStore: UploadJobStore, CaptureStagingProviding {
     func remove(_ url: URL) throws {
       do { try fileManager.removeItem(at: url) } catch CocoaError.fileNoSuchFile {}
     }
-    var preservedPayloadNames = Set<String>()
-    let records = try entries(jobsDirectory)
-    for url in records {
-      // A read error is not a corrupt record: permission and I/O errors must block completion.
+    // A missing owner cannot authorize deletion of an unknown account's work.
+    guard let owner else { return }
+    for url in try entries(jobsDirectory) {
+      // Preserve undecodable metadata and every orphan payload: neither proves ownership.
+      // Actual read/deletion failures still block known-session cleanup rather than claiming success.
       let data = try Data(contentsOf: url)
-      let job = try? Self.decoder.decode(UploadJob.self, from: data)
-      if let job, let knownOwner = job.owner, knownOwner != owner {
-        preservedPayloadNames.insert(job.id.uuidString)
-        continue
-      }
+      guard let job = try? Self.decoder.decode(UploadJob.self, from: data),
+        let knownOwner = job.owner, knownOwner == owner
+      else { continue }
       // Payload first keeps the owner record available if sensitive-byte deletion fails.
-      if let job { try remove(payloadDirectory(job.id)) }
+      try remove(payloadDirectory(job.id))
       try remove(url)
     }
-    let payloads = root.appending(path: "payloads", directoryHint: .isDirectory)
-    for url in try entries(payloads) where !preservedPayloadNames.contains(url.lastPathComponent) {
-      try remove(url)
+  }
+
+  /// Called under AuthSession.lock. The staging lock waits for admitted payload writers to finish.
+  /// The recovery ID is durable before this rename, making restart retry idempotent.
+  func archiveForSessionRecovery(id: UUID) throws {
+    try stagingLock.withLock {
+      let fileManager = FileManager.default
+      let archive = root.deletingLastPathComponent()
+        .appending(path: "SessionRecovery", directoryHint: .isDirectory)
+        .appending(path: id.uuidString, directoryHint: .isDirectory)
+        .appending(path: "Capture", directoryHint: .isDirectory)
+      let liveExists = fileManager.fileExists(atPath: root.path(percentEncoded: false))
+      let archiveExists = fileManager.fileExists(atPath: archive.path(percentEncoded: false))
+      if archiveExists {
+        // Never overwrite an archive or silently merge unexpected new live bytes into it.
+        guard !liveExists else { throw CocoaError(.fileWriteFileExists) }
+        return
+      }
+      guard liveExists else { return }
+      try fileManager.createDirectory(at: archive.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try fileManager.moveItem(at: root, to: archive)
     }
   }
 

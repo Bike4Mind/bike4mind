@@ -28,6 +28,11 @@ public final class AuthController: SharedSessionAdmissionProviding {
     case invalidRecord
     case differentServer
     case storageFailure
+    case recoveryPending
+  }
+
+  public enum StoredSessionRecoveryStatus: Equatable, Sendable {
+    case unavailable, unsupported, ready
   }
 
   public typealias SignOutReason = SessionTermination.Reason
@@ -40,6 +45,19 @@ public final class AuthController: SharedSessionAdmissionProviding {
 
   public private(set) var state: State = .restoring
   public private(set) var restoreIssue: RestoreIssue?
+  private var recoveryConsent: SharedSessionRecoveryConsent?
+  @ObservationIgnored private var pendingRecoveryConsent: RecoveryConsentBinding?
+  public private(set) var storedSessionRecoveryStatus: StoredSessionRecoveryStatus = .unavailable
+
+  private struct RecoveryConsentBinding {
+    let id: UUID
+    let candidate: SharedSessionRecoveryConsent
+    let generation: UUID
+  }
+
+  public var canRecoverStoredSession: Bool {
+    storedSessionRecoveryStatus == .ready && recoveryConsent != nil
+  }
   public private(set) var environment: ServerEnvironment
 
   /// Face ID / Touch ID gate on returning to the app. Off by default.
@@ -123,6 +141,8 @@ public final class AuthController: SharedSessionAdmissionProviding {
         if let termination = try recoverPendingTermination(sharedSession) {
           completedTermination = termination
           sharedSnapshot = nil
+          updateRecoveryConsent(nil)
+          storedSessionRecoveryStatus = .unavailable
           state = .signedOut(termination.reason)
           return
         }
@@ -131,29 +151,100 @@ public final class AuthController: SharedSessionAdmissionProviding {
       } else {
         hasSession = try tokenStore.refreshToken() != nil
       }
+      updateRecoveryConsent(nil)
+      storedSessionRecoveryStatus = .unavailable
       state = hasSession ? (isAppLockEnabled ? .locked : .signedIn) : .signedOut(nil)
     } catch SharedSessionError.unavailable {
+      updateRecoveryConsent(nil)
+      storedSessionRecoveryStatus = .unavailable
       logger.notice("Shared session storage not readable yet; restore deferred")
       observeProtectedDataIfNeeded()
     } catch let error as KeychainError where error.isTransient {
+      updateRecoveryConsent(nil)
+      storedSessionRecoveryStatus = .unavailable
       logger.notice("Keychain not readable yet (status \(error.status, privacy: .public)); restore deferred")
       observeProtectedDataIfNeeded()
     } catch {
       logger.error("Keychain read failed during restore: \(error, privacy: .public)")
       if sharedSession != nil {
         state = .restoring
-        if case SharedSessionError.invalidRecord = error {
+        if case SharedSessionError.recoveryPending = error {
+          restoreIssue = .recoveryPending
+        } else if case SharedSessionError.invalidRecord = error {
           restoreIssue = .invalidRecord
         } else if case SharedSessionError.changed = error {
           restoreIssue = .differentServer
         } else {
           restoreIssue = .storageFailure
         }
+        if restoreIssue == .invalidRecord || restoreIssue == .differentServer || restoreIssue == .recoveryPending {
+          prepareRecoveryCandidate()
+        } else {
+          updateRecoveryConsent(nil)
+          storedSessionRecoveryStatus = .unavailable
+        }
         observeProtectedDataIfNeeded()
       } else {
+        updateRecoveryConsent(nil)
+        storedSessionRecoveryStatus = .unavailable
         state = .signedOut(nil)
       }
     }
+  }
+
+  private func updateRecoveryConsent(_ candidate: SharedSessionRecoveryConsent?) {
+    if recoveryConsent != candidate { pendingRecoveryConsent = nil }
+    recoveryConsent = candidate
+  }
+
+  private func prepareRecoveryCandidate() {
+    guard tokenStore is any SharedSessionRecoveryStorage else {
+      updateRecoveryConsent(nil)
+      storedSessionRecoveryStatus = .unsupported
+      return
+    }
+    do {
+      guard let coordinator = sharedSession else { throw SharedSessionError.unavailable }
+      updateRecoveryConsent(try coordinator.recoveryConsent())
+      storedSessionRecoveryStatus = .ready
+    } catch {
+      updateRecoveryConsent(nil)
+      storedSessionRecoveryStatus = .unavailable
+      // No raw record, credential, or error payload belongs in a recovery notice.
+      logger.notice("Stored sign-in recovery could not be prepared; storage must be retried")
+    }
+  }
+
+  /// Called when opening the confirmation dialog. Only this opaque ID leaves the controller.
+  public func prepareStoredSessionRecovery() throws -> UUID {
+    guard state == .restoring, canRecoverStoredSession, let candidate = recoveryConsent else {
+      throw SharedSessionError.unavailable
+    }
+    let id = UUID()
+    pendingRecoveryConsent = RecoveryConsentBinding(id: id, candidate: candidate, generation: sessionGeneration)
+    return id
+  }
+
+  /// Explicit consent preserves old bytes; it never retries a bearer or performs server logout.
+  public func recoverStoredSession(consentID: UUID) async throws {
+    guard state == .restoring, let binding = pendingRecoveryConsent, binding.id == consentID,
+      binding.generation == sessionGeneration, binding.candidate == recoveryConsent,
+      let coordinator = sharedSession
+    else { throw SharedSessionError.changed }
+    // One acceptance cannot be replayed while the first operation is suspended.
+    pendingRecoveryConsent = nil
+    let consent = binding.candidate
+    let generation = binding.generation
+    try await Task.detached { try coordinator.recoverPreservingData(consent) }.value
+    guard generation == sessionGeneration else { throw SharedSessionError.changed }
+    sessionGeneration = UUID()
+    inFlightRefresh = nil
+    cachedAccessToken = nil
+    sharedSnapshot = nil
+    updateRecoveryConsent(nil)
+    storedSessionRecoveryStatus = .unavailable
+    restoreIssue = nil
+    state = .signedOut(nil)
   }
 
   private func recoverPendingTermination(_ coordinator: SharedSessionCoordinator) throws -> SessionTermination? {

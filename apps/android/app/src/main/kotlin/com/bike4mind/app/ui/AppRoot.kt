@@ -2,6 +2,10 @@ package com.bike4mind.app.ui
 
 import android.util.Log
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.Modifier
+import com.bike4mind.kit.auth.PendingRevocationRecovery
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -39,6 +43,8 @@ fun AppRoot(
     val graph = app.graph.collectAsStateWithLifecycle().value ?: return
     val upgrade by graph.upgradeSignal.notice.collectAsStateWithLifecycle()
     val signedIn by graph.session.isSignedIn.collectAsStateWithLifecycle()
+    val signOutError by graph.signOutError.collectAsStateWithLifecycle()
+    val pendingRecovery by graph.session.pendingRevocationRecovery.collectAsStateWithLifecycle()
     val onboardingCompleted by app.onboarding.isCompleted.collectAsStateWithLifecycle()
     val deletion by graph.deletionSignal.notice.collectAsStateWithLifecycle()
     var restored by remember(graph) { mutableStateOf(false) }
@@ -68,10 +74,20 @@ fun AppRoot(
         openChat = sessionId
     }
 
-    LaunchedEffect(graph) {
-        graph.session.restore()
-        restored = true
+    var restoreError by remember(graph) { mutableStateOf(false) }
+    suspend fun restoreSession() {
+        try {
+            graph.session.restore()
+            restoreError = false
+            restored = true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failed: Exception) {
+            restoreError = true
+            Log.w(TAG, "Session restore unavailable; local data kept")
+        }
     }
+    LaunchedEffect(graph) { restoreSession() }
 
     // A sign-out made while offline is finished on the server once the app is back in front, and again when a
     // server switch brings in a graph whose pending revocations have not been tried yet.
@@ -137,6 +153,24 @@ fun AppRoot(
         onRouteConsumed(pending)
     }
 
+    // Recovery notices do not replace server selection or expose preserved credential data.
+    Column {
+        val notice = signOutError ?: when {
+            restoreError -> "Sign-in data is unavailable. Your local data has been kept."
+            pendingRecovery == PendingRevocationRecovery.RetryRequired -> "Pending sign-out data is unavailable. Retry when storage is available."
+            pendingRecovery == PendingRevocationRecovery.Quarantined -> "Some earlier sessions could not be checked. Their saved records were kept."
+            else -> null
+        }
+        if (signOutError != null) {
+            SignOutFailureNotice(graph)
+        } else if (notice != null) {
+            SessionRecoveryNotice(notice) {
+                scope.launch {
+                    if (restoreError) restoreSession() else retryPendingRevocations()
+                }
+            }
+        }
+        Box(Modifier.weight(1f)) {
     // The upgrade screen leaves the current screen's view models alone, so the user returns to them intact.
     when {
         upgrade != null -> UpgradeScreen(minimumVersion = upgrade?.minimumVersion, recheck = graph::recheckUpgrade)
@@ -195,6 +229,8 @@ fun AppRoot(
                 onOpenArtifacts = { openArtifacts = true },
                 onOpenSettings = { openSettings = SETTINGS },
             )
+        }
+    }
         }
     }
 }

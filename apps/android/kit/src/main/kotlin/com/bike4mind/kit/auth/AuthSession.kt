@@ -48,6 +48,17 @@ class AuthSession(
     private val signedIn = MutableStateFlow(false)
 
     val isSignedIn: StateFlow<Boolean> = signedIn.asStateFlow()
+    val pendingRevocationRecovery: StateFlow<PendingRevocationRecovery> =
+        (store as? TransactionalPendingRevocationStore)?.pendingRevocationRecovery
+            ?: MutableStateFlow(PendingRevocationRecovery.None).asStateFlow()
+
+    private suspend fun updatePending(
+        transform: (List<PendingRevocation>) -> List<PendingRevocation>,
+    ): List<PendingRevocation> {
+        val atomic = store as? TransactionalPendingRevocationStore
+        if (atomic != null) return atomic.updatePendingRevocations(transform)
+        return transform(store.loadPendingRevocations()).also { store.savePendingRevocations(it) }
+    }
 
     suspend fun restore() {
         set(store.load())
@@ -88,13 +99,15 @@ class AuthSession(
         val current = tokens.value
         if (current != null && !tryLogout(current.accessToken)) {
             revocationLock.withLock {
-                store.savePendingRevocations(
-                    PendingRevocation.bounded(
-                        store.loadPendingRevocations() +
-                            PendingRevocation(api.baseUrl, current.refreshToken, nowMillis()),
-                        nowMillis(),
-                    ),
-                )
+                updatePending { pending ->
+                    // A failed commit may already have appended this token to the preference cache.
+                    val appended = if (pending.any { it.baseUrl == api.baseUrl && it.refreshToken == current.refreshToken }) {
+                        pending
+                    } else {
+                        pending + PendingRevocation(api.baseUrl, current.refreshToken, nowMillis())
+                    }
+                    PendingRevocation.bounded(appended, nowMillis())
+                }
             }
         }
         signOutLocally()
@@ -109,12 +122,9 @@ class AuthSession(
             // The network calls run outside the lock so a sign-out never waits on a slow retry.
             val stillPending = PendingRevocation.bounded(mine, nowMillis()).mapNotNull { revoke(it) }
             revocationLock.withLock {
-                store.savePendingRevocations(
-                    PendingRevocation.bounded(
-                        store.loadPendingRevocations().filterNot { it in mine } + stillPending,
-                        nowMillis(),
-                    ),
-                )
+                updatePending { pending ->
+                    PendingRevocation.bounded(pending.filterNot { it in mine } + stillPending, nowMillis())
+                }
             }
         } finally {
             retrying.set(false)
