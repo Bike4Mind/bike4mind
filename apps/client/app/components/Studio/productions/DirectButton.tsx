@@ -86,8 +86,7 @@ const redirectLines = (
     : [];
 };
 
-export const DIRECT_LABEL = 'Make it with AI';
-export const DIRECT_EMPTY_LABEL = 'Describe your video and let AI build it';
+export const DIRECT_LABEL = 'Direct with AI';
 
 /**
  * Why Direct cannot start, or undefined when it can. Directing runs on the agent executor, which only the org-wide
