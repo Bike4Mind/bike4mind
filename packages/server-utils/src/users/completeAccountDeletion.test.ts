@@ -1,8 +1,8 @@
 import type { ClaimedAccountDeletionNotice } from '@bike4mind/database';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { AccountPurgeAwaitingModerationError } from './accountPurgeAwaitingModeration';
 
 const h = vi.hoisted(() => ({
-  AwaitingModeration: class extends Error {},
   claimUser: vi.fn(),
   exists: vi.fn(),
   updateOne: vi.fn(),
@@ -54,10 +54,7 @@ vi.mock('./ownedOrganizations', () => ({
   classifyOwnedOrganizations: h.classifyOwned,
   deleteSoleOwnedOrganizations: h.deleteSoleOwned,
 }));
-vi.mock('./purgeAccountFiles', () => ({
-  purgeAccountFiles: h.purgeFiles,
-  AccountPurgeAwaitingModerationError: h.AwaitingModeration,
-}));
+vi.mock('./purgeAccountFiles', () => ({ purgeAccountFiles: h.purgeFiles }));
 vi.mock('../billing/redactAccountStripeCustomer', () => ({ redactAccountStripeCustomer: h.redactStripe }));
 vi.mock('./purgeAccountContent', () => ({ purgeAccountContent: h.purgeContent }));
 vi.mock('./accountDeletionEmail', () => ({ sendAccountDeletionCompleteEmail: h.sendComplete }));
@@ -348,7 +345,7 @@ describe('completeAccountDeletion', () => {
   });
 
   it('defers, releasing its lease, when the account still owns a file awaiting moderation', async () => {
-    h.purgeFiles.mockRejectedValue(new h.AwaitingModeration('waiting for moderation of file(s) f1'));
+    h.purgeFiles.mockRejectedValue(new AccountPurgeAwaitingModerationError(['f1']));
     await expect(complete()).resolves.toEqual({ deleted: false, reason: 'awaiting_moderation' });
     expect(h.updateOne).toHaveBeenCalledWith(expect.objectContaining({ _id: USER_ID }), {
       $unset: { 'deletion.purgeLeaseId': 1, 'deletion.purgeLeaseExpiresAt': 1 },

@@ -139,7 +139,8 @@ vi.mock('../premium-generated/premiumDataSubjectRegistry.generated', () => ({
 }));
 vi.mock('../callableFunctions/dataPins', () => ({ purgeCallableFunctionDataForUser: h.functionDataPurge }));
 
-import { AccountPurgeAwaitingModerationError, findOrganizationFileIds, purgeAccountFiles } from './purgeAccountFiles';
+import { AccountPurgeAwaitingModerationError } from './accountPurgeAwaitingModeration';
+import { findOrganizationFileIds, purgeAccountFiles } from './purgeAccountFiles';
 
 const ownFolder = (id: string) => `overlay-files/custom/${id}/`;
 

@@ -27,6 +27,7 @@ import { Resource } from 'sst';
 import { z } from 'zod';
 import { OrganizationAuditEventModel } from '@bike4mind/database/infra';
 import { claimAccountFilePurgeLease, type AccountFilePurgeLease } from './accountFilePurgeLease';
+import { AccountPurgeAwaitingModerationError } from './accountPurgeAwaitingModeration';
 import { purgeCallableFunctionDataForUser } from '../callableFunctions/dataPins';
 import { erasableStoragePrefixes } from '../dataSubject/storagePrefixes';
 import {
@@ -39,17 +40,6 @@ const hasPrefixTag = (file: IFabFileDocument) => (file.tags ?? []).some(tag => t
 
 type PurgeOptions = { logger: Pick<Logger, 'info' | 'warn' | 'error'>; assertLease: () => Promise<void> };
 const BATCH_SIZE = 50;
-
-/**
- * The account owns files whose moderation verdict is still due, so it must keep them (a verdict of
- * 'blocked' retains the file) and the purge is retried by a later run. Every other file is already gone.
- */
-export class AccountPurgeAwaitingModerationError extends Error {
-  constructor(readonly fileIds: readonly string[]) {
-    super(`Account purge is waiting for moderation of file(s) ${fileIds.join(', ')}`);
-    this.name = 'AccountPurgeAwaitingModerationError';
-  }
-}
 
 // SigV4 caps a presigned URL at 7 days, so a row older than that whose object is missing will
 // never receive its bytes, whatever lifetime its upload URL was signed with.

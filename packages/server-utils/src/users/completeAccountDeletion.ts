@@ -19,7 +19,8 @@ import { systemAuditActor } from '../utils/adminAudit';
 import { sendPendingDeletionNotice } from './accountDeletionNotice';
 import { classifyOwnedOrganizations, deleteSoleOwnedOrganizations } from './ownedOrganizations';
 import { purgeAccountContent } from './purgeAccountContent';
-import { AccountPurgeAwaitingModerationError, purgeAccountFiles } from './purgeAccountFiles';
+import { AccountPurgeAwaitingModerationError } from './accountPurgeAwaitingModeration';
+import { purgeAccountFiles } from './purgeAccountFiles';
 
 type DeletionLogger = Pick<Logger, 'info' | 'warn' | 'error'>;
 /**
