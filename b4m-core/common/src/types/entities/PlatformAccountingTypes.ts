@@ -9,6 +9,7 @@ export const PlatformAttribution = z
       'sre_diagnosis',
       'image_prompt_resolution',
       'release_highlights',
+      'activity_insights',
       'telemetry_analysis',
       'release_note_generation',
     ]),

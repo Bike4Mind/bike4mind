@@ -72,6 +72,23 @@ describe('reviewed platform provider boundaries', () => {
     ).toEqual(expect.arrayContaining([expect.stringContaining(error)]));
   });
 
+  it('requires the owned activity insights meter around every native SDK branch', () => {
+    const path = 'b4m-core/services/src/countersService/activityInsightsCompletion.ts';
+    const source = readFileSync(new URL(path, repositoryRoot), 'utf8');
+    const entries = parseProviderCatalog(
+      readFileSync(new URL('scripts/unmetered-provider-call-allowlist.txt', repositoryRoot), 'utf8')
+    ).filter(entry => entry.id.startsWith(`${path}#`));
+    expect(entries).toHaveLength(8);
+    expect(validateProviderCatalog(scanProviderSources({ [path]: source }), entries, entries)).toEqual([]);
+    expect(
+      validateProviderCatalog(
+        scanProviderSources({ [path]: source.replace('new ActivityInsightsMeter', 'undefined') }),
+        entries,
+        entries
+      )
+    ).toEqual(expect.arrayContaining([expect.stringContaining('Missing boundary call')]));
+  });
+
   it('requires the image resolver platform meter instead of trusting a factory witness', () => {
     const path = 'apps/client/server/utils/resolveImagePrompt.ts';
     const source = readFileSync(new URL(path, repositoryRoot), 'utf8');

@@ -3837,11 +3837,6 @@
       "count": 3
     }
   },
-  "b4m-core/services/src/countersService/agnosticAiInsights.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    }
-  },
   "b4m-core/services/src/dataLakeService/applyTaxonomySuggestions.test.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 24
@@ -4839,10 +4834,7 @@
     }
   },
   "packages/server-utils/src/utils/analyticsLog.ts": {
-    "b4m/require-update-validators": { "count": 1 },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    }
+    "b4m/require-update-validators": { "count": 1 }
   },
   "packages/server-utils/src/utils/auditLog.ts": {
     "@typescript-eslint/no-explicit-any": {

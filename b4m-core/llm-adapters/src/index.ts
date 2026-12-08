@@ -747,6 +747,7 @@ export * from './dispatchResolver';
 export * from './endUserId';
 export * from './mergeCatalog';
 export * from './openaiReasoning';
+export { matchesOpenAIResponseModel } from './openaiModelIdentity';
 export * from './providerAuth';
 export * from './routeTwinNames';
 export * from './wifTokenSource';

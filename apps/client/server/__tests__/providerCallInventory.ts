@@ -30,6 +30,8 @@ const USAGE_BOUNDARIES = new Set([
   'settleCompletion',
 ]);
 const PLATFORM_BOUNDARIES: Record<string, string> = {
+  'b4m-core/services/src/countersService/activityInsightsCompletion.ts#completeActivityInsights':
+    'new ActivityInsightsMeter',
   'packages/server-utils/src/utils/telemetryAnalysis.ts#generateLLMAnalysis': 'new PlatformCompletionMeter',
   'apps/workers/src/queueHandlers/releaseNotes/accounting.ts#ReleaseNotesRun/completeCall':
     'new PlatformCompletionMeter',
@@ -40,6 +42,8 @@ const PLATFORM_BOUNDARIES: Record<string, string> = {
     'this.context.accounting.settle',
 };
 const OWNED_METER_WRAPPERS: Record<string, string> = {
+  'b4m-core/services/src/countersService/activityInsightsCompletion.ts#completeActivityInsights/complete':
+    'b4m-core/services/src/countersService/activityInsightsCompletion.ts#completeActivityInsights::new ActivityInsightsMeter',
   'apps/workers/src/queueHandlers/releaseNotes/accounting.ts#ReleaseNotesRun/completeCall/complete':
     'apps/workers/src/queueHandlers/releaseNotes/accounting.ts#ReleaseNotesRun/completeCall::new PlatformCompletionMeter',
   'apps/workers/src/queueHandlers/whatsNewHighlights.ts#processHighlightsGeneration/completeForAccounting':
@@ -219,7 +223,8 @@ export function scanProviderSources(sources: Record<string, string>): ProviderSc
       const ownerKey = `${file}#${owner}`;
       const ownerCalls = calls.get(ownerKey) ?? [];
       ownerCalls.push(
-        ts.isNewExpression(node) && ['SreCompletionMeter', 'PlatformCompletionMeter'].includes(callee)
+        ts.isNewExpression(node) &&
+          ['SreCompletionMeter', 'PlatformCompletionMeter', 'ActivityInsightsMeter'].includes(callee)
           ? `new ${callee}`
           : callee
       );
