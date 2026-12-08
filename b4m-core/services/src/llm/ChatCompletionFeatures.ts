@@ -421,6 +421,8 @@ export interface RapidReplyResultRecord {
   metrics?: Record<string, unknown>;
 }
 
+export type LlmMilestone = 'modelRequested' | 'firstModelChunk';
+
 export interface IChatCompletionServiceOptions {
   db: DatabaseAdapters & GetEffectiveApiKeyAdapters['db'];
   storage: BaseStorage;
@@ -573,6 +575,11 @@ export interface IChatCompletionServiceOptions {
    * timeout. Called on each throttled send and once on completion.
    */
   onReplyStream?: (fullReplyText: string) => void;
+  /**
+   * Optional callback when the request is handed to the provider adapter and at its first streamed
+   * text, reasoning or tool call. A retry or fallback hop reports again; callers timing a turn keep the first.
+   */
+  onLlmMilestone?: (milestone: LlmMilestone) => void;
   /**
    * Optional callback fired BEFORE a tool's `toolFn` runs, with a short
    * pre-resolved preamble string ("Searching the web..."). The Voice v2 proxy uses

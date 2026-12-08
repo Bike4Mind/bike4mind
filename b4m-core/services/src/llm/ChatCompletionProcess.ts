@@ -1362,6 +1362,7 @@ export class ChatCompletionProcess {
   private gpcSignalDetected: boolean = false;
   private _bedrockSvc: Map<string, BedrockGuardrailsService> = new Map();
   private onReplyStream?: IChatCompletionServiceOptions['onReplyStream'];
+  private onLlmMilestone?: IChatCompletionServiceOptions['onLlmMilestone'];
   private onToolPreamble?: IChatCompletionServiceOptions['onToolPreamble'];
   private onStatusUpdate?: IChatCompletionServiceOptions['onStatusUpdate'];
   private injectedClientMessageSender?: IChatCompletionServiceOptions['clientMessageSender'];
@@ -1452,6 +1453,7 @@ export class ChatCompletionProcess {
     this.imageUrlSigningSecret = options.imageUrlSigningSecret;
     this.gpcSignalDetected = options.gpcSignalDetected ?? false;
     this.onReplyStream = options.onReplyStream;
+    this.onLlmMilestone = options.onLlmMilestone;
     this.onToolPreamble = options.onToolPreamble;
     this.onStatusUpdate = options.onStatusUpdate;
     this.injectedClientMessageSender = options.clientMessageSender;
@@ -6023,6 +6025,7 @@ export class ChatCompletionProcess {
               : null;
             this.withheldReasoningChars = 0;
             let lastStreamIndex = 0;
+            let firstModelChunkReported = false;
             const attemptLedgerModel = this.ledgerModel(currentModel);
 
             // A fallback hop gets its identity line back wherever the primary turn would have.
@@ -6077,6 +6080,7 @@ export class ChatCompletionProcess {
             const attemptReasoning = chatReasoningOptionsFor(currentModel, options.reasoningEffort, options.thinking);
             urlProvenance.recordMessages(hopRequest.messages);
             this.providerCallStarted = true;
+            this.onLlmMilestone?.('modelRequested');
             await hopLlm.complete(
               currentModel.id,
               hopRequest.messages,
@@ -6128,6 +6132,17 @@ export class ChatCompletionProcess {
                     });
                   }
                 );
+                // Unlike firstChunkTime, a tool call opening the reply counts, so the tool's run time
+                // is not read as model latency.
+                if (
+                  !firstModelChunkReported &&
+                  (streamedTexts.some(text => text != null && text.trim().length > 0) ||
+                    completionInfo?.toolStarted ||
+                    completionInfo?.providerBlock)
+                ) {
+                  firstModelChunkReported = true;
+                  this.onLlmMilestone?.('firstModelChunk');
+                }
                 // First chunk of ANY kind, hidden reasoning included, so this is explicitly
                 // not the user-visible latency - a thinking-first turn stamps this while the
                 // transcript is still empty. TTFVT is stamped further down, off the
