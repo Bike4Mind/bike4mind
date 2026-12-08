@@ -30,6 +30,7 @@ import { YourInvitesList } from './YourInvitesList';
 import { useCopyToClipboard } from '@client/app/hooks/useCopyToClipboard';
 import type { IReferralResult } from '@client/app/utils/regInviteAPICalls';
 import { getErrorMessage } from '@client/app/utils/error';
+import type { DelegatedSendResult } from '@bike4mind/common';
 import { create } from 'zustand';
 import { Trans, useTranslation } from 'react-i18next';
 import { green, blue, blackAlpha } from '@client/app/utils/themes/colors';
@@ -50,12 +51,21 @@ export const useReferralModal = create<{
   isOpen: boolean;
   /** The package to preselect on the next open; null keeps the standard referral. */
   grantPackageId: string | null;
+  /** Held here so one-time codes survive the send panel unmounting mid-request. */
+  lastSend: { grantPackageId: string; results: DelegatedSendResult[] } | null;
+  delegatedSending: boolean;
+  setLastSend: (lastSend: { grantPackageId: string; results: DelegatedSendResult[] } | null) => void;
+  setDelegatedSending: (sending: boolean) => void;
   open: (options?: { grantPackageId?: string }) => void;
   close: () => void;
   toggle: () => void;
 }>(set => ({
   isOpen: false,
   grantPackageId: null,
+  lastSend: null,
+  delegatedSending: false,
+  setLastSend: lastSend => set({ lastSend }),
+  setDelegatedSending: delegatedSending => set({ delegatedSending }),
   open: options => set({ isOpen: true, grantPackageId: options?.grantPackageId ?? null }),
   close: () => set({ isOpen: false }),
   toggle: () => set(state => ({ isOpen: !state.isOpen, grantPackageId: null })),
@@ -65,7 +75,7 @@ export const ReferralModal: React.FC<ReferralModalProps> = ({
   tags = [],
   inviteType = ReferralInviteType.referral,
 }) => {
-  const { isOpen, close: onClose, grantPackageId: preselectedPackageId } = useReferralModal();
+  const { isOpen, close: onClose, grantPackageId: preselectedPackageId, delegatedSending } = useReferralModal();
 
   const submitUserInvitation = useSubmitUserInvitation();
   const submitReferral = useSubmitReferral();
@@ -252,6 +262,7 @@ export const ReferralModal: React.FC<ReferralModalProps> = ({
               <Select
                 value={delegatedAssignment ? inviteTypeChoice : STANDARD_INVITE_TYPE}
                 onChange={(_, next) => next && setPickedInviteType(String(next))}
+                disabled={delegatedSending}
                 slotProps={{ button: { 'data-testid': 'referral-invite-type-select' } }}
               >
                 <Option value={STANDARD_INVITE_TYPE} data-testid="referral-invite-type-option-standard">

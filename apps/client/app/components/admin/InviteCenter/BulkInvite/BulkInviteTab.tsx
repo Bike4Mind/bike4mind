@@ -1037,7 +1037,13 @@ const BulkInviteTab = ({ quickAction }: BulkInviteTabProps) => {
         aria-label="Bulk invite mode"
         data-testid="bulk-invite-mode"
       />
-      {mode === 'create' ? <CreateAccountsPanel quickAction={quickAction} /> : <DelegatedBulkSend />}
+      {/* Both stay mounted so draft rows, results and an in-flight send survive a mode switch. */}
+      <Box sx={{ display: mode === 'create' ? 'block' : 'none' }}>
+        <CreateAccountsPanel quickAction={quickAction} />
+      </Box>
+      <Box sx={{ display: mode === 'send' ? 'block' : 'none' }}>
+        <DelegatedBulkSend />
+      </Box>
     </Stack>
   );
 };

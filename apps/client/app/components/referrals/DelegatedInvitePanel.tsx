@@ -18,6 +18,7 @@ import { useSendDelegatedInvites } from '@client/app/hooks/data/delegatedInvites
 import { useCopyToClipboard } from '@client/app/hooks/useCopyToClipboard';
 import type { DelegatedAssignmentRow } from '@client/app/utils/delegatedInviteAPICalls';
 import { getErrorMessage } from '@client/app/utils/error';
+import { useReferralModal } from './ReferralModal';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MESSAGE_MAX_LENGTH = 500;
@@ -91,15 +92,16 @@ const DelegatedResults: React.FC<{ results: DelegatedSendResult[]; onSendMore: (
 
 type Props = { assignment: DelegatedAssignmentRow };
 
-/** Send form and per-address outcomes for one delegated package. Mount it keyed by package so results reset. */
+/** Send form and per-address outcomes for one delegated package. Results live in the modal store so they outlive the panel. */
 export const DelegatedInvitePanel: React.FC<Props> = ({ assignment }) => {
   const { t } = useTranslation();
   const send = useSendDelegatedInvites();
   const [emails, setEmails] = useState('');
   const [message, setMessage] = useState('');
-  const [results, setResults] = useState<DelegatedSendResult[] | null>(null);
+  const lastSend = useReferralModal(state => state.lastSend);
+  const results = lastSend?.grantPackageId === assignment.package.id ? lastSend.results : null;
 
-  const handleSend = () => {
+  const handleSend = async () => {
     const parsed = Array.from(
       new Set(
         emails
@@ -116,16 +118,23 @@ export const DelegatedInvitePanel: React.FC<Props> = ({ assignment }) => {
       toast.error(t('referral.delegated_too_many_emails', { max: MAX_DELEGATED_USER_SEND }));
       return;
     }
-    send.mutate(
-      { grantPackageId: assignment.package.id, emails: parsed, ...(message.trim() ? { message: message.trim() } : {}) },
-      {
-        onSuccess: response => {
-          setResults(response.results);
-          setEmails('');
-        },
-        onError: error => toast.error(getErrorMessage(error) || t('referral.delegated_send_failed')),
-      }
-    );
+    const { setLastSend, setDelegatedSending } = useReferralModal.getState();
+    const grantPackageId = assignment.package.id;
+    setLastSend(null);
+    setDelegatedSending(true);
+    try {
+      const response = await send.mutateAsync({
+        grantPackageId,
+        emails: parsed,
+        ...(message.trim() ? { message: message.trim() } : {}),
+      });
+      useReferralModal.getState().setLastSend({ grantPackageId, results: response.results });
+      setEmails('');
+    } catch (error) {
+      toast.error(getErrorMessage(error) || t('referral.delegated_send_failed'));
+    } finally {
+      setDelegatedSending(false);
+    }
   };
 
   return (
@@ -137,7 +146,9 @@ export const DelegatedInvitePanel: React.FC<Props> = ({ assignment }) => {
         {t('referral.delegated_limit_hint')}
       </Typography>
 
-      {results && <DelegatedResults results={results} onSendMore={() => setResults(null)} />}
+      {results && (
+        <DelegatedResults results={results} onSendMore={() => useReferralModal.getState().setLastSend(null)} />
+      )}
 
       <Stack spacing={2.5} sx={{ mb: 3 }}>
         <FormControl>

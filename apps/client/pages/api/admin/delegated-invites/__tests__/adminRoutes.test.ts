@@ -124,6 +124,7 @@ describe('assignments', () => {
     h.invites.countRedeemedDelegated.mockResolvedValue(3);
     const { res, error } = await call('index', 'get');
     expect(error).toBeNull();
+    expect(h.invites.countRedeemedDelegated).toHaveBeenCalledWith('u1', 'pk1');
     expect(res._getJSONData().data).toEqual([
       {
         id: 'as1',

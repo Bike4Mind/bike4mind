@@ -53,7 +53,7 @@ vi.mock('@client/app/hooks/data/referralLink', () => ({
 vi.mock('@client/app/hooks/data/delegatedInvites', () => ({
   useMyDelegatedAssignments: () => ({ data: h.assignments() }),
   useMyDelegatedInvites: () => h.mine(),
-  useSendDelegatedInvites: () => ({ mutate: h.send, isPending: false }),
+  useSendDelegatedInvites: () => ({ mutateAsync: h.send, isPending: false }),
   useCancelDelegatedInvite: () => ({ mutate: h.cancel, isPending: false }),
   useResendDelegatedInvite: () => ({ mutate: h.resend, isPending: false }),
 }));
@@ -122,7 +122,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   h.assignments.mockReturnValue([]);
   h.mine.mockReturnValue({ data: [], isPending: false, isError: false });
-  useReferralModal.setState({ isOpen: true, grantPackageId: null });
+  useReferralModal.setState({ isOpen: true, grantPackageId: null, lastSend: null, delegatedSending: false });
 });
 
 describe('ReferralModal delegated invites', () => {
@@ -174,30 +174,29 @@ describe('ReferralModal delegated invites', () => {
     });
     fireEvent.change(screen.getByTestId('referral-delegated-message-input'), { target: { value: 'Welcome' } });
     fireEvent.click(screen.getByTestId('referral-delegated-send-btn'));
-    expect(h.send).toHaveBeenCalledWith(
-      { grantPackageId: 'pk1', emails: ['one@example.com', 'two@example.com'], message: 'Welcome' },
-      expect.any(Object)
-    );
+    expect(h.send).toHaveBeenCalledWith({
+      grantPackageId: 'pk1',
+      emails: ['one@example.com', 'two@example.com'],
+      message: 'Welcome',
+    });
     expect(h.submitReferral).toHaveBeenCalledTimes(1);
   });
 
   it('shows each address outcome and each new code once with a copy button', async () => {
     h.assignments.mockReturnValue([PARTNER]);
-    h.send.mockImplementation((_body: unknown, opts: { onSuccess: (r: unknown) => void }) =>
-      opts.onSuccess({
-        results: [
-          { email: 'new@example.com', outcome: 'sent', code: 'CODE-123' },
-          { email: 'have@example.com', outcome: 'has_account' },
-          { email: 'full@example.com', outcome: 'cap_reached' },
-        ],
-      })
-    );
+    h.send.mockResolvedValue({
+      results: [
+        { email: 'new@example.com', outcome: 'sent', code: 'CODE-123' },
+        { email: 'have@example.com', outcome: 'has_account' },
+        { email: 'full@example.com', outcome: 'cap_reached' },
+      ],
+    });
     renderModal();
     await pickType('referral-invite-type-option-pk1');
     fireEvent.change(screen.getByTestId('referral-delegated-emails-input'), { target: { value: 'new@example.com' } });
     fireEvent.click(screen.getByTestId('referral-delegated-send-btn'));
 
-    const sent = screen.getByTestId('referral-delegated-result-0');
+    const sent = await screen.findByTestId('referral-delegated-result-0');
     expect(sent).toHaveAttribute('data-outcome', 'sent');
     expect(within(sent).getByText('Invite sent')).toBeInTheDocument();
     expect(screen.getByTestId('referral-delegated-code-0')).toHaveTextContent('CODE-123');
@@ -215,14 +214,31 @@ describe('ReferralModal delegated invites', () => {
 
   it('shows the server message when a send is refused', async () => {
     h.assignments.mockReturnValue([PARTNER]);
-    h.send.mockImplementation((_body: unknown, opts: { onError: (e: unknown) => void }) =>
-      opts.onError(new Error('Rate limit exceeded'))
-    );
+    h.send.mockRejectedValue(new Error('Rate limit exceeded'));
     renderModal();
     await pickType('referral-invite-type-option-pk1');
     fireEvent.change(screen.getByTestId('referral-delegated-emails-input'), { target: { value: 'x@example.com' } });
     fireEvent.click(screen.getByTestId('referral-delegated-send-btn'));
-    expect(toast.error).toHaveBeenCalledWith('Rate limit exceeded');
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Rate limit exceeded'));
+  });
+
+  it('keeps the codes of a send that finishes after the panel unmounted', async () => {
+    h.assignments.mockReturnValue([PARTNER]);
+    let resolveSend: (value: unknown) => void = () => undefined;
+    h.send.mockReturnValue(new Promise(resolve => (resolveSend = resolve)));
+    renderModal();
+    await pickType('referral-invite-type-option-pk1');
+    fireEvent.change(screen.getByTestId('referral-delegated-emails-input'), { target: { value: 'new@example.com' } });
+    fireEvent.click(screen.getByTestId('referral-delegated-send-btn'));
+    await waitFor(() => expect(useReferralModal.getState().delegatedSending).toBe(true));
+
+    act(() => useReferralModal.getState().close());
+    expect(screen.queryByTestId('referral-delegated-panel')).toBeNull();
+    await act(async () => resolveSend({ results: [{ email: 'new@example.com', outcome: 'sent', code: 'CODE-9' }] }));
+    expect(useReferralModal.getState().delegatedSending).toBe(false);
+
+    act(() => useReferralModal.getState().open({ grantPackageId: 'pk1' }));
+    expect(await screen.findByTestId('referral-delegated-code-0')).toHaveTextContent('CODE-9');
   });
 
   it('preselects the package from open({ grantPackageId }) and falls back when it is not assigned', () => {
