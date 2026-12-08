@@ -93,8 +93,14 @@ struct StudioCreateBar: View {
   }
 
   /// The summary chip opens the full panel; the prompt stays the one field a first-time user needs.
+  /// At accessibility sizes the cost moves under the chip, or the two squeeze each other into mid-word breaks.
   private var paramsRow: some View {
-    HStack(spacing: Tokens.Spacing.s) {
+    let stacked = dynamicTypeSize.isAccessibilitySize
+    let layout =
+      stacked
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: Tokens.Spacing.xs))
+      : AnyLayout(HStackLayout(spacing: Tokens.Spacing.s))
+    return layout {
       if !model.controls.isEmpty {
         Button {
           showsParams = true
@@ -105,14 +111,14 @@ struct StudioCreateBar: View {
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, Tokens.Spacing.s)
             .padding(.vertical, Tokens.Spacing.xs)
-            .background(Tokens.Palette.groupedBackground, in: Capsule())
+            .background(Tokens.Palette.groupedBackground, in: chipShape)
         }
         .buttonStyle(.plain)
         .frame(minHeight: 44)
         .accessibilityLabel("Settings, \(model.spokenParamsSummary ?? "model defaults")")
         .accessibilityIdentifier("studio-create-params")
       }
-      Spacer(minLength: 0)
+      if !stacked { Spacer(minLength: 0) }
       if let credits = model.estimatedCredits {
         Text("\(credits) credits")
           .font(Tokens.Typography.meta)
@@ -122,6 +128,12 @@ struct StudioCreateBar: View {
           .accessibilityIdentifier("studio-create-cost")
       }
     }
+  }
+
+  /// A wrapped summary is too tall for a Capsule: its round ends would cut into the icon and the line ends.
+  private var chipShape: AnyShape {
+    dynamicTypeSize >= .xxxLarge
+      ? AnyShape(RoundedRectangle(cornerRadius: Tokens.Radius.md, style: .continuous)) : AnyShape(Capsule())
   }
 
   @ViewBuilder
