@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import {
   deriveTagPrefixFromLakeName,
+  isCadenceAllowedForSource,
   isReservedTagPrefix,
   MAX_TAG_PREFIX_SUFFIX_ATTEMPTS,
   withTagPrefixSuffix,
@@ -569,7 +570,12 @@ export const useDataLakeWizardStore = create<DataLakeWizardStore>((set, get) => 
       };
     }),
 
-  setTopic: topic => set(state => ({ topic: { ...state.topic, ...topic } })),
+  setTopic: topic =>
+    set(state => {
+      const merged = { ...state.topic, ...topic };
+      if (!isCadenceAllowedForSource(merged.source, merged.cadence)) merged.cadence = 'every_6_hours';
+      return { topic: merged };
+    }),
 
   updateTopicProgress: progress => set(state => ({ topicProgress: { ...state.topicProgress, ...progress } })),
 

@@ -2770,7 +2770,7 @@ export function useReviewDataLakeProposal(dataLakeId: string) {
 export type ResearchConfigInput = {
   name?: string;
   trigger?: ResearchRunTrigger;
-  /** off/daily/weekly/monthly. The server derives `trigger` from this - clients send cadence, not trigger. */
+  /** A research schedule cadence (off, hourly, every_4_hours ... monthly). The server derives `trigger` from this - clients send cadence, not trigger. */
   cadence?: ResearchScheduleCadence;
   /** Pending-proposal count at which a due scheduled run is skipped. See RESEARCH_REVIEW_BACKLOG_LIMIT_DEFAULT. */
   reviewBacklogLimit?: number;
