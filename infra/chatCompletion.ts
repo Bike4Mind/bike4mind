@@ -1,5 +1,10 @@
 import { appFilesBucket, fabFileBucket, generatedImagesBucket } from './buckets';
-import { chatCompletionCapacity, chatCompletionScaling } from './chatCompletionCapacity';
+import {
+  CHAT_COMPLETION_MONGODB_MAX_IDLE_MS,
+  CHAT_COMPLETION_MONGODB_POOL_SIZE,
+  chatCompletionCapacity,
+  chatCompletionScaling,
+} from './chatCompletionCapacity';
 import {
   DEFAULT_LAMBDA_ENVIRONMENT,
   isPreviewStage,
@@ -468,6 +473,8 @@ export const chatCompletion = new sst.aws.Service('ChatCompletion', {
     ...(searxngUrl ? { SEARXNG_BASE_URL: searxngUrl } : {}),
     ...providerFederation.environment,
     ...callableFunctionRuntimeForCallers.environment,
+    MONGODB_MAX_POOL_SIZE: String(CHAT_COMPLETION_MONGODB_POOL_SIZE),
+    MONGODB_MAX_IDLE_TIME_MS: String(CHAT_COMPLETION_MONGODB_MAX_IDLE_MS),
   },
   logging: {
     // Long enough to investigate a model-fallback or billing report after the fact; these
