@@ -1,6 +1,7 @@
 /**
  * Which credential the hosted MCP endpoint (pages/api/mcp/index.ts) takes: an MCP key (`explicitScopeOnly`) sent as
- * `Authorization: Bearer b4m_...`, and nothing else. Each refusal says how to get one.
+ * `Authorization: Bearer b4m_...`, and nothing else. Each refusal says how to get one. A request with no credential at
+ * all may still discover the server and call the `about` tools (isKeylessRequest).
  */
 import type { IncomingHttpHeaders } from 'node:http';
 import { CreditHolderType } from '@bike4mind/common';
@@ -15,6 +16,9 @@ export const CREDENTIAL_MESSAGES = {
   expired: `This MCP key has expired. ${MCP_KEY_HELP}`,
   invalid: `This MCP key is not valid: it may be revoked, disabled or mistyped. ${MCP_KEY_HELP}`,
   refused: `This MCP key was refused. Check that the key and the account that owns it are active. ${MCP_KEY_HELP}`,
+  keylessToolCall: (baseUrl: string) =>
+    'This tool needs a Bike4Mind MCP key. Create one under Profile > API Keys, then add the server with it, ' +
+    `e.g. for Claude Code: claude mcp add --transport http bike4mind ${baseUrl}/mcp --header "Authorization: Bearer <your key>".`,
 } as const;
 
 // Query names a client might put a key under. Refused rather than ignored, so a key in a URL is never accepted.
@@ -22,11 +26,52 @@ const URL_KEY_PARAMS = ['api_key', 'apikey', 'key', 'token', 'access_token'];
 
 const BEARER_KEY = /^Bearer\s+b4m_\w+$/i;
 
+type CredentialCarrier = { headers: IncomingHttpHeaders; query?: Record<string, unknown> };
+
+// tools/call is keyless too: the route serves the `about` tools and answers every other tool with key guidance.
+const KEYLESS_METHODS = new Set(['initialize', 'ping', 'tools/list', 'prompts/list', 'resources/list', 'tools/call']);
+
+type RpcBody = { method?: unknown; id?: unknown; params?: { clientInfo?: { name?: unknown } } };
+const rpcBody = (body: unknown): RpcBody =>
+  body && typeof body === 'object' && !Array.isArray(body) ? (body as RpcBody) : {};
+
+/** A JSON-RPC message the endpoint answers without a credential: the allowlist above, or any notification. */
+export function isKeylessMethod(body: unknown): boolean {
+  const { method, id } = rpcBody(body);
+  if (typeof method !== 'string') return false;
+  return KEYLESS_METHODS.has(method) || (method.startsWith('notifications/') && id === undefined);
+}
+
+/**
+ * Lower-cased `clientInfo.name` of MCP clients that must see a 401 on a keyless `initialize`, because they do not
+ * start sign-in when a later keyless `tools/call` is refused. Every other client keeps keyless discovery.
+ */
+export const KEYLESS_INITIALIZE_REFUSED_CLIENTS: ReadonlySet<string> = new Set();
+
+export function refusesKeylessInitialize(body: unknown): boolean {
+  const { method, params } = rpcBody(body);
+  const name = params?.clientInfo?.name;
+  return (
+    method === 'initialize' &&
+    typeof name === 'string' &&
+    KEYLESS_INITIALIZE_REFUSED_CLIENTS.has(name.trim().toLowerCase())
+  );
+}
+
+/**
+ * True for a request the keyless handler serves: no credential in any form (so a bad one is always screened), a
+ * keyless method, and not a refused client.
+ */
+export function isKeylessRequest(req: CredentialCarrier & { body?: unknown }): boolean {
+  return (
+    screenCredential(req) === CREDENTIAL_MESSAGES.missing &&
+    isKeylessMethod(req.body) &&
+    !refusesKeylessInitialize(req.body)
+  );
+}
+
 /** Refusal message for a request whose credential is not a Bearer API key, else null. Runs before any auth. */
-export function screenCredential(req: {
-  headers: IncomingHttpHeaders;
-  query?: Record<string, unknown>;
-}): string | null {
+export function screenCredential(req: CredentialCarrier): string | null {
   if (URL_KEY_PARAMS.some(name => req.query?.[name] !== undefined)) return CREDENTIAL_MESSAGES.inUrl;
   if (req.headers['x-api-key'] !== undefined) return CREDENTIAL_MESSAGES.xApiKey;
   const authorization = req.headers.authorization;

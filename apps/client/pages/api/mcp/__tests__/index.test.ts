@@ -17,6 +17,8 @@ const {
   mockHandshakeWindow,
   mockRegister,
   innerRoute,
+  mockBlockedIP,
+  whatsNewStub,
 } = vi.hoisted(() => ({
   mockValidate: vi.fn(),
   mockFindUser: vi.fn(),
@@ -27,6 +29,24 @@ const {
   mockHandshakeWindow: vi.fn(),
   mockRegister: vi.fn(),
   innerRoute: vi.fn(),
+  mockBlockedIP: vi.fn(),
+  // The real route is public; the keyed charge test makes the stub authenticate so the inner key check is visible.
+  whatsNewStub: { public: false },
+}));
+
+vi.mock('@server/middlewares/checkBlockedIP', () => ({
+  checkBlockedIP:
+    (options: unknown) =>
+    (
+      req: { headers: Record<string, string> },
+      res: { status: (n: number) => { json: (b: unknown) => void } },
+      next: () => void
+    ) => {
+      mockBlockedIP(options);
+      if (req.headers['cloudfront-viewer-address']?.startsWith(BLOCKED_IP))
+        return res.status(403).json({ error: 'blocked' });
+      next();
+    },
 }));
 
 vi.mock('@server/middlewares/apiKeyAnomalyDetection', () => ({
@@ -87,7 +107,19 @@ vi.mock('@bike4mind/database/models/infra/ops/CacheModel', async orig => ({
 vi.mock('@bike4mind/mcp-server', async orig => {
   const actual = await orig<typeof import('@bike4mind/mcp-server')>();
   mockRegister.mockImplementation(actual.registerBike4MindTools);
-  return { ...actual, registerBike4MindTools: (...a: unknown[]) => mockRegister(...a) };
+  const { ApiKeyScope } = await import('@bike4mind/common');
+  const aboutTemplate = actual.ALL_TOOLS.find(tool => tool.toolset === 'about');
+  if (!aboutTemplate) throw new Error('Missing about tool fixture template');
+  const scopedAboutFixture = {
+    ...aboutTemplate,
+    name: 'scoped_about_fixture',
+    scope: ApiKeyScope.ME_READ,
+  } satisfies (typeof actual.ALL_TOOLS)[number];
+  return {
+    ...actual,
+    ALL_TOOLS: [...actual.ALL_TOOLS, scopedAboutFixture],
+    registerBike4MindTools: (...a: unknown[]) => mockRegister(...a),
+  };
 });
 // whats_new dispatches listWhatsNew: a baseApi stub stands in for the route, so the inner chain (auth, limiter) runs.
 vi.mock('@server/mcp/hosted/operationHandlers', async orig => {
@@ -95,10 +127,15 @@ vi.mock('@server/mcp/hosted/operationHandlers', async orig => {
   const listWhatsNew = async () => {
     const { baseApi } = await import('@server/middlewares/baseApi');
     return {
-      default: baseApi({ requiredScopes: ['me:read'] as never }).get((req, res) => {
-        innerRoute(req);
-        res.json({ items: [], next_cursor: null });
-      }),
+      default: baseApi(whatsNewStub.public ? { auth: false } : { requiredScopes: ['me:read'] as never }).get(
+        (req, res) => {
+          innerRoute(req);
+          res.json({
+            data: [{ id: 'n1', release_tag: 'v1', published_at: '2026-01-01', headline: 'Hello', summary: 'World' }],
+            next_cursor: null,
+          });
+        }
+      ),
     };
   };
   return { ...actual, OPERATION_HANDLERS: { ...actual.OPERATION_HANDLERS, listWhatsNew } };
@@ -115,13 +152,14 @@ vi.mock('@bike4mind/database', async orig => {
 });
 
 import { API_KEY_RATE_LIMIT_HEADER_NAMES, ApiKeyScope, CreditHolderType, MCP_API_KEY_SCOPES } from '@bike4mind/common';
-import { CREDENTIAL_MESSAGES } from '@server/mcp/hosted/credential';
+import { CREDENTIAL_MESSAGES, KEYLESS_INITIALIZE_REFUSED_CLIENTS } from '@server/mcp/hosted/credential';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { routeBodyLimit } from '@server/mcp/hosted/operationHandlers';
-import route, { config, MCP_ROUTE_SCOPES } from '../index';
+import route, { config, MCP_KEYLESS_REQUESTS_PER_MINUTE, MCP_ROUTE_SCOPES } from '../index';
 
 const USER_ID = '65a000000000000000000001';
+const BLOCKED_IP = '6.6.6.6';
 const KEY = 'Bearer b4m_live_test';
 
 function withKey(overrides: Record<string, unknown> = {}) {
@@ -150,7 +188,7 @@ const toolCall = (name: string, args: Record<string, unknown> = {}) => rpc('tool
 
 async function post(
   body: Rpc,
-  { headers = {}, query = {} }: { headers?: Record<string, string>; query?: Record<string, string> } = {}
+  { headers = {}, query = {} }: { headers?: Record<string, string | undefined>; query?: Record<string, string> } = {}
 ) {
   const search = new URLSearchParams(query).toString();
   const { req, res } = createMocks(
@@ -158,16 +196,19 @@ async function post(
       method: 'POST',
       url: `/api/mcp${search ? `?${search}` : ''}`,
       query,
-      headers: {
-        authorization: KEY,
-        host: 'localhost:3000',
-        'x-forwarded-proto': 'https',
-        'content-type': 'application/json',
-        accept: 'application/json, text/event-stream',
-        'mcp-protocol-version': '2025-06-18',
-        'user-agent': 'claude-code/2.1.0',
-        ...headers,
-      },
+      // An undefined value drops the header, as a client that never sends it.
+      headers: Object.fromEntries(
+        Object.entries({
+          authorization: KEY,
+          host: 'localhost:3000',
+          'x-forwarded-proto': 'https',
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          'mcp-protocol-version': '2025-06-18',
+          'user-agent': 'claude-code/2.1.0',
+          ...headers,
+        }).filter(([, v]) => v !== undefined)
+      ),
       body,
     } as never,
     { eventEmitter: EventEmitter }
@@ -207,7 +248,6 @@ afterEach(() => {
 
 describe('credential screen', () => {
   it.each([
-    ['no credential', { authorization: '' }, {}, CREDENTIAL_MESSAGES.missing],
     ['a Basic credential', { authorization: 'Basic dXNlcjpwYXNz' }, {}, CREDENTIAL_MESSAGES.notMcpKey],
     [
       'a session JWT as Bearer',
@@ -270,19 +310,233 @@ describe('credential screen', () => {
     expect(res.json).toMatchObject({ error: CREDENTIAL_MESSAGES.refused });
   }, 60_000);
 
-  it('answers a refused tools/call with HTTP 200 and a tool error, so the client does not start OAuth', async () => {
-    mockValidate.mockResolvedValue({ isValid: false, reason: 'expired' });
-    const res = await post(toolCall('about_bike4mind'));
-    expect(res.status).toBe(200);
-    expect(res.json).toEqual({
-      jsonrpc: '2.0',
-      id: 1,
-      result: { content: [{ type: 'text', text: CREDENTIAL_MESSAGES.expired }], isError: true },
-    });
+  const everyMethod = [
+    ['initialize', initialize('2025-06-18')],
+    ['ping', rpc('ping')],
+    ['tools/list', rpc('tools/list')],
+    ['prompts/list', rpc('prompts/list')],
+    ['resources/list', rpc('resources/list')],
+    ['an id-less notification', rpc('notifications/initialized', undefined, null)],
+    ['tools/call on an about tool', toolCall('about_bike4mind')],
+    ['tools/call on another tool', toolCall('wait_for_job')],
+  ] as const;
 
-    const early = await post(toolCall('about_bike4mind'), { headers: { authorization: '' } });
-    expect(early.status).toBe(200);
-    expect(early.json).toMatchObject({ result: { isError: true } });
+  it.each(everyMethod)(
+    'refuses a malformed Authorization header on %s with a 401',
+    async (_label, body) => {
+      const res = await post(body, { headers: { authorization: 'Bearer b4m_abc-def' } });
+      expect(res.status).toBe(401);
+      expect(res.headers['www-authenticate']).toBe('Bearer');
+      expect(res.json).toMatchObject({ error: CREDENTIAL_MESSAGES.notMcpKey });
+      expect(mockRegister).not.toHaveBeenCalled();
+    },
+    60_000
+  );
+
+  it.each(everyMethod)(
+    'refuses a key the chain rejects on %s with a 401',
+    async (_label, body) => {
+      mockValidate.mockResolvedValue({ isValid: false, reason: 'expired' });
+      const res = await post(body);
+      expect(res.status).toBe(401);
+      expect(res.headers['www-authenticate']).toBe('Bearer');
+      expect(res.json).toMatchObject({ error: CREDENTIAL_MESSAGES.expired });
+      expect(mockRegister).not.toHaveBeenCalled();
+    },
+    60_000
+  );
+});
+
+describe('keyless', () => {
+  const keyless = (body: Rpc, query: Record<string, string> = {}, headers: Record<string, string> = {}) =>
+    post(body, { headers: { authorization: undefined, ...headers }, query });
+  const refused = KEYLESS_INITIALIZE_REFUSED_CLIENTS as Set<string>;
+  let shippedRefused: string[];
+  beforeEach(() => {
+    shippedRefused = [...refused];
+    whatsNewStub.public = true;
+  });
+  afterEach(() => {
+    refused.clear();
+    shippedRefused.forEach(n => refused.add(n));
+    whatsNewStub.public = false;
+  });
+  const names = (r: Awaited<ReturnType<typeof post>>) => (r.json.result.tools as { name: string }[]).map(t => t.name);
+
+  it('initializes without looking up a key', async () => {
+    const res = await keyless(initialize('2025-11-25'));
+    expect(res.status).toBe(200);
+    expect(res.json).toMatchObject({ result: { serverInfo: { name: 'bike4mind' } } });
+    expect(mockValidate).not.toHaveBeenCalled();
+    expect(mockFindUser).not.toHaveBeenCalled();
+
+    const emptyHeader = await post(initialize('2025-11-25'), { headers: { authorization: '' } });
+    expect(emptyHeader.status).toBe(200);
+  }, 60_000);
+
+  it('answers ping and accepts an id-less notification', async () => {
+    const ping = await keyless(rpc('ping'));
+    expect(ping.status).toBe(200);
+    expect(ping.json).toMatchObject({ id: 1, result: {} });
+    const note = await keyless(rpc('notifications/initialized', undefined, null));
+    expect(note.status).toBe(202);
+  }, 60_000);
+
+  it('lists every default tool unfiltered by scope, and honours ?toolsets=', async () => {
+    const list = await keyless(rpc('tools/list'));
+    expect(list.status).toBe(200);
+    expect(mockRegister).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ scopes: 'all' }));
+    expect(names(list)).toContain('about_bike4mind');
+
+    // Same list a key holding every scope sees.
+    withKey({ scopes: [...MCP_API_KEY_SCOPES] });
+    const keyed = await post(rpc('tools/list'));
+    expect(names(list)).toEqual(names(keyed));
+
+    const jobsOnly = await keyless(rpc('tools/list'), { toolsets: 'jobs' });
+    expect(names(jobsOnly)).not.toContain('about_bike4mind');
+    expect(names(jobsOnly).length).toBeGreaterThan(0);
+  }, 60_000);
+
+  it('passes prompts/list and resources/list to the server, which has none to list, as with a key', async () => {
+    for (const method of ['prompts/list', 'resources/list']) {
+      const res = await keyless(rpc(method));
+      expect(res.status, method).toBe(200);
+      expect(res.json, method).toMatchObject({ id: 1, error: { code: -32601 } });
+      expect(mockRegister, method).toHaveBeenCalled();
+    }
+  }, 60_000);
+
+  it('runs an about tool without a key, a slot or a charge', async () => {
+    const res = await keyless(toolCall('about_bike4mind'));
+    expect(res.status).toBe(200);
+    expect(res.json.result.isError).toBeFalsy();
+    expect(res.json.result.structuredContent).toMatchObject({ result: { app_url: 'https://localhost:3000' } });
+    expect(mockAcquire).not.toHaveBeenCalled();
+    expect(mockCheckRateLimit).not.toHaveBeenCalled();
+    expect(mockLogUsage).not.toHaveBeenCalled();
+  }, 60_000);
+
+  const expectNoKeyWork = () => {
+    expect(mockValidate).not.toHaveBeenCalled();
+    expect(mockFindUser).not.toHaveBeenCalled();
+    expect(mockAcquire).not.toHaveBeenCalled();
+    expect(mockCheckRateLimit).not.toHaveBeenCalled();
+    expect(mockLogUsage).not.toHaveBeenCalled();
+  };
+
+  it('runs whats_new without a key through its public route', async () => {
+    const res = await keyless(toolCall('whats_new'));
+    expect(res.status).toBe(200);
+    expect(res.headers['www-authenticate']).toBeUndefined();
+    expect(innerRoute).toHaveBeenCalledTimes(1);
+    expect(res.json.result.isError).toBeFalsy();
+    expect(res.json.result.structuredContent).toMatchObject({
+      result: { notes: [{ id: 'n1', untrusted_title: 'Hello', untrusted_body: 'World' }] },
+    });
+    expectNoKeyWork();
+  }, 60_000);
+
+  it('answers list_public_models without a key with its own needs-a-key text, not a 401', async () => {
+    const res = await keyless(toolCall('list_public_models'));
+    expect(res.status).toBe(200);
+    expect(res.headers['www-authenticate']).toBeUndefined();
+    expect(res.json.result.isError).toBe(true);
+    expect(res.json.result.content[0].text).toContain('Listing models needs a Bike4Mind key with the ai:chat');
+    expectNoKeyWork();
+  }, 60_000);
+
+  it.each(['wait_for_job', 'no_such_tool'])(
+    'answers %s with HTTP 200 and the key guidance, not a 401',
+    async name => {
+      const res = await keyless(toolCall(name));
+      expect(res.status).toBe(200);
+      expect(res.headers['www-authenticate']).toBeUndefined();
+      expect(res.json).toMatchObject({ jsonrpc: '2.0', id: 1, result: { isError: true } });
+      const text = res.json.result.content[0].text as string;
+      expect(text).toContain('claude mcp add --transport http bike4mind https://localhost:3000/mcp --header');
+      expect(mockRegister).not.toHaveBeenCalled();
+    },
+    60_000
+  );
+
+  it('counts every keyless request against a per-IP limit, and returns its 429', async () => {
+    for (const ip of ['8.8.8.8', '9.9.9.9']) {
+      // x-forwarded-for is the spoofable fallback; the deployed key is the CloudFront viewer address.
+      await keyless(rpc('tools/list'), {}, { 'cloudfront-viewer-address': `${ip}:4711`, 'x-forwarded-for': '1.2.3.4' });
+      expect(mockHandshakeWindow).toHaveBeenLastCalledWith(
+        `rate-limit:${ip}:POST /api/mcp keyless`,
+        MCP_KEYLESS_REQUESTS_PER_MINUTE,
+        60_000
+      );
+    }
+    expect(mockBlockedIP).toHaveBeenCalledWith({ surface: 'app' });
+
+    mockRegister.mockClear();
+    mockHandshakeWindow.mockResolvedValue({ success: false, count: 120, expiresAt: new Date(Date.now() + 30_000) });
+    const limited = await keyless(toolCall('about_bike4mind'));
+    expect(limited.status).toBe(429);
+    expect(Number(limited.headers['retry-after'])).toBeGreaterThan(0);
+    expect(mockRegister).not.toHaveBeenCalled();
+  }, 60_000);
+
+  it('refuses a blocked IP on the keyless path before any tool is served', async () => {
+    const res = await keyless(toolCall('about_bike4mind'), {}, { 'cloudfront-viewer-address': `${BLOCKED_IP}:4711` });
+    expect(res.status).toBe(403);
+    expect(mockRegister).not.toHaveBeenCalled();
+  }, 60_000);
+
+  it('refuses a keyless batch with a 401 and serves nothing', async () => {
+    const res = await keyless([rpc('tools/list'), toolCall('about_bike4mind', {})] as unknown as Rpc);
+    expect(res.status).toBe(401);
+    expect(mockRegister).not.toHaveBeenCalled();
+  }, 60_000);
+
+  it('refuses a scope-bearing about fixture before tool registration', async () => {
+    const res = await keyless(toolCall('scoped_about_fixture'));
+    expect(res.status).toBe(200);
+    expect(mockRegister).not.toHaveBeenCalled();
+    expect(res.json).toMatchObject({ jsonrpc: '2.0', id: 1, result: { isError: true } });
+    expect(res.json.result.content[0].text).toContain('claude mcp add --transport http bike4mind');
+    expectNoKeyWork();
+  }, 60_000);
+
+  it('only serves about tools that need no scope without a key', async () => {
+    const { ALL_TOOLS } = await vi.importActual<typeof import('@bike4mind/mcp-server')>('@bike4mind/mcp-server');
+    const about = ALL_TOOLS.filter(t => t.toolset === 'about');
+    expect(about.length).toBeGreaterThan(0);
+    expect(about.every(t => t.scope === null)).toBe(true);
+  });
+
+  it('does not run the keyless limiter or IP check on a keyed request', async () => {
+    await post(toolCall('about_bike4mind'));
+    // baseApi's own writes-only check still runs on the keyed path.
+    expect(mockBlockedIP).not.toHaveBeenCalledWith({ surface: 'app' });
+    expect(mockHandshakeWindow).not.toHaveBeenCalledWith(
+      expect.stringContaining('keyless'),
+      expect.anything(),
+      expect.anything()
+    );
+  }, 60_000);
+
+  it('refuses a keyless method outside the keyless set as a missing credential', async () => {
+    const res = await keyless(rpc('resources/read', { uri: 'x' }));
+    expect(res.status).toBe(401);
+    expect(res.headers['www-authenticate']).toBe('Bearer');
+    expect(res.json).toMatchObject({ error: CREDENTIAL_MESSAGES.missing });
+  }, 60_000);
+
+  it('answers a keyless initialize with a 401 for a client listed as refused, and keeps discovery for others', async () => {
+    refused.add('legacy-client');
+    const init = (name: string) =>
+      rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name, version: '0' } });
+    const listed = await keyless(init('Legacy-Client'));
+    expect(listed.status).toBe(401);
+    expect(listed.headers['www-authenticate']).toBe('Bearer');
+    expect(listed.json).toMatchObject({ error: CREDENTIAL_MESSAGES.missing });
+
+    const other = await keyless(init('claude-code'));
+    expect(other.status).toBe(200);
   }, 60_000);
 });
 
