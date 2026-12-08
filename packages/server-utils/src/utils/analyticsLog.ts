@@ -8,7 +8,7 @@ import {
 } from '@bike4mind/common';
 import type mongoose from 'mongoose';
 import type { Ability } from '@bike4mind/database/ability';
-import { withTransaction } from '@bike4mind/database';
+import { withTransaction } from '@bike4mind/db-core';
 import { User } from '@bike4mind/database/models/auth/UserModel';
 import { UserActivityCounter } from '@bike4mind/database/models/auth/UserActivityCounterModel';
 import { Organization } from '@bike4mind/database/models/infra/admin/OrganizationModel';

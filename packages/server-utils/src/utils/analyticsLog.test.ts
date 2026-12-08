@@ -15,11 +15,18 @@ const user = vi.hoisted(() => ({ updateOne: vi.fn().mockResolvedValue({ matchedC
 vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ User: user }));
 vi.mock('./organizationAudit', () => ({ recordOrganizationAuditEventSafe: organizationAudit }));
 vi.mock('@bike4mind/services/countersService/incrementUserCounter', () => ({ incrementUserCounter }));
+
+// These route units keep the analytics failure boundary real while isolating its
+// newly transactional database admission; replica-set integration covers the fence.
+vi.mock('@bike4mind/db-core', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/db-core')>()),
+  withTransaction: async (callback: (session: object) => Promise<unknown>) => callback({}),
+}));
+
 vi.mock('@bike4mind/database', () => ({
   mongoose: {},
   Ability: class {},
   User: user,
-  withTransaction: async (callback: (session: object) => Promise<unknown>) => callback({}),
   UserActivityCounter: {},
   CounterLog: {},
 }));
