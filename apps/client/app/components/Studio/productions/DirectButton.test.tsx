@@ -280,7 +280,7 @@ describe('DirectButton', () => {
   it('is offered and launches with personal Agent Mode off', async () => {
     featureState.agentMode = false;
     openDialog();
-    expect(screen.getByTestId('production-direct-btn')).toHaveTextContent('Make it with AI');
+    expect(screen.getByTestId('production-direct-btn')).toHaveTextContent('Direct with AI');
     fireEvent.click(screen.getByTestId('production-direct-submit-btn'));
     await waitFor(() => expect(setProgrammaticLaunch).toHaveBeenCalledTimes(1));
     expect(setProgrammaticLaunch.mock.calls[0][0].forceAgent).toBe(true);

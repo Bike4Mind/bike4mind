@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import { styled } from '@mui/system';
 import { Button, Chip, IconButton, Input, Stack, Textarea, Typography } from '@mui/joy';
 import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward';
@@ -64,18 +64,13 @@ type ShotsBoardProps = {
   onTimelineChange: (timeline: StudioTimeline) => void;
   /** Appends one file to the video track, sized from its media like a Library pick. */
   onSendTake: (file: IFabFileDocument) => void;
-  /**
-   * The primary action offered ahead of adding shots by hand, while the board is empty or holds only the
-   * template's starter shots (a new production starts with them).
-   */
-  emptyAction?: ReactNode;
 };
 
 /**
  * The shots board: the production's ordered shot list, each shot's prompt and takes, and the chosen take that goes
  * to the timeline, one shot at a time or the whole board laid end to end.
  */
-const ShotsBoard = ({ composition, timeline, onTimelineChange, onSendTake, emptyAction }: ShotsBoardProps) => {
+const ShotsBoard = ({ composition, timeline, onTimelineChange, onSendTake }: ShotsBoardProps) => {
   const { value: shots, set, status } = useFieldAutosave(composition.id, 'shots', composition.shots);
   const { pick, picker } = useLibraryPicker();
   const queryClient = useQueryClient();
@@ -175,19 +170,16 @@ const ShotsBoard = ({ composition, timeline, onTimelineChange, onSendTake, empty
       </Stack>
 
       {shots.length === 0 ? (
-        <Stack spacing={1} alignItems="flex-start" data-testid="production-shots-empty">
-          {emptyAction}
-          <Typography level="body-sm">
-            {emptyAction ? 'Or add a shot yourself' : 'No shots yet. Add one'}, then pick its takes from your Library.
-          </Typography>
-        </Stack>
+        <Typography level="body-sm" data-testid="production-shots-empty">
+          No shots yet. Use Direct with AI above to build it, or add a shot yourself, then pick its takes from your
+          Library.
+        </Typography>
       ) : (
         <>
-          {emptyAction && !shots.some(isAuthoredShot) && (
-            <Stack spacing={1} alignItems="flex-start" data-testid="production-shots-unstarted">
-              {emptyAction}
-              <Typography level="body-sm">Or fill in the starter shots below yourself.</Typography>
-            </Stack>
+          {!shots.some(isAuthoredShot) && (
+            <Typography level="body-sm" data-testid="production-shots-unstarted">
+              Use Direct with AI above to build it, or fill in the starter shots below yourself.
+            </Typography>
           )}
           <ShotList>
             {shots.map((shot, index) => (

@@ -295,7 +295,7 @@ describe('ProductionEditor', () => {
     expect(h.updateMutate).toHaveBeenLastCalledWith({ brief: {} });
   });
 
-  it('offers Direct first in the toolbar and in every empty area of a new production', () => {
+  it('offers one Direct entry point in the toolbar and text hints in the empty areas of a new production', () => {
     renderEditor({
       ...composition(),
       shots: [
@@ -304,13 +304,13 @@ describe('ProductionEditor', () => {
       ],
     });
     const toolbarDirect = screen.getByTestId('production-direct-btn');
-    expect(toolbarDirect).toHaveTextContent('Make it with AI');
+    expect(toolbarDirect).toHaveTextContent('Direct with AI');
     expect(toolbarDirect).toBeEnabled();
     expect(screen.getByTestId('production-shots-unstarted')).toBeInTheDocument();
-    expect(screen.getByTestId('production-shots-empty-direct-btn')).toHaveTextContent(
-      'Describe your video and let AI build it'
-    );
-    expect(screen.getByTestId('production-timeline-empty-direct-btn')).toBeEnabled();
+    expect(screen.getByTestId('production-shots-unstarted')).toHaveTextContent('Use Direct with AI above');
+    expect(screen.getByTestId('production-timeline-empty')).toHaveTextContent('Use Direct with AI above');
+    expect(screen.queryByTestId('production-shots-empty-direct-btn')).toBeNull();
+    expect(screen.queryByTestId('production-timeline-empty-direct-btn')).toBeNull();
   });
 
   it('drops the empty-state Direct actions once shots are authored and clips placed', () => {
@@ -338,10 +338,9 @@ describe('ProductionEditor', () => {
     expect(h.updateMutate).not.toHaveBeenCalled();
   });
 
-  it('disables every Direct entry point while locked', () => {
+  it('disables the Direct entry point while locked', () => {
     renderEditor(composition(), true);
     expect(screen.getByTestId('production-direct-btn')).toBeDisabled();
-    expect(screen.getByTestId('production-timeline-empty-direct-btn')).toBeDisabled();
   });
 
   it('shows no AI banner when unlocked', () => {
