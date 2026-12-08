@@ -78,6 +78,8 @@ describe('Projects page search', () => {
     renderPage();
     search('nothing-matches-this');
 
+    expect(screen.getByTestId('projects-no-results')).toHaveTextContent('No matching projects');
+    expect(screen.getByTestId('projects-no-results')).not.toHaveTextContent('No projects yet');
     expect(screen.getByTestId('projects-no-results')).toHaveTextContent(
       'No projects match "nothing-matches-this". Try a different search.'
     );
