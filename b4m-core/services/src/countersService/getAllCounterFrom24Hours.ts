@@ -26,6 +26,7 @@ const getCounterTotalsForLast24HoursSchema = z.object({
 type GetCounterTotalsForLast24HoursParameters = z.infer<typeof getCounterTotalsForLast24HoursSchema>;
 
 interface GetCounterTotalsForLast24HoursAdapters {
+  privacySubjectLimit?: number;
   db: {
     counterLogs: ICounterLogRepository;
   };
@@ -37,6 +38,7 @@ export async function getCounterTotalsForLast24Hours(
   adapters: GetCounterTotalsForLast24HoursAdapters
 ): Promise<{
   metrics: Record<string, CounterMetrics>;
+  privacySubjectIds?: string[];
   userActivity: UserActivityMetrics;
   peakDay?: { date: string; totalEvents: number };
   peakTime?: { hour: number; avgEvents: number };
@@ -69,11 +71,17 @@ export async function getCounterTotalsForLast24Hours(
     logger.info('Running aggregation pipeline', { reportStartDay, reportEndDay, isWeeklyReport });
 
     // Single aggregation pipeline for all metrics
-    const result = await db.counterLogs.metricsByDate(reportEndDay, reportStartDay).catch(error => {
+    const query =
+      adapters.privacySubjectLimit === undefined
+        ? db.counterLogs.metricsByDate(reportEndDay, reportStartDay)
+        : db.counterLogs.metricsByDate(reportEndDay, reportStartDay, adapters.privacySubjectLimit);
+    const result = await query.catch(error => {
       logger.error('Aggregation pipeline failed', { error });
       throw error;
     });
-    logger.info('Aggregation pipeline result', { result });
+    logger.info('Aggregation pipeline result', {
+      result: Array.isArray(result) ? result.map(({ privacySubjectIds: _subjects, ...data }) => data) : result,
+    });
 
     if (!result || !Array.isArray(result) || result.length === 0) {
       logger.error('No results returned from aggregation');
@@ -88,6 +96,8 @@ export async function getCounterTotalsForLast24Hours(
       throw new Error('Invalid aggregation result format');
     }
 
+    if (adapters.privacySubjectLimit !== undefined && !Array.isArray(aggregationResult.privacySubjectIds))
+      throw new Error('Activity report subject provenance is missing');
     // Convert aggregation results to metrics format
     const metrics: Record<string, CounterMetrics> = {};
     const counterNames = new Set([
@@ -131,6 +141,7 @@ export async function getCounterTotalsForLast24Hours(
 
     return {
       metrics,
+      ...(adapters.privacySubjectLimit !== undefined && { privacySubjectIds: aggregationResult.privacySubjectIds }),
       userActivity: {
         totalUniqueUsers,
         internalUsers,

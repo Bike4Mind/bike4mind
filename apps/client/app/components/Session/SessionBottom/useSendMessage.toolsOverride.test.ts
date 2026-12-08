@@ -70,8 +70,8 @@ describe('useSendMessage - briefcase toolsOverride on the orchestration path (#9
 
 /**
  * `forceAgent` (a programmatic launch that must run on the agent executor, e.g. Productions
- * "Direct") has to route to `agent_executor` even with the user's agent toggle OFF, but only
- * while the Agent Mode admin gate is on. Source-level for the same reason as above: the hook
+ * "Direct") has to route to `agent_executor` with the user's agent toggle and personal Agent Mode
+ * OFF, but only while the org-wide EnableAgentMode switch is on. Source-level for the same reason as above: the hook
  * consumes ~15 providers, so these lock the routing expression rather than render it.
  */
 describe('useSendMessage - forceAgent routes to the agent executor', () => {
@@ -87,17 +87,21 @@ describe('useSendMessage - forceAgent routes to the agent executor', () => {
 
   it('forces the agent override when forceAgent is set, independent of the toggle', () => {
     expect(normalized).toMatch(
-      /const userOverride: 'force_agent' \| undefined = agentToggleActive \|\| agentDefaultOn \|\| classifierUpgraded \|\| \(agentModeFeatureEnabled && options\?\.forceAgent === true\) \|\| \(agentModeFeatureEnabled && directedSession\) \? 'force_agent' : undefined;/
+      /const userOverride: 'force_agent' \| undefined = agentToggleActive \|\| agentDefaultOn \|\| classifierUpgraded \|\| \(agentModeAdminEnabled && options\?\.forceAgent === true\) \|\| directedSession \? 'force_agent' : undefined;/
     );
   });
 
+  it('gates Direct on the org-wide switch only, not the personal Agent Mode toggle', () => {
+    expect(normalized).toMatch(/const agentModeAdminEnabled = isAdminFeatureEnabled\('EnableAgentMode'\);/);
+  });
+
   it('never reads forceAgent outside the Agent Mode admin gate, so a disabled feature never dispatches', () => {
-    expect(normalized).not.toMatch(/(?<!agentModeFeatureEnabled && )options\?\.forceAgent/);
+    expect(normalized).not.toMatch(/(?<!agentModeAdminEnabled && )options\?\.forceAgent/);
   });
 
   it('keeps a directed notebook (Studio Direct) in agent mode with the director tools, slash commands excepted', () => {
     expect(normalized).toMatch(
-      /const directedSession = agentModeFeatureEnabled && productionsFlagOn && !isRealSlashCommand && Boolean\(sessionToSend\?\.productionCompositionId\);/
+      /const directedSession = agentModeAdminEnabled && productionsFlagOn && !isRealSlashCommand && Boolean\(sessionToSend\?\.productionCompositionId\);/
     );
     expect(normalized).toMatch(
       /const toolsOverride = options\?\.toolsOverride \?\? \(directedSession \? \[\.\.\.DIRECTOR_TOOLS\] : undefined\);/

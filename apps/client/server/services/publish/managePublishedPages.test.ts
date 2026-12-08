@@ -1,0 +1,582 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { HTTPError } from '@bike4mind/common';
+
+const mocks = vi.hoisted(() => ({
+  findOne: vi.fn(),
+  updateOne: vi.fn(),
+  aggregate: vi.fn(),
+  projectFind: vi.fn(),
+  assertOutbound: vi.fn(async (_user: unknown, _req: unknown) => undefined as void),
+  loadLiveOwner: vi.fn(async (_ownerId: string) => ({ name: 'Owner' }) as { name: string } | null),
+  excludeNonLiveOwners: vi.fn(async () => null as unknown),
+  resolveVisibility: vi.fn((_tier: string, _v: string) => ({ ok: true }) as Record<string, unknown>),
+  validateEmbedOrigins: vi.fn(
+    (_o: string[], _opts: unknown) => ({ ok: true, value: [] as string[] }) as Record<string, unknown>
+  ),
+  invalidatePublishCdn: vi.fn(async () => undefined),
+  restrictDuplicatePublications: vi.fn(async () => undefined),
+  deletePublishThumbnails: vi.fn(async () => 0),
+  assertPublicationPublicLink: vi.fn(async () => undefined),
+  refund: vi.fn(async () => undefined),
+  consume: vi.fn(),
+  createConfirmation: vi.fn(async () => ({ _id: 'conf-1', expiresAt: new Date('2026-01-01T01:00:00Z') })),
+}));
+mocks.consume.mockImplementation(async () => ({ refund: mocks.refund }));
+
+vi.mock('@server/auth/assertOutboundActionAllowed', () => ({ assertOutboundActionAllowed: mocks.assertOutbound }));
+vi.mock('@bike4mind/server-utils/utils/publishThumbnails', () => ({
+  deletePublishThumbnails: mocks.deletePublishThumbnails,
+}));
+vi.mock('@bike4mind/database', () => ({
+  PublishedArtifact: { findOne: mocks.findOne, aggregate: mocks.aggregate, updateOne: mocks.updateOne },
+  Project: { find: mocks.projectFind },
+  Organization: {
+    find: () => ({ select: () => ({ lean: async () => [] }) }),
+    // The owner is a member of every org here, so org-tier pages stay theirs (publicationControl).
+    findById: () => ({ select: () => ({ lean: async () => ({ userId: 'owner-1', users: [] }) }) }),
+  },
+  mcpConfirmationRepository: { create: mocks.createConfirmation },
+  liveShareTokens: (artifact: { shareTokens?: { token?: string }[] }) =>
+    (artifact.shareTokens ?? []).filter(t => t.token),
+  liveShareTokenMatch: () => ({ revokedAt: null }),
+}));
+vi.mock('./publishRateLimit', () => ({ consumePublishAction: mocks.consume }));
+// listPublishedPages (re-exported from ./listPublishedPages) imports these per file.
+vi.mock('@bike4mind/database/models/content/PublishedArtifactModel', () => ({
+  PublishedArtifact: { aggregate: mocks.aggregate },
+}));
+vi.mock('@bike4mind/database/models/content/ProjectModel', () => ({ Project: { find: mocks.projectFind } }));
+vi.mock('./loadLiveOwner', () => ({
+  excludeNonLiveOwners: mocks.excludeNonLiveOwners,
+  loadLiveOwner: mocks.loadLiveOwner,
+}));
+vi.mock('./organizationPolicy', () => ({ assertPublicationPublicLink: mocks.assertPublicationPublicLink }));
+vi.mock('./thumbnailUrl', () => ({ signOwnerThumbnailUrl: vi.fn(async () => 'https://thumb.test/x') }));
+vi.mock('@server/services/publish', async () => {
+  const filter = await import('./buildListFilter');
+  const query = await import('./buildListQuery');
+  return {
+    buildListVisibilityFilter: filter.buildListVisibilityFilter,
+    buildListQuery: query.buildListQuery,
+    excludeNonLiveOwners: mocks.excludeNonLiveOwners,
+    loadLiveOwner: mocks.loadLiveOwner,
+    resolveVisibility: mocks.resolveVisibility,
+    validateEmbedOrigins: mocks.validateEmbedOrigins,
+    invalidatePublishCdn: mocks.invalidatePublishCdn,
+    restrictDuplicatePublications: mocks.restrictDuplicatePublications,
+    toCacheTarget: vi.fn(() => ({})),
+  };
+});
+
+import {
+  deletePublishedPage,
+  getPublishedPage,
+  isManagePublishedPageError,
+  listPublishedPages,
+  setAgentUpdatePermission,
+  toLegacyErrorBody,
+  updatePublishedPage,
+} from './managePublishedPages';
+
+const OWNER = { id: 'owner-1' };
+const OTHER = { id: 'other-1' };
+const logger = { warn: vi.fn(), error: vi.fn(), info: vi.fn() } as never;
+
+function makeArtifact(overrides: Record<string, unknown> = {}) {
+  return {
+    ownerId: 'owner-1',
+    publicId: 'pub-1',
+    tier: 'user',
+    title: 'Old',
+    visibility: 'public' as string,
+    accessGate: null as unknown,
+    embedOrigins: undefined as string[] | undefined,
+    save: vi.fn().mockResolvedValue(undefined),
+    softDelete: vi.fn().mockResolvedValue(undefined),
+    toJSON() {
+      return {
+        publicId: this.publicId,
+        title: this.title,
+        thumbnail: { key: 'k' },
+        accessGate: this.accessGate && { ...(this.accessGate as object) },
+      };
+    },
+    ...overrides,
+  };
+}
+
+async function errorOf(promise: Promise<unknown>) {
+  try {
+    await promise;
+  } catch (error) {
+    expect(isManagePublishedPageError(error)).toBe(true);
+    return error as { statusCode: number; message: string; additionalInfo: Record<string, unknown> };
+  }
+  throw new Error('expected a rejection');
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.loadLiveOwner.mockResolvedValue({ name: 'Owner' });
+  mocks.resolveVisibility.mockReturnValue({ ok: true });
+  mocks.validateEmbedOrigins.mockReturnValue({ ok: true, value: [] });
+  mocks.projectFind.mockReturnValue({ select: () => ({ lean: async () => [] }) });
+});
+
+describe('listPublishedPages', () => {
+  const row = (overrides: Record<string, unknown>) => ({ publicId: 'p', title: 'T', ownerId: 'owner-1', ...overrides });
+
+  it.each(['previous-owner', 'owner-1'])(
+    'serializes only the current owner standing permission in the list (%s)',
+    async grantedBy => {
+      const grant = { visibility: 'organization', grantedBy, grantedAt: new Date('2026-01-01T00:00:00Z') };
+      // Same-owner paused permission remains stored even while the page is public.
+      mocks.aggregate.mockResolvedValueOnce([
+        { rows: [row({ visibility: 'public', agentUpdatePermission: grant })], total: [{ n: 1 }] },
+      ]);
+      const result = await listPublishedPages({ user: OWNER, mine: true });
+      expect(result.items[0].agentUpdatePermission).toEqual(grantedBy === OWNER.id ? grant : null);
+    }
+  );
+
+  it('preserves an absent permission field in the list', async () => {
+    mocks.aggregate.mockResolvedValueOnce([{ rows: [row({})], total: [{ n: 1 }] }]);
+    const result = await listPublishedPages({ user: OWNER, mine: true });
+    expect(result.items[0]).not.toHaveProperty('agentUpdatePermission');
+  });
+
+  it('returns the page, total and paging data, clamping limit and skip', async () => {
+    mocks.aggregate.mockResolvedValueOnce([{ rows: [row({})], total: [{ n: 5 }] }]);
+    const result = await listPublishedPages({ user: OWNER, mine: true, limit: 0, skip: -3 });
+    expect(result).toMatchObject({ total: 5, limit: 1, skip: 0, nextSkip: 1 });
+    expect(result.items).toHaveLength(1);
+    expect(result.facets).toEqual({ kind: {}, visibility: {}, gate: {}, comments: 0, tag: {} });
+  });
+
+  it('has no next page when the page reaches the total', async () => {
+    mocks.aggregate.mockResolvedValueOnce([{ rows: [row({})], total: [{ n: 1 }] }]);
+    const result = await listPublishedPages({ user: OWNER, mine: true });
+    expect(result).toMatchObject({ limit: 200, nextSkip: null });
+  });
+
+  it('trims other owners rows to display fields and leaves admins untouched', async () => {
+    const rows = [row({ ownerId: 'someone', scopeId: 's', viewCount: 2 })];
+    mocks.aggregate.mockResolvedValueOnce([{ rows, total: [{ n: 1 }] }]);
+    const member = await listPublishedPages({ user: OWNER });
+    expect(member.items[0]).not.toHaveProperty('ownerId');
+    expect(member.items[0]).toMatchObject({ publicId: 'p', viewCount: 2 });
+
+    mocks.aggregate.mockResolvedValueOnce([{ rows, total: [{ n: 1 }] }]);
+    const admin = await listPublishedPages({ user: { id: 'admin', isAdmin: true } });
+    expect(admin.items[0]).toHaveProperty('ownerId', 'someone');
+  });
+
+  it('signs a thumbnail only for the callers own rows on mine and computes facets', async () => {
+    mocks.aggregate
+      .mockResolvedValueOnce([{ rows: [{ ...row({}), thumbnailKey: 'k' }], total: [{ n: 1 }] }])
+      .mockResolvedValueOnce([{ byKind: [{ _id: 'bundle', n: 2 }], withComments: [{ n: 4 }], byTag: [] }]);
+    const result = await listPublishedPages({ user: OWNER, mine: true, facets: true });
+    expect(result.items[0]).toHaveProperty('thumbnailUrl', 'https://thumb.test/x');
+    expect(result.facets).toMatchObject({ kind: { bundle: 2 }, comments: 4 });
+  });
+});
+
+describe('getPublishedPage', () => {
+  const lean = (doc: unknown) => ({ select: () => ({ lean: async () => doc }) });
+  const publicRow = () => ({ publicId: 'pub-1', ownerId: 'owner-1', visibility: 'public', title: 'T' });
+
+  it.each(['previous-owner', 'owner-1'])(
+    'serializes only the current owner standing permission in management GET (%s)',
+    async grantedBy => {
+      const grant = { visibility: 'organization', grantedBy, grantedAt: new Date('2026-01-01T00:00:00Z') };
+      mocks.findOne.mockReturnValue(lean({ ...publicRow(), agentUpdatePermission: grant }));
+      const result = await getPublishedPage({ user: OWNER, publicId: 'pub-1' });
+      expect(result.isManager).toBe(true);
+      expect(result.artifact.agentUpdatePermission).toEqual(grantedBy === OWNER.id ? grant : null);
+    }
+  );
+
+  it('preserves an absent permission field in management GET', async () => {
+    mocks.findOne.mockReturnValue(lean(publicRow()));
+    const result = await getPublishedPage({ user: OWNER, publicId: 'pub-1' });
+    expect(result.isManager).toBe(true);
+    expect(result.artifact).not.toHaveProperty('agentUpdatePermission');
+  });
+
+  it('returns the management document with secrets stripped for the owner', async () => {
+    mocks.findOne.mockReturnValue(
+      lean({ ...publicRow(), renderedBody: 'x', accessGate: { kind: 'passphrase', passphraseHash: 'h' } })
+    );
+    const { artifact, isManager } = await getPublishedPage({ user: OWNER, publicId: 'pub-1' });
+    expect(isManager).toBe(true);
+    expect(artifact).not.toHaveProperty('renderedBody');
+    expect(artifact.accessGate).toEqual({ kind: 'passphrase' });
+  });
+
+  it('returns the record to an anonymous viewer of an ungated public page', async () => {
+    mocks.findOne.mockReturnValue(lean(publicRow()));
+    expect(await getPublishedPage({ publicId: 'pub-1' })).toMatchObject({ isManager: false });
+  });
+
+  it('throws not_found (404) for a missing page', async () => {
+    mocks.findOne.mockReturnValue(lean(null));
+    const error = await errorOf(getPublishedPage({ user: OWNER, publicId: 'x' }));
+    expect(error).toMatchObject({ statusCode: 404, message: 'Artifact not found' });
+    expect(error.additionalInfo.errorCode).toBe('not_found');
+  });
+
+  it('throws authentication_required (401) for an anonymous viewer of a private page', async () => {
+    mocks.findOne.mockReturnValue(lean({ ...publicRow(), visibility: 'private' }));
+    const error = await errorOf(getPublishedPage({ publicId: 'pub-1' }));
+    expect(error.statusCode).toBe(401);
+    expect(error.additionalInfo.errorCode).toBe('authentication_required');
+  });
+
+  it('throws forbidden (403) for a non-manager of a private page', async () => {
+    mocks.findOne.mockReturnValue(lean({ ...publicRow(), visibility: 'private' }));
+    const error = await errorOf(getPublishedPage({ user: OTHER, publicId: 'pub-1' }));
+    expect(error.statusCode).toBe(403);
+    expect(error.additionalInfo.errorCode).toBe('forbidden');
+  });
+
+  it('hides a gated public page and a page of a non-live owner from non-managers', async () => {
+    mocks.findOne.mockReturnValue(lean({ ...publicRow(), accessGate: { kind: 'passphrase' } }));
+    expect((await errorOf(getPublishedPage({ user: OTHER, publicId: 'pub-1' }))).statusCode).toBe(404);
+
+    mocks.findOne.mockReturnValue(lean(publicRow()));
+    mocks.loadLiveOwner.mockResolvedValue(null);
+    expect((await errorOf(getPublishedPage({ user: OTHER, publicId: 'pub-1' }))).statusCode).toBe(404);
+  });
+});
+
+describe('updatePublishedPage', () => {
+  const run = (patch: Parameters<typeof updatePublishedPage>[0]['patch'], artifact = makeArtifact(), user = OWNER) => {
+    mocks.findOne.mockResolvedValue(artifact);
+    return updatePublishedPage({ user, logger, publicId: 'pub-1', patch });
+  };
+
+  it('applies the patch, saves and returns the document without the thumbnail', async () => {
+    const artifact = makeArtifact();
+    const json = await run({ title: 'New', tags: ['B', 'b'] }, artifact);
+    expect(artifact.title).toBe('New');
+    expect(artifact.save).toHaveBeenCalled();
+    expect(json).not.toHaveProperty('thumbnail');
+    expect(mocks.invalidatePublishCdn).toHaveBeenCalled();
+  });
+
+  it('hashes a passphrase and never echoes the hash', async () => {
+    const artifact = makeArtifact();
+    const json = await run({ accessGate: { kind: 'passphrase', passphrase: 'correct horse' } }, artifact);
+    expect((artifact.accessGate as { passphraseHash: string }).passphraseHash).toMatch(/^\$2[aby]\$/);
+    expect(JSON.stringify(json)).not.toContain('$2');
+    expect(mocks.assertOutbound).not.toHaveBeenCalled();
+  });
+
+  it('checks the outbound gate and the public-link policy when exposure widens', async () => {
+    await run({ visibility: 'public' }, makeArtifact({ visibility: 'private' }));
+    expect(mocks.assertPublicationPublicLink).toHaveBeenCalled();
+    expect(mocks.assertOutbound).toHaveBeenCalledTimes(1);
+    expect(mocks.restrictDuplicatePublications).toHaveBeenCalled();
+    expect(mocks.consume).toHaveBeenCalledTimes(1);
+    expect(mocks.refund).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['user-bound', { tier: 'user', scopeId: 'owner-1' }],
+    ['tier-bound', { tier: 'organization', scopeId: '65a0000000000000000000f1' }],
+    ['source-bound', { tier: 'user', scopeId: 'owner-1', source: { artifactId: 'art-1' } }],
+  ])('checks a %s page against the owner and the credential when a key widens it', async (_, binding) => {
+    const credential = { billingOrganizationId: 'key-org' };
+    mocks.findOne.mockResolvedValue(makeArtifact({ visibility: 'private', ...binding }));
+    await updatePublishedPage({ user: OWNER, logger, publicId: 'pub-1', patch: { visibility: 'public' }, credential });
+    expect(mocks.assertPublicationPublicLink).toHaveBeenCalledWith({
+      tier: binding.tier,
+      scopeId: binding.scopeId,
+      source: (binding as { source?: unknown }).source,
+      ownerId: 'owner-1',
+      credential,
+    });
+  });
+
+  it('passes no credential for a session widening', async () => {
+    await run({ visibility: 'public' }, makeArtifact({ visibility: 'private' }));
+    expect(mocks.assertPublicationPublicLink).toHaveBeenCalledWith(expect.objectContaining({ credential: undefined }));
+  });
+
+  it('saves nothing when the policy refuses a key widening', async () => {
+    const artifact = makeArtifact({ visibility: 'private' });
+    mocks.findOne.mockResolvedValue(artifact);
+    mocks.assertPublicationPublicLink.mockRejectedValueOnce(new Error('blocked'));
+    await expect(
+      updatePublishedPage({
+        user: OWNER,
+        logger,
+        publicId: 'pub-1',
+        patch: { visibility: 'public' },
+        credential: { billingOrganizationId: null },
+      })
+    ).rejects.toThrow('blocked');
+    expect(artifact.save).not.toHaveBeenCalled();
+  });
+
+  it('does not charge a non-widening edit', async () => {
+    await run({ title: 'x' });
+    expect(mocks.consume).not.toHaveBeenCalled();
+  });
+
+  it('throws not_found (404)', async () => {
+    mocks.findOne.mockResolvedValue(null);
+    const error = await errorOf(updatePublishedPage({ user: OWNER, logger, publicId: 'x', patch: {} }));
+    expect(error.statusCode).toBe(404);
+    expect(error.additionalInfo.errorCode).toBe('not_found');
+  });
+
+  it('throws forbidden (403) for a non-owner and lets an admin through', async () => {
+    const error = await errorOf(run({ title: 'x' }, makeArtifact(), OTHER));
+    expect(error).toMatchObject({ statusCode: 403, message: 'Not authorized to update this artifact' });
+    expect(error.additionalInfo.errorCode).toBe('forbidden');
+    await expect(run({ title: 'x' }, makeArtifact(), { id: 'a', isAdmin: true })).resolves.toBeDefined();
+  });
+
+  it('throws invalid_override (400) with the legacy code', async () => {
+    mocks.resolveVisibility.mockReturnValue({ ok: false, error: 'nope', code: 'invalid_override' });
+    const error = await errorOf(run({ visibility: 'org' }));
+    expect(error.statusCode).toBe(400);
+    expect(error.additionalInfo.errorCode).toBe('invalid_override');
+    expect(toLegacyErrorBody(error as never)).toEqual({ error: 'nope', code: 'invalid_override' });
+  });
+
+  it('throws invalid_domain (400) for a bare public suffix', async () => {
+    const error = await errorOf(run({ accessGate: { kind: 'domain', allowedDomains: ['co.uk'] } }));
+    expect(error.statusCode).toBe(400);
+    expect(error.additionalInfo.errorCode).toBe('invalid_domain');
+    expect(toLegacyErrorBody(error as never).code).toBe('INVALID_DOMAIN');
+  });
+
+  it('throws gate_requires_enforcing_surface (400) for a gate on a private page without a live link', async () => {
+    const error = await errorOf(
+      run({ accessGate: { kind: 'passphrase', passphrase: 'correct horse' } }, makeArtifact({ visibility: 'private' }))
+    );
+    expect(error.statusCode).toBe(400);
+    expect(error.additionalInfo.errorCode).toBe('gate_requires_enforcing_surface');
+    expect(toLegacyErrorBody(error as never).code).toBe('GATE_REQUIRES_ENFORCING_SURFACE');
+  });
+
+  it('maps a rejected embed allowlist to its lowercased errorCode and legacy code', async () => {
+    mocks.validateEmbedOrigins.mockReturnValue({ ok: false, error: 'bad origin', code: 'EMBED_ORIGIN_INVALID' });
+    const error = await errorOf(run({ embedOrigins: ['http://x'] }));
+    expect(error.statusCode).toBe(400);
+    expect(error.additionalInfo.errorCode).toBe('embed_origin_invalid');
+    expect(toLegacyErrorBody(error as never)).toEqual({ error: 'bad origin', code: 'EMBED_ORIGIN_INVALID' });
+  });
+
+  it('does not classify foreign errors as its own', async () => {
+    const trust = Object.assign(new Error('x'), {
+      statusCode: 403,
+      additionalInfo: { errorCode: 'account_trust_required' },
+    });
+    expect(isManagePublishedPageError(trust)).toBe(false);
+    mocks.assertOutbound.mockRejectedValueOnce(trust);
+    await expect(run({ discoverable: true }, makeArtifact())).rejects.toBe(trust);
+  });
+});
+
+describe('the standing agent permission', () => {
+  it('is not something a PATCH can set', async () => {
+    const artifact = makeArtifact({ agentUpdatePermission: null });
+    mocks.findOne.mockResolvedValue(artifact);
+    const patch = { title: 'New', agentUpdatePermission: { visibility: 'public', grantedBy: 'owner-1' } };
+    await updatePublishedPage({ user: OWNER, logger, publicId: 'pub-1', patch: patch as never });
+    expect(artifact.agentUpdatePermission).toBeNull();
+  });
+
+  const grantRun = (on: boolean, user = OWNER, matchedCount = 1, page: Record<string, unknown> = {}) => {
+    mocks.findOne.mockReturnValue({
+      select: async () => makeArtifact({ _id: 'doc-1', visibility: 'organization', shareTokens: [], ...page }),
+    });
+    mocks.updateOne.mockResolvedValue({ matchedCount });
+    return setAgentUpdatePermission({ user, publicId: 'pub-1', on });
+  };
+  const noLiveLink = { shareTokens: { $not: { $elemMatch: { revokedAt: null } } } };
+
+  it('grants at the current visibility, pinned to it and to having no live share link, and revokes', async () => {
+    const grant = await grantRun(true);
+    expect(grant).toMatchObject({ visibility: 'organization', grantedAt: expect.any(Date) });
+    expect(mocks.updateOne).toHaveBeenCalledWith(
+      { _id: 'doc-1', deletedAt: null, visibility: 'organization', ...noLiveLink },
+      {
+        $set: { agentUpdatePermission: expect.objectContaining({ visibility: 'organization', grantedBy: 'owner-1' }) },
+      },
+      { runValidators: true }
+    );
+    expect(await grantRun(false)).toBeNull();
+    expect(mocks.updateOne).toHaveBeenLastCalledWith(
+      { _id: 'doc-1', deletedAt: null },
+      { $set: { agentUpdatePermission: null } },
+      { runValidators: true }
+    );
+  });
+
+  it('does not pin the link state when the page already reaches link holders or is public', async () => {
+    await grantRun(true, OWNER, 1, { shareTokens: [{ token: 't' }] });
+    expect(mocks.updateOne).toHaveBeenLastCalledWith(
+      { _id: 'doc-1', deletedAt: null, visibility: 'organization' },
+      expect.anything(),
+      { runValidators: true }
+    );
+    await grantRun(true, OWNER, 1, { visibility: 'public' });
+    expect(mocks.updateOne).toHaveBeenLastCalledWith(
+      { _id: 'doc-1', deletedAt: null, visibility: 'public' },
+      expect.anything(),
+      { runValidators: true }
+    );
+  });
+
+  it('refuses a non-manager and a page whose visibility moved before the write', async () => {
+    expect((await errorOf(grantRun(true, OTHER))).statusCode).toBe(403);
+    expect((await errorOf(grantRun(true, OWNER, 0))).statusCode).toBe(404);
+  });
+
+  it('lets only the owner grant, while any manager may revoke', async () => {
+    const admin = { id: 'admin-1', isAdmin: true };
+    const refused = await errorOf(grantRun(true, admin));
+    expect(refused).toMatchObject({ statusCode: 403, message: 'Only the page owner can allow agent updates' });
+    expect(mocks.updateOne).not.toHaveBeenCalled();
+    expect(await grantRun(false, admin)).toBeNull();
+    expect(mocks.updateOne).toHaveBeenCalledWith(
+      { _id: 'doc-1', deletedAt: null },
+      { $set: { agentUpdatePermission: null } },
+      { runValidators: true }
+    );
+  });
+});
+
+describe('deletePublishedPage', () => {
+  it('soft-deletes, purges the CDN for a public page and removes thumbnails', async () => {
+    const artifact = makeArtifact();
+    mocks.findOne.mockResolvedValue(artifact);
+    await deletePublishedPage({ user: OWNER, logger, publicId: 'pub-1' });
+    expect(artifact.softDelete).toHaveBeenCalledWith('owner-1');
+    expect(mocks.invalidatePublishCdn).toHaveBeenCalled();
+    expect(mocks.deletePublishThumbnails).toHaveBeenCalledWith(['pub-1'], logger);
+  });
+
+  it('throws not_found (404) and forbidden (403)', async () => {
+    mocks.findOne.mockResolvedValue(null);
+    const missing = await errorOf(deletePublishedPage({ user: OWNER, logger, publicId: 'x' }));
+    expect(missing.statusCode).toBe(404);
+    mocks.findOne.mockResolvedValue(makeArtifact());
+    const denied = await errorOf(deletePublishedPage({ user: OTHER, logger, publicId: 'pub-1' }));
+    expect(denied).toMatchObject({ statusCode: 403, message: 'Not authorized to delete this artifact' });
+    expect(denied.additionalInfo.errorCode).toBe('forbidden');
+  });
+});
+
+describe('exposure ceiling', () => {
+  const key = (exposureCeiling: string, extra: Record<string, unknown> = {}) =>
+    ({ billingOrganizationId: null, keyId: 'k1', exposureCeiling, ...extra }) as never;
+  const update = (
+    patch: Parameters<typeof updatePublishedPage>[0]['patch'],
+    credential: never,
+    artifact = makeArtifact({ visibility: 'private' })
+  ) => {
+    mocks.findOne.mockResolvedValue(artifact);
+    return updatePublishedPage({ user: OWNER, logger, publicId: 'pub-1', patch, credential });
+  };
+
+  beforeEach(() => {
+    vi.stubEnv('APP_URL', 'https://app.test');
+  });
+
+  // Opening comments is judged against who can already see the page: an organization page here.
+  it.each([
+    ['public', { visibility: 'public' }, 'private'],
+    ['organization', { visibility: 'organization' }, 'private'],
+    ['comment opening', { commentPolicy: 'open' }, 'organization'],
+  ] as const)(
+    'holds a %s change above a private ceiling with nothing saved or counted',
+    async (_, patch, visibility) => {
+      const artifact = makeArtifact({ visibility });
+      await expect(update(patch, key('private'), artifact)).rejects.toMatchObject({
+        statusCode: 202,
+        additionalInfo: { status: 'needs_confirmation', confirmation_id: 'conf-1' },
+      });
+      expect(mocks.createConfirmation).toHaveBeenCalledTimes(1);
+      expect(mocks.createConfirmation).toHaveBeenCalledWith(
+        expect.objectContaining({ userId: 'owner-1', credentialKeyId: 'k1', operation: 'updateSettings' })
+      );
+      expect(artifact.save).not.toHaveBeenCalled();
+      expect(mocks.consume).not.toHaveBeenCalled();
+    }
+  );
+
+  it('lets a change within the ceiling through, and a narrowing or a session without asking', async () => {
+    const widened = makeArtifact({ visibility: 'private' });
+    await update({ visibility: 'public' }, key('public'), widened);
+    expect(widened.save).toHaveBeenCalledTimes(1);
+    expect(widened.visibility).toBe('public');
+
+    const narrowed = makeArtifact();
+    await update({ visibility: 'private' }, key('private'), narrowed);
+    expect(narrowed.save).toHaveBeenCalledTimes(1);
+    expect(narrowed.visibility).toBe('private');
+
+    const bySession = makeArtifact({ visibility: 'private' });
+    mocks.findOne.mockResolvedValue(bySession);
+    await updatePublishedPage({ user: OWNER, logger, publicId: 'pub-1', patch: { visibility: 'public' } });
+    expect(bySession.save).toHaveBeenCalledTimes(1);
+    expect(bySession.visibility).toBe('public');
+
+    expect(mocks.createConfirmation).not.toHaveBeenCalled();
+  });
+
+  it('runs the org policy check again on an approved replay, and saves nothing when it now refuses', async () => {
+    await expect(update({ visibility: 'public' }, key('private'))).rejects.toMatchObject({ statusCode: 202 });
+    const { operation, frozen } = (mocks.createConfirmation.mock.calls[0] as unknown as [Record<string, never>])[0];
+    const credential = key('private', { confirmation: { id: 'conf-1', operation, frozen } });
+    mocks.assertPublicationPublicLink.mockRejectedValueOnce(
+      new HTTPError(403, 'Your organization does not allow public links', { errorCode: 'public_sharing_blocked' })
+    );
+
+    const artifact = makeArtifact({ visibility: 'private' });
+    await expect(update({ visibility: 'public' }, credential, artifact)).rejects.toMatchObject({
+      statusCode: 403,
+      additionalInfo: { errorCode: 'public_sharing_blocked' },
+    });
+    expect(mocks.assertPublicationPublicLink).toHaveBeenCalledWith(expect.objectContaining({ credential }));
+    expect(artifact.save).not.toHaveBeenCalled();
+  });
+
+  it('runs a replay only on the frozen state it was approved with', async () => {
+    await expect(update({ visibility: 'public' }, key('private'))).rejects.toMatchObject({ statusCode: 202 });
+    const { operation, frozen } = (mocks.createConfirmation.mock.calls[0] as unknown as [Record<string, never>])[0];
+    const confirmation = { id: 'conf-1', operation, frozen };
+
+    const artifact = makeArtifact({ visibility: 'private' });
+    await update({ visibility: 'public' }, key('private', { confirmation }), artifact);
+    expect(artifact.save).toHaveBeenCalled();
+
+    const moved = makeArtifact({ visibility: 'organization' });
+    await expect(update({ visibility: 'public' }, key('private', { confirmation }), moved)).rejects.toMatchObject({
+      statusCode: 409,
+      additionalInfo: { errorCode: 'confirmation_stale' },
+    });
+    expect(moved.save).not.toHaveBeenCalled();
+    expect(mocks.createConfirmation).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not hold opening comments on a page only the owner can see', async () => {
+    await update({ commentPolicy: 'open' }, key('private'));
+    expect(mocks.createConfirmation).not.toHaveBeenCalled();
+  });
+
+  it('always holds an unpublish for a key with a ceiling', async () => {
+    const artifact = makeArtifact();
+    mocks.findOne.mockResolvedValue(artifact);
+    await expect(
+      deletePublishedPage({ user: OWNER, logger, publicId: 'pub-1', credential: key('public') })
+    ).rejects.toMatchObject({ statusCode: 202 });
+    expect(mocks.createConfirmation).toHaveBeenCalledWith(expect.objectContaining({ operation: 'unpublish' }));
+    expect(artifact.softDelete).not.toHaveBeenCalled();
+  });
+});

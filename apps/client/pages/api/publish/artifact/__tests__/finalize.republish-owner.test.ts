@@ -274,3 +274,34 @@ describe('upload-url - republish ownership', () => {
     }
   });
 });
+
+describe('legacy republish - comment policy', () => {
+  it('resets an omitted policy to none, so the share dialog can turn comments off', async () => {
+    mockFindOne.mockResolvedValue({ ...existing, commentPolicy: 'open' });
+    const upload = post(
+      uploadUrlHandler,
+      {
+        tier: 'user',
+        scopeId: 'owner1',
+        slug: 'art',
+        title: 'My Artifact',
+        visibility: 'private',
+        files: [{ path: 'index.html', size: 10, mimeType: 'text/html' }],
+      },
+      'owner1',
+      false
+    );
+    await upload.promise;
+    expect(upload.res._getStatusCode()).toBe(200);
+    const draftCall = mockUpload.mock.calls.find(c => String((c as unknown[])[1]).endsWith('_manifest.json'));
+    const draft = JSON.parse(String((draftCall as unknown[])[0]));
+
+    setDraft(draft, '<h1>x</h1>');
+    const { res, promise } = run({ draftId: draft.draftId });
+    await promise;
+
+    expect(res._getStatusCode()).toBe(200);
+    const [, update] = mockFindOneAndUpdate.mock.calls[0] as [unknown, { $set: Record<string, unknown> }];
+    expect(update.$set.commentPolicy).toBe('none');
+  });
+});

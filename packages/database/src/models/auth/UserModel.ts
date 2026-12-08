@@ -2474,6 +2474,13 @@ export const UserSchema = new Schema<IUserDocument, IUserModel>(
       default: undefined,
       select: false,
     },
+    activityCounterWriteFence: { type: Number, required: false, select: false, min: 0 },
+    activityInsightsReportAdmissions: {
+      type: [String],
+      default: undefined,
+      select: false,
+      validate: (ids: string[]) => ids.length <= 64,
+    },
     accountDataExportLease: {
       type: new Schema(
         {
@@ -2670,6 +2677,7 @@ export const UserSchema = new Schema<IUserDocument, IUserModel>(
       web: { firstSeenAt: Date, lastSeenAt: Date, version: String },
       desktop: { firstSeenAt: Date, lastSeenAt: Date, version: String },
       cli: { firstSeenAt: Date, lastSeenAt: Date, version: String },
+      mcp: { firstSeenAt: Date, lastSeenAt: Date, version: String },
       api: { firstSeenAt: Date, lastSeenAt: Date, version: String },
     },
 

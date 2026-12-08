@@ -25,6 +25,16 @@ export { getMeContract } from './contracts/me.contract';
 export { getClientConfigContract, getPublicClientConfigContract } from './contracts/clientConfig.contract';
 export { approvePendingActionContract, denyPendingActionContract } from './contracts/pendingActions.contract';
 export {
+  revokePublishedPageAgentPermissionContract,
+  setPublishedPageAgentPermissionContract,
+} from './contracts/publishedPageAgentPermission.contract';
+export {
+  approveMcpConfirmationContract,
+  denyMcpConfirmationContract,
+  getMcpConfirmationContract,
+  withdrawMcpConfirmationContract,
+} from './contracts/mcpConfirmations.contract';
+export {
   composeBriefContract,
   composeFollowUpBriefContract,
   listBriefsContract,
@@ -46,6 +56,14 @@ export {
   updateObligationContract,
 } from './contracts/obligations.contract';
 export { registerPushTokenContract, unregisterPushTokenContract } from './contracts/pushTokens.contract';
+export {
+  registerRemoteHostContract,
+  listRemoteHostsContract,
+  deleteRemoteHostContract,
+  createRelayTicketContract,
+  revokeRemoteDeviceContract,
+  listRevokedRemoteDevicesContract,
+} from './contracts/remoteHosts.contract';
 export { listHandoffDevicesContract, sendSessionHandoffContract } from './contracts/sessionHandoff.contract';
 export {
   listAssistantInstructionsContract,
@@ -99,6 +117,24 @@ export {
   republishArtifactContract,
   unpublishArtifactContract,
 } from './contracts/artifacts.contract';
+export {
+  createPublishedPageUploadContract,
+  finalizePublishedPageContract,
+  listPublishedPagesContract,
+  getPublishedPageContract,
+  updatePublishedPageContract,
+  deletePublishedPageContract,
+  listPublishedPageShareLinksContract,
+  createPublishedPageShareLinkContract,
+  revokePublishedPageShareLinkContract,
+  restorePublishedPageVersionContract,
+  listPublishedPageCommentsContract,
+  listPublishedPageCommentInboxContract,
+  createPublishedPageCommentContract,
+  updatePublishedPageCommentContract,
+  deletePublishedPageCommentContract,
+  downloadPublishedPageFileContract,
+} from './contracts/publishedPages.contract';
 export { createTranscriptionUploadContract, createTranscriptionContract } from './contracts/transcription.contract';
 export { createSessionContract } from './contracts/sessionCreate.contract';
 export { listSessionsContract } from './contracts/sessionList.contract';

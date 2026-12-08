@@ -48,6 +48,10 @@ interface AdminArtifact {
   source?: { kind: string };
   publishedAt?: string;
   deletedAt?: string | null;
+  viewCount?: number;
+  saveImageCount?: number;
+  searchCount?: number;
+  topSearchTerms?: Array<{ term: string; count: number }>;
 }
 
 interface ArtifactReport {
@@ -231,6 +235,39 @@ const PublishedArtifactsTab: React.FC = () => {
       ),
     },
     {
+      id: 'views',
+      label: 'Views',
+      width: '6rem',
+      numeric: true,
+      render: a => (
+        <Box component="span" data-testid={`admin-published-views-${a.publicId}`}>
+          {(a.viewCount ?? 0).toLocaleString()}
+        </Box>
+      ),
+    },
+    {
+      id: 'saves',
+      label: 'Image saves',
+      width: '6rem',
+      numeric: true,
+      render: a => (
+        <Box component="span" data-testid={`admin-published-saves-${a.publicId}`}>
+          {(a.saveImageCount ?? 0).toLocaleString()}
+        </Box>
+      ),
+    },
+    {
+      id: 'searches',
+      label: 'Searches',
+      width: '6rem',
+      numeric: true,
+      render: a => (
+        <Box component="span" data-testid={`admin-published-searches-${a.publicId}`}>
+          {(a.searchCount ?? 0).toLocaleString()}
+        </Box>
+      ),
+    },
+    {
       id: 'published',
       label: 'Published',
       width: '9rem',
@@ -410,6 +447,11 @@ const PageDetail: React.FC<{ artifact: AdminArtifact; onTakedown: () => void; on
           </Box>
         </Fact>
         <Fact label="Published">{artifact.publishedAt && <RelativeTime at={artifact.publishedAt} />}</Fact>
+        <Fact label="Top places searched" data-testid="admin-published-top-places">
+          {artifact.topSearchTerms?.length
+            ? artifact.topSearchTerms.map(t => `${t.term} (${t.count.toLocaleString()})`).join(', ')
+            : undefined}
+        </Fact>
         {takenDown && <Fact label="Takedown reason">{artifact.takedownReason}</Fact>}
       </Box>
 

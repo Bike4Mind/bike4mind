@@ -12,6 +12,7 @@
 // assertions below are load-bearing too: an anonymous reader of a public artifact must issue
 // ZERO requests to /api/auth/refreshToken, which is rate-limited per IP.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { ANNOTATION_ANCHOR_TEXT_MAX } from '@bike4mind/common';
 import handler from '../widget';
 import { ACCESS_TOKEN_STORAGE_KEY } from '@client/app/hooks/useAccessToken';
 
@@ -735,5 +736,269 @@ describe('publish widget - Published-gear view report', () => {
 
     await expect(runWidget()).resolves.toBeUndefined();
     expect(viewCalls()).toHaveLength(0);
+  });
+});
+
+describe('publish widget - pin anchor text', () => {
+  beforeEach(() => {
+    calls = [];
+    addedDocListeners = [];
+    document.addEventListener = ((type: string, fn: EventListener, opts?: AddEventListenerOptions) => {
+      addedDocListeners.push([type, fn]);
+      nativeAddEventListener(type, fn, opts);
+    }) as typeof document.addEventListener;
+    vi.useFakeTimers();
+    mountWidget();
+  });
+
+  afterEach(() => {
+    addedDocListeners.forEach(([type, fn]) => document.removeEventListener(type, fn));
+    document.addEventListener = nativeAddEventListener as typeof document.addEventListener;
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  /** Drop a pin carrying `extra` on the pin-dropped message, post a comment, return the POSTed anchor. */
+  async function postedAnchor(extra: Record<string, unknown>): Promise<Record<string, unknown> | undefined> {
+    stubFetch({ signedIn: true });
+    await runWidget();
+    clickLauncher();
+    await vi.advanceTimersByTimeAsync(0);
+
+    (document.getElementById('b4m-pintog') as HTMLButtonElement).click();
+    const frame = document.querySelector('iframe')!.contentWindow as Window;
+    window.dispatchEvent(
+      new MessageEvent('message', { data: { b4m: 'pin-dropped', x: 0.5, y: 0.25, ...extra }, source: frame })
+    );
+    (document.getElementById('b4m-ta') as HTMLTextAreaElement).value = 'note';
+    (document.getElementById('b4m-send') as HTMLButtonElement).click();
+    await vi.advanceTimersByTimeAsync(0);
+
+    const post = calls.find(c => c.init?.method === 'POST' && !c.url.includes(REFRESH));
+    return (JSON.parse(post!.init!.body as string) as { anchor?: Record<string, unknown> }).anchor;
+  }
+
+  it('forwards trimmed, whitespace-collapsed text', async () => {
+    expect(await postedAnchor({ text: '  Hello\n world ' })).toEqual({ x: 0.5, y: 0.25, elementText: 'Hello world' });
+  });
+
+  it('truncates long text to the anchor text cap', async () => {
+    const anchor = await postedAnchor({ text: 'a'.repeat(ANNOTATION_ANCHOR_TEXT_MAX + 300) });
+    expect(anchor?.elementText).toBe('a'.repeat(ANNOTATION_ANCHOR_TEXT_MAX));
+  });
+
+  it('drops a non-string value but keeps the pin', async () => {
+    expect(await postedAnchor({ text: {} })).toEqual({ x: 0.5, y: 0.25 });
+  });
+
+  it('keeps the pin when the message has no text (older cached bridge)', async () => {
+    expect(await postedAnchor({})).toEqual({ x: 0.5, y: 0.25 });
+  });
+
+  it('drops whitespace-only text', async () => {
+    expect(await postedAnchor({ text: ' \n\t ' })).toEqual({ x: 0.5, y: 0.25 });
+  });
+});
+
+describe('publish widget - artifact event bridge', () => {
+  const EVENT = '/api/publish/event';
+  let winListeners: Array<[string, EventListener]> = [];
+  const realWindowAdd = window.addEventListener.bind(window);
+
+  beforeEach(() => {
+    calls = [];
+    winListeners = [];
+    window.addEventListener = ((type: string, fn: EventListener, opts?: AddEventListenerOptions) => {
+      winListeners.push([type, fn]);
+      realWindowAdd(type, fn, opts);
+    }) as typeof window.addEventListener;
+    vi.useFakeTimers();
+    document.body.innerHTML = '<iframe></iframe>';
+  });
+
+  afterEach(() => {
+    winListeners.forEach(([type, fn]) => window.removeEventListener(type, fn));
+    window.addEventListener = realWindowAdd as typeof window.addEventListener;
+    window.localStorage.clear();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    document.body.innerHTML = '';
+  });
+
+  const frameWindow = () => (document.querySelector('iframe') as HTMLIFrameElement).contentWindow as Window;
+  const eventCalls = () => calls.filter(c => c.url.includes(EVENT));
+  const eventBodies = () => eventCalls().map(c => JSON.parse(String(c.init?.body)));
+
+  async function fromFrame(data: unknown, source: Window | null = frameWindow()): Promise<void> {
+    window.dispatchEvent(new MessageEvent('message', { data, source }));
+    await vi.advanceTimersByTimeAsync(0);
+  }
+
+  it('forwards an image save from the artifact frame with keepalive and no credential', async () => {
+    stubFetch({ signedIn: false });
+    await runWidget();
+
+    await fromFrame({ b4m: 'event', name: 'save_image' });
+
+    expect(eventCalls()).toHaveLength(1);
+    const { url, init } = eventCalls()[0];
+    expect(url).toBe(window.location.origin + EVENT);
+    expect(init?.method).toBe('POST');
+    expect(init?.keepalive).toBe(true);
+    expect((init?.headers as Record<string, string>).Authorization).toBeUndefined();
+    expect(eventBodies()[0]).toEqual({ path: window.location.pathname, name: 'save_image' });
+    expect(refreshCalls()).toHaveLength(0);
+  });
+
+  it('normalizes a search term before sending it', async () => {
+    stubFetch({ signedIn: false });
+    await runWidget();
+
+    await fromFrame({ b4m: 'event', name: 'search', term: '  Oakland,\n CA ' });
+
+    expect(eventBodies()).toEqual([{ path: window.location.pathname, name: 'search', term: 'oakland, ca' }]);
+  });
+
+  it('ignores messages that are not from the artifact frame', async () => {
+    stubFetch({ signedIn: false });
+    await runWidget();
+
+    await fromFrame({ b4m: 'event', name: 'save_image' }, window);
+
+    expect(eventCalls()).toHaveLength(0);
+  });
+
+  it.each([
+    ['an unknown event name', { b4m: 'event', name: 'click' }],
+    ['a search with no usable term', { b4m: 'event', name: 'search', term: '  ' }],
+    ['a search term with control characters', { b4m: 'event', name: 'search', term: 'a\u0007b' }],
+    ['a non-event message', { b4m: 'ready' }],
+    ['a string payload', 'save_image'],
+  ])('drops %s', async (_label, data) => {
+    stubFetch({ signedIn: false });
+    await runWidget();
+
+    await fromFrame(data);
+
+    expect(eventCalls()).toHaveLength(0);
+  });
+
+  it('ignores the same search repeated within two seconds', async () => {
+    stubFetch({ signedIn: false });
+    await runWidget();
+
+    await fromFrame({ b4m: 'event', name: 'search', term: 'Oakland' });
+    await fromFrame({ b4m: 'event', name: 'search', term: 'oakland' });
+    await vi.advanceTimersByTimeAsync(2500);
+    await fromFrame({ b4m: 'event', name: 'search', term: 'Oakland' });
+
+    expect(eventCalls()).toHaveLength(2);
+  });
+
+  it('sends at most 20 events per page load', async () => {
+    stubFetch({ signedIn: false });
+    await runWidget();
+
+    for (let i = 0; i < 25; i++) await fromFrame({ b4m: 'event', name: 'save_image' });
+
+    expect(eventCalls()).toHaveLength(20);
+  });
+
+  it('attaches a token the page already holds, without a new exchange', async () => {
+    document.body.innerHTML = '<iframe></iframe><script src="/api/publish/widget" data-b4m-count-view defer></script>';
+    window.localStorage.setItem('access-token-storage', JSON.stringify({ state: { hasSession: true }, version: 1 }));
+    stubFetch({ signedIn: true });
+    await runWidget();
+
+    await fromFrame({ b4m: 'event', name: 'save_image' });
+
+    expect(refreshCalls()).toHaveLength(1);
+    expect((eventCalls()[0].init?.headers as Record<string, string>).Authorization).toBe('Bearer fresh.token');
+  });
+
+  it('exchanges once for a signed-in viewer when no view report holds a token', async () => {
+    window.localStorage.setItem('access-token-storage', JSON.stringify({ state: { hasSession: true }, version: 1 }));
+    stubFetch({ signedIn: true });
+    await runWidget();
+    expect(refreshCalls()).toHaveLength(0);
+
+    await fromFrame({ b4m: 'event', name: 'save_image' });
+    await fromFrame({ b4m: 'event', name: 'search', term: 'Oakland' });
+
+    expect(refreshCalls()).toHaveLength(1);
+    expect(eventCalls()).toHaveLength(2);
+    for (const call of eventCalls()) {
+      expect((call.init?.headers as Record<string, string>).Authorization).toBe('Bearer fresh.token');
+    }
+  });
+
+  describe('page view report', () => {
+    const REPORT_TAG = '<script src="/api/publish/widget" data-b4m-report-view defer></script>';
+    const signIn = () =>
+      window.localStorage.setItem('access-token-storage', JSON.stringify({ state: { hasSession: true }, version: 1 }));
+    const viewReports = () => eventBodies().filter(b => b.name === 'view');
+
+    it('sends one anonymous view with no exchange', async () => {
+      document.body.innerHTML = `<iframe></iframe>${REPORT_TAG}`;
+      stubFetch({ signedIn: false });
+      await runWidget();
+
+      expect(viewReports()).toEqual([{ path: window.location.pathname, name: 'view' }]);
+      expect(eventCalls()[0].init?.keepalive).toBe(true);
+      expect((eventCalls()[0].init?.headers as Record<string, string>).Authorization).toBeUndefined();
+      expect(refreshCalls()).toHaveLength(0);
+    });
+
+    it('attaches a Bearer for a signed-in reader', async () => {
+      document.body.innerHTML = `<iframe></iframe>${REPORT_TAG}`;
+      signIn();
+      stubFetch({ signedIn: true });
+      await runWidget();
+
+      expect(viewReports()).toHaveLength(1);
+      expect((eventCalls()[0].init?.headers as Record<string, string>).Authorization).toBe('Bearer fresh.token');
+      expect(refreshCalls()).toHaveLength(1);
+    });
+
+    it('shares one exchange with the Published-gear report', async () => {
+      document.body.innerHTML =
+        '<iframe></iframe><script src="/api/publish/widget" data-b4m-count-view data-b4m-report-view defer></script>';
+      signIn();
+      stubFetch({ signedIn: true });
+      await runWidget();
+
+      expect(refreshCalls()).toHaveLength(1);
+      expect(viewReports()).toHaveLength(1);
+      expect(calls.filter(c => c.url.includes('/api/publish/view'))).toHaveLength(1);
+    });
+
+    it('sends no view without the marker', async () => {
+      stubFetch({ signedIn: false });
+      await runWidget();
+
+      expect(eventCalls()).toHaveLength(0);
+    });
+
+    it('ignores a view the artifact frame tries to report', async () => {
+      stubFetch({ signedIn: false });
+      await runWidget();
+
+      await fromFrame({ b4m: 'event', name: 'view' });
+
+      expect(eventCalls()).toHaveLength(0);
+    });
+  });
+
+  it('costs an anonymous reader ZERO exchanges however many events the artifact sends', async () => {
+    stubFetch({ signedIn: true });
+    await runWidget();
+
+    await fromFrame({ b4m: 'event', name: 'save_image' });
+    await fromFrame({ b4m: 'event', name: 'search', term: 'Oakland' });
+
+    expect(eventCalls()).toHaveLength(2);
+    expect(refreshCalls()).toHaveLength(0);
   });
 });

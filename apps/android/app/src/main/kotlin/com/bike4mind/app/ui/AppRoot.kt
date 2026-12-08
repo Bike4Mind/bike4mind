@@ -8,6 +8,7 @@ import androidx.compose.ui.Modifier
 import com.bike4mind.kit.auth.PendingRevocationRecovery
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -62,9 +63,15 @@ fun AppRoot(
     var openArtifacts by rememberSaveable(graph) { mutableStateOf(false) }
     // SETTINGS or DELETE_ACCOUNT while Settings is up.
     var openSettings by rememberSaveable(graph) { mutableStateOf<String?>(null) }
+    // The session a new chat's first message created; [openChat] stays NEW_CHAT so its view models are kept.
+    var startedChat by rememberSaveable(graph) { mutableStateOf<String?>(null) }
+    // Bumped to reload the chats list showing beside the chat.
+    var listRefresh by rememberSaveable(graph) { mutableIntStateOf(0) }
     val route by pendingRoute.collectAsStateWithLifecycle()
+    val stores = rememberScreenStores()
 
     fun showChat(sessionId: String?, draft: String? = null) {
+        startedChat = null
         openSettings = null
         openStudio = false
         openArtifacts = false
@@ -123,6 +130,7 @@ fun AppRoot(
             graph.push.sessionDidEnd()
             // A new session starts clean; a call that still finds the account pending raises it again.
             graph.deletionSignal.reset()
+            startedChat = null
             openSettings = null
             openStudio = false
             openArtifacts = false
@@ -140,6 +148,7 @@ fun AppRoot(
                 openSettings = null
                 openStudio = false
                 openArtifacts = false
+                startedChat = null
                 openChat = null
                 openBrief = pending.briefId
             }
@@ -172,63 +181,97 @@ fun AppRoot(
         }
         Box(Modifier.weight(1f)) {
     // The upgrade screen leaves the current screen's view models alone, so the user returns to them intact.
-    when {
-        upgrade != null -> UpgradeScreen(minimumVersion = upgrade?.minimumVersion, recheck = graph::recheckUpgrade)
-        !restored -> Unit
-        !signedIn && !onboardingCompleted -> OnboardingScreen(onFinish = app.onboarding::complete)
-        !signedIn -> ScreenScope(key = Screen.SignIn(graph)) {
-            SignInScreen(app = app, graph = graph, signInError = signInError)
-        }
-        deletion != null -> ScreenScope(key = Screen.Restore(graph)) {
-            AccountRestoreScreen(graph = graph, scheduledFor = deletion?.scheduledFor)
-        }
-        openSettings == DELETE_ACCOUNT -> ScreenScope(key = Screen.DeleteAccount(graph)) {
-            BackHandler { openSettings = SETTINGS }
-            DeleteAccountScreen(graph = graph, onBack = { openSettings = SETTINGS })
-        }
-        openSettings == SETTINGS -> ScreenScope(key = Screen.Settings(graph)) {
-            BackHandler { openSettings = null }
-            SettingsScreen(graph = graph, onBack = { openSettings = null }, onDeleteAccount = { openSettings = DELETE_ACCOUNT })
-        }
-        openBrief != null -> ScreenScope(key = Screen.Brief(graph, openBrief)) {
-            BackHandler { openBrief = null }
-            BriefScreen(
-                graph = graph,
-                briefId = openBrief.takeUnless { it == LATEST_BRIEF },
-                onBack = { openBrief = null },
-                onOpenSession = { showChat(it) },
-            )
-        }
-        openArtifacts -> ScreenScope(key = Screen.Artifacts(graph)) {
-            BackHandler { openArtifacts = false }
-            ArtifactListScreen(graph = graph, onBack = { openArtifacts = false })
-        }
-        openStudio -> ScreenScope(key = Screen.Studio(graph)) {
-            BackHandler { openStudio = false }
-            MediaGalleryScreen(graph = graph, onBack = { openStudio = false })
-        }
-        openChat != null -> ScreenScope(key = Screen.Chat(graph, openChat, chatLaunch)) {
-            // Keyed like the screen so its saved composer text starts over too.
-            key(openChat, chatLaunch) {
-                BackHandler { showChat(null) }
-                ChatScreen(
-                    graph = graph,
-                    sessionId = openChat.takeUnless { it == NEW_CHAT },
-                    onBack = { showChat(null) },
-                    composeDraft = composeDraft,
-                )
-            }
-        }
-        else -> ScreenScope(key = Screen.Sessions(graph)) {
+    ProvideWidthClass {
+        val twoPane = LocalWidthClass.current == WidthClass.Expanded
+        val accountScreenUp = !signedIn || deletion != null
+        val live = liveSlots(
+            holding = upgrade != null || !restored,
+            accountScreenUp = accountScreenUp,
+            overlayUp = openSettings != null || openBrief != null || openArtifacts || openStudio,
+            twoPane = twoPane,
+            chatOpen = openChat != null,
+        )
+        SideEffect { live?.let(stores::retainOnly) }
+        // Like the view models, the next account never sees this one's draft or search.
+        val panes = rememberPaneState(owner = graph.environment.baseUrl, forget = live != null && accountScreenUp)
+
+        @Composable
+        fun Sessions() = ScreenScope(key = Screen.Sessions(graph)) {
             SessionListScreen(
                 graph = graph,
-                onOpen = { showChat(it) },
-                onNewChat = { showChat(NEW_CHAT) },
+                onOpen = { if (it != startedChatShown(openChat, startedChat)) showChat(it) },
+                onNewChat = {
+                    chatLaunch++
+                    showChat(NEW_CHAT)
+                },
                 onOpenBrief = { openBrief = LATEST_BRIEF },
                 onOpenStudio = { openStudio = true },
                 onOpenArtifacts = { openArtifacts = true },
                 onOpenSettings = { openSettings = SETTINGS },
+                selectedId = if (twoPane) openChat?.takeUnless { it == NEW_CHAT } ?: startedChatShown(openChat, startedChat) else null,
+                refreshSignal = listRefresh,
             )
+        }
+
+        // The chat is always in the detail slot, so moving between one pane and two keeps its view models.
+        @Composable
+        fun Chat(chat: String) = ScreenScope(key = Screen.Chat(graph, chat, chatLaunch), slot = PaneSlot.Detail) {
+            // Keyed like the screen so its saved composer text starts over too.
+            key(chat, chatLaunch) {
+                BackHandler { showChat(null) }
+                ChatScreen(
+                    graph = graph,
+                    sessionId = chat.takeUnless { it == NEW_CHAT },
+                    onBack = { showChat(null) },
+                    composeDraft = composeDraft,
+                    showBack = !twoPane,
+                    onSessionStarted = {
+                        startedChat = it
+                        listRefresh++
+                    },
+                )
+            }
+        }
+
+        val shownChat = openChat
+        when {
+            upgrade != null -> UpgradeScreen(minimumVersion = upgrade?.minimumVersion, recheck = graph::recheckUpgrade)
+            !restored -> Unit
+            !signedIn && !onboardingCompleted -> OnboardingScreen(onFinish = app.onboarding::complete)
+            !signedIn -> ScreenScope(key = Screen.SignIn(graph)) {
+                SignInScreen(app = app, graph = graph, signInError = signInError)
+            }
+            deletion != null -> ScreenScope(key = Screen.Restore(graph)) {
+                AccountRestoreScreen(graph = graph, scheduledFor = deletion?.scheduledFor)
+            }
+            openSettings == DELETE_ACCOUNT -> ScreenScope(key = Screen.DeleteAccount(graph)) {
+                BackHandler { openSettings = SETTINGS }
+                DeleteAccountScreen(graph = graph, onBack = { openSettings = SETTINGS })
+            }
+            openSettings == SETTINGS -> ScreenScope(key = Screen.Settings(graph)) {
+                BackHandler { openSettings = null }
+                SettingsScreen(graph = graph, onBack = { openSettings = null }, onDeleteAccount = { openSettings = DELETE_ACCOUNT })
+            }
+            openBrief != null -> ScreenScope(key = Screen.Brief(graph, openBrief)) {
+                BackHandler { openBrief = null }
+                BriefScreen(
+                    graph = graph,
+                    briefId = openBrief.takeUnless { it == LATEST_BRIEF },
+                    onBack = { openBrief = null },
+                    onOpenSession = { showChat(it) },
+                )
+            }
+            openArtifacts -> ScreenScope(key = Screen.Artifacts(graph)) {
+                BackHandler { openArtifacts = false }
+                ArtifactListScreen(graph = graph, onBack = { openArtifacts = false })
+            }
+            openStudio -> ScreenScope(key = Screen.Studio(graph)) {
+                BackHandler { openStudio = false }
+                MediaGalleryScreen(graph = graph, onBack = { openStudio = false })
+            }
+            else -> panes.Panes {
+                ListDetailLayout(twoPane = twoPane, list = { Sessions() }, detail = shownChat?.let { chat -> { Chat(chat) } })
+            }
         }
     }
         }
@@ -249,7 +292,10 @@ private sealed interface Screen {
 }
 
 private const val TAG = "B4MAuth"
-private const val NEW_CHAT = ""
+internal const val NEW_CHAT = ""
 private const val LATEST_BRIEF = ""
 private const val SETTINGS = "settings"
 private const val DELETE_ACCOUNT = "delete-account"
+
+// The session a new chat's first message created counts only while that new chat is still the one open.
+internal fun startedChatShown(openChat: String?, startedChat: String?): String? = startedChat.takeIf { openChat == NEW_CHAT }

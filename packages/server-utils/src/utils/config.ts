@@ -116,6 +116,10 @@ const Config = {
   // RSA private key for OIDC ID token signing (RS256). Base64-encoded PEM.
   // If not set, an ephemeral key is generated at startup (dev only).
   OAUTH_RSA_PRIVATE_KEY: readOptionalSecret('OAUTH_RSA_PRIVATE_KEY', () => Resource.OAUTH_RSA_PRIVATE_KEY.value),
+  // P-256 PEM signing relay tickets; parsed and validated in apps/client/server/remoteHosts/issueRelayTicket.ts.
+  RELAY_TICKET_SIGNING_KEY: unlessUnconfigured(
+    readOptionalSecret('RELAY_TICKET_SIGNING_KEY', () => Resource.RELAY_TICKET_SIGNING_KEY.value)
+  ),
   SECRET_ENCRYPTION_KEY_PREVIOUS: readOptionalSecret(
     'SECRET_ENCRYPTION_KEY_PREVIOUS',
     () => Resource.SECRET_ENCRYPTION_KEY_PREVIOUS.value
@@ -139,6 +143,14 @@ const Config = {
   ),
   // JSON map of product slug -> Slack webhook for the QA status alarm (server/qa/evaluateAlarm.ts).
   QA_ALARM_SLACK_WEBHOOKS: readOptionalSecret('QA_ALARM_SLACK_WEBHOOKS', () => Resource.QA_ALARM_SLACK_WEBHOOKS.value),
+  // Optional Atlas Administration API service account for the status page database view
+  // (apps/client/server/admin/statusPage/atlasReader.ts). All three unset or placeholder disables it.
+  STATUS_ATLAS_CLIENT_ID: readOptionalSecret('STATUS_ATLAS_CLIENT_ID', () => Resource.STATUS_ATLAS_CLIENT_ID.value),
+  STATUS_ATLAS_CLIENT_SECRET: readOptionalSecret(
+    'STATUS_ATLAS_CLIENT_SECRET',
+    () => Resource.STATUS_ATLAS_CLIENT_SECRET.value
+  ),
+  STATUS_ATLAS_PROJECT_ID: readOptionalSecret('STATUS_ATLAS_PROJECT_ID', () => Resource.STATUS_ATLAS_PROJECT_ID.value),
   STAGE: Resource.App.stage,
 } as const;
 

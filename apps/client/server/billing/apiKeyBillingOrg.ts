@@ -35,7 +35,8 @@ export type ApiKeyBillingOrg =
 
 export const MISMATCH_MESSAGE =
   "This API key bills its own organization; omit the billing organization or set it to the key's.";
-const MISSING_ORG_MESSAGE = 'This API key bills an organization that no longer exists. Re-mint the key to continue.';
+export const MISSING_ORG_MESSAGE =
+  'This API key bills an organization that no longer exists. Re-mint the key to continue.';
 
 /** The organization an org-billed API key bills, or null for no key / a user-billed key. */
 export function apiKeyBillingOrgId(apiKeyInfo: ApiKeyBillingFields | undefined): string | null {

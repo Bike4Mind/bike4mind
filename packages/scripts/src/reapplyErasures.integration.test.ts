@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { MongoMemoryReplSet } from 'mongodb-memory-server';
 import {
+  CounterLog,
+  counterLogRepository,
   AdminAuditLogModel,
   AuthEventModel,
   ErasureRecordModel,
@@ -77,7 +79,8 @@ vi.mock('@bike4mind/server-utils/billing/cancelAccountSubscriptions', () => ({
 }));
 
 import { hardDeleteUser } from '@bike4mind/server-utils/services/hardDeleteUser';
-import { erasureIdHash } from '@bike4mind/server-utils/privacy/erasureHash';
+import { erasureIdHash, erasureKeyId } from '@bike4mind/server-utils/privacy/erasureHash';
+import { DELETED_USER_ID, DELETED_USER_NAME } from '@bike4mind/server-utils/dataSubject/placeholder';
 import {
   backfillErasureRecords,
   dbNameFromUri,
@@ -162,6 +165,65 @@ const restore = async (insertRows: () => Promise<void>) => {
 };
 
 describe('reapplyErasures', () => {
+  it('repairs proven erased counter-only subjects while preserving aggregates and unknown ownership', async () => {
+    const erasedId = String(new mongoose.Types.ObjectId());
+    const unknownId = String(new mongoose.Types.ObjectId());
+    const rotatedId = String(new mongoose.Types.ObjectId());
+    const row = (userId: string, userName: string) => ({
+      userId,
+      userName,
+      counterName: 'Model Started',
+      counterValue: 1,
+      datetime: new Date('2026-12-02T12:00:00Z'),
+      metadata: { email: 'unproven-other-person@example.test' },
+    });
+    await CounterLog.collection.insertMany([
+      row(erasedId, 'erased name'),
+      row(erasedId.toUpperCase(), 'erased name'),
+      row(unknownId, 'unknown name'),
+      row(rotatedId, 'rotated name'),
+    ]);
+    const records: IErasureRecord[] = [
+      {
+        idHash: erasureIdHash(erasedId),
+        keyId: erasureKeyId(),
+        pseudonym: null,
+        erasedAt: new Date(),
+        initiatedBy: 'admin',
+      },
+      {
+        idHash: erasureIdHash(rotatedId),
+        keyId: 'unmatched-old-key',
+        pseudonym: null,
+        erasedAt: new Date(),
+        initiatedBy: 'admin',
+      },
+    ];
+    const dry = await reapplyErasures({ records, dryRun: true, batchSize: 1 });
+    expect(dry).toMatchObject({ counterIdentityFormsMatched: 2, counterIdentityFormsAnonymized: 0, unmatchableKey: 1 });
+    expect(await CounterLog.countDocuments({ userName: 'erased name' })).toBe(2);
+    const applied = await reapplyErasures({ records, dryRun: false, batchSize: 1 });
+    expect(applied).toMatchObject({
+      counterIdentityFormsMatched: 2,
+      counterIdentityFormsAnonymized: 2,
+      unmatchableKey: 1,
+    });
+    expect(await CounterLog.countDocuments()).toBe(4);
+    expect(await CounterLog.countDocuments({ userId: DELETED_USER_ID, userName: DELETED_USER_NAME })).toBe(2);
+    expect(await CounterLog.findOne({ userId: DELETED_USER_ID }).lean()).toMatchObject({
+      counterValue: 1,
+      metadata: { email: 'unproven-other-person@example.test' },
+    });
+    expect(await CounterLog.findOne({ userId: unknownId }).lean()).toMatchObject({ userName: 'unknown name' });
+    expect(await CounterLog.findOne({ userId: rotatedId }).lean()).toMatchObject({ userName: 'rotated name' });
+    const [metrics] = await counterLogRepository.metricsByDate('2026-12-02', undefined, 3);
+    expect(metrics.privacySubjectIds?.sort()).toEqual([unknownId, rotatedId].sort());
+    expect(await reapplyErasures({ records, dryRun: false, batchSize: 1 })).toMatchObject({
+      counterIdentityFormsMatched: 0,
+      counterIdentityFormsAnonymized: 0,
+    });
+  });
+
   it('re-erases a restored account, leaves others, sends nothing, and is a no-op the second time', async () => {
     const erased = await seedAccount();
     const bystander = await seedAccount();

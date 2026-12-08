@@ -203,6 +203,9 @@ export function useSendMessage({
   const { settings: userSettings } = useUserSettings();
   const { isFeatureEnabled, isAdminFeatureEnabled } = useFeatureEnabled();
   const agentModeFeatureEnabled = isFeatureEnabled('agentMode');
+  // Studio Direct needs only the org-wide switch, not the personal toggle: its launch and follow-ups carry their own
+  // intent to run on the agent executor.
+  const agentModeAdminEnabled = isAdminFeatureEnabled('EnableAgentMode');
   // Only the admin flags: the server already checked the full Productions access (audience, plan) before it
   // marked the session, and the executor re-checks Productions access for the user on every run.
   const productionsFlagOn = studioFeatureSettingKeys('productions').every(isAdminFeatureEnabled);
@@ -628,9 +631,9 @@ export function useSendMessage({
     const agentToggleActive = agentModeFeatureEnabled && agentMode.enabled && !isRealSlashCommand;
     // A notebook the Studio Direct button started stays in agent mode with the production tools on every turn:
     // the director's tools exist only in the agent executor, and a plain chat turn would claim work it cannot do.
-    // Without agent mode the turn stays plain chat with its own tools: the chat path cannot run the director's.
+    // With Agent Mode off org-wide the turn stays plain chat with its own tools: the chat path cannot run the director's.
     const directedSession =
-      agentModeFeatureEnabled &&
+      agentModeAdminEnabled &&
       productionsFlagOn &&
       !isRealSlashCommand &&
       Boolean(sessionToSend?.productionCompositionId);
@@ -691,8 +694,8 @@ export function useSendMessage({
       agentToggleActive ||
       agentDefaultOn ||
       classifierUpgraded ||
-      (agentModeFeatureEnabled && options?.forceAgent === true) ||
-      (agentModeFeatureEnabled && directedSession)
+      (agentModeAdminEnabled && options?.forceAgent === true) ||
+      directedSession
         ? 'force_agent'
         : undefined;
     // Heuristic auto-routing (`routingComplexity === 'complex'` ->
@@ -1173,6 +1176,13 @@ export function useSendMessage({
           ...systemContextField,
           ...(options?.productionCompositionId ? { productionCompositionId: options.productionCompositionId } : {}),
         });
+        // A Direct launch's session is not marked yet, so its first send carries the id in the options instead.
+        const directedRunCompositionId =
+          options?.productionCompositionId ?? (directedSession ? sessionToSend?.productionCompositionId : undefined);
+        if (directedRunCompositionId) {
+          // Lets the production editor lock while this run edits it (useDirectedProductionRun).
+          useAgentExecutionStore.getState().markDirectedSession(dispatchSessionId, directedRunCompositionId);
+        }
         const directedCompositionId = options?.productionCompositionId;
         if (directedCompositionId) {
           // Mirrors the marker the server writes on start, so the next turn in this notebook already routes as

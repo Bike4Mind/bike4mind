@@ -80,6 +80,9 @@ describe('ChatService approval judge', () => {
   let models: ChatModelOption[];
   let store: SessionStore;
   let shellSandbox: boolean;
+  /** What GET /api/settings/serverConfig returns. */
+  let serverConfig: Record<string, unknown> | Error;
+  let serverConfigLookups: number;
 
   const calls = (id: string, status: ChatToolCall['status']): ChatToolCall[] =>
     events
@@ -97,6 +100,8 @@ describe('ChatService approval judge', () => {
     judgeReply = async () => '{"risk":"low","authorized":"implied","verdict":"allow","reason":"Part of the task"}';
     judgeHangs = false;
     shellSandbox = false;
+    serverConfig = {};
+    serverConfigLookups = 0;
     vi.spyOn(bashExecute, 'run').mockResolvedValue('ok');
     const testEvents: ChatStreamEvent[] = [];
     const testTurns: PassThrough[] = [];
@@ -144,7 +149,11 @@ describe('ChatService approval judge', () => {
       logger: { debug: vi.fn(), warn: vi.fn() },
       getApiClient: () =>
         ({
-          get: vi.fn().mockResolvedValue({}),
+          get: vi.fn().mockImplementation(async () => {
+            serverConfigLookups += 1;
+            if (serverConfig instanceof Error) throw serverConfig;
+            return serverConfig;
+          }),
           getAxiosInstance: () => ({ post }),
         }) as unknown as AuthenticatedApiClient,
       getEnvironmentUrl: () => 'http://localhost:3000',
@@ -388,6 +397,42 @@ describe('ChatService approval judge', () => {
       const entry = await answer('once');
       expect(judged).toHaveLength(0);
       expect(entry.judge).toMatchObject({ model: null, decision: 'ask', failure: 'unavailable' });
+    });
+
+    it('runs the judge on the model the server config names, over the auto order', async () => {
+      // auto would take the Bedrock model first, so only the served choice can pick JUDGE here.
+      models = [
+        ...models,
+        { id: ChatModels.CLAUDE_5_5_HAIKU_BEDROCK, name: 'Haiku 5.5 (Bedrock)', supportsTools: true },
+      ];
+      serverConfig = { approvalJudgeModel: JUDGE };
+      await run('auto', UNCHECKED);
+      await awaitCall('c1', 'done');
+      expect(judged).toHaveLength(1);
+      expect(judged[0].model).toBe(JUDGE);
+    });
+
+    it('asks, unchecked, when the server config lookup fails, instead of falling back to auto', async () => {
+      serverConfig = new Error('offline');
+      await run('auto', UNCHECKED);
+      const asked = await awaitCall('c1', 'awaiting-approval');
+      expect(asked.approvalWhy?.by).toBe('unchecked');
+      const entry = await answer('once');
+      expect(judged).toHaveLength(0);
+      expect(entry.judge).toMatchObject({ model: null, decision: 'ask', failure: 'unavailable' });
+    });
+
+    it('never caches a failed server config lookup', async () => {
+      serverConfig = new Error('offline');
+      await run('auto', UNCHECKED);
+      await awaitCall('c1', 'awaiting-approval');
+      await answer('once');
+      const failedLookups = serverConfigLookups;
+      expect(failedLookups).toBeGreaterThan(0);
+
+      serverConfig = { approvalJudgeModel: JUDGE };
+      await expect(service['judgeModel']()).resolves.toBe(JUDGE);
+      expect(serverConfigLookups).toBe(failedLookups + 1);
     });
 
     it('never judges a hard-floor call, and says the floor asked', async () => {

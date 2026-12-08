@@ -133,6 +133,7 @@ const ArenaPage = lazy(() => import('./routes/arena'));
 const McpOAuthCallbackPage = lazy(() => import('./routes/integrations/mcp-oauth-callback'));
 const AtlassianSelectSitePage = lazy(() => import('./routes/integrations/atlassian/select-site'));
 const ActivatePage = lazy(() => import('./routes/activate'));
+const ConfirmAgentActionPage = lazy(() => import('./routes/confirmAgentAction'));
 const OAuthAuthorizePage = lazy(() => import('./routes/oauth/authorize'));
 const OAuthLogoutPage = lazy(() => import('./routes/oauth/logout'));
 const BedrockNewsClaimPage = lazy(() => import('./routes/partners/bedrocknews-claim'));
@@ -644,11 +645,16 @@ export const studioProductionsRoute = createRoute({
 export const studioProductionEditorRoute = createRoute({
   getParentRoute: () => layoutRoute,
   path: '/studio/productions/$compositionId',
+  // `direct` is a Direct run's notebook, shown in the chat panel beside the editor.
+  validateSearch: (search: Record<string, unknown>): { direct?: string } => ({
+    direct: optionalStringParam(search, 'direct'),
+  }),
   component: function StudioProductionEditorRouteComponent() {
     const { compositionId } = studioProductionEditorRoute.useParams();
+    const { direct } = studioProductionEditorRoute.useSearch();
     return (
       <Suspense fallback={<RouteLoadingFallback />}>
-        <StudioProductionEditorPage compositionId={compositionId} />
+        <StudioProductionEditorPage compositionId={compositionId} directSessionId={direct} />
       </Suspense>
     );
   },
@@ -1324,6 +1330,19 @@ const activateRoute = createRoute({
   },
 });
 
+// The confirm_url of a publish action an API key asked for above its exposure ceiling. Built like
+// activateRoute: own chrome, the consent guard opted into, and the /login redirect in the component.
+const confirmAgentActionRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/confirm/agent-action/$id',
+  beforeLoad: ({ location }) => enforceConsentRedirect(location),
+  component: () => (
+    <Suspense fallback={<RouteLoadingFallback />}>
+      <ConfirmAgentActionPage />
+    </Suspense>
+  ),
+});
+
 // Admin layout: every admin page renders inside it, so the guard, the providers and the sidebar
 // are wired once (AdminLayoutRoute) and no admin page can go full-screen. Pathless, so the
 // children keep their URLs and every `to: '/admin'` stays typed against the console's search.
@@ -1735,6 +1754,7 @@ const routeTree = rootRoute.addChildren([
   gitHubLakeCallbackRoute,
   subscribeRoute,
   activateRoute,
+  confirmAgentActionRoute,
   adminLayoutRoute.addChildren([
     adminRoute,
     adminUserProfileRoute,

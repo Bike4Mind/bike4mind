@@ -46,7 +46,14 @@ vi.mock('@server/auth/auth', async orig => ({
 }));
 
 import { ApiKeyScope } from '@bike4mind/common';
-import { AdminSettings, Artifact, ArtifactContent, ArtifactVersion, User } from '@bike4mind/database';
+import {
+  AdminSettings,
+  Artifact,
+  ArtifactContent,
+  ArtifactVersion,
+  User,
+  artifactRepository,
+} from '@bike4mind/database';
 import handler from '../index';
 
 vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
@@ -105,12 +112,32 @@ describe('POST /api/artifacts concurrent creates with one id', () => {
     const id = 'artifact_html_landing-page_1733300000123_0';
     const body = { id, type: 'html', title: 'Landing page', content: '<html></html>', identifier: 'landing-page' };
 
-    const responses = await Promise.all([postCreate(body), postCreate(body)]);
-
-    const statuses = responses.map(res => res._getStatusCode());
-    expect(statuses.filter(status => status === 201)).toHaveLength(1);
-    // The loser gets 200 when the winner's artifact row is already in, else 409. Both mean saved.
-    expect([200, 409]).toContain(statuses.find(status => status !== 201));
+    // Stop the winner after its content/version writes, before the main row exists.
+    // This forces the legitimate 409 loser path instead of depending on scheduler timing.
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const create = artifactRepository.create.bind(artifactRepository);
+    const gate = vi.spyOn(artifactRepository, 'create').mockImplementationOnce(async (...args) => {
+      entered.resolve();
+      await release.promise;
+      return create(...args);
+    });
+    const winner = postCreate(body);
+    try {
+      const finishedBeforeGate = (async () => {
+        const response = await winner;
+        throw new Error(`Winner finished with HTTP ${response._getStatusCode()} before reaching the create gate`);
+      })();
+      await Promise.race([entered.promise, finishedBeforeGate]);
+      const loser = await postCreate(body);
+      expect(loser._getStatusCode()).toBe(409);
+      release.resolve();
+      expect((await winner)._getStatusCode()).toBe(201);
+    } finally {
+      release.resolve();
+      await Promise.allSettled([winner]);
+      gate.mockRestore();
+    }
     expect(await Artifact.countDocuments({ id })).toBe(1);
     expect(await ArtifactContent.countDocuments({ artifactId: id })).toBe(1);
     expect(await ArtifactVersion.countDocuments({ artifactId: id })).toBe(1);

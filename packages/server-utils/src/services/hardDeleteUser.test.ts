@@ -29,6 +29,11 @@ vi.mock('./purgeDeletedUserData', () => ({
   readUserIntegrationGrants: h.readGrants,
   purgeDeletedUserData: h.purge,
 }));
+vi.mock('../dataSubject/subjectErasureExecutor', () => ({
+  SubjectErasureExecutor: class {
+    async run() {}
+  },
+}));
 vi.mock('../analytics/signupEvents', () => ({ emitBillingEvent: vi.fn() }));
 vi.mock('../analytics/billingEventDetails', () => ({ wholeDaysBetween: vi.fn() }));
 vi.mock('../analytics/resolveUserType', () => ({ resolveUserType: vi.fn() }));

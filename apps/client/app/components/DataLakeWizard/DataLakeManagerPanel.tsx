@@ -230,6 +230,7 @@ export default function DataLakeManagerPanel() {
               file={selectedFile}
               dataLakeId={activeLake.id}
               lakeName={activeLake.name}
+              tagPrefix={activeLake.fileTagPrefix}
               canManage={activeLake.canManage}
               // WIDER than canManage on purpose - see DataLakeArticlePanel's canRebuild. The same
               // flag LakeInfoPanel lights the whole-lake "Rebuild passages" button with, so the

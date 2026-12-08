@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createMocks } from 'node-mocks-http';
+import { JSDOM } from 'jsdom';
+import { ANNOTATION_ANCHOR_TEXT_MAX } from '@bike4mind/common';
 import { VIEWER_SANDBOX } from '@bike4mind/server-utils/services/publish/viewerSecurity';
 
 const {
@@ -1739,6 +1741,80 @@ describe('GET /api/publish/serve - comment pin bridge', () => {
     expect(data).not.toContain(WIDGET_MOUNT); // the trusted overlay never crosses into the isolated origin
   });
 
+  describe('pin bridge click capture (executed in jsdom)', () => {
+    const BODY = '<h1 id="h">  Hello \n  world </h1><p id="blank">   </p><p id="p">para</p><div id="long"></div>';
+
+    /** Serve a bundle, run the injected bridge in a jsdom window, drop a pin on `targetId` (or body/html). */
+    const dropPin = async (target: string, tweak?: (doc: Document) => void) => {
+      mockArtifactFindOne.mockReturnValue(bundle({ commentPolicy: 'open' }));
+      mockDownload.mockResolvedValue(Buffer.from(`<html><body>${BODY}</body></html>`));
+      const { res, promise } = run(['u', 'scope123', 'my-slug'], { uc: 'pub1' });
+      await promise;
+      const html = res._getData() as string;
+      const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)]
+        .map(m => m[1])
+        .find(c => c.includes('pin-dropped'));
+      expect(script).toBeTruthy();
+
+      const dom = new JSDOM(html.replace(/<script>[\s\S]*?<\/script>/g, ''), { runScripts: 'outside-only' });
+      const { window } = dom;
+      const posted: Record<string, unknown>[] = [];
+      // Top-level jsdom has parent === window, so the bridge's parent.postMessage lands here.
+      window.postMessage = ((m: Record<string, unknown>) => void posted.push(m)) as typeof window.postMessage;
+      tweak?.(window.document);
+      window.eval(script as string);
+      window.dispatchEvent(new window.MessageEvent('message', { data: { b4m: 'pinmode', on: true }, source: window }));
+      const el =
+        target === 'body'
+          ? window.document.body
+          : target === 'html'
+            ? window.document.documentElement
+            : window.document.getElementById(target)!;
+      el.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+      return posted.filter(m => m.b4m === 'pin-dropped');
+    };
+
+    it('posts the target text, whitespace-collapsed and trimmed', async () => {
+      const [m] = await dropPin('h');
+      expect(m).toMatchObject({ b4m: 'pin-dropped', text: 'Hello world' });
+    });
+
+    it('caps the text at ANNOTATION_ANCHOR_TEXT_MAX', async () => {
+      const [m] = await dropPin('long', doc => {
+        doc.getElementById('long')!.textContent = 'a'.repeat(ANNOTATION_ANCHOR_TEXT_MAX + 300);
+      });
+      expect(m.text).toBe('a'.repeat(ANNOTATION_ANCHOR_TEXT_MAX));
+    });
+
+    it('omits text for an empty or whitespace-only target but still posts the pin', async () => {
+      const msgs = await dropPin('blank');
+      expect(msgs).toHaveLength(1);
+      expect(msgs[0]).not.toHaveProperty('text');
+      expect(msgs[0]).toMatchObject({ x: expect.any(Number), y: expect.any(Number) });
+    });
+
+    it('omits text when the click lands on body or html (empty page space)', async () => {
+      for (const t of ['body', 'html']) {
+        const msgs = await dropPin(t);
+        expect(msgs).toHaveLength(1);
+        expect(msgs[0]).not.toHaveProperty('text');
+      }
+    });
+
+    it('still posts the pin when reading the target text throws', async () => {
+      const msgs = await dropPin('p', doc => {
+        Object.defineProperty(doc.getElementById('p')!, 'textContent', {
+          get() {
+            throw new Error('author getter');
+          },
+        });
+      });
+      expect(msgs).toHaveLength(1);
+      expect(msgs[0]).toMatchObject({ b4m: 'pin-dropped' });
+      expect(msgs[0]).not.toHaveProperty('text');
+    });
+  });
+
   it('injects NO bridge or overlay when comments are disabled (default)', async () => {
     mockArtifactFindOne.mockReturnValue(bundle()); // no commentPolicy -> 'none'
     mockDownload.mockResolvedValue(Buffer.from('<html><head></head><body><h1>Hi</h1></body></html>'));
@@ -2347,21 +2423,24 @@ describe('GET /api/publish/serve - external view counting (Published gear feed)'
     expect(mockUpdateOne).toHaveBeenCalledWith({ publicId: 'pub1' }, { $inc: { viewCount: 1 } });
   });
 
-  it('a link-preview crawler does NOT count as a visitor', async () => {
+  it('a link-preview crawler does NOT count as a view at all', async () => {
     mockArtifactFindOne.mockReturnValue(renderedReply());
     const { promise } = run(['r', 'pub1'], {
       user: { id: 'someone-else' },
       userAgent: 'Slackbot-LinkExpanding 1.0 (+https://api.slack.com/robots)',
     });
     await promise;
-    expect(mockUpdateOne).toHaveBeenCalledWith({ publicId: 'pub1' }, { $inc: { viewCount: 1 } });
+    await new Promise(r => setTimeout(r, 0));
+    expect(mockUpdateOne).not.toHaveBeenCalled();
+    expect(mockQualifies).not.toHaveBeenCalled();
   });
 
-  it('the signed-in OWNER does not count as an external view', async () => {
+  it('the signed-in OWNER does not count as a view at all', async () => {
     mockArtifactFindOne.mockReturnValue(renderedReply());
     const { promise } = run(['r', 'pub1'], { user: { id: 'owner1' } });
     await promise;
-    expect(mockUpdateOne).toHaveBeenCalledWith({ publicId: 'pub1' }, { $inc: { viewCount: 1 } });
+    await new Promise(r => setTimeout(r, 0));
+    expect(mockUpdateOne).not.toHaveBeenCalled();
   });
 
   // An anonymous navigation can't identify a signed-in viewer, so the wrapper asks the widget to
@@ -2375,7 +2454,7 @@ describe('GET /api/publish/serve - external view counting (Published gear feed)'
       mockDownload.mockResolvedValue(bundleHtml);
       const { res, promise } = run(['u', 'scope123', 'my-slug']);
       await promise;
-      expect((res._getData() as string).match(WIDGET_TAG)?.[1]).toBe(' data-b4m-count-view');
+      expect((res._getData() as string).match(WIDGET_TAG)?.[1]).toBe(' data-b4m-count-view data-b4m-report-view');
     });
 
     it('marks it on a share-link view too', async () => {
@@ -2391,7 +2470,7 @@ describe('GET /api/publish/serve - external view counting (Published gear feed)'
       mockDownload.mockResolvedValue(bundleHtml);
       const { res, promise } = run(['u', 'scope123', 'my-slug']);
       await promise;
-      expect((res._getData() as string).match(WIDGET_TAG)?.[1]).toBe(' data-b4m-count-view');
+      expect((res._getData() as string).match(WIDGET_TAG)?.[1]).toBe(' data-b4m-count-view data-b4m-report-view');
     });
 
     it('drops the marker once a verified view has landed, so readers stop exchanging tokens', async () => {
@@ -2399,7 +2478,69 @@ describe('GET /api/publish/serve - external view counting (Published gear feed)'
       mockDownload.mockResolvedValue(bundleHtml);
       const { res, promise } = run(['u', 'scope123', 'my-slug']);
       await promise;
-      expect((res._getData() as string).match(WIDGET_TAG)?.[1]).toBe('');
+      expect((res._getData() as string).match(WIDGET_TAG)?.[1]).toBe(' data-b4m-report-view');
+    });
+  });
+
+  // A cacheable wrapper is the same for every viewer, so it cannot count a view or leave out the
+  // owner; the page reports its own view through the widget instead.
+  describe('page-reported views', () => {
+    const bundleHtml = Buffer.from('<html><head></head><body><h1>Hi</h1></body></html>');
+    const WIDGET_TAG = /<script src="\/api\/publish\/widget"([^>]*) defer><\/script>/;
+    const viewIncs = () =>
+      mockUpdateOne.mock.calls.filter(c => 'viewCount' in ((c[1] as { $inc?: object }).$inc ?? {}));
+    const settle = () => new Promise(r => setTimeout(r, 0));
+
+    it('marks the cacheable open-public wrapper and does not count it server-side', async () => {
+      mockArtifactFindOne.mockReturnValue(bundle());
+      mockDownload.mockResolvedValue(bundleHtml);
+      const { res, promise } = run(['u', 'scope123', 'my-slug']);
+      await promise;
+      await settle();
+      expect(res.getHeader('Cache-Control')).toMatch(/^public/);
+      expect((res._getData() as string).match(WIDGET_TAG)?.[1]).toContain(' data-b4m-report-view');
+      expect(viewIncs()).toHaveLength(0);
+    });
+
+    it('keeps counting a no-store wrapper for a signed-in viewer, with no marker', async () => {
+      mockArtifactFindOne.mockReturnValue(bundle());
+      mockDownload.mockResolvedValue(bundleHtml);
+      const { res, promise } = run(['u', 'scope123', 'my-slug'], { user: { id: 'someone-else' } });
+      await promise;
+      expect(res.getHeader('Cache-Control')).toContain('no-store');
+      expect(res._getData() as string).not.toContain('data-b4m-report-view');
+      await vi.waitFor(() => expect(viewIncs()).toHaveLength(1));
+    });
+
+    it('keeps counting a share-link wrapper, with no marker', async () => {
+      mockArtifactFindOne.mockReturnValue(bundle({ visibility: 'private' }));
+      mockDownload.mockResolvedValue(bundleHtml);
+      const { res, promise } = run(['a', 'tok123']);
+      await promise;
+      expect(res.getHeader('Cache-Control')).toContain('no-store');
+      expect(res._getData() as string).not.toContain('data-b4m-report-view');
+      await vi.waitFor(() => expect(viewIncs()).toHaveLength(1));
+    });
+
+    it('keeps counting a no-store historical version, with no marker', async () => {
+      mockArtifactFindOne.mockReturnValue(
+        bundle({ sha256Index: 'curSHA', versions: [{ sha256Index: 'oldSHA' }, { sha256Index: 'curSHA' }] })
+      );
+      mockDownload.mockResolvedValue(bundleHtml);
+      const { res, promise } = run(['u', 'scope123', 'my-slug'], { v: 'oldSHA' });
+      await promise;
+      expect(res.getHeader('Cache-Control')).toContain('no-store');
+      expect(res._getData() as string).not.toContain('data-b4m-report-view');
+      await vi.waitFor(() => expect(viewIncs()).toHaveLength(1));
+    });
+
+    it('keeps counting an embed, which carries no widget', async () => {
+      mockArtifactFindOne.mockReturnValue(bundle());
+      mockDownload.mockResolvedValue(bundleHtml);
+      const { res, promise } = run(['u', 'scope123', 'my-slug'], { embed: true });
+      await promise;
+      expect(res._getData() as string).not.toContain('/api/publish/widget');
+      await vi.waitFor(() => expect(viewIncs()).toHaveLength(1));
     });
   });
 });

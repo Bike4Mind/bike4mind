@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/client",
-  "version": "0.1.118",
+  "version": "0.1.119",
   "private": true,
   "scripts": {
     "postinstall": "node scripts/copy-tavern-assets.mjs && node scripts/copy-pdf-worker.mjs && node scripts/copy-highs-wasm.mjs && node scripts/generate-premium-glue.mjs",
@@ -74,6 +74,7 @@
     "@bike4mind/infra": "workspace:*",
     "@bike4mind/llm-adapters": "workspace:*",
     "@bike4mind/mcp": "workspace:*",
+    "@bike4mind/mcp-server": "workspace:*",
     "@bike4mind/memory": "workspace:*",
     "@bike4mind/observability": "workspace:*",
     "@bike4mind/resource": "workspace:*",
@@ -250,7 +251,7 @@
     "node-mocks-http": "^1.18.1",
     "serwist": "9.5.3",
     "tsx": "^4.23.0",
-    "typescript": "^5.9.3",
+    "typescript": "^6.0.3",
     "vite": "^8.3.4",
     "vitest": "^4.1.12",
     "yauzl": "^3.4.0"

@@ -41,6 +41,7 @@ import {
   DATA_LAKE_PENDING_CONNECTORS,
   DEFAULT_DATA_LAKE_GROUNDING_MODE,
   LAKE_MANAGE_RUNGS,
+  API_KEY_COMPLETION_SOURCES,
   isRegistryLakeKey,
 } from '@bike4mind/common';
 
@@ -1346,6 +1347,23 @@ class DataLakeRepository extends BaseRepository<IDataLakeDocument> implements ID
       .sort({ _id: 1 });
   }
 
+  async findPendingPlaceholderLakes(params: {
+    connector: DataLakePendingConnector;
+    placeholder: string;
+    idleBefore?: Date;
+    limit?: number;
+  }): Promise<IDataLakeDocument[]> {
+    const query = this.dataLakeModel
+      .find({
+        status: 'draft',
+        pendingConnector: params.connector,
+        name: params.placeholder,
+        ...(params.idleBefore ? { updatedAt: { $lt: params.idleBefore } } : {}),
+      })
+      .sort({ updatedAt: 1, _id: 1 });
+    return params.limit ? query.limit(params.limit) : query;
+  }
+
   async renameIfPlaceholderAndClearPending(
     id: string,
     placeholder: string,
@@ -1679,7 +1697,7 @@ const DataLakeBatchSchema = new mongoose.Schema(
         {
           organizationId: { type: String, default: null },
           apiKeyId: { type: String },
-          source: { type: String, enum: ['api', 'cli', 'desktop'] },
+          source: { type: String, enum: [...API_KEY_COMPLETION_SOURCES] },
         },
         { _id: false }
       ),
