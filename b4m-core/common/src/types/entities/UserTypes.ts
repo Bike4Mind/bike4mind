@@ -494,6 +494,8 @@ export interface IUser extends ICreditHolder {
   username: string;
   name: string;
   email: string | null;
+  /** Addresses the account has changed away from, normalised; erased with the account. */
+  previousEmails?: string[];
   password: string | null;
   /**
    * Whether `password` is a real, user-known credential usable for authentication
@@ -533,6 +535,11 @@ export interface IUser extends ICreditHolder {
   pendingCreditGrant?: number | null;
   /** GrantPackage this account redeemed at signup; its grant claims the inbox like the default grant. */
   grantPackageId?: string | null;
+  /**
+   * One-time post-sign-in landing path stamped at signup (invite, then grant package). Returned in the
+   * response that issues the first full session, and cleared in the same write.
+   */
+  firstLandingPath?: string | null;
   /**
    * Canonical inbox (canonicalizeEmail) this account claimed its free-credit grant under. Unset
    * until a grant is claimed; unique across users, so aliases of one inbox share a single grant.

@@ -44,3 +44,12 @@ export const revokeSharingOnServer = async <T extends InviteType.FabFile | Invit
 
   return response.data as RevokeSharingType[T];
 };
+
+/** Owner-only: replace the permissions on one member's direct share of a session. */
+export const setSessionMemberPermissionsOnServer = async (sessionId: string, userId: string, permissions: string[]) => {
+  const response = await api.patch<ISessionDocument>(`/api/sessions/${sessionId}/member-permissions`, {
+    userId,
+    permissions,
+  });
+  return response.data;
+};

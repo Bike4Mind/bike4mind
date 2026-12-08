@@ -88,6 +88,8 @@ const ProjectEditModal: FC<ProjectEditModalProps> = ({ project, children, onSucc
             className="project-edit-modal-content"
             sx={{
               minWidth: { xs: '100%', sm: '400px' },
+              // Lets only the form box scroll, so a long description keeps the buttons in the dialog.
+              minHeight: 0,
             }}
           >
             <DialogTitle
@@ -97,7 +99,13 @@ const ProjectEditModal: FC<ProjectEditModalProps> = ({ project, children, onSucc
             >
               Edit Project
             </DialogTitle>
-            <Box display="flex" flexDirection="column" gap="30px" data-testid="project-edit-modal-form">
+            <Box
+              display="flex"
+              flexDirection="column"
+              gap="30px"
+              data-testid="project-edit-modal-form"
+              sx={{ minHeight: 0, overflowY: 'auto' }}
+            >
               <FormControl className="project-edit-form-control">
                 <FormLabel className="project-edit-form-label">Project Name</FormLabel>
                 <Input

@@ -105,7 +105,6 @@ import { VideoJobStore } from './media/VideoJobStore';
 import { registerMediaProtocol } from './media/protocol';
 import type { SessionStore } from './SessionStore';
 import { LocalHistory } from './LocalHistory';
-import { registerHistoryIpc } from './historyIpc';
 import { captureHistoryPage } from './captureHistoryPage';
 import { forgetLocalContexts, forgetLocalContextOf, OllamaLocal } from './OllamaLocal';
 import { registerModelServersIpc } from '../modelServers/ipc';
@@ -118,7 +117,7 @@ import { withEnteredSpecs } from '../models/enteredHardware';
 import { machineView } from '../models/fit';
 import { LOCAL_SERVER_ID } from '@shared/modelServers';
 import { MODEL_SETTINGS_FILE_NAME } from '@shared/modelSettings';
-import { sessionScopeFor, sessionScopeForChat, sessionScopeKey } from './sessionScope';
+import { sessionScopeFor, sessionScopeKey, sessionScopeKeyForChat } from './sessionScope';
 import { readWorkspaceChanges } from './project/workspaceChanges';
 import { formatApprovalSummary, readApprovalLog, summarizeApprovals } from './permissions/approvalSummary';
 import { PermissionRuleStore } from './permissions/PermissionRuleStore';
@@ -154,9 +153,6 @@ function sameSubject(left: CapabilitySubject, right: CapabilitySubject): boolean
   if (left.kind === 'project' && right.kind === 'project') return left.directory === right.directory;
   return left.kind === 'session' && right.kind === 'session' && left.sessionId === right.sessionId;
 }
-
-/** How much of a background process's output the panel asks for when it rejoins after a reload. */
-const PANEL_TAIL_CHARS = 20_000;
 
 /** Window (ms) that gathers late server listings into one chat model list reload; see lateReload.ts. */
 const LATE_RELOAD_DEBOUNCE_MS = 250;
@@ -452,10 +448,7 @@ export function registerChat(
     }
   };
 
-  const historyScopeKey = () => {
-    const scope = sessionScopeForChat(auth.getState());
-    return scope ? sessionScopeKey(scope) : null;
-  };
+  const historyScopeKey = () => sessionScopeKeyForChat(auth.getState());
 
   // Windows get stream events from the host protocol (HostServer); this is main's own reaction to them.
   const observeStreamEvent = (event: ChatStreamEvent) => {
@@ -560,7 +553,7 @@ export function registerChat(
     sessionStatus: (event, statusChanged) => {
       logDownstream('session/statusChanged', event);
       // Only reached once a turn has run, long after pullRequests below exists. A background job
-      // starting or ending re-sends 'done' without a new turn, so only a real change settles one.
+      // starting or ending can re-send the same status without a new turn, so only a real change settles one.
       if (statusChanged && (event.status === 'done' || event.unreadReply)) pullRequests.turnSettled(event.sessionId);
     },
     queueChanged: event => logDownstream('session/queueChanged', event),
@@ -619,14 +612,7 @@ export function registerChat(
       releaseSessionTerminals: hooks.releaseSessionTerminals,
     },
     optional: {
-      history: () =>
-        new LocalHistory(join(userData, 'local-history.sqlite'), historyScopeKey, () => {
-          try {
-            send(IPC_CHANNELS.chatHistoryChanged, undefined);
-          } catch (error) {
-            logger.warn(`CHAT: could not notify local history change: ${String(error)}`);
-          }
-        }),
+      history: changed => new LocalHistory(join(userData, 'local-history.sqlite'), historyScopeKey, changed),
       simulator: { driver: simulatorDriver, view: simulatorView },
       resolvePty: nodePtyResolves,
     },
@@ -657,7 +643,7 @@ export function registerChat(
     writeClipboard: text => clipboard.writeText(text),
     logger,
   });
-  const { service, store, access, approvals, approvalLog, background, foreground } = runtime;
+  const { service, store, access, approvals, approvalLog, background } = runtime;
   const capabilitiesReady = Promise.all([
     access.list(),
     projectTrust.list(),
@@ -782,7 +768,6 @@ export function registerChat(
   ipcMain.handle(IPC_CHANNELS.chatSettleLocalModel, (_event, sessionId: string) =>
     service.settleSessionModel(sessionId)
   );
-  registerHistoryIpc(ipcMain, service, history);
   ipcMain.handle(IPC_CHANNELS.chatGetTurnExtensions, () => runtime.turnExtensions.read());
   // Coerced by the preference: anything out of range is saved as the default.
   ipcMain.handle(IPC_CHANNELS.chatSetTurnExtensions, (_event, extensions: unknown) =>
@@ -1090,13 +1075,6 @@ export function registerChat(
   );
   ipcMain.handle(IPC_CHANNELS.chatReadArtifactPublishState, (_event, artifactId: string) =>
     sharePublisher.readState(artifactId)
-  );
-  ipcMain.handle(IPC_CHANNELS.chatListBackground, (_event, sessionId: string) => background.list(sessionId));
-  ipcMain.handle(IPC_CHANNELS.chatReadBackground, (_event, sessionId: string, processId: string) =>
-    background.tail(processId, sessionId, PANEL_TAIL_CHARS)
-  );
-  ipcMain.handle(IPC_CHANNELS.chatMoveToBackground, (_event, sessionId: string, callId: string) =>
-    foreground.moveToBackground(sessionId, callId)
   );
 
   // Every mutation returns the whole state rather than the one row: a change to one server can

@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/db-core",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "publishConfig": {
     "access": "restricted"
   },
@@ -41,9 +41,9 @@
     "mongoose": "^8.22.1"
   },
   "devDependencies": {
-    "mongoose": "^8.24.7",
+    "mongoose": "^8.24.10",
     "tsdown": "^0.22.3",
-    "typescript": "^5.9.3",
+    "typescript": "^6.0.3",
     "vitest": "^4.1.12"
   }
 }

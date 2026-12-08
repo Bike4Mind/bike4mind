@@ -6,10 +6,14 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import LakeSettingsSheet from './LakeSettingsSheet';
+import type { LakeSettingsSheetTab } from './lakePageSearch';
 import type { EditableLake } from './useLakeSettingsForm';
 
 const h = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), del: vi.fn() }));
 
+vi.mock('@client/app/contexts/AdminSettingsContext', () => ({
+  useAdminSettings: () => ({ getSetting: (_key: string, fallback = '') => fallback }),
+}));
 vi.mock('@client/app/contexts/ApiContext', () => ({
   api: { get: h.get, post: h.post, put: h.put, delete: h.del },
 }));
@@ -80,7 +84,11 @@ const routeGet = (url: string) => {
   return Promise.reject(Object.assign(new Error('not found'), { isAxiosError: true, response: { status: 404 } }));
 };
 
-const renderSheet = (lake: EditableLake | null = LAKE, onReviewProposals?: () => void) => {
+const renderSheet = (
+  lake: EditableLake | null = LAKE,
+  onReviewProposals?: () => void,
+  initialTab?: LakeSettingsSheetTab
+) => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const onClose = vi.fn();
   const Wrapper = ({ children }: { children: ReactNode }) => (
@@ -88,10 +96,11 @@ const renderSheet = (lake: EditableLake | null = LAKE, onReviewProposals?: () =>
       <CssVarsProvider theme={appTheme}>{children}</CssVarsProvider>
     </QueryClientProvider>
   );
-  render(<LakeSettingsSheet lake={lake} onClose={onClose} onReviewProposals={onReviewProposals} />, {
-    wrapper: Wrapper,
-  });
-  return { onClose };
+  const view = render(
+    <LakeSettingsSheet lake={lake} onClose={onClose} onReviewProposals={onReviewProposals} initialTab={initialTab} />,
+    { wrapper: Wrapper }
+  );
+  return { onClose, view };
 };
 
 const typeIn = async (user: ReturnType<typeof userEvent.setup>, el: Element, text: string) => {
@@ -112,6 +121,26 @@ describe('LakeSettingsSheet', () => {
     expect(screen.queryByTestId('lake-settings-sheet-tablist')).toBeNull();
     expect(h.get).not.toHaveBeenCalled();
     expect(h.post).not.toHaveBeenCalled();
+  });
+
+  it('opens on the initialTab when one is given', async () => {
+    renderSheet(LAKE, undefined, 'research');
+    await waitFor(() =>
+      expect(screen.getByTestId('lake-settings-sheet-tab-research')).toHaveAttribute('aria-selected', 'true')
+    );
+    expect(screen.getByTestId('lake-settings-sheet-tab-settings')).toHaveAttribute('aria-selected', 'false');
+  });
+
+  it('lands on a different initialTab when it is reopened with one', async () => {
+    const { view } = renderSheet(LAKE, undefined, 'research');
+    await waitFor(() =>
+      expect(screen.getByTestId('lake-settings-sheet-tab-research')).toHaveAttribute('aria-selected', 'true')
+    );
+    view.rerender(<LakeSettingsSheet lake={null} onClose={vi.fn()} initialTab="research" />);
+    view.rerender(<LakeSettingsSheet lake={LAKE} onClose={vi.fn()} initialTab="history" />);
+    await waitFor(() =>
+      expect(screen.getByTestId('lake-settings-sheet-tab-history')).toHaveAttribute('aria-selected', 'true')
+    );
   });
 
   it('opens on Settings with every manager tab, and reads no tab data until a tab is opened', () => {

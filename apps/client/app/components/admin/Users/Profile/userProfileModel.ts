@@ -141,6 +141,10 @@ export const clientSurfacesSummary = (user: Pick<AdminUserProfile, 'clientUsage'
 
 export const ADMIN_PERMISSION_LABELS: Record<AdminPermissionId, { label: string; description: string }> = {
   'support:read': { label: 'Support read', description: 'View users, organizations, logs and settings.' },
+  'logs:read_restricted': {
+    label: 'Read restricted logs',
+    description: 'View model log content, moderation incident images and restricted dead-letter bodies.',
+  },
   'credits:adjust': { label: 'Adjust credits', description: 'Grant or deduct credits.' },
   'users:moderate': { label: 'Moderate users', description: 'Suspend, restrict and reinstate accounts.' },
   'users:impersonate': { label: 'Impersonate', description: 'Sign in as another user.' },
@@ -149,7 +153,15 @@ export const ADMIN_PERMISSION_LABELS: Record<AdminPermissionId, { label: string;
   'users:export': { label: 'Export user data', description: "Download a user's data subject export." },
   'settings:manage': { label: 'Manage settings', description: 'Change admin settings, tags and product access.' },
   'models:curate': { label: 'Curate models', description: 'Change which models are offered.' },
+  'analytics:read': {
+    label: 'Analytics read',
+    description: 'View the Dashboard, Revenue and Credits tabs, including payer and subscriber names and emails.',
+  },
   'status:manage': { label: 'Manage status page', description: 'Publish and update status page incidents.' },
+  'orgs:manage': {
+    label: 'Manage organizations',
+    description: 'Create organizations, manage their membership and administer Spaces.',
+  },
   'credits:self_grant': {
     label: 'Self-grant credits',
     description: 'Add credits to their own account without a second admin approving. Super Admins hold it.',

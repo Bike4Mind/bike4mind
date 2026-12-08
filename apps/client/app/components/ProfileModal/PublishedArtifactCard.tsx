@@ -3,6 +3,8 @@ import { Box, IconButton, Link, Sheet, Tooltip, Typography } from '@mui/joy';
 import LinkIcon from '@mui/icons-material/Link';
 import MoreHorizIcon from '@mui/icons-material/MoreHoriz';
 import VisibilityIcon from '@mui/icons-material/Visibility';
+import SaveAltIcon from '@mui/icons-material/SaveAlt';
+import SearchIcon from '@mui/icons-material/Search';
 import type { ManagedArtifact } from '@client/app/utils/publishApi';
 import { ArtifactThumbnail } from '@client/app/components/common/ArtifactThumbnail';
 import { PublishAccessBadge } from '@client/app/components/common/PublishAccessBadge';
@@ -49,6 +51,9 @@ export function PublishedArtifactCard({
   const isBundle = a.source.kind === 'bundle';
   const versions = a.versionsCount ?? 0;
   const views = a.viewCount ?? 0;
+  const saves = a.saveImageCount ?? 0;
+  const searches = a.searchCount ?? 0;
+  const topPlaces = a.topSearchTerms ?? [];
   const id = (part: string) => `published-artifact-card-${part}-${a.publicId}`;
 
   return (
@@ -129,6 +134,51 @@ export function PublishedArtifactCard({
                 {' views'}
               </Box>
             </Typography>
+            {saves > 0 && (
+              <Typography
+                level="body-xs"
+                textColor="text.secondary"
+                startDecorator={<SaveAltIcon sx={{ fontSize: 13 }} />}
+                title={`${saves} image saves`}
+                data-testid={id('saves')}
+              >
+                {formatViews(saves)}
+                <Box component="span" sx={visuallyHidden}>
+                  {' image saves'}
+                </Box>
+              </Typography>
+            )}
+            {searches > 0 && (
+              <Tooltip
+                describeChild
+                title={
+                  topPlaces.length ? (
+                    <Box component="ol" sx={{ m: 0, pl: 2 }} data-testid={id('top-places')}>
+                      {topPlaces.map(p => (
+                        <li key={p.term}>{`${p.term} (${p.count})`}</li>
+                      ))}
+                    </Box>
+                  ) : (
+                    `${searches} searches`
+                  )
+                }
+              >
+                <Typography
+                  level="body-xs"
+                  textColor="text.secondary"
+                  startDecorator={<SearchIcon sx={{ fontSize: 13 }} />}
+                  tabIndex={0}
+                  data-testid={id('searches')}
+                >
+                  {formatViews(searches)}
+                  <Box component="span" sx={visuallyHidden}>
+                    {topPlaces.length
+                      ? ` searches; top places: ${topPlaces.map(p => `${p.term} (${p.count})`).join(', ')}`
+                      : ' searches'}
+                  </Box>
+                </Typography>
+              </Tooltip>
+            )}
           </Box>
 
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.25, flex: 'none' }}>

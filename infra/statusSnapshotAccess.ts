@@ -56,6 +56,12 @@ for (const [key, raw] of Object.entries(deployEnv)) {
   if (value) environment[key] = value;
 }
 
+/** The API and browser must agree with the tick about which status site owns this stage. */
+export const statusSiteWebEnvironment = {
+  STATUS_PAGE_URL: environment.STATUS_PAGE_URL ?? '',
+  NEXT_PUBLIC_STATUS_PAGE_URL: environment.STATUS_PAGE_URL ?? '',
+};
+
 export const statusSnapshotAccess = {
   environment,
   tick: [
@@ -64,5 +70,50 @@ export const statusSnapshotAccess = {
       resources: ['*'],
       conditions: [{ test: 'StringEquals', variable: 'cloudwatch:namespace', values: [STATUS_PAGE_NAMESPACE] }],
     },
+    ...(environment.STATUS_SNAPSHOT_BUCKET
+      ? [
+          {
+            actions: ['s3:PutObject', 's3:DeleteObject'],
+            resources: [
+              $interpolate`arn:${aws.getPartitionOutput().partition}:s3:::${environment.STATUS_SNAPSHOT_BUCKET}/data/v1/*`,
+            ],
+          },
+          // The data/v1 and breakglass/journal key literals below must stay in sync with the constants in
+          // packages/server-utils/src/status/breakglass/entryHash.ts.
+          // breakglass.json is written only by operators (infra/statusBreakGlassOperators.ts); the tick reads it.
+          {
+            effect: 'deny' as const,
+            actions: ['s3:PutObject', 's3:DeleteObject'],
+            resources: [
+              $interpolate`arn:${aws.getPartitionOutput().partition}:s3:::${environment.STATUS_SNAPSHOT_BUCKET}/data/v1/breakglass.json`,
+            ],
+          },
+          // summary.json is the clamp input reconcile shares with the CLI and the page.
+          {
+            actions: ['s3:GetObject'],
+            resources: [
+              $interpolate`arn:${aws.getPartitionOutput().partition}:s3:::${environment.STATUS_SNAPSHOT_BUCKET}/data/v1/breakglass.json`,
+              $interpolate`arn:${aws.getPartitionOutput().partition}:s3:::${environment.STATUS_SNAPSHOT_BUCKET}/data/v1/summary.json`,
+            ],
+          },
+        ]
+      : []),
+    ...(environment.STATUS_PRIVATE_BUCKET
+      ? [
+          {
+            actions: ['s3:ListBucket'],
+            resources: [
+              $interpolate`arn:${aws.getPartitionOutput().partition}:s3:::${environment.STATUS_PRIVATE_BUCKET}`,
+            ],
+            conditions: [{ test: 'StringLike', variable: 's3:prefix', values: ['breakglass/journal/*'] }],
+          },
+          {
+            actions: ['s3:GetObject'],
+            resources: [
+              $interpolate`arn:${aws.getPartitionOutput().partition}:s3:::${environment.STATUS_PRIVATE_BUCKET}/breakglass/journal/*`,
+            ],
+          },
+        ]
+      : []),
   ],
 };

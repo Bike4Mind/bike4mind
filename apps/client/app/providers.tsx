@@ -13,7 +13,7 @@ import { resolveStorageEventRedirect } from '@client/app/utils/crossTabLogout';
 import { AppTheme } from '@client/app/utils/themes';
 import { WebsocketConfigProvider } from '@client/app/contexts/WebsocketConfigProvider';
 import { UserProvider } from '@client/app/contexts/UserContext';
-import { ServerStatusProvider } from '@client/app/contexts/ServerStatusProvider';
+import { ServerStatusProvider, type PathnameSource } from '@client/app/contexts/ServerStatusProvider';
 import DefaultMetaTags from '@client/app/components/DefaultMetaTags';
 import ConfirmationModal from '@client/app/components/ConfirmationModal';
 import StepUpModal from '@client/app/components/auth/StepUpModal';
@@ -27,6 +27,7 @@ import { Toaster } from 'sonner';
 import { CookieConsentBanner } from '@client/app/components/CookieConsentBanner';
 import { ClientOutdatedBanner } from '@client/app/components/ClientOutdatedBanner';
 import { ImpersonationBanner } from '@client/app/components/ImpersonationBanner';
+import { IncidentBanner } from '@client/app/components/status/IncidentBanner';
 import { TranslationProvider } from '@client/app/contexts/TranslationProvider';
 import { QuestPreparationOverlay } from '@client/app/components/QuestPreparationOverlay';
 import { runLocalStorageCleanup } from '@client/app/utils/localStorageCleanup';
@@ -140,7 +141,7 @@ function CoreProviders({ children }: { children: ReactNode }) {
 
 // Main provider component with conditional loading
 // Note: WebsocketProvider is always available but only connects when accessToken exists
-export function ClientProviders({ children }: { children: ReactNode }) {
+export function ClientProviders({ children, history }: { children: ReactNode; history?: PathnameSource }) {
   // Defer Toaster render until after hydration to avoid mismatch
   // (sonner injects a <section> element client-side that doesn't exist in server HTML)
   const [mounted, setMounted] = useState(false);
@@ -222,10 +223,11 @@ export function ClientProviders({ children }: { children: ReactNode }) {
             </Suspense>
             <UserProvider>
               <OrgModelCatalogSync />
-              <ServerStatusProvider>
+              <ServerStatusProvider history={history}>
                 <QuestPreparationOverlay />
                 <Box sx={{ display: 'flex', flexDirection: 'column', height: '100dvh' }}>
                   <ImpersonationBanner />
+                  <IncidentBanner history={history} />
                   <Box sx={{ display: 'grid', gridTemplateRows: 'auto 1fr', flex: 1, minHeight: 0 }}>{children}</Box>
                 </Box>
                 <ConfirmationModal />

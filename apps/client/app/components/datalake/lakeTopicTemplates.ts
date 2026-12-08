@@ -1,5 +1,10 @@
 import { RESEARCH_PRESETS } from '@bike4mind/common';
-import type { ResearchPresetId, ResearchScheduleCadence, ResearchUnlistedSources } from '@bike4mind/common';
+import type {
+  ResearchPresetId,
+  ResearchScheduleCadence,
+  ResearchSource,
+  ResearchUnlistedSources,
+} from '@bike4mind/common';
 import type { ResearchConfigInput } from '@client/app/hooks/data/dataLakes';
 
 export type LakeTopicTemplateId = 'aiLabReleases' | 'researchPapers' | 'competitorNews' | 'startEmpty';
@@ -79,6 +84,24 @@ export const getLakeTopicTemplate = (id: LakeTopicTemplateId | null): LakeTopicT
 
 const QUERY_PLACEHOLDER = /<[^<>]*>/;
 
+export const isHttpUrl = (value: string): boolean => {
+  try {
+    const { protocol } = new URL(value);
+    return protocol === 'http:' || protocol === 'https:';
+  } catch {
+    return false;
+  }
+};
+
+/** Why a feed address cannot be saved yet, or undefined when it can. A blank address is not an error, only missing. */
+export const topicFeedUrlIssue = (feedUrl: string): string | undefined => {
+  const trimmed = feedUrl.trim();
+  if (!trimmed) return undefined;
+  if (!isHttpUrl(trimmed)) return 'Enter a full address starting with http:// or https://.';
+  const url = new URL(trimmed);
+  return url.username || url.password ? 'The feed address must not contain a username or password.' : undefined;
+};
+
 /** Why a topic query cannot be saved yet, or undefined when it can. */
 export const topicQueryIssue = (query: string): string | undefined => {
   const trimmed = query.trim();
@@ -100,14 +123,19 @@ export const TOPIC_DEPTH_LABEL: Record<ResearchPresetId, string> = {
   deep: 'Deep',
 };
 
-type TopicResearchChoice = LakeTopicResearch & { autoAdmitTrusted: boolean };
+type TopicResearchChoice = LakeTopicResearch & {
+  autoAdmitTrusted: boolean;
+  source: ResearchSource;
+  feedUrl: string;
+};
 
 /** The research config a topic create saves: the edited lists and query plus the depth preset's levers. */
 export const topicResearchInput = (name: string, topic: TopicResearchChoice): ResearchConfigInput => {
   const preset = RESEARCH_PRESETS[topic.presetId];
   return {
     name,
-    source: 'search',
+    source: topic.source,
+    ...(topic.source === 'feed' ? { feedUrl: topic.feedUrl.trim() } : {}),
     query: topic.query.trim(),
     model: preset.model ?? null,
     maxResults: preset.maxResults,

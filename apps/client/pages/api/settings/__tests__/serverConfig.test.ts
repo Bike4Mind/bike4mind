@@ -17,8 +17,9 @@ vi.mock('sst', () => ({
 vi.mock('@server/utils/deploymentMediaOrigins', () => ({ resolveWhatsNewUpstreamOrigin: () => '' }));
 
 vi.mock('@bike4mind/database/models/auth/ApiKeyModel', () => ({ apiKeyRepository: { name: 'apiKeys' } }));
+const getSettingsValue = vi.fn();
 vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
-  adminSettingsRepository: { name: 'adminSettings' },
+  adminSettingsRepository: { name: 'adminSettings', getSettingsValue: (...a: unknown[]) => getSettingsValue(...a) },
 }));
 
 const resolveToolAvailability = vi.fn().mockResolvedValue({ weather_info: true });
@@ -41,7 +42,11 @@ vi.mock('@bike4mind/server-utils/embeddings/effectiveEmbeddingModel', () => ({
   resolveEffectiveEmbeddingModel: (...a: unknown[]) => resolveEffectiveEmbeddingModel(...a),
 }));
 
-import handler, { computeToolAvailability, computeEffectiveEmbeddingModel } from '../serverConfig';
+import handler, {
+  computeApprovalJudgeModel,
+  computeToolAvailability,
+  computeEffectiveEmbeddingModel,
+} from '../serverConfig';
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -54,7 +59,7 @@ describe('computeToolAvailability (thin wrapper over resolveToolAvailability)', 
 
     expect(resolveToolAvailability).toHaveBeenCalledWith(
       'user-1',
-      { db: { apiKeys: { name: 'apiKeys' }, adminSettings: { name: 'adminSettings' } } },
+      { db: { apiKeys: { name: 'apiKeys' }, adminSettings: expect.objectContaining({ name: 'adminSettings' }) } },
       {}
     );
     expect(result).toEqual({ weather_info: true });
@@ -142,7 +147,9 @@ describe('handler key lookup', () => {
     expect(getEffectiveLLMApiKeys).toHaveBeenCalledTimes(1);
     expect(getEffectiveLLMApiKeys).toHaveBeenCalledWith(
       'u',
-      expect.objectContaining({ db: { apiKeys: { name: 'apiKeys' }, adminSettings: { name: 'adminSettings' } } })
+      expect.objectContaining({
+        db: { apiKeys: { name: 'apiKeys' }, adminSettings: expect.objectContaining({ name: 'adminSettings' }) },
+      })
     );
     expect(resolveToolAvailability).toHaveBeenCalledWith('u', expect.anything(), { llmKeys: { openai: 'sk-live' } });
     expect(resolveEffectiveEmbeddingModel).toHaveBeenCalledWith('u', { llmKeys: { openai: 'sk-live' } });
@@ -186,5 +193,30 @@ describe('hiddenAdminSettingKeys', () => {
   it.each(['pr6157', 'my-personal-stage'])('hides nothing on %s', async stage => {
     mockConfig.STAGE = stage;
     expect(await callHandler()).toEqual([]);
+  });
+});
+
+describe('approvalJudgeModel', () => {
+  it('serves the stored setting', async () => {
+    getSettingsValue.mockResolvedValue('claude-haiku-5-5');
+    await expect(computeApprovalJudgeModel()).resolves.toBe('claude-haiku-5-5');
+    expect(getSettingsValue).toHaveBeenCalledWith('ApprovalJudgeModel');
+  });
+
+  it.each([
+    ['an empty value', () => getSettingsValue.mockResolvedValue('')],
+    ['an unreadable setting', () => getSettingsValue.mockRejectedValue(new Error('db down'))],
+  ])('serves auto for %s', async (_label, arrange) => {
+    arrange();
+    await expect(computeApprovalJudgeModel()).resolves.toBe('auto');
+  });
+
+  it('is part of the handler payload', async () => {
+    getEffectiveLLMApiKeys.mockResolvedValue({});
+    resolveEffectiveEmbeddingModel.mockResolvedValue('m');
+    getSettingsValue.mockResolvedValue('global.anthropic.claude-haiku-5-5');
+    const json = vi.fn();
+    await (handler as unknown as (req: unknown, res: unknown) => Promise<void>)({ user: { id: 'u' } }, { json });
+    expect(json.mock.calls[0][0].approvalJudgeModel).toBe('global.anthropic.claude-haiku-5-5');
   });
 });

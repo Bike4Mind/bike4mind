@@ -23,6 +23,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,6 +53,7 @@ class ChatViewModel(graph: AppGraph, sessionId: String?) : ViewModel() {
     val controller = graph.chat(sessionId, viewModelScope).also { it.start() }
     val attachments = graph.composerAttachments(viewModelScope)
     val dictation = graph.dictation(viewModelScope)
+    internal val startedSession = StartedSessionLatch()
 
     override fun onCleared() {
         controller.stop()
@@ -60,10 +62,29 @@ class ChatViewModel(graph: AppGraph, sessionId: String?) : ViewModel() {
     }
 }
 
-/** [composeDraft] non-null (a launcher shortcut) fills the composer and focuses it; nothing is sent until send. */
+/** Hands out the session a new chat's first message created once per chat, however often the screen re-enters composition. */
+internal class StartedSessionLatch {
+    private var reported: String? = null
+
+    fun take(requested: String?, created: String?): String? =
+        created?.takeIf { requested == null && it != reported }?.also { reported = it }
+}
+
+/**
+ * [composeDraft] non-null (a launcher shortcut) fills the composer and focuses it; nothing is sent until send.
+ * [showBack] is false beside the chats list, where back has nowhere to go. [onSessionStarted] gets the id the
+ * first message of a new chat ([sessionId] null) created.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ChatScreen(graph: AppGraph, sessionId: String?, onBack: () -> Unit, composeDraft: String? = null) {
+fun ChatScreen(
+    graph: AppGraph,
+    sessionId: String?,
+    onBack: () -> Unit,
+    composeDraft: String? = null,
+    showBack: Boolean = true,
+    onSessionStarted: (String) -> Unit = {},
+) {
     // Scoped by AppRoot's ScreenScope: cleared (and the controller stopped) when this chat closes.
     val model = viewModel { ChatViewModel(graph, sessionId) }
     val state by model.controller.state.collectAsStateWithLifecycle()
@@ -88,6 +109,11 @@ fun ChatScreen(graph: AppGraph, sessionId: String?, onBack: () -> Unit, composeD
     val fileIds = attachments.readyFileIds()
     val attachedMessage = stringResource(R.string.capture_attached_message, attachments.joinToString(", ") { it.name })
 
+    val started by rememberUpdatedState(onSessionStarted)
+    LaunchedEffect(state.sessionId) {
+        model.startedSession.take(requested = sessionId, created = state.sessionId)?.let(started)
+    }
+
     val rows = state.turns.size + state.failedSends.size
     LaunchedEffect(rows) {
         if (rows > 0) list.animateScrollToItem(rows - 1)
@@ -104,11 +130,13 @@ fun ChatScreen(graph: AppGraph, sessionId: String?, onBack: () -> Unit, composeD
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(if (sessionId == null && state.sessionId == null) R.string.chat_title_new else R.string.chat_title)) },
-                navigationIcon = { TopBarBackButton(onClick = onBack, modifier = Modifier.testTag("chat-back-btn")) },
+                navigationIcon = {
+                    if (showBack) TopBarBackButton(onClick = onBack, modifier = Modifier.testTag("chat-back-btn"))
+                },
             )
         },
     ) { padding ->
-        Column(modifier = Modifier.fillMaxSize().padding(padding).imePadding()) {
+        Column(modifier = Modifier.fillMaxSize().padding(padding).imePadding().readableWidth()) {
             if (state.loading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             LazyColumn(
                 state = list,

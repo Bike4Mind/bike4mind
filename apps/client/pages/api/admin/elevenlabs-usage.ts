@@ -39,10 +39,10 @@ const parseCyclesBack = (raw: unknown): number => {
  * elevenLabsPlan* admin settings. GET ?cyclesBack=0 (the current cycle; 1 is the previous one, and so on).
  * Credits are estimates from our usage records; see b4m-core/common/src/elevenLabsPlanUsage.ts for the rates.
  *
- * Gated by support:read; session-only (jwtOnly), like revenue.ts.
+ * Gated by analytics:read; session-only (jwtOnly), like revenue.ts.
  */
 const handler = adminApi({
-  adminPermissions: { GET: 'support:read' },
+  adminPermissions: { GET: 'analytics:read' },
   auth: 'jwtOnly',
   requiredScopes: [ApiKeyScope.ADMIN],
 }).get(async (req, res) => {

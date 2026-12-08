@@ -12,6 +12,7 @@ import type { PrSummary } from '@shared/pullRequest';
 import type { ReviewRecord, ReviewStatus } from '@shared/reviewStatus';
 import { reviewStatusForAgent } from '../reviewRecords';
 import { descendantsOf } from '@shared/spawnTree';
+import { agentTitle } from '@shared/stagePersonas';
 import { formatCredits } from '../statusLine';
 import type { AgentActivity } from './activity';
 import {
@@ -148,7 +149,7 @@ export function buildRoster(input: {
     );
     views.push({
       id: session.id,
-      title: session.title.trim() || 'Untitled agent',
+      title: agentTitle(session),
       parentId: session.origin.parentSessionId,
       depth,
       seedPrompt: session.origin.seedPrompt,

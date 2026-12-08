@@ -15,7 +15,8 @@ import { useHostRunningWork, type HostRunningCount } from '../host/useHostRunnin
 import { useNow } from '../host/useNow';
 import { useDesktopVersion } from '../host/useDesktopVersion';
 import { useHostRoute } from '../host/useSshAliases';
-import { useHostOperation } from '../host/hostOperations';
+import { CONTROL_HEIGHT } from '../themeComponents';
+import { hostOperations, useHostOperation } from '../host/hostOperations';
 import { HostActionButtons, useHostActions } from './HostActions';
 import { HostErrorDetail, HostOperationNotice, HostStatusDot } from './HostStatus';
 
@@ -83,7 +84,13 @@ function HostPanel({ entry, controller }: { entry: HostEntry; controller: Return
       {state.status === 'failed' && (
         <HostErrorDetail failure={state.failure} hostKind={entry.kind} route={route} testId="host-panel-failure" />
       )}
-      <HostOperationNotice operation={operation} route={route} testId="host-panel-operation" />
+      <HostOperationNotice
+        operation={operation}
+        route={route}
+        hostLabel={entry.label}
+        testId="host-panel-operation"
+        onDismiss={() => hostOperations.dismiss(entry.hostId)}
+      />
       {((!controller.busy && controller.actions.length > 0) || Boolean(controller.error)) && <Divider />}
       <HostActionButtons controller={controller} testIdPrefix="host-panel-action" />
     </Stack>
@@ -200,7 +207,14 @@ export function HostComposerChip({ hostId }: { hostId: string }) {
     <Stack
       direction="row"
       spacing={0.75}
-      sx={{ alignItems: 'center', px: 1, py: 0.25, borderRadius: 'sm', bgcolor: 'background.level1' }}
+      // The composer's control height, so it shares the row's centre line with the buttons beside it.
+      sx={{
+        alignItems: 'center',
+        minHeight: CONTROL_HEIGHT.sm,
+        px: 1,
+        borderRadius: 'sm',
+        bgcolor: 'background.level1',
+      }}
       data-testid="composer-host-chip"
       data-host-id={hostId}
     >

@@ -129,6 +129,10 @@ export const operations = {
     method: 'POST',
     path: '/api/v1/projects/{id}/invites',
   },
+  createRelayTicket: {
+    method: 'POST',
+    path: '/api/v1/remote-hosts/relay-ticket',
+  },
   createSceneComposition: {
     method: 'POST',
     path: '/api/v1/scene-compositions',
@@ -200,6 +204,10 @@ export const operations = {
   deleteProject: {
     method: 'DELETE',
     path: '/api/v1/projects/{id}',
+  },
+  deleteRemoteHost: {
+    method: 'DELETE',
+    path: '/api/v1/remote-hosts/{hostId}',
   },
   deleteSession: {
     method: 'DELETE',
@@ -589,6 +597,14 @@ export const operations = {
     method: 'GET',
     path: '/api/v1/quests/{id}/files',
   },
+  listRemoteHosts: {
+    method: 'GET',
+    path: '/api/v1/remote-hosts',
+  },
+  listRevokedRemoteDevices: {
+    method: 'GET',
+    path: '/api/v1/remote-hosts/devices',
+  },
   listSceneCompositions: {
     method: 'GET',
     path: '/api/v1/scene-compositions',
@@ -673,6 +689,10 @@ export const operations = {
     method: 'POST',
     path: '/api/v1/push-tokens',
   },
+  registerRemoteHost: {
+    method: 'PUT',
+    path: '/api/v1/remote-hosts/{hostId}',
+  },
   removeDataLakeFile: {
     method: 'DELETE',
     path: '/api/v1/data-lakes/{id}/files/{file_id}',
@@ -716,6 +736,10 @@ export const operations = {
   reviewSkillMarketVersion: {
     method: 'POST',
     path: '/api/v1/skills/market/versions/{vid}/review',
+  },
+  revokeRemoteDevice: {
+    method: 'POST',
+    path: '/api/v1/remote-hosts/devices/{deviceId}/revoke',
   },
   runFunctionTests: {
     method: 'POST',

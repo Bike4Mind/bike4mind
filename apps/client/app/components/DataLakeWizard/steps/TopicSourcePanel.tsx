@@ -1,9 +1,22 @@
-import { Box, Card, FormControl, FormHelperText, FormLabel, Stack, Textarea, Typography } from '@mui/joy';
-import { RESEARCH_CONFIG_QUERY_MAX_CHARS } from '@bike4mind/common';
+import {
+  Box,
+  Card,
+  FormControl,
+  FormHelperText,
+  FormLabel,
+  Input,
+  Option,
+  Select,
+  Stack,
+  Textarea,
+  Typography,
+} from '@mui/joy';
+import { RESEARCH_CONFIG_QUERY_MAX_CHARS, RESEARCH_FEED_URL_MAX_CHARS } from '@bike4mind/common';
 import { useDataLakeWizardStore } from '@client/app/stores/useDataLakeWizardStore';
 import {
   LAKE_TOPIC_TEMPLATES,
   getLakeTopicTemplate,
+  topicFeedUrlIssue,
   topicQueryIssue,
   topicUnlistedIssue,
 } from '@client/app/components/datalake/lakeTopicTemplates';
@@ -23,6 +36,8 @@ export default function TopicSourcePanel() {
   const applyTopicTemplate = useDataLakeWizardStore(s => s.applyTopicTemplate);
   const template = getLakeTopicTemplate(topic.templateId);
   const queryIssue = topicQueryIssue(topic.query);
+  const isFeed = topic.source === 'feed';
+  const feedUrlIssue = topicFeedUrlIssue(topic.feedUrl);
 
   return (
     <Stack gap={2} data-testid="topic-source-panel">
@@ -71,8 +86,37 @@ export default function TopicSourcePanel() {
 
       {template?.research && (
         <>
+          <FormControl>
+            <FormLabel>Source</FormLabel>
+            <Select
+              value={topic.source}
+              onChange={(_e, value) => value && setTopic({ source: value })}
+              slotProps={{ button: { 'data-testid': 'topic-source-type-select' } }}
+            >
+              <Option value="search">Web search</Option>
+              <Option value="feed">Feed</Option>
+            </Select>
+          </FormControl>
+
+          {isFeed && (
+            <FormControl required error={!!feedUrlIssue}>
+              <FormLabel>Feed address</FormLabel>
+              <Input
+                value={topic.feedUrl}
+                onChange={e => setTopic({ feedUrl: e.target.value })}
+                placeholder="https://example.com/feed.xml"
+                slotProps={{
+                  input: { 'data-testid': 'topic-feed-url-input', maxLength: RESEARCH_FEED_URL_MAX_CHARS },
+                }}
+              />
+              <FormHelperText data-testid="topic-feed-url-help">
+                {feedUrlIssue ?? 'An RSS or Atom feed. Each run looks only at items it has not seen before.'}
+              </FormHelperText>
+            </FormControl>
+          )}
+
           <FormControl required error={!!queryIssue}>
-            <FormLabel>What to look for</FormLabel>
+            <FormLabel>{isFeed ? 'Topic' : 'What to look for'}</FormLabel>
             <Textarea
               minRows={2}
               maxRows={4}

@@ -1,5 +1,11 @@
 # @bike4mind/resource
 
+## 3.7.2
+
+### Patch Changes
+
+- [#9500](https://github.com/Bike4Mind/bike4mind/pull/9500) [`624c6d8`](https://github.com/Bike4Mind/bike4mind/commit/624c6d8ddec8d910b677b6177566a6c24c26ecd4) Thanks [@poysama](https://github.com/poysama)! - rework the security scans view
+
 ## 3.7.1
 
 ### Patch Changes

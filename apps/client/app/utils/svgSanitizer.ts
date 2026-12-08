@@ -138,6 +138,7 @@ export function sanitizeArtifactSvg(raw: string): string {
     ALLOW_UNKNOWN_PROTOCOLS: false,
     RETURN_DOM_FRAGMENT: true,
   });
+  if (!fragment) return '';
   stripRemoteSvgReferences(fragment);
   const svg = fragment.querySelector('svg');
   return svg ? new XMLSerializer().serializeToString(svg) : '';

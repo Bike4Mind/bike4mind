@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   createGrantPackageSchema,
+  grantPackageInviterCapConflict,
   grantPackageCapsConflict,
   grantPackageExposure,
   grantPackageRefusalMessage,
@@ -132,5 +133,39 @@ describe('package expiry in the admin schemas', () => {
     );
     expect(updateGrantPackageSchema.parse({ expiresAt: null }).expiresAt).toBeNull();
     expect(updateGrantPackageSchema.safeParse({ expiresAt: '' }).success).toBe(false);
+  });
+});
+
+describe('grant package landingPath', () => {
+  it('accepts a same-origin path, null, and its absence', () => {
+    expect(createGrantPackageSchema.safeParse({ ...base, landingPath: '/some/route?x=1' }).success).toBe(true);
+    expect(createGrantPackageSchema.safeParse({ ...base, landingPath: null }).success).toBe(true);
+    expect(createGrantPackageSchema.safeParse(base).success).toBe(true);
+  });
+
+  it.each(['//evil.example', 'https://evil.example', '/login', 'relative/path', '/a\\b'])('rejects %j', landingPath => {
+    expect(createGrantPackageSchema.safeParse({ ...base, landingPath }).success).toBe(false);
+    expect(updateGrantPackageSchema.safeParse({ landingPath }).success).toBe(false);
+  });
+
+  it('lets an update clear the landing with null', () => {
+    expect(updateGrantPackageSchema.safeParse({ landingPath: null }).success).toBe(true);
+  });
+});
+
+describe('inviterDefaultPendingCap', () => {
+  it('accepts a positive integer or null and refuses zero or a fraction', () => {
+    expect(createGrantPackageSchema.safeParse({ ...base, dailyCap: 5, inviterDefaultPendingCap: 3 }).success).toBe(
+      true
+    );
+    expect(createGrantPackageSchema.safeParse({ ...base, inviterDefaultPendingCap: null }).success).toBe(true);
+    expect(createGrantPackageSchema.safeParse({ ...base, inviterDefaultPendingCap: 0 }).success).toBe(false);
+    expect(createGrantPackageSchema.safeParse({ ...base, inviterDefaultPendingCap: 1.5 }).success).toBe(false);
+  });
+
+  it('flags an assignable package that has no daily cap', () => {
+    expect(grantPackageInviterCapConflict({ inviterDefaultPendingCap: 3, dailyCap: null })).toBeTruthy();
+    expect(grantPackageInviterCapConflict({ inviterDefaultPendingCap: 3, dailyCap: 5 })).toBeFalsy();
+    expect(grantPackageInviterCapConflict({ inviterDefaultPendingCap: null, dailyCap: null })).toBeFalsy();
   });
 });

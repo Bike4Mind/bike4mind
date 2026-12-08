@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/local-models",
-  "version": "0.1.18",
+  "version": "0.1.19",
   "private": true,
   "description": "Discovery and management of local LLM runtimes and host hardware, shared by the B4M CLI and desktop app",
   "repository": {
@@ -94,7 +94,7 @@
   },
   "devDependencies": {
     "tsdown": "^0.22.3",
-    "typescript": "^5.9.3",
+    "typescript": "^6.0.3",
     "vitest": "^4.1.12"
   }
 }

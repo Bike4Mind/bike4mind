@@ -115,6 +115,8 @@ export const NOT_COVERED: readonly { shape: string; reason: string }[] = [
   { shape: 'sst.aws.Nextjs', reason: 'Web app and Pages-API surface.' },
   { shape: 'sst.aws.Router', reason: 'CDN routing to the web surface; .route() adds no background work.' },
   { shape: 'aws.cloudfront.OriginRequestPolicy', reason: 'CDN request-header forwarding, no background work.' },
+  { shape: 'sst.aws.StaticSite', reason: 'Static web surface (the hosted status site), no background work.' },
+  { shape: 'aws.cloudfront.OriginAccessControl', reason: 'CDN read access to a bucket origin, no compute.' },
   { shape: 'sst.aws.ApiGatewayWebSocket', reason: 'Interactive socket routes (.route()), request/response only.' },
   { shape: 'sst.aws.Bucket', reason: 'Storage only; its notify() triggers are inventoried as notification.' },
   { shape: 'sst.aws.Bus', reason: 'Bus only; subscribe()/subscribeQueue() are inventoried as event.' },
@@ -149,6 +151,8 @@ export const NOT_COVERED: readonly { shape: string; reason: string }[] = [
   { shape: 'aws.iam.RolePolicyAttachment', reason: 'Attaches an aws.iam.Policy to a role, no compute.' },
   { shape: 'aws.iam.Role', reason: 'Execution role for the not-covered aws.lambda.Function, no compute.' },
   { shape: 'aws.iam.RolePolicy', reason: 'Inline IAM grant on an aws.iam.Role, no compute.' },
+  { shape: 'aws.iam.Group', reason: 'Operator permission group for the status break-glass CLI, no compute.' },
+  { shape: 'aws.iam.GroupPolicy', reason: 'Inline IAM grant on an aws.iam.Group, no compute.' },
   {
     shape: 'aws.lambda.Function',
     reason:

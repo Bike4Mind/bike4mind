@@ -3,11 +3,12 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider } from '@mui/joy/styles';
 import type { ChatSessionSummary, OrchestratorLabel } from '@shared/chat';
+import type { SessionCopyKind } from './useSessionCopy';
 import { EMPTY_SIDEBAR_SECTIONS } from '@shared/sidebarSections';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { desktopTheme } from '../theme';
 import { SessionList } from './SessionList';
-import { localHostConnections } from '../__fixtures__/chatBackedHostBridge';
+import { chatBackedHostBridge } from '../__fixtures__/chatBackedHostBridge';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -47,6 +48,7 @@ interface Handlers {
   onSetOrchestratorLabel: (s: ChatSessionSummary, label: OrchestratorLabel) => void;
   onDelete: (id: string) => void;
   onDownload: (s: ChatSessionSummary) => void;
+  onCopySession: (s: ChatSessionSummary, kind: SessionCopyKind) => void;
   downloadError: string;
 }
 
@@ -79,6 +81,7 @@ async function mount(sessions: ChatSessionSummary[], handlers: Partial<Handlers>
           onSetOrchestratorLabel={handlers.onSetOrchestratorLabel ?? (() => {})}
           onRename={() => {}}
           onDownload={handlers.onDownload ?? (() => {})}
+          onCopySession={handlers.onCopySession}
           downloadError={handlers.downloadError}
           userSections={EMPTY_SIDEBAR_SECTIONS}
           sectionActions={{ create: () => {}, rename: () => {}, remove: () => {}, move: () => {} }}
@@ -109,7 +112,7 @@ const press = async (key: string, init: KeyboardEventInit = {}) => {
 };
 
 beforeEach(() => {
-  Object.assign(window, { b4m: { host: localHostConnections() } });
+  Object.assign(window, { b4m: { host: chatBackedHostBridge() } });
 });
 
 afterEach(() => {
@@ -236,5 +239,41 @@ describe('SessionList Download', () => {
   it('shows a download failure', async () => {
     await mount([summary('a', 'Alpha')], { downloadError: 'Could not download "Alpha".' });
     expect(query('chat-download-error')?.textContent).toBe('Could not download "Alpha".');
+  });
+});
+
+describe('SessionList Copy items', () => {
+  it('copies the session ID on C and the debug info on I', async () => {
+    const onCopySession = vi.fn();
+    const session = summary('a', 'Alpha');
+    await mount([session], { onCopySession });
+
+    await openMenu();
+    expect(query('chat-copy-session-id-btn')?.textContent).toBe('Copy session IDC');
+    expect(query('chat-copy-session-debug-btn')?.textContent).toBe('Copy debug infoI');
+    await press('c');
+    expect(onCopySession).toHaveBeenLastCalledWith(session, 'id');
+
+    await openMenu();
+    await press('i');
+    expect(onCopySession).toHaveBeenLastCalledWith(session, 'debug');
+  });
+
+  it('offers the Copy items on an archived session too', async () => {
+    const onCopySession = vi.fn();
+    const session = summary('a', 'Alpha', { archived: true });
+    await mount([session], { onCopySession });
+    await click(query('sidebar-archived-btn') as HTMLElement);
+    await openMenu();
+
+    await click(query('chat-copy-session-id-btn') as HTMLElement);
+    expect(onCopySession).toHaveBeenCalledWith(session, 'id');
+  });
+
+  it('leaves the Copy items out when nothing handles them', async () => {
+    await mount([summary('a', 'Alpha')]);
+    await openMenu();
+    expect(query('chat-copy-session-id-btn')).toBeNull();
+    expect(query('chat-copy-session-debug-btn')).toBeNull();
   });
 });

@@ -12,20 +12,34 @@ import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
 import { assertUrlAllowed, fetchPinned } from '../utils/ssrfProtection';
 import { Config } from '../utils/config';
 import { getMailConfigStatus, isUnauthenticatedSmtpRelay, statusTransportKind } from '../utils/mailer/configStatus';
-import { statusSiteOrigin } from './config';
+import { createS3BreakGlassSource } from './breakglass/s3Source';
+import type { BreakGlassSource } from './breakglass/reconcile';
+import { statusSiteConfigured, statusSiteOrigin } from './config';
+import { readAgentQueueDepth } from './probes/agentQueue';
+import { listFilesProbePrefix } from './probes/filesStorage';
 import { readGenerationJobCounts } from './probes/generationJobs';
 import { createSmtpVerifier, readSesAccount } from './probes/mailTransport';
+import { STATUS_AGENT_QUEUE_URL_ENV, STATUS_FILES_BUCKET_ENV, STATUS_REALTIME_ALARMS_ENV } from './probes/probeTargets';
+import { readAlarmStates } from './probes/realtimeAlarms';
 import { configuredSignInStrategies } from './derive';
 import { createMongoPublisher } from './publish/mongoPublisher';
+import { createS3Publisher } from './publish/s3Publisher';
+import { createMongoSyncState } from './publish/s3SyncState';
 import type { StatusPublisher } from './publish/types';
 import {
   collectStatusDefinitions,
   type DeriveContext,
   type ExternalCheckFile,
+  type AgentQueueProbeTarget,
+  type AlarmProbeTarget,
+  type FilesProbeTarget,
   type IntegrationHealthRow,
   type MailProbeTarget,
   type ProbeContext,
   type ServerStatusValue,
+  type SiteKey,
+  type SiteProbeTarget,
+  SITE_KEYS,
 } from './registry';
 import type { PublishRuntime, StatusPageConfig } from './snapshot';
 import { VENDOR_CATALOG } from './vendorCatalog';
@@ -46,7 +60,18 @@ export interface ProbeEnvironment {
   external: ExternalCheckFile | null;
   mail: MailProbeTarget | null;
   generationJobs: ProbeContext['generationJobs'];
+  files: FilesProbeTarget | null;
+  agentQueue: AgentQueueProbeTarget | null;
+  realtimeAlarms: AlarmProbeTarget | null;
+  sites: ProbeContext['sites'];
+  oidcDiscoveryUrl: string | null;
   latestIntegrationHealth(name: string): Promise<IntegrationHealthRow | null>;
+}
+
+/** Self-host probes over the internal address, like the app health probe; null without one. */
+function oidcDiscoveryUrl(selfHost: boolean, appUrl?: string): string | null {
+  const appBase = selfHost ? process.env.APP_INTERNAL_URL : (appUrl ?? process.env.APP_URL);
+  return joinUrl(appBase, '/.well-known/openid-configuration');
 }
 
 export interface StatusEnvironment {
@@ -55,6 +80,8 @@ export interface StatusEnvironment {
   probes(): ProbeEnvironment;
   page(): StatusPageConfig;
   publishers(): StatusPublisher[];
+  /** Null when no status site is configured, so break-glass reconcile stays inert. */
+  breakGlassSource(): BreakGlassSource | null;
   publishRuntime(): Promise<PublishRuntime>;
 }
 
@@ -138,11 +165,80 @@ function mailTarget(): MailProbeTarget | null {
   };
 }
 
+/** The stage names these only where the tick holds the matching read grant (infra/statusProbeAccess.ts). */
+export function filesTarget(env: NodeJS.ProcessEnv = process.env): FilesProbeTarget | null {
+  const bucket = env[STATUS_FILES_BUCKET_ENV]?.trim();
+  return bucket ? { list: signal => listFilesProbePrefix(bucket, signal) } : null;
+}
+
+export function agentQueueTarget(env: NodeJS.ProcessEnv = process.env): AgentQueueProbeTarget | null {
+  const queueUrl = env[STATUS_AGENT_QUEUE_URL_ENV]?.trim();
+  return queueUrl ? { depth: signal => readAgentQueueDepth(queueUrl, signal) } : null;
+}
+
+export function realtimeAlarmsTarget(env: NodeJS.ProcessEnv = process.env): AlarmProbeTarget | null {
+  const names = [
+    ...new Set(
+      (env[STATUS_REALTIME_ALARMS_ENV] ?? '')
+        .split(',')
+        .map(name => name.trim())
+        .filter(Boolean)
+    ),
+  ];
+  return names.length > 0 ? { states: signal => readAlarmStates(names, signal) } : null;
+}
+
+const SITE_ENV: Readonly<Record<SiteKey, { url: string; marker: string }>> = {
+  website: { url: 'WEBSITE_URL', marker: 'STATUS_WEBSITE_MARKER' },
+  docs: { url: 'DOCS_URL', marker: 'STATUS_DOCS_MARKER' },
+};
+
+/** The site's page and marker, or null unless both are set and the address is http(s). */
+export function siteTarget(site: SiteKey, env: NodeJS.ProcessEnv = process.env): SiteProbeTarget | null {
+  const raw = env[SITE_ENV[site].url]?.trim();
+  const marker = env[SITE_ENV[site].marker]?.trim();
+  if (!raw || !marker) return null;
+  try {
+    const url = new URL(raw);
+    return url.protocol === 'https:' || url.protocol === 'http:' ? { url: url.href, marker } : null;
+  } catch {
+    return null;
+  }
+}
+
 const vendorFetch: typeof fetch = async (input, init) => {
   const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
   await assertUrlAllowed(url);
   return fetchPinned(url, { ...init, redirect: 'manual' });
 };
+
+const s3PublisherCache = new Map<string, StatusPublisher>();
+
+/** Test seam: forgets the publishers, and with them their clients. */
+export const resetS3Publishers = (): void => s3PublisherCache.clear();
+
+/** The S3 publisher exists only with a status site, its bucket and the bucket's region all set; one per process, so its client is reused across ticks. */
+export function s3Publishers(env: NodeJS.ProcessEnv = process.env): StatusPublisher[] {
+  const bucket = env.STATUS_SNAPSHOT_BUCKET?.trim();
+  const region = env.STATUS_SNAPSHOT_REGION?.trim();
+  if (!bucket || !region || !statusSiteConfigured(env)) return [];
+  const cacheKey = JSON.stringify([bucket, region]);
+  let publisher = s3PublisherCache.get(cacheKey);
+  if (!publisher) {
+    publisher = createS3Publisher({ bucket, region, state: createMongoSyncState() });
+    s3PublisherCache.set(cacheKey, publisher);
+  }
+  return [publisher];
+}
+
+/** Same gate as s3Publishers plus the private journal bucket; a fresh source per tick so the journal is re-listed. */
+export function breakGlassSource(env: NodeJS.ProcessEnv = process.env): BreakGlassSource | null {
+  const snapshotBucket = env.STATUS_SNAPSHOT_BUCKET?.trim();
+  const privateBucket = env.STATUS_PRIVATE_BUCKET?.trim();
+  const region = env.STATUS_SNAPSHOT_REGION?.trim();
+  if (!snapshotBucket || !privateBucket || !region || !statusSiteConfigured(env)) return null;
+  return createS3BreakGlassSource({ snapshotBucket, privateBucket, region });
+}
 
 /** The deployed environment's inputs. `appUrl` overrides APP_URL for a run from a local script. */
 export function createStatusEnvironment(options: { appUrl?: string } = {}): StatusEnvironment {
@@ -189,6 +285,11 @@ export function createStatusEnvironment(options: { appUrl?: string } = {}): Stat
         mediaConfigured: backends.includes('bfl'),
         notificationsConfigured: mail.configured,
         mailProbed: mailTarget() !== null,
+        filesProbed: filesTarget() !== null,
+        agentQueueProbed: agentQueueTarget() !== null,
+        realtimeAlarmsProbed: realtimeAlarmsTarget() !== null,
+        probedSites: SITE_KEYS.filter(site => siteTarget(site) !== null),
+        signInProviderProbed: oidcDiscoveryUrl(selfHost, options.appUrl) !== null,
       };
     },
 
@@ -203,6 +304,11 @@ export function createStatusEnvironment(options: { appUrl?: string } = {}): Stat
         external: null,
         mail: mailTarget(),
         generationJobs: { counts: readGenerationJobCounts },
+        files: filesTarget(),
+        agentQueue: agentQueueTarget(),
+        realtimeAlarms: realtimeAlarmsTarget(),
+        sites: { website: siteTarget('website'), docs: siteTarget('docs') },
+        oidcDiscoveryUrl: oidcDiscoveryUrl(selfHost, options.appUrl),
         async latestIntegrationHealth(name) {
           const row = await IntegrationHealthCheck.findOne({ integration: name }).sort({ checkedAt: -1 }).lean();
           return row
@@ -221,7 +327,8 @@ export function createStatusEnvironment(options: { appUrl?: string } = {}): Stat
     },
 
     page,
-    publishers: () => [createMongoPublisher()],
+    publishers: () => [createMongoPublisher(), ...s3Publishers()],
+    breakGlassSource: () => breakGlassSource(),
 
     async publishRuntime() {
       return {

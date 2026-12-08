@@ -23,6 +23,13 @@ function setup() {
     get: vi
       .spyOn(ProductionsService.prototype, 'get')
       .mockResolvedValue({ ok: false, error: { kind: 'not-found', message: '' } }),
+    create: vi
+      .spyOn(ProductionsService.prototype, 'create')
+      .mockResolvedValue({ ok: false, error: { kind: 'failed', message: '' } }),
+    remove: vi
+      .spyOn(ProductionsService.prototype, 'remove')
+      .mockResolvedValue({ ok: false, error: { kind: 'not-found', message: '' } }),
+    poster: vi.spyOn(ProductionsService.prototype, 'poster').mockResolvedValue({ ok: true, value: null }),
     rename: vi
       .spyOn(ProductionsService.prototype, 'rename')
       .mockResolvedValue({ ok: false, error: { kind: 'not-found', message: '' } }),
@@ -51,6 +58,9 @@ function setup() {
 const valid: Array<[keyof ReturnType<typeof setup>['spies'], string, unknown]> = [
   ['list', IPC_CHANNELS.productionsList, { skip: 20 }],
   ['get', IPC_CHANNELS.productionsGet, { id: ID }],
+  ['create', IPC_CHANNELS.productionsCreate, { title: 'New', template: 'blank' }],
+  ['remove', IPC_CHANNELS.productionsDelete, { id: ID }],
+  ['poster', IPC_CHANNELS.productionsPoster, { id: ID }],
   ['rename', IPC_CHANNELS.productionsRename, { id: ID, title: 'New' }],
   ['reorder', IPC_CHANNELS.productionsReorder, { id: ID, trackId: 'v1', clipIds: ['a', 'b'] }],
   ['renders', IPC_CHANNELS.productionsRenders, { id: ID }],
@@ -83,6 +93,9 @@ describe('registerProductions', () => {
     [IPC_CHANNELS.productionsReorder, { id: ID, trackId: 'v/1', clipIds: ['a'] }],
     [IPC_CHANNELS.productionsRender, { id: ID, outputIds: [] }],
     [IPC_CHANNELS.productionsRename, { id: ID, title: '   ' }],
+    [IPC_CHANNELS.productionsCreate, { title: 'x', template: 'not-a-template' }],
+    [IPC_CHANNELS.productionsCreate, { title: '  ', template: 'blank' }],
+    [IPC_CHANNELS.productionsDelete, { id: '../etc' }],
   ])('rejects a malformed request on %s', async (channel, request) => {
     const { handlers } = setup();
     await expect(Promise.resolve().then(() => handlers.get(channel)!({}, request))).rejects.toThrow();

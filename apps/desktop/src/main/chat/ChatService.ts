@@ -349,7 +349,8 @@ import { QUEST_COMPLETE_TOOL_NAME, SESSION_SPAWN_TOOL_NAME } from './tools/hostT
 import { isWithin } from './tools/paths';
 import { BackgroundWake } from './backgroundWake';
 import type { ForegroundCommandRegistry } from './tools/ForegroundCommandRegistry';
-import { projectName, relayHoldReason, resolveSessionRef } from './sessionRef';
+import { projectName, relayHoldReason, resolveAgentName, resolveSessionRef } from './sessionRef';
+import { sceneNamesOf } from './agentNames';
 import { findTool, isOfferedEditTool, offeredMediaToolNames, toolsForRequest, usesApplyPatch } from './tools/registry';
 import { webContextFor } from './tools/webTools';
 import { DoomLoopTracker, THRESHOLD as LOOP_THRESHOLD } from './tools/doomLoop';
@@ -365,6 +366,7 @@ import {
   DEFAULT_APPROVAL_JUDGE,
   JudgeCache,
   buildJudgeInput,
+  findRootChat,
   judgeFailed,
   judgeSeesWholeCall,
   onlyTheAppMayAnswer,
@@ -436,11 +438,14 @@ import { importedHistoryNeedsCompaction, importedTurnAsText, isImportedToolTurn 
 /** The fields this client reads from `GET /api/settings/serverConfig`. */
 interface ServerTransportConfig {
   sseCompletionsUrl?: string;
+  approvalJudgeModel?: string;
 }
 
 /** What one serverConfig lookup yields. */
 interface ResolvedServerConfig {
   endpoint: string;
+  /** The server's ApprovalJudgeModel setting; absent from a server without it (pickJudgeModel reads that as `auto`). */
+  approvalJudgeModel?: string;
 }
 
 /**
@@ -1668,9 +1673,9 @@ export class ChatService {
     }
   }
 
-  searchHistory(query: string): LocalHistoryResult[] {
+  searchHistory(query: string, limit?: number): LocalHistoryResult[] {
     if (!this.deps.history) throw new Error('Local history is unavailable. Restart the app and try again.');
-    return this.deps.history.search(query);
+    return this.deps.history.search(query, limit);
   }
 
   /**
@@ -4173,7 +4178,7 @@ export class ChatService {
         // Covers a turn that failed before its upload step could end the preparing state.
         this.deps.activity?.preparingEnded(sessionId);
         // A refused send has no reply to read: the composer shows its error instead.
-        this.deps.activity?.replyEnded(sessionId, !refused && endsUnread(outcome, replyText));
+        this.deps.activity?.replyEnded(sessionId, !refused && endsUnread(outcome, replyText), outcome === 'failed');
         // The same end-of-turn hand-off as a local turn. relayMessage refuses a synced chat, so
         // anything queued here is refused on release and handed back (see strandRelay).
         this.settleQueue(sessionId, outcome);
@@ -5160,7 +5165,7 @@ export class ChatService {
         if (this.livePlans.delete(sessionId)) void this.pushStoredSummary(sessionId);
         // runReply has stored the turn's final state by now, so the sweep no longer needs to know.
         this.turnMarkers.end(sessionId);
-        this.deps.activity?.replyEnded(sessionId, endsUnread(outcome, finalReply.content));
+        this.deps.activity?.replyEnded(sessionId, endsUnread(outcome, finalReply.content), outcome === 'failed');
         // All three need the session to be idle, and this is the moment it becomes so: a
         // spawned run gives its concurrency slot back and reports to its parent, and a parent
         // that was mid-turn takes delivery of anything that finished while it was busy.
@@ -7300,9 +7305,21 @@ export class ChatService {
     // A ref is matched against the caller's own project first, so a title another project happens
     // to share cannot make it ambiguous; only a miss widens to every project.
     const resolveAnywhere = async (ref: string) => {
-      const all = (await this.deps.store.list())
+      const stored = await this.deps.store.list();
+      const all = stored
         .filter(entry => entry.mode !== 'studio')
         .map(entry => ({ ...entry, title: visibleTitle(entry) }));
+      // Names come from the stored titles, as the stage computes them; only the caller's own agents count.
+      const names = sceneNamesOf(stored, session.id);
+      const named =
+        names.size > 0
+          ? resolveAgentName(
+              ref,
+              all.filter(entry => names.has(entry.id)),
+              names
+            )
+          : null;
+      if (named) return named;
       const inProject = resolveSessionRef(
         ref,
         all.filter(entry => entry.project?.directory === project.directory)
@@ -7335,6 +7352,8 @@ export class ChatService {
         return base;
       },
 
+      sceneName: async sessionId => sceneNamesOf(await this.deps.store.list(), session.id).get(sessionId),
+
       listSessions: async ({ includeArchived, scope, childrenOnly }) => {
         const all = await this.deps.store.list();
         const rows = all
@@ -7349,10 +7368,17 @@ export class ChatService {
         const known = rows.some(entry => entry.project?.directory !== project.directory)
           ? await this.knownSessionIds(session.id)
           : new Set<string>();
+        const names = sceneNamesOf(all, session.id);
         return rows.map(entry => {
           const { lastSnippet, ...view } = this.toHostView(entry);
           const readable = entry.project?.directory === project.directory || known.has(entry.id);
-          return { ...view, ...(readable && lastSnippet ? { lastSnippet } : {}), title: visibleTitle(entry) };
+          const sceneName = names.get(entry.id);
+          return {
+            ...view,
+            ...(sceneName ? { sceneName } : {}),
+            ...(readable && lastSnippet ? { lastSnippet } : {}),
+            title: visibleTitle(entry),
+          };
         });
       },
 
@@ -7685,8 +7711,8 @@ export class ChatService {
         ...(project ? { project: childProject(project, null) } : {}),
         ...(parent.grantedDirectories?.length ? { grantedDirectories: [...parent.grantedDirectories] } : {}),
         origin: { parentSessionId: parent.id, depth, seedPrompt: opening.selection, kind: 'side-chat' },
-        // The same ceiling a spawn gets; see spawnSessionWithWorkspaceLease.
-        approvalMode: parent.approvalMode === 'full' ? 'auto' : parent.approvalMode,
+        // Inherited as a spawn inherits it; see spawnSessionWithWorkspaceLease.
+        approvalMode: parent.approvalMode,
       });
       const stored = await this.deps.store.appendMessage(child.id, {
         id: randomUUID(),
@@ -8492,13 +8518,13 @@ export class ChatService {
         // continued, and never holds a folder the parent did not.
         ...(parent.grantedDirectories?.length ? { grantedDirectories: [...parent.grantedDirectories] } : {}),
         origin: { parentSessionId: parent.id, depth, seedPrompt: brief },
-        // Inherit, never widen - the rule the folder grants above already follow - with one
-        // ceiling on top of it: 'full' does not cross into a session nobody is watching. It
-        // is the mode where a command may read any file on the machine, and it is already
-        // scoped to the run of the app the user chose it in; handing it to an autonomous
-        // child would make it outlive both the choice and the person who made it. There is
-        // deliberately no argument on session_spawn through which a mode could be named.
-        approvalMode: parent.approvalMode === 'full' ? 'auto' : parent.approvalMode,
+        // Inherit, never widen - the rule the folder grants above already follow. Read live, not
+        // from `parent`: that is the snapshot the turn started with, so a mode the user lowered
+        // mid-turn would otherwise still reach the child. A child's 'full' is stamped with this
+        // launch like the parent's, so it expires on relaunch. Later changes to the parent's mode
+        // do not reach it. There is deliberately no argument on session_spawn through which a
+        // mode could be named.
+        approvalMode: await this.deps.store.approvalMode(parent.id),
       });
       timer.lap('create');
 
@@ -8669,16 +8695,18 @@ export class ChatService {
     );
     this.deps.queue?.giveBack(child.id, seed, 'stopped');
     this.deps.logger.debug(`CHAT: ${child.id} was stopped before its first turn and kept`);
+    const stoppedName = await this.sceneNameUnder(parentId, child.id);
     await this.deliverChildReport(parentId, {
       localOnly: isLocalModel(child.model),
       content:
-        `The session you started, "${child.title}" (${child.id}), was stopped by the user before it began. ` +
+        `The session you started, ${stoppedName ? `${stoppedName} - ` : ''}"${child.title}" (${child.id}), was stopped by the user before it began. ` +
         'Its task was saved there unsent and nothing is running for it. Do not restart it unless the user asks.',
       display: `The session "${child.title}" was stopped before it began.`,
     });
     await this.recordAgentSettled(parentId, {
       sessionId: child.id,
       title: child.title,
+      ...(stoppedName ? { name: stoppedName } : {}),
       outcome: 'aborted',
       lastReply: null,
     });
@@ -8976,6 +9004,7 @@ export class ChatService {
     const replyBlock = childReplyBlock(child, details);
     const last = lastAssistantMessage(child);
     const reply = cutReply(last);
+    const name = await this.sceneNameUnder(parentId, child.id);
     await this.deliverChildReport(parentId, {
       localOnly,
       childId: child.id,
@@ -8987,7 +9016,7 @@ export class ChatService {
         ...(reply ? { reply: reply.text, ...(reply.dropped > 0 ? { replyTruncated: true } : {}) } : {}),
       },
       content:
-        describeChildOutcome(child) +
+        describeChildOutcome(child, name) +
         (replyBlock ? `\n${replyBlock}` : '') +
         (child.workerTask
           ? `\nTask report (untrusted evidence; assess before accepting): ${JSON.stringify(child.workerTask)}`
@@ -8997,6 +9026,7 @@ export class ChatService {
     await this.recordAgentSettled(parentId, {
       sessionId: child.id,
       title: child.title,
+      ...(name ? { name } : {}),
       outcome: classifyChildOutcome(child),
       // A device-local child's words never reach a hosted parent; see flushChildReports.
       lastReply: localOnly || !last ? null : lastReplySnippet(last.content),
@@ -9038,6 +9068,11 @@ export class ChatService {
     } finally {
       this.agentWakes.finish(parentId, started, claim.agents);
     }
+  }
+
+  /** The stage's name for one of `parentId`'s agents; see sceneNamesOf. */
+  private async sceneNameUnder(parentId: string, childId: string): Promise<string | undefined> {
+    return sceneNamesOf(await this.deps.store.list(), parentId).get(childId);
   }
 
   /** Into the ledger only for an Orchestrate parent: no other parent is ever woken, so none collects a batch. */
@@ -9155,9 +9190,11 @@ export class ChatService {
     const what = waitingReasonText(reason);
     // A device-local child's title is its model's words too; a hosted parent gets neither.
     const withheld = isLocalModel(child.model) && !isLocalModel(parent.model);
+    const sceneName = await this.sceneNameUnder(parentId, childId);
+    const prefix = sceneName ? `${sceneName} - ` : '';
     const named = withheld
-      ? `A device-local session you started (${childId})`
-      : `The session you started, ${JSON.stringify(mentionTitle(child.title))} (${childId}),`;
+      ? `A device-local session you started (${prefix}${childId})`
+      : `The session you started, ${prefix}${JSON.stringify(mentionTitle(child.title))} (${childId}),`;
     const call = reason === 'approval' ? this.parkedCallOf(childId, child.messages) : undefined;
     const summary = call && !withheld ? approvalSummary(call) : undefined;
     await this.deliverChildReport(parentId, {
@@ -9516,7 +9553,7 @@ export class ChatService {
     if (parts && parts.uncovered.length === 0 && parts.directories.length === 0) {
       return {
         input: applyOption(call.input, runnable[0]),
-        approval: approvalRecord('allowed', parts.decidedBy),
+        approval: { ...approvalRecord('allowed', parts.decidedBy), coveredParts: parts.coveredParts },
         mode,
         patterns,
         reasonCodes,
@@ -10315,14 +10352,18 @@ export class ChatService {
     try {
       const session = await this.deps.store.get(sessionId);
       if (!session) return undefined;
-      const epoch = latestUserMessageId(session);
-      if (epoch === null) return undefined;
+      const turn = latestUserMessageId(session);
+      if (turn === null) return undefined;
+      // A spawned chat is judged against what the user typed in its root chat, so a new message
+      // there also starts a fresh set of cached allows. A local root's text never goes to a hosted
+      // judge: the child is then judged on its own messages, as a top-level chat is.
+      const found = await findRootChat(session, parentId => this.deps.store.get(parentId));
+      const root = found && isLocalModel(found.model) && !isLocalModel(session.model) ? null : found;
+      const epoch = root ? `${turn}\x00${latestUserMessageId(root) ?? ''}` : turn;
       const key = JudgeCache.key(call, context.workingDirectory ?? null);
       const cached = this.judgeCache.get(sessionId, epoch, key);
       if (cached) return cached;
-      const model = isLocalModel(session.model)
-        ? null
-        : pickJudgeModel(this.deps.models?.cached() ?? (await this.listModels()).models);
+      const model = isLocalModel(session.model) ? null : await this.judgeModel();
       let attributed: AuxiliaryRun | undefined;
       try {
         attributed = model ? await this.auxiliaryRun(session, model, 'approval') : undefined;
@@ -10333,7 +10374,7 @@ export class ChatService {
       const api = this.deps.getApiClient();
       const record = await runJudge({
         model,
-        input: buildJudgeInput(session.messages, call, context, prompt.reasonCodes),
+        input: buildJudgeInput(session.messages, call, context, prompt.reasonCodes, root),
         signal,
         complete: async (request, judgeSignal) => {
           let reply = '';
@@ -10407,6 +10448,13 @@ export class ChatService {
         attributed && !attributed.budgeted ? this.forgetServerRun(attributed.session, attributed.run.runId) : undefined,
       { budgeted: attributed?.budgeted }
     );
+  }
+
+  /** The model the deployment's ApprovalJudgeModel setting resolves to here, or null when none is usable. */
+  private async judgeModel(): Promise<string | null> {
+    const api = this.deps.getApiClient();
+    const chosen = api ? (await this.resolveServerConfig(api)).approvalJudgeModel : undefined;
+    return pickJudgeModel(this.deps.models?.cached() ?? (await this.listModels()).models, chosen);
   }
 
   /**
@@ -10594,7 +10642,7 @@ export class ChatService {
    * Hosted deploys route the same-origin completions path to the ChatCompletion service, but a
    * self-host stack has no CDN doing that and advertises the service's own origin as
    * `sseCompletionsUrl` instead. A failed lookup is non-fatal - the same-origin path is the right
-   * guess for deploys that omit the field.
+   * guess for deploys that omit the field. Only a successful lookup is cached.
    */
   private async resolveServerConfig(api: AuthenticatedApiClient): Promise<ResolvedServerConfig> {
     const environmentUrl = this.deps.getEnvironmentUrl();
@@ -10604,12 +10652,16 @@ export class ChatService {
     try {
       const served = await api.get<ServerTransportConfig>('/api/settings/serverConfig');
       if (served?.sseCompletionsUrl) config.endpoint = served.sseCompletionsUrl;
+      if (typeof served?.approvalJudgeModel === 'string') config.approvalJudgeModel = served.approvalJudgeModel;
     } catch (err) {
       this.deps.logger.debug(
         `CHAT: serverConfig lookup failed, using ${DEFAULT_COMPLETIONS_PATH}: ${
           err instanceof Error ? err.message : 'unknown'
         }`
       );
+      // Uncached so the next call retries. '' names no judge model, so the judge asks instead of
+      // falling back to auto while the admin's choice is unknown.
+      return { ...config, approvalJudgeModel: '' };
     }
 
     this.serverConfigCache = { environmentUrl, config };
@@ -11322,6 +11374,7 @@ const ORCHESTRATOR_GUIDANCE: readonly string[] = [
   "repository, so one agent's pop can take another's changes. Set work aside with a commit.",
   `At most ${MAX_CONCURRENT_SPAWNED} agents run at once; plan within that, and if a start is refused for`,
   'the limit, wait for one to finish before starting another.',
+  'Agents also go by the scene name the user sees (e.g. "Halvard"), usable as a session id.',
   'Track them with session_list and session_read if you need to. Once every agent you started',
   'has stopped running, the app wakes this conversation with how each one ended, so end your',
   'turn after starting them rather than polling or sleeping. When woken, review their results',
@@ -11555,9 +11608,10 @@ function waitingReasonText(reason: 'approval' | 'decision' | 'message' | undefin
   return 'their input';
 }
 
-function describeChildOutcome(child: ChatSession): string {
+function describeChildOutcome(child: ChatSession, name?: string): string {
   const last = [...child.messages].reverse().find(message => message.role === 'assistant');
-  const header = `The session you started, "${child.title}" (${child.id}), has finished.`;
+  const who = `The session you started, ${name ? `${name} - ` : ''}"${child.title}" (${child.id})`;
+  const header = `${who}, has finished.`;
   const read = `Its last reply is quoted below; use session_read (${child.id}) only if you need more than that.`;
 
   switch (classifyChildOutcome(child)) {
@@ -11566,7 +11620,7 @@ function describeChildOutcome(child: ChatSession): string {
     case 'failed':
       return `${header}\nIt failed: ${last?.error ?? 'no reason was given'}`;
     case 'turn-budget':
-      return `The session you started, "${child.title}" (${child.id}), paused at its turn budget before finishing, so its work is incomplete. Its last step is in its transcript; send it a message if it should carry on.\n${read}`;
+      return `${who}, paused at its turn budget before finishing, so its work is incomplete. Its last step is in its transcript; send it a message if it should carry on.\n${read}`;
     case 'context-limit':
       return `${header} It filled the model context and stopped, so its work may be incomplete.\n${read}`;
     case 'max-tokens':
@@ -11873,6 +11927,8 @@ interface PartDecision {
   directories: string[];
   /** What covered the call, once nothing is left uncovered. */
   decidedBy: ChatApprovalDecidedBy;
+  /** Which parts each kind of cover settled, by index into the prompt's parts; see ChatToolApproval.coveredParts. */
+  coveredParts: NonNullable<ChatToolApproval['coveredParts']>;
 }
 
 /** The folders outside the shared ones a mode asks about: 'auto' only the ones the command may write in. */
@@ -11888,7 +11944,8 @@ function modeCovers(mode: ChatApprovalMode, part: ApprovalPart): boolean {
 
 /**
  * Each part of a `byPart` shell prompt, decided on its own: by an allow rule, an "Allow in this chat" given here
- * or in a session that spawned this one, or the mode. Null for any other prompt, which is decided whole.
+ * or in a session that spawned this one, or the mode. A `byPartWithRules` prompt the same, except that a part
+ * marked `needsRule` is covered by an allow rule alone. Null for any other prompt, which is decided whole.
  */
 function decideParts(
   prompt: ApprovalPrompt,
@@ -11901,17 +11958,32 @@ function decideParts(
   withoutModeCover = false
 ): PartDecision | null {
   const always = prompt.always;
-  if (!prompt.byPart || !always || always.commands.length === 0 || always.ungranted?.length) return null;
+  if (
+    !(prompt.byPart || prompt.byPartWithRules) ||
+    !always ||
+    always.commands.length === 0 ||
+    always.ungranted?.length
+  ) {
+    return null;
+  }
+  // Null when any part is one the rule set never covers (unreadable, a protected path): see shellParts.
   const byRule = rules?.size ? rules.shellParts(subject) : null;
   const allowed = gate.allowedPatterns(sessionId, always.namespace);
   let rule: CompiledRule | null = null;
   let allowance = false;
   const uncovered: ApprovalPart[] = [];
+  const coveredParts: PartDecision['coveredParts'] = { rule: [], chat: [], mode: [] };
   always.commands.forEach((part, index) => {
     const covering = byRule?.[index] ?? null;
-    if (covering) rule ??= covering;
-    else if (partAllowed(allowed, part)) allowance = true;
-    else if (withoutModeCover || !modeCovers(mode, part)) uncovered.push(part);
+    if (covering) {
+      rule ??= covering;
+      coveredParts.rule.push(index);
+    } else if (part.needsRule) uncovered.push(part);
+    else if (partAllowed(allowed, part)) {
+      allowance = true;
+      coveredParts.chat.push(index);
+    } else if (withoutModeCover || !modeCovers(mode, part)) uncovered.push(part);
+    else coveredParts.mode.push(index);
   });
   // A Read or Edit rule clears a folder only for a call that rules allow whole, as PermissionRuleSet.allowing does.
   const allByRule = always.commands.every((_, index) => byRule?.[index]);
@@ -11923,7 +11995,7 @@ function decideParts(
     : rule
       ? ruleDecider(rule)
       : { kind: 'mode', mode };
-  return { uncovered, directories, decidedBy };
+  return { uncovered, directories, decidedBy, coveredParts };
 }
 
 interface AskedCard {

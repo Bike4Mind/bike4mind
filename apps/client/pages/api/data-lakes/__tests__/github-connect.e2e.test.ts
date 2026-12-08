@@ -277,6 +277,22 @@ describe('POST /api/data-lakes/github-connect', () => {
     expect(new URL(authorizeUrl).searchParams.get('state')).toBe(`state-for-${lakeIdOf(first.json)}`);
   });
 
+  it('touches updatedAt when it reuses a placeholder lake', async () => {
+    const first = makeRes();
+    await run(makeReq({ organizationId: ORG }), first.res);
+    const lakeId = lakeIdOf(first.json);
+    const old = new Date('2026-01-01T00:00:00Z');
+    await DataLakeModel.collection.updateOne(
+      { _id: new mongoose.Types.ObjectId(lakeId) },
+      { $set: { updatedAt: old } }
+    );
+
+    await run(makeReq({ organizationId: ORG }), makeRes().res);
+
+    const after = await DataLakeModel.collection.findOne({ _id: new mongoose.Types.ObjectId(lakeId) });
+    expect(after?.updatedAt.getTime()).toBeGreaterThan(old.getTime());
+  });
+
   it.each([
     ['started by another user', { createdByUserId: 'someone-else' }],
     ['already bound (pending connector cleared)', { $unset: { pendingConnector: 1 } }],

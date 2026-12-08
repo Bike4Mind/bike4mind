@@ -19,6 +19,7 @@ import { useDataLakeSurface } from '@client/app/components/datalake/surfaceToken
 import { useUser } from '@client/app/contexts/UserContext';
 import { useSessions, useWorkBenchActions, useWorkBenchFiles } from '@client/app/contexts/SessionsContext';
 import useSetDataLakeMode from '@client/app/hooks/useSetDataLakeMode';
+import { useIsMobile } from '@client/app/hooks/useIsMobile';
 import { rejectUnscannedImage, useNotebookContextFiles } from '@client/app/hooks/useNotebookContextFiles';
 import { useActiveNotebook } from '@client/app/hooks/useActiveNotebook';
 import useSetLakeScope from '@client/app/hooks/useSetLakeScope';
@@ -47,7 +48,11 @@ import { RemoveFileFromLakeCopy } from '@client/app/components/DataLakeWizard/Re
 import { toWizardTargetLake, useDataLakeWizardStore } from '@client/app/stores/useDataLakeWizardStore';
 import { readDroppedItems } from '@client/app/utils/dropReader';
 import { toast } from 'sonner';
-import { type IFabFileDocument, type ManageableDataLakeConfig } from '@bike4mind/common';
+import {
+  type IFabFileDocument,
+  type ManageableDataLakeConfig,
+  type RetrievabilityLabeledDataLake,
+} from '@bike4mind/common';
 
 /**
  * The Data Lake surface: a browse tree beside a chat (main app + premium /opti). File rows carry
@@ -73,6 +78,8 @@ interface DataLakeExplorerProps {
   onManage?: () => void;
   /** Opens the public-lake browse catalog from the lake picker. */
   onDiscover?: () => void;
+  /** Overrides what Configure does for a lake. Default: open the lake page (the manager for a built-in lake). */
+  onConfigureLake?: (lake: RetrievabilityLabeledDataLake) => void;
   /** Opens the Create Lake wizard (tree footer "Create" + the lake picker's create row). */
   onCreateLake?: () => void;
   /**
@@ -152,6 +159,7 @@ export default function DataLakeExplorer({
   rootLabel,
   onManage,
   onDiscover,
+  onConfigureLake,
   onCreateLake,
   chatSlot,
   chatEmbedded = false,
@@ -178,6 +186,18 @@ export default function DataLakeExplorer({
 
   // Attach files to the current session's workbench (#836).
   const { currentSessionId, currentSession } = useSessions();
+  // Phones get one pane at a time. Main app only: an overlay host's chatSlot is its own page,
+  // not the chat, so a "Back to chat" switch would be wrong there.
+  const phoneSinglePane = useIsMobile() && chatEmbedded;
+  const [mobilePane, setMobilePane] = useState<'tree' | 'chat'>(() => (currentSessionId ? 'chat' : 'tree'));
+  // A new or switched session (Start chat, attach on /new, sidenav) is a chat the user wants to see.
+  // Keyed on the id changing only, so a viewport crossing the phone breakpoint keeps the chosen pane.
+  const lastSessionIdRef = useRef(currentSessionId);
+  useEffect(() => {
+    if (currentSessionId === lastSessionIdRef.current) return;
+    lastSessionIdRef.current = currentSessionId;
+    if (currentSessionId) setMobilePane('chat');
+  }, [currentSessionId]);
   const setLakeScope = useSetLakeScope();
   // Lake scope chosen BEFORE there is a session to write it to: /new defers creation to the first
   // message, and useCreateDataLakeSession reads this store to create the session already scoped.
@@ -282,8 +302,9 @@ export default function DataLakeExplorer({
       // A rejected add was already rolled back and surfaced by the hook.
       const added = await attachToSession(file).catch(() => false);
       if (added) toast.success(`"${file.fileName.replace(/\.[^/.]+$/, '')}" is now available to this whole notebook`);
+      if (added && phoneSinglePane) setMobilePane('chat');
     },
-    [attachToSession]
+    [attachToSession, phoneSinglePane]
   );
 
   // View opens the file in the KnowledgeViewer on both hosts - and ONLY that. It must not
@@ -302,6 +323,8 @@ export default function DataLakeExplorer({
       // The passage is only forwarded on the embedded branch: the rail viewer has no cited-passage slot.
       if (chatEmbedded) {
         openFileInChatViewer(file, citedPassage);
+        // The embedded viewer renders inside the chat pane.
+        if (phoneSinglePane) setMobilePane('chat');
       } else {
         hostLayoutRef.current = useSessionLayout.getState().layout;
         setSessionLayout({ previewFile: file, selectedArtifactId: file.id });
@@ -309,7 +332,7 @@ export default function DataLakeExplorer({
         setRailViewerOpen(true);
       }
     },
-    [chatEmbedded, setRailViewerOpen]
+    [chatEmbedded, phoneSinglePane, setRailViewerOpen]
   );
 
   // Drives the lake picker, gates row deletes, and answers "do I have any lakes?" - the question
@@ -694,13 +717,15 @@ export default function DataLakeExplorer({
 
       <Box
         className="datalake-explorer-body"
+        data-mobile-pane={phoneSinglePane ? mobilePane : undefined}
         sx={{
           display: 'flex',
+          flexDirection: phoneSinglePane ? 'column' : 'row',
           flex: 1,
           minHeight: 0,
           overflow: 'hidden',
           p: '12px',
-          pl: sidenavOpen ? '12px' : '48px',
+          pl: sidenavOpen || phoneSinglePane ? '12px' : '48px',
           // With the viewer in the centre pane, the host's splitter is immediately to our right.
           // Keeping the padding would leave a gap between the two, so the splitter reads as part
           // of the chat dock rather than the boundary between the viewer and the chat - which is
@@ -710,7 +735,35 @@ export default function DataLakeExplorer({
           transition: 'padding-left 0.2s ease',
         }}
       >
+        {phoneSinglePane && (
+          <Box sx={{ display: 'flex' }}>
+            {mobilePane === 'tree' ? (
+              <Button
+                size="sm"
+                variant="plain"
+                data-testid="datalake-mobile-show-chat-btn"
+                onClick={() => setMobilePane('chat')}
+              >
+                Back to chat
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                variant="plain"
+                data-testid="datalake-mobile-show-tree-btn"
+                onClick={() => setMobilePane('tree')}
+              >
+                Data Lakes
+              </Button>
+            )}
+          </Box>
+        )}
         <DataLakeChatTree
+          containerSx={
+            phoneSinglePane
+              ? { width: '100%', minWidth: 0, flex: 1, minHeight: 0, display: mobilePane === 'tree' ? 'flex' : 'none' }
+              : undefined
+          }
           tree={tree}
           lakeForPath={lakeForPath}
           lakeFileCounts={tagCountsData?.lakeFileCounts}
@@ -752,6 +805,7 @@ export default function DataLakeExplorer({
                 totalFileCount={tagCountsData?.totalLakeFileCount}
                 onCreate={onCreateLake}
                 onDiscover={onDiscover}
+                onConfigureLake={onConfigureLake}
                 onOpen={refreshPickerReads}
               />
               {/* The no-lake scope shows the strip with nothing in it: that is the one state the
@@ -775,7 +829,7 @@ export default function DataLakeExplorer({
                   }
                 />
               )}
-              {soleSelectedLake && <SelectedLakeHeader lake={soleSelectedLake} />}
+              {soleSelectedLake && <SelectedLakeHeader lake={soleSelectedLake} onConfigureLake={onConfigureLake} />}
             </>
           }
           emptySlot={
@@ -797,12 +851,13 @@ export default function DataLakeExplorer({
             file and closing the viewer brings it back as it was. */}
         {railViewerOpen && <DataLakeRailViewer />}
         <Box
+          data-testid="datalake-chat-pane"
           sx={{
             flex: 1,
             minWidth: 0,
             minHeight: 0,
             height: '100%',
-            display: railViewerOpen ? 'none' : 'flex',
+            display: railViewerOpen || (phoneSinglePane && mobilePane !== 'chat') ? 'none' : 'flex',
             flexDirection: 'column',
           }}
         >

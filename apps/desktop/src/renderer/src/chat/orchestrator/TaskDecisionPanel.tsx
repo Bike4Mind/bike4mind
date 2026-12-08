@@ -1,5 +1,4 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import Box from '@mui/joy/Box';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
 import Button from '@mui/joy/Button';
@@ -13,19 +12,11 @@ import type { AgentView } from './roster';
 
 function TaskDetails({ compact, children }: { compact: boolean; children: ReactNode }) {
   if (!compact) return children;
+  // The drawer's Review task toggle already discloses the panel, so a second disclosure would cost a click.
   return (
-    <Box component="details" data-testid="agent-task-details">
-      <Box
-        component="summary"
-        data-testid="agent-task-details-toggle"
-        sx={{ cursor: 'pointer', fontFamily: 'body', fontSize: 'xs', color: 'text.secondary', py: 0.5 }}
-      >
-        Criteria, attempts and evidence
-      </Box>
-      <Stack spacing={1} sx={{ pt: 0.75 }}>
-        {children}
-      </Stack>
-    </Box>
+    <Stack spacing={1} data-testid="agent-task-details">
+      {children}
+    </Stack>
   );
 }
 

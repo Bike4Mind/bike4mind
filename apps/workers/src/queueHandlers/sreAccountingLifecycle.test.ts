@@ -45,7 +45,10 @@ vi.mock('@bike4mind/database', () => ({
     atomicTransition: vi.fn(),
   },
 }));
-vi.mock('@bike4mind/services', () => ({ apiKeyService: { getEffectiveLLMApiKeys: vi.fn().mockResolvedValue({}) } }));
+vi.mock('@bike4mind/services', async original => ({
+  apiKeyService: { getEffectiveLLMApiKeys: vi.fn().mockResolvedValue({}) },
+  platformPersistenceReserveMs: (await original<typeof import('@bike4mind/services')>()).platformPersistenceReserveMs,
+}));
 vi.mock('@bike4mind/llm-adapters', () => ({
   resolveDeprecatedModelId: (id: string) => id,
   federatedSharedKeyProviders: () => undefined,
@@ -203,6 +206,7 @@ describe('SRE real service accounting queue propagation', () => {
             byState: { registered: pending.filter(attempt => attempt.state === 'registered').length },
           };
         }),
+        get: vi.fn(async providerCallId => attempts.get(providerCallId) ?? null),
         register: vi.fn(async input => {
           if (!attempts.has(input.providerCallId))
             attempts.set(input.providerCallId, { ...input, state: 'registered' });

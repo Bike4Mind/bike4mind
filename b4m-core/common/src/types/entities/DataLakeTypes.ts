@@ -635,13 +635,10 @@ export interface IDataLake {
    * lease window, without needing a reconciler. Absent/null = no run holds the lease.
    */
   lakeMemoryExtractionAt?: Date | null;
-  /**
-   * Bounded-continuation watermark for the lake-memory producer (#1440): the id of the last document an
-   * interrupted run ATTEMPTED. The next run resumes from the document after it (keyset), so a lake too
-   * large for one Lambda invocation is covered across chained runs instead of silently truncated.
-   * Cleared once a scan reaches the end, so the following finalize does a fresh whole-lake re-scan (which
-   * re-asserts existing facts and keeps them hot). Absent/null = start from the beginning.
-   */
+  lakeMemoryCoverageGeneration?: string | null;
+  lakeMemoryCoverageScopeKey?: string | null;
+  lakeMemoryPassStartedAt?: Date | null;
+  /** Source-walk position, not evidence of successful extraction; source receipts determine paid work. */
   lakeMemoryCursor?: string | null;
   /**
    * Purge FENCE for the lake-memory producer - server-managed, never client input. Stamped by an
@@ -986,6 +983,17 @@ export interface IDataLakeRepository extends IBaseRepository<IDataLakeDocument> 
     placeholder: string
   ): Promise<IDataLakeDocument | null>;
   /**
+   * Draft lakes still waiting on `connector` under the placeholder name, oldest `updatedAt` first.
+   * `idleBefore` keeps only lakes not touched since then; `limit` caps the batch. Applies no
+   * ownership, file or binding checks: the caller decides whether a candidate is abandoned.
+   */
+  findPendingPlaceholderLakes(params: {
+    connector: DataLakePendingConnector;
+    placeholder: string;
+    idleBefore?: Date;
+    limit?: number;
+  }): Promise<IDataLakeDocument[]>;
+  /**
    * The reverse of `activateIfDraft`: active -> draft, guarded the same way (conditional in the
    * query, so a stale caller cannot demote a lake some other transition already moved on). The
    * only caller is `demoteDataLake`. Draft is excluded from grounding at query time (`status ===
@@ -1120,6 +1128,12 @@ export interface IDataLakeRepository extends IBaseRepository<IDataLakeDocument> 
   setLakeMemoryCursor(id: string, cursor: string | null): Promise<void>;
   /** Advance the cursor only while the purge fence still matches `fenceAt`; false means it moved. */
   setLakeMemoryCursorIfFenceUnmoved(id: string, cursor: string | null, fenceAt: Date | null): Promise<boolean>;
+  setLakeMemoryProgressIfOwned?(
+    id: string,
+    claimedAt: Date,
+    fenceAt: Date | null,
+    progress: { generation: string; scopeKey: string; passStartedAt: Date | null; cursor: string | null }
+  ): Promise<boolean>;
   /**
    * Stamp `lastHealthCheckedAt` for the lake health sweep's staleness ordering - see the field's
    * own doc comment. Called for every lake the sweep ATTEMPTS, success or failure, so a lake that
