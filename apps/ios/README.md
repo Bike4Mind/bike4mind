@@ -71,7 +71,7 @@ machine's sessions). The wire types, the method table (`HostMethods`) and the no
 - **Open payloads.** Where the schema lists only some fields (session summaries, turn params, events), the listed
   fields are typed and the rest are kept in `additionalFields` and sent back unchanged (numbers travel as `JSONValue`, a Double, so an integer above 2^53 loses precision; the protocol's integers stay below it).
 - **Test fixtures.** `scripts/host-protocol/fixtures.json` holds synthetic host messages; the same file generates
-  `HostProtocolFixtures` for the tests, and the Android app generates its own from the same file, so both platforms decode the same bytes.
+  `HostProtocolFixtures` for the tests. The generator also has a Kotlin target, prepared for the Android client so both platforms can decode the same bytes once it is wired there.
 
 ## Generated API client
 

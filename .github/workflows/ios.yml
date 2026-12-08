@@ -111,6 +111,8 @@ jobs:
       - name: Host protocol types are reproducible
         run: |
           make generate-host-protocol
+          # The Kotlin target shares the generator; keep it from breaking unnoticed (output is discarded).
+          python3 -I ../../scripts/host-protocol/generate.py kotlin --schema ../desktop/protocol/host-protocol.schema.json --out "$RUNNER_TEMP/HostProtocol.kt"
           changes=$(git status --porcelain -- .)
           if [ -n "$changes" ]; then
             echo "Regenerating the host protocol changed the tree (modified or untracked files):" >&2

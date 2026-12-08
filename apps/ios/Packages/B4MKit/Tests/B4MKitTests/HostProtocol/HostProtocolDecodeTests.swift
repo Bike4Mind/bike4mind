@@ -3,7 +3,7 @@ import XCTest
 
 @testable import B4MKit
 
-/// Decodes the synthetic host messages in `HostProtocolFixtures` (the same bytes the Android suite decodes)
+/// Decodes the synthetic host messages in `HostProtocolFixtures` (the shared fixture file also feeds the Kotlin generator target)
 /// into the generated types, and checks that what the phone sends encodes to the shape the host expects.
 private struct FixtureKindError: Error { let expected: String }
 
