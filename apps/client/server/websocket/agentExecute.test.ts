@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 /**
  * Pins the "Allow/Deny for Session" write path in `handlePermissionResponse`: the
@@ -95,8 +95,12 @@ vi.mock('@aws-sdk/client-lambda', () => ({
 }));
 
 const mockApiGwSend = vi.fn();
+const mockApiGwClientConfig = vi.fn();
 vi.mock('@aws-sdk/client-apigatewaymanagementapi', () => ({
   ApiGatewayManagementApiClient: class {
+    constructor(config: unknown) {
+      mockApiGwClientConfig(config);
+    }
     send = (...args: unknown[]) => mockApiGwSend(...args);
   },
   PostToConnectionCommand: class {
@@ -814,6 +818,33 @@ describe('start command system context', () => {
     );
 
     expect(startAgentExecution).not.toHaveBeenCalled();
+  });
+});
+
+describe('reply endpoint', () => {
+  const invalidEvent = {
+    requestContext: { connectionId: 'conn-1', domainName: 'example.com', stage: 'dev' },
+    body: 'not json',
+  };
+  const invoke = func as unknown as (...arguments_: unknown[]) => Promise<unknown>;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockApiGwSend.mockResolvedValue(undefined);
+  });
+  afterEach(() => {
+    delete process.env.B4M_SELF_HOST;
+  });
+
+  it('replies through the API Gateway stage endpoint when hosted', async () => {
+    await invoke(invalidEvent, {}, noopLogger);
+    expect(mockApiGwClientConfig).toHaveBeenCalledWith({ endpoint: 'https://example.com/dev' });
+  });
+
+  it('replies through the configured management endpoint on self-host', async () => {
+    process.env.B4M_SELF_HOST = 'true';
+    await invoke(invalidEvent, {}, noopLogger);
+    expect(mockApiGwClientConfig).toHaveBeenCalledWith({ endpoint: 'mock-websocket' });
   });
 });
 
