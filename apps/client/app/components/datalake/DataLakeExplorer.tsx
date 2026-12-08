@@ -48,7 +48,11 @@ import { RemoveFileFromLakeCopy } from '@client/app/components/DataLakeWizard/Re
 import { toWizardTargetLake, useDataLakeWizardStore } from '@client/app/stores/useDataLakeWizardStore';
 import { readDroppedItems } from '@client/app/utils/dropReader';
 import { toast } from 'sonner';
-import { type IFabFileDocument, type ManageableDataLakeConfig } from '@bike4mind/common';
+import {
+  type IFabFileDocument,
+  type ManageableDataLakeConfig,
+  type RetrievabilityLabeledDataLake,
+} from '@bike4mind/common';
 
 /**
  * The Data Lake surface: a browse tree beside a chat (main app + premium /opti). File rows carry
@@ -74,6 +78,8 @@ interface DataLakeExplorerProps {
   onManage?: () => void;
   /** Opens the public-lake browse catalog from the lake picker. */
   onDiscover?: () => void;
+  /** Overrides what Configure does for a lake. Default: open the lake page (the manager for a built-in lake). */
+  onConfigureLake?: (lake: RetrievabilityLabeledDataLake) => void;
   /** Opens the Create Lake wizard (tree footer "Create" + the lake picker's create row). */
   onCreateLake?: () => void;
   /**
@@ -153,6 +159,7 @@ export default function DataLakeExplorer({
   rootLabel,
   onManage,
   onDiscover,
+  onConfigureLake,
   onCreateLake,
   chatSlot,
   chatEmbedded = false,
@@ -798,6 +805,7 @@ export default function DataLakeExplorer({
                 totalFileCount={tagCountsData?.totalLakeFileCount}
                 onCreate={onCreateLake}
                 onDiscover={onDiscover}
+                onConfigureLake={onConfigureLake}
                 onOpen={refreshPickerReads}
               />
               {/* The no-lake scope shows the strip with nothing in it: that is the one state the
@@ -821,7 +829,7 @@ export default function DataLakeExplorer({
                   }
                 />
               )}
-              {soleSelectedLake && <SelectedLakeHeader lake={soleSelectedLake} />}
+              {soleSelectedLake && <SelectedLakeHeader lake={soleSelectedLake} onConfigureLake={onConfigureLake} />}
             </>
           }
           emptySlot={
