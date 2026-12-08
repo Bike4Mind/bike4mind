@@ -134,6 +134,30 @@ final class ObligationHandoffModelTests: XCTestCase {
     XCTAssertEqual(model.phase, .failed(message: "The scan couldn't be found. Please scan it again."))
   }
 
+  func testReturnInThePayeeIsASubmitNotALineBreak() {
+    let atEnd = ObligationHandoffModel.singleLinePayee(old: "City Water", new: "City Water\n")
+    XCTAssertEqual(atEnd.text, "City Water")
+    XCTAssertTrue(atEnd.submitted)
+    let midway = ObligationHandoffModel.singleLinePayee(old: "City Water", new: "City\n Water")
+    XCTAssertEqual(midway.text, "City Water")
+    XCTAssertTrue(midway.submitted)
+  }
+
+  func testPastedLinesInThePayeeJoinWithSpaces() {
+    let pasted = ObligationHandoffModel.singleLinePayee(old: "", new: "City\nWater\n\nDept\n")
+    XCTAssertEqual(pasted.text, "City Water Dept")
+    XCTAssertFalse(pasted.submitted)
+    let crlf = ObligationHandoffModel.singleLinePayee(old: "", new: "City\r\nWater")
+    XCTAssertEqual(crlf.text, "City Water")
+    XCTAssertFalse(crlf.submitted)
+  }
+
+  func testPayeeWithoutNewlinesPassesThrough() {
+    let typed = ObligationHandoffModel.singleLinePayee(old: "City", new: "City Water")
+    XCTAssertEqual(typed.text, "City Water")
+    XCTAssertFalse(typed.submitted)
+  }
+
   func testAmountParsingFollowsTheLocale() {
     let us = Locale(identifier: "en_US")
     let de = Locale(identifier: "de_DE")

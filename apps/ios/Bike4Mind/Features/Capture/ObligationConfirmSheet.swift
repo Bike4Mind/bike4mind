@@ -6,6 +6,7 @@ import SwiftUI
 struct ObligationConfirmSheet: View {
   @Bindable var model: ObligationHandoffModel
   let onClose: () -> Void
+  @FocusState private var payeeFocused: Bool
 
   /// "US Dollar" rather than "USD", which VoiceOver spells out letter by letter.
   private var currencyName: String {
@@ -77,7 +78,16 @@ struct ObligationConfirmSheet: View {
         }
       }
       Section("Payee") {
-        TextField("Who it's owed to", text: $model.payee)
+        TextField("Who it's owed to", text: $model.payee, axis: .vertical)
+          .lineLimit(1...4)
+          .submitLabel(.done)
+          .focused($payeeFocused)
+          // A wrapping field types a newline on Return; keep the name on one line and let Return close the keyboard.
+          .onChange(of: model.payee) { old, new in
+            let (text, submitted) = ObligationHandoffModel.singleLinePayee(old: old, new: new)
+            if text != new { model.payee = text }
+            if submitted { payeeFocused = false }
+          }
           .accessibilityIdentifier("obligation-payee-field")
       }
       Section("Due date") {

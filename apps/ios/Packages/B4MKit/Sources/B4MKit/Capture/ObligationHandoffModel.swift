@@ -157,6 +157,15 @@ public final class ObligationHandoffModel {
     return String(text[..<end])
   }
 
+  /// Keeps the payee on one line for a field that wraps (`axis: .vertical`), where Return types a newline.
+  /// A single newline added to the old text is a Return press: it is dropped and reported as `submitted`.
+  /// Any other newlines, such as a pasted address, become single spaces.
+  public static func singleLinePayee(old: String, new: String) -> (text: String, submitted: Bool) {
+    guard new.contains(where: \.isNewline) else { return (new, false) }
+    if new.count == old.count + 1, new.filter({ !$0.isNewline }) == old { return (old, true) }
+    return (new.split(whereSeparator: \.isNewline).joined(separator: " "), false)
+  }
+
   static func parseAmount(_ raw: String, locale: Locale) -> Result<Decimal?, AmountProblem> {
     let trimmed = raw.trimmingCharacters(in: .whitespaces)
     guard !trimmed.isEmpty else { return .success(nil) }
