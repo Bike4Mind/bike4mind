@@ -78,7 +78,7 @@ export type HostProtection = {
   permission: ProtectedLocations;
 };
 
-export type HostPullRequests = Pick<PrMonitor, 'bindForAgent' | 'dismiss' | 'forget'> & {
+export type HostPullRequests = Pick<PrMonitor, 'bindForAgent' | 'dismiss' | 'forget' | 'bindingOf'> & {
   /** Review sub-sessions' records, which the archive guard reads; see archiveFromSidebar. */
   readonly reviews?: Pick<ReviewTracker, 'recordOf'>;
 };

@@ -20,6 +20,8 @@ export type SettledAgent = {
   outcome: ChildOutcome;
   /** The start of its last reply; null when it gave none or when it must not cross (device-local). */
   lastReply: string | null;
+  /** The user archived it; `outcome` is then its last turn's, not why it stopped. */
+  archived?: true;
 };
 
 export type WakeClaim =
@@ -53,6 +55,10 @@ export class AgentWakeLedger {
     const batch = this.pending.get(parentId) ?? new Map<string, SettledAgent>();
     batch.set(agent.sessionId, agent);
     this.pending.set(parentId, batch);
+  }
+
+  hasPendingFor(parentId: string, sessionId: string): boolean {
+    return this.pending.get(parentId)?.has(sessionId) ?? false;
   }
 
   hasPending(parentId: string): boolean {
@@ -155,7 +161,7 @@ export function lastReplySnippet(text: string): string | null {
 export function agentsSettledSummary(agents: readonly SettledAgent[]): string {
   const counts = new Map<string, number>();
   for (const agent of agents) {
-    const key = outcomeLabel(agent.outcome).split(' ')[0];
+    const key = agent.archived ? 'archived' : outcomeLabel(agent.outcome).split(' ')[0];
     counts.set(key, (counts.get(key) ?? 0) + 1);
   }
   const parts = [...counts].map(([label, count]) => `${count} ${label}`);
@@ -170,7 +176,10 @@ export function agentsSettledNotice(agents: readonly SettledAgent[]): string {
   const lines = agents.map(agent => {
     // JSON-encoded: an agent's own text cannot close its quotes and carry on as the app talking.
     const named = agent.name ? `${agent.name} - ` : '';
-    const head = `- ${named}${JSON.stringify(agent.title)} (${agent.sessionId}): ${outcomeLabel(agent.outcome)}.`;
+    const label = agent.archived
+      ? `archived by the user (its last turn: ${outcomeLabel(agent.outcome)})`
+      : outcomeLabel(agent.outcome);
+    const head = `- ${named}${JSON.stringify(agent.title)} (${agent.sessionId}): ${label}.`;
     return agent.lastReply ? `${head} Its last reply began: ${JSON.stringify(agent.lastReply)}` : head;
   });
   return [
