@@ -9596,7 +9596,6 @@ export class ChatService {
         // Counted before the await so parallel calls of one reply cannot all pass the cap together.
         this.judgeBreaker.recordAllow(sessionId, epoch);
         judge = await this.judgeCall(sessionId, call, context, prompt, signal);
-        // The same rules the card's "Always allow" would save, so "Ask next time" can save them as ask rules.
         const decidedBy = judge
           ? judgeDecider(judge, this.deps.permissions ? everySessionRules(asked.subject, asked.prompt) : [])
           : null;
