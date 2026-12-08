@@ -90,7 +90,7 @@ The request body is strict. An unknown field, a wrong type or a number outside i
 | `unlisted_sources` | `review` or `drop` |
 | `auto_admit_trusted` | boolean |
 | `max_auto_admits` | integer, 1 to 25 |
-| `cadence` | `off`, `daily`, `weekly` or `monthly` |
+| `cadence` | `off`, `hourly`, `every_4_hours`, `every_6_hours`, `every_8_hours`, `daily`, `weekly` or `monthly`. A config with `source` set to `search` cannot use `hourly` or `every_4_hours`; the request returns 400. A `feed` config can use any value. |
 | `review_backlog_limit` | integer, 1 to 500 |
 | `item_rules` | array of `{ condition, action }`, with `action` set to `block` or `review` |
 | `trusted_domains`, `review_domains`, `blocked_domains`, `proposed_tags` | arrays of strings |

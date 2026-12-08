@@ -60,6 +60,7 @@ afterEach(() => {
 vi.mock('@client/app/hooks/useGearsStatus', () => ({ invalidateGearsStatusWhileLocked: () => {} }));
 
 import {
+  researchAssistErrorText,
   __resetPurgingLakesForTests,
   INITIAL_REBUILD_POLL_STATE,
   nextRebuildPoll,
@@ -3182,5 +3183,20 @@ describe('useUpdateDataLake success toast', () => {
       await result.current.mutateAsync({ id: 'lake1', name: 'Renamed' });
     });
     expect(toast.success).not.toHaveBeenCalled();
+  });
+});
+
+describe('researchAssistErrorText', () => {
+  it('shows the server message on a refusal', () => {
+    expect(researchAssistErrorText(axiosRefusal(402, 'Out of credits.'))).toBe('Out of credits.');
+    expect(researchAssistErrorText(axiosRefusal(403, 'Not allowed.'))).toBe('Not allowed.');
+  });
+
+  it('keeps the rate limit text on a 429', () => {
+    expect(researchAssistErrorText(axiosRefusal(429, 'slow down'))).toBe('Too many requests. Try again in a while.');
+  });
+
+  it('falls back to the generic text for a non-axios error', () => {
+    expect(researchAssistErrorText(new Error('boom'))).toBe('Could not get a suggestion. Try again.');
   });
 });

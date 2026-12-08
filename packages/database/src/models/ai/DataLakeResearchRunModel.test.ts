@@ -461,6 +461,27 @@ describe('DataLakeResearchRunRepository', () => {
       expect(await repo.countStartedSince(LAKE, new Date(Date.now() + 60_000))).toBe(0);
       expect(await repo.countStartedSince('lake-2', new Date(Date.now() - 60_000))).toBe(0);
     });
+
+    it('counts started runs per trigger group', async () => {
+      const since = new Date(Date.now() - 60_000);
+      await repo.createRun(input({ trigger: 'on_demand' }));
+      await repo.createRun(input({ trigger: 'periodic' }));
+      await repo.createRun(input({ trigger: 'periodic' }));
+
+      expect(await repo.countStartedSince(LAKE, since)).toBe(3);
+      expect(await repo.countStartedSince(LAKE, since, ['on_demand'])).toBe(1);
+      expect(await repo.countStartedSince(LAKE, since, ['periodic', 'scheduled'])).toBe(2);
+    });
+
+    it('returns the trigger of the active run, bounded by age like the active count', async () => {
+      expect(await repo.findActiveRunTrigger(LAKE)).toBeNull();
+      const created = await repo.createRun(input({ trigger: 'periodic' }));
+      expect(await repo.findActiveRunTrigger(LAKE)).toBe('periodic');
+      expect(await repo.findActiveRunTrigger('lake-2')).toBeNull();
+
+      await backdate(created.id, RESEARCH_RUN_STALE_AFTER_MS + 60_000);
+      expect(await repo.findActiveRunTrigger(LAKE)).toBeNull();
+    });
   });
 
   it('sweeps only the named lake on delete', async () => {

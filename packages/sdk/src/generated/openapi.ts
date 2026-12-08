@@ -11409,7 +11409,8 @@ export interface components {
         /** @enum {string} */
         trigger: 'on_demand' | 'periodic' | 'scheduled';
         /** @enum {string} */
-        cadence: 'off' | 'daily' | 'weekly' | 'monthly';
+        cadence:
+          'off' | 'hourly' | 'every_4_hours' | 'every_6_hours' | 'every_8_hours' | 'daily' | 'weekly' | 'monthly';
         /** @description Scheduled runs are held while this many proposals or more are waiting. An integer from 1 to 500. */
         review_backlog_limit: number;
         /** @description Scheduled runs are stopped. The cadence is kept and run-now still works. */
@@ -11497,7 +11498,8 @@ export interface components {
         /** @enum {string} */
         trigger: 'on_demand' | 'periodic' | 'scheduled';
         /** @enum {string} */
-        cadence: 'off' | 'daily' | 'weekly' | 'monthly';
+        cadence:
+          'off' | 'hourly' | 'every_4_hours' | 'every_6_hours' | 'every_8_hours' | 'daily' | 'weekly' | 'monthly';
         /** @description Scheduled runs are held while this many proposals or more are waiting. An integer from 1 to 500. */
         review_backlog_limit: number;
         /** @description Scheduled runs are stopped. The cadence is kept and run-now still works. */
@@ -11588,8 +11590,11 @@ export interface components {
          */
         action: 'block' | 'review';
       }[];
-      /** @enum {string} */
-      cadence?: 'off' | 'daily' | 'weekly' | 'monthly';
+      /**
+       * @description How often the config runs on its own. Web search configs can run every_6_hours or slower; hourly and every_4_hours need a feed source.
+       * @enum {string}
+       */
+      cadence?: 'off' | 'hourly' | 'every_4_hours' | 'every_6_hours' | 'every_8_hours' | 'daily' | 'weekly' | 'monthly';
       /** @description Scheduled runs are held while this many proposals or more are waiting. An integer from 1 to 500. */
       review_backlog_limit?: number;
       schedule_paused?: boolean;
@@ -11637,7 +11642,8 @@ export interface components {
         /** @enum {string} */
         trigger: 'on_demand' | 'periodic' | 'scheduled';
         /** @enum {string} */
-        cadence: 'off' | 'daily' | 'weekly' | 'monthly';
+        cadence:
+          'off' | 'hourly' | 'every_4_hours' | 'every_6_hours' | 'every_8_hours' | 'daily' | 'weekly' | 'monthly';
         /** @description Scheduled runs are held while this many proposals or more are waiting. An integer from 1 to 500. */
         review_backlog_limit: number;
         /** @description Scheduled runs are stopped. The cadence is kept and run-now still works. */
@@ -11724,7 +11730,8 @@ export interface components {
         /** @enum {string} */
         trigger: 'on_demand' | 'periodic' | 'scheduled';
         /** @enum {string} */
-        cadence: 'off' | 'daily' | 'weekly' | 'monthly';
+        cadence:
+          'off' | 'hourly' | 'every_4_hours' | 'every_6_hours' | 'every_8_hours' | 'daily' | 'weekly' | 'monthly';
         /** @description Scheduled runs are held while this many proposals or more are waiting. An integer from 1 to 500. */
         review_backlog_limit: number;
         /** @description Scheduled runs are stopped. The cadence is kept and run-now still works. */
@@ -11808,8 +11815,11 @@ export interface components {
          */
         action: 'block' | 'review';
       }[];
-      /** @enum {string} */
-      cadence?: 'off' | 'daily' | 'weekly' | 'monthly';
+      /**
+       * @description How often the config runs on its own. Web search configs can run every_6_hours or slower; hourly and every_4_hours need a feed source.
+       * @enum {string}
+       */
+      cadence?: 'off' | 'hourly' | 'every_4_hours' | 'every_6_hours' | 'every_8_hours' | 'daily' | 'weekly' | 'monthly';
       /** @description Scheduled runs are held while this many proposals or more are waiting. An integer from 1 to 500. */
       review_backlog_limit?: number;
       schedule_paused?: boolean;
@@ -11857,7 +11867,8 @@ export interface components {
         /** @enum {string} */
         trigger: 'on_demand' | 'periodic' | 'scheduled';
         /** @enum {string} */
-        cadence: 'off' | 'daily' | 'weekly' | 'monthly';
+        cadence:
+          'off' | 'hourly' | 'every_4_hours' | 'every_6_hours' | 'every_8_hours' | 'daily' | 'weekly' | 'monthly';
         /** @description Scheduled runs are held while this many proposals or more are waiting. An integer from 1 to 500. */
         review_backlog_limit: number;
         /** @description Scheduled runs are stopped. The cadence is kept and run-now still works. */

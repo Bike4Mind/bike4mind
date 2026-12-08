@@ -2770,7 +2770,7 @@ export function useReviewDataLakeProposal(dataLakeId: string) {
 export type ResearchConfigInput = {
   name?: string;
   trigger?: ResearchRunTrigger;
-  /** off/daily/weekly/monthly. The server derives `trigger` from this - clients send cadence, not trigger. */
+  /** A research schedule cadence (off, hourly, every_4_hours ... monthly). The server derives `trigger` from this - clients send cadence, not trigger. */
   cadence?: ResearchScheduleCadence;
   /** Pending-proposal count at which a due scheduled run is skipped. See RESEARCH_REVIEW_BACKLOG_LIMIT_DEFAULT. */
   reviewBacklogLimit?: number;
@@ -3360,4 +3360,55 @@ export function useStartDataLakeResearchRun(dataLakeId: string) {
       toast.error(serverRefusalMessage(error) || 'Could not start that research run.');
     },
   });
+}
+
+export interface ResearchAssistLakeInput {
+  name: string;
+  description?: string;
+  query: string;
+}
+
+export interface ResearchAssistLists {
+  trusted: string[];
+  review: string[];
+  blocked: string[];
+}
+
+export interface ImproveQueryResult {
+  query: string | null;
+  reason: string | null;
+}
+
+export interface SuggestedSite {
+  host: string;
+  reason: string;
+}
+
+export function useImproveResearchQuery() {
+  return useMutation({
+    mutationFn: async (input: ResearchAssistLakeInput) => {
+      const response = await api.post<ImproveQueryResult>('/api/data-lakes/research-assist', {
+        op: 'improve-query',
+        ...input,
+      });
+      return response.data;
+    },
+  });
+}
+
+export function useSuggestResearchSites() {
+  return useMutation({
+    mutationFn: async (input: ResearchAssistLakeInput & { lists: ResearchAssistLists }) => {
+      const response = await api.post<{ sites: SuggestedSite[] }>('/api/data-lakes/research-assist', {
+        op: 'suggest-sites',
+        ...input,
+      });
+      return response.data.sites;
+    },
+  });
+}
+
+export function researchAssistErrorText(error: unknown): string {
+  if (isAxiosError(error) && error.response?.status === 429) return 'Too many requests. Try again in a while.';
+  return serverRefusalMessage(error) ?? 'Could not get a suggestion. Try again.';
 }

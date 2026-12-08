@@ -24,6 +24,9 @@ vi.mock('@client/app/hooks/data/useCreateLakeFromTopic', () => ({
   useCreateLakeFromTopic: () => ({ mutate: topicMutate, isPending: false }),
 }));
 vi.mock('@client/app/hooks/data/dataLakes', () => ({
+  useImproveResearchQuery: () => ({ mutate: vi.fn(), isPending: false }),
+  useSuggestResearchSites: () => ({ mutate: vi.fn(), isPending: false }),
+  researchAssistErrorText: () => 'error',
   useGetDataLakes: () => ({ data: [] }),
   useDuplicatePrefixLake: (_prefix: string, skip = false) => (skip ? undefined : prefixClash.current),
   activeOrgId: () => undefined,
@@ -84,6 +87,19 @@ describe('DataLakeWizardModal - topic source', () => {
 
     fireEvent.change(screen.getByTestId('topic-query-input'), { target: { value: '  ' } });
     expect(nextBtn()).toBeDisabled();
+  });
+
+  it('holds Next for a feed topic until the address is an http(s) URL', () => {
+    renderModal();
+    fireEvent.click(screen.getByTestId('topic-template-card-aiLabReleases'));
+    act(() => useDataLakeWizardStore.getState().setTopic({ source: 'feed' }));
+    expect(nextBtn()).toBeDisabled();
+
+    fireEvent.change(screen.getByTestId('topic-feed-url-input'), { target: { value: 'ftp://example.com/feed' } });
+    expect(nextBtn()).toBeDisabled();
+
+    fireEvent.change(screen.getByTestId('topic-feed-url-input'), { target: { value: 'https://example.com/feed.xml' } });
+    expect(nextBtn()).not.toBeDisabled();
   });
 
   it('holds Next on an unedited placeholder query', () => {
