@@ -702,6 +702,19 @@ describe('provider spend alarms', () => {
     expect(sectionText(jobs, 'Whose it is')).toBeUndefined();
   });
 
+  it('posts a Resolved line when the provider usage poller recovers', () => {
+    const recovered = formatAlarmSlackMessage(
+      {
+        ...sample,
+        AlarmName: 'bike4mind-production-provider-usage-poll-errors',
+        NewStateValue: 'OK',
+        OldStateValue: 'ALARM',
+      },
+      'production'
+    );
+    expect(recovered?.text).toBe(':white_check_mark: Resolved: The provider usage poller is failing');
+  });
+
   it('does not read an hourly sum as an hour-long breach', () => {
     const fields = fieldsOf(formatAlarmSlackMessage(hourlyOpenAi, 'production'));
     expect(fields).toContain('*Window*\nhour ending 19:08 UTC');

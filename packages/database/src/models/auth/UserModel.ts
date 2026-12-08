@@ -2474,6 +2474,7 @@ export const UserSchema = new Schema<IUserDocument, IUserModel>(
       default: undefined,
       select: false,
     },
+    activityCounterWriteFence: { type: Number, required: false, select: false, min: 0 },
     activityInsightsReportAdmissions: {
       type: [String],
       default: undefined,

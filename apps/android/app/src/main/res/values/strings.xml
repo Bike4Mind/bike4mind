@@ -32,9 +32,15 @@
     <string name="sessions_artifacts">Artifacts</string>
     <string name="sessions_new_chat">New chat</string>
     <string name="sessions_default_model">Default model: %1$s</string>
-    <string name="sessions_load_failed">Could not load chats</string>
+    <string name="sessions_load_failed">Couldn\'t load your chats</string>
+    <string name="sessions_load_failed_body">Check your connection and try again.</string>
+    <string name="sessions_load_failed_later_body">Something went wrong on our side. Try again in a moment.</string>
+    <string name="sessions_load_failed_rate_limited_body">Too many requests. Try again in a moment.</string>
     <string name="sessions_search_hint">Search chats</string>
     <string name="sessions_search_clear">Clear</string>
+    <string name="sessions_loading">Loading chats</string>
+    <string name="sessions_empty_title">No chats yet</string>
+    <string name="sessions_empty_body">Tap New chat to start a conversation.</string>
     <string name="sessions_no_matches">No chats match \"%1$s\"</string>
 
     <!-- Chat -->
@@ -47,6 +53,7 @@
     <string name="shortcut_quest_long">Start quest</string>
     <string name="chat_title">Chat</string>
     <string name="chat_title_new">New chat</string>
+    <string name="chat_pane_empty">Pick a chat, or start a new one.</string>
     <string name="chat_message_placeholder">Message</string>
     <string name="chat_send">Send</string>
     <string name="chat_refused">The message was refused (%1$s)</string>

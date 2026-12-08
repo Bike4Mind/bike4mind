@@ -54,6 +54,8 @@ export interface StartRequest {
   sandboxed?: boolean;
   /** The agent started it, so its exit is worth telling the conversation about. See `exited`. */
   wakeOnExit?: boolean;
+  /** A server meant to keep running: its exit is news, but the agent is not waiting for it to finish. */
+  longRunning?: boolean;
 }
 
 /**
@@ -101,6 +103,7 @@ interface Tracked {
   killTimer: NodeJS.Timeout | null;
   closed: Promise<void>;
   wakeOnExit: boolean;
+  longRunning: boolean;
   /** The model has already been shown this process as finished, so a notice would repeat it. */
   exitSeen: boolean;
 }
@@ -113,6 +116,8 @@ export interface BackgroundProcessEvents {
    * whoever stopped it already knows, and telling the model again would only cost a turn.
    */
   exited?(sessionId: string, processId: string): void;
+  /** The session's rows were removed without a status push, so a listing is stale. */
+  changed?(sessionId: string): void;
 }
 
 export class BackgroundProcessLimit extends Error {
@@ -186,7 +191,14 @@ export class BackgroundProcessRegistry {
       throw err instanceof Error ? spawnFailure(err, request.cwd, launch) : err;
     }
 
-    const tracked = this.track(info, child, child.pid ?? null, launch, request.wakeOnExit === true);
+    const tracked = this.track(
+      info,
+      child,
+      child.pid ?? null,
+      launch,
+      request.wakeOnExit === true,
+      request.longRunning === true
+    );
 
     // Never written to, only held open. Unref'd so an idle pipe cannot be the thing keeping
     // the app alive at quit.
@@ -219,7 +231,7 @@ export class BackgroundProcessRegistry {
     this.enforceLimits(request.sessionId);
 
     const info = this.newInfo(request.sessionId, request.command, request.cwd, request.startedAt);
-    const tracked = this.track(info, request.child, request.pgid, request.launch, request.wakeOnExit === true);
+    const tracked = this.track(info, request.child, request.pgid, request.launch, request.wakeOnExit === true, false);
 
     for (const chunk of request.captured ?? []) {
       if (chunk.text) tracked.buffer.push(chunk.stream, chunk.text);
@@ -250,7 +262,8 @@ export class BackgroundProcessRegistry {
     child: ChildProcess,
     pgid: number | null,
     launch: SandboxedCommand,
-    wakeOnExit: boolean
+    wakeOnExit: boolean,
+    longRunning: boolean
   ): Tracked {
     const tracked: Tracked = {
       info,
@@ -265,6 +278,7 @@ export class BackgroundProcessRegistry {
       killTimer: null,
       closed: Promise.resolve(),
       wakeOnExit,
+      longRunning,
       exitSeen: false,
     };
 
@@ -343,14 +357,15 @@ export class BackgroundProcessRegistry {
   /**
    * The session's running commands whose exit wakes it, labelled by the newest; undefined when none.
    * Only these keep an agent waiting: a dependency install or anything else the app started is not
-   * work the agent will come back for. See SessionActivity.backgroundChanged.
+   * work the agent will come back for, and neither is a long-running server such as an app launch. See SessionActivity.backgroundChanged.
    */
   wakingJobs(sessionId: string): SessionBackgroundJobs | undefined {
     let running = 0;
     let newest: BackgroundProcessInfo | undefined;
     for (const tracked of this.processes.values()) {
       const { info } = tracked;
-      if (info.sessionId !== sessionId || info.status !== 'running' || !tracked.wakeOnExit) continue;
+      if (info.sessionId !== sessionId || info.status !== 'running' || !tracked.wakeOnExit || tracked.longRunning)
+        continue;
       running += 1;
       if (!newest || info.startedAt >= newest.startedAt) newest = info;
     }
@@ -372,6 +387,23 @@ export class BackgroundProcessRegistry {
     tracked.modelCursor = slice.cursor;
     if (tracked.info.status !== 'running') tracked.exitSeen = true;
     return { info: { ...tracked.info }, text: slice.text, cursor: slice.cursor, missed: slice.missed };
+  }
+
+  /**
+   * Output since `from` for a panel, which keeps its own cursor: unlike `readForModel` it leaves
+   * the model's cursor and exit notice alone. No `from` reads the newest retained tail.
+   */
+  readForPanel(id: string, sessionId: string, from: number | undefined, maxChars: number): ReadResult | null {
+    const tracked = this.processes.get(id);
+    if (!tracked || tracked.info.sessionId !== sessionId) return null;
+
+    const slice = tracked.buffer.read(from ?? 0, maxChars);
+    return {
+      info: { ...tracked.info },
+      text: slice.text,
+      cursor: slice.cursor,
+      missed: from === undefined ? 0 : slice.missed,
+    };
   }
 
   /** bash_list has shown the model every finished process here, so none of them needs a notice. */
@@ -431,6 +463,7 @@ export class BackgroundProcessRegistry {
     }
     await Promise.all(owned.map(tracked => tracked.closed));
     for (const tracked of owned) this.processes.delete(tracked.info.id);
+    if (owned.length > 0) this.events.changed?.(sessionId);
   }
 
   /**

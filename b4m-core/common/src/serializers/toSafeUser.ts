@@ -73,6 +73,7 @@ export const USER_SECRET_FIELDS = [
   'accountDataExportLease',
   'accountFilePurge',
   'activityInsightsReportAdmissions',
+  'activityCounterWriteFence',
   // The provider-facing end-user id: admin lookup only, never client state.
   'providerEndUserId',
 ] as const;

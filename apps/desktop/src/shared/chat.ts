@@ -386,6 +386,12 @@ export interface ChatToolApproval {
   requestedAt?: string;
   /** ISO. */
   decidedAt: string;
+  /**
+   * For a shell script allowed part by part, which parts each cover settled: indices into its parts, in the
+   * order the approval log's `patterns` lists them. A part an allow rule covered is in `rule`, one "Allow in
+   * this chat" covered in `chat`, one the approval mode covered in `mode`.
+   */
+  coveredParts?: { rule: number[]; chat: number[]; mode: number[] };
 }
 
 /** Sum over a sub-loop's rounds: how many requests it made and where its time went. */
@@ -1973,7 +1979,8 @@ export interface ChatSessionStatusEvent {
   preparing?: SessionSetupStep;
   /**
    * Background commands the agent started that are still running and will wake it when they end.
-   * Absent when there are none. Independent of `status`: a 'done' session can still be waiting on them.
+   * Absent when there are none. A 'done' session can still be waiting on them, which holds an
+   * unread reply back from 'needs-action' until they end.
    */
   background?: SessionBackgroundJobs;
   /**

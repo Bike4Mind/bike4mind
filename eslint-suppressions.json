@@ -1567,11 +1567,6 @@
       "count": 1
     }
   },
-  "apps/client/pages/api/admin/published-artifacts/index.ts": {
-    "b4m/no-raw-entity-response": {
-      "count": 1
-    }
-  },
   "apps/client/pages/api/admin/rapid-reply/mappings/[id].ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 1
@@ -2424,7 +2419,7 @@
   },
   "apps/client/pages/api/organizations/[id]/__tests__/addUser.test.ts": {
     "@typescript-eslint/no-explicit-any": {
-      "count": 8
+      "count": 5
     }
   },
   "apps/client/pages/api/organizations/[id]/__tests__/admins.test.ts": {
@@ -2514,7 +2509,7 @@
   },
   "apps/client/pages/api/organizations/__tests__/index.test.ts": {
     "@typescript-eslint/no-explicit-any": {
-      "count": 11
+      "count": 9
     }
   },
   "apps/client/pages/api/organizations/__tests__/stats.test.ts": {
@@ -4839,10 +4834,7 @@
     }
   },
   "packages/server-utils/src/utils/analyticsLog.ts": {
-    "b4m/require-update-validators": { "count": 1 },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    }
+    "b4m/require-update-validators": { "count": 1 }
   },
   "packages/server-utils/src/utils/auditLog.ts": {
     "@typescript-eslint/no-explicit-any": {

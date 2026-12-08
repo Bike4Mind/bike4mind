@@ -245,7 +245,7 @@ export function defineAbilitiesFor(user: IUserDocument | undefined) {
       allow(Permission.delete, Prompt);
     }
   }
-  deny(['read', 'update'], User, ['activityInsightsReportAdmissions']);
+  deny(['read', 'update'], User, ['activityInsightsReportAdmissions', 'activityCounterWriteFence']);
   return build({
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- CASL framework requires any for dynamic constructor types
     detectSubjectType: item => item.constructor as ExtractSubjectType<any>,

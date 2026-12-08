@@ -172,7 +172,7 @@ function defineAbilitiesFor(user: IUserDocument | undefined) {
       allow(Permission.delete, Prompt);
     }
   }
-  deny(['read', 'update'], User, ['activityInsightsReportAdmissions']);
+  deny(['read', 'update'], User, ['activityInsightsReportAdmissions', 'activityCounterWriteFence']);
   return build({
     detectSubjectType: item => item.constructor as ExtractSubjectType<any>,
   });

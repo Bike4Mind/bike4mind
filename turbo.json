@@ -311,6 +311,35 @@
         "!../../packages/status-ui/.turbo/**"
       ]
     },
+    // The status site bundles the source-only @bike4mind/status-ui, so it lists it as an input like the client.
+    "@bike4mind/status-site#typecheck:tsc": {
+      "dependsOn": ["codegen", "^build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "../../packages/status-ui/**",
+        "!../../packages/status-ui/node_modules/**",
+        "!../../packages/status-ui/.turbo/**"
+      ]
+    },
+    "@bike4mind/status-site#typecheck": {
+      "dependsOn": ["codegen", "^build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "../../packages/status-ui/**",
+        "!../../packages/status-ui/node_modules/**",
+        "!../../packages/status-ui/.turbo/**"
+      ]
+    },
+    "@bike4mind/status-site#test": {
+      "dependsOn": ["^build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        ".turbo/test-context",
+        "../../packages/status-ui/**",
+        "!../../packages/status-ui/node_modules/**",
+        "!../../packages/status-ui/.turbo/**"
+      ]
+    },
     // Keyed on its own files plus the outside files its unit and integration suites read. Tests
     // that scan the whole repo are `*.repo.test.ts`, run uncached by `test:repo` (see
     // apps/client/vitest.config.mts), which is what keeps this package off WHOLE_REPO_TEST_PACKAGES.

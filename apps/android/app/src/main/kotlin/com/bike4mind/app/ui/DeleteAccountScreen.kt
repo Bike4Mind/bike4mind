@@ -87,7 +87,7 @@ fun DeleteAccountScreen(graph: AppGraph, onBack: () -> Unit) {
         },
     ) { padding ->
         Column(
-            modifier = Modifier.fillMaxSize().padding(padding).imePadding().verticalScroll(rememberScrollState()).padding(Spacing.m),
+            modifier = Modifier.fillMaxSize().padding(padding).imePadding().verticalScroll(rememberScrollState()).readableWidth().padding(Spacing.m),
             verticalArrangement = Arrangement.spacedBy(Spacing.m),
         ) {
             Text(stringResource(R.string.delete_what_happens), style = MaterialTheme.typography.titleMedium)

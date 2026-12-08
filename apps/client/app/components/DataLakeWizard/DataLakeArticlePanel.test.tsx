@@ -46,15 +46,18 @@ vi.mock('@client/app/components/Knowledge/MarkdownViewer', () => ({
     content,
     citedPassage,
     stripFrontmatter,
+    preserveLineBreaks,
   }: {
     content?: string;
     citedPassage?: string;
     stripFrontmatter?: boolean;
+    preserveLineBreaks?: boolean;
   }) => (
     <div
       data-testid="mock-markdown"
       data-cited-passage={citedPassage ?? ''}
       data-strip-frontmatter={String(Boolean(stripFrontmatter))}
+      data-preserve-line-breaks={String(Boolean(preserveLineBreaks))}
     >
       {content}
     </div>
@@ -343,5 +346,40 @@ describe('DataLakeArticlePanel cited passage passthrough', () => {
     );
 
     expect(screen.getByTestId('mock-markdown')).toHaveAttribute('data-cited-passage', '');
+  });
+});
+
+describe('DataLakeArticlePanel extracted text and lake-name chips', () => {
+  const renderPanel = (f: IFabFileDocument) =>
+    render(
+      <TestWrapper>
+        <DataLakeArticlePanel file={f} dataLakeId="lake1" lakeName="Vendor contracts" tagPrefix="vendor:" canManage />
+      </TestWrapper>
+    );
+
+  it('keeps line breaks for extracted text from a PDF', () => {
+    renderPanel(file({ fileName: 'Report.pdf', mimeType: 'application/pdf' }));
+
+    expect(screen.getByTestId('mock-markdown')).toHaveAttribute('data-preserve-line-breaks', 'true');
+  });
+
+  it('leaves a markdown source as plain markdown', () => {
+    renderPanel(file({ fileName: 'notes.md', mimeType: 'text/markdown' }));
+
+    expect(screen.getByTestId('mock-markdown')).toHaveAttribute('data-preserve-line-breaks', 'false');
+  });
+
+  it('shows the lake name where a chip carries the lake prefix', () => {
+    renderPanel(
+      file({
+        tags: [
+          { name: 'vendor', strength: 1 },
+          { name: 'vendor:agreements', strength: 1 },
+        ] as IFabFileDocument['tags'],
+      })
+    );
+
+    expect(screen.getByText('Vendor contracts')).toBeInTheDocument();
+    expect(screen.getByText('Vendor contracts / agreements')).toBeInTheDocument();
   });
 });

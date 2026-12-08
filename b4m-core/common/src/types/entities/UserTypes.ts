@@ -610,6 +610,8 @@ export interface IUser extends ICreditHolder {
   /** `jobId` names the export job holding it; leases taken before it was recorded have none. */
   accountDataExportLease?: { id: string; jobId?: string; expiresAt: Date };
   activityInsightsReportAdmissions?: string[];
+  /** Private monotonic write fence serializing analytics with account erasure; never returned by ordinary reads. */
+  activityCounterWriteFence?: number;
   /**
    * Marks a non-human system account (e.g., the Overwatch ingest user).
    * All auth surfaces must call requireNonSystemUser() - system accounts cannot log in.

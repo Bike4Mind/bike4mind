@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import {
   deriveTagPrefixFromLakeName,
+  isCadenceAllowedForSource,
   isReservedTagPrefix,
   MAX_TAG_PREFIX_SUFFIX_ATTEMPTS,
   withTagPrefixSuffix,
@@ -10,6 +11,7 @@ import type {
   DataLakeStatus,
   ResearchPresetId,
   ResearchScheduleCadence,
+  ResearchSource,
   ResearchUnlistedSources,
   TaxonomyStatus,
 } from '@bike4mind/common';
@@ -123,6 +125,8 @@ export interface UploadProgress {
 /** What a topic create will set up, seeded from a template and editable before create. */
 export interface TopicDraft {
   templateId: LakeTopicTemplateId | null;
+  source: ResearchSource;
+  feedUrl: string;
   query: string;
   trustedDomains: string[];
   reviewDomains: string[];
@@ -178,6 +182,8 @@ const DEFAULT_CONFIG: DataLakeFormValues = {
 
 const DEFAULT_TOPIC: TopicDraft = {
   templateId: null,
+  source: 'search',
+  feedUrl: '',
   query: '',
   trustedDomains: [],
   reviewDomains: [],
@@ -564,7 +570,12 @@ export const useDataLakeWizardStore = create<DataLakeWizardStore>((set, get) => 
       };
     }),
 
-  setTopic: topic => set(state => ({ topic: { ...state.topic, ...topic } })),
+  setTopic: topic =>
+    set(state => {
+      const merged = { ...state.topic, ...topic };
+      if (!isCadenceAllowedForSource(merged.source, merged.cadence)) merged.cadence = 'every_6_hours';
+      return { topic: merged };
+    }),
 
   updateTopicProgress: progress => set(state => ({ topicProgress: { ...state.topicProgress, ...progress } })),
 

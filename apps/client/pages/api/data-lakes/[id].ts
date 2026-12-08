@@ -9,15 +9,11 @@ import { dataLakeService } from '@bike4mind/services';
 import {
   withTransaction,
   dataLakeRepository,
-  dataLakeBatchRepository,
   dataLakeAccessGrantRepository,
   fabFileRepository,
-  fabFileChunkRepository,
   adminSettingsRepository,
   dataLakeProposalRepository,
 } from '@bike4mind/database';
-import { FabFileChunkSearchIndex } from '@bike4mind/fab-pipeline';
-import { selfHostOpenSearchEnabled } from '@bike4mind/db-core';
 import {
   UpdateDataLakeRequestInput,
   dataLakeResponseSchema,
@@ -27,32 +23,18 @@ import { BadRequestError } from '@bike4mind/utils';
 import { Logger } from '@bike4mind/observability';
 import { Request } from 'express';
 import { toAccessContext } from '@bike4mind/server-utils/dataLakes/toAccessContext';
+import { buildArchiveLakeAdapters } from '@bike4mind/server-utils/dataLakes/archiveLakeAdapters';
 import { lakeConfigAuditDb } from '@bike4mind/server-utils/dataLakes/lakeConfigAuditDb';
 import { respond } from '@server/utils/respond';
 import { resolveLakeAccessReasonCaller } from '@server/dataLakes/resolveLakeAccessReasonCaller';
 import { lakeConfigAuditPrincipal } from '@server/dataLakes/lakeConfigAuditPrincipal';
 import { isSessionActivatablePromptId } from '@bike4mind/server-utils/utils/sessionActivatablePrompts';
-import { disableDriveConnectionForLake } from '@bike4mind/server-utils/integrations/google/drive/common';
-import { disableGitHubConnectionForLake } from '@bike4mind/server-utils/integrations/github/dataLake/githubLakeConnection';
 
 // The canonical single READ gate observes the read-time grant cutover (#1673): its assertLakeAccess
 // call is wired with the settings repo + a logger, so a persisted reader grant resolves into the
 // read decision while EnforceLakeReadGrants is on, and is emitted as a [lakeReadGrantCutover] diff
 // line if an operator turns the setting back off (report-only).
 const readGateLogger = new Logger({ metadata: { handler: 'dataLakeReadGate' } });
-
-/**
- * Undefined everywhere except self-host OpenSearch (see ports.ts) - Atlas's vector index lives
- * on the FabFileChunk collection itself, so removing chunks there already removes it; only a
- * genuinely separate store needs this port wired.
- */
-const retrievalIndex = () =>
-  selfHostOpenSearchEnabled()
-    ? dataLakeService.openSearchRetrievalIndex({
-        db: { fabFileChunks: fabFileChunkRepository },
-        searchIndex: FabFileChunkSearchIndex,
-      })
-    : undefined;
 
 const handler = baseApi({ requiredScopes: DATA_LAKE_READ_SCOPES })
   .use(requireFeatureEnabled('EnableDataLakes'))
@@ -179,27 +161,7 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_READ_SCOPES })
     dataLakeService.assertLakeWritable(lake);
 
     const actor = { ...ctx, auditPrincipal: lakeConfigAuditPrincipal(req.user!, req.apiKeyInfo) };
-    const archived = await dataLakeService.archiveDataLake(actor, lake.id, {
-      db: {
-        dataLakes: dataLakeRepository,
-        dataLakeAccessGrants: dataLakeAccessGrantRepository,
-        batches: dataLakeBatchRepository,
-        fabFiles: fabFileRepository,
-        fabFileChunks: fabFileChunkRepository,
-        ...lakeConfigAuditDb,
-      },
-      // The SECOND archive door (the lifecycle route is the other) - both ports below have to be
-      // wired here too, or archiving through this door leaves the hourly re-sync poll enqueueing
-      // ingest for a lake nobody can see, and its chunks still retrievable. See ports.ts.
-      retrievalIndex: retrievalIndex(),
-      disableDriveConnection: async ({ dataLakeId }) => {
-        await disableDriveConnectionForLake(dataLakeId);
-      },
-      disableGitHubConnection: async ({ dataLakeId }) => {
-        await disableGitHubConnectionForLake(dataLakeId);
-      },
-      logger: req.logger,
-    });
+    const archived = await dataLakeService.archiveDataLake(actor, lake.id, buildArchiveLakeAdapters(req.logger));
 
     return respond(res, dataLakeResponseSchema, archived);
   });

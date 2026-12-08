@@ -27,7 +27,13 @@ import type { StatusMetricDatum, StatusMetricSink } from './metrics';
 import { createMongoPublisher } from './publish/mongoPublisher';
 import { createS3Publisher } from './publish/s3Publisher';
 import { createMongoSyncState } from './publish/s3SyncState';
-import { PublishDeadlineError, type PublishBatch, type PublishContext, type StatusPublisher } from './publish/types';
+import {
+  isFeedKind,
+  PublishDeadlineError,
+  type PublishBatch,
+  type PublishContext,
+  type StatusPublisher,
+} from './publish/types';
 import type { CollectedStatusDefinitions, ProbeResult, StatusComponentDefinition, StatusProbe } from './registry';
 import { needsFullRun } from './snapshot';
 import { runStatusTick, type TickDeps, type TickInput } from './tick';
@@ -348,6 +354,8 @@ describe('publishing', () => {
     const readBeforeTheOtherWrite = () =>
       vi.spyOn(StatusSnapshot, 'find').mockReturnValueOnce({ select: () => ({ lean: async () => [] }) } as never);
     const storedSeqs = async () => (await StatusSnapshot.find().select('seq').lean()).map(doc => doc.seq);
+    // The Mongo store leaves the feeds out: the app route builds them from the stored files.
+    const storedFiles = (batch: PublishBatch) => batch.files.filter(file => !isFeedKind(file.kind));
 
     it('keeps the higher sequence when the lower one inserted first', async () => {
       const batch = await firstBatch();
@@ -357,8 +365,8 @@ describe('publishing', () => {
       const outcome = await createMongoPublisher().publish(batch, contextFor(2));
       read.mockRestore();
 
-      expect(outcome).toMatchObject({ written: batch.files.length, skipped: 0 });
-      expect(await storedSeqs()).toEqual(batch.files.map(() => 2));
+      expect(outcome).toMatchObject({ written: storedFiles(batch).length, skipped: 0 });
+      expect(await storedSeqs()).toEqual(storedFiles(batch).map(() => 2));
     });
 
     it('leaves the higher sequence in place when the lower one arrives late', async () => {
@@ -369,8 +377,8 @@ describe('publishing', () => {
       const outcome = await createMongoPublisher().publish(batch, contextFor(1));
       read.mockRestore();
 
-      expect(outcome).toMatchObject({ written: 0, skipped: batch.files.length });
-      expect(await storedSeqs()).toEqual(batch.files.map(() => 2));
+      expect(outcome).toMatchObject({ written: 0, skipped: storedFiles(batch).length });
+      expect(await storedSeqs()).toEqual(storedFiles(batch).map(() => 2));
     });
 
     it('settles on the higher sequence when two first writes run at once', async () => {
@@ -385,7 +393,7 @@ describe('publishing', () => {
         await StatusSnapshot.collection.dropIndex('key_1');
       }
 
-      expect(await storedSeqs()).toEqual(batch.files.map(() => 2));
+      expect(await storedSeqs()).toEqual(storedFiles(batch).map(() => 2));
     });
 
     it('stops before writing once its deadline has passed', async () => {
@@ -824,6 +832,8 @@ describe('publish cadence', () => {
       'incidents/abcdefghij.json',
       'archive/2026.json',
       'incidents.json',
+      'feed.atom',
+      'feed.rss',
       'uptime.json',
       'summary.json',
       'status.json',
@@ -843,7 +853,14 @@ describe('publish cadence', () => {
     await run({}, publishDeps);
 
     expect(keysOf(batches[1])).toEqual(['summary.json', 'status.json']);
-    expect(keysOf(batches[2])).toEqual(['incidents.json', 'uptime.json', 'summary.json', 'status.json']);
+    expect(keysOf(batches[2])).toEqual([
+      'incidents.json',
+      'feed.atom',
+      'feed.rss',
+      'uptime.json',
+      'summary.json',
+      'status.json',
+    ]);
     expect((await storedFile('incidents.json'))?.generatedAt).toBe(iso(now));
     expect((await storedFile('incidents.json'))?.incidents).toHaveLength(1);
   });
@@ -910,7 +927,14 @@ describe('publish cadence', () => {
     });
 
     expect(result).toEqual({ published: true });
-    expect(keysOf(batches[0])).toEqual(['incidents.json', 'uptime.json', 'summary.json', 'status.json']);
+    expect(keysOf(batches[0])).toEqual([
+      'incidents.json',
+      'feed.atom',
+      'feed.rss',
+      'uptime.json',
+      'summary.json',
+      'status.json',
+    ]);
   });
 });
 

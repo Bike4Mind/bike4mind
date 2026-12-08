@@ -11,12 +11,15 @@ import { Logger } from '@bike4mind/observability';
 
 const incrementUserCounter = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 const organizationAudit = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
+const user = vi.hoisted(() => ({ updateOne: vi.fn().mockResolvedValue({ matchedCount: 1 }) }));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ User: user }));
 vi.mock('./organizationAudit', () => ({ recordOrganizationAuditEventSafe: organizationAudit }));
 vi.mock('@bike4mind/services/countersService/incrementUserCounter', () => ({ incrementUserCounter }));
 vi.mock('@bike4mind/database', () => ({
   mongoose: {},
   Ability: class {},
-  User: {},
+  User: user,
+  withTransaction: async (callback: (session: object) => Promise<unknown>) => callback({}),
   UserActivityCounter: {},
   CounterLog: {},
 }));

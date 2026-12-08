@@ -169,6 +169,7 @@ describe('lockFile', () => {
     await expect(stat(`${path}.lock.takeover`)).rejects.toThrow();
   });
 
+  // 300 trials make the orphaned-guard race fail outright (about 1s idle); the long budget is for a loaded machine.
   it('gives a stale lock behind a stale guard to exactly one of many contenders', async () => {
     for (let trial = 0; trial < 300; trial++) {
       const path = target();
@@ -185,7 +186,7 @@ describe('lockFile', () => {
       await (won[0] as PromiseFulfilledResult<Awaited<ReturnType<typeof lockFile>>>).value.release();
       await expect(stat(`${path}.lock.takeover`)).rejects.toThrow();
     }
-  });
+  }, 120_000);
 
   it('takes over with a guard that is never empty and leaves no draft behind', async () => {
     const path = join(await mkdtemp(join(dir, 'guard-')), 'model.gguf');

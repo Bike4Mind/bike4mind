@@ -1057,6 +1057,44 @@ async function actualCounterReport() {
 }
 
 describe('real counter provenance and OpenAI response identity', () => {
+  it('recomputes an erased zero-call fallback from current anonymous counters without restoring old text', async () => {
+    const { alice, bob } = await actualCounterReport();
+    await CounterLog.insertMany([
+      { ...counterReportRow(alice, 'Person activity', '2026-12-02T12:00:00Z'), userName: 'erased-person-private-name' },
+      { ...counterReportRow(bob, 'Person activity', '2026-12-02T12:00:00Z'), userName: 'remaining-person-name' },
+    ]);
+    h.formatDaily.mockImplementation((_brand, report) => JSON.stringify(report));
+    h.model.mockRejectedValue(new Error('no model configured'));
+    await run();
+    const original = await activityInsightsReportRepository.read(key());
+    expect(original?.result?.message).toContain('alice@example.test');
+    expect(h.provider).not.toHaveBeenCalled();
+    expect(await PlatformAttempt.countDocuments()).toBe(0);
+
+    await User.collection.updateOne(
+      { _id: new mongoose.Types.ObjectId(alice) },
+      { $set: { 'deletion.purgeStartedAt': new Date() } }
+    );
+    await purgeActivityReportAdmissions(alice);
+    await new SubjectErasureExecutor(accountDataSubject({ id: alice }), async () => {}, {
+      CounterLog: infraHolders.CounterLog,
+      ActivityInsightsReport: infraHolders.ActivityInsightsReport,
+    }).run();
+    expect(await activityInsightsReportRepository.read(key())).toBeNull();
+    await run();
+
+    const recomputed = await activityInsightsReportRepository.read(key());
+    expect(recomputed).toMatchObject({ state: 'completed', subjectIds: [bob] });
+    expect(recomputed?.result?.message).not.toContain('alice@example.test');
+    expect(recomputed?.result?.message).not.toContain(alice);
+    expect(recomputed?.result?.message).toContain('bob@example.test');
+    expect(recomputed?.result?.message).not.toBe(original?.result?.message);
+    expect(h.report).toHaveBeenCalledTimes(2);
+    expect(h.slack).toHaveBeenCalledTimes(2);
+    expect(h.provider).not.toHaveBeenCalled();
+    expect(await UsageEvent.countDocuments()).toBe(0);
+  });
+
   it('reports daily service counters without admitting service principals or the deleted placeholder', async () => {
     const { alice } = await actualCounterReport();
     await CounterLog.insertMany([

@@ -123,7 +123,7 @@ internal fun ArtifactBody(detail: ArtifactDetail, openFullVersion: () -> Unit, o
             Text(
                 text = content,
                 style = if (presentation == ArtifactPresentation.TEXT) MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace) else MaterialTheme.typography.bodyLarge,
-                modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Spacing.m).testTag("artifact-detail-text"),
+                modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).readableWidth().padding(Spacing.m).testTag("artifact-detail-text"),
             )
         }
         ArtifactPresentation.FULL_VERSION_ONLY -> Unit

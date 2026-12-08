@@ -170,17 +170,23 @@ public final class ChatViewModel {
     guard let pendingActions else { return }
     let target = PendingActionTarget(questID: questID, pendingActionTs: action.timestampMillis)
     guard approvalStates[target]?.offersDecision ?? true else { return }
-    approvalStates[target] = .submitting(decision)
+    setApprovalState(.submitting(decision), for: target)
     do {
       let result = try await pendingActions.respond(to: target, decision: decision)
-      approvalStates[target] = .answered(result)
+      setApprovalState(.answered(result), for: target)
       await refresh()
     } catch let failure as PendingActionFailure {
-      approvalStates[target] = .failed(failure)
+      setApprovalState(.failed(failure), for: target)
       if !failure.isRetryable { await refresh() }
     } catch {
-      approvalStates[target] = .failed(.api(.malformedResponse))
+      setApprovalState(.failed(.api(.malformedResponse)), for: target)
     }
+  }
+
+  private func setApprovalState(_ state: ApprovalCardState, for target: PendingActionTarget) {
+    let old = approvalStates[target]
+    approvalStates[target] = state
+    play(Haptic.approval(from: old, to: state))
   }
 
   // MARK: - Sending
@@ -202,6 +208,7 @@ public final class ChatViewModel {
       let prompt = liveTurns[index].prompt
     else { return }
     sendFailures[questID] = nil
+    play(.tap)
     liveTurns[index] = liveTurns[index].updating(status: .pending)
     await submit(prompt, localID: questID)
   }
@@ -464,7 +471,7 @@ public final class ChatViewModel {
     liveTurns.removeAll { finished.contains($0.id) || (settled.contains($0.id) && ($0.status?.isTerminal ?? true)) }
   }
 
-  private func play(_ haptic: ChatHaptic?) {
+  private func play(_ haptic: Haptic?) {
     guard let haptic else { return }
     hapticSequence += 1
     hapticTrigger = HapticTrigger(haptic: haptic, sequence: hapticSequence)

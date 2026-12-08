@@ -42,6 +42,7 @@ import {
 import { ADMIN_REGION_GAP } from './shared/adminStyles';
 import { ComponentOverrideDialog, type ComponentDialogMode } from './StatusPage/ComponentDialogs';
 import { DatabaseView } from './StatusPage/DatabaseView';
+import { EcosystemView } from './StatusPage/EcosystemView';
 import { OpsSignalsView } from './StatusPage/OpsSignalsView';
 import { CreateIncidentDialog, IncidentActionDialog, type IncidentDialogMode } from './StatusPage/IncidentDialogs';
 import {
@@ -110,11 +111,12 @@ const publishNotice = (outcome: PublishOutcome, done: string): string =>
     ? `${done} Saved, but the public page did not update (${outcome.error === 'busy' ? 'another publish was running' : 'the publish failed'}). Use Publish now.`
     : done;
 
-type TabView = 'page' | 'ops' | 'database';
+type TabView = 'page' | 'ops' | 'ecosystem' | 'database';
 
 const TAB_VIEWS = [
   { value: 'page', label: 'Incidents and components' },
   { value: 'ops', label: 'Ops signals' },
+  { value: 'ecosystem', label: 'Ecosystem' },
 ] as const;
 
 // Mirrors the database route: it needs settings:manage on top of reading the status page.
@@ -378,6 +380,8 @@ export default function StatusPageTab() {
       />
       {tabView === 'ops' ? (
         <OpsSignalsView />
+      ) : tabView === 'ecosystem' ? (
+        <EcosystemView />
       ) : tabView === 'database' && !databaseMissing ? (
         <DatabaseView />
       ) : (
