@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/status-kit",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Health checks, aggregation and a two-tier status endpoint for products on the Bike4Mind status page",
   "publishConfig": {
     "access": "restricted"

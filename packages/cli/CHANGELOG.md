@@ -1,5 +1,15 @@
 # @bike4mind/cli
 
+## 5.4.0
+
+### Minor Changes
+
+- [#9694](https://github.com/Bike4Mind/bike4mind/pull/9694) [`dd4ad79`](https://github.com/Bike4Mind/bike4mind/commit/dd4ad7910e056f5ffe6b115c5a745e0375ea4935) Thanks [@ken-b4m](https://github.com/ken-b4m)! - add sub-daily research schedules with a web search floor and split run caps
+
+### Patch Changes
+
+- [#9670](https://github.com/Bike4Mind/bike4mind/pull/9670) [`69bc306`](https://github.com/Bike4Mind/bike4mind/commit/69bc306ab1f01cadd9f3b4b6833fbe0841082cb2) Thanks [@maconard](https://github.com/maconard)! - raise overrides past open Dependabot advisories
+
 ## 5.3.0
 
 ### Minor Changes
