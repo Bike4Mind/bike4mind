@@ -94,27 +94,6 @@ type DuplicateTurn = 'in-flight' | 'video-started';
  */
 type RecentQuests = Awaited<ReturnType<typeof questRepository.findAllBySessionIdAndGreaterThanOrEqualToTimestamp>>;
 
-interface TurnReads {
-  recent: Promise<RecentQuests>;
-  storedUser: Promise<Awaited<ReturnType<typeof userRepository.findById>>>;
-}
-
-function startTurnReads(sessionCtx: VoiceSessionContext): TurnReads {
-  const reads: TurnReads = {
-    recent: Promise.resolve(
-      questRepository.findAllBySessionIdAndGreaterThanOrEqualToTimestamp(
-        sessionCtx.sessionId,
-        new Date(Date.now() - DUPLICATE_LOOKBACK_MS)
-      )
-    ),
-    storedUser: Promise.resolve(userRepository.findById(sessionCtx.userId)),
-  };
-  // A turn refused on its hold never awaits them.
-  reads.recent.catch(() => {});
-  reads.storedUser.catch(() => {});
-  return reads;
-}
-
 function findDuplicateTurn(recent: RecentQuests, message: string): DuplicateTurn | null {
   const sameTurn = recent.filter(q => q.prompt === message);
   if (sameTurn.some(q => q.status === 'running')) return 'in-flight';
@@ -166,10 +145,9 @@ async function runFullPipeline(
   // ElevenLabs system tools (end_call, ...) the model may call; passed through to
   // the pipeline so it offers them to the model and we can echo the calls back.
   clientTools: Record<string, ToolDefinition>,
-  onStage: (stage: TurnStage) => void,
-  storedUserRead: TurnReads['storedUser']
+  onStage: (stage: TurnStage) => void
 ): Promise<string> {
-  const storedUser = await storedUserRead;
+  const storedUser = await userRepository.findById(sessionCtx.userId);
   if (!storedUser) throw new Error(`Voice v2: user not found for id ${sessionCtx.userId}`);
   onStage('userLoaded');
   const user = sessionCtx.adminRoleWithheld ? withholdAdminRole(storedUser) : storedUser;
@@ -368,12 +346,9 @@ export async function handleVoiceLlmProxyTurn({ body: rawBody, res, logger, requ
   // them would otherwise serve turns the reserve does not cover.
   const holdStartedAt = sessionCtx.voiceHoldStartedAt ? new Date(sessionCtx.voiceHoldStartedAt) : null;
   const now = new Date();
-  const holdInWindow = holdStartedAt !== null && now.getTime() <= voiceSessionTokenExpiresAtMs(holdStartedAt);
-  const message = currentTurnUserMessage(body.messages);
-  // Read-only and independent of the hold, so they overlap its write; a closed hold discards them.
-  const reads = holdInWindow && message ? startTurnReads(sessionCtx) : undefined;
   const holdOpen =
-    holdInWindow &&
+    holdStartedAt !== null &&
+    now.getTime() <= voiceSessionTokenExpiresAtMs(holdStartedAt) &&
     (await sessionRepository.recordVoiceActivity(sessionCtx.sessionId, now, holdStartedAt).catch((err: unknown) => {
       logger.warn({ err }, '[voice-v2/llm-proxy] failed to record voice activity');
       return false;
@@ -394,7 +369,8 @@ export async function handleVoiceLlmProxyTurn({ body: rawBody, res, logger, requ
   // Early bail: no fresh user input this turn (silence / "..." marker). Speak a
   // static re-engagement line so the agent checks the user is still there -
   // no ChatCompletionProcess run, no quest created.
-  if (!message || !reads) {
+  const message = currentTurnUserMessage(body.messages);
+  if (!message) {
     writeStaticCompletion(res, model, '');
     return;
   }
@@ -403,7 +379,10 @@ export async function handleVoiceLlmProxyTurn({ body: rawBody, res, logger, requ
   // Close the stream with no spoken content; the original turn's stream speaks.
   // If that turn already started a video job the original stream may be gone, so
   // say so instead of staying silent - and never start a second billed job.
-  const recent = await reads.recent;
+  const recent = await questRepository.findAllBySessionIdAndGreaterThanOrEqualToTimestamp(
+    sessionCtx.sessionId,
+    new Date(Date.now() - DUPLICATE_LOOKBACK_MS)
+  );
   const duplicate = findDuplicateTurn(recent, message);
   timer.mark('dedupChecked');
   if (duplicate) {
@@ -489,8 +468,7 @@ export async function handleVoiceLlmProxyTurn({ body: rawBody, res, logger, requ
         questId = id;
       },
       clientTools,
-      timer.mark,
-      reads.storedUser
+      timer.mark
     );
     if (!res.writableEnded) {
       // Call ElevenLabs system tools (e.g end_call)

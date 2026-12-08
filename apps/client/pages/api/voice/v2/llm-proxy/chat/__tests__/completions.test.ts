@@ -28,7 +28,6 @@ const {
   mockSseChunk,
   mockMarkStopped,
   mockDeleteSessionMessage,
-  mockCurrentTurnUserMessage,
   processState,
 } = vi.hoisted(() => ({
   mockVerifyVoiceSessionToken: vi.fn(),
@@ -44,7 +43,6 @@ const {
   mockSseChunk: vi.fn(),
   mockMarkStopped: vi.fn(),
   mockDeleteSessionMessage: vi.fn(),
-  mockCurrentTurnUserMessage: vi.fn(),
   processState: {
     terminalError: undefined as Error | undefined,
     options: undefined as unknown,
@@ -142,7 +140,7 @@ vi.mock('@bike4mind/services/llm', () => ({
 
 vi.mock('@bike4mind/voice', () => ({
   buildClientToolPassthrough: () => ({}),
-  currentTurnUserMessage: (...args: unknown[]) => mockCurrentTurnUserMessage(...args),
+  currentTurnUserMessage: () => 'hello there',
   diffAccumulated: (sent: string, visible: string) => visible.slice(sent.length),
   extractSystemPrompt: () => '',
   scheduleInitialBuffer: (emit: (phrase: string) => void) => {
@@ -200,7 +198,6 @@ function primeSuccessfulTurn() {
     authOrigin: 'session',
     voiceHoldStartedAt: recentHold(),
   });
-  mockCurrentTurnUserMessage.mockReturnValue('hello there');
   mockFindDuplicateQuests.mockResolvedValue([]);
   mockMarkStopped.mockResolvedValue(undefined);
   mockDeleteSessionMessage.mockResolvedValue(undefined);
@@ -749,44 +746,6 @@ describe('POST /api/voice/v2/llm-proxy/chat/completions - voice activity', () =>
       reasoningModelId: 'test-model',
       voiceHoldStartedAt: new Date(Date.now() - (VOICE_SESSION_TOKEN_TTL_SECONDS + 1) * 1000).toISOString(),
     });
-    const status = vi.fn(() => ({ json: vi.fn() }));
-
-    await handler(makeReq() as never, { ...makeRes(), status } as never);
-
-    expect402(status);
-    expect(mockFindDuplicateQuests).not.toHaveBeenCalled();
-    expect(mockUserFindById).not.toHaveBeenCalled();
-  });
-
-  it('reads nothing for a silent turn, which only keeps the hold alive', async () => {
-    mockCurrentTurnUserMessage.mockReturnValue(null);
-
-    await handler(makeReq() as never, makeRes() as never);
-
-    expect(mockRecordVoiceActivity).toHaveBeenCalled();
-    expect(mockWriteStaticCompletion).toHaveBeenCalled();
-    expect(mockFindDuplicateQuests).not.toHaveBeenCalled();
-    expect(mockUserFindById).not.toHaveBeenCalled();
-  });
-
-  it('reads the recent turns and the user while the hold write is still in flight', async () => {
-    let openHold!: (open: boolean) => void;
-    mockRecordVoiceActivity.mockReturnValue(new Promise<boolean>(resolve => (openHold = resolve)));
-
-    const turn = handler(makeReq() as never, makeRes() as never);
-    await vi.waitFor(() => expect(mockRecordVoiceActivity).toHaveBeenCalled());
-
-    expect(mockFindDuplicateQuests).toHaveBeenCalled();
-    expect(mockUserFindById).toHaveBeenCalledWith('user-1');
-    openHold(true);
-    await turn;
-    expect(mockProcess).toHaveBeenCalled();
-  });
-
-  it('refuses a closed hold even when the reads it overlapped failed', async () => {
-    mockRecordVoiceActivity.mockResolvedValue(false);
-    mockFindDuplicateQuests.mockRejectedValue(new Error('db blip'));
-    mockUserFindById.mockRejectedValue(new Error('db blip'));
     const status = vi.fn(() => ({ json: vi.fn() }));
 
     await handler(makeReq() as never, { ...makeRes(), status } as never);
