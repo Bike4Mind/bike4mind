@@ -423,9 +423,6 @@ export interface RapidReplyResultRecord {
 
 export type LlmMilestone = 'modelRequested' | 'firstModelChunk';
 
-/** Per-user lookups a caller may serve from its own cache across turns (see `reuseLookup`). */
-export type ReusableLookup = 'llmApiKeys' | 'toolAvailability' | 'dataLakeAccess';
-
 export interface IChatCompletionServiceOptions {
   db: DatabaseAdapters & GetEffectiveApiKeyAdapters['db'];
   storage: BaseStorage;
@@ -583,14 +580,6 @@ export interface IChatCompletionServiceOptions {
    * text, reasoning or tool call. A retry or fallback hop reports again; callers timing a turn keep the first.
    */
   onLlmMilestone?: (milestone: LlmMilestone) => void;
-  /**
-   * Optional: serve these lookups from the caller's cache; call `load()` for a fresh read. The caller
-   * owns staleness: a reused key table outlives a key's expiry or removal until the caller reloads it.
-   * Lake access here shapes tool offers, attachment handling and retrieval telemetry; the knowledge
-   * tool re-resolves access when it runs. `reusable(value)` is false for a value standing in for a
-   * failed read: serve it to this turn, never keep it.
-   */
-  reuseLookup?: <T>(name: ReusableLookup, load: () => Promise<T>, reusable?: (value: T) => boolean) => Promise<T>;
   /**
    * Optional callback fired BEFORE a tool's `toolFn` runs, with a short
    * pre-resolved preamble string ("Searching the web..."). The Voice v2 proxy uses

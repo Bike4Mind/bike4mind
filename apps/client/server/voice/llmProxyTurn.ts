@@ -43,7 +43,6 @@ import { verifyVoiceSessionToken, type VoiceSessionContext } from '@server/voice
 import { voiceSessionTokenExpiresAtMs } from '@bike4mind/server-utils/voice/voiceSessionLimits';
 import { createTurnTimer, spokenUserTurns, type TurnStage } from '@server/voice/turnTimings';
 import { supersededTurnIds } from '@server/voice/supersededTurns';
-import { callLookups, type ReuseLookup } from '@server/voice/callLookups';
 
 // Built-in tools enabled for voice turns. Curated to ones that execute INLINE
 // (no SQS/Lambda dispatch): web search, knowledge-base RAG, datetime,
@@ -168,7 +167,6 @@ async function runFullPipeline(
   // the pipeline so it offers them to the model and we can echo the calls back.
   clientTools: Record<string, ToolDefinition>,
   onStage: (stage: TurnStage) => void,
-  reuseLookup: ReuseLookup,
   storedUserRead: TurnReads['storedUser']
 ): Promise<string> {
   const storedUser = await storedUserRead;
@@ -201,7 +199,6 @@ async function runFullPipeline(
     // Forward streamed reply updates to the SSE writer in the handler.
     onReplyStream,
     onLlmMilestone: onStage,
-    reuseLookup,
     // No-op: we run process() inline in this request handler, so we deliberately
     // do NOT dispatch out-of-process (to the ChatCompletion service). invoke() requires
     // a callback (it throws if missing) but we want zero out-of-process work - the
@@ -469,7 +466,6 @@ export async function handleVoiceLlmProxyTurn({ body: rawBody, res, logger, requ
   // doesn't keep running tools / burning tokens with no consumer. The pipeline's
   // cancellation watcher aborts the underlying request when the quest goes 'stopped'.
   let questId: string | null = null;
-  const lookupsLoaded: string[] = [];
   let settled = false;
   let outcome: 'ok' | 'aborted' | 'error' = 'ok';
   res.on('close', () => {
@@ -494,8 +490,6 @@ export async function handleVoiceLlmProxyTurn({ body: rawBody, res, logger, requ
       },
       clientTools,
       timer.mark,
-      // Keyed by the token: one per call, and it carries every claim these lookups depend on.
-      callLookups.forCall(rawToken, name => lookupsLoaded.push(name)),
       reads.storedUser
     );
     if (!res.writableEnded) {
@@ -596,8 +590,6 @@ export async function handleVoiceLlmProxyTurn({ body: rawBody, res, logger, requ
         semaphoreWaitMs: usage?.semaphoreWaitMs,
         retries: usage?.retries,
         toolCalls: usage?.toolCalls,
-        // Per-call cache misses on this task; the turns of a call spread over the service's tasks.
-        lookupsLoaded,
         timings: timer.timings(),
       },
       '[voice-v2/llm-proxy] turn timings'

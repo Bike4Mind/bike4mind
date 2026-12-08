@@ -23,7 +23,6 @@ vi.mock('../apiKeyService', () => ({
 
 import {
   resolveToolAvailability,
-  isDegradedToolAvailability,
   isToolOfferable,
   isLocalImageBackendAvailable,
   isLocalEmbedderAvailable,
@@ -231,20 +230,6 @@ describe('resolveToolAvailability - per-lookup failure isolation', () => {
     getEffectiveApiKey.mockRejectedValue(new Error('down'));
 
     await expect(resolveToolAvailability('user-1', { db })).resolves.toBeTypeOf('object');
-  });
-
-  it('marks a result built over a failed lookup as degraded, and a clean one as not', async () => {
-    const clean = await resolveToolAvailability('user-1', { db }, { onLookupError: 'unavailable' });
-    getOpenWeatherKey.mockRejectedValue(new Error('boom'));
-    const partial = await resolveToolAvailability('user-1', { db }, { onLookupError: 'unavailable' });
-    resolveWebSearchProvider.mockImplementation(() => {
-      throw new Error('sync boom');
-    });
-    const failClosed = await resolveToolAvailability('user-1', { db }, { onLookupError: 'unavailable' });
-
-    expect(isDegradedToolAvailability(clean)).toBe(false);
-    expect(isDegradedToolAvailability(partial)).toBe(true);
-    expect(isDegradedToolAvailability(failClosed)).toBe(true);
   });
 
   it('outer-catch safety net honors onLookupError instead of always failing open', async () => {

@@ -80,28 +80,6 @@ describe('ChatCompletionInvoke.invoke - session access', () => {
       invokeLambda: vi.fn(),
     } as any);
 
-  it('takes the key table from the caller when it reuses one', async () => {
-    const { getEffectiveLLMApiKeys } = await import('../apiKeyService');
-    vi.mocked(getEffectiveLLMApiKeys).mockClear();
-    const asked: string[] = [];
-    const invoke = new ChatCompletionInvoke({
-      db: mockDb,
-      logger: { log: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
-      user: { id: OWNER_ID, tags: [] },
-      invokeLambda: vi.fn(),
-      reuseLookup: async (name: string) => {
-        asked.push(name);
-        return { openai: 'kept' };
-      },
-    } as unknown as ConstructorParameters<typeof ChatCompletionInvoke>[0]);
-
-    // No model is available in these fixtures, so the turn stops after the key lookup.
-    await invoke.invoke({ body, userId: OWNER_ID, authOrigin: 'session' }).catch(() => undefined);
-
-    expect(asked).toEqual(['llmApiKeys']);
-    expect(getEffectiveLLMApiKeys).not.toHaveBeenCalled();
-  });
-
   it('rejects a caller who is neither the owner nor a sharee, before touching models or quests', async () => {
     const invoke = makeInvoke();
     await expect(invoke.invoke({ body, userId: ATTACKER_ID, authOrigin: 'session' })).rejects.toThrow(/access/i);
