@@ -5,6 +5,7 @@ import { ADMIN_AI_FEATURES, ADMIN_AI_LADDER_COPY, type AdminAiConfig, type Admin
 import type { AdminAiOperations } from '@client/server/admin/ai/operations';
 import { api } from '@client/app/contexts/ApiContext';
 import { getErrorMessage } from '@client/app/utils/error';
+import { ADMIN_SETTINGS_ARRAY_QUERY_KEY, ADMIN_SETTINGS_QUERY_KEY } from '@client/app/hooks/data/queryKeys';
 import { AdminPageHeader } from './shared/AdminPageHeader';
 import { StatStrip, StatTile } from './shared/StatStrip';
 import { DataTable } from './shared/DataTable';
@@ -47,6 +48,10 @@ export default function AiOperationsTab() {
     mutationFn: (config: AdminAiConfig) => request<AdminAiOperations>('PUT', config),
     onSuccess: data => {
       cache.setQueryData(KEY, data);
+      // The floating chat's platform-pays waiver reads adminAiConfig from these caches
+      // (useAdminAssistantPlatformPays in Session/AISettings/modelLock.ts).
+      cache.invalidateQueries({ queryKey: ADMIN_SETTINGS_QUERY_KEY });
+      cache.invalidateQueries({ queryKey: ADMIN_SETTINGS_ARRAY_QUERY_KEY });
       setDraft(null);
     },
   });
