@@ -1,4 +1,4 @@
-import React, { ChangeEvent, Dispatch, FC, useCallback, useRef, useState, SetStateAction } from 'react';
+import React, { ChangeEvent, Dispatch, FC, useCallback, useEffect, useRef, useState, SetStateAction } from 'react';
 import SearchIcon from '@mui/icons-material/Search';
 import CloseIcon from '@mui/icons-material/Close';
 import { Input, IconButton } from '@mui/joy';
@@ -12,6 +12,8 @@ interface IProps extends InputProps {
   debounceTimeout?: number;
   showSearchBar?: boolean;
   onClose?: () => void;
+  /** The owner's current search value; when it becomes '', the input empties. */
+  value?: string;
 }
 
 const SearchBar: FC<IProps> = ({
@@ -22,10 +24,20 @@ const SearchBar: FC<IProps> = ({
   debounceTimeout = 1000,
   showSearchBar,
   onClose,
+  value,
   ...rest
 }) => {
   const [inputValue, setInputValue] = useState('');
   const timerRef = useRef<number | null>(null);
+
+  // When the owner clears the search (e.g. the notebook's "Clear search" button), drop the
+  // local text and any pending debounce, which would otherwise put the stale query back.
+  useEffect(() => {
+    if (value !== '') return;
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = 0;
+    setInputValue('');
+  }, [value]);
 
   const onChange = useCallback(
     (event: ChangeEvent<HTMLInputElement>) => {

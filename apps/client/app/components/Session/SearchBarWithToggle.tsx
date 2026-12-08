@@ -1,4 +1,4 @@
-import { FC, useState, useCallback, useRef, ChangeEvent } from 'react';
+import { FC, useState, useCallback, useEffect, useRef, ChangeEvent } from 'react';
 import { Box, Input, IconButton } from '@mui/joy';
 import SearchIcon from '@mui/icons-material/Search';
 import CloseIcon from '@mui/icons-material/Close';
@@ -8,6 +8,8 @@ interface SearchBarWithToggleProps {
   placeHolder?: string;
   className?: string;
   debounceTimeout?: number;
+  /** The owner's current search value; when it becomes '', the input empties. */
+  value?: string;
 }
 
 const SearchBarWithToggle: FC<SearchBarWithToggleProps> = ({
@@ -15,10 +17,20 @@ const SearchBarWithToggle: FC<SearchBarWithToggleProps> = ({
   placeHolder = 'Search',
   className,
   debounceTimeout = 300,
+  value,
 }) => {
   const [isActive, setIsActive] = useState(false);
   const [inputValue, setInputValue] = useState('');
   const timerRef = useRef<number | null>(null);
+
+  // When the owner clears the search (e.g. the notebook's "Clear search" button), drop the
+  // local text and any pending debounce, which would otherwise put the stale query back.
+  useEffect(() => {
+    if (value !== '') return;
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = 0;
+    setInputValue('');
+  }, [value]);
 
   const onChange = useCallback(
     (event: ChangeEvent<HTMLInputElement>) => {
