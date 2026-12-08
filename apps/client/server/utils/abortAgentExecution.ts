@@ -7,12 +7,12 @@
  */
 
 import { ACTIVE_AGENT_EXECUTION_STATUSES } from '@bike4mind/common';
-import { agentExecutionRepository, type IAgentExecution } from '@bike4mind/database';
+import { agentExecutionRepository, type IAgentExecution } from '@bike4mind/database/models/billing/AgentExecutionModel';
 import { endAgentRunLiveActivity } from '@bike4mind/server-utils/utils/liveActivityPush';
 import type { Logger } from '@bike4mind/observability';
 
 export type AbortAgentExecutionResult = {
-  /** The run had already finished; nothing was written. */
+  /** The run had already finished; nothing was written to it (only to background children still active). */
   alreadyTerminal: boolean;
   backgroundChildrenAborted: number;
 };
@@ -21,10 +21,12 @@ export async function abortAgentExecution(
   execution: IAgentExecution,
   logger: Logger
 ): Promise<AbortAgentExecutionResult> {
-  // A finished run has no executor to stop and its children were settled with it, so a
-  // repeat abort writes nothing (and never stamps `abortedAt` onto a completed run).
+  // A finished run has no executor to stop, so it is never written to (no `abortedAt` on a
+  // completed run). Background children outlive their parent, so any still active are
+  // stopped; with none left, a repeat abort writes nothing.
   if (!ACTIVE_AGENT_EXECUTION_STATUSES.includes(execution.status)) {
-    return { alreadyTerminal: true, backgroundChildrenAborted: 0 };
+    const backgroundChildrenAborted = await abortBackgroundChildren(execution.id, logger);
+    return { alreadyTerminal: true, backgroundChildrenAborted };
   }
 
   const executionId = execution.id;
@@ -57,7 +59,7 @@ export async function abortAgentExecution(
     });
   }
 
-  // Phase 4a - cascade abort to all DAG children of this parent. Running
+  // Cascade abort to all DAG children of this parent. Running
   // children's executors poll the abort flag; pending children that haven't
   // dispatched yet stay safely in `pending` (their dispatched executor will
   // see `abortedAt` set and exit before claiming).
@@ -81,12 +83,26 @@ export async function abortAgentExecution(
     }
   }
 
-  // Cascade abort to all background children spawned by this parent. Without
-  // cascading, background children would keep burning credits unattended after the
-  // parent is aborted. Both `running` executors (poll the flag) and
-  // `awaiting_permission/paused/awaiting_subagent` (mark aborted directly) are
-  // covered by mirroring the parent's status check.
-  const backgroundChildren = await agentExecutionRepository.findBackgroundChildrenOf(executionId).catch(() => []);
+  const backgroundChildrenAborted = await abortBackgroundChildren(executionId, logger);
+
+  logger.info('[Abort] Abort flag set', {
+    executionId,
+    backgroundChildren: backgroundChildrenAborted,
+    waitingOnChild: execution.waitingOnChild?.childExecutionId,
+  });
+
+  return { alreadyTerminal: false, backgroundChildrenAborted };
+}
+
+/**
+ * Stop every still-active background child of a parent (the query filters to active
+ * statuses). Without it, background children keep burning credits unattended after
+ * the parent is stopped. Both `running` executors (poll the flag) and
+ * `awaiting_permission/paused/awaiting_subagent` (mark aborted directly) are
+ * covered by mirroring the parent's status check.
+ */
+async function abortBackgroundChildren(parentId: string, logger: Logger): Promise<number> {
+  const backgroundChildren = await agentExecutionRepository.findBackgroundChildrenOf(parentId).catch(() => []);
   for (const child of backgroundChildren) {
     await agentExecutionRepository.setAbortFlag(child.id).catch(err => {
       logger.warn('[Abort] Failed to set abort on background child', {
@@ -98,12 +114,5 @@ export async function abortAgentExecution(
       await agentExecutionRepository.markAborted(child.id).catch(() => {});
     }
   }
-
-  logger.info('[Abort] Abort flag set', {
-    executionId,
-    backgroundChildren: backgroundChildren.length,
-    waitingOnChild: execution.waitingOnChild?.childExecutionId,
-  });
-
-  return { alreadyTerminal: false, backgroundChildrenAborted: backgroundChildren.length };
+  return backgroundChildren.length;
 }

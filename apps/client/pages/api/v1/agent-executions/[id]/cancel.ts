@@ -8,7 +8,7 @@
 
 import { ForbiddenError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { ACTIVE_AGENT_EXECUTION_STATUSES, cancelAgentExecutionContract } from '@bike4mind/common';
-import { agentExecutionRepository } from '@bike4mind/database';
+import { agentExecutionRepository } from '@bike4mind/database/models/billing/AgentExecutionModel';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { loadAgentExecutionTrace } from '@server/utils/loadAgentExecutionTrace';
 import { abortAgentExecution } from '@server/utils/abortAgentExecution';

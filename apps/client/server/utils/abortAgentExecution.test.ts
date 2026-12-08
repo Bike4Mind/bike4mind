@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { IAgentExecution } from '@bike4mind/database';
+import type { IAgentExecution } from '@bike4mind/database/models/billing/AgentExecutionModel';
 import type { Logger } from '@bike4mind/observability';
 
 const repo = vi.hoisted(() => ({
@@ -10,7 +10,7 @@ const repo = vi.hoisted(() => ({
 }));
 const { mockEndActivity } = vi.hoisted(() => ({ mockEndActivity: vi.fn() }));
 
-vi.mock('@bike4mind/database', () => ({ agentExecutionRepository: repo }));
+vi.mock('@bike4mind/database/models/billing/AgentExecutionModel', () => ({ agentExecutionRepository: repo }));
 vi.mock('@bike4mind/server-utils/utils/liveActivityPush', () => ({ endAgentRunLiveActivity: mockEndActivity }));
 
 const { abortAgentExecution } = await import('./abortAgentExecution');
@@ -43,7 +43,21 @@ describe('abortAgentExecution', () => {
     expect(repo.setAbortFlag).not.toHaveBeenCalled();
     expect(repo.markAborted).not.toHaveBeenCalled();
     expect(repo.findDagChildrenLean).not.toHaveBeenCalled();
-    expect(repo.findBackgroundChildrenOf).not.toHaveBeenCalled();
+    expect(mockEndActivity).not.toHaveBeenCalled();
+  });
+
+  it('stops the active background children of a finished run without writing to the run', async () => {
+    repo.findBackgroundChildrenOf.mockResolvedValue([
+      { id: 'bg-running', status: 'running' },
+      { id: 'bg-waiting', status: 'awaiting_permission' },
+    ]);
+
+    const result = await abortAgentExecution(run({ status: 'completed' }), logger);
+
+    expect(result).toEqual({ alreadyTerminal: true, backgroundChildrenAborted: 2 });
+    expect(repo.findBackgroundChildrenOf).toHaveBeenCalledWith('exec-1');
+    expect(repo.setAbortFlag.mock.calls).toEqual([['bg-running'], ['bg-waiting']]);
+    expect(repo.markAborted.mock.calls).toEqual([['bg-waiting']]);
     expect(mockEndActivity).not.toHaveBeenCalled();
   });
 

@@ -44,6 +44,10 @@ vi.mock('@bike4mind/database', () => ({
     rememberDecision: (...args: unknown[]) => mockRememberDecision(...args),
   },
 }));
+// The shared abort util imports the repository from its model subpath; hand it the mock above.
+vi.mock('@bike4mind/database/models/billing/AgentExecutionModel', async () => ({
+  agentExecutionRepository: (await import('@bike4mind/database')).agentExecutionRepository,
+}));
 
 vi.mock('@bike4mind/server-utils/websocket/utils', () => ({
   withWebSocketContext: vi.fn(

@@ -54,6 +54,9 @@ vi.mock('@bike4mind/database', () => ({
   adminSettingsRepository: {},
   agentExecutionRepository: { findById: mockFindById },
 }));
+vi.mock('@bike4mind/database/models/billing/AgentExecutionModel', () => ({
+  agentExecutionRepository: { findById: mockFindById },
+}));
 // The stop and its cascade are covered by server/utils/abortAgentExecution.test.ts.
 vi.mock('@server/utils/abortAgentExecution', () => ({ abortAgentExecution: mockAbort }));
 // The quota itself is covered by v1/agent-executions/__tests__/index.quota.test.ts.
@@ -560,6 +563,7 @@ describe('POST /api/v1/agent-executions/{id}/cancel', () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     expect(await statusOf((cancelHandler as any)(req, res))).toBe(404);
     expect(mockAbort).not.toHaveBeenCalled();
+    expect(mockLoadTrace).toHaveBeenCalledWith('exec1', 'u1');
   });
 
   it('403s, without stopping anything, when the caller can read the run but did not start it', async () => {
@@ -570,5 +574,6 @@ describe('POST /api/v1/agent-executions/{id}/cancel', () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     expect(await statusOf((cancelHandler as any)(req, res))).toBe(403);
     expect(mockAbort).not.toHaveBeenCalled();
+    expect(mockLoadTrace).toHaveBeenCalledWith('exec1', 'u1');
   });
 });
