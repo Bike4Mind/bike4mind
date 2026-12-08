@@ -1,4 +1,14 @@
-import React, { ChangeEvent, Dispatch, FC, useCallback, useEffect, useRef, useState, SetStateAction } from 'react';
+import React, {
+  ChangeEvent,
+  Dispatch,
+  FC,
+  MutableRefObject,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  SetStateAction,
+} from 'react';
 import SearchIcon from '@mui/icons-material/Search';
 import CloseIcon from '@mui/icons-material/Close';
 import { Input, IconButton } from '@mui/joy';
@@ -15,6 +25,13 @@ interface IProps extends InputProps {
   /** The owner's current search value; when it becomes '', the input empties. */
   value?: string;
 }
+
+// Every path that empties the input must drop a pending debounce, or the timer later
+// reports the cleared text back to the owner.
+const cancelPending = (timerRef: MutableRefObject<number | null>) => {
+  if (timerRef.current) clearTimeout(timerRef.current);
+  timerRef.current = 0;
+};
 
 const SearchBar: FC<IProps> = ({
   handleChange,
@@ -34,8 +51,7 @@ const SearchBar: FC<IProps> = ({
   // local text and any pending debounce, which would otherwise put the stale query back.
   useEffect(() => {
     if (value !== '') return;
-    if (timerRef.current) clearTimeout(timerRef.current);
-    timerRef.current = 0;
+    cancelPending(timerRef);
     setInputValue('');
   }, [value]);
 
@@ -58,6 +74,7 @@ const SearchBar: FC<IProps> = ({
   );
 
   const handleClear = () => {
+    cancelPending(timerRef);
     setInputValue('');
     handleChange('');
   };
