@@ -297,5 +297,7 @@ export const ROUTE_SCOPE_BASELINE: ScopeBaseline = {
   ],
   legacySeed: new Set(LEGACY_SEED.split(/\s+/).filter(Boolean)),
   reviewedUnscoped: {},
-  unclassified: {},
+  unclassified: {
+    '/api/mcp': 'several baseApi routers in one file; scopes are read as their union',
+  },
 };

@@ -32,6 +32,7 @@ const LOGIN_ROUTES = [
 const ANONYMOUS_APP_ROUTES: ReadonlyArray<[string, string]> = [
   ['embed/session.ts', "checkBlockedIP({ surface: 'app', writesOnly: true })"],
   ['voice/v2/llm-proxy/chat/completions.ts', "checkBlockedIP({ surface: 'app' })"],
+  ['mcp/index.ts', "checkBlockedIP({ surface: 'app' })"],
 ];
 
 describe('IP-block gate on unauthenticated entry points', () => {
