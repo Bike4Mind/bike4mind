@@ -11,6 +11,7 @@ import {
   type StudioTimelineTrack,
   type StudioTimelineTrackKind,
 } from './timeline';
+import { DirectorStepsSchema } from './directorSteps';
 
 /**
  * A Studio Production: a brief, a small brand kit, a shot list and a timeline that arrange many generated assets
@@ -131,6 +132,8 @@ export const StudioCompositionContentSchema = z.object({
     .string()
     .regex(/^[a-f0-9]{24}$/, 'Not a valid project id')
     .optional(),
+  // The Direct steps turned on or off for this production (directorSteps.ts).
+  directorSteps: DirectorStepsSchema.optional(),
 });
 export type StudioCompositionContent = z.infer<typeof StudioCompositionContentSchema>;
 
@@ -185,6 +188,7 @@ export const StudioCompositionUpdateInputSchema = z
     shots: StudioShotListSchema.optional(),
     timeline: StudioTimelineSchema.optional(),
     projectId: StudioCompositionContentSchema.shape.projectId.unwrap().nullable().optional(),
+    directorSteps: DirectorStepsSchema.optional(),
   })
   .refine(update => Object.values(update).some(value => value !== undefined), 'Nothing to update');
 export type StudioCompositionUpdateBody = z.input<typeof StudioCompositionUpdateInputSchema>;
