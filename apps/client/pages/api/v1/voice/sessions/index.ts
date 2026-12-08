@@ -45,6 +45,7 @@ import {
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 import { reserveVoiceHold, settlePriorVoiceHold } from '@bike4mind/server-utils/voice/settleVoiceHold';
 import { signVoiceSessionToken } from '@server/voice/voiceSessionToken';
+import { resolveVoiceModel } from '@server/voice/resolveVoiceModel';
 import {
   MAX_SESSION_SECONDS,
   voiceSessionTokenExpiresAtMs,
@@ -61,7 +62,8 @@ import { Logger } from '@bike4mind/observability';
 
 const logger = new Logger({ metadata: { service: 'voiceSessions' } });
 
-const DEFAULT_MODEL = ChatModels.CLAUDE_4_6_SONNET as ChatModelName;
+// A fast model by default: every spoken reply waits on its time to first token.
+const DEFAULT_MODEL = ChatModels.CLAUDE_5_5_HAIKU as ChatModelName;
 // Mirror v1's concurrency guard so a user (or a leaked session endpoint) can't
 // open unbounded parallel calls, each holding a credit reservation.
 const MAX_CONCURRENT_VOICE_SESSIONS = 2;
@@ -142,7 +144,12 @@ const handler = nextRouteForContract(createVoiceSessionContract).post(async (req
   }
   const elevenLabsAgentId = voiceAgent.elevenLabsAgentId;
 
-  const reasoningModelId = remapVoiceModel((bodyModelId ?? DEFAULT_MODEL) as ChatModelName);
+  const reasoningModelId = (await resolveVoiceModel({
+    requested: remapVoiceModel((bodyModelId ?? req.user.voiceModelId ?? DEFAULT_MODEL) as ChatModelName),
+    userId: req.user.id,
+    allowSubstitute: !bodyModelId,
+    logger,
+  })) as ChatModelName;
   const admission = await createModelAdmission(req.user!);
   await admission.assert(CONVERSATIONAL_VOICE_MODEL_ID);
   await admission.assert(reasoningModelId);

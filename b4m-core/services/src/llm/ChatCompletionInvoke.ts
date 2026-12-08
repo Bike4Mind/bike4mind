@@ -114,6 +114,7 @@ export class ChatCompletionInvoke {
     visitId,
     publicLakeScope,
     contributedToolNames,
+    inputMode,
   }: {
     body: z.infer<typeof ChatCompletionInvokeParamsSchema>;
     userId: string;
@@ -135,6 +136,8 @@ export class ChatCompletionInvoke {
     publicLakeScope?: PublicLakeScope;
     /** Premium tool map keys, governed by the org tool policy beyond the built-in enum. */
     contributedToolNames: ReadonlySet<string>;
+    /** Server-set by the door that took the prompt: 'voice' for a turn spoken in a voice call. */
+    inputMode?: 'voice';
   }) {
     // Fail at the door, not later in the worker that builds the tools.
     assertAuthOriginMatchesApiKey(authOrigin, apiKeyId);
@@ -347,6 +350,7 @@ export class ChatCompletionInvoke {
         projectId: projectId,
         agentId: session.agentIds?.[0],
         agentName: session.agentIds?.[0] ? `Agent ${session.agentIds[0]}` : undefined,
+        ...(inputMode ? { inputMode } : {}),
       },
       context: {
         knowledgeBaseEntries: fabFileIds,

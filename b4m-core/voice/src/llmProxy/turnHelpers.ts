@@ -63,37 +63,3 @@ export function writeStaticCompletion(res: SseWriter, model: string, text: strin
   res.write(openAiSseDone());
   res.end();
 }
-
-// ElevenLabs "buffer words" pattern for slow custom LLMs: a short filler phrase
-// emitted as the first SSE chunk so TTS has something to speak while the real
-// pipeline runs. Each MUST end with "... " (ellipsis + space) per ElevenLabs
-// docs; without it the next reply chunk concatenates and distorts the audio.
-// Rotated so the agent doesn't open every turn with the identical line.
-// See https://elevenlabs.io/docs/eleven-agents/customization/llm/custom-llm#buffer-words
-export const INITIAL_BUFFER_PHRASES = [
-  'Let me think about that... ',
-  'One moment... ',
-  'Let me look into that... ',
-  'Sure, give me a second... ',
-  'Okay, let me see... ',
-  'Got it, just a moment... ',
-  'Alright, let me check... ',
-  'Hmm, let me figure that out... ',
-];
-
-/** A random initial "buffer words" filler. Always ends with the required "... ". */
-export function pickInitialBufferPhrase(): string {
-  return INITIAL_BUFFER_PHRASES[Math.floor(Math.random() * INITIAL_BUFFER_PHRASES.length)];
-}
-
-/**
- * Emit the ElevenLabs "buffer words" filler as the initial chunk of a turn.
- * Always emits: every turn opens with a brief spoken filler so ElevenLabs has
- * immediate audio while the pipeline runs (cold-start, RAG, tools) before any
- * real reply tokens land, keeping it under the time-to-first-token timeout. The
- * caller's `emit` must NOT advance the streamed-reply baseline (`sent`) - the
- * filler is out-of-band, so the real reply diff stays clean.
- */
-export function emitInitialBuffer(emit: (phrase: string) => void, phrase: string = pickInitialBufferPhrase()): void {
-  emit(phrase);
-}

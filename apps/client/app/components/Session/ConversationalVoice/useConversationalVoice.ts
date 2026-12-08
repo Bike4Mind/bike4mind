@@ -3,6 +3,9 @@ import { Conversation } from '@elevenlabs/client';
 import type { Mode } from '@elevenlabs/client';
 import { api } from '@client/app/contexts/ApiContext';
 import axios from 'axios';
+import { createInstantInterrupt } from './instantInterrupt';
+import { createVoiceLatencyTracker, type VoiceLatencyTracker } from './voiceLatency';
+import { watchPlayback } from './playbackWatch';
 
 export interface ConversationalClientBootstrap {
   transport: 'elevenlabs-conversational';
@@ -51,6 +54,17 @@ interface ConversationalVoiceState {
   mode: Mode | null;
   /** The most recent thing the user said (live STT), for status display. */
   lastUserMessage: string | null;
+  isMuted: boolean;
+  /** Date.now() at the call's first connect; kept across reconnects so the timer does not reset. */
+  connectedAt: number | null;
+  /** A connected call was lost and the reconnect budget is spent. */
+  dropped: boolean;
+  /** The notebook the dropped call was on; the composer clears the drop anywhere else. */
+  droppedSessionId: string | null;
+  setMuted: (muted: boolean) => void;
+  /** Types a message into the live call. Returns false when there is no connected call or nothing to send. */
+  sendText: (text: string) => boolean;
+  dismissDropped: () => void;
   start: (options: StartVoiceOptions) => Promise<void>;
   end: () => Promise<void>;
 }
@@ -66,6 +80,12 @@ let activeSessionId: string | null = null;
 // this closes the end-during-connecting race that otherwise orphans an open,
 // credit-burning WebSocket the UI can no longer reach.
 let startGen = 0;
+
+/** The live call's 0..1 sound level: the agent's voice when `agent`, the mic otherwise; null with no call. */
+export function readVoiceLevel(agent: boolean): number | null {
+  const level = agent ? conversation?.getOutputVolume?.() : conversation?.getInputVolume?.();
+  return typeof level === 'number' ? level : null;
+}
 
 // Notebook the newest live start() targets (undefined sessionId = a fresh notebook), and whether its
 // first bootstrap has succeeded. Cleared whenever that call ends: end(), a failed mic check, a failed
@@ -151,18 +171,50 @@ const VOICE_HEARTBEAT_MS = 30_000;
 let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
 
 // The session token names the hold this call bills against, so a beat never marks a newer one.
+// Each beat also carries the call's latency summary so far; the server only logs it.
 function reportVoiceActivity(sessionId: string, sessionToken: string): void {
-  api.post(`/api/voice/v2/sessions/${sessionId}/activity`, { sessionToken }).catch(() => {});
+  api
+    .post(`/api/voice/v2/sessions/${sessionId}/activity`, { sessionToken, metrics: latency?.summary() })
+    .catch(() => {});
+}
+
+let latency: VoiceLatencyTracker | null = null;
+let lastBeat: { sessionId: string; sessionToken: string } | null = null;
+
+// A last beat as the call ends, so a call shorter than the heartbeat still reports its turns.
+function reportFinalMetrics(): void {
+  if (lastBeat && latency && latency.summary().turns > 0)
+    reportVoiceActivity(lastBeat.sessionId, lastBeat.sessionToken);
+  lastBeat = null;
+}
+
+// The agent's VAD events are off unless its client_events enable them, so the latency tracker also
+// polls the mic level; it switches to the VAD events once they arrive.
+const SPEECH_LEVEL_POLL_MS = 50;
+let speechLevelTimer: ReturnType<typeof setInterval> | null = null;
+
+function startSpeechLevelPoll(get: VoiceGet): void {
+  if (speechLevelTimer) clearInterval(speechLevelTimer);
+  speechLevelTimer = setInterval(() => {
+    const level = conversation?.getInputVolume?.();
+    if (typeof level !== 'number') return;
+    latency?.micLevel(level, get().isMuted);
+  }, SPEECH_LEVEL_POLL_MS);
 }
 
 function startHeartbeat(sessionId: string | null, sessionToken: string): void {
   stopHeartbeat();
   if (!sessionId) return;
+  lastBeat = { sessionId, sessionToken };
   reportVoiceActivity(sessionId, sessionToken);
   heartbeatTimer = setInterval(() => reportVoiceActivity(sessionId, sessionToken), VOICE_HEARTBEAT_MS);
 }
 
 function stopHeartbeat(): void {
+  if (speechLevelTimer) {
+    clearInterval(speechLevelTimer);
+    speechLevelTimer = null;
+  }
   if (heartbeatTimer) {
     clearInterval(heartbeatTimer);
     heartbeatTimer = null;
@@ -232,6 +284,7 @@ function formatConnectError(err: unknown): string {
 }
 
 type VoiceSet = (partial: Partial<ConversationalVoiceState>) => void;
+type VoiceGet = () => ConversationalVoiceState;
 
 // The bits of the original start() request needed to re-establish the transport
 // on a reconnect. activeSessionId carries the resolved B4M session across attempts.
@@ -248,7 +301,7 @@ interface ConnectContext {
 // `reconnectAttempts < MAX_RECONNECT_ATTEMPTS` (the boundary check) and then call
 // here, which spends the unit by incrementing. So the increment lives here, not
 // at the call sites - don't also increment at the guard or you'll halve the budget.
-function scheduleReconnect(set: VoiceSet, myGen: number, ctx: ConnectContext): void {
+function scheduleReconnect(set: VoiceSet, get: VoiceGet, myGen: number, ctx: ConnectContext): void {
   const delay = RECONNECT_BACKOFF_MS[Math.min(reconnectAttempts, RECONNECT_BACKOFF_MS.length - 1)];
   reconnectAttempts++;
   set({ phase: 'reconnecting' });
@@ -256,7 +309,7 @@ function scheduleReconnect(set: VoiceSet, myGen: number, ctx: ConnectContext): v
   reconnectTimer = setTimeout(() => {
     reconnectTimer = null;
     if (myGen !== startGen) return; // superseded by end() or a newer start()
-    void establishConnection(set, myGen, ctx, true);
+    void establishConnection(set, get, myGen, ctx, true);
   }, delay);
 }
 
@@ -266,6 +319,7 @@ function scheduleReconnect(set: VoiceSet, myGen: number, ctx: ConnectContext): v
 // lives in exactly one place.
 async function establishConnection(
   set: VoiceSet,
+  get: VoiceGet,
   myGen: number,
   ctx: ConnectContext,
   isReconnect: boolean
@@ -292,7 +346,7 @@ async function establishConnection(
   } catch (err) {
     if (isStale()) return;
     if (isReconnect && reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
-      scheduleReconnect(set, myGen, ctx);
+      scheduleReconnect(set, get, myGen, ctx);
       return;
     }
     // Reconnects exhausted: the original connect's hold is still open, so settle it. A failed first
@@ -302,10 +356,12 @@ async function establishConnection(
     activeSessionId = null;
     liveStart = null;
     settleDeferredHolds();
-    set({
-      phase: 'error',
-      errorMessage: `Failed to ${isReconnect ? 'reconnect' : 'create'} voice session: ${formatSessionsError(err)}`,
-    });
+    if (isReconnect) reportFinalMetrics();
+    set(
+      isReconnect
+        ? { phase: 'error', errorMessage: null, dropped: true, droppedSessionId: sid }
+        : { phase: 'error', errorMessage: `Failed to create voice session: ${formatSessionsError(err)}` }
+    );
     void queueSettle(sid);
     return;
   }
@@ -333,6 +389,7 @@ async function establishConnection(
 
   activeSessionId = resolvedId;
   if (!isReconnect) {
+    latency?.connectStage('sessionCreated');
     if (liveStart) liveStart.bootstrapped = true;
     settleDeferredHolds();
   }
@@ -350,6 +407,9 @@ async function establishConnection(
   const agentOverride = systemPromptOverride ? { agent: { prompt: { prompt: systemPromptOverride } } } : undefined;
   const overrides = ttsOverride || agentOverride ? { ...ttsOverride, ...agentOverride } : undefined;
 
+  const instantInterrupt = createInstantInterrupt();
+  // Without it the SDK fades over 2 s and keeps playing stale chunks, so the stop time would be wrong.
+  let interruptTimed = false;
   try {
     const conv = await Conversation.startSession({
       signedUrl: bootstrap.clientBootstrap.signedUrl,
@@ -357,14 +417,17 @@ async function establishConnection(
       ...(overrides ? { overrides } : {}),
       // All callbacks bail when superseded so a torn-down session can't write
       // into the state (or null out the handle) of a newer one.
-      onConnect: () => {
+      onConnect: ({ conversationId }) => {
         if (isStale()) return;
         // A clean connect clears the reconnect budget so a *later* independent
         // drop gets its own full set of retries.
         reconnectAttempts = 0;
         clearReconnectTimer();
+        latency?.connected(conversationId);
         startHeartbeat(activeSessionId, bootstrap.clientBootstrap.sessionToken);
-        set({ phase: 'connected', errorMessage: null });
+        startSpeechLevelPoll(get);
+        set({ phase: 'connected', errorMessage: null, connectedAt: get().connectedAt ?? Date.now() });
+        if (get().isMuted) conversation?.setMicMuted(true);
       },
       onDisconnect: details => {
         if (isStale()) return;
@@ -374,18 +437,17 @@ async function establishConnection(
         // on the SAME session. A user-/agent-initiated end is a real end: reconcile
         // the credit hold and stop.
         if (details.reason === 'error' && reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
-          scheduleReconnect(set, myGen, ctx);
+          scheduleReconnect(set, get, myGen, ctx);
           return;
         }
         const sid = activeSessionId;
         activeSessionId = null;
         liveStart = null;
+        reportFinalMetrics();
         set({
           phase: 'ended',
           mode: null,
-          ...(details.reason === 'error'
-            ? { errorMessage: details.message || 'Voice connection lost. Tap to start again.' }
-            : {}),
+          ...(details.reason === 'error' ? { errorMessage: null, dropped: true, droppedSessionId: sid } : {}),
         });
         void queueSettle(sid);
       },
@@ -393,13 +455,29 @@ async function establishConnection(
         if (isStale()) return;
         set({ errorMessage: message });
       },
+      onAudio: audio => {
+        if (isStale()) return;
+        instantInterrupt.onAudio(audio);
+      },
       onModeChange: ({ mode: m }) => {
         if (isStale()) return;
+        latency?.modeChanged(m);
         set({ mode: m });
+      },
+      onInterruption: () => {
+        if (isStale() || !interruptTimed) return;
+        latency?.interrupted();
+      },
+      onVadScore: ({ vadScore }) => {
+        if (isStale()) return;
+        latency?.vadScore(vadScore, get().isMuted);
       },
       onMessage: ({ message, source }) => {
         if (isStale()) return;
-        if (source === 'user' && message) set({ lastUserMessage: message });
+        if (source === 'user' && message) {
+          latency?.userSpoke(message);
+          set({ lastUserMessage: message });
+        }
       },
     });
     // Superseded while startSession was in flight: tear down the handle it
@@ -409,6 +487,12 @@ async function establishConnection(
       return;
     }
     conversation = conv;
+    interruptTimed = instantInterrupt.install(conv);
+    watchPlayback(conv, playing => {
+      if (!isStale()) latency?.playback(playing);
+    });
+    latency?.connected(conv.getId?.());
+    if (get().isMuted) conv.setMicMuted(true);
   } catch (err) {
     if (isStale()) return;
     conversation = null;
@@ -419,7 +503,7 @@ async function establishConnection(
     // fires *after* a session was established and so recovers a transient drop
     // regardless of isReconnect - that's recovering a live call, not a failed start.)
     if (isReconnect && reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
-      scheduleReconnect(set, myGen, ctx);
+      scheduleReconnect(set, get, myGen, ctx);
       return;
     }
     // The bootstrap above reserved credits (or kept the original hold on a reconnect); settle it
@@ -428,26 +512,40 @@ async function establishConnection(
     activeSessionId = null;
     liveStart = null;
     clearReconnectTimer();
-    set({ phase: 'error', errorMessage: formatConnectError(err) });
+    if (isReconnect) reportFinalMetrics();
+    set(
+      isReconnect
+        ? { phase: 'error', errorMessage: null, dropped: true, droppedSessionId: sid }
+        : { phase: 'error', errorMessage: formatConnectError(err) }
+    );
     void queueSettle(sid);
   }
 }
 
-/**
- * Byte frequency data of the live call - the user's microphone or the agent's voice - for the
- * composer's equalizer. Read per frame, outside React; null while there is no connected call.
- */
-export const getCallFrequencyData = (source: 'input' | 'output'): Uint8Array | null => {
-  if (!conversation) return null;
-  return source === 'input' ? conversation.getInputByteFrequencyData() : conversation.getOutputByteFrequencyData();
-};
-
-export const useConversationalVoiceStore = create<ConversationalVoiceState>(set => ({
+export const useConversationalVoiceStore = create<ConversationalVoiceState>((set, get) => ({
   phase: 'idle',
   errorMessage: null,
   reasoningModelId: null,
   mode: null,
   lastUserMessage: null,
+  isMuted: false,
+  connectedAt: null,
+  dropped: false,
+  droppedSessionId: null,
+
+  setMuted: muted => {
+    conversation?.setMicMuted(muted);
+    set({ isMuted: muted });
+  },
+
+  sendText: text => {
+    const trimmed = text.trim();
+    if (get().phase !== 'connected' || !conversation || !trimmed) return false;
+    conversation.sendUserMessage(trimmed);
+    return true;
+  },
+
+  dismissDropped: () => set({ dropped: false }),
 
   start: async ({ sessionId, reasoningModelId, onSessionResolved }) => {
     if (conversation) return;
@@ -455,7 +553,17 @@ export const useConversationalVoiceStore = create<ConversationalVoiceState>(set 
     reconnectAttempts = 0;
     const myGen = ++startGen;
     liveStart = { sessionId, bootstrapped: false };
-    set({ phase: 'requesting-session', errorMessage: null, mode: null, lastUserMessage: null });
+    latency = createVoiceLatencyTracker();
+    latency.startConnect();
+    set({
+      phase: 'requesting-session',
+      errorMessage: null,
+      mode: null,
+      lastUserMessage: null,
+      isMuted: false,
+      connectedAt: null,
+      dropped: false,
+    });
     try {
       await ensureMicrophone();
     } catch (err) {
@@ -467,9 +575,10 @@ export const useConversationalVoiceStore = create<ConversationalVoiceState>(set 
     }
     // Ended during the permission prompt: nothing was reserved, and nothing should be.
     if (myGen !== startGen) return;
+    latency.connectStage('micReady');
     await pendingSettles;
     if (myGen !== startGen) return;
-    await establishConnection(set, myGen, { sessionId, reasoningModelId, onSessionResolved }, false);
+    await establishConnection(set, get, myGen, { sessionId, reasoningModelId, onSessionResolved }, false);
   },
 
   end: async () => {
@@ -482,12 +591,13 @@ export const useConversationalVoiceStore = create<ConversationalVoiceState>(set 
     settleDeferredHolds();
     clearReconnectTimer();
     stopHeartbeat();
+    reportFinalMetrics();
     reconnectAttempts = 0;
     const conv = conversation;
     const sid = activeSessionId;
     conversation = null;
     activeSessionId = null;
-    set({ phase: 'ended', mode: null });
+    set({ phase: 'ended', mode: null, isMuted: false, connectedAt: null, dropped: false });
     // Chained synchronously so a restart issued before the transport closes still waits for this /end.
     const closed = conv ? boundForChain(conv.endSession().catch(() => {})) : Promise.resolve();
     pendingSettles = pendingSettles.then(() => closed);

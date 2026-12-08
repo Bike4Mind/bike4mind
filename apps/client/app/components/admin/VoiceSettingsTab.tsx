@@ -56,9 +56,8 @@ interface FormState {
 
 const DEFAULT_FIRST_MESSAGE = 'Hello! How can I help you today?';
 
-// Voice users frequently pause mid-thought, so default to the least eager
-// turn-taking; admins can dial it up per agent. Mirrors createElevenLabsAgent.
-const DEFAULT_TURN_EAGERNESS: TurnEagerness = 'patient';
+// Mirrors DEFAULT_TURN_EAGERNESS in b4m-core/voice/src/elevenLabsAgentsApi.ts.
+const DEFAULT_TURN_EAGERNESS: TurnEagerness = 'normal';
 const DEFAULT_TURN_TIMEOUT_SECONDS = 10;
 
 const TURN_EAGERNESS_OPTIONS: { value: TurnEagerness; label: string }[] = [

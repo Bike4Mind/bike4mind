@@ -1,12 +1,5 @@
-import { describe, it, expect, vi } from 'vitest';
-import {
-  stripSpokenThinking,
-  currentTurnUserMessage,
-  extractSystemPrompt,
-  emitInitialBuffer,
-  pickInitialBufferPhrase,
-  INITIAL_BUFFER_PHRASES,
-} from './turnHelpers';
+import { describe, it, expect } from 'vitest';
+import { stripSpokenThinking, currentTurnUserMessage, extractSystemPrompt } from './turnHelpers';
 import type { OpenAIChatRequest } from './translator';
 
 type Messages = OpenAIChatRequest['messages'];
@@ -57,41 +50,5 @@ describe('extractSystemPrompt', () => {
 
   it('returns empty string when there is no system message', () => {
     expect(extractSystemPrompt([{ role: 'user', content: 'hi' }])).toBe('');
-  });
-});
-
-describe('pickInitialBufferPhrase', () => {
-  it('always returns one of the configured phrases', () => {
-    for (let i = 0; i < 30; i++) {
-      expect(INITIAL_BUFFER_PHRASES).toContain(pickInitialBufferPhrase());
-    }
-  });
-
-  it('every phrase ends with the "... " ElevenLabs buffer-words format requires', () => {
-    for (const phrase of INITIAL_BUFFER_PHRASES) {
-      expect(phrase.endsWith('... ')).toBe(true);
-    }
-  });
-});
-
-describe('emitInitialBuffer', () => {
-  it('always emits a configured filler phrase', () => {
-    const emit = vi.fn();
-    emitInitialBuffer(emit);
-    expect(emit).toHaveBeenCalledTimes(1);
-    expect(INITIAL_BUFFER_PHRASES).toContain(emit.mock.calls[0][0]);
-  });
-
-  it('emits on every call (no per-session dedupe)', () => {
-    const emit = vi.fn();
-    emitInitialBuffer(emit);
-    emitInitialBuffer(emit);
-    expect(emit).toHaveBeenCalledTimes(2);
-  });
-
-  it('emits a custom phrase when provided', () => {
-    const emit = vi.fn();
-    emitInitialBuffer(emit, 'One moment... ');
-    expect(emit).toHaveBeenCalledWith('One moment... ');
   });
 });

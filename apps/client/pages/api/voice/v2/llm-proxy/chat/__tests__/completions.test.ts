@@ -18,6 +18,7 @@ const {
   mockVerifyVoiceSessionToken,
   mockFindDuplicateQuests,
   mockUserFindById,
+  mockQuestFindById,
   mockGetSettingsMap,
   mockInvoke,
   mockProcess,
@@ -25,11 +26,15 @@ const {
   mockInvokeOptions,
   mockOptionsFindUser,
   mockSseChunk,
+  mockMarkStopped,
+  mockDeleteSessionMessage,
+  mockCurrentTurnUserMessage,
   processState,
 } = vi.hoisted(() => ({
   mockVerifyVoiceSessionToken: vi.fn(),
   mockFindDuplicateQuests: vi.fn(),
   mockUserFindById: vi.fn(),
+  mockQuestFindById: vi.fn(),
   mockGetSettingsMap: vi.fn(),
   mockInvoke: vi.fn(),
   mockProcess: vi.fn(),
@@ -37,7 +42,13 @@ const {
   mockInvokeOptions: vi.fn(),
   mockOptionsFindUser: vi.fn(),
   mockSseChunk: vi.fn(),
-  processState: { terminalError: undefined as Error | undefined, options: undefined as unknown },
+  mockMarkStopped: vi.fn(),
+  mockDeleteSessionMessage: vi.fn(),
+  mockCurrentTurnUserMessage: vi.fn(),
+  processState: {
+    terminalError: undefined as Error | undefined,
+    options: undefined as unknown,
+  },
 }));
 
 // Bypass baseApi's whole middleware chain (connectDB, passport, api-key auth) - this
@@ -89,11 +100,16 @@ vi.mock('@bike4mind/database', () => ({
   },
   questRepository: {
     findAllBySessionIdAndGreaterThanOrEqualToTimestamp: (...args: unknown[]) => mockFindDuplicateQuests(...args),
-    markStopped: vi.fn().mockResolvedValue(undefined),
+    markStopped: (...args: unknown[]) => mockMarkStopped(...args),
+    findById: (...args: unknown[]) => mockQuestFindById(...args),
   },
   userRepository: {
     findById: (...args: unknown[]) => mockUserFindById(...args),
   },
+}));
+
+vi.mock('@bike4mind/services', () => ({
+  sessionService: { deleteSessionMessage: (...args: unknown[]) => mockDeleteSessionMessage(...args) },
 }));
 
 vi.mock('@bike4mind/utils', () => ({
@@ -125,10 +141,9 @@ vi.mock('@bike4mind/services/llm', () => ({
 
 vi.mock('@bike4mind/voice', () => ({
   buildClientToolPassthrough: () => ({}),
-  currentTurnUserMessage: () => 'hello there',
+  currentTurnUserMessage: (...args: unknown[]) => mockCurrentTurnUserMessage(...args),
   diffAccumulated: (sent: string, visible: string) => visible.slice(sent.length),
   extractSystemPrompt: () => '',
-  emitInitialBuffer: () => {},
   openAiSseChunk: (...args: unknown[]) => {
     mockSseChunk(...args);
     return 'chunk';
@@ -180,9 +195,13 @@ function primeSuccessfulTurn() {
     authOrigin: 'session',
     voiceHoldStartedAt: recentHold(),
   });
+  mockCurrentTurnUserMessage.mockReturnValue('hello there');
   mockFindDuplicateQuests.mockResolvedValue([]);
+  mockMarkStopped.mockResolvedValue(undefined);
+  mockDeleteSessionMessage.mockResolvedValue(undefined);
   mockRecordVoiceActivity.mockResolvedValue(true);
   mockUserFindById.mockResolvedValue({ id: 'user-1' });
+  mockQuestFindById.mockResolvedValue(null);
   mockGetSettingsMap.mockResolvedValue({});
   mockInvoke.mockResolvedValue({ id: 'quest-1', replies: [], reply: '' });
   mockProcess.mockResolvedValue(undefined);
@@ -478,13 +497,27 @@ describe('POST /api/voice/v2/llm-proxy/chat/completions - duplicate turns', () =
   // currentTurnUserMessage is mocked to 'hello there'
   const quest = (overrides: Record<string, unknown>) => ({ prompt: 'hello there', status: 'done', ...overrides });
 
-  it('drops a retry while the original turn is still running, speaking nothing', async () => {
+  // ElevenLabs may keep the repeat and close the original before it speaks.
+  it('answers a repeat of a turn that is still running', async () => {
     mockFindDuplicateQuests.mockResolvedValue([quest({ status: 'running' })]);
 
     await handler(makeReq() as never, makeRes() as never);
 
-    expect(mockInvoke).not.toHaveBeenCalled();
-    expect(mockWriteStaticCompletion).toHaveBeenCalledWith(expect.anything(), expect.anything(), '');
+    expect(mockProcess).toHaveBeenCalledTimes(1);
+    expect(mockWriteStaticCompletion).not.toHaveBeenCalled();
+  });
+
+  it('drops a repeat of a running turn that already claimed a video start, and says so', async () => {
+    mockFindDuplicateQuests.mockResolvedValue([quest({ status: 'running', agentVideoClipsClaimed: 1 })]);
+
+    await handler(makeReq() as never, makeRes() as never);
+
+    expect(mockProcess).not.toHaveBeenCalled();
+    expect(mockWriteStaticCompletion).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.stringContaining('already being made')
+    );
   });
 
   // A dropped connection stops the quest but leaves the billed video job its tool call already created.
@@ -552,6 +585,126 @@ describe('POST /api/voice/v2/llm-proxy/chat/completions - duplicate turns', () =
     await handler(makeReq() as never, makeRes() as never);
 
     expect(mockProcess).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('POST /api/voice/v2/llm-proxy/chat/completions - superseded turns', () => {
+  beforeEach(primeSuccessfulTurn);
+
+  const voice = { session: { inputMode: 'voice' } };
+  // currentTurnUserMessage is mocked to 'hello there'; the history ElevenLabs sends holds only this turn.
+  const revisedTurnReq = () => {
+    const req = makeReq();
+    req.body.messages = [{ role: 'user', content: 'hello there' }] as never;
+    return req;
+  };
+  const deletedIds = () =>
+    mockDeleteSessionMessage.mock.calls.map(call => (call[1] as { messageId: string }).messageId);
+
+  it('stops a revised running voice turn at once and removes it from the chat after the reply', async () => {
+    mockFindDuplicateQuests.mockResolvedValue([{ id: 'old', prompt: 'hello', status: 'running', promptMeta: voice }]);
+    mockProcess.mockImplementation(async () => {
+      expect(mockMarkStopped).toHaveBeenCalledWith('old');
+      expect(mockDeleteSessionMessage).not.toHaveBeenCalled();
+    });
+
+    await handler(revisedTurnReq() as never, makeRes() as never);
+
+    expect(mockProcess).toHaveBeenCalledTimes(1);
+    expect(mockDeleteSessionMessage).toHaveBeenCalledWith(
+      'user-1',
+      { sessionId: 'session-1', messageId: 'old' },
+      expect.anything()
+    );
+  });
+
+  // Which copy ElevenLabs keeps is unknown; it closes the one it drops, and that close stops it.
+  it('leaves a running copy of the same turn alone', async () => {
+    mockFindDuplicateQuests.mockResolvedValue([
+      { id: 'first', prompt: 'hello there', status: 'running', promptMeta: voice },
+    ]);
+
+    await handler(revisedTurnReq() as never, makeRes() as never);
+
+    expect(mockProcess).toHaveBeenCalledTimes(1);
+    expect(mockMarkStopped).not.toHaveBeenCalledWith('first');
+    expect(deletedIds()).toEqual([]);
+  });
+
+  it('removes a voice turn ElevenLabs cancelled seconds ago', async () => {
+    mockFindDuplicateQuests.mockResolvedValue([
+      { id: 'cut', prompt: 'hello', status: 'stopped', timestamp: new Date(), promptMeta: voice },
+    ]);
+
+    await handler(revisedTurnReq() as never, makeRes() as never);
+
+    expect(deletedIds()).toEqual(['cut']);
+  });
+
+  it('leaves typed turns and turns still in the history alone', async () => {
+    mockFindDuplicateQuests.mockResolvedValue([
+      { id: 'typed', prompt: 'typed note', status: 'running', promptMeta: null },
+      { id: 'heard', prompt: 'earlier', status: 'running', promptMeta: voice },
+    ]);
+    const req = revisedTurnReq();
+    req.body.messages = [
+      { role: 'user', content: 'earlier' },
+      { role: 'user', content: 'hello there' },
+    ] as never;
+
+    await handler(req as never, makeRes() as never);
+
+    expect(mockMarkStopped).not.toHaveBeenCalled();
+    expect(mockDeleteSessionMessage).not.toHaveBeenCalled();
+  });
+
+  it('still finishes the turn when removing a superseded turn fails', async () => {
+    mockFindDuplicateQuests.mockResolvedValue([
+      { id: 'a', prompt: 'hel', status: 'running', promptMeta: voice },
+      { id: 'b', prompt: 'hello', status: 'running', promptMeta: voice },
+    ]);
+    mockDeleteSessionMessage.mockRejectedValueOnce(new Error('db down'));
+    const req = revisedTurnReq();
+
+    await expect(handler(req as never, makeRes() as never)).resolves.not.toThrow();
+
+    expect(deletedIds()).toEqual(['a', 'b']);
+    expect(req.logger.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ messageId: 'a' }),
+      expect.stringContaining('failed to remove a superseded turn')
+    );
+  });
+});
+
+describe('POST /api/voice/v2/llm-proxy/chat/completions - silent turns', () => {
+  beforeEach(primeSuccessfulTurn);
+
+  // ElevenLabs takes a turn after the caller stays silent; a reply with no text ends the conversation.
+  it('asks whether the caller is still there instead of replying with no text', async () => {
+    mockCurrentTurnUserMessage.mockReturnValue(null);
+    const req = makeReq();
+    req.body.messages = [{ role: 'user', content: '...' }] as never;
+
+    await handler(req as never, makeRes() as never);
+
+    expect(mockProcess).not.toHaveBeenCalled();
+    expect(mockWriteStaticCompletion).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      'Are you still there?'
+    );
+  });
+
+  // The reply that called the tool already spoke.
+  it('adds nothing to a follow-up that only carries a tool result', async () => {
+    mockCurrentTurnUserMessage.mockReturnValue(null);
+    const req = makeReq();
+    req.body.messages = [{ role: 'tool', tool_call_id: 'call-1', content: 'Done.' }] as never;
+
+    await handler(req as never, makeRes() as never);
+
+    expect(mockProcess).not.toHaveBeenCalled();
+    expect(mockWriteStaticCompletion).toHaveBeenCalledWith(expect.anything(), expect.anything(), '');
   });
 });
 
@@ -706,5 +859,80 @@ describe('POST /api/voice/v2/llm-proxy/chat/completions - pipeline failure loggi
       '[voice-v2/llm-proxy] full pipeline failed'
     );
     expect(req.logger.error).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST /api/voice/v2/llm-proxy/chat/completions - turn timings', () => {
+  beforeEach(primeSuccessfulTurn);
+
+  it("logs the turn's arrival time and the input tokens the model was sent", async () => {
+    mockQuestFindById.mockResolvedValue({
+      promptMeta: { tokenUsage: { inputTokens: 5200, cacheReadInputTokens: 4096 } },
+    });
+    const req = makeReq();
+
+    await handler(req as never, makeRes() as never);
+
+    expect(mockQuestFindById).toHaveBeenCalledWith('quest-1');
+    expect(req.logger.info).toHaveBeenCalledWith(
+      expect.objectContaining({
+        questId: 'quest-1',
+        arrivedAt: expect.any(Number),
+        inputTokens: 5200,
+        cacheReadInputTokens: 4096,
+      }),
+      '[voice-v2/llm-proxy] turn timings'
+    );
+  });
+
+  it('logs what else the model time includes: provider queueing, retries and tool calls', async () => {
+    mockQuestFindById.mockResolvedValue({
+      promptMeta: { functionCalls: [{ name: 'search_knowledge_base' }, { name: 'current_datetime' }] },
+      turnTiming: { queueMs: 3, semaphoreWaitMs: 40, retries: [{ reason: 'overloaded' }], fallbackHops: 0 },
+    });
+    const req = makeReq();
+
+    await handler(req as never, makeRes() as never);
+
+    expect(req.logger.info).toHaveBeenCalledWith(
+      expect.objectContaining({ semaphoreWaitMs: 40, retries: 1, toolCalls: 2 }),
+      '[voice-v2/llm-proxy] turn timings'
+    );
+  });
+
+  it('logs the user turn number, to line the turn up with the client latency marks', async () => {
+    const req = makeReq();
+    Object.assign(req.body, {
+      messages: [
+        { role: 'user', content: 'What time is it?' },
+        { role: 'assistant', content: 'Noon.' },
+        { role: 'user', content: 'And in Tokyo?' },
+      ],
+    });
+
+    await handler(req as never, makeRes() as never);
+
+    expect(req.logger.info).toHaveBeenCalledWith(
+      expect.objectContaining({ userTurn: 2 }),
+      '[voice-v2/llm-proxy] turn timings'
+    );
+  });
+
+  it('times the model request and its first chunk inside the turn', async () => {
+    mockProcess.mockImplementation(async () => {
+      const { onLlmMilestone } = processState.options as { onLlmMilestone: (milestone: string) => void };
+      onLlmMilestone('modelRequested');
+      onLlmMilestone('firstModelChunk');
+    });
+    const req = makeReq();
+
+    await handler(req as never, makeRes() as never);
+
+    expect(req.logger.info).toHaveBeenCalledWith(
+      expect.objectContaining({
+        timings: expect.objectContaining({ modelRequested: expect.any(Number), firstModelChunk: expect.any(Number) }),
+      }),
+      '[voice-v2/llm-proxy] turn timings'
+    );
   });
 });

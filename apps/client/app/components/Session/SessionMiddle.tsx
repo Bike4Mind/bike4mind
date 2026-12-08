@@ -11,7 +11,7 @@ import React, { memo, useEffect, useMemo, useState } from 'react';
 import { useGetSessionQuests } from '@client/app/hooks/data/sessions';
 import { useModelInfo } from '@client/app/hooks/data/useModelInfo';
 import { thinkingForSend } from '@client/app/utils/thinkingPayload';
-import { useConversationalVoiceStore } from '@client/app/components/Session/ConversationalVoice/useConversationalVoice';
+import { isSpokenTurn, VoiceThinkingLine } from '@client/app/components/Session/ConversationalVoice/VoiceChatVisuals';
 import { LLMSettings, handleLLMCommand } from '../commands/LLMCommand';
 import { selectTurnPreferences } from '../commands/turnPreferences';
 import { useLLM } from '@client/app/contexts/LLMContext';
@@ -39,7 +39,6 @@ import ActiveAgentExecutions from '@client/app/components/Session/AgentExecution
 import PendingApprovalBeacon from '@client/app/components/Session/AgentExecution/PendingApprovalBeacon';
 import ReplyStatus from '@client/app/components/common/ReplyStatus';
 import { useUserSettings } from '@client/app/contexts/UserSettingsContext';
-import Typography from '@mui/joy/Typography';
 import useSessionLayout, { setSessionLayout } from '@client/app/hooks/useSessionLayout';
 import { useVirtuosoPagination } from './hooks/useVirtuosoPagination';
 import { useStreamingMessageMerge } from './hooks/useStreamingMessageMerge';
@@ -394,11 +393,7 @@ const SessionMiddle: React.FC<IProps> = ({ isFullWidth = false, sessionId, empty
     }
   );
 
-  // Live Voice v2 call state - shown in the footer as a quiet "...Listening"
-  // line (no spinner, no timer) while a call is connected and the agent is
-  // waiting for input (not speaking).
-  const voicePhase = useConversationalVoiceStore(s => s.phase);
-  const voiceMode = useConversationalVoiceStore(s => s.mode);
+  const voiceFooterSx = { width: '100%', maxWidth: isFullWidth ? undefined : '950px', marginX: 'auto' };
 
   // Filter chat history based on the search term and pinned filter.
   // The streaming quest stays in the array (replaced with merged streaming data)
@@ -570,7 +565,15 @@ const SessionMiddle: React.FC<IProps> = ({ isFullWidth = false, sessionId, empty
                       MessageContent (which now also renders the rapid reply, so it sits above
                       the streaming body) lives in the data array, not here, to avoid DOM
                       remount flicker on streaming completion. */}
-                  {streamingMessageData && (
+                  {streamingMessageData && isSpokenTurn(streamingMessageData.promptMeta) && (
+                    // A spoken turn says what the agent is doing until its reply streams in word by word.
+                    <Box sx={{ ...voiceFooterSx, mt: 2, mb: 1 }}>
+                      {!streamingMessageData.replies?.length && streamingMessageData.status === 'running' && (
+                        <VoiceThinkingLine status={chatCompletion.statusMessage || 'Thinking'} />
+                      )}
+                    </Box>
+                  )}
+                  {streamingMessageData && !isSpokenTurn(streamingMessageData.promptMeta) && (
                     <Box sx={{ flexShrink: 0, mt: 0 }}>
                       <Box
                         data-testid="ai-loading-status"
@@ -594,32 +597,8 @@ const SessionMiddle: React.FC<IProps> = ({ isFullWidth = false, sessionId, empty
                             (streamingMessageData.status === 'running' ? 'Running...' : null)
                           }
                           createdAt={streamingMessageData.timestamp}
-                          userMessage={
-                            voicePhase === 'connected' && !streamingMessageData.replies?.length
-                              ? streamingMessageData.prompt
-                              : undefined
-                          }
                         />
                       </Box>
-                    </Box>
-                  )}
-                  {/* Live voice-call status — a quiet "…Listening" line while a Voice v2
-                      call is connected, the agent isn't speaking, and no quest is streaming. */}
-                  {voicePhase === 'connected' && !streamingMessageData && !showOptimisticSpinner && (
-                    <Box
-                      data-testid="voice-call-status"
-                      sx={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        width: '100%',
-                        justifyContent: 'center',
-                        mt: 2,
-                        mb: 1,
-                      }}
-                    >
-                      <Typography level="body-sm" sx={{ color: 'text.tertiary' }}>
-                        {voiceMode !== 'speaking' && 'Listening...'}
-                      </Typography>
                     </Box>
                   )}
                   {/* Loading spinner */}

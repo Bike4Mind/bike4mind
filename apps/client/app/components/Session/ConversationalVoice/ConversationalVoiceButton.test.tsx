@@ -21,7 +21,6 @@ vi.mock('./useConversationalVoice', () => ({
   useConversationalVoiceStore: (selector: (s: typeof storeState) => unknown) => selector(storeState),
   isCallActivePhase: (phase: string) =>
     ['requesting-session', 'connecting', 'connected', 'reconnecting'].includes(phase),
-  getCallFrequencyData: () => null,
 }));
 
 import ConversationalVoiceButton from './ConversationalVoiceButton';
@@ -52,13 +51,6 @@ describe('ConversationalVoiceButton cost hint', () => {
     expect(button).toHaveAccessibleDescription(
       `About ${perMinute.toLocaleString('en-US')} credits/min, billed by the second`
     );
-  });
-
-  it('drops the price once a call is running', () => {
-    storeState.phase = 'connected';
-    renderButton();
-
-    expect(screen.getByTestId('conversational-voice-btn')).not.toHaveAccessibleDescription(/credits\/min/);
   });
 
   it('shows the hold requirement and starts no call when the balance is below the hold', () => {
@@ -118,32 +110,18 @@ describe('ConversationalVoiceButton cost hint', () => {
     expect(button).toHaveAccessibleDescription(/^About [\d,]+ credits\/min, billed by the second$/);
   });
 
-  it('labels the button "End voice call" while a call is running', () => {
-    storeState.phase = 'connected';
-    renderButton();
+  it.each(['requesting-session', 'connecting', 'connected', 'reconnecting'])(
+    'renders nothing while a call is up (the call bar owns the controls): %s',
+    phase => {
+      storeState.phase = phase;
+      renderButton();
+      expect(screen.queryByTestId('conversational-voice-btn')).toBeNull();
+    }
+  );
 
-    expect(screen.getByTestId('conversational-voice-btn')).toHaveAccessibleName('End voice call');
-  });
-
-  it('shows no status pill before a call', () => {
+  it('offers the start button again after a call ends', () => {
+    storeState.phase = 'ended';
     renderButton();
-    expect(screen.queryByTestId('conversational-voice-status')).toBeNull();
-  });
-
-  it('says who is talking in the status pill', () => {
-    storeState.phase = 'connected';
-    storeState.mode = 'listening';
-    const { unmount } = renderButton();
-    expect(screen.getByTestId('conversational-voice-status')).toHaveTextContent('Listening');
-    unmount();
-    storeState.mode = 'speaking';
-    renderButton();
-    expect(screen.getByTestId('conversational-voice-status')).toHaveTextContent('Speaking');
-  });
-
-  it('says it is connecting while the call starts', () => {
-    storeState.phase = 'connecting';
-    renderButton();
-    expect(screen.getByTestId('conversational-voice-status')).toHaveTextContent('Connecting');
+    expect(screen.getByTestId('conversational-voice-btn')).toBeInTheDocument();
   });
 });

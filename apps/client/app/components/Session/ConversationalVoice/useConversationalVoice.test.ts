@@ -8,12 +8,21 @@ type StartSessionOptions = Parameters<typeof import('@elevenlabs/client').Conver
 let capturedOptions: StartSessionOptions | null = null;
 const endSessionMock = vi.fn().mockResolvedValue(undefined);
 
-const startSessionMock = vi.fn(async (options: StartSessionOptions) => {
+const setMicMutedMock = vi.fn();
+const sendUserMessageMock = vi.fn();
+const inputLevel = 0;
+
+const defaultStartSession = async (options: StartSessionOptions) => {
   capturedOptions = options;
-  return { endSession: endSessionMock } as unknown as Awaited<
-    ReturnType<typeof import('@elevenlabs/client').Conversation.startSession>
-  >;
-});
+  return {
+    endSession: endSessionMock,
+    setMicMuted: setMicMutedMock,
+    sendUserMessage: sendUserMessageMock,
+    getInputVolume: () => inputLevel,
+    getId: () => 'conv-1',
+  } as unknown as Awaited<ReturnType<typeof import('@elevenlabs/client').Conversation.startSession>>;
+};
+const startSessionMock = vi.fn(defaultStartSession);
 
 vi.mock('@elevenlabs/client', () => ({
   Conversation: {
@@ -54,7 +63,7 @@ const BOOTSTRAP = {
 
 // Helper: invoke the SDK callbacks the store registered on the most recent
 // startSession call.
-const onConnect = () => capturedOptions?.onConnect?.();
+const onConnect = () => capturedOptions?.onConnect?.({ conversationId: 'conv-1' });
 const onDisconnect = (details: DisconnectionDetails) => capturedOptions?.onDisconnect?.(details);
 
 describe('useConversationalVoice — auto-reconnect', () => {
@@ -238,7 +247,12 @@ describe('useConversationalVoice — auto-reconnect', () => {
     expect(activityCalls()).toHaveLength(0);
 
     onConnect();
-    expect(activityCalls()).toEqual([['/api/voice/v2/sessions/s1/activity', { sessionToken: 'tok-1' }]]);
+    expect(activityCalls()).toEqual([
+      [
+        '/api/voice/v2/sessions/s1/activity',
+        { sessionToken: 'tok-1', metrics: expect.objectContaining({ turns: 0, connectMs: expect.any(Number) }) },
+      ],
+    ]);
 
     await vi.advanceTimersByTimeAsync(60_000);
     expect(activityCalls()).toHaveLength(3);
@@ -246,6 +260,51 @@ describe('useConversationalVoice — auto-reconnect', () => {
     await useConversationalVoiceStore.getState().end();
     await vi.advanceTimersByTimeAsync(60_000);
     expect(activityCalls()).toHaveLength(3);
+  });
+
+  // A conversation whose private output both playback watching and instant interrupt can use.
+  const startWithOutput = (patchable: boolean) => {
+    const listeners: Array<(event: { data: unknown }) => void> = [];
+    startSessionMock.mockImplementationOnce(async options =>
+      Object.assign(await defaultStartSession(options), {
+        output: {
+          addListener: (listener: (event: { data: unknown }) => void) => listeners.push(listener),
+          ...(patchable ? { playAudio: vi.fn(), interrupt: vi.fn(), worklet: { port: { postMessage: vi.fn() } } } : {}),
+        },
+      })
+    );
+    return (finished: boolean) => listeners.forEach(listener => listener({ data: { type: 'process', finished } }));
+  };
+
+  const speakThenInterrupt = async (playbackFinished: (finished: boolean) => void) => {
+    await useConversationalVoiceStore.getState().start({ sessionId: 's1' });
+    onConnect();
+    capturedOptions?.onVadScore?.({ vadScore: 0.9 });
+    capturedOptions?.onMessage?.({ message: 'What time is it?', source: 'user', role: 'user', event_id: 1 });
+    capturedOptions?.onModeChange?.({ mode: 'speaking' });
+    playbackFinished(false);
+    capturedOptions?.onInterruption?.({ event_id: 2 });
+    playbackFinished(true);
+    await useConversationalVoiceStore.getState().end();
+    return activityCalls().at(-1)?.[1];
+  };
+
+  it('reports the turn number, playback, interruption and speech source the call measured', async () => {
+    const beat = await speakThenInterrupt(startWithOutput(true));
+
+    expect(beat).toMatchObject({
+      metrics: {
+        speechSource: 'agent-vad',
+        interruptions: 1,
+        recentTurns: [{ userTurn: 1, conversationId: 'conv-1', playedAt: expect.any(Number) }],
+      },
+    });
+  });
+
+  it('times no interruption when instant interrupt could not take over playback', async () => {
+    const beat = await speakThenInterrupt(startWithOutput(false));
+
+    expect(beat).toMatchObject({ metrics: { interruptions: 0, recentTurns: [{ playedAt: expect.any(Number) }] } });
   });
 
   it('stops beating while a dropped call reconnects', async () => {
@@ -764,5 +823,121 @@ describe('useConversationalVoice - microphone permission preflight', () => {
     Object.defineProperty(navigator, 'permissions', { value: undefined, configurable: true });
     await useConversationalVoiceStore.getState().start({});
     expect(getUserMedia).toHaveBeenCalledOnce();
+  });
+});
+
+describe('useConversationalVoice - call controls', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    capturedOptions = null;
+    startSessionMock.mockReset();
+    startSessionMock.mockImplementation(defaultStartSession);
+    endSessionMock.mockClear();
+    setMicMutedMock.mockClear();
+    sendUserMessageMock.mockClear();
+    getUserMedia.mockReset();
+    getUserMedia.mockResolvedValue(micStream());
+    apiPost.mockReset();
+    apiPost.mockImplementation((url: string) => {
+      if (url === '/api/voice/v2/sessions') return Promise.resolve({ data: BOOTSTRAP });
+      return Promise.resolve({ data: {} });
+    });
+  });
+
+  afterEach(async () => {
+    await useConversationalVoiceStore.getState().end();
+    vi.useRealTimers();
+  });
+
+  const startAndConnect = async () => {
+    await useConversationalVoiceStore.getState().start({ sessionId: 's1' });
+    onConnect();
+  };
+
+  const exhaustReconnects = async () => {
+    apiPost.mockImplementation((url: string) =>
+      url === '/api/voice/v2/sessions' ? Promise.reject(new Error('network down')) : Promise.resolve({ data: {} })
+    );
+    onDisconnect({ reason: 'error', message: 'drop', context: new Event('close') });
+    await vi.advanceTimersByTimeAsync(1000 + 2000 + 4000);
+  };
+
+  it('setMuted mutes the live conversation and records it', async () => {
+    await startAndConnect();
+    useConversationalVoiceStore.getState().setMuted(true);
+    expect(setMicMutedMock).toHaveBeenCalledWith(true);
+    expect(useConversationalVoiceStore.getState().isMuted).toBe(true);
+  });
+
+  it('re-applies mute to the new conversation after an auto-reconnect', async () => {
+    await startAndConnect();
+    useConversationalVoiceStore.getState().setMuted(true);
+    setMicMutedMock.mockClear();
+    onDisconnect({ reason: 'error', message: 'drop', context: new Event('close') });
+    await vi.advanceTimersByTimeAsync(1000);
+    onConnect();
+    expect(setMicMutedMock).toHaveBeenCalledWith(true);
+  });
+
+  it('sendText sends trimmed text only while connected', async () => {
+    expect(useConversationalVoiceStore.getState().sendText('hi')).toBe(false);
+    await startAndConnect();
+    expect(useConversationalVoiceStore.getState().sendText('   ')).toBe(false);
+    expect(useConversationalVoiceStore.getState().sendText('  Also break out APAC ')).toBe(true);
+    expect(sendUserMessageMock).toHaveBeenCalledWith('Also break out APAC');
+  });
+
+  it('connectedAt is set on first connect and survives a reconnect', async () => {
+    vi.setSystemTime(1_000);
+    await startAndConnect();
+    expect(useConversationalVoiceStore.getState().connectedAt).toBe(1_000);
+    vi.setSystemTime(5_000);
+    onDisconnect({ reason: 'error', message: 'drop', context: new Event('close') });
+    await vi.advanceTimersByTimeAsync(1000);
+    onConnect();
+    expect(useConversationalVoiceStore.getState().connectedAt).toBe(1_000);
+  });
+
+  it('marks the call dropped, without an error toast, when reconnects run out', async () => {
+    await startAndConnect();
+    await exhaustReconnects();
+    const s = useConversationalVoiceStore.getState();
+    expect(s.dropped).toBe(true);
+    expect(s.droppedSessionId).toBe('s1');
+    expect(s.errorMessage).toBeNull();
+  });
+
+  it('marks the call dropped when the last reconnect attempt exhausts on a transport throw', async () => {
+    await startAndConnect();
+    startSessionMock.mockRejectedValue(new Error('ws failed'));
+    onDisconnect({ reason: 'error', message: 'drop', context: new Event('close') });
+    await vi.advanceTimersByTimeAsync(1000 + 2000 + 4000);
+    const s = useConversationalVoiceStore.getState();
+    expect(s.dropped).toBe(true);
+    expect(s.droppedSessionId).toBe('s1');
+    expect(s.errorMessage).toBeNull();
+  });
+
+  it('a first-connect failure is an error, not a drop', async () => {
+    apiPost.mockImplementation(() => Promise.reject(new Error('boom')));
+    await useConversationalVoiceStore.getState().start({ sessionId: 's1' });
+    const s = useConversationalVoiceStore.getState();
+    expect(s.phase).toBe('error');
+    expect(s.dropped).toBe(false);
+    expect(s.errorMessage).toContain('boom');
+  });
+
+  it('a user end() is never a drop, and resets mute and connectedAt', async () => {
+    await startAndConnect();
+    useConversationalVoiceStore.getState().setMuted(true);
+    await useConversationalVoiceStore.getState().end();
+    const s = useConversationalVoiceStore.getState();
+    expect([s.dropped, s.isMuted, s.connectedAt]).toEqual([false, false, null]);
+  });
+
+  it('dismissDropped clears the dropped flag', async () => {
+    useConversationalVoiceStore.setState({ dropped: true });
+    useConversationalVoiceStore.getState().dismissDropped();
+    expect(useConversationalVoiceStore.getState().dropped).toBe(false);
   });
 });

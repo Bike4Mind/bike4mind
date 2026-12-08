@@ -1,5 +1,10 @@
 import { appFilesBucket, fabFileBucket, generatedImagesBucket } from './buckets';
-import { chatCompletionCapacity, chatCompletionScaling } from './chatCompletionCapacity';
+import {
+  CHAT_COMPLETION_MONGODB_MAX_IDLE_MS,
+  CHAT_COMPLETION_MONGODB_POOL_SIZE,
+  chatCompletionCapacity,
+  chatCompletionScaling,
+} from './chatCompletionCapacity';
 import {
   DEFAULT_LAMBDA_ENVIRONMENT,
   isPreviewStage,
@@ -472,6 +477,8 @@ export const chatCompletion = new sst.aws.Service('ChatCompletion', {
     ...(searxngUrl ? { SEARXNG_BASE_URL: searxngUrl } : {}),
     ...providerFederation.environment,
     ...callableFunctionRuntimeForCallers.environment,
+    MONGODB_MAX_POOL_SIZE: String(CHAT_COMPLETION_MONGODB_POOL_SIZE),
+    MONGODB_MAX_IDLE_TIME_MS: String(CHAT_COMPLETION_MONGODB_MAX_IDLE_MS),
   },
   logging: {
     // Long enough to investigate a model-fallback or billing report after the fact; these
@@ -627,6 +634,11 @@ if (!$dev) {
   // Public session turns endpoint (sessionTurns.contract.ts): an SSE stream of a turn run in this
   // service. A top-level path because routing is by prefix and Next serves /api/v1/sessions/*.
   router.route(`${routePrefix}/api/v1/turns`, originUrl);
+
+  // Voice v2 Custom LLM endpoint (server/chatCompletion/external/voiceLlmProxyRoute.ts): ElevenLabs
+  // calls it on every turn of a call, so it needs this origin's streaming and warm process. Only
+  // this prefix moves; Next still serves the rest of /api/voice/v2.
+  router.route(`${routePrefix}/api/voice/v2/llm-proxy`, originUrl);
 
   // The shared preview load balancer's equivalent rule is owned with that load balancer.
   if (!sharedListenerTarget) {

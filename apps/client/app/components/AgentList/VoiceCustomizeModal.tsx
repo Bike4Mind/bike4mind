@@ -4,6 +4,7 @@ import {
   DialogContent,
   DialogTitle,
   FormControl,
+  FormHelperText,
   FormLabel,
   Modal,
   ModalClose,
@@ -18,6 +19,10 @@ import { toast } from 'sonner';
 import { api } from '@client/app/contexts/ApiContext';
 import { useUser } from '@client/app/contexts/UserContext';
 import { useElevenLabsVoices } from '@client/app/hooks/data/elevenLabsVoices';
+import { useModelInfo } from '@client/app/hooks/data/useModelInfo';
+
+// Must name the model DEFAULT_MODEL picks in pages/api/v1/voice/sessions/index.ts.
+const VOICE_MODEL_DEFAULT_LABEL = 'Claude Haiku 5.5 (fastest, default)';
 
 interface VoiceCustomizeModalProps {
   open: boolean;
@@ -33,14 +38,18 @@ interface VoiceCustomizeModalProps {
 const VoiceCustomizeModal: FC<VoiceCustomizeModalProps> = ({ open, onClose, agentName }) => {
   const { currentUser, setCurrentUser } = useUser();
   const { data: voices = [], isLoading: voicesLoading } = useElevenLabsVoices();
+  const { data: models = [] } = useModelInfo();
+  const textModels = models.filter(m => m.type === 'text');
 
   const [voiceOverrideId, setVoiceOverrideId] = useState<string>(currentUser?.voiceOverrideId ?? '');
   const [promptOverride, setPromptOverride] = useState<string>(currentUser?.voiceSystemPromptOverride ?? '');
+  const [voiceModelId, setVoiceModelId] = useState<string>(currentUser?.voiceModelId ?? '');
   const [saving, setSaving] = useState(false);
 
   const dirty =
     voiceOverrideId !== (currentUser?.voiceOverrideId ?? '') ||
-    promptOverride !== (currentUser?.voiceSystemPromptOverride ?? '');
+    promptOverride !== (currentUser?.voiceSystemPromptOverride ?? '') ||
+    voiceModelId !== (currentUser?.voiceModelId ?? '');
 
   const handleSave = async () => {
     if (!currentUser) return;
@@ -49,6 +58,7 @@ const VoiceCustomizeModal: FC<VoiceCustomizeModalProps> = ({ open, onClose, agen
       const response = await api.put(`/api/users/${currentUser.id}/update`, {
         voiceOverrideId: voiceOverrideId || null,
         voiceSystemPromptOverride: promptOverride.trim() || null,
+        voiceModelId: voiceModelId || null,
       });
       setCurrentUser(response.data);
       toast.success('Voice customization saved');
@@ -88,6 +98,27 @@ const VoiceCustomizeModal: FC<VoiceCustomizeModalProps> = ({ open, onClose, agen
                 </Option>
               ))}
             </Select>
+          </FormControl>
+
+          <FormControl>
+            <FormLabel>Model</FormLabel>
+            <Select
+              value={voiceModelId || null}
+              onChange={(_, v) => setVoiceModelId(v ?? '')}
+              placeholder={VOICE_MODEL_DEFAULT_LABEL}
+              data-testid="voice-customize-model"
+            >
+              <Option value="">{VOICE_MODEL_DEFAULT_LABEL}</Option>
+              {textModels.map(m => (
+                <Option key={m.id} value={m.id}>
+                  {m.name}
+                </Option>
+              ))}
+            </Select>
+            <FormHelperText>
+              Answers your voice calls, separate from the chat&apos;s model. Reasoning models think before every reply,
+              so each answer starts seconds later.
+            </FormHelperText>
           </FormControl>
 
           <FormControl>

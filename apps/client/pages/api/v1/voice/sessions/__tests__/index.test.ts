@@ -17,6 +17,7 @@ const h = vi.hoisted(() => ({
   tokensSince: vi.fn(),
   findFreeze: vi.fn(),
   reserve: vi.fn(),
+  resolveVoiceModel: vi.fn(async ({ requested }: { requested: string }) => requested),
 }));
 
 vi.mock('@server/middlewares/defineNextRoute', () => ({
@@ -66,21 +67,26 @@ vi.mock('@bike4mind/server-utils/voice/settleVoiceHold', () => ({
   settlePriorVoiceHold: vi.fn(),
 }));
 vi.mock('@server/voice/voiceSessionToken', () => ({ signVoiceSessionToken: h.signToken }));
+// Resolves to the requested model unless a test says otherwise; resolveVoiceModel.test.ts covers the picking.
+vi.mock('@server/voice/resolveVoiceModel', () => ({ resolveVoiceModel: h.resolveVoiceModel }));
 vi.mock('@server/managers/sessionOrigin', () => ({ resolveSessionOrigin: () => ({ channel: 'api' }) }));
 
 import handler from '../index';
 
-const run = (apiKeyInfo?: {
-  keyId: string;
-  scopes: ApiKeyScope[];
-  ownerUntrusted?: boolean;
-  billingOwnerType?: CreditHolderType;
-  organizationId?: string;
-}) => {
+const run = (
+  apiKeyInfo?: {
+    keyId: string;
+    scopes: ApiKeyScope[];
+    ownerUntrusted?: boolean;
+    billingOwnerType?: CreditHolderType;
+    organizationId?: string;
+  },
+  overrides: { reasoningModelId?: string; voiceModelId?: string | null } = {}
+) => {
   const json = vi.fn();
   const req = {
-    validated: {},
-    user: { id: 'owner-1', isAdmin: true, organizationId: 'home-org' },
+    validated: overrides.reasoningModelId ? { reasoningModelId: overrides.reasoningModelId } : {},
+    user: { id: 'owner-1', isAdmin: true, organizationId: 'home-org', voiceModelId: overrides.voiceModelId ?? null },
     apiKeyInfo,
     logger: { error: vi.fn() },
   };
@@ -265,5 +271,47 @@ describe('POST /api/v1/voice/sessions - spend freeze', () => {
     await run({ ...key, billingOwnerType: CreditHolderType.Organization, organizationId: 'key-org' });
     expect(h.signToken.mock.calls[0][0]).not.toHaveProperty('billingOrganizationId');
     expect(h.reserve).toHaveBeenCalledWith(expect.objectContaining({ organizationId: 'key-org' }));
+  });
+});
+
+describe('POST /api/v1/voice/sessions - voice model', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    h.signToken.mockReturnValue('signed');
+    h.createSession.mockResolvedValue({ id: 'session-1', name: 'Voice' });
+    h.trustSettings.mockResolvedValue({ gateEnabled: false });
+    h.findFreeze.mockResolvedValue(null);
+    h.reserve.mockResolvedValue(true);
+  });
+
+  const mintedModel = () => (h.signToken.mock.calls[0][0] as { reasoningModelId: string }).reasoningModelId;
+
+  it('answers with the fast platform default when neither the request nor the user names a model', async () => {
+    await run();
+    expect(mintedModel()).toBe('claude-haiku-5-5');
+  });
+
+  it("answers with the user's voice model setting over the platform default", async () => {
+    await run(undefined, { voiceModelId: 'gpt-5.5' });
+    expect(mintedModel()).toBe('gpt-5.5');
+  });
+
+  it('answers with a model the request names over the user setting', async () => {
+    await run(undefined, { reasoningModelId: 'gpt-5.4-mini', voiceModelId: 'gpt-5.5' });
+    expect(mintedModel()).toBe('gpt-5.4-mini');
+  });
+
+  it('answers with the route the user can run, substituting only a model the request did not name', async () => {
+    h.resolveVoiceModel.mockResolvedValueOnce('global.anthropic.claude-haiku-5-5');
+    await run();
+    expect(mintedModel()).toBe('global.anthropic.claude-haiku-5-5');
+    expect(h.resolveVoiceModel).toHaveBeenLastCalledWith(
+      expect.objectContaining({ requested: 'claude-haiku-5-5', allowSubstitute: true })
+    );
+
+    await run(undefined, { reasoningModelId: 'gpt-5.4-mini' });
+    expect(h.resolveVoiceModel).toHaveBeenLastCalledWith(
+      expect.objectContaining({ requested: 'gpt-5.4-mini', allowSubstitute: false })
+    );
   });
 });

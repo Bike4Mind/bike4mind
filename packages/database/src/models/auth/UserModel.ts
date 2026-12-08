@@ -2755,6 +2755,7 @@ export const UserSchema = new Schema<IUserDocument, IUserModel>(
     preferredVoice: { type: String, default: null },
     voiceOverrideId: { type: String, default: null },
     voiceSystemPromptOverride: { type: String, default: null },
+    voiceModelId: { type: String, default: null },
     preferredReasoningEffort: {
       type: String,
       enum: ['auto', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh'],

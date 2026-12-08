@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 
@@ -58,14 +58,30 @@ vi.mock('@client/app/components/Session/VoiceSessionModal/VoiceInlineIndicator',
   VoiceControlsStrip: () => null,
   VOICE_DEBUG_STATE: false,
 }));
-vi.mock('@client/app/components/Session/ConversationalVoice/ConversationalVoiceButton', () => ({
-  default: () => <div data-testid="conversational-voice-btn" />,
+// Like the real button: nothing while a call is up.
+vi.mock('@client/app/components/Session/ConversationalVoice/ConversationalVoiceButton', async () => {
+  const voice = await vi.importActual<
+    typeof import('@client/app/components/Session/ConversationalVoice/useConversationalVoice')
+  >('@client/app/components/Session/ConversationalVoice/useConversationalVoice');
+  const ConversationalVoiceButtonStub = () =>
+    voice.useConversationalVoiceStore(s => voice.isCallActivePhase(s.phase)) ? null : (
+      <div data-testid="conversational-voice-btn" />
+    );
+  return { default: ConversationalVoiceButtonStub };
+});
+const toastError = vi.hoisted(() => vi.fn());
+vi.mock('sonner', () => ({ toast: { error: toastError, info: vi.fn(), success: vi.fn() } }));
+vi.mock('@client/app/hooks/data/useModelInfo', () => ({ useModelInfo: () => ({ data: [] }) }));
+vi.mock('@client/app/components/Session/ConversationalVoice/useStartVoiceCall', () => ({
+  useStartVoiceCall: () => ({ needsCredits: false, startCall: vi.fn(), creditsModal: null }),
 }));
 
 import { SessionToolbar, appendTranscript } from './SessionToolbar';
 import { useConversationalVoiceStore } from '@client/app/components/Session/ConversationalVoice/useConversationalVoice';
 import { useChatInput } from '@client/app/hooks/useChatInput';
 import { act } from '@testing-library/react';
+
+const initialVoiceState = useConversationalVoiceStore.getState();
 
 const appTheme = extendTheme({ ...getThemeConfig() });
 const Wrapper: React.FC<{ children: React.ReactNode }> = ({ children }) => (
@@ -91,7 +107,6 @@ const baseProps = {
   setIsSessionFileMode: vi.fn(),
   totalFilesCount: 0,
   hasEmbeddingMismatches: false,
-  model: 'gpt-4o',
   filesDropdownOpen: false,
   setFilesDropdownOpen: vi.fn(),
   chatInputValue: '',
@@ -121,7 +136,7 @@ beforeEach(() => {
   mocks.voiceRecordingStarts.length = 0;
   mocks.rowCompact = false;
   baseProps.onVoiceSendBlocked.mockClear();
-  useConversationalVoiceStore.setState({ phase: 'idle' });
+  useConversationalVoiceStore.setState(initialVoiceState, true);
 });
 
 describe('SessionToolbar - narrow pane layout', () => {
@@ -202,12 +217,118 @@ describe('SessionToolbar - voice pill in a collapsed row or on phones', () => {
 });
 
 describe('SessionToolbar - voice call', () => {
-  it('hides dictation while a Voice v2 call is up, leaving the call controls', () => {
-    render(<SessionToolbar {...baseProps} />, { wrapper: Wrapper });
-    expect(screen.getByTestId('voice-record-btn')).toBeInTheDocument();
-    act(() => useConversationalVoiceStore.setState({ phase: 'connected' }));
+  it('shows the call bar instead of the action row while a call is connected', () => {
+    useConversationalVoiceStore.setState({ phase: 'connected', connectedAt: Date.now() });
+    render(<SessionToolbar {...baseProps} chatInputValue="" />, { wrapper: Wrapper });
+    expect(screen.getByTestId('voice-call-bar')).toBeInTheDocument();
+    expect(screen.queryByTestId('send-message-btn')).toBeNull();
+    expect(screen.queryByTestId('conversational-voice-btn')).toBeNull();
     expect(screen.queryByTestId('voice-record-btn')).toBeNull();
+    expect(screen.getByTestId('ai-settings-row')).not.toBeVisible();
+  });
+
+  it('keeps the Send button and Optimize out of the row while a call has text', () => {
+    useConversationalVoiceStore.setState({ phase: 'connected', connectedAt: Date.now() });
+    render(<SessionToolbar {...baseProps} chatInputValue="draft" />, { wrapper: Wrapper });
+    expect(screen.queryByTestId('send-message-btn')).toBeNull();
+    expect(screen.queryByTestId('rephrase-btn')).toBeNull();
+    expect(screen.getByTestId('voice-call-send-btn')).toBeInTheDocument();
+  });
+
+  it('Send in the bar pushes the composer text into the call and clears it', () => {
+    const sendText = vi.fn().mockReturnValue(true);
+    const setChatInputValue = vi.fn();
+    useConversationalVoiceStore.setState({ phase: 'connected', connectedAt: Date.now(), sendText });
+    render(
+      <SessionToolbar {...baseProps} chatInputValue="Also break out APAC" setChatInputValue={setChatInputValue} />,
+      {
+        wrapper: Wrapper,
+      }
+    );
+    fireEvent.click(screen.getByTestId('voice-call-send-btn'));
+    expect(sendText).toHaveBeenCalledWith('Also break out APAC');
+    expect(setChatInputValue).toHaveBeenCalledWith('');
+  });
+
+  it('sends into the call while the agent is still answering', () => {
+    const sendText = vi.fn().mockReturnValue(true);
+    useConversationalVoiceStore.setState({ phase: 'connected', connectedAt: Date.now(), sendText });
+    render(
+      <SessionToolbar {...baseProps} chatInputValue="APAC too" sendBlockedReason="generating" shouldShowStopButton />,
+      { wrapper: Wrapper }
+    );
+    expect(screen.getByTestId('voice-call-state')).toHaveTextContent('Thinking');
+    fireEvent.click(screen.getByTestId('voice-call-send-btn'));
+    expect(sendText).toHaveBeenCalledWith('APAC too');
+  });
+
+  it('toasts a failed connect even when the composer has text', () => {
+    toastError.mockClear();
+    useConversationalVoiceStore.setState({ phase: 'connecting' });
+    render(<SessionToolbar {...baseProps} chatInputValue="typed while connecting" />, { wrapper: Wrapper });
+    act(() => useConversationalVoiceStore.setState({ phase: 'error', errorMessage: 'Microphone blocked' }));
+    expect(screen.queryByTestId('voice-call-bar')).toBeNull();
+    expect(toastError).toHaveBeenCalledExactlyOnceWith('Microphone blocked');
+  });
+
+  it('shows the drop as its own row above a normal action row, so the user can still send', () => {
+    useConversationalVoiceStore.setState({ phase: 'ended', dropped: true, droppedSessionId: 'session-1' });
+    render(<SessionToolbar {...baseProps} currentSessionId="session-1" chatInputValue="draft" />, {
+      wrapper: Wrapper,
+    });
+    expect(screen.getByTestId('voice-call-bar')).toHaveAttribute('data-kind', 'dropped');
+    expect(screen.getByTestId('voice-call-dropped-row')).toContainElement(screen.getByTestId('voice-call-bar'));
+    expect(screen.getByTestId('session-bottom-actions')).not.toContainElement(screen.getByTestId('voice-call-bar'));
+    expect(screen.getByTestId('send-message-btn')).toBeEnabled();
+    expect(screen.getByTestId('rephrase-btn')).toBeInTheDocument();
+    expect(screen.getByTestId('ai-settings-row')).toBeVisible();
+  });
+
+  it('keeps Stop in the row after a drop while a reply is generating', () => {
+    useConversationalVoiceStore.setState({ phase: 'error', dropped: true, droppedSessionId: 'session-1' });
+    render(
+      <SessionToolbar
+        {...baseProps}
+        currentSessionId="session-1"
+        chatInputValue="draft"
+        sendBlockedReason="generating"
+        shouldShowStopButton
+      />,
+      { wrapper: Wrapper }
+    );
+    expect(screen.getByTestId('voice-call-bar')).toHaveAttribute('data-kind', 'dropped');
+    expect(screen.getByTestId('stop-generation-btn')).toBeInTheDocument();
+  });
+
+  it('offers dictation and a new call beside the drop when the composer is empty', () => {
+    useConversationalVoiceStore.setState({ phase: 'ended', dropped: true, droppedSessionId: 'session-1' });
+    render(<SessionToolbar {...baseProps} currentSessionId="session-1" chatInputValue="" />, { wrapper: Wrapper });
+    expect(screen.getByTestId('voice-record-btn')).toBeInTheDocument();
     expect(screen.getByTestId('conversational-voice-btn')).toBeInTheDocument();
+  });
+
+  it('clears the drop once the user switches notebooks', () => {
+    useConversationalVoiceStore.setState({ phase: 'ended', dropped: true, droppedSessionId: 'session-1' });
+    const { rerender } = render(<SessionToolbar {...baseProps} currentSessionId="session-1" />, { wrapper: Wrapper });
+    expect(screen.getByTestId('voice-call-bar')).toBeInTheDocument();
+    rerender(<SessionToolbar {...baseProps} currentSessionId="session-2" />);
+    expect(screen.queryByTestId('voice-call-bar')).toBeNull();
+    expect(useConversationalVoiceStore.getState().dropped).toBe(false);
+  });
+
+  it('clears a drop from another notebook when the toolbar mounts', () => {
+    useConversationalVoiceStore.setState({ phase: 'ended', dropped: true, droppedSessionId: 'session-1' });
+    render(<SessionToolbar {...baseProps} currentSessionId={null} />, { wrapper: Wrapper });
+    expect(screen.queryByTestId('voice-call-bar')).toBeNull();
+    expect(useConversationalVoiceStore.getState().dropped).toBe(false);
+  });
+
+  it('gives the row back once the call ends normally', () => {
+    useConversationalVoiceStore.setState({ phase: 'ended', dropped: false });
+    render(<SessionToolbar {...baseProps} chatInputValue="" />, { wrapper: Wrapper });
+    expect(screen.queryByTestId('voice-call-bar')).toBeNull();
+    expect(screen.getByTestId('conversational-voice-btn')).toBeInTheDocument();
+    expect(screen.getByTestId('voice-record-btn')).toBeInTheDocument();
   });
 });
 

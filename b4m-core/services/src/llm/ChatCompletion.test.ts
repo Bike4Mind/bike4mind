@@ -723,6 +723,26 @@ describe('ChatCompletionProcess', () => {
     return { ...startQuestParams, tools: [], projectId: undefined, organizationId: undefined };
   };
 
+  /** Rebuilds the service with these constructor options layered over baseOptions. */
+  const rebuildServiceWith = (serviceOptions: Record<string, unknown>) => {
+    service = new ChatCompletionProcess({
+      ...baseOptions,
+      ...serviceOptions,
+    } as unknown as ConstructorParameters<typeof ChatCompletionProcess>[0]);
+    service.db = mockDb;
+    const internals = service as unknown as {
+      statusManager: unknown;
+      buildOptimizedFeatures: () => Promise<void>;
+      loadAdminSettingsAsync: () => Promise<Record<string, string>>;
+      fabFilesToMessages: () => Promise<unknown>;
+    };
+    internals.statusManager = { sendStatusUpdate: vi.fn() };
+    vi.spyOn(service, 'sendStatusUpdate').mockResolvedValue(undefined);
+    vi.spyOn(internals, 'buildOptimizedFeatures').mockResolvedValue(undefined);
+    vi.spyOn(internals, 'loadAdminSettingsAsync').mockResolvedValue({});
+    vi.spyOn(internals, 'fabFilesToMessages').mockResolvedValue({ promptMessages: [], convertedFabFiles: [] });
+  };
+
   describe('stale attachment scrub', () => {
     const SOFT_DELETED = '507f1f77bcf86cd799439201';
     const GONE_SYSTEM_FILE = '507f1f77bcf86cd799439202';
@@ -2110,6 +2130,68 @@ describe('ChatCompletionProcess', () => {
       const errorCalls = mockLogger.error.mock.calls.flat();
       expect(errorCalls.some(a => a instanceof ResponsesStreamTruncatedError)).toBe(false);
       expect(mockLogger.warn).toHaveBeenCalledWith(expect.any(ResponsesStreamTruncatedError));
+    });
+  });
+
+  describe('LLM milestones', () => {
+    type Stream = (texts: string[], info?: object) => Promise<void>;
+    const runTurn = async (complete: (cb: Stream, note: (event: string) => void) => Promise<void>) => {
+      mockSession.userId = 'user1';
+      const body = wireMinimalTurn();
+      const events: string[] = [];
+      mockedGetLlmByModel.mockReturnValue({
+        complete: vi.fn().mockImplementation(async (_model, _messages, _opts, cb) => {
+          events.push('complete');
+          await complete(
+            async (texts, info) => {
+              await cb(texts, info);
+            },
+            event => events.push(event)
+          );
+        }),
+        getModelInfo: vi.fn().mockResolvedValue([]),
+        currentModel: ChatModels.GPT4,
+      } as unknown as ReturnType<typeof getLlmByModel>);
+      rebuildServiceWith({ onLlmMilestone: (milestone: string) => events.push(milestone) });
+      await service.process({ body, logger: mockLogger });
+      return events;
+    };
+
+    it('reports the provider request before the call and its first chunk once', async () => {
+      const events = await runTurn(async cb => {
+        await cb(['Hi']);
+        await cb(['Hi there']);
+      });
+
+      expect(events).toEqual(['modelRequested', 'complete', 'firstModelChunk']);
+    });
+
+    it('counts a tool call opening the reply as the first chunk', async () => {
+      const events = await runTurn(async (cb, note) => {
+        await cb([], { toolStarted: { name: 'search_knowledge_base', id: 'tool-1' } });
+        note('text');
+        await cb(['Found it']);
+      });
+
+      expect(events).toEqual(['modelRequested', 'complete', 'firstModelChunk', 'text']);
+    });
+
+    it('reports both milestones again for a retried request', async () => {
+      let attempt = 0;
+      const events = await runTurn(async cb => {
+        attempt += 1;
+        await cb(['Hi']);
+        if (attempt === 1) throw new Error('messages: unexpected tool_use_id in tool_result');
+      });
+
+      expect(events).toEqual([
+        'modelRequested',
+        'complete',
+        'firstModelChunk',
+        'modelRequested',
+        'complete',
+        'firstModelChunk',
+      ]);
     });
   });
 
@@ -12394,24 +12476,7 @@ describe('ChatCompletionProcess', () => {
       /** Rebuilds the service with these constructor options layered over baseOptions. */
       serviceOptions?: Record<string, unknown>;
     }) => {
-      if (opts.serviceOptions) {
-        service = new ChatCompletionProcess({
-          ...baseOptions,
-          ...opts.serviceOptions,
-        } as unknown as ConstructorParameters<typeof ChatCompletionProcess>[0]);
-        service.db = mockDb;
-        const internals = service as unknown as {
-          statusManager: unknown;
-          buildOptimizedFeatures: () => Promise<void>;
-          loadAdminSettingsAsync: () => Promise<Record<string, string>>;
-          fabFilesToMessages: () => Promise<unknown>;
-        };
-        internals.statusManager = { sendStatusUpdate: vi.fn() };
-        vi.spyOn(service, 'sendStatusUpdate').mockResolvedValue(undefined);
-        vi.spyOn(internals, 'buildOptimizedFeatures').mockResolvedValue(undefined);
-        vi.spyOn(internals, 'loadAdminSettingsAsync').mockResolvedValue({});
-        vi.spyOn(internals, 'fabFilesToMessages').mockResolvedValue({ promptMessages: [], convertedFabFiles: [] });
-      }
+      if (opts.serviceOptions) rebuildServiceWith(opts.serviceOptions);
       const buildToolsSpy = vi.spyOn(ToolBuilder.prototype, 'buildTools').mockReturnValue([]);
       buildToolsSpy.mockClear();
       const buildToolPromptSpy = vi

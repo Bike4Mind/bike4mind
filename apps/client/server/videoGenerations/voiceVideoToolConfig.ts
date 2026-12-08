@@ -27,8 +27,8 @@ type VoiceVideoCaller = {
  * The job is not stamped with a delivery target: the existing job card on the turn's quest receives the websocket
  * update on its own, which is what the delivery note promises.
  * A claim on the turn's quest is taken before each job starts, so a turn stopped mid-call never starts a second job
- * on retry (see findDuplicateTurn in the voice completions route). A throw from createJob keeps the claim, as the
- * job may already exist.
+ * on retry (see videoAlreadyStarted in apps/client/server/voice/llmProxyTurn.ts). A throw from createJob keeps the
+ * claim, as the job may already exist.
  */
 export const getVoiceVideoToolConfigResolver = (
   caller: VoiceVideoCaller,
