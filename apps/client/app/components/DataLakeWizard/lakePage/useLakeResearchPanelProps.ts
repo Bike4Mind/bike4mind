@@ -26,12 +26,16 @@ export function useLakeResearchPanelProps({
   lakeId,
   canManage,
   lakeIsDraft,
+  lakeName,
+  lakeDescription,
   research,
   onReviewProposals,
 }: {
   lakeId: string | null;
   canManage: boolean;
   lakeIsDraft: boolean;
+  lakeName?: string;
+  lakeDescription?: string;
   research: LakeResearchData;
   /** Where "Review proposals" goes; undefined hides the button. */
   onReviewProposals?: () => void;
@@ -86,6 +90,8 @@ export function useLakeResearchPanelProps({
     onDirtyChange: setResearchDirty,
     onReviewProposals,
     lakeIsDraft,
+    lakeName,
+    lakeDescription,
   };
 
   return { showResearchTab, researchDirty, panelProps };
