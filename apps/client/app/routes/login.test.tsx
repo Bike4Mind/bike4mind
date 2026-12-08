@@ -130,6 +130,7 @@ describe('LoginPage - resuming an existing session', () => {
 
     await screen.findByTestId('login-form');
     await waitFor(() => expect(clearClientCaches).toHaveBeenCalledTimes(1));
+    expect(clearClientCaches).toHaveBeenCalledWith({ sessionExpired: true });
     expect(calls).toEqual(['/api/auth/refreshToken']);
     expect(history.replace).not.toHaveBeenCalled();
     expect(errorSpy).not.toHaveBeenCalled();
@@ -142,6 +143,7 @@ describe('LoginPage - resuming an existing session', () => {
 
     expect(screen.getByTestId('login-form')).toBeTruthy();
     await waitFor(() => expect(clearClientCaches).toHaveBeenCalledTimes(1));
+    expect(clearClientCaches).toHaveBeenCalledWith({ sessionExpired: true });
     expect(calls).toEqual([]);
     expect(history.replace).not.toHaveBeenCalled();
     expect(errorSpy).not.toHaveBeenCalled();

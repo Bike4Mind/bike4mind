@@ -6,6 +6,7 @@ import { refreshSession, resetRefreshCoordinator } from '@client/app/utils/refre
 import { useAccessToken } from '../hooks/useAccessToken';
 import { useStepUpStore } from '@client/app/stores/useStepUpStore';
 import { STEP_UP_REQUIRED_CODE } from '@bike4mind/common';
+import { clearClientCaches } from '@client/app/utils/clearClientCaches';
 
 // clearClientCaches touches localStorage/IndexedDB; the redirect chain doesn't depend
 // on its result (it's fire-and-forget), so stub it to keep the test hermetic.
@@ -105,6 +106,9 @@ describe('ApiProvider 401 interceptor -> login redirect', () => {
     expect(replace).toHaveBeenCalledTimes(1);
     expect(replace).toHaveBeenCalledWith('/login?error=session_expired&redirectTo=%2Fnew');
 
+    expect(clearClientCaches).toHaveBeenCalledTimes(1);
+    expect(clearClientCaches).toHaveBeenCalledWith({ sessionExpired: true });
+
     const state = useAccessToken.getState();
     expect(state.accessToken).toBeNull();
     expect(state.expired).toBe(true);
@@ -130,6 +134,7 @@ describe('ApiProvider 401 interceptor -> login redirect', () => {
 
     const res = await api.get('/api/mcp-servers');
 
+    expect(clearClientCaches).not.toHaveBeenCalled();
     expect(res.data).toEqual({ ok: true });
     expect(replace).not.toHaveBeenCalled();
     expect(useAccessToken.getState().accessToken).toBe('new-access');
@@ -266,6 +271,8 @@ describe('ApiProvider 401 interceptor -> login redirect', () => {
 
     await expect(api.get('/api/mcp-servers')).rejects.toBeTruthy();
 
+    expect(clearClientCaches).toHaveBeenCalledTimes(1);
+    expect(clearClientCaches).toHaveBeenCalledWith({ sessionExpired: true });
     expect(refreshCalls).toBe(0);
     expect(replace).toHaveBeenCalledTimes(1);
     expect(replace).toHaveBeenCalledWith('/login?error=session_expired&redirectTo=%2Fnew');
