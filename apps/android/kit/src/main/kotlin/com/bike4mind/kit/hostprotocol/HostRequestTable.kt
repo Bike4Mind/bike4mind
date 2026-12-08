@@ -26,7 +26,6 @@ sealed class HostRequestException(message: String) : Exception(message) {
  * - A response is matched by id and resumes its caller; a timeout, a cancelled caller, a failed write and a
  *   closed connection each settle their request exactly once, and never leave an entry behind.
  *
- * Same behaviour as the iOS HostRequestTable.
  */
 class HostRequestTable {
     private class Entry(val method: String, val result: CompletableDeferred<JsonElement>)
@@ -70,8 +69,8 @@ class HostRequestTable {
             if (timeoutMs == null) return entry.result.await()
             // Null only when our own timer fires; a caller's outer timeout passes through as a cancellation.
             withTimeoutOrNull(timeoutMs) { entry.result.await() }?.let { return it }
-            // A response that landed as the timeout fired already took the entry and completed the result: honor it.
-            if (take(id) == null && entry.result.isCompleted) return entry.result.await()
+            // Whoever else removed the entry (receive or failAll) completes it right after, so its outcome stands.
+            if (take(id) == null) return entry.result.await()
             throw HostRequestException.TimedOut(method)
         } catch (error: CancellationException) {
             take(id)

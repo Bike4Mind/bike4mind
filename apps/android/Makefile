@@ -36,7 +36,7 @@ generate-client:
 
 # Regenerates the host protocol types (kit hostprotocol/generated) and their test fixtures from the desktop app's
 # checked-in protocol schema. `git diff` must stay empty after a run; after a protocol change, regenerate the schema
-# first (`pnpm --filter @bike4mind/desktop protocol:schema`), then this. Twin of apps/ios `make generate-host-protocol`.
+# first (`pnpm --filter @bike4mind/desktop protocol:schema`), then this.
 HOST_PROTOCOL_DIR := ../../scripts/host-protocol
 generate-host-protocol:
 	python3 -I $(HOST_PROTOCOL_DIR)/generate.py kotlin \
