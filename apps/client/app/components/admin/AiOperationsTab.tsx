@@ -48,8 +48,8 @@ export default function AiOperationsTab() {
     mutationFn: (config: AdminAiConfig) => request<AdminAiOperations>('PUT', config),
     onSuccess: data => {
       cache.setQueryData(KEY, data);
-      // The floating chat's platform-pays waiver reads adminAiConfig from these caches
-      // (useAdminAssistantPlatformPays in Session/AISettings/modelLock.ts).
+      // The floating chat's platform-pays waiver reads adminAiConfig from the settings-array cache
+      // (useAdminAssistantPlatformPays in Session/AISettings/modelLock.ts); AdminSettingsContext holds the other copy.
       cache.invalidateQueries({ queryKey: ADMIN_SETTINGS_QUERY_KEY });
       cache.invalidateQueries({ queryKey: ADMIN_SETTINGS_ARRAY_QUERY_KEY });
       setDraft(null);
