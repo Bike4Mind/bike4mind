@@ -107,6 +107,7 @@ struct StudioCreateBar: View {
         } label: {
           Label(model.paramsSummary ?? "Model defaults", systemImage: "slider.horizontal.3")
             .font(Tokens.Typography.meta)
+            .lineLimit(chipWraps ? nil : 1)
             .multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, Tokens.Spacing.s)
@@ -130,9 +131,12 @@ struct StudioCreateBar: View {
     }
   }
 
-  /// A wrapped summary is too tall for a Capsule: its round ends would cut into the icon and the line ends.
+  /// The chip wraps only where it also drops the Capsule, whose round ends would cut into a wrapped summary.
+  /// Below that it truncates to one line.
+  private var chipWraps: Bool { dynamicTypeSize >= .xxxLarge }
+
   private var chipShape: AnyShape {
-    dynamicTypeSize >= .xxxLarge
+    chipWraps
       ? AnyShape(RoundedRectangle(cornerRadius: Tokens.Radius.md, style: .continuous)) : AnyShape(Capsule())
   }
 
