@@ -86,6 +86,19 @@ describe('DataLakeWizardModal - topic source', () => {
     expect(nextBtn()).toBeDisabled();
   });
 
+  it('holds Next for a feed topic until the address is an http(s) URL', () => {
+    renderModal();
+    fireEvent.click(screen.getByTestId('topic-template-card-aiLabReleases'));
+    act(() => useDataLakeWizardStore.getState().setTopic({ source: 'feed' }));
+    expect(nextBtn()).toBeDisabled();
+
+    fireEvent.change(screen.getByTestId('topic-feed-url-input'), { target: { value: 'ftp://example.com/feed' } });
+    expect(nextBtn()).toBeDisabled();
+
+    fireEvent.change(screen.getByTestId('topic-feed-url-input'), { target: { value: 'https://example.com/feed.xml' } });
+    expect(nextBtn()).not.toBeDisabled();
+  });
+
   it('holds Next on an unedited placeholder query', () => {
     renderModal();
     fireEvent.click(screen.getByTestId('topic-template-card-competitorNews'));

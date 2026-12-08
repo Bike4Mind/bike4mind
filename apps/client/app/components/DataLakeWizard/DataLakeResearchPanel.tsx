@@ -69,6 +69,7 @@ import {
 import type { ResearchConfigInput } from '@client/app/hooks/data/dataLakes';
 import ModelSelection from '@client/app/components/Session/ModelSelection';
 import type { ResearchModelOption } from '@client/app/utils/researchJudgeModels';
+import { isHttpUrl } from '@client/app/components/datalake/lakeTopicTemplates';
 
 import { runDropHintParts, runStatusColor, runStatusWord } from './research/runVerdict';
 import { SiteListsEditor } from './research/SiteListsEditor';
@@ -311,15 +312,6 @@ const rangeError = (
 };
 
 const costCeilingLimitUsd = RESEARCH_COST_CEILING_MICRO_USD_LIMIT / 1_000_000;
-
-const isHttpUrl = (value: string): boolean => {
-  try {
-    const { protocol } = new URL(value);
-    return protocol === 'http:' || protocol === 'https:';
-  } catch {
-    return false;
-  }
-};
 
 /** Row index -> index of the earlier row with the same rule (the server merges them, so a row would vanish). */
 const duplicateRuleRows = (rules: readonly ItemRuleDraft[]): Map<number, number> => {

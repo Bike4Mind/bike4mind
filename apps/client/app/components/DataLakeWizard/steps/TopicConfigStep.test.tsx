@@ -6,6 +6,9 @@ import { getThemeConfig } from '@client/app/utils/themes';
 import { useDataLakeWizardStore } from '@client/app/stores/useDataLakeWizardStore';
 import TopicConfigStep, { DRAFT_SCHEDULE_NOTICE } from './TopicConfigStep';
 
+const nav = vi.hoisted(() => ({ navigate: vi.fn() }));
+vi.mock('@tanstack/react-router', () => ({ useNavigate: () => nav.navigate }));
+
 const prefixClash = vi.hoisted(() => ({ current: undefined as { name: string; fileTagPrefix: string } | undefined }));
 vi.mock('@client/app/hooks/data/dataLakes', () => ({
   useDuplicatePrefixLake: () => prefixClash.current,
@@ -32,6 +35,7 @@ const renderStep = (onRetry = vi.fn(), onDone = vi.fn()) =>
 describe('TopicConfigStep', () => {
   beforeEach(() => {
     prefixClash.current = undefined;
+    nav.navigate.mockClear();
     const store = useDataLakeWizardStore.getState();
     store.openWizard();
     store.setCreateSource('topic');
@@ -120,5 +124,39 @@ describe('TopicConfigStep', () => {
 
     act(() => useDataLakeWizardStore.getState().updateTopicProgress({ lakeStatus: 'draft' }));
     expect(screen.getByTestId('topic-draft-schedule-notice')).toBeInTheDocument();
+  });
+
+  it('Done closes the manager and opens the new lake on What is new', () => {
+    const onDone = vi.fn(() => useDataLakeWizardStore.getState().resetWizard());
+    act(() => {
+      useDataLakeWizardStore.getState().openManager();
+      useDataLakeWizardStore.getState().updateTopicProgress({ status: 'complete', lakeId: 'lake-1' });
+    });
+    renderStep(vi.fn(), onDone);
+
+    fireEvent.click(screen.getByTestId('topic-create-done-btn'));
+
+    expect(onDone).toHaveBeenCalledTimes(1);
+    expect(useDataLakeWizardStore.getState().isManagerOpen).toBe(false);
+    expect(nav.navigate).toHaveBeenCalledWith({
+      to: '/lakes/$lakeId',
+      params: { lakeId: 'lake-1' },
+      search: { tab: 'new' },
+    });
+  });
+
+  it('Done without a lake id only resets the wizard', () => {
+    const onDone = vi.fn();
+    act(() => {
+      useDataLakeWizardStore.getState().openManager();
+      useDataLakeWizardStore.getState().updateTopicProgress({ status: 'complete' });
+    });
+    renderStep(vi.fn(), onDone);
+
+    fireEvent.click(screen.getByTestId('topic-create-done-btn'));
+
+    expect(onDone).toHaveBeenCalledTimes(1);
+    expect(useDataLakeWizardStore.getState().isManagerOpen).toBe(true);
+    expect(nav.navigate).not.toHaveBeenCalled();
   });
 });

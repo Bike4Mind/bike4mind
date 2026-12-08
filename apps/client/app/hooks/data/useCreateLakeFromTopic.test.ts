@@ -87,6 +87,20 @@ describe('runTopicCreate', () => {
     });
   });
 
+  it('posts source feed with the feed address for a feed topic', async () => {
+    routeResponses();
+    seed('aiLabReleases', true);
+    useDataLakeWizardStore.getState().setTopic({ source: 'feed', feedUrl: ' https://example.com/feed.xml ' });
+
+    await runTopicCreate();
+
+    expect(apiPost.mock.calls[2][1]).toMatchObject({
+      source: 'feed',
+      feedUrl: 'https://example.com/feed.xml',
+      query: expect.any(String),
+    });
+  });
+
   it('skips the promote when the lake stays a draft', async () => {
     routeResponses();
     seed('aiLabReleases', false);

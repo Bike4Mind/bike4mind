@@ -18,6 +18,7 @@ import { LAKE_PAGE_TAB_LABELS, type LakePageTab } from './lakePageSearch';
 import { useLakeProposalsPanelProps } from './useLakeProposalsPanelProps';
 import { useLakeResearchData } from './useLakeResearchData';
 import LakeFeed from './LakeFeed';
+import LakeResearchRunningBanner from './LakeResearchRunningBanner';
 import LakeSettingsSheet from './LakeSettingsSheet';
 
 // An sx display beats the UA [hidden] rule, so the inactive panel must restate display: none.
@@ -82,6 +83,7 @@ export default function LakePage({
     lakeId: lake?.id ?? null,
     canManage,
     active: requestedTab === 'decisions',
+    runsActive: true,
   });
   const { proposals, panelProps } = useLakeProposalsPanelProps({
     lakeId: lake?.id ?? null,
@@ -169,6 +171,8 @@ export default function LakePage({
           )}
         </Stack>
       </Box>
+
+      {canManage && <LakeResearchRunningBanner runs={research.researchRuns.data} />}
 
       <Tabs
         value={activeTab}
