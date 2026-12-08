@@ -31,6 +31,7 @@
     <string name="sessions_studio">Studio</string>
     <string name="sessions_artifacts">Artifacts</string>
     <string name="sessions_new_chat">New chat</string>
+    <string name="sessions_open_action">open chat</string>
     <string name="sessions_default_model">Default model: %1$s</string>
     <string name="sessions_load_failed">Couldn\'t load your chats</string>
     <string name="sessions_load_failed_body">Check your connection and try again.</string>
@@ -341,6 +342,7 @@
     <string name="settings_notifications_intro">Choose what Bike4Mind tells you about. This applies to every device you\'re signed in on.</string>
     <string name="settings_notifications_off">Notifications are off for Bike4Mind on this device.</string>
     <string name="settings_notifications_open_system">Open notification settings</string>
+    <string name="settings_notifications_open_system_action">open notification settings</string>
     <string name="settings_busy_block_title">Brief after busy blocks</string>
     <string name="settings_busy_block_detail">Hold run updates while a calendar event marks you busy, then get one brief of what happened when it ends. Only event start and end times leave this device.</string>
     <string name="settings_busy_block_denied">Bike4Mind needs calendar access for this. Allow calendar access in system settings, then turn it on again.</string>
@@ -353,6 +355,8 @@
     <string name="settings_server">Server: %1$s</string>
     <string name="settings_sign_out">Sign out</string>
     <string name="settings_delete_account">Delete account</string>
+    <string name="settings_sign_out_action">sign out</string>
+    <string name="settings_delete_account_action">delete account</string>
     <string name="settings_delete_account_detail">Permanently deletes your account after a %1$d-day grace period.</string>
 
     <string name="category_agent_completed_title">Agent finished</string>

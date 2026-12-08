@@ -3,6 +3,7 @@ package com.bike4mind.app.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
@@ -10,10 +11,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -23,20 +27,27 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -125,7 +136,7 @@ fun ChatScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(if (sessionId == null && state.sessionId == null) R.string.chat_title_new else R.string.chat_title)) },
+                title = { TopBarTitle(stringResource(if (sessionId == null && state.sessionId == null) R.string.chat_title_new else R.string.chat_title)) },
                 navigationIcon = {
                     if (showBack) TopBarBackButton(onClick = onBack, modifier = Modifier.testTag("chat-back-btn"))
                 },
@@ -146,37 +157,39 @@ fun ChatScreen(
                     FailedSendRow(failed, retryEnabled = !state.sending) { model.controller.retry(failed.id) }
                 }
             }
-            state.statusMessage?.let {
-                Text(it, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = Spacing.m))
-            }
-            state.error?.let { error ->
-                Text(
-                    text = when (error) {
+            LiveRegionText(
+                state.statusMessage,
+                LiveRegionMode.Polite,
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.padding(horizontal = Spacing.m),
+            )
+            LiveRegionText(
+                state.error?.let { error ->
+                    when (error) {
                         is ChatError.Refused -> error.message ?: stringResource(R.string.chat_refused, error.errorCode ?: stringResource(R.string.chat_refused_unknown))
                         is ChatError.Failed -> error.message
-                    },
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(horizontal = Spacing.m),
-                )
-            }
-            problem?.let {
-                Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = Spacing.m))
-            }
+                    }
+                },
+                LiveRegionMode.Assertive,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(horizontal = Spacing.m),
+            )
+            LiveRegionText(
+                problem,
+                LiveRegionMode.Assertive,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(horizontal = Spacing.m),
+            )
             // The agent-executions route takes no files (ChatController refuses the same send).
             val agentRunWithFiles = state.sendsAsAgentRun && attachments.isNotEmpty()
-            if (agentRunWithFiles) {
-                Text(
-                    stringResource(R.string.chat_agent_no_attachments),
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(horizontal = Spacing.m).testTag("chat-composer-agent-no-attachments"),
-                )
-            }
+            LiveRegionText(
+                if (agentRunWithFiles) stringResource(R.string.chat_agent_no_attachments) else null,
+                LiveRegionMode.Assertive,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(horizontal = Spacing.m).testTag("chat-composer-agent-no-attachments"),
+            )
             AttachmentList(attachments, onRemove = model.attachments::remove, onRetry = model.attachments::retry)
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(Spacing.m),
-                horizontalArrangement = Arrangement.spacedBy(Spacing.s),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+            ComposerBar(tools = {
                 AttachMenu(
                     onPicked = { picked ->
                         problem = null
@@ -199,22 +212,27 @@ fun ChatScreen(
                         modifier = Modifier.testTag("chat-composer-agent-toggle"),
                     )
                 }
-                OutlinedTextField(
-                    value = draft,
-                    onValueChange = { draft = it },
-                    modifier = Modifier.weight(1f).focusRequester(composer).testTag("chat-composer-field"),
-                    placeholder = { Text(stringResource(if (state.sendsAsAgentRun) R.string.chat_agent_placeholder else R.string.chat_message_placeholder)) },
+            }) {
+                ComposerInput(
+                    draft = draft,
+                    onDraftChange = { draft = it },
+                    placeholder = stringResource(if (state.sendsAsAgentRun) R.string.chat_agent_placeholder else R.string.chat_message_placeholder),
+                    canSend = composerCanSend(
+                        sending = state.sending,
+                        agentRunWithFiles = agentRunWithFiles,
+                        filesReady = fileIds != null,
+                        draft = draft.text,
+                        hasAttachments = attachments.isNotEmpty(),
+                    ),
+                    onSend = {
+                        // A turn needs words; files sent on their own go out named.
+                        val message = draft.text.ifBlank { attachedMessage }
+                        val sentFileIds = fileIds.orEmpty()
+                        model.controller.send(message, sentFileIds) { model.attachments.clear(sentFileIds) }
+                        draft = TextFieldValue()
+                    },
+                    fieldModifier = Modifier.focusRequester(composer),
                 )
-                val canSend = !state.sending && !agentRunWithFiles && fileIds != null && (draft.text.isNotBlank() || attachments.isNotEmpty())
-                Button(modifier = Modifier.testTag("chat-composer-send"), enabled = canSend, onClick = {
-                    // A turn needs words; files sent on their own go out named.
-                    val message = draft.text.ifBlank { attachedMessage }
-                    val sentFileIds = fileIds.orEmpty()
-                    model.controller.send(message, sentFileIds) { model.attachments.clear(sentFileIds) }
-                    draft = TextFieldValue()
-                }) {
-                    Text(stringResource(R.string.chat_send))
-                }
             }
         }
     }
@@ -246,6 +264,74 @@ fun ChatScreen(
     handoff?.let { (picked, text) ->
         val controller = remember(picked) { graph.obligationHandoff() }
         ObligationConfirmSheet(controller, picked.file, text, onClose = { handoff = null })
+    }
+}
+
+/** Content width (dp at font scale 1, after padding) below which the tools leave the field's row; 360dp phones stay on one row. */
+private val ComposerOneRowWidth = 320.dp
+
+/**
+ * [tools] beside [input], or above it when the width is tight for the font size. One Layout places both arrangements so
+ * the tools keep their saved state (AttachMenu's pending photo path) across a rotation that switches them.
+ */
+@Composable
+internal fun ComposerBar(tools: @Composable RowScope.() -> Unit, input: @Composable RowScope.() -> Unit) {
+    val rowArrangement = Arrangement.spacedBy(Spacing.s)
+    Layout(
+        content = {
+            Row(horizontalArrangement = rowArrangement, verticalAlignment = Alignment.CenterVertically) { tools() }
+            Row(horizontalArrangement = rowArrangement, verticalAlignment = Alignment.CenterVertically) { input() }
+        },
+        modifier = Modifier.fillMaxWidth().padding(Spacing.m).testTag("chat-composer"),
+    ) { measurables, constraints ->
+        val width = constraints.maxWidth
+        val gap = Spacing.s.roundToPx()
+        val tools = measurables[0].measure(constraints.copy(minWidth = 0, minHeight = 0))
+        val oneRow = width >= (ComposerOneRowWidth * fontScale).roundToPx()
+        val inputWidth = if (oneRow) (width - tools.width - gap).coerceAtLeast(0) else width
+        val input = measurables[1].measure(Constraints(minWidth = inputWidth, maxWidth = inputWidth, maxHeight = constraints.maxHeight))
+        val height = (if (oneRow) maxOf(tools.height, input.height) else tools.height + gap + input.height)
+            .coerceIn(constraints.minHeight, constraints.maxHeight)
+        layout(width, height) {
+            if (oneRow) {
+                tools.placeRelative(0, (height - tools.height) / 2)
+                input.placeRelative(tools.width + gap, (height - input.height) / 2)
+            } else {
+                tools.placeRelative(0, 0)
+                input.placeRelative(0, tools.height + gap)
+            }
+        }
+    }
+}
+
+internal fun composerCanSend(sending: Boolean, agentRunWithFiles: Boolean, filesReady: Boolean, draft: String, hasAttachments: Boolean): Boolean =
+    !sending && !agentRunWithFiles && filesReady && (draft.isNotBlank() || hasAttachments)
+
+/**
+ * The draft field and the Send icon button. Both the button and the keyboard's Send key go through one path gated on [canSend].
+ * The Send key takes the soft keyboard's Enter, so a newline comes from a hardware Enter or a paste.
+ */
+@Composable
+internal fun RowScope.ComposerInput(
+    draft: TextFieldValue,
+    onDraftChange: (TextFieldValue) -> Unit,
+    placeholder: String,
+    canSend: Boolean,
+    onSend: () -> Unit,
+    fieldModifier: Modifier = Modifier,
+) {
+    val send = { if (canSend) onSend() }
+    OutlinedTextField(
+        value = draft,
+        onValueChange = onDraftChange,
+        modifier = Modifier.weight(1f).then(fieldModifier).testTag("chat-composer-field"),
+        placeholder = { Text(placeholder, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+        keyboardActions = KeyboardActions(onSend = { send() }),
+    )
+    // An icon, so the button does not grow with the font size and squeeze the field.
+    FilledIconButton(modifier = Modifier.testTag("chat-composer-send"), enabled = canSend, onClick = send) {
+        Icon(painterResource(R.drawable.ic_send), contentDescription = stringResource(R.string.chat_send))
     }
 }
 

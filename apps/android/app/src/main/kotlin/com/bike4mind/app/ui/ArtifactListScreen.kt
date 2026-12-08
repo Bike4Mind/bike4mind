@@ -32,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.ViewModel
@@ -74,7 +75,7 @@ fun ArtifactListScreen(graph: AppGraph, onBack: () -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.artifacts_title)) },
+                title = { TopBarTitle(stringResource(R.string.artifacts_title)) },
                 navigationIcon = { TopBarBackButton(onClick = onBack, modifier = Modifier.testTag("artifacts-back-btn")) },
             )
         },
@@ -116,6 +117,7 @@ internal fun ArtifactListContent(
                 title = stringResource(R.string.artifacts_load_failed),
                 body = errorMessage(error),
                 tag = "artifacts-error",
+                liveRegion = LiveRegionMode.Assertive,
                 action = if (error.isRetryable) stringResource(R.string.action_try_again) to onRefresh else null,
                 actionTag = "artifacts-retry-btn",
             )
