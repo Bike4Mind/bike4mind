@@ -63,7 +63,7 @@ const BOOTSTRAP = {
 
 // Helper: invoke the SDK callbacks the store registered on the most recent
 // startSession call.
-const onConnect = () => capturedOptions?.onConnect?.();
+const onConnect = () => capturedOptions?.onConnect?.({ conversationId: 'conv-1' });
 const onDisconnect = (details: DisconnectionDetails) => capturedOptions?.onDisconnect?.(details);
 
 describe('useConversationalVoice — auto-reconnect', () => {
@@ -260,6 +260,51 @@ describe('useConversationalVoice — auto-reconnect', () => {
     await useConversationalVoiceStore.getState().end();
     await vi.advanceTimersByTimeAsync(60_000);
     expect(activityCalls()).toHaveLength(3);
+  });
+
+  // A conversation whose private output both playback watching and instant interrupt can use.
+  const startWithOutput = (patchable: boolean) => {
+    const listeners: Array<(event: { data: unknown }) => void> = [];
+    startSessionMock.mockImplementationOnce(async options =>
+      Object.assign(await defaultStartSession(options), {
+        output: {
+          addListener: (listener: (event: { data: unknown }) => void) => listeners.push(listener),
+          ...(patchable ? { playAudio: vi.fn(), interrupt: vi.fn(), worklet: { port: { postMessage: vi.fn() } } } : {}),
+        },
+      })
+    );
+    return (finished: boolean) => listeners.forEach(listener => listener({ data: { type: 'process', finished } }));
+  };
+
+  const speakThenInterrupt = async (playbackFinished: (finished: boolean) => void) => {
+    await useConversationalVoiceStore.getState().start({ sessionId: 's1' });
+    onConnect();
+    capturedOptions?.onVadScore?.({ vadScore: 0.9 });
+    capturedOptions?.onMessage?.({ message: 'What time is it?', source: 'user', role: 'user', event_id: 1 });
+    capturedOptions?.onModeChange?.({ mode: 'speaking' });
+    playbackFinished(false);
+    capturedOptions?.onInterruption?.({ event_id: 2 });
+    playbackFinished(true);
+    await useConversationalVoiceStore.getState().end();
+    return activityCalls().at(-1)?.[1];
+  };
+
+  it('reports the turn number, playback, interruption and speech source the call measured', async () => {
+    const beat = await speakThenInterrupt(startWithOutput(true));
+
+    expect(beat).toMatchObject({
+      metrics: {
+        speechSource: 'agent-vad',
+        interruptions: 1,
+        recentTurns: [{ userTurn: 1, conversationId: 'conv-1', playedAt: expect.any(Number) }],
+      },
+    });
+  });
+
+  it('times no interruption when instant interrupt could not take over playback', async () => {
+    const beat = await speakThenInterrupt(startWithOutput(false));
+
+    expect(beat).toMatchObject({ metrics: { interruptions: 0, recentTurns: [{ playedAt: expect.any(Number) }] } });
   });
 
   it('stops beating while a dropped call reconnects', async () => {

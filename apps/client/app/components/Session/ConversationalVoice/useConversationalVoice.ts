@@ -5,6 +5,7 @@ import { api } from '@client/app/contexts/ApiContext';
 import axios from 'axios';
 import { createInstantInterrupt } from './instantInterrupt';
 import { createVoiceLatencyTracker, type VoiceLatencyTracker } from './voiceLatency';
+import { watchPlayback } from './playbackWatch';
 
 export interface ConversationalClientBootstrap {
   transport: 'elevenlabs-conversational';
@@ -187,10 +188,9 @@ function reportFinalMetrics(): void {
   lastBeat = null;
 }
 
-// The agent's server-side VAD events are off by default, so speech for the latency tracker comes from
-// the mic level instead. Level is the SDK's 0..1 input volume; the threshold sits above room noise.
+// The agent's VAD events are off unless its client_events enable them, so the latency tracker also
+// polls the mic level; it switches to the VAD events once they arrive.
 const SPEECH_LEVEL_POLL_MS = 50;
-const SPEECH_INPUT_LEVEL = 0.05;
 let speechLevelTimer: ReturnType<typeof setInterval> | null = null;
 
 function startSpeechLevelPoll(get: VoiceGet): void {
@@ -198,7 +198,7 @@ function startSpeechLevelPoll(get: VoiceGet): void {
   speechLevelTimer = setInterval(() => {
     const level = conversation?.getInputVolume?.();
     if (typeof level !== 'number') return;
-    latency?.vadScore(level >= SPEECH_INPUT_LEVEL ? 1 : 0, get().isMuted);
+    latency?.micLevel(level, get().isMuted);
   }, SPEECH_LEVEL_POLL_MS);
 }
 
@@ -389,6 +389,7 @@ async function establishConnection(
 
   activeSessionId = resolvedId;
   if (!isReconnect) {
+    latency?.connectStage('sessionCreated');
     if (liveStart) liveStart.bootstrapped = true;
     settleDeferredHolds();
   }
@@ -407,6 +408,8 @@ async function establishConnection(
   const overrides = ttsOverride || agentOverride ? { ...ttsOverride, ...agentOverride } : undefined;
 
   const instantInterrupt = createInstantInterrupt();
+  // Without it the SDK fades over 2 s and keeps playing stale chunks, so the stop time would be wrong.
+  let interruptTimed = false;
   try {
     const conv = await Conversation.startSession({
       signedUrl: bootstrap.clientBootstrap.signedUrl,
@@ -414,13 +417,13 @@ async function establishConnection(
       ...(overrides ? { overrides } : {}),
       // All callbacks bail when superseded so a torn-down session can't write
       // into the state (or null out the handle) of a newer one.
-      onConnect: () => {
+      onConnect: ({ conversationId }) => {
         if (isStale()) return;
         // A clean connect clears the reconnect budget so a *later* independent
         // drop gets its own full set of retries.
         reconnectAttempts = 0;
         clearReconnectTimer();
-        latency?.connected();
+        latency?.connected(conversationId);
         startHeartbeat(activeSessionId, bootstrap.clientBootstrap.sessionToken);
         startSpeechLevelPoll(get);
         set({ phase: 'connected', errorMessage: null, connectedAt: get().connectedAt ?? Date.now() });
@@ -461,9 +464,20 @@ async function establishConnection(
         latency?.modeChanged(m);
         set({ mode: m });
       },
+      onInterruption: () => {
+        if (isStale() || !interruptTimed) return;
+        latency?.interrupted();
+      },
+      onVadScore: ({ vadScore }) => {
+        if (isStale()) return;
+        latency?.vadScore(vadScore, get().isMuted);
+      },
       onMessage: ({ message, source }) => {
         if (isStale()) return;
-        if (source === 'user' && message) set({ lastUserMessage: message });
+        if (source === 'user' && message) {
+          latency?.userSpoke(message);
+          set({ lastUserMessage: message });
+        }
       },
     });
     // Superseded while startSession was in flight: tear down the handle it
@@ -473,7 +487,10 @@ async function establishConnection(
       return;
     }
     conversation = conv;
-    instantInterrupt.install(conv);
+    interruptTimed = instantInterrupt.install(conv);
+    watchPlayback(conv, playing => {
+      if (!isStale()) latency?.playback(playing);
+    });
     latency?.connected(conv.getId?.());
     if (get().isMuted) conv.setMicMuted(true);
   } catch (err) {
@@ -558,6 +575,7 @@ export const useConversationalVoiceStore = create<ConversationalVoiceState>((set
     }
     // Ended during the permission prompt: nothing was reserved, and nothing should be.
     if (myGen !== startGen) return;
+    latency.connectStage('micReady');
     await pendingSettles;
     if (myGen !== startGen) return;
     await establishConnection(set, get, myGen, { sessionId, reasoningModelId, onSessionResolved }, false);
