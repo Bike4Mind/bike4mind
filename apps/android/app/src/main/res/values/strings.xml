@@ -53,6 +53,7 @@
     <string name="shortcut_quest_long">Start quest</string>
     <string name="chat_title">Chat</string>
     <string name="chat_title_new">New chat</string>
+    <string name="chat_pane_empty">Pick a chat, or start a new one.</string>
     <string name="chat_message_placeholder">Message</string>
     <string name="chat_send">Send</string>
     <string name="chat_refused">The message was refused (%1$s)</string>

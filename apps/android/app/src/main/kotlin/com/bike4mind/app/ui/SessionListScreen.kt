@@ -2,6 +2,7 @@ package com.bike4mind.app.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,6 +15,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -24,6 +26,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -90,6 +93,9 @@ class SessionListViewModel internal constructor(
     private var configLoaded = false
     private var configJob: Job? = null
 
+    // A refresh asked for mid-load runs once that load ends, so a chat created meanwhile still reaches the list.
+    private var refreshQueued = false
+
     init {
         refresh()
     }
@@ -123,7 +129,10 @@ class SessionListViewModel internal constructor(
     }
 
     private fun load(cursor: String?) {
-        if (state.value.loading) return
+        if (state.value.loading) {
+            if (cursor == null) refreshQueued = true
+            return
+        }
         mutableState.update { it.copy(loading = true, refreshing = cursor == null, loadFailed = false, failedOnFirstPage = false, loadError = null) }
         viewModelScope.launch {
             try {
@@ -144,6 +153,10 @@ class SessionListViewModel internal constructor(
             } catch (failure: Exception) {
                 mutableState.update { it.copy(loading = false, refreshing = false, loadFailed = true, failedOnFirstPage = cursor == null, loadError = ArtifactError.from(failure)) }
             }
+            if (refreshQueued) {
+                refreshQueued = false
+                load(cursor = null)
+            }
         }
     }
 }
@@ -158,10 +171,20 @@ fun SessionListScreen(
     onOpenStudio: () -> Unit,
     onOpenArtifacts: () -> Unit,
     onOpenSettings: () -> Unit,
+    selectedId: String? = null,
+    refreshSignal: Int = 0,
 ) {
     // Scoped by AppRoot's ScreenScope: a sign-out clears it, so the next account never sees this list.
     val model = viewModel { SessionListViewModel(graph) }
     val state by model.state.collectAsStateWithLifecycle()
+    // A bump reloads the list (a chat beside it was just created); the value it starts at is already shown.
+    var seenRefresh by rememberSaveable { mutableIntStateOf(refreshSignal) }
+    LaunchedEffect(refreshSignal) {
+        if (refreshSignal != seenRefresh) {
+            seenRefresh = refreshSignal
+            model.refresh()
+        }
+    }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -186,6 +209,7 @@ fun SessionListScreen(
             onLoadMore = model::loadMore,
             onRefresh = model::refresh,
             modifier = Modifier.padding(padding),
+            selectedId = selectedId,
             leadingItems = { item(key = "pending-shares") { PendingShares(graph) } },
         )
     }
@@ -201,6 +225,7 @@ internal fun SessionListBody(
     onRefresh: () -> Unit = {},
     modifier: Modifier = Modifier,
     leadingItems: LazyListScope.() -> Unit = {},
+    selectedId: String? = null,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     val searching = SessionSearch.isActive(query)
@@ -279,10 +304,15 @@ internal fun SessionListBody(
                     }
                 }
                 items(visibleSessions, key = { it.id }) { session ->
+                    val selected = session.id == selectedId
                     ListItem(
                         headlineContent = { Text(session.title, maxLines = 1) },
                         supportingContent = session.lastUsedModel?.let { usedModel -> { Text(usedModel, maxLines = 1) } },
-                        modifier = Modifier.fillMaxWidth().clickable { onOpen(session.id) },
+                        colors = if (selected) ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.secondaryContainer) else ListItemDefaults.colors(),
+                        modifier = Modifier.fillMaxWidth().then(
+                            // Selection semantics only where a row can be selected (beside the open chat); a phone list just opens.
+                            if (selectedId != null) Modifier.selectable(selected = selected, onClick = { onOpen(session.id) }) else Modifier.clickable { onOpen(session.id) },
+                        ).testTag("sessions-row-${session.id}"),
                     )
                     HorizontalDivider()
                 }
