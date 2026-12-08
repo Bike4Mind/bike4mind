@@ -70,6 +70,9 @@ const noopQueue: IQueueService = {
   },
 };
 
+// ElevenLabs ends the conversation ("custom_llm generation failed") when a reply carries no text.
+const SILENT_TURN_REPLY = 'Are you still there?';
+
 // How far back to look for an earlier copy of this turn: ElevenLabs re-sends a turn within seconds.
 const DUPLICATE_LOOKBACK_MS = 60_000;
 
@@ -356,7 +359,10 @@ export async function handleVoiceLlmProxyTurn({ body: rawBody, res, logger, requ
   // no ChatCompletionProcess run, no quest created.
   const message = currentTurnUserMessage(body.messages);
   if (!message) {
-    writeStaticCompletion(res, model, '');
+    const lastRole = body.messages.at(-1)?.role;
+    logger.info({ sessionId: sessionCtx.sessionId, lastRole }, '[voice-v2/llm-proxy] turn with no new user text');
+    // A follow-up carrying a tool result has nothing to add: the reply that called the tool already spoke.
+    writeStaticCompletion(res, model, lastRole === 'tool' ? '' : SILENT_TURN_REPLY);
     return;
   }
   // Never start a second billed video job for a repeated turn; say so instead.

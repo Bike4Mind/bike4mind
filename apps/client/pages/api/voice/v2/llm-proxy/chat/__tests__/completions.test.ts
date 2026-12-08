@@ -28,6 +28,7 @@ const {
   mockSseChunk,
   mockMarkStopped,
   mockDeleteSessionMessage,
+  mockCurrentTurnUserMessage,
   processState,
 } = vi.hoisted(() => ({
   mockVerifyVoiceSessionToken: vi.fn(),
@@ -43,6 +44,7 @@ const {
   mockSseChunk: vi.fn(),
   mockMarkStopped: vi.fn(),
   mockDeleteSessionMessage: vi.fn(),
+  mockCurrentTurnUserMessage: vi.fn(),
   processState: {
     terminalError: undefined as Error | undefined,
     options: undefined as unknown,
@@ -140,7 +142,7 @@ vi.mock('@bike4mind/services/llm', () => ({
 
 vi.mock('@bike4mind/voice', () => ({
   buildClientToolPassthrough: () => ({}),
-  currentTurnUserMessage: () => 'hello there',
+  currentTurnUserMessage: (...args: unknown[]) => mockCurrentTurnUserMessage(...args),
   diffAccumulated: (sent: string, visible: string) => visible.slice(sent.length),
   extractSystemPrompt: () => '',
   scheduleInitialBuffer: (emit: (phrase: string) => void) => {
@@ -198,6 +200,7 @@ function primeSuccessfulTurn() {
     authOrigin: 'session',
     voiceHoldStartedAt: recentHold(),
   });
+  mockCurrentTurnUserMessage.mockReturnValue('hello there');
   mockFindDuplicateQuests.mockResolvedValue([]);
   mockMarkStopped.mockResolvedValue(undefined);
   mockDeleteSessionMessage.mockResolvedValue(undefined);
@@ -676,6 +679,38 @@ describe('POST /api/voice/v2/llm-proxy/chat/completions - superseded turns', () 
       expect.objectContaining({ messageId: 'a' }),
       expect.stringContaining('failed to remove a superseded turn')
     );
+  });
+});
+
+describe('POST /api/voice/v2/llm-proxy/chat/completions - silent turns', () => {
+  beforeEach(primeSuccessfulTurn);
+
+  // ElevenLabs takes a turn after the caller stays silent; a reply with no text ends the conversation.
+  it('asks whether the caller is still there instead of replying with no text', async () => {
+    mockCurrentTurnUserMessage.mockReturnValue(null);
+    const req = makeReq();
+    req.body.messages = [{ role: 'user', content: '...' }] as never;
+
+    await handler(req as never, makeRes() as never);
+
+    expect(mockProcess).not.toHaveBeenCalled();
+    expect(mockWriteStaticCompletion).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      'Are you still there?'
+    );
+  });
+
+  // The reply that called the tool already spoke.
+  it('adds nothing to a follow-up that only carries a tool result', async () => {
+    mockCurrentTurnUserMessage.mockReturnValue(null);
+    const req = makeReq();
+    req.body.messages = [{ role: 'tool', tool_call_id: 'call-1', content: 'Done.' }] as never;
+
+    await handler(req as never, makeRes() as never);
+
+    expect(mockProcess).not.toHaveBeenCalled();
+    expect(mockWriteStaticCompletion).toHaveBeenCalledWith(expect.anything(), expect.anything(), '');
   });
 });
 
