@@ -70,43 +70,28 @@ const noopQueue: IQueueService = {
   },
 };
 
-// How far back to look for an in-flight duplicate of this turn. ElevenLabs
-// retries a slow voice turn within seconds, so a short window is plenty.
+// How far back to look for an earlier copy of this turn: ElevenLabs re-sends a turn within seconds.
 const DUPLICATE_LOOKBACK_MS = 60_000;
 
-type DuplicateTurn = 'in-flight' | 'video-started';
-
-/**
- * Whether this turn repeats one already handled. ElevenLabs retries a slow turn
- * (the proxy buffers the whole reply, and tools add latency), and each retry
- * would otherwise run a fresh ChatCompletionProcess and create a duplicate
- * quest. A quest is marked `running` the moment it's created and only flips to
- * `done` when the reply is ready, so a still-running quest in this session with
- * the same prompt means the original turn is mid-flight - drop the retry.
- *
- * A dropped connection marks the quest `stopped` but leaves any video job its
- * tool call already created (and billed) running, and a retry gets a fresh quest
- * so the job's idempotency key never matches. A recent quest with the same prompt
- * that is `stopped` yet already started a video job therefore also counts as a
- * duplicate. The video claim is taken before the job is created, so a retry
- * during the tool call still sees it. A normally `done` turn does not: a user may repeat the sentence to
- * ask for another clip.
- */
 type RecentQuests = Awaited<ReturnType<typeof questRepository.findAllBySessionIdAndGreaterThanOrEqualToTimestamp>>;
 
-function findDuplicateTurn(recent: RecentQuests, message: string): DuplicateTurn | null {
-  const sameTurn = recent.filter(q => q.prompt === message);
-  if (sameTurn.some(q => q.status === 'running')) return 'in-flight';
-  if (
-    sameTurn.some(
-      q =>
-        q.status === 'stopped' &&
-        (questGenerationJobs(q).some(job => job.kind === 'video') || (q.agentVideoClipsClaimed ?? 0) > 0)
-    )
-  ) {
-    return 'video-started';
-  }
-  return null;
+/**
+ * Whether a recent turn with the same words already started a video job. Any other repeat is answered:
+ * ElevenLabs may keep the repeat and close the original before it speaks, and an empty reply to the
+ * repeat then leaves the caller with no answer at all.
+ *
+ * A dropped connection marks the quest `stopped` but leaves any video job its tool call already created
+ * (and billed) running, and a repeat gets a fresh quest, so the job's idempotency key never matches. The
+ * video claim is taken before the job is created, so a repeat during the tool call still sees it. A
+ * `done` turn does not count: a user may repeat the sentence to ask for another clip.
+ */
+function videoAlreadyStarted(recent: RecentQuests, message: string): boolean {
+  return recent.some(
+    q =>
+      q.prompt === message &&
+      (q.status === 'running' || q.status === 'stopped') &&
+      (questGenerationJobs(q).some(job => job.kind === 'video') || (q.agentVideoClipsClaimed ?? 0) > 0)
+  );
 }
 
 async function removeSupersededTurns(sessionCtx: VoiceSessionContext, questIds: string[], logger: Logger) {
@@ -374,24 +359,16 @@ export async function handleVoiceLlmProxyTurn({ body: rawBody, res, logger, requ
     writeStaticCompletion(res, model, '');
     return;
   }
-  // Drop duplicate turns: if the original quest for this exact prompt is still
-  // running, ElevenLabs is retrying a slow turn - don't create a second quest.
-  // Close the stream with no spoken content; the original turn's stream speaks.
-  // If that turn already started a video job the original stream may be gone, so
-  // say so instead of staying silent - and never start a second billed job.
+  // Never start a second billed video job for a repeated turn; say so instead.
   const recent = await questRepository.findAllBySessionIdAndGreaterThanOrEqualToTimestamp(
     sessionCtx.sessionId,
     new Date(Date.now() - DUPLICATE_LOOKBACK_MS)
   );
-  const duplicate = findDuplicateTurn(recent, message);
+  const videoStarted = videoAlreadyStarted(recent, message);
   timer.mark('dedupChecked');
-  if (duplicate) {
-    logger.info({ sessionId: sessionCtx.sessionId, duplicate }, '[voice-v2/llm-proxy] duplicate turn - skipping');
-    writeStaticCompletion(
-      res,
-      model,
-      duplicate === 'video-started' ? 'Your video is already being made and will show up in the chat.' : ''
-    );
+  if (videoStarted) {
+    logger.info({ sessionId: sessionCtx.sessionId }, '[voice-v2/llm-proxy] duplicate turn - video already started');
+    writeStaticCompletion(res, model, 'Your video is already being made and will show up in the chat.');
     return;
   }
 

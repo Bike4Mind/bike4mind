@@ -500,13 +500,27 @@ describe('POST /api/voice/v2/llm-proxy/chat/completions - duplicate turns', () =
   // currentTurnUserMessage is mocked to 'hello there'
   const quest = (overrides: Record<string, unknown>) => ({ prompt: 'hello there', status: 'done', ...overrides });
 
-  it('drops a retry while the original turn is still running, speaking nothing', async () => {
+  // ElevenLabs may keep the repeat and close the original before it speaks.
+  it('answers a repeat of a turn that is still running', async () => {
     mockFindDuplicateQuests.mockResolvedValue([quest({ status: 'running' })]);
 
     await handler(makeReq() as never, makeRes() as never);
 
-    expect(mockInvoke).not.toHaveBeenCalled();
-    expect(mockWriteStaticCompletion).toHaveBeenCalledWith(expect.anything(), expect.anything(), '');
+    expect(mockProcess).toHaveBeenCalledTimes(1);
+    expect(mockWriteStaticCompletion).not.toHaveBeenCalled();
+  });
+
+  it('drops a repeat of a running turn that already claimed a video start, and says so', async () => {
+    mockFindDuplicateQuests.mockResolvedValue([quest({ status: 'running', agentVideoClipsClaimed: 1 })]);
+
+    await handler(makeReq() as never, makeRes() as never);
+
+    expect(mockProcess).not.toHaveBeenCalled();
+    expect(mockWriteStaticCompletion).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.stringContaining('already being made')
+    );
   });
 
   // A dropped connection stops the quest but leaves the billed video job its tool call already created.
@@ -605,6 +619,19 @@ describe('POST /api/voice/v2/llm-proxy/chat/completions - superseded turns', () 
       { sessionId: 'session-1', messageId: 'old' },
       expect.anything()
     );
+  });
+
+  // Which copy ElevenLabs keeps is unknown; it closes the one it drops, and that close stops it.
+  it('leaves a running copy of the same turn alone', async () => {
+    mockFindDuplicateQuests.mockResolvedValue([
+      { id: 'first', prompt: 'hello there', status: 'running', promptMeta: voice },
+    ]);
+
+    await handler(revisedTurnReq() as never, makeRes() as never);
+
+    expect(mockProcess).toHaveBeenCalledTimes(1);
+    expect(mockMarkStopped).not.toHaveBeenCalledWith('first');
+    expect(deletedIds()).toEqual([]);
   });
 
   it('removes a voice turn ElevenLabs cancelled seconds ago', async () => {
