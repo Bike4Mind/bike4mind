@@ -12,7 +12,13 @@ import {
   parseAdminActionReason,
   recordAdminActionFromRequest,
 } from '@bike4mind/server-utils/utils/adminAudit';
-import { assertCapsConsistent, splitReason, toBadRequest } from '@server/credits/grantPackageAdmin';
+import {
+  assertCanEditAssignablePayout,
+  assertCapsConsistent,
+  assertInviterCapConsistent,
+  splitReason,
+  toBadRequest,
+} from '@server/credits/grantPackageAdmin';
 import { BadRequestError } from '@bike4mind/server-utils/utils/errors';
 import { assertCanChangeManagedTags } from '@client/lib/entitlements/managedUserTags';
 import { assertCanChangeLakeGateTagsBetween } from '@server/admin/lakeGateTags';
@@ -84,6 +90,8 @@ const handler = adminApi({
         toBadRequest(error);
       }
       assertCapsConsistent(data);
+      assertInviterCapConsistent(data);
+      assertCanEditAssignablePayout(req, null, data, Object.keys(data));
       // Editing a package may expire it immediately; creating one already expired is a mistake.
       if (isGrantPackageExpired(data)) throw new BadRequestError('expiresAt: must be in the future');
       assertCanChangeManagedTags(req.user, [], data.tags);
@@ -107,6 +115,7 @@ const handler = adminApi({
             active: pkg.active,
             expiresAt: pkg.expiresAt ?? null,
             landingPath: pkg.landingPath ?? null,
+            inviterDefaultPendingCap: pkg.inviterDefaultPendingCap ?? null,
             reasonRequired,
           },
         });

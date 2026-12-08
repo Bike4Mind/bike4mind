@@ -28,6 +28,7 @@ const EXPECTED_CORE_DISALLOWED = [
   '/login',
   '/register',
   '/activate',
+  '/confirm/',
   '/accept-policies',
   '/verify-',
   '/auth',

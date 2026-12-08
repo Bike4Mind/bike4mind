@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { styled } from '@mui/system';
-import { Button, CircularProgress, Input, Stack, Typography } from '@mui/joy';
+import { Button, CircularProgress, Input, Stack, Textarea, Tooltip, Typography } from '@mui/joy';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { toast } from 'sonner';
 import {
@@ -20,6 +20,7 @@ import {
 } from '@client/app/hooks/data/studioCompositions';
 import { StudioPanel, StudioSectionLabel } from '../design/StudioPanel';
 import { studioColor, studioRadius } from '../design/studioTokens';
+import { useDirectUnavailableReason, useStartDirect } from './DirectButton';
 import ShortFilmBriefFields, { initialShortFilmBrief, shortFilmCreateFields } from './ShortFilmBriefFields';
 
 const formatLength = (durationMs: number) =>
@@ -122,22 +123,45 @@ const CreateProductionForm = () => {
   const [title, setTitle] = useState('');
   const [template, setTemplate] = useState<StudioCompositionTemplate>('ad_campaign');
   const [shortFilm, setShortFilm] = useState(initialShortFilmBrief);
+  const [brief, setBrief] = useState('');
+  const [directing, setDirecting] = useState(false);
   const create = useCreateStudioComposition();
   const navigate = useNavigate();
+  const startDirect = useStartDirect();
+  const directUnavailableReason = useDirectUnavailableReason();
 
   const isShortFilm = template === 'short_film';
   const canCreate = Boolean(title.trim()) && (!isShortFilm || shortFilm.aspects.length > 0);
+  // A short film's premise is its brief.
+  const directBrief = (isShortFilm ? shortFilm.premise : brief).trim();
+  const canDirect = canCreate && Boolean(directBrief) && directUnavailableReason === undefined;
+
+  const createProduction = (withDirect: boolean) => {
+    if (!canCreate || (withDirect && !canDirect)) return;
+    const openEditor = (compositionId: string) =>
+      void navigate({ to: '/studio/productions/$compositionId', params: { compositionId } });
+    if (withDirect) setDirecting(true);
+    create.mutate(
+      {
+        title: title.trim(),
+        template,
+        ...(isShortFilm ? shortFilmCreateFields(shortFilm) : directBrief ? { brief: { summary: directBrief } } : {}),
+      },
+      {
+        onSuccess: async composition => {
+          if (!withDirect) return openEditor(composition.id);
+          // The production exists either way; when Direct cannot start, the user lands in its editor instead.
+          if (!(await startDirect(composition, directBrief))) openEditor(composition.id);
+          setDirecting(false);
+        },
+        onError: () => setDirecting(false),
+      }
+    );
+  };
 
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
-    if (!canCreate) return;
-    create.mutate(
-      { title: title.trim(), template, ...(isShortFilm && shortFilmCreateFields(shortFilm)) },
-      {
-        onSuccess: composition =>
-          void navigate({ to: '/studio/productions/$compositionId', params: { compositionId: composition.id } }),
-      }
-    );
+    createProduction(false);
   };
 
   return (
@@ -164,7 +188,27 @@ const CreateProductionForm = () => {
               );
             })}
           </TemplateGrid>
-          {isShortFilm && <ShortFilmBriefFields value={shortFilm} onChange={setShortFilm} />}
+          {isShortFilm ? (
+            <ShortFilmBriefFields value={shortFilm} onChange={setShortFilm} />
+          ) : (
+            <Stack spacing={0.5}>
+              <StudioSectionLabel htmlFor="productions-create-brief">Brief (optional)</StudioSectionLabel>
+              <Textarea
+                size="sm"
+                minRows={2}
+                placeholder="Describe your video, and AI can build it for you"
+                value={brief}
+                onChange={event => setBrief(event.target.value)}
+                slotProps={{
+                  textarea: {
+                    id: 'productions-create-brief',
+                    maxLength: STUDIO_COMPOSITION_LIMITS.briefSummaryMaxLength,
+                    'data-testid': 'productions-create-brief-input',
+                  },
+                }}
+              />
+            </Stack>
+          )}
           <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} alignItems={{ md: 'flex-end' }}>
             <Stack spacing={0.5} sx={{ flex: 1 }}>
               <StudioSectionLabel htmlFor="productions-create-title">Name</StudioSectionLabel>
@@ -182,14 +226,34 @@ const CreateProductionForm = () => {
                 }}
               />
             </Stack>
+            <Tooltip
+              title={
+                directUnavailableReason ||
+                (canCreate && !directBrief ? `Add a ${isShortFilm ? 'premise' : 'brief'} for AI to build from` : '')
+              }
+            >
+              <span>
+                <Button
+                  size="sm"
+                  type="button"
+                  loading={directing}
+                  disabled={!canDirect || (create.isPending && !directing)}
+                  onClick={() => createProduction(true)}
+                  data-testid="productions-create-direct-btn"
+                >
+                  Create and direct with AI
+                </Button>
+              </span>
+            </Tooltip>
             <Button
               size="sm"
               type="submit"
-              loading={create.isPending}
-              disabled={!canCreate}
+              variant="outlined"
+              loading={create.isPending && !directing}
+              disabled={!canCreate || directing}
               data-testid="productions-create-btn"
             >
-              Create {STUDIO_COMPOSITION_TEMPLATE_DEFINITIONS[template].label.toLowerCase()}
+              Create empty
             </Button>
           </Stack>
         </Stack>

@@ -957,3 +957,17 @@ describe('ShareModal - member roles', () => {
     }
   );
 });
+
+describe('ShareModal - dialog semantics', () => {
+  it('exposes a modal dialog named after its visible title', () => {
+    renderModal();
+    const dialog = screen.getByRole('dialog', { name: /^Share Notebook - / });
+    expect(dialog).toHaveAttribute('aria-modal', 'true');
+    expect(dialog).toContainElement(screen.getByRole('heading', { level: 2 }));
+  });
+
+  it('names the dialog for non-notebook types too', () => {
+    renderModal([{ id: 'f1', fileName: 'a.txt' } as IFabFileDocument]);
+    expect(screen.getByRole('dialog', { name: /^Share / })).toHaveAttribute('aria-modal', 'true');
+  });
+});

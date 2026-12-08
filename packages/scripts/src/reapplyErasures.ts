@@ -2,6 +2,8 @@ import { writeFile } from 'node:fs/promises';
 import mongoose from 'mongoose';
 import { z } from 'zod';
 import {
+  CounterLog,
+  withTransaction,
   AdminAuditLogModel,
   ErasureRecordModel,
   User,
@@ -10,6 +12,10 @@ import {
 } from '@bike4mind/database';
 import { erasureIdHash, erasureKeyId, erasurePseudonym } from '@bike4mind/server-utils/privacy/erasureHash';
 import { reapplyErasure } from '@server/users/reapplyErasure';
+import { ACTIVITY_INSIGHTS_DELETED_SUBJECT_ID } from '@bike4mind/common';
+import { accountDataSubject } from '@bike4mind/server-utils/dataSubject/dataSubject';
+import { infraHolders } from '@bike4mind/server-utils/dataSubject/registry/infra';
+import { SubjectErasureExecutor } from '@bike4mind/server-utils/dataSubject/subjectErasureExecutor';
 
 type Log = (message: string) => void;
 const noop: Log = () => undefined;
@@ -181,6 +187,10 @@ export interface ReapplyErasuresResult {
   imported: number;
   /** Non-personal organisations (by org id) whose owner was re-erased: they need a new owner. */
   ownerlessOrganizationIds: string[];
+  /** Exact counter ID spellings positively matched to current-key erasure records; no live User exists. */
+  counterIdentityFormsMatched: number;
+  /** Such stored identity forms whose counter IDs/names were anonymized, never guessed emails. */
+  counterIdentityFormsAnonymized: number;
 }
 
 /** Non-zero when the run needs a human: a failed or partial re-erasure, an unmatchable key, or an empty source. */
@@ -203,6 +213,7 @@ export async function reapplyErasures({
   batchSize = 500,
   log = noop,
 }: ReapplyErasuresOptions): Promise<ReapplyErasuresResult> {
+  z.number().int().positive().parse(batchSize);
   const currentKeyId = erasureKeyId();
   const byHash = new Map<string, IErasureRecord>();
   const result: ReapplyErasuresResult = {
@@ -214,6 +225,8 @@ export async function reapplyErasures({
     recordsLoaded: 0,
     imported: 0,
     ownerlessOrganizationIds: [],
+    counterIdentityFormsMatched: 0,
+    counterIdentityFormsAnonymized: 0,
   };
   for await (const record of records) {
     result.recordsLoaded += 1;
@@ -271,6 +284,61 @@ export async function reapplyErasures({
       } catch (error) {
         result.failed += 1;
         log(`FAILED ${label(record)}: ${redact(error instanceof Error ? error.message : String(error))}`);
+      }
+    }
+  }
+  // Older direct/persona deletes may have removed User without walking CounterLog. A missing
+  // User alone is not erasure authority: only the same keyed record accepted above permits repair.
+  // Preserve aggregate values and unknown metadata emails; the record contains no email evidence.
+  let counterAfter: mongoose.Types.ObjectId | undefined;
+  const handled = new Set<string>();
+  while (byHash.size > 0) {
+    const batch = await CounterLog.collection
+      .find(
+        {
+          ...(counterAfter ? { _id: { $gt: counterAfter } } : {}),
+          userId: { $regex: '^[0-9a-fA-F]{24}$', $ne: ACTIVITY_INSIGHTS_DELETED_SUBJECT_ID },
+        },
+        { projection: { _id: 1, userId: 1 } }
+      )
+      .sort({ _id: 1 })
+      .limit(batchSize)
+      .toArray();
+    if (batch.length === 0) break;
+    counterAfter = new mongoose.Types.ObjectId(String(batch[batch.length - 1]._id));
+    for (const row of batch) {
+      const userId = String(row.userId);
+      const record = byHash.get(erasureIdHash(userId));
+      if (!record || handled.has(userId)) continue;
+      handled.add(userId);
+      // Live/restored subjects belong to the full account re-erasure protocol above.
+      if (await User.exists({ _id: userId })) continue;
+      result.counterIdentityFormsMatched += 1;
+      if (dryRun) {
+        log(`would anonymize retained counter identity ${label(record)}`);
+        continue;
+      }
+      try {
+        const repaired = await withTransaction(async session => {
+          if (await User.exists({ _id: userId }).session(session)) return false;
+          await new SubjectErasureExecutor(
+            accountDataSubject({ id: userId }),
+            async () => {},
+            {
+              CounterLog: infraHolders.CounterLog,
+            },
+            session
+          ).run();
+          return true;
+        });
+        if (repaired) result.counterIdentityFormsAnonymized += 1;
+        else {
+          result.failed += 1;
+          log(`FAILED counter identity ${label(record)}: User reappeared; re-run full account erasure`);
+        }
+      } catch {
+        result.failed += 1;
+        log(`FAILED counter identity cleanup ${label(record)}; no counter transaction was committed`);
       }
     }
   }

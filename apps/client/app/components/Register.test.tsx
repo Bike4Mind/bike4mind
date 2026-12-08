@@ -415,6 +415,31 @@ describe('Register - second-factor handoff', () => {
     );
   });
 
+  it('renders Resend code and Back as keyboard-operable buttons on the code step', async () => {
+    const user = userEvent.setup();
+    mocks.sendOTC.mockResolvedValue({ pendingToken: 'ptok-1' });
+    renderRegister();
+    await fill(user, within(screen.getByTestId('register-username-input')).getByRole('textbox'), 'newbie');
+    await fill(user, within(screen.getByTestId('register-email-input')).getByRole('textbox'), 'new@test.com');
+    await user.click(within(screen.getByTestId('register-aup-tos-checkbox')).getByRole('checkbox'));
+    await user.click(within(screen.getByTestId('register-age-checkbox')).getByRole('checkbox'));
+    await user.click(screen.getByTestId('register-submit-btn'));
+
+    const resend = await screen.findByTestId('register-resend-btn');
+    const back = screen.getByTestId('register-back-btn');
+    expect(resend.tagName).toBe('BUTTON');
+    expect(resend).toHaveAttribute('type', 'button');
+    expect(resend).toHaveAttribute('aria-disabled', 'true');
+    await user.click(resend);
+    expect(mocks.sendOTC).toHaveBeenCalledTimes(1);
+    expect(back.tagName).toBe('BUTTON');
+    expect(back).toHaveAttribute('type', 'button');
+
+    back.focus();
+    await user.keyboard('{Enter}');
+    expect(await screen.findByTestId('register-form')).toBeInTheDocument();
+  });
+
   it('returns to the form with the refused invite shown on the invite field, and editing clears it', async () => {
     mocks.verifyOTC.mockRejectedValueOnce({
       message: 'Invalid invite code',

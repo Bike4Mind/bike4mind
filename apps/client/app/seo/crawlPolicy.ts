@@ -54,6 +54,7 @@ export const CORE_DISALLOWED_PATHS: readonly string[] = [
   '/login',
   '/register',
   '/activate',
+  '/confirm/',
   '/accept-policies',
   '/verify-',
   '/auth',

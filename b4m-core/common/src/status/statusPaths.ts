@@ -27,7 +27,8 @@ export function statusPathTarget(uri: string, queryKeys: readonly string[]): Sta
     }
     if (parts[2] === 'runs' || parts[2] === 'tests') {
       const segment = parts[3];
-      if (parts.length === 4 && QA_SEGMENT_RE.test(segment) && segment !== '.' && segment !== '..') {
+      // A dot segment, encoded or not, would resolve away in the redirect target.
+      if (parts.length === 4 && QA_SEGMENT_RE.test(segment) && !/^(?:\.|%2e){1,2}$/i.test(segment)) {
         return { kind: 'qa', path: '/admin/qa/' + parts[2] + '/' + segment };
       }
       return { kind: 'qa', path: '/admin/qa' };

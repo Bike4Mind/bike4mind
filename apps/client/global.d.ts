@@ -2,6 +2,7 @@ import { Ability } from '@bike4mind/server-utils/auth/ability';
 import {
   ApiKeyBillingOwnerType,
   ApiKeyCompletionSource,
+  ApiKeyExposureCeiling,
   ApiKeyScopeValue,
   IUserApiKeyRateLimit,
   IUserDocument,
@@ -43,6 +44,10 @@ declare global {
       createdAt?: Date;
       /** OAuth client that minted this key, present only for a federated exchange key. */
       oauthExchangeClientId?: string;
+      /** An MCP key: admitted only on routes naming a scope it holds. */
+      explicitScopeOnly?: boolean;
+      /** Widest audience the key may publish or share to before the owner must confirm (MCP keys). */
+      exposureCeiling?: ApiKeyExposureCeiling;
       /** The exchange key owner's paid standing at mint; absent when the mint could not read it. */
       payerStanding?: PayerStanding;
     }
@@ -55,6 +60,7 @@ declare global {
       method: string;
       startTime: number;
       source: ApiKeyCompletionSource;
+      mcpClient?: string;
       ownerType: ApiKeyBillingOwnerType;
       oauthClientId?: string;
       payerStanding?: PayerStanding;
@@ -99,6 +105,10 @@ declare global {
       entitlements?: EntitlementKey[];
       apiKeyInfo?: ApiKeyInfo;
       _apiKeyUsageInfo?: ApiKeyUsageInfo;
+      /** Why apiKeyAuth refused the presented key (`expired`, `not_found`, ...); read by the hosted MCP route's refusals. */
+      apiKeyFailureReason?: string;
+      /** The MCP tool a hosted `tools/call` ran, logged on ApiKeyUsageLog so latency groups per tool. */
+      mcpTool?: string;
       locals?: {
         params?: Record<string, string | undefined>;
       };

@@ -17,6 +17,7 @@ export * from './ImageModerationIncidentModel';
 export * from './ReleaseNoteModel';
 export * from './ImportHistoryJobModel';
 export * from './AnnotationModel';
+export * from './McpConfirmationModel';
 export * from './MementoModel';
 export * from './ProjectModel';
 export * from './PromptModel';

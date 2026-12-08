@@ -136,6 +136,16 @@ const ShareTokenSubSchema = new Schema({
   lastViewedAt: { type: Date, default: null },
 });
 
+/** See `agentUpdatePermission` on PublishedArtifactSchema in @bike4mind/common. */
+const AgentUpdatePermissionSubSchema = new Schema(
+  {
+    visibility: { type: String, required: true, enum: ['private', 'project', 'organization', 'public'] },
+    grantedBy: { type: String, required: true },
+    grantedAt: { type: Date, required: true },
+  },
+  { _id: false }
+);
+
 const SourceSubSchema = new Schema(
   {
     kind: { type: String, required: true, enum: ['bundle', 'reply', 'fabfile'] },
@@ -215,6 +225,9 @@ const PublishedArtifactSchema = new Schema(
      *  artifacts published under the old always-indexable behavior opt back IN
      *  rather than staying silently exposed. */
     discoverable: { type: Boolean, default: false },
+
+    /** Owner's standing permission for agent updates; written only by the session-only agent-permission route. */
+    agentUpdatePermission: { type: AgentUpdatePermissionSubSchema, default: null },
 
     ownerId: { type: String, required: true },
     lastPublishedBy: { type: String },

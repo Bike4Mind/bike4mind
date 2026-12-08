@@ -229,6 +229,20 @@ describe('BackgroundProcessRegistry', () => {
       expect(exits).toEqual([]);
     }, 20_000);
 
+    it('does not count a long-running server as a job the agent waits on', async () => {
+      const server = await registry.start({
+        sessionId: 'session-a',
+        command: 'sleep 30 # server',
+        cwd: root,
+        roots: [root],
+        protectedPaths: [],
+        wakeOnExit: true,
+        longRunning: true,
+      });
+      expect(registry.wakingJobs('session-a')).toBeUndefined();
+      await registry.kill(server.id, 'session-a');
+    }, 20_000);
+
     it('counts only running wake-on-exit jobs for the session, labelled by the newest', async () => {
       expect(registry.wakingJobs('session-a')).toBeUndefined();
 

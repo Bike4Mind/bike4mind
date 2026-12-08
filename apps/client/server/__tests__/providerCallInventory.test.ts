@@ -72,6 +72,23 @@ describe('reviewed platform provider boundaries', () => {
     ).toEqual(expect.arrayContaining([expect.stringContaining(error)]));
   });
 
+  it('requires the owned activity insights meter around every native SDK branch', () => {
+    const path = 'b4m-core/services/src/countersService/activityInsightsCompletion.ts';
+    const source = readFileSync(new URL(path, repositoryRoot), 'utf8');
+    const entries = parseProviderCatalog(
+      readFileSync(new URL('scripts/unmetered-provider-call-allowlist.txt', repositoryRoot), 'utf8')
+    ).filter(entry => entry.id.startsWith(`${path}#`));
+    expect(entries).toHaveLength(8);
+    expect(validateProviderCatalog(scanProviderSources({ [path]: source }), entries, entries)).toEqual([]);
+    expect(
+      validateProviderCatalog(
+        scanProviderSources({ [path]: source.replace('new ActivityInsightsMeter', 'undefined') }),
+        entries,
+        entries
+      )
+    ).toEqual(expect.arrayContaining([expect.stringContaining('Missing boundary call')]));
+  });
+
   it('requires the image resolver platform meter instead of trusting a factory witness', () => {
     const path = 'apps/client/server/utils/resolveImagePrompt.ts';
     const source = readFileSync(new URL(path, repositoryRoot), 'utf8');
@@ -437,5 +454,19 @@ describe('static SDK receiver regressions', () => {
       expect.stringContaining('Forwarded paid-site inventory grew'),
     ]);
     expect(validateProviderCatalog(result, entries, entries)).toEqual([]);
+  });
+});
+
+describe('telemetry platform boundary', () => {
+  const file = 'packages/server-utils/src/utils/telemetryAnalysis.ts';
+  const sources = () => ({ [file]: readFileSync(new URL(file, repositoryRoot), 'utf8') });
+  const entries = () =>
+    parseProviderCatalog(
+      readFileSync(new URL('scripts/unmetered-provider-call-allowlist.txt', repositoryRoot), 'utf8')
+    ).filter(entry => entry.id.startsWith(`${file}#`));
+  it('recognizes only the owned telemetry meter construction', () => {
+    expect(validateProviderCatalog(scanProviderSources(sources()), entries(), [])).toEqual([]);
+    const removed = { [file]: sources()[file].replace('new PlatformCompletionMeter', 'new OtherMeter') };
+    expect(validateProviderCatalog(scanProviderSources(removed), entries(), [])).not.toEqual([]);
   });
 });

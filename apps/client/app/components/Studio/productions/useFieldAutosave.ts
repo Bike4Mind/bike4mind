@@ -20,6 +20,9 @@ export const FieldDirtyReporterContext = createContext<((field: AutosavedField, 
   null
 );
 
+/** True while a Direct run is editing the production: the field drafts send nothing, not even on unmount. */
+export const AutosavePausedContext = createContext(false);
+
 const saveErrorMessage = (error: unknown) =>
   compositionErrorIssues(error)[0]?.message ?? compositionErrorMessage(error);
 
@@ -56,9 +59,10 @@ export function useFieldAutosave<Field extends AutosavedField>(
 
   const isDirty = value !== saved;
   const isFailedDraft = failure?.value === value;
+  const paused = useContext(AutosavePausedContext);
 
   useEffect(() => {
-    if (!isDirty || isFailedDraft || value === sentRef.current) return;
+    if (paused || !isDirty || isFailedDraft || value === sentRef.current) return;
     const timer = setTimeout(() => {
       setSavingCount(count => count + 1);
       enqueueSave(value)
@@ -76,13 +80,13 @@ export function useFieldAutosave<Field extends AutosavedField>(
         .finally(() => setSavingCount(count => count - 1));
     }, FIELD_AUTOSAVE_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [isDirty, isFailedDraft, value, enqueueSave]);
+  }, [paused, isDirty, isFailedDraft, value, enqueueSave]);
 
   const exitSaveRef = useRef<(() => void) | null>(null);
   useEffect(() => {
     const isUnsent = isDirty && value !== sentRef.current;
     exitSaveRef.current =
-      isUnsent && !(isFailedDraft && failure?.isRejected)
+      !paused && isUnsent && !(isFailedDraft && failure?.isRejected)
         ? () => {
             enqueueSave(value).catch((error: unknown) =>
               toast.error(`Your last edit was not saved: ${saveErrorMessage(error)}`)

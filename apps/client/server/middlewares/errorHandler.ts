@@ -97,6 +97,13 @@ const errorHandler = (error: unknown, req: Request, res: Response) => {
       errorObj = new UnprocessableEntityError(formatZodError(error));
     }
 
+    // A 2xx thrown to unwind a service with nothing written (ConfirmationRequiredError in
+    // server/services/publish/exposureCeiling.ts): its additionalInfo is the whole body.
+    if (errorObj instanceof HTTPError && errorObj.statusCode >= 200 && errorObj.statusCode < 300) {
+      res.status(errorObj.statusCode).json(errorObj.additionalInfo ?? {});
+      return;
+    }
+
     if (errorObj instanceof HTTPError) {
       httpResponse = httpErrorToResponse(errorObj, req.requestId, { rateLimitInBody: true });
       statusCode = httpResponse.status;

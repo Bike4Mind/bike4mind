@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/scripts",
-  "version": "0.1.117",
+  "version": "0.1.118",
   "private": true,
   "type": "module",
   "main": "index.ts",
@@ -106,6 +106,7 @@
     "report:signup-grant-sizing": "tsx src/report-signup-grant-sizing.ts",
     "report:gear-grant-audit": "tsx src/gear-grant-audit.ts",
     "report:access-review": "tsx src/access-review.ts",
+    "report:lake-cleanup": "tsx src/dataLakes/lakeCleanupReport.ts",
     "migrate:signup-grant-schedule": "tsx src/migrate-signup-grant-schedule.ts",
     "tavern:upload-icons": "tsx src/uploadTavernIcons.ts",
     "preview:seed-settings": "tsx src/seed-preview-settings.ts",
@@ -167,7 +168,7 @@
     "ora": "^9.4.1",
     "prettier": "^3.9.6",
     "tsx": "^4.23.0",
-    "typescript": "^5.9.3",
+    "typescript": "^6.0.3",
     "vitest": "^4.1.12",
     "yaml": "^2.9.1"
   }
