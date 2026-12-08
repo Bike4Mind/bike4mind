@@ -79,7 +79,7 @@ export const startAgentExecutionContract = defineEndpoint({
       description:
         'The caller already has the maximum number of agent runs in flight - a per-user cap shared with ' +
         'runs started from the product UI. Wait for one to reach a terminal status before starting ' +
-        'another; aborting a run is currently only possible over the WebSocket route.',
+        'another, or stop one with `POST /api/v1/agent-executions/{id}/cancel`.',
       schema: ApiErrorSchema,
     },
     429: { description: 'Per-user rate limit exceeded.', schema: ApiErrorSchema },
@@ -116,6 +116,57 @@ export const getAgentExecutionContract = defineEndpoint({
     200: {
       description: 'The execution, its trace, and its answer if it has finished.',
       schema: AgentExecutionStatusResponseSchema,
+    },
+    404: {
+      description: 'No execution with that id is visible to the caller.',
+      schema: ApiErrorSchema,
+    },
+    429: { description: 'Per-user rate limit exceeded.', schema: ApiErrorSchema },
+  },
+  codeSample: {
+    authToken: 'b4m_live_<key>',
+    streaming: false,
+    body: {},
+  },
+});
+
+export const cancelAgentExecutionContract = defineEndpoint({
+  method: 'post',
+  path: '/api/v1/agent-executions/{id}/cancel',
+  operationId: 'cancelAgentExecution',
+  summary: 'Cancel an agent execution',
+  description:
+    'Stops a run started by `POST /api/v1/agent-executions` and returns it in the same shape as ' +
+    '`GET /api/v1/agent-executions/{id}` - the REST equivalent of the `abort` command of the ' +
+    '`agent_execute` WebSocket route. The stop cascades to the subagent the run is waiting on, to ' +
+    'its DAG children and to its background children. A run that is paused or waiting (on a ' +
+    'permission, a subagent or DAG children) is `aborted` at once and returned with `200`. A run ' +
+    'whose executor is mid-iteration stops at its next iteration boundary: that returns `202` with ' +
+    'the current status, and the caller polls `GET /api/v1/agent-executions/{id}` until `status` ' +
+    'is `aborted`. A run that already finished (`completed`, `failed` or `aborted`) is returned ' +
+    'unchanged with `200`, so repeating a cancel is safe. Only the user who started the run may ' +
+    'cancel it.',
+  tags: ['AI'],
+  auth: 'apiKeyOrJwt',
+  scopes: [ApiKeyScope.AI_CHAT, ApiKeyScope.AI_GENERATE],
+  pathParams: AgentExecutionIdParamSchema,
+  emitsRateLimitHeaders: true,
+  responses: {
+    200: {
+      description: 'The run is stopped: aborted by this request, or already finished and returned unchanged.',
+      schema: AgentExecutionStatusResponseSchema,
+    },
+    202: {
+      description:
+        'Stop requested; the run is finishing its current iteration. Poll `GET /api/v1/agent-executions/{id}` ' +
+        'until `status` is `aborted`.',
+      schema: AgentExecutionStatusResponseSchema,
+    },
+    403: {
+      description:
+        'The API key holds neither the `ai:chat` nor the `ai:generate` scope, or the caller can read the run ' +
+        "(through the run's session) but did not start it.",
+      schema: ApiErrorSchema,
     },
     404: {
       description: 'No execution with that id is visible to the caller.',

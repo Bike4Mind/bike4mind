@@ -13,8 +13,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMocks } from 'node-mocks-http';
 import { AgentExecutionAckSchema, AgentExecutionStatusResponseSchema, ApiKeyScope } from '@bike4mind/common';
 
-const { mockStart, mockLoadTrace, mockResolveCallerDefaultModel } = vi.hoisted(() => ({
+const { mockStart, mockLoadTrace, mockResolveCallerDefaultModel, mockFindById, mockAbort } = vi.hoisted(() => ({
   mockStart: vi.fn(),
+  mockFindById: vi.fn(),
+  mockAbort: vi.fn(),
   mockResolveCallerDefaultModel: vi.fn(async (model: string) => model),
   mockLoadTrace: vi.fn(),
 }));
@@ -48,7 +50,12 @@ vi.mock('@bike4mind/server-utils/middlewares/rateLimit', () => ({
 vi.mock('@bike4mind/server-utils/utils/userRateTier', () => ({ resolveUserRateLimitPerMin: () => 60 }));
 vi.mock('@server/utils/startAgentExecution', () => ({ startAgentExecution: mockStart }));
 vi.mock('@server/utils/loadAgentExecutionTrace', () => ({ loadAgentExecutionTrace: mockLoadTrace }));
-vi.mock('@bike4mind/database', () => ({ adminSettingsRepository: {} }));
+vi.mock('@bike4mind/database', () => ({
+  adminSettingsRepository: {},
+  agentExecutionRepository: { findById: mockFindById },
+}));
+// The stop and its cascade are covered by server/utils/abortAgentExecution.test.ts.
+vi.mock('@server/utils/abortAgentExecution', () => ({ abortAgentExecution: mockAbort }));
 // The quota itself is covered by v1/agent-executions/__tests__/index.quota.test.ts.
 vi.mock('@bike4mind/server-utils/utils/untrustedCompletionQuota', () => ({
   admitRequestCompletion: async () => ({ release: async () => {} }),
@@ -65,12 +72,19 @@ vi.mock('@server/utils/callerModelList', () => ({
 
 const { default: startHandler } = await import('@pages/api/v1/agent-executions/index');
 const { default: getHandler } = await import('@pages/api/v1/agent-executions/[id]/index');
+const { default: cancelHandler } = await import('@pages/api/v1/agent-executions/[id]/cancel');
 
 const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
 
 function post(body: Record<string, unknown>) {
   const { req, res } = createMocks({ method: 'POST', body });
   Object.assign(req, { user: { id: 'u1' }, logger });
+  return { req, res };
+}
+
+function cancel(id: string, userId = 'u1') {
+  const { req, res } = createMocks({ method: 'POST', query: { id }, body: {} });
+  Object.assign(req, { user: { id: userId }, logger });
   return { req, res };
 }
 
@@ -459,5 +473,102 @@ describe('GET /api/v1/agent-executions/{id}', () => {
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     expect(await statusOf((getHandler as any)(req, res))).toBe(404);
+  });
+});
+
+describe('POST /api/v1/agent-executions/{id}/cancel', () => {
+  const trace = {
+    id: 'exec1',
+    status: 'paused' as const,
+    sessionId: 's1',
+    isOwner: true,
+    answer: null,
+    error: null,
+    steps: [],
+    totalIterations: 1,
+    stepProgress: null,
+    createdAt: new Date('2026-08-24T00:00:00.000Z'),
+    updatedAt: new Date('2026-08-24T00:01:00.000Z'),
+  };
+
+  beforeEach(() => {
+    mockFindById.mockResolvedValue({ id: 'exec1', userId: 'u1', status: 'paused' });
+    mockAbort.mockResolvedValue({ alreadyTerminal: false, backgroundChildrenAborted: 0 });
+  });
+
+  it('returns 200 and the aborted run when the stop took effect at once', async () => {
+    mockLoadTrace.mockResolvedValueOnce(trace).mockResolvedValueOnce({ ...trace, status: 'aborted' as const });
+    const { req, res } = cancel('exec1');
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await (cancelHandler as any)(req, res);
+
+    expect(res._getStatusCode()).toBe(200);
+    const body = res._getJSONData();
+    expect(AgentExecutionStatusResponseSchema.safeParse(body).success).toBe(true);
+    expect(body.status).toBe('aborted');
+    expect(mockAbort).toHaveBeenCalledWith(expect.objectContaining({ id: 'exec1' }), logger);
+  });
+
+  it('returns 202 while a live executor has yet to reach its next iteration boundary', async () => {
+    mockFindById.mockResolvedValue({ id: 'exec1', userId: 'u1', status: 'running' });
+    mockLoadTrace.mockResolvedValue({ ...trace, status: 'running' as const });
+    const { req, res } = cancel('exec1');
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await (cancelHandler as any)(req, res);
+
+    expect(res._getStatusCode()).toBe(202);
+    const body = res._getJSONData();
+    expect(AgentExecutionStatusResponseSchema.safeParse(body).success).toBe(true);
+    expect(body.status).toBe('running');
+    expect(mockAbort).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns a finished run unchanged with 200, without reloading it', async () => {
+    mockFindById.mockResolvedValue({ id: 'exec1', userId: 'u1', status: 'aborted' });
+    mockLoadTrace.mockResolvedValue({ ...trace, status: 'aborted' as const });
+    mockAbort.mockResolvedValue({ alreadyTerminal: true, backgroundChildrenAborted: 0 });
+    const first = cancel('exec1');
+    const second = cancel('exec1');
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await (cancelHandler as any)(first.req, first.res);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await (cancelHandler as any)(second.req, second.res);
+
+    expect(first.res._getStatusCode()).toBe(200);
+    expect(second.res._getStatusCode()).toBe(200);
+    expect(second.res._getJSONData()).toEqual(first.res._getJSONData());
+    expect(mockLoadTrace).toHaveBeenCalledTimes(2);
+  });
+
+  it('404s, without stopping anything, when the run is missing', async () => {
+    mockFindById.mockResolvedValue(null);
+    const { req, res } = cancel('exec1');
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    expect(await statusOf((cancelHandler as any)(req, res))).toBe(404);
+    expect(mockAbort).not.toHaveBeenCalled();
+  });
+
+  it('404s, without stopping anything, when the run is not visible to the caller', async () => {
+    mockFindById.mockResolvedValue({ id: 'exec1', userId: 'someone-else', status: 'running' });
+    mockLoadTrace.mockResolvedValue(null);
+    const { req, res } = cancel('exec1');
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    expect(await statusOf((cancelHandler as any)(req, res))).toBe(404);
+    expect(mockAbort).not.toHaveBeenCalled();
+  });
+
+  it('403s, without stopping anything, when the caller can read the run but did not start it', async () => {
+    mockFindById.mockResolvedValue({ id: 'exec1', userId: 'session-owner', status: 'running' });
+    mockLoadTrace.mockResolvedValue({ ...trace, isOwner: false });
+    const { req, res } = cancel('exec1');
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    expect(await statusOf((cancelHandler as any)(req, res))).toBe(403);
+    expect(mockAbort).not.toHaveBeenCalled();
   });
 });

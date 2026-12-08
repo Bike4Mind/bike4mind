@@ -24,6 +24,7 @@ import { recordUserActivity } from '@server/users/recordUserActivity';
 import { endAgentRunLiveActivity } from '@bike4mind/server-utils/utils/liveActivityPush';
 import { persistRunAsQuest } from '@bike4mind/server-utils/utils/persistRunAsQuest';
 import { startAgentExecution } from '@server/utils/startAgentExecution';
+import { abortAgentExecution } from '@server/utils/abortAgentExecution';
 import { decideInlineBudgets } from '@server/websocket/reconnectBudget';
 import {
   verifyJwtToken,
@@ -372,91 +373,12 @@ async function handleAbort(
     return;
   }
 
-  await agentExecutionRepository.setAbortFlag(cmd.executionId);
-  // Re-read after the flag: an executor handing off to a subagent/DAG between the read above
-  // and the flag write would otherwise leave its children uncascaded. Its abort-guarded
-  // setWaitingOn* writes fail once the flag is set, so one of the two sides always cascades.
-  const execution = (await agentExecutionRepository.findById(cmd.executionId)) ?? owned;
-
-  // No executor is currently running for these statuses, so the abort flag won't be
-  // polled. Mark aborted directly. `awaiting_subagent` joins the list because the
-  // parent is between executor invocations (waiting on a dispatched child).
-  // `awaiting_dag_children` joins for the same reason - parent is between invocations.
-  if (
-    execution.status === 'awaiting_permission' ||
-    execution.status === 'paused' ||
-    execution.status === 'awaiting_subagent' ||
-    execution.status === 'awaiting_dag_children'
-  ) {
-    await agentExecutionRepository.markAborted(cmd.executionId);
-    await endAgentRunLiveActivity(execution, { status: 'stopped' }, logger);
-  }
-
-  // Cascade abort to the synchronous child the parent is waiting on, if any.
-  // The dispatched child executor polls its own abort flag at each iteration boundary.
-  if (execution.waitingOnChild?.childExecutionId) {
-    await agentExecutionRepository.setAbortFlag(execution.waitingOnChild.childExecutionId).catch(err => {
-      logger.warn('[Abort] Failed to set abort on waiting subagent child', {
-        childExecutionId: execution.waitingOnChild!.childExecutionId,
-        error: err instanceof Error ? err.message : String(err),
-      });
-    });
-  }
-
-  // Phase 4a - cascade abort to all DAG children of this parent. Running
-  // children's executors poll the abort flag; pending children that haven't
-  // dispatched yet stay safely in `pending` (their dispatched executor will
-  // see `abortedAt` set and exit before claiming).
-  if (execution.dagSpec) {
-    const dagChildren = await agentExecutionRepository
-      .findDagChildrenLean(cmd.executionId)
-      .catch(() => [] as Array<{ _id: unknown; status: string }>);
-    for (const child of dagChildren) {
-      const childId = String(child._id);
-      await agentExecutionRepository.setAbortFlag(childId).catch(err => {
-        logger.warn('[Abort] Failed to set abort on DAG child', {
-          childExecutionId: childId,
-          error: err instanceof Error ? err.message : String(err),
-        });
-      });
-      // Same logic as subagent / background - terminal-mark statuses that no
-      // executor is actively running so they're recorded as aborted, not stuck.
-      // Conditional on the status read above so a child claimed since then is left to its executor.
-      if (child.status === 'pending' || child.status === 'awaiting_permission' || child.status === 'paused') {
-        await agentExecutionRepository.markAbortedIfStatus(childId, [child.status]).catch(() => false);
-      }
-    }
-  }
-
-  // Cascade abort to all background children spawned by this parent. Without
-  // cascading, background children would keep burning credits unattended after the
-  // parent is aborted (Phase 3 will add per-child abort UI; until then, cascade
-  // protects against orphan cost). Both `running` executors (poll the flag) and
-  // `awaiting_permission/paused/awaiting_subagent` (mark aborted directly) are
-  // covered by mirroring the parent's status check.
-  const backgroundChildren = await agentExecutionRepository.findBackgroundChildrenOf(cmd.executionId).catch(() => []);
-  for (const child of backgroundChildren) {
-    await agentExecutionRepository.setAbortFlag(child.id).catch(err => {
-      logger.warn('[Abort] Failed to set abort on background child', {
-        childExecutionId: child.id,
-        error: err instanceof Error ? err.message : String(err),
-      });
-    });
-    if (child.status === 'awaiting_permission' || child.status === 'paused' || child.status === 'awaiting_subagent') {
-      await agentExecutionRepository.markAborted(child.id).catch(() => {});
-    }
-  }
+  const { backgroundChildrenAborted } = await abortAgentExecution(owned, logger);
 
   await sendAgentEvent(connectionId, endpoint, {
     action: 'abort_acknowledged',
     executionId: cmd.executionId,
-    backgroundChildrenAborted: backgroundChildren.length,
-  });
-
-  logger.info('[Abort] Abort flag set', {
-    executionId: cmd.executionId,
-    backgroundChildren: backgroundChildren.length,
-    waitingOnChild: execution.waitingOnChild?.childExecutionId,
+    backgroundChildrenAborted,
   });
 }
 
