@@ -31,7 +31,6 @@ import {
   SEARCH_CADENCE_FLOOR_NOTE,
   TOPIC_CADENCE_LABEL,
   TOPIC_DEPTH_LABEL,
-  TOPIC_RESEARCH_SOURCE,
   getLakeTopicTemplate,
   topicSummaryLine,
 } from '@client/app/components/datalake/lakeTopicTemplates';
@@ -107,7 +106,7 @@ export default function TopicConfigStep({ onRetry, onDone }: TopicConfigStepProp
                 slotProps={{ button: { 'data-testid': 'topic-cadence-select' } }}
               >
                 {RESEARCH_SCHEDULE_CADENCES.map(cadence => {
-                  const blocked = !isCadenceAllowedForSource(TOPIC_RESEARCH_SOURCE, cadence);
+                  const blocked = !isCadenceAllowedForSource(topic.source, cadence);
                   return (
                     <Option
                       key={cadence}

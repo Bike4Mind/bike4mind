@@ -121,9 +121,6 @@ export const TOPIC_CADENCE_LABEL: Record<ResearchScheduleCadence, string> = {
   monthly: 'Monthly',
 };
 
-/** The source a topic lake's research config is created with. */
-export const TOPIC_RESEARCH_SOURCE: ResearchSource = 'search';
-
 export const SEARCH_CADENCE_FLOOR_NOTE = 'Web search can run every 6 hours at most. Feeds can run hourly.';
 
 export const TOPIC_DEPTH_LABEL: Record<ResearchPresetId, string> = {
