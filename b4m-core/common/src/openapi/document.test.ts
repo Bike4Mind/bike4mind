@@ -21,6 +21,28 @@ const chat = doc.paths['/api/chat'].post;
 const me = doc.paths['/api/v1/me'].get;
 const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
 
+function findUnreferencedSchemas(paths: unknown, schemas: Readonly<Record<string, unknown>>): string[] {
+  const referenced = new Set<string>();
+  const prefix = '#/components/schemas/';
+  const collectReferences = (value: unknown, owner?: string): void => {
+    if (typeof value !== 'object' || value === null) return;
+    if (Array.isArray(value)) {
+      for (const item of value) collectReferences(item, owner);
+      return;
+    }
+    for (const [key, child] of Object.entries(value)) {
+      if (key === '$ref' && typeof child === 'string' && child.startsWith(prefix)) {
+        const target = child.slice(prefix.length).split('/')[0].replace(/~1/g, '/').replace(/~0/g, '~');
+        if (target !== owner) referenced.add(target);
+      }
+      collectReferences(child, owner);
+    }
+  };
+  collectReferences(paths);
+  for (const [name, schema] of Object.entries(schemas)) collectReferences(schema, name);
+  return Object.keys(schemas).filter(name => !referenced.has(name));
+}
+
 describe('buildOpenApiDocument', () => {
   it('emits an OpenAPI 3.1 document with the API version', () => {
     expect(doc.openapi).toBe('3.1.0');
@@ -507,19 +529,41 @@ describe('buildOpenApiDocument', () => {
     expect(pollResultDescription).toMatch(/absence does not mean success/i);
   });
 
+  it.each([
+    { label: 'unused schema', paths: {}, schemas: { Unused: {} }, unused: ['Unused'] },
+    {
+      label: 'self-only reference',
+      paths: {},
+      schemas: { Node: { properties: { next: ref('Node') } } },
+      unused: ['Node'],
+    },
+    { label: 'path reference in an array', paths: { responses: [ref('Used')] }, schemas: { Used: {} }, unused: [] },
+    { label: 'cross-schema reference', paths: ref('Entry'), schemas: { Entry: ref('Child'), Child: {} }, unused: [] },
+    { label: 'mutual references', paths: {}, schemas: { First: ref('Second'), Second: ref('First') }, unused: [] },
+    { label: 'longer name', paths: ref('Shorter'), schemas: { Short: {}, Shorter: {} }, unused: ['Short'] },
+    {
+      label: 'description text',
+      paths: { description: '#/components/schemas/Unused' },
+      schemas: { Unused: {} },
+      unused: ['Unused'],
+    },
+    {
+      label: 'vendor reference with escaped pointer',
+      paths: { 'x-poll-result': { $ref: '#/components/schemas/A~1B~0C/properties/id' } },
+      schemas: { 'A/B~C': {} },
+      unused: [],
+    },
+  ])('finds orphaned components: $label', ({ paths, schemas, unused }) => {
+    expect(findUnreferencedSchemas(paths, schemas)).toEqual(unused);
+  });
+
   it('emits no orphaned component schemas (every schema is $ref-ed somewhere)', () => {
     // Mirrors redocly no-unused-components: a registered-but-never-referenced
     // component is dead weight and confuses SDK generators. Sub-schemas that
     // CompletionRequest composes are inlined, not registered, on purpose.
     const names = Object.keys(doc.components.schemas);
     expect(names.length).toBeGreaterThan(0);
-    for (const name of names) {
-      // A schema may legitimately $ref another schema in its own definition, so
-      // exclude that definition before checking the rest of the document.
-      const { [name]: _self, ...others } = doc.components.schemas;
-      const rest = JSON.stringify({ paths: doc.paths, schemas: others });
-      expect(rest, `component ${name} is never referenced`).toContain(`#/components/schemas/${name}`);
-    }
+    expect(findUnreferencedSchemas(doc.paths, doc.components.schemas)).toEqual([]);
   });
 });
 

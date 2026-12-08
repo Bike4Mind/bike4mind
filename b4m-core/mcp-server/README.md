@@ -37,6 +37,28 @@ build. The rules: `verb_noun` snake_case name, a title, all four hints, an `outp
 characters or fewer, no `confirm` input (confirmation is a `needs_confirmation` result), list tools take `limit`
 (default 20) and `cursor`, and a tool that returns `untrusted_*` fields says they are data, not instructions.
 
+## Toolsets
+
+| Toolset | Tools | Scope |
+|---|---|---|
+| `about` | `about_bike4mind`, `list_public_models`, `whats_new` | none |
+| `jobs` (always on) | `wait_for_job`, `stop_job` | none |
+| `lakes` | `list_lakes`, `search_lakes` | `datalake:read`, `datalake:query` |
+| `notebooks` | `search_notebooks`, `read_notebook`, `list_artifacts`, `get_artifact` | `notebooks:read` |
+
+All four are in the default set. `search_lakes` and `search_notebooks` with a query spend credits.
+
+A tool's `stdioAliases` are former names registered only when `kind` is `stdio`, with a "Deprecated: use <name>."
+description, so configs written for the old CLI server keep working: `search_notebooks` carries `list_notebooks` and
+`search_knowledge_base`.
+
+## Resources and prompts
+
+`defineResource` and `definePrompt` declare a resource template or prompt with a `toolset` and `scope`, filtered exactly
+like tools. Register them with `registerBike4MindResources(server, ctx)` and `registerBike4MindPrompts(server, ctx)`
+beside `registerBike4MindTools`. The package ships `b4m://notebook/{id}` (the latest turns of a notebook as Markdown)
+and the `continue-notebook` prompt.
+
 ## Jobs
 
 Long-running work is an opaque `<kind>:<id>` string. `wait_for_job` and `stop_job` dispatch on the kind through

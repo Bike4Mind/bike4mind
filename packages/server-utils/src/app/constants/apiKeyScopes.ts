@@ -196,14 +196,14 @@ const HAND_WRITTEN_USER_API_KEY_SCOPES: ApiKeyScopeOption[] = [
     value: ApiKeyScope.DATALAKE_READ,
     label: 'Data Lakes: Read',
     description: 'List and browse data lakes the key owner can already reach',
-    endpoints: [],
+    endpoints: [MCP_ENDPOINT],
   },
   {
     value: ApiKeyScope.DATALAKE_QUERY,
     label: 'Data Lakes: Query',
     description:
       'Run a retrieval query against a lake, and read lakes to support it. Spends credits - not part of the Read-only preset',
-    endpoints: [],
+    endpoints: [MCP_ENDPOINT],
   },
   {
     value: ApiKeyScope.DATALAKE_WRITE,

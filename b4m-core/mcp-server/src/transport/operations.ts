@@ -93,6 +93,20 @@ export const OPERATIONS = {
     path: '/api/v1/mcp-confirmations/{id}',
     sdkOperationId: 'withdrawMcpConfirmation',
   },
+  listDataLakes: { method: 'GET', path: '/api/v1/data-lakes', sdkOperationId: 'listDataLakes' },
+  searchDataLake: { method: 'POST', path: '/api/v1/data-lakes/{id}/search', sdkOperationId: 'searchDataLake' },
+  listSessions: { method: 'GET', path: '/api/v1/sessions', sdkOperationId: 'listSessions' },
+  searchSessions: { method: 'POST', path: '/api/v1/sessions/semantic-search', sdkOperationId: 'searchSessions' },
+  getSessionById: { method: 'GET', path: '/api/v1/sessions/{id}', sdkOperationId: 'getSessionById' },
+  listSessionQuests: { method: 'GET', path: '/api/v1/sessions/{id}/quests', sdkOperationId: 'listSessionQuests' },
+  listArtifacts: { method: 'GET', path: '/api/v1/artifacts', sdkOperationId: 'listArtifacts' },
+  searchArtifacts: { method: 'GET', path: '/api/v1/artifacts/search', sdkOperationId: 'searchArtifacts' },
+  getArtifact: { method: 'GET', path: '/api/v1/artifacts/{id}', sdkOperationId: 'getArtifact' },
+  getArtifactVersion: {
+    method: 'GET',
+    path: '/api/v1/artifacts/{id}/versions/{version}',
+    sdkOperationId: 'getArtifactVersion',
+  },
 } as const satisfies Record<string, OperationDef>;
 
 export type OperationName = keyof typeof OPERATIONS;

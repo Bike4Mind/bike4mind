@@ -83,7 +83,14 @@ describe('whoami over an in-memory MCP client', () => {
         scopes: ['me:read'],
         exposure_ceiling: 'organization',
         expires_at: null,
-        hidden_tools: [],
+        hidden_tools: [
+          { name: 'get_artifact', toolset: 'notebooks', scope: 'notebooks:read' },
+          { name: 'list_artifacts', toolset: 'notebooks', scope: 'notebooks:read' },
+          { name: 'list_lakes', toolset: 'lakes', scope: 'datalake:read' },
+          { name: 'read_notebook', toolset: 'notebooks', scope: 'notebooks:read' },
+          { name: 'search_lakes', toolset: 'lakes', scope: 'datalake:query' },
+          { name: 'search_notebooks', toolset: 'notebooks', scope: 'notebooks:read' },
+        ],
       },
       account: {
         id: 'u1',
@@ -123,7 +130,14 @@ describe('whoami over an in-memory MCP client', () => {
       scopes: [],
       exposure_ceiling: 'private',
       expires_at: '2027-01-01T00:00:00.000Z',
-      hidden_tools: [],
+      hidden_tools: [
+        { name: 'get_artifact', toolset: 'notebooks', scope: 'notebooks:read' },
+        { name: 'list_artifacts', toolset: 'notebooks', scope: 'notebooks:read' },
+        { name: 'list_lakes', toolset: 'lakes', scope: 'datalake:read' },
+        { name: 'read_notebook', toolset: 'notebooks', scope: 'notebooks:read' },
+        { name: 'search_lakes', toolset: 'lakes', scope: 'datalake:query' },
+        { name: 'search_notebooks', toolset: 'notebooks', scope: 'notebooks:read' },
+      ],
     });
   });
 

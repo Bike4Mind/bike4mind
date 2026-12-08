@@ -17,6 +17,7 @@ const {
   mockHandshakeWindow,
   mockRegister,
   innerRoute,
+  notebookRoute,
   mockBlockedIP,
   whatsNewStub,
   mockCallerModels,
@@ -31,6 +32,7 @@ const {
   mockRegister: vi.fn(),
   mockCallerModels: vi.fn(),
   innerRoute: vi.fn(),
+  notebookRoute: vi.fn(),
   mockBlockedIP: vi.fn(),
   // The real route is public; the keyed charge test makes the stub authenticate so the inner key check is visible.
   whatsNewStub: { public: false },
@@ -144,7 +146,18 @@ vi.mock('@server/mcp/hosted/operationHandlers', async orig => {
       ),
     };
   };
-  return { ...actual, OPERATION_HANDLERS: { ...actual.OPERATION_HANDLERS, listWhatsNew } };
+  // The notebook resource's routes, stubbed so resources/list and resources/read dispatch without a DB.
+  const notebook = async () => ({ default: (req: unknown, res: unknown) => notebookRoute(req, res) });
+  return {
+    ...actual,
+    OPERATION_HANDLERS: {
+      ...actual.OPERATION_HANDLERS,
+      listWhatsNew,
+      listSessions: notebook,
+      getSessionById: notebook,
+      listSessionQuests: notebook,
+    },
+  };
 });
 vi.mock('@bike4mind/database', async orig => {
   const actual = await orig<Record<string, unknown>>();
@@ -245,6 +258,9 @@ beforeEach(() => {
   mockAcquire.mockResolvedValue(true);
   mockRelease.mockResolvedValue(undefined);
   mockHandshakeWindow.mockResolvedValue({ success: true, count: 1, expiresAt: new Date(Date.now() + 60_000) });
+  notebookRoute.mockImplementation((_req, res: { status: (n: number) => { json: (b: unknown) => void } }) =>
+    res.status(200).json({ id: '0123456789abcdef01234567', name: 'Plan', data: [], next_cursor: null })
+  );
   withKey();
 });
 
@@ -618,6 +634,75 @@ describe('toolsets', () => {
   }, 60_000);
 });
 
+describe('resources and prompts', () => {
+  it('lists the notebook resource template and the continue-notebook prompt', async () => {
+    const templates = await post(rpc('resources/templates/list'));
+    expect(templates.json.result.resourceTemplates).toEqual([
+      expect.objectContaining({ uriTemplate: 'b4m://notebook/{id}', mimeType: 'text/markdown' }),
+    ]);
+    const prompts = await post(rpc('prompts/list'));
+    expect((prompts.json.result.prompts as { name: string }[]).map(p => p.name)).toEqual(['continue-notebook']);
+  }, 60_000);
+
+  it('holds an in-flight slot for resources/read and refuses it past the cap', async () => {
+    mockAcquire.mockResolvedValue(false);
+    const res = await post(rpc('resources/read', { uri: 'b4m://notebook/0123456789abcdef01234567' }));
+    expect(res.status).toBe(200);
+    expect(res.json).toMatchObject({
+      id: 1,
+      error: { code: -32000, message: expect.stringMatching(/already has 4 calls/) },
+    });
+    expect(mockRegister).not.toHaveBeenCalled();
+  }, 60_000);
+
+  const NOTEBOOK_URI = 'b4m://notebook/0123456789abcdef01234567';
+  const expectSlotReleased = () => {
+    expect(mockAcquire).toHaveBeenCalledTimes(1);
+    expect(mockAcquire).toHaveBeenCalledWith('mcp-inflight:k1', expect.any(String), 4, expect.any(Number));
+    expect(mockRelease).toHaveBeenCalledWith('mcp-inflight:k1', mockAcquire.mock.calls[0][1]);
+  };
+
+  it('acquires and releases one in-flight slot for a resources/read that succeeds', async () => {
+    const res = await post(rpc('resources/read', { uri: NOTEBOOK_URI }));
+    expect(res.json.result.contents[0].text).toContain('# Notebook 0123456789abcdef01234567');
+    expect(notebookRoute).toHaveBeenCalled();
+    expectSlotReleased();
+  }, 60_000);
+
+  it.each([
+    [
+      'answers 404',
+      () =>
+        notebookRoute.mockImplementationOnce((_req, res: { status: (n: number) => { json: (b: unknown) => void } }) =>
+          res.status(404).json({ error: 'Not found' })
+        ),
+    ],
+    [
+      'throws',
+      () =>
+        notebookRoute.mockImplementationOnce(() => {
+          throw new Error('route failed');
+        }),
+    ],
+  ])(
+    'releases the slot when the resources/read route %s',
+    async (_label, arrange) => {
+      arrange();
+      const res = await post(rpc('resources/read', { uri: NOTEBOOK_URI }));
+      expect(res.json.error).toBeDefined();
+      expectSlotReleased();
+    },
+    60_000
+  );
+
+  it('acquires and releases one in-flight slot for resources/list', async () => {
+    const res = await post(rpc('resources/list'));
+    expect(res.json.result.resources).toEqual([]);
+    expect(notebookRoute).toHaveBeenCalledTimes(1);
+    expectSlotReleased();
+  }, 60_000);
+});
+
 describe('tools/call', () => {
   it('runs the tool, holds and releases one in-flight slot, and logs the tool name', async () => {
     const res = await post(toolCall('about_bike4mind'));
@@ -679,7 +764,7 @@ describe('tools/call', () => {
     const res = await post(toolCall('about_bike4mind'));
     expect(res.status).toBe(200);
     expect(res.json).toMatchObject({ id: 1, result: { isError: true } });
-    expect(res.json.result.content[0].text).toMatch(/already has 4 tool calls running/);
+    expect(res.json.result.content[0].text).toMatch(/already has 4 calls running/);
     expect(mockRelease).not.toHaveBeenCalled();
     expect(mockRegister).not.toHaveBeenCalled();
     expect(mockLogUsage).toHaveBeenCalledTimes(1);

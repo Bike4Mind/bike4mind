@@ -13,13 +13,14 @@ describe('parseToolsets', () => {
   });
   it('always includes jobs', () => expect(ids('about')).toEqual(['about', 'jobs']));
   it('handles all, default, empty and undefined', () => {
-    expect(ids('all')).toEqual(['about', 'account', 'jobs']);
-    expect(ids('default')).toEqual(['about', 'account', 'jobs']);
-    expect([...parseToolsets('all', [])].sort()).toEqual(['about', 'account', 'jobs']);
+    const every = ['about', 'account', 'jobs', 'lakes', 'notebooks'];
+    expect(ids('all')).toEqual(every);
+    expect(ids('default')).toEqual(every);
+    expect([...parseToolsets('all', [])].sort()).toEqual(every);
     expect([...parseToolsets('default', [])]).toEqual(['jobs']);
     expect([...parseToolsets('', [])]).toEqual(['jobs']);
-    expect(ids('')).toEqual(['about', 'account', 'jobs']);
-    expect(ids(undefined)).toEqual(['about', 'account', 'jobs']);
+    expect(ids('')).toEqual(every);
+    expect(ids(undefined)).toEqual(every);
   });
   it('accepts a repeated query param as an array', () => expect(ids(['about', 'jobs'])).toEqual(['about', 'jobs']));
   it('throws a typed error naming the valid ids', () => {
