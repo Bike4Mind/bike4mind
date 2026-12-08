@@ -983,6 +983,17 @@ export interface IDataLakeRepository extends IBaseRepository<IDataLakeDocument> 
     placeholder: string
   ): Promise<IDataLakeDocument | null>;
   /**
+   * Draft lakes still waiting on `connector` under the placeholder name, oldest `updatedAt` first.
+   * `idleBefore` keeps only lakes not touched since then; `limit` caps the batch. Applies no
+   * ownership, file or binding checks: the caller decides whether a candidate is abandoned.
+   */
+  findPendingPlaceholderLakes(params: {
+    connector: DataLakePendingConnector;
+    placeholder: string;
+    idleBefore?: Date;
+    limit?: number;
+  }): Promise<IDataLakeDocument[]>;
+  /**
    * The reverse of `activateIfDraft`: active -> draft, guarded the same way (conditional in the
    * query, so a stale caller cannot demote a lake some other transition already moved on). The
    * only caller is `demoteDataLake`. Draft is excluded from grounding at query time (`status ===
