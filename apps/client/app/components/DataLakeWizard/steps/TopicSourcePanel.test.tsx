@@ -182,5 +182,12 @@ describe('TopicSourcePanel', () => {
       startTopic();
       expect(screen.getByTestId('research-sites-suggest-btn')).toBeInTheDocument();
     });
+
+    it('hides Improve and Suggest sites for a feed topic', () => {
+      startTopic();
+      act(() => useDataLakeWizardStore.getState().setTopic({ source: 'feed' }));
+      expect(screen.queryByTestId('topic-query-improve-btn')).toBeNull();
+      expect(screen.queryByTestId('research-sites-suggest-btn')).toBeNull();
+    });
   });
 });

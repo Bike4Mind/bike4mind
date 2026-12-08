@@ -134,16 +134,18 @@ export default function TopicSourcePanel() {
               {`${topic.query.length}/${RESEARCH_CONFIG_QUERY_MAX_CHARS}`}
             </FormHelperText>
           </FormControl>
-          <ImproveQueryButton
-            testIdPrefix="topic-query"
-            lakeName={lakeName}
-            lakeDescription={lakeDescription}
-            query={topic.query}
-            onUse={value => setTopic({ query: value.slice(0, RESEARCH_CONFIG_QUERY_MAX_CHARS) })}
-          />
+          {!isFeed && (
+            <ImproveQueryButton
+              testIdPrefix="topic-query"
+              lakeName={lakeName}
+              lakeDescription={lakeDescription}
+              query={topic.query}
+              onUse={value => setTopic({ query: value.slice(0, RESEARCH_CONFIG_QUERY_MAX_CHARS) })}
+            />
+          )}
 
           <SiteListsEditor
-            assist={{ lakeName, lakeDescription, query: topic.query }}
+            assist={isFeed ? undefined : { lakeName, lakeDescription, query: topic.query }}
             lists={{ trusted: topic.trustedDomains, review: topic.reviewDomains, blocked: topic.blockedDomains }}
             onListChange={(key, values) => setTopic({ [LIST_FIELD[key]]: values })}
             unlistedSources={topic.unlistedSources}
