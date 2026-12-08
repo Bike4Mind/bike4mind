@@ -97,8 +97,11 @@ describe('Projects page search', () => {
 
   it('lists every project for a spaces-only query', () => {
     renderPage();
+    const callsBefore = mocks.useSearchProjects.mock.calls.length;
     search('   ');
 
+    expect(mocks.useSearchProjects.mock.calls.length).toBeGreaterThan(callsBefore);
+    expect(screen.getByPlaceholderText('Search')).toHaveValue('   ');
     expect(lastSearchArg()).toBe('');
     expect(screen.getByTestId('project-card-p1')).toBeInTheDocument();
     expect(screen.getByTestId('project-card-p2')).toBeInTheDocument();

@@ -43,7 +43,10 @@ const ProjectSection: FC<{
           <Typography level="title-lg" sx={{ color: 'text.primary' }}>
             {searchTerm ? 'No matching projects' : 'No projects yet'}
           </Typography>
-          <Typography level="body-sm" sx={{ color: 'text.tertiary', textAlign: 'center', maxWidth: 360 }}>
+          <Typography
+            level="body-sm"
+            sx={{ color: 'text.tertiary', textAlign: 'center', maxWidth: 360, overflowWrap: 'anywhere' }}
+          >
             {searchTerm
               ? `No projects match "${searchTerm}". Try a different search.`
               : 'Projects help you organize notebooks, files, and collaborators in one place. Create one to get started.'}
