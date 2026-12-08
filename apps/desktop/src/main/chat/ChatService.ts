@@ -560,6 +560,14 @@ const DISPOSED_REFUSAL = 'The app is shutting down, so this message was not sent
 const CLOSED_TASK_NOTE =
   'The structured task in this conversation was canceled and is closed. This message is a follow-up from the user, not a new attempt at that task: answer it as an ordinary request. task_report is unavailable and nothing from this turn reports back to the orchestrator.';
 
+async function isDirectory(path: string): Promise<boolean> {
+  try {
+    return (await stat(path)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Whether a turn is the user's own: typed, queued from the composer, run from a suggestion card,
  * or an auto-fix or auto review prompt the user enabled for this session's PR. Only these may run after a task
@@ -2168,7 +2176,8 @@ export class ChatService {
     timer?: PhaseTimer
   ): Promise<{ error: string } | null> {
     const project = session.project;
-    if (!project || !awaitsWorktree(project)) return null;
+    if (!project) return null;
+    if (!awaitsWorktree(project)) return this.restoreMissingWorktree(session);
 
     const sessionId = session.id;
     const base = project.branch;
@@ -2351,6 +2360,63 @@ export class ChatService {
     await this.deps.store.updateProjectWorkspace(session.id, { workingDirectory });
     session.project = (await this.deps.store.get(session.id))?.project ?? { ...project, workingDirectory };
     return session.project;
+  }
+
+  /**
+   * A worktree session whose folder was removed from disk while its branch survived: check that
+   * branch out again and save where it landed, so the conversation carries on rather than
+   * running tools in a folder that is gone. resolveWorkspace derives the path from the branch,
+   * so it comes back where it was, which the session bindings compare against.
+   *
+   * Never cuts a branch: with the branch gone too there is nothing of this session's to
+   * restore, and the turn is refused instead. Free on the common path: one stat of a folder
+   * that exists.
+   */
+  private async restoreMissingWorktree(
+    session: Pick<ChatSession, 'id' | 'project'>
+  ): Promise<{ error: string } | null> {
+    const project = session.project;
+    if (!project?.workspace || project.workingDirectory === project.directory) return null;
+    if (await isDirectory(project.workingDirectory)) return null;
+
+    return this.withWorkspaceBindings(async () => {
+      const current = (await this.deps.store.get(session.id))?.project;
+      if (!current) return { error: 'That conversation no longer exists.' };
+      // Another turn restored it, or re-pointed the session, while this one waited for the lease.
+      if (current.workingDirectory !== project.workingDirectory || (await isDirectory(current.workingDirectory))) {
+        session.project = current;
+        return null;
+      }
+      const missing = current.workingDirectory;
+      const unusable = await this.workspaceBindingReason(current.directory);
+      if (unusable) return { error: unusable };
+      const branch = current.workspaceBranch;
+      if (!branch || !(await branchExists(current.directory, branch))) {
+        const lost = branch ? `its branch ${branch} no longer exists either` : 'no branch was recorded for it';
+        return {
+          error: `This conversation's worktree folder ${missing} was removed, and ${lost}, so there is nothing to restore. Start a new conversation for this project.`,
+        };
+      }
+      try {
+        const resolved = await resolveWorkspace(current.directory, { branch });
+        const summary = await this.deps.store.updateProjectWorkspace(session.id, {
+          workspaceBranch: resolved.branch,
+          workingDirectory: resolved.workingDirectory,
+        });
+        if (!summary) return { error: 'That conversation no longer exists.' };
+        this.deps.logger.warn(`Restored the removed worktree ${missing} at ${resolved.workingDirectory}`);
+        this.emitSummary(summary);
+        session.project = summary.project;
+        // A fresh checkout has none of the folder's ignored files, installed dependencies included.
+        this.startDependencyInstall(session.id, resolved.workingDirectory, resolved.outcome);
+        return null;
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : 'unknown error';
+        return {
+          error: `This conversation's worktree folder ${missing} was removed and could not be restored: ${reason}`,
+        };
+      }
+    });
   }
 
   /**
