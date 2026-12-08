@@ -36,7 +36,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 
 ## Summary
 
-1399 routes: 168 contracted, 11 aliases of another route, 413 with no static caller in `apps/client/app`.
+1415 routes: 183 contracted, 11 aliases of another route, 427 with no static caller in `apps/client/app`.
 
 | Area | Routes | Contracted | jwt+key | jwt | optional | handler | No static caller |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -98,7 +98,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | keep | 1 | 0 | 0 | 1 | 0 | 0 | 1 |
 | lattice | 7 | 0 | 7 | 0 | 0 | 0 | 0 |
 | logout | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
-| mcp | 7 | 0 | 6 | 1 | 0 | 0 | 2 |
+| mcp | 8 | 0 | 7 | 1 | 0 | 1 | 3 |
 | mcp-connections | 8 | 0 | 0 | 7 | 0 | 1 | 5 |
 | mcp-servers | 18 | 0 | 13 | 3 | 0 | 2 | 6 |
 | mementos | 7 | 0 | 7 | 0 | 0 | 0 | 0 |
@@ -154,7 +154,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | user | 2 | 0 | 1 | 1 | 0 | 0 | 0 |
 | user-api-keys | 8 | 0 | 7 | 1 | 0 | 0 | 1 |
 | users | 36 | 0 | 27 | 9 | 0 | 0 | 5 |
-| v1 | 166 | 162 | 137 | 22 | 0 | 7 | 151 |
+| v1 | 181 | 177 | 149 | 25 | 0 | 7 | 164 |
 | voice | 6 | 0 | 5 | 0 | 0 | 1 | 2 |
 | webhooks | 12 | 0 | 6 | 1 | 0 | 5 | 5 |
 | websocket | 1 | 0 | 0 | 1 | 0 | 0 | 0 |
@@ -1226,6 +1226,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| `/api/mcp` | POST | handler, jwt+key | `artifacts:publish`, `files:read`, `functions:author`, `functions:invoke`, `me:read`, `notebooks:read` | - | no | - | 0 |
 | `/api/mcp/confirm` | POST | jwt | - | - | no | - | 1: `components/Session/PromptReplies.tsx` |
 | `/api/mcp/delete-attachment` | POST | jwt+key | - | - | no | - | 1: `components/Session/PromptReplies.tsx` |
 | `/api/mcp/download-attachment` | POST | jwt+key | - | - | no | - | 1: `components/Session/PromptReplies.tsx` |
@@ -2036,8 +2037,11 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | `/api/v1/image-jobs/[id]` | GET | jwt+key | `ai:generate` | - | yes | - | 0 |
 | `/api/v1/image-jobs/[id]/cancel` | POST | jwt+key | `ai:generate` | - | yes | - | 0 |
 | `/api/v1/image-models` | GET | jwt+key | `ai:generate` | - | yes | - | 1: `hooks/data/studioImageJobs.ts` |
+| `/api/v1/mcp-confirmations/[id]` | GET, DELETE | jwt+key | `artifacts:publish` | - | yes | - | 1: `hooks/data/mcpConfirmations.ts` |
+| `/api/v1/mcp-confirmations/[id]/approve` | POST | jwt | - | - | yes | - | 0 |
+| `/api/v1/mcp-confirmations/[id]/deny` | POST | jwt | - | - | yes | - | 0 |
 | `/api/v1/me` | GET | jwt+key | `me:read` | - | yes | - | 0 |
-| `/api/v1/models` | GET | jwt+key | `ai:chat`, `ai:generate` | - | yes | - | 0 |
+| `/api/v1/models` | GET | jwt+key | `ai:chat`, `ai:generate`, `me:read` | - | yes | - | 0 |
 | `/api/v1/music-generations` | GET, POST | jwt+key | `ai:generate` | - | yes | - | 2: `hooks/data/generationJobs.ts`, `hooks/data/musicGenerations.ts` |
 | `/api/v1/music-generations/[id]` | GET | jwt+key | `ai:generate` | - | yes | - | 1: `hooks/data/musicGenerations.ts` |
 | `/api/v1/music-generations/[id]/cancel` | POST | jwt+key | `ai:generate` | - | yes | - | 0 |
@@ -2062,6 +2066,18 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | `/api/v1/projects/[id]/system-prompts` | POST | jwt+key | `projects:write` | - | yes | - | 0 |
 | `/api/v1/projects/[id]/system-prompts/[file_id]` | PATCH, DELETE | jwt+key | `projects:write` | - | yes | - | 0 |
 | `/api/v1/public-data-lakes` | GET | jwt+key | `datalake:query`, `datalake:read`, `datalake:write` | - | yes | - | 0 |
+| `/api/v1/published-pages` | GET | jwt+key | `artifacts:publish` | - | yes | - | 0 |
+| `/api/v1/published-pages/[public_id]` | GET, PATCH, DELETE | jwt+key | `artifacts:publish` | - | yes | - | 0 |
+| `/api/v1/published-pages/[public_id]/agent-permission` | PUT, DELETE | jwt | - | - | yes | - | 1: `utils/publishApi.ts` |
+| `/api/v1/published-pages/[public_id]/comments` | GET, POST | jwt+key | `artifacts:publish` | - | yes | - | 0 |
+| `/api/v1/published-pages/[public_id]/comments/[comment_id]` | PATCH, DELETE | jwt+key | `artifacts:publish` | - | yes | - | 0 |
+| `/api/v1/published-pages/[public_id]/files/download` | GET | jwt+key | `artifacts:publish` | - | yes | - | 0 |
+| `/api/v1/published-pages/[public_id]/restore` | POST | jwt+key | `artifacts:publish` | - | yes | - | 0 |
+| `/api/v1/published-pages/[public_id]/share-links` | GET, POST | jwt+key | `artifacts:publish` | - | yes | - | 0 |
+| `/api/v1/published-pages/[public_id]/share-links/[link_id]` | DELETE | jwt+key | `artifacts:publish` | - | yes | - | 0 |
+| `/api/v1/published-pages/comments` | GET | jwt+key | `artifacts:publish` | - | yes | - | 0 |
+| `/api/v1/published-pages/uploads` | POST | jwt+key | `artifacts:publish` | - | yes | - | 0 |
+| `/api/v1/published-pages/uploads/[draft_id]/finalize` | POST | jwt+key | `artifacts:publish` | - | yes | - | 0 |
 | `/api/v1/push-tokens` | POST, DELETE | jwt | - | - | yes | - | 0 |
 | `/api/v1/quests/[id]` | GET | jwt+key | `ai:chat`, `ai:generate`, `notebooks:read` | - | yes | - | 0 |
 | `/api/v1/quests/[id]/files` | GET | jwt+key | `ai:chat`, `ai:generate`, `notebooks:read` | - | yes | - | 0 |
@@ -2177,6 +2193,7 @@ a path built in a way the generator misreads, or a string that is not an API cal
 | `/api/research/tasks/:param` | `hooks/data/researchTasks.ts` |
 | `/api/status` | `components/status/statusData.ts` |
 | `/api/tutorials` | `components/tutorial/hostBase.ts` |
+| `/api/v1/mcp-confirmations/:param/:param` | `hooks/data/mcpConfirmations.ts` |
 | `/api/webhooks/deliveries/:param` | `hooks/data/useWebhookDeliveries.ts` |
 | `/api/webhooks/deliveries/stats` | `hooks/data/useWebhookDeliveries.ts` |
 | `/api/webhooks/github/subscriptions/:param/re-enable` | `hooks/data/useWebhookSubscriptions.ts` |

@@ -300,5 +300,7 @@ export const ROUTE_SCOPE_BASELINE: ScopeBaseline = {
     '/api/publish/event':
       'Anonymous by design: optionalJwtAuth reads a Bearer JWT only to leave the owner out, and never an API key.',
   },
-  unclassified: {},
+  unclassified: {
+    '/api/mcp': 'several baseApi routers in one file; scopes are read as their union',
+  },
 };

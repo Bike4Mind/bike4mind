@@ -22,6 +22,16 @@ import { getMeContract } from './me.contract';
 import { getClientConfigContract, getPublicClientConfigContract } from './clientConfig.contract';
 import { approvePendingActionContract, denyPendingActionContract } from './pendingActions.contract';
 import {
+  revokePublishedPageAgentPermissionContract,
+  setPublishedPageAgentPermissionContract,
+} from './publishedPageAgentPermission.contract';
+import {
+  approveMcpConfirmationContract,
+  denyMcpConfirmationContract,
+  getMcpConfirmationContract,
+  withdrawMcpConfirmationContract,
+} from './mcpConfirmations.contract';
+import {
   composeBriefContract,
   composeFollowUpBriefContract,
   listBriefsContract,
@@ -128,6 +138,24 @@ import {
   republishArtifactContract,
   unpublishArtifactContract,
 } from './artifacts.contract';
+import {
+  createPublishedPageUploadContract,
+  finalizePublishedPageContract,
+  listPublishedPagesContract,
+  getPublishedPageContract,
+  updatePublishedPageContract,
+  deletePublishedPageContract,
+  listPublishedPageShareLinksContract,
+  createPublishedPageShareLinkContract,
+  revokePublishedPageShareLinkContract,
+  restorePublishedPageVersionContract,
+  listPublishedPageCommentsContract,
+  listPublishedPageCommentInboxContract,
+  createPublishedPageCommentContract,
+  updatePublishedPageCommentContract,
+  deletePublishedPageCommentContract,
+  downloadPublishedPageFileContract,
+} from './publishedPages.contract';
 import { createTranscriptionUploadContract, createTranscriptionContract } from './transcription.contract';
 import { createSessionContract } from './sessionCreate.contract';
 import { listSessionsContract } from './sessionList.contract';
@@ -276,6 +304,12 @@ export const CONTRACTS: readonly EndpointContract[] = [
   getPublicClientConfigContract,
   approvePendingActionContract,
   denyPendingActionContract,
+  getMcpConfirmationContract,
+  withdrawMcpConfirmationContract,
+  approveMcpConfirmationContract,
+  denyMcpConfirmationContract,
+  setPublishedPageAgentPermissionContract,
+  revokePublishedPageAgentPermissionContract,
   composeBriefContract,
   composeFollowUpBriefContract,
   listBriefsContract,
@@ -402,6 +436,22 @@ export const CONTRACTS: readonly EndpointContract[] = [
   publishArtifactContract,
   republishArtifactContract,
   unpublishArtifactContract,
+  createPublishedPageUploadContract,
+  finalizePublishedPageContract,
+  listPublishedPagesContract,
+  getPublishedPageContract,
+  updatePublishedPageContract,
+  deletePublishedPageContract,
+  listPublishedPageShareLinksContract,
+  createPublishedPageShareLinkContract,
+  revokePublishedPageShareLinkContract,
+  restorePublishedPageVersionContract,
+  listPublishedPageCommentsContract,
+  listPublishedPageCommentInboxContract,
+  createPublishedPageCommentContract,
+  updatePublishedPageCommentContract,
+  deletePublishedPageCommentContract,
+  downloadPublishedPageFileContract,
   createTranscriptionUploadContract,
   createTranscriptionContract,
   updateProjectContract,

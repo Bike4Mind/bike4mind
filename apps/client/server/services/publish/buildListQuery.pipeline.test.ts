@@ -53,6 +53,11 @@ vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
 // builds from a real caller's query params, not from canned values (unlike
 // artifacts/__tests__/index.test.ts, which mocks buildListQuery to isolate the route's OTHER
 // behaviour).
+// listPublishedPages imports these per file rather than through the barrel below.
+vi.mock('./buildListFilter', () => ({
+  buildListVisibilityFilter: (...a: unknown[]) => buildListVisibilityFilter(...a),
+}));
+vi.mock('./loadLiveOwner', () => ({ excludeNonLiveOwners: async () => null }));
 vi.mock('@server/services/publish', async () => {
   const { buildListQuery } = await import('./buildListQuery');
   return {
