@@ -1511,16 +1511,22 @@ describe('pullRequest', () => {
       expect(declared(1)).toContain('set_session_pull_request');
     });
 
-    it('binds for the calling session only, without asking', async () => {
+    it('assigns the PR for review to the calling session only, without asking', async () => {
       const created = await service.createCodeSession({ directory: project, branch: '', workspace: false });
       if (!created.ok) throw new Error(created.error);
       const { id } = created.session;
-      await service.send(id, 'the PR for this session is #700');
+      await service.send(id, 'assign #700 to this session for review');
       await vi.waitUntil(() => streams.length === 1, { timeout: 5000, interval: 5 });
       streams[0].write(
         frame({
           type: 'tool_use',
-          tools: [{ id: 't1', name: 'set_session_pull_request', arguments: JSON.stringify({ pull_request: '#700' }) }],
+          tools: [
+            {
+              id: 't1',
+              name: 'set_session_pull_request',
+              arguments: JSON.stringify({ pull_request: '#700', role: 'reviewer' }),
+            },
+          ],
         })
       );
       streams[0].write(frame('[DONE]'));
@@ -1529,9 +1535,9 @@ describe('pullRequest', () => {
         () => events.find(event => event.type === 'tool-end' && event.call.name === 'set_session_pull_request'),
         { timeout: 5000, interval: 5 }
       );
-      expect(bindForAgent).toHaveBeenCalledWith(id, '#700');
+      expect(bindForAgent).toHaveBeenCalledWith(id, '#700', 'reviewer');
       expect(end).toMatchObject({
-        call: { status: 'done', label: "Set the session's PR to example-org/widgets#700" },
+        call: { status: 'done', label: 'Assigned example-org/widgets#700 for review' },
       });
       expect(events.some(event => event.type === 'tool-start' && event.call.approvalId)).toBe(false);
     });

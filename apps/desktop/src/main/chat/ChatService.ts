@@ -7158,7 +7158,7 @@ export class ChatService {
           ...(pullRequests && attended
             ? {
                 pullRequests: {
-                  bind: (target: string) => pullRequests.bindForAgent(sessionId, target),
+                  bind: (target, role) => pullRequests.bindForAgent(sessionId, target, role),
                   clear: () => pullRequests.dismiss(sessionId),
                 },
               }
