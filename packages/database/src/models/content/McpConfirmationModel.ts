@@ -1,6 +1,9 @@
 import '../../registerMongoosePlugins';
 import { randomUUID } from 'node:crypto';
 import mongoose, { Schema } from 'mongoose';
+import { BadRequestError } from '@bike4mind/common';
+import { withTransaction } from '@bike4mind/db-core';
+import { lockRetentionCreator } from '../../utils/organizationRetention';
 
 /**
  * A publish action an API key asked for above its exposure ceiling (or any unpublish), frozen until the
@@ -117,13 +120,26 @@ const live = (now: Date) => ({ status: 'pending', expiresAt: { $gt: now } });
 export const mcpConfirmationRepository = {
   async create(input: NewMcpConfirmation, now: Date = new Date()): Promise<McpConfirmation> {
     const expiresAt = new Date(now.getTime() + MCP_CONFIRMATION_TTL_MS);
-    const doc = await McpConfirmationModel.create({
-      ...input,
-      allowanceActionId: input.allowanceActionId ?? null,
-      expiresAt,
-      purgeAt: new Date(expiresAt.getTime() + PURGE_AFTER_EXPIRY_MS),
+    // The creator fence accepts ObjectId spelling variants; persist its canonical erasure key too.
+    const userId = input.userId.toLowerCase();
+    return withTransaction(async session => {
+      if (!(await lockRetentionCreator(userId, session))) {
+        throw new BadRequestError('The account is unavailable');
+      }
+      const [doc] = await McpConfirmationModel.create(
+        [
+          {
+            ...input,
+            userId,
+            allowanceActionId: input.allowanceActionId ?? null,
+            expiresAt,
+            purgeAt: new Date(expiresAt.getTime() + PURGE_AFTER_EXPIRY_MS),
+          },
+        ],
+        { session }
+      );
+      return doc.toObject();
     });
-    return doc.toObject();
   },
 
   async findById(id: string): Promise<McpConfirmation | null> {

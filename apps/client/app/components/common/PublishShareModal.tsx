@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Modal,
   ModalDialog,
@@ -400,6 +400,10 @@ export function PublishShareModal({
   const focusRevokeAfterClear = useRef(false);
   // Counts the owner's agent-updates switch flips, so a server read that a flip overtook cannot undo it.
   const agentToggles = useRef(0);
+  const agentViewRevision = useRef(0);
+  useLayoutEffect(() => {
+    agentViewRevision.current += 1;
+  }, [open, result?.publicId]);
   // Explicit acknowledgement of `incompleteWarning`; gates the publish button.
   const [incompleteAck, setIncompleteAck] = useState(false);
   // `resolvePublished` is in flight: hold the create button so a click can't race the lookup.
@@ -717,14 +721,18 @@ export function PublishShareModal({
   // visibility or the owner turns it on again at the new one.
   const onToggleAgentUpdates = async (next: boolean) => {
     if (busy || !result) return;
+    const viewRevision = agentViewRevision.current;
+    const publicId = result.publicId;
     const prev = agentGrant;
     agentToggles.current += 1;
     setAgentGrant(next ? { visibility } : null);
     setBusy(true);
     try {
-      await setAgentUpdatePermission(result.publicId, next);
+      await setAgentUpdatePermission(publicId, next);
+      if (viewRevision !== agentViewRevision.current) return;
       toast.success(next ? 'Agents can update this page' : 'Agent updates now ask you first');
     } catch (err) {
+      if (viewRevision !== agentViewRevision.current) return;
       setAgentGrant(prev);
       // A refusal carries its reason (e.g. only the owner can grant), so show it rather than a generic failure.
       toast.error(
@@ -732,7 +740,7 @@ export function PublishShareModal({
           'Failed to update agent permission'
       );
     } finally {
-      setBusy(false);
+      if (viewRevision === agentViewRevision.current) setBusy(false);
     }
   };
 
@@ -811,12 +819,18 @@ export function PublishShareModal({
     revokeButtonRef.current?.focus();
   }, [confirmingClear]);
 
-  const reloadAgentGrant = async (publicId: string): Promise<void> => {
+  const reloadAgentGrant = async (publicId: string, viewRevision: number): Promise<void> => {
+    if (viewRevision !== agentViewRevision.current) return;
     const toggles = agentToggles.current;
     const revision = gateRevision.current;
     const state = await getPublishedManageState(publicId).catch(() => null);
     // A flip or a reopen that landed while this read was out is newer than what it returned.
-    if (state && toggles === agentToggles.current && revision === gateRevision.current) {
+    if (
+      state &&
+      viewRevision === agentViewRevision.current &&
+      toggles === agentToggles.current &&
+      revision === gateRevision.current
+    ) {
       setAgentGrant(state.agentUpdatePermission);
     }
   };
@@ -828,21 +842,25 @@ export function PublishShareModal({
     revoking = false
   ): Promise<void> => {
     if (!result || shareBusy || (!revoking && publicLinkBlockedReason)) return;
+    const viewRevision = agentViewRevision.current;
+    const publicId = result.publicId;
     setShareBusy(true);
     try {
       const minted = await action();
+      if (viewRevision !== agentViewRevision.current) return;
       // A mint can clear the agent grant (shareLinks.ts), so read the grant back rather than re-derive the rule.
-      if (minted) void reloadAgentGrant(result.publicId);
+      if (minted) void reloadAgentGrant(publicId, viewRevision);
       setShareToken(minted?.shareToken ?? null);
       setShareExpiresAt(minted ? mintedExpiry(minted) : null);
       toast.success(successMsg);
     } catch (err) {
+      if (viewRevision !== agentViewRevision.current) return;
       toast.error(errorMessage(err));
       // A refusal means a gate is stored whatever this dialog last read, so learn which kind and
       // offer its Clear action instead of leaving the owner with only the message.
       if (isRevokeOrphanGateRefusal(err)) void readStoredGate();
     } finally {
-      setShareBusy(false);
+      if (viewRevision === agentViewRevision.current) setShareBusy(false);
     }
   };
   const onCreateShareToken = () =>

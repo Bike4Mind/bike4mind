@@ -126,6 +126,19 @@ beforeEach(() => {
 describe('listPublishedPages', () => {
   const row = (overrides: Record<string, unknown>) => ({ publicId: 'p', title: 'T', ownerId: 'owner-1', ...overrides });
 
+  it.each(['previous-owner', 'owner-1'])(
+    'serializes only the current owner standing permission in the list (%s)',
+    async grantedBy => {
+      const grant = { visibility: 'organization', grantedBy, grantedAt: new Date('2026-01-01T00:00:00Z') };
+      // Same-owner paused permission remains stored even while the page is public.
+      mocks.aggregate.mockResolvedValueOnce([
+        { rows: [row({ visibility: 'public', agentUpdatePermission: grant })], total: [{ n: 1 }] },
+      ]);
+      const result = await listPublishedPages({ user: OWNER, mine: true });
+      expect(result.items[0].agentUpdatePermission).toEqual(grantedBy === OWNER.id ? grant : null);
+    }
+  );
+
   it('returns the page, total and paging data, clamping limit and skip', async () => {
     mocks.aggregate.mockResolvedValueOnce([{ rows: [row({})], total: [{ n: 5 }] }]);
     const result = await listPublishedPages({ user: OWNER, mine: true, limit: 0, skip: -3 });
@@ -165,6 +178,17 @@ describe('listPublishedPages', () => {
 describe('getPublishedPage', () => {
   const lean = (doc: unknown) => ({ select: () => ({ lean: async () => doc }) });
   const publicRow = () => ({ publicId: 'pub-1', ownerId: 'owner-1', visibility: 'public', title: 'T' });
+
+  it.each(['previous-owner', 'owner-1'])(
+    'serializes only the current owner standing permission in management GET (%s)',
+    async grantedBy => {
+      const grant = { visibility: 'organization', grantedBy, grantedAt: new Date('2026-01-01T00:00:00Z') };
+      mocks.findOne.mockReturnValue(lean({ ...publicRow(), agentUpdatePermission: grant }));
+      const result = await getPublishedPage({ user: OWNER, publicId: 'pub-1' });
+      expect(result.isManager).toBe(true);
+      expect(result.artifact.agentUpdatePermission).toEqual(grantedBy === OWNER.id ? grant : null);
+    }
+  );
 
   it('returns the management document with secrets stripped for the owner', async () => {
     mocks.findOne.mockReturnValue(

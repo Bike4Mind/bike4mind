@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, within } from '@testing-library/react';
+import { render, screen, fireEvent, within, waitFor } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import { ApiKeyScope } from '@bike4mind/common';
@@ -722,6 +722,7 @@ describe('UserApiKeysTab - artifacts:publish', () => {
 describe('UserApiKeysTab - MCP access level', () => {
   beforeEach(() => {
     h.keys = [activeKey];
+    h.billingOrgs = [];
     h.functionsEnabled = false;
     h.createMutate.mockClear();
   });
@@ -744,6 +745,46 @@ describe('UserApiKeysTab - MCP access level', () => {
       rateLimit?: { requestsPerMinute: number; requestsPerDay: number };
     };
   };
+
+  afterEach(() => {
+    h.billingOrgs = [];
+  });
+
+  it('switches an organization-billed form to personal billing before minting an MCP key', async () => {
+    h.billingOrgs = [{ id: 'org-1', name: 'Billing organization' }];
+    openModal();
+    const billing = () => within(screen.getByTestId('api-key-billing-select')).getByRole('combobox');
+    fireEvent.click(billing());
+    fireEvent.click(screen.getByRole('option', { name: 'Billing organization (organization credits)' }));
+    await waitFor(() =>
+      expect(
+        screen.getByText("This key's AI usage will debit the organization's shared credit pool.")
+      ).toBeInTheDocument()
+    );
+    fireEvent.click(mcpChip());
+    expect(billing()).toBeDisabled();
+    await waitFor(() => expect(screen.getByText('This key bills your personal credit balance.')).toBeInTheDocument());
+    const sent = submit();
+    expect(sent.explicitScopeOnly).toBe(true);
+    expect(sent).toHaveProperty('organizationId', undefined);
+    expect(h.createMutate).toHaveBeenCalledTimes(1);
+  });
+
+  it('allows organization billing again after leaving the personal MCP preset', () => {
+    h.billingOrgs = [{ id: 'org-1', name: 'Billing organization' }];
+    openModal();
+    const billing = () => within(screen.getByTestId('api-key-billing-select')).getByRole('combobox');
+    fireEvent.click(mcpChip());
+    expect(billing()).toBeDisabled();
+    fireEvent.click(screen.getByTestId('api-key-preset-read').querySelector('button')!);
+    expect(billing()).toBeEnabled();
+    fireEvent.click(billing());
+    fireEvent.click(screen.getByRole('option', { name: 'Billing organization (organization credits)' }));
+    const sent = submit();
+    expect(sent).not.toHaveProperty('explicitScopeOnly');
+    expect(sent).not.toHaveProperty('exposureCeiling');
+    expect(h.createMutate).toHaveBeenCalledWith(expect.objectContaining({ organizationId: 'org-1' }));
+  });
 
   it('mints the MCP scopes with the flag, a private ceiling and a 180-day expiry', () => {
     openModal();

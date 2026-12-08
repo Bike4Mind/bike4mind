@@ -1,7 +1,7 @@
 /**
  * GET /api/v1/models - the public, cursor-paginated projection of the caller's model list.
  *
- * Auth mode, the `ai:chat` / `ai:generate` scopes and query validation come from
+ * Auth mode, the `me:read` / `ai:chat` / `ai:generate` scopes and query validation come from
  * `listModelsContract`. The list itself is the one GET /api/models serves (getCallerModelList),
  * mapped through `toPublicModel` (server/utils/publicModels.ts) so internal catalog fields never
  * reach the wire.
