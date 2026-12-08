@@ -123,7 +123,7 @@ async function serve(
   res: Response,
   {
     scopes,
-    exposureCeiling = 'private',
+    exposureCeiling,
     credentialExpiresAt,
     toolsets,
     release,
@@ -153,8 +153,11 @@ async function serve(
       baseUrl: baseUrl(req),
     } satisfies ToolContext;
     registerBike4MindTools(server, ctx);
-    registerBike4MindPrompts(server, ctx);
-    registerBike4MindResources(server, ctx);
+    // Keyless callers ('all' scopes) cannot publish, so they get neither the publish prompt nor its rules.
+    if (scopes !== 'all') {
+      registerBike4MindPrompts(server, ctx);
+      registerBike4MindResources(server, ctx);
+    }
     const transport = new WebStandardStreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
       enableJsonResponse: true,
@@ -240,7 +243,7 @@ const handler = baseApi({
 
     return serve(req, res, {
       scopes: req.apiKeyInfo!.scopes,
-      exposureCeiling: req.apiKeyInfo!.exposureCeiling ?? 'private',
+      exposureCeiling: req.apiKeyInfo!.exposureCeiling,
       credentialExpiresAt: req.apiKeyInfo!.expiresAt ? new Date(req.apiKeyInfo!.expiresAt).toISOString() : null,
       toolsets,
       release,
