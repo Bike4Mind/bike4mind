@@ -41,7 +41,7 @@ import { buildAudioToolJobs } from '@bike4mind/server-utils/generationJobs/audio
 import { getVoiceVideoToolConfigResolver } from '@server/videoGenerations/voiceVideoToolConfig';
 import { verifyVoiceSessionToken, type VoiceSessionContext } from '@server/voice/voiceSessionToken';
 import { voiceSessionTokenExpiresAtMs } from '@bike4mind/server-utils/voice/voiceSessionLimits';
-import { createTurnTimer, type TurnStage } from '@server/voice/turnTimings';
+import { createTurnTimer, spokenUserTurns, type TurnStage } from '@server/voice/turnTimings';
 import { supersededTurnIds } from '@server/voice/supersededTurns';
 
 // Built-in tools enabled for voice turns. Curated to ones that execute INLINE
@@ -176,6 +176,7 @@ async function runFullPipeline(
     logger,
     // Forward streamed reply updates to the SSE writer in the handler.
     onReplyStream,
+    onLlmMilestone: onStage,
     // No-op: we run process() inline in this request handler, so we deliberately
     // do NOT dispatch out-of-process (to the ChatCompletion service). invoke() requires
     // a callback (it throws if missing) but we want zero out-of-process work - the
@@ -414,8 +415,9 @@ export async function handleVoiceLlmProxyTurn({ body: rawBody, res, logger, requ
   // A filler ("One moment... ") only when the reply is slow to start, so ElevenLabs has something to
   // say. Out-of-band: it does not advance `sent`, so the reply diff stays clean.
   const cancelInitialBuffer = scheduleInitialBuffer(phrase => {
-    if (!res.writableEnded && !res.destroyed)
-      res.write(openAiSseChunk({ id: chunkId, model, created, contentDelta: phrase }));
+    if (res.writableEnded || res.destroyed) return;
+    timer.mark('fillerSent');
+    res.write(openAiSseChunk({ id: chunkId, model, created, contentDelta: phrase }));
   });
 
   // Relay streamed reply updates as OpenAI SSE token deltas. ChatCompletionProcess
@@ -550,7 +552,7 @@ export async function handleVoiceLlmProxyTurn({ body: rawBody, res, logger, requ
       await removeSupersededTurns(sessionCtx, superseded, logger);
     }
     // Read after the reply has ended, so the lookup never holds up the caller.
-    const usage = questId ? await readTokenUsage(questId) : undefined;
+    const usage = questId ? await readTurnUsage(questId) : undefined;
     // One line per turn: the source for per-stage p50/p95 in log queries.
     logger.info(
       {
@@ -560,8 +562,12 @@ export async function handleVoiceLlmProxyTurn({ body: rawBody, res, logger, requ
         outcome,
         replyChars: sent.length,
         arrivedAt,
+        userTurn: spokenUserTurns(body.messages),
         inputTokens: usage?.inputTokens,
         cacheReadInputTokens: usage?.cacheReadInputTokens,
+        semaphoreWaitMs: usage?.semaphoreWaitMs,
+        retries: usage?.retries,
+        toolCalls: usage?.toolCalls,
         timings: timer.timings(),
       },
       '[voice-v2/llm-proxy] turn timings'
@@ -569,12 +575,26 @@ export async function handleVoiceLlmProxyTurn({ body: rawBody, res, logger, requ
   }
 }
 
-async function readTokenUsage(
-  questId: string
-): Promise<{ inputTokens?: number; cacheReadInputTokens?: number } | undefined> {
+interface TurnUsage {
+  inputTokens?: number;
+  cacheReadInputTokens?: number;
+  semaphoreWaitMs?: number;
+  retries?: number;
+  toolCalls?: number;
+}
+
+/** What the model was sent, and what besides the model itself sits between modelRequested and firstText. */
+async function readTurnUsage(questId: string): Promise<TurnUsage | undefined> {
   try {
     const quest = await questRepository.findById(questId);
-    return quest?.promptMeta?.tokenUsage;
+    if (!quest) return undefined;
+    return {
+      inputTokens: quest.promptMeta?.tokenUsage?.inputTokens,
+      cacheReadInputTokens: quest.promptMeta?.tokenUsage?.cacheReadInputTokens,
+      semaphoreWaitMs: quest.turnTiming?.semaphoreWaitMs,
+      retries: quest.turnTiming?.retries.length,
+      toolCalls: quest.promptMeta?.functionCalls?.length,
+    };
   } catch {
     return undefined;
   }

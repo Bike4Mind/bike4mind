@@ -43,7 +43,11 @@ const {
   mockSseChunk: vi.fn(),
   mockMarkStopped: vi.fn(),
   mockDeleteSessionMessage: vi.fn(),
-  processState: { terminalError: undefined as Error | undefined, options: undefined as unknown },
+  processState: {
+    terminalError: undefined as Error | undefined,
+    options: undefined as unknown,
+    emitFiller: undefined as ((phrase: string) => void) | undefined,
+  },
 }));
 
 // Bypass baseApi's whole middleware chain (connectDB, passport, api-key auth) - this
@@ -139,7 +143,10 @@ vi.mock('@bike4mind/voice', () => ({
   currentTurnUserMessage: () => 'hello there',
   diffAccumulated: (sent: string, visible: string) => visible.slice(sent.length),
   extractSystemPrompt: () => '',
-  scheduleInitialBuffer: () => () => {},
+  scheduleInitialBuffer: (emit: (phrase: string) => void) => {
+    processState.emitFiller = emit;
+    return () => {};
+  },
   openAiSseChunk: (...args: unknown[]) => {
     mockSseChunk(...args);
     return 'chunk';
@@ -201,6 +208,7 @@ function primeSuccessfulTurn() {
   mockInvoke.mockResolvedValue({ id: 'quest-1', replies: [], reply: '' });
   mockProcess.mockResolvedValue(undefined);
   processState.terminalError = undefined;
+  processState.emitFiller = undefined;
 }
 
 describe('POST /api/voice/v2/llm-proxy/chat/completions - deniedTools', () => {
@@ -819,5 +827,73 @@ describe('POST /api/voice/v2/llm-proxy/chat/completions - turn timings', () => {
       }),
       '[voice-v2/llm-proxy] turn timings'
     );
+  });
+
+  it('logs what else the model time includes: provider queueing, retries and tool calls', async () => {
+    mockQuestFindById.mockResolvedValue({
+      promptMeta: { functionCalls: [{ name: 'search_knowledge_base' }, { name: 'current_datetime' }] },
+      turnTiming: { queueMs: 3, semaphoreWaitMs: 40, retries: [{ reason: 'overloaded' }], fallbackHops: 0 },
+    });
+    const req = makeReq();
+
+    await handler(req as never, makeRes() as never);
+
+    expect(req.logger.info).toHaveBeenCalledWith(
+      expect.objectContaining({ semaphoreWaitMs: 40, retries: 1, toolCalls: 2 }),
+      '[voice-v2/llm-proxy] turn timings'
+    );
+  });
+
+  it('logs the user turn number, to line the turn up with the client latency marks', async () => {
+    const req = makeReq();
+    Object.assign(req.body, {
+      messages: [
+        { role: 'user', content: 'What time is it?' },
+        { role: 'assistant', content: 'Noon.' },
+        { role: 'user', content: 'And in Tokyo?' },
+      ],
+    });
+
+    await handler(req as never, makeRes() as never);
+
+    expect(req.logger.info).toHaveBeenCalledWith(
+      expect.objectContaining({ userTurn: 2 }),
+      '[voice-v2/llm-proxy] turn timings'
+    );
+  });
+
+  it('times the model request and its first chunk inside the turn', async () => {
+    mockProcess.mockImplementation(async () => {
+      const { onLlmMilestone } = processState.options as { onLlmMilestone: (milestone: string) => void };
+      onLlmMilestone('modelRequested');
+      onLlmMilestone('firstModelChunk');
+    });
+    const req = makeReq();
+
+    await handler(req as never, makeRes() as never);
+
+    expect(req.logger.info).toHaveBeenCalledWith(
+      expect.objectContaining({
+        timings: expect.objectContaining({ modelRequested: expect.any(Number), firstModelChunk: expect.any(Number) }),
+      }),
+      '[voice-v2/llm-proxy] turn timings'
+    );
+  });
+
+  it('times the filler only when it was written to the stream', async () => {
+    mockProcess.mockImplementation(async () => {
+      processState.emitFiller?.('One moment... ');
+    });
+    const sent = makeReq();
+    await handler(sent as never, makeRes() as never);
+
+    const closed = makeReq();
+    const closedRes = { ...makeRes(), writableEnded: true };
+    await handler(closed as never, closedRes as never);
+
+    const timingsOf = (req: ReturnType<typeof makeReq>) =>
+      req.logger.info.mock.calls.find(call => call[1] === '[voice-v2/llm-proxy] turn timings')?.[0].timings;
+    expect(timingsOf(sent)).toHaveProperty('fillerSent');
+    expect(timingsOf(closed)).not.toHaveProperty('fillerSent');
   });
 });

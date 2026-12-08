@@ -6,6 +6,9 @@ export type TurnStage =
   | 'userLoaded'
   | 'settingsLoaded'
   | 'questCreated'
+  | 'modelRequested'
+  | 'firstModelChunk'
+  | 'fillerSent'
   | 'firstText'
   | 'done';
 
@@ -25,4 +28,14 @@ export function createTurnTimer(now: () => number = () => performance.now()): Tu
     },
     timings: () => ({ ...marks }),
   };
+}
+
+/**
+ * How many real user turns ElevenLabs' history holds, the current one included. The client counts its
+ * user transcripts the same way (voiceLatency.ts userSpoke), so the two logs join on this number.
+ */
+export function spokenUserTurns(messages: ReadonlyArray<{ role: string; content?: unknown }>): number {
+  // Silence markers ("...") carry no letter or digit, as in currentTurnUserMessage in @bike4mind/voice.
+  return messages.filter(m => m.role === 'user' && typeof m.content === 'string' && /[\p{L}\p{N}]/u.test(m.content))
+    .length;
 }
