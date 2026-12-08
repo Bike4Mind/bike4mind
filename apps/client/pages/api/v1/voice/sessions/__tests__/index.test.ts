@@ -17,6 +17,7 @@ const h = vi.hoisted(() => ({
   tokensSince: vi.fn(),
   findFreeze: vi.fn(),
   reserve: vi.fn(),
+  resolveVoiceModel: vi.fn(async ({ requested }: { requested: string }) => requested),
 }));
 
 vi.mock('@server/middlewares/defineNextRoute', () => ({
@@ -66,6 +67,8 @@ vi.mock('@bike4mind/server-utils/voice/settleVoiceHold', () => ({
   settlePriorVoiceHold: vi.fn(),
 }));
 vi.mock('@server/voice/voiceSessionToken', () => ({ signVoiceSessionToken: h.signToken }));
+// Resolves to the requested model unless a test says otherwise; resolveVoiceModel.test.ts covers the picking.
+vi.mock('@server/voice/resolveVoiceModel', () => ({ resolveVoiceModel: h.resolveVoiceModel }));
 vi.mock('@server/managers/sessionOrigin', () => ({ resolveSessionOrigin: () => ({ channel: 'api' }) }));
 
 import handler from '../index';
@@ -296,5 +299,19 @@ describe('POST /api/v1/voice/sessions - voice model', () => {
   it('answers with a model the request names over the user setting', async () => {
     await run(undefined, { reasoningModelId: 'gpt-5.4-mini', voiceModelId: 'gpt-5.5' });
     expect(mintedModel()).toBe('gpt-5.4-mini');
+  });
+
+  it('answers with the route the user can run, substituting only a model the request did not name', async () => {
+    h.resolveVoiceModel.mockResolvedValueOnce('global.anthropic.claude-haiku-5-5');
+    await run();
+    expect(mintedModel()).toBe('global.anthropic.claude-haiku-5-5');
+    expect(h.resolveVoiceModel).toHaveBeenLastCalledWith(
+      expect.objectContaining({ requested: 'claude-haiku-5-5', allowSubstitute: true })
+    );
+
+    await run(undefined, { reasoningModelId: 'gpt-5.4-mini' });
+    expect(h.resolveVoiceModel).toHaveBeenLastCalledWith(
+      expect.objectContaining({ requested: 'gpt-5.4-mini', allowSubstitute: false })
+    );
   });
 });

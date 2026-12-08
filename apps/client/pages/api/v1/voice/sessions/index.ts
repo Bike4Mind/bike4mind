@@ -45,6 +45,7 @@ import {
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 import { reserveVoiceHold, settlePriorVoiceHold } from '@bike4mind/server-utils/voice/settleVoiceHold';
 import { signVoiceSessionToken } from '@server/voice/voiceSessionToken';
+import { resolveVoiceModel } from '@server/voice/resolveVoiceModel';
 import {
   MAX_SESSION_SECONDS,
   voiceSessionTokenExpiresAtMs,
@@ -143,7 +144,12 @@ const handler = nextRouteForContract(createVoiceSessionContract).post(async (req
   }
   const elevenLabsAgentId = voiceAgent.elevenLabsAgentId;
 
-  const reasoningModelId = remapVoiceModel((bodyModelId ?? req.user.voiceModelId ?? DEFAULT_MODEL) as ChatModelName);
+  const reasoningModelId = (await resolveVoiceModel({
+    requested: remapVoiceModel((bodyModelId ?? req.user.voiceModelId ?? DEFAULT_MODEL) as ChatModelName),
+    userId: req.user.id,
+    allowSubstitute: !bodyModelId,
+    logger,
+  })) as ChatModelName;
   const admission = await createModelAdmission(req.user!);
   await admission.assert(CONVERSATIONAL_VOICE_MODEL_ID);
   await admission.assert(reasoningModelId);
