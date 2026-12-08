@@ -254,6 +254,9 @@ const ProductionEditor = ({
     [pageActions, hasUnsavedEdits]
   );
   const noShots = composition.shots.length === 0 ? 'Add shots first' : undefined;
+  const noVoiceLine =
+    noShots ?? (composition.shots.some(shot => shot.voiceLine) ? undefined : 'Give a shot a voice line first');
+  const showAudioActions = actions !== null && noShots === undefined;
 
   const timelineIsEmpty = timeline.tracks.every(track => track.clips.length === 0);
   const directFromEmpty = (testId: string) => (
@@ -385,29 +388,28 @@ const ProductionEditor = ({
                     <Typography level="body-sm">Or add clips to the tracks below yourself.</Typography>
                   </Stack>
                 )}
-                <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap data-testid="production-audio-actions">
-                  <ProductionActionButton
-                    action={{ kind: 'regenerate_voiceover' }}
-                    label="Regenerate voiceover"
-                    testId="production-action-voiceover-btn"
-                    unavailableReason={
-                      noShots ??
-                      (composition.shots.some(shot => shot.voiceLine) ? undefined : 'Give a shot a voice line first')
-                    }
-                  />
-                  <ProductionActionButton
-                    action={{ kind: 'change_music' }}
-                    label="Change music"
-                    testId="production-action-music-btn"
-                    unavailableReason={noShots}
-                  />
-                  <ProductionActionButton
-                    action={{ kind: 'add_sound_effects' }}
-                    label="Add sound effects"
-                    testId="production-action-sfx-btn"
-                    unavailableReason={noShots}
-                  />
-                </Stack>
+                {showAudioActions && (
+                  <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap data-testid="production-audio-actions">
+                    <ProductionActionButton
+                      action={{ kind: 'regenerate_voiceover' }}
+                      label="Regenerate voiceover"
+                      testId="production-action-voiceover-btn"
+                      unavailableReason={noVoiceLine}
+                    />
+                    <ProductionActionButton
+                      action={{ kind: 'change_music' }}
+                      label="Change music"
+                      testId="production-action-music-btn"
+                      unavailableReason={noShots}
+                    />
+                    <ProductionActionButton
+                      action={{ kind: 'add_sound_effects' }}
+                      label="Add sound effects"
+                      testId="production-action-sfx-btn"
+                      unavailableReason={noShots}
+                    />
+                  </Stack>
+                )}
                 <TimelineTracks
                   timeline={timeline}
                   files={files}

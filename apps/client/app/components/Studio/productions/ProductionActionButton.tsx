@@ -9,20 +9,20 @@ type ProductionActionButtonProps = {
   action: ProductionAction;
   label: string;
   testId: string;
-  /** Why this item cannot take the action yet, e.g. a shot with no prompt. */
+  /** Why this item cannot take the action yet, e.g. a shot with no prompt; the button is hidden while set. */
   unavailableReason?: string;
 };
 
-/** A one-click AI action with its estimated cost; renders nothing outside a ProductionActionsContext. */
+/**
+ * A one-click AI action with its estimated cost. Renders nothing outside a ProductionActionsContext or while the item
+ * cannot take the action; a lock (Direct editing, unsaved edits, another action) only disables it.
+ */
 const ProductionActionButton = ({ action, label, testId, unavailableReason }: ProductionActionButtonProps) => {
   const actions = useContext(ProductionActionsContext);
-  if (!actions) return null;
+  if (!actions || unavailableReason !== undefined) return null;
   const isRunning = actions.running !== null && isSameAction(actions.running, action);
   const credits = actions.creditsFor(action);
-  const reason =
-    unavailableReason ??
-    actions.blockedReason ??
-    (actions.running && !isRunning ? 'Another AI action is running' : undefined);
+  const reason = actions.blockedReason ?? (actions.running && !isRunning ? 'Another AI action is running' : undefined);
   const cost = credits === null ? 'Cost estimate unavailable' : `Estimated cost: ~${formatAnswerCost(credits)}`;
   return (
     <Tooltip title={isRunning ? 'Generating...' : (reason ?? cost)}>
