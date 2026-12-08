@@ -230,7 +230,10 @@ export async function listPublishedPages(input: ListPublishedPagesInput): Promis
   const rows = await Promise.all(
     ((result?.rows ?? []) as Array<Record<string, unknown>>).map(
       async ({ replyTitleBody: body, thumbnailKey, searchTerms, ...rest }) => {
-        const managed = { ...rest, agentUpdatePermission: ownerBoundAgentUpdatePermission(rest) };
+        const managed = { ...rest };
+        if ('agentUpdatePermission' in managed) {
+          managed.agentUpdatePermission = ownerBoundAgentUpdatePermission(rest);
+        }
         const row: Record<string, unknown> = searchTerms
           ? { ...managed, topSearchTerms: topSearchTerms(searchTerms) }
           : managed;

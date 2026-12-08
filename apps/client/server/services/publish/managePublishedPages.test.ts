@@ -139,6 +139,12 @@ describe('listPublishedPages', () => {
     }
   );
 
+  it('preserves an absent permission field in the list', async () => {
+    mocks.aggregate.mockResolvedValueOnce([{ rows: [row({})], total: [{ n: 1 }] }]);
+    const result = await listPublishedPages({ user: OWNER, mine: true });
+    expect(result.items[0]).not.toHaveProperty('agentUpdatePermission');
+  });
+
   it('returns the page, total and paging data, clamping limit and skip', async () => {
     mocks.aggregate.mockResolvedValueOnce([{ rows: [row({})], total: [{ n: 5 }] }]);
     const result = await listPublishedPages({ user: OWNER, mine: true, limit: 0, skip: -3 });
@@ -189,6 +195,13 @@ describe('getPublishedPage', () => {
       expect(result.artifact.agentUpdatePermission).toEqual(grantedBy === OWNER.id ? grant : null);
     }
   );
+
+  it('preserves an absent permission field in management GET', async () => {
+    mocks.findOne.mockReturnValue(lean(publicRow()));
+    const result = await getPublishedPage({ user: OWNER, publicId: 'pub-1' });
+    expect(result.isManager).toBe(true);
+    expect(result.artifact).not.toHaveProperty('agentUpdatePermission');
+  });
 
   it('returns the management document with secrets stripped for the owner', async () => {
     mocks.findOne.mockReturnValue(

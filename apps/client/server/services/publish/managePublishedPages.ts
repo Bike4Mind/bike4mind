@@ -140,10 +140,10 @@ export async function getPublishedPage(input: GetPublishedPageInput): Promise<Ge
     fail(NotFoundError, 'not_found', 'Artifact not found');
   }
   if (!isManager) return { artifact, isManager };
-  const managed: PublishedPageRecord = {
-    ...artifact,
-    agentUpdatePermission: ownerBoundAgentUpdatePermission(artifact),
-  };
+  const managed: PublishedPageRecord = { ...artifact };
+  if ('agentUpdatePermission' in managed) {
+    managed.agentUpdatePermission = ownerBoundAgentUpdatePermission(artifact);
+  }
   delete managed.citables;
   delete managed.renderedBody;
   if (managed.accessGate && typeof managed.accessGate === 'object') {
