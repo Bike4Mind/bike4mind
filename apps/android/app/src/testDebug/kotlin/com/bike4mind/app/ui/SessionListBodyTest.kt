@@ -13,7 +13,10 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -48,7 +51,10 @@ class SessionListBodyTest {
         loadMore: () -> Unit = {},
         refresh: () -> Unit = {},
         leadingItems: LazyListScope.() -> Unit = {},
-    ) = compose.setContent { SessionListBody(state = state, onOpen = { opened += it }, onLoadMore = loadMore, onRefresh = refresh, leadingItems = leadingItems) }
+        selectedId: String? = null,
+    ) = compose.setContent {
+        SessionListBody(state = state, onOpen = { opened += it }, onLoadMore = loadMore, onRefresh = refresh, leadingItems = leadingItems, selectedId = selectedId)
+    }
 
     @Test
     fun typingNarrowsTheListAndClearingRestoresIt() {
@@ -94,6 +100,23 @@ class SessionListBodyTest {
         compose.waitForIdle()
         assertTrue("expected a page load while filtering", loads >= 1)
         compose.onNodeWithTag("sessions-no-matches").assertDoesNotExist()
+    }
+
+    @Test
+    fun theSelectedSessionsRowIsMarkedSelected() {
+        show(selectedId = "2")
+        compose.onNodeWithTag("sessions-row-2").assertIsSelected()
+        compose.onNodeWithTag("sessions-row-1").assertIsNotSelected()
+        compose.onNodeWithTag("sessions-row-3").assertIsNotSelected()
+    }
+
+    @Test
+    fun withoutASelectionRowsCarryNoSelectedState() {
+        // The phone list: a screen reader should not announce every row as not selected.
+        show()
+        listOf("1", "2", "3").forEach {
+            compose.onNodeWithTag("sessions-row-$it").assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Selected)).assertHasClickAction()
+        }
     }
 
     @Test

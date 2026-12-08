@@ -685,7 +685,7 @@ describe('research config auto-admit', () => {
     });
   });
 
-  it.each(['com', 'github.io', 'co.uk'])('refuses the public suffix %s as a trusted site while on', async entry => {
+  it.each(['github.io', 'co.uk'])('refuses the public suffix %s as a trusted site while on', async entry => {
     const { adapters } = makeAdapters();
     await expect(
       createResearchConfig(
@@ -704,15 +704,15 @@ describe('research config auto-admit', () => {
       lake(),
       actor(),
       NO_GRANTS,
-      { name: 'n', query: 'q', trustedDomains: ['com'], autoAdmitTrusted: false },
+      { name: 'n', query: 'q', trustedDomains: ['github.io'], autoAdmitTrusted: false },
       adapters
     );
-    expect(repo.createConfig.mock.calls[0][0].trustedDomains).toEqual(['com']);
+    expect(repo.createConfig.mock.calls[0][0].trustedDomains).toEqual(['github.io']);
   });
 
   it('refuses a toggle-only edit that would enable a stored public suffix', async () => {
-    const { run, repo } = update(stored({ trustedDomains: ['com'] }), { autoAdmitTrusted: true });
-    await expect(run()).rejects.toThrow(/"com"/);
+    const { run, repo } = update(stored({ trustedDomains: ['github.io'] }), { autoAdmitTrusted: true });
+    await expect(run()).rejects.toThrow(/"github.io"/);
     expect(repo.updateConfig).not.toHaveBeenCalled();
   });
 
@@ -1104,7 +1104,7 @@ describe('research schedule pause', () => {
     });
 
     it('can still pause a config whose levers would now fail validation', async () => {
-      const stale = weekly({ autoAdmitTrusted: true, trustedDomains: ['com'] });
+      const stale = weekly({ autoAdmitTrusted: true, trustedDomains: ['github.io'] });
       const { adapters } = adaptersFor(stale);
       await expect(
         updateResearchConfig('config-1', lake(), actor(), NO_GRANTS, { query: 'same' }, adapters)

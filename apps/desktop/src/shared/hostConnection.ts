@@ -154,6 +154,14 @@ export type HostConnectionsApi = {
  * was activated; `diskFull`, the disk ran out of space during the install. On this computer
  * `installBusy` means another Bike4Mind is installing at the same time.
  *
+ * A remote machine runs the host program on a Node runtime Desktop downloads, verifies and copies
+ * to it (main/host/remote/runtime). There `runtimeDownloadFailed` means this computer could not
+ * download that runtime (`reason` says why); `hashMismatch`, the runtime did not match its pinned
+ * SHA-256, downloaded or copied, so nothing was activated; `runtimeMissing`, the runtime arrived but
+ * does not run on the machine (a home on a filesystem mounted noexec, or a C library it does not
+ * support); `diskFull`, the machine has too little free space for it; `unsupportedLibc`, the
+ * machine's Linux uses a C library the runtime is not built for (musl).
+ *
  * `hostKeyUnavailable`: Desktop could not read the machine's host key to show it (ssh took no
  * new key off it, e.g. a jump host's key is unknown, or the key read is not the one ssh
  * reported); `detail` says which. `sshTooOldForHostKeys`: this computer's ssh refused an option
@@ -171,26 +179,43 @@ export type HostInstallFailureKind =
   | 'diskFull'
   | 'hostKeyUnavailable'
   | 'sshTooOldForHostKeys'
-  | 'hostKeyMismatch';
-export type HostInstallFailure = { kind: HostInstallFailureKind; detail: string; stderrTail: string };
+  | 'hostKeyMismatch'
+  | 'runtimeDownloadFailed'
+  | 'unsupportedLibc';
+/**
+ * Why the runtime download failed: no connection (or it stalled), an HTTP answer other than the
+ * archive, a body over the size cap, or this computer's disk filling up while saving it.
+ */
+export type RuntimeDownloadFailureReason = 'offline' | 'http' | 'tooLarge' | 'localDiskFull';
+export type HostInstallFailure =
+  | { kind: Exclude<HostInstallFailureKind, 'runtimeDownloadFailed'>; detail: string; stderrTail: string }
+  | { kind: 'runtimeDownloadFailed'; reason: RuntimeDownloadFailureReason; detail: string; stderrTail: string };
 
 /**
  * One step of an install or update, in order: `preparing` (finding this Desktop's copy of the
- * host program; building it, in a source run), `probing` the machine, `uploading`, `verifying`
- * the uploaded build, `activating` it, `restarting` (stopping the old daemon and reconnecting,
+ * host program; building it, in a source run), `probing` the machine, then, when the machine does
+ * not have this Desktop's pinned Node runtime yet, `downloadingRuntime` it to this computer
+ * (`totalBytes` null when the server did not say) and `uploadingRuntime` it to the machine, then
+ * `uploading` the host program, `verifying` an upload, `activating` it, `restarting` (stopping the old daemon and reconnecting,
  * only when one ran), then `done`, `failed`, or `confirmationRequired` for an update that stopped
  * because work is running (nothing changed; the user decides whether to stop that work).
+ * An uninstall reports `probing`, `stopping` (the daemon is stopped and the install removed), then
+ * `removed`, `failed` or `confirmationRequired`.
  */
 export type HostInstallProgress =
   | { phase: 'preparing' }
   | { phase: 'probing' }
+  | { phase: 'downloadingRuntime'; receivedBytes: number; totalBytes: number | null }
+  | { phase: 'uploadingRuntime'; sentBytes: number; totalBytes: number }
   | { phase: 'uploading'; sentBytes: number; totalBytes: number }
   | { phase: 'verifying' }
   | { phase: 'activating' }
   | { phase: 'restarting' }
   | { phase: 'done'; version: string }
   | { phase: 'failed'; failure: HostInstallFailure }
-  | { phase: 'confirmationRequired' };
+  | { phase: 'confirmationRequired' }
+  | { phase: 'stopping' }
+  | { phase: 'removed' };
 
 /**
  * One step of an install or update. `attempt` numbers the installs and updates main runs, rising for
@@ -201,7 +226,7 @@ export type HostInstallProgressEvent = {
   hostId: string;
   attempt: number;
   startedBy: 'user' | 'app';
-  kind: 'install' | 'update';
+  kind: 'install' | 'update' | 'uninstall';
   progress: HostInstallProgress;
 };
 
@@ -232,9 +257,22 @@ export type HostInstallResult =
   | { status: 'failed'; failure: HostInstallFailure };
 
 /**
- * Installing and updating the host program on a remote machine over SSH. Both resolve, never
- * reject, for a registered remote host; progress arrives through `onInstallProgress` meanwhile.
- * One install or update runs per host at a time; a second call waits for the first.
+ * `uninstalled`: the host program is gone from the machine and the host from this Desktop.
+ * `confirmationRequired`: its daemon has work running; nothing changed. `failed`: the host stays,
+ * disconnected unless the failure came before the daemon was touched (e.g. the probe could not
+ * reach the machine). When the daemon would not stop or the removal failed, the detail names a
+ * command that does it by hand.
+ */
+export type HostUninstallResult =
+  | { status: 'uninstalled' }
+  | { status: 'confirmationRequired'; work: HostRunningWork }
+  | { status: 'failed'; failure: HostInstallFailure };
+
+/**
+ * Installing, updating and uninstalling the host program on a remote machine over SSH. Each
+ * resolves, never rejects, for a registered remote host with an SSH alias; progress arrives through
+ * `onInstallProgress` meanwhile. One operation runs per host at a time; a second call waits for
+ * the first.
  */
 export type HostInstallApi = {
   /**
@@ -245,6 +283,11 @@ export type HostInstallApi = {
   install(hostId: string): Promise<HostInstallResult>;
   /** Installs this Desktop's version over another one; see HostUpdateOptions for running work. */
   update(hostId: string, options: HostUpdateOptions): Promise<HostInstallResult>;
+  /**
+   * Stops the host program and removes it, its data and its sign-in from the machine, then removes
+   * the host and its saved host key from this Desktop. `force` as for `update`.
+   */
+  uninstall(hostId: string, options: HostUpdateOptions): Promise<HostUninstallResult>;
   /**
    * Install and update steps as they happen. Also sends, once, main's snapshot of where each host's
    * operation stands now (`onSnapshot`): the latest step of each one that has not finished, a

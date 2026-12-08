@@ -68,6 +68,39 @@ class SessionListViewModelTest {
     }
 
     @Test
+    fun aRefreshDuringALoadRunsOnceThatLoadEnds() = runTest {
+        val created = SessionSummary("2", "New chat", null, "2026-01-02T00:00:00Z")
+        var calls = 0
+        val model = SessionListViewModel(
+            listPage = { calls += 1; SessionPage(if (calls == 1) listOf(row) else listOf(created, row), null) },
+            clientConfig = { throw IOException("offline") },
+            scope = this,
+        )
+        assertTrue(model.state.value.loading)
+        model.refresh()
+        model.refresh()
+        advanceUntilIdle()
+        assertEquals(2, calls)
+        assertEquals(listOf(created, row), model.state.value.sessions)
+        assertFalse(model.state.value.loading)
+    }
+
+    @Test
+    fun aLoadMoreDuringALoadIsNotQueued() = runTest {
+        var calls = 0
+        val model = SessionListViewModel(
+            listPage = { calls += 1; SessionPage(listOf(row), "next") },
+            clientConfig = { throw IOException("offline") },
+            scope = this,
+        )
+        advanceUntilIdle()
+        model.refresh()
+        model.loadMore()
+        advanceUntilIdle()
+        assertEquals(2, calls)
+    }
+
+    @Test
     fun aRefusedLoadIsNotRetryable() = runTest {
         val model = model(mapOf(null to ApiException(404)))
         advanceUntilIdle()

@@ -8,11 +8,8 @@ import {
   STATUS_UPTIME_WINDOW_DAYS,
   UPCOMING_MAINTENANCE_DAYS,
   type DisplayState,
-  type OverallImpact,
   type ProjectedSnapshot,
   type ProjectionInput,
-  type PublicStatusJson,
-  type PublicSummary,
   type StatusComponentDoc,
   type StatusComponentRuntime,
   type StatusIncidentDoc,
@@ -32,17 +29,24 @@ import {
 } from '@bike4mind/database';
 import { computeComponentAutomatic } from './componentState';
 import { CORE_GROUPS } from './derive';
+import { buildEcosystemFiles, loadListedProducts, planEcosystemDeletes, staleProductKeys } from './ecosystem';
 import { DUE_TOLERANCE_MS, PROBE_STALE_INTERVALS } from './schedule';
 import type { StatusProbe } from './registry';
 import { toUptimeComponentInput } from './rollup';
 import { shiftDay, utcDayKey } from './uptime';
+import { buildStatusJson } from './statusJson';
+import { buildAtomFeed, buildFeedInput, buildRssFeed, feedIncidentIds } from './feeds';
 import {
   archiveFileKey,
   incidentFileKey,
+  isEcosystemKind,
+  isFeedKind,
   type PublicFile,
   type PublishBatch,
   type StatusPublisher,
 } from './publish/types';
+
+export { buildStatusJson };
 
 export const PUBLISH_WRITE_DEADLINE_MS = 15_000;
 export const FULL_PUBLISH_INTERVAL_MS = 10 * 60_000;
@@ -272,22 +276,6 @@ export async function loadSnapshotInputs(args: {
   };
 }
 
-const STATUS_JSON_INDICATOR: Record<DisplayState, { indicator: OverallImpact; description: string }> = {
-  operational: { indicator: 'none', description: 'All systems operational' },
-  degraded: { indicator: 'minor', description: 'Degraded performance' },
-  partial_outage: { indicator: 'major', description: 'Partial system outage' },
-  major_outage: { indicator: 'critical', description: 'Major system outage' },
-  unknown: { indicator: 'minor', description: 'Status unknown' },
-};
-
-/** Never reads as none while the overall state is unknown. */
-export function buildStatusJson(summary: PublicSummary, statusPageUrl: string): PublicStatusJson {
-  return {
-    page: { name: summary.page.title, url: statusPageUrl, updated_at: summary.generatedAt },
-    status: { ...STATUS_JSON_INDICATOR[summary.overall.state] },
-  };
-}
-
 const SIZE_KEY = {
   incidents: 'incidents',
   incident: 'incident',
@@ -309,7 +297,19 @@ export type SnapshotScope =
 const INDEX_WARNING = /^(incidents_index|archive_|uptime)/;
 const SUMMARY_FILES: ReadonlySet<string> = new Set(['summary', 'incident']);
 
-/** Files in write order: per-incident objects, archives, index, uptime, then the summary and status last. */
+/** The site's feeds, built from the incidents a full run has loaded: the window always covers the newest ones. */
+function feedFiles(projected: ProjectedSnapshot, page: StatusPageConfig): PublicFile[] {
+  const siteUrl = page.statusPageUrl.replace(/\/+$/, '');
+  const details = feedIncidentIds(projected.incidentsIndex).flatMap(id => projected.incidentFiles[id] ?? []);
+  const input = (format: 'atom' | 'rss') =>
+    buildFeedInput(projected.summary, projected.incidentsIndex, details, siteUrl, `${siteUrl}/data/v1/feed.${format}`);
+  return [
+    { kind: 'feedAtom', key: 'feed.atom', data: buildAtomFeed(input('atom')) },
+    { kind: 'feedRss', key: 'feed.rss', data: buildRssFeed(input('rss')) },
+  ];
+}
+
+/** Files in write order: per-incident objects, archives, index, feeds, uptime, then the summary and status last. */
 export function buildSnapshot(
   input: ProjectionInput,
   retractedIds: readonly string[],
@@ -336,6 +336,7 @@ export function buildSnapshot(
             .sort()
             .map<PublicFile>(year => ({ kind: 'archive', key: archiveFileKey(year), data: projected.archives[year] })),
           { kind: 'incidents', key: 'incidents.json', data: projected.incidentsIndex },
+          ...feedFiles(projected, page),
           { kind: 'uptime', key: 'uptime.json', data: projected.uptime },
           ...tail,
         ];
@@ -346,7 +347,7 @@ export function buildSnapshot(
     ...dropped.map(drop => `dropped_${drop.file}:${drop.ref}:${drop.reason}`),
   ];
   for (const file of files) {
-    if (file.kind === 'summary') continue;
+    if (file.kind === 'summary' || isEcosystemKind(file.kind) || isFeedKind(file.kind)) continue;
     if (!checkFileSize(SIZE_KEY[file.kind], JSON.stringify(file.data)).withinCap)
       warnings.push(`${file.kind}_over_cap`);
   }
@@ -383,6 +384,8 @@ export interface PublishResult {
 export interface PublishOptions {
   /** An admin publish always takes the full path. */
   full?: boolean;
+  /** Appended to the build's warnings in StatusRunState.publishWarnings. */
+  warnings?: readonly string[];
 }
 
 /** The per-tick change check stays on the startedAt index; an older edit waits for the next scheduled full run. */
@@ -443,6 +446,18 @@ export function projectionInputFor(
   };
 }
 
+/** The change window opens at the oldest point any publisher still lacks; null when one has never synced. */
+async function oldestSync(storeSince: Date | null, publishers: readonly StatusPublisher[]): Promise<Date | null> {
+  let since = storeSince;
+  for (const publisher of publishers) {
+    if (!publisher.lastSyncedAt || since === null) continue;
+    const synced = await publisher.lastSyncedAt();
+    if (synced === null) return null;
+    if (synced < since) since = synced;
+  }
+  return since;
+}
+
 /**
  * Runs inside the publish lease. Every publisher is attempted in order and the first failure is
  * rethrown after all ran; probesAsOf is read from the run state, never written here.
@@ -463,8 +478,9 @@ export async function publishSnapshotInLease(
   const stored = await StatusSnapshot.findOne({ key: 'incidents.json' })
     .select('generatedAt')
     .lean<{ generatedAt: Date }>();
-  const since = stored?.generatedAt ?? null;
+  const since = await oldestSync(stored?.generatedAt ?? null, runtime.publishers);
   const summaryIncidents = options.full || since === null ? [] : await loadSummaryIncidents(now);
+  let components: StatusComponentRuntime[] = [];
   const build = async (fullRun: boolean, rewriteIds: readonly string[] = []) => {
     const inputs = await loadSnapshotInputs({
       now,
@@ -472,6 +488,7 @@ export async function publishSnapshotInLease(
       scope: { full: fullRun, since: since ?? new Date(0), rewriteIds },
       summaryIncidents,
     });
+    components = inputs.components;
     return buildSnapshot(
       projectionInputFor(runtime, runState, now, inputs),
       inputs.retractedIds,
@@ -493,6 +510,31 @@ export async function publishSnapshotInLease(
     built = await build(true, missing);
   }
 
+  const ecosystem = await buildEcosystemBatch(now, runState.seq, components);
+  const ecosystemDeletes =
+    ecosystem.kind === 'ready'
+      ? planEcosystemDeletes({
+          pendingKeys: runState.pendingEcosystemDeleteKeys ?? [],
+          staleKeys: ecosystem.deleteKeys,
+          files: ecosystem.files,
+        })
+      : [];
+  const currentSequence = { _id: STATUS_RUN_STATE_ID, seq: runState.seq };
+  if (ecosystem.kind === 'ready' && (ecosystemDeletes.length > 0 || runState.pendingEcosystemDeleteKeys?.length)) {
+    // Mongo may remove the only discoverable snapshot; commit the retry intent first.
+    const staged = await StatusRunState.updateOne(
+      currentSequence,
+      { $set: { pendingEcosystemDeleteKeys: ecosystemDeletes } },
+      { runValidators: true }
+    );
+    if (staged.matchedCount !== 1) throw new Error('The status publish sequence changed before deletion staging');
+  }
+  const batch: PublishBatch = {
+    files: [...ecosystem.files, ...built.batch.files],
+    deleteKeys: [...new Set([...ecosystemDeletes, ...built.batch.deleteKeys])],
+  };
+  const warnings = [...built.warnings, ...ecosystem.warnings];
+
   const ctx = {
     seq: runState.seq,
     now,
@@ -504,16 +546,61 @@ export async function publishSnapshotInLease(
   let written = 0;
   for (const publisher of runtime.publishers) {
     try {
-      written += (await publisher.publish(built.batch, ctx)).written;
+      written += (await publisher.publish(batch, ctx)).written;
     } catch (error) {
       failures.push(error);
     }
   }
-  await StatusRunState.updateOne(
-    { _id: STATUS_RUN_STATE_ID },
-    { $set: { publishWarnings: built.warnings.slice(-MAX_PUBLISH_WARNINGS) } },
-    { runValidators: true }
-  );
+  if (failures.length === 0 && ecosystemDeletes.length > 0 && runtime.publishers.length > 0) {
+    try {
+      const acknowledged = await StatusRunState.updateOne(
+        currentSequence,
+        { $pull: { pendingEcosystemDeleteKeys: { $in: ecosystemDeletes } } },
+        { runValidators: true }
+      );
+      if (acknowledged.matchedCount !== 1)
+        throw new Error('The status publish sequence changed before deletion acknowledgement');
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  try {
+    await StatusRunState.updateOne(
+      currentSequence,
+      { $set: { publishWarnings: [...warnings, ...(options.warnings ?? [])].slice(-MAX_PUBLISH_WARNINGS) } },
+      { runValidators: true }
+    );
+  } catch (error) {
+    failures.push(error);
+  }
   if (failures.length > 0) throw failures[0];
-  return { seq: runState.seq, warnings: built.warnings, written, full };
+  return { seq: runState.seq, warnings, written, full };
+}
+
+type EcosystemBatch =
+  | { kind: 'ready'; files: PublicFile[]; deleteKeys: string[]; warnings: string[] }
+  | { kind: 'skipped'; files: []; deleteKeys: []; warnings: string[] };
+
+/** A registry that cannot be read or projected costs only the ecosystem files; the hub files still publish. */
+async function buildEcosystemBatch(
+  now: Date,
+  seq: number,
+  components: readonly StatusComponentRuntime[]
+): Promise<EcosystemBatch> {
+  try {
+    const built = buildEcosystemFiles({ now, seq, products: await loadListedProducts(), components });
+    return {
+      kind: 'ready',
+      files: built.files,
+      deleteKeys: await staleProductKeys(built.files),
+      warnings: built.warnings,
+    };
+  } catch (error) {
+    return {
+      kind: 'skipped',
+      files: [],
+      deleteKeys: [],
+      warnings: [`ecosystem_skipped:${error instanceof Error ? error.name : 'unknown'}`],
+    };
+  }
 }

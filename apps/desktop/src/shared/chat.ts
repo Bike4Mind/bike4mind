@@ -386,6 +386,12 @@ export interface ChatToolApproval {
   requestedAt?: string;
   /** ISO. */
   decidedAt: string;
+  /**
+   * For a shell script allowed part by part, which parts each cover settled: indices into its parts, in the
+   * order the approval log's `patterns` lists them. A part an allow rule covered is in `rule`, one "Allow in
+   * this chat" covered in `chat`, one the approval mode covered in `mode`.
+   */
+  coveredParts?: { rule: number[]; chat: number[]; mode: number[] };
 }
 
 /** Sum over a sub-loop's rounds: how many requests it made and where its time went. */
@@ -1191,8 +1197,8 @@ export function orchestratesAgents(session: Pick<ChatSessionMeta, 'orchestrate' 
 
 /**
  * Whether this session is an orchestrator, for surfaces that present it as one (Agent View, the
- * sidebar). Unlike `orchestrate`, which expires with the launch, and the live roster, which empties
- * as agents are archived, `orchestrator` lasts until the user turns Orchestrate off.
+ * sidebar). Unlike the live roster, which empties as agents are archived, `orchestrator` lasts until
+ * the user turns Orchestrate off; a file from before `orchestrate` persisted may carry only this mark.
  */
 export function isOrchestratorSession(session: Pick<ChatSessionMeta, 'orchestrate' | 'orchestrator'>): boolean {
   return session.orchestrate === true || session.orchestrator === true;
@@ -1678,7 +1684,7 @@ interface ChatSessionMeta {
   /**
    * The user turned on Orchestrate: the model is steered to split work across agents, and the
    * agents it asks for start without a card, the switch being the approval. Never inherited by
-   * a session it spawns, and like 'full' approval it lasts one run of the app (SessionStore).
+   * a session it spawns. Unlike 'full' approval it survives relaunches, until the user turns it off.
    */
   orchestrate?: boolean;
   /**
@@ -1973,7 +1979,8 @@ export interface ChatSessionStatusEvent {
   preparing?: SessionSetupStep;
   /**
    * Background commands the agent started that are still running and will wake it when they end.
-   * Absent when there are none. Independent of `status`: a 'done' session can still be waiting on them.
+   * Absent when there are none. A 'done' session can still be waiting on them, which holds an
+   * unread reply back from 'needs-action' until they end.
    */
   background?: SessionBackgroundJobs;
   /**

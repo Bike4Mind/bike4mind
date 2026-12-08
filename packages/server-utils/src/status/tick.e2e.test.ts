@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import mongoose from 'mongoose';
 import { MAX_INCIDENT_UPDATES, parsePublicFile, type PublicFileKind } from '@bike4mind/common/status';
 import {
+  StatusBreakGlassQuarantine,
   StatusComponent,
   StatusComponentInterval,
   StatusDailyRollup,
@@ -9,6 +10,7 @@ import {
   StatusOverride,
   StatusProbeResult,
   StatusProbeState,
+  StatusProduct,
   StatusRunState,
   StatusSnapshot,
   STATUS_RUN_STATE_ID,
@@ -17,16 +19,32 @@ import { createMongoServer, MONGO_TEST_TIMEOUT_MS } from '../../../database/src/
 import { runMaintenanceMessages } from './maintenanceMessages';
 import type { AutoDraftNotification } from './autoDraft';
 import type { StatusEnvironment } from './environment';
+import type { BreakGlassSource } from './breakglass/reconcile';
+import { breakGlassEntryHash, journalKey } from './breakglass/entryHash';
 import { publishNow } from './incidents';
 import { acquireProbeLease, acquirePublishLease, ensureRunState, releaseLease } from './leases';
 import type { StatusMetricDatum, StatusMetricSink } from './metrics';
 import { createMongoPublisher } from './publish/mongoPublisher';
-import { PublishDeadlineError, type PublishBatch, type PublishContext, type StatusPublisher } from './publish/types';
+import { createS3Publisher } from './publish/s3Publisher';
+import { createMongoSyncState } from './publish/s3SyncState';
+import {
+  isFeedKind,
+  PublishDeadlineError,
+  type PublishBatch,
+  type PublishContext,
+  type StatusPublisher,
+} from './publish/types';
 import type { CollectedStatusDefinitions, ProbeResult, StatusComponentDefinition, StatusProbe } from './registry';
 import { needsFullRun } from './snapshot';
 import { runStatusTick, type TickDeps, type TickInput } from './tick';
 
 vi.mock('../utils/config', () => ({ Config: { STAGE: 'test' } }));
+
+const s3Send = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/fab-pipeline', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/fab-pipeline')>()),
+  createS3Client: () => ({ send: s3Send }),
+}));
 
 vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
 
@@ -115,6 +133,11 @@ const probeEnvironment = (): ReturnType<StatusEnvironment['probes']> => ({
   external: null,
   mail: null,
   generationJobs: null,
+  files: null,
+  agentQueue: null,
+  realtimeAlarms: null,
+  sites: { website: null, docs: null },
+  oidcDiscoveryUrl: null,
   latestIntegrationHealth: async () => null,
 });
 
@@ -127,6 +150,7 @@ function environment(overrides: Partial<StatusEnvironment> = {}): StatusEnvironm
     probes: probeEnvironment,
     page: () => PAGE,
     publishers: () => [createMongoPublisher()],
+    breakGlassSource: () => null,
     publishRuntime: async () => {
       throw new Error('not used');
     },
@@ -186,7 +210,9 @@ const recordingPublisher = () => {
   return { batches, contexts, publisher };
 };
 
-const keysOf = (batch: PublishBatch) => batch.files.map(file => file.key);
+// The ecosystem files publish on every tick; the cadence assertions are about the hub files only.
+const isHubKey = (key: string) => !key.startsWith('ecosystem/');
+const keysOf = (batch: PublishBatch) => batch.files.map(file => file.key).filter(isHubKey);
 const settleIncidents = () =>
   StatusIncident.collection.updateMany({}, { $set: { updatedAt: new Date(T0.getTime() - 3_600_000) } });
 
@@ -253,6 +279,7 @@ beforeEach(async () => {
   closeGate();
   for (const key of Object.keys(outcomes)) delete outcomes[key];
   await Promise.all([
+    StatusBreakGlassQuarantine.deleteMany({}),
     StatusComponent.deleteMany({}),
     StatusComponentInterval.deleteMany({}),
     StatusDailyRollup.deleteMany({}),
@@ -260,6 +287,7 @@ beforeEach(async () => {
     StatusOverride.deleteMany({}),
     StatusProbeResult.deleteMany({}),
     StatusProbeState.deleteMany({}),
+    StatusProduct.deleteMany({}),
     StatusRunState.deleteMany({}),
     StatusSnapshot.deleteMany({}),
   ]);
@@ -326,6 +354,8 @@ describe('publishing', () => {
     const readBeforeTheOtherWrite = () =>
       vi.spyOn(StatusSnapshot, 'find').mockReturnValueOnce({ select: () => ({ lean: async () => [] }) } as never);
     const storedSeqs = async () => (await StatusSnapshot.find().select('seq').lean()).map(doc => doc.seq);
+    // The Mongo store leaves the feeds out: the app route builds them from the stored files.
+    const storedFiles = (batch: PublishBatch) => batch.files.filter(file => !isFeedKind(file.kind));
 
     it('keeps the higher sequence when the lower one inserted first', async () => {
       const batch = await firstBatch();
@@ -335,8 +365,8 @@ describe('publishing', () => {
       const outcome = await createMongoPublisher().publish(batch, contextFor(2));
       read.mockRestore();
 
-      expect(outcome).toMatchObject({ written: batch.files.length, skipped: 0 });
-      expect(await storedSeqs()).toEqual(batch.files.map(() => 2));
+      expect(outcome).toMatchObject({ written: storedFiles(batch).length, skipped: 0 });
+      expect(await storedSeqs()).toEqual(storedFiles(batch).map(() => 2));
     });
 
     it('leaves the higher sequence in place when the lower one arrives late', async () => {
@@ -347,8 +377,8 @@ describe('publishing', () => {
       const outcome = await createMongoPublisher().publish(batch, contextFor(1));
       read.mockRestore();
 
-      expect(outcome).toMatchObject({ written: 0, skipped: batch.files.length });
-      expect(await storedSeqs()).toEqual(batch.files.map(() => 2));
+      expect(outcome).toMatchObject({ written: 0, skipped: storedFiles(batch).length });
+      expect(await storedSeqs()).toEqual(storedFiles(batch).map(() => 2));
     });
 
     it('settles on the higher sequence when two first writes run at once', async () => {
@@ -363,7 +393,7 @@ describe('publishing', () => {
         await StatusSnapshot.collection.dropIndex('key_1');
       }
 
-      expect(await storedSeqs()).toEqual(batch.files.map(() => 2));
+      expect(await storedSeqs()).toEqual(storedFiles(batch).map(() => 2));
     });
 
     it('stops before writing once its deadline has passed', async () => {
@@ -545,6 +575,218 @@ describe('publishing', () => {
   });
 });
 
+describe('break-glass reconcile', () => {
+  const unjournaled = {
+    id: 'bgincide01',
+    kind: 'incident',
+    title: 'Chat replies are slow',
+    status: 'investigating',
+    impact: 'minor',
+    components: [{ slug: 'web-app', impact: 'degraded' }],
+    startedAt: '2026-03-10T11:55:00Z',
+    resolvedAt: null,
+    scheduledStartAt: null,
+    scheduledEndAt: null,
+    completedEarlyAt: null,
+    updatedAt: '2026-03-10T11:55:00Z',
+    updateCount: 1,
+    latestUpdates: [
+      {
+        id: 'u_update1',
+        at: '2026-03-10T11:55:00Z',
+        status: 'investigating',
+        body: 'Looking into it.',
+        edited: false,
+        truncated: false,
+      },
+    ],
+    writtenSeq: 1,
+    journalNonce: 'nonce-unknown-journal-entry',
+  };
+  const source = (read: BreakGlassSource['readBreakglass']): BreakGlassSource => ({
+    readBreakglass: read,
+    readSummary: async () => null,
+    accountId: async () => '0'.repeat(12),
+    findJournal: async () => [],
+  });
+  const file = async () => ({
+    status: 200,
+    body: JSON.stringify({
+      schemaVersion: 1,
+      seq: 1,
+      updatedAt: iso(T0),
+      entries: [unjournaled],
+      externalOverride: null,
+    }),
+  });
+
+  it('reconciles before the build, so the advanced applied seq ships in the same publish', async () => {
+    const result = await run({}, { environment: environment({ breakGlassSource: () => source(file) }) });
+    expect(result).toMatchObject({ ran: true, published: true });
+    expect((await runState())?.breakglassAppliedSeq).toBe(1);
+    expect(
+      ((await storedFile('summary.json')) as unknown as { breakglassAppliedSeq: number }).breakglassAppliedSeq
+    ).toBe(1);
+    expect(await StatusBreakGlassQuarantine.find({}, { _id: 0, reason: 1, writtenSeq: 1 }).lean()).toEqual([
+      { reason: 'no_journal', writtenSeq: 1 },
+    ]);
+    expect((await runState())?.publishWarnings).not.toContain('breakglass_reconcile_failed');
+  });
+
+  it('ships an applied incident in the same publish when its journal is authentic', async () => {
+    const journaled = { ...unjournaled, journalNonce: 'nonce-journaled-entry-0001' };
+    const record = {
+      entry: journaled,
+      entryHash: breakGlassEntryHash(journaled),
+      actorId: `${['arn', 'aws'].join(':')}:iam::${'0'.repeat(12)}:user/alice`,
+      writtenAt: journaled.updatedAt,
+    };
+    const authentic: BreakGlassSource = {
+      ...source(async () => ({
+        status: 200,
+        body: JSON.stringify({
+          schemaVersion: 1,
+          seq: 1,
+          updatedAt: iso(T0),
+          entries: [journaled],
+          externalOverride: null,
+        }),
+      })),
+      findJournal: async () => [
+        {
+          key: journalKey('alice', new Date(journaled.updatedAt), journaled.journalNonce),
+          body: JSON.stringify(record),
+        },
+      ],
+    };
+    await run({}, { breakGlassSource: authentic });
+    expect(await StatusIncident.findOne({ publicId: 'bgincide01' }).lean()).toMatchObject({
+      published: true,
+      source: 'break_glass',
+    });
+    const summary = (await storedFile('summary.json')) as unknown as {
+      activeIncidents: { id: string }[];
+      breakglassAppliedSeq: number;
+    };
+    expect(summary.breakglassAppliedSeq).toBe(1);
+    expect(summary.activeIncidents.map(incident => incident.id)).toContain('bgincide01');
+    expect(await StatusBreakGlassQuarantine.countDocuments()).toBe(0);
+  });
+
+  it('skips reconcile when the environment has no break-glass source', async () => {
+    const read = vi.fn(file);
+    await run({}, { environment: environment({ breakGlassSource: () => null }) });
+    await run({}, { environment: environment({ breakGlassSource: () => source(read) }), breakGlassSource: null });
+    expect(read).not.toHaveBeenCalled();
+    expect((await runState())?.breakglassAppliedSeq ?? 0).toBe(0);
+  });
+
+  it('still publishes when reconcile throws and reports it as a publish warning', async () => {
+    const failing = source(async () => {
+      throw new Error('bucket unavailable');
+    });
+    const result = await run({}, { breakGlassSource: failing });
+    expect(result).toMatchObject({ ran: true, published: true });
+    expect(await storedFile('summary.json')).not.toBeNull();
+    expect((await runState())?.publishWarnings).toContain('breakglass_reconcile_failed');
+  });
+});
+
+describe('S3 publisher catch-up', () => {
+  const s3Keys = () =>
+    s3Send.mock.calls.map(([command]) => String(command.input.Key).replace(/^data\/v1\//, '')).filter(isHubKey);
+  const publishers = () => [
+    createMongoPublisher(),
+    createS3Publisher({ bucket: 'sentinel-bucket', region: 'test-region-1', state: createMongoSyncState() }),
+  ];
+
+  beforeEach(() => {
+    s3Send.mockReset();
+    s3Send.mockResolvedValue({});
+  });
+
+  it('completes the per-incident objects on the next publish after the S3 write failed and Mongo succeeded', async () => {
+    await StatusIncident.create(incident());
+    await settleIncidents();
+    s3Send.mockRejectedValueOnce(new Error('unavailable'));
+
+    await expect(run({}, { publishers: publishers() })).rejects.toThrow('unavailable');
+    expect(await storedFile('incidents/abcdefghij.json')).not.toBeNull();
+
+    s3Send.mockClear();
+    advance(60_000);
+    await run({}, { publishers: publishers() });
+    expect(s3Keys()).toEqual(
+      expect.arrayContaining(['incidents/abcdefghij.json', 'archive/2026.json', 'incidents.json', 'summary.json'])
+    );
+    expect(s3Keys().slice(-2)).toEqual(['summary.json', 'status.json']);
+
+    s3Send.mockClear();
+    advance(60_000);
+    await run({}, { publishers: publishers() });
+    expect(s3Keys()).toEqual(['summary.json', 'status.json']);
+  });
+
+  it('deletes the object of an incident retracted while S3 was failing on a later publish', async () => {
+    await StatusIncident.create(incident());
+    await run({}, { publishers: publishers() });
+    expect(s3Keys()).toContain('incidents/abcdefghij.json');
+
+    await StatusIncident.updateOne(
+      { publicId: 'abcdefghij' },
+      { $set: { retracted: { at: now, by: 'admin-1', reason: 'Posted in error.' } } }
+    );
+    s3Send.mockClear();
+    s3Send.mockRejectedValue(new Error('unavailable'));
+    advance(60_000);
+    await expect(run({}, { publishers: publishers() })).rejects.toThrow('unavailable');
+    expect(await storedFile('incidents/abcdefghij.json')).toBeNull();
+
+    s3Send.mockReset();
+    s3Send.mockResolvedValue({});
+    advance(60_000);
+    await run({}, { publishers: publishers() });
+    const deleted = s3Send.mock.calls
+      .filter(([command]) => command.constructor.name === 'DeleteObjectCommand')
+      .map(([command]) => command.input.Key);
+    expect(deleted).toEqual(['data/v1/archive/2026.json', 'data/v1/incidents/abcdefghij.json']);
+  });
+
+  it('keeps etags with dotted keys in Mongo, ignores an older seq and reads empty for another bucket', async () => {
+    const state = createMongoSyncState();
+    const at = new Date('2026-03-10T12:00:00Z');
+    await state.save(
+      'sentinel-bucket',
+      { syncedAt: at, etags: new Map([['incidents/abcdefghij.json', 'etag-new']]) },
+      10
+    );
+    await state.save(
+      'sentinel-bucket',
+      { syncedAt: null, etags: new Map([['incidents/abcdefghij.json', 'etag-old']]) },
+      5
+    );
+
+    const read = await state.read('sentinel-bucket');
+    expect(read.syncedAt).toEqual(at);
+    expect([...read.etags]).toEqual([['incidents/abcdefghij.json', 'etag-new']]);
+    expect(await state.read('other-sentinel-bucket')).toMatchObject({ syncedAt: null, etags: new Map() });
+
+    await state.save('sentinel-bucket', { syncedAt: at, etags: new Map() }, 11);
+    expect((await state.read('sentinel-bucket')).etags.size).toBe(0);
+  });
+
+  it('writes every file when the publisher is enabled after Mongo has been publishing', async () => {
+    await StatusIncident.create(incident());
+    await settleIncidents();
+    await run({}, { publishers: [createMongoPublisher()] });
+    advance(60_000);
+
+    await run({}, { publishers: publishers() });
+
+    expect(s3Keys()).toEqual(expect.arrayContaining(['incidents/abcdefghij.json', 'incidents.json', 'uptime.json']));
+  });
+});
+
 describe('publish cadence', () => {
   const deps = () => {
     const recorder = recordingPublisher();
@@ -590,6 +832,8 @@ describe('publish cadence', () => {
       'incidents/abcdefghij.json',
       'archive/2026.json',
       'incidents.json',
+      'feed.atom',
+      'feed.rss',
       'uptime.json',
       'summary.json',
       'status.json',
@@ -609,7 +853,14 @@ describe('publish cadence', () => {
     await run({}, publishDeps);
 
     expect(keysOf(batches[1])).toEqual(['summary.json', 'status.json']);
-    expect(keysOf(batches[2])).toEqual(['incidents.json', 'uptime.json', 'summary.json', 'status.json']);
+    expect(keysOf(batches[2])).toEqual([
+      'incidents.json',
+      'feed.atom',
+      'feed.rss',
+      'uptime.json',
+      'summary.json',
+      'status.json',
+    ]);
     expect((await storedFile('incidents.json'))?.generatedAt).toBe(iso(now));
     expect((await storedFile('incidents.json'))?.incidents).toHaveLength(1);
   });
@@ -676,7 +927,14 @@ describe('publish cadence', () => {
     });
 
     expect(result).toEqual({ published: true });
-    expect(keysOf(batches[0])).toEqual(['incidents.json', 'uptime.json', 'summary.json', 'status.json']);
+    expect(keysOf(batches[0])).toEqual([
+      'incidents.json',
+      'feed.atom',
+      'feed.rss',
+      'uptime.json',
+      'summary.json',
+      'status.json',
+    ]);
   });
 });
 
@@ -1851,5 +2109,380 @@ describe('maintenance messages', () => {
 
     expect(result).toEqual({ posted: 0, warnings: ['maintenance_message_not_posted:maint00001:start'] });
     expect((await StatusIncident.findOne({ publicId: 'maint00001' }).lean())?.updates).toEqual([]);
+  });
+});
+
+describe('ecosystem rows', () => {
+  const createProduct = (overrides: Record<string, unknown> = {}) =>
+    StatusProduct.create({
+      key: 'example-app',
+      publicSlug: 'example-app',
+      name: 'Example App',
+      order: 1,
+      lifecycle: 'published',
+      hosting: 'hub',
+      monitoring: 'derived',
+      dependsOn: ['web-app'],
+      sites: [],
+      createdBy: 'admin-1',
+      ...overrides,
+    });
+  const productState = async () =>
+    (await storedFile('ecosystem/products/example-app.json')) as unknown as { product: { state: string } } | null;
+  const openInterval = () => StatusComponentInterval.findOne({ componentKey: 'product:example-app', to: null }).lean();
+
+  it('turns a derived row major when a dependency probe fails and records it in history', async () => {
+    await createProduct();
+    outcomes['web-app'] = 'fail';
+
+    await run();
+
+    expect((await productState())?.product.state).toBe('major_outage');
+    expect((await openInterval())?.state).toBe('major_outage');
+  });
+
+  it('shows a pin on a dependency but keeps history operational', async () => {
+    await createProduct();
+    await StatusOverride.create({
+      componentKey: 'web-app',
+      kind: 'pin',
+      state: 'major_outage',
+      from: new Date(T0.getTime() - 3_600_000),
+      to: new Date(T0.getTime() + 86_400_000),
+      reason: 'planned',
+      actorId: 'admin-1',
+    });
+
+    await run();
+
+    expect((await productState())?.product.state).toBe('major_outage');
+    expect((await openInterval())?.state).toBe('operational');
+  });
+
+  it('lists a published product in the index while the hub summary ignores it', async () => {
+    await createProduct({ hosting: 'external', monitoring: 'manual', dependsOn: [] });
+    await createProduct({ key: 'draft-app', publicSlug: 'draft-app', lifecycle: 'pending' });
+
+    await run();
+
+    const index = (await storedFile('ecosystem/index.json')) as unknown as { products: { slug: string }[] };
+    expect(index.products.map(row => row.slug)).toEqual(['example-app']);
+    const summary = await storedFile('summary.json');
+    expect(summary?.components.map(row => row.slug)).toEqual(['web-app']);
+    expect(JSON.stringify(summary)).not.toContain('example-app');
+    expect(await StatusComponentInterval.countDocuments({ componentKey: /^product:/ })).toBe(0);
+  });
+
+  it('removes the summary of a product that is no longer published', async () => {
+    await createProduct();
+    await run();
+    expect(await productState()).not.toBeNull();
+
+    await StatusProduct.updateOne({ key: 'example-app' }, { $set: { lifecycle: 'pending' } });
+    advance(60_000);
+    await run();
+
+    expect(await productState()).toBeNull();
+  });
+  describe('durable ecosystem deletion recovery', () => {
+    const productKey = 'ecosystem/products/example-app.json';
+    const objectKey = `data/v1/${productKey}`;
+    const newerKey = 'ecosystem/products/newer-app.json';
+    type ObjectCommand = { constructor: { name: string }; input: { Key?: unknown; Body?: unknown } };
+    type DeleteFailure = 'before-effect' | 'after-effect' | null;
+
+    const publishers = () => [
+      createMongoPublisher(),
+      createS3Publisher({ bucket: 'sentinel-bucket', region: 'test-region-1', state: createMongoSyncState() }),
+    ];
+    const journalUpdate = (update: unknown, operator: '$set' | '$pull'): boolean => {
+      if (typeof update !== 'object' || update === null || Array.isArray(update)) return false;
+      const fields: unknown = Reflect.get(update, operator);
+      return typeof fields === 'object' && fields !== null && Object.hasOwn(fields, 'pendingEcosystemDeleteKeys');
+    };
+    const objectStore = () => {
+      const objects = new Map<string, string>();
+      const failure = new Error('product delete unavailable');
+      let nextDeleteFailure: DeleteFailure = null;
+      s3Send.mockImplementation(async (command: ObjectCommand) => {
+        const key = String(command.input.Key);
+        if (command.constructor.name === 'PutObjectCommand') {
+          if (typeof command.input.Body !== 'string') throw new Error('fixture expected a serialized string');
+          objects.set(key, command.input.Body);
+        } else if (command.constructor.name === 'DeleteObjectCommand') {
+          const mode = key === objectKey ? nextDeleteFailure : null;
+          if (mode) nextDeleteFailure = null;
+          if (mode === 'before-effect') throw failure;
+          objects.delete(key);
+          if (mode === 'after-effect') throw failure;
+        }
+        return {};
+      });
+      return { objects, failure, failNextDelete: (mode: Exclude<DeleteFailure, null>) => (nextDeleteFailure = mode) };
+    };
+    const deletedKeys = () =>
+      s3Send.mock.calls
+        .filter(([command]) => command.constructor.name === 'DeleteObjectCommand')
+        .map(([command]) => String(command.input.Key));
+    const putKeys = () =>
+      s3Send.mock.calls
+        .filter(([command]) => command.constructor.name === 'PutObjectCommand')
+        .map(([command]) => String(command.input.Key));
+    const unpublish = async () => {
+      await StatusProduct.updateOne(
+        { key: 'example-app' },
+        { $set: { lifecycle: 'pending' } },
+        { runValidators: true }
+      );
+      advance(60_000);
+      s3Send.mockClear();
+    };
+    const publishedFixture = async () => {
+      const store = objectStore();
+      await createProduct();
+      await run({}, { publishers: publishers() });
+      expect(store.objects.has(objectKey)).toBe(true);
+      return store;
+    };
+    const pendingFixture = async () => {
+      const store = await publishedFixture();
+      await unpublish();
+      store.failNextDelete('before-effect');
+      await expect(run({}, { publishers: publishers() })).rejects.toBe(store.failure);
+      expect(await productState()).toBeNull();
+      return store;
+    };
+
+    beforeEach(() => {
+      s3Send.mockReset();
+      s3Send.mockResolvedValue({});
+    });
+
+    it.each(['before-effect', 'after-effect'] as const)(
+      'retries a removed product after Mongo deletion and a failed S3 delete %s',
+      async mode => {
+        const store = await publishedFixture();
+        await unpublish();
+        store.failNextDelete(mode);
+        await expect(run({}, { publishers: publishers() })).rejects.toBe(store.failure);
+        expect(await productState()).toBeNull();
+        const pendingAfterFailure = (await runState())?.pendingEcosystemDeleteKeys;
+
+        // Fresh publisher instances rule out an in-memory retry cache. Assert the public effect
+        // BEFORE the new-field assertion so the original implementation fails on the actual bug.
+        s3Send.mockClear();
+        advance(60_000);
+        await run({}, { publishers: publishers() });
+        expect(deletedKeys()).toContain(objectKey);
+        expect(store.objects.has(objectKey)).toBe(false);
+        expect(pendingAfterFailure).toContain(productKey);
+        expect((await runState())?.pendingEcosystemDeleteKeys ?? []).toEqual([]);
+      }
+    );
+
+    it('cancels old deletion intent when the same slug is published again', async () => {
+      const store = await pendingFixture();
+      await StatusProduct.updateOne(
+        { key: 'example-app' },
+        { $set: { lifecycle: 'published', name: 'Republished App' } },
+        { runValidators: true }
+      );
+      s3Send.mockClear();
+      advance(60_000);
+      await run({}, { publishers: publishers() });
+      expect(deletedKeys()).not.toContain(objectKey);
+      expect(JSON.parse(store.objects.get(objectKey) ?? '{}').product.name).toBe('Republished App');
+      expect(await productState()).not.toBeNull();
+      expect((await runState())?.pendingEcosystemDeleteKeys ?? []).toEqual([]);
+    });
+
+    it('retains pending deletes while the registry read rejects, and still publishes hub files', async () => {
+      await pendingFixture();
+      const originalFind = StatusProduct.find.bind(StatusProduct);
+      const failure = new Error('registry unavailable');
+      const find = vi.spyOn(StatusProduct, 'find').mockImplementation((...args) =>
+        originalFind(...args).pre(async () => {
+          throw failure;
+        })
+      );
+      s3Send.mockClear();
+      advance(60_000);
+      try {
+        // Query execution rejects asynchronously: loadListedProducts().catch still gets a promise.
+        await run({}, { publishers: publishers() });
+      } finally {
+        find.mockRestore();
+      }
+      expect(deletedKeys()).not.toContain(objectKey);
+      expect(putKeys()).toContain('data/v1/summary.json');
+      expect(putKeys().some(key => key.startsWith('data/v1/ecosystem/'))).toBe(false);
+      expect((await runState())?.pendingEcosystemDeleteKeys).toContain(productKey);
+      s3Send.mockClear();
+      advance(60_000);
+      await run({}, { publishers: publishers() });
+      expect(deletedKeys()).toContain(objectKey);
+      expect((await runState())?.pendingEcosystemDeleteKeys ?? []).toEqual([]);
+    });
+
+    it('does not call any publisher when committing deletion intent fails', async () => {
+      const store = await publishedFixture();
+      await unpublish();
+      const originalUpdate = StatusRunState.updateOne.bind(StatusRunState);
+      const failure = new Error('journal staging unavailable');
+      const update = vi.spyOn(StatusRunState, 'updateOne').mockImplementation((...args) => {
+        const query = originalUpdate(...args);
+        const document = query.getUpdate();
+        return journalUpdate(document, '$set')
+          ? query.pre(async () => {
+              throw failure;
+            })
+          : query;
+      });
+      try {
+        await expect(run({}, { publishers: publishers() })).rejects.toBe(failure);
+      } finally {
+        update.mockRestore();
+      }
+      expect(s3Send).not.toHaveBeenCalled();
+      expect(await productState()).not.toBeNull();
+      expect(store.objects.has(objectKey)).toBe(true);
+      advance(60_000);
+      await run({}, { publishers: publishers() });
+      expect(deletedKeys()).toContain(objectKey);
+    });
+
+    it('keeps the journal after a successful delete whose journal acknowledgement fails', async () => {
+      const store = await publishedFixture();
+      await unpublish();
+      const originalUpdate = StatusRunState.updateOne.bind(StatusRunState);
+      const failure = new Error('journal acknowledgement unavailable');
+      const update = vi.spyOn(StatusRunState, 'updateOne').mockImplementation((...args) => {
+        const query = originalUpdate(...args);
+        const document = query.getUpdate();
+        return journalUpdate(document, '$pull')
+          ? query.pre(async () => {
+              throw failure;
+            })
+          : query;
+      });
+      try {
+        await expect(run({}, { publishers: publishers() })).rejects.toBe(failure);
+      } finally {
+        update.mockRestore();
+      }
+      expect(store.objects.has(objectKey)).toBe(false);
+      expect((await runState())?.pendingEcosystemDeleteKeys).toContain(productKey);
+      s3Send.mockClear();
+      advance(60_000);
+      await run({}, { publishers: publishers() });
+      expect(deletedKeys()).toContain(objectKey);
+      expect((await runState())?.pendingEcosystemDeleteKeys ?? []).toEqual([]);
+    });
+
+    it('cannot stage over the journal of a newer publish sequence', async () => {
+      await publishedFixture();
+      await unpublish();
+      const originalUpdate = StatusRunState.updateOne.bind(StatusRunState);
+      let advanced = false;
+      const update = vi.spyOn(StatusRunState, 'updateOne').mockImplementation((...args) => {
+        const query = originalUpdate(...args);
+        const document = query.getUpdate();
+        if (!journalUpdate(document, '$set') || advanced) return query;
+        advanced = true;
+        return query.pre(async () => {
+          await originalUpdate(
+            { _id: STATUS_RUN_STATE_ID },
+            { $inc: { seq: 1 }, $set: { pendingEcosystemDeleteKeys: [newerKey] } }
+          );
+        });
+      });
+      try {
+        await expect(run({}, { publishers: publishers() })).rejects.toThrow('sequence changed before deletion staging');
+      } finally {
+        update.mockRestore();
+      }
+      expect(s3Send).not.toHaveBeenCalled();
+      expect(await productState()).not.toBeNull();
+      expect((await runState())?.pendingEcosystemDeleteKeys).toEqual([newerKey]);
+    });
+
+    it('cannot acknowledge or replace warnings for a newer publish sequence', async () => {
+      await publishedFixture();
+      await unpublish();
+      const superseding: StatusPublisher = {
+        name: 'superseding-sequence',
+        async publish() {
+          await StatusRunState.updateOne(
+            { _id: STATUS_RUN_STATE_ID },
+            {
+              $inc: { seq: 1 },
+              $set: { pendingEcosystemDeleteKeys: [productKey, newerKey], publishWarnings: ['newer-warning'] },
+            }
+          );
+          return { written: 0, skipped: 0, deleted: 0 };
+        },
+      };
+      await expect(run({}, { publishers: [...publishers(), superseding] })).rejects.toThrow(
+        'sequence changed before deletion acknowledgement'
+      );
+      expect(deletedKeys()).toContain(objectKey);
+      expect((await runState())?.pendingEcosystemDeleteKeys).toEqual([productKey, newerKey]);
+      expect((await runState())?.publishWarnings).toEqual(['newer-warning']);
+    });
+
+    it.each(['before', 'after'] as const)(
+      'still attempts independent stores when another publisher fails %s them',
+      async order => {
+        const store = await publishedFixture();
+        await unpublish();
+        const failure = new Error('independent publisher unavailable');
+        const broken: StatusPublisher = {
+          name: 'broken',
+          publish: async () => {
+            throw failure;
+          },
+        };
+        const writes = publishers();
+        await expect(
+          run({}, { publishers: order === 'before' ? [broken, ...writes] : [...writes, broken] })
+        ).rejects.toBe(failure);
+        expect(deletedKeys()).toContain(objectKey);
+        expect(store.objects.has(objectKey)).toBe(false);
+        expect(await productState()).toBeNull();
+        expect((await runState())?.pendingEcosystemDeleteKeys).toContain(productKey);
+        advance(60_000);
+        await run({}, { publishers: publishers() });
+        expect((await runState())?.pendingEcosystemDeleteKeys ?? []).toEqual([]);
+      }
+    );
+
+    it('retains intent with no writers and clears it after a Mongo-only delivery', async () => {
+      await publishedFixture();
+      await unpublish();
+      await run({}, { publishers: [] });
+      expect((await runState())?.pendingEcosystemDeleteKeys).toContain(productKey);
+      expect(await productState()).not.toBeNull();
+      expect(s3Send).not.toHaveBeenCalled();
+      advance(60_000);
+      await run({}, { publishers: [createMongoPublisher()] });
+      expect(await productState()).toBeNull();
+      expect((await runState())?.pendingEcosystemDeleteKeys ?? []).toEqual([]);
+    });
+
+    it('does not stage a journal update for an ordinary empty ecosystem tick', async () => {
+      const originalUpdate = StatusRunState.updateOne.bind(StatusRunState);
+      let staged = 0;
+      const update = vi.spyOn(StatusRunState, 'updateOne').mockImplementation((...args) => {
+        const query = originalUpdate(...args);
+        if (journalUpdate(query.getUpdate(), '$set')) staged += 1;
+        return query;
+      });
+      try {
+        await run({}, { publishers: publishers() });
+      } finally {
+        update.mockRestore();
+      }
+      expect(staged).toBe(0);
+    });
   });
 });

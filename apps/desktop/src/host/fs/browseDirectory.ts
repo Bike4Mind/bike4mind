@@ -80,13 +80,13 @@ export async function browseDirectory(
   return { ok: true, listing: { path: resolved, parent: parent === resolved ? null : parent, entries, truncated } };
 }
 
-function expandHome(path: string, homeDirectory: string): string {
+export function expandHome(path: string, homeDirectory: string): string {
   if (path === '~') return homeDirectory;
   if (path.startsWith('~/')) return join(homeDirectory, path.slice(2));
   return resolve(homeDirectory, path);
 }
 
-function failureReason(error: unknown): BrowseFailureReason | null {
+export function failureReason(error: unknown): BrowseFailureReason | null {
   const code = error instanceof Error && 'code' in error ? error.code : undefined;
   switch (code) {
     case 'ENOENT':

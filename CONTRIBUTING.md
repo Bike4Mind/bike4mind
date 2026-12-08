@@ -159,7 +159,7 @@ The MongoDB version tests run against is pinned in the root `package.json` (`con
 | Task | Command | Notes |
 |---|---|---|
 | Verify a branch | `pnpm verify` | Typecheck, tests and lint for what your branch changed only, plus CI's repo guards (all but actionlint) and repo-scan tests |
-| Typecheck | `pnpm turbo:typecheck` | TypeScript 7 as `tsgo`, as CI gates; `pnpm turbo:typecheck:tsc` is pure tsc 5.9 (nightly) |
+| Typecheck | `pnpm turbo:typecheck` | TypeScript 7 as `tsgo`, as CI gates; `pnpm turbo:typecheck:tsc` is pure tsc 6.0 (nightly) |
 | Run all tests | `pnpm turbo:test` | Parallel across packages |
 | Test one package | `pnpm --filter <package> test` | e.g. `pnpm --filter @bike4mind/agents test` |
 | Lint | `pnpm lint:check` | Mirrors CI |

@@ -169,6 +169,18 @@ const SaveFunctionDialog: React.FC<SaveFunctionDialogProps> = ({ open, onClose, 
     ['Inputs', countLabel(Object.keys(contract.inputs.properties).length, 'input')],
     ['Outputs', countLabel(Object.keys(contract.outputs.properties).length, 'output')],
   ];
+  if (contract.mcp?.length) {
+    rows.push([
+      'MCP tools',
+      <Box component="ul" key="mcp" sx={{ m: 0, pl: 2 }} data-testid="save-function-dialog-mcp">
+        {contract.mcp.map(({ server, tools }) => (
+          <li key={server} data-testid="save-function-dialog-mcp-item">
+            <code>{server}</code>: {tools.join(', ')}
+          </li>
+        ))}
+      </Box>,
+    ]);
+  }
 
   return (
     <Modal open={open} onClose={handleClose}>

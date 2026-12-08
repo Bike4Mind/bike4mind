@@ -118,6 +118,30 @@ describe('SaveFunctionDialog', () => {
     );
     expect(dialog.textContent).not.toContain('Nothing runs on the server');
     expect(screen.getByTestId('save-function-dialog-submit-btn').textContent).toBe('Save as a draft tool');
+    expect(screen.queryByTestId('save-function-dialog-mcp')).toBeNull();
+  });
+
+  it('lists each MCP server and tool the contract declares', () => {
+    const client = new QueryClient();
+    const contract = {
+      ...CONTRACT,
+      mcp: [
+        { server: 'mcp.example.org', tools: ['describe_tool', 'search_tools'] },
+        { server: 'tools.example.org', tools: ['lambert'] },
+      ],
+    };
+    render(
+      <QueryClientProvider client={client}>
+        <CssVarsProvider theme={appTheme}>
+          <SaveFunctionDialog open onClose={vi.fn()} artifactId="artifact-1" version={3} contract={contract} />
+        </CssVarsProvider>
+      </QueryClientProvider>
+    );
+    expect(screen.getAllByTestId('save-function-dialog-mcp-item').map(item => item.textContent)).toEqual([
+      'mcp.example.org: describe_tool, search_tools',
+      'tools.example.org: lambert',
+    ]);
+    expect(summaryRows()['MCP tools']).toBe('mcp.example.org: describe_tool, search_toolstools.example.org: lambert');
   });
 
   it('sends only the artifact id, the version shown, and the contract', async () => {

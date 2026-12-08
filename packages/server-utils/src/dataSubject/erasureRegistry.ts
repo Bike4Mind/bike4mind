@@ -59,11 +59,15 @@ export const erasureRegistry: ErasureRegistry = {
       await new SubjectErasureExecutor(subject, assertLease, registryForStage(stage), session).run();
       return;
     }
-    for (const name of beforeErasureHooks()) {
-      const hook = BEFORE_ERASURE_HOOKS[name];
-      if (!hook) throw new Error(`No beforeErasure function is registered under ${name}`);
-      await assertLease();
-      await hook(subject.userId);
+    // The hooks erase per account; a person without one has nothing for them to reach.
+    const { userId } = subject;
+    if (userId) {
+      for (const name of beforeErasureHooks()) {
+        const hook = BEFORE_ERASURE_HOOKS[name];
+        if (!hook) throw new Error(`No beforeErasure function is registered under ${name}`);
+        await assertLease();
+        await hook(userId);
+      }
     }
     const registry = stage ? registryForStage(stage) : DATA_HOLDER_REGISTRY;
     await new SubjectErasureExecutor(subject, assertLease, registry).run();

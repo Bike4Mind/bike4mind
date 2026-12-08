@@ -34,6 +34,7 @@ const mocks = vi.hoisted(() => ({
   trackSignupConversion: vi.fn(),
   applyRedirect: vi.fn(),
   navigate: vi.fn(),
+  routerState: { pathname: '/login' },
   // Mutable so the "already logged in" tests can vary the session state. Not reset by
   // vi.clearAllMocks() (it only touches mock fns) - each describe's beforeEach resets these.
   userState: { currentUser: null as unknown },
@@ -97,7 +98,7 @@ vi.mock('@client/app/hooks/data/passkeys', () => ({
 }));
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => mocks.navigate,
-  useRouter: () => ({ history: {} }),
+  useRouter: () => ({ history: { location: { pathname: mocks.routerState.pathname } } }),
 }));
 // finishLogin calls applyRedirect(router.history, ...); stub it so the empty history is inert.
 vi.mock('@client/app/utils/authRedirect', async importOriginal => ({
@@ -735,6 +736,7 @@ describe('MultiStepLogin \u2014 already-logged-in redirect guard', () => {
     vi.clearAllMocks();
     mocks.userState.currentUser = null;
     mocks.accessTokenState.accessToken = null;
+    mocks.routerState.pathname = '/login';
   });
 
   it('renders the login form and does NOT redirect when currentUser is a stale stub with no access token', () => {
@@ -757,7 +759,17 @@ describe('MultiStepLogin \u2014 already-logged-in redirect guard', () => {
 
     // isLoggedIn short-circuits the render to null and the effect bounces to the app shell.
     expect(screen.queryByTestId('login-email-input')).not.toBeInTheDocument();
-    expect(mocks.applyRedirect).toHaveBeenCalledWith(expect.anything(), null, '/new', true);
+    expect(mocks.applyRedirect).toHaveBeenCalledWith(expect.anything(), undefined, '/new', true);
+  });
+
+  it('redirects from /Login too, since route matching is case-insensitive', () => {
+    mocks.routerState.pathname = '/Login';
+    mocks.userState.currentUser = { id: 'real-user' };
+    mocks.accessTokenState.accessToken = 'live-token';
+
+    renderLogin();
+
+    expect(mocks.applyRedirect).toHaveBeenCalledWith(expect.anything(), undefined, '/new', true);
   });
 });
 
@@ -941,6 +953,30 @@ describe('MultiStepLogin - email step guidance and code-request errors', () => {
     }
   });
 
+  it('renders Back to email and Resend code as keyboard-operable buttons on the code step', async () => {
+    const user = userEvent.setup();
+    mocks.sendOTC.mockResolvedValueOnce({ pendingToken: 'ptok-1' });
+    renderLogin();
+
+    await enterText(user, textboxIn('login-email-input'), 'someone@test.com');
+    await user.click(screen.getByTestId('login-continue-btn'));
+
+    const back = await screen.findByTestId('login-back-btn');
+    const resend = screen.getByTestId('login-resend-btn');
+    expect(back.tagName).toBe('BUTTON');
+    expect(back).toHaveAttribute('type', 'button');
+    expect(resend.tagName).toBe('BUTTON');
+    expect(resend).toHaveAttribute('type', 'button');
+    expect(resend).toHaveAttribute('aria-disabled', 'true');
+
+    await user.click(resend);
+    expect(mocks.sendOTC).toHaveBeenCalledTimes(1);
+
+    back.focus();
+    await user.keyboard('{Enter}');
+    expect(await screen.findByTestId('login-email-input')).toBeInTheDocument();
+  });
+
   it('ignores a second Resend click while a resend is still in flight', async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -993,6 +1029,31 @@ describe('MultiStepLogin - second-factor handoff', () => {
     await enterText(user, otcInput, '12345678');
     await user.click(screen.getByTestId('login-verify-btn'));
   };
+
+  describe('first landing', () => {
+    afterEach(() => window.history.replaceState({}, '', '/'));
+
+    it('lands on the one-time first landing when the URL carries no redirectTo', async () => {
+      mocks.verifyOTC.mockResolvedValueOnce({ id: 'u1', accessToken: 'atk', firstLandingPath: '/some/route' });
+      renderLogin();
+
+      await submitCode(userEvent.setup());
+
+      await waitFor(() => expect(mocks.applyRedirect).toHaveBeenCalled());
+      expect(mocks.applyRedirect).toHaveBeenCalledWith(expect.anything(), '/some/route');
+    });
+
+    it('keeps an explicit redirectTo ahead of the first landing', async () => {
+      window.history.replaceState({}, '', '/login?redirectTo=%2Fprojects%2Fp1');
+      mocks.verifyOTC.mockResolvedValueOnce({ id: 'u1', accessToken: 'atk', firstLandingPath: '/some/route' });
+      renderLogin();
+
+      await submitCode(userEvent.setup());
+
+      await waitFor(() => expect(mocks.applyRedirect).toHaveBeenCalled());
+      expect(mocks.applyRedirect).toHaveBeenCalledWith(expect.anything(), '/projects/p1');
+    });
+  });
 
   it('begins a verify challenge when the code step answers mfaRequired', async () => {
     mocks.verifyOTC.mockResolvedValueOnce({
@@ -1053,6 +1114,24 @@ describe('MultiStepLogin - second-factor handoff', () => {
     mocks.mfa.options!.onComplete({ accessToken: 'full', user: { id: 'u1' } });
 
     expect(mocks.setCurrentUser).toHaveBeenCalledWith({ id: 'u1' });
+  });
+
+  it('navigates to the first landing from the completed challenge', () => {
+    renderLogin();
+
+    mocks.mfa.options!.onComplete({ accessToken: 'full', user: { id: 'u1', firstLandingPath: '/some/route' } });
+
+    expect(mocks.applyRedirect).toHaveBeenCalledWith(expect.anything(), '/some/route');
+  });
+
+  it('lets an explicit redirectTo win over the first landing after the challenge', () => {
+    window.history.replaceState({}, '', '/login?redirectTo=%2Fprojects%2Fp1');
+    renderLogin();
+
+    mocks.mfa.options!.onComplete({ accessToken: 'full', user: { id: 'u1', firstLandingPath: '/some/route' } });
+
+    expect(mocks.applyRedirect).toHaveBeenCalledWith(expect.anything(), '/projects/p1');
+    window.history.replaceState({}, '', '/');
   });
 
   it.each([

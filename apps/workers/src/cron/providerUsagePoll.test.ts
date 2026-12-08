@@ -72,12 +72,13 @@ vi.mock('./providerSpendScope', async importOriginal => ({
 }));
 vi.mock('sst', () => ({ Resource: { App: { name: 'test-app', stage: 'production' } } }));
 
-const { handler, previousHourWindow } = await import('./providerUsagePoll');
+const { handler, previousHourWindow, providerReadDeadline, usageReadDeadline } = await import('./providerUsagePoll');
 
 const NOW = new Date('2026-10-31T14:07:23.456Z');
 const START = new Date('2026-10-31T13:00:00.000Z');
 const END = new Date('2026-10-31T14:00:00.000Z');
 const context = { awsRequestId: 'req-1', functionName: 'poller', functionVersion: '1' } as Context;
+const readOptions = { deadlineMs: expect.any(Number), onDiagnostic: expect.any(Function) };
 
 const usageRow = (model: string) => ({
   bucketStart: START,
@@ -153,6 +154,26 @@ describe('previousHourWindow', () => {
   });
 });
 
+describe('usage read deadlines', () => {
+  it('ends the reads 15 seconds before the Lambda times out', () => {
+    expect(usageReadDeadline(120_000, 1_000)).toBe(106_000);
+  });
+
+  it('falls back to a 90 second budget without a Lambda context', () => {
+    expect(usageReadDeadline(undefined, 1_000)).toBe(91_000);
+  });
+
+  it('never sets a deadline in the past', () => {
+    expect(usageReadDeadline(5_000, 1_000)).toBe(1_000);
+  });
+
+  it('splits the time left evenly across the providers still to read', () => {
+    expect(providerReadDeadline(101_000, 2, 1_000)).toBe(51_000);
+    expect(providerReadDeadline(101_000, 1, 1_000)).toBe(101_000);
+    expect(providerReadDeadline(101_000, 2, 200_000)).toBe(101_000);
+  });
+});
+
 describe('providerUsagePoll handler', () => {
   it('reads the previous hour from both providers with their own time formats', async () => {
     await handler({}, context);
@@ -160,13 +181,15 @@ describe('providerUsagePoll handler', () => {
       'anthropic-admin-key',
       '2026-10-31T13:00:00.000Z',
       '2026-10-31T14:00:00.000Z',
-      undefined
+      undefined,
+      readOptions
     );
     expect(mocks.fetchOpenAIHourlyUsage).toHaveBeenCalledExactlyOnceWith(
       'openai-admin-key',
       START.getTime() / 1000,
       END.getTime() / 1000,
-      undefined
+      undefined,
+      readOptions
     );
     expect(mocks.priceProviderUsage).toHaveBeenCalledWith(
       'anthropic',
@@ -240,7 +263,8 @@ describe('providerUsagePoll handler', () => {
       'anthropic-admin-key',
       expect.any(String),
       expect.any(String),
-      scope
+      scope,
+      readOptions
     );
     expect(mocks.priceProviderUsage).toHaveBeenCalledWith('anthropic', [inside], undefined, expect.anything());
     expect(mocks.priceProviderUsage).toHaveBeenCalledWith('anthropic', [inside, outside], undefined, expect.anything());
@@ -324,6 +348,35 @@ describe('providerUsagePoll handler', () => {
     const metrics = providerData();
     expect(metrics).toHaveLength(4);
     expect(metrics.every(d => (d.Dimensions as Array<{ Value: string }>)[0].Value === 'openai')).toBe(true);
+  });
+
+  it('gives each provider a fair share of the read deadline, kept clear of the Lambda timeout', async () => {
+    const withTime = { ...context, getRemainingTimeInMillis: () => 115_000 } as Context;
+    mocks.fetchAnthropicHourlyUsage.mockImplementation(async () => {
+      vi.advanceTimersByTime(10_000);
+      return [usageRow('claude-opus-5-5-20260901')];
+    });
+
+    await handler({}, withTime);
+
+    // 115s left less 15s publish headroom = 100s; Anthropic gets half, OpenAI the rest after Anthropic's 10s.
+    expect(mocks.fetchAnthropicHourlyUsage.mock.calls[0][4].deadlineMs).toBe(NOW.getTime() + 50_000);
+    expect(mocks.fetchOpenAIHourlyUsage.mock.calls[0][4].deadlineMs).toBe(NOW.getTime() + 100_000);
+  });
+
+  it('logs the retry diagnostics the usage reads report', async () => {
+    mocks.fetchAnthropicHourlyUsage.mockImplementation(async (...args: unknown[]) => {
+      const { onDiagnostic } = args[4] as { onDiagnostic: (diagnostic: object) => void };
+      onDiagnostic({ provider: 'Anthropic', event: 'retry', attempt: 1, reason: 'timeout', rateLimitHeaders: {} });
+      return [];
+    });
+
+    await handler({}, context);
+
+    expect(mocks.warn).toHaveBeenCalledWith(
+      expect.stringContaining('[ProviderUsagePoll] anthropic'),
+      expect.objectContaining({ event: 'retry', reason: 'timeout' })
+    );
   });
 
   describe('with the admin key secret store', () => {
@@ -421,13 +474,15 @@ describe('providerUsagePoll handler', () => {
         'stored-anthropic-key',
         expect.any(String),
         expect.any(String),
-        undefined
+        undefined,
+        readOptions
       );
       expect(mocks.fetchOpenAIHourlyUsage).toHaveBeenCalledWith(
         'stored-openai-key',
         expect.any(Number),
         expect.any(Number),
-        undefined
+        undefined,
+        readOptions
       );
     });
 

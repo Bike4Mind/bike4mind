@@ -14,10 +14,11 @@ import DataLakeViewer from '../DataLakeViewer';
 import { DataLakeProposalsPanel } from '../DataLakeProposalsPanel';
 import { toEditableLake } from './toEditableLake';
 import { STATUS_LABEL } from '../LakeConfigHistorySection';
-import { LAKE_PAGE_TAB_LABELS, type LakePageTab } from './lakePageSearch';
+import { LAKE_PAGE_TAB_LABELS, type LakePageTab, type LakeSettingsSheetTab } from './lakePageSearch';
 import { useLakeProposalsPanelProps } from './useLakeProposalsPanelProps';
 import { useLakeResearchData } from './useLakeResearchData';
 import LakeFeed from './LakeFeed';
+import LakeResearchRunningBanner from './LakeResearchRunningBanner';
 import LakeSettingsSheet from './LakeSettingsSheet';
 
 // An sx display beats the UA [hidden] rule, so the inactive panel must restate display: none.
@@ -35,10 +36,16 @@ export default function LakePage({
   lakeId,
   tab,
   onTabChange,
+  settings,
+  onSettingsClose,
 }: {
   lakeId: string;
   tab?: LakePageTab;
   onTabChange: (tab: LakePageTab) => void;
+  /** The settings sheet's deep link: open on this tab. */
+  settings?: LakeSettingsSheetTab;
+  /** Clears the deep link when the sheet closes. */
+  onSettingsClose?: () => void;
 }) {
   const {
     isLoading: settingsLoading,
@@ -82,6 +89,7 @@ export default function LakePage({
     lakeId: lake?.id ?? null,
     canManage,
     active: requestedTab === 'decisions',
+    runsActive: true,
   });
   const { proposals, panelProps } = useLakeProposalsPanelProps({
     lakeId: lake?.id ?? null,
@@ -170,12 +178,17 @@ export default function LakePage({
         </Stack>
       </Box>
 
+      {canManage && <LakeResearchRunningBanner runs={research.researchRuns.data} />}
+
       <Tabs
         value={activeTab}
         onChange={(_e, value) => onTabChange(value as LakePageTab)}
         sx={{ flex: 1, minHeight: 0, background: 'transparent' }}
       >
-        <TabList data-testid="lake-page-tablist" sx={{ px: { xs: 1, sm: 2 }, overflowX: 'auto', flexWrap: 'nowrap' }}>
+        <TabList
+          data-testid="lake-page-tablist"
+          sx={{ px: { xs: 1, sm: 2 }, overflowX: 'auto', flexWrap: 'nowrap', flexShrink: 0 }}
+        >
           {showDecisions && (
             <Tab value="decisions" data-testid="lake-page-tab-decisions">
               {proposals.data?.length
@@ -195,7 +208,12 @@ export default function LakePage({
         {/* Kept mounted, as in the settings modal: a skipped card holds its decline for a few
             seconds, and an unmount would send it early. */}
         {showDecisions && (
-          <TabPanel value="decisions" keepMounted sx={{ px: { xs: 2, sm: 3 }, overflow: 'auto' }}>
+          <TabPanel
+            value="decisions"
+            keepMounted
+            data-testid="lake-page-panel-decisions"
+            sx={{ px: { xs: 2, sm: 3 }, flex: 1, minHeight: 0, overflow: 'auto' }}
+          >
             <DataLakeProposalsPanel key={lake.id} {...panelProps} />
           </TabPanel>
         )}
@@ -218,13 +236,18 @@ export default function LakePage({
             tagPrefix={lake.fileTagPrefix}
             origin={lake.origin}
             canManage={canManage}
+            showHeader={false}
           />
         </TabPanel>
       </Tabs>
 
       <LakeSettingsSheet
-        lake={settingsOpen ? editableLake : null}
-        onClose={() => setSettingsOpen(false)}
+        lake={canManage && (settingsOpen || settings) ? editableLake : null}
+        initialTab={settings ?? 'settings'}
+        onClose={() => {
+          setSettingsOpen(false);
+          onSettingsClose?.();
+        }}
         onReviewProposals={showDecisions ? () => onTabChange('decisions') : undefined}
       />
     </Box>

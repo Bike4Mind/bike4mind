@@ -79,6 +79,12 @@ export type ErasureAction =
   | { action: 'retain'; reason: string; retention: RetentionPeriod; alsoRedact?: readonly string[] };
 
 /**
+ * How a policy period's `from` maps onto the record's date field: the date itself, or the end of the
+ * financial year that contains it.
+ */
+export type RetentionCountsFrom = 'recordDate' | 'financialYearEnd';
+
+/**
  * How long a retained record outlives the erasure request. `registry/retention.ts` holds the shared
  * periods, so a policy change is one edit.
  */
@@ -89,10 +95,11 @@ export type RetentionPeriod =
    */
   | { expiresBy: 'ttlIndex'; field: string; days: number }
   /**
-   * A policy period counted from `from`. Nothing deletes these records on a timer yet, so erasure
-   * lists them with the period rather than claiming they expire.
+   * A policy period counted from `from`. `retentionEnforcement.ts` anonymizes an erased person's
+   * reference once the period has ended. It needs `countsFrom` and a date field for the model in
+   * `RETENTION_ANCHOR_FIELDS`; without both, the reference is reported as unresolved and kept.
    */
-  | { expiresBy: 'policy'; years: number; from: string }
+  | { expiresBy: 'policy'; years: number; from: string; countsFrom?: RetentionCountsFrom }
   /** Kept while a condition holds rather than for a fixed time (a suppression entry, while the objection stands). */
   | { expiresBy: 'condition'; until: string };
 
@@ -113,10 +120,11 @@ export function isNonNullCondition(value: unknown): value is NonNullCondition {
 export type UserReference = ErasureAction & {
   path: string;
   /**
-   * `email` is compared case-insensitively with the user's current email only: User does not
-   * lowercase on write and keeps no previous addresses, so a later change of address is not matched.
-   * The export queries the address as given and lowercased (to stay on the index), so a stored copy
-   * in some other mixed case is not found.
+   * `email` is compared, trimmed and lowercased (`normaliseEmail`), with every address of the subject
+   * (`DataSubject.emails`): an account's current and previous addresses (`User.previousEmails`) and any
+   * the request names. A person without an account is matched by email alone, and their `userId`
+   * references are skipped. The query sends each address as written, trimmed and normalised (to stay
+   * on the index), so a stored copy in some other mixed case is not found.
    */
   matchBy: 'userId' | 'email';
   /**

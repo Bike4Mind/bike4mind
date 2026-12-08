@@ -38,6 +38,11 @@ apps/client/pages/api/v1/docs.ts                        # Public Scalar API-refe
 apps/client/pages/api/v1/__tests__/docs.test.ts         # Test file for the handler above (script greps by path, not export)
 apps/client/pages/api/agent-quest/manifest.ts           # Public agent-quest manifest; raw handler (no baseApi/DB) so it can't 5xx on a Mongo outage; a constant document, no user data
 apps/client/pages/api/agent-quest/__tests__/manifest.test.ts # Test file for the handler above (script greps by path, not export)
+apps/client/pages/api/status/[file].ts                  # Public status snapshot and feeds; raw handler so it can serve its last copy on a Mongo outage; stored public projection only, no user data
+apps/client/pages/api/status/__tests__/file.test.ts     # Test file for the handler above (script greps by path, not export)
+apps/client/pages/api/status/__tests__/readOnly.test.ts # Test file for the handler above (script greps by path, not export)
+apps/client/pages/api/status/__tests__/harness.ts       # Test helper for the handler above (script greps by path, not export)
+apps/client/pages/api/status/ecosystem/[...path].ts     # Public ecosystem status files; same raw handler as status/[file].ts, stored public projection only, no user data
 
 # Slack — authenticated via HMAC-SHA256 signature (Slack signing secret)
 apps/client/pages/api/admin/users/[userId]/notes.ts # adminApi wraps baseApi with JWT-only auth and method-specific admin permissions

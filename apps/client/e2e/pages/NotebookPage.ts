@@ -17,6 +17,8 @@ export class NotebookPage extends BasePage {
 
   async renameSession(name: string) {
     await this.openSessionMenu();
+    // Rename sits in a submenu: its row opens the panel holding "Edit name".
+    await this.page.locator('[data-testid="sidenav-item-menuitem-rename-trigger"]:visible').first().click();
     await this.page.getByTestId('sidenav-item-menuitem-rename').first().click();
     const renameContainer = this.page.getByTestId('sidenav-item-rename-input');
     const input = renameContainer.getByRole('textbox');

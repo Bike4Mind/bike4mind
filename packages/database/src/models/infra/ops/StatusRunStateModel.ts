@@ -29,6 +29,8 @@ export interface IStatusRunStateDoc {
   /** Admin-only notes from the last probe run and the last publish; replaced each run and capped, newest kept. */
   probeWarnings?: string[];
   publishWarnings?: string[];
+  /** Product-summary deletions retained until every configured publisher acknowledges them. */
+  pendingEcosystemDeleteKeys?: string[];
   dirtyDays: string[];
   breakglassAppliedSeq: number;
   externalIgnoredUntil?: Date;
@@ -70,6 +72,7 @@ const StatusRunStateSchema = new Schema<IStatusRunStateDoc, IStatusRunStateModel
     lastError: { type: String },
     probeWarnings: { type: [String], default: undefined },
     publishWarnings: { type: [String], default: undefined },
+    pendingEcosystemDeleteKeys: { type: [String], default: undefined },
     dirtyDays: { type: [String] },
     breakglassAppliedSeq: { type: Number },
     externalIgnoredUntil: { type: Date },

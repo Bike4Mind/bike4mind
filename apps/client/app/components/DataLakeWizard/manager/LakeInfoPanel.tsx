@@ -398,12 +398,6 @@ export function LakeInfoPanel({
           {lake.name}
         </Typography>
         <FinishSourceConnectBanner lake={lake} fileCount={fileCount} />
-        {/* Same gate and test id as SelectedLakeHeader, so both surfaces expose the same source controls. */}
-        {canConnectLakeConnector(lake) && (
-          <Box data-testid="datalake-selected-lake-source" sx={{ mb: 1 }}>
-            <LakeSourceConnectActions key={lake.id} lake={lake} />
-          </Box>
-        )}
         <Box
           data-testid={`datalake-lakeinfo-actions-${lake.id}`}
           sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', gap: 1, mb: 1 }}
@@ -606,6 +600,12 @@ export function LakeInfoPanel({
             </ModalDialog>
           </Modal>
         </Box>
+        {/* Same gate and test id as SelectedLakeHeader, so both surfaces expose the same source controls. */}
+        {canConnectLakeConnector(lake) && (
+          <Box data-testid="datalake-selected-lake-source" sx={{ mb: 1 }}>
+            <LakeSourceConnectActions key={lake.id} lake={lake} />
+          </Box>
+        )}
         {lake.accessReason === 'followed' && (
           <Typography
             level="body-sm"

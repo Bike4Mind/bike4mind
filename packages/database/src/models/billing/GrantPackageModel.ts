@@ -4,6 +4,7 @@ import {
   grantPackageDay,
   isGrantPackageExpired,
   type CreateGrantPackageInput,
+  type GrantPackageHeadroom,
   type GrantPackageReservation,
   type PaginatedResponse,
   type UpdateGrantPackageInput,
@@ -28,6 +29,8 @@ const GrantPackageSchema = new Schema<IGrantPackage>(
     expiresAt: { type: Date, default: null },
     createdBy: { type: String, required: true },
     reason: { type: String, default: null },
+    landingPath: { type: String, default: null },
+    inviterDefaultPendingCap: { type: Number, default: null, min: 1 },
     legacy: { type: Boolean, default: false },
   },
   { timestamps: true }
@@ -200,6 +203,21 @@ export class GrantPackageRepository implements IGrantPackageRepository {
       return { outcome: 'already', release: async () => {} };
     }
     return { outcome: 'reserved', release: () => this.releaseRedemption(packageId, userId) };
+  }
+
+  /** Whether the next redemption would clear the caps, judged like reserveRedemption but without writing. */
+  async getHeadroom(packageId: string, now: Date = new Date()): Promise<GrantPackageHeadroom> {
+    if (!Types.ObjectId.isValid(packageId)) return { open: false, reason: 'missing' };
+    const pkg = await GrantPackage.findById(packageId).lean();
+    if (!pkg) return { open: false, reason: 'missing' };
+    if (!pkg.active) return { open: false, reason: 'inactive' };
+    if (isGrantPackageExpired(pkg, now)) return { open: false, reason: 'expired' };
+    if (pkg.totalCap != null && pkg.redeemedTotal >= pkg.totalCap) return { open: false, reason: 'total_cap' };
+    if (pkg.dailyCap != null) {
+      const today = await GrantPackageDayCount.findOne({ packageId, day: grantPackageDay(now) }).lean();
+      if ((today?.count ?? 0) >= pkg.dailyCap) return { open: false, reason: 'daily_cap' };
+    }
+    return { open: true };
   }
 
   async releaseRedemption(packageId: string, userId: string): Promise<void> {

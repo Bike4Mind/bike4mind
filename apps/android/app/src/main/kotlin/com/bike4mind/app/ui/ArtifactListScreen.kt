@@ -127,7 +127,7 @@ internal fun ArtifactListContent(
                 tag = "artifacts-empty",
             )
             else -> PullToRefreshBox(isRefreshing = state.loading, onRefresh = onRefresh, modifier = Modifier.fillMaxSize()) {
-                LazyColumn(state = listState, modifier = Modifier.fillMaxSize().testTag("artifacts-list")) {
+                LazyColumn(state = listState, modifier = Modifier.fillMaxSize().readableWidth().testTag("artifacts-list")) {
                     items(state.items, key = { it.id }) { artifact ->
                         ArtifactRow(artifact, onClick = { onOpen(artifact.id) })
                         HorizontalDivider()

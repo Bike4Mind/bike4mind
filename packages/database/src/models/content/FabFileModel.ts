@@ -2826,7 +2826,7 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
    * redelivery was killed the same way until the message reached the DLQ.
    *
    * So the liveness filter, the ordering and the bound all run in the DATABASE, and the projection is
-   * an inclusion list of exactly the three fields the producer reads: the id to fetch chunks by and to
+   * an inclusion list of lightweight identity and readiness fields: the id to fetch chunks by and to
    * persist as its continuation cursor, the file name as the extractor's doc title, and the tag names
    * that decide the evidence tier. The document text comes separately from `fabFileChunkRepository`, so
    * none of the heavy fields are wanted here at all.
@@ -2844,7 +2844,9 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
   async findLakeMemoryExtractionMembers(
     scope: DataLakeMembershipScope,
     options: { after?: string | null; limit: number }
-  ): Promise<Array<{ fabFileId: string; fileName?: string; tags: { name: string }[] }>> {
+  ): Promise<
+    Array<{ fabFileId: string; fileName?: string; tags: { name: string }[]; chunkCount?: number; isChunking?: boolean }>
+  > {
     const after = options.after && mongoose.Types.ObjectId.isValid(options.after) ? convertId(options.after) : null;
     return this.fabFileModel.aggregate([
       {
@@ -2864,6 +2866,8 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
           _id: 0,
           fabFileId: { $toString: '$_id' },
           fileName: 1,
+          chunkCount: 1,
+          isChunking: 1,
           // Only the tag NAME, as in findLakeConvergenceMembers: a lake member can carry many tags and
           // the tier decision reads nothing else off them.
           tags: { $map: { input: { $ifNull: ['$tags', []] }, as: 't', in: { name: '$$t.name' } } },

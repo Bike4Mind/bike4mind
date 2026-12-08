@@ -140,9 +140,10 @@ describe('registerUser', () => {
     mockAdapters.db.adminSettings.findBySettingName.mockImplementation(async (name: string) =>
       name === 'allowOpenRegistration' ? { settingValue: { not: 'a flag' } } : null
     );
-    await expect(registerUser({ ...baseParams, inviteCode: undefined }, mockAdapters)).rejects.toThrow(
-      'An invite code is required to register'
-    );
+    await expect(registerUser({ ...baseParams, inviteCode: undefined }, mockAdapters)).rejects.toMatchObject({
+      message: 'An invite code is required to register',
+      additionalInfo: { field: 'inviteCode' },
+    });
   });
 
   it('keeps the invite allocation when no subscriber matches the invite email', async () => {
@@ -261,6 +262,24 @@ describe('registerUser', () => {
       expect(grantPackages.isInboxClaimed).toHaveBeenCalledWith('test@example.com');
     });
 
+    it('stamps the package landing as the one-time first landing', async () => {
+      grantPackages.findById.mockResolvedValue({ ...pkg, landingPath: '/from/package' });
+      await registerUser(baseParams, mockAdapters);
+      expect(mockAdapters.db.users.create.mock.calls[0][0].firstLandingPath).toBe('/from/package');
+    });
+
+    it('lets the invite landing win over the package landing', async () => {
+      grantPackages.findById.mockResolvedValue({ ...pkg, landingPath: '/from/package' });
+      mockInvite.landingPath = '/from/invite';
+      await registerUser(baseParams, mockAdapters);
+      expect(mockAdapters.db.users.create.mock.calls[0][0].firstLandingPath).toBe('/from/invite');
+    });
+
+    it('stamps no landing when neither the invite nor the package sets one', async () => {
+      await registerUser(baseParams, mockAdapters);
+      expect(mockAdapters.db.users.create.mock.calls[0][0]).not.toHaveProperty('firstLandingPath');
+    });
+
     it('stores a 0-credit package amount instead of leaving it to the default grant', async () => {
       grantPackages.findById.mockResolvedValue({ ...pkg, credits: 0 });
       await registerUser(baseParams, mockAdapters);
@@ -295,7 +314,9 @@ describe('registerUser', () => {
       ['daily_cap', 'This invite code has reached its signup limit for today, please try again tomorrow'],
     ])('refuses the signup naming the %s cap and leaves the invite unused', async (reason, message) => {
       grantPackages.reserveRedemption.mockResolvedValue({ outcome: 'refused', reason });
-      await expect(registerUser(baseParams, mockAdapters)).rejects.toThrow(new BadRequestError(message));
+      await expect(registerUser(baseParams, mockAdapters)).rejects.toThrow(
+        new BadRequestError(message, { field: 'inviteCode' })
+      );
       expect(mockAdapters.db.registrationInvites.update).not.toHaveBeenCalled();
       const [[claimedId, claimedAt]] = mockAdapters.db.registrationInvites.claimUnused.mock.calls;
       expect(mockAdapters.db.registrationInvites.releaseClaim).toHaveBeenCalledWith(
@@ -307,9 +328,10 @@ describe('registerUser', () => {
 
     it('refuses an alias of an inbox that already took a signup grant before creating the account', async () => {
       grantPackages.isInboxClaimed.mockResolvedValue(true);
-      await expect(registerUser({ ...baseParams, email: 'Te.St+x@gmail.com' }, mockAdapters)).rejects.toThrow(
-        'This inbox has already received a signup grant'
-      );
+      const refusal = registerUser({ ...baseParams, email: 'Te.St+x@gmail.com' }, mockAdapters);
+      await expect(refusal).rejects.toThrow('This inbox has already received a signup grant');
+      // About the email, not the code, so the register form must not pin it on the invite field.
+      await expect(refusal).rejects.toMatchObject({ additionalInfo: undefined });
       expect(grantPackages.isInboxClaimed).toHaveBeenCalledWith('test@gmail.com');
       expect(mockAdapters.db.users.create).not.toHaveBeenCalled();
     });
@@ -338,7 +360,9 @@ describe('registerUser', () => {
 
     it('rejects an invite whose package was deactivated', async () => {
       grantPackages.findById.mockResolvedValue({ ...pkg, active: false });
-      await expect(registerUser(baseParams, mockAdapters)).rejects.toThrow('This invite code is no longer active');
+      await expect(registerUser(baseParams, mockAdapters)).rejects.toThrow(
+        new BadRequestError('This invite code is no longer active', { field: 'inviteCode' })
+      );
     });
 
     it('ignores a package id on a referral invite', async () => {

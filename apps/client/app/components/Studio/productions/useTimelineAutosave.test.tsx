@@ -57,15 +57,16 @@ const unprocessable = () =>
 const stored = { ...defaultStudioTimeline('blank'), tracks: [] };
 const withCaption = (text: string) => addCaptionClip(stored, text).timeline;
 
-const renderAutosave = () => {
+const renderAutosave = (paused = false) => {
   const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
   );
-  return renderHook(({ draft }: { draft: StudioTimeline }) => useTimelineAutosave(ID, draft, stored, CONTEXT), {
-    wrapper,
-    initialProps: { draft: stored },
-  });
+  return renderHook(
+    ({ draft, isPaused }: { draft: StudioTimeline; isPaused: boolean }) =>
+      useTimelineAutosave(ID, draft, stored, CONTEXT, isPaused),
+    { wrapper, initialProps: { draft: stored, isPaused: paused } }
+  );
 };
 
 const sentTexts = () =>
@@ -93,7 +94,7 @@ describe('useTimelineAutosave', () => {
     const { result, rerender } = renderAutosave();
     expect(result.current.status.kind).toBe('saved');
 
-    rerender({ draft: withCaption('One') });
+    rerender({ draft: withCaption('One'), isPaused: false });
     expect(result.current.status.kind).toBe('pending');
     await advance(400);
     expect(h.patch).not.toHaveBeenCalled();
@@ -112,10 +113,10 @@ describe('useTimelineAutosave', () => {
     );
     const { result, rerender } = renderAutosave();
 
-    rerender({ draft: withCaption('One') });
+    rerender({ draft: withCaption('One'), isPaused: false });
     await advance(SAVE_DEBOUNCE_MS);
     expect(h.patch).toHaveBeenCalledTimes(1);
-    rerender({ draft: withCaption('Two') });
+    rerender({ draft: withCaption('Two'), isPaused: false });
     await advance(1_200);
     expect(h.patch).toHaveBeenCalledTimes(1);
 
@@ -132,7 +133,7 @@ describe('useTimelineAutosave', () => {
       savedResponse(body.timeline)
     );
     const { rerender, unmount } = renderAutosave();
-    rerender({ draft: withCaption('Leaving') });
+    rerender({ draft: withCaption('Leaving'), isPaused: false });
     unmount();
     await advance(50);
     expect(h.patch).toHaveBeenCalledTimes(1);
@@ -142,7 +143,7 @@ describe('useTimelineAutosave', () => {
   it('shows the server issues of a rejected save and does not retry the same draft', async () => {
     h.patch.mockRejectedValue(unprocessable());
     const { result, rerender } = renderAutosave();
-    rerender({ draft: withCaption('One') });
+    rerender({ draft: withCaption('One'), isPaused: false });
 
     await advance(SAVE_DEBOUNCE_MS + 50);
     expect(result.current.status.kind).toBe('error');
@@ -160,7 +161,7 @@ describe('useTimelineAutosave', () => {
       savedResponse(body.timeline)
     );
     const { result, rerender, unmount } = renderAutosave();
-    rerender({ draft: withCaption('Flaky') });
+    rerender({ draft: withCaption('Flaky'), isPaused: false });
     await advance(SAVE_DEBOUNCE_MS + 50);
     expect(result.current.status.kind).toBe('error');
     expect(result.current.blocksNavigation).toBe(false);
@@ -174,7 +175,7 @@ describe('useTimelineAutosave', () => {
   it('blocks navigation, and does not resend on unmount, after the server rejects a draft', async () => {
     h.patch.mockRejectedValue(unprocessable());
     const { result, rerender, unmount } = renderAutosave();
-    rerender({ draft: withCaption('Rejected') });
+    rerender({ draft: withCaption('Rejected'), isPaused: false });
     await advance(SAVE_DEBOUNCE_MS + 50);
     expect(result.current.status.kind).toBe('error');
     expect(result.current.blocksNavigation).toBe(true);
@@ -191,11 +192,40 @@ describe('useTimelineAutosave', () => {
     track.clips[1] = { ...track.clips[1], startMs: 1_000 };
     const { result, rerender, unmount } = renderAutosave();
 
-    rerender({ draft: overlapping });
+    rerender({ draft: overlapping, isPaused: false });
     expect(result.current.status.kind).toBe('invalid');
     expect(result.current.blocksNavigation).toBe(true);
     unmount();
     await advance(1_000);
+    expect(h.patch).not.toHaveBeenCalled();
+  });
+
+  it('sends nothing while paused, not even on unmount, so a draft cannot overwrite an agent run', async () => {
+    h.patch.mockImplementation(async (_url: string, body: { timeline: StudioTimeline }) =>
+      savedResponse(body.timeline)
+    );
+    const { result, rerender, unmount } = renderAutosave();
+    rerender({ draft: withCaption('Mine'), isPaused: true });
+    await advance(SAVE_DEBOUNCE_MS * 3);
+    expect(h.patch).not.toHaveBeenCalled();
+    expect(result.current.blocksNavigation).toBe(false);
+
+    unmount();
+    await advance(200);
+    expect(h.patch).not.toHaveBeenCalled();
+  });
+
+  it('drops a pending edit when paused inside the pause', async () => {
+    h.patch.mockImplementation(async (_url: string, body: { timeline: StudioTimeline }) =>
+      savedResponse(body.timeline)
+    );
+    const { rerender, unmount } = renderAutosave();
+    rerender({ draft: withCaption('Mine'), isPaused: false });
+    await advance(SAVE_DEBOUNCE_MS - 100);
+    rerender({ draft: withCaption('Mine'), isPaused: true });
+    await advance(SAVE_DEBOUNCE_MS);
+    unmount();
+    await advance(200);
     expect(h.patch).not.toHaveBeenCalled();
   });
 });

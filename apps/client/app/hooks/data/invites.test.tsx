@@ -139,3 +139,17 @@ describe('useAcceptDocument (Space invite)', () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['spaces'] });
   });
 });
+
+describe('useAcceptDocument (Session invite)', () => {
+  it('refreshes the shared notebooks list', async () => {
+    vi.mocked(acceptDocument).mockResolvedValueOnce({ type: InviteType.Session, documentId: 's1' } as never);
+    const queryClient = new QueryClient();
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(() => useAcceptDocument({ onSettled: () => {} }), { wrapper });
+    await result.current.mutateAsync('invite-1');
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['sessions', 'shared'] });
+  });
+});

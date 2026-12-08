@@ -67,6 +67,7 @@ import { registerDriveLakeResyncPoll } from './driveLakeResyncPoll';
 import { registerStorageReconciliation } from './storageReconciliation';
 import { registerGitHubLakeReconcile } from './githubLakeReconcile';
 import { registerLakeConnectorOrphanReap } from './lakeConnectorOrphanReap';
+import { registerLakePlaceholderSweep } from './lakePlaceholderSweep';
 import { dispatchSelfHostEvent } from './eventDispatch';
 import { runChunkRescueSweep, runStrandedVectorizeRescue } from '@workers/s3/chunkRescueSweep';
 import { runModerationRescueSweep } from '@workers/s3/moderationRescueSweep';
@@ -158,6 +159,7 @@ async function main() {
   registerStorageReconciliation(worker);
   registerGitHubLakeReconcile(worker);
   registerLakeConnectorOrphanReap(worker);
+  registerLakePlaceholderSweep(worker);
   registerTelemetryCleanup(worker);
   registerSignupIpRetention(worker);
   registerApiKeyBaselineCalculation(worker);

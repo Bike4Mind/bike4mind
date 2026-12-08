@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/resource",
-  "version": "3.7.1",
+  "version": "3.7.2",
   "publishConfig": {
     "access": "restricted"
   },
@@ -35,6 +35,6 @@
   },
   "devDependencies": {
     "tsdown": "^0.22.3",
-    "typescript": "^5.9.3"
+    "typescript": "^6.0.3"
   }
 }

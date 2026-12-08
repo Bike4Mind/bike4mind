@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/workers",
-  "version": "0.0.36",
+  "version": "0.0.37",
   "private": true,
   "scripts": {
     "typecheck:tsc": "NODE_OPTIONS='--max-old-space-size=8192' tsc --noEmit",
@@ -51,7 +51,7 @@
     "mailparser": "^3.12.4",
     "mime-types": "^3.0.2",
     "mongodb": "^6.20.0",
-    "mongoose": "^8.24.7",
+    "mongoose": "^8.24.10",
     "playwright-core": "1.64.0",
     "pyodide": "0.25.1",
     "sharp": "^0.35.5",
@@ -73,7 +73,7 @@
     "@types/yauzl": "^3.4.0",
     "mongodb-memory-server": "^11.3.0",
     "tsx": "^4.23.0",
-    "typescript": "^5.9.3",
+    "typescript": "^6.0.3",
     "vitest": "^4.1.12",
     "yauzl": "^3.4.0"
   }

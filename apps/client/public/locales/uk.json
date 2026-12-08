@@ -447,9 +447,14 @@
     "pending": "В очікуванні"
   },
   "notebooks": {
-    "view_info": "View Notebook Information",
+    "view_info": "Інформація",
     "clone": "Clone Notebook",
-    "download": "Download Notebook",
+    "edit_name": "Змінити назву",
+    "export": "Експорт",
+    "export_plain_text": "Звичайний текст (.txt)",
+    "clone_to": "Клонувати в",
+    "move_to": "Перемістити в",
+    "ai_tools": "Інструменти ШІ",
     "summarize": "Summarise Notebook",
     "delete": "Delete Notebook",
     "delete_confirm": "Are you sure you want to permanently delete \"{{ name }}\"? This action cannot be undone.",

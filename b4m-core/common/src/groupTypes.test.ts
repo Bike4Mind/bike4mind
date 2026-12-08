@@ -28,7 +28,7 @@ describe('group type catalog', () => {
   });
 
   it('reports unknown keys for defense-in-depth validation', () => {
-    expect(unknownGroupTypeKeys(['sales', 'bogus', 'customer'])).toEqual(['bogus']);
+    expect(unknownGroupTypeKeys(['sales', 'bogus', 'customer'])).toEqual(['bogus', 'customer']);
     expect(unknownGroupTypeKeys(['sales'])).toEqual([]);
   });
 });

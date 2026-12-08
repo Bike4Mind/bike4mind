@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LocalTextStyle
@@ -87,9 +88,12 @@ internal fun LiveRegionText(
     )
 }
 
+/** Centres [content], no wider than [CONTENT_MAX_WIDTH], so a notice or a loading line reads as a column on wide screens. */
 @Composable
 internal fun Centered(tag: String, content: @Composable () -> Unit) {
-    Box(modifier = Modifier.fillMaxSize().testTag(tag), contentAlignment = Alignment.Center) { content() }
+    Box(modifier = Modifier.fillMaxSize().testTag(tag), contentAlignment = Alignment.Center) {
+        Box(modifier = Modifier.widthIn(max = CONTENT_MAX_WIDTH), contentAlignment = Alignment.Center) { content() }
+    }
 }
 
 /**

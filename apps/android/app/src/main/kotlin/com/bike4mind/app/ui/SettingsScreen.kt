@@ -102,7 +102,7 @@ fun SettingsScreen(graph: AppGraph, onBack: () -> Unit, onDeleteAccount: () -> U
             )
         },
     ) { padding ->
-        LazyColumn(modifier = Modifier.fillMaxSize().padding(padding).testTag("settings-list")) {
+        LazyColumn(modifier = Modifier.fillMaxSize().padding(padding).readableWidth().testTag("settings-list")) {
             item {
                 ProfileHeader(
                     name = state.profile?.displayName,

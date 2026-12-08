@@ -251,7 +251,7 @@ private fun BriefContent(
 @Composable
 private fun Ready(brief: Brief, error: String?, onOpenSession: (String) -> Unit, followUps: FollowUpActions) {
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Spacing.m).testTag("brief-content"),
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).readableWidth().padding(Spacing.m).testTag("brief-content"),
         verticalArrangement = Arrangement.spacedBy(Spacing.l),
     ) {
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }

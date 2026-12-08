@@ -2,8 +2,10 @@ import type {
   ActiveContextNotice,
   AddAttachmentsResult,
   ChatApprovalAnswer,
+  BackgroundProcessInfo,
   ChatImageRef,
   ChatModelCatalog,
+  ChatMoveToBackgroundResult,
   ChatQueuedMessage,
   ChatSession,
   ChatSessionSummary,
@@ -15,6 +17,8 @@ import type {
 } from '@shared/chat';
 import type { PlacedCodeSessionRequest, PlacedCodeSessionResult } from '@shared/ipc';
 import type { TaskDecisionAnswer, UserTaskAction } from '@shared/orchestration';
+import type { LocalHistoryResult, LocalHistoryState } from '@shared/history';
+import { LOCAL_HOST_ID } from '@shared/hostBridge';
 import type { NewSessionDefaults } from '@shared/sessionDefaults';
 import type { SessionTreeDeletion } from '@shared/worktreeRemoval';
 import type { SkillsScope, SkillsState } from '@shared/skills';
@@ -265,6 +269,29 @@ export function createHostChat(client: HostClient, local: () => LocalDesktop) {
       return client.request(hostForSession(sessionId), 'attachment/fromPath', { sessionId, path });
     },
 
+    /**
+     * Background commands of a session, running and recently finished, on the host it lives on. A
+     * window reload loses the live tail but not the processes, so the panel asks on mount.
+     */
+    async listBackgroundProcesses(sessionId: string): Promise<BackgroundProcessInfo[]> {
+      const { processes } = await client.request(hostForSession(sessionId), 'background/list', { sessionId });
+      return processes;
+    },
+
+    /** The newest output of one background process, for the panel after a reload. */
+    async readBackgroundOutput(sessionId: string, processId: string): Promise<string> {
+      const { text } = await client.request(hostForSession(sessionId), 'background/read', { sessionId, processId });
+      return text;
+    },
+
+    /**
+     * Moves a command still running in the foreground to the background, by the tool call waiting
+     * on it. A refusal is a result rather than a rejection; see ChatMoveToBackgroundResult.
+     */
+    moveCommandToBackground(sessionId: string, callId: string): Promise<ChatMoveToBackgroundResult> {
+      return client.request(hostForSession(sessionId), 'background/moveToBackground', { sessionId, callId });
+    },
+
     async stopBackgroundProcess(sessionId: string, processId: string): Promise<void> {
       await client.request(hostForSession(sessionId), 'background/stop', { sessionId, processId });
     },
@@ -350,6 +377,35 @@ export function createHostChat(client: HostClient, local: () => LocalDesktop) {
         trusted,
         expectedProjectDirectory,
       });
+      return state;
+    },
+
+    /** Makes the folder `name` inside `parent` on the host; resolves to its path. See fs/createDirectory. */
+    createFolder(hostId: string, parent: string, name: string): Promise<{ path: string }> {
+      return client.request(hostId, 'fs/createDirectory', { parent, name });
+    },
+
+    /**
+     * Opts a session in or out of local search history, on the host it lives on. Null when nothing
+     * was applied: the session is gone, or a newer change to it superseded this one.
+     */
+    async setSessionHistory(sessionId: string, enabled: boolean): Promise<ChatSessionSummary | null> {
+      const { summary } = await client.request(hostForSession(sessionId), 'history/setForSession', {
+        sessionId,
+        enabled,
+      });
+      return summary;
+    },
+
+    /** The sidebar's search of what this computer kept searchable; see `history/search`. */
+    async searchHistory(query: string): Promise<LocalHistoryResult[]> {
+      const { results } = await client.request(LOCAL_HOST_ID, 'history/search', { query });
+      return results;
+    },
+
+    /** Forgets this computer's search history; the sessions themselves are untouched. */
+    async clearHistory(): Promise<LocalHistoryState> {
+      const { state } = await client.request(LOCAL_HOST_ID, 'history/clear');
       return state;
     },
 
