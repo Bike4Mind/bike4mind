@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AGENT_WAKES_PAUSED_NOTICE, type AgentWakeLedger, MAX_AGENT_WAKES_PER_PARENT } from './agentWake';
 import { ChatService } from './ChatService';
 import { MessageQueue } from './MessageQueue';
+import { SessionActivity } from './SessionActivity';
 import { SessionStore } from './SessionStore';
 import type { AccessStore } from './tools/AccessStore';
 import type { CompletionMessage } from './completions';
@@ -38,6 +39,7 @@ describe('ChatService waking an Orchestrate parent', () => {
   let post: ReturnType<typeof vi.fn>;
   let streams: PassThrough[];
   let project: string;
+  let build: (extra?: Partial<ConstructorParameters<typeof ChatService>[0]>) => ChatService;
 
   beforeEach(async () => {
     project = await realpath(await mkdtemp(join(tmpdir(), 'b4m-wake-')));
@@ -53,20 +55,23 @@ describe('ChatService waking an Orchestrate parent', () => {
       return Promise.resolve({ data: stream, status: 200 });
     });
     post = boundPost;
-    service = new ChatService({
-      store,
-      queue: new MessageQueue(() => {}),
-      access: { list: async () => [] } as unknown as AccessStore,
-      logger: { debug: vi.fn(), warn: vi.fn() },
-      getApiClient: () =>
-        ({
-          get: vi.fn().mockResolvedValue({}),
-          getAxiosInstance: () => ({ post: boundPost }),
-        }) as unknown as AuthenticatedApiClient,
-      getEnvironmentUrl: () => 'http://localhost:3000',
-      userInstructionsRoot,
-      emit: () => {},
-    });
+    build = (extra = {}) =>
+      new ChatService({
+        store,
+        queue: new MessageQueue(() => {}),
+        access: { list: async () => [] } as unknown as AccessStore,
+        logger: { debug: vi.fn(), warn: vi.fn() },
+        getApiClient: () =>
+          ({
+            get: vi.fn().mockResolvedValue({}),
+            getAxiosInstance: () => ({ post: boundPost }),
+          }) as unknown as AuthenticatedApiClient,
+        getEnvironmentUrl: () => 'http://localhost:3000',
+        userInstructionsRoot,
+        emit: () => {},
+        ...extra,
+      });
+    service = build();
   });
 
   afterEach(() => {
@@ -358,6 +363,402 @@ describe('ChatService waking an Orchestrate parent', () => {
     await vi.waitUntil(async () => (await reports(parent.id, 'a-0')).length === 1, WAIT);
     await settleTime();
     expect(await wakes(parent.id)).toHaveLength(0);
+  });
+
+  describe('for an agent the user closed or drove by hand', () => {
+    const archivedNotes = async (parentId: string) =>
+      (await messagesOf(parentId)).filter(
+        message => message.system && message.content.includes('archived the session')
+      );
+
+    /** A parent woken once for its one agent, `a-0`, and idle again after answering that wake. */
+    async function parentAfterFirstWake(): Promise<{ parent: ChatSessionSummary; agentId: string }> {
+      const parent = await idleParentWithAgents(1);
+      const agentId = await childId('a-0');
+      reply(await nthStreamOf('task a-0', 1), 'did a-0');
+      await vi.waitUntil(async () => (await wakes(parent.id)).length === 1, WAIT);
+      reply(await nthStreamOf('go', 3), 'Noted.');
+      await idle(parent.id);
+      return { parent, agentId };
+    }
+
+    it("wakes an idle parent with an archived note carrying the agent's last known state", async () => {
+      const pullRequestOf = vi.fn().mockResolvedValue({ url: 'https://github.com/o/r/pull/7', lastState: 'OPEN' });
+      service.dispose();
+      service = build({ pullRequestOf });
+      const { parent, agentId } = await parentAfterFirstWake();
+
+      await service.setSessionArchived(agentId, true);
+
+      const [note] = await vi.waitUntil(async () => {
+        const found = await archivedNotes(parent.id);
+        return found.length > 0 ? found : undefined;
+      }, WAIT);
+      expect(pullRequestOf).toHaveBeenCalledWith(agentId);
+      expect(note.content).toContain(`"a-0" (${agentId})`);
+      expect(note.content).toContain('pull request https://github.com/o/r/pull/7, open');
+      expect(note.content).toContain('no branch of its own');
+      expect(note.content).toContain('it was not waiting on the user');
+      expect(note.display).toBe('The user archived "a-0", a session you started.');
+      const [, wake] = await vi.waitUntil(async () => {
+        const found = await wakes(parent.id);
+        return found.length === 2 ? found : undefined;
+      }, WAIT);
+      expect(wake.content).toContain('archived by the user (its last turn: done)');
+      expect(wake.automatic).toMatchObject({ kind: 'agents-settled', summary: '1 agent: 1 archived' });
+
+      reply(await nthStreamOf('go', 4), 'Moving on.');
+      await idle(parent.id);
+      await service.setSessionArchived(agentId, true);
+      await settleTime();
+      expect(await archivedNotes(parent.id)).toHaveLength(1);
+      expect(await wakes(parent.id)).toHaveLength(2);
+    });
+
+    it('tells a parent without Orchestrate, but does not wake it', async () => {
+      const { parent, agentId } = await parentAfterFirstWake();
+      await service.setSessionOrchestrate(parent.id, false);
+
+      await service.setSessionArchived(agentId, true);
+
+      await vi.waitUntil(async () => (await archivedNotes(parent.id)).length === 1, WAIT);
+      await settleTime();
+      expect(await wakes(parent.id)).toHaveLength(1);
+    });
+
+    it('does not wake a parent that is waiting on the user', async () => {
+      const activity = new SessionActivity(() => {});
+      service.dispose();
+      service = build({ activity });
+      const { parent, agentId } = await parentAfterFirstWake();
+      activity.approvalRequested(parent.id);
+
+      await service.setSessionArchived(agentId, true);
+
+      await vi.waitUntil(async () => (await archivedNotes(parent.id)).length === 1, WAIT);
+      await settleTime();
+      expect(await wakes(parent.id)).toHaveLength(1);
+    });
+
+    it("wakes the parent for an agent archived while its task waited on the user's decision", async () => {
+      const parent = await orchestrator();
+      const child = await store.create('test-model', {
+        origin: { parentSessionId: parent.id, depth: 1, seedPrompt: 'task stuck' },
+        workerSelection: { role: 'implementation', effectiveModel: 'test-model', source: 'override', rootRunId: 'run' },
+        workerTask: {
+          version: 1,
+          contract: {
+            version: 1,
+            outcome: 'Bounded task',
+            rationale: 'Focused scope',
+            role: 'implementation',
+            paths: [],
+            contextReferences: [],
+            ownedChanges: [],
+            coordinationConstraints: [],
+            nonGoals: [],
+            acceptanceCriteria: ['Observed result'],
+            verification: [],
+            assumptions: [],
+            escalationConditions: [],
+          },
+          automaticUpgrades: 0,
+          resolvedDecisions: [],
+          attempts: [{ id: 'attempt', model: 'test-model', startedAt: '2026-11-30', trigger: 'initial' }],
+          state: {
+            status: 'blocked',
+            reason: 'Needs a call',
+            evidence: ['Two ways to go'],
+            decision: {
+              id: 'd1',
+              askedAt: '2026-12-01',
+              question: {
+                question: 'Which way?',
+                header: 'Way',
+                options: [
+                  { label: 'Left', description: 'Go left.' },
+                  { label: 'Right', description: 'Go right.' },
+                ],
+              },
+            },
+          },
+        },
+      });
+      expect(await service.listTaskDecisions()).toHaveLength(1);
+
+      await service.setSessionArchived(child.id, true);
+
+      const [note] = await archivedNotes(parent.id);
+      expect(note.content).toContain('it was waiting on the user when archived');
+      expect(await service.listTaskDecisions()).toHaveLength(0);
+      const [wake] = await vi.waitUntil(async () => {
+        const found = await wakes(parent.id);
+        return found.length > 0 ? found : undefined;
+      }, WAIT);
+      expect(wake.automatic).toMatchObject({ kind: 'agents-settled', sessionIds: [child.id] });
+
+      const restarted = build();
+      expect(await restarted.listTaskDecisions()).toHaveLength(0);
+      restarted.dispose();
+
+      await service.setSessionArchived(child.id, false);
+      expect(await service.listTaskDecisions()).toHaveLength(1);
+    });
+
+    it('wakes the parent once for an agent archived while parked on an approval', async () => {
+      const activity = new SessionActivity(() => {});
+      service.dispose();
+      service = build({ activity });
+      const parent = await idleParentWithAgents(1);
+      const agentId = await childId('a-0');
+      const agentStream = await nthStreamOf('task a-0', 1);
+      agentStream.write(frame({ type: 'content', text: 'about to run a command' }));
+      activity.approvalRequested(agentId);
+
+      await service.setSessionArchived(agentId, true);
+
+      await vi.waitUntil(async () => (await wakes(parent.id)).length === 1, WAIT);
+      await settleTime();
+      expect(await wakes(parent.id)).toHaveLength(1);
+      expect(await archivedNotes(parent.id)).toHaveLength(1);
+    });
+
+    it('wakes the parent again for a user-typed agent turn parked on an approval when it is archived', async () => {
+      const activity = new SessionActivity(() => {});
+      service.dispose();
+      service = build({ activity });
+      const { parent, agentId } = await parentAfterFirstWake();
+      const stop = vi.spyOn(service, 'stop');
+
+      await service.send(agentId, 'also update the docs');
+      const agentStream = await nthStreamOf('task a-0', 2);
+      agentStream.write(frame({ type: 'content', text: 'about to run a command' }));
+      activity.approvalRequested(agentId);
+
+      await service.setSessionArchived(agentId, true);
+
+      expect(stop).toHaveBeenCalledWith(agentId);
+      await vi.waitUntil(async () => (await wakes(parent.id)).length === 2, WAIT);
+      await settleTime();
+      expect(await wakes(parent.id)).toHaveLength(2);
+    });
+
+    it('counts an agent archived with only a background process running toward the parent wake', async () => {
+      const running = [{ status: 'running' }];
+      service.dispose();
+      service = build({
+        background: {
+          list: () => running,
+          sessionsWithRunning: () => new Set<string>(),
+          killSession: async () => {},
+        } as unknown as ConstructorParameters<typeof ChatService>[0]['background'],
+      });
+      const { parent, agentId } = await parentAfterFirstWake();
+
+      await service.setSessionArchived(agentId, true);
+
+      await vi.waitUntil(async () => (await archivedNotes(parent.id)).length === 1, WAIT);
+      const [, wake] = await vi.waitUntil(async () => {
+        const found = await wakes(parent.id);
+        return found.length === 2 ? found : undefined;
+      }, WAIT);
+      expect(wake.content).toContain('archived by the user');
+    });
+
+    it('counts an agent archived with only a held queue toward the parent wake', async () => {
+      const queue = new MessageQueue(() => {});
+      service.dispose();
+      service = build({ queue });
+      const { parent, agentId } = await parentAfterFirstWake();
+      queue.enqueue(agentId, 'held follow-up');
+
+      await service.setSessionArchived(agentId, true);
+
+      await vi.waitUntil(async () => (await archivedNotes(parent.id)).length === 1, WAIT);
+      const [, wake] = await vi.waitUntil(async () => {
+        const found = await wakes(parent.id);
+        return found.length === 2 ? found : undefined;
+      }, WAIT);
+      expect(wake.content).toContain('archived by the user');
+    });
+
+    it('tells the parent once when the same agent is archived twice at the same time', async () => {
+      const { parent, agentId } = await parentAfterFirstWake();
+
+      await Promise.all([service.setSessionArchived(agentId, true), service.setSessionArchived(agentId, true)]);
+
+      await vi.waitUntil(async () => (await wakes(parent.id)).length === 2, WAIT);
+      await settleTime();
+      expect(await archivedNotes(parent.id)).toHaveLength(1);
+      expect(await wakes(parent.id)).toHaveLength(2);
+    });
+
+    it('reports a turn the user continued in an agent, and wakes the parent for it', async () => {
+      const { parent, agentId } = await parentAfterFirstWake();
+      await store.appendMessage(agentId, {
+        id: 'partial',
+        role: 'assistant',
+        content: 'partway',
+        createdAt: new Date().toISOString(),
+        stopReason: 'tool_turn_limit',
+      });
+
+      expect(await service.continueReply(agentId)).toMatchObject({ ok: true });
+      reply(await nthStreamOf('task a-0', 2), 'carried on');
+
+      const [, report] = await vi.waitUntil(async () => {
+        const found = await reports(parent.id, 'a-0');
+        return found.length === 2 ? found : undefined;
+      }, WAIT);
+      expect(report.content).toContain('the user took this turn in that conversation themselves');
+      expect(report.content).toContain('carried on');
+      await vi.waitUntil(async () => (await wakes(parent.id)).length === 2, WAIT);
+    });
+
+    it('leaves a plain chat parked on an approval running when it is archived', async () => {
+      const activity = new SessionActivity(() => {});
+      service.dispose();
+      service = build({ activity });
+      const created = await service.createCodeSession({ directory: project, branch: '', workspace: false });
+      if (!created.ok) throw new Error(created.error);
+      const stop = vi.spyOn(service, 'stop');
+      await service.send(created.session.id, 'plain');
+      const stream = await nthStreamOf('plain', 1);
+      stream.write(frame({ type: 'content', text: 'about to run a command' }));
+      activity.approvalRequested(created.session.id);
+
+      await service.setSessionArchived(created.session.id, true);
+
+      expect(stop).not.toHaveBeenCalled();
+    });
+
+    it('still reports an archive when reading the pull request fails', async () => {
+      const warn = vi.fn();
+      service.dispose();
+      service = build({
+        pullRequestOf: vi.fn().mockRejectedValue(new Error('monitor down')),
+        logger: { debug: vi.fn(), warn },
+      });
+      const { parent, agentId } = await parentAfterFirstWake();
+
+      await service.setSessionArchived(agentId, true);
+
+      const [note] = await vi.waitUntil(async () => {
+        const found = await archivedNotes(parent.id);
+        return found.length > 0 ? found : undefined;
+      }, WAIT);
+      expect(note.content).toContain('no pull request');
+      await vi.waitUntil(async () => (await wakes(parent.id)).length === 2, WAIT);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not read the pull request'));
+    });
+
+    it('archives the session even when the parent cannot be told', async () => {
+      const warn = vi.fn();
+      service.dispose();
+      service = build({ logger: { debug: vi.fn(), warn } });
+      const { parent, agentId } = await parentAfterFirstWake();
+      const realGet = store.get.bind(store);
+      const failing = vi.spyOn(store, 'get').mockImplementation(async id => {
+        if (id === parent.id) throw new Error('store unavailable');
+        return realGet(id);
+      });
+
+      const summary = await service.setSessionArchived(agentId, true);
+      failing.mockRestore();
+
+      expect(summary?.archived).toBe(true);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not tell the parent'));
+      expect(await archivedNotes(parent.id)).toHaveLength(0);
+    });
+
+    it('keeps the archived note when the agent then ends the turn it was archived in', async () => {
+      const parent = await orchestrator();
+      await service.send(parent.id, 'go');
+      callTools(await nthStreamOf('go', 1), spawnTools('a', 1));
+      const stillRunning = await nthStreamOf('go', 2);
+      const agentId = await childId('a-0');
+      const agentStream = await nthStreamOf('task a-0', 1);
+
+      await service.setSessionArchived(agentId, true);
+      reply(agentStream, 'did a-0');
+      await idle(agentId);
+      reply(stillRunning, 'Started it.');
+
+      await vi.waitUntil(async () => (await reports(parent.id, 'a-0')).length === 2, WAIT);
+      expect(await archivedNotes(parent.id)).toHaveLength(1);
+      const [wake] = await vi.waitUntil(async () => {
+        const found = await wakes(parent.id);
+        return found.length > 0 ? found : undefined;
+      }, WAIT);
+      expect(wake.content).toContain('archived by the user');
+      expect(await wakes(parent.id)).toHaveLength(1);
+    });
+
+    it('tells the parent of each finished agent the bulk archive put away', async () => {
+      const { parent, agentId } = await parentAfterFirstWake();
+
+      await service.archiveFinishedChildren(parent.id, [agentId], store.scopeKey());
+
+      await vi.waitUntil(async () => (await archivedNotes(parent.id)).length === 1, WAIT);
+      await vi.waitUntil(async () => (await wakes(parent.id)).length === 2, WAIT);
+    });
+
+    it('keeps the queued report of an agent archived while its busy parent had not read it', async () => {
+      const parent = await orchestrator();
+      await service.send(parent.id, 'go');
+      callTools(await nthStreamOf('go', 1), spawnTools('a', 1));
+      const stillRunning = await nthStreamOf('go', 2);
+      const agentId = await childId('a-0');
+      reply(await nthStreamOf('task a-0', 1), 'did a-0');
+      await idle(agentId);
+
+      await service.setSessionArchived(agentId, true);
+      reply(stillRunning, 'Started it.');
+
+      await vi.waitUntil(async () => (await reports(parent.id, 'a-0')).length === 2, WAIT);
+      const [wake] = await vi.waitUntil(async () => {
+        const found = await wakes(parent.id);
+        return found.length > 0 ? found : undefined;
+      }, WAIT);
+      expect(wake.content).toContain('Its last reply began: "did a-0"');
+    });
+
+    it('reports a turn the user typed in an agent, and wakes the parent for it', async () => {
+      const { parent, agentId } = await parentAfterFirstWake();
+
+      await service.send(agentId, 'also update the docs');
+      reply(await nthStreamOf('task a-0', 2), 'docs updated');
+
+      const [, report] = await vi.waitUntil(async () => {
+        const found = await reports(parent.id, 'a-0');
+        return found.length === 2 ? found : undefined;
+      }, WAIT);
+      expect(report.content).toContain('the user took this turn in that conversation themselves');
+      expect(report.content).toContain('docs updated');
+      const [, wake] = await vi.waitUntil(async () => {
+        const found = await wakes(parent.id);
+        return found.length === 2 ? found : undefined;
+      }, WAIT);
+      expect(wake.content).toContain('Its last reply began: "docs updated"');
+    });
+
+    it('does not report a user-typed agent turn while more is queued there', async () => {
+      const { parent, agentId } = await parentAfterFirstWake();
+
+      await service.send(agentId, 'first');
+      await nthStreamOf('task a-0', 2);
+      await service.send(agentId, 'second');
+      reply(await nthStreamOf('task a-0', 2), 'answered first');
+      reply(await nthStreamOf('task a-0', 3), 'answered second');
+
+      const [, report] = await vi.waitUntil(async () => {
+        const found = await reports(parent.id, 'a-0');
+        return found.length >= 2 ? found : undefined;
+      }, WAIT);
+      await settleTime();
+      expect(await reports(parent.id, 'a-0')).toHaveLength(2);
+      expect(report.content).toContain('answered second');
+    });
   });
 
   describe('for an agent the startup sweep blocked', () => {

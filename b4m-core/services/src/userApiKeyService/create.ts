@@ -277,6 +277,9 @@ const mintUserApiKey = async (
     throw new BadRequestError('exposureCeiling requires an MCP key (explicitScopeOnly)');
   }
   if (explicitScopeOnly) {
+    if (params.organizationId !== undefined || params.billingOwnerType === CreditHolderType.Organization) {
+      throw new BadRequestError('An MCP key must use personal billing');
+    }
     if (adapters.callerScopes) {
       throw new ForbiddenError('An MCP key can only be created from a signed-in session');
     }

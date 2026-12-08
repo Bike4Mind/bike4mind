@@ -23,7 +23,7 @@ export const listPublicModels = defineTool({
   title: 'List models',
   description:
     'Lists the AI models available on Bike4Mind: id, name, provider and modality (text, image, speech-to-text, ' +
-    `video). Paginated. Needs a Bike4Mind key with ai:chat or ai:generate. ${UNTRUSTED_NOTE}`,
+    `video). Paginated. Needs a Bike4Mind key with me:read, ai:chat or ai:generate. ${UNTRUSTED_NOTE}`,
   toolset: 'about',
   // Listed without a key so the tool is discoverable; a call without a suitable key returns guidance instead.
   scope: null,
@@ -34,7 +34,7 @@ export const listPublicModels = defineTool({
     const res = await ctx.transport.call('listModels', { query: { limit, cursor } });
     if (res.status === 401 || res.status === 403) {
       return fail(
-        `Listing models needs a Bike4Mind key with the ai:chat or ai:generate scope. Create one at ${ctx.baseUrl.replace(/\/+$/, '')} under Profile > API Keys and reconnect with it.`
+        `Listing models needs a Bike4Mind key with the me:read, ai:chat or ai:generate scope. Create one at ${ctx.baseUrl.replace(/\/+$/, '')} under Profile > API Keys and reconnect with it.`
       );
     }
     if (res.status === 422) return fail(CURSOR_HINT);

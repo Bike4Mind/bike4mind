@@ -1361,6 +1361,17 @@ describe('createUserApiKey - MCP key', () => {
     await expect(mint(extra).result).rejects.toThrow('cannot be org-owned');
   });
 
+  it.each([
+    { billingOwnerType: CreditHolderType.Organization, organizationId: 'org-1' },
+    { billingOwnerType: CreditHolderType.Organization },
+    { organizationId: 'org-1' },
+  ])('refuses an organization-billed MCP mint before either persistence path: %j', async extra => {
+    const { repo, result } = mint(extra);
+    await expect(result).rejects.toThrow('An MCP key must use personal billing');
+    expect(repo.createIfUnderCap).not.toHaveBeenCalled();
+    expect(repo.create).not.toHaveBeenCalled();
+  });
+
   it('refuses an oauth-exchange MCP key', async () => {
     const { result } = mint({ metadata: { createdFrom: 'oauth-exchange' } });
     await expect(result).rejects.toThrow('oauth-exchange keys are minted only');

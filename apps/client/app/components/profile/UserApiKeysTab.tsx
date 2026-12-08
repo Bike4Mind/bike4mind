@@ -336,6 +336,7 @@ function NewKeyModal({ open, onClose, onSuccess }: NewKeyModalProps) {
       ...fd,
       scopes: MCP_SCOPES.filter(scope => scopeModel.scopeValues.includes(scope)),
       explicitScopeOnly: true,
+      organizationId: undefined,
       exposureCeiling: 'private',
       // An MCP key is charged once per tool call, so it starts with higher ceilings than an ordinary key.
       rateLimit: swapRateDefaults(fd.rateLimit, MCP_API_KEY_RATE_LIMIT_DEFAULTS),
@@ -374,7 +375,7 @@ function NewKeyModal({ open, onClose, onSuccess }: NewKeyModalProps) {
         <Stack spacing={2.5} className="project-api-keys-modal-content">
           {blockedByGate && (
             <Alert color="warning" variant="soft" data-testid="api-key-gate-alert">
-              {canBillOrg && someOrgAdmitted
+              {canBillOrg && someOrgAdmitted && !mcpKey
                 ? `${eligibility?.message} You can still create a key billed to an organization you manage.`
                 : eligibility?.message}
             </Alert>
@@ -397,6 +398,7 @@ function NewKeyModal({ open, onClose, onSuccess }: NewKeyModalProps) {
               <FormLabel>Bill usage to</FormLabel>
               <Select
                 value={formData.organizationId ?? 'personal'}
+                disabled={mcpKey}
                 onChange={(_, value) =>
                   setFormData(fd => ({
                     ...fd,

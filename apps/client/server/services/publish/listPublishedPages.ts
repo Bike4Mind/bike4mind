@@ -1,3 +1,4 @@
+import { ownerBoundAgentUpdatePermission } from './ownerBoundAgentUpdatePermission';
 import { topSearchTerms } from '@bike4mind/common';
 import { PublishedArtifact } from '@bike4mind/database/models/content/PublishedArtifactModel';
 import { Project } from '@bike4mind/database/models/content/ProjectModel';
@@ -229,7 +230,13 @@ export async function listPublishedPages(input: ListPublishedPagesInput): Promis
   const rows = await Promise.all(
     ((result?.rows ?? []) as Array<Record<string, unknown>>).map(
       async ({ replyTitleBody: body, thumbnailKey, searchTerms, ...rest }) => {
-        const row = searchTerms ? { ...rest, topSearchTerms: topSearchTerms(searchTerms) } : rest;
+        const managed = { ...rest };
+        if ('agentUpdatePermission' in managed) {
+          managed.agentUpdatePermission = ownerBoundAgentUpdatePermission(rest);
+        }
+        const row: Record<string, unknown> = searchTerms
+          ? { ...managed, topSearchTerms: topSearchTerms(searchTerms) }
+          : managed;
         const titled =
           typeof body === 'string' && typeof row.title === 'string'
             ? { ...row, title: displayReplyTitle(row.title, body) || row.title }

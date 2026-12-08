@@ -20,6 +20,7 @@ const {
   innerRoute,
   mockBlockedIP,
   whatsNewStub,
+  mockCallerModels,
 } = vi.hoisted(() => ({
   mockValidate: vi.fn(),
   mockFindUser: vi.fn(),
@@ -30,6 +31,7 @@ const {
   mockHandshakeWindow: vi.fn(),
   mockRegister: vi.fn(),
   mockTransportOptions: vi.fn(),
+  mockCallerModels: vi.fn(),
   innerRoute: vi.fn(),
   mockBlockedIP: vi.fn(),
   // The real route is public; the keyed charge test makes the stub authenticate so the inner key check is visible.
@@ -116,6 +118,10 @@ vi.mock('@server/mcp/hosted/inProcessTransport', async orig => {
     },
   };
 });
+// Keep listModels' REAL contract/auth/scope/route path; only replace catalog I/O.
+vi.mock('@server/utils/callerModelList', () => ({
+  getCallerModelList: (...args: unknown[]) => mockCallerModels(...args),
+}));
 vi.mock('@bike4mind/mcp-server', async orig => {
   const actual = await orig<typeof import('@bike4mind/mcp-server')>();
   mockRegister.mockImplementation(actual.registerBike4MindTools);
@@ -258,6 +264,7 @@ beforeEach(() => {
     aupAcceptedVersion: 'v1',
   });
   mockLogUsage.mockResolvedValue(undefined);
+  mockCallerModels.mockResolvedValue({ models: [] });
   mockCheckRateLimit.mockResolvedValue({
     allowed: true,
     headers: Object.fromEntries(API_KEY_RATE_LIMIT_HEADER_NAMES.map(h => [h, '1'])),
@@ -469,7 +476,7 @@ describe('keyless', () => {
     expect(res.status).toBe(200);
     expect(res.headers['www-authenticate']).toBeUndefined();
     expect(res.json.result.isError).toBe(true);
-    expect(res.json.result.content[0].text).toContain('Listing models needs a Bike4Mind key with the ai:chat');
+    expect(res.json.result.content[0].text).toContain('Listing models needs a Bike4Mind key with the me:read');
     expectNoKeyWork();
   }, 60_000);
 
@@ -777,6 +784,32 @@ describe('tools/call', () => {
     expect(mockCheckRateLimit).not.toHaveBeenCalled();
     await post(toolCall('about_bike4mind'));
     expect(mockCheckRateLimit).toHaveBeenCalledTimes(1);
+  }, 60_000);
+});
+
+describe('hosted model catalog authorization', () => {
+  it('serves the real model route through a mintable personal MCP key with me:read', async () => {
+    withKey({ scopes: [ApiKeyScope.ME_READ], billingOwnerType: CreditHolderType.User });
+    const res = await post(toolCall('list_public_models'));
+    expect(res.status).toBe(200);
+    expect(res.json.result.isError).toBeFalsy();
+    expect(res.json.result.structuredContent).toEqual({
+      status: 'done',
+      result: { models: [], next_cursor: null },
+    });
+    expect(mockValidate).toHaveBeenCalledTimes(2);
+    expect(mockCallerModels).toHaveBeenCalledTimes(1);
+    expect(mockCallerModels.mock.calls[0][0].id).toBe(USER_ID);
+    expect(mockCallerModels.mock.calls[0][2]).toEqual({ organizationId: undefined });
+  }, 60_000);
+
+  it('keeps a different mintable MCP scope from reading the account catalog', async () => {
+    withKey({ scopes: [ApiKeyScope.READ_FILES], billingOwnerType: CreditHolderType.User });
+    const res = await post(toolCall('list_public_models'));
+    expect(res.status).toBe(200);
+    expect(res.json.result.isError).toBe(true);
+    expect(res.json.result.content[0].text).toContain('me:read');
+    expect(mockCallerModels).not.toHaveBeenCalled();
   }, 60_000);
 });
 

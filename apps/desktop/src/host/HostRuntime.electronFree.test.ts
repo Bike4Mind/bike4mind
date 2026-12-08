@@ -52,7 +52,10 @@ function recordingSink() {
 }
 
 async function headlessRuntime(
-  pullRequests?: { forget: (sessionId: string) => Promise<void> },
+  pullRequests?: {
+    forget: (sessionId: string) => Promise<void>;
+    bindingOf?: (sessionId: string) => Promise<null>;
+  },
   withAttachments = false,
   /** Another run's directory, to start a host where a previous one stopped. */
   existingDirectory?: string
@@ -78,6 +81,7 @@ async function headlessRuntime(
       ...(pullRequests && {
         pullRequests: () => ({
           bindForAgent: vi.fn(),
+          bindingOf: pullRequests.bindingOf ?? vi.fn().mockResolvedValue(null),
           dismiss: vi.fn(),
           forget: pullRequests.forget,
         }),
@@ -222,6 +226,29 @@ describe('HostRuntime without Electron', () => {
     await runtime.deleteSession(session.id, false);
 
     expect(forget).toHaveBeenCalledWith(session.id);
+  });
+
+  it("reads an archived agent's pull request from the monitor when telling its parent", async () => {
+    const bindingOf = vi.fn(async (_sessionId: string) => ({
+      url: 'https://github.com/o/r/pull/7',
+      lastState: 'OPEN',
+      role: 'author',
+    }));
+    const { runtime } = await headlessRuntime({
+      forget: async () => undefined,
+      bindingOf: bindingOf as unknown as (sessionId: string) => Promise<null>,
+    });
+    const parent = await runtime.store.create();
+    const child = await runtime.store.create(undefined, {
+      origin: { parentSessionId: parent.id, depth: 1, seedPrompt: 'task' },
+      workerSelection: { role: 'implementation', effectiveModel: 'test-model', source: 'override', rootRunId: 'run' },
+    });
+
+    await runtime.setSessionArchived(child.id, true);
+
+    expect(bindingOf).toHaveBeenCalledWith(child.id);
+    const messages = (await runtime.store.get(parent.id))?.messages ?? [];
+    expect(messages.some(message => message.content.includes('https://github.com/o/r/pull/7'))).toBe(true);
   });
 
   it('deletes a session when no pull request monitor is wired', async () => {

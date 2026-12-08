@@ -8,6 +8,7 @@ import {
   PlatformAttempt,
   platformAttemptRepository,
   UsageEvent,
+  User,
   usageEventRepository,
 } from '@bike4mind/database';
 import { CreditHolderType, PlatformUsageEvent, type IPlatformUsageEventInput } from '@bike4mind/common';
@@ -229,6 +230,11 @@ describe('SubjectRecordExport over the real registry', () => {
 
   it('withholds frozen passphrase hashes and share-link URLs from an exported confirmation', async () => {
     const userId = new mongoose.Types.ObjectId().toString();
+    await User.collection.insertOne({
+      _id: new mongoose.Types.ObjectId(userId),
+      username: `confirmation-export-${userId}`,
+      email: `confirmation-export-${userId}@example.test`,
+    });
     const base = { userId, credentialKeyId: 'key-1', publicId: 'pg1', summary: { to: 'public' } };
     await mcpConfirmationRepository.create({
       ...base,

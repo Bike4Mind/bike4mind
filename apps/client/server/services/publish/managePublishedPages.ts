@@ -1,3 +1,4 @@
+import { ownerBoundAgentUpdatePermission } from './ownerBoundAgentUpdatePermission';
 import bcrypt from 'bcryptjs';
 import { VISIBILITY_ORDER, normalizePublishTags, type PublishVisibility } from '@bike4mind/common';
 import { PublishedArtifact, liveShareTokenMatch, liveShareTokens } from '@bike4mind/database';
@@ -139,7 +140,10 @@ export async function getPublishedPage(input: GetPublishedPageInput): Promise<Ge
     fail(NotFoundError, 'not_found', 'Artifact not found');
   }
   if (!isManager) return { artifact, isManager };
-  const managed = { ...artifact };
+  const managed: PublishedPageRecord = { ...artifact };
+  if ('agentUpdatePermission' in managed) {
+    managed.agentUpdatePermission = ownerBoundAgentUpdatePermission(artifact);
+  }
   delete managed.citables;
   delete managed.renderedBody;
   if (managed.accessGate && typeof managed.accessGate === 'object') {
