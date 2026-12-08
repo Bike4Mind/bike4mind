@@ -256,7 +256,7 @@ import { admitsPrivateFileInputs } from './questStartBody';
 import { getEffectiveLLMApiKeys, sharedAdminKeyProviders, userKeyProviders } from '../apiKeyService';
 import { findKeyModerationExceptionCategories, moderationExceptionCovers } from './moderationException';
 import { resolveModerationOpenaiKey } from './moderationOpenaiKey';
-import { resolveToolAvailability } from './toolAvailability';
+import { isDegradedToolAvailability, resolveToolAvailability } from './toolAvailability';
 import { resolveToolConfigSafely } from './resolveToolConfigSafely';
 import type { VideoToolConfig } from './tools/implementation/videoGeneration';
 import type { MusicToolConfig } from './tools/implementation/musicGeneration';
@@ -285,6 +285,7 @@ import {
   SummarizeNotebookFeature,
   IChatCompletionServiceOptions,
   type LimitEventRecord,
+  type ReusableLookup,
   QuestStartBodySchema,
   featureNames,
 } from './ChatCompletionFeatures';
@@ -401,6 +402,8 @@ import {
 
 const THROTTLE_INTERVAL = 100;
 const DISABLE_SERVER_THROTTLING = process.env.DISABLE_SERVER_THROTTLING === 'true';
+// Lake access resolved over a failed lookup: fine for its own turn, not for `reuseLookup` to keep.
+const degradedLakeAccess = new WeakSet<ResolvedLakeAccessSetWithAdmissions>();
 const STREAMING_HEARTBEAT_INTERVAL_MS = 10_000;
 const STREAMING_HEARTBEAT_ERROR_ESCALATION_THRESHOLD = 3;
 
@@ -1296,7 +1299,8 @@ export class ChatCompletionProcess {
    * Per-turn memo for the caller's resolved data-lake access. Shared by the tool-offer check
    * (userHasAccessibleKnowledgeLake), the corpus inline-defer plan (resolveCorpusInlinePlan) and
    * the retrieval seed's `lakeScope`, so none of them can disagree - it is the SAME access the
-   * knowledge tool resolves with.
+   * knowledge tool resolves with. Under `reuseLookup` it may be an earlier turn's set, so it can
+   * trail the attachment scope and the knowledge tool, which both resolve on this turn.
    */
   private accessibleDataLakeAccessMemo: ResolvedLakeAccessSetWithAdmissions | undefined;
   /**
@@ -1363,6 +1367,7 @@ export class ChatCompletionProcess {
   private _bedrockSvc: Map<string, BedrockGuardrailsService> = new Map();
   private onReplyStream?: IChatCompletionServiceOptions['onReplyStream'];
   private onLlmMilestone?: IChatCompletionServiceOptions['onLlmMilestone'];
+  private reuseLookup?: IChatCompletionServiceOptions['reuseLookup'];
   private onToolPreamble?: IChatCompletionServiceOptions['onToolPreamble'];
   private onStatusUpdate?: IChatCompletionServiceOptions['onStatusUpdate'];
   private injectedClientMessageSender?: IChatCompletionServiceOptions['clientMessageSender'];
@@ -1454,6 +1459,7 @@ export class ChatCompletionProcess {
     this.gpcSignalDetected = options.gpcSignalDetected ?? false;
     this.onReplyStream = options.onReplyStream;
     this.onLlmMilestone = options.onLlmMilestone;
+    this.reuseLookup = options.reuseLookup;
     this.onToolPreamble = options.onToolPreamble;
     this.onStatusUpdate = options.onStatusUpdate;
     this.injectedClientMessageSender = options.clientMessageSender;
@@ -1580,13 +1586,21 @@ export class ChatCompletionProcess {
 
   /**
    * The caller's resolved data-lake access (owned + org + shared/entitlement-gated lakes they can
-   * reach), memoized per turn. This is the SAME resolver the knowledge tool executes with, so the
-   * tool-offer and the inline-defer decisions can never disagree. Fail-safe: any error degrades to
-   * empty access (treated as "no lake"), never breaks the turn.
+   * reach), memoized per turn or served by `reuseLookup`. This is the SAME resolver the knowledge
+   * tool executes with, so the tool-offer and the inline-defer decisions can never disagree.
+   * Fail-safe: any error degrades to empty access (treated as "no lake"), never breaks the turn.
    */
   private async getAccessibleDataLakeAccess(): Promise<ResolvedLakeAccessSetWithAdmissions> {
-    this.accessibleDataLakeAccessMemo ??= await this.resolveDataLakeAccess({});
+    this.accessibleDataLakeAccessMemo ??= await this.lookup(
+      'dataLakeAccess',
+      () => this.resolveDataLakeAccess({}),
+      access => !degradedLakeAccess.has(access)
+    );
     return this.accessibleDataLakeAccessMemo;
+  }
+
+  private lookup<T>(name: ReusableLookup, load: () => Promise<T>, reusable?: (value: T) => boolean): Promise<T> {
+    return this.reuseLookup ? this.reuseLookup(name, load, reusable) : load();
   }
 
   /**
@@ -1611,12 +1625,15 @@ export class ChatCompletionProcess {
       // Same union the retrieval and tool doors run, so all three agree on what this session can
       // reach; it re-derives the manage gate per call, so a revoked maintainer's memo comes back
       // un-widened exactly as it would have before the admission.
-      return await unionPreauthorizedLakeAccess(resolved, this.turnPreauthorizedLakeIds, this.user.id, this.db);
+      const access = await unionPreauthorizedLakeAccess(resolved, this.turnPreauthorizedLakeIds, this.user.id, this.db);
+      // Set by every lookup the resolver absorbs, the entitlement read included.
+      if (resolved.lakeViewComplete === false) degradedLakeAccess.add(access);
+      return access;
     } catch (err) {
       this.logger.warn(
         `[dataLakes] accessible-lake resolution failed; treating as no lake: ${(err as Error)?.message}`
       );
-      return {
+      const access: ResolvedLakeAccessSetWithAdmissions = {
         dataLakeTags: [],
         dataLakeTagPrefixes: [],
         scopedTagPrefixes: [],
@@ -1625,6 +1642,8 @@ export class ChatCompletionProcess {
         // shaped anything is unknown, not "nothing was excluded" (#3055).
         admittedPreauthorizedTags: new Set(),
       };
+      degradedLakeAccess.add(access);
+      return access;
     }
   }
 
@@ -2570,14 +2589,23 @@ export class ChatCompletionProcess {
               ? this.db.organizations.findById(organizationId)
               : Promise.resolve(null)
         ),
-        timeCall('apiKeys', getEffectiveLLMApiKeys(this.user.id, { db: this.db, getSettingsByNames }, { logger })),
+        timeCall(
+          'apiKeys',
+          this.lookup('llmApiKeys', () =>
+            getEffectiveLLMApiKeys(this.user.id, { db: this.db, getSettingsByNames }, { logger })
+          )
+        ),
         // Never rejects (see resolveToolAvailability's doc comment), so it's safe alongside the
         // "essential" calls above that re-throw on failure. Fail-closed here (unlike the Tools
         // picker UI's fail-open default): a tool this lookup couldn't confirm works should not
         // reach the model rather than risk offering one that will throw or refuse.
         timeCall(
           'toolAvailability',
-          resolveToolAvailability(this.user.id, { db: this.db }, { onLookupError: 'unavailable', logger })
+          this.lookup(
+            'toolAvailability',
+            () => resolveToolAvailability(this.user.id, { db: this.db }, { onLookupError: 'unavailable', logger }),
+            availability => !isDegradedToolAvailability(availability)
+          )
         ),
       ]);
 
@@ -4219,6 +4247,7 @@ export class ChatCompletionProcess {
         // above, via `accessForSeed`) already resolved with, not a fresh literal - the two calls
         // share getDynamicDataLakeTags.ts's per-turn membership/grant/supersession memos only on
         // object identity, so a second object here would silently re-read on a second snapshot.
+        // A set served by `reuseLookup` came from an earlier turn's context; the count reads this one's.
         //
         // Excludes any tag THIS TURN successfully admitted via preauthorization
         // (`admittedPreauthorizedTags`, #3055 review) - never the raw session-named tags. A

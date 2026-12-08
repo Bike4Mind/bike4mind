@@ -219,6 +219,10 @@ vi.mock('../apiKeyService', () => ({
   getWolframAlphaKey: vi.fn().mockResolvedValue(undefined),
   getFmpApiKey: vi.fn().mockResolvedValue(undefined),
   getFirecrawlConfig: vi.fn().mockResolvedValue({}),
+  // resolveWebSearchProvider's settings, read through this same module.
+  getWebSearchProviderSetting: vi.fn().mockResolvedValue(null),
+  getSearxngUrl: vi.fn().mockResolvedValue(null),
+  getSerperKey: vi.fn().mockResolvedValue(undefined),
 }));
 
 const mockedGetLlmByModel = vi.mocked(getLlmByModel);
@@ -2195,6 +2199,69 @@ describe('ChatCompletionProcess', () => {
     });
   });
 
+  describe('reused lookups', () => {
+    const sharedCache = () => {
+      const cache = new Map<string, Promise<unknown>>();
+      const asked: string[] = [];
+      const reuseLookup = (name: string, load: () => Promise<unknown>) => {
+        asked.push(name);
+        if (!cache.has(name)) cache.set(name, load());
+        return cache.get(name)!;
+      };
+      return { reuseLookup, asked };
+    };
+
+    it('asks the caller for the key table, tool availability and lake access', async () => {
+      mockSession.userId = 'user1';
+      const { reuseLookup, asked } = sharedCache();
+      rebuildServiceWith({ reuseLookup });
+
+      await service.process({ body: wireMinimalTurn(), logger: mockLogger });
+
+      expect([...new Set(asked)].sort()).toEqual(['dataLakeAccess', 'llmApiKeys', 'toolAvailability']);
+    });
+
+    it('reads the keys only on the first of two turns sharing the caller cache', async () => {
+      mockSession.userId = 'user1';
+      const { reuseLookup } = sharedCache();
+      rebuildServiceWith({ reuseLookup });
+      await service.process({ body: wireMinimalTurn(), logger: mockLogger });
+      const readsAfterFirstTurn = mockedGetEffectiveLLMApiKeys.mock.calls.length;
+
+      rebuildServiceWith({ reuseLookup });
+      await service.process({ body: wireMinimalTurn(), logger: mockLogger });
+
+      expect(readsAfterFirstTurn).toBeGreaterThan(0);
+      expect(mockedGetEffectiveLLMApiKeys).toHaveBeenCalledTimes(readsAfterFirstTurn);
+    });
+
+    it('asks the caller not to keep tool availability built over a failed lookup', async () => {
+      mockSession.userId = 'user1';
+      const { getOpenWeatherKey } = await import('../apiKeyService');
+      const verdicts: Record<string, boolean> = {};
+      const reuseLookup = async (
+        name: string,
+        load: () => Promise<unknown>,
+        reusable?: (value: unknown) => boolean
+      ) => {
+        const value = await load();
+        verdicts[name] = reusable ? reusable(value) : true;
+        return value;
+      };
+      rebuildServiceWith({ reuseLookup });
+      await service.process({ body: wireMinimalTurn(), logger: mockLogger });
+      const healthy = { ...verdicts };
+
+      vi.mocked(getOpenWeatherKey).mockRejectedValueOnce(new Error('settings read timed out'));
+      rebuildServiceWith({ reuseLookup });
+      await service.process({ body: wireMinimalTurn(), logger: mockLogger });
+
+      expect(healthy.toolAvailability).toBe(true);
+      expect(verdicts.toolAvailability).toBe(false);
+      expect(verdicts.llmApiKeys).toBe(true);
+    });
+  });
+
   // A trailing throttled publish reads `quest` at fire time, so without cancelling it at the
   // terminal flip it publishes a `done` frame while the terminal save is still in flight.
   describe('terminal status ordering', () => {
@@ -2801,6 +2868,64 @@ describe('ChatCompletionProcess', () => {
       // Remove the catch and this call rejects instead of returning the ownership-only shape.
       expect(access).toEqual({ lakeMemberships: [], dataLakeTags: [], dataLakeTagPrefixes: [] });
     });
+
+    it.each([
+      ['the lake query', { lakes: 'reject' }],
+      ['the entitlement lookup', { entitlements: 'reject' }],
+      ['the org membership read', { orgs: 'reject' }],
+    ] as const)(
+      'asks a reusing caller not to keep lake access when %s fails',
+      async (_label, failing: { lakes?: 'reject'; entitlements?: 'reject'; orgs?: 'reject' }) => {
+        const internals = service as unknown as {
+          reuseLookup: unknown;
+          user: { id: string };
+          db: object;
+          logger: object;
+          getEntitlements: unknown;
+          accessibleDataLakeAccessMemo: unknown;
+          dataLakeAccessContextMemo: unknown;
+          entitlementKeysPromise: unknown;
+          entitlementsResolved: boolean;
+          getAccessibleDataLakeAccess: () => Promise<unknown>;
+        };
+        const kept: boolean[] = [];
+        internals.reuseLookup = async (
+          _name: string,
+          load: () => Promise<unknown>,
+          reusable?: (value: unknown) => boolean
+        ) => {
+          const value = await load();
+          kept.push(reusable ? reusable(value) : true);
+          return value;
+        };
+        internals.user = { ...internals.user, id: 'user-1' };
+        internals.logger = { warn: vi.fn(), info: vi.fn(), debug: vi.fn(), error: vi.fn() };
+        const findActiveByUserTagsAndEntitlements = vi.fn().mockResolvedValue([]);
+        const findMembershipOrgIds = vi.fn().mockResolvedValue([]);
+        const getEntitlements = vi.fn().mockResolvedValue([]);
+        internals.db = {
+          ...internals.db,
+          dataLakes: { findActiveByUserTagsAndEntitlements },
+          organizations: { findMembershipOrgIds },
+        };
+        internals.getEntitlements = getEntitlements;
+        const resolveFresh = async () => {
+          internals.accessibleDataLakeAccessMemo = undefined;
+          internals.dataLakeAccessContextMemo = undefined;
+          internals.entitlementKeysPromise = undefined;
+          internals.entitlementsResolved = false;
+          await internals.getAccessibleDataLakeAccess();
+        };
+        await resolveFresh();
+
+        if (failing.lakes) findActiveByUserTagsAndEntitlements.mockRejectedValue(new Error('lake query failed'));
+        if (failing.entitlements) getEntitlements.mockRejectedValue(new Error('subscription DB down'));
+        if (failing.orgs) findMembershipOrgIds.mockRejectedValue(new Error('org read failed'));
+        await resolveFresh();
+
+        expect(kept).toEqual([true, false]);
+      }
+    );
 
     it('#3055: a countGateExcludedLakes rejection warns via the process logger, and excludedByAccessCount stays absent', async () => {
       // Distinct from the resolver-wide failure above: findMembershipOrgIds and

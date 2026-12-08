@@ -237,7 +237,7 @@ export async function resolveToolAvailability(
     const maybeFailOpen = (computed: boolean, tainted: boolean | undefined): boolean =>
       onLookupError === 'available' && tainted ? true : computed;
 
-    return {
+    return markDegradedIf(Object.keys(taint).length > 0, {
       web_search: maybeFailOpen(!!webSearchProvider, taint.webSearchProvider),
       // Deep Research works with Firecrawl (key or self-hosted URL) OR a web-search provider
       // (SerpAPI/SearXNG) - the latter drives search with plain-fetch extraction.
@@ -277,7 +277,7 @@ export async function resolveToolAvailability(
       // gate offers is one the runner can actually reach - including the case where a provider has a
       // usable key but registers no model for this deployment.
       decide: maybeFailOpen(hasCallableDecisionModel(getDecisionProviderRegistry().models(), llmKeys), taint.llmKeys),
-    };
+    });
   } catch (err) {
     // Last-resort safety net for anything outside the per-lookup Promise.allSettled above (this
     // function must never reject - see the doc comment). Honors onLookupError like every
@@ -287,11 +287,23 @@ export async function resolveToolAvailability(
     // fail-open on this one unexpected path.
     logger?.warn(`resolveToolAvailability: unexpected error, defaulting to ${onLookupError}`, err);
     if (onLookupError === 'unavailable') {
-      return Object.fromEntries(GATED_TOOLS.map(tool => [tool, false])) as ToolAvailability;
+      return markDegradedIf(true, Object.fromEntries(GATED_TOOLS.map(tool => [tool, false])) as ToolAvailability);
     }
-    return {};
+    return markDegradedIf(true, {});
   }
 }
+
+// Side channel, so the result keeps its shape for every caller.
+const degradedResults = new WeakSet<ToolAvailability>();
+
+function markDegradedIf(degraded: boolean, availability: ToolAvailability): ToolAvailability {
+  if (degraded) degradedResults.add(availability);
+  return availability;
+}
+
+/** Whether some lookup behind this result failed and was replaced by its `onLookupError` default. */
+export const isDegradedToolAvailability = (availability: ToolAvailability): boolean =>
+  degradedResults.has(availability);
 
 /** search_knowledge_base degrades to keyword search rather than failing, so it is always offered
  * regardless of `availability` - this is the ENFORCEMENT-only carve-out; the Tools-picker UI must

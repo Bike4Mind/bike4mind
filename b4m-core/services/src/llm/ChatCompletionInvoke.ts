@@ -59,6 +59,7 @@ export class ChatCompletionInvoke {
   private invokeLambda?: (params: z.infer<typeof QuestStartBodySchema>) => Promise<void>;
   private getEntitlements: IChatCompletionServiceOptions['getEntitlements'];
   private autoNameSession: IChatCompletionServiceOptions['autoNameSession'];
+  private reuseLookup: IChatCompletionServiceOptions['reuseLookup'];
   /** Session fetched during invoke; exposed for the wait=true path to avoid a re-fetch in process. */
   public prefetchedSession: ISessionDocument | null = null;
   /** Organization fetched during invoke; exposed for the wait=true path to avoid a re-fetch in process. */
@@ -75,6 +76,7 @@ export class ChatCompletionInvoke {
     this.invokeLambda = options.invokeLambda;
     this.getEntitlements = options.getEntitlements;
     this.autoNameSession = options.autoNameSession;
+    this.reuseLookup = options.reuseLookup;
   }
 
   /**
@@ -196,9 +198,10 @@ export class ChatCompletionInvoke {
     // Parallelize independent operations: API keys, session, organization, and the correction
     // target. The correction lookup rides this batch rather than the quest batch below because its
     // validation has to settle BEFORE the quest is created - a refused correction must not mint one.
+    const loadApiKeyTable = () =>
+      getEffectiveLLMApiKeys(userId, { db: this.db, getSettingsByNames }, { logger: new Logger() });
     const [apiKeyTable, session, organization, correctedTurn] = await Promise.all([
-      this.apiKeyTableCache ||
-        getEffectiveLLMApiKeys(userId, { db: this.db, getSettingsByNames }, { logger: new Logger() }),
+      this.apiKeyTableCache || (this.reuseLookup ? this.reuseLookup('llmApiKeys', loadApiKeyTable) : loadApiKeyTable()),
       this.db.sessions.findById(sessionId),
       organizationId ? this.db.organizations.findById(organizationId) : Promise.resolve(null),
       // Gated on `!questId` too, not just `correctsQuestId`: the combination is refused below with a
