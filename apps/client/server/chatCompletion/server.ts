@@ -1,4 +1,5 @@
 import express, { type Request, type Response } from 'express';
+import type { Server } from 'node:http';
 import { checkBlockedIP } from '@server/middlewares/checkBlockedIP';
 import { connectDB, ensureKeyringLoaded, mongoose } from '@bike4mind/database';
 import { registerProcessErrorHandlers } from '@bike4mind/utils';
@@ -60,6 +61,18 @@ const bootLogger = new Logger({ metadata: { service: 'chatCompletion' } });
 // tsx loaded in-process (see Dockerfile.chatcompletion) - a wrapper that exits first SIGKILLs the
 // drain.
 export const DRAIN_TIMEOUT_MS = 110_000;
+
+// The ALB's default idle timeout; infra/chatCompletion.ts does not change it.
+export const LOAD_BALANCER_IDLE_TIMEOUT_MS = 60_000;
+
+/**
+ * Node closes an idle keep-alive connection after 5 s by default. The ALB may send the next
+ * request on a connection the target is closing and answer it with a 502, so the target outlasts it.
+ */
+export function keepConnectionsPastLoadBalancer(server: Server): void {
+  server.keepAliveTimeout = LOAD_BALANCER_IDLE_TIMEOUT_MS + 5_000;
+  server.headersTimeout = server.keepAliveTimeout + 1_000;
+}
 
 // In-flight processing promises, tracked so SIGTERM can drain before exit. Both route
 // modules register their work here via the shared `track` callback. The same count drives
@@ -191,6 +204,7 @@ async function main() {
   const server = app.listen(PORT, () => {
     bootLogger.info(`ChatCompletion listening on :${PORT}`);
   });
+  keepConnectionsPastLoadBalancer(server);
 
   // Connect Mongo in the BACKGROUND, after we're already listening. This makes :8080
   // reachable in <1s, so the ALB health check gets a fast 503 (-> 200 once connected)

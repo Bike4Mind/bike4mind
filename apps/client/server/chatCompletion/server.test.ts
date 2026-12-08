@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AddressInfo } from 'net';
-import type { Server } from 'http';
+import { createServer, type Server } from 'http';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -166,6 +166,8 @@ import {
   createApp,
   drainInFlight,
   DRAIN_TIMEOUT_MS,
+  keepConnectionsPastLoadBalancer,
+  LOAD_BALANCER_IDLE_TIMEOUT_MS,
 } from './server';
 import { GENERIC_PROCESSING_FAILURE_REPLY } from './internal/route';
 import {
@@ -535,6 +537,27 @@ describe('ChatCompletion drain window vs ECS stopTimeout', () => {
     expect(matches).toHaveLength(1);
     const stopTimeoutMs = Number(matches[0][1]) * 1000;
     expect(DRAIN_TIMEOUT_MS).toBeLessThanOrEqual(stopTimeoutMs - 5_000);
+  });
+});
+
+describe('ChatCompletion keep-alive vs the load balancer', () => {
+  it('keeps an idle connection open longer than the load balancer does', () => {
+    const target = createServer();
+
+    keepConnectionsPastLoadBalancer(target);
+
+    expect(target.keepAliveTimeout).toBeGreaterThan(LOAD_BALANCER_IDLE_TIMEOUT_MS);
+    expect(target.headersTimeout).toBeGreaterThan(target.keepAliveTimeout);
+  });
+
+  // Same source scan as the stopTimeout guard below: infra/ cannot be imported into a node test.
+  it('assumes the default ALB idle timeout, so infra must not set another', () => {
+    const infraSource = readFileSync(
+      resolve(dirname(fileURLToPath(import.meta.url)), '../../../../infra/chatCompletion.ts'),
+      'utf8'
+    );
+
+    expect(infraSource).not.toMatch(/idleTimeout|idle_timeout/);
   });
 });
 
