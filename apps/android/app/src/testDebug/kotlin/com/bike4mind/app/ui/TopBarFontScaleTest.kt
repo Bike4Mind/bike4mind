@@ -34,6 +34,7 @@ import com.bike4mind.app.R
 import com.bike4mind.kit.sessions.SessionSummary
 import androidx.compose.ui.text.style.TextOverflow
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -101,11 +102,19 @@ class TopBarFontScaleTest {
         }
     }
 
+    // A 1080px-wide phone at display density 600 and 546 (about the largest display size), font scale 2.
     @Test
-    @Config(qualifiers = "w320dp-h640dp")
+    @Config(qualifiers = "w288dp-h640dp")
     // Native graphics, or Robolectric measures every glyph as 1px wide and nothing ever crowds.
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun theComposerKeepsAUsableFieldAndAOneLineSendButtonOnANarrowScreen() {
+    fun theComposerKeepsAReadableFieldAtTheLargestDisplaySize() = assertComposerFieldIsReadable()
+
+    @Test
+    @Config(qualifiers = "w316dp-h640dp")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun theComposerKeepsAReadableFieldAtALargeDisplaySize() = assertComposerFieldIsReadable()
+
+    private fun assertComposerFieldIsReadable() {
         atMaxFontScale {
             ComposerBar(tools = {
                 TextButton(onClick = {}) { Text("Attach") }
@@ -115,12 +124,13 @@ class TopBarFontScaleTest {
             }
         }
 
-        val send = compose.onNodeWithText("Send", useUnmergedTree = true).layout()
-        assertEquals(1, send.lineCount)
-        assertEquals(1, send.layoutInput.maxLines)
-        assertTrue("Send is clipped", send.size.width >= send.multiParagraph.intrinsics.maxIntrinsicWidth)
+        compose.onNodeWithTag("chat-composer-send").assertIsDisplayed()
         val fieldWidth = compose.onNodeWithTag("chat-composer-field").fetchSemanticsNode().size.width
-        assertTrue("field is $fieldWidth px", fieldWidth >= with(compose.density) { 160.dp.roundToPx() })
+        assertTrue("field is $fieldWidth px", fieldWidth >= with(compose.density) { 180.dp.roundToPx() })
+        val hint = compose.onNodeWithText("Message", useUnmergedTree = true).layout()
+        assertEquals("the hint wraps", 1, hint.lineCount)
+        assertEquals(1, hint.layoutInput.maxLines)
+        assertFalse("the hint is cut short", hint.isLineEllipsized(0))
     }
 
     @Test

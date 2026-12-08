@@ -14,9 +14,10 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -26,10 +27,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -38,11 +39,13 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -305,7 +308,7 @@ internal fun composerCanSend(sending: Boolean, agentRunWithFiles: Boolean, files
     !sending && !agentRunWithFiles && filesReady && (draft.isNotBlank() || hasAttachments)
 
 /**
- * The draft field and Send button. Both the button and the keyboard's Send key go through one path gated on [canSend].
+ * The draft field and the Send icon button. Both the button and the keyboard's Send key go through one path gated on [canSend].
  * The Send key takes the soft keyboard's Enter, so a newline comes from a hardware Enter or a paste.
  */
 @Composable
@@ -322,12 +325,13 @@ internal fun RowScope.ComposerInput(
         value = draft,
         onValueChange = onDraftChange,
         modifier = Modifier.weight(1f).then(fieldModifier).testTag("chat-composer-field"),
-        placeholder = { Text(placeholder) },
+        placeholder = { Text(placeholder, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
         keyboardActions = KeyboardActions(onSend = { send() }),
     )
-    Button(modifier = Modifier.testTag("chat-composer-send"), enabled = canSend, onClick = send) {
-        Text(stringResource(R.string.chat_send), maxLines = 1, softWrap = false)
+    // An icon, so the button does not grow with the font size and squeeze the field.
+    FilledIconButton(modifier = Modifier.testTag("chat-composer-send"), enabled = canSend, onClick = send) {
+        Icon(painterResource(R.drawable.ic_send), contentDescription = stringResource(R.string.chat_send))
     }
 }
 
