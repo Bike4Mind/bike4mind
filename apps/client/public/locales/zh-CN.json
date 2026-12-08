@@ -447,9 +447,14 @@
     "pending": "待处理"
   },
   "notebooks": {
-    "view_info": "查看笔记本信息",
+    "view_info": "信息",
     "clone": "克隆笔记本",
-    "download": "下载笔记本",
+    "edit_name": "编辑名称",
+    "export": "导出",
+    "export_plain_text": "纯文本 (.txt)",
+    "clone_to": "克隆到",
+    "move_to": "移动到",
+    "ai_tools": "AI 工具",
     "summarize": "总结笔记本",
     "delete": "删除笔记本",
     "delete_confirm": "您确定要永久删除 \"{{ name }}\" 吗？此操作无法撤消。",

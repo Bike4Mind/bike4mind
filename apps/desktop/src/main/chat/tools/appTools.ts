@@ -399,6 +399,7 @@ export function createAppTools(deps: AppDriverDeps = DEFAULT_DEPS): ToolDefiniti
         protectedPaths: context.protectedPaths ?? [],
         sandboxed: false,
         wakeOnExit: true,
+        longRunning: true,
       });
       appsOf(registry).set(started.id, { id: started.id, sessionId, port, cwd, command });
       context.report?.label(`Launched ${command}`);

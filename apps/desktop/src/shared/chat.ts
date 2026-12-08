@@ -1979,7 +1979,8 @@ export interface ChatSessionStatusEvent {
   preparing?: SessionSetupStep;
   /**
    * Background commands the agent started that are still running and will wake it when they end.
-   * Absent when there are none. Independent of `status`: a 'done' session can still be waiting on them.
+   * Absent when there are none. A 'done' session can still be waiting on them, which holds an
+   * unread reply back from 'needs-action' until they end.
    */
   background?: SessionBackgroundJobs;
   /**

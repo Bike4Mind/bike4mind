@@ -106,7 +106,11 @@ describe('ProductionSuggestionCard', () => {
     expect(dispatch.productionCompositionId).toBe('comp123');
     expect(dispatch.requiredTools).toEqual([...DIRECTOR_TOOLS]);
     expect(dispatch.promptContent).toContain(`Direct this production: ${AD_PROMPT}`);
-    expect(h.navigate).toHaveBeenCalledWith({ to: '/notebooks/$id', params: { id: 'session1' } });
+    expect(h.navigate).toHaveBeenCalledWith({
+      to: '/studio/productions/$compositionId',
+      params: { compositionId: 'comp123' },
+      search: { direct: 'session1' },
+    });
 
     const [, options] = h.toastSuccess.mock.calls[0] as [string, { action: { onClick: () => void } }];
     options.action.onClick();

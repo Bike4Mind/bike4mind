@@ -50,6 +50,8 @@ public final class GenerationTracker {
   public private(set) var generations: [TrackedGeneration] = []
   /// Bumps on every success, so a gallery can refresh when something new lands.
   public private(set) var succeededCount = 0
+  /// Changes when a tracked generation finishes or fails, for `sensoryFeedback`.
+  public private(set) var completionTrigger: HapticTrigger?
 
   public typealias Sleep = @Sendable (Duration) async throws -> Void
 
@@ -69,6 +71,9 @@ public final class GenerationTracker {
   @ObservationIgnored private var polls: [String: Task<Void, Never>] = [:]
   @ObservationIgnored private var listener: Task<Void, Never>?
   @ObservationIgnored private var resumed = false
+  @ObservationIgnored private var hapticSequence = 0
+  /// Rows resumed from an earlier launch whose first status has not arrived; that status is not news.
+  @ObservationIgnored private var unobservedIDs: Set<String> = []
 
   public init(
     api: any StudioAPI,
@@ -95,6 +100,7 @@ public final class GenerationTracker {
     startListening()
     let cutoff = now().addingTimeInterval(-Self.resumeWindow)
     for handle in store.load() where handle.startedAt > cutoff && !generations.contains(where: { $0.id == handle.id }) {
+      unobservedIDs.insert(handle.id)
       track(handle)
     }
     persist()
@@ -127,6 +133,7 @@ public final class GenerationTracker {
   public func reset() {
     stop()
     generations.removeAll()
+    unobservedIDs.removeAll()
     persist()
   }
 
@@ -145,6 +152,11 @@ public final class GenerationTracker {
     let current = generations[index]
     guard !current.phase.isTerminal else { return }
     generations[index].phase = status.phase
+    let observed: GenerationPhase? = unobservedIDs.remove(id) == nil ? current.phase : nil
+    if let haptic = Haptic.generation(from: observed, to: status.phase) {
+      hapticSequence += 1
+      completionTrigger = HapticTrigger(haptic: haptic, sequence: hapticSequence)
+    }
     if !status.resultURLs.isEmpty { generations[index].resultURLs = status.resultURLs }
     if let fileID = status.resultFileID { generations[index].resultFileID = fileID }
     guard status.phase.isTerminal else { return }
@@ -159,6 +171,7 @@ public final class GenerationTracker {
 
   private func forget(_ id: String) {
     polls.removeValue(forKey: id)?.cancel()
+    unobservedIDs.remove(id)
     generations.removeAll { $0.id == id }
     persist()
   }

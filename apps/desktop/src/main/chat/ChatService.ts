@@ -4178,7 +4178,7 @@ export class ChatService {
         // Covers a turn that failed before its upload step could end the preparing state.
         this.deps.activity?.preparingEnded(sessionId);
         // A refused send has no reply to read: the composer shows its error instead.
-        this.deps.activity?.replyEnded(sessionId, !refused && endsUnread(outcome, replyText));
+        this.deps.activity?.replyEnded(sessionId, !refused && endsUnread(outcome, replyText), outcome === 'failed');
         // The same end-of-turn hand-off as a local turn. relayMessage refuses a synced chat, so
         // anything queued here is refused on release and handed back (see strandRelay).
         this.settleQueue(sessionId, outcome);
@@ -5165,7 +5165,7 @@ export class ChatService {
         if (this.livePlans.delete(sessionId)) void this.pushStoredSummary(sessionId);
         // runReply has stored the turn's final state by now, so the sweep no longer needs to know.
         this.turnMarkers.end(sessionId);
-        this.deps.activity?.replyEnded(sessionId, endsUnread(outcome, finalReply.content));
+        this.deps.activity?.replyEnded(sessionId, endsUnread(outcome, finalReply.content), outcome === 'failed');
         // All three need the session to be idle, and this is the moment it becomes so: a
         // spawned run gives its concurrency slot back and reports to its parent, and a parent
         // that was mid-turn takes delivery of anything that finished while it was busy.
@@ -7158,7 +7158,7 @@ export class ChatService {
           ...(pullRequests && attended
             ? {
                 pullRequests: {
-                  bind: (target: string) => pullRequests.bindForAgent(sessionId, target),
+                  bind: (target, role) => pullRequests.bindForAgent(sessionId, target, role),
                   clear: () => pullRequests.dismiss(sessionId),
                 },
               }

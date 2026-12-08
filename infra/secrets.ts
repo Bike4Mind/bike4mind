@@ -219,6 +219,16 @@ export const secrets = {
   // incoming-webhook URL: {"<product>": "https://hooks..."}. A product without an entry logs only.
   // Set per stage: sst secret set QA_ALARM_SLACK_WEBHOOKS '<json>' --stage <stage>
   QA_ALARM_SLACK_WEBHOOKS: new sst.Secret('QA_ALARM_SLACK_WEBHOOKS', 'not-configured'),
+  // Optional Atlas Administration API service account for the status page database view
+  // (apps/client/server/admin/statusPage/atlasReader.ts). Give it only the Project Read Only role on
+  // this stage's project, and add the stage's egress addresses to its API access list. Left at the
+  // placeholder, the view shows driver checks only. Set per stage:
+  //   sst secret set STATUS_ATLAS_CLIENT_ID '<client id>' --stage <stage>
+  //   sst secret set STATUS_ATLAS_CLIENT_SECRET '<client secret>' --stage <stage>
+  //   sst secret set STATUS_ATLAS_PROJECT_ID '<project id>' --stage <stage>
+  STATUS_ATLAS_CLIENT_ID: new sst.Secret('STATUS_ATLAS_CLIENT_ID', 'not-configured'),
+  STATUS_ATLAS_CLIENT_SECRET: new sst.Secret('STATUS_ATLAS_CLIENT_SECRET', 'not-configured'),
+  STATUS_ATLAS_PROJECT_ID: new sst.Secret('STATUS_ATLAS_PROJECT_ID', 'not-configured'),
 };
 
 assertContractLevels(contributedContractLevels);

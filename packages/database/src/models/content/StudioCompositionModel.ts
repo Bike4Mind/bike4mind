@@ -68,6 +68,15 @@ class StudioCompositionRepository implements IStudioCompositionRepository {
     const result = await this.model.deleteOne({ _id: id, userId });
     return result.deletedCount > 0;
   }
+
+  async setDirectSession(id: string, userId: string, sessionId: string): Promise<void> {
+    if (!mongoose.isValidObjectId(id)) return;
+    await this.model.updateOne(
+      { _id: id, userId, directSessionId: { $ne: sessionId } },
+      { $set: { directSessionId: sessionId } },
+      { timestamps: false, runValidators: true }
+    );
+  }
 }
 
 const limits = STUDIO_COMPOSITION_LIMITS;
@@ -104,18 +113,31 @@ const BrandKitSchema = new mongoose.Schema(
   { _id: false }
 );
 
+const DirectorStepsSchema = new mongoose.Schema(
+  {
+    clips: { type: Boolean },
+    voiceover: { type: Boolean },
+    music: { type: Boolean },
+    soundEffects: { type: Boolean },
+    captions: { type: Boolean },
+  },
+  { _id: false }
+);
+
 const StudioCompositionMongooseSchema = new mongoose.Schema<IStudioCompositionDocument>(
   {
     userId: { type: String, required: true },
     // Reserved for organization ownership (a pending decision); access is owner-only until then.
     organizationId: { type: String },
     projectId: { type: String },
+    directSessionId: { type: String },
     title: { type: String, required: true, maxlength: limits.titleMaxLength },
     template: { type: String, enum: STUDIO_COMPOSITION_TEMPLATES, required: true },
     brief: { type: BriefSchema, default: () => ({}) },
     brandKit: { type: BrandKitSchema, default: () => ({}) },
     shots: { type: mongoose.Schema.Types.Mixed, default: () => [] },
     timeline: { type: mongoose.Schema.Types.Mixed, required: true },
+    directorSteps: { type: DirectorStepsSchema },
   },
   // minimize: false keeps an empty brief as {} so reads match the Zod output shape.
   { timestamps: true, versionKey: false, minimize: false }

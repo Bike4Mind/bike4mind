@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   LAKE_TOPIC_TEMPLATES,
   getLakeTopicTemplate,
+  topicFeedUrlIssue,
   topicQueryIssue,
   topicResearchInput,
   topicSummaryLine,
@@ -72,10 +73,32 @@ describe('topicSummaryLine', () => {
   });
 });
 
+describe('topicFeedUrlIssue', () => {
+  it('treats blank as not an error, rejects non-http addresses, accepts http and https', () => {
+    expect(topicFeedUrlIssue('  ')).toBeUndefined();
+    expect(topicFeedUrlIssue('ftp://example.com/feed')).toBeDefined();
+    expect(topicFeedUrlIssue('example.com/feed')).toBeDefined();
+    expect(topicFeedUrlIssue('http://example.com/feed')).toBeUndefined();
+    expect(topicFeedUrlIssue(' https://example.com/feed.xml ')).toBeUndefined();
+  });
+
+  it('rejects an address that carries a username or password', () => {
+    expect(topicFeedUrlIssue('https://user:pass@example.com/feed')).toMatch(/username or password/);
+    expect(topicFeedUrlIssue('https://user@example.com/feed')).toMatch(/username or password/);
+    expect(topicFeedUrlIssue('https://:pass@example.com/feed')).toMatch(/username or password/);
+  });
+});
+
 describe('topicResearchInput', () => {
   it('carries the lists, query and schedule, and takes depth levers from the preset', () => {
     const research = getLakeTopicTemplate('researchPapers')!.research!;
-    const input = topicResearchInput('Papers', { ...research, query: ' New papers on sleep ', autoAdmitTrusted: true });
+    const input = topicResearchInput('Papers', {
+      ...research,
+      query: ' New papers on sleep ',
+      autoAdmitTrusted: true,
+      source: 'search',
+      feedUrl: '',
+    });
     expect(input).toMatchObject({
       name: 'Papers',
       source: 'search',
@@ -93,6 +116,30 @@ describe('topicResearchInput', () => {
 
   it('never sends auto-add with an empty Always use list', () => {
     const research = getLakeTopicTemplate('competitorNews')!.research!;
-    expect(topicResearchInput('x', { ...research, autoAdmitTrusted: true }).autoAdmitTrusted).toBe(false);
+    const input = topicResearchInput('x', { ...research, autoAdmitTrusted: true, source: 'search', feedUrl: '' });
+    expect(input.autoAdmitTrusted).toBe(false);
+  });
+
+  it('sends no feed address for a search source, even when one was typed', () => {
+    const research = getLakeTopicTemplate('aiLabReleases')!.research!;
+    const input = topicResearchInput('x', {
+      ...research,
+      autoAdmitTrusted: false,
+      source: 'search',
+      feedUrl: 'https://example.com/feed.xml',
+    });
+    expect(input.source).toBe('search');
+    expect(input).not.toHaveProperty('feedUrl');
+  });
+
+  it('sends source feed with the trimmed feed address and keeps the topic query', () => {
+    const research = getLakeTopicTemplate('aiLabReleases')!.research!;
+    const input = topicResearchInput('x', {
+      ...research,
+      autoAdmitTrusted: false,
+      source: 'feed',
+      feedUrl: ' https://example.com/feed.xml ',
+    });
+    expect(input).toMatchObject({ source: 'feed', feedUrl: 'https://example.com/feed.xml', query: research.query });
   });
 });

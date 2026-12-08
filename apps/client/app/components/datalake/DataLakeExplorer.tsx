@@ -48,7 +48,11 @@ import { RemoveFileFromLakeCopy } from '@client/app/components/DataLakeWizard/Re
 import { toWizardTargetLake, useDataLakeWizardStore } from '@client/app/stores/useDataLakeWizardStore';
 import { readDroppedItems } from '@client/app/utils/dropReader';
 import { toast } from 'sonner';
-import { type IFabFileDocument, type ManageableDataLakeConfig } from '@bike4mind/common';
+import {
+  type IFabFileDocument,
+  type ManageableDataLakeConfig,
+  type RetrievabilityLabeledDataLake,
+} from '@bike4mind/common';
 
 /**
  * The Data Lake surface: a browse tree beside a chat (main app + premium /opti). File rows carry
@@ -74,6 +78,8 @@ interface DataLakeExplorerProps {
   onManage?: () => void;
   /** Opens the public-lake browse catalog from the lake picker. */
   onDiscover?: () => void;
+  /** Overrides what Configure does for a lake. Default: open the lake page (the manager for a built-in lake). */
+  onConfigureLake?: (lake: RetrievabilityLabeledDataLake) => void;
   /** Opens the Create Lake wizard (tree footer "Create" + the lake picker's create row). */
   onCreateLake?: () => void;
   /**
@@ -153,6 +159,7 @@ export default function DataLakeExplorer({
   rootLabel,
   onManage,
   onDiscover,
+  onConfigureLake,
   onCreateLake,
   chatSlot,
   chatEmbedded = false,
@@ -335,10 +342,10 @@ export default function DataLakeExplorer({
     isLoading: lakesLoading,
     isError: lakesQueryError,
     refetch: refetchLakes,
-  } = useGetDataLakesWithRetrievability(currentSessionId);
+  } = useGetDataLakesWithRetrievability(currentSessionId, true, 'panel');
   // A failed background refresh (the picker refetches on open) must not hide rows already cached.
   const lakesError = lakesQueryError && lakes === undefined;
-  const refreshPickerReads = useRefreshLakePickerReads(currentSessionId, source);
+  const refreshPickerReads = useRefreshLakePickerReads(currentSessionId, source, 'panel');
   const lakeFileTagPrefixes = useMemo(() => lakes?.map(l => l.fileTagPrefix) ?? [], [lakes]);
   const libraryFiles = useSetIncludeLibraryFiles(lakeFileTagPrefixes);
   const removeFile = useRemoveFileFromDataLake(deleteTarget?.lake.id ?? null);
@@ -398,7 +405,11 @@ export default function DataLakeExplorer({
   );
 
   // Phase 1: Lightweight counts for the tree (server-side aggregation, ~50 entries)
-  const { data: tagCountsData, isLoading: tagCountsLoading, isError: tagCountsError } = useGetDataLakeTagCounts(source);
+  const {
+    data: tagCountsData,
+    isLoading: tagCountsLoading,
+    isError: tagCountsError,
+  } = useGetDataLakeTagCounts(source, 'panel');
 
   // The SESSION owns the lake scope once one exists, so switching notebooks shows that
   // notebook's lakes rather than whatever was last browsed, and a scope set here is the same one
@@ -413,11 +424,23 @@ export default function DataLakeExplorer({
   // file (sessionService/update.ts) or sent by an API caller (useStartChatWithLakes does exactly
   // that for a test chat). Gating the display on the flag showed every one of those as "All data
   // lakes" over a chat grounded on one.
+  // The panel list leaves out lakes the session can still be bound to (an admin's org-external
+  // lake, an unfollowed public lake a chat was started on). The unscoped list is fetched only when
+  // a session tag is missing from the panel list, and only to name those lakes.
+  const hasOffPanelSessionTag =
+    !!lakes && (currentSession?.retrievalTags ?? []).some(tag => !lakes.some(l => l.datalakeTag === tag));
+  const { data: allLakes } = useGetDataLakesWithRetrievability(currentSessionId, hasOffPanelSessionTag);
+  const scopeLakes = useMemo(() => {
+    if (!lakes || !hasOffPanelSessionTag || !allLakes) return lakes;
+    const panelIds = new Set(lakes.map(l => l.id));
+    const sessionTags = new Set(currentSession?.retrievalTags ?? []);
+    return [...lakes, ...allLakes.filter(l => !panelIds.has(l.id) && sessionTags.has(l.datalakeTag))];
+  }, [lakes, allLakes, hasOffPanelSessionTag, currentSession]);
   const sessionLakeIds = useMemo(
-    () => lakeIdsForTags(lakes, currentSession?.retrievalTags ?? []),
+    () => lakeIdsForTags(scopeLakes, currentSession?.retrievalTags ?? []),
     // The whole session, not its scope fields: optional-chained field reads are deps the React
     // Compiler cannot match against what it infers, so it refuses to preserve the memo.
-    [currentSession, lakes]
+    [currentSession, scopeLakes]
   );
   // The remaining arm: an empty scope its owner marked deliberate means "ground on no lake", the
   // OPPOSITE of the empty selection that means "every lake". Nothing in this surface can produce
@@ -432,7 +455,10 @@ export default function DataLakeExplorer({
   // failed to persist. Both sides read the same value, so they cannot disagree.
   const selectedLakeIds = currentSession ? sessionLakeIds : pendingLakeIds;
   const selectedIdSet = useMemo(() => new Set(selectedLakeIds), [selectedLakeIds]);
-  const selectedLakes = useMemo(() => lakes?.filter(l => selectedIdSet.has(l.id)) ?? [], [lakes, selectedIdSet]);
+  const selectedLakes = useMemo(
+    () => scopeLakes?.filter(l => selectedIdSet.has(l.id)) ?? [],
+    [scopeLakes, selectedIdSet]
+  );
   // Every per-lake affordance below (the lake's own uncategorized bucket, its header strip, its
   // Add files action) addresses ONE lake, so they are offered only when the scope names one.
   const soleSelectedLake = selectedLakes.length === 1 ? selectedLakes[0] : null;
@@ -638,7 +664,7 @@ export default function DataLakeExplorer({
   const handleSelectLakes = useCallback(
     (lakeIds: string[]) => {
       setBreadcrumb([]);
-      const lakeTags = tagsForLakeIds(lakes, lakeIds);
+      const lakeTags = tagsForLakeIds(scopeLakes, lakeIds);
       // No session to write to yet (/new): park the choice where the deferred creation will pick
       // it up, so the session is born scoped rather than corrected a turn later.
       if (!currentSession) {
@@ -647,7 +673,7 @@ export default function DataLakeExplorer({
       }
       setLakeScope(lakeTags);
     },
-    [currentSession, lakes, setLakeScope, setPendingLakeTags]
+    [currentSession, scopeLakes, setLakeScope, setPendingLakeTags]
   );
 
   // Richest second-level branches (top 6), exposed to a host idle pane via context so its
@@ -783,7 +809,7 @@ export default function DataLakeExplorer({
           subHeader={
             <>
               <DataLakeLakePicker
-                lakes={lakes}
+                lakes={scopeLakes}
                 isLoading={lakesLoading}
                 isError={lakesError}
                 onRetry={() => void refetchLakes()}
@@ -798,6 +824,7 @@ export default function DataLakeExplorer({
                 totalFileCount={tagCountsData?.totalLakeFileCount}
                 onCreate={onCreateLake}
                 onDiscover={onDiscover}
+                onConfigureLake={onConfigureLake}
                 onOpen={refreshPickerReads}
               />
               {/* The no-lake scope shows the strip with nothing in it: that is the one state the
@@ -821,7 +848,7 @@ export default function DataLakeExplorer({
                   }
                 />
               )}
-              {soleSelectedLake && <SelectedLakeHeader lake={soleSelectedLake} />}
+              {soleSelectedLake && <SelectedLakeHeader lake={soleSelectedLake} onConfigureLake={onConfigureLake} />}
             </>
           }
           emptySlot={

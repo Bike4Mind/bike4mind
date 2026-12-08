@@ -219,6 +219,45 @@ export type DatabaseDriverCheck = {
   detail: string;
 };
 
+export type DatabaseAtlasState =
+  'not_configured' | 'pending' | 'ok' | 'access_denied' | 'rate_limited' | 'cluster_not_found' | 'unavailable';
+
+export type DatabaseAtlasMember = {
+  host: string;
+  role: 'primary' | 'secondary' | 'arbiter' | 'router' | 'config' | 'standalone' | 'other';
+  version: string | null;
+};
+
+export type DatabaseAtlasMetric = {
+  key: 'cpu' | 'connections' | 'queries' | 'memory';
+  label: string;
+  value: number | null;
+  units: string | null;
+  at: string | null;
+};
+
+export type DatabaseAtlasAlert = { id: string; eventType: string; metric: string | null; createdAt: string | null };
+
+export type DatabaseAtlasView = {
+  state: DatabaseAtlasState;
+  fetchedAt: string | null;
+  stale: boolean;
+  detail?: string;
+  cluster: {
+    name: string;
+    state: string | null;
+    paused: boolean;
+    version: string | null;
+    tier: string | null;
+    clusterType: string | null;
+  } | null;
+  members: DatabaseAtlasMember[];
+  metrics: DatabaseSection<DatabaseAtlasMetric[]>;
+  alerts: DatabaseSection<DatabaseAtlasAlert[]>;
+  backup: DatabaseSection<{ latestAt: string | null; status: string | null; type: string | null }>;
+  previewDatabases: DatabaseSection<string[]> | null;
+};
+
 export type StatusDatabaseView = {
   generatedAt: string;
   connected: boolean;
@@ -256,6 +295,8 @@ export type StatusDatabaseView = {
     compressors: string[];
   } | null;
   checks: DatabaseDriverCheck[];
+  /** Absent from servers older than the Atlas adapter. */
+  atlas?: DatabaseAtlasView;
 };
 
 /** Runs live database commands, so it loads only while the view is open. */

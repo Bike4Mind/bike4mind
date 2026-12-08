@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { isTerminalToolError } from '@bike4mind/llm-adapters';
-import type { StudioAudioClip, StudioShot } from '@bike4mind/common';
+import { directorStepOn, type StudioAudioClip, type StudioShot } from '@bike4mind/common';
 import type { ToolContext, ToolDefinition } from '../../base/types';
 import { buildUnavailableTool, toToolParameters } from '../generationJobTool';
 import { createProductionAudio } from './audio';
@@ -155,6 +155,11 @@ async function addAudio(context: Context, config: ProductionToolConfig, args: Ad
   const audio = config.audio && createProductionAudio(context, config.audio);
   let pendingMusic: string | undefined;
   let cutLines: string[] = [];
+  const stepOn = (step: 'voiceover' | 'music' | 'soundEffects'): boolean => {
+    const on = directorStepOn(composition.directorSteps, step);
+    if (!on) notes.push(`${step} is turned off for this production, so none was made.`);
+    return on;
+  };
 
   // Each part is paid for as it is made, so one part failing must not lose the others before they are saved.
   const attempt = async (part: AudioPart, make: () => Promise<void>): Promise<void> => {
@@ -166,7 +171,7 @@ async function addAudio(context: Context, config: ProductionToolConfig, args: Ad
       notes.push(`${part} failed: ${error instanceof Error ? error.message : String(error)}`);
     }
   };
-  if (args.voiceover !== false && wants('voiceover', args, directorClips(timeline, 'voice'))) {
+  if (args.voiceover !== false && wants('voiceover', args, directorClips(timeline, 'voice')) && stepOn('voiceover')) {
     await attempt('voiceover', async () => {
       const voice = await makeVoiceover(audio, slots, totalMs);
       if (voice.clips.length > 0) replacements.voice = voice.clips;
@@ -174,7 +179,11 @@ async function addAudio(context: Context, config: ProductionToolConfig, args: Ad
       cutLines = voice.cutLines;
     });
   }
-  if (args.soundEffects?.length && wants('soundEffects', args, directorClips(timeline, 'sfx'))) {
+  if (
+    args.soundEffects?.length &&
+    wants('soundEffects', args, directorClips(timeline, 'sfx')) &&
+    stepOn('soundEffects')
+  ) {
     const requests = args.soundEffects;
     await attempt('soundEffects', async () => {
       const sfx = await makeSoundEffects(audio, slots, requests);
@@ -184,7 +193,7 @@ async function addAudio(context: Context, config: ProductionToolConfig, args: Ad
   }
   const musicShortMs = musicShortfallMs(timeline, musicReachMs(config, totalMs));
   const musicPrompt = args.music?.prompt;
-  if (musicPrompt && (musicShortMs > 0 || wants('music', args, directorClips(timeline, 'music')))) {
+  if (musicPrompt && (musicShortMs > 0 || wants('music', args, directorClips(timeline, 'music'))) && stepOn('music')) {
     await attempt('music', async () => {
       const underVoice = (replacements.voice ?? directorClips(timeline, 'voice')).length > 0;
       const music = await makeMusic(context, config, musicPrompt, totalMs, underVoice);

@@ -1,9 +1,19 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { Button, FormControl, FormLabel, Modal, ModalDialog, Stack, Textarea, Tooltip, Typography } from '@mui/joy';
 import { toast } from 'sonner';
-import { studioDirectorBriefing, type IFabFileDocument, type StudioCompositionResponse } from '@bike4mind/common';
+import {
+  normalizeDirectorSteps,
+  sameDirectorSteps,
+  studioDirectorBriefing,
+  type DirectorSteps,
+  type IFabFileDocument,
+  type StudioCompositionResponse,
+} from '@bike4mind/common';
 import EmbeddedFileBrowser, { type EmbeddedFileBrowserHandle } from '@client/app/components/Files/EmbeddedFileBrowser';
+import { compositionErrorMessage, useUpdateStudioComposition } from '@client/app/hooks/data/studioCompositions';
 import { useFeatureEnabled } from '@client/app/hooks/useFeatureEnabled';
+import { directShotPlan } from './directEstimate';
+import DirectStepsPicker from './DirectStepsPicker';
 import { useDirectLaunch } from './useDirectLaunch';
 
 const BRIEF_MAX_LENGTH = 1000;
@@ -81,7 +91,7 @@ export const useDirectUnavailableReason = (): string | undefined => {
 };
 
 type DirectComposition = Pick<StudioCompositionResponse, 'id' | 'brief' | 'brandKit' | 'shots'> &
-  Partial<Pick<StudioCompositionResponse, 'template' | 'timeline'>>;
+  Partial<Pick<StudioCompositionResponse, 'template' | 'timeline' | 'directorSteps'>>;
 
 /**
  * Starts Direct on an existing production through useDirectLaunch, adding the product photo, character and re-direct
@@ -91,15 +101,20 @@ export const useStartDirect = () => {
   const launchDirect = useDirectLaunch();
 
   return useCallback(
-    async (composition: DirectComposition, brief: string, product: IFabFileDocument | null = null) => {
+    async (
+      composition: DirectComposition,
+      brief: string,
+      product: IFabFileDocument | null = null,
+      steps: DirectorSteps | undefined = composition.directorSteps
+    ) => {
       const trimmedBrief = brief.trim();
       const copy = composition.template === 'short_film' ? FILM_COPY : AD_COPY;
       const { template, timeline } = composition;
       const briefing =
-        template && timeline ? studioDirectorBriefing({ template, brief: composition.brief, timeline }) : undefined;
+        template && timeline
+          ? studioDirectorBriefing({ template, brief: composition.brief, timeline, directorSteps: steps })
+          : steps && { template: 'ad_campaign' as const, steps };
       try {
-        // Leaving the editor is intentional: it autosaves its local timeline draft, which would overwrite the
-        // agent's writes if it stayed open.
         await launchDirect({
           compositionId: composition.id,
           brief: trimmedBrief,
@@ -132,20 +147,39 @@ export const DirectDialog = ({ composition, open, onClose }: DirectDialogProps) 
   const [brief, setBrief] = useState(composition.brief?.summary ?? '');
   const [product, setProduct] = useState<IFabFileDocument | null>(null);
   const [creating, setCreating] = useState(false);
+  const [steps, setSteps] = useState<DirectorSteps>(composition.directorSteps ?? {});
+  const updateComposition = useUpdateStudioComposition(composition.id);
 
   const trimmedBrief = brief.trim();
   const copy = composition.template === 'short_film' ? FILM_COPY : AD_COPY;
+  const { template, timeline } = composition;
+  const plan = useMemo(() => directShotPlan(template, timeline?.durationMs), [template, timeline?.durationMs]);
 
   const submit = async () => {
     if (!trimmedBrief || creating) return;
     setCreating(true);
-    if (!(await startDirect(composition, trimmedBrief, product))) setCreating(false);
+    const directorSteps = normalizeDirectorSteps(steps);
+    // The tools read the choices from the production on every call, so they must be saved before the run starts.
+    if (!sameDirectorSteps(steps, composition.directorSteps)) {
+      try {
+        await updateComposition.mutateAsync({ directorSteps });
+      } catch (error) {
+        toast.error(compositionErrorMessage(error));
+        setCreating(false);
+        return;
+      }
+    }
+    if (await startDirect(composition, trimmedBrief, product, directorSteps)) onClose();
+    else setCreating(false);
   };
 
   return (
     <>
       <Modal open={open} onClose={creating ? undefined : onClose}>
-        <ModalDialog data-testid="production-direct-dialog" sx={{ width: 480, maxWidth: '100%' }}>
+        <ModalDialog
+          data-testid="production-direct-dialog"
+          sx={{ width: 480, maxWidth: '100%', maxHeight: '90vh', overflowY: 'auto' }}
+        >
           <Typography level="title-md">Direct this production</Typography>
           <Stack spacing={2}>
             <FormControl required>
@@ -158,6 +192,7 @@ export const DirectDialog = ({ composition, open, onClose }: DirectDialogProps) 
                 slotProps={{ textarea: { 'data-testid': 'production-direct-brief-input' } }}
               />
             </FormControl>
+            <DirectStepsPicker steps={steps} onChange={setSteps} plan={plan} disabled={creating} />
             {copy.productPhoto && (
               <FormControl>
                 <FormLabel>Product photo (optional)</FormLabel>

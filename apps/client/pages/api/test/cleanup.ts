@@ -17,6 +17,7 @@ import {
   Artifact,
   Tool,
   RegistrationInvite,
+  PackageInviterAssignment,
   FabFile,
   Agent,
   Project,
@@ -255,6 +256,13 @@ const handler = baseApi({ auth: false }).delete(
             { usedbyId: { $in: userIdStrings } },
             { 'usageHistory.userId': { $in: userIdStrings } },
           ],
+        })
+      ),
+
+      deleteFrom(
+        'packageInviterAssignments',
+        PackageInviterAssignment.collection.deleteMany({
+          userId: { $in: userIdStrings },
         })
       ),
 

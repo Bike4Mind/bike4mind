@@ -24,7 +24,8 @@ export type DirectLaunchInput = {
 
 /**
  * Starts a Direct run: a new notebook whose first message runs in agent mode with the director tools and context,
- * then opens it. Shared by the production editor's Direct button and the chat's production suggestion.
+ * then opens the production with that notebook in its chat panel. Shared by the production editor's Direct button
+ * and the chat's production suggestion.
  */
 export const useDirectLaunch = () => {
   const navigate = useNavigate();
@@ -57,7 +58,12 @@ export const useDirectLaunch = () => {
         productionCompositionId: compositionId,
       };
       setProgrammaticLaunch(dispatch);
-      await navigate({ to: '/notebooks/$id', params: { id: session.id } });
+      // The editor locks while the run edits the production (useDirectedProductionRun), so it can stay open.
+      await navigate({
+        to: '/studio/productions/$compositionId',
+        params: { compositionId },
+        search: { direct: session.id },
+      });
       return session;
     },
     [navigate, queryClient, setProgrammaticLaunch]

@@ -10,6 +10,7 @@ import DeleteIcon from '@mui/icons-material/Delete';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
 import ConfirmationModal from '@client/app/components/common/ConfirmationModal/index';
 import { useAgentDelete } from '@client/app/hooks/agent/useAgentDelete';
+import { useDocumentTitle } from '@client/app/hooks/useDocumentTitle';
 
 const ViewAgentPage: React.FC = () => {
   const navigate = useNavigate();
@@ -50,6 +51,8 @@ const ViewAgentPage: React.FC = () => {
       navigate({ to: `/agents/${agentData.id}/edit` });
     }
   }, [agentData, navigate]);
+
+  useDocumentTitle(agentData ? agentData.name || 'Untitled Agent' : undefined);
 
   if (isLoading) {
     return (
