@@ -1,6 +1,6 @@
 import { defineEndpoint } from '../defineEndpoint';
 import { ApiKeyScope } from '../../types/entities/UserApiKeyTypes';
-import { QuestIdParamSchema, QuestPollResponseSchema } from '../../schemas/quest';
+import { QuestIdParamSchema, QuestPollResponseSchema, StopQuestResponseSchema } from '../../schemas/quest';
 import { ApiErrorSchema, ScopeForbiddenErrorSchema } from '../../schemas/chat';
 import { ListQuestFilesResponseSchema } from '../../schemas/publicFile';
 
@@ -75,6 +75,37 @@ export const listQuestFilesContract = defineEndpoint({
       schema: ScopeForbiddenErrorSchema,
     },
     404: { description: 'No quest with that id is visible to the caller.', schema: ApiErrorSchema },
+    429: { description: 'Per-user rate limit exceeded.', schema: ApiErrorSchema },
+  },
+  codeSample: { authToken: 'b4m_live_<key>', streaming: false, body: {} },
+});
+
+export const stopQuestContract = defineEndpoint({
+  method: 'post',
+  path: '/api/v1/quests/{id}/stop',
+  operationId: 'stopQuest',
+  summary: 'Stop a quest',
+  description:
+    'Stops a turn started by `POST /api/chat` or an async generation route, if it is still `pending` or ' +
+    '`running`, and returns its status. Idempotent: a quest that already finished is returned unchanged with ' +
+    "its terminal status (`done` or `stopped`). Only the owner of the quest's notebook may stop it; a `404` " +
+    'covers a quest that does not exist and one the caller does not own.',
+  tags: ['AI'],
+  auth: 'apiKeyOrJwt',
+  scopes: [ApiKeyScope.AI_CHAT, ApiKeyScope.AI_GENERATE],
+  pathParams: QuestIdParamSchema,
+  emitsRateLimitHeaders: true,
+  responses: {
+    200: {
+      description: 'The quest after the stop request.',
+      schema: StopQuestResponseSchema,
+      example: { id: '<questId>', status: 'stopped' },
+    },
+    403: {
+      description: 'The API key holds neither `ai:chat` nor `ai:generate`.',
+      schema: ScopeForbiddenErrorSchema,
+    },
+    404: { description: 'No quest with that id is owned by the caller.', schema: ApiErrorSchema },
     429: { description: 'Per-user rate limit exceeded.', schema: ApiErrorSchema },
   },
   codeSample: { authToken: 'b4m_live_<key>', streaming: false, body: {} },

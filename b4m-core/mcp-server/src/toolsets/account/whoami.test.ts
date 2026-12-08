@@ -83,7 +83,10 @@ describe('whoami over an in-memory MCP client', () => {
         scopes: ['me:read'],
         exposure_ceiling: 'organization',
         expires_at: null,
-        hidden_tools: [],
+        hidden_tools: [
+          { name: 'generate_image', toolset: 'generate', scope: 'ai:generate' },
+          { name: 'send_message', toolset: 'chat', scope: 'ai:chat' },
+        ],
       },
       account: {
         id: 'u1',
@@ -123,7 +126,10 @@ describe('whoami over an in-memory MCP client', () => {
       scopes: [],
       exposure_ceiling: 'private',
       expires_at: '2027-01-01T00:00:00.000Z',
-      hidden_tools: [],
+      hidden_tools: [
+        { name: 'generate_image', toolset: 'generate', scope: 'ai:generate' },
+        { name: 'send_message', toolset: 'chat', scope: 'ai:chat' },
+      ],
     });
   });
 

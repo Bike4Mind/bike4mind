@@ -101,7 +101,7 @@ export { createEmbeddingsContract, listEmbeddingModelsContract } from './contrac
 export { postSlackMessageContract } from './contracts/slackMessages.contract';
 export { createTextRefinementContract } from './contracts/textRefinement.contract';
 export { createDecisionContract, listDecisionModelsContract } from './contracts/decisions.contract';
-export { getQuestContract, listQuestFilesContract } from './contracts/quest.contract';
+export { getQuestContract, listQuestFilesContract, stopQuestContract } from './contracts/quest.contract';
 export {
   listArtifactsContract,
   createArtifactContract,

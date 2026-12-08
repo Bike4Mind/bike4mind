@@ -36,7 +36,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 
 ## Summary
 
-1415 routes: 183 contracted, 11 aliases of another route, 427 with no static caller in `apps/client/app`.
+1416 routes: 184 contracted, 11 aliases of another route, 428 with no static caller in `apps/client/app`.
 
 | Area | Routes | Contracted | jwt+key | jwt | optional | handler | No static caller |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -154,7 +154,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | user | 2 | 0 | 1 | 1 | 0 | 0 | 0 |
 | user-api-keys | 8 | 0 | 7 | 1 | 0 | 0 | 1 |
 | users | 36 | 0 | 27 | 9 | 0 | 0 | 5 |
-| v1 | 181 | 177 | 149 | 25 | 0 | 7 | 164 |
+| v1 | 182 | 178 | 150 | 25 | 0 | 7 | 165 |
 | voice | 6 | 0 | 5 | 0 | 0 | 1 | 2 |
 | webhooks | 12 | 0 | 6 | 1 | 0 | 5 | 5 |
 | websocket | 1 | 0 | 0 | 1 | 0 | 0 | 0 |
@@ -1226,7 +1226,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `/api/mcp` | POST | handler, jwt+key | `artifacts:publish`, `files:read`, `functions:author`, `functions:invoke`, `me:read`, `notebooks:read` | - | no | - | 0 |
+| `/api/mcp` | POST | handler, jwt+key | `ai:chat`, `ai:generate`, `artifacts:publish`, `files:read`, `functions:author`, `functions:invoke`, `me:read`, `notebooks:read` | - | no | - | 0 |
 | `/api/mcp/confirm` | POST | jwt | - | - | no | - | 1: `components/Session/PromptReplies.tsx` |
 | `/api/mcp/delete-attachment` | POST | jwt+key | - | - | no | - | 1: `components/Session/PromptReplies.tsx` |
 | `/api/mcp/download-attachment` | POST | jwt+key | - | - | no | - | 1: `components/Session/PromptReplies.tsx` |
@@ -2081,6 +2081,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | `/api/v1/push-tokens` | POST, DELETE | jwt | - | - | yes | - | 0 |
 | `/api/v1/quests/[id]` | GET | jwt+key | `ai:chat`, `ai:generate`, `notebooks:read` | - | yes | - | 0 |
 | `/api/v1/quests/[id]/files` | GET | jwt+key | `ai:chat`, `ai:generate`, `notebooks:read` | - | yes | - | 0 |
+| `/api/v1/quests/[id]/stop` | POST | jwt+key | `ai:chat`, `ai:generate` | - | yes | - | 0 |
 | `/api/v1/remote-hosts` | GET | jwt | - | - | yes | - | 0 |
 | `/api/v1/remote-hosts/[hostId]` | PUT, DELETE | jwt | - | - | yes | - | 0 |
 | `/api/v1/remote-hosts/devices` | GET | jwt | - | - | yes | - | 0 |

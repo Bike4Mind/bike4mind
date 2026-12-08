@@ -1334,7 +1334,12 @@ describe('createUserApiKey - MCP key', () => {
     await expect(result).resolves.toBeDefined();
   });
 
-  it.each([...MCP_FORBIDDEN_API_KEY_SCOPES, ApiKeyScope.AI_GENERATE])('refuses %s, naming it', async scope => {
+  it('lets the opt-in AI scopes sit beside the ordinary ones', async () => {
+    const { result } = mint({ scopes: [ApiKeyScope.ME_READ, ApiKeyScope.AI_CHAT, ApiKeyScope.AI_GENERATE] });
+    await expect(result).resolves.toBeDefined();
+  });
+
+  it.each([...MCP_FORBIDDEN_API_KEY_SCOPES, ApiKeyScope.AI_DECIDE])('refuses %s, naming it', async scope => {
     const { result } = mint({ scopes: [ApiKeyScope.ME_READ, scope] });
     await expect(result).rejects.toThrow(scope);
   });

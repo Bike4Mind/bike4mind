@@ -144,7 +144,17 @@ vi.mock('@server/mcp/hosted/operationHandlers', async orig => {
       ),
     };
   };
-  return { ...actual, OPERATION_HANDLERS: { ...actual.OPERATION_HANDLERS, listWhatsNew } };
+  // generate_image dispatches createImageJob: the stub answers with a queued job.
+  const createImageJob = async () => {
+    const { baseApi } = await import('@server/middlewares/baseApi');
+    return {
+      default: baseApi({ requiredScopes: ['ai:generate'] as never }).post((req, res) => {
+        innerRoute(req);
+        res.status(202).json({ group_id: 'g', data: [{ id: '65a0000000000000000000aa', state: 'pending' }] });
+      }),
+    };
+  };
+  return { ...actual, OPERATION_HANDLERS: { ...actual.OPERATION_HANDLERS, listWhatsNew, createImageJob } };
 });
 vi.mock('@bike4mind/database', async orig => {
   const actual = await orig<Record<string, unknown>>();
@@ -615,6 +625,39 @@ describe('toolsets', () => {
     const res = await post(rpc('tools/list'), { query: { toolsets: 'nope' } });
     expect(res.status).toBe(400);
     expect(res.json.error).toMatch(/Unknown toolset/);
+  }, 60_000);
+});
+
+describe('credit-spending tools', () => {
+  const listed = async () => ((await post(rpc('tools/list'))).json.result.tools as { name: string }[]).map(t => t.name);
+  const AI_SCOPES: string[] = [ApiKeyScope.AI_CHAT, ApiKeyScope.AI_GENERATE];
+
+  it('lists generate_image and send_message only to a key that opted into their scopes', async () => {
+    withKey({ scopes: MCP_API_KEY_SCOPES.filter(scope => !AI_SCOPES.includes(scope)) });
+    expect(await listed()).not.toContain('generate_image');
+    expect(await listed()).not.toContain('send_message');
+    withKey({ scopes: [ApiKeyScope.ME_READ, ApiKeyScope.AI_GENERATE] });
+    expect(await listed()).toContain('generate_image');
+    expect(await listed()).not.toContain('send_message');
+    withKey({ scopes: [ApiKeyScope.ME_READ, ApiKeyScope.AI_CHAT] });
+    expect(await listed()).toContain('send_message');
+    expect(await listed()).not.toContain('generate_image');
+  }, 60_000);
+
+  it('starts an image through the in-process route and returns its job', async () => {
+    const res = await post(
+      toolCall('generate_image', { prompt: 'a lighthouse', model: 'gpt-image-1', wait_seconds: 0 })
+    );
+    expect(res.status).toBe(200);
+    expect(res.json.result.structuredContent).toMatchObject({
+      status: 'pending',
+      job: 'image_job:65a0000000000000000000aa',
+    });
+    expect(innerRoute.mock.calls[0][0].body).toEqual({
+      model: 'gpt-image-1',
+      mode: 'generate',
+      prompt: 'a lighthouse',
+    });
   }, 60_000);
 });
 

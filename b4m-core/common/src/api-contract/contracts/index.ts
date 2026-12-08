@@ -122,7 +122,7 @@ import {
 } from './functionsAuthoring.contract';
 import { createTextRefinementContract } from './textRefinement.contract';
 import { createDecisionContract, listDecisionModelsContract } from './decisions.contract';
-import { getQuestContract, listQuestFilesContract } from './quest.contract';
+import { getQuestContract, listQuestFilesContract, stopQuestContract } from './quest.contract';
 import {
   listArtifactsContract,
   createArtifactContract,
@@ -368,6 +368,7 @@ export const CONTRACTS: readonly EndpointContract[] = [
   listDecisionModelsContract,
   getQuestContract,
   listQuestFilesContract,
+  stopQuestContract,
   createSessionContract,
   listSessionsContract,
   getSessionByIdContract,

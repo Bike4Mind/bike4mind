@@ -75,6 +75,7 @@ import {
   MCP_API_KEY_DEFAULT_TTL_DAYS,
   MCP_API_KEY_RATE_LIMIT_DEFAULTS,
   MCP_API_KEY_SCOPES,
+  MCP_OPT_IN_API_KEY_SCOPES,
   type ApiKeyExposureCeiling,
 } from '@bike4mind/common';
 import {
@@ -214,8 +215,14 @@ const FUNCTIONS_SCOPE_OPTION = findApiKeyScopeOption(ApiKeyScope.FUNCTIONS_INVOK
 const FUNCTIONS_SCOPES: readonly ApiKeyScopeValue[] =
   CONFINED_API_KEY_SCOPE_FAMILIES.find(family => family.includes(ApiKeyScope.FUNCTIONS_INVOKE)) ?? [];
 
-// An MCP key is a confined access level too: the ordinary MCP scopes, with the functions scopes opt-in.
-const MCP_SCOPES: readonly ApiKeyScopeValue[] = MCP_API_KEY_SCOPES.filter(scope => !FUNCTIONS_SCOPES.includes(scope));
+// An MCP key is a confined access level too: the ordinary MCP scopes, with the functions and AI scopes opt-in.
+const MCP_SCOPES: readonly ApiKeyScopeValue[] = MCP_API_KEY_SCOPES.filter(
+  scope => !FUNCTIONS_SCOPES.includes(scope) && !MCP_OPT_IN_API_KEY_SCOPES.includes(scope)
+);
+const MCP_OPT_IN_LABELS: Record<string, string> = {
+  [ApiKeyScope.AI_CHAT]: 'Also use AI chat (chat turns in your notebooks; uses credits)',
+  [ApiKeyScope.AI_GENERATE]: 'Also use AI generation (images, video, music and audio; uses credits)',
+};
 const MCP_EXPOSURE_OPTIONS: { value: ApiKeyExposureCeiling; label: string }[] = [
   { value: 'private', label: 'Private (only you)' },
   { value: 'organization', label: 'Organization' },
@@ -494,6 +501,17 @@ function NewKeyModal({ open, onClose, onSuccess }: NewKeyModalProps) {
                 Holds {formData.scopes.filter(scope => !FUNCTIONS_SCOPES.includes(scope)).join(', ')}. Works only on
                 endpoints that name one of its permissions, and expires.
               </Typography>
+              {MCP_OPT_IN_API_KEY_SCOPES.filter(scope => scopeModel.scopeValues.includes(scope)).map(scope => (
+                <Checkbox
+                  key={scope}
+                  size="sm"
+                  sx={{ mt: 1, display: 'flex' }}
+                  label={MCP_OPT_IN_LABELS[scope]}
+                  checked={formData.scopes.includes(scope)}
+                  onChange={() => toggleScope(scope)}
+                  data-testid={`api-key-mcp-${scope.replace(':', '-')}-checkbox`}
+                />
+              ))}
               {functionsOffered &&
                 FUNCTIONS_SCOPES.map(scope => (
                   <Checkbox
