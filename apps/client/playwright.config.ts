@@ -270,13 +270,13 @@ const config = defineConfig({
       ],
       dependencies: ['setup-core', 'setup-projects'],
     },
-    // Referral invites: kept out of `unauthenticated` (the core deploy-gate run) because each run
+    // Referral and delegated invites: kept out of `unauthenticated` (the core deploy-gate run) because each run
     // creates a real signup and the per-IP/ASN signup caps are not skipped under E2E
     // (packages/server-utils/src/auth/signupNetworkLimits.ts). Full suite + manual run.
     {
       name: 'referrals',
       use: { ...devices['Desktop Chrome'] },
-      testMatch: [/(?:^|\/)referrals\.spec\.ts$/],
+      testMatch: [/(?:^|\/)(?:referrals|delegated-invites)\.spec\.ts$/],
       dependencies: ['setup-core'],
     },
     // Launch-readiness A6.1: the signup leg on a short phone screen over a throttled link. Each run is

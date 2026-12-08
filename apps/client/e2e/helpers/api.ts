@@ -595,6 +595,38 @@ export async function apiCreateGrantPackage(
   return { id: pkg.id };
 }
 
+/** A package an admin can assign to an inviter: it needs a daily cap and a default pending cap. */
+export async function apiCreateInviterPackage(
+  request: APIRequestContext,
+  adminToken: string,
+  name: string
+): Promise<{ id: string }> {
+  const pkg = await adminApiCall<{ id: string }>(request, adminToken, 'post', '/api/admin/grant-packages', {
+    name,
+    credits: 10,
+    totalCap: null,
+    dailyCap: 20,
+    inviterDefaultPendingCap: 3,
+  });
+  return { id: pkg.id };
+}
+
+export async function apiAssignInviterPackage(
+  request: APIRequestContext,
+  adminToken: string,
+  userId: string,
+  grantPackageId: string
+): Promise<{ id: string }> {
+  return adminApiCall<{ id: string }>(request, adminToken, 'post', '/api/admin/delegated-invites/assignments', {
+    userId,
+    grantPackageId,
+  });
+}
+
+export async function apiRevokeInviterAssignment(request: APIRequestContext, adminToken: string, id: string) {
+  await adminApiCall(request, adminToken, 'delete', `/api/admin/delegated-invites/assignments/${id}`);
+}
+
 /** Packages are never deleted, so cleanup deactivates them. */
 export async function apiDeactivateGrantPackage(request: APIRequestContext, adminToken: string, id: string) {
   await adminApiCall(request, adminToken, 'patch', `/api/admin/grant-packages/${id}`, { active: false });

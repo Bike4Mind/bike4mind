@@ -41,11 +41,33 @@ const handler = adminApi({
         grantPackageId: query.grantPackageId,
         includeRevoked: query.includeRevoked === '1',
       });
+      const users = new Map(
+        (await userRepository.findByIds(Array.from(new Set(rows.map(row => row.userId))))).map(
+          user => [String(user.id), user] as const
+        )
+      );
+      const packageNames = new Map(
+        await Promise.all(
+          Array.from(new Set(rows.map(row => row.grantPackageId))).map(
+            async id => [id, (await grantPackageRepository.findById(id))?.name ?? null] as const
+          )
+        )
+      );
       const data = await Promise.all(
-        rows.map(async row => ({
-          ...row,
-          pendingCount: await registrationInviteRepository.countPendingDelegated(row.userId, row.grantPackageId, now),
-        }))
+        rows.map(async row => {
+          const user = users.get(row.userId);
+          const [pendingCount, redeemedCount] = await Promise.all([
+            registrationInviteRepository.countPendingDelegated(row.userId, row.grantPackageId, now),
+            registrationInviteRepository.countRedeemedDelegated(row.userId, row.grantPackageId),
+          ]);
+          return {
+            ...row,
+            pendingCount,
+            redeemedCount,
+            packageName: packageNames.get(row.grantPackageId) ?? null,
+            user: user ? { id: row.userId, email: user.email ?? null, name: user.name ?? null } : null,
+          };
+        })
       );
       res.status(200).json({ data });
     })

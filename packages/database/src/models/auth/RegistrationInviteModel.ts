@@ -100,6 +100,16 @@ export class RegistrationInviteRepository
     return rows.filter(row => !row.email || !joined.has(row.email)).length;
   }
 
+  /** Delegated invites from one inviter for one package that a new account has since redeemed. */
+  async countRedeemedDelegated(userId: string, grantPackageId: string): Promise<number> {
+    return this.model.countDocuments({
+      userId,
+      grantPackageId,
+      source: RegInviteSource.delegated,
+      usedbyId: { $exists: true, $ne: null },
+    });
+  }
+
   async createMany(invites: Omit<IRegInviteDocument, 'id'>[]) {
     return this.model.insertMany(invites);
   }
