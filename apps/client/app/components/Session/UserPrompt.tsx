@@ -7,7 +7,18 @@ import ReactMarkdown, { ExtraProps } from 'react-markdown';
 import ErrorBoundary from '../common/ErrorBoundary';
 import ImageContainer from './ImageContainer';
 import { GetFileIcon } from '@client/app/utils/fabFileUtils';
-import { FC, memo, useState, useEffect, useMemo, useRef, ComponentProps, Children } from 'react';
+import {
+  FC,
+  memo,
+  useState,
+  useEffect,
+  useMemo,
+  useRef,
+  ComponentProps,
+  Children,
+  createContext,
+  useContext,
+} from 'react';
 import { useMessageEditMode } from '@client/app/hooks/useMessageEditMode';
 import { highlightTextSearch } from '@client/app/components/GenAI/highlight';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
@@ -111,34 +122,41 @@ const isCodeContent = (content: string): { isCode: boolean; language: string } =
   }
 };
 
+// Read through context so a new search term does not change the paragraph renderer's identity, which would
+// remount every paragraph, and with it any approved image inside one.
+const PromptSearchContext = createContext<string | undefined>(undefined);
+
+const PromptParagraph = ({ node, children, ...props }: ComponentProps<'p'> & ExtraProps) => {
+  const search = useContext(PromptSearchContext);
+  if (!children) return null;
+  // Check if this is the last paragraph in the parent
+  const isLast =
+    node &&
+    (node as any).parent &&
+    Array.isArray((node as any).parent.children) &&
+    (node as any).parent.children[(node as any).parent.children.length - 1] === node;
+
+  const processedChildren = Children.map(children, child => {
+    if (typeof child === 'string') {
+      return highlightTextSearch(child, search);
+    }
+    return child;
+  });
+
+  return (
+    <Typography
+      component="p"
+      level="body-md"
+      gutterBottom={false}
+      sx={{ display: 'block', color: 'text.primary', mb: isLast ? '0 !important' : '8px !important' }}
+    >
+      {processedChildren}
+    </Typography>
+  );
+};
+
 const promptMarkdownComponents: Omit<Components, 'img'> = {
-  p: ({ node, children, ...props }: ComponentProps<'p'> & ExtraProps) => {
-    if (!children) return null;
-    // Check if this is the last paragraph in the parent
-    const isLast =
-      node &&
-      (node as any).parent &&
-      Array.isArray((node as any).parent.children) &&
-      (node as any).parent.children[(node as any).parent.children.length - 1] === node;
-
-    const processedChildren = Children.map(children, child => {
-      if (typeof child === 'string') {
-        return highlightTextSearch(child);
-      }
-      return child;
-    });
-
-    return (
-      <Typography
-        component="p"
-        level="body-md"
-        gutterBottom={false}
-        sx={{ display: 'block', color: 'text.primary', mb: isLast ? '0 !important' : '8px !important' }}
-      >
-        {processedChildren}
-      </Typography>
-    );
-  },
+  p: PromptParagraph,
   code: ({ node, className, children, ...props }) => {
     const match = /language-(\w+)/.exec(className || '');
     const language = match ? match[1] : 'text';
@@ -182,7 +200,7 @@ const PromptContent: FC<{
   content: string;
   search?: string;
   onSendMessage?: UserPromptProps['onSendMessage'];
-}> = memo(({ content, onSendMessage }) => {
+}> = memo(({ content, search, onSendMessage }) => {
   const { isCode, language } = isCodeContent(content);
   const markdown = useMemo(() => (isCode ? '' : promoteInlineLatexDollars(content)), [isCode, content]);
 
@@ -210,9 +228,11 @@ const PromptContent: FC<{
       <HighlightedCode code={content} language={language} />
     </CodeBlockHeader>
   ) : (
-    <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={markdownComponents}>
-      {markdown}
-    </ReactMarkdown>
+    <PromptSearchContext.Provider value={search}>
+      <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={markdownComponents}>
+        {markdown}
+      </ReactMarkdown>
+    </PromptSearchContext.Provider>
   );
 });
 PromptContent.displayName = 'PromptContent';

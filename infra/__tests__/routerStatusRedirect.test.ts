@@ -68,6 +68,10 @@ const PATHS = [
   '/status/incidents/K3V9Q2M7XA',
   `/status/incidents/${ID}/x`,
   '/status/incidents',
+  '/status/products/core-api',
+  '/status/products/A',
+  '/status/products',
+  '/status/products/core-api/x',
   '/status/nope',
   '/status/a/b/c',
   '/status//evil.example.com',
@@ -107,6 +111,14 @@ describe('edge status redirect matches statusPathTarget', () => {
       expect(await withoutSite(uri, query)).toEqual(expected(uri, query, ''));
     });
   }
+});
+
+it('redirects a product page to the status site', async () => {
+  expect(await withSite('/status/products/core-api', {})).toEqual({
+    statusCode: 302,
+    location: new URL(STATUS_URL).origin + '/products/core-api',
+    cacheControl: 'no-store',
+  });
 });
 
 describe('edge status redirect query handling', () => {
@@ -218,6 +230,9 @@ describe('edge status redirect scope', () => {
     expect(() => assertStatusPathTargetSerializes(source.replace(/\bINCIDENT_ID_RE\b/g, 'INCIDENT_ID_RE2'))).toThrow(
       /serialized/
     );
+    expect(() => assertStatusPathTargetSerializes(source.replace(/\bPRODUCT_SLUG_RE\b/g, 'PRODUCT_SLUG_RE2'))).toThrow(
+      /serialized/
+    );
     expect(() => assertStatusPathTargetSerializes(source.replace('/^(?:', '/^(?:r1|'))).toThrow(/disagrees/);
   });
 
@@ -269,7 +284,7 @@ describe('router function minification', () => {
   it('keeps the status redirect within its share of the CloudFront size limit', () => {
     // Identifier minification freed about 2.5 KB of the 10,240-byte limit; the redirect may use this much of it
     // (about 1.7 KB measured with this 60-character status URL).
-    const STATUS_REDIRECT_BUDGET_BYTES = 1700;
+    const STATUS_REDIRECT_BUDGET_BYTES = 1750;
     const base = Buffer.byteLength(requestFunction(''), 'utf8');
     const size = Buffer.byteLength(requestFunction(statusRedirectInjection(STATUS_URL, APP_HOST)), 'utf8') - base;
     expect(size).toBeLessThanOrEqual(STATUS_REDIRECT_BUDGET_BYTES);
