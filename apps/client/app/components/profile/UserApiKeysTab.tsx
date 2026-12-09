@@ -45,6 +45,10 @@ import {
 } from '@mui/joy';
 import CheckIcon from '@mui/icons-material/Check';
 import RefreshIcon from '@mui/icons-material/Refresh';
+import {
+  buildHostedMcpClaudeCodeSnippet,
+  HOSTED_MCP_CLAUDE_CODE_HINT,
+} from '@client/app/components/ProfileModal/agentConnectPrompts';
 import { cardSurfaceSx, hairlineBorderColor, tableHeaderSx } from '@client/app/components/ProfileModal/settingsStyles';
 import { ScopeEndpointList } from '@client/app/components/profile/ScopeEndpointList';
 import AddIcon from '@mui/icons-material/Add';
@@ -801,12 +805,57 @@ interface KeyCreatedModalProps {
   callbackSigningSecret?: string;
   /** The key's scopes, which pick the endpoint the test snippet calls. */
   scopes: readonly ApiKeyScopeValue[];
+  /** An MCP key: adds the command that connects Claude Code to the hosted /mcp endpoint. */
+  explicitScopeOnly: boolean;
 }
 
-function KeyCreatedModal({ open, onClose, apiKey, callbackSigningSecret, scopes }: KeyCreatedModalProps) {
+function SnippetBlock({ title, code, testId, hint }: { title: string; code: string; testId: string; hint?: string }) {
   const theme = useTheme();
   const isDarkMode = theme.palette.mode === 'dark';
+  return (
+    <Alert
+      color="primary"
+      startDecorator={<InfoOutlinedIcon />}
+      sx={{ mb: 2 }}
+      className="project-api-keys-created-info"
+    >
+      <Stack spacing={1}>
+        <Typography level="body-sm">
+          <strong>{title}</strong>
+        </Typography>
+        <Box
+          component="pre"
+          sx={{
+            p: 1,
+            bgcolor: isDarkMode ? 'neutral.900' : 'neutral.100',
+            borderRadius: 'sm',
+            fontSize: 'xs',
+            overflow: 'auto',
+            fontFamily: 'monospace',
+          }}
+          className="project-api-keys-documentation-code"
+          data-testid={testId}
+        >
+          {code}
+        </Box>
+        {hint && (
+          <Typography level="body-xs" data-testid={`${testId}-hint`}>
+            {hint}
+          </Typography>
+        )}
+      </Stack>
+    </Alert>
+  );
+}
 
+function KeyCreatedModal({
+  open,
+  onClose,
+  apiKey,
+  callbackSigningSecret,
+  scopes,
+  explicitScopeOnly,
+}: KeyCreatedModalProps) {
   // The key stays in its one-time copy field only; the snippet reads it from the shell.
   const testPath = keyTestPath(scopes);
   const exampleCode =
@@ -855,34 +904,15 @@ curl -H "Authorization: Bearer $B4M_API_KEY" \\
           </>
         )}
 
-        {exampleCode && (
-          <Alert
-            color="primary"
-            startDecorator={<InfoOutlinedIcon />}
-            sx={{ mb: 2 }}
-            className="project-api-keys-created-info"
-          >
-            <Stack spacing={1}>
-              <Typography level="body-sm">
-                <strong>Test your API key:</strong>
-              </Typography>
-              <Box
-                component="pre"
-                sx={{
-                  p: 1,
-                  bgcolor: isDarkMode ? 'neutral.900' : 'neutral.100',
-                  borderRadius: 'sm',
-                  fontSize: 'xs',
-                  overflow: 'auto',
-                  fontFamily: 'monospace',
-                }}
-                className="project-api-keys-documentation-code"
-                data-testid="api-key-created-snippet"
-              >
-                {exampleCode}
-              </Box>
-            </Stack>
-          </Alert>
+        {exampleCode && <SnippetBlock title="Test your API key:" code={exampleCode} testId="api-key-created-snippet" />}
+
+        {explicitScopeOnly && (
+          <SnippetBlock
+            title="Connect Claude Code:"
+            code={buildHostedMcpClaudeCodeSnippet(window.location.origin)}
+            testId="api-key-created-mcp-snippet"
+            hint={HOSTED_MCP_CLAUDE_CODE_HINT}
+          />
         )}
 
         <Stack direction="row" spacing={1} justifyContent="flex-end" className="project-api-keys-created-actions">
@@ -2163,6 +2193,7 @@ export default function UserApiKeysTab() {
   const [newlyCreatedKey, setNewlyCreatedKey] = useState('');
   const [newlyCreatedSigningSecret, setNewlyCreatedSigningSecret] = useState<string | undefined>(undefined);
   const [newlyCreatedScopes, setNewlyCreatedScopes] = useState<ApiKeyScopeValue[]>([]);
+  const [newlyCreatedExplicitScopeOnly, setNewlyCreatedExplicitScopeOnly] = useState(false);
   const [mainTab, setMainTab] = useState(0);
   // Off by default: revoked rows accumulate forever (scopes are write-once, so
   // every scope change mints a replacement and leaves one behind) and their
@@ -2177,8 +2208,10 @@ export default function UserApiKeysTab() {
     onSuccess: result => {
       setNewlyCreatedKey(result.key);
       setNewlyCreatedSigningSecret(undefined);
-      // Rotation keeps the key's scopes; the response omits them, so read them off the list.
-      setNewlyCreatedScopes(data?.find(key => key.id === result.id)?.scopes ?? []);
+      // Rotation keeps the key's scopes and MCP flag; the response omits them, so read them off the list.
+      const rotated = data?.find(key => key.id === result.id);
+      setNewlyCreatedScopes(rotated?.scopes ?? []);
+      setNewlyCreatedExplicitScopeOnly(rotated?.explicitScopeOnly === true);
       setShowKeyCreatedModal(true);
     },
   });
@@ -2210,6 +2243,7 @@ export default function UserApiKeysTab() {
     setNewlyCreatedKey(result.key);
     setNewlyCreatedSigningSecret(result.callbackSigningSecret);
     setNewlyCreatedScopes(result.scopes ?? []);
+    setNewlyCreatedExplicitScopeOnly(result.explicitScopeOnly === true);
     setShowKeyCreatedModal(true);
   };
 
@@ -2572,6 +2606,7 @@ export default function UserApiKeysTab() {
         apiKey={newlyCreatedKey}
         callbackSigningSecret={newlyCreatedSigningSecret}
         scopes={newlyCreatedScopes}
+        explicitScopeOnly={newlyCreatedExplicitScopeOnly}
       />
 
       <ConfirmationModal

@@ -16,6 +16,7 @@ import {
 } from '@client/app/utils/oauthClientAPICalls';
 import { getErrorMessage } from '@client/app/utils/error';
 import { ADMIN_REASON_PRESETS, ActionDialog, DataTable, EmptyState, SectionCard, type DataColumn } from './shared';
+import { AdminPermissionAction } from './shared/MissingPermission';
 import { RowActionsMenu } from './shared/RowActionsMenu';
 
 export const OAUTH_CLIENT_ROLES_QUERY_KEY = 'admin-oauth-client-roles';
@@ -128,16 +129,20 @@ export function OAuthClientRolesSection({ client, onClose }: { client: OAuthClie
         body="custom"
         action={
           <Stack direction="row" gap={0.5}>
-            <Button
-              size="sm"
-              variant="plain"
-              color="neutral"
-              onClick={openAdd}
-              disabled={!canAdd}
-              data-testid="oauth-client-role-add-btn"
-            >
-              Add role
-            </Button>
+            <AdminPermissionAction requirement="settings:manage">
+              {disabled => (
+                <Button
+                  size="sm"
+                  variant="plain"
+                  color="neutral"
+                  onClick={openAdd}
+                  disabled={disabled || !canAdd}
+                  data-testid="oauth-client-role-add-btn"
+                >
+                  Add role
+                </Button>
+              )}
+            </AdminPermissionAction>
             <Button
               size="sm"
               variant="plain"
@@ -169,23 +174,35 @@ export function OAuthClientRolesSection({ client, onClose }: { client: OAuthClie
               title="No roles yet"
               description="Add a role for this app to read from its users."
               action={
-                <Button
-                  size="sm"
-                  variant="outlined"
-                  onClick={openAdd}
-                  disabled={!canAdd}
-                  data-testid="oauth-client-role-empty-add-btn"
-                >
-                  Add role
-                </Button>
+                <AdminPermissionAction requirement="settings:manage">
+                  {disabled => (
+                    <Button
+                      size="sm"
+                      variant="outlined"
+                      onClick={openAdd}
+                      disabled={disabled || !canAdd}
+                      data-testid="oauth-client-role-empty-add-btn"
+                    >
+                      Add role
+                    </Button>
+                  )}
+                </AdminPermissionAction>
               }
             />
           }
           rowActions={role => (
             <RowActionsMenu testId={`oauth-client-role-actions-${role.key}`} ariaLabel={`Actions for ${role.key}`}>
-              <MenuItem onClick={() => setRemoveTarget(role)} data-testid={`oauth-client-role-remove-${role.key}`}>
-                Remove role
-              </MenuItem>
+              <AdminPermissionAction requirement="settings:manage">
+                {disabled => (
+                  <MenuItem
+                    disabled={disabled}
+                    onClick={() => setRemoveTarget(role)}
+                    data-testid={`oauth-client-role-remove-${role.key}`}
+                  >
+                    Remove role
+                  </MenuItem>
+                )}
+              </AdminPermissionAction>
             </RowActionsMenu>
           )}
           pagination={false}
