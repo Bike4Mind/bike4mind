@@ -29,7 +29,7 @@ import {
   type TextWarning,
 } from '@client/app/hooks/data/statusPage';
 import { ADMIN_REASON_PRESETS, ActionDialog } from '../shared';
-import { PRODUCT_HOSTING_LABELS, PRODUCT_MONITORING_LABELS, needsEgress } from './statusPageLabels';
+import { PRODUCT_HOSTING_LABELS, PRODUCT_MONITORING_LABELS, lacksDependency, needsEgress } from './statusPageLabels';
 import { TextWarningsAlert, WriteErrorAlert, classifyWriteFailure } from './statusWriteErrors';
 
 type SiteDraft = { key: string; publicSlug: string; name: string; url: string; probeKeys: string[]; existing: boolean };
@@ -335,6 +335,15 @@ export function ProductFormDialog({ product, dependsOnSlugs = [], onClose, onDon
           </Typography>
         )}
         {input('dependsOn', 'Runs on components', 'Component slugs, comma separated.')}
+        {lacksDependency({
+          hosting: draft.hosting,
+          monitoring: draft.monitoring,
+          dependsOn: splitList(draft.dependsOn),
+        }) && (
+          <Typography level="body-sm" sx={{ color: 'admin.inkMuted' }} data-testid={`${testId}-dependency-note`}>
+            A derived product takes its state from these components, so it needs at least one.
+          </Typography>
+        )}
         <Stack gap={1}>
           <FormLabel>Sites</FormLabel>
           {draft.sites.map((site, index) => (

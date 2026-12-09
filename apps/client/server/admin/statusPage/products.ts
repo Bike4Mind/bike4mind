@@ -78,6 +78,15 @@ const productTarget = (doc: Pick<StatusProductDoc, 'key' | 'name'>) => ({
 const needsEgress = (doc: Pick<StatusProductDoc, 'hosting' | 'monitoring' | 'egress'>): boolean =>
   doc.hosting === 'external' && PROBES_THE_PRODUCT.includes(doc.monitoring) && !doc.egress;
 
+/** A hub derived product takes its state only from dependsOn (deriveProductState, server-utils status/ecosystem.ts). */
+const lacksDependency = (doc: Pick<StatusProductDoc, 'hosting' | 'monitoring' | 'dependsOn'>): boolean =>
+  doc.hosting === 'hub' && doc.monitoring === 'derived' && (doc.dependsOn ?? []).length === 0;
+
+const dependencyRequired = () =>
+  new BadRequestError('A derived product needs at least one component it runs on', {
+    code: 'status_product_dependency_required',
+  });
+
 /** Egress is shown to those who can manage the status page; a support reader sees the rest. */
 function productView(req: StatusRequest, doc: StatusProductDoc) {
   const visible = { ...withoutStorageFields(doc), version: doc.version ?? 1 };
@@ -339,6 +348,7 @@ export async function getProductDetail(req: StatusRequest, key: string) {
 export async function createProduct(req: StatusRequest, input: Input<typeof ProductCreateSchema>) {
   const text = checkProductText(input, input.acknowledgedWarnings);
   const dependsOn = await resolveDependencies(input.dependsOn);
+  if (lacksDependency({ hosting: input.hosting, monitoring: input.monitoring, dependsOn })) throw dependencyRequired();
   const linkedClientId = await checkLinkedClient(input.linkedClientId);
   const now = new Date();
   try {
@@ -426,9 +436,10 @@ export async function patchProduct(req: StatusRequest, key: string, input: Input
   }
   if (changes.length === 0) return { product: productView(req, before) };
 
+  const effective = { ...before, ...(set as Partial<StatusProductDoc>) };
+  if (lacksDependency(effective)) throw dependencyRequired();
   const published = before.lifecycle === 'published';
   if (published) {
-    const effective = { ...before, ...(set as Partial<StatusProductDoc>) };
     if (needsEgress(effective)) {
       throw new BadRequestError('This monitoring needs egress settings, which only a full administrator sets', {
         code: 'status_product_egress_required',
@@ -523,6 +534,12 @@ export async function publishProduct(req: StatusRequest, key: string, input: Inp
   const before = await loadForWrite(req, key, input.version);
   refuseRetired(before);
   if (before.lifecycle === 'published') throw new BadRequestError('The product is already published');
+  // Catalog sync can retire a component after the product was saved; deriveProductState skips retired ones.
+  const liveDependencies = await StatusComponent.find({
+    key: { $in: before.dependsOn ?? [] },
+    retiredAt: { $exists: false },
+  }).distinct('key');
+  if (lacksDependency({ ...before, dependsOn: liveDependencies })) throw dependencyRequired();
   if (needsEgress(before)) {
     throw new BadRequestError('A full administrator must set the egress settings before this product is published', {
       code: 'status_product_egress_required',

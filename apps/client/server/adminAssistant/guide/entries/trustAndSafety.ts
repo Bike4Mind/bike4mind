@@ -256,11 +256,13 @@ export const TRUST_AND_SAFETY_GUIDE: readonly AdminGuideEntry[] = [
     views: ['admin.partner_signups'],
     settings: [],
     howTo: [
+      'Viewing rules, and creating or editing rules that grant no signup credits, subscription, grant package or organization, needs the Manage identity permission (identity:manage) or full admin access.',
+      'Saving a rule with signup credits, a subscription, a grant package or an organization needs full admin access. Delete needs settings:manage.',
       'Click Add rule: enter the bare Domain, then optionally a Label, Entitlements, User tags, Subscription, Signup credits (or a grant package), Organization and Notes. Search by domain or label above the list.',
       'Rules apply at email verification. Use the row toggle to enable or disable one; a disabled rule confers nothing. Domain cannot be edited; delete and re-add to change it.',
       'Delete rule stops future signups getting its grants. Existing users keep what they already have.',
       'Backfill into organization shows only on rules with an Organization. It previews how many existing verified users on the domain will be added, then confirms. Nobody is removed.',
-      'For a Stripe-billed organization the seat count stays and candidates past it are skipped; otherwise it may be raised to fit. Full admin access is required in the console.',
+      'For a Stripe-billed organization the seat count stays and candidates past it are skipped; otherwise it may be raised to fit. Needs full admin access.',
     ],
     keywords: [
       'partner',
@@ -328,7 +330,7 @@ export const TRUST_AND_SAFETY_GUIDE: readonly AdminGuideEntry[] = [
       'Edit changes redirect URIs and scopes. Removing a scope or turning off federation asks for confirmation; it applies to every user of the client, and turning off federation stops their AI-token exchange.',
       'Starter and free accounts may use this app (federated clients, on by default): under the paid-only API key switch, keys minted through the AI-token exchange work for accounts without a paid plan. Turn it off to keep that app paid-only. It never opens personal API keys or CLI login.',
       'Rotate secret (confidential clients only) makes the current secret stop working immediately. Deactivate client stops sign-ins and code exchanges without deleting it; the row toggle reactivates it.',
-      'Full admin access is required in the console.',
+      'Viewing clients, editing the settings of an existing client and rotating its secret need the Manage identity permission (identity:manage) or full admin access. Registering a client and setting or removing its federated identity provider need full admin access; role edits need settings:manage.',
     ],
     keywords: [
       'oauth',
@@ -363,7 +365,10 @@ export const TRUST_AND_SAFETY_GUIDE: readonly AdminGuideEntry[] = [
     views: ['admin.users'],
     settings: [],
     howTo: [
-      'Permissions: support:read, credits:adjust, users:moderate, users:impersonate, keys:revoke, users:delete, settings:manage, models:curate and analytics:read.',
+      'Permissions: support:read, logs:read_restricted, credits:adjust, users:moderate, users:impersonate, keys:revoke, users:delete, users:export, settings:manage, models:curate, analytics:read, status:manage, orgs:manage and identity:manage.',
+      'status:manage runs the public status page incidents and component states. orgs:manage manages organization rosters and groups and opens Organizations and Spaces.',
+      'identity:manage views identity providers, OAuth clients and partner signup rules. It edits an existing relying-party OAuth client and rotates its secret, and edits partner signup rules that grant no credits, subscription, grant package or organization.',
+      'Registering clients, changing a first-party client, identity provider edits, granting rules and backfill need full admin access. Deletes and OAuth client roles need settings:manage.',
       'An admin with credits:adjust can grant any user, their own account included, up to 100,000 credits in 24 hours at once. Above that the whole grant becomes one approval request for another approver, with I UNDERSTAND and a reason. No grant goes above 500,000, except subscription grants.',
       'Super Admins hold credits:approve_self_grant: they grant others up to 500,000 at once, but their own account only 100,000.',
       'support:read is read-only and opens Audit log, Approvals, Stripe disputes, Shadow detections, API key scopes and the Retrieval, Webhook logs, Help analytics and Integration demand tabs.',

@@ -168,6 +168,10 @@ async function findClientOrThrow(id: string): Promise<IOAuthClientDocument> {
   return doc;
 }
 
+export async function getOAuthClient(id: string): Promise<OAuthClientView> {
+  return toOAuthClientView(await findClientOrThrow(id));
+}
+
 /** Replaces the secret hash in place, so the previous secret stops verifying on the next request. */
 export async function rotateOAuthClientSecret(id: string): Promise<OAuthClientWithSecret> {
   const current = await findClientOrThrow(id);
