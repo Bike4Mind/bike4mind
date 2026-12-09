@@ -194,7 +194,7 @@ import { SpawnFailureToast } from './SpawnFailureToast';
 import { useCreationTools } from './useCreationTools';
 import { OrchestratePill } from './orchestrator/OrchestratePill';
 import { OrchestrateToggle } from './orchestrator/OrchestrateToggle';
-import { ExampleQuestStrip } from './orchestrator/exampleQuests';
+import { ScenePicker, type PickableScene } from './orchestrator/ScenePicker';
 import { markSessionViewed } from './markSessionViewed';
 import { ambientHeld, isEditable, isPrintableKey, useAmbientSettle } from './orchestrator/ambient';
 import { inSceneDialogue } from './orchestrator/scene/dialogue';
@@ -203,11 +203,14 @@ import { OrchestratorSurface } from './orchestrator/OrchestratorSurface';
 import { agentsSurfaceAvailable as isAgentsSurfaceAvailable } from './orchestrator/agentsSurface';
 import { archivedAgentsOf } from '@shared/spawnTree';
 import {
+  forgetSessionPrefs,
   readAmbientHintSeen,
   readIntroSeen,
+  readLayout,
   readSurface,
   writeAmbientHintSeen,
   writeIntroSeen,
+  writeLayout,
   writeSurface,
 } from './orchestrator/orchestratorPrefs';
 import { singlePaneLayout, type OrchestratorLayout } from './orchestrator/orchestratorLayout';
@@ -451,7 +454,18 @@ export function ChatShell({
       }),
     []
   );
-  const sessionDraft = useSessionDraft(setActiveId, reload);
+  const openCreatedSession = useCallback(
+    (id: string) => {
+      if (activeId && isSessionDraft(activeId) && readSurface(activeId) === 'orchestrate') {
+        writeLayout(id, readLayout(activeId));
+        writeSurface(id, 'orchestrate');
+        forgetSessionPrefs(activeId);
+      }
+      setActiveId(id);
+    },
+    [activeId]
+  );
+  const sessionDraft = useSessionDraft(openCreatedSession, reload);
   const persistedId = isSessionDraft(activeId) ? null : activeId;
   const capabilities = useSessionCapabilities(activeId);
   const offeredCommands = useMemo(() => offeredCommandNames(capabilities), [capabilities]);
@@ -1094,9 +1108,10 @@ export function ChatShell({
   useEffect(() => {
     if (staleAgentsSurface) setOrchestratorSurface('chat');
   }, [staleAgentsSurface, setOrchestratorSurface]);
-  const showExampleQuests =
+  const showScenePicker =
     !opening &&
     !orchestrating &&
+    agentsSurfaceAvailable &&
     orchestrateCapable &&
     delegating &&
     !hasAgents &&
@@ -1353,14 +1368,6 @@ export function ChatShell({
     unreadReplies
   );
   const clearAgentFocus = useCallback(() => setAgentFocus(null), []);
-  const pickExampleQuest = useCallback(
-    (prompt: string) => {
-      // The conversation the quest starts plays out in the dock, so a collapsed one would hide the reply.
-      setDockOpen(true);
-      fillComposer(prompt);
-    },
-    [setDockOpen, fillComposer]
-  );
   const changeOrchestratorLayout = useCallback(
     (layout: OrchestratorLayout) => {
       setIntroPhase('off');
@@ -1368,6 +1375,12 @@ export function ChatShell({
     },
     [setOrchestratorLayout]
   );
+  const pickScene = (scene: PickableScene) => {
+    // The first-run intro forces Tavern, so bypass it when the user picks another scene.
+    if (scene !== 'tavern') writeIntroSeen();
+    changeOrchestratorLayout(singlePaneLayout(scene));
+    setOrchestratorSurface('orchestrate');
+  };
   const missionControl = useMissionControlActions({
     activeId,
     activeHasAgents: hasAgents,
@@ -2675,7 +2688,6 @@ export function ChatShell({
                     selection={{ id: selectedRosterId, onChange: setSelectedAgentId }}
                     focusAgent={agentFocus?.rootId === activeId ? agentFocus.agentId : null}
                     onFocusAgentConsumed={clearAgentFocus}
-                    onExampleQuest={pickExampleQuest}
                     desk={innkeeperDesk}
                     ambient={stageAmbient}
                     focus={stageFocus}
@@ -3000,9 +3012,9 @@ export function ChatShell({
                 sx={contentColumnSx}
               />
 
-              {showExampleQuests && (
+              {showScenePicker && (
                 <Box sx={contentColumnSx}>
-                  <ExampleQuestStrip onPick={pickExampleQuest} />
+                  <ScenePicker onPick={pickScene} />
                 </Box>
               )}
 
