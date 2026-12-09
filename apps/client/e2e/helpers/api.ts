@@ -595,7 +595,10 @@ export async function apiCreateGrantPackage(
   return { id: pkg.id };
 }
 
-/** A package an admin can assign to an inviter: it needs a daily cap and a default pending cap. */
+/**
+ * A package an admin can assign to an inviter: it needs a daily cap and a default pending cap. With no
+ * total cap its payout is unbounded, so the server requires an admin reason (requiresGrantReason).
+ */
 export async function apiCreateInviterPackage(
   request: APIRequestContext,
   adminToken: string,
@@ -607,6 +610,7 @@ export async function apiCreateInviterPackage(
     totalCap: null,
     dailyCap: 20,
     inviterDefaultPendingCap: 3,
+    reason: 'E2E delegated invites seed',
   });
   return { id: pkg.id };
 }
