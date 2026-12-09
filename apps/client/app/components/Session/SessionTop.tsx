@@ -24,9 +24,6 @@ import type { IChatHistoryItemDocument } from '@bike4mind/common';
 import { useCopyToClipboard } from '@client/app/hooks/useCopyToClipboard';
 import { convertSessionToMarkdown } from '@client/app/utils/sessionMarkdownExport';
 import { SessionHandoffButton } from './SessionHandoff';
-import { isTemporarySession } from '@bike4mind/common';
-import { useTemporaryChat } from '@client/app/stores/useTemporaryChat';
-import TemporaryChatBanner from './TemporaryChatBanner';
 
 type SessionTopProps = {
   listClosed?: boolean;
@@ -49,9 +46,6 @@ const SessionTop: React.FC<SessionTopProps> = ({ enableSearch = true, onChatWidt
   const [isFullWidth, setIsFullWidth] = useState(false);
   const queryClient = useQueryClient();
   const { copied, handleCopyToClipboard } = useCopyToClipboard();
-  // With no session yet this is /new, the only place the switch can be on (it resets on leaving).
-  const temporaryChatOn = useTemporaryChat(s => s.enabled);
-  const showTemporaryMarker = isTemporarySession(currentSession) || (!currentSessionId && temporaryChatOn);
 
   const handleCopyMarkdown = useCallback(() => {
     if (!currentSessionId) return;
@@ -192,7 +186,6 @@ const SessionTop: React.FC<SessionTopProps> = ({ enableSearch = true, onChatWidt
           </Box>
         )}
       </Grid>
-      {showTemporaryMarker && <TemporaryChatBanner />}
     </>
   );
 };

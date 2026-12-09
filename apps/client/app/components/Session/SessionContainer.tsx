@@ -6,6 +6,7 @@ import { FC, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react
 import SessionBottom from './SessionBottom';
 import SessionMiddle from './SessionMiddle';
 import SessionTop from './SessionTop';
+import TemporaryChatMarker from './TemporaryChatMarker';
 import NotebookSplash from './NotebookSplash';
 import useSessionLayout, { type DefaultLayoutType } from '@client/app/hooks/useSessionLayout';
 import { useNotebookFilepond } from '@client/app/components/Session/NotebookFilepondProvider';
@@ -561,6 +562,10 @@ const SessionContainerBody: FC<SessionContainerBodyProps> = ({
                 >
                   <SessionTop listClosed={listClosed} onChatWidthToggle={setIsFullWidth} />
                 </Box>
+              )}
+              {/* Outside the SessionTop wrapper: that wrapper is display:none below 600px. */}
+              {layout !== 'floatingChat' && layout !== 'dockRight' && layout !== 'dockBottom' && (
+                <TemporaryChatMarker />
               )}
               {/* Skip rendering chat content when floatingChat/dock is active — FloatingChatWindow
                 or DockedChatPanel renders its own SessionMiddle + SessionBottom. Rendering duplicates

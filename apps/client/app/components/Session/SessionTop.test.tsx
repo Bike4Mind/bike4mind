@@ -68,23 +68,17 @@ describe('SessionTop temporary chat marker', () => {
     useTemporaryChat.getState().reset();
   });
 
-  it('marks an open temporary chat and not a standard one', () => {
+  // SessionContainer hides this row below 600px, so the marker lives in TemporaryChatMarker instead.
+  it('never renders the marker itself', () => {
     sessionsState.currentSessionId = 's1';
     sessionsState.currentSession = { id: 's1', retentionMode: 'temporary' };
     const { unmount } = wrap();
-    expect(screen.getByTestId('temporary-chat-marker')).toBeInTheDocument();
-    unmount();
-    sessionsState.currentSession = { id: 's1' };
-    wrap();
-    expect(screen.queryByTestId('temporary-chat-marker')).not.toBeInTheDocument();
-  });
-
-  it('marks a new chat only while the switch is on', () => {
-    const { unmount } = wrap();
     expect(screen.queryByTestId('temporary-chat-marker')).not.toBeInTheDocument();
     unmount();
+    sessionsState.currentSessionId = null;
+    sessionsState.currentSession = null;
     useTemporaryChat.getState().setEnabled(true);
     wrap();
-    expect(screen.getByTestId('temporary-chat-marker')).toBeInTheDocument();
+    expect(screen.queryByTestId('temporary-chat-marker')).not.toBeInTheDocument();
   });
 });
