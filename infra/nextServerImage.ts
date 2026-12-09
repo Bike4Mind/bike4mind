@@ -22,8 +22,7 @@ import {
  * The image is built with the plain docker CLI, not @pulumi/docker-build, which boots a buildx_buildkit
  * builder container that times out on the self-hosted deploy runner (see infra/chatCompletion.ts).
  */
-// TEMPORARY, dropped before merge: on for this PR's preview stage only, so the shared preview variables stay off.
-export const WEB_SERVER_IMAGE = process.env.WEB_SERVER_IMAGE === 'true' || $app.stage === 'pr9981';
+export const WEB_SERVER_IMAGE = process.env.WEB_SERVER_IMAGE === 'true';
 
 const KEPT_IMAGES = 5;
 
