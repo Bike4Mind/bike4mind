@@ -151,7 +151,10 @@ export function useProduction(api: Pick<ProductionsApi, 'get' | 'rename' | 'reor
     [api, id, save]
   );
 
-  return { detail, error, saving, saveError, rename, reorder, reload: () => setRun(v => v + 1) };
+  /** Takes a production saved elsewhere (the brief and brand kit autosave on their own). */
+  const applySaved = useCallback((next: ProductionDetail) => setDetail(next), []);
+
+  return { detail, error, saving, saveError, rename, reorder, applySaved, reload: () => setRun(v => v + 1) };
 }
 
 export type RenderMediaState =
