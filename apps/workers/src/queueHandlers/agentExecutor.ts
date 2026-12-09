@@ -3727,7 +3727,9 @@ async function runExecution(
             },
           },
           {
-            markFailed: (id, error) => agentExecutionRepository.markFailed(id, error),
+            markFailed: async (id, error) => {
+              await failExecution(logger, id, error, context);
+            },
             sendWs,
             persistRunAsQuest: (id, message) =>
               persistRunAsQuest(id, message, logger, generatedImages, undefined, allSideEffects, retrievalSummary),

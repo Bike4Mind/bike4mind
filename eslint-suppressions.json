@@ -3539,7 +3539,7 @@
   },
   "apps/workers/src/queueHandlers/agentExecutor.ts": {
     "b4m/no-workers-server-bridge": {
-      "count": 2
+      "count": 1
     }
   },
   "apps/workers/src/queueHandlers/agentExecutor.viewers.test.ts": {
