@@ -76,7 +76,7 @@ type UpgradeDecision =
   { ok: true; route: Route } | { ok: false; status: number; reason: RejectReason; userId?: string };
 
 export type RelayServerOptions = {
-  /** P-256 public keys that verify ticket signatures. */
+  /** P-256 public keys that verify ticket signatures. Empty refuses every upgrade with 503. */
   publicKeys: readonly KeyObject[];
   /** The environment this relay serves; tickets must carry it as `env`. */
   env: string;
@@ -132,14 +132,18 @@ export function createRelayServer(options: RelayServerOptions): RelayServer {
   const limits: RelayLimits = { ...DEFAULT_LIMITS, ...options.limits };
   const log = options.logger ?? stdoutLogger;
   const now = options.now ?? Date.now;
-  const verifier = new TicketVerifier({
-    publicKeys: options.publicKeys,
-    expectedEnv: options.env,
-    maxLifetimeSeconds: limits.maxTicketLifetimeSeconds,
-    clockSkewSeconds: limits.clockSkewSeconds,
-    maxTicketLength: limits.maxTicketLength,
-    now,
-  });
+  // No keys: a stage deployed before its key is provisioned. Stay up and refuse every upgrade.
+  const verifier =
+    options.publicKeys.length > 0
+      ? new TicketVerifier({
+          publicKeys: options.publicKeys,
+          expectedEnv: options.env,
+          maxLifetimeSeconds: limits.maxTicketLifetimeSeconds,
+          clockSkewSeconds: limits.clockSkewSeconds,
+          maxTicketLength: limits.maxTicketLength,
+          now,
+        })
+      : undefined;
   const shutdownGraceMs = options.shutdownGraceMs ?? 5_000;
 
   const hosts = new Map<string, HostConn>();
@@ -178,6 +182,7 @@ export function createRelayServer(options: RelayServerOptions): RelayServer {
 
   function authorize(req: IncomingMessage): UpgradeDecision {
     if (draining) return { ok: false, status: 503, reason: 'draining' };
+    if (!verifier) return { ok: false, status: 503, reason: 'notConfigured' };
     if (conns.size >= limits.maxConnections) return { ok: false, status: 503, reason: 'atCapacity' };
 
     const url = parseRequestUrl(req.url);
@@ -477,6 +482,8 @@ export function createRelayServer(options: RelayServerOptions): RelayServer {
 
   /** A fresh ticket for the same identity extends the socket's life by one reauth window. */
   function reauth(conn: Conn, ticket: string): void {
+    // Unreachable without keys (no socket is ever admitted), but closing beats a non-null assertion.
+    if (!verifier) return closeConn(conn, CloseCode.unauthorized);
     const verified = verifier.verify(ticket);
     if (!verified.ok) return closeConn(conn, CloseCode.unauthorized);
     const { claims } = verified;
@@ -529,7 +536,7 @@ export function createRelayServer(options: RelayServerOptions): RelayServer {
           httpServer.off('error', reject);
           const address = httpServer.address();
           const bound = typeof address === 'object' && address ? address.port : port;
-          log({ event: 'listening', port: bound });
+          log({ event: 'listening', port: bound, ticketKeys: options.publicKeys.length });
           resolve(bound);
         });
       });

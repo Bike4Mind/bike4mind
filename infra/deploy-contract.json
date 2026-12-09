@@ -23,6 +23,12 @@
       "name": "callable-function-runtime",
       "dockerfile": "apps/workers/Dockerfile.callablefunction",
       "env": "CALLABLE_FUNCTION_RUNTIME_IMAGE"
+    },
+    {
+      "name": "relay",
+      "dockerfile": "apps/relay/Dockerfile",
+      "env": "RELAY_IMAGE",
+      "retentionDays": 21
     }
   ],
   "externalImages": [
@@ -119,6 +125,8 @@
     "PUBLISHED_ARTIFACTS_BUCKET_NAME",
     "REDDIT_PIXEL_ID",
     "REFUSED_REQUEST_BURST_ALARM_PER_15MIN",
+    "RELAY_CERT_ARN",
+    "RELAY_DOMAIN",
     "RENDER_WORKER_MIN_TASKS",
     "SEED_STAGE_NAME",
     "SERVER_DOMAIN",

@@ -83,13 +83,13 @@ a test asserts it.
 
 ## Configuration
 
-| Variable                   | Required | Meaning                                                                |
-| -------------------------- | -------- | ---------------------------------------------------------------------- |
-| `RELAY_ENV`                | yes      | The environment served; tickets must carry it as `env`.                |
-| `RELAY_TICKET_PUBLIC_KEYS` | yes      | One or more PEM `PUBLIC KEY` blocks (P-256). Literal `\n` is accepted. |
-| `RELAY_PORT`               | no       | Default 8080.                                                          |
-| `RELAY_BIND_HOST`          | no       | Default `0.0.0.0`.                                                     |
-| `RELAY_MAX_CONNECTIONS`    | no       | Per-task socket cap, default 20,000.                                   |
+| Variable                   | Required | Meaning                                                                                                                                                 |
+| -------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `RELAY_ENV`                | yes      | The environment served; tickets must carry it as `env`.                                                                                                 |
+| `RELAY_TICKET_PUBLIC_KEYS` | yes      | One or more PEM `PUBLIC KEY` blocks (P-256). Literal `\n` is accepted. `not-configured` starts the relay with no keys: healthy, every upgrade gets 503. |
+| `RELAY_PORT`               | no       | Default 8080.                                                                                                                                           |
+| `RELAY_BIND_HOST`          | no       | Default `0.0.0.0`.                                                                                                                                      |
+| `RELAY_MAX_CONNECTIONS`    | no       | Per-task socket cap, default 20,000.                                                                                                                    |
 
 TLS terminates in front of the relay. On SIGTERM it drains: health turns 503, new upgrades are
 refused, every socket closes with 1001 (clients reconnect), then the process exits.

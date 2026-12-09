@@ -2,8 +2,11 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { connect as connectTcp } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
+import type { RelayLogEvent } from './log.ts';
 import { CloseCode, RELAY_SUBPROTOCOL, prefixChannel } from './protocol.ts';
-import { type Harness, startHarness } from './testing/harness.ts';
+import { createRelayServer } from './server.ts';
+import { type Harness, TEST_ENV, startHarness } from './testing/harness.ts';
+import { createTicketSigner } from './testing/ticketSigner.ts';
 
 const USER = 'user-a';
 const OTHER_USER = 'user-b';
@@ -176,6 +179,31 @@ describe('upgrade authentication', () => {
     await h.host(USER, randomUUID());
     const ticket = h.ticket({ sub: USER, role: 'host', hostId: randomUUID() });
     expect(await h.connect('/v1/host', [RELAY_SUBPROTOCOL, `ticket.${ticket}`])).toEqual({ ok: false, status: 503 });
+  });
+});
+
+describe('without ticket keys', () => {
+  it('stays healthy and refuses every upgrade with 503, even a well-signed ticket', async () => {
+    const logs: RelayLogEvent[] = [];
+    const relay = createRelayServer({ publicKeys: [], env: TEST_ENV, logger: event => logs.push(event) });
+    try {
+      const port = await relay.listen(0, '127.0.0.1');
+      expect((await fetch(`http://127.0.0.1:${port}/health`)).status).toBe(200);
+      const ticket = createTicketSigner().mint({ env: TEST_ENV, sub: USER, role: 'host', hostId: randomUUID() });
+      const status = await new Promise<number>((resolve, reject) => {
+        const ws = new WebSocket(`ws://127.0.0.1:${port}/v1/host`, [RELAY_SUBPROTOCOL, `ticket.${ticket}`]);
+        ws.once('open', () => reject(new Error('upgrade accepted without keys')));
+        ws.once('unexpected-response', (request, response) => {
+          resolve(response.statusCode ?? 0);
+          request.destroy();
+        });
+      });
+      expect(status).toBe(503);
+      expect(logs).toContainEqual({ event: 'listening', port, ticketKeys: 0 });
+      expect(logs).toContainEqual({ event: 'reject', status: 503, reason: 'notConfigured', userId: undefined });
+    } finally {
+      await relay.shutdown();
+    }
   });
 });
 
@@ -602,6 +630,7 @@ describe('logging', () => {
       'status',
       'reason',
       'port',
+      'ticketKeys',
       'sockets',
     ]);
     for (const event of h.logs) {

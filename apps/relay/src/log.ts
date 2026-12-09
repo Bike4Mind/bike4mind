@@ -36,7 +36,8 @@ export type RejectReason =
   | 'rateLimited'
   | 'accountLimit'
   | 'atCapacity'
-  | 'draining';
+  | 'draining'
+  | 'notConfigured';
 
 /** An upgrade refused before a socket existed. `userId` only once the ticket has verified. */
 export type RejectEvent = {
@@ -47,7 +48,9 @@ export type RejectEvent = {
 };
 
 export type LifecycleEvent =
-  { event: 'listening'; port: number } | { event: 'draining'; sockets: number } | { event: 'stopped' };
+  | { event: 'listening'; port: number; ticketKeys: number }
+  | { event: 'draining'; sockets: number }
+  | { event: 'stopped' };
 
 export type RelayLogEvent = ConnectEvent | DisconnectEvent | RejectEvent | LifecycleEvent;
 
