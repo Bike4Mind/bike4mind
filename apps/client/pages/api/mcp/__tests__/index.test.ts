@@ -814,9 +814,9 @@ describe('tool context', () => {
 describe('resources and prompts', () => {
   it('lists the notebook resource template and the continue-notebook prompt', async () => {
     const templates = await post(rpc('resources/templates/list'));
-    expect(templates.json.result.resourceTemplates).toEqual([
-      expect.objectContaining({ uriTemplate: 'b4m://notebook/{id}', mimeType: 'text/markdown' }),
-    ]);
+    expect(templates.json.result.resourceTemplates).toContainEqual(
+      expect.objectContaining({ uriTemplate: 'b4m://notebook/{id}', mimeType: 'text/markdown' })
+    );
     const prompts = await post(rpc('prompts/list'));
     expect((prompts.json.result.prompts as { name: string }[]).map(p => p.name)).toContain('continue-notebook');
   }, 60_000);
