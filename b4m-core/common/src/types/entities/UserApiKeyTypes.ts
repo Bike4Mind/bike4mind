@@ -313,7 +313,7 @@ export const EXCHANGE_KEY_COMBINABLE_CONFINED_SCOPES: readonly ApiKeyScope[] = [
 /**
  * Scopes an MCP key (`explicitScopeOnly`) may hold: an allowlist, so a scope added later is refused until it is
  * added here on purpose. Includes the confined `functions:*` scopes, which an MCP key may hold beside the
- * ordinary ones.
+ * ordinary ones, and {@link MCP_OPT_IN_API_KEY_SCOPES}.
  */
 export const MCP_API_KEY_SCOPES: readonly ApiKeyScope[] = [
   ApiKeyScope.ME_READ,
@@ -322,7 +322,12 @@ export const MCP_API_KEY_SCOPES: readonly ApiKeyScope[] = [
   ApiKeyScope.ARTIFACTS_PUBLISH,
   ApiKeyScope.FUNCTIONS_INVOKE,
   ApiKeyScope.FUNCTIONS_AUTHOR,
+  ApiKeyScope.AI_CHAT,
+  ApiKeyScope.AI_GENERATE,
 ];
+
+/** MCP scopes that spend credits, so the mint form leaves them unchecked until the minter opts in. */
+export const MCP_OPT_IN_API_KEY_SCOPES: readonly ApiKeyScope[] = [ApiKeyScope.AI_CHAT, ApiKeyScope.AI_GENERATE];
 
 /** Scopes an MCP key must never hold. Documents intent and is asserted disjoint from {@link MCP_API_KEY_SCOPES}. */
 export const MCP_FORBIDDEN_API_KEY_SCOPES: readonly ApiKeyScope[] = [

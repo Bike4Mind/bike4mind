@@ -366,7 +366,7 @@ const AdminSubscriptions: React.FC = () => {
                 rel="noopener noreferrer"
                 data-testid={`subscriptions-orphan-${orphan.stripeSubscriptionId}`}
               >
-                {orphan.stripeSubscriptionId} (open in Stripe)
+                {orphan.stripeSubscriptionId} ({orphan.kind === 'duplicate_live' ? 'duplicate, ' : ''}open in Stripe)
               </Link>
             ))}
           </Stack>
