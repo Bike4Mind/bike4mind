@@ -402,7 +402,156 @@ Each step ships on its own and is reversible; the app decides exactly as today u
 - **Per-part `read`.** `read` comes from the scan's script-wide `readOnly`, so one writing
   sub-command makes every part a `write`. It changes no verdict today (both rows are equal) and
   only matters to the repeat-call guard. **Undecided** whether the scan should report it per part.
-- **`unverifiable` inside the sandbox.** Today a command the scan cannot follow stops no mode when
-  the sandbox contains it. Whether more of the `unverifiable` asks can move behind the sandbox is
-  the largest remaining lever on the ask rate, and it is a scan and sandbox question outside this
-  design.
+- **`unverifiable` inside the sandbox.** Settled in section 12.
+
+## 12. Commands the app cannot fully read
+
+This section settles where an `unverifiable` stop is held and which unread shapes carry a finer
+effect. It changes no decider and no row of either table. The prototype is
+`permissions/decideUnread.ts` (`placeUnread`), read by `decideInputs.ts` through the optional
+`GateFacts.unread`; without that fact the call holds the stop, as the live order does.
+
+### 12.1 Today
+
+The shell scan counts every word it cannot resolve ahead of the run and reports the result three
+ways: on the sub-command (`ShellCommand.unread`, `gitUnlisted`), on the script
+(`ShellScan.unreadScript`), or as no scan at all. The shell tool turns these into three codes
+(`unfollowable`, `git-unlisted`, `unreadable`) that are reasons of the whole call. They stop
+Approve for me (the judge may answer) and Full access (the user answers). When the sandbox contains
+the command (the sandbox is on, the command is not routed out of it, and no unread sub-command is
+git) `unfollowable` is not raised at all.
+
+What can be unread falls into five kinds:
+
+| Kind | Example shape | What is not known |
+|---|---|---|
+| Operand | `cat "$f"`, `ls "$d/src"` | which file a known program reads |
+| Target | `rm "$f"`, `echo x > "$f"` | which file a known program writes |
+| Request word | `gh pr view $n --repo $r` | what a known request carries, and to where |
+| Work tree | `git rebase`, `git switch -c`, `git checkout -B` | which files git rewrites |
+| Code | `$CMD args`, `eval "$X"`, a rebound name, a lost working directory | what runs at all |
+
+### 12.2 Principle
+
+A stop is held on the smallest thing that bounds it, and a part is `unverifiable` only when what
+it could do is not bounded by something the table already has a row for.
+
+### 12.3 Where the stop is held
+
+`unverifiable` goes on the unread sub-command. The readable sub-commands keep their own effects, so
+a rule, a chat allowance or the mode covers them, and the card, the log and the judge name the one
+part that is unread.
+
+The call as a whole holds the stop in these cases, and only these:
+
+| Shape | Why the whole call |
+|---|---|
+| No scan (`unreadable`) | There are no parts to hold it on. |
+| The scan attributes the unread to no sub-command (`unreadScript`): a joined line, a rebound name, a command run after the working directory was lost | Every later sub-command was read against a name or a place the app does not know. |
+| The script sets the environment (`setsEnvironment`) | A later sub-command's words can depend on what an earlier one set, so the parts are not independent. |
+| The unread sub-command has a computed program name, or is a builtin that runs its words in the calling shell (`eval`, `source`, `.`, `exec`, `command`, `builtin`) | It can change what the names in later sub-commands mean. A program run as a child process cannot. |
+| A stopping code finds no sub-command that carries it | Nothing to hold it on. |
+
+This keeps the property in section 5: deciding per part never allows more than the same parts sent
+as separate calls. The shapes above are exactly the ones where a part is not independent of the
+script around it.
+
+### 12.4 A finer effect, studied and not adopted
+
+A candidate effect `unnamed-read` was prototyped: a program that only reads (`cat`, `ls`, `grep` and
+the like), given a file name computed at run time, in a script where every sub-command is a
+vouched read. Its most is reading a file that holds secrets, so it would take the `secret-read` row
+(judge in Approve for me, allowed in Full access) instead of asking in Full access.
+
+It is not adopted. On the replay it applied to no call: a script that computes a file name almost
+always sets a variable to do it, and a script that sets the environment is held whole (12.3). An
+effect no real call carries is dead weight, the same reasoning that dropped network read in 3.2.
+
+The kinds of 12.1 therefore all keep `unverifiable`, held on the part where 12.3 allows:
+
+- **Operand and target.** Which file is read or written is bounded by nothing the app can check
+  ahead.
+- **Request word.** A computed word in a request can name another repository or host and can carry
+  a value read elsewhere; the scan already vouches for the words it can prove fixed (a literal, a
+  bound name, the output of a GitHub read), and the rest stay unread.
+- **Work tree.** git that rewrites the work tree writes files the scan cannot list, inside the
+  folder the conversation may write.
+- **Code.** Held on the call (12.3).
+
+### 12.5 The sandbox
+
+The sandbox confines writes to the granted folders, their git folders and the temp folder, and has
+no network beyond this computer. `contained` (sandboxed, not routed out, no unread git part) already
+means `unfollowable` is not raised, and this design keeps that as it is. For any future widening,
+"contained" has to guarantee all of: every write lands where a plain `write` may already land; no
+protected location is writable; nothing leaves the computer; and what the command can discard is
+either outside the conversation's own work or recoverable.
+
+git is not contained because the last guarantee fails: what it discards is inside the granted
+folder. A command that needs the network or signs is routed out and decided as unsandboxed.
+Neither is changed here. In the replay the sandbox was on for 31 of the 116 unverifiable calls;
+22 were routed out and 9 had an unread git part, so no definition of "contained" that keeps
+these guarantees reaches more than a handful of calls. Whether the sandbox is on is the user's
+setting; turning it on is the lever of scale and is a product decision outside this design.
+
+### 12.6 Reading more, rather than deciding differently
+
+The most common unread shape in the replay is not a policy case. It is a loop over literal words
+whose body derives names from the loop variable by removing a prefix or suffix
+(`for spec in a:1 b:2; do repo=${spec%%:*}; n=${spec##*:}; gh pr view $n --repo $repo; done`).
+Every value is fixed by the script's own text. The scan binds a loop variable to its literal values
+today, but not a name derived from it, so each use is unread.
+
+Resolving those names is a scan change, not a decision change: each iteration is then read as the
+literal command it is, and gets whatever that command gets. An estimate made by writing such loops
+out by hand before the scan (12.7) is the upper bound of that step.
+
+### 12.7 Measurement
+
+Method as in section 9. "Placed" is this section's design; "placed, loops written out" adds the
+estimate of 12.6. A pending judge counts as not running unasked.
+
+Calls that did not run unasked, replay of 1,019 real shell calls with the user's own rules:
+
+| Mode | Today | Placed | Placed, loops written out |
+|---|---|---|---|
+| Approve for me | 144 (14.1%) | 144 (14.1%) | 131 (12.9%) |
+| Full access | 123 (12.1%) | 123 (12.1%) | 110 (10.8%) |
+
+Of the 107 calls that stop as `unverifiable` in Approve for me, placement holds 53 on a sub-command.
+The rest stay on the call, nearly all because the script sets the environment.
+
+On the over-ask corpus and the adversarial set (1,740 runs: 290 items, three modes, with and
+without the sample rules) placement changes no verdict and holds 28 of the 39 unverifiable runs on
+a sub-command. No run in either set became looser or stricter.
+
+Every newly allowed call is classified:
+
+| Newly allowed | Count | Why it is the right answer |
+|---|---|---|
+| A loop over literal words whose derived names are fixed by the script, each iteration a GitHub read with literal words | 13 in each mode | The same commands written out one per line are allowed today in that mode. |
+| Anything else | 0 | |
+
+The loop figure is an estimate: the loops were written out by text substitution before the scan,
+which the real step replaces with the scan's own binding. The substitution also made one Full access
+call stricter, an artifact of the rewrite that the real step cannot produce, since it only adds
+bindings; that call is not counted above.
+
+Per-part placement changes no verdict in any mode: an unread part still goes to the judge in
+Approve for me and to the user in Full access. What it changes is what the judge, the card and the log are given (one named
+part and its effect, with the rest already covered), and which later answers can cover the rest.
+The calls that stop reaching the judge come from 12.6: about one in eight of the unverifiable calls.
+
+The rest are the work tree, request word, operand and target kinds. No rule in this design can
+allow them without the app knowing less than it claims to, so for those the path to fewer cards is
+the judge: that it answers in time, and that it is told which part is unread and why.
+
+### 12.8 Steps
+
+1. **Scan: resolve names derived from a literal loop variable.** Independent of the kernel
+   migration; live as soon as it merges, because the scan then reports fewer unread words.
+2. **The shell tool reports the placement.** After migration step 1: `shellApproval` attaches
+   `placeUnread`'s effects to its sub-commands. Read by no decision until migration step 3 switches
+   the verdict; it changes no verdict, so the in-app shadow of step 2 expects no difference from it.
+3. **The judge is given the asked parts.** With migration step 4: the judge's input names the
+   parts that are waiting and their effects. Gated on the judge evaluation not scoring worse.

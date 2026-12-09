@@ -2,6 +2,7 @@ import type { ApprovalPart, ApprovalPrompt } from '../tools/types';
 import type { ApprovalReasonCode } from './approvalReasons';
 import type { DecisionPart, Effect, PartRule } from './decide';
 import { isFloorCode, shellFloorReasons } from './hardFloor';
+import type { UnreadStops } from './decideUnread';
 import { shellEffectReasons } from './shellEffects';
 
 /**
@@ -65,6 +66,11 @@ export interface GateFacts {
   folderAllowed: (directory: string) => boolean;
   /** `hardFloor` refuses the command outright. */
   refused: boolean;
+  /**
+   * `placeUnread` for this call's scan: the effect each sub-command carries for what the scan could not
+   * read, or null when the call as a whole holds it. Absent: the call holds it, as the live order does.
+   */
+  unread?: (stops: UnreadStops) => readonly (Effect | null)[] | null;
 }
 
 const WHOLE_CALL = 'the whole call';
@@ -127,6 +133,19 @@ export function partsFromPrompt(prompt: ApprovalPrompt | undefined, facts: GateF
       ...once,
     };
   });
+
+  const unreadStops = {
+    unfollowable: stopping.includes('unfollowable'),
+    gitUnlisted: stopping.includes('git-unlisted'),
+  };
+  const unread = unreadStops.unfollowable || unreadStops.gitUnlisted ? facts.unread?.(unreadStops) : null;
+  if (unread && unread.length === parts.length) {
+    unread.forEach((effect, index) => {
+      const part = parts[index];
+      if (effect && part) parts[index] = { ...part, effects: [...part.effects, effect] };
+    });
+    placed.add('unfollowable').add('git-unlisted');
+  }
 
   // Beside a part with an effect of its own, only a part the tool vouches for as a readable read rides
   // on the mode (ApprovalPart.needsRule); any other takes a rule or the same answer as the effect.
