@@ -10,6 +10,12 @@ import { USD_CHECKOUT_SESSION_PARAMS } from '@server/integrations/stripe/checkou
 import { firstPurchaseCardOptions } from '@server/integrations/stripe/threeDSecure';
 import { termsConsentSessionParams } from '@server/integrations/stripe/termsConsent';
 import { isAllowedCallbackOrigin } from '@server/integrations/stripe/callbackUrl';
+import {
+  assertNoLiveSubscriptionForPlan,
+  expireOpenCheckoutSessionsForPlan,
+  productIdOfPrice,
+  type RequestedPlan,
+} from '@bike4mind/server-utils/billing/duplicateSubscriptionGuard';
 import { Config } from '@bike4mind/server-utils/utils/config';
 import { ORGANIZATION_SUBSCRIPTION_PRICE_ID } from '@bike4mind/server-utils/lib/subscriptions/constants';
 import { getTeamPlanSettings } from '@bike4mind/server-utils/services/teamPlanSettings';
@@ -86,6 +92,25 @@ const handler = adminApi({ requiredScopes: [ApiKeyScope.ADMIN], adminPermissions
       }
     }
 
+    // The rows above only prove an admin grant exists; a Team subscription Stripe is billing may have
+    // no row, so Stripe is the authority (same guard as organizations/subscriptions/subscribe.ts).
+    const price = await stripe.prices.retrieve(ORGANIZATION_SUBSCRIPTION_PRICE_ID);
+    const requestedPlan: RequestedPlan = {
+      priceId: ORGANIZATION_SUBSCRIPTION_PRICE_ID,
+      productId: productIdOfPrice(price),
+    };
+    try {
+      await assertNoLiveSubscriptionForPlan(organization.stripeCustomerId, requestedPlan);
+    } catch (error) {
+      // The shared guard's wording addresses the customer; an admin reads this one.
+      if (error instanceof BadRequestError) {
+        throw new BadRequestError(
+          'This organization already has a live Team subscription in Stripe (active or with a payment problem). Resolve it in Stripe before converting.'
+        );
+      }
+      throw error;
+    }
+
     const metadata = StripeSubscriptionMetadataSchema.parse({
       userId: organization.userId,
       stage: Config.STAGE,
@@ -105,6 +130,10 @@ const handler = adminApi({ requiredScopes: [ApiKeyScope.ADMIN], adminPermissions
     );
     // The org owner completes this checkout, so the acceptance is recorded on them, not the admin.
     const termsConsentParams = await termsConsentSessionParams(organization.userId);
+
+    // Keeps one open checkout per org and plan, so an earlier link can't complete alongside this one.
+    // No short expires_at here: the owner opens this link from an email, so it keeps Stripe's default.
+    await expireOpenCheckoutSessionsForPlan(organization.stripeCustomerId, requestedPlan, req.logger);
 
     const session = await stripe.checkout.sessions.create({
       mode: 'subscription',
