@@ -44,7 +44,7 @@ const TemporaryChatSwitch: React.FC = () => {
             size="sm"
             checked={enabled}
             onChange={event => setEnabled(event.target.checked)}
-            slotProps={{ input: { 'aria-label': 'Temporary chat', 'data-testid': 'temporary-chat-switch' } as object }}
+            slotProps={{ input: { 'aria-label': 'Temporary chat', 'data-testid': 'temporary-chat-switch' } }}
           />
         }
         sx={{ whiteSpace: 'nowrap', cursor: 'pointer', gap: 1 }}
