@@ -137,6 +137,10 @@ const FileBrowserItemActions: FC<{
         <MenuButton
           className="file-browser-actions-menu-btn"
           data-testid="file-browser-actions-menu-btn"
+          aria-label={t('file_browser.file_actions_menu', 'Actions for {{name}}', {
+            name: file.fileName,
+            interpolation: { escapeValue: false },
+          })}
           onClick={(e: MouseEvent) => e.stopPropagation()}
           slots={{ root: IconButton }}
           slotProps={{
