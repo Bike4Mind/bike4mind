@@ -347,6 +347,7 @@ import {
   QUESTION_CANCELLED,
   partAllowed,
   type ApprovalGate,
+  signingGrantKey,
   type ApprovalSettledBy,
   type ApprovalSettlement,
 } from './tools/ApprovalGate';
@@ -370,7 +371,7 @@ import { describeToolInput, summarizeToolInput, type ApprovalLog } from './permi
 import type { ApprovalReasonCode, CodedReason } from './permissions/approvalReasons';
 import type { McpToolHints } from '@bike4mind/mcp';
 import { FLOOR_ASK_PREFIX, hardFloor } from './permissions/hardFloor';
-import { onceOnly } from './permissions/onceOnly';
+import { onceOnly, withoutSigning } from './permissions/onceOnly';
 import {
   DEFAULT_APPROVAL_JUDGE,
   JudgeCache,
@@ -9761,6 +9762,15 @@ export class ChatService {
     const intrinsicAllowOnce = onceOnly(prompt);
     // This conversation's "Allow in this chat" answers, kept from an earlier launch.
     await gate.ready(sessionId);
+    // A signing grant clears the git-signing stop only, and only in 'auto': never past a floor, an ask rule or Full.
+    const signingRoot =
+      prompt.signingConsent && mode === 'auto' && !floorHeld && !askedByRule
+        ? await this.signingRoot(permissionScope, context)
+        : null;
+    const signingGrant = signingRoot !== null && gate.signingGranted(sessionId, signingRoot) ? ('chat' as const) : null;
+    if (signingGrant) prompt = withoutSigning(prompt);
+    // Offered on a card only while no grant has cleared it; the answer's `signing` counts only then.
+    const signingOffer = signingRoot !== null && prompt.signingConsent !== undefined;
 
     // An irreversible tool is asked every time, whatever was answered before: the standing set
     // is keyed on what a call WOULD do, and for something with no undo that is not a good
@@ -9838,7 +9848,10 @@ export class ChatService {
     if (!askedByRule && !floorHeld && this.autoApproves(mode, sessionId, call, prompt, stuck)) {
       return {
         input: applyOption(call.input, runnable[0]),
-        approval: approvalRecord('allowed', { kind: 'mode', mode }),
+        approval: approvalRecord(
+          'allowed',
+          signingGrant ? { kind: 'signing-grant', scope: signingGrant } : { kind: 'mode', mode }
+        ),
         mode,
         patterns,
         reasonCodes,
@@ -10076,6 +10089,21 @@ export class ChatService {
       await gate.settleCovered(savedForProject ? undefined : sessionId);
     } else if (answer.decision === 'always') {
       await gate.settleCovered(sessionId);
+    }
+
+    // A project grant is not kept yet, so either answer grants signing for this chat.
+    if (answer.decision === 'once' && answer.signing && signingOffer && signingRoot !== null) {
+      gate.grantSigning(sessionId, signingRoot);
+      const grantKey = signingGrantKey(signingRoot);
+      await this.deps.capabilities
+        ?.grant({
+          subject: { kind: 'session', sessionId, scopeKey: this.deps.store.scopeKey() ?? 'local' },
+          capability: capabilityFor(call.name, grantKey),
+          scope: capabilityScope(call.name, grantKey),
+          approvalKey: grantKey,
+          source: 'approval',
+        })
+        .catch(error => this.deps.logger.warn(`CAPABILITIES: could not audit signing grant: ${String(error)}`));
     }
 
     if (answer.decision === 'always' && this.deps.capabilities) {
@@ -10513,6 +10541,12 @@ export class ChatService {
    * allowed that the command may write in. Commands the scan cannot follow or parse ask in
    * every mode.
    */
+  /** What a signing grant is keyed on: the project's main checkout, else the folder the chat works in. */
+  private async signingRoot(scope: PermissionScopeKey, context: ToolContext): Promise<string | null> {
+    const project = scope.project ? await this.deps.permissions?.projectRoot?.(scope.project).catch(() => null) : null;
+    return project ?? scope.workingDirectory ?? context.workingDirectory ?? null;
+  }
+
   private autoApproves(
     mode: ChatApprovalMode,
     sessionId: string,

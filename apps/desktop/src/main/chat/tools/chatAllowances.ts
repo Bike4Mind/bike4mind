@@ -33,6 +33,8 @@ export const storedChatAllowancesSchema = z.object({
       shapes: z.array(z.object({ namespace: z.string().min(1), shape: z.string().min(1) })),
     })
   ),
+  /** Repository roots where signing was allowed for this chat; absent in records from before the grant existed. */
+  signing: z.array(z.string().refine(isAbsolute, 'signing root must be absolute')).optional(),
 });
 
 export type StoredChatAllowances = z.infer<typeof storedChatAllowancesSchema>;

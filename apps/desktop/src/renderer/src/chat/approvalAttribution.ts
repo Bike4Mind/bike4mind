@@ -28,7 +28,8 @@ export function describeApproval(approval: ChatToolApproval): string | null {
     case 'floor':
       return `Blocked - ${decidedBy.reason}`;
     case 'judge':
-      // A judge decision is only ever recorded as allowed, handled above.
+    case 'signing-grant':
+      // Only ever recorded as allowed, handled above.
       return null;
     case 'mode':
       // A mode decision is only ever recorded as allowed today.

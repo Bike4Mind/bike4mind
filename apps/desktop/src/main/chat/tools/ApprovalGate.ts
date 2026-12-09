@@ -148,6 +148,13 @@ export interface ApprovalGateListener {
   settled(sessionId: string): void;
 }
 
+const SIGNING_GRANT_PREFIX = 'git-signing:';
+
+/** The key a signing grant for `root` is audited and revoked under (ApprovalGate.revoke). */
+export function signingGrantKey(root: string): string {
+  return `${SIGNING_GRANT_PREFIX}${root}`;
+}
+
 /**
  * The user's consent for tool calls that change something or run code.
  *
@@ -167,6 +174,8 @@ export class ApprovalGate {
 
   /** sessionId -> exact approval key -> the shell patterns and directories it allowed. */
   private readonly standingShell = new Map<string, Map<string, StandingShell>>();
+  /** Per session, the repository roots its signing grant covers (grantSigning). */
+  private readonly signing = new Map<string, Set<string>>();
 
   /** sessionId -> the session that spawned it; see setParent. */
   private readonly parents = new Map<string, string>();
@@ -246,7 +255,25 @@ export class ApprovalGate {
     return true;
   }
 
+  /**
+   * Lets signing git in `root` past the git-signing stop for this session only; a session it spawned does not inherit
+   * it. Revoked through `revoke` with signingGrantKey(root), as the capability ledger does.
+   */
+  grantSigning(sessionId: string, root: string): void {
+    const roots = this.signing.get(sessionId) ?? new Set<string>();
+    roots.add(root);
+    this.signing.set(sessionId, roots);
+    this.persist(sessionId);
+  }
+
+  signingGranted(sessionId: string, root: string): boolean {
+    return this.signing.get(sessionId)?.has(root) ?? false;
+  }
+
   private revokeLoaded(sessionId: string, key: string): boolean {
+    if (key.startsWith(SIGNING_GRANT_PREFIX)) {
+      return this.signing.get(sessionId)?.delete(key.slice(SIGNING_GRANT_PREFIX.length)) ?? false;
+    }
     const keys = this.standing.get(sessionId);
     let removed = keys?.delete(key) ?? false;
     for (const stored of keys?.keys() ?? []) {
@@ -441,6 +468,7 @@ export class ApprovalGate {
     this.forgotten.add(sessionId);
     this.standing.delete(sessionId);
     this.standingShell.delete(sessionId);
+    this.signing.delete(sessionId);
     this.parents.delete(sessionId);
     this.revokedBeforeLoad.delete(sessionId);
     for (const [approvalId, entry] of this.pending) {
@@ -467,6 +495,7 @@ export class ApprovalGate {
     this.pending.clear();
     this.standing.clear();
     this.standingShell.clear();
+    this.signing.clear();
     this.parents.clear();
     this.loads.clear();
     this.loaded.clear();
@@ -531,6 +560,9 @@ export class ApprovalGate {
       byKey.set(key, standing);
     }
     if (byKey.size > 0) this.standingShell.set(sessionId, byKey);
+    if (parsed.data.signing?.length) {
+      this.signing.set(sessionId, new Set([...(this.signing.get(sessionId) ?? []), ...parsed.data.signing]));
+    }
   }
 
   private snapshot(sessionId: string): StoredChatAllowances {
@@ -553,6 +585,7 @@ export class ApprovalGate {
           return { namespace, shape: rest };
         }),
       })),
+      ...(this.signing.get(sessionId)?.size ? { signing: [...(this.signing.get(sessionId) ?? [])] } : {}),
     };
   }
 
@@ -568,8 +601,9 @@ export class ApprovalGate {
         return;
       }
       const record = this.snapshot(sessionId);
-      if (record.answers.length === 0 && record.shell.length === 0) await store.deleteChatAllowances(sessionId);
-      else await store.saveChatAllowances(sessionId, record);
+      if (record.answers.length === 0 && record.shell.length === 0 && !record.signing) {
+        await store.deleteChatAllowances(sessionId);
+      } else await store.saveChatAllowances(sessionId, record);
     });
   }
 

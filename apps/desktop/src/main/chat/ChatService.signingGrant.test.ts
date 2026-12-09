@@ -1,0 +1,143 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
+import type { ChatStreamEvent, ChatToolCall } from '@shared/chat';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ChatService } from './ChatService';
+import { SessionStore } from './SessionStore';
+import type { AccessStore } from './tools/AccessStore';
+import { ApprovalGate } from './tools/ApprovalGate';
+import type { ApprovalPrompt, ToolContext, ToolDefinition } from './tools/types';
+
+const signing = (overrides: Partial<ApprovalPrompt> = {}): ApprovalPrompt => ({
+  detail: 'git commit',
+  key: 'git-commit',
+  askInAuto: true,
+  askInFull: true,
+  reasonCodes: ['git-signing'],
+  stopCodes: { auto: ['git-signing'], full: ['git-signing'] },
+  signingConsent: { stopCodes: { auto: [], full: [] } },
+  ...overrides,
+});
+
+describe('ChatService signing grant', () => {
+  let service: ChatService;
+  let approvals: ApprovalGate;
+  let store: SessionStore;
+  let events: ChatStreamEvent[];
+  let sessionsDirectory: string;
+  const signal = new AbortController().signal;
+
+  beforeEach(async () => {
+    const testEvents: ChatStreamEvent[] = [];
+    events = testEvents;
+    approvals = new ApprovalGate();
+    sessionsDirectory = await mkdtemp(join(tmpdir(), 'b4m-signing-grant-'));
+    store = new SessionStore(sessionsDirectory, 'test-model');
+    service = new ChatService({
+      store,
+      access: { list: async () => [] } as unknown as AccessStore,
+      approvals,
+      logger: { debug: vi.fn(), warn: vi.fn() },
+      getApiClient: () => ({}) as unknown as AuthenticatedApiClient,
+      getEnvironmentUrl: () => 'http://localhost:3000',
+      emit: event => testEvents.push(event),
+    });
+  });
+
+  afterEach(async () => {
+    service.dispose();
+    await rm(sessionsDirectory, { recursive: true, force: true });
+  });
+
+  const chat = async (mode: 'auto' | 'full' = 'auto'): Promise<string> => {
+    const { id } = await store.create('test-model');
+    await service.setApprovalMode(id, mode);
+    return id;
+  };
+
+  type AwaitApproval = (
+    tool: ToolDefinition,
+    call: ChatToolCall,
+    context: ToolContext,
+    sessionId: string,
+    messageId: string,
+    signal: AbortSignal,
+    looping: boolean
+  ) => Promise<{ approval?: { decidedBy?: unknown } }>;
+
+  const decide = (sessionId: string, prompt: ApprovalPrompt, cwd = '/repo') => {
+    const tool = {
+      schema: { name: 'bash_execute', description: 'x', parameters: { type: 'object', properties: {} } },
+      approval: () => prompt,
+      run: async () => 'ok',
+    } as unknown as ToolDefinition;
+    const call: ChatToolCall = { id: 'c1', name: 'bash_execute', input: { command: 'git commit' }, status: 'running' };
+    const context = { roots: [cwd], workingDirectory: cwd, signal } as unknown as ToolContext;
+    const awaitApproval = (service as unknown as { awaitApproval: AwaitApproval }).awaitApproval.bind(service);
+    return awaitApproval(tool, call, context, sessionId, 'm1', signal, false);
+  };
+
+  const cards = (): ChatToolCall[] =>
+    events
+      .map(event => (event.type === 'tool-start' ? event.call : null))
+      .filter((call): call is ChatToolCall => call !== null && call.status === 'awaiting-approval');
+
+  /** Answers the next card with `answer` and returns the outcome. */
+  const answerCard = async (
+    sessionId: string,
+    prompt: ApprovalPrompt,
+    answer: Parameters<ApprovalGate['resolve']>[1]
+  ) => {
+    const before = cards().length;
+    const outcome = decide(sessionId, prompt);
+    const card = await vi.waitUntil(() => cards()[before], { timeout: 5000, interval: 5 });
+    approvals.resolve(card.approvalId as string, answer);
+    return outcome;
+  };
+
+  const grantIn = async (sessionId: string) => answerCard(sessionId, signing(), { decision: 'once', signing: 'chat' });
+
+  it('lets the next signing call in the chat run in auto, recorded as the grant', async () => {
+    const id = await chat();
+    await grantIn(id);
+    expect(approvals.signingGranted(id, '/repo')).toBe(true);
+    const outcome = await decide(id, signing());
+    expect(outcome.approval?.decidedBy).toEqual({ kind: 'signing-grant', scope: 'chat' });
+    expect(cards()).toHaveLength(1);
+  });
+
+  it('still asks for a signing call with another stop, in another chat, or in another folder', async () => {
+    const id = await chat();
+    await grantIn(id);
+    const other = signing({ signingConsent: { askInAuto: true, stopCodes: { auto: ['env-file-read'], full: [] } } });
+    await answerCard(id, other, { decision: 'deny' });
+    await answerCard(await chat(), signing(), { decision: 'deny' });
+    const before = cards().length;
+    const elsewhere = decide(id, signing(), '/elsewhere');
+    const card = await vi.waitUntil(() => cards()[before], { timeout: 5000, interval: 5 });
+    approvals.resolve(card.approvalId as string, { decision: 'deny' });
+    await elsewhere;
+    expect(cards()).toHaveLength(4);
+  });
+
+  it('is not honored in Full access', async () => {
+    const id = await chat('full');
+    approvals.grantSigning(id, '/repo');
+    await answerCard(id, signing(), { decision: 'deny' });
+    expect(cards()).toHaveLength(1);
+  });
+
+  it('ignores a signing answer on a card that did not offer it', async () => {
+    const id = await chat('full');
+    await answerCard(id, signing(), { decision: 'once', signing: 'chat' });
+    expect(approvals.signingGranted(id, '/repo')).toBe(false);
+    const plain = await chat();
+    await answerCard(plain, signing({ signingConsent: undefined, allowOnce: true }), {
+      decision: 'once',
+      signing: 'chat',
+    });
+    expect(approvals.signingGranted(plain, '/repo')).toBe(false);
+  });
+});

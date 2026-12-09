@@ -119,6 +119,8 @@ function deciderLabel(entry: ApprovalLogEntry): string {
       return `rule${decidedBy.source ? ` (${decidedBy.source})` : ''}`;
     case 'chat-allowance':
       return 'allowed earlier in this chat';
+    case 'signing-grant':
+      return `signing allowed in this ${decidedBy.scope}`;
     case 'floor':
       return 'hard floor';
     case 'judge':

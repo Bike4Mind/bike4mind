@@ -350,6 +350,8 @@ export type ChatApprovalDecidedBy =
   | { kind: 'rule'; rule: string; source?: string }
   /** An "Allow in this chat" given on an earlier card in this conversation. */
   | { kind: 'chat-allowance' }
+  /** Let through by the mode once a signing grant cleared the git-signing stop (ChatService `signingGrant`). */
+  | { kind: 'signing-grant'; scope: 'chat' | 'project' }
   /** Let through unasked by the conversation's approval mode. */
   | { kind: 'mode'; mode: ChatApprovalMode }
   /** Refused before any card by the hard floor (main/chat/permissions/hardFloor.ts); `reason` says why. */
@@ -484,6 +486,11 @@ export interface ChatApprovalAnswer {
   project?: boolean;
   /** With decision 'deny': what the user typed for the agent to do instead. Main trims and caps it. */
   note?: string;
+  /**
+   * With decision 'once' on a signing card: also let later signing in this chat, or project, past the git-signing
+   * stop in 'auto'. Main honors it only on a card it offered the grant on.
+   */
+  signing?: 'chat' | 'project';
   /**
    * Set by a batched card on every answer one footer click sent, the same id on each, so the
    * judge breaker counts that click as one denial rather than one per call.
