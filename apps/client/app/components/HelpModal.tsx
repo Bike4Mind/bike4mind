@@ -74,15 +74,15 @@ export const HelpModal: React.FC = () => {
     updatePreferences({ showHelp });
   };
 
-  const toggleSettingsMenu = () => updatePreferences({ showHelp: false });
+  const closeHelp = () => updatePreferences({ showHelp: false });
 
   const openFilesManager = () => {
-    updatePreferences({ showHelp: false });
+    closeHelp();
     setFileBrowserOpen(true);
   };
 
   const openHelp = () => {
-    updatePreferences({ showHelp: false });
+    closeHelp();
     openHelpCenter();
   };
 
@@ -184,7 +184,9 @@ export const HelpModal: React.FC = () => {
                 </JoyLink>
                 .
               </li>
-              <li>Experiment with all of the LLM settings such as temperature and presence and frequency penalties</li>
+              <li>
+                Experiment with all of the LLM settings such as temperature, presence penalty and frequency penalty
+              </li>
             </ul>
             <div style={{ display: 'flex', alignItems: 'center' }}>
               <div style={{ marginRight: '10px' }}>For a deep dive, visit the</div>
@@ -226,7 +228,7 @@ export const HelpModal: React.FC = () => {
                   aria-label="Settings"
                   variant="outlined"
                   size="sm"
-                  onClick={() => toggleSettingsMenu()}
+                  onClick={closeHelp}
                 >
                   <SettingsIcon />
                 </IconButton>
