@@ -5,6 +5,8 @@ import type { Logger } from '@bike4mind/observability';
 const repo = vi.hoisted(() => ({
   setAbortFlag: vi.fn(),
   markAborted: vi.fn(),
+  markAbortedIfStatus: vi.fn(),
+  findById: vi.fn(),
   findDagChildrenLean: vi.fn(),
   findBackgroundChildrenOf: vi.fn(),
 }));
@@ -24,6 +26,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   repo.setAbortFlag.mockResolvedValue(undefined);
   repo.markAborted.mockResolvedValue(undefined);
+  repo.markAbortedIfStatus.mockResolvedValue(true);
+  repo.findById.mockResolvedValue(undefined);
   repo.findDagChildrenLean.mockResolvedValue([]);
   repo.findBackgroundChildrenOf.mockResolvedValue([]);
 });
@@ -58,7 +62,8 @@ describe('abortAgentExecution', () => {
     expect(result).toEqual({ alreadyTerminal: true, backgroundChildrenAborted: 0 });
     expect(repo.findDagChildrenLean).toHaveBeenCalledWith('exec-1');
     expect(repo.setAbortFlag.mock.calls.map(([id]) => id).sort()).toEqual(['dag-paused', 'dag-running', 'sub-1']);
-    expect(repo.markAborted.mock.calls).toEqual([['dag-paused']]);
+    expect(repo.markAborted).not.toHaveBeenCalled();
+    expect(repo.markAbortedIfStatus.mock.calls).toEqual([['dag-paused', ['paused']]]);
     expect(mockEndActivity).not.toHaveBeenCalled();
   });
 
@@ -125,9 +130,40 @@ describe('abortAgentExecution', () => {
     expect(repo.setAbortFlag.mock.calls.map(([id]) => id).sort()).toEqual(
       ['bg-running', 'bg-waiting', 'dag-paused', 'dag-pending', 'dag-running', 'exec-1', 'sub-1'].sort()
     );
-    expect(repo.markAborted.mock.calls.map(([id]) => id).sort()).toEqual(
-      ['bg-waiting', 'dag-paused', 'dag-pending', 'exec-1'].sort()
+    expect(repo.markAborted.mock.calls.map(([id]) => id).sort()).toEqual(['bg-waiting', 'exec-1'].sort());
+    expect(repo.markAbortedIfStatus).toHaveBeenCalledWith('dag-pending', ['pending']);
+    expect(repo.markAbortedIfStatus).toHaveBeenCalledWith('dag-paused', ['paused']);
+    expect(repo.markAbortedIfStatus).not.toHaveBeenCalledWith('dag-running', expect.anything());
+  });
+
+  it('reads the run again after setting the flag, so a handoff written in between is still aborted', async () => {
+    repo.findById.mockResolvedValueOnce({
+      ...run({ status: 'awaiting_subagent' }),
+      waitingOnChild: { childExecutionId: 'child-1' },
+    });
+
+    await abortAgentExecution(run({ status: 'running' }), logger);
+
+    expect(repo.markAborted).toHaveBeenCalledWith('exec-1');
+    expect(repo.setAbortFlag).toHaveBeenCalledWith('child-1');
+  });
+
+  it('aborts parked DAG children only while they still hold the status that was read', async () => {
+    repo.findById.mockResolvedValueOnce(
+      run({ status: 'awaiting_dag_children', dagSpec: { nodes: [] } as unknown as IAgentExecution['dagSpec'] })
     );
+    repo.findDagChildrenLean.mockResolvedValueOnce([
+      { _id: 'node-pending', status: 'pending' },
+      { _id: 'node-running', status: 'running' },
+    ]);
+
+    await abortAgentExecution(run({ status: 'running' }), logger);
+
+    expect(repo.setAbortFlag).toHaveBeenCalledWith('node-pending');
+    expect(repo.setAbortFlag).toHaveBeenCalledWith('node-running');
+    expect(repo.markAbortedIfStatus).toHaveBeenCalledWith('node-pending', ['pending']);
+    expect(repo.markAbortedIfStatus).not.toHaveBeenCalledWith('node-running', expect.anything());
+    expect(repo.markAborted).not.toHaveBeenCalledWith('node-pending');
   });
 
   it('keeps cascading when one child write fails', async () => {

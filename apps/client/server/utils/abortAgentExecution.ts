@@ -32,6 +32,10 @@ export async function abortAgentExecution(
 
   const executionId = execution.id;
   await agentExecutionRepository.setAbortFlag(executionId);
+  // Re-read after the flag: an executor handing off to a subagent/DAG between the caller's read
+  // and the flag write would otherwise leave its children uncascaded. Its abort-guarded
+  // setWaitingOn* writes fail once the flag is set, so one of the two sides always cascades.
+  const current = (await agentExecutionRepository.findById(executionId)) ?? execution;
 
   // No executor is currently running for these statuses, so the abort flag won't be
   // polled. Mark aborted directly. `awaiting_subagent` joins the list because the
@@ -40,23 +44,23 @@ export async function abortAgentExecution(
   // A `pending` run is left to its dispatched executor, which sees `abortedAt` and marks
   // itself aborted before claiming.
   if (
-    execution.status === 'awaiting_permission' ||
-    execution.status === 'paused' ||
-    execution.status === 'awaiting_subagent' ||
-    execution.status === 'awaiting_dag_children'
+    current.status === 'awaiting_permission' ||
+    current.status === 'paused' ||
+    current.status === 'awaiting_subagent' ||
+    current.status === 'awaiting_dag_children'
   ) {
     await agentExecutionRepository.markAborted(executionId);
-    await endAgentRunLiveActivity(execution, { status: 'stopped' }, logger);
+    await endAgentRunLiveActivity(current, { status: 'stopped' }, logger);
   }
 
-  await abortWaitingAndDagChildren(execution, logger);
+  await abortWaitingAndDagChildren(current, logger);
 
   const backgroundChildrenAborted = await abortBackgroundChildren(executionId, logger);
 
   logger.info('[Abort] Abort flag set', {
     executionId,
     backgroundChildren: backgroundChildrenAborted,
-    waitingOnChild: execution.waitingOnChild?.childExecutionId,
+    waitingOnChild: current.waitingOnChild?.childExecutionId,
   });
 
   return { alreadyTerminal: false, backgroundChildrenAborted };
@@ -92,8 +96,9 @@ async function abortWaitingAndDagChildren(execution: IAgentExecution, logger: Lo
     });
     // Running children's executors poll the flag. A `pending` DAG child is marked aborted
     // here rather than left to its executor, unlike a `pending` parent or background child.
+    // Conditional on the status read above so a child claimed since then is left to its executor.
     if (child.status === 'pending' || child.status === 'awaiting_permission' || child.status === 'paused') {
-      await agentExecutionRepository.markAborted(childId).catch(() => {});
+      await agentExecutionRepository.markAbortedIfStatus(childId, [child.status]).catch(() => false);
     }
   }
 }
