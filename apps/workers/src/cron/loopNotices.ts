@@ -156,7 +156,8 @@ export function desiredLoopNotices(
  * key (so is not re-sent) until its cause clears.
  *
  * Global, but bounded by what currently needs an owner rather than by all loops: each query reads
- * through an index and returns only loops whose status needs their owner ({status, nextRunAt}, bounded by MAX_NOTICE_LOOPS_READ), blocked loop
+ * through an index and returns only loops whose status needs their owner (the {status, nextRunAt} index matches;
+ * the newest-first sort is in memory over those matches, bounded by MAX_NOTICE_LOOPS_READ), blocked loop
  * tickets (the partial {status, loopId} index, entered at status 'blocked'), p0/p1  loop tickets not closed (the
  * partial {priority, status} index, bounded by MAX_URGENT_TICKETS_READ), alarmed loops (the partial
  * {alarm.kind} index) and held `loop:` notices (the partial

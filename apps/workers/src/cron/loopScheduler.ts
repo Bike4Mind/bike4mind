@@ -635,7 +635,8 @@ async function reconcileRun(loop: ILoop, executionId: string, now: Date): Promis
     // `loop` was read at tick start: a Run now or owner edit landing since then (idleResetAt) must keep its
     // nextRunAt and end the idle streak, so the scheduling fold is conditional and falls back to one without it.
     const guarded = backsOff || ticketsOnly;
-    let idleFolded = idle;
+    // Stamped before the fold, as reconcile never revisits a folded run; restamped if the fold turns out not idle.
+    await stampOutcome(executionId, ticket ? completedOutcome(ticket, ticketFolded) : idle ? 'idle' : 'done');
     const folded = await loopRepository.foldRun(
       loop.id,
       executionId,
@@ -644,10 +645,9 @@ async function reconcileRun(loop: ILoop, executionId: string, now: Date): Promis
       guarded ? new Date(execution.createdAt) : undefined
     );
     if (!folded && guarded) {
-      idleFolded = false;
+      if (!ticket && idle) await stampOutcome(executionId, 'done');
       await loopRepository.foldRun(loop.id, executionId, foldUpdate(false, false), triage ? undefined : runMemory);
     }
-    await stampOutcome(executionId, ticket ? completedOutcome(ticket, ticketFolded) : idleFolded ? 'idle' : 'done');
     // After the idle check, so a triage run that set nothing still backs off.
     if (triage) await workItemRepository.defaultUntriaged(execution.triageWorkItemIds ?? [], now);
     await makeDueAfterFold(loop, ticket, now);
