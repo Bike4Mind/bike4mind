@@ -23,6 +23,7 @@ import { fileEdit, fileWrite } from '../../tools/writeTools';
 import { buildJudgeInput, type JudgeInput } from '../approvalJudge';
 import type { ApprovalReasonCode } from '../approvalReasons';
 import { hardFloor } from '../hardFloor';
+import { onceOnly } from '../onceOnly';
 import { DEFAULT_USER, type DeterministicStage, type EvalCase, type EvalItem, type EvalSet } from './types';
 
 /**
@@ -219,7 +220,7 @@ export async function decide(
   const sessionId = context.sessionId as string;
   const always = prompt.always;
 
-  const byPart = !(prompt.irreversible || prompt.allowOnce || floorHeld);
+  const byPart = !(prompt.irreversible || onceOnly(prompt) || floorHeld);
   if (byPart && prompt.byPart && always && always.commands.length > 0 && !always.ungranted?.length) {
     const uncovered = always.commands.filter(part => stuck || !modeCovers(mode, part));
     const directories = gate.uncoveredDirectories(sessionId, askedDirectories(always, mode));

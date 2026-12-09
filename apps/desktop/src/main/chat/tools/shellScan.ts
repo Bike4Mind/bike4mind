@@ -115,6 +115,8 @@ export interface ShellCommand {
    * sets turns it on. Auto and Full require fresh consent (shellTools.ts `signingRisk`).
    */
   gitSigningRisk?: true;
+  /** Every reason this part signs came from git config the scan read, or its own words: a signing grant may clear it. */
+  gitSigningGrantable?: true;
   /** This part deletes recursively or forcefully (`rm -r`/`-f`, `find -delete`, `find -exec rm {}`). */
   deletes?: true;
   /** For a deleting part: the paths it names and the folder it runs in, so a delete is placed on its own. */
@@ -3373,12 +3375,16 @@ type HistoryChange = 'signing' | 'any' | 'branch' | 'place';
 interface SigningFinding {
   text: string;
   asks: boolean;
+  /** Found in git config the scan read as it stands, with nothing in the script able to change it. */
+  grantable?: true;
 }
 
 /** Why a git call is not one gitTable lists: `signing` when it signs or verifies (gitSigningRisk). */
 interface GitReason {
   kind: 'unlisted' | 'signing';
   reason: string;
+  /** A signing reason a signing grant may clear (ShellCommand.gitSigningGrantable). */
+  grantable?: true;
 }
 
 /** Config keys whose value can turn signing or verifying on, change what log prints, or move an include. */
@@ -7503,7 +7509,11 @@ export async function scanShell(
      * contacts a remote the scan cannot check; the programs a listed form looks up on PATH go through checkPathPrograms.
      */
     const ordinaryGitReason = (reason: string): GitReason => ({ kind: 'unlisted', reason });
-    const signingGitReason = (reason: string): GitReason => ({ kind: 'signing', reason });
+    const signingGitReason = (reason: string, grantable: boolean): GitReason => ({
+      kind: 'signing',
+      reason,
+      ...(grantable ? { grantable: true as const } : {}),
+    });
     const gitUnlistedReason = async (
       node: Node,
       tokens: readonly string[],
@@ -7529,17 +7539,19 @@ export async function scanShell(
         if (!listing.listed) {
           const named = unlistedSigning(words);
           if (named === null) return ordinaryGitReason(listing.reason);
-          if (explicit !== undefined) return signingGitReason(`${named.form} ${explicit}`);
+          if (explicit !== undefined) return signingGitReason(`${named.form} ${explicit}`, true);
           const signing = await signingReason(named.form, signs(named.signs), words, node, output);
-          return signing?.asks ? signingGitReason(`${named.form} ${signing.text}`) : ordinaryGitReason(listing.reason);
+          return signing?.asks
+            ? signingGitReason(`${named.form} ${signing.text}`, signing.grantable === true)
+            : ordinaryGitReason(listing.reason);
         }
         const folder = gitFolder(words);
         const programs = [...listing.programs, ...(listing.contacts ? ['ssh'] : [])];
         if (programs.length > 0) await checkPathPrograms(node, folder ?? state.cwd, programs);
-        if (explicit !== undefined) return signingGitReason(`${listing.form} ${explicit}`);
+        if (explicit !== undefined) return signingGitReason(`${listing.form} ${explicit}`, true);
         // Read before the user config checks, which give a reason that does not ask.
         const signing = await signingReason(listing.form, signs(listing.signs), words, node, output);
-        if (signing?.asks) return signingGitReason(`${listing.form} ${signing.text}`);
+        if (signing?.asks) return signingGitReason(`${listing.form} ${signing.text}`, signing.grantable === true);
         const moved = movedUserConfig(node, folder);
         if (moved === null) return ordinaryGitReason(`${listing.form} with a user config the scan cannot place`);
         if (moved.length > 0) {
@@ -7791,13 +7803,15 @@ export async function scanShell(
         const read = await signingAt(at, how);
         if (read === null) return unread;
         const on = settingsOn(read, signs);
-        if (on.length > 0) return { text: `${lead}with ${on[0]} set`, asks: true };
+        // Only a read of the config as it stands now (no lead) is one a grant may clear.
+        const grantable = lead === '' ? { grantable: true as const } : {};
+        if (on.length > 0) return { text: `${lead}with ${on[0]} set`, asks: true, ...grantable };
         if (!pretty) return null;
         const formats = await prettyAt(at, how);
         if (formats === null) return unread;
         if (!prettyShowsSignatures(formats, selected?.text)) return null;
         const named = selected === undefined ? 'a format.pretty' : `--pretty=${selected.text.slice(0, 40)}`;
-        return { text: `${lead}with ${named} that may print signatures`, asks: true };
+        return { text: `${lead}with ${named} that may print signatures`, asks: true, ...grantable };
       };
       const changed = { text: 'after a config, repository, branch or folder change in the same script', asks: true };
       // What a statement that may run before this one can change: only what the query below cannot already see.
@@ -7845,7 +7859,7 @@ export async function scanShell(
       const unsettled = configs ? written : !(await configSettled(node, place.folder, true));
       // Unsettled config cannot establish which verifier will run, even if the current config is unsigned.
       const now = await reads(folder, call, '');
-      if (now?.asks) return now;
+      if (now?.asks) return unsettled ? { text: now.text, asks: true } : now;
       return after ?? (unsettled ? { text: 'after a config change in the same script', asks: true } : now);
     };
 
@@ -9603,6 +9617,7 @@ export async function scanShell(
           words: original,
           gitUnlisted: reason.reason,
           ...(reason.kind === 'signing' ? { gitSigningRisk: true } : {}),
+          ...(reason.kind === 'signing' && reason.grantable ? { gitSigningGrantable: true } : {}),
         });
       }
       return entry;
@@ -10476,6 +10491,8 @@ export async function scanShell(
       const finding = kinds.size > 0 ? await reason(kinds) : null;
       const part = entries.get(own);
       if (finding?.asks && part !== undefined) {
+        // A signing setting the script itself may change is never one a grant clears.
+        delete part.entry.gitSigningGrantable;
         if (!part.entry.gitSigningRisk) {
           Object.assign(part.entry, {
             coverable: false,

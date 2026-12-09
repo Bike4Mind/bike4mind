@@ -2,6 +2,7 @@ import type { ApprovalPart, ApprovalPrompt } from '../tools/types';
 import type { ApprovalReasonCode } from './approvalReasons';
 import type { DecisionPart, Effect, PartRule } from './decide';
 import { isFloorCode, shellFloorReasons } from './hardFloor';
+import { onceOnly } from './onceOnly';
 import { shellEffectReasons } from './shellEffects';
 
 /**
@@ -97,7 +98,7 @@ export function partsFromPrompt(prompt: ApprovalPrompt | undefined, facts: GateF
   const stopping = unique(codes.filter(code => effectOf(code) !== null));
 
   const base: Effect = prompt.repeatSafe ? 'read' : 'write';
-  const once = prompt.allowOnce ? ({ once: true } as const) : {};
+  const once = onceOnly(prompt) ? ({ once: true } as const) : {};
   const blocking = wholeRule && wholeRule.list !== 'allow' ? wholeRule : undefined;
   const commands = prompt.always?.commands ?? [];
   const placed = new Set<ApprovalReasonCode>();

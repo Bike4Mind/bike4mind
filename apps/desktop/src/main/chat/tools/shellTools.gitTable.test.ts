@@ -10,6 +10,7 @@ import { permissionSubject } from '../permissions/subject';
 import { runsCheckedInAuto, runsCheckedInFull } from './shellApproval.testHelper';
 import { shellApproval } from './shellTools';
 import type { ToolContext } from './types';
+import { onceOnly } from '../permissions/onceOnly';
 
 vi.mock('node:child_process', async importOriginal => {
   const actual = await importOriginal<typeof import('node:child_process')>();
@@ -451,7 +452,7 @@ describe('shell approval of common agent git commands', () => {
           uncoverablePaths: roots,
         }
       );
-      expect(prompt.allowOnce).not.toBe(true);
+      expect(onceOnly(prompt)).not.toBe(true);
     }
   );
 

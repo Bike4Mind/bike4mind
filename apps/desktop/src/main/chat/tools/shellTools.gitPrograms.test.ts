@@ -12,6 +12,7 @@ import { runsCheckedInAuto, runsCheckedInFull } from './shellApproval.testHelper
 import { isAbsoluteGitPath } from './shellScan';
 import { shellApproval } from './shellTools';
 import type { ToolContext } from './types';
+import { onceOnly } from '../permissions/onceOnly';
 
 // Every approval reads git config afresh, about seven git runs a row. Each distinct run is made once per state of the
 // files this suite writes: a write moves to a new state, and `withConfigs` returns to the one it found.
@@ -919,7 +920,7 @@ describe('shell approval of git programs, sourced files and fresh folders', () =
         expect(prompt.askInAuto).toBe(true);
         expect(prompt.askInFull).toBe(true);
         expect(prompt.byPart).not.toBe(true);
-        expect(prompt.allowOnce).toBe(true);
+        expect(onceOnly(prompt)).toBe(true);
         const subject = await resolveSubject(
           permissionSubject({ name: 'bash_execute', input: { command } }, prompt, context)
         );
@@ -948,7 +949,7 @@ describe('shell approval of git programs, sourced files and fresh folders', () =
             { roots: [proj], workingDirectory: proj, signal: new AbortController().signal }
           );
           expect(prompt.askInFull).not.toBe(true);
-          expect(prompt.allowOnce).not.toBe(true);
+          expect(onceOnly(prompt)).not.toBe(true);
         }
       );
     });
@@ -1430,7 +1431,7 @@ describe('shell approval of git programs, sourced files and fresh folders', () =
             expect(prompt.askInAuto).toBe(true);
             expect(prompt.askInFull).toBe(true);
             expect(prompt.unchecked).toBe(true);
-            expect(prompt.allowOnce).not.toBe(true);
+            expect(onceOnly(prompt)).not.toBe(true);
           });
         }
       );
@@ -1483,8 +1484,8 @@ describe('shell approval of git programs, sourced files and fresh folders', () =
         ['git commit -m x', 'git status'],
         ['git --git-dir=.git commit -m x', 'git --git-dir=.git status'],
       ])('withholds an answer for the chat when a config write may race %s, not %s', async (signs, plain) => {
-        expect((await promptIn(`${signs} & cp a .git/config`)).allowOnce).toBe(true);
-        expect((await promptIn(`${plain} & cp a .git/config`)).allowOnce).not.toBe(true);
+        expect(onceOnly(await promptIn(`${signs} & cp a .git/config`))).toBe(true);
+        expect(onceOnly(await promptIn(`${plain} & cp a .git/config`))).not.toBe(true);
       });
 
       describe('for signing or verifying the command asks for itself', () => {
@@ -1501,7 +1502,7 @@ describe('shell approval of git programs, sourced files and fresh folders', () =
           'classifies fresh signing consent independently of opaque mode flags: %s',
           async (command, signs) => {
             await withConfigs({}, {}, async () => {
-              expect(Boolean((await promptIn(command)).allowOnce)).toBe(signs);
+              expect(Boolean(onceOnly(await promptIn(command)))).toBe(signs);
             });
           }
         );
@@ -1510,7 +1511,7 @@ describe('shell approval of git programs, sourced files and fresh folders', () =
           const prompt = await promptIn(
             String.raw`find . -maxdepth 0 -exec git am x.patch \; -exec git commit -S -m x \;`
           );
-          expect(prompt.allowOnce).toBe(true);
+          expect(onceOnly(prompt)).toBe(true);
           expect(prompt.detail).toContain('(git commit with -S)');
         });
 
@@ -1519,7 +1520,7 @@ describe('shell approval of git programs, sourced files and fresh folders', () =
             const prompt = await promptIn('git commit -S --no-gpg-sign -m x');
             expect(prompt.askInAuto).toBe(true);
             expect(prompt.askInFull).toBe(true);
-            expect(prompt.allowOnce).not.toBe(true);
+            expect(onceOnly(prompt)).not.toBe(true);
           });
         });
 

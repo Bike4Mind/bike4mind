@@ -158,6 +158,14 @@ describe('partsFromPrompt', () => {
     expect(decide({ mode: 'full', judge: 'off', parts: asked }).verdict).toBe('ask');
   });
 
+  it('treats a signing call no grant has cleared as once-only consent', () => {
+    const prompt = shellPrompt([command('git commit -m x')], [], {
+      signingConsent: { stopCodes: { auto: [], full: [] } },
+    });
+    const parts = partsFromPrompt(prompt, { ...NO_FACTS, partRules: ['Bash(git commit:*)'] }, 'bash_execute');
+    expect(parts).toMatchObject([{ once: true }]);
+  });
+
   it('clears a folder by rule only when rules cover every sub-command', () => {
     const prompt = shellPrompt([command('cp a /other/b'), command('ls')]);
     const always = { ...prompt.always!, directories: ['/other'] };

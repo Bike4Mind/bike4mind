@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { shellApproval } from './shellTools';
+import { onceOnly } from '../permissions/onceOnly';
 
 /** Real Git reaches only a disposable marker program: no keys, network or real verifier. */
 describe('configured signature verifier approval', () => {
@@ -86,7 +87,8 @@ describe('configured signature verifier approval', () => {
       expect(prompt.askInAuto).toBe(true);
       expect(prompt.askInFull).toBe(true);
       expect(prompt.byPart).not.toBe(true);
-      expect(prompt.allowOnce).toBe(true);
+      expect(onceOnly(prompt)).toBe(true);
+      expect(prompt.allowOnce).not.toBe(true);
       expect(existsSync(marker)).toBe(false);
     }
   );
@@ -105,5 +107,77 @@ describe('configured signature verifier approval', () => {
       }
     );
     expect(prompt.askInFull).not.toBe(true);
+  });
+});
+
+describe('signing consent a grant may clear', () => {
+  let root: string;
+  const git = (args: string[]): string =>
+    execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] }).trim();
+  const approval = (command: string) =>
+    shellApproval(
+      'bash_execute',
+      { command, cwd: root },
+      { roots: [root], workingDirectory: root, signal: new AbortController().signal }
+    );
+
+  beforeAll(() => {
+    root = realpathSync(mkdtempSync(join(tmpdir(), 'b4m-signing-consent-')));
+    vi.stubEnv('GIT_CONFIG_GLOBAL', '/dev/null');
+    vi.stubEnv('GIT_CONFIG_SYSTEM', '/dev/null');
+    git(['init', '-q']);
+    git(['config', 'commit.gpgsign', 'true']);
+  });
+  afterAll(() => {
+    vi.unstubAllEnvs();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it('carries signingConsent instead of allowOnce for signing found in config the scan read', async () => {
+    const prompt = await approval('git commit --allow-empty -m test');
+    expect(prompt.reasonCodes).toContain('git-signing');
+    expect(prompt.allowOnce).not.toBe(true);
+    expect(prompt.signingConsent).toBeDefined();
+    expect(onceOnly(prompt)).toBe(true);
+    expect(prompt.askInFull).toBe(true);
+    expect(prompt.stopCodes?.full).toContain('git-signing');
+    expect(prompt.signingConsent?.askInFull).toBeUndefined();
+    expect(prompt.signingConsent?.stopCodes.auto).not.toContain('git-signing');
+    expect(prompt.signingConsent?.stopCodes.full).not.toContain('git-signing');
+    expect(prompt.signingConsent?.stopCodes.auto).not.toContain('git-unlisted');
+    expect(prompt.signingConsent?.askInAuto).toBeUndefined();
+  });
+
+  it('carries signingConsent for signing the command asks for itself', async () => {
+    git(['config', 'commit.gpgsign', 'false']);
+    try {
+      const prompt = await approval('git commit -S --allow-empty -m test');
+      expect(prompt.signingConsent).toBeDefined();
+      expect(prompt.allowOnce).not.toBe(true);
+    } finally {
+      git(['config', 'commit.gpgsign', 'true']);
+    }
+  });
+
+  it('keeps the other reasons a signing call stops for', async () => {
+    const prompt = await approval('cat .env && git commit --allow-empty -m test');
+    expect(prompt.signingConsent?.askInAuto).toBe(true);
+    expect(prompt.signingConsent?.stopCodes.auto.length).toBeGreaterThan(0);
+  });
+
+  it('keeps the stops of an unlisted part that does not sign', async () => {
+    const prompt = await approval('git frobnicate && git commit --allow-empty -m test');
+    expect(prompt.signingConsent?.askInAuto).toBe(true);
+    expect(prompt.signingConsent?.askInFull).toBe(true);
+  });
+
+  it.each([
+    'git config commit.gpgsign true && git commit --allow-empty -m test',
+    'git -c commit.gpgsign=$(cat flag) commit --allow-empty -m test',
+  ])('stays allowOnce with no signingConsent when the script may change signing: %s', async command => {
+    const prompt = await approval(command);
+    expect(prompt.reasonCodes).toContain('git-signing');
+    expect(prompt.allowOnce).toBe(true);
+    expect(prompt.signingConsent).toBeUndefined();
   });
 });

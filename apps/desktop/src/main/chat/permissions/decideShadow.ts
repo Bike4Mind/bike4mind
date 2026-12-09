@@ -5,6 +5,7 @@ import { onlyTheAppMayAnswer } from './approvalJudge';
 import { decide, type Decision, type PartVerdict } from './decide';
 import { type GateFacts, partsFromPrompt } from './decideInputs';
 import { hardFloor } from './hardFloor';
+import { onceOnly } from './onceOnly';
 import { resolveSubject } from './resolveSubject';
 import { CLAUDE_CODE_TOOLS, type PermissionRuleSet, type PermissionSubject } from './rules';
 import { permissionSubject } from './subject';
@@ -69,7 +70,7 @@ function legacyVerdict(call: ShadowCall, gathered: Gathered): ShadowResult['lega
 
   const always = prompt.always;
   const uncovered = (directories: readonly string[]): string[] => gate.uncoveredDirectories(sessionId, directories);
-  if (!(prompt.irreversible || prompt.allowOnce || askedByRule)) {
+  if (!(prompt.irreversible || onceOnly(prompt) || askedByRule)) {
     if (gate.isStanding(sessionId, prompt.chatKey ?? prompt.key)) return { verdict: 'allow', by: 'chat-allowance' };
     if (!floorHeld && always) {
       const folders = uncovered(askedDirectories(always, mode)).length === 0;
@@ -82,7 +83,7 @@ function legacyVerdict(call: ShadowCall, gathered: Gathered): ShadowResult['lega
     }
   }
 
-  const byPart = !(prompt.irreversible || prompt.allowOnce || askedByRule || floorHeld);
+  const byPart = !(prompt.irreversible || onceOnly(prompt) || askedByRule || floorHeld);
   if (byPart && prompt.byPart && always && always.commands.length > 0 && !always.ungranted?.length) {
     const byRule = rules?.size ? rules.shellParts(subject) : null;
     const allowed = gate.allowedPatterns(sessionId, always.namespace);

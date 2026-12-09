@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { ApprovalGate } from './ApprovalGate';
 import { shellApproval } from './shellTools';
 import type { ApprovalPrompt, ToolContext } from './types';
+import { onceOnly } from '../permissions/onceOnly';
 
 vi.mock('./userPath', async importOriginal => ({
   ...(await importOriginal<typeof import('./userPath')>()),
@@ -31,7 +32,7 @@ describe('shellApproval command shape', () => {
     let approvalId = '';
     const settled = gate.request('s', prompt.key, controller.signal, id => (approvalId = id), {
       ...(prompt.always ? { always: prompt.always } : {}),
-      remember: () => !prompt.irreversible && !prompt.allowOnce,
+      remember: () => !prompt.irreversible && !onceOnly(prompt),
     });
     gate.resolve(approvalId, { decision: 'always' });
     await settled;

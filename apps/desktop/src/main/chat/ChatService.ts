@@ -370,6 +370,7 @@ import { describeToolInput, summarizeToolInput, type ApprovalLog } from './permi
 import type { ApprovalReasonCode, CodedReason } from './permissions/approvalReasons';
 import type { McpToolHints } from '@bike4mind/mcp';
 import { FLOOR_ASK_PREFIX, hardFloor } from './permissions/hardFloor';
+import { onceOnly } from './permissions/onceOnly';
 import {
   DEFAULT_APPROVAL_JUDGE,
   JudgeCache,
@@ -9757,7 +9758,7 @@ export class ChatService {
       };
     }
 
-    const intrinsicAllowOnce = prompt.allowOnce;
+    const intrinsicAllowOnce = onceOnly(prompt);
     // This conversation's "Allow in this chat" answers, kept from an earlier launch.
     await gate.ready(sessionId);
 
@@ -9765,7 +9766,7 @@ export class ChatService {
     // is keyed on what a call WOULD do, and for something with no undo that is not a good
     // enough reason to skip asking. The gate refuses to record one for these either.
     const standingAnswer = (): ChatApprovalAnswer | null => {
-      if (prompt.irreversible || prompt.allowOnce || askedByRule) return null;
+      if (prompt.irreversible || onceOnly(prompt) || askedByRule) return null;
       const standing = gate.isStanding(
         sessionId,
         allowanceKey,
@@ -9815,7 +9816,7 @@ export class ChatService {
 
     // A script with no reason to ask that holds for all of it is decided part by part, and asks only
     // about the parts that no rule, "Allow in this chat" or the mode already covers.
-    const byPart = !(prompt.irreversible || prompt.allowOnce || askedByRule || floorHeld);
+    const byPart = !(prompt.irreversible || onceOnly(prompt) || askedByRule || floorHeld);
     // A looping call is decided on rules and allowances alone: the mode's own cover is what the guard withdraws.
     const parts = byPart ? decideParts(prompt, subject, rules, gate, sessionId, mode, stuck) : null;
     if (parts && parts.uncovered.length === 0 && parts.directories.length === 0) {
@@ -9977,7 +9978,7 @@ export class ChatService {
             ...(prompt.diff ? { approvalDiff: prompt.diff } : {}),
             ...(prompt.diffs ? { approvalDiffs: prompt.diffs } : {}),
             ...(prompt.irreversible ? { approvalIrreversible: true } : {}),
-            ...(prompt.allowOnce ? { approvalOnceOnly: true } : {}),
+            ...(onceOnly(prompt) ? { approvalOnceOnly: true } : {}),
             ...(approvalWhy ? { approvalWhy } : {}),
             ...(asked.prompt.askInFull ? { approvalInAppOnly: true } : {}),
             ...(alwaysScope
@@ -9996,7 +9997,7 @@ export class ChatService {
       },
       {
         tool: call.name,
-        remember: () => !prompt.irreversible && !prompt.allowOnce,
+        remember: () => !prompt.irreversible && !onceOnly(prompt),
         // Another card's "always", or a rule saved from it, may cover this one while it waits.
         recheck: async () => {
           try {

@@ -828,6 +828,16 @@ export interface ApprovalPrompt {
   repeatSafe?: true;
   /** An "always" on this card allows this call only and is never recorded. */
   allowOnce?: true;
+  /**
+   * Set instead of `allowOnce` on a shell call whose one once-only reason is signing a signing grant may clear:
+   * every signing part was found from git config the scan read, or the call's own words. Holds what `askInAuto`,
+   * `askInFull` and `stopCodes` would be without the git-signing reason. Read both through `onceOnly()`.
+   */
+  signingConsent?: {
+    askInAuto?: true;
+    askInFull?: true;
+    stopCodes: { auto: readonly ApprovalReasonCode[]; full: readonly ApprovalReasonCode[] };
+  };
   /** A shell command that will run under the macOS sandbox, for the approval log. */
   sandboxed?: boolean;
   /**

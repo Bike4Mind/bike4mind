@@ -846,6 +846,30 @@ export async function shellApproval(
   }
   const scriptAsks = reasonList.some(reason => reason.stopsAuto);
   const scriptAsksInFull = reasonList.some(reason => reason.stopsFull);
+  // A deferred finding (scan.gitSigningRisk) belongs to no part, so no grant can clear it.
+  const signingGrantable =
+    signingRisk &&
+    !scriptCheckFailed &&
+    !escape &&
+    scan.gitSigningRisk !== true &&
+    scan.commands.every(entry => !entry.gitSigningRisk || entry.gitSigningGrantable === true);
+  // A signing part is also unlisted git; that reason goes with the signing one unless another part is unlisted too.
+  const unlistedOnlySigns = scan.commands.every(entry => !entry.gitUnlisted || entry.gitSigningRisk);
+  const unsigned = reasonList.filter(
+    reason => reason.code !== 'git-signing' && !(reason.code === 'git-unlisted' && unlistedOnlySigns)
+  );
+  const signingConsent = signingGrantable
+    ? {
+        ...(unsigned.some(reason => reason.stopsAuto) || parts.some(ask => ask !== undefined && ask.mode !== 'ask')
+          ? { askInAuto: true as const }
+          : {}),
+        ...(unsigned.some(reason => reason.stopsFull) ? { askInFull: true as const } : {}),
+        stopCodes: {
+          auto: unsigned.filter(reason => reason.stopsAuto || reason.stopsAutoByPart).map(reason => reason.code),
+          full: unsigned.filter(reason => reason.stopsFull).map(reason => reason.code),
+        },
+      }
+    : undefined;
   // A part that sets the environment changes what every later part runs, so none is decided alone.
   // A script unread as a whole has no part the scan can vouch for, so none is decided alone.
   const byPart =
@@ -916,7 +940,9 @@ export async function shellApproval(
     ...(scan.potentialOutbound !== false ? { outbound: true as const } : {}),
     // An answer given before signing came into play must not carry over to a call that signs.
     // Leaving the sandbox is consented to each time, never remembered.
-    ...(scriptCheckFailed || signingRisk || escape ? { allowOnce: true as const } : {}),
+    // Signing a grant may clear carries signingConsent instead, which reads as allowOnce until a grant does.
+    ...(scriptCheckFailed || escape || (signingRisk && !signingGrantable) ? { allowOnce: true as const } : {}),
+    ...(signingConsent ? { signingConsent } : {}),
     ...(offered ? { sandboxed } : {}),
     ...(byPart ? { byPart: true as const } : {}),
     ...(byPartWithRules ? { byPartWithRules: true as const } : {}),

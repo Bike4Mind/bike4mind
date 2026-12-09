@@ -8,6 +8,7 @@ import { bashBackground } from './backgroundTools';
 import { launchCommand } from './commandLaunch';
 import { bashExecute, shellApproval } from './shellTools';
 import type { ToolContext } from './types';
+import { onceOnly } from '../permissions/onceOnly';
 
 vi.mock('./commandLaunch', async importOriginal => {
   const actual = await importOriginal<typeof import('./commandLaunch')>();
@@ -118,7 +119,7 @@ describe('shell approval with the sandbox on', () => {
         expect(prompt.sandboxed, command).toBe(false);
         expect(prompt.reasonCodes, command).toContain('git-signing');
         expect(prompt.askInAuto, command).toBe(true);
-        expect(prompt.allowOnce, command).toBe(true);
+        expect(onceOnly(prompt), command).toBe(true);
       }
       const unsigned = await shellApproval('bash_execute', { command: 'git commit --allow-empty -m test' }, sandboxOn);
       expect(unsigned.sandboxed).toBe(true);

@@ -202,6 +202,13 @@ describe('everySessionRules', () => {
     expect(
       rulesFor('session_send', { session_id: 's', message: 'hi' }, { detail: '', key: 'k', allowOnce: true })
     ).toEqual([]);
+    expect(
+      rulesFor(
+        'bash_execute',
+        { command: 'git commit -m x' },
+        { detail: '', key: 'k', signingConsent: { stopCodes: { auto: [], full: [] } } }
+      )
+    ).toEqual([]);
   });
 
   it('derives the bare tool name for a desktop tool, which parses as a native rule', () => {

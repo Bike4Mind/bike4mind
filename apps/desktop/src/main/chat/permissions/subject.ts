@@ -4,6 +4,7 @@ import type { ApprovalPrompt } from '../tools/types';
 import { requiresExactShellRule } from '../tools/shellScan';
 import { MCP_TOOL_PREFIX } from '../mcp/names';
 import { hardFloor } from './hardFloor';
+import { onceOnly } from './onceOnly';
 import { CLAUDE_CODE_TOOLS, type CompiledRule, NATIVE_NAME, type PermissionSubject, cleanToolName } from './rules';
 
 const SHELL_TOOLS = new Set(CLAUDE_CODE_TOOLS.Bash.tools);
@@ -102,7 +103,7 @@ export function permissionSubject(
  * consenting to the tool, since a per-site or per-message rule would ask again on the next call.
  */
 export function everySessionRules(subject: PermissionSubject, prompt: ApprovalPrompt): string[] {
-  if (prompt.irreversible || prompt.choice || prompt.askInFull || prompt.allowOnce) return [];
+  if (prompt.irreversible || prompt.choice || prompt.askInFull || onceOnly(prompt)) return [];
   // No allow rule covers a hard-floor call, so one saved from its card would never apply.
   if (hardFloor(prompt).kind !== 'clear') return [];
   if (subject.mcp) return [`mcp__${subject.mcp.server}__${cleanToolName(subject.mcp.tool)}`];
