@@ -534,7 +534,12 @@ export async function publishProduct(req: StatusRequest, key: string, input: Inp
   const before = await loadForWrite(req, key, input.version);
   refuseRetired(before);
   if (before.lifecycle === 'published') throw new BadRequestError('The product is already published');
-  if (lacksDependency(before)) throw dependencyRequired();
+  // Catalog sync can retire a component after the product was saved; deriveProductState skips retired ones.
+  const liveDependencies = await StatusComponent.find({
+    key: { $in: before.dependsOn ?? [] },
+    retiredAt: { $exists: false },
+  }).distinct('key');
+  if (lacksDependency({ ...before, dependsOn: liveDependencies })) throw dependencyRequired();
   if (needsEgress(before)) {
     throw new BadRequestError('A full administrator must set the egress settings before this product is published', {
       code: 'status_product_egress_required',

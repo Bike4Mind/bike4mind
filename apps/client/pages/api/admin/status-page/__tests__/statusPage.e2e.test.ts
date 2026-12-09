@@ -2125,6 +2125,15 @@ describe('the status page admin API', () => {
           hosting: 'external',
         });
       });
+
+      it('refuses to publish one whose only dependency was retired after it was saved', async () => {
+        expect((await call(productsRoute, 'POST', DELEGATE, { body: hubDerived() })).status).toBe(201);
+        await StatusComponent.updateOne({ key: 'web-app' }, { $set: { retiredAt: new Date() } });
+
+        const publish = await call(productPublishRoute, 'POST', DELEGATE, { query: keyQuery, body: { version: 1 } });
+        expect(publish).toMatchObject(dependencyRequired);
+        expect((await StatusProduct.findOne({ key: 'acme-docs' }).lean())?.lifecycle).toBe('pending');
+      });
     });
 
     it('keeps product writes from a support reader and reads from an org admin, and refuses API keys', async () => {
