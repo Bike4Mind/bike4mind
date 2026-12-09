@@ -6,10 +6,12 @@ import { registerBike4MindPrompts, type UpstreamPrompts } from './prompts';
 import { registerBike4MindResources, PUBLISH_RULES_URI } from './resources';
 import { DEFAULT_TOOLSETS } from './toolsets';
 import type { ToolContext } from './context';
+import { makeCtx } from './testUtils';
 
-const ALL = { toolsets: new Set(DEFAULT_TOOLSETS), scopes: 'all' } as Pick<ToolContext, 'toolsets' | 'scopes'>;
+// Publishing only: the notebook prompt and resource have their own tests.
+const ALL = makeCtx({ toolsets: new Set(['jobs', 'live_artifacts']), scopes: 'all' });
 
-async function connect(ctx = ALL, upstream?: UpstreamPrompts) {
+async function connect(ctx: ToolContext = ALL, upstream?: UpstreamPrompts) {
   const server = new McpServer({ name: 'test', version: '0.0.0' });
   registerBike4MindPrompts(server, ctx, { upstream });
   registerBike4MindResources(server, ctx);
@@ -57,9 +59,9 @@ describe('registerBike4MindPrompts', () => {
 
   it('hides the publish prompt and rules without the live_artifacts toolset or the publish scope', async () => {
     for (const ctx of [
-      { toolsets: new Set(['about', 'jobs']), scopes: 'all' },
-      { toolsets: new Set(DEFAULT_TOOLSETS), scopes: ['me:read'] },
-    ] as Pick<ToolContext, 'toolsets' | 'scopes'>[]) {
+      makeCtx({ toolsets: new Set(['about', 'jobs']), scopes: 'all' }),
+      makeCtx({ toolsets: new Set(DEFAULT_TOOLSETS), scopes: ['me:read'] }),
+    ]) {
       const client = await connect(ctx);
       expect((await client.listPrompts()).prompts).toEqual([]);
       expect(client.getServerCapabilities()?.resources).toBeUndefined();

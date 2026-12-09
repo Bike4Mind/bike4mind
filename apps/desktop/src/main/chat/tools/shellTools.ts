@@ -34,6 +34,8 @@ import {
 } from './sandbox';
 import { folderReaches, namesSettingsPlace, shellReachesProtected } from '../permissions/rules';
 import type { ApprovalReasonCode } from '../permissions/approvalReasons';
+import type { Effect } from '../permissions/decide';
+import { effectOfCode, guardBesideEffects } from '../permissions/decideInputs';
 import { refusedShellCommand, shellFloorReasons } from '../permissions/hardFloor';
 import { shellEffectReasons } from '../permissions/shellEffects';
 import { commandShape, SHAPE_PLACEHOLDER } from './commandShape';
@@ -583,6 +585,11 @@ export async function shellApproval(
             detail: [unread.detail, ...lead.map(entry => entry.sentence)].join('\n\n'),
             reasons: [...lead.map(entry => entry.sentence), ...(unread.reasons ?? [])],
             reasonCodes: [...lead.map(entry => entry.code), ...(unread.reasonCodes ?? [])],
+            effects: [
+              ...(escapeSentence ? ['escape' as const] : []),
+              ...(settingsSentence ? ['protected' as const] : []),
+              ...(unread.effects ?? []),
+            ],
             ...(escapeSentence ? { allowOnce: true as const } : {}),
           }
         : {}),
@@ -872,6 +879,15 @@ export async function shellApproval(
     reasonList.every(reason => !reason.stopsAuto || partEffectCodes.has(reason.code));
   const reasons = reasonList.map(reason => reason.sentence);
   const codes = reasonList.map(reason => reason.code);
+  const partAsks = scan.commands.map((_, index) => (byPart || byPartWithRules ? parts[index] : undefined));
+  const needsRules = scan.commands.map(({ readOnly, unread, opaque, coverable }, index) => {
+    // The mode never covers a part the scan cannot read, or one whose rule pattern drops what it runs.
+    const modeCoverable = readOnly === true && !unread && !opaque && coverable;
+    return byPartWithRules && ((partEffects[index] ?? []).length > 0 || !modeCoverable);
+  });
+  // A part the tool vouches for as a readable read (see ApprovalPrompt.byPartWithRules).
+  const vouched = needsRules.map(needsRule => byPartWithRules && !needsRule);
+  const effects = shellEffects(reasonList, scan.commands, partAsks, vouched);
   const asks = scriptAsks || parts.some(ask => ask !== undefined && ask.mode !== 'ask');
   const catalogSkillRead = skillRead && !asks && !scriptAsksInFull;
   // A shape allowance stands only for a command whose one reason to ask is that the scan cannot follow it.
@@ -915,6 +931,7 @@ export async function shellApproval(
         }
       : {}),
     key: runKey,
+    ...(effects.call.length > 0 ? { effects: effects.call } : {}),
     ...(catalogSkillRead ? { catalogSkillRead: true as const } : {}),
     ...(asks ? { askInAuto: true as const } : {}),
     ...(scan.readOnly ? { repeatSafe: true as const } : {}),
@@ -930,12 +947,11 @@ export async function shellApproval(
     ...(byPartWithRules ? { byPartWithRules: true as const } : {}),
     always: {
       namespace: tool,
-      commands: scan.commands.map(({ text, always, coverable, words, opaque, expanded, readOnly, unread }, index) => {
-        const ask = byPart || byPartWithRules ? parts[index] : undefined;
+      commands: scan.commands.map(({ text, always, coverable, words, opaque, expanded }, index) => {
+        const ask = partAsks[index];
         const codes = partEffects[index] ?? [];
-        // The mode never covers a part the scan cannot read, or one whose rule pattern drops what it runs.
-        const modeCoverable = readOnly === true && !unread && !opaque && coverable;
-        const needsRule = byPartWithRules && (codes.length > 0 || !modeCoverable);
+        const needsRule = needsRules[index];
+        const partEffectList = effects.commands[index] ?? [];
         return {
           text,
           pattern: always,
@@ -946,6 +962,7 @@ export async function shellApproval(
           ...(opaque ? { opaque } : {}),
           ...(ask ? { ask } : {}),
           ...(needsRule ? { needsRule: { codes } } : {}),
+          ...(partEffectList.length > 0 ? { effects: partEffectList } : {}),
         };
       }),
       directories: [...new Set([...directories, ...outside])],
@@ -971,6 +988,52 @@ type ShellReason = {
   /** Stops 'auto' only through a part's own ask, which is decided part by part rather than for the script. */
   stopsAutoByPart: boolean;
 };
+
+/**
+ * The effects of a shell call, per sub-command and for the call as a whole (permissions/decide.ts).
+ * A reason a sub-command's own words give is that sub-command's; a part's `.env` ask is a secret read
+ * there; the rest of the reasons that stop a mode hold for the call. Must stay in step with what
+ * `partsFromPrompt` (permissions/decideInputs.ts) reads back from the codes.
+ */
+function shellEffects(
+  reasonList: readonly ShellReason[],
+  commands: readonly ShellCommand[],
+  partAsks: readonly (ApprovalPart['ask'] | undefined)[],
+  vouched: readonly boolean[]
+): { commands: Effect[][]; call: Effect[] } {
+  const effectOf = (code: ApprovalReasonCode): Effect | null =>
+    effectOfCode(code, {
+      auto: reasonList.some(reason => reason.code === code && (reason.stopsAuto || reason.stopsAutoByPart)),
+      full: reasonList.some(reason => reason.code === code && reason.stopsFull),
+    });
+  const placed = new Set<ApprovalReasonCode>();
+  const own = commands.map((entry, index) => {
+    // The words alone: a forced push and a delete outside the folders stay with the call (design section 6.1).
+    const words = [
+      ...shellFloorReasons({ commands: [{ words: entry.words }], envFiles: [], outbound: [], writes: [] }),
+      ...shellEffectReasons([entry]),
+    ]
+      .map(([code]) => code)
+      .filter(code => code !== 'force-push');
+    const effects: Effect[] = [];
+    for (const code of words) {
+      const effect = effectOf(code);
+      if (effect === null) continue;
+      placed.add(code);
+      effects.push(effect);
+    }
+    if (partAsks[index]) {
+      effects.push('secret-read');
+      placed.add('env-file-read');
+    }
+    return effects;
+  });
+  const call = [...new Set(reasonList.map(reason => reason.code))]
+    .filter(code => !placed.has(code))
+    .map(effectOf)
+    .filter((effect): effect is Effect => effect !== null);
+  return { commands: guardBesideEffects(own, vouched), call };
+}
 
 /** A run outside the sandbox is filed apart, so an "always" given to the same command sandboxed never covers it. */
 function escapeKey(key: string): string {
@@ -1024,6 +1087,7 @@ function unreadApproval(
       askInFull: true,
       reasons: ['Could not read this command, so where it acts cannot be checked.'],
       reasonCodes: ['unreadable'],
+      effects: ['unverifiable'],
       unchecked: true,
     };
   }
@@ -1033,6 +1097,7 @@ function unreadApproval(
     detail: [detail, reason].join('\n\n'),
     reasons: [reason],
     reasonCodes: ['unreadable-wsl'],
+    effects: ['consent'],
     key,
     askInAuto: true,
     askInFull: true,
