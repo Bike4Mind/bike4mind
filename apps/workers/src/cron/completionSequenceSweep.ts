@@ -15,25 +15,35 @@ import {
 import { userService } from '@bike4mind/services';
 import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
 import { Config } from '@bike4mind/server-utils/utils/config';
+import { consistsOnlyOfInternalActors, findInternalActorIds } from '@bike4mind/server-utils/security/internalActors';
 import { Resource } from 'sst';
 
 export async function sweepCompletionSequences({
   now,
   onRecordError = () => undefined,
   load = loadCompletionSequenceEvents,
+  findInternalIds = findInternalActorIds,
   record = (input: Parameters<typeof shadowDetectionRepository.recordCompletionSequence>[0]) =>
     shadowDetectionRepository.recordCompletionSequence(input),
 }: {
   now: Date;
   onRecordError?: (error: unknown) => void;
   load?: typeof loadCompletionSequenceEvents;
+  findInternalIds?: typeof findInternalActorIds;
   record?: typeof shadowDetectionRepository.recordCompletionSequence;
 }) {
   const scan = await load(now);
   const result = userService.findCompletionSequences(scan.events);
+  const internalIds = await findInternalIds([...new Set(result.patterns.flatMap(pattern => pattern.userIds))]);
   const recorded = { created: 0, updated: 0, unchanged: 0 };
   let failed = 0;
+  let skippedInternal = 0;
   for (const pattern of result.patterns) {
+    // A pattern of staff, service and test accounts only is our own automation; one external member keeps it.
+    if (consistsOnlyOfInternalActors(pattern.userIds, internalIds)) {
+      skippedInternal += 1;
+      continue;
+    }
     const { userIds, ...metrics } = pattern;
     const input: Omit<ShadowDetectionItem, 'id' | 'verdict' | 'verdicts' | 'revision'> = {
       detector: 'completionSequence',
@@ -82,6 +92,7 @@ export async function sweepCompletionSequences({
     scanTruncated: scan.truncated || result.truncated,
     ambiguousTimestamps: result.ambiguousTimestamps,
     patterns: result.patterns.length,
+    skippedInternal,
     recorded,
     failed,
   };

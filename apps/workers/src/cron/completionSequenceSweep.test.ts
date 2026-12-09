@@ -14,6 +14,10 @@ vi.mock('@bike4mind/utils', async original => ({
   getSettingsMap: mocks.settings,
 }));
 vi.mock('@bike4mind/server-utils/utils/config', () => ({ Config: { MONGODB_URI: 'mongodb://%STAGE%' } }));
+vi.mock('@bike4mind/server-utils/security/internalActors', async original => ({
+  ...(await original<typeof import('@bike4mind/server-utils/security/internalActors')>()),
+  findInternalActorIds: vi.fn(async () => new Set<string>()),
+}));
 import { handler, sweepCompletionSequences } from './completionSequenceSweep';
 
 const now = new Date('2026-01-01T12:00:00Z');
@@ -48,6 +52,19 @@ describe('completion sequence sweep', () => {
       })
     );
     expect(result).toMatchObject({ patterns: 1, recorded: { created: 1 } });
+  });
+
+  it('records nothing for a pattern made up only of internal accounts', async () => {
+    const internal = new Set(['unknown-a', 'unknown-b', 'unknown-c']);
+    const result = await sweepCompletionSequences({ now, findInternalIds: async () => internal });
+    expect(mocks.record).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ patterns: 1, skippedInternal: 1, recorded: { created: 0 } });
+  });
+
+  it('still records a pattern that mixes internal and external accounts', async () => {
+    const result = await sweepCompletionSequences({ now, findInternalIds: async () => new Set(['unknown-a']) });
+    expect(mocks.record).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({ skippedInternal: 0, recorded: { created: 1 } });
   });
 
   it('preserves incomplete coverage without inventing an abuse verdict', async () => {
