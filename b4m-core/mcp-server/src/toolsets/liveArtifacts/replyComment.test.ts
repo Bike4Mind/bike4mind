@@ -75,9 +75,12 @@ describe('reply_to_live_artifact_comment', () => {
         : { status: 200, headers: {}, json: { id: COMMENT } };
     const res = await reply(dep, { reply: 'Fixed.', resolve: true });
     expect(res.isError).toBe(true);
-    const text = (res.content as { text: string }[]).map(c => c.text).join('\n');
+    const text = allText(res);
     expect(text).toMatch(/Resolving the reply failed/);
-    expect(text).toMatch(new RegExp(`reply_id ${REPLY}.*only the reply is still open`));
+    expect(text).toContain(
+      `The reply was posted (reply_id ${REPLY}) and the comment resolved; only the reply is still open: ` +
+        `call again with resolve: true for comment_id ${REPLY}.`
+    );
   });
 
   it('resolve false reopens without posting anything', async () => {
@@ -101,10 +104,33 @@ describe('reply_to_live_artifact_comment', () => {
       confirm_url: 'https://app.example.com/mcp/confirm/x',
       note: expect.stringMatching(/resolve was not sent/),
     });
-    const note = (res.structuredContent as { note: string }).note;
-    expect(note).toContain(`resolve: true for comment_id ${COMMENT}`);
-    expect(note).toMatch(/comment_id set to the job's comment_id \(the reply\)/);
+    expect((res.structuredContent as { note: string }).note).toBe(
+      `resolve was not sent. If wait_for_job reports done, call again with resolve: true for comment_id ${COMMENT}, ` +
+        `then again with resolve: true and comment_id set to the job's comment_id (the reply). ` +
+        'If it reports failed or cancelled, nothing was posted; leave the comment open.'
+    );
     expect(ops(dep)).not.toContain('updatePublishedPageComment');
+  });
+
+  it('says to reopen only after the post when a reply with resolve false needs approval', async () => {
+    const dep = deployment();
+    dep.overrides.createPublishedPageComment = () => needsConfirmation();
+    const res = await reply(dep, { reply: 'Reopening.', resolve: false });
+    expect(res.structuredContent).toMatchObject({
+      status: 'needs_confirmation',
+      note: 'resolve was not sent; call again with resolve: false only once the reply is posted.',
+    });
+    expect(ops(dep)).not.toContain('updatePublishedPageComment');
+  });
+
+  it('names the reply and the reopen still left when reopening fails after the post', async () => {
+    const dep = deployment();
+    dep.overrides.updatePublishedPageComment = () => ({ status: 500, headers: {}, json: { error: 'boom' } });
+    const res = await reply(dep, { reply: 'Reopening.', resolve: false });
+    expect(res.isError).toBe(true);
+    expect(allText(res)).toContain(
+      `The reply was posted (reply_id ${REPLY}); only reopening comment_id ${COMMENT} is left.`
+    );
   });
 
   it('names the reply and both resolves still left when resolving the comment fails after the post', async () => {
@@ -128,7 +154,11 @@ describe('reply_to_live_artifact_comment', () => {
       const res = await reply(dep, { reply: 'Fixed.', resolve: true });
       expect(res.isError).toBe(true);
       expect(allText(res)).toContain('socket hang up');
-      expect(allText(res)).toContain(`reply_id ${REPLY}`);
+      expect(allText(res)).toContain(
+        failOn === COMMENT
+          ? `The reply was posted (reply_id ${REPLY}). Still left: call again with resolve: true for comment_id ${COMMENT}`
+          : `The reply was posted (reply_id ${REPLY}) and the comment resolved; only the reply is still open`
+      );
     }
   });
 
@@ -139,7 +169,13 @@ describe('reply_to_live_artifact_comment', () => {
     expect(res.structuredContent).toMatchObject({
       status: 'needs_confirmation',
       job: `confirmation:${CONFIRMATION_ID}`,
-      note: `The reply was posted (reply_id ${REPLY}). Once the job is done, call again with resolve: true for comment_id ${REPLY} (the reply).`,
+      note: `The reply was posted (reply_id ${REPLY}). If wait_for_job reports done, call again with resolve: true for comment_id ${REPLY} (the reply).`,
+    });
+    const reopen = deployment();
+    reopen.overrides.updatePublishedPageComment = () => needsConfirmation();
+    expect((await reply(reopen, { reply: 'Reopening.', resolve: false })).structuredContent).toMatchObject({
+      status: 'needs_confirmation',
+      note: `The reply was posted (reply_id ${REPLY}). The job reopens the comment once approved.`,
     });
     const resolveOnly = deployment();
     resolveOnly.overrides.updatePublishedPageComment = () => needsConfirmation();

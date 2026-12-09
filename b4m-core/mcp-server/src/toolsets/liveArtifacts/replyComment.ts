@@ -70,8 +70,9 @@ export const replyToLiveArtifactComment = defineTool({
             : withNote(
                 error,
                 args.resolve
-                  ? `resolve was not sent. Once wait_for_job returns, call again with resolve: true for comment_id ` +
-                      `${args.comment_id}, then again with resolve: true and comment_id set to the job's comment_id (the reply).`
+                  ? `resolve was not sent. If wait_for_job reports done, call again with resolve: true for comment_id ` +
+                      `${args.comment_id}, then again with resolve: true and comment_id set to the job's comment_id (the reply). ` +
+                      `If it reports failed or cancelled, nothing was posted; leave the comment open.`
                   : `resolve was not sent; call again with resolve: false only once the reply is posted.`
               );
         }
@@ -98,7 +99,7 @@ export const replyToLiveArtifactComment = defineTool({
             isConfirmation(error)
               ? `The reply was posted (reply_id ${replyId}). ` +
                   (args.resolve
-                    ? `Once the job is done, call again with resolve: true for comment_id ${replyId} (the reply).`
+                    ? `If wait_for_job reports done, call again with resolve: true for comment_id ${replyId} (the reply).`
                     : 'The job reopens the comment once approved.')
               : args.resolve
                 ? `The reply was posted (reply_id ${replyId}). Still left: call again with resolve: true for comment_id ` +

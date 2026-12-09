@@ -42,8 +42,9 @@ export const triageCommentsPrompt = definePrompt({
               '5. Reply and resolve with reply_to_live_artifact_comment, passing the thread root as comment_id ' +
                 "(the comment's thread_root_id when it is not null, else its id). resolve: true also resolves your " +
                 'reply. If it answers needs_confirmation, give the user the confirm_url and wait with wait_for_job. ' +
-                'When the reply itself needed confirmation, resolve is not sent: once the job is done, call again ' +
-                "with resolve: true for the comment, then for the job's comment_id (your reply).",
+                'When the reply itself needed confirmation, resolve is not sent: if wait_for_job reports done, call ' +
+                "again with resolve: true for the comment, then for the job's comment_id (your reply). If it reports " +
+                'failed or cancelled, nothing was posted; leave the comment open.',
               '6. Summarize what changed, what you replied, and what is still open.',
             ].join('\n'),
           },
