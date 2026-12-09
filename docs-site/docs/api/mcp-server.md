@@ -1,6 +1,6 @@
 ---
 title: Bike4Mind MCP Server
-description: Connect Claude Code, Claude Desktop or any MCP client to Bike4Mind with an MCP key, and publish and manage Live Artifacts with the tools it serves.
+description: Connect Claude Code or any MCP client that accepts a URL and headers to Bike4Mind with an MCP key, and publish and manage Live Artifacts with the tools it serves.
 sidebar_position: 10
 ---
 
@@ -37,27 +37,9 @@ Check that it connected:
 claude mcp list
 ```
 
-### Claude Desktop and other local clients
+### Other clients over HTTP
 
-The `b4m` command line tool runs the same tools over stdio. Add it to the client's MCP configuration and pass your key in the environment:
-
-```json
-{
-  "mcpServers": {
-    "bike4mind": {
-      "command": "b4m",
-      "args": ["mcp", "serve"],
-      "env": { "B4M_API_KEY": "<your-api-key>" }
-    }
-  }
-}
-```
-
-`b4m mcp serve` takes its key from `--api-key`, then `B4M_API_KEY`, then your stored `b4m` login. Set `B4M_API_URL` or pass `--api-url` to point it at another deployment.
-
-### Any other client over HTTP
-
-Point the client at the URL and send the key in the `Authorization` header:
+Any MCP client that accepts a server URL and custom headers can connect. Point it at the URL and send the key in the `Authorization` header:
 
 ```json
 {
@@ -72,6 +54,8 @@ Point the client at the URL and send the key in the `Authorization` header:
 ```
 
 Send the key only in the `Authorization` header. A key in the URL or in an `x-api-key` header is refused.
+
+The hosted endpoint is the only way to get the tools on this page. The `b4m mcp serve` command of the Bike4Mind command line tool runs a separate MCP server with its own tool set, which this page does not cover.
 
 ### Self-hosted deployments
 
@@ -97,7 +81,7 @@ Tools are listed in alphabetical order. A key sees only the tools its scopes all
 | Tool                              | Toolset          | Scope               | What it does                                                                                             |
 | --------------------------------- | ---------------- | ------------------- | -------------------------------------------------------------------------------------------------------- |
 | `about_bike4mind`                 | `about`          | none                | Explains what Bike4Mind is, how to get an MCP key and how to connect.                                    |
-| `list_public_models`              | `about`          | none to list        | Lists the AI models available, paginated. A call needs a key with `me:read`, `ai:chat` or `ai:generate`. |
+| `list_public_models`              | `about`          | none to list        | Lists the AI models available, paginated. A call needs a key with `me:read`. |
 | `manage_live_artifact_share_link` | `live_artifacts` | `artifacts:publish` | Lists, creates or revokes the no-sign-in share links of a page.                                          |
 | `publish_live_artifact`           | `live_artifacts` | `artifacts:publish` | Publishes a page, private by default, then reads it back and checks the served bytes.                    |
 | `stage_live_artifact_upload`      | `live_artifacts` | `artifacts:publish` | Starts a publish for a bundle too large to send inline and returns an upload URL for each file.          |
@@ -172,7 +156,7 @@ A tool never decides exposure itself. When a client asks for a page to be visibl
 
 ## Jobs and limits
 
-- `wait_for_job` waits up to `max_wait_seconds` and returns each job as `pending`, `done`, `failed` or `cancelled`. A job still running comes back as `pending`: call again with the same ids to keep waiting. The hosted server caps one wait at 25 seconds; `b4m mcp serve` allows up to 900.
+- `wait_for_job` waits up to `max_wait_seconds` and returns each job as `pending`, `done`, `failed` or `cancelled`. A job still running comes back as `pending`: call again with the same ids to keep waiting. The server caps one wait at 25 seconds.
 - A request body can be at most 6 MiB.
 - A key can have at most four tool calls in flight at once.
 - Requests without a key are limited to 120 per minute for each client IP address.
