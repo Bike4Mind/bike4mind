@@ -1,4 +1,4 @@
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { isWithin, physicalTarget } from '../tools/paths';
 import { protectionFor } from '../tools/sandbox';
@@ -29,12 +29,42 @@ export interface MemoryStore {
 }
 
 /**
- * The project's absolute path with every separator turned into a hyphen, leading one included:
- * /Users/someone/code/app becomes -Users-someone-code-app. Claude Code's own scheme, matched
- * exactly so a project that already has memories keeps them.
+ * The project's absolute path with every character other than an ASCII letter or digit turned
+ * into a hyphen, leading separator included: /Users/someone/code/my.app becomes
+ * -Users-someone-code-my-app. Claude Code's own scheme, matched so both read and write one store.
  */
 export function projectSlug(directory: string): string {
+  return resolve(directory).replace(/[^a-zA-Z0-9]/g, '-');
+}
+
+/** The slug before it matched Claude Code: only separators became hyphens. */
+function legacyProjectSlug(directory: string): string {
   return resolve(directory).replace(/[\\/]/g, '-');
+}
+
+async function exists(path: string): Promise<boolean> {
+  return access(path).then(
+    () => true,
+    () => false
+  );
+}
+
+/**
+ * A store saved under the legacy slug (a path with a dot, underscore or space in it) moves to the
+ * current one, unless the current one already exists, which then wins. If the move fails the
+ * legacy folder stays in use, so no memory goes missing.
+ */
+async function migrateLegacyStore(projects: string, container: string): Promise<string> {
+  const current = join(projects, projectSlug(container), 'memory');
+  const legacy = join(projects, legacyProjectSlug(container), 'memory');
+  if (legacy === current || (await exists(current)) || !(await exists(legacy))) return current;
+  try {
+    await mkdir(dirname(current), { recursive: true });
+    await rename(legacy, current);
+    return current;
+  } catch {
+    return legacy;
+  }
 }
 
 /**
@@ -47,7 +77,7 @@ export function projectSlug(directory: string): string {
 export async function resolveMemoryStore(projectDirectory: string, userInstructionsRoot: string): Promise<MemoryStore> {
   const container = await containerDirectory(projectDirectory).catch(() => projectDirectory);
   return {
-    directory: join(userInstructionsRoot, 'projects', projectSlug(container), 'memory'),
+    directory: await migrateLegacyStore(join(userInstructionsRoot, 'projects'), container),
     userInstructionsRoot,
   };
 }

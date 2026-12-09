@@ -48,6 +48,10 @@ describe('projectSlug', () => {
     expect(projectSlug('/Users/someone/code/app')).toBe('-Users-someone-code-app');
   });
 
+  it('turns every other character but a letter or digit into a hyphen too, as Claude Code does', () => {
+    expect(projectSlug('/Users/someone/.config/my_app v2.js')).toBe('-Users-someone--config-my-app-v2-js');
+  });
+
   it('keeps one slug for one project however deep the path goes', () => {
     expect(projectSlug('/a/b')).not.toBe(projectSlug('/a/b/c'));
   });
@@ -99,6 +103,37 @@ describe('resolveMemoryStore', () => {
     const plain = await scratch();
     const resolved = await resolveMemoryStore(plain, userRoot);
     expect(resolved.directory).toBe(join(userRoot, 'projects', projectSlug(plain), 'memory'));
+  });
+
+  describe('a store saved under the separator-only slug', () => {
+    let dotted: string;
+    let legacy: string;
+    let current: string;
+
+    beforeEach(async () => {
+      dotted = join(await scratch(), 'my.app');
+      await mkdir(dotted);
+      legacy = join(userRoot, 'projects', dotted.replace(/[\\/]/g, '-'), 'memory');
+      current = join(userRoot, 'projects', projectSlug(dotted), 'memory');
+      await mkdir(legacy, { recursive: true });
+      await writeFile(join(legacy, MEMORY_INDEX_FILE), '- [Old](old.md)\n');
+    });
+
+    it('moves to the current slug, memories and all', async () => {
+      const resolved = await resolveMemoryStore(dotted, userRoot);
+      expect(resolved.directory).toBe(current);
+      expect(await readFile(join(current, MEMORY_INDEX_FILE), 'utf8')).toBe('- [Old](old.md)\n');
+      await expect(readFile(join(legacy, MEMORY_INDEX_FILE), 'utf8')).rejects.toThrow();
+    });
+
+    it('leaves it alone when the current slug already has a store', async () => {
+      await mkdir(current, { recursive: true });
+      await writeFile(join(current, MEMORY_INDEX_FILE), '- [New](new.md)\n');
+      const resolved = await resolveMemoryStore(dotted, userRoot);
+      expect(resolved.directory).toBe(current);
+      expect(await readFile(join(current, MEMORY_INDEX_FILE), 'utf8')).toBe('- [New](new.md)\n');
+      expect(await readFile(join(legacy, MEMORY_INDEX_FILE), 'utf8')).toBe('- [Old](old.md)\n');
+    });
   });
 });
 
