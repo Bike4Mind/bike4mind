@@ -20,6 +20,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.consumeAsFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -105,6 +106,8 @@ private class FakeBackend : ChatBackend {
     var receipt: ChatReceipt = ChatReceipt.Accepted("q1", "s1")
     var sendFailure: Exception? = null
     var polled: Quest? = null
+    var completionFailures = 0
+    var sendGate: CompletableDeferred<Unit>? = null
 
     override suspend fun transcript(sessionId: String) = emptyList<Quest>()
 
@@ -112,6 +115,7 @@ private class FakeBackend : ChatBackend {
 
     override suspend fun send(message: String, sessionId: String?, fileIds: List<String>): ChatReceipt {
         sent += message to sessionId
+        sendGate?.await()
         sendFailure?.let { throw it }
         return receipt
     }
@@ -119,7 +123,13 @@ private class FakeBackend : ChatBackend {
     override suspend fun respond(target: PendingActionTarget, decision: PendingActionDecision): PendingActionOutcome =
         error("unused")
 
-    override fun completions(): Flow<RealtimeFrames.StreamedCompletion> = frames
+    override fun completions(): Flow<RealtimeFrames.StreamedCompletion> {
+        if (completionFailures > 0) {
+            completionFailures -= 1
+            return flow { throw IllegalStateException("socket dropped") }
+        }
+        return frames
+    }
 
     fun reply(text: String, status: QuestStatus = QuestStatus.RUNNING, questId: String = "q1", type: String? = null) {
         frames.tryEmit(RealtimeFrames.StreamedCompletion(quest(questId, text, status, type), null))
@@ -210,6 +220,45 @@ class VoiceConversationTest {
         runCurrent()
         say(voice, "Hello there friend")
         assertEquals(listOf<Pair<String, String?>>("Hello there friend" to null), backend.sent)
+        assertEquals("s9", voice.state.value.sessionId)
+        assertEquals(listOf("s9"), started)
+    }
+
+    @Test
+    fun aRecognizerThatCannotStartFailsTheConversation() = runTest {
+        listener.failStart = true
+        val voice = conversation()
+        voice.start()
+        runCurrent()
+        assertEquals(VoicePhase.Failed(VoiceConversationError.RECOGNIZER_UNAVAILABLE), voice.state.value.phase)
+        assertTrue(!audio.active)
+    }
+
+    @Test
+    fun theReplyIsStillSpokenAfterTheSocketDropsAndReconnects() = runTest {
+        backend.completionFailures = 1
+        val voice = conversation()
+        voice.start()
+        runCurrent()
+        say(voice, "What is the capital of France")
+        advanceTimeBy(3_001)
+        runCurrent()
+        backend.reply("The capital of France is Paris.", QuestStatus.DONE)
+        runCurrent()
+        assertEquals(listOf("The capital of France is Paris."), speaker.spoken)
+    }
+
+    @Test
+    fun aTurnStoppedWhileSendingStillAdoptsTheSessionItCreated() = runTest {
+        backend.receipt = ChatReceipt.Accepted("q1", "s9")
+        backend.sendGate = CompletableDeferred()
+        val voice = conversation(sessionId = null)
+        voice.start()
+        runCurrent()
+        say(voice, "Hello there friend")
+        voice.interrupt()
+        backend.sendGate!!.complete(Unit)
+        runCurrent()
         assertEquals("s9", voice.state.value.sessionId)
         assertEquals(listOf("s9"), started)
     }
