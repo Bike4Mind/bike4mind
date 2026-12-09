@@ -239,10 +239,6 @@ export const relatedUnreviewed = (rows: readonly ShadowDetectionRow[]): Map<stri
 };
 
 /**
- * Accounts named by two or more listed detections, each with its detections, in list order. A row
- * joins the first such account it names, so every row is in at most one group.
- */
-/**
  * Account campaigns with the listed single-account detections about one of their members (direct or
  * transitive), in list order. A detection nests under the first listed campaign naming its account, a
  * campaign never nests under another, and a campaign with nothing nested is left out.
@@ -286,6 +282,10 @@ export const campaignCascade = (
   });
 };
 
+/**
+ * Accounts named by two or more listed detections, each with its detections, in list order. A row
+ * joins the first such account it names, so every row is in at most one group.
+ */
 export const groupByAccount = (
   rows: readonly ShadowDetectionRow[]
 ): { userId: string; rows: ShadowDetectionRow[] }[] => {
@@ -739,9 +739,9 @@ const CONFLICT_FALLBACK_MESSAGE = 'Another admin graded this detection first. Re
 const countOf = (count: number, noun: string) => `${count.toLocaleString()} ${noun}${count === 1 ? '' : 's'}`;
 
 /** A campaign group's nested count, qualified wherever the lists it was counted from were cut. */
-export const relatedCountLabel = (count: number, listTruncated: boolean, membersTruncated: boolean): string =>
+export const relatedCountLabel = (count: number, listTruncated: boolean, groupTruncated: boolean): string =>
   `+${countOf(count, 'related detection')}${listTruncated ? ' among the loaded detections' : ''}${
-    membersTruncated ? "; the campaign's member list was cut to its stored cap" : ''
+    groupTruncated ? "; the campaign's stored member or link list was cut to its cap" : ''
   }`;
 
 /**
@@ -1091,7 +1091,9 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
   // Bumped to re-seed the reason after an in-dialog Accept.
   const [formKey, setFormKey] = useState(0);
   const [skipRelatedChoice, setSkipRelatedChoice] = useState<RowChoice<boolean>>(null);
-  const [skipCascadeChoice, setSkipCascadeChoice] = useState<RowChoice<boolean>>(null);
+  const [applyCascadeChoice, setApplyCascadeChoice] = useState<RowChoice<boolean>>(null);
+  // Set once the brief's account action ran: what is left to grade here is only what it meant to grade.
+  const [briefFollowUpChoice, setBriefFollowUpChoice] = useState<RowChoice<boolean>>(null);
   // The server's explanation of a stale verdict, or null when there is no conflict to show.
   const [conflictChoice, setConflictChoice] = useState<RowChoice<string>>(null);
   const [failureChoice, setFailureChoice] = useState<RowChoice<string>>(null);
@@ -1133,10 +1135,17 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
   }
   const related = relatedSnapshot.rowId === row.id ? relatedSnapshot.rows : EMPTY_RELATED;
   const applyRelated = related.length > 0 && forRow(skipRelatedChoice) !== true;
+  const briefAction = brief ? caseBriefAccountAction(brief) : null;
   // Only confirmed abuse cascades: clearing a campaign says nothing about each member's own detections.
   const cascade = relatedSnapshot.rowId === row.id ? relatedSnapshot.cascade : EMPTY_RELATED;
-  const applyCascade = verdict === 'confirmed_abuse' && cascade.length > 0 && forRow(skipCascadeChoice) !== true;
-  const alsoGraded = [...(applyRelated ? related : []), ...(applyCascade ? cascade : [])];
+  // The brief acts only on members with their own evidence; a linked member it left alone is not graded with it.
+  const briefActedOn = new Set(briefAction?.userIds ?? []);
+  const briefCascade = cascade.filter(target => briefActedOn.has(soleAccount(target) ?? ''));
+  const cascadeRows = forRow(briefFollowUpChoice) ? briefCascade : cascade;
+  // Unticked while the verdict is only the brief's seed: the brief does not vouch for every direct member.
+  const applyCascade =
+    verdict === 'confirmed_abuse' && cascadeRows.length > 0 && (forRow(applyCascadeChoice) ?? verdictTouched);
+  const alsoGraded = [...(applyRelated ? related : []), ...(applyCascade ? cascadeRows : [])];
   const title = row.verdict ? 'View review' : 'Review evidence';
   const pending = single.isPending || bulk.isPending;
   const error = forRow(failureChoice) ?? single.error ?? bulk.error;
@@ -1156,31 +1165,29 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
     if (!verdict) return null;
     setConflictChoice(null);
     setFailureChoice(null);
-    if (alsoGraded.length === 0) {
-      const aiOrigin = forRow(aiOriginChoice);
-      const assessmentId = forRow(latestAssessmentChoice) ?? advisoryAssessmentId;
+    const aiOrigin = forRow(aiOriginChoice);
+    const assessmentId = forRow(latestAssessmentChoice) ?? advisoryAssessmentId;
+    const aiDecision =
+      aiOrigin && assessmentId
+        ? { assessmentId, ...(aiOrigin.overrideReason ? { overrideReason: aiOrigin.overrideReason } : {}) }
+        : null;
+    // The bulk route records no assessment decision, so a row graded from the assessment goes alone first.
+    if (alsoGraded.length === 0 || aiDecision) {
       const result = await single.mutateAsync({
         id: row.id,
         expectedRevision: row.revision,
         verdict,
         reason,
-        ...(aiOrigin && assessmentId
-          ? {
-              aiDecision: {
-                assessmentId,
-                ...(aiOrigin.overrideReason ? { overrideReason: aiOrigin.overrideReason } : {}),
-              },
-            }
-          : {}),
+        ...(aiDecision ? { aiDecision } : {}),
       });
       if (result.status === 'conflict') {
         onRowChange(result.item);
         setConflictChoice({ rowId: row.id, value: result.message ?? CONFLICT_FALLBACK_MESSAGE });
         return null;
       }
-      return [row.id];
+      if (alsoGraded.length === 0) return [row.id];
     }
-    const targets = [row, ...alsoGraded];
+    const targets = aiDecision ? alsoGraded : [row, ...alsoGraded];
     const result = await bulk.mutateAsync({
       items: targets.map(target => ({ id: target.id, expectedRevision: target.revision })),
       verdict,
@@ -1199,14 +1206,18 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
       refreshRelatedSnapshot(result);
       return null;
     }
-    return result.graded.map(item => item.id);
+    const gradedIds = result.graded.map(item => item.id);
+    return aiDecision ? [row.id, ...gradedIds] : gradedIds;
   };
 
-  const briefAction = brief ? caseBriefAccountAction(brief) : null;
   // Held here, outside the form, which remounts whenever the reason is re-seeded.
   const [briefActionRowId, setBriefActionRowId] = useState<string | null>(null);
   // Graded by the server as part of the bulk batch, so a rejected approval or an Undo leaves no grade.
-  const briefGradeItems = [row, ...alsoGraded]
+  const briefGradeItems = [
+    row,
+    ...(applyRelated ? related : []),
+    ...(forRow(applyCascadeChoice) === false ? [] : briefCascade),
+  ]
     .filter(target => target.verdict !== 'confirmed_abuse')
     .map(target => ({ id: target.id, expectedRevision: target.revision }));
   const afterBriefAction = ({ pending: awaitingApproval, detectionGrade }: UsersBulkActionOutcome) => {
@@ -1226,6 +1237,7 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
         : `The accounts were updated, but ${notGraded === 1 ? '1 detection was' : `${notGraded} detections were`} not graded confirmed abuse. Record the verdict here.`,
     });
     // Picked so Record grades what the brief action meant to, against the refreshed revisions.
+    setBriefFollowUpChoice({ rowId: row.id, value: true });
     pickVerdict('confirmed_abuse');
   };
 
@@ -1385,11 +1397,11 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
             slotProps={{ input: { 'data-testid': 'shadow-detection-apply-related-checkbox' } }}
           />
         )}
-        {verdict === 'confirmed_abuse' && cascade.length > 0 && (
+        {verdict === 'confirmed_abuse' && cascadeRows.length > 0 && (
           <Checkbox
             checked={applyCascade}
-            onChange={event => setSkipCascadeChoice({ rowId: row.id, value: !event.target.checked })}
-            label={`Also record confirmed abuse on the ${countOf(cascade.length, 'open detection')} of this campaign's direct members${
+            onChange={event => setApplyCascadeChoice({ rowId: row.id, value: event.target.checked })}
+            label={`Also record confirmed abuse on the ${countOf(cascadeRows.length, 'open detection')} of this campaign's direct members${
               context.listTruncated ? ' (loaded rows only)' : ''
             }`}
             slotProps={{ input: { 'data-testid': 'shadow-detection-apply-campaign-checkbox' } }}
@@ -1430,6 +1442,7 @@ const BulkVerdictDialog: React.FC<{
   const bulk = useShadowDetectionBulkVerdict();
   const [verdict, setVerdict] = useState<ShadowDetectionVerdict | null>(null);
   const graded = rows.filter(row => row.verdict).length;
+  const campaigns = rows.some(row => row.detector === 'accountCampaign');
   return (
     <ActionDialog
       open
@@ -1439,7 +1452,11 @@ const BulkVerdictDialog: React.FC<{
       title={`Record verdict on ${countOf(rows.length, 'detection')}`}
       description={`One verdict and one reason for every selected detection. It changes nothing on the accounts.${
         graded > 0 ? ` ${countOf(graded, 'selected detection')} already graded get this as a new verdict.` : ''
-      } Detections graded by someone else since this page loaded are left alone.`}
+      } Detections graded by someone else since this page loaded are left alone.${
+        campaigns
+          ? " A selected campaign is graded alone: its members' detections are graded only if selected too."
+          : ''
+      }`}
       reasonPresets={ADMIN_REASON_PRESETS.shadowDetectionVerdict}
       confirmLabel={verdict ? `Record ${VERDICT_DISPLAY[verdict].label.toLowerCase()}` : 'Record verdict'}
       blockedReason={verdict ? null : 'Pick a verdict (keys 1-4).'}
