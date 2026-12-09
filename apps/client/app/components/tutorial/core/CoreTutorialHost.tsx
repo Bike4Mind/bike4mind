@@ -4,7 +4,7 @@ import { useLocation, useNavigate } from '@tanstack/react-router';
 import { walkIsCurrent, type TutorialRunModule } from '@bike4mind/common';
 import { useSessions } from '@client/app/contexts/SessionsContext';
 import { useGetSessionQuests } from '@client/app/hooks/data/sessions';
-import { useTutorialsEnabled } from '@client/app/hooks/data/tutorials';
+import { useCoreTutorialsOff, useTutorialsEnabled } from '@client/app/hooks/data/tutorials';
 import { useTutorialProgress, useTutorialRunModules } from '@client/app/hooks/tutorials/useTutorialRun';
 import { useTutorialAutoRouteOff } from '../agentMode';
 import { notify } from '../notify';
@@ -27,7 +27,14 @@ const NO_MODULES: readonly TutorialRunModule[] = [];
  * Renders nothing, and asks the server nothing, until an admin switches core tutorials on.
  */
 export function CoreTutorialHost() {
-  if (!useTutorialsEnabled()) return null;
+  const enabled = useTutorialsEnabled();
+  const coreOff = useCoreTutorialsOff();
+  const setHostState = useTutorialPicker(state => state.setHostState);
+  // With tutorials off nothing picks a reloaded walk up.
+  useEffect(() => {
+    if (coreOff) setHostState({ walkResuming: false });
+  }, [coreOff, setHostState]);
+  if (!enabled) return null;
   return (
     <TutorialHostProvider apiBase={CORE_TUTORIALS_API_BASE} steps={CORE_TUTORIAL_STEPS}>
       <CoreTutorialHostInner />
@@ -54,7 +61,7 @@ function CoreTutorialHostInner() {
 
   useEffect(() => {
     setHostState({ hostMounted: true });
-    return () => setHostState({ hostMounted: false, walkOnScreen: false, walkPrompt: null });
+    return () => setHostState({ hostMounted: false, walkOnScreen: false, walkResuming: false, walkPrompt: null });
   }, [setHostState]);
 
   // A track an entry point asked for continues where the user stands in it.
@@ -134,7 +141,23 @@ function CoreTutorialHostInner() {
       return;
     }
     if (fromTabWalk) writeTabWalk(null);
-  }, [currentSessionId, offNotebook, tabWalk, active, modulesQuery.isSuccess, progressQuery.data, modules, store]);
+    setHostState({ walkResuming: false });
+  }, [
+    currentSessionId,
+    offNotebook,
+    tabWalk,
+    active,
+    modulesQuery.isSuccess,
+    progressQuery.data,
+    modules,
+    store,
+    setHostState,
+  ]);
+
+  // The lists failing leaves nothing to pick up, so the hold on first-run surfaces ends.
+  useEffect(() => {
+    if (modulesQuery.isError || progressQuery.isError) setHostState({ walkResuming: false });
+  }, [modulesQuery.isError, progressQuery.isError, setHostState]);
 
   // A tutorial switched off while it ran leaves nothing to walk.
   useEffect(() => {
@@ -157,7 +180,8 @@ function CoreTutorialHostInner() {
   const step = script?.steps.find(s => s.id === active?.stepId);
   const walkPrompt = step?.type === 'prompt' ? (step.prompt ?? null) : null;
   useEffect(
-    () => setHostState({ walkOnScreen: onTutorialSession, walkPrompt }),
+    () =>
+      setHostState({ walkOnScreen: onTutorialSession, walkPrompt, ...(onTutorialSession && { walkResuming: false }) }),
     [onTutorialSession, walkPrompt, setHostState]
   );
 

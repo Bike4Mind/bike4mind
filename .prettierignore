@@ -41,3 +41,7 @@ apps/ios/Bike4Mind/Resources/Artifacts/
 
 # Vendored third-party bundle served to the Android artifact WebView.
 apps/android/app/src/main/assets/
+
+# Secure channel test vectors: written by apps/desktop/protocol/vector-generator, the authority;
+# regenerating must reproduce the file byte for byte (apps/desktop/protocol/README.md).
+apps/desktop/protocol/secure-channel-vectors.json

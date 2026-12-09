@@ -15,11 +15,13 @@ import { StatusProductAdminSchema } from './schemas.admin';
 import {
   ECOSYSTEM_KEY_PATHS,
   LenientPublicEcosystemIndexSchema,
+  LenientPublicEcosystemProductSchema,
   PublicEcosystemIndexSchema,
   PublicEcosystemProductSchema,
   STRICT_ECOSYSTEM_SCHEMAS,
 } from './schemas.ecosystem';
 import { PUBLIC_FILE_KINDS } from './schemas.public';
+import { STATUS_HARD_STALE_AFTER_SECONDS, STATUS_STALE_AFTER_SECONDS } from './types';
 
 function makeProduct(overrides: Partial<StatusProductDoc> = {}): StatusProductDoc {
   return {
@@ -114,6 +116,37 @@ describe('projectEcosystem', () => {
       ['web-app', 'operational'],
       ['public-api', 'degraded'],
     ]);
+  });
+
+  it('stamps the default staleness thresholds on the index and every product file', () => {
+    const thresholds = {
+      staleAfterSeconds: STATUS_STALE_AFTER_SECONDS,
+      hardStaleAfterSeconds: STATUS_HARD_STALE_AFTER_SECONDS,
+    };
+    expect(projected.index).toMatchObject(thresholds);
+    expect(projected.products['example-app']).toMatchObject(thresholds);
+  });
+
+  it('stamps the thresholds it is given', () => {
+    const custom = projectEcosystem({ ...makeInput(), staleAfterSeconds: 60, hardStaleAfterSeconds: 300 });
+    expect(custom.index).toMatchObject({ staleAfterSeconds: 60, hardStaleAfterSeconds: 300 });
+    expect(custom.products['example-app']).toMatchObject({ staleAfterSeconds: 60, hardStaleAfterSeconds: 300 });
+  });
+
+  it('requires positive integer thresholds in strict mode and accepts their absence in lenient mode', () => {
+    const summary = projected.products['example-app'];
+    for (const field of ['staleAfterSeconds', 'hardStaleAfterSeconds'] as const) {
+      const { [field]: _omitted, ...missing } = summary;
+      expect(PublicEcosystemProductSchema.safeParse(missing).success).toBe(false);
+      expect(LenientPublicEcosystemProductSchema.safeParse(missing).success).toBe(true);
+      for (const bad of [0, -1, 1.5]) {
+        expect(PublicEcosystemProductSchema.safeParse({ ...summary, [field]: bad }).success).toBe(false);
+        expect(PublicEcosystemIndexSchema.safeParse({ ...projected.index, [field]: bad }).success).toBe(false);
+      }
+      const { [field]: _indexOmitted, ...indexMissing } = projected.index;
+      expect(PublicEcosystemIndexSchema.safeParse(indexMissing).success).toBe(false);
+      expect(LenientPublicEcosystemIndexSchema.safeParse(indexMissing).success).toBe(true);
+    }
   });
 
   it('lists only published, unretired products', () => {

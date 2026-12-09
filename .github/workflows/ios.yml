@@ -6,12 +6,16 @@ on:
   pull_request:
     paths:
       - 'apps/ios/**'
+      - 'apps/desktop/protocol/host-protocol.schema.json'
+      - 'scripts/host-protocol/**'
       - '.github/workflows/ios.yml'
       - 'scripts/check-no-overlay-literals.sh'
   push:
     branches: [main]
     paths:
       - 'apps/ios/**'
+      - 'apps/desktop/protocol/host-protocol.schema.json'
+      - 'scripts/host-protocol/**'
       - '.github/workflows/ios.yml'
       - 'scripts/check-no-overlay-literals.sh'
 
@@ -99,6 +103,21 @@ jobs:
           if [ -n "$changes" ]; then
             echo "Regenerating changed the tree (modified or untracked files):" >&2
             echo "$changes" >&2
+            exit 1
+          fi
+
+      # The host protocol types are generated from the desktop app's checked-in schema; regenerating must be a no-op,
+      # so a protocol change that is not carried into this app fails here.
+      - name: Host protocol types are reproducible
+        run: |
+          make generate-host-protocol
+          # The Kotlin target shares the generator; keep it from breaking unnoticed (output is discarded).
+          python3 -I ../../scripts/host-protocol/generate.py kotlin --schema ../desktop/protocol/host-protocol.schema.json --out "$RUNNER_TEMP/HostProtocol.kt"
+          changes=$(git status --porcelain -- .)
+          if [ -n "$changes" ]; then
+            echo "Regenerating the host protocol changed the tree (modified or untracked files):" >&2
+            echo "$changes" >&2
+            echo "Run 'make -C apps/ios generate-host-protocol' and commit the result." >&2
             exit 1
           fi
 
