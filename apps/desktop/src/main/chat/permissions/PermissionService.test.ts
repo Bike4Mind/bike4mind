@@ -273,6 +273,37 @@ describe('PermissionService', () => {
     const stored = await new PermissionRuleStore(join(userData, 'permission-rules.json')).read();
     expect(stored.projects[project]?.allow ?? []).toEqual([]);
   });
+
+  it("keeps a worktree's signing grant under its main checkout, lists it, and revokes it", async () => {
+    const worktree = join(project, '..', 'worktree');
+    const linked = new PermissionService({
+      store: new PermissionRuleStore(join(userData, 'permission-rules.json')),
+      claudeCode,
+      isTrusted: async () => false,
+      home,
+      protectedRoots: [],
+      mainCheckoutOf: async directory => (directory === worktree ? project : null),
+      logger: { warn },
+    });
+    expect(await linked.signingAllowed(project)).toBe(false);
+    await linked.rememberProjectSigning(worktree);
+    await linked.rememberProjectSigning(project);
+    expect(await linked.signingAllowed(project)).toBe(true);
+    expect(await linked.signingAllowed(worktree)).toBe(true);
+    expect(await linked.signingAllowed(join(project, '..', 'other'))).toBe(false);
+    expect((await linked.state()).signingProjects).toEqual([project]);
+    expect((await linked.revokeProjectSigning(project)).signingProjects).toEqual([]);
+    expect(await linked.signingAllowed(worktree)).toBe(false);
+  });
+
+  it('reads a file without signing grants, and resolves and de-duplicates stored ones', async () => {
+    const path = join(userData, 'permission-rules.json');
+    await mkdir(userData, { recursive: true });
+    await writeFile(path, JSON.stringify({ user: { allow: ['Bash(pwd)'] } }), 'utf8');
+    expect((await new PermissionRuleStore(path).read()).signingProjects).toEqual([]);
+    await writeFile(path, JSON.stringify({ signingProjects: [project, `${project}/.`, ''] }), 'utf8');
+    expect((await new PermissionRuleStore(path).read()).signingProjects).toEqual([project]);
+  });
 });
 
 describe('PermissionService in a git worktree', () => {
@@ -503,6 +534,7 @@ describe('PermissionRuleStore', () => {
       shareClaudeCode: false,
       user: { allow: ['Bash(ls:*)'], ask: ['WebSearch'], deny: [] },
       projects: { '/work/x': { allow: [], ask: [], deny: ['Bash(rm:*)'] } },
+      signingProjects: [],
     });
     expect((await stat(path)).mode & 0o777).toBe(0o600);
     expect(JSON.parse(await readFile(path, 'utf8')).shareClaudeCode).toBe(false);
@@ -555,6 +587,7 @@ describe('PermissionRuleStore', () => {
         shareClaudeCode: true,
         user: { allow: [], ask: [], deny: [] },
         projects: {},
+        signingProjects: [],
       });
     }
     await expect(new PermissionRuleStore(join(dir, 'bad.json')).read()).rejects.toThrow();

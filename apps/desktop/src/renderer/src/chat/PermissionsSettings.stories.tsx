@@ -12,6 +12,7 @@ const worktreeState: PermissionsState = {
   shareClaudeCode: true,
   user: [],
   projects: [],
+  signingProjects: ['/Users/demo/code/app'],
   claudeCode: [
     {
       id: 'cc-user',

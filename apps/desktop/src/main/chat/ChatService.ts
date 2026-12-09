@@ -753,7 +753,12 @@ export interface ChatServiceDeps {
    * only by the approval card's "Always allow"; no tool can reach it.
    */
   permissions?: Pick<PermissionService, 'rulesFor' | 'rememberAllows' | 'invalidate'> &
-    Partial<Pick<PermissionService, 'dispose' | 'projectRoot' | 'rememberProjectAllows'>>;
+    Partial<
+      Pick<
+        PermissionService,
+        'dispose' | 'projectRoot' | 'rememberProjectAllows' | 'rememberProjectSigning' | 'signingAllowed'
+      >
+    >;
   capabilities?: Pick<CapabilityLedger, 'grant' | 'revokeMatching'>;
   /** Where each approval decision is appended, across sessions. Absent in tests that do not read it. */
   approvalLog?: Pick<ApprovalLog, 'append'>;
@@ -9763,14 +9768,22 @@ export class ChatService {
     // This conversation's "Allow in this chat" answers, kept from an earlier launch.
     await gate.ready(sessionId);
     // A signing grant clears the git-signing stop only, and only in 'auto': never past a floor, an ask rule or Full.
-    const signingRoot =
+    const signingAt =
       prompt.signingConsent && mode === 'auto' && !floorHeld && !askedByRule
         ? await this.signingRoot(permissionScope, context)
         : null;
-    const signingGrant = signingRoot !== null && gate.signingGranted(sessionId, signingRoot) ? ('chat' as const) : null;
+    const signingGrant =
+      signingAt === null
+        ? null
+        : gate.signingGranted(sessionId, signingAt.root)
+          ? ('chat' as const)
+          : signingAt.project &&
+              (await this.deps.permissions?.signingAllowed?.(signingAt.root).catch(() => false)) === true
+            ? ('project' as const)
+            : null;
     if (signingGrant) prompt = withoutSigning(prompt);
     // Offered on a card only while no grant has cleared it; the answer's `signing` counts only then.
-    const signingOffer = signingRoot !== null && prompt.signingConsent !== undefined;
+    const signingOffer = signingAt !== null && prompt.signingConsent !== undefined;
 
     // An irreversible tool is asked every time, whatever was answered before: the standing set
     // is keyed on what a call WOULD do, and for something with no undo that is not a good
@@ -10091,10 +10104,23 @@ export class ChatService {
       await gate.settleCovered(sessionId);
     }
 
-    // A project grant is not kept yet, so either answer grants signing for this chat.
-    if (answer.decision === 'once' && answer.signing && signingOffer && signingRoot !== null) {
-      gate.grantSigning(sessionId, signingRoot);
-      const grantKey = signingGrantKey(signingRoot);
+    if (answer.decision === 'once' && answer.signing && signingOffer && signingAt !== null) {
+      const signingSaved =
+        answer.signing === 'project' && signingAt.project
+          ? await this.deps.permissions?.rememberProjectSigning?.(signingAt.root).then(
+              () => true,
+              error => {
+                this.deps.logger.warn(`PERMISSIONS: could not save the signing grant: ${String(error)}`);
+                context.report?.notice({
+                  kind: 'permissions-save-failed',
+                  text: `Signing could not be allowed for this project: ${String(error)}. It is allowed for this conversation instead. Retry from the next signing approval.`,
+                });
+                return false;
+              }
+            )
+          : false;
+      if (signingSaved !== true) gate.grantSigning(sessionId, signingAt.root);
+      const grantKey = signingGrantKey(signingAt.root);
       await this.deps.capabilities
         ?.grant({
           subject: { kind: 'session', sessionId, scopeKey: this.deps.store.scopeKey() ?? 'local' },
@@ -10541,10 +10567,19 @@ export class ChatService {
    * allowed that the command may write in. Commands the scan cannot follow or parse ask in
    * every mode.
    */
-  /** What a signing grant is keyed on: the project's main checkout, else the folder the chat works in. */
-  private async signingRoot(scope: PermissionScopeKey, context: ToolContext): Promise<string | null> {
+
+  /**
+   * What a signing grant is keyed on: the project's main checkout, else the folder the chat works in.
+   * `project` is true only when the key is a resolved project root, the only key a project grant may use.
+   */
+  private async signingRoot(
+    scope: PermissionScopeKey,
+    context: ToolContext
+  ): Promise<{ root: string; project: boolean } | null> {
     const project = scope.project ? await this.deps.permissions?.projectRoot?.(scope.project).catch(() => null) : null;
-    return project ?? scope.workingDirectory ?? context.workingDirectory ?? null;
+    if (project) return { root: project, project: true };
+    const root = scope.workingDirectory ?? context.workingDirectory ?? null;
+    return root ? { root, project: false } : null;
   }
 
   private autoApproves(

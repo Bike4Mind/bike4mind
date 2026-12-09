@@ -5,6 +5,7 @@ import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
 import type { ChatStreamEvent, ChatToolCall } from '@shared/chat';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatService } from './ChatService';
+import { PermissionRuleSet } from './permissions/rules';
 import { SessionStore } from './SessionStore';
 import type { AccessStore } from './tools/AccessStore';
 import { ApprovalGate } from './tools/ApprovalGate';
@@ -27,6 +28,8 @@ describe('ChatService signing grant', () => {
   let store: SessionStore;
   let events: ChatStreamEvent[];
   let sessionsDirectory: string;
+  let signingProjects: Set<string>;
+  let saveFails: boolean;
   const signal = new AbortController().signal;
 
   beforeEach(async () => {
@@ -35,10 +38,23 @@ describe('ChatService signing grant', () => {
     approvals = new ApprovalGate();
     sessionsDirectory = await mkdtemp(join(tmpdir(), 'b4m-signing-grant-'));
     store = new SessionStore(sessionsDirectory, 'test-model');
+    signingProjects = new Set();
+    saveFails = false;
     service = new ChatService({
       store,
       access: { list: async () => [] } as unknown as AccessStore,
       approvals,
+      permissions: {
+        rulesFor: async () => new PermissionRuleSet([]),
+        rememberAllows: vi.fn(),
+        invalidate: vi.fn(),
+        projectRoot: async project => project,
+        signingAllowed: async project => signingProjects.has(project),
+        rememberProjectSigning: async project => {
+          if (saveFails) throw new Error('disk full');
+          signingProjects.add(project);
+        },
+      },
       logger: { debug: vi.fn(), warn: vi.fn() },
       getApiClient: () => ({}) as unknown as AuthenticatedApiClient,
       getEnvironmentUrl: () => 'http://localhost:3000',
@@ -64,10 +80,12 @@ describe('ChatService signing grant', () => {
     sessionId: string,
     messageId: string,
     signal: AbortSignal,
-    looping: boolean
+    looping: boolean,
+    directories?: { declined: string[]; granted: string[] },
+    permissionScope?: { project: string | null; workingDirectory: string | null }
   ) => Promise<{ approval?: { decidedBy?: unknown } }>;
 
-  const decide = (sessionId: string, prompt: ApprovalPrompt, cwd = '/repo') => {
+  const decide = (sessionId: string, prompt: ApprovalPrompt, cwd = '/repo', project: string | null = null) => {
     const tool = {
       schema: { name: 'bash_execute', description: 'x', parameters: { type: 'object', properties: {} } },
       approval: () => prompt,
@@ -76,7 +94,10 @@ describe('ChatService signing grant', () => {
     const call: ChatToolCall = { id: 'c1', name: 'bash_execute', input: { command: 'git commit' }, status: 'running' };
     const context = { roots: [cwd], workingDirectory: cwd, signal } as unknown as ToolContext;
     const awaitApproval = (service as unknown as { awaitApproval: AwaitApproval }).awaitApproval.bind(service);
-    return awaitApproval(tool, call, context, sessionId, 'm1', signal, false);
+    return awaitApproval(tool, call, context, sessionId, 'm1', signal, false, undefined, {
+      project,
+      workingDirectory: cwd,
+    });
   };
 
   const cards = (): ChatToolCall[] =>
@@ -88,10 +109,11 @@ describe('ChatService signing grant', () => {
   const answerCard = async (
     sessionId: string,
     prompt: ApprovalPrompt,
-    answer: Parameters<ApprovalGate['resolve']>[1]
+    answer: Parameters<ApprovalGate['resolve']>[1],
+    project: string | null = null
   ) => {
     const before = cards().length;
-    const outcome = decide(sessionId, prompt);
+    const outcome = decide(sessionId, prompt, '/repo', project);
     const card = await vi.waitUntil(() => cards()[before], { timeout: 5000, interval: 5 });
     approvals.resolve(card.approvalId as string, answer);
     return outcome;
@@ -120,6 +142,30 @@ describe('ChatService signing grant', () => {
     approvals.resolve(card.approvalId as string, { decision: 'deny' });
     await elsewhere;
     expect(cards()).toHaveLength(4);
+  });
+
+  it('lets a project grant cover a new chat in the same project only', async () => {
+    const id = await chat();
+    await answerCard(id, signing(), { decision: 'once', signing: 'project' }, '/repo');
+    expect(signingProjects.has('/repo')).toBe(true);
+    expect(approvals.signingGranted(id, '/repo')).toBe(false);
+    const outcome = await decide(await chat(), signing(), '/repo', '/repo');
+    expect(outcome.approval?.decidedBy).toEqual({ kind: 'signing-grant', scope: 'project' });
+    await answerCard(await chat(), signing(), { decision: 'deny' }, '/other');
+    expect(cards()).toHaveLength(2);
+  });
+
+  it('grants the chat instead when the project grant cannot be saved, and never a project without one', async () => {
+    saveFails = true;
+    const id = await chat();
+    await answerCard(id, signing(), { decision: 'once', signing: 'project' }, '/repo');
+    expect(signingProjects.size).toBe(0);
+    expect(approvals.signingGranted(id, '/repo')).toBe(true);
+    saveFails = false;
+    const loose = await chat();
+    await answerCard(loose, signing(), { decision: 'once', signing: 'project' });
+    expect(signingProjects.size).toBe(0);
+    expect(approvals.signingGranted(loose, '/repo')).toBe(true);
   });
 
   it('is not honored in Full access', async () => {

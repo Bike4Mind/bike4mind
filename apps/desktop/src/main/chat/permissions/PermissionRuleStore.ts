@@ -8,6 +8,8 @@ export interface StoredPermissions {
   user: PermissionRuleLists;
   /** Keyed by the absolute project folder the user picked, so a rule follows the project into its worktrees. */
   projects: Record<string, PermissionRuleLists>;
+  /** Project roots where the user let signed git commits and tags past the git-signing stop in Approve for me. */
+  signingProjects: string[];
 }
 
 export function emptyLists(): PermissionRuleLists {
@@ -37,6 +39,7 @@ const storedPermissionsSchema = z.object({
   shareClaudeCode: z.boolean().default(true),
   user: ruleListsSchema.default({ allow: [], ask: [], deny: [] }),
   projects: z.record(z.string(), ruleListsSchema).default({}),
+  signingProjects: z.array(z.string()).default([]),
 });
 
 /** Persist consent atomically; only a missing file represents a fresh installation. */
@@ -68,7 +71,12 @@ export class PermissionRuleStore {
     const projects = Object.fromEntries(
       Object.entries(parsed.projects).map(([directory, lists]) => [resolve(directory), readLists(lists)])
     );
-    this.cached = { ...parsed, user: readLists(parsed.user), projects };
+    const signingProjects = [
+      ...new Set(
+        parsed.signingProjects.filter(directory => directory.trim() !== '').map(directory => resolve(directory))
+      ),
+    ];
+    this.cached = { ...parsed, user: readLists(parsed.user), projects, signingProjects };
     return this.cached;
   }
 
@@ -109,6 +117,23 @@ export class PermissionRuleStore {
       for (const rule of rules) if (!allow.includes(rule)) allow.push(rule);
       return { ...current, projects: { ...current.projects, [key]: { ...lists, allow } } };
     });
+  }
+
+  async addSigningProject(directory: string): Promise<StoredPermissions> {
+    const key = resolve(directory);
+    return this.update(current =>
+      current.signingProjects.includes(key)
+        ? current
+        : { ...current, signingProjects: [...current.signingProjects, key] }
+    );
+  }
+
+  async removeSigningProject(directory: string): Promise<StoredPermissions> {
+    const key = resolve(directory);
+    return this.update(current => ({
+      ...current,
+      signingProjects: current.signingProjects.filter(entry => entry !== key),
+    }));
   }
 
   // Serialised: two writes sharing one temp file must not interleave.

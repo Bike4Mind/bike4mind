@@ -846,6 +846,11 @@ export function registerChat(
   ipcMain.handle(IPC_CHANNELS.permissionsSetSharing, (_event, share: unknown) =>
     permissions.setShareClaudeCode(share === true)
   );
+  ipcMain.handle(IPC_CHANNELS.permissionsRevokeSigning, async (_event, directory: unknown) =>
+    typeof directory === 'string' && directory !== ''
+      ? permissions.revokeProjectSigning(directory)
+      : permissions.state()
+  );
   // Written only where the user picks in the save dialog: the digest never leaves the machine otherwise.
   ipcMain.handle(IPC_CHANNELS.permissionsExportApprovalSummary, async event => {
     const options = {

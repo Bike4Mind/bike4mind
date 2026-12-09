@@ -28,6 +28,7 @@ const state: PermissionsState = {
     { rule: 'Bash(rm:*)', list: 'deny' },
   ],
   projects: [{ directory: '/work/project', rules: [{ rule: 'Bash(make:*)', list: 'allow' }] }],
+  signingProjects: ['/work/project'],
   claudeCode: [
     {
       id: 'cc-user',
@@ -99,6 +100,12 @@ describe('PermissionsSettings', () => {
     expect(html).toContain('data-testid="permissions-add-input"');
     expect(html).toContain('data-testid="permissions-add-btn"');
     expect(html).toContain('data-testid="permissions-scope-select"');
+  });
+
+  it('lists each project allowed to sign, with a remove button, only when there is one', () => {
+    expect(html.match(/data-testid="permissions-signing-row"/g)).toHaveLength(1);
+    expect(html).toContain('data-testid="permissions-signing-remove-btn"');
+    expect(markup({ ...state, signingProjects: [] })).not.toContain('data-testid="permissions-signing"');
   });
 
   it('shows each Claude Code file closed, with its badge, path, rule count and any note', () => {

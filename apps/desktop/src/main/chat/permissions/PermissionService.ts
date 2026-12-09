@@ -128,6 +128,7 @@ export class PermissionService {
       shareClaudeCode: stored.shareClaudeCode,
       user: views(stored.user, true),
       projects: Object.entries(stored.projects).map(([directory, lists]) => ({ directory, rules: views(lists, true) })),
+      signingProjects: stored.signingProjects,
       claudeCode,
     };
   }
@@ -170,6 +171,25 @@ export class PermissionService {
     if (valid.length === 0) return;
     await this.options.store.addProjectAllows(await this.projectRoot(project), valid);
     this.invalidate();
+  }
+
+  /**
+   * The card's "Allow signing in this project": signed git commits and tags pass the git-signing stop in
+   * Approve for me for every chat in the project, under its main checkout so its worktrees share it.
+   */
+  async rememberProjectSigning(project: string): Promise<void> {
+    await this.options.store.addSigningProject(await this.projectRoot(project));
+  }
+
+  async signingAllowed(project: string): Promise<boolean> {
+    const root = await this.projectRoot(project);
+    return (await this.options.store.read()).signingProjects.includes(root);
+  }
+
+  /** Settings > Permissions: `directory` is an entry of `signingProjects`, already a project root. */
+  async revokeProjectSigning(directory: string): Promise<PermissionsState> {
+    await this.options.store.removeSigningProject(directory);
+    return this.state();
   }
 
   /** Where a project's allowances are kept: its main checkout when the folder is a git worktree. */

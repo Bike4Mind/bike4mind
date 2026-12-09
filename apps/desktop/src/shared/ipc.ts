@@ -382,6 +382,7 @@ export const IPC_CHANNELS = {
   permissionsGetState: 'permissions:get-state',
   permissionsSetRules: 'permissions:set-rules',
   permissionsSetSharing: 'permissions:set-sharing',
+  permissionsRevokeSigning: 'permissions:revoke-signing',
   permissionsExportApprovalSummary: 'permissions:export-approval-summary',
   capabilitiesGetState: 'capabilities:get-state',
   capabilitiesRevoke: 'capabilities:revoke',
@@ -1441,6 +1442,8 @@ export interface DesktopApi {
     /** Replaces one scope's lists. Refused, with the reason, when any rule does not parse. */
     setRules(scope: PermissionScope, lists: PermissionRuleLists): Promise<PermissionMutationResult>;
     setSharing(share: boolean): Promise<PermissionsState>;
+    /** Removes a project's "Allow signing in this project" grant. */
+    revokeSigning(directory: string): Promise<PermissionsState>;
     /**
      * Saves a Markdown digest of the local approval log where the user picks (see approvalSummary.ts).
      * False when the save dialog was cancelled.

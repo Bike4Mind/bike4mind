@@ -50,6 +50,8 @@ export interface PermissionsState {
   shareClaudeCode: boolean;
   user: PermissionRuleView[];
   projects: { directory: string; rules: PermissionRuleView[] }[];
+  /** Project roots where signed git commits and tags are allowed past the git-signing stop in Approve for me. */
+  signingProjects: string[];
   claudeCode: ClaudeCodeSourceView[];
 }
 

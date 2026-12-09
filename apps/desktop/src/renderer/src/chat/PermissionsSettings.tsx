@@ -520,6 +520,44 @@ export function PermissionsSettings({
                 </Stack>
               )}
 
+              {state.signingProjects.length > 0 && (
+                <Stack spacing={0.75} sx={{ pt: 1 }} data-testid="permissions-signing">
+                  <Typography level="title-sm">Signed git commits and tags</Typography>
+                  <Typography level="body-xs" textColor="text.tertiary">
+                    In Approve for me, these projects run signed commits and tags without asking about signing. Other
+                    reasons to ask still apply.
+                  </Typography>
+                  {state.signingProjects.map(directory => (
+                    <Stack
+                      key={directory}
+                      direction="row"
+                      spacing={1}
+                      alignItems="center"
+                      data-testid="permissions-signing-row"
+                    >
+                      <Typography level="body-sm" sx={{ flex: 1, wordBreak: 'break-all' }} title={directory}>
+                        {shortPath(directory)}
+                      </Typography>
+                      <Button
+                        size="sm"
+                        variant="outlined"
+                        color="danger"
+                        onClick={() =>
+                          void mutate(async () => {
+                            onState(await window.b4m.permissions.revokeSigning(directory));
+                            setError(null);
+                            return true;
+                          })
+                        }
+                        data-testid="permissions-signing-remove-btn"
+                      >
+                        Remove
+                      </Button>
+                    </Stack>
+                  ))}
+                </Stack>
+              )}
+
               <Typography level="title-sm" sx={{ pt: 1 }}>
                 Add a rule
               </Typography>
