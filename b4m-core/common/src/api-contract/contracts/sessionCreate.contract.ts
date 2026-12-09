@@ -13,10 +13,11 @@ export const createSessionContract = defineEndpoint({
     '`sessionId` to `POST /api/chat`, then poll `GET /api/v1/quests/{id}` for the reply. An API ' +
     'key needs `notebooks:write` for this call, so a chat round trip needs that scope as well as ' +
     '`ai:chat`. A key holding `ai:generate` without `notebooks:write` may create a bare session only ' +
-    '(`name`, `lastUsedModel`, `temperature`, `autoNamePlaceholder`); any other field is a 403. ' +
+    '(`name`, `lastUsedModel`, `temperature`, `autoNamePlaceholder`, `retentionMode`); any other field is a 403. ' +
     'Unknown body fields are ignored. Naming a data lake with `dataLakeId` (ids come from ' +
     "`GET /api/v1/data-lakes`) seeds the session with that lake's retrieval defaults and turns on " +
-    'forced retrieval. Set `organizationId` to create in an organization you belong to; this binding cannot be changed later.',
+    'forced retrieval. Set `organizationId` to create in an organization you belong to; this binding cannot be changed later. ' +
+    'Set `retentionMode` to `temporary` for a temporary chat, which stays out of lists and search and is deleted 30 days after creation.',
   tags: ['Sessions'],
   auth: 'apiKeyOrJwt',
   // ai:chat is deliberately not OR'd in: create can attach the session to a project, which shares
