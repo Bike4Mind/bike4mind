@@ -195,7 +195,11 @@ async function renderGeneration(
     await storeFiles(ownerId, built.generation, files, adapters);
   } catch (error) {
     // No record names this generation yet, so nothing else would ever delete what landed.
-    await adapters.storage.deletePrefix(generationFilesPrefix(ownerId, built.generation));
+    try {
+      await adapters.storage.deletePrefix(generationFilesPrefix(ownerId, built.generation));
+    } catch (cleanupError) {
+      throw new AggregateError([error, cleanupError], 'Storing the bundle failed and its files could not be removed');
+    }
     throw error;
   }
   return built;
@@ -257,7 +261,11 @@ export async function buildAppBundle(
         built = null;
         const replacedGeneration = existing?.generation ?? outdated?.supersededGeneration ?? null;
         if (replacedGeneration) {
-          await adapters.storage.deletePrefix(generationFilesPrefix(source.ownerId, replacedGeneration));
+          try {
+            await adapters.storage.deletePrefix(generationFilesPrefix(source.ownerId, replacedGeneration));
+          } catch {
+            // The swap is committed; the replaced files are unreferenced and go with the owner purge.
+          }
         }
         return kept;
       }
@@ -290,10 +298,13 @@ export async function releaseAppBundle(source: AppBundleSource, adapters: Releas
   const pinned = () => adapters.db.installedApps.hasLivePin(source.ownerId, source.artifactId, source.artifactVersion);
   if (await pinned()) return;
   const record = await store.findBySource(source);
-  if (record?.state !== 'ready') return;
-  if (!(await store.claim(source, record.generation))) return;
-  // A false unclaim means a build replaced the claimed record; its generation is then unreferenced.
-  if ((await pinned()) && (await store.unclaim(source, record.generation))) return;
+  if (!record) return;
+  // A record still claimed here means an earlier release failed after claiming it; finish that one.
+  if (record.state === 'ready') {
+    if (!(await store.claim(source, record.generation))) return;
+    // A false unclaim means a build replaced the claimed record; its generation is then unreferenced.
+    if ((await pinned()) && (await store.unclaim(source, record.generation))) return;
+  }
   await adapters.storage.deletePrefix(generationFilesPrefix(source.ownerId, record.generation));
   await store.deleteClaimed(source, record.generation);
 }

@@ -59,7 +59,8 @@ export async function findOwnedInstall(
 
 /**
  * Revokes an install (revokeInstalledAppContract). Terminal and idempotent: an install already
- * revoked is returned as it is, keeping who revoked it first and why. Never refused by the
+ * revoked is returned as it is, keeping who revoked it first and why, but its cleanup runs again so a
+ * release that failed after the status flip is retried. Never refused by the
  * organization setting, since revoking only takes access away. Unknown ids and installs the caller
  * may not revoke are the same 404.
  */
@@ -68,7 +69,10 @@ export async function revoke(userId: string, appId: string, adapters: RevokeAdap
   const record = parsed.success ? await adapters.db.installedApps.findByAppId(parsed.data) : null;
   const authority = record && (await revokeAuthority(userId, record, adapters));
   if (!record || !authority) throw new NotFoundError(NOT_FOUND);
-  if (record.status.state === 'revoked') return record;
+  if (record.status.state === 'revoked') {
+    await afterInstallRevoked(record, adapters);
+    return record;
+  }
 
   const at = currentTime(adapters);
   const revoked: InstalledAppStatus = {

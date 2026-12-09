@@ -139,6 +139,28 @@ describe('revoke', () => {
     expect(keys.some(key => key.startsWith('installed-apps/runtime/'))).toBe(true);
   });
 
+  it('retries the bundle release on a second revoke after the first one failed in storage', async () => {
+    h.addArtifact({ id: 'r1', userId: ALICE, type: 'react', versions: { 1: 'export default () => null' } });
+    const installed = await install(ALICE, { artifact_id: 'r1', artifact_version: 1, grants: [] }, h.adapters);
+    const deletePrefix = h.storage.deletePrefix;
+    let failures = 1;
+    h.storage.deletePrefix = async prefix => {
+      if (failures-- > 0) throw new Error('Storage delete failed');
+      return deletePrefix(prefix);
+    };
+
+    await expect(revoke(ALICE, installed.app_id, h.adapters)).rejects.toThrow('Storage delete failed');
+    const stored = await h.installedApps.findByAppId(installed.app_id);
+    expect(stored?.status.state).toBe('revoked');
+    expect(h.installedAppBundles.bundles.size).toBe(1);
+
+    const again = await revoke(ALICE, installed.app_id, h.adapters);
+
+    expect(again).toEqual(stored);
+    expect(h.installedAppBundles.bundles.size).toBe(0);
+    expect([...h.storage.objects.keys()].some(key => key.startsWith(`installed-apps/owners/${ALICE}/`))).toBe(false);
+  });
+
   it("releases the owner's bundle when an organization admin revokes it", async () => {
     h.joinOrg(ALICE, ORG_A);
     h.makeAdmin(CAROL, ORG_A);

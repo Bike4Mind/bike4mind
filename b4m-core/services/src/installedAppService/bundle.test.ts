@@ -115,6 +115,34 @@ describe('buildAppBundle', () => {
     expect(adapters.db.installedAppBundles.bundles.size).toBe(0);
   });
 
+  it('surfaces both errors when removing the files of a partly stored generation fails too', async () => {
+    const adapters = bundleAdapters();
+    adapters.storage.failPut = key => key.startsWith('installed-apps/runtime/');
+    adapters.storage.deletePrefix = async () => {
+      throw new Error('Storage delete failed');
+    };
+
+    const failure = await buildAppBundle(source, input, adapters).catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(AggregateError);
+    expect((failure as AggregateError).errors.map(error => (error as Error).message)).toEqual([
+      expect.stringContaining('Storage write failed'),
+      'Storage delete failed',
+    ]);
+  });
+
+  it('still returns the stored bundle when deleting the replaced generation fails', async () => {
+    const adapters = bundleAdapters();
+    await buildAppBundle(source, input, adapters);
+    adapters.storage.deletePrefix = async () => {
+      throw new Error('Storage delete failed');
+    };
+
+    const renamed = await buildAppBundle(source, { ...input, title: 'Renamed' }, adapters);
+
+    expect(await adapters.db.installedAppBundles.findBySource(source)).toEqual({ ...renamed, state: 'ready' });
+  });
+
   it('answers 422 for source over the byte cap without rendering it', async () => {
     const adapters = bundleAdapters();
     const tooBig = { ...input, source: 'x'.repeat(APP_BUNDLE_MAX_TOTAL_BYTES + 1) };
