@@ -94,6 +94,21 @@ to one to three integers; anything else sends neither header.
 
 Release builds ship on the monthly mobile train: `.github/workflows/android-play-internal.yml` builds a signed bundle and uploads it to the Play internal testing track on a `mobile-v*` tag. `versionName` and `versionCode` come from `-Pb4m.versionName` / `-Pb4m.versionCode`, and signing from `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`; without them a release build is unsigned at `0.1.0` (1). Process, version scheme and secrets: [docs/mobile-release-train.md](../../docs/mobile-release-train.md).
 
+## Host protocol types
+
+`kit/src/main/kotlin/com/bike4mind/kit/hostprotocol` speaks the desktop host protocol (the protocol a phone uses to drive a
+machine's sessions). The wire types, the method table (`HostMethods`) and the notification decoder
+(`HostNotificationEvent`) in `generated/` come from the desktop app's checked-in schema
+(`apps/desktop/protocol/host-protocol.schema.json`) through `scripts/host-protocol/generate.py`; the JSON-RPC envelope
+(`HostMessage`) and the request table (`HostRequestTable`) are hand-written next to them.
+
+- **Regenerate** with `make generate-host-protocol`. CI regenerates and fails on any diff, and a change to the schema
+  or the generator runs this job, so a protocol change shows up here in the same PR.
+- **Open payloads.** Where the schema lists only some fields (session summaries, turn params, events), the listed
+  fields are typed and the rest are kept in `additionalFields` and sent back unchanged.
+- **Test fixtures.** `scripts/host-protocol/fixtures.json` holds synthetic host messages; the same file generates
+  `HostProtocolFixtures` for the tests. The same generator also has a Swift target for the iOS client, so both platforms can decode the same bytes.
+
 ## Generated API client
 
 `client/` is generated from the backend's OpenAPI spec with [openapi-generator](https://openapi-generator.tech)'s
