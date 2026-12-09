@@ -487,7 +487,7 @@ const TitleField = ({ compositionId, initialTitle }: { compositionId: string; in
   const [savedTitle, setSavedTitle] = useState(initialTitle);
   const update = useUpdateStudioComposition(compositionId);
   // An empty title resets on blur, so only a real new title counts as an unsaved edit.
-  const isDirty = title.trim() !== savedTitle && title.trim() !== '';
+  const isDirty = title.trim() !== savedTitle.trim() && title.trim() !== '';
   const reportDirty = useContext(FieldDirtyReporterContext);
   useEffect(() => {
     reportDirty?.('title', isDirty);

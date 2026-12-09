@@ -422,6 +422,33 @@ describe('ProductionEditor', () => {
     expect(regenerate).toBeEnabled();
   });
 
+  it('turns the AI actions back on once a typed shot prompt or title is saved', async () => {
+    vi.useFakeTimers();
+    h.updateMutate.mockImplementation((body: { title?: string }, options?: { onSuccess?: (c: unknown) => void }) =>
+      options?.onSuccess?.({ title: body.title })
+    );
+    renderEditor(
+      { ...composition(), shots: [{ id: 'shot-1', title: 'Hook', prompt: 'A runner', fileIds: [] }] },
+      false,
+      {}
+    );
+    const regenerate = screen.getByTestId('production-shot-0-regenerate-btn');
+
+    const prompt = screen.getByTestId('production-shot-0-prompt-input');
+    fireEvent.change(prompt, { target: { value: 'A runner at dawn' } });
+    fireEvent.blur(prompt);
+    expect(regenerate).toBeDisabled();
+    await elapse(FIELD_AUTOSAVE_DELAY_MS);
+    expect(regenerate).toBeEnabled();
+
+    const title = screen.getByTestId('production-title-input');
+    fireEvent.change(title, { target: { value: 'Summer ad' } });
+    expect(regenerate).toBeDisabled();
+    fireEvent.blur(title);
+    expect(h.updateMutate).toHaveBeenLastCalledWith({ title: 'Summer ad' }, expect.anything());
+    expect(regenerate).toBeEnabled();
+  });
+
   it('disables the Direct entry point while locked', () => {
     renderEditor(composition(), true);
     expect(screen.getByTestId('production-direct-btn')).toBeDisabled();
