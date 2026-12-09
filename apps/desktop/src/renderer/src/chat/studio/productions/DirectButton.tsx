@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import Button from '@mui/joy/Button';
 import Checkbox from '@mui/joy/Checkbox';
 import DialogActions from '@mui/joy/DialogActions';
@@ -28,6 +28,16 @@ import { useLibraryPicker } from './LibraryPicker';
 export type OnDirected = (sessionId: string, prompt?: string) => void | Promise<void>;
 
 type Dialog = { status: 'loading' } | { status: 'ready'; state: ProductionDirectState } | { status: 'closed' };
+
+const errorText = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
+
+export type DirectLauncher = {
+  /** Opens the production's directed session when it has one, else the dialog; `fresh` always asks for a new brief. */
+  open: (options?: { fresh?: boolean }) => Promise<void>;
+  loading: boolean;
+  error: string | null;
+  element: ReactNode;
+};
 
 function StepsPicker({
   state,
@@ -82,21 +92,20 @@ function StepsPicker({
 
 /**
  * Direct with AI, as web Studio's Direct dialog: a brief, the steps to run with a cost estimate, and for an ad an
- * optional product photo. Starts a directed session for this production; one already directing it can be continued.
+ * optional product photo. A production already being directed reopens that session instead, as web Studio's stored
+ * Direct chat; a fresh open starts a new direction.
  */
-export function DirectButton({
+export function useDirectLauncher({
   productionId,
-  disabled,
   onDirected,
   api = window.b4m.productionDirect,
   library = window.b4m.productions,
 }: {
   productionId: string;
-  disabled?: boolean;
   onDirected: OnDirected;
   api?: ProductionDirectApi;
   library?: Pick<ProductionsApi, 'libraryImages' | 'image'>;
-}) {
+}): DirectLauncher {
   const [dialog, setDialog] = useState<Dialog>({ status: 'closed' });
   const [brief, setBrief] = useState('');
   const [steps, setSteps] = useState<DirectorSteps>({});
@@ -105,16 +114,26 @@ export function DirectButton({
   const [error, setError] = useState<string | null>(null);
   const { pick, picker } = useLibraryPicker(library);
 
-  const open = async () => {
+  const open = async ({ fresh = false }: { fresh?: boolean } = {}) => {
     setError(null);
     setProduct(null);
     setDialog({ status: 'loading' });
     const result = await api.state({ id: productionId }).catch((cause: unknown) => ({
       ok: false as const,
-      error: { kind: 'failed' as const, message: cause instanceof Error ? cause.message : String(cause) },
+      error: { kind: 'failed' as const, message: errorText(cause) },
     }));
     if (!result.ok) {
       setError(result.error.message);
+      setDialog({ status: 'closed' });
+      return;
+    }
+    const existing = result.value.session;
+    if (existing && !fresh) {
+      try {
+        await onDirected(existing.sessionId);
+      } catch (cause) {
+        setError(errorText(cause));
+      }
       setDialog({ status: 'closed' });
       return;
     }
@@ -146,7 +165,7 @@ export function DirectButton({
       await onDirected(result.value.sessionId, result.value.prompt);
       setDialog({ status: 'closed' });
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(errorText(cause));
     } finally {
       setStarting(false);
     }
@@ -156,23 +175,8 @@ export function DirectButton({
   const existing = state?.session ?? null;
   const isAd = state?.template !== 'short_film';
 
-  return (
+  const element = (
     <>
-      <Button
-        size="sm"
-        disabled={disabled}
-        loading={dialog.status === 'loading'}
-        onClick={() => void open()}
-        sx={{ flexShrink: 0, bgcolor: studioColor('accent'), '&:hover': { bgcolor: studioColor('accent-hover') } }}
-        data-testid="studio-production-direct-btn"
-      >
-        Direct with AI
-      </Button>
-      {error && dialog.status === 'closed' && (
-        <Typography level="body-xs" sx={{ color: studioColor('danger') }} data-testid="studio-production-direct-error">
-          {error}
-        </Typography>
-      )}
       {state && (
         <Modal open onClose={close}>
           <ModalDialog
@@ -182,31 +186,6 @@ export function DirectButton({
             <DialogTitle>Direct this production</DialogTitle>
             <DialogContent>
               <Stack spacing={1.5}>
-                {existing && (
-                  <Stack
-                    direction="row"
-                    spacing={1}
-                    alignItems="center"
-                    data-testid="studio-production-direct-existing"
-                  >
-                    <Typography level="body-sm" sx={{ flex: 1, minWidth: 0 }} noWrap>
-                      Already directing in &quot;{existing.title}&quot;.
-                    </Typography>
-                    <Button
-                      size="sm"
-                      variant="outlined"
-                      color="neutral"
-                      disabled={starting}
-                      onClick={() => {
-                        setDialog({ status: 'closed' });
-                        void onDirected(existing.sessionId);
-                      }}
-                      data-testid="studio-production-direct-continue-btn"
-                    >
-                      Continue it
-                    </Button>
-                  </Stack>
-                )}
                 <Typography level="title-sm">Brief</Typography>
                 <Textarea
                   minRows={3}
@@ -289,6 +268,36 @@ export function DirectButton({
         </Modal>
       )}
       {picker}
+    </>
+  );
+
+  return {
+    open,
+    loading: dialog.status === 'loading',
+    error: dialog.status === 'closed' ? error : null,
+    element,
+  };
+}
+
+export function DirectButton({ launcher, disabled }: { launcher: DirectLauncher; disabled?: boolean }) {
+  return (
+    <>
+      <Button
+        size="sm"
+        disabled={disabled}
+        loading={launcher.loading}
+        onClick={() => void launcher.open()}
+        sx={{ flexShrink: 0, bgcolor: studioColor('accent'), '&:hover': { bgcolor: studioColor('accent-hover') } }}
+        data-testid="studio-production-direct-btn"
+      >
+        Direct with AI
+      </Button>
+      {launcher.error && (
+        <Typography level="body-xs" sx={{ color: studioColor('danger') }} data-testid="studio-production-direct-error">
+          {launcher.error}
+        </Typography>
+      )}
+      {launcher.element}
     </>
   );
 }

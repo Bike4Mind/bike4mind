@@ -22,12 +22,15 @@ vi.mock('./DirectPanel', () => ({
     sessionId,
     onRunningChange,
     onProductionChanged,
+    onNewDirection,
   }: {
     sessionId: string;
     onRunningChange: (running: boolean) => void;
     onProductionChanged: () => void;
+    onNewDirection?: () => void;
   }) => (
     <div data-testid="studio-production-direct-panel" data-session={sessionId}>
+      <button data-testid="fake-direct-new" onClick={() => onNewDirection?.()} />
       <button data-testid="fake-direct-run" onClick={() => onRunningChange(true)} />
       <button
         data-testid="fake-direct-finish"
@@ -216,9 +219,13 @@ describe('Direct on the production page', () => {
     pricing: { imageCredits: 10, videoModelIds: null, musicModelIds: null },
   };
 
-  async function mountDirected(api: ReturnType<typeof fakeApi>, onDirected = vi.fn()) {
+  async function mountDirected(
+    api: ReturnType<typeof fakeApi>,
+    onDirected = vi.fn(),
+    session: { sessionId: string; title: string } | null = null
+  ) {
     (window as unknown as { b4m: Record<string, unknown> }).b4m.productionDirect = {
-      state: vi.fn(async () => ok(directState)),
+      state: vi.fn(async () => ok({ ...directState, session })),
       start: vi.fn(async () => ok({ sessionId: 'directed', prompt: 'Direct this production: A shoe ad' })),
     };
     host = document.createElement('div');
@@ -244,6 +251,39 @@ describe('Direct on the production page', () => {
     await flush();
     expect(onDirected).toHaveBeenCalledWith('directed', 'Direct this production: A shoe ad');
     expect(find('studio-production-editor')).not.toBeNull();
+    expect(el('studio-production-direct-panel').getAttribute('data-session')).toBe('directed');
+  });
+
+  it('opens the directed session beside the editor with no dialog when one exists', async () => {
+    const api = fakeApi();
+    const onDirected = await mountDirected(api, vi.fn(), { sessionId: 'live', title: 'Direct: shoe' });
+    await act(async () => el('studio-production-direct-btn').click());
+    await flush();
+    expect(find('studio-production-direct-dialog')).toBeNull();
+    expect(onDirected).toHaveBeenCalledWith('live', undefined);
+    expect(el('studio-production-direct-panel').getAttribute('data-session')).toBe('live');
+  });
+
+  it('opens the Direct dialog when no session is directing the production', async () => {
+    const api = fakeApi();
+    const onDirected = await mountDirected(api);
+    await act(async () => el('studio-production-direct-btn').click());
+    expect(find('studio-production-direct-dialog')).not.toBeNull();
+    expect(onDirected).not.toHaveBeenCalled();
+    expect(find('studio-production-direct-panel')).toBeNull();
+  });
+
+  it('starts a new direction from the panel through the Direct dialog', async () => {
+    const api = fakeApi();
+    const onDirected = await mountDirected(api, vi.fn(), { sessionId: 'live', title: 'Direct: shoe' });
+    await act(async () => el('studio-production-direct-btn').click());
+    await flush();
+    await act(async () => el('fake-direct-new').click());
+    await flush();
+    expect(find('studio-production-direct-dialog')).not.toBeNull();
+    await act(async () => el('studio-production-direct-submit-btn').click());
+    await flush();
+    expect(onDirected).toHaveBeenLastCalledWith('directed', 'Direct this production: A shoe ad');
     expect(el('studio-production-direct-panel').getAttribute('data-session')).toBe('directed');
   });
 

@@ -32,12 +32,14 @@ export function DirectPanel({
   onProductionChanged,
   onClose,
   onOpenInChat,
+  onNewDirection,
 }: {
   sessionId: string;
   onRunningChange: (running: boolean) => void;
   onProductionChanged: () => void;
   onClose: () => void;
   onOpenInChat?: (sessionId: string) => void;
+  onNewDirection?: () => void;
 }) {
   const hostId = useSessionHost(sessionId);
   const capabilities = useHostSessionCapabilities(hostId);
@@ -90,6 +92,17 @@ export function DirectPanel({
           >
             Directing...
           </Typography>
+        )}
+        {onNewDirection && (
+          <Button
+            size="sm"
+            variant="plain"
+            disabled={inFlight}
+            onClick={onNewDirection}
+            data-testid="studio-production-direct-new-btn"
+          >
+            New direction
+          </Button>
         )}
         {onOpenInChat && (
           <Button

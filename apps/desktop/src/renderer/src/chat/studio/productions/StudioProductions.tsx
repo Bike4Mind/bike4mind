@@ -44,7 +44,7 @@ import {
   type ProductionsError,
 } from './useProductions';
 import { useRenderJobs } from './useRenderJobs';
-import { DirectButton, type OnDirected } from './DirectButton';
+import { DirectButton, useDirectLauncher, type OnDirected } from './DirectButton';
 import { DirectPanel } from './DirectPanel';
 import { BrandKitPanel } from './BrandKitPanel';
 import { BriefPanel } from './BriefPanel';
@@ -929,6 +929,7 @@ function ProductionEditor({
         await onDirected(sessionId, prompt);
       }
     : undefined;
+  const launcher = useDirectLauncher({ productionId: id, onDirected: direct ?? (() => undefined) });
 
   const saved = (next: ProductionDetail | null) => {
     if (next) onSaved(toSummary(next));
@@ -971,9 +972,7 @@ function ProductionEditor({
           {production.saving ? 'Saving...' : production.saveError ? 'Not saved' : 'Saved'}
         </Typography>
       )}
-      {detail && direct && (
-        <DirectButton productionId={detail.id} disabled={production.saving || directing} onDirected={direct} />
-      )}
+      {detail && direct && <DirectButton launcher={launcher} disabled={production.saving || directing} />}
     </Stack>
   );
 
@@ -1073,6 +1072,7 @@ function ProductionEditor({
           setPanelRunning(false);
         }}
         onOpenInChat={onOpenInChat}
+        onNewDirection={() => void launcher.open({ fresh: true })}
       />
     </Box>
   );

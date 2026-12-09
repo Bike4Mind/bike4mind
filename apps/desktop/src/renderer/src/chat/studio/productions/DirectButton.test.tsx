@@ -9,7 +9,7 @@ import type {
   ProductionsApi,
   ProductionsResult,
 } from '@shared/productions';
-import { DirectButton } from './DirectButton';
+import { DirectButton, useDirectLauncher, type OnDirected } from './DirectButton';
 
 window.matchMedia ??= ((query: string) => ({
   matches: false,
@@ -60,6 +60,16 @@ function api(initial: ProductionDirectState) {
   } satisfies ProductionDirectApi;
 }
 
+function Harness({ directApi, onDirected }: { directApi: ProductionDirectApi; onDirected: OnDirected }) {
+  const launcher = useDirectLauncher({ productionId: ID, onDirected, api: directApi, library });
+  return (
+    <>
+      <DirectButton launcher={launcher} />
+      <button data-testid="fresh-direct-btn" onClick={() => void launcher.open({ fresh: true })} />
+    </>
+  );
+}
+
 async function render(directApi: ProductionDirectApi, onDirected = vi.fn()) {
   host = document.createElement('div');
   document.body.appendChild(host);
@@ -67,7 +77,7 @@ async function render(directApi: ProductionDirectApi, onDirected = vi.fn()) {
   await act(async () => {
     root?.render(
       <CssVarsProvider>
-        <DirectButton productionId={ID} onDirected={onDirected} api={directApi} library={library} />
+        <Harness directApi={directApi} onDirected={onDirected} />
       </CssVarsProvider>
     );
   });
@@ -151,14 +161,35 @@ describe('DirectButton', () => {
     expect(byTestId('studio-production-direct-product')).toBeNull();
   });
 
-  it('offers to continue a production that is already being directed', async () => {
+  it('reopens the session already directing the production, with no dialog', async () => {
     const directApi = api(state({ session: { sessionId: 'live', title: 'Direct: shoe' } }));
     const onDirected = await render(directApi);
     await click('studio-production-direct-btn');
-    expect(byTestId('studio-production-direct-existing')?.textContent).toContain('Direct: shoe');
-    await click('studio-production-direct-continue-btn');
     expect(onDirected).toHaveBeenCalledWith('live');
+    expect(byTestId('studio-production-direct-dialog')).toBeNull();
     expect(directApi.start).not.toHaveBeenCalled();
+  });
+
+  it('asks for a new brief on a fresh open, even with a session already directing', async () => {
+    const directApi = api(state({ session: { sessionId: 'live', title: 'Direct: shoe' } }));
+    const onDirected = await render(directApi);
+    await click('fresh-direct-btn');
+    expect(byTestId('studio-production-direct-dialog')).not.toBeNull();
+    expect(byTestId('studio-production-direct-submit-btn')?.textContent).toBe('Start a new direction');
+    expect(onDirected).not.toHaveBeenCalled();
+  });
+
+  it('shows why reopening the directed session failed', async () => {
+    const directApi = api(state({ session: { sessionId: 'live', title: 'Direct: shoe' } }));
+    await render(
+      directApi,
+      vi.fn(async () => {
+        throw new Error('Gone');
+      })
+    );
+    await click('studio-production-direct-btn');
+    expect(byTestId('studio-production-direct-error')?.textContent).toBe('Gone');
+    expect(byTestId('studio-production-direct-dialog')).toBeNull();
   });
 
   it('shows why a start failed and keeps the dialog open', async () => {
