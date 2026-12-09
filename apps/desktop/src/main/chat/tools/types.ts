@@ -13,7 +13,7 @@ import type { McpToolHints } from '@bike4mind/mcp';
 import type { BrowserSnapshot } from '@shared/browserPage';
 import type { McpServerState, McpServersState } from '@shared/mcp';
 import type { LoopResult, LoopStart, LoopState } from '@shared/loop';
-import type { PrActionResult, PrBindOutcome } from '@shared/pullRequest';
+import type { PrActionResult, PrBindOutcome, PrRole } from '@shared/pullRequest';
 import type {
   ChatApprovalOption,
   ChatArtifact,
@@ -529,7 +529,7 @@ export interface LoopContext {
 
 /** One session's PR binding, as set_session_pull_request may change it. See PrMonitor. */
 export interface PullRequestContext {
-  bind(target: string): Promise<PrBindOutcome>;
+  bind(target: string, role?: PrRole): Promise<PrBindOutcome>;
   clear(): Promise<PrActionResult>;
 }
 
@@ -848,6 +848,12 @@ export interface ApprovalPrompt {
    */
   byPart?: true;
   /**
+   * Like `byPart`, for a script whose only reasons to stop auto belong to single parts (shellEffects.ts):
+   * a part marked `needsRule` runs unasked only under an allow rule, and the mode covers only the parts
+   * that are not. Never set with `byPart`, `askInFull` or `allowOnce`.
+   */
+  byPartWithRules?: true;
+  /**
    * For a shell command: what "always allow" remembers. Each sub-command of the script is
    * covered by a prefix pattern, and each directory outside the project by the directory.
    */
@@ -873,9 +879,14 @@ export interface ApprovalPart {
   opaque?: string;
   /**
    * Why this part asks, and the most permissive mode that still asks: 'ask' only in "Ask for approval",
-   * 'auto' there and in "Approve for me". Only set with `byPart`.
+   * 'auto' there and in "Approve for me". Only set with `byPart` or `byPartWithRules`.
    */
   ask?: { mode: 'ask' | 'auto'; reason: string; kinds: readonly PartAskKind[] };
+  /**
+   * Only with `byPartWithRules`: this part is covered by an allow rule or not at all, never by the mode or
+   * "Allow in this chat". `codes` are the reasons to stop auto it carries, empty for a part that only writes locally.
+   */
+  needsRule?: { codes: readonly ApprovalReasonCode[] };
 }
 
 /** What makes a part ask: an "Allow in this chat" covers it only when given over every one of these. */

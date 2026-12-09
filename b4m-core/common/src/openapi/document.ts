@@ -144,6 +144,17 @@ export function infoDescription(scopes: readonly string[] = PUBLIC_DOC_API_KEY_S
       '`call_id`. Poll `GET /api/v1/functions/calls/{call_id}` until `status` is `finished`, then check ' +
       '`outcome` before reading `output`. Results are kept 24 hours. ' +
       '`POST /api/v1/functions/calls/{call_id}/cancel` cancels a call still `queued` or `running`.',
+    '- **Publish actions held for confirmation**: with an API key that has an exposure ceiling, a publish that ' +
+      'would open a page wider than the ceiling, and every unpublish, returns `202` with `status: ' +
+      '"needs_confirmation"` instead of running. This applies to `PATCH /api/v1/published-pages/{public_id}`, ' +
+      '`DELETE /api/v1/published-pages/{public_id}`, `POST /api/v1/published-pages/uploads/{draft_id}/finalize`, ' +
+      '`POST /api/v1/published-pages/{public_id}/share-links`, `POST /api/v1/published-pages/{public_id}/restore`, ' +
+      '`POST /api/v1/published-pages/{public_id}/comments`, ' +
+      '`PATCH /api/v1/published-pages/{public_id}/comments/{comment_id}` (a new comment text), ' +
+      '`POST /api/v1/artifacts/{id}/publish`, ' +
+      '`DELETE /api/v1/artifacts/{id}/publish` and `POST /api/v1/artifacts/{id}/republish`. The key owner ' +
+      'approves it at `confirm_url`; poll `GET /api/v1/mcp-confirmations/{id}` with `confirmation_id` until ' +
+      '`status` is `approved`, `failed`, `declined`, `expired` or `withdrawn`.',
     '- **File uploads** (`POST /api/v1/files`) return a presigned `upload_url`; after the `PUT`, poll ' +
       '`GET /api/v1/files/{id}` until `moderation_status` is `clean` before passing the id elsewhere.',
     '- **Audio** endpoints are synchronous and return the result directly. A text-to-speech ' +
@@ -412,6 +423,11 @@ export function buildOpenApiDocument(version: string): Record<string, unknown> {
       name: 'Artifacts',
       description: 'Diagrams, charts, code and documents kept in sessions, with their version history.',
     },
+    {
+      name: 'Published pages',
+      description:
+        'Bundles published as web pages: upload and finalize, manage visibility, share links, comments and downloads.',
+    },
     { name: 'Files', description: 'Upload files and fetch any file by id, with short-lived signed download URLs.' },
     {
       name: 'Videos',
@@ -423,6 +439,11 @@ export function buildOpenApiDocument(version: string): Record<string, unknown> {
     },
     { name: 'Models', description: 'The models the caller can use, and the parameters each one accepts.' },
     { name: 'Account', description: "The caller's own identity, plan tier, credit balance, and entitlements." },
+    {
+      name: 'Remote access',
+      description:
+        "The caller's machines, relay tickets for reaching them, and removed devices. First-party app sessions only.",
+    },
     {
       name: 'Data Lakes',
       description:

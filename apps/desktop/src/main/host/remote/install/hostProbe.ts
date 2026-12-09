@@ -151,7 +151,11 @@ export function installBlocker(
   if (probe.libc === 'musl') {
     return failure(
       'unsupportedLibc',
-      `${label} runs Linux with the musl C library (Alpine, for example); the Node runtime the host program runs on needs glibc, as Debian, Ubuntu, Fedora and most other distributions have`
+      `${label} runs Linux with the musl C library (Alpine, for example); the Node runtime the host program runs on needs glibc, as Debian, Ubuntu, Fedora and most other distributions have${
+        probe.launcher.state === 'works'
+          ? `. The host program already installed on ${label} keeps running as it is, but cannot be updated`
+          : ''
+      }`
     );
   }
   if (!probe.tools.gzip) return failure('unsupportedPlatform', `${label} has no gzip command, which installing needs`);

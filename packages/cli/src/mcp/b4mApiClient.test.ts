@@ -946,6 +946,17 @@ describe('mapApiError', () => {
     expect(msg).not.toContain('recommended scope');
   });
 
+  it.each([
+    ['public_sharing_blocked', 'Your organization does not allow public links for this content.'],
+    ['external_sharing_blocked', 'Your organization only allows sharing with members and approved email domains.'],
+  ])(
+    'surfaces an organization sharing policy refusal (%s) on a publish 403, not the key-scope hint',
+    (errorCode, error) => {
+      const msg = mapApiError(axiosError(403, { data: { error, errorCode } }), 'http://x', 'artifacts:publish');
+      expect(msg).toBe(error);
+    }
+  );
+
   it('keeps the API-key scope fallback for a non-CSRF 403 that carries a server body', () => {
     expect(mapApiError(axiosError(403, { data: { error: 'Insufficient scope' } }), 'http://x', 'files:read')).toBe(
       "API key forbidden: check the key's scopes and account access (recommended scope: files:read)"

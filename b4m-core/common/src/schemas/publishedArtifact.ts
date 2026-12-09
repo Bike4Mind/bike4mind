@@ -56,6 +56,24 @@ export const SCOPE_POLICY: Record<
   },
 };
 
+export const AgentUpdatePermissionSchema = z.object({
+  visibility: VisibilitySchema,
+  grantedBy: z.string(),
+  grantedAt: z.date(),
+});
+export type AgentUpdatePermission = z.infer<typeof AgentUpdatePermissionSchema>;
+
+/**
+ * True while the page sits at the visibility its standing agent permission was granted at. Not a lapse: the
+ * grant is honored again if the page returns to that visibility.
+ */
+export function isAgentUpdatePermissionLive(page: {
+  visibility?: string | null;
+  agentUpdatePermission?: { visibility: string } | null;
+}): boolean {
+  return !!page.agentUpdatePermission && page.agentUpdatePermission.visibility === page.visibility;
+}
+
 // ─── Source provenance (B4M-specific) ─────────────────────────────────────────
 
 export const PublishSourceKindSchema = z.enum(['bundle', 'reply', 'fabfile']);
@@ -200,9 +218,11 @@ export type PublishQuotaScope = keyof typeof PUBLISH_QUOTAS;
 /**
  * Per-user daily publish allowance: how many publish actions one user may take in any rolling
  * `windowMs`, counted across the publish write routes (upload-url, reply, fabfile, revise,
- * restore). finalize is not counted, since every draft it promotes came from a counted upload-url.
- * An action that fails or is refused after it was counted, before anything is published, is
- * handed back, except that a revise attempt that reaches the model keeps its count. Accounts younger than `newAccount.maxAgeMs` (by the user's `createdAt`) get the lower
+ * restore, an artifact PATCH that widens exposure, a share-link mint including rotate and
+ * additional). finalize is not counted, since every draft it promotes came from a counted
+ * upload-url. An action that fails or is refused after it was counted, before anything is
+ * published, is handed back, except that a revise attempt that reaches the model keeps its count.
+ * Accounts younger than `newAccount.maxAgeMs` (by the user's `createdAt`) get the lower
  * `newAccount.maxActions`. API-key callers count toward the key owner's allowance. Admins are
  * exempt. Enforced by apps/client/server/services/publish/publishRateLimit.ts.
  */
@@ -351,6 +371,39 @@ export const EmbedOriginsSchema = z
  *   reported   - one or more abuse reports filed; awaiting admin review
  *   taken_down - an admin removed it (also soft-deleted, so it 404s at serve)
  */
+/** The only visitor events a published artifact may report; see /api/publish/event. */
+export const PublishedArtifactEventNameSchema = z.enum(['save_image', 'search']);
+export type PublishedArtifactEventName = z.infer<typeof PublishedArtifactEventNameSchema>;
+
+/** Distinct search terms kept per page; past it `searchCount` still grows but new terms are dropped. */
+export const PUBLISHED_SEARCH_TERMS_CAP = 100;
+export const PUBLISHED_SEARCH_TERM_MAX_LENGTH = 60;
+
+// C0 and C1 control characters, checked after whitespace (which includes tab and newline) is collapsed.
+// eslint-disable-next-line no-control-regex -- rejecting control characters is the point
+const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f-\u009f]/;
+
+/** Normalize a visitor-typed search term for aggregation, or null when it is unusable. */
+export function normalizeSearchTerm(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const collapsed = raw.replace(/\s+/g, ' ').trim().toLowerCase();
+  if (!collapsed || CONTROL_CHAR_RE.test(collapsed)) return null;
+  const term = Array.from(collapsed).slice(0, PUBLISHED_SEARCH_TERM_MAX_LENGTH).join('').trim();
+  return term || null;
+}
+
+export type PublishedSearchTermCount = { term: string; count: number };
+
+/** The most-searched terms, highest count first (ties by term), for owner and admin listings. */
+export function topSearchTerms(terms: unknown, limit = 5): PublishedSearchTermCount[] {
+  if (!Array.isArray(terms)) return [];
+  return terms
+    .filter((t): t is PublishedSearchTermCount => typeof t?.term === 'string' && typeof t?.count === 'number')
+    .map(({ term, count }) => ({ term, count }))
+    .sort((a, b) => b.count - a.count || a.term.localeCompare(b.term))
+    .slice(0, limit);
+}
+
 export const ModerationStatusSchema = z.enum(['active', 'reported', 'taken_down']);
 export type ModerationStatus = z.infer<typeof ModerationStatusSchema>;
 
@@ -483,6 +536,14 @@ export const PublishedArtifactSchema = z.object({
    *  non-discoverable link previews correctly in chat without entering a search index. */
   discoverable: z.boolean().prefault(false),
 
+  /** The owner's standing permission for their own API keys to republish, restore and comment on this page
+   *  without a browser confirmation. Honored only while the page is at the visibility it was granted at
+   *  (see isAgentUpdatePermissionLive): a visibility change pauses it with no write, and returning to that
+   *  visibility resumes it. A grant made below public is cleared by the page's first live share link, at
+   *  whatever visibility the page then has (shareLinks.ts). Only the owner grants; any manager may revoke.
+   *  Set only through the session-only `/api/v1/published-pages/{public_id}/agent-permission` route. */
+  agentUpdatePermission: AgentUpdatePermissionSchema.nullish(),
+
   /** Exact external origins permitted to embed this artifact (frame-ancestors
    *  grants). Publication-level; empty/absent means app host only. Uses the same
    *  normalizing/deduping EmbedOriginsSchema as the write path so the stored
@@ -513,6 +574,11 @@ export const PublishedArtifactSchema = z.object({
    *  `{storageKeyPrefix}versions/{sha256Index}.html`. */
   versions: z.array(ArtifactVersionMetaSchema).prefault([]),
   viewCount: z.int().nonnegative().prefault(0),
+  /** Visitor events an artifact reports through the wrapper (see /api/publish/event). Owner and crawlers excluded. */
+  saveImageCount: z.int().nonnegative().optional(),
+  searchCount: z.int().nonnegative().optional(),
+  /** Per-place search counts, normalized and capped at PUBLISHED_SEARCH_TERMS_CAP distinct terms. */
+  searchTerms: z.array(z.object({ term: z.string(), count: z.int().nonnegative() })).optional(),
 
   /** Concurrency lock for AI revise (set while a revision is in flight). */
   revisingAt: z.date().nullish(),

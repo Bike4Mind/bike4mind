@@ -2,6 +2,8 @@ import { z } from 'zod';
 import type { GrantPackageRefusalReason } from '../types/entities/GrantPackageTypes';
 import { sanitizeLandingPath } from '../utils/landingPath';
 
+export const MAX_INVITER_PENDING_CAP = 1000;
+
 const capSchema = z.number().int().min(1).nullable();
 
 export const grantPackageInputSchema = z.object({
@@ -14,6 +16,7 @@ export const grantPackageInputSchema = z.object({
   active: z.boolean().optional(),
   expiresAt: z.coerce.date().nullable().optional(),
   reason: z.string().trim().min(1).nullable().optional(),
+  inviterDefaultPendingCap: z.number().int().min(1).max(MAX_INVITER_PENDING_CAP).nullable().optional(),
   landingPath: z
     .string()
     .trim()
@@ -30,6 +33,15 @@ export const grantPackageInputSchema = z.object({
  */
 export const grantPackageCapsConflict = (caps: { totalCap?: number | null; dailyCap?: number | null }): boolean =>
   caps.totalCap != null && caps.dailyCap != null && caps.dailyCap > caps.totalCap;
+
+export const GRANT_PACKAGE_INVITER_CAP_NEEDS_DAILY_CAP_MESSAGE =
+  'inviterDefaultPendingCap: a package that can be assigned to inviters needs a dailyCap';
+
+/** Pass the values as they will be stored; an assignable package must bound total payout per day. */
+export const grantPackageInviterCapConflict = (pkg: {
+  inviterDefaultPendingCap?: number | null;
+  dailyCap?: number | null;
+}): boolean => pkg.inviterDefaultPendingCap != null && pkg.dailyCap == null;
 
 export const GRANT_PACKAGE_CAPS_CONFLICT_MESSAGE = 'dailyCap: must not exceed totalCap';
 

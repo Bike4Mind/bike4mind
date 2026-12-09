@@ -5,7 +5,9 @@ import { createMocks, type RequestMethod } from 'node-mocks-http';
 import { UnauthorizedError, ADMIN_AUDIT_CATALOGUE } from '@bike4mind/common';
 import { STATUS_STEP_UP_WINDOW_MS } from '@bike4mind/common/status';
 import {
+  OAuthClientModel,
   Organization,
+  SideAppAlertState,
   StatusComponent,
   StatusCronHeartbeat,
   StatusExternalTransition,
@@ -145,7 +147,6 @@ vi.mock('@bike4mind/server-utils/status/environment', () => {
         appHealthUrl: 'https://app.example.com/api/health',
         chatCompletionBaseUrl: null,
         wsGatewayHealthUrl: null,
-        external: null,
         mail: null,
         generationJobs: null,
         files: null,
@@ -155,6 +156,7 @@ vi.mock('@bike4mind/server-utils/status/environment', () => {
         latestIntegrationHealth: async () => null,
       }),
       publishers: () => h.publishers,
+      breakGlassSource: () => null,
       publishRuntime: async () => ({
         clock: () => new Date(Date.now() + (h.clockNow += h.clockStepMs)),
         publishers: h.publishers,
@@ -1814,6 +1816,85 @@ describe('the status page admin API', () => {
       for (const secret of ['docs/probe-token', 'docs.example.com/health', 'new-owner@example.com']) {
         expect(text).not.toContain(secret);
       }
+    });
+
+    it('links a connected app and shows its open alerts and the last check result in the detail', async () => {
+      await OAuthClientModel.deleteMany({});
+      await SideAppAlertState.deleteMany({});
+      await StatusProbeResult.deleteMany({});
+      const unknown = await call(productsRoute, 'POST', DELEGATE, {
+        body: productBody({ linkedClientId: 'b4m_acme_00000000' }),
+      });
+      expect(unknown).toMatchObject({ status: 400, body: { message: 'Unknown connected app: b4m_acme_00000000' } });
+
+      await OAuthClientModel.collection.insertOne({
+        clientId: 'b4m_acme_1234abcd',
+        clientSecretHash: 'x',
+        name: 'Acme',
+        redirectUris: ['https://docs.example.com/cb'],
+      });
+      const sites = [
+        {
+          key: 'main',
+          publicSlug: 'main',
+          name: 'Docs site',
+          url: 'https://docs.example.com',
+          order: 0,
+          probeKeys: ['acme.contract'],
+        },
+      ];
+      const created = await call(productsRoute, 'POST', DELEGATE, {
+        body: productBody({ linkedClientId: 'b4m_acme_1234abcd', sites }),
+      });
+      expect(created.status).toBe(201);
+      expect(created.body.product.linkedClientId).toBe('b4m_acme_1234abcd');
+
+      const at = new Date('2026-12-04T10:00:00Z');
+      await SideAppAlertState.create([
+        { scope: 'b4m_acme_1234abcd', rule: 'silent', open: true, openedAt: at },
+        { scope: 'b4m_acme_1234abcd', rule: 'failing', openedAt: at, resolvedAt: at },
+        { scope: 'b4m_other_00000000', rule: 'failing', open: true, openedAt: at },
+      ]);
+      await StatusProbeResult.create([
+        {
+          probeKey: 'acme.contract',
+          componentKey: 'x',
+          tier: 'detailed',
+          at,
+          scheduledAt: at,
+          outcome: 'ok',
+          expiresAt: at,
+        },
+        {
+          probeKey: 'acme.contract',
+          componentKey: 'x',
+          tier: 'detailed',
+          at: new Date(at.getTime() + 60_000),
+          scheduledAt: at,
+          outcome: 'fail',
+          statusCode: 503,
+          expiresAt: new Date(Date.now() + 86_400_000),
+        },
+      ]);
+
+      const detail = await call(productRoute, 'GET', SUPPORT, { query: keyQuery });
+      expect(detail.status).toBe(200);
+      expect(detail.body.openAlerts).toEqual([expect.objectContaining({ rule: 'silent' })]);
+      expect(detail.body.lastCheck.results).toEqual([
+        expect.objectContaining({
+          siteKey: 'main',
+          probeKey: 'acme.contract',
+          result: expect.objectContaining({ outcome: 'fail', statusCode: 503 }),
+        }),
+      ]);
+
+      const unlinked = await call(productRoute, 'PATCH', DELEGATE, {
+        query: keyQuery,
+        body: { version: 1, reason: 'The app was replaced', linkedClientId: '' },
+      });
+      expect(unlinked.status).toBe(200);
+      expect(unlinked.body.product.linkedClientId).toBeUndefined();
+      expect((await call(productRoute, 'GET', SUPPORT, { query: keyQuery })).body.openAlerts).toEqual([]);
     });
 
     it('keeps product writes from a support reader and reads from an org admin, and refuses API keys', async () => {

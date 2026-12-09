@@ -99,7 +99,7 @@ describe('statusTick cron', () => {
 
   it('grants the tick metric publishing, snapshot writes and only break-glass reads', () => {
     const tick = ACCESS.slice(ACCESS.indexOf('tick: ['));
-    expect(tick.match(/actions:/g)).toHaveLength(6);
+    expect(tick.match(/actions:/g)).toHaveLength(7);
     expect(tick).toMatch(/actions:\s*\['s3:PutObject', 's3:DeleteObject'\]/);
     expect(tick).toContain('/data/v1/*');
     expect(tick).toMatch(/actions:\s*\['cloudwatch:PutMetricData'\]/);

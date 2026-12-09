@@ -6,8 +6,11 @@ import type {
   DisplayState,
   IncidentKind,
   OverallImpact,
+  ProductHosting,
+  ProductMonitoring,
   StatusComponentDoc,
   StatusIncidentDoc,
+  StatusProductDoc,
 } from '@bike4mind/common/status';
 import { api } from '@client/app/contexts/ApiContext';
 
@@ -182,6 +185,15 @@ export type OpsCronFreshness = {
 
 export type OpsExternalTransition = { at: string; state: 'up' | 'down' | 'unknown' };
 
+export type OpsExternalNow = {
+  reading: 'up' | 'down' | 'unknown';
+  checkedAt: string | null;
+  since: string | null;
+  webAppState: 'operational' | 'degraded' | 'partial_outage' | 'major_outage' | 'unknown' | null;
+  disagrees: boolean;
+  error?: string;
+};
+
 export type StatusOpsSignals = {
   generatedAt: string;
   queues: OpsSection<OpsQueueSignal>;
@@ -190,6 +202,7 @@ export type StatusOpsSignals = {
   alarms: OpsSection<OpsAlarm> & { total: number | null };
   crons: OpsSection<OpsCronFreshness>;
   external: OpsSection<OpsExternalTransition>;
+  externalNow: OpsExternalNow;
 };
 
 /** Billed CloudWatch reads behind it, so it loads only while the view is open. */
@@ -214,6 +227,45 @@ export type DatabaseDriverCheck = {
   label: string;
   state: 'pass' | 'warn' | 'fail' | 'info';
   detail: string;
+};
+
+export type DatabaseAtlasState =
+  'not_configured' | 'pending' | 'ok' | 'access_denied' | 'rate_limited' | 'cluster_not_found' | 'unavailable';
+
+export type DatabaseAtlasMember = {
+  host: string;
+  role: 'primary' | 'secondary' | 'arbiter' | 'router' | 'config' | 'standalone' | 'other';
+  version: string | null;
+};
+
+export type DatabaseAtlasMetric = {
+  key: 'cpu' | 'connections' | 'queries' | 'memory';
+  label: string;
+  value: number | null;
+  units: string | null;
+  at: string | null;
+};
+
+export type DatabaseAtlasAlert = { id: string; eventType: string; metric: string | null; createdAt: string | null };
+
+export type DatabaseAtlasView = {
+  state: DatabaseAtlasState;
+  fetchedAt: string | null;
+  stale: boolean;
+  detail?: string;
+  cluster: {
+    name: string;
+    state: string | null;
+    paused: boolean;
+    version: string | null;
+    tier: string | null;
+    clusterType: string | null;
+  } | null;
+  members: DatabaseAtlasMember[];
+  metrics: DatabaseSection<DatabaseAtlasMetric[]>;
+  alerts: DatabaseSection<DatabaseAtlasAlert[]>;
+  backup: DatabaseSection<{ latestAt: string | null; status: string | null; type: string | null }>;
+  previewDatabases: DatabaseSection<string[]> | null;
 };
 
 export type StatusDatabaseView = {
@@ -253,6 +305,8 @@ export type StatusDatabaseView = {
     compressors: string[];
   } | null;
   checks: DatabaseDriverCheck[];
+  /** Absent from servers older than the Atlas adapter. */
+  atlas?: DatabaseAtlasView;
 };
 
 /** Runs live database commands, so it loads only while the view is open. */
@@ -262,6 +316,81 @@ export function useStatusDatabase(enabled: boolean) {
     queryFn: async () => (await api.get<StatusDatabaseView>(`${BASE}/database`)).data,
     enabled,
     refetchInterval: enabled ? 60_000 : false,
+  });
+}
+
+/** Egress is absent for a reader without status:manage: the server strips it. */
+export type StatusProduct = Serialized<StatusProductDoc> & { version: number };
+export type StatusProductRow = StatusProduct & { dependsOnSlugs: (string | null)[] };
+
+export type StatusProductAlert = { id: string; rule: string; openedAt: string; lastNotifiedAt: string | null };
+
+export type StatusProductProbeResult = {
+  siteKey: string;
+  probeKey: string;
+  result: {
+    at: string;
+    tier: string;
+    outcome: string;
+    latencyMs: number | null;
+    statusCode: number | null;
+    errorClass: string | null;
+    errorDetail: string | null;
+  } | null;
+};
+
+export type StatusProductDetail = {
+  product: StatusProduct;
+  dependsOn: { componentKey: string; slug: string | null }[];
+  openAlerts: StatusProductAlert[];
+  lastCheck: { tickFinishedAt: string | null; results: StatusProductProbeResult[] };
+};
+
+export type ProductSiteInput = {
+  key: string;
+  publicSlug: string;
+  name: string;
+  url: string;
+  order: number;
+  probeKeys?: string[];
+  retired?: boolean;
+};
+
+export type ProductFields = {
+  publicSlug: string;
+  name: string;
+  description?: string;
+  homepageUrl?: string;
+  order?: number;
+  hosting: ProductHosting;
+  monitoring: ProductMonitoring;
+  dependsOn?: string[];
+  sites?: ProductSiteInput[];
+  linkedClientId?: string;
+  contactEmail?: string;
+  internalNotes?: string;
+  acknowledgedWarnings?: string[];
+};
+
+export type ProductEgressInput = { checkUrl: string; allowedHosts: string[]; credentialRef?: string };
+
+export type ProductWriteResult = { product: StatusProduct };
+
+export function useStatusProducts(enabled: boolean) {
+  return useQuery({
+    queryKey: [...STATUS_PAGE_QUERY_KEY, 'products'],
+    queryFn: async () => (await api.get<{ products: StatusProductRow[] }>(`${BASE}/products`)).data,
+    enabled,
+    refetchInterval: enabled ? 60_000 : false,
+  });
+}
+
+export function useStatusProduct(key: string | null) {
+  return useQuery({
+    queryKey: [...STATUS_PAGE_QUERY_KEY, 'product', key],
+    queryFn: async () => (await api.get<StatusProductDetail>(`${BASE}/products/${key}`)).data,
+    enabled: !!key,
+    refetchInterval: key ? 60_000 : false,
   });
 }
 
@@ -324,6 +453,73 @@ export function useClearComponentOverride() {
       (await api.delete<ComponentWriteResult>(`${BASE}/components/${slug}/override`, { data: { version, reason } }))
         .data
   );
+}
+
+export function useCreateProduct() {
+  return useStatusMutation(
+    async (input: ProductFields & { key: string }) =>
+      (await api.post<ProductWriteResult>(`${BASE}/products`, input)).data
+  );
+}
+
+export function useEditProduct() {
+  return useStatusMutation(
+    async ({
+      key,
+      version,
+      reason,
+      fields,
+    }: {
+      key: string;
+      version: number;
+      reason: string;
+      fields: Partial<ProductFields>;
+    }) => (await api.patch<ProductWriteResult>(`${BASE}/products/${key}`, { version, reason, ...fields })).data
+  );
+}
+
+export function usePublishProduct() {
+  return useStatusMutation(
+    async ({ key, version }: { key: string; version: number }) =>
+      (await api.post<ProductWriteResult>(`${BASE}/products/${key}/publish`, { version })).data
+  );
+}
+
+export function useRetireProduct() {
+  return useStatusMutation(
+    async ({ key, version, reason }: { key: string; version: number; reason: string }) =>
+      (await api.delete<ProductWriteResult>(`${BASE}/products/${key}`, { data: { version, reason } })).data
+  );
+}
+
+/** Full admin only; the route also asks for a recent step-up. */
+export function useSetProductEgress() {
+  return useStatusMutation(
+    async ({
+      key,
+      version,
+      reason,
+      egress,
+    }: {
+      key: string;
+      version: number;
+      reason: string;
+      egress: ProductEgressInput;
+    }) => (await api.post<ProductWriteResult>(`${BASE}/products/${key}/egress`, { version, reason, ...egress })).data
+  );
+}
+
+export function useClearProductEgress() {
+  return useStatusMutation(
+    async ({ key, version, reason }: { key: string; version: number; reason: string }) =>
+      (await api.delete<ProductWriteResult>(`${BASE}/products/${key}/egress`, { data: { version, reason } })).data
+  );
+}
+
+/** True for the 400 a publish or edit answers while the product still needs egress from a full admin. */
+export function isEgressRequired(error: unknown): boolean {
+  if (!isAxiosError(error) || error.response?.status !== 400) return false;
+  return (error.response.data as { code?: unknown } | undefined)?.code === 'status_product_egress_required';
 }
 
 export function usePublishStatusNow() {

@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/voice",
-  "version": "0.11.18",
+  "version": "0.11.20",
   "publishConfig": {
     "access": "restricted"
   },
@@ -45,7 +45,7 @@
   },
   "devDependencies": {
     "tsdown": "^0.22.3",
-    "typescript": "^5.9.3",
+    "typescript": "^6.0.3",
     "vitest": "^4.1.12"
   }
 }

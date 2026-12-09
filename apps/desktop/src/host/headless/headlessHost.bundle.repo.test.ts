@@ -178,6 +178,7 @@ describePosix('the built b4m-host program', () => {
       'skills',
       'folderCreate',
       'history',
+      'backgroundControl',
     ]);
     expect(hello.account).toMatchObject({ userId: USER_ID });
     expect(await result(first.request('host/info'))).toMatchObject({ hostId: hello.hostId });
@@ -596,6 +597,21 @@ describePosix('the built b4m-host program', () => {
     expect(forged).toMatchObject({ error: { code: HOST_ERROR_CODES.invalidParams } });
     first.child.kill('SIGKILL');
     second.child.kill('SIGKILL');
+  }, 60_000);
+
+  it('serves the background process methods: an empty list, and refusals for what is not there', async () => {
+    const client = connect();
+    await initialize(client);
+    const sessionId = await newSession(client);
+    expect(await result(client.request('background/list', { sessionId }))).toEqual({ processes: [] });
+    expect(await client.request('background/read', { sessionId, processId: 'nope' })).toMatchObject({
+      error: { code: HOST_ERROR_CODES.processNotFound, data: { sessionId, processId: 'nope' } },
+    });
+    expect(await result(client.request('background/moveToBackground', { sessionId, callId: 'none' }))).toEqual({
+      ok: false,
+      message: 'That command is no longer running.',
+    });
+    client.child.kill('SIGKILL');
   }, 60_000);
 
   it('indexes an opted-in session, tells every client, and forgets it on opt-out and clear', async () => {

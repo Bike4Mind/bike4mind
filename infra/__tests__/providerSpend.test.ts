@@ -186,13 +186,14 @@ describe('provider-reported spend alarms', () => {
     });
   });
 
-  it('warns on any poller Lambda error in the hour', async () => {
+  it('warns when the poller Lambda errors in 2 consecutive hours, and posts when it recovers', async () => {
     await load();
     expect(resources.alarm).toHaveBeenCalledWith('providerUsagePollErrors', {
       name: 'test-app-production-provider-usage-poll-errors',
       alarmDescription: expect.any(String),
       comparisonOperator: 'GreaterThanOrEqualToThreshold',
-      evaluationPeriods: 1,
+      evaluationPeriods: 2,
+      datapointsToAlarm: 2,
       metricName: 'Errors',
       namespace: 'AWS/Lambda',
       period: 3600,
@@ -201,6 +202,7 @@ describe('provider-reported spend alarms', () => {
       treatMissingData: 'notBreaching',
       dimensions: { FunctionName: 'poller-function' },
       alarmActions: ['alarm-topic'],
+      okActions: ['alarm-topic'],
       tags: { Application: 'LLMSpend', Severity: 'Medium' },
     });
   });

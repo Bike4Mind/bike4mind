@@ -38,6 +38,7 @@ afterEach(async () => {
 
 function recordingSink() {
   const statuses: ChatSessionStatusEvent[] = [];
+  const changed: string[] = [];
   const events: HostEventSink = {
     streamEvent: vi.fn(),
     sessionSummary: vi.fn(),
@@ -45,12 +46,16 @@ function recordingSink() {
     queueChanged: vi.fn(),
     taskDecisions: vi.fn(),
     loopChanged: vi.fn(),
+    backgroundChanged: sessionId => changed.push(sessionId),
   };
-  return { events, statuses };
+  return { events, statuses, changed };
 }
 
 async function headlessRuntime(
-  pullRequests?: { forget: (sessionId: string) => Promise<void> },
+  pullRequests?: {
+    forget: (sessionId: string) => Promise<void>;
+    bindingOf?: (sessionId: string) => Promise<null>;
+  },
   withAttachments = false,
   /** Another run's directory, to start a host where a previous one stopped. */
   existingDirectory?: string
@@ -64,7 +69,7 @@ async function headlessRuntime(
     platform: process.platform,
   };
   const logger = { debug: vi.fn(), warn: vi.fn() };
-  const { events, statuses } = recordingSink();
+  const { events, statuses, changed } = recordingSink();
   const attachments = withAttachments ? new AttachmentStore(join(dataDirectory, 'attachments'), logger) : undefined;
   const runtime = new HostRuntime({
     environment,
@@ -76,6 +81,7 @@ async function headlessRuntime(
       ...(pullRequests && {
         pullRequests: () => ({
           bindForAgent: vi.fn(),
+          bindingOf: pullRequests.bindingOf ?? vi.fn().mockResolvedValue(null),
           dismiss: vi.fn(),
           forget: pullRequests.forget,
         }),
@@ -84,7 +90,7 @@ async function headlessRuntime(
     },
   });
   runtimes.push(runtime);
-  return { runtime, dataDirectory, statuses, attachments };
+  return { runtime, dataDirectory, statuses, attachments, changed };
 }
 
 describe('HostRuntime without Electron', () => {
@@ -220,6 +226,29 @@ describe('HostRuntime without Electron', () => {
     await runtime.deleteSession(session.id, false);
 
     expect(forget).toHaveBeenCalledWith(session.id);
+  });
+
+  it("reads an archived agent's pull request from the monitor when telling its parent", async () => {
+    const bindingOf = vi.fn(async (_sessionId: string) => ({
+      url: 'https://github.com/o/r/pull/7',
+      lastState: 'OPEN',
+      role: 'author',
+    }));
+    const { runtime } = await headlessRuntime({
+      forget: async () => undefined,
+      bindingOf: bindingOf as unknown as (sessionId: string) => Promise<null>,
+    });
+    const parent = await runtime.store.create();
+    const child = await runtime.store.create(undefined, {
+      origin: { parentSessionId: parent.id, depth: 1, seedPrompt: 'task' },
+      workerSelection: { role: 'implementation', effectiveModel: 'test-model', source: 'override', rootRunId: 'run' },
+    });
+
+    await runtime.setSessionArchived(child.id, true);
+
+    expect(bindingOf).toHaveBeenCalledWith(child.id);
+    const messages = (await runtime.store.get(parent.id))?.messages ?? [];
+    expect(messages.some(message => message.content.includes('https://github.com/o/r/pull/7'))).toBe(true);
   });
 
   it('deletes a session when no pull request monitor is wired', async () => {
@@ -434,6 +463,48 @@ describe('HostRuntime background processes without Electron', () => {
       ok: false,
       reason: 'notFound',
     });
+  });
+});
+
+describe('HostRuntime background wiring without Electron', () => {
+  it('reads output per session, with and without a cursor, and never across sessions', async () => {
+    const { runtime, dataDirectory } = await headlessRuntime();
+    const session = await runtime.createSession();
+    const started = await runtime.background.start({
+      sessionId: session.id,
+      command: 'echo hello-bg; sleep 30',
+      cwd: dataDirectory,
+      roots: [dataDirectory],
+      protectedPaths: [],
+    });
+    await vi.waitFor(() => expect(runtime.readBackgroundOutput(session.id, started.id)?.text).toContain('hello-bg'));
+
+    const tail = runtime.readBackgroundOutput(session.id, started.id);
+    const fromStart = runtime.readBackgroundOutput(session.id, started.id, 0);
+    const fromEnd = runtime.readBackgroundOutput(session.id, started.id, tail?.cursor);
+
+    expect(fromStart?.text).toContain('hello-bg');
+    expect(fromEnd?.text).toBe('');
+    expect(runtime.readBackgroundOutput('another-session', started.id)).toBeNull();
+    expect(runtime.readBackgroundOutput('another-session', started.id, 0)).toBeNull();
+    await runtime.stopBackgroundProcess(session.id, started.id);
+  });
+
+  it('fires the backgroundChanged sink for the owning session when a process starts and when it finishes', async () => {
+    const { runtime, dataDirectory, changed } = await headlessRuntime();
+    const session = await runtime.createSession();
+    const started = await runtime.background.start({
+      sessionId: session.id,
+      command: 'sleep 30',
+      cwd: dataDirectory,
+      roots: [dataDirectory],
+      protectedPaths: [],
+    });
+    expect(changed).toEqual([session.id]);
+
+    await runtime.stopBackgroundProcess(session.id, started.id);
+
+    expect(changed).toEqual([session.id, session.id]);
   });
 });
 

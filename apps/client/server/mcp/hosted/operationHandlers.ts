@@ -1,0 +1,61 @@
+import type { OperationName } from '@bike4mind/mcp-server';
+
+/** A route's default export, typed loosely: next-connect routers take express types the dispatcher only shims. */
+export type RouteModule = {
+  default: (req: never, res: never) => unknown;
+  /** Next's PageConfig; each route declares its own literal shape, so it is read structurally. */
+  config?: { api?: Record<string, unknown> };
+};
+export type RouteLoader = () => Promise<RouteModule>;
+
+// Next's default bodyParser.sizeLimit.
+const DEFAULT_BODY_LIMIT = '1mb';
+const UNITS: Record<string, number> = { b: 1, kb: 1024, mb: 1024 ** 2, gb: 1024 ** 3 };
+
+/**
+ * The body limit Next would enforce for a route, in bytes, read from its `config.api.bodyParser.sizeLimit` with
+ * the same 1024-based units; undefined when the route turns body parsing off.
+ */
+export function routeBodyLimit(route: Pick<RouteModule, 'config'>): number | undefined {
+  const parser = route.config?.api?.bodyParser;
+  if (parser === false) return undefined;
+  const sizeLimit = parser && typeof parser === 'object' ? (parser as { sizeLimit?: unknown }).sizeLimit : undefined;
+  const limit = typeof sizeLimit === 'number' || typeof sizeLimit === 'string' ? sizeLimit : DEFAULT_BODY_LIMIT;
+  if (typeof limit === 'number') return limit;
+  const match = /^\s*(\d+(?:\.\d+)?)\s*(b|kb|mb|gb)?\s*$/i.exec(limit);
+  if (!match) throw new Error(`Unparseable bodyParser.sizeLimit: ${limit}`);
+  return Math.floor(Number(match[1]) * UNITS[(match[2] ?? 'b').toLowerCase()]);
+}
+
+/**
+ * The route module each MCP operation dispatches to in-process. Keyed by the OPERATIONS map in
+ * b4m-core/mcp-server/src/transport/operations.ts; `satisfies` fails the build when an operation is added there
+ * without an entry here, and operationHandlers.test.ts pins each import to the file OPERATIONS[op].path names.
+ * `null` marks an operation whose route has not landed (PENDING_ROUTES in mcpOperationScopeGateLedger.ts).
+ */
+export const OPERATION_HANDLERS = {
+  listWhatsNew: () => import('@pages/api/v1/whats-new'),
+  listModels: () => import('@pages/api/v1/models'),
+  getMe: () => import('@pages/api/v1/me'),
+  getCreditBalance: () => import('@pages/api/v1/credits'),
+  publishArtifact: () => import('@pages/api/v1/artifacts/[id]/publish'),
+  republishArtifact: () => import('@pages/api/v1/artifacts/[id]/republish'),
+  listPublishedPages: () => import('@pages/api/v1/published-pages/index'),
+  listPublishedPageCommentInbox: () => import('@pages/api/v1/published-pages/comments'),
+  createPublishedPageUpload: () => import('@pages/api/v1/published-pages/uploads/index'),
+  finalizePublishedPage: () => import('@pages/api/v1/published-pages/uploads/[draft_id]/finalize'),
+  getPublishedPage: () => import('@pages/api/v1/published-pages/[public_id]/index'),
+  updatePublishedPage: () => import('@pages/api/v1/published-pages/[public_id]/index'),
+  deletePublishedPage: () => import('@pages/api/v1/published-pages/[public_id]/index'),
+  restorePublishedPageVersion: () => import('@pages/api/v1/published-pages/[public_id]/restore'),
+  listPublishedPageShareLinks: () => import('@pages/api/v1/published-pages/[public_id]/share-links/index'),
+  createPublishedPageShareLink: () => import('@pages/api/v1/published-pages/[public_id]/share-links/index'),
+  revokePublishedPageShareLink: () => import('@pages/api/v1/published-pages/[public_id]/share-links/[link_id]'),
+  listPublishedPageComments: () => import('@pages/api/v1/published-pages/[public_id]/comments/index'),
+  createPublishedPageComment: () => import('@pages/api/v1/published-pages/[public_id]/comments/index'),
+  updatePublishedPageComment: () => import('@pages/api/v1/published-pages/[public_id]/comments/[comment_id]'),
+  deletePublishedPageComment: () => import('@pages/api/v1/published-pages/[public_id]/comments/[comment_id]'),
+  downloadPublishedPageFile: () => import('@pages/api/v1/published-pages/[public_id]/files/download'),
+  getMcpConfirmation: () => import('@pages/api/v1/mcp-confirmations/[id]/index'),
+  withdrawMcpConfirmation: () => import('@pages/api/v1/mcp-confirmations/[id]/index'),
+} as const satisfies Record<OperationName, RouteLoader | null>;

@@ -119,6 +119,8 @@ export interface ShellCommand {
   deletes?: true;
   /** For a deleting part: the paths it names and the folder it runs in, so a delete is placed on its own. */
   deletedPlaces?: string[];
+  /** This part only reads, by the same test as `ShellScan.readOnly`, which holds when every part does and nothing else writes. */
+  readOnly?: true;
 }
 
 export interface ShellScan {
@@ -9402,8 +9404,9 @@ export async function scanShell(
         !onlyReads(tokens)
       ) {
         readOnly = false;
-      } else if (part && (onlyReads(tokens, false) || (await gitReportOnlyReads(tokens)))) {
-        part.reads = true;
+      } else {
+        entry.readOnly = true;
+        if (part && (onlyReads(tokens, false) || (await gitReportOnlyReads(tokens)))) part.reads = true;
       }
       // Only a file the call reads counts: not the file a copy writes, and in inline code only a string naming one,
       // so `process.env.X` is no file.

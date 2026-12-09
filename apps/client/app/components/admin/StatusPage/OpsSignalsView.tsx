@@ -6,6 +6,7 @@ import {
   type OpsBreaker,
   type OpsCronFreshness,
   type OpsEcsService,
+  type OpsExternalNow,
   type OpsExternalTransition,
   type OpsQueueSignal,
   type OpsSection,
@@ -52,6 +53,12 @@ const EXTERNAL_CHIPS: Record<OpsExternalTransition['state'], { tone: AdminStatus
   up: { tone: 'good', label: 'Up' },
   down: { tone: 'bad', label: 'Down' },
   unknown: { tone: 'neutral', label: 'Unknown' },
+};
+
+const EXTERNAL_NOW_LABELS: Record<OpsExternalNow['reading'], string> = {
+  up: 'Up',
+  down: 'Down',
+  unknown: 'Not reporting',
 };
 
 const Time = ({ iso, now }: { iso: string | null; now: number }) => {
@@ -330,7 +337,18 @@ export function OpsSignalsView() {
         <StatTile label="Alarms firing" value={value(known(data?.alarms, data?.alarms.items.length))} />
         <StatTile label="Breakers not closed" value={value(openBreakers)} />
         <StatTile label="Scheduled jobs behind" value={value(unhealthyCrons)} />
+        <StatTile
+          label="External check"
+          value={data && !data.externalNow.error ? EXTERNAL_NOW_LABELS[data.externalNow.reading] : <Dash />}
+        />
       </StatStrip>
+      {data?.externalNow.disagrees && (
+        <Alert color="warning" variant="soft" data-testid="status-ops-external-disagrees">
+          External check disagrees: the off-app check reads {EXTERNAL_NOW_LABELS[data.externalNow.reading]} while the
+          web app probes as {data.externalNow.webAppState?.replace('_', ' ')}. Only admins see this; the public page is
+          unchanged.
+        </Alert>
+      )}
       <SignalTable
         title="Alarms firing"
         testId="status-ops-alarms"

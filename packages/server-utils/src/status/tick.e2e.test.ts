@@ -1,11 +1,17 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import mongoose from 'mongoose';
-import { MAX_INCIDENT_UPDATES, parsePublicFile, type PublicFileKind } from '@bike4mind/common/status';
+import {
+  MAX_INCIDENT_UPDATES,
+  parsePublicFile,
+  STATUS_SCHEMA_VERSION,
+  type PublicFileKind,
+} from '@bike4mind/common/status';
 import {
   StatusBreakGlassQuarantine,
   StatusComponent,
   StatusComponentInterval,
   StatusDailyRollup,
+  StatusExternalTransition,
   StatusIncident,
   StatusOverride,
   StatusProbeResult,
@@ -27,8 +33,16 @@ import type { StatusMetricDatum, StatusMetricSink } from './metrics';
 import { createMongoPublisher } from './publish/mongoPublisher';
 import { createS3Publisher } from './publish/s3Publisher';
 import { createMongoSyncState } from './publish/s3SyncState';
-import { PublishDeadlineError, type PublishBatch, type PublishContext, type StatusPublisher } from './publish/types';
+import {
+  isFeedKind,
+  PublishDeadlineError,
+  type PublishBatch,
+  type PublishContext,
+  type StatusPublisher,
+} from './publish/types';
 import type { CollectedStatusDefinitions, ProbeResult, StatusComponentDefinition, StatusProbe } from './registry';
+import { externalReachabilityProbe } from './probes/externalInput';
+import { APP_HEALTH_PROBE_KEY } from './hysteresis';
 import { needsFullRun } from './snapshot';
 import { runStatusTick, type TickDeps, type TickInput } from './tick';
 
@@ -124,7 +138,6 @@ const probeEnvironment = (): ReturnType<StatusEnvironment['probes']> => ({
   appHealthUrl: null,
   chatCompletionBaseUrl: null,
   wsGatewayHealthUrl: null,
-  external: null,
   mail: null,
   generationJobs: null,
   files: null,
@@ -277,6 +290,7 @@ beforeEach(async () => {
     StatusComponent.deleteMany({}),
     StatusComponentInterval.deleteMany({}),
     StatusDailyRollup.deleteMany({}),
+    StatusExternalTransition.deleteMany({}),
     StatusIncident.deleteMany({}),
     StatusOverride.deleteMany({}),
     StatusProbeResult.deleteMany({}),
@@ -348,6 +362,8 @@ describe('publishing', () => {
     const readBeforeTheOtherWrite = () =>
       vi.spyOn(StatusSnapshot, 'find').mockReturnValueOnce({ select: () => ({ lean: async () => [] }) } as never);
     const storedSeqs = async () => (await StatusSnapshot.find().select('seq').lean()).map(doc => doc.seq);
+    // The Mongo store leaves the feeds out: the app route builds them from the stored files.
+    const storedFiles = (batch: PublishBatch) => batch.files.filter(file => !isFeedKind(file.kind));
 
     it('keeps the higher sequence when the lower one inserted first', async () => {
       const batch = await firstBatch();
@@ -357,8 +373,8 @@ describe('publishing', () => {
       const outcome = await createMongoPublisher().publish(batch, contextFor(2));
       read.mockRestore();
 
-      expect(outcome).toMatchObject({ written: batch.files.length, skipped: 0 });
-      expect(await storedSeqs()).toEqual(batch.files.map(() => 2));
+      expect(outcome).toMatchObject({ written: storedFiles(batch).length, skipped: 0 });
+      expect(await storedSeqs()).toEqual(storedFiles(batch).map(() => 2));
     });
 
     it('leaves the higher sequence in place when the lower one arrives late', async () => {
@@ -369,8 +385,8 @@ describe('publishing', () => {
       const outcome = await createMongoPublisher().publish(batch, contextFor(1));
       read.mockRestore();
 
-      expect(outcome).toMatchObject({ written: 0, skipped: batch.files.length });
-      expect(await storedSeqs()).toEqual(batch.files.map(() => 2));
+      expect(outcome).toMatchObject({ written: 0, skipped: storedFiles(batch).length });
+      expect(await storedSeqs()).toEqual(storedFiles(batch).map(() => 2));
     });
 
     it('settles on the higher sequence when two first writes run at once', async () => {
@@ -385,7 +401,7 @@ describe('publishing', () => {
         await StatusSnapshot.collection.dropIndex('key_1');
       }
 
-      expect(await storedSeqs()).toEqual(batch.files.map(() => 2));
+      expect(await storedSeqs()).toEqual(storedFiles(batch).map(() => 2));
     });
 
     it('stops before writing once its deadline has passed', async () => {
@@ -824,6 +840,8 @@ describe('publish cadence', () => {
       'incidents/abcdefghij.json',
       'archive/2026.json',
       'incidents.json',
+      'feed.atom',
+      'feed.rss',
       'uptime.json',
       'summary.json',
       'status.json',
@@ -843,7 +861,14 @@ describe('publish cadence', () => {
     await run({}, publishDeps);
 
     expect(keysOf(batches[1])).toEqual(['summary.json', 'status.json']);
-    expect(keysOf(batches[2])).toEqual(['incidents.json', 'uptime.json', 'summary.json', 'status.json']);
+    expect(keysOf(batches[2])).toEqual([
+      'incidents.json',
+      'feed.atom',
+      'feed.rss',
+      'uptime.json',
+      'summary.json',
+      'status.json',
+    ]);
     expect((await storedFile('incidents.json'))?.generatedAt).toBe(iso(now));
     expect((await storedFile('incidents.json'))?.incidents).toHaveLength(1);
   });
@@ -910,7 +935,14 @@ describe('publish cadence', () => {
     });
 
     expect(result).toEqual({ published: true });
-    expect(keysOf(batches[0])).toEqual(['incidents.json', 'uptime.json', 'summary.json', 'status.json']);
+    expect(keysOf(batches[0])).toEqual([
+      'incidents.json',
+      'feed.atom',
+      'feed.rss',
+      'uptime.json',
+      'summary.json',
+      'status.json',
+    ]);
   });
 });
 
@@ -2460,5 +2492,128 @@ describe('ecosystem rows', () => {
       }
       expect(staged).toBe(0);
     });
+  });
+});
+
+describe('external check ingest', () => {
+  const downFile = (since: Date) => ({
+    schemaVersion: STATUS_SCHEMA_VERSION,
+    seq: 1,
+    state: 'down',
+    since: since.toISOString(),
+    checkedAt: new Date(now.getTime() - 30_000).toISOString(),
+  });
+  const externalCatalog: CollectedStatusDefinitions = {
+    components: [
+      definition('web-app', { externallyMonitored: true, probeKeys: ['web-app.check', externalReachabilityProbe.key] }),
+    ],
+    probes: [probeFor('web-app'), externalReachabilityProbe],
+    rejected: [],
+  };
+  const ageMetrics = (emitted: StatusMetricDatum[]) => emitted.filter(d => d.name === 'ExternalCheckAgeSeconds');
+
+  it('records the reading, emits the file age and shows the reading to admins', async () => {
+    const { emitted, sink } = metricSink();
+    await run({}, { environment: environment({ readExternal: async () => downFile(T0) }), metrics: sink });
+
+    expect(ageMetrics(emitted)).toEqual([{ name: 'ExternalCheckAgeSeconds', value: 30 }]);
+    expect(await StatusExternalTransition.find({}).lean()).toMatchObject([{ state: 'down', at: T0 }]);
+    expect((await runState())?.externalReading).toMatchObject({ state: 'down', seq: 1 });
+  });
+
+  it('reports a missing file as a stale age so the alarm fires before the watcher ever writes', async () => {
+    const { emitted, sink } = metricSink();
+    await run({}, { environment: environment({ readExternal: async () => null }), metrics: sink });
+    expect(ageMetrics(emitted)).toEqual([{ name: 'ExternalCheckAgeSeconds', value: 86_400 }]);
+    expect(await StatusExternalTransition.countDocuments()).toBe(0);
+  });
+
+  it('reports a failed read to admins, records nothing and reports a stale age', async () => {
+    const { emitted, sink } = metricSink();
+    const readExternal = async () => {
+      throw new Error('denied');
+    };
+    await run({}, { environment: environment({ readExternal }), metrics: sink });
+
+    expect(ageMetrics(emitted)).toEqual([{ name: 'ExternalCheckAgeSeconds', value: 86_400 }]);
+    expect(await StatusExternalTransition.countDocuments()).toBe(0);
+    expect((await runState())?.probeWarnings).toContain('external_read_failed:Error');
+  });
+
+  it('ignores a file from another schema version and does nothing where no watcher runs', async () => {
+    const readExternal = async () => ({ ...downFile(T0), schemaVersion: STATUS_SCHEMA_VERSION + 1 });
+    const mismatch = metricSink();
+    await run({}, { environment: environment({ readExternal }), metrics: mismatch.sink });
+    expect((await runState())?.probeWarnings).toContain('external_schema_mismatch');
+    expect(ageMetrics(mismatch.emitted)).toEqual([{ name: 'ExternalCheckAgeSeconds', value: 86_400 }]);
+    expect(await StatusExternalTransition.countDocuments()).toBe(0);
+
+    await StatusRunState.deleteMany({});
+    const { emitted, sink } = metricSink();
+    await run({}, { metrics: sink });
+    expect(ageMetrics(emitted)).toEqual([]);
+    expect((await runState())?.externalReading).toBeUndefined();
+  });
+
+  it('leaves public state unchanged when only the external check says down', async () => {
+    const publicFiles = async (external: boolean) => {
+      await mongoose.connection.dropDatabase();
+      now = T0;
+      const { batches, publisher } = recordingPublisher();
+      const readExternal = async () => (external ? downFile(new Date(T0.getTime() + 60_000)) : null);
+      for (let tick = 0; tick < 12; tick += 1) {
+        await run(
+          {},
+          {
+            catalog: externalCatalog,
+            environment: environment({ readExternal }),
+            publishers: [createMongoPublisher(), publisher],
+          }
+        );
+        advance(60_000);
+      }
+      const latest = (key: string) =>
+        batches
+          .flatMap(batch => batch.files)
+          .filter(file => file.key === key)
+          .at(-1);
+      return { files: ['summary.json', 'status.json', 'uptime.json'].map(latest), batches: batches.length };
+    };
+
+    const withoutExternal = await publicFiles(false);
+    const withExternalDown = await publicFiles(true);
+    expect(await StatusExternalTransition.countDocuments({ state: 'down' })).toBe(1);
+    expect(withoutExternal.files.every(file => file !== undefined)).toBe(true);
+    expect(withExternalDown).toEqual(withoutExternal);
+  });
+
+  it('flips app.health on its first failure while the external check says down', async () => {
+    const appHealthCatalog: CollectedStatusDefinitions = {
+      components: [
+        definition('web-app', {
+          externallyMonitored: true,
+          probeKeys: [APP_HEALTH_PROBE_KEY, externalReachabilityProbe.key],
+        }),
+      ],
+      probes: [
+        { ...probeFor('web-app', { fail: 3, recover: 5 }), key: APP_HEALTH_PROBE_KEY },
+        externalReachabilityProbe,
+      ],
+      rejected: [],
+    };
+    const afterOneFailure = async (external: boolean) => {
+      await mongoose.connection.dropDatabase();
+      now = T0;
+      outcomes['web-app'] = 'fail';
+      const readExternal = async () => (external ? downFile(T0) : null);
+      await run({}, { catalog: appHealthCatalog, environment: environment({ readExternal }) });
+      const probe = await StatusProbeState.findOne({ probeKey: APP_HEALTH_PROBE_KEY }).lean();
+      return { probeState: probe?.state, indicator: (await storedFile('status.json'))?.status.indicator };
+    };
+
+    expect(await afterOneFailure(false)).toEqual({ probeState: 'operational', indicator: 'none' });
+    const withExternalDown = await afterOneFailure(true);
+    expect(withExternalDown.probeState).toBe('major_outage');
+    expect(withExternalDown.indicator).not.toBe('none');
   });
 });

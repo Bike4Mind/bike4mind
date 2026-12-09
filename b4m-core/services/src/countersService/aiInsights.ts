@@ -1,7 +1,8 @@
 import { Logger } from '@bike4mind/observability';
-import OpenAI from 'openai';
 import { KpiMetrics } from './types';
-import { ChatModels } from '@bike4mind/common';
+import { completeActivityInsights, type ActivityInsightsCompletionContext } from './activityInsightsCompletion';
+import { isPlatformCompletionAccountingError } from '../billing/platformCompletionMeter';
+import { ChatModels, ModelBackend } from '@bike4mind/common';
 
 export interface InsightsData {
   logs: Array<{
@@ -15,11 +16,10 @@ export interface InsightsData {
 export async function generateAIInsights(
   data: InsightsData,
   apiKey: string,
-  isWeeklyReport: boolean = false
+  isWeeklyReport: boolean = false,
+  context?: ActivityInsightsCompletionContext
 ): Promise<string | null> {
   try {
-    const openai = new OpenAI({ apiKey });
-
     const systemPrompt = `You are an analytics expert. Analyze this usage data and provide ${isWeeklyReport ? 'exactly two key highlights, two concerns, and two focus areas for next week' : 'exactly two key highlights and two concerns'}, considering:
         1. Focus on metrics that directly impact user engagement and business growth
         2. Distinguish between vanity metrics and actionable insights
@@ -61,32 +61,17 @@ export async function generateAIInsights(
           )
           .join('\n')}`;
 
-    const response = await openai.chat.completions.create({
-      // A reasoning model: no temperature, and the token cap covers its reasoning as well as the reply.
-      model: ChatModels.GPT6_LUNA,
-      messages: [
-        { role: 'system', content: systemPrompt },
-        { role: 'user', content: userPrompt },
-      ],
-      reasoning_effort: 'low',
-      max_completion_tokens: 2000,
-      stream: false,
-      store: false,
-    });
-
-    const content = response.choices[0]?.message?.content || null;
-    if (!content || response.choices[0]?.finish_reason === 'length') {
-      Logger.globalInstance.warn('AI insights returned no usable content', {
-        model: ChatModels.GPT6_LUNA,
-        finishReason: response.choices[0]?.finish_reason,
-      });
-    }
-    if (content) {
-      // Return the raw content without any formatting
-      return content;
-    }
-    return null;
+    return await completeActivityInsights(
+      systemPrompt,
+      userPrompt,
+      apiKey,
+      ModelBackend.OpenAI,
+      ChatModels.GPT6_LUNA,
+      context,
+      true
+    );
   } catch (error) {
+    if (isPlatformCompletionAccountingError(error)) throw error;
     Logger.globalInstance.error('Error generating AI insights:', error);
     return null;
   }

@@ -29,6 +29,7 @@ export const HEADLESS_HOST_CAPABILITIES = [
   'skills',
   'folderCreate',
   'history',
+  'backgroundControl',
 ] as const satisfies readonly HostCapability[];
 
 export type HeadlessHostOptions = {

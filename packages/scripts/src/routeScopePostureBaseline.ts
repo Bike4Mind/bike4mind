@@ -296,6 +296,11 @@ export const ROUTE_SCOPE_BASELINE: ScopeBaseline = {
     '/api/work-items/ready',
   ],
   legacySeed: new Set(LEGACY_SEED.split(/\s+/).filter(Boolean)),
-  reviewedUnscoped: {},
-  unclassified: {},
+  reviewedUnscoped: {
+    '/api/publish/event':
+      'Anonymous by design: optionalJwtAuth reads a Bearer JWT only to leave the owner out, and never an API key.',
+  },
+  unclassified: {
+    '/api/mcp': 'several baseApi routers in one file; scopes are read as their union',
+  },
 };

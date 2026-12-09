@@ -506,6 +506,7 @@ apps/client/pages/api/mcp/delete-attachment.ts
 apps/client/pages/api/mcp/download-attachment.ts
 apps/client/pages/api/mcp/functions.ts  # deliberately accepts functions:invoke API keys: an MCP server (JSON-RPC over streamable HTTP) for the key owner's own live functions, not a REST operation, so kept out of the public OpenAPI; session callers refused in the handler, rate limited
 apps/client/pages/api/mcp/tools.ts  # deliberately accepts API keys: the CLI's MCP server reads the tool manifest with its configured key; read-only, filtered per caller to the scopes and entitlements it holds
+apps/client/pages/api/mcp/index.ts  # deliberately accepts MCP API keys only: the hosted MCP server (JSON-RPC over streamable HTTP), not a REST operation, so kept out of the public OpenAPI; each tool call runs its /api/v1 route in-process under that route's own scope gate; sessions and other keys refused before auth, rate limited
 apps/client/pages/api/mcp/github/repositories.ts
 apps/client/pages/api/mcp/github/status.ts
 apps/client/pages/api/mementos/[id]/delete.ts
@@ -611,11 +612,13 @@ apps/client/pages/api/publish/artifact/upload-url.ts
 apps/client/pages/api/publish/artifacts/[id].ts
 apps/client/pages/api/publish/artifacts/[id]/report.ts
 apps/client/pages/api/publish/artifacts/index.ts
+apps/client/pages/api/publish/event.ts  # deliberately auth: false for anonymous page visitors; optionalJwtAuth reads a Bearer JWT only, never an API key
 apps/client/pages/api/publish/fabfile.ts
 apps/client/pages/api/publish/gate/owner.ts
 apps/client/pages/api/publish/gate/passphrase.ts
 apps/client/pages/api/publish/reply.ts
 apps/client/pages/api/publish/serve/[...path].ts
+apps/client/pages/api/publish/sitemap.ts  # deliberately unauthenticated (auth: false): the crawler sitemap of search-listed published pages; reads only pages their owners opted into search, CDN-cached
 apps/client/pages/api/publish/tags.ts
 apps/client/pages/api/publish/view.ts
 apps/client/pages/api/publish/widget.ts

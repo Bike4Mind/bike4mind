@@ -128,6 +128,7 @@ export const CLIENT_SURFACE_LABELS: Readonly<Record<ClientSurface, string>> = {
   web: 'Web',
   desktop: 'Desktop',
   cli: 'CLI',
+  mcp: 'MCP',
   api: 'API',
 };
 
@@ -158,6 +159,10 @@ export const ADMIN_PERMISSION_LABELS: Record<AdminPermissionId, { label: string;
     description: 'View the Dashboard, Revenue and Credits tabs, including payer and subscriber names and emails.',
   },
   'status:manage': { label: 'Manage status page', description: 'Publish and update status page incidents.' },
+  'orgs:manage': {
+    label: 'Manage organizations',
+    description: 'Create organizations, manage their membership and administer Spaces.',
+  },
   'credits:self_grant': {
     label: 'Self-grant credits',
     description: 'Add credits to their own account without a second admin approving. Super Admins hold it.',

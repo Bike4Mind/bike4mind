@@ -6,6 +6,7 @@ import { ChatModels } from '@bike4mind/common';
 import type {
   BackgroundProcessInfo,
   ChatApprovalAnswer,
+  ChatMoveToBackgroundResult,
   ChatSessionMode,
   CreateCodeSessionRequest,
   CreateCodeSessionResult,
@@ -118,6 +119,9 @@ export type HostRuntimeOptions = {
   collaborators?: HostCollaborators;
   hooks?: HostHooks;
 };
+
+/** How much of a background process's output one read returns when the client names no cursor. */
+const BACKGROUND_READ_CHARS = 20_000;
 
 export type StopBackgroundResult = { ok: true; process: BackgroundProcessInfo } | { ok: false; reason: 'notFound' };
 
@@ -273,16 +277,18 @@ export class HostRuntime {
         events.streamEvent(this.eventLog.append({ type: 'background-output', sessionId, processId, stream, text })),
       status: (sessionId, process) => {
         events.streamEvent(this.eventLog.append({ type: 'background-status', sessionId, process }));
+        events.backgroundChanged?.(sessionId);
         // Only ever fires from start/finish, after `background` has been assigned.
         backgroundJobs.update(sessionId, this.background.wakingJobs(sessionId), process.status);
       },
       // Only ever fires once a process has run, long after the service below exists.
       exited: (sessionId, processId) => this.service.backgroundExited(sessionId, processId),
+      changed: sessionId => events.backgroundChanged?.(sessionId),
     });
     this.foreground = new ForegroundCommandRegistry();
 
     const agentPullRequests: ChatServiceDeps['pullRequests'] = pullRequests && {
-      bindForAgent: (sessionId, target) => pullRequests().bindForAgent(sessionId, target),
+      bindForAgent: (sessionId, target, role) => pullRequests().bindForAgent(sessionId, target, role),
       dismiss: sessionId => pullRequests().dismiss(sessionId),
     };
 
@@ -309,6 +315,7 @@ export class HostRuntime {
       activity: this.activity,
       queue: this.queue,
       pullRequests: agentPullRequests,
+      ...(pullRequests ? { pullRequestOf: (sessionId: string) => pullRequests().bindingOf(sessionId) } : {}),
       // The data directory holds the auth vault. Without this a user who shares their home folder
       // would be one `cat` away from the access token, which breaks the rule that tokens never
       // leave the runtime's process.
@@ -634,6 +641,20 @@ export class HostRuntime {
   async stopBackgroundProcess(sessionId: string, processId: string): Promise<StopBackgroundResult> {
     const process = await this.background.kill(processId, sessionId);
     return process ? { ok: true, process } : { ok: false, reason: 'notFound' };
+  }
+
+  listBackgroundProcesses(sessionId: string): BackgroundProcessInfo[] {
+    return this.background.list(sessionId);
+  }
+
+  /** Null for a process the session does not own; see BackgroundProcessRegistry.readForPanel. */
+  readBackgroundOutput(sessionId: string, processId: string, cursor?: number) {
+    return this.background.readForPanel(processId, sessionId, cursor, BACKGROUND_READ_CHARS);
+  }
+
+  /** Never throws: a refusal is an answer the user is entitled to read. */
+  moveToBackground(sessionId: string, callId: string): ChatMoveToBackgroundResult {
+    return this.foreground.moveToBackground(sessionId, callId);
   }
 
   sessionStatuses() {

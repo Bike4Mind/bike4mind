@@ -113,6 +113,13 @@ const opsSignals = {
     ],
   },
   external: { items: [], error: 'External check history could not be read' },
+  externalNow: {
+    reading: 'down',
+    checkedAt: '2026-12-04T10:04:30.000Z',
+    since: '2026-12-04T10:00:00.000Z',
+    webAppState: 'operational',
+    disagrees: true,
+  },
 };
 
 const databaseView = {
@@ -152,6 +159,35 @@ const databaseView = {
     { key: 'connection', label: 'Connection', state: 'pass', detail: 'Connected' },
     { key: 'tls', label: 'TLS', state: 'pass', detail: 'On' },
   ],
+  atlas: {
+    state: 'ok',
+    fetchedAt: '2026-12-04T10:04:00.000Z',
+    stale: false,
+    cluster: {
+      name: 'Cluster0',
+      state: 'IDLE',
+      paused: false,
+      version: '7.0.12',
+      tier: 'M30',
+      clusterType: 'REPLICASET',
+    },
+    members: [{ host: 'a.example.mongodb.net:27017', role: 'primary', version: '7.0.12' }],
+    metrics: {
+      value: [{ key: 'cpu', label: 'Process CPU', value: 12.5, units: 'PERCENT', at: '2026-12-04T10:03:00.000Z' }],
+    },
+    alerts: {
+      value: [
+        {
+          id: 'al1',
+          eventType: 'OUTSIDE_METRIC_THRESHOLD',
+          metric: 'CONNECTIONS',
+          createdAt: '2026-12-04T09:00:00.000Z',
+        },
+      ],
+    },
+    backup: { value: { latestAt: '2026-12-04T06:00:00.000Z', status: 'completed', type: 'scheduled' } },
+    previewDatabases: { value: ['pr9', 'pr12'] },
+  },
 };
 
 let current = incident();
@@ -480,7 +516,25 @@ describe('StatusPageTab', () => {
     expect(screen.getByTestId('status-ops-alarms-row-dlq-x-messages')).toBeInTheDocument();
     expect(screen.getByTestId('status-ops-cron-creditHoldSweep')).toHaveTextContent('Failing');
     expect(screen.getByTestId('status-ops-external-error')).toHaveTextContent('could not be read');
+    expect(screen.getByTestId('status-ops-external-disagrees')).toHaveTextContent(
+      'reads Down while the web app probes as operational'
+    );
     expect(screen.queryByTestId('status-incidents-card')).not.toBeInTheDocument();
+  });
+
+  it('shows the Atlas section on a MongoDB Cloud connection', async () => {
+    user.currentUser = { isAdmin: false, adminPermissions: ['status:manage', 'settings:manage'] };
+    renderTab();
+
+    await screen.findByTestId('status-component-row-chat');
+    fireEvent.click(screen.getByTestId('status-tab-view-database'));
+
+    expect(await screen.findByTestId('status-atlas-state')).toHaveTextContent('Connected');
+    expect(screen.getByTestId('status-atlas-cluster')).toHaveTextContent('Cluster0');
+    expect(screen.getByTestId('status-atlas-previews')).toHaveTextContent('pr9, pr12');
+    expect(screen.getByTestId('status-atlas-metric-cpu')).toHaveTextContent('12.5%');
+    expect(screen.getByTestId('status-atlas-alerts-table')).toHaveTextContent('OUTSIDE_METRIC_THRESHOLD');
+    expect(screen.getByTestId('status-atlas-member-role-a.example.mongodb.net:27017')).toHaveTextContent('Primary');
   });
 
   it('hides the database view from a status manager without settings:manage', async () => {

@@ -306,6 +306,8 @@ const nextConfig = {
         source: '/p/:path*',
         destination: '/api/publish/serve/:path*',
       },
+      // Root path because robots.txt disallows /api/.
+      { source: '/sitemap-published.xml', destination: '/api/publish/sitemap' },
       // Approach B (#9383): per-artifact isolated-origin bundle content. Served by the
       // SAME handler but only on `{publicId}.usercontent.app.<domain>`; the distinct `/uc`
       // path (vs `/p`) keeps the app-origin wrapper and the isolated bundle from colliding
@@ -334,6 +336,11 @@ const nextConfig = {
       {
         source: '/r/:code',
         destination: '/api/referrals/visit/:code',
+      },
+      // Hosted MCP server (pages/api/mcp/index.ts), at the bare path MCP clients are given.
+      {
+        source: '/mcp',
+        destination: '/api/mcp',
       },
     ];
   },

@@ -870,23 +870,144 @@ describe('orchestrate mode in the chat shell', () => {
     return calls[calls.length - 1]?.at(-1) as (event: Record<string, unknown>) => void;
   };
 
-  it.each([
-    ['a notice', { type: 'context-trimmed', sessionId: PARENT.id, dropped: 2 }],
-    ['compaction progress', { type: 'auto-compact', sessionId: PARENT.id, running: true }],
-  ] as const)(
-    'keeps the composer shown while the region holds %s, even with Hide composer on',
-    async (_name, event) => {
+  it('keeps the composer shown while the region holds a notice, even with Hide composer on', async () => {
+    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+    window.localStorage.setItem('b4m.orchestrator.hideComposer', '1');
+    await openParent();
+    await enterOrchestrate();
+    await act(async () => undefined);
+    const hidden = () => getComputedStyle(el('chat-composer-region')).display === 'none';
+    expect(hidden()).toBe(true);
+    act(() => streamHandler()({ type: 'context-trimmed', sessionId: PARENT.id, dropped: 2 }));
+    expect(hidden()).toBe(false);
+  });
+
+  it('keeps the composer shown while a /compact command is in progress, even with Hide composer on', async () => {
+    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+    window.localStorage.setItem('b4m.orchestrator.hideComposer', '1');
+    Object.assign(window.b4m.chat, {
+      listSkills: async () => ({ skills: [] }),
+      compactContext: () => new Promise(() => undefined),
+    });
+    await openParent();
+    await enterOrchestrate();
+    await act(async () => undefined);
+    const hidden = () => getComputedStyle(el('chat-composer-region')).display === 'none';
+    expect(hidden()).toBe(true);
+    const input = el('chat-composer-input') as HTMLTextAreaElement;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(input, '/compact');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    act(() => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    expect(query('chat-command-progress')).not.toBeNull();
+    expect(hidden()).toBe(false);
+  });
+
+  describe('an automatic compaction', () => {
+    const autoCompact = (patch: Record<string, unknown>) =>
+      act(() => streamHandler()({ type: 'auto-compact', sessionId: PARENT.id, ...patch }));
+
+    beforeEach(() => {
       window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+      parentMessages = [
+        { id: 'u1', role: 'user', content: 'A long question', createdAt: '2026-10-01T00:00:00.000Z' },
+      ] as ChatMessage[];
+    });
+
+    it('is shown in the docked thread, leaving a tucked composer tucked', async () => {
       window.localStorage.setItem('b4m.orchestrator.hideComposer', '1');
       await openParent();
       await enterOrchestrate();
       await act(async () => undefined);
-      const hidden = () => getComputedStyle(el('chat-composer-region')).display === 'none';
-      expect(hidden()).toBe(true);
-      act(() => streamHandler()(event));
-      expect(hidden()).toBe(false);
-    }
-  );
+      autoCompact({ running: true });
+      expect(el('orchestrator-dock').querySelector('[data-testid="chat-compact-status"]')).not.toBeNull();
+      expect(getComputedStyle(el('chat-composer-region')).display).toBe('none');
+      expect(query('chat-command-progress')).toBeNull();
+      expect(query('chat-compact-pill')).toBeNull();
+    });
+
+    it('offers Show chat while the dock is hidden, which opens it', async () => {
+      await openParent();
+      await enterOrchestrate();
+      await act(async () => undefined);
+      act(() => el('orchestrator-dock-toggle-btn').click());
+      expect(query('orchestrator-dock')).toBeNull();
+
+      autoCompact({ running: true });
+      expect(el('chat-compact-pill').textContent).toContain('Show chat');
+      await act(async () => el('chat-compact-pill').click());
+
+      expect(query('orchestrator-dock')).not.toBeNull();
+      expect(query('chat-compact-pill')).toBeNull();
+      expect(query('chat-compact-status')).not.toBeNull();
+    });
+
+    it('offers Jump to latest when its row is scrolled out of view, which scrolls the thread to the foot', async () => {
+      const watchers: { callback: IntersectionObserverCallback; targets: Element[] }[] = [];
+      vi.stubGlobal(
+        'IntersectionObserver',
+        class {
+          callback: IntersectionObserverCallback;
+          targets: Element[] = [];
+          constructor(callback: IntersectionObserverCallback) {
+            this.callback = callback;
+            watchers.push(this);
+          }
+          observe(target: Element) {
+            this.targets.push(target);
+          }
+          unobserve() {}
+          disconnect() {}
+          takeRecords() {
+            return [];
+          }
+        }
+      );
+      const scrolled: Element[] = [];
+      Element.prototype.scrollIntoView = function (this: Element) {
+        scrolled.push(this);
+      };
+      await openParent();
+      autoCompact({ running: true });
+      const row = el('chat-compact-status');
+      const watcher = watchers.find(candidate => candidate.targets.includes(row));
+      if (!watcher) throw new Error('the row is not observed');
+      const report = (isIntersecting: boolean) =>
+        act(() =>
+          watcher.callback(
+            [{ isIntersecting, target: row } as unknown as IntersectionObserverEntry],
+            watcher as unknown as IntersectionObserver
+          )
+        );
+
+      report(false);
+      expect(el('chat-compact-pill').textContent).toContain('Jump to latest');
+      scrolled.length = 0;
+      act(() => el('chat-compact-pill').click());
+      // The foot of the thread is the column's last child, which is what the thread scrolls to.
+      expect(scrolled.at(-1)).toBe(el('chat-thread').firstElementChild?.lastElementChild);
+
+      report(true);
+      expect(query('chat-compact-pill')).toBeNull();
+    });
+
+    it('drops the pill once the compaction ends, and shows none for a failure', async () => {
+      await openParent();
+      await enterOrchestrate();
+      await act(async () => undefined);
+      act(() => el('orchestrator-dock-toggle-btn').click());
+      autoCompact({ running: true });
+      expect(query('chat-compact-pill')).not.toBeNull();
+
+      autoCompact({ running: false, error: 'the summary failed' });
+      expect(query('chat-compact-pill')).toBeNull();
+      expect(query('chat-notice')).toBeNull();
+      expect(el('chat-compact-failed').textContent).toContain('the summary failed');
+    });
+  });
 
   it('leaves the preference alone when the toggle is disabled by a notice in the composer region', async () => {
     window.localStorage.setItem(INTRO_SEEN_KEY, '1');

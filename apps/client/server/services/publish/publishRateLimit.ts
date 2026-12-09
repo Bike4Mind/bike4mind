@@ -10,12 +10,13 @@ import {
 /**
  * Publish - the per-user daily publish allowance (`PUBLISH_RATE_LIMITS`).
  *
- * Every publish write route (upload-url, reply/fabfile via settlePublication, revise, restore)
- * calls `consumePublishAction` once, after its own validation, permission and storage-quota
- * checks and before it does the work, so a refused or invalid request does not use up the
- * allowance. A route that is counted and then fails before anything is published (a failed storage
- * or record write, say) hands the action back with the receipt's `refund`, except that a revise
- * attempt that reaches the model keeps its count whatever the outcome.
+ * Every publish write route (upload-url, reply/fabfile via settlePublication, revise, restore, an
+ * artifact PATCH that widens exposure, a share-link mint) calls `consumePublishAction` once,
+ * after its own validation, permission and storage-quota checks and before it does the work, so a
+ * refused or invalid request does not use up the allowance. A route that is counted and then
+ * fails before anything is published (a failed storage or record write, say) hands the action
+ * back with the receipt's `refund`, except that a revise attempt that reaches the model keeps its
+ * count whatever the outcome.
  * finalize does not call it: it only promotes a draft a counted upload-url issued.
  *
  * Storage is the shared Mongo cache's lease primitive (`cacheRepository.tryAcquireLease`), used
@@ -39,6 +40,8 @@ export interface PublishActor {
 
 /** One counted publish action. */
 export interface PublishActionReceipt {
+  /** The action's entry in the log, for {@link refundPublishAction} from a later request. Absent when nothing was counted. */
+  actionId?: string;
   /**
    * Take this action back off the log, for a publish that failed after it was counted. Removes
    * only this action's own entry, so it can never free more than it took; calling it again, or
@@ -102,7 +105,7 @@ export async function consumePublishAction(actor: PublishActor): Promise<Publish
   const key = publishActionsKey(actor.id);
   const actionId = randomUUID();
   if (await cacheRepository.tryAcquireLease(key, actionId, limit, PUBLISH_RATE_LIMITS.windowMs)) {
-    return { refund: () => cacheRepository.releaseLease(key, actionId).catch(() => undefined) };
+    return { actionId, refund: () => refundPublishAction(actor.id, actionId) };
   }
 
   const retryAfter = await secondsUntilRoom(key, limit, now);
@@ -111,4 +114,12 @@ export async function consumePublishAction(actor: PublishActor): Promise<Publish
     retryAfter,
     details: { limit, windowMs: PUBLISH_RATE_LIMITS.windowMs },
   });
+}
+
+/**
+ * Hands back one counted action by its id, from a later request than the one that counted it (a publish its
+ * owner declined, see executeMcpConfirmation.ts). Idempotent and never throws, like the receipt's `refund`.
+ */
+export function refundPublishAction(userId: string, actionId: string): Promise<void> {
+  return cacheRepository.releaseLease(publishActionsKey(userId), actionId).catch(() => undefined);
 }

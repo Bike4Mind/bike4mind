@@ -1,7 +1,7 @@
 {
   "name": "@bike4mind/services-core",
   "description": "This packages contains all the core business logic",
-  "version": "33.0.0",
+  "version": "33.2.0",
   "publishConfig": {
     "access": "restricted"
   },
@@ -1277,7 +1277,7 @@
     "mailparser": "^3.12.4",
     "mongoose": "^8.24.10",
     "tsdown": "^0.22.3",
-    "typescript": "^5.9.3",
+    "typescript": "^6.0.3",
     "vitest": "^4.1.12"
   },
   "optionalDependencies": {

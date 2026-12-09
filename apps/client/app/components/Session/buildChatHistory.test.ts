@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { IChatHistoryItem } from '@bike4mind/common';
-import { buildChatHistory } from './buildChatHistory';
+import { buildChatHistory, normalizeNotebookSearch } from './buildChatHistory';
 
 const quest = (id: string, over: Partial<IChatHistoryItem> = {}) =>
   ({ id, prompt: `prompt ${id}`, replies: [], status: 'done', ...over }) as IChatHistoryItem;
@@ -36,6 +36,29 @@ describe('buildChatHistory', () => {
     it('matches the search term against prompt and replies', () => {
       const list = [quest('a', { prompt: 'about badgers' }), quest('b', { replies: ['mentions badgers'] }), quest('c')];
       expect(ids(buildChatHistory(list, opts({ search: 'BADGERS' })))).toEqual(['a', 'b']);
+    });
+
+    it('matches a padded query like the typed one', () => {
+      const list = [quest('a', { prompt: 'ping pong' }), quest('b', { replies: ['pong back'] }), quest('c')];
+      expect(ids(buildChatHistory(list, opts({ search: '  pong  ' })))).toEqual(['a', 'b']);
+    });
+
+    it('collapses inner whitespace in the query', () => {
+      const list = [quest('a', { replies: ['foo bar baz'] }), quest('b')];
+      expect(ids(buildChatHistory(list, opts({ search: 'foo   bar' })))).toEqual(['a']);
+    });
+
+    it('treats a spaces-only query as no search', () => {
+      expect(ids(buildChatHistory([quest('a'), quest('b')], opts({ search: '   ' })))).toEqual(['a', 'b']);
+    });
+
+    it('returns nothing when no quest matches, but still seats the streaming quest', () => {
+      const list = [quest('a'), quest('b')];
+      expect(buildChatHistory(list, opts({ search: 'zzqqnomatch' }))).toEqual([]);
+
+      const streaming = quest('s', { status: 'running' });
+      const withStream = opts({ search: 'zzqqnomatch', activeStreamingQuestId: 's', streamingMessageData: streaming });
+      expect(ids(buildChatHistory(list, withStream))).toEqual(['s']);
     });
   });
 
@@ -112,5 +135,16 @@ describe('buildChatHistory', () => {
 
       expect(ids(result)).toEqual(['sock']);
     });
+  });
+});
+
+describe('normalizeNotebookSearch', () => {
+  it('trims and collapses whitespace', () => {
+    expect(normalizeNotebookSearch('  foo \t  bar\n')).toBe('foo bar');
+  });
+
+  it('gives an empty string for empty or whitespace-only input', () => {
+    expect(normalizeNotebookSearch('')).toBe('');
+    expect(normalizeNotebookSearch(' \t ')).toBe('');
   });
 });

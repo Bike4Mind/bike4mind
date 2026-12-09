@@ -1,5 +1,17 @@
 # @bike4mind/resource
 
+## 3.8.0
+
+### Minor Changes
+
+- [#9663](https://github.com/Bike4Mind/bike4mind/pull/9663) [`44a7393`](https://github.com/Bike4Mind/bike4mind/commit/44a73930a0f6d09c44cff70ced74261863c6ce88) Thanks [@onoya](https://github.com/onoya)! - remote host registry, relay tickets and device revoke
+
+- [#9771](https://github.com/Bike4Mind/bike4mind/pull/9771) [`ebf0404`](https://github.com/Bike4Mind/bike4mind/commit/ebf04043cefaa5c67c798758792ac3df88da982f) Thanks [@vinchi777](https://github.com/vinchi777)! - optional Atlas adapter for the database view
+
+### Patch Changes
+
+- [#9682](https://github.com/Bike4Mind/bike4mind/pull/9682) [`d40a8e0`](https://github.com/Bike4Mind/bike4mind/commit/d40a8e052c683ab34655c6c49322d3f1739d230a) Thanks [@onoya](https://github.com/onoya)! - keep the frontend server Lambda environment under 4 KB
+
 ## 3.7.2
 
 ### Patch Changes

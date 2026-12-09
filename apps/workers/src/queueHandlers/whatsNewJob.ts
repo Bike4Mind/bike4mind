@@ -4,9 +4,9 @@ import { StandardUnit } from '@aws-sdk/client-cloudwatch';
 import { dispatchWithLogger } from '@bike4mind/server-utils/queueHandlers/utils';
 import { emitModalGenerationMetrics } from '@bike4mind/server-utils/utils/cloudwatch';
 import { WhatsNewQueueMessageSchema } from '@bike4mind/server-utils/whatsNew/whatsNewJob.types';
+import { Config } from '@bike4mind/server-utils/utils/config';
 import { runReleaseNotesJob } from './releaseNotes';
 import { runHighlightsJob } from './whatsNewHighlights';
-import { Config } from '@bike4mind/server-utils/utils/config';
 
 /** Bodies from the retired What's New generation cron carry `generatedDate`; they are acked and dropped. */
 const isLegacyPayload = (body: unknown): boolean =>
@@ -34,7 +34,10 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
 
     switch (message.kind) {
       case 'release-notes':
-        await runReleaseNotesJob(message, logger);
+        await runReleaseNotesJob(message, logger, {
+          stage: Config.STAGE,
+          deadlineAt: Date.now() + context.getRemainingTimeInMillis(),
+        });
         break;
       case 'highlights':
         await runHighlightsJob(message, logger, {

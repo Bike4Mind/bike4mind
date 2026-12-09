@@ -19,6 +19,7 @@ const OUTSIDE_VPC = [
   'apps/client/server/websocket/heartbeat.func',
   'apps/workers/src/callableFunctions/sourceFetch.handler',
   'apps/workers/src/cron/providerUsagePoll.handler',
+  'apps/workers/src/cron/statusExternalWatch.handler',
   'apps/workers/src/events/serviceHealthAlarmToSlack.handler',
   'apps/workers/src/events/wafAlarmToSlack.handler',
   'apps/workers/src/mcp/remoteMcpCall.handler',

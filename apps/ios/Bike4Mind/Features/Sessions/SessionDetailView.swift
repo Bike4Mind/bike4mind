@@ -82,9 +82,7 @@ private struct ChatScreen: View {
       }
       .onChange(of: services.navigator.composeRequest, initial: true) { _, _ in takeComposeRequest() }
       .refreshable { await model.refresh() }
-      .sensoryFeedback(trigger: model.hapticTrigger) { _, trigger in
-        trigger.map(Self.feedback(for:))
-      }
+      .sensoryFeedback(trigger: model.hapticTrigger) { _, trigger in trigger?.haptic.feedback }
   }
 
   private var approvalActions: ApprovalActions? {
@@ -116,15 +114,6 @@ private struct ChatScreen: View {
     guard let request = services.navigator.takeComposeRequest(forSession: session.id) else { return }
     if !request.draft.isEmpty { model.draft = request.draft }
     composerFocused = true
-  }
-
-  private static func feedback(for trigger: HapticTrigger) -> SensoryFeedback {
-    switch trigger.haptic {
-    case .started: .impact(weight: .light)
-    case .needsAttention: .warning
-    case .finished: .success
-    case .failed: .error
-    }
   }
 
   @ViewBuilder

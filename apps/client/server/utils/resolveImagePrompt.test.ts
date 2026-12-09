@@ -433,7 +433,11 @@ describe('resolveImagePrompt', () => {
     });
 
     expect(result).toEqual({ rewrittenPrompt: 'different variant', intent: 'continuation' });
-    expect(mockLogger.error).toHaveBeenCalled();
+    expect(mockLogger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('without settled usage'),
+      expect.objectContaining({ reason: 'provider_usage_unresolved' })
+    );
+    expect(mockLogger.error).not.toHaveBeenCalled();
   });
 
   it('falls back when the LLM call exceeds the 5s timeout (prevents Lambda burn during degradation)', async () => {
@@ -457,7 +461,11 @@ describe('resolveImagePrompt', () => {
     const result = await resultPromise;
 
     expect(result).toEqual({ rewrittenPrompt: 'different variant', intent: 'continuation' });
-    expect(mockLogger.error).toHaveBeenCalled();
+    expect(mockLogger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('without settled usage'),
+      expect.objectContaining({ reason: 'provider_usage_unresolved' })
+    );
+    expect(mockLogger.error).not.toHaveBeenCalled();
     vi.useRealTimers();
   });
 

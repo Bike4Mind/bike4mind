@@ -1,6 +1,14 @@
-import { IUserDocument, WithOrgRef, IOrganizationDocument, ICounterLog, OrganizationEvents } from '@bike4mind/common';
+import {
+  IUserDocument,
+  WithOrgRef,
+  IOrganizationDocument,
+  ICounterLog,
+  OrganizationEvents,
+  NotFoundError,
+} from '@bike4mind/common';
 import type mongoose from 'mongoose';
 import type { Ability } from '@bike4mind/database/ability';
+import { withTransaction } from '@bike4mind/db-core';
 import { User } from '@bike4mind/database/models/auth/UserModel';
 import { UserActivityCounter } from '@bike4mind/database/models/auth/UserActivityCounterModel';
 import { Organization } from '@bike4mind/database/models/infra/admin/OrganizationModel';
@@ -40,80 +48,99 @@ export async function logEvent(event: AnalyticsEventPayloads, options?: LogEvent
       targetId: 'userId' in event.metadata ? event.metadata.userId : undefined,
     });
   }
-  // No transaction wrapping: UserActivityCounter.updateOne ($inc upsert) and CounterLog.create
-  // are both single-document atomic operations that don't require multi-document transaction
-  // guarantees for analytics data. Wrapping in withTransaction caused "transaction aborted"
-  // errors (code 251) under concurrent Slack events for the same user.
-  //
-  // If called from within an existing withTransaction context, transactionAsyncLocalStorage
-  // automatically propagates the ambient session to these writes. If called standalone,
-  // they execute as independent atomic operations.
-  await incrementUserCounter(
-    event.userId!,
-    { action: event.type, metadata: event.metadata, increment: event.counterValue },
-    {
-      db: {
-        users: {
-          findByIdWithOrganization: async (userId: string) => {
-            // The model is passed so the populate does not depend on Organization being registered elsewhere.
-            const user = await User.findById(userId).populate<{ organizationId: IOrganizationDocument }>({
-              path: 'organizationId',
-              model: Organization,
-            });
-            if (!user) return null;
-            const userObj = user.toObject();
-            return {
-              ...userObj,
-              organizationId: userObj.organizationId || { _id: '', name: '' },
-            } as unknown as WithOrgRef<IUserDocument>;
-          },
-        },
-        userActivityCounters: {
-          upsertByUserIdAndAction: async (userId: string, action: string, data: Partial<AddUserCounterParameters>) => {
-            // Build update operations
-            const updateOps: any = { $inc: { count: data.increment ?? 1 } };
-
-            // For modal/banner-related actions, add modal ID to tags for tracking specific modals
-            const isModalAction =
-              action === 'Modal Viewed' || action === 'Modal Agreed To' || action === 'Banner Viewed';
-            const modalId = data.metadata?.id;
-
-            if (isModalAction && modalId && typeof modalId === 'string') {
-              // Use $addToSet to add modal ID to tags array without duplicates
-              updateOps.$addToSet = { tags: modalId };
-            }
-
-            // Note: Do NOT spread accessibleBy() into an upsert filter alongside explicit userId.
-            // CASL's ownDocumentPermission adds { userId } which duplicates the explicit userId,
-            // causing MongoDB error 54 "path 'userId' is matched twice" on insert (new users).
-            const query = UserActivityCounter.updateOne(
-              {
-                userId,
-                action,
-              },
-              updateOps,
-              { upsert: true }
-            );
-
-            if (options?.session) {
-              query.session(options.session);
-            }
-
-            return query;
-          },
-        },
-        counterLogs: {
-          create: async (counter: ICounterLog) =>
-            await CounterLog.create([counter], options?.session ? { session: options.session } : {}).then(
-              docs => docs[0]
-            ),
-        },
-      },
-      fn: {
-        isValidCounterEvent: isAnalyticsEvent,
-      },
+  const ambientSession = (
+    User.db?.base as unknown as {
+      transactionAsyncLocalStorage?: { getStore(): { session?: mongoose.ClientSession } | undefined };
     }
-  );
+  )?.transactionAsyncLocalStorage?.getStore()?.session;
+  const existingSession = options?.session ?? ambientSession;
+  const write = async (session: mongoose.ClientSession) => {
+    // A real write to the same User row serializes counter insertion against hard deletion.
+    // A read-only check permits a late producer to reintroduce personal counters after erasure.
+    const admitted = await User.updateOne(
+      { _id: event.userId, 'deletion.purgeStartedAt': null, 'accountFilePurge.startedAt': null },
+      { $inc: { activityCounterWriteFence: 1 } },
+      { session, runValidators: true }
+    );
+    if (admitted.matchedCount !== 1) throw new NotFoundError('User is unavailable for analytics');
+    await incrementUserCounter(
+      event.userId!,
+      { action: event.type, metadata: event.metadata, increment: event.counterValue },
+      {
+        db: {
+          users: {
+            findByIdWithOrganization: async (userId: string) => {
+              // The model is passed so the populate does not depend on Organization being registered elsewhere.
+              const user = await User.findById(userId)
+                .populate<{ organizationId: IOrganizationDocument }>({
+                  path: 'organizationId',
+                  model: Organization,
+                })
+                .session(session);
+              if (!user) return null;
+              const userObj = user.toObject();
+              return {
+                ...userObj,
+                organizationId: userObj.organizationId || { _id: '', name: '' },
+              } as unknown as WithOrgRef<IUserDocument>;
+            },
+          },
+          userActivityCounters: {
+            upsertByUserIdAndAction: async (
+              userId: string,
+              action: string,
+              data: Partial<AddUserCounterParameters>
+            ) => {
+              // Build update operations
+              const updateOps: { $inc: { count: number }; $addToSet?: { tags: string } } = {
+                $inc: { count: data.increment ?? 1 },
+              };
+
+              // For modal/banner-related actions, add modal ID to tags for tracking specific modals
+              const isModalAction =
+                action === 'Modal Viewed' || action === 'Modal Agreed To' || action === 'Banner Viewed';
+              const modalId = data.metadata?.id;
+
+              if (isModalAction && modalId && typeof modalId === 'string') {
+                // Use $addToSet to add modal ID to tags array without duplicates
+                updateOps.$addToSet = { tags: modalId };
+              }
+
+              // Note: Do NOT spread accessibleBy() into an upsert filter alongside explicit userId.
+              // CASL's ownDocumentPermission adds { userId } which duplicates the explicit userId,
+              // causing MongoDB error 54 "path 'userId' is matched twice" on insert (new users).
+              const query = UserActivityCounter.updateOne(
+                {
+                  userId,
+                  action,
+                },
+                updateOps,
+                { upsert: true }
+              );
+
+              query.session(session);
+
+              return query;
+            },
+          },
+          counterLogs: {
+            create: async (counter: ICounterLog) => {
+              const [created] = await CounterLog.create([counter], { session });
+              return created;
+            },
+          },
+        },
+        fn: {
+          isValidCounterEvent: isAnalyticsEvent,
+        },
+      }
+    );
+  };
+  // Join explicit/ambient transactions; nesting one would let counters escape an outer rollback.
+  // Standalone analytics gets the existing retrying transaction wrapper for write conflicts.
+  if (existingSession?.inTransaction()) await write(existingSession);
+  else if (existingSession) await existingSession.withTransaction(() => write(existingSession));
+  else await withTransaction(write);
 }
 
 /**

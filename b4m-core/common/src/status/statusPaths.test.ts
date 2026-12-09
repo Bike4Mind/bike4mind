@@ -33,6 +33,10 @@ describe('statusPathTarget', () => {
     ['segment with a path separator', '/status/runs/a/b', [], qa('/admin/qa')],
     ['dot segment', '/status/runs/..', [], qa('/admin/qa')],
     ['single dot segment', '/status/tests/.', [], qa('/admin/qa')],
+    ['encoded dot segment', '/status/runs/%2e%2E', [], qa('/admin/qa')],
+    ['mixed encoded dot segment', '/status/runs/.%2e', [], qa('/admin/qa')],
+    ['encoded single dot segment', '/status/tests/%2E', [], qa('/admin/qa')],
+    ['segment that only starts with dots', '/status/runs/..a', [], qa('/admin/qa/runs/..a')],
     ['segment over 1024 characters', `/status/runs/${'a'.repeat(1025)}`, [], qa('/admin/qa')],
     [
       'segment of exactly 1024 characters',

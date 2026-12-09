@@ -1,5 +1,61 @@
 # @bike4mind/common
 
+## 34.1.0
+
+### Minor Changes
+
+- [#8874](https://github.com/Bike4Mind/bike4mind/pull/8874) [`a926b54`](https://github.com/Bike4Mind/bike4mind/commit/a926b54bf38ce083d18e224c10b57c7cb0003504) Thanks [@jjmarfa](https://github.com/jjmarfa)! - hosted MCP server for Live Artifacts and Bike4Mind context
+
+- [#9610](https://github.com/Bike4Mind/bike4mind/pull/9610) [`035820d`](https://github.com/Bike4Mind/bike4mind/commit/035820d7ba5536ebe1f5cdd9fab0c149666e80c2) Thanks [@angelolao](https://github.com/angelolao)! - meter activity insights with protected report replay
+
+- [#9835](https://github.com/Bike4Mind/bike4mind/pull/9835) [`af04a73`](https://github.com/Bike4Mind/bike4mind/commit/af04a7380dd34c7b19983c8965e57603d262e211) Thanks [@vinchi777](https://github.com/vinchi777)! - list Direct steps with per-step toggles and a credit estimate
+
+## 34.0.0
+
+### Major Changes
+
+- [#8661](https://github.com/Bike4Mind/bike4mind/pull/8661) [`d3e6340`](https://github.com/Bike4Mind/bike4mind/commit/d3e6340d91ade1b9e714ace3db06943af5ce8fcc) Thanks [@ktdejesus](https://github.com/ktdejesus)! - Add per-recipient credit grant queries to `IAdminAuditLogRepository`. Custom implementations must provide `sumCreditsGrantedTo`, `listCreditGrantsTo`, and `sumCreditsGrantedToOrganization`.
+
+### Minor Changes
+
+- [#8978](https://github.com/Bike4Mind/bike4mind/pull/8978) [`accf488`](https://github.com/Bike4Mind/bike4mind/commit/accf4886de2c31af46413426409e0ba7a32bff53) Thanks [@angelolao](https://github.com/angelolao)! - meter analysis through platform accounting
+
+- [#9229](https://github.com/Bike4Mind/bike4mind/pull/9229) [`1b2377d`](https://github.com/Bike4Mind/bike4mind/commit/1b2377d18dc715c5e78679046e2d3432b5a1537d) Thanks [@onoya](https://github.com/onoya)! - platform pays for admin assistant turns within budget caps
+
+- [#9470](https://github.com/Bike4Mind/bike4mind/pull/9470) [`4a1b4d7`](https://github.com/Bike4Mind/bike4mind/commit/4a1b4d759d183733087c4170fde17d83417aa0c6) Thanks [@poysama](https://github.com/poysama)! - public renderer, feeds and in-app status page
+
+- [#9473](https://github.com/Bike4Mind/bike4mind/pull/9473) [`0c2cbed`](https://github.com/Bike4Mind/bike4mind/commit/0c2cbed56757b4e44e6bd8eb6e92b4280575a1c1) Thanks [@onoya](https://github.com/onoya)! - enforce policy retention periods with a shadow-mode reconciler
+
+- [#9504](https://github.com/Bike4Mind/bike4mind/pull/9504) [`e36c58c`](https://github.com/Bike4Mind/bike4mind/commit/e36c58ca37f4667023d92d138247b943886026f5) Thanks [@angelolao](https://github.com/angelolao)! - meter release-note generation with replay recovery
+
+- [#9512](https://github.com/Bike4Mind/bike4mind/pull/9512) [`d214276`](https://github.com/Bike4Mind/bike4mind/commit/d2142765b80b3f821849cacc9eb55e57cb715c9b) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - add a restricted logs read permission for delegated admins
+
+- [#9625](https://github.com/Bike4Mind/bike4mind/pull/9625) [`63d5931`](https://github.com/Bike4Mind/bike4mind/commit/63d59315c25e8bfb22d8cc01b8cc3f7a1e62843f) Thanks [@onoya](https://github.com/onoya)! - let admins choose the approval judge model
+
+- [#9657](https://github.com/Bike4Mind/bike4mind/pull/9657) [`da15b06`](https://github.com/Bike4Mind/bike4mind/commit/da15b06343282ab6c7d51b2e1b0c13f8e6141b01) Thanks [@onoya](https://github.com/onoya)! - match subjects by every email, with or without an account
+
+- [#9675](https://github.com/Bike4Mind/bike4mind/pull/9675) [`499c974`](https://github.com/Bike4Mind/bike4mind/commit/499c974dab79f5c7350203324d200b523525e6ef) Thanks [@maconard](https://github.com/maconard)! - call tools on MCP servers the user has connected
+
+- [#9688](https://github.com/Bike4Mind/bike4mind/pull/9688) [`f14e03e`](https://github.com/Bike4Mind/bike4mind/commit/f14e03e5187f6104574bd76fd0e4e74d99c3e7fe) Thanks [@ken-b4m](https://github.com/ken-b4m)! - land invitees on a package or invite landing path
+
+- [#9698](https://github.com/Bike4Mind/bike4mind/pull/9698) [`dc78cc7`](https://github.com/Bike4Mind/bike4mind/commit/dc78cc79df998c6b47b901abad20dd2b280dd233) Thanks [@ken-b4m](https://github.com/ken-b4m)! - archive abandoned connector placeholder lakes and add a read-only cleanup report
+
+- [#9706](https://github.com/Bike4Mind/bike4mind/pull/9706) [`f40dcf8`](https://github.com/Bike4Mind/bike4mind/commit/f40dcf8df9df940a04aaf129aa4c1067f82e7a94) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - run status checks on demand on manual-tick stages
+
+- [#9711](https://github.com/Bike4Mind/bike4mind/pull/9711) [`3b2d09f`](https://github.com/Bike4Mind/bike4mind/commit/3b2d09f4778cfc20605486a902abbbf8499c1d5f) Thanks [@vinchi777](https://github.com/vinchi777)! - add the product registry admin API
+
+- [#9716](https://github.com/Bike4Mind/bike4mind/pull/9716) [`acff4e2`](https://github.com/Bike4Mind/bike4mind/commit/acff4e2e9dfdf783808d16b9f57522b1f89c7d52) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - add a break-glass CLI to post status incidents outside the admin app
+
+- [#9732](https://github.com/Bike4Mind/bike4mind/pull/9732) [`2197349`](https://github.com/Bike4Mind/bike4mind/commit/21973494ff2e568fcaef842b6f6a13e57dab44fa) Thanks [@cgtorniado](https://github.com/cgtorniado)! - count image saves and place searches on published pages
+
+### Patch Changes
+
+- [#9620](https://github.com/Bike4Mind/bike4mind/pull/9620) [`db73879`](https://github.com/Bike4Mind/bike4mind/commit/db738790183449a161760f3af093df6537c91a21) Thanks [@onoya](https://github.com/onoya)! - keep Smart-mode tools stable per session and narrow Wolfram matches
+
+- [#9686](https://github.com/Bike4Mind/bike4mind/pull/9686) [`866a4d7`](https://github.com/Bike4Mind/bike4mind/commit/866a4d7ced4e88780b9f98616dbd1a3bc3e6fd23) Thanks [@ken-b4m](https://github.com/ken-b4m)! - lake page and research settings polish
+
+- [#9714](https://github.com/Bike4Mind/bike4mind/pull/9714) [`ade1a8c`](https://github.com/Bike4Mind/bike4mind/commit/ade1a8ce379787d37c7a99e9b9197fb64c81f582) Thanks [@dea0030](https://github.com/dea0030)! - treat a whitespace-only sidebar search as an empty box
+
 ## 33.0.0
 
 ### Major Changes
