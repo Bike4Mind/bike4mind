@@ -53,7 +53,7 @@ describe('statusTick cron', () => {
   it('dead-letters on both sides, drops a stale tick, and lets the rule deliver', () => {
     expect(block).toMatch(/createEventBusDeadLetter\('statusTickDLQ', statusTickDLQ\)/);
     expect(block).toMatch(
-      /permissions:\s*\[deadLetter\.sendPermission, \.\.\.statusSnapshotAccess\.tick, \.\.\.statusProbeAccess\.permissions\]/
+      /permissions:\s*\[\s*deadLetter\.sendPermission,\s*\.\.\.statusSnapshotAccess\.tick,\s*\.\.\.statusProbeAccess\.probeReads,\s*\.\.\.statusProbeAccess\.productTokenReads,?\s*\]/
     );
     expect(block).toMatch(
       /\.\.\.deadLetter\.functionTarget,\s*eventInvokeConfig:\s*\{\s*maximumEventAgeInSeconds:\s*60\s*\}/
@@ -94,9 +94,9 @@ describe('statusTick cron', () => {
   });
 
   it('grants the probes only reads, each scoped to its one resource', () => {
-    const grants = PROBE_ACCESS.slice(0, PROBE_ACCESS.indexOf('export const statusProbeAccess'));
+    const grants = PROBE_ACCESS.slice(PROBE_ACCESS.indexOf('export const statusProbeAccess'));
     expect(grants.match(/actions:/g)).toHaveLength(5);
-    expect(PROBE_ACCESS).toMatch(/permissions:\s*\[\.\.\.probeReads, \.\.\.productTokenReads\]/);
+    expect(PROBE_ACCESS).not.toMatch(/permissions:/);
     expect(grants).toMatch(/actions:\s*\['s3:ListBucket'\],\s*resources:\s*\[appFilesBucket\.arn\]/);
     expect(grants).toMatch(/variable:\s*'s3:prefix',\s*values:\s*\[FILES_PROBE_PREFIX\]/);
     expect(grants).toMatch(/actions:\s*\['sqs:GetQueueAttributes'\],\s*resources:\s*\[agentContinuationQueue\.arn\]/);
