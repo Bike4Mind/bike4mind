@@ -57,7 +57,12 @@ vi.mock('@tanstack/react-router', () => ({
   ),
 }));
 
-import ShadowDetectionsTab, { formatPaymentAmount, relatedUnreviewed } from './ShadowDetectionsTab';
+import ShadowDetectionsTab, {
+  formatPaymentAmount,
+  nestUnderCampaigns,
+  relatedCountLabel,
+  relatedUnreviewed,
+} from './ShadowDetectionsTab';
 vi.mock('./CampaignWatches/CampaignWatchesPanel', () => ({ CampaignWatchesPanel: () => null }));
 vi.mock('./CampaignWatches/WatchAccountsButton', async importOriginal => {
   const actual = await importOriginal<typeof import('./CampaignWatches/WatchAccountsButton')>();
@@ -2295,5 +2300,144 @@ describe('ShadowDetectionsTab bulk selection and automation verdicts', () => {
     m.search = { detectionVerdict: 'automated' };
     renderTab();
     expect(m.useShadowDetections).toHaveBeenCalledWith({ detector: undefined, verdict: 'automated' });
+  });
+});
+
+describe('campaign nesting', () => {
+  const [memberA, memberB, memberC, outsider, transitiveMember] = ['1', '2', '3', '4', '5'].map(char =>
+    char.repeat(24)
+  );
+  const [campaignId, otherCampaignId] = ['c1', 'c2'].map(prefix => prefix.padEnd(24, '0'));
+  const group = (direct: string[], transitive: string[] = [], truncated = false): CampaignGroupRow => ({
+    policyVersion: 1,
+    window: { from: '2026-10-27T10:00:00.000Z', to: '2026-10-30T10:00:00.000Z' },
+    firstObservedAt: '2026-10-29T10:00:00.000Z',
+    lastObservedAt: '2026-10-30T10:00:00.000Z',
+    members: [
+      ...direct.map(userId => ({
+        userId,
+        membership: 'direct' as const,
+        linkCount: 2,
+        signedUpAt: '2026-10-29T09:00:00.000Z',
+      })),
+      ...transitive.map(userId => ({
+        userId,
+        membership: 'transitive' as const,
+        linkCount: 1,
+        signedUpAt: '2026-10-29T09:00:00.000Z',
+      })),
+    ],
+    links: [],
+    evidence: [
+      {
+        relationship: 'fingerprint',
+        axis: 'client',
+        value: 'fp',
+        label: 'Client fingerprint fp',
+        population: 3,
+        userIds: direct,
+      },
+    ],
+    ignored: [],
+    unknown: { fingerprint: 0, network: 0 },
+    truncated,
+    totals: { direct: direct.length, transitive: transitive.length, links: direct.length },
+  });
+  const campaign = (id = campaignId, members = group([memberA, memberB, memberC])): ShadowDetectionRow =>
+    detection({
+      id,
+      detector: 'accountCampaign',
+      summary: '3 accounts linked by client fingerprint',
+      userIds: members.members.map(member => member.userId),
+      group: members,
+    });
+  const single = (id: string, userId: string, over: Partial<ShadowDetectionRow> = {}): ShadowDetectionRow =>
+    detection({ id: id.padEnd(24, '0'), userIds: [userId], ...over });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.localStorage.clear();
+    m.search = {};
+    m.verdictError = null;
+    m.currentUser = { isAdmin: true };
+    m.advisory = { data: undefined };
+  });
+
+  it('nests covered single-account rows, graded or not, and leaves uncovered rows out', () => {
+    const graded = single('a2', memberA, { verdict: 'legitimate_human' });
+    const rows = [campaign(), single('a1', memberA), graded, single('b1', memberB), single('d1', outsider)];
+    expect(nestUnderCampaigns(rows)).toEqual([{ campaign: rows[0], members: [rows[1], graded, rows[3]] }]);
+  });
+
+  it('nests transitive members, puts a shared member under the first campaign only, and skips empty or groupless campaigns', () => {
+    const first = campaign(campaignId, group([memberA, memberB], [transitiveMember]));
+    const second = campaign(otherCampaignId, group([memberA, memberC]));
+    const groupless = detection({
+      id: 'c3'.padEnd(24, '0'),
+      detector: 'accountCampaign',
+      userIds: [memberC],
+      group: null,
+    });
+    const shared = single('a1', memberA);
+    const viaTransitive = single('e1', transitiveMember);
+    expect(nestUnderCampaigns([first, second, groupless, shared, viaTransitive])).toEqual([
+      { campaign: first, members: [shared, viaTransitive] },
+    ]);
+    expect(nestUnderCampaigns([])).toEqual([]);
+    expect(nestUnderCampaigns([second])).toEqual([]);
+  });
+
+  it('qualifies the related count when the list or the member list was cut', () => {
+    expect(relatedCountLabel(1, false, false)).toBe('+1 related detection');
+    expect(relatedCountLabel(3, true, false)).toBe('+3 related detections among the loaded detections');
+    expect(relatedCountLabel(2, false, true)).toBe(
+      "+2 related detections; the campaign's member list was cut to its stored cap"
+    );
+  });
+
+  it('nests member rows under the campaign by default, keeps others headerless, and toggles to account groups', () => {
+    const rows = [
+      single('d1', outsider),
+      single('a1', memberA),
+      campaign(),
+      single('b1', memberB),
+      single('a2', memberA),
+    ];
+    m.useShadowDetections.mockReturnValue(queryResult(list({ data: rows })));
+    renderTab();
+
+    const header = screen.getByTestId(`admin-table-group-campaign-${campaignId}`);
+    expect(within(header).getByText('3 accounts linked by client fingerprint')).toBeTruthy();
+    expect(within(header).getByTestId(`shadow-detection-campaign-related-count-${campaignId}`).textContent).toBe(
+      '+3 related detections'
+    );
+    const order = () => screen.getAllByTestId(/^shadow-detection-row-/).map(row => row.dataset.testid);
+    expect(order()).toEqual(
+      [campaignId, rows[1].id, rows[3].id, rows[4].id, rows[0].id].map(id => `shadow-detection-row-${id}`)
+    );
+    expect(screen.queryByTestId(`admin-table-group-${memberA}`)).toBeNull();
+
+    fireEvent.click(screen.getByTestId('shadow-detection-group-toggle'));
+    expect(screen.queryByTestId(`admin-table-group-campaign-${campaignId}`)).toBeNull();
+    expect(screen.getByTestId(`admin-table-group-${memberA}`)).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId('shadow-detection-group-toggle'));
+    expect(screen.getByTestId(`admin-table-group-campaign-${campaignId}`)).toBeTruthy();
+  });
+
+  it('says the count covers only the loaded detections when the list was truncated', () => {
+    m.useShadowDetections.mockReturnValue(
+      queryResult(list({ data: [campaign(), single('a1', memberA)], truncated: true }))
+    );
+    renderTab();
+    expect(screen.getByTestId(`shadow-detection-campaign-related-count-${campaignId}`).textContent).toBe(
+      '+1 related detection among the loaded detections'
+    );
+  });
+
+  it('shows no campaign header when no member detection is listed', () => {
+    m.useShadowDetections.mockReturnValue(queryResult(list({ data: [campaign(), single('d1', outsider)] })));
+    renderTab();
+    expect(screen.queryByTestId(`admin-table-group-campaign-${campaignId}`)).toBeNull();
   });
 });

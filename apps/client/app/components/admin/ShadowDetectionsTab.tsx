@@ -193,8 +193,9 @@ const VISIBLE_USER_IDS = 2;
 /**
  * What the list response says beside the detections: each named account as it is now, the burst peers
  * of signupNetworkBurst rows, and for each row the other unreviewed listed detections naming one of its
- * accounts (so one verdict can settle them together), the display name of each verdict's reviewer, and
- * each row's case brief with the facts of the accounts it covers.
+ * accounts (so one verdict can settle them together), the display name of each verdict's reviewer,
+ * each row's case brief with the facts of the accounts it covers, and the listed detections nested under
+ * each account campaign (see nestUnderCampaigns).
  */
 export type DetectionContext = {
   accounts: ReadonlyMap<string, ShadowDetectionAccount>;
@@ -203,6 +204,7 @@ export type DetectionContext = {
   reviewers: ReviewerNames;
   briefs: ReadonlyMap<string, DetectionCaseBrief>;
   caseAccounts: ReadonlyMap<string, DetectionCaseAccountRow>;
+  campaignMembers: ReadonlyMap<string, readonly ShadowDetectionRow[]>;
 };
 
 const EMPTY_RELATED: readonly ShadowDetectionRow[] = [];
@@ -239,6 +241,33 @@ export const relatedUnreviewed = (rows: readonly ShadowDetectionRow[]): Map<stri
  * Accounts named by two or more listed detections, each with its detections, in list order. A row
  * joins the first such account it names, so every row is in at most one group.
  */
+/**
+ * Account campaigns with the listed single-account detections about one of their members (direct or
+ * transitive), in list order. A detection nests under the first listed campaign naming its account, a
+ * campaign never nests under another, and a campaign with nothing nested is left out.
+ */
+export const nestUnderCampaigns = (
+  rows: readonly ShadowDetectionRow[]
+): { campaign: ShadowDetectionRow; members: ShadowDetectionRow[] }[] => {
+  const campaigns = rows.filter(row => row.detector === 'accountCampaign' && row.group);
+  const campaignOf = new Map<string, ShadowDetectionRow>();
+  for (const campaign of campaigns) {
+    for (const member of campaign.group?.members ?? []) {
+      if (!campaignOf.has(member.userId)) campaignOf.set(member.userId, campaign);
+    }
+  }
+  const members = new Map<string, ShadowDetectionRow[]>();
+  for (const row of rows) {
+    const userId = soleAccount(row);
+    const campaign = row.detector === 'accountCampaign' || !userId ? undefined : campaignOf.get(userId);
+    if (campaign) members.set(campaign.id, [...(members.get(campaign.id) ?? []), row]);
+  }
+  return campaigns.flatMap(campaign => {
+    const nested = members.get(campaign.id);
+    return nested ? [{ campaign, members: nested }] : [];
+  });
+};
+
 export const groupByAccount = (
   rows: readonly ShadowDetectionRow[]
 ): { userId: string; rows: ShadowDetectionRow[] }[] => {
@@ -690,6 +719,12 @@ const SummaryStrip: React.FC<{ row: ShadowDetectionSummaryRow }> = ({ row }) => 
 const CONFLICT_FALLBACK_MESSAGE = 'Another admin graded this detection first. Review it again.';
 
 const countOf = (count: number, noun: string) => `${count.toLocaleString()} ${noun}${count === 1 ? '' : 's'}`;
+
+/** A campaign group's nested count, qualified wherever the lists it was counted from were cut. */
+export const relatedCountLabel = (count: number, listTruncated: boolean, membersTruncated: boolean): string =>
+  `+${countOf(count, 'related detection')}${listTruncated ? ' among the loaded detections' : ''}${
+    membersTruncated ? "; the campaign's member list was cut to its stored cap" : ''
+  }`;
 
 /**
  * A campaign group's accounts with how each is linked, then the shared values that linked them and the
@@ -1452,6 +1487,7 @@ export const ShadowDetectionsTab: React.FC = () => {
   const reviewers = detections.data?.reviewers;
   const briefs = detections.data?.briefs;
   const caseAccounts = detections.data?.caseAccounts;
+  const campaignNests = useMemo(() => nestUnderCampaigns(listed ?? []), [listed]);
   const context = useMemo<DetectionContext>(
     () => ({
       accounts: new Map((accounts ?? []).map(account => [account.userId, account])),
@@ -1460,10 +1496,13 @@ export const ShadowDetectionsTab: React.FC = () => {
       reviewers: new Map((reviewers ?? []).map(reviewer => [reviewer.userId, reviewer.name])),
       briefs: new Map((briefs ?? []).map(entry => [entry.detectionId, entry.brief])),
       caseAccounts: new Map((caseAccounts ?? []).map(account => [account.userId, account])),
+      campaignMembers: new Map(campaignNests.map(nest => [nest.campaign.id, nest.members])),
     }),
-    [listed, accounts, burstPeers, reviewers, briefs, caseAccounts]
+    [listed, accounts, burstPeers, reviewers, briefs, caseAccounts, campaignNests]
   );
+  // Account grouping is the opt-in alternative to campaign nesting: a table row sits in one group only.
   const accountGroups = useMemo(() => (groupAccounts ? groupByAccount(listed ?? []) : []), [groupAccounts, listed]);
+  const nestedCampaigns = useMemo(() => (groupAccounts ? [] : campaignNests), [groupAccounts, campaignNests]);
   // Keep this order shared with Save and next; groups can span table pages.
   const rows = useMemo(() => {
     const sortValue = (row: ShadowDetectionRow): string => {
@@ -1483,14 +1522,21 @@ export const ShadowDetectionsTab: React.FC = () => {
           (left, right) => sortValue(left).localeCompare(sortValue(right)) * (sort.direction === 'desc' ? -1 : 1)
         )
       : (listed ?? []);
-    if (accountGroups.length === 0) return all;
-    const grouped = accountGroups.flatMap(group => {
-      const ids = new Set(group.rows.map(row => row.id));
-      return all.filter(row => ids.has(row.id));
-    });
+    if (accountGroups.length === 0 && nestedCampaigns.length === 0) return all;
+    const grouped = [
+      ...accountGroups.flatMap(group => {
+        const ids = new Set(group.rows.map(row => row.id));
+        return all.filter(row => ids.has(row.id));
+      }),
+      // The campaign leads its group; its nested detections keep the requested sort below it.
+      ...nestedCampaigns.flatMap(nest => {
+        const ids = new Set(nest.members.map(row => row.id));
+        return [nest.campaign, ...all.filter(row => ids.has(row.id))];
+      }),
+    ];
     const groupedIds = new Set(grouped.map(row => row.id));
     return [...grouped, ...all.filter(row => !groupedIds.has(row.id))];
-  }, [listed, accountGroups, sort]);
+  }, [listed, accountGroups, nestedCampaigns, sort]);
   const tableGroups: DataTableGroup[] | undefined = groupAccounts
     ? accountGroups.map(group => ({
         id: group.userId,
@@ -1511,7 +1557,24 @@ export const ShadowDetectionsTab: React.FC = () => {
           </Stack>
         ),
       }))
-    : undefined;
+    : nestedCampaigns.map(({ campaign, members }) => ({
+        id: `campaign-${campaign.id}`,
+        rowIds: [campaign.id, ...members.map(row => row.id)],
+        header: (
+          <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
+            <Typography level="body-sm" sx={{ color: 'admin.ink' }}>
+              {campaign.summary}
+            </Typography>
+            <Typography
+              level="body-xs"
+              sx={muted}
+              data-testid={`shadow-detection-campaign-related-count-${campaign.id}`}
+            >
+              {relatedCountLabel(members.length, !!detections.data?.truncated, !!campaign.group?.truncated)}
+            </Typography>
+          </Stack>
+        ),
+      }));
   const selectedRows = selection.mode === 'allMatching' ? rows : rows.filter(row => selection.ids.includes(row.id));
   // The bar counts only selected rows still listed: a row graded one by one or filtered out stays in
   // `selection.ids`, and counting it would arm a bulk dialog with nothing to grade.
