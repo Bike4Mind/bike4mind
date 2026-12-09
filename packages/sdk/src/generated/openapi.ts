@@ -72,7 +72,7 @@ export interface paths {
     put?: never;
     /**
      * Cancel an agent execution
-     * @description Stops a run started by `POST /api/v1/agent-executions` and returns it in the same shape as `GET /api/v1/agent-executions/{id}` - the REST equivalent of the `abort` command of the `agent_execute` WebSocket route. The stop cascades to the subagent the run is waiting on, to its DAG children and to its background children. A run that is paused or waiting (on a permission, a subagent or DAG children) is `aborted` at once and returned with `200`. A run whose executor is mid-iteration stops at its next iteration boundary: that returns `202` with the current status, and the caller polls `GET /api/v1/agent-executions/{id}` until `status` is terminal (`completed`, `failed` or `aborted`): a run may finish its last iteration before it stops. A run that already finished is returned unchanged with `200`; only its background children still running are stopped, so repeating a cancel is safe. Only the user who started the run may cancel it.
+     * @description Stops a run started by `POST /api/v1/agent-executions` and returns it in the same shape as `GET /api/v1/agent-executions/{id}` - the REST equivalent of the `abort` command of the `agent_execute` WebSocket route. The stop cascades to the subagent the run is waiting on, to its DAG children and to its background children. A run that is paused or waiting (on a permission, a subagent or DAG children) is `aborted` at once and returned with `200`. A run whose executor is mid-iteration stops at its next iteration boundary: that returns `202` with the current status, and the caller polls `GET /api/v1/agent-executions/{id}` until `status` is terminal (`completed`, `failed` or `aborted`): a run may finish its last iteration before it stops. A run that already finished is returned unchanged with `200`; only its children still running (the waiting subagent, DAG and background children) are stopped, so repeating a cancel is safe. Only the user who started the run may cancel it.
      */
     post: operations['cancelAgentExecution'];
     delete?: never;
@@ -21634,7 +21634,7 @@ export interface operations {
           'application/json': components['schemas']['cancelAgentExecutionResponse200'];
         };
       };
-      /** @description Stop requested; the run is finishing its current iteration. Poll `GET /api/v1/agent-executions/{id}` until `status` is terminal (`completed`, `failed` or `aborted`). A run that was still `pending` (never picked up by an executor) may stay `pending` until the abandoned-run sweep resolves it. */
+      /** @description Stop requested; the run is finishing its current iteration. Poll `GET /api/v1/agent-executions/{id}` until `status` is terminal (`completed`, `failed` or `aborted`). A run that was still `pending` (never picked up by an executor) may stay `pending` until the abandoned-run sweep resolves it. A run that reached a permission prompt while the cancel was in flight stays `awaiting_permission` until the permission is answered or times out. */
       202: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */

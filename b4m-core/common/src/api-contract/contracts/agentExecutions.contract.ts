@@ -144,9 +144,9 @@ export const cancelAgentExecutionContract = defineEndpoint({
     'whose executor is mid-iteration stops at its next iteration boundary: that returns `202` with ' +
     'the current status, and the caller polls `GET /api/v1/agent-executions/{id}` until `status` ' +
     'is terminal (`completed`, `failed` or `aborted`): a run may finish its last iteration before it ' +
-    'stops. A run that already finished is returned unchanged with `200`; only its background ' +
-    'children still running are stopped, so repeating a cancel is safe. Only the user who started ' +
-    'the run may cancel it.',
+    'stops. A run that already finished is returned unchanged with `200`; only its children still ' +
+    'running (the waiting subagent, DAG and background children) are stopped, so repeating a cancel ' +
+    'is safe. Only the user who started the run may cancel it.',
   tags: ['AI'],
   auth: 'apiKeyOrJwt',
   scopes: [ApiKeyScope.AI_CHAT, ApiKeyScope.AI_GENERATE],
@@ -161,7 +161,9 @@ export const cancelAgentExecutionContract = defineEndpoint({
       description:
         'Stop requested; the run is finishing its current iteration. Poll `GET /api/v1/agent-executions/{id}` ' +
         'until `status` is terminal (`completed`, `failed` or `aborted`). A run that was still `pending` ' +
-        '(never picked up by an executor) may stay `pending` until the abandoned-run sweep resolves it.',
+        '(never picked up by an executor) may stay `pending` until the abandoned-run sweep resolves it. A run ' +
+        'that reached a permission prompt while the cancel was in flight stays `awaiting_permission` until ' +
+        'the permission is answered or times out.',
       schema: AgentExecutionStatusResponseSchema,
     },
     403: {
