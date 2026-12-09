@@ -202,7 +202,7 @@ describe('AffordableModelOffer', () => {
 
   // Same first screen as the welcome card tests: 1,000 credits, catalog prices, no context, empty draft.
   it.each([
-    ['Opus 5.5', OPUS_55_CATALOG, 'Claude Opus 5.5 needs an estimated 1,371 credits to start the next answer'],
+    ['Opus 5.5', OPUS_55_CATALOG, 'Claude Opus 5.5 needs an estimated 1,390 credits to start the next answer'],
     ['Sonnet 5.5', SONNET_55_CATALOG, null],
   ])('at 1,000 starting credits on %s, quotes the hold only when it is above the balance', (_name, selected, copy) => {
     render(

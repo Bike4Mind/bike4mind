@@ -1,9 +1,11 @@
 import {
   ABSTENTION_PROMPT,
   ARTIFACT_EMISSION_PROMPT,
+  AUTO_ADDED_TOOL_SCHEMA_CHARS,
   CONTEXT_WINDOW_SAFETY_BUFFER_TOKENS,
   getTextModelCost,
   getTextModelCreditsPer1M,
+  getViewSummaryForLLM,
   HELP_CENTER_PROMPT,
   isModelDeprecated,
   REPLY_CHOICES_GUIDANCE,
@@ -19,13 +21,25 @@ import { thinkingForSend } from './thinkingPayload';
 // ~4.3 chars per cl100k token measured on the blocks below; 4 rounds the overhead up, never down.
 const CHARS_PER_TOKEN = 4;
 
+// Longest form of ChatCompletionProcess's dateTimeContext line.
+const DATE_CONTEXT_PROMPT = 'Current date: Wednesday, September 30, 2026';
+
 /**
- * The system prompt every in-app chat turn carries before the user types a word, sized from the
- * same defaults the server sends (see the taggedContextMessages assembly in ChatCompletionProcess).
- * Must stay in sync with that always-on floor; a new always-on block belongs here too.
+ * The prompt every in-app chat turn carries before the user types a word, sized from the same
+ * defaults the server sends (see the taggedContextMessages assembly in ChatCompletionProcess): the
+ * always-on system blocks, the navigate_view registry, and the auto-added tool schemas. Must stay in
+ * sync with that always-on floor; a new always-on block belongs here too.
  */
 export const APP_PROMPT_TOKENS = Math.ceil(
-  [ARTIFACT_EMISSION_PROMPT, HELP_CENTER_PROMPT, ABSTENTION_PROMPT, REPLY_CHOICES_GUIDANCE].join('\n\n').length /
+  ([
+    DATE_CONTEXT_PROMPT,
+    ARTIFACT_EMISSION_PROMPT,
+    HELP_CENTER_PROMPT,
+    ABSTENTION_PROMPT,
+    getViewSummaryForLLM({ isAdmin: false }),
+    REPLY_CHOICES_GUIDANCE,
+  ].join('\n\n').length +
+    AUTO_ADDED_TOOL_SCHEMA_CHARS) /
     CHARS_PER_TOKEN
 );
 
