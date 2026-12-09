@@ -49,7 +49,7 @@ export default function HelpSuggestionBanner() {
   const dismiss = useDismissedHelpSuggestions(state => state.dismiss);
 
   const suppressed = useHelpSuggestionSuppression(state => state.activeTokens.size > 0);
-  // A tour's coach card is already guiding the page; the banner would crowd it. Gated as the other first-run surfaces are.
+  // A tour's coach card is already guiding the page; the banner would crowd it.
   const tourOnScreen = useTutorialPicker(state => state.walkOnScreen || state.launching || state.walkResuming);
 
   if (suppressed || tourOnScreen || !suggestion || dismissedPaths.includes(suggestion.path)) return null;

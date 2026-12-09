@@ -12,7 +12,7 @@ interface TutorialPickerState {
   walkOnScreen: boolean;
   /**
    * This tab showed a walk before a reload and the host has not yet picked it up (or found nothing to pick up), so
-   * first-run surfaces hold back instead of flashing during the load.
+   * the route help banner holds back instead of flashing during the load.
    */
   walkResuming: boolean;
   /** A walk is being started or resumed: it holds the screen from the click until its first step shows. */
