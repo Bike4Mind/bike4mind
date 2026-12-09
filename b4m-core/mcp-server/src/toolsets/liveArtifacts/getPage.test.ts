@@ -111,6 +111,38 @@ describe('get_live_artifact', () => {
     expect(source.skipped).toEqual([{ path: 'index.html', reason: 'read failed' }]);
   });
 
+  it('skips a text file over the download cap without downloading it', async () => {
+    const dep = fakeDeployment({ 'index.html': 'a', 'big.json': 'x'.repeat(1024 * 1024 + 1) });
+    const { source } = resultOf(await get(dep, { include_source: true })) as {
+      source: { files: { path: string }[]; skipped: unknown[] };
+    };
+    expect(source.files.map(f => f.path)).toEqual(['index.html']);
+    expect(source.skipped).toEqual([{ path: 'big.json', reason: 'too large' }]);
+    const downloads = dep.call.mock.calls.filter(([op]) => op === 'downloadPublishedPageFile');
+    expect(downloads.map(([, req]) => req?.query?.path)).toEqual(['index.html']);
+  });
+
+  it('fails instead of skipping when the caller aborts mid-read', async () => {
+    const dep = fakeDeployment({ 'index.html': 'a', 'b.css': 'b' });
+    const controller = new AbortController();
+    dep.ctx.signal = controller.signal;
+    dep.overrides.downloadPublishedPageFile = () => {
+      controller.abort();
+      return { status: 404, headers: {}, json: { error: 'not found' } };
+    };
+    const res = await get(dep, { include_source: true });
+    expect(res.isError).toBe(true);
+    expect(dep.call.mock.calls.filter(([op]) => op === 'downloadPublishedPageFile')).toHaveLength(1);
+  });
+
+  it('fails when the share links cannot be listed, rather than reporting none', async () => {
+    const dep = fakeDeployment({ 'index.html': 'a' });
+    dep.overrides.listPublishedPageShareLinks = () => ({ status: 500, headers: {}, json: { error: 'boom' } });
+    const res = await get(dep);
+    expect(res.isError).toBe(true);
+    expect(textOf(res)).toMatch(/Listing share links/);
+  });
+
   it('refuses a bad page ref before any call, and reports a missing page as not yours', async () => {
     const dep = fakeDeployment();
     expect((await get(dep, { page: '../etc' })).isError).toBe(true);
@@ -128,9 +160,9 @@ describe('get_live_artifact', () => {
 
 describe('utf8Head', () => {
   it('cuts on a character boundary', () => {
-    const bytes = new TextEncoder().encode('aéé');
+    const bytes = new TextEncoder().encode('a\u00e9\u00e9');
     expect(utf8Head(bytes, 2)).toEqual({ text: 'a', truncated: true });
-    expect(utf8Head(bytes, 3)).toEqual({ text: 'aé', truncated: true });
-    expect(utf8Head(bytes, 5)).toEqual({ text: 'aéé', truncated: false });
+    expect(utf8Head(bytes, 3)).toEqual({ text: 'a\u00e9', truncated: true });
+    expect(utf8Head(bytes, 5)).toEqual({ text: 'a\u00e9\u00e9', truncated: false });
   });
 });

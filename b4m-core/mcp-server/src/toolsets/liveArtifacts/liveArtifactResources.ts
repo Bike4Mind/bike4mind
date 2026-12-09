@@ -1,86 +1,73 @@
-import { ResourceTemplate, type McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { ErrorCode, McpError, type CallToolResult, type Resource } from '@modelcontextprotocol/sdk/types.js';
+import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import type { ToolContext } from '../../context';
 import { isPublicId } from '../../ids';
+import { defineResource, type Resource, type ResourceEntry } from '../../resource';
 import { UNTRUSTED_NOTE } from '../../results';
 import type { Tool } from '../../tool';
 import { listLiveArtifactComments } from './comments';
 import { getLiveArtifact } from './getPage';
+import { PUBLISH_SCOPE } from './shared';
 
 export const LIVE_ARTIFACT_URI_TEMPLATE = 'b4m://live-artifact/{publicId}';
 export const LIVE_ARTIFACT_COMMENTS_URI_TEMPLATE = 'b4m://live-artifact/{publicId}/comments';
 const LISTED_PAGES = 20;
 
-interface LiveArtifactResource {
-  name: string;
-  title: string;
-  description: string;
-  uriTemplate: string;
-  /** Registered only when the caller can see this tool, whose handler serves the read. */
-  tool: Tool;
-  args: (publicId: string) => Record<string, unknown>;
-  uri: (publicId: string) => string;
+const pageUri = (id: string) => `b4m://live-artifact/${id}`;
+const commentsUri = (id: string) => `b4m://live-artifact/${id}/comments`;
+
+const errorText = (r: CallToolResult) =>
+  r.content.flatMap(c => (c.type === 'text' ? [c.text] : [])).join('\n') || 'The read failed.';
+
+/** Serves a read through the tool's own handler, so the resource and the tool cannot drift apart. */
+function readVia(tool: Tool, args: (publicId: string) => Record<string, unknown>): Resource['read'] {
+  return async (uri, { publicId }, ctx) => {
+    if (!isPublicId(publicId)) throw new Error('Not a valid public id: expected b4m://live-artifact/<public id>.');
+    const result = await tool.handler(args(publicId), ctx);
+    if (result.isError) throw new Error(errorText(result));
+    const body = { note: UNTRUSTED_NOTE, ...(result.structuredContent?.result as object) };
+    return { contents: [{ uri: uri.href, mimeType: 'application/json', text: JSON.stringify(body, null, 2) }] };
+  };
 }
 
-const RESOURCES: readonly LiveArtifactResource[] = [
-  {
-    name: 'live-artifact',
-    title: 'Live Artifact',
-    description: 'One of your pages, as get_live_artifact returns it without source.',
-    uriTemplate: LIVE_ARTIFACT_URI_TEMPLATE,
-    tool: getLiveArtifact,
-    args: page => ({ page, include_source: false }),
-    uri: id => `b4m://live-artifact/${id}`,
-  },
-  {
-    name: 'live-artifact-comments',
-    title: 'Live Artifact comments',
-    description: 'The first 100 comments on one of your pages, as list_live_artifact_comments returns them.',
-    uriTemplate: LIVE_ARTIFACT_COMMENTS_URI_TEMPLATE,
-    tool: listLiveArtifactComments,
-    args: page => ({ page, limit: 100 }),
-    uri: id => `b4m://live-artifact/${id}/comments`,
-  },
-];
-
-/** The caller's most recent pages, or none when the list fails: listing must never break resources/list. */
-async function recentPages(ctx: ToolContext): Promise<{ public_id: string; title: string }[]> {
+/**
+ * Lists both URIs for each of the caller's recent pages, so one resources/list makes one page-list call; the comments
+ * template therefore has no list of its own. Empty on failure: listing must never break resources/list.
+ */
+async function listRecentPages(ctx: ToolContext): Promise<ResourceEntry[]> {
   try {
     const res = await ctx.transport.call('listPublishedPages', { query: { limit: LISTED_PAGES } });
     if (res.status !== 200) return [];
-    return ((res.json as { data?: { public_id: string; title: string }[] }).data ?? []).filter(p =>
+    const pages = ((res.json as { data?: { public_id: string; title: string }[] }).data ?? []).filter(p =>
       isPublicId(p.public_id)
     );
+    return pages.flatMap(p => [
+      { uri: pageUri(p.public_id), name: `Live Artifact: ${p.title}` },
+      { uri: commentsUri(p.public_id), name: `Live Artifact comments: ${p.title}` },
+    ]);
   } catch {
     return [];
   }
 }
 
-const errorText = (r: CallToolResult) =>
-  r.content.flatMap(c => (c.type === 'text' ? [c.text] : [])).join('\n') || 'The read failed.';
+export const liveArtifactResource = defineResource({
+  name: 'live_artifact',
+  title: 'Live Artifact',
+  description: 'One of your pages, as get_live_artifact returns it without source.',
+  uriTemplate: LIVE_ARTIFACT_URI_TEMPLATE,
+  mimeType: 'application/json',
+  toolset: 'live_artifacts',
+  scope: PUBLISH_SCOPE,
+  list: listRecentPages,
+  read: readVia(getLiveArtifact, page => ({ page, include_source: false })),
+});
 
-/** Registers the Live Artifact resource templates whose backing tool `visible` holds. */
-export function registerLiveArtifactResources(server: McpServer, ctx: ToolContext, visible: ReadonlySet<string>): void {
-  for (const def of RESOURCES.filter(r => visible.has(r.tool.name))) {
-    server.registerResource(
-      def.name,
-      new ResourceTemplate(def.uriTemplate, {
-        list: async () => ({
-          resources: (await recentPages(ctx)).map((p): Resource => ({
-            uri: def.uri(p.public_id),
-            name: `${def.title}: ${p.title}`,
-            mimeType: 'application/json',
-          })),
-        }),
-      }),
-      { title: def.title, description: def.description, mimeType: 'application/json' },
-      async (uri, { publicId }) => {
-        if (!isPublicId(publicId)) throw new McpError(ErrorCode.InvalidParams, 'Not a valid public id.');
-        const result = await def.tool.handler(def.args(publicId), ctx);
-        if (result.isError) throw new McpError(ErrorCode.InvalidRequest, errorText(result));
-        const body = { note: UNTRUSTED_NOTE, ...(result.structuredContent?.result as object) };
-        return { contents: [{ uri: uri.href, mimeType: 'application/json', text: JSON.stringify(body, null, 2) }] };
-      }
-    );
-  }
-}
+export const liveArtifactCommentsResource = defineResource({
+  name: 'live_artifact_comments',
+  title: 'Live Artifact comments',
+  description: 'The first 100 comments on one of your pages, as list_live_artifact_comments returns them.',
+  uriTemplate: LIVE_ARTIFACT_COMMENTS_URI_TEMPLATE,
+  mimeType: 'application/json',
+  toolset: 'live_artifacts',
+  scope: PUBLISH_SCOPE,
+  read: readVia(listLiveArtifactComments, page => ({ page, limit: 100 })),
+});

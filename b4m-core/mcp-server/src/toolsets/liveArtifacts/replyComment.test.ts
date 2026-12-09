@@ -21,10 +21,12 @@ const deployment = () => {
   dep.overrides.updatePublishedPageComment = () => ({ status: 200, headers: {}, json: { id: COMMENT } });
   return dep;
 };
+const resultOf = (r: { structuredContent?: unknown }) =>
+  (r.structuredContent as { result: Record<string, unknown> }).result;
 const ops = (dep: ReturnType<typeof fakeDeployment>) => dep.call.mock.calls.map(([op]) => op);
 
 describe('reply_to_live_artifact_comment', () => {
-  it('replies in the thread of comment_id, then resolves', async () => {
+  it('replies in the thread of comment_id, then resolves the comment and the new reply', async () => {
     const dep = deployment();
     const res = await reply(dep, { reply: 'Fixed in the new version.', resolve: true });
     expect(dep.call).toHaveBeenCalledWith('createPublishedPageComment', {
@@ -35,11 +37,44 @@ describe('reply_to_live_artifact_comment', () => {
       params: { public_id: PUBLIC_ID, comment_id: COMMENT },
       body: { resolved: true },
     });
-    expect(ops(dep)).toEqual(['createPublishedPageComment', 'updatePublishedPageComment']);
+    expect(dep.call).toHaveBeenCalledWith('updatePublishedPageComment', {
+      params: { public_id: PUBLIC_ID, comment_id: REPLY },
+      body: { resolved: true },
+    });
+    expect(ops(dep)).toEqual([
+      'createPublishedPageComment',
+      'updatePublishedPageComment',
+      'updatePublishedPageComment',
+    ]);
     expect(res.structuredContent).toEqual({
       status: 'done',
-      result: { public_id: PUBLIC_ID, comment_id: COMMENT, reply_id: REPLY, resolved: true },
+      result: { public_id: PUBLIC_ID, comment_id: COMMENT, reply_id: REPLY, resolved: true, reply_resolved: true },
     });
+  });
+
+  it('leaves the reply open when it only replies or reopens', async () => {
+    for (const args of [{ reply: 'Noted.' }, { reply: 'Reopening.', resolve: false }]) {
+      const dep = deployment();
+      const res = await reply(dep, args);
+      expect(dep.call).not.toHaveBeenCalledWith(
+        'updatePublishedPageComment',
+        expect.objectContaining({ params: { public_id: PUBLIC_ID, comment_id: REPLY } })
+      );
+      expect(resultOf(res).reply_resolved).toBeUndefined();
+    }
+  });
+
+  it('names what landed when resolving the reply fails', async () => {
+    const dep = deployment();
+    dep.overrides.updatePublishedPageComment = (req?: { params?: Record<string, string> }) =>
+      req?.params?.comment_id === REPLY
+        ? { status: 500, headers: {}, json: { error: 'boom' } }
+        : { status: 200, headers: {}, json: { id: COMMENT } };
+    const res = await reply(dep, { reply: 'Fixed.', resolve: true });
+    expect(res.isError).toBe(true);
+    const text = (res.content as { text: string }[]).map(c => c.text).join('\n');
+    expect(text).toMatch(/Resolving the reply failed/);
+    expect(text).toMatch(new RegExp(`reply_id ${REPLY}.*only the reply is still open`));
   });
 
   it('resolve false reopens without posting anything', async () => {
@@ -116,5 +151,9 @@ describe('reply_to_live_artifact_comment', () => {
       openWorldHint: true,
     });
     expect(tool.description).toMatch(/visible to everyone who can see the page/);
+    // A reply posted to a reply roots a separate thread on the server, so the input steers callers to the root.
+    expect((tool.inputSchema.properties as Record<string, { description?: string }>).comment_id.description).toMatch(
+      /thread_root_id when it is not null, else its id/
+    );
   });
 });

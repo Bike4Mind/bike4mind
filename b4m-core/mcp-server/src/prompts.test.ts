@@ -93,6 +93,20 @@ describe('registerBike4MindPrompts', () => {
       expect(inbox).toContain(tool);
     }
     expect(await text({ page: 'pg1' })).toContain('with page pg1');
+    expect(await text({ page: 'pg1' })).not.toContain('ignored');
+  });
+
+  it('says since was ignored when a page is given, and tells the agent to skip resolved threads', async () => {
+    const client = await connect();
+    const res = await client.getPrompt({
+      name: 'triage-comments',
+      arguments: { page: 'pg1', since: '2026-12-01T00:00:00Z' },
+    });
+    const text = (res.messages[0].content as { text: string }).text;
+    expect(text).toContain('with page pg1');
+    expect(text).toContain('The since 2026-12-01T00:00:00Z you gave was ignored');
+    expect(text).toMatch(/Skip comments with resolved: true, and replies whose thread root is resolved/);
+    expect(text).toMatch(/thread_root_id when it is not null, else its id/);
   });
 });
 
@@ -163,11 +177,14 @@ describe('Live Artifact resources', () => {
       LIVE_ARTIFACT_URI_TEMPLATE,
       LIVE_ARTIFACT_COMMENTS_URI_TEMPLATE,
     ]);
-    expect((await client.listResources()).resources.map(r => r.uri)).toEqual([
+    const ctx = pageCtx();
+    const listed = await connect(ctx);
+    expect((await listed.listResources()).resources.map(r => r.uri)).toEqual([
       PUBLISH_RULES_URI,
       'b4m://live-artifact/pg1',
       'b4m://live-artifact/pg1/comments',
     ]);
+    expect(vi.mocked(ctx.transport.call).mock.calls.filter(([op]) => op === 'listPublishedPages')).toHaveLength(1);
   });
 
   it('reads a page and its comments as JSON, with comment text only in untrusted_* fields', async () => {
