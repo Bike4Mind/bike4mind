@@ -21,6 +21,7 @@ describe('toPublicSession', () => {
       includeLibraryFiles: true,
       promptCacheTtl: '1h',
       lastUsedModel: 'model',
+      retentionMode: 'temporary',
       firstCreated: new Date('2026-01-01T00:00:00Z'),
       lastUpdated: new Date('2026-01-02T00:00:00Z'),
       systemPromptText: 'never published',
@@ -35,6 +36,7 @@ describe('toPublicSession', () => {
         .sort()
     );
     expect(output.organizationId).toBe(session.organizationId);
+    expect(output.retentionMode).toBe('temporary');
     expect(SessionResponseSchema.safeParse(output).success).toBe(true);
   });
 

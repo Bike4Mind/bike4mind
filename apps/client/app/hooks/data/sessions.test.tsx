@@ -517,6 +517,17 @@ describe('updateSessionsQueryData', () => {
     expect(dataOf(queryClient, imagesOnlyKey)).toHaveLength(0);
   });
 
+  it('never creates a temporary session into a list cache, while a standard one still lands', () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const ownKey = ['sessions', 'own', '', ''];
+    seedEmptyPage(queryClient, ownKey);
+
+    updateSessionsQueryData(queryClient, 'write', { ...apiOriginSession, id: 'temp', retentionMode: 'temporary' });
+    updateSessionsQueryData(queryClient, 'write', { ...apiOriginSession, id: 'standard' });
+
+    expect(dataOf(queryClient, ownKey).map(s => s.id)).toEqual(['standard']);
+  });
+
   it('still updates an item already present in a filtered cache in place, independent of the filter gate', () => {
     // The create-path gate assumes origin/imageCount only ever move further INTO a match
     // (see sessionMatchesListFilters' doc comment); an update to an item already cached is
