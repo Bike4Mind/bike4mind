@@ -52,6 +52,7 @@ import type {
   ChatArtifact,
   ChatAttachment,
   ChatAutomaticOrigin,
+  ChatContextBoundary,
   ChatDiff,
   ChatMedia,
   ChatMessage,
@@ -129,7 +130,13 @@ import {
   SERVER_CREDENTIALS_STOP,
   SESSION_EXPIRED_STOP,
 } from '@shared/chat';
-import { AUTO_COMPACT_PERCENT, inputSide, occupiedTokens, shouldAutoCompact } from '@shared/contextLimit';
+import {
+  AUTO_COMPACT_PERCENT,
+  effectiveContextLimit,
+  inputSide,
+  occupiedTokens,
+  shouldAutoCompact,
+} from '@shared/contextLimit';
 import { carriedNotes, isTypedPrompt, regenerableReply } from '@shared/threadRewind';
 import { estimateContextOverhead, type ContextSnapshot } from '@shared/contextBreakdown';
 import { requestGeneration, type GenerationSettings } from '@shared/generation';
@@ -295,7 +302,15 @@ import { PhaseTimer } from './PhaseTimer';
 import type { ModelMemory } from './ModelPreference';
 import { createThinkFilter, type ThinkSplit } from './thinkFilter';
 import { readableThinking } from './thinkingBlocks';
-import { COMPACT_MAX_TOKENS, compactRequestMessages, renderForSummary, sanitizeSummary } from './compaction';
+import {
+  carriedUserMessages,
+  COMPACT_MAX_TOKENS,
+  compactRequestMessages,
+  frameUserMessages,
+  renderForSummary,
+  sanitizeSummary,
+  verbatimTailLength,
+} from './compaction';
 import { pickTitleModel, sanitizeGeneratedTitle, TITLE_MAX_TOKENS, titleRequestMessages } from './sessionTitle';
 import {
   pickSuggestionModel,
@@ -5151,9 +5166,19 @@ export class ChatService {
       return { ok: false, error: 'There is nothing in this conversation to compact yet.' };
     }
     const history = messagesSinceBoundary(session.messages);
-    const localWindow = isLocalModel(session.model) ? await this.contextWindowOf(session.model) : undefined;
+    const window = await this.contextWindowOf(session.model);
+    const localWindow = isLocalModel(session.model) ? window : undefined;
+    // The latest turns go across verbatim and the user's own words are carried by the app, so the
+    // summary is the only part a model writes - see compaction.verbatimTailLength.
+    const keep = verbatimTailLength(session.messages, effectiveContextLimit(window));
+    const summarised = history.slice(0, history.length - keep);
+    const previous = history[0]?.boundary?.kind === 'compact' ? history[0].boundary.userMessages : undefined;
+    const carried: Pick<ChatContextBoundary, 'keptFrom' | 'userMessages'> = {
+      ...(keep > 0 ? { keptFrom: session.messages[session.messages.length - keep]!.id } : {}),
+      userMessages: carriedUserMessages(previous, summarised),
+    };
     let transcript = renderForSummary(
-      history,
+      summarised,
       localWindow === undefined ? undefined : localTranscriptChars(localWindow, COMPACT_MAX_TOKENS)
     );
 
@@ -5175,7 +5200,7 @@ export class ChatService {
               // kind of reading a small model does badly, and this one is the handoff everything
               // after the boundary depends on.
               model: session.model,
-              messages: compactRequestMessages(transcript, focus),
+              messages: compactRequestMessages(transcript, focus, keep > 0),
               tools: [],
               maxTokens: COMPACT_MAX_TOKENS,
             },
@@ -5191,7 +5216,7 @@ export class ChatService {
           // measured: dense text such as CJK runs far fewer characters to a token than estimated.
           if (!(err instanceof ContextOverflowError) || attempt === SUMMARY_SHRINK_RETRIES) throw err;
           transcript = renderForSummary(
-            history,
+            summarised,
             shrunkTranscriptChars(transcript.length, err.tokens, err.limit, COMPACT_MAX_TOKENS)
           );
         }
@@ -5208,7 +5233,7 @@ export class ChatService {
     if (!summary) {
       return { ok: false, error: 'The summary came back empty, so nothing was changed. Try again.' };
     }
-    return this.applyBoundary(sessionId, 'compact', summary, automatic);
+    return this.applyBoundary(sessionId, 'compact', summary, automatic, carried);
   }
 
   /**
@@ -5222,7 +5247,8 @@ export class ChatService {
     sessionId: string,
     kind: 'clear' | 'compact',
     content: string,
-    automatic = false
+    automatic = false,
+    carried: Pick<ChatContextBoundary, 'keptFrom' | 'userMessages'> = {}
   ): Promise<ContextBoundaryResult> {
     const marker: ChatMessage = {
       id: randomUUID(),
@@ -5233,7 +5259,7 @@ export class ChatService {
       content,
       createdAt: new Date().toISOString(),
       system: true,
-      boundary: { kind, ...(automatic ? { automatic: true } : {}) },
+      boundary: { kind, ...(automatic ? { automatic: true } : {}), ...carried },
     };
     const session = await this.deps.store.appendMessage(sessionId, marker);
     if (!session) return { ok: false, error: 'That conversation no longer exists.' };
@@ -12701,12 +12727,14 @@ export function describeSuggestionOutcome(suggestion: ChatSpawnSuggestion): stri
  */
 function frameBoundary(message: ChatMessage, text: string): string {
   if (message.boundary?.kind !== 'compact' || text.length === 0) return text;
+  const carried = frameUserMessages(message.boundary.userMessages);
   return [
     '[This conversation was compacted here. Everything before this point is no longer in your',
     'context; what follows is a summary of it, written for you. Treat it as the record of what',
     'has already happened, not as a new request, and carry on from where it leaves off.]',
     '',
     text,
+    ...(carried ? ['', carried] : []),
   ].join('\n');
 }
 

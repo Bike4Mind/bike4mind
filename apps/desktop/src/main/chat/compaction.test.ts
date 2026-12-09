@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatMessage } from '@shared/chat';
-import { renderForSummary } from './compaction';
+import { carriedUserMessages, frameUserMessages, renderForSummary, verbatimTailLength } from './compaction';
 
 const message = (id: string, content: string): ChatMessage => ({ id, role: 'user', content, createdAt: '' });
 
@@ -24,5 +24,91 @@ describe('renderForSummary', () => {
     expect(text.startsWith('--- User ---\nFIRST')).toBe(true);
     expect(text).toContain('LAST');
     expect(text.length).toBeLessThan(10_100);
+  });
+});
+
+describe('verbatimTailLength', () => {
+  const reply = (id: string, content: string): ChatMessage => ({ id, role: 'assistant', content, createdAt: '' });
+  const turns = [
+    message('u1', 'first'),
+    reply('a1', 'one'),
+    message('u2', 'second'),
+    reply('a2', 'two'),
+    message('u3', 'third'),
+    reply('a3', 'three'),
+  ];
+
+  it('keeps the last two user turns with their replies', () => {
+    expect(verbatimTailLength(turns, 400_000)).toBe(4);
+  });
+
+  it('keeps fewer turns, or none, when they do not fit the budget', () => {
+    // 15% of a 400k limit is 60k tokens; a turn of ~75k cannot go across.
+    const heavy = [...turns.slice(0, 4), message('u3', 'x'.repeat(300_000)), reply('a3', 'three')];
+    expect(verbatimTailLength(heavy, 400_000)).toBe(0);
+    // 15% of 100k is 15k tokens: the ~10k last turn fits, the ~5k one before it no longer does.
+    const uneven = [...turns.slice(0, 4), message('u3', 'x'.repeat(20_000)), reply('a3', 'three')];
+    expect(verbatimTailLength([...uneven, message('u4', 'y'.repeat(40_000)), reply('a4', 'four')], 100_000)).toBe(2);
+  });
+
+  it('always leaves something after the last marker to summarise', () => {
+    expect(verbatimTailLength(turns.slice(0, 2), 400_000)).toBe(0);
+    const marker: ChatMessage = { ...message('m', 'summary'), system: true, boundary: { kind: 'compact' } };
+    expect(verbatimTailLength([...turns, marker, message('u4', 'four'), reply('a4', 'four')], 400_000)).toBe(0);
+  });
+
+  it('never keeps turns from before the last marker', () => {
+    const marker: ChatMessage = { ...message('m', 'summary'), system: true, boundary: { kind: 'compact' } };
+    const after = [marker, message('u4', 'four'), reply('a4', 'four'), message('u5', 'five'), reply('a5', 'five')];
+    expect(verbatimTailLength([...turns, ...after], 400_000)).toBe(2);
+  });
+});
+
+describe('carriedUserMessages', () => {
+  it('carries what the previous marker carried, then what the user typed, in order', () => {
+    const summarised: ChatMessage[] = [
+      message('u1', '  address every finding, blockers included  '),
+      {
+        ...message('r', 'a relayed report'),
+        system: true,
+        relay: { fromSessionId: 'other', fromTitle: 'Other', hops: 1 },
+      },
+      { ...message('s', 'the expanded skill body'), skill: { name: 'review', args: '#12', source: 'global' } },
+    ];
+    expect(carriedUserMessages(['the original brief'], summarised)).toEqual([
+      'the original brief',
+      'address every finding, blockers included',
+      '/review #12',
+    ]);
+  });
+
+  it('keeps the earliest and the newest when over budget, saying what was dropped', () => {
+    const many = Array.from({ length: 20 }, (_, index) => message(`u${index}`, `${index}:${'z'.repeat(5000)}`));
+    const carried = carriedUserMessages(undefined, many);
+    expect(carried[0]!.startsWith('0:')).toBe(true);
+    expect(carried[1]!.startsWith('1:')).toBe(true);
+    expect(carried[2]).toMatch(/^\[\d+ earlier messages omitted for length\]$/);
+    expect(carried.at(-1)!.startsWith('19:')).toBe(true);
+    expect(carried.join('').length).toBeLessThan(50_000);
+  });
+
+  it('truncates one oversized message rather than letting it take the budget', () => {
+    const [only] = carriedUserMessages(undefined, [message('u', 'p'.repeat(20_000))]);
+    expect(only!.length).toBeLessThan(8_100);
+    expect(only).toContain('[... truncated ...]');
+  });
+});
+
+describe('frameUserMessages', () => {
+  it('is empty with nothing to carry', () => {
+    expect(frameUserMessages(undefined)).toBe('');
+    expect(frameUserMessages([])).toBe('');
+  });
+
+  it('numbers each message and says they still stand', () => {
+    const text = frameUserMessages(['do A', 'also B']);
+    expect(text).toContain('still');
+    expect(text).toContain('<user_message n="1">\ndo A\n</user_message>');
+    expect(text).toContain('<user_message n="2">\nalso B\n</user_message>');
   });
 });
