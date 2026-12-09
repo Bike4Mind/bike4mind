@@ -4307,7 +4307,7 @@ function movesShell(name: string, args: readonly string[]): boolean {
  * A nested `for` or `select` sets only its own variable, which bodyKeeps checks by name.
  */
 const ASSIGNS_BY_NAME =
-  /\b(eval|source|declare|typeset|local|export|readonly|read|mapfile|readarray|getopts|let|unset|alias|trap|cd|pushd|popd|chdir)\b|\(\(|(^|[;&|\n(]\s*)\.\s|\bprintf\b[^;&|\n]*\s-v/;
+  /\b(eval|source|declare|typeset|local|export|readonly|read|mapfile|readarray|getopts|let|unset|alias|trap|cd|pushd|popd|chdir|coproc)\b|\(\(|(^|[;&|\n(]\s*)\.\s|\bprintf\b[^;&|\n]*\s-v|\bwait\b[^;&|\n]*\s-p|\{[A-Za-z_]\w*\}\s*[<>]/;
 
 /** A longer loop body leaves its variable unbound, which keeps the patterns below bounded. */
 const LOOP_BODY = 4096;
