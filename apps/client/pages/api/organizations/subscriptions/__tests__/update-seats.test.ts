@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createMocks } from 'node-mocks-http';
+import Stripe from 'stripe';
 
 vi.mock('@server/middlewares/baseApi', () => ({
   baseApi: () => ({
@@ -106,7 +107,7 @@ const resetMocks = () => {
   mockSubscriptionsRetrieve.mockImplementation(async (id: string) => stripeSub(id));
   mockSubscriptionsUpdate.mockResolvedValue({
     currency: 'usd',
-    items: { data: [{ quantity: 5, current_period_end: 1_800_000_000, price: { unit_amount: 1000 } }] },
+    items: { data: [{ id: 'si_1', quantity: 5, current_period_end: 1_800_000_000, price: { unit_amount: 1000 } }] },
   });
 };
 
@@ -225,14 +226,39 @@ describe('POST /api/organizations/subscriptions/update-seats - target subscripti
         },
       })
     );
+    mockSubscriptionsUpdate.mockResolvedValue({
+      currency: 'usd',
+      items: {
+        data: [
+          { id: 'si_addon', quantity: 1, current_period_end: 1_700_000_000, price: { unit_amount: 9900 } },
+          { id: 'si_seats', quantity: 5, current_period_end: 1_800_000_000, price: { unit_amount: 1000 } },
+        ],
+      },
+    });
 
-    const { error } = await run(owner);
+    const { res, error } = await run(owner);
 
     expect(error).toBeUndefined();
     expect(mockSubscriptionsUpdate).toHaveBeenCalledWith(
       'sub_1',
       expect.objectContaining({ items: [{ id: 'si_seats', quantity: 5 }] })
     );
+    expect(res._getJSONData().proration.amount).toBe(50);
+  });
+
+  it('refuses when the row points at a subscription Stripe no longer has', async () => {
+    mockSubscriptionsRetrieve.mockRejectedValue(
+      new Stripe.errors.StripeInvalidRequestError({
+        type: 'invalid_request_error',
+        code: 'resource_missing',
+        message: 'No such subscription',
+      })
+    );
+
+    const { error } = await run(owner);
+
+    expect(error).toMatchObject({ statusCode: 400, message: 'No active subscription found' });
+    expect(mockSubscriptionsUpdate).not.toHaveBeenCalled();
   });
 
   it("refuses when no item matches the row's price", async () => {

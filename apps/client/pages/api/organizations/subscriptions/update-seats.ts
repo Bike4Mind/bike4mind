@@ -3,6 +3,7 @@ import { ForbiddenError } from '@bike4mind/server-utils/utils/errors';
 import { baseApi } from '@server/middlewares/baseApi';
 import { refuseBlockedAccount } from '@server/middlewares/refuseBlockedAccount';
 import { stripe } from '@bike4mind/server-utils/integrations/stripe/stripe';
+import Stripe from 'stripe';
 import { z } from 'zod';
 import { TEAM_PLAN_SEATS_HARD_LIMIT } from '@bike4mind/common';
 import { verifyOrgPermission } from '@bike4mind/server-utils/utils/orgAccess';
@@ -69,7 +70,12 @@ const handler = baseApi()
     }
     const [orgSub] = stripeSubs;
 
-    const subscription = await stripe.subscriptions.retrieve(orgSub.subscriptionId);
+    const subscription = await stripe.subscriptions.retrieve(orgSub.subscriptionId).catch((error: unknown) => {
+      if (error instanceof Stripe.errors.StripeError && error.code === 'resource_missing') {
+        throw new BadRequestError('No active subscription found');
+      }
+      throw error;
+    });
     if (subscription.status !== 'active') throw new BadRequestError('No active subscription found');
     const customerId = typeof subscription.customer === 'string' ? subscription.customer : subscription.customer.id;
     if (customerId !== organization.stripeCustomerId) {
@@ -93,7 +99,8 @@ const handler = baseApi()
       proration_behavior: seats < currentSeats ? 'none' : 'always_invoice',
     });
 
-    const [updatedItem] = preview.items.data;
+    const updatedItem = preview.items.data.find(item => item.id === seatItem.id);
+    if (!updatedItem) throw new Error('Updated seat item missing from Stripe response');
     const { recordOrganizationAuditEventSafe } = await import('@bike4mind/server-utils/utils/organizationAudit');
     await recordOrganizationAuditEventSafe({
       organizationId: organization.id,
