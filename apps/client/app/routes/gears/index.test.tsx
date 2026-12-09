@@ -30,6 +30,10 @@ vi.mock('@client/app/hooks/useVisibleGears', () => ({
 vi.mock('@client/app/components/Files/Browser', () => ({ useFileBrowser: () => ({ setOpen: vi.fn() }) }));
 vi.mock('@client/app/hooks/useIsMobile', () => ({ useIsMobile: () => state.isMobile }));
 vi.mock('@client/app/hooks/data/analytics', () => ({ useLogEvent: () => ({ mutate: logEvent }) }));
+vi.mock('@client/app/hooks/useAdminSettingsCache', () => ({
+  useAdminSettingsCache: () => ({ isFeatureEnabled: () => true }),
+}));
+vi.mock('@client/app/contexts/UserSettingsContext', () => ({ useUserSettings: () => ({ settings: {} }) }));
 
 import GearsPage from './index';
 
