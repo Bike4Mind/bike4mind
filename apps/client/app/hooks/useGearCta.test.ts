@@ -3,21 +3,45 @@ import { renderHook } from '@testing-library/react';
 
 const h = vi.hoisted(() => ({
   navigate: vi.fn(),
+  pathname: '/gears',
   setOpen: vi.fn(),
   post: vi.fn(),
   openInNewTab: vi.fn(),
+  setLakeMode: vi.fn(),
+  openModal: vi.fn(),
+  isFeatureEnabled: vi.fn(),
+  settings: { experimentalFeatures: { enableResearchMode: true } } as {
+    experimentalFeatures?: { enableResearchMode?: boolean };
+  },
 }));
 
-vi.mock('@tanstack/react-router', () => ({ useNavigate: () => h.navigate }));
+vi.mock('@tanstack/react-router', () => ({
+  useNavigate: () => h.navigate,
+  useRouterState: ({ select }: { select: (s: { location: { pathname: string } }) => string }) =>
+    select({ location: { pathname: h.pathname } }),
+}));
 vi.mock('@client/app/components/Files/Browser', () => ({ useFileBrowser: () => ({ setOpen: h.setOpen }) }));
 vi.mock('@client/app/contexts/ApiContext', () => ({ api: { post: h.post } }));
 vi.mock('@client/app/utils/externalLinks', () => ({ openInNewTab: h.openInNewTab }));
+vi.mock('@client/app/hooks/useAdminSettingsCache', () => ({
+  useAdminSettingsCache: () => ({ isFeatureEnabled: h.isFeatureEnabled }),
+}));
+vi.mock('@client/app/contexts/UserSettingsContext', () => ({ useUserSettings: () => ({ settings: h.settings }) }));
+vi.mock('@client/app/components/Session/AISettings/useAdvancedAISettingsStore', () => ({
+  useAdvancedAISettings: { getState: () => ({ openModal: h.openModal }) },
+}));
+vi.mock('@client/app/hooks/useDataLakeMode', () => ({
+  default: { getState: () => ({ setEnabled: h.setLakeMode }) },
+}));
 
 import { useGearCta } from './useGearCta';
 
 beforeEach(() => {
   vi.clearAllMocks();
   h.post.mockResolvedValue({});
+  h.isFeatureEnabled.mockReturnValue(true);
+  h.settings = { experimentalFeatures: { enableResearchMode: true } };
+  h.pathname = '/gears';
 });
 
 describe('useGearCta', () => {
@@ -49,5 +73,66 @@ describe('useGearCta', () => {
     expect(() => result.current({ ctaAction: 'files#stamp:clidocs' })).not.toThrow();
     await new Promise(r => setTimeout(r, 0));
     expect(onStamped).not.toHaveBeenCalled();
+  });
+
+  describe('open:<feature>', () => {
+    it('turns Data Lake mode on and lands on /new', () => {
+      const { result } = renderHook(() => useGearCta());
+      result.current({ ctaAction: 'open:datalakes' });
+      expect(h.setLakeMode).toHaveBeenCalledWith(true);
+      expect(h.navigate).toHaveBeenCalledWith({ to: '/new' });
+    });
+
+    it('only navigates when Data Lakes is disabled', () => {
+      h.isFeatureEnabled.mockReturnValue(false);
+      const { result } = renderHook(() => useGearCta());
+      result.current({ ctaAction: 'open:datalakes' });
+      expect(h.setLakeMode).not.toHaveBeenCalled();
+      expect(h.navigate).toHaveBeenCalledWith({ to: '/new' });
+    });
+
+    it('opens the research tab when research mode is enabled', () => {
+      const { result } = renderHook(() => useGearCta());
+      result.current({ ctaAction: 'open:research' });
+      expect(h.openModal).toHaveBeenCalledWith('research-mode');
+      expect(h.navigate).toHaveBeenCalledWith({ to: '/new' });
+    });
+
+    it('only navigates when research mode is not enabled', () => {
+      h.settings = {};
+      const { result } = renderHook(() => useGearCta());
+      result.current({ ctaAction: 'open:research' });
+      expect(h.openModal).not.toHaveBeenCalled();
+      expect(h.navigate).toHaveBeenCalledWith({ to: '/new' });
+    });
+
+    it('opens the model picker', () => {
+      const { result } = renderHook(() => useGearCta());
+      result.current({ ctaAction: 'open:models' });
+      expect(h.openModal).toHaveBeenCalledWith('ai-settings');
+      expect(h.navigate).toHaveBeenCalledWith({ to: '/new' });
+    });
+
+    it('opens the model picker in place on a session page', () => {
+      h.pathname = '/notebooks/abc';
+      const { result } = renderHook(() => useGearCta());
+      result.current({ ctaAction: 'open:models' });
+      expect(h.openModal).toHaveBeenCalledWith('ai-settings');
+      expect(h.navigate).not.toHaveBeenCalled();
+    });
+
+    it('only navigates for an unknown feature', () => {
+      const { result } = renderHook(() => useGearCta());
+      result.current({ ctaAction: 'open:toString' });
+      expect(h.openModal).not.toHaveBeenCalled();
+      expect(h.setLakeMode).not.toHaveBeenCalled();
+      expect(h.navigate).toHaveBeenCalledWith({ to: '/new' });
+    });
+
+    it('posts the stamp after opening', () => {
+      const { result } = renderHook(() => useGearCta());
+      result.current({ ctaAction: 'open:models#stamp:models' });
+      expect(h.post).toHaveBeenCalledWith('/api/gears/stamp', { key: 'models' });
+    });
   });
 });

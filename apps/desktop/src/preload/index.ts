@@ -146,6 +146,10 @@ const api: DesktopApi = {
     renders: ref => ipcRenderer.invoke(IPC_CHANNELS.productionsRenders, ref),
     render: request => ipcRenderer.invoke(IPC_CHANNELS.productionsRender, request),
     media: ref => ipcRenderer.invoke(IPC_CHANNELS.productionsMedia, ref),
+    updateBrief: request => ipcRenderer.invoke(IPC_CHANNELS.productionsUpdateBrief, request),
+    updateBrandKit: request => ipcRenderer.invoke(IPC_CHANNELS.productionsUpdateBrandKit, request),
+    libraryImages: request => ipcRenderer.invoke(IPC_CHANNELS.productionsLibraryImages, request),
+    image: ref => ipcRenderer.invoke(IPC_CHANNELS.productionsImage, ref),
   },
   studio: {
     get: sessionId => ipcRenderer.invoke(IPC_CHANNELS.studioGet, sessionId),

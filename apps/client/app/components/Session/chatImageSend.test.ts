@@ -90,6 +90,15 @@ describe('sendChatImageGeneration', () => {
     });
   });
 
+  it('asks for a temporary chat only on the send that creates the session', async () => {
+    await sendChatImageGeneration(baseArgs({ currentSession: null, retentionMode: 'temporary' }));
+    expect(postedBody().retentionMode).toBe('temporary');
+    expect(ChatImageJobsBodySchema.safeParse(postedBody()).success).toBe(true);
+    mockPost.mockClear();
+    await sendChatImageGeneration(baseArgs({ retentionMode: 'temporary' }));
+    expect(postedBody()).not.toHaveProperty('retentionMode');
+  });
+
   it('asks for prompt enhancement when the tool is on', async () => {
     await sendChatImageGeneration(baseArgs({ tools: ['prompt_enhancement'] }));
     expect(postedBody().promptEnhancement).toBe(true);
