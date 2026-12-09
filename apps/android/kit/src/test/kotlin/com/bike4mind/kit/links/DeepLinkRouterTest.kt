@@ -14,10 +14,17 @@ class DeepLinkRouterTest {
     }
 
     @Test
-    fun aMalformedOrBareBriefLinkFallsBackToTheWeb() {
-        for (url in listOf("https://app.bike4mind.com/briefs/a%20b", "https://app.bike4mind.com/briefs")) {
-            assertEquals(Route.Web(url), route(url))
-        }
+    fun aMalformedBriefLinkFallsBackToTheWebAndABareOneOpensTheLatest() {
+        assertEquals(Route.Web("https://app.bike4mind.com/briefs/a%20b"), route("https://app.bike4mind.com/briefs/a%20b"))
+        assertEquals(Route.LatestBrief, route("https://app.bike4mind.com/briefs"))
+    }
+
+    @Test
+    fun mediaAndSettingsLinksOpenTheirScreens() {
+        assertEquals(Route.Studio, route("https://app.bike4mind.com/media"))
+        assertEquals(Route.Studio, route("https://app.bike4mind.com/media/xyz"))
+        assertEquals(Route.Settings, route("https://app.bike4mind.com/settings"))
+        assertEquals(Route.Settings, route("https://app.bike4mind.com/settings/notifications"))
     }
 
     @Test
@@ -70,8 +77,6 @@ class DeepLinkRouterTest {
         for (url in listOf(
             "https://app.bike4mind.com/pricing",
             "https://app.bike4mind.com/lakes/lake-1?tab=files",
-            "https://app.bike4mind.com/media/xyz",
-            "https://app.bike4mind.com/settings/notifications",
         )) {
             assertEquals(Route.Web(url), route(url))
         }
