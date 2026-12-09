@@ -1,11 +1,10 @@
 import { StrictMode } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { act, render, screen, fireEvent } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import HelpSuggestionBanner, { useDismissedHelpSuggestions } from './HelpSuggestionBanner';
 import OrgFormSaveBar from '../organizations/OrgFormSaveBar';
-import { act } from '@testing-library/react';
 import { useTutorialPicker } from '@client/app/components/tutorial/core/tutorialPickerStore';
 import { NAV_DRAWER_Z_INDEX } from '@client/app/utils/navDrawerZIndex';
 
@@ -32,6 +31,7 @@ describe('HelpSuggestionBanner', () => {
     openHelpPanelMock.mockClear();
     useDismissedHelpSuggestions.setState({ dismissedPaths: [] });
     localStorage.clear();
+    useTutorialPicker.setState({ walkOnScreen: false, launching: false, walkResuming: false });
   });
 
   it('stands down while a core tour shows or launches, and returns when it ends', () => {
