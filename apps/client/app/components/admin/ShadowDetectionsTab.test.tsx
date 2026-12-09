@@ -2604,6 +2604,64 @@ describe('campaign nesting', () => {
       );
     });
 
+    it('grades no member when the assessed campaign verdict conflicts', async () => {
+      m.advisory = {
+        data: {
+          advisories: [
+            {
+              userId: memberA,
+              detectionId: campaignId,
+              assessmentId: 'assessment-1',
+              detector: 'accountCampaign',
+              abuseProbability: 0.9,
+              assessedAt: '2026-10-30T11:00:00.000Z',
+            },
+          ],
+        },
+      };
+      m.mutateAsync.mockResolvedValue({ status: 'conflict', item: { ...owner, revision: 5 }, message: null });
+      m.useShadowDetections.mockReturnValue(queryResult(list({ data: [owner, openA, openB] })));
+      renderTab();
+      fireEvent.keyDown(screen.getByTestId(`shadow-detection-row-${campaignId}`), { key: 'a' });
+      const dialog = await screen.findByTestId('shadow-detection-verdict-dialog');
+      fireEvent.click(within(dialog).getByTestId('shadow-detection-verdict-dialog-confirm-btn'));
+
+      await waitFor(() => expect(m.mutateAsync).toHaveBeenCalledTimes(1));
+      await screen.findByText(/Another admin graded this detection first/);
+      expect(m.bulkMutateAsync).not.toHaveBeenCalled();
+    });
+
+    it('does not record the assessed campaign verdict twice when the member batch is retried', async () => {
+      m.advisory = {
+        data: {
+          advisories: [
+            {
+              userId: memberA,
+              detectionId: campaignId,
+              assessmentId: 'assessment-1',
+              detector: 'accountCampaign',
+              abuseProbability: 0.9,
+              assessedAt: '2026-10-30T11:00:00.000Z',
+            },
+          ],
+        },
+      };
+      m.mutateAsync.mockResolvedValue({ status: 'recorded', item: { ...owner, verdict: 'confirmed_abuse' } });
+      m.bulkMutateAsync
+        .mockRejectedValueOnce(new Error('Network down'))
+        .mockResolvedValue({ graded: [openA, openB], conflicts: [], missing: [], failed: [] });
+      m.useShadowDetections.mockReturnValue(queryResult(list({ data: [owner, openA, openB] })));
+      renderTab();
+      fireEvent.keyDown(screen.getByTestId(`shadow-detection-row-${campaignId}`), { key: 'a' });
+      const dialog = await screen.findByTestId('shadow-detection-verdict-dialog');
+      fireEvent.click(within(dialog).getByTestId('shadow-detection-verdict-dialog-confirm-btn'));
+      await waitFor(() => expect(m.bulkMutateAsync).toHaveBeenCalledTimes(1));
+      fireEvent.click(within(dialog).getByTestId('shadow-detection-verdict-dialog-confirm-btn'));
+
+      await waitFor(() => expect(m.bulkMutateAsync).toHaveBeenCalledTimes(2));
+      expect(m.mutateAsync).toHaveBeenCalledTimes(1);
+    });
+
     it('says the cascade covers only the loaded rows when the list was truncated', async () => {
       m.useShadowDetections.mockReturnValue(queryResult(list({ data: [owner, openA], truncated: true })));
       renderTab();

@@ -1097,6 +1097,8 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
   // The server's explanation of a stale verdict, or null when there is no conflict to show.
   const [conflictChoice, setConflictChoice] = useState<RowChoice<string>>(null);
   const [failureChoice, setFailureChoice] = useState<RowChoice<string>>(null);
+  // The verdict this row's single call already recorded, so a retried member batch does not record it twice.
+  const [recordedChoice, setRecordedChoice] = useState<RowChoice<ShadowDetectionVerdict>>(null);
   const forRow = <T,>(choice: RowChoice<T>): T | null => (choice?.rowId === row.id ? choice.value : null);
   const verdictTouched = verdictChoice?.rowId === row.id;
   const seedReason = (next: ReasonOrigin, draft: AdminReasonDraft) => {
@@ -1172,7 +1174,7 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
         ? { assessmentId, ...(aiOrigin.overrideReason ? { overrideReason: aiOrigin.overrideReason } : {}) }
         : null;
     // The bulk route records no assessment decision, so a row graded from the assessment goes alone first.
-    if (alsoGraded.length === 0 || aiDecision) {
+    if (alsoGraded.length === 0 || (aiDecision && forRow(recordedChoice) !== verdict)) {
       const result = await single.mutateAsync({
         id: row.id,
         expectedRevision: row.revision,
@@ -1186,6 +1188,7 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
         return null;
       }
       if (alsoGraded.length === 0) return [row.id];
+      setRecordedChoice({ rowId: row.id, value: verdict });
     }
     const targets = aiDecision ? alsoGraded : [row, ...alsoGraded];
     const result = await bulk.mutateAsync({
