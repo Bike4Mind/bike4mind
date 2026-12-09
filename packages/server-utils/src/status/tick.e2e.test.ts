@@ -34,17 +34,24 @@ import { createMongoPublisher } from './publish/mongoPublisher';
 import { createS3Publisher } from './publish/s3Publisher';
 import { createMongoSyncState } from './publish/s3SyncState';
 import {
-  isFeedKind,
+  isS3OnlyKind,
   PublishDeadlineError,
   type PublishBatch,
   type PublishContext,
   type StatusPublisher,
 } from './publish/types';
-import type { CollectedStatusDefinitions, ProbeResult, StatusComponentDefinition, StatusProbe } from './registry';
+import type {
+  CollectedStatusDefinitions,
+  DeriveContext,
+  ProbeResult,
+  StatusComponentDefinition,
+  StatusProbe,
+} from './registry';
 import { externalReachabilityProbe } from './probes/externalInput';
 import { APP_HEALTH_PROBE_KEY } from './hysteresis';
 import { needsFullRun } from './snapshot';
 import { runStatusTick, type TickDeps, type TickInput } from './tick';
+import { deriveCoreComponents, deriveCoreProbes } from './derive';
 
 vi.mock('../utils/config', () => ({ Config: { STAGE: 'test' } }));
 
@@ -145,6 +152,7 @@ const probeEnvironment = (): ReturnType<StatusEnvironment['probes']> => ({
   realtimeAlarms: null,
   sites: { website: null, docs: null },
   oidcDiscoveryUrl: null,
+  providerKeys: null,
   latestIntegrationHealth: async () => null,
 });
 
@@ -363,7 +371,7 @@ describe('publishing', () => {
       vi.spyOn(StatusSnapshot, 'find').mockReturnValueOnce({ select: () => ({ lean: async () => [] }) } as never);
     const storedSeqs = async () => (await StatusSnapshot.find().select('seq').lean()).map(doc => doc.seq);
     // The Mongo store leaves the feeds out: the app route builds them from the stored files.
-    const storedFiles = (batch: PublishBatch) => batch.files.filter(file => !isFeedKind(file.kind));
+    const storedFiles = (batch: PublishBatch) => batch.files.filter(file => !isS3OnlyKind(file.kind));
 
     it('keeps the higher sequence when the lower one inserted first', async () => {
       const batch = await firstBatch();
@@ -2149,6 +2157,22 @@ describe('ecosystem rows', () => {
     expect((await openInterval())?.state).toBe('major_outage');
   });
 
+  it('stamps the hub summary staleness thresholds on the published product file and index', async () => {
+    await createProduct();
+
+    await run();
+
+    const summary = (await storedFile('summary.json')) as unknown as Record<string, unknown>;
+    const thresholds = {
+      staleAfterSeconds: summary.staleAfterSeconds,
+      hardStaleAfterSeconds: summary.hardStaleAfterSeconds,
+    };
+    expect(thresholds.staleAfterSeconds).toEqual(expect.any(Number));
+    expect(thresholds.hardStaleAfterSeconds).toEqual(expect.any(Number));
+    expect(await storedFile('ecosystem/products/example-app.json')).toMatchObject(thresholds);
+    expect(await storedFile('ecosystem/index.json')).toMatchObject(thresholds);
+  });
+
   it('shows a pin on a dependency but keeps history operational', async () => {
     await createProduct();
     await StatusOverride.create({
@@ -2287,6 +2311,19 @@ describe('ecosystem rows', () => {
         expect((await runState())?.pendingEcosystemDeleteKeys ?? []).toEqual([]);
       }
     );
+
+    it('writes product feeds to the bucket only, and deletes them with the product', async () => {
+      const feedKeys = ['data/v1/ecosystem/products/example-app.atom', 'data/v1/ecosystem/products/example-app.rss'];
+      const store = await publishedFixture();
+      expect(putKeys()).toEqual(expect.arrayContaining(feedKeys));
+      expect(store.objects.get(feedKeys[0])).toContain('<title>Example App status</title>');
+      expect(await storedFile('ecosystem/products/example-app.atom')).toBeNull();
+
+      await unpublish();
+      await run({}, { publishers: publishers() });
+      expect(deletedKeys()).toEqual(expect.arrayContaining([objectKey, ...feedKeys]));
+      for (const key of feedKeys) expect(store.objects.has(key)).toBe(false);
+    });
 
     it('cancels old deletion intent when the same slug is published again', async () => {
       const store = await pendingFixture();
@@ -2615,5 +2652,97 @@ describe('external check ingest', () => {
     const withExternalDown = await afterOneFailure(true);
     expect(withExternalDown.probeState).toBe('major_outage');
     expect(withExternalDown.indicator).not.toBe('none');
+  });
+});
+
+describe('provider key probes', () => {
+  const ctx: DeriveContext = {
+    selfHost: false,
+    signInStrategies: [],
+    integrations: [],
+    modelBackends: ['openai'],
+    billingConfigured: false,
+    mediaConfigured: false,
+    notificationsConfigured: false,
+    mailProbed: false,
+    filesProbed: false,
+    agentQueueProbed: false,
+    realtimeAlarmsProbed: false,
+    probedSites: [],
+    signInProviderProbed: false,
+  };
+
+  it('turns the derived provider row red for admins after two rejected key checks, leaving the public files alone', async () => {
+    const catalog = { components: deriveCoreComponents(ctx), probes: deriveCoreProbes(ctx), rejected: [] };
+    let status = 200;
+    const check = vi.fn(async (): Promise<{ status: number } | null> => ({ status }));
+    const env = environment({ probes: () => ({ ...probeEnvironment(), providerKeys: { check } }) });
+    const tick = () => run({}, { catalog, environment: env });
+
+    await tick();
+    const healthy = await storedFile('summary.json');
+    expect(await StatusProbeState.findOne({ probeKey: 'provider.openai' }).lean()).toMatchObject({
+      componentKey: 'provider-openai',
+      state: 'operational',
+    });
+
+    status = 401;
+    advance(240_000);
+    await tick();
+    advance(240_000);
+    await tick();
+
+    expect(check).toHaveBeenCalledWith('openai', expect.anything());
+    expect(await StatusProbeState.findOne({ probeKey: 'provider.openai' }).lean()).toMatchObject({
+      state: 'partial_outage',
+      lastErrorClass: 'key_rejected',
+    });
+    expect((await storedFile('summary.json'))?.components).toEqual(healthy?.components);
+
+    check.mockResolvedValue(null);
+    advance(240_000);
+    await tick();
+    expect(await StatusProbeState.findOne({ probeKey: 'provider.openai' }).lean()).toMatchObject({
+      state: 'unknown',
+      fails: 0,
+      lastErrorClass: 'not_configured',
+    });
+    expect((await storedFile('summary.json'))?.components).toEqual(healthy?.components);
+  });
+
+  it('stores a never-configured provider as unknown and not configured', async () => {
+    const catalog = { components: deriveCoreComponents(ctx), probes: deriveCoreProbes(ctx), rejected: [] };
+    const env = environment({ probes: () => ({ ...probeEnvironment(), providerKeys: { check: async () => null } }) });
+    await run({}, { catalog, environment: env });
+    expect(await StatusProbeState.findOne({ probeKey: 'provider.openai' }).lean()).toMatchObject({
+      state: 'unknown',
+      lastErrorClass: 'not_configured',
+    });
+  });
+
+  it('drops the stored error class when a later degraded result carries none', async () => {
+    let result: ProbeResult = { outcome: 'fail', errorClass: 'key_rejected' };
+    const probe: StatusProbe = {
+      key: 'custom.classless',
+      componentKey: 'provider-openai',
+      tier: 'admin',
+      intervalSec: 240,
+      hysteresis: { fail: 1, recover: 1 },
+      failImpact: 'partial',
+      run: async () => result,
+    };
+    const catalog = { components: deriveCoreComponents(ctx), probes: [probe], rejected: [] };
+    const tick = () => run({}, { catalog, environment: environment() });
+
+    await tick();
+    expect(await StatusProbeState.findOne({ probeKey: probe.key }).lean()).toMatchObject({
+      lastErrorClass: 'key_rejected',
+    });
+    result = { outcome: 'degraded', latencyMs: 5_000 };
+    advance(240_000);
+    await tick();
+    const stored = await StatusProbeState.findOne({ probeKey: probe.key }).lean();
+    expect(stored?.state).toBe('degraded');
+    expect(stored?.lastErrorClass).toBeUndefined();
   });
 });

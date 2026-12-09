@@ -3,13 +3,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ChatModels } from '@bike4mind/common';
 import type { ChatModelOption } from '@shared/chat';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   ApprovalJudgePreference,
   JUDGE_FAILED_REASON,
   JUDGE_INSTRUCTION,
   JUDGE_MODELS,
   JUDGE_ROOT_HOPS,
+  JUDGE_TIMEOUT_MS,
   JudgeCache,
   buildJudgeInput,
   capDelegatedAuthorization,
@@ -298,6 +299,78 @@ describe('runJudge', () => {
 
   const reply = JSON.stringify(verdict());
 
+  describe('connection timing', () => {
+    it('records connect and first-byte ms on a success', async () => {
+      const record = await runJudge({
+        model: 'haiku',
+        input: input(),
+        complete: async (_request, _signal, report) => {
+          report?.({ connectMs: 0 });
+          report?.({ ttfbMs: 40 });
+          return reply;
+        },
+      });
+      expect(record).toMatchObject({ decision: 'allow', connectMs: 0, ttfbMs: 40 });
+    });
+
+    it('records what was known when the call timed out', async () => {
+      const record = await runJudge({
+        model: 'haiku',
+        input: input(),
+        timeoutMs: 10,
+        complete: (_request, signal, report) =>
+          new Promise<string>(resolve => {
+            report?.({ connectMs: 700 });
+            signal.addEventListener('abort', () => resolve(''), { once: true });
+          }),
+      });
+      expect(record).toMatchObject({ decision: 'ask', failure: 'timeout', connectMs: 700 });
+      expect(record.ttfbMs).toBeUndefined();
+    });
+
+    it('records it on an error too, and on an unparseable reply', async () => {
+      const failed = await runJudge({
+        model: 'haiku',
+        input: input(),
+        complete: async (_request, _signal, report) => {
+          report?.({ connectMs: 5, ttfbMs: 9 });
+          throw new Error('socket hang up');
+        },
+      });
+      expect(failed).toMatchObject({ decision: 'ask', failure: 'error', connectMs: 5, ttfbMs: 9 });
+      const garbled = await runJudge({
+        model: 'haiku',
+        input: input(),
+        complete: async (_request, _signal, report) => {
+          report?.({ connectMs: 1, ttfbMs: 2 });
+          return 'nope';
+        },
+      });
+      expect(garbled).toMatchObject({ failure: 'unparseable', connectMs: 1, ttfbMs: 2 });
+    });
+
+    it('leaves the fields out when the completion cannot measure', async () => {
+      const record = await runJudge({ model: 'haiku', input: input(), complete: async () => reply });
+      expect(record).not.toHaveProperty('connectMs');
+      expect(record).not.toHaveProperty('ttfbMs');
+    });
+
+    it('drops the timing from a cached allow', () => {
+      const cache = new JudgeCache();
+      cache.remember('s', 'e', 'k', {
+        model: 'haiku',
+        decision: 'allow',
+        reason: 'ok',
+        ms: 5,
+        connectMs: 9,
+        ttfbMs: 9,
+        cached: false,
+      });
+      expect(cache.get('s', 'e', 'k')).toMatchObject({ cached: true, ms: 0 });
+      expect(cache.get('s', 'e', 'k')).not.toHaveProperty('connectMs');
+    });
+  });
+
   it('records the verdict, the model and the time taken', async () => {
     let clock = 100;
     const record = await runJudge({
@@ -354,6 +427,28 @@ describe('runJudge', () => {
         new Promise(resolve => signal.addEventListener('abort', () => resolve(reply), { once: true })),
     });
     expect(record).toMatchObject({ decision: 'ask', failure: 'timeout' });
+  });
+
+  it('waits the default timeout, then asks', async () => {
+    vi.useFakeTimers();
+    try {
+      let settled = false;
+      const pending = runJudge({
+        model: 'haiku',
+        input: input(),
+        complete: (_request, signal) =>
+          new Promise(resolve => signal.addEventListener('abort', () => resolve(reply), { once: true })),
+      }).then(record => {
+        settled = true;
+        return record;
+      });
+      await vi.advanceTimersByTimeAsync(JUDGE_TIMEOUT_MS - 1);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await pending).toMatchObject({ decision: 'ask', failure: 'timeout' });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('asks when the turn is stopped', async () => {

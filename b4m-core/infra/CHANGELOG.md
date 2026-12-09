@@ -1,5 +1,11 @@
 # @bike4mind/infra
 
+## 8.3.0
+
+### Minor Changes
+
+- [#9807](https://github.com/Bike4Mind/bike4mind/pull/9807) [`b1f1054`](https://github.com/Bike4Mind/bike4mind/commit/b1f105453dcc433bf3720354bec24b61f3ae61d0) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - add an off-app check of the app URL for the status page
+
 ## 8.2.0
 
 ### Minor Changes

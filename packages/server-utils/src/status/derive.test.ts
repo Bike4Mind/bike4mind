@@ -306,7 +306,7 @@ describe('provider rows', () => {
       visibility: 'admin',
       group: 'ai-model-providers',
       monitoring: 'vendor',
-      probeKeys: ['vendor.openai'],
+      probeKeys: ['vendor.openai', 'provider.openai'],
     });
     expect(rows.has('provider-gemini')).toBe(false);
   });
@@ -318,7 +318,7 @@ describe('provider rows', () => {
 
   it('a vendor without a supported feed is manual and has no feed probe', () => {
     const row = byKey({ modelBackends: ['xai'] }).get('provider-xai');
-    expect(row).toMatchObject({ monitoring: 'manual', probeKeys: [] });
+    expect(row).toMatchObject({ monitoring: 'manual', probeKeys: ['provider.xai'] });
     expect(row?.vendor).toMatchObject({ key: 'xai' });
     expect(deriveCoreProbes({ ...EMPTY, modelBackends: ['xai'] }).map(p => p.key)).not.toContain('vendor.xai');
   });
@@ -330,10 +330,26 @@ describe('provider rows', () => {
       monitoring: 'manual',
       publicSlug: 'moonshot',
       name: 'Moonshot',
-      probeKeys: [],
+      probeKeys: ['provider.kimi'],
     });
     expect(row).not.toHaveProperty('vendor');
     expect(deriveCoreProbes({ ...EMPTY, modelBackends: ['kimi'] }).map(p => p.key)).not.toContain('vendor.kimi');
+  });
+
+  it('checks the key of every key-checked backend, with or without a vendor feed, on an admin-tier probe', () => {
+    const backends = ['openai', 'xai', 'kimi', 'bedrock'];
+    const probes = deriveCoreProbes({ ...EMPTY, modelBackends: backends });
+    for (const backend of backends) {
+      const probe = probes.find(p => p.key === `provider.${backend}`);
+      expect(probe, backend).toMatchObject({ componentKey: `provider-${backend}`, tier: 'admin' });
+      expect(byKey({ modelBackends: backends }).get(`provider-${backend}`)?.probeKeys).toContain(`provider.${backend}`);
+    }
+    expect(probes.find(p => p.key === 'vendor.openai')).toBeDefined();
+  });
+
+  it('adds no key probe for a backend with no catalog entry', () => {
+    const keys = deriveCoreProbes({ ...EMPTY, modelBackends: ['ollama', 'voyageai', 'unknown'] }).map(p => p.key);
+    expect(keys.filter(key => key.startsWith('provider.'))).toEqual([]);
   });
 
   it.each(['ollama', 'openai-compatible', 'voyageai', 'aws', 'local-image'])(
@@ -389,6 +405,7 @@ describe('probes line up with rows', () => {
     expect(probes.filter(p => p.tier === 'admin').map(p => p.key)).toEqual([
       'external.reachability',
       'integration.slack',
+      'provider.openai',
     ]);
   });
 });

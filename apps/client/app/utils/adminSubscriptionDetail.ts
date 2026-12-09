@@ -163,7 +163,7 @@ export type AdminSubscriptionDetail = {
   seats: AdminSubscriptionSeats | null;
   /** The open reconciliation finding for this row, or null when Mongo and Stripe agree as of the last run. */
   mismatch: {
-    kind: 'drift' | 'orphan_stripe' | 'orphan_mongo';
+    kind: 'drift' | 'orphan_stripe' | 'orphan_mongo' | 'duplicate_live';
     /** Display strings, dates as ISO; the Mongo value is null when the row has none. */
     fields: { field: string; mongo: string | null; stripe: string | null }[];
     firstSeenAt: string;

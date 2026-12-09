@@ -121,6 +121,10 @@ export const operations = {
     method: 'POST',
     path: '/api/v1/image-jobs',
   },
+  createMediumDescription: {
+    method: 'POST',
+    path: '/api/v1/medium-descriptions',
+  },
   createMusicGeneration: {
     method: 'POST',
     path: '/api/v1/music-generations',
@@ -876,6 +880,10 @@ export const operations = {
   startDataLakeResearchRun: {
     method: 'POST',
     path: '/api/v1/data-lakes/{id}/research/runs',
+  },
+  stopQuest: {
+    method: 'POST',
+    path: '/api/v1/quests/{id}/stop',
   },
   submitSkillMarketListingVersion: {
     method: 'POST',

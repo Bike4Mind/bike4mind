@@ -93,6 +93,14 @@ export const OPERATIONS = {
     path: '/api/v1/mcp-confirmations/{id}',
     sdkOperationId: 'withdrawMcpConfirmation',
   },
+  // generate_image and the `image_job` job kind.
+  createImageJob: { method: 'POST', path: '/api/v1/image-jobs', sdkOperationId: 'createImageJob' },
+  getImageJob: { method: 'GET', path: '/api/v1/image-jobs/{id}', sdkOperationId: 'getImageJob' },
+  cancelImageJob: { method: 'POST', path: '/api/v1/image-jobs/{id}/cancel', sdkOperationId: 'cancelImageJob' },
+  // send_message and the `chat_reply` job kind.
+  sendChatMessage: { method: 'POST', path: '/api/chat', sdkOperationId: 'sendChatMessage' },
+  getQuest: { method: 'GET', path: '/api/v1/quests/{id}', sdkOperationId: 'getQuest' },
+  stopQuest: { method: 'POST', path: '/api/v1/quests/{id}/stop', sdkOperationId: 'stopQuest' },
 } as const satisfies Record<string, OperationDef>;
 
 export type OperationName = keyof typeof OPERATIONS;

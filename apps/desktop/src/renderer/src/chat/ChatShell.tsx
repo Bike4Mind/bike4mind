@@ -118,6 +118,7 @@ import { useStudioController } from './studio/useStudioController';
 import { studioPaneLayout } from './studio/layout';
 import { railFitsBesideThread, replyStatsToggleTitle, setReplyStatsRail, useReplyStatsPrefs } from './replyStatsPrefs';
 import { MessageThread } from './MessageThread';
+import { QueuedMessageList } from './QueuedMessageList';
 import {
   chatShellRootSx,
   COLUMN_LAYOUT_TRANSITION,
@@ -1656,7 +1657,9 @@ export function ChatShell({
       // Cleared before the await so the row does not sit under the composer while the turn is
       // accepted; a rejected turn hands its text and files back through `returned`.
       if (!draftActive) draft.clear();
-      const accepted = await conversation.send(text, attached);
+      const accepted = await conversation.send(text, attached, undefined, () => {
+        if (activeIdRef.current === activeId) setLatestRequest(request => request + 1);
+      });
       if (accepted && linkedWebChat && attached.length > 0) markWebUploadNoticeSeen();
       if (!accepted && draftActive && activeIdRef.current === activeId) fillComposer(typed);
       // Main knows something this window did not: reread so the banner and Send gate catch up.
@@ -2185,6 +2188,16 @@ export function ChatShell({
                     autoCompaction={conversation.autoCompaction}
                     onCompactStatusInView={setCompactRowInView}
                     scrollToLatest={latestRequest}
+                    queuedMessages={
+                      conversation.queued.length > 0 && (
+                        <QueuedMessageList
+                          messages={conversation.queued}
+                          onCancel={conversation.cancelQueued}
+                          onSendNow={conversation.sendQueuedNow}
+                          canSendNow={turnOpen}
+                        />
+                      )
+                    }
                     // At the foot of the thread rather than above the composer: a background command is
                     // something this conversation started, so it reads as the last thing that happened
                     // in it. It scrolls with the transcript, which is the trade - the panel is reached
@@ -2639,7 +2652,7 @@ export function ChatShell({
                         color="neutral"
                         aria-label="Stop loop"
                         data-testid="loop-header-stop-btn"
-                        onClick={() => void window.b4m.chat.loopCommand(loop.sessionId, 'stop')}
+                        onClick={() => void hostChat.loopCommand(loop.sessionId, 'stop')}
                       >
                         Stop
                       </Button>
@@ -3157,9 +3170,6 @@ export function ChatShell({
                 sessionMode={conversation.session?.mode ?? 'chat'}
                 suggestion={nextPrompt.suggestion}
                 onSuggestionDismissed={nextPrompt.dismiss}
-                queued={conversation.queued}
-                onCancelQueued={conversation.cancelQueued}
-                onSendQueuedNow={conversation.sendQueuedNow}
                 returned={conversation.returned}
                 onReturnedConsumed={conversation.clearReturned}
                 fill={composerFill}

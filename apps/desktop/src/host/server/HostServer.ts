@@ -59,6 +59,8 @@ export type HostServerRuntime = Pick<
   | 'listBackgroundProcesses'
   | 'readBackgroundOutput'
   | 'moveToBackground'
+  | 'loopCommand'
+  | 'getLoop'
   | 'browseDirectory'
   | 'createDirectory'
   | 'listRecentFolders'
@@ -388,6 +390,7 @@ export class HostServer {
       ...this.sessionActionHandlers(),
       ...this.historyHandlers(),
       ...this.backgroundHandlers(),
+      ...this.loopHandlers(),
       'turn/continue': ({ sessionId }) => {
         requireIds(sessionId);
         return runtime.continueReply(sessionId);
@@ -486,6 +489,14 @@ export class HostServer {
         return { process: read.info, text: read.text, cursor: read.cursor, missed: read.missed };
       },
       'background/moveToBackground': ({ sessionId, callId }) => runtime.moveToBackground(sessionId, callId),
+    };
+  }
+
+  private loopHandlers(): Pick<Handlers, Extract<ServedHostMethod, `loop/${string}`>> {
+    const runtime = this.runtime;
+    return {
+      'loop/command': ({ sessionId, command }) => runtime.loopCommand(sessionId, command),
+      'loop/get': ({ sessionId }) => ({ state: runtime.getLoop(sessionId) }),
     };
   }
 
@@ -626,8 +637,7 @@ export class HostServer {
           this.logger.warn(`HOST: could not report a history change: ${errorMessage(error)}`);
         }
       },
-      // The protocol has no loop notification yet; Desktop's renderer still takes it over IPC.
-      loopChanged: () => undefined,
+      loopChanged: (sessionId, state) => this.broadcast(notification('session/loopChanged', { sessionId, state })),
     };
   }
 }

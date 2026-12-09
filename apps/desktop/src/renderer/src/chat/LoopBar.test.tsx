@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider } from '@mui/joy/styles';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { LoopState } from '@shared/loop';
+import { chatBackedHostBridge } from '../__fixtures__/chatBackedHostBridge';
 import { LoopBar, useLoop } from './LoopBar';
 
 function LoopHarness() {
@@ -37,6 +38,7 @@ describe('LoopBar', () => {
     Object.defineProperty(window, 'b4m', {
       configurable: true,
       value: {
+        host: chatBackedHostBridge(),
         chat: {
           getLoop: async () => state,
           onLoopChanged: (listener: typeof changed) => {
@@ -102,6 +104,7 @@ describe('LoopBar', () => {
       Object.defineProperty(window, 'b4m', {
         configurable: true,
         value: {
+          host: chatBackedHostBridge(),
           chat: {
             getLoop: async () => state,
             onLoopChanged: (listener: typeof changed) => {

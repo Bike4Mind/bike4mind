@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/client",
-  "version": "0.1.120",
+  "version": "0.1.121",
   "private": true,
   "scripts": {
     "postinstall": "node scripts/copy-tavern-assets.mjs && node scripts/copy-pdf-worker.mjs && node scripts/copy-highs-wasm.mjs && node scripts/generate-premium-glue.mjs",
@@ -16,7 +16,7 @@
     "local:frontend:ttfvt": "NEXT_PUBLIC_VERBOSE_PERFORMANCE=true BYPASS_QUEUE=true ENABLE_SERVER_THROTTLING=false next dev",
     "sst": "sst",
     "build": "NODE_OPTIONS='--max-old-space-size=12288' next build",
-    "postbuild": "node scripts/pruneTestRoutes.mjs --if-standalone .next/standalone/apps/client/.next && node scripts/pruneServerTrace.mjs --if-standalone .next --standalone-next=.next/standalone/apps/client/.next",
+    "postbuild": "node scripts/pruneTestRoutes.mjs --if-standalone .next/standalone/apps/client/.next && node scripts/dedupeServerChunks.mjs --if-standalone --standalone-next=.next/standalone/apps/client/.next .next && node scripts/pruneServerTrace.mjs --if-standalone .next --standalone-next=.next/standalone/apps/client/.next",
     "clean": "rm -rf node_modules/ .next/ .sst/ public/pdfjs public/pdf.worker*.mjs public/pdfjs-assets-* public/highs.wasm",
     "start": "next start",
     "lint": "eslint .",

@@ -15,6 +15,7 @@ import type { CompletionMessage } from '../completions';
 import type { ApprovalPrompt } from '../tools/types';
 import type { ApprovalReasonCode } from './approvalReasons';
 import type { JudgeEpoch } from './judgeBreaker';
+import type { JudgeTiming } from './judgeConnection';
 
 /**
  * The approval judge: a small model that rates one tool call "Approve for me" would otherwise ask
@@ -76,7 +77,7 @@ export function pickJudgeModel(
 }
 
 /** Hard limit on one judge call (ms); past it the call is an ask. */
-export const JUDGE_TIMEOUT_MS = 3_000;
+export const JUDGE_TIMEOUT_MS = 5_000;
 /** Enough for the JSON verdict and nothing else. */
 export const JUDGE_MAX_TOKENS = 120;
 /** How many of the user's latest messages are shown, and the character budget they share. */
@@ -319,6 +320,13 @@ export type JudgeRecord = {
   reason: string;
   /** Wall clock of the judge call, 0 for a cached or unavailable one. */
   ms: number;
+  /**
+   * Connect ms (0 on a warm socket) and ms to the response headers, as far as the call got: a
+   * timeout before the headers has no `ttfbMs`, one before the connection no `connectMs`. Absent
+   * for a cached, unavailable or local-model record.
+   */
+  connectMs?: number;
+  ttfbMs?: number;
   cached: boolean;
   failure?: JudgeFailure;
   /** The root chat whose typed messages the judge read, when the call came from a spawned chat. */
@@ -329,22 +337,30 @@ export type JudgeRecord = {
 
 export const JUDGE_FAILED_REASON = "Couldn't check this automatically";
 
-export const judgeFailed = (failure: JudgeFailure, model: string | null, ms: number): JudgeRecord => ({
+export const judgeFailed = (
+  failure: JudgeFailure,
+  model: string | null,
+  ms: number,
+  timing: JudgeTiming = {}
+): JudgeRecord => ({
   model,
   decision: 'ask',
   reason: JUDGE_FAILED_REASON,
   ms,
+  ...timing,
   cached: false,
   failure,
 });
 
 /**
  * Sends the judge request and resolves with the reply text. Must resolve, possibly with partial
- * text, when `signal` aborts.
+ * text, when `signal` aborts. `report` takes the request's timing as it becomes known (see
+ * JudgeTiming); a completion that cannot measure it never calls it.
  */
 export type JudgeCompletion = (
   request: { model: string; messages: CompletionMessage[]; maxTokens: number; reasoningEffort: 'none' },
-  signal: AbortSignal
+  signal: AbortSignal,
+  report?: (timing: JudgeTiming) => void
 ) => Promise<string>;
 
 /** One judge call. Never rejects: every failure is a record whose decision is `ask`. */
@@ -378,18 +394,23 @@ async function rateCall(options: Parameters<typeof runJudge>[0]): Promise<JudgeR
     options.timeoutMs ?? JUDGE_TIMEOUT_MS
   );
   const started = now();
+  let timing: JudgeTiming = {};
+  const report = (update: JudgeTiming): void => {
+    timing = { ...timing, ...update };
+  };
   const aborted = (): JudgeFailure => (controller.signal.reason === 'stopped' ? 'stopped' : 'timeout');
   try {
     const reply = await complete(
       // Models that think by default would otherwise spend JUDGE_MAX_TOKENS on hidden reasoning and
       // return no verdict; the server maps 'none' to thinking off.
       { model, messages: judgeRequestMessages(input), maxTokens: JUDGE_MAX_TOKENS, reasoningEffort: 'none' },
-      controller.signal
+      controller.signal,
+      report
     );
     const ms = now() - started;
-    if (controller.signal.aborted) return judgeFailed(aborted(), model, ms);
+    if (controller.signal.aborted) return judgeFailed(aborted(), model, ms, timing);
     const parsed = parseJudgeVerdict(reply);
-    if (!parsed) return judgeFailed('unparseable', model, ms);
+    if (!parsed) return judgeFailed('unparseable', model, ms, timing);
     const verdict = capDelegatedAuthorization(parsed, input);
     return {
       model,
@@ -398,10 +419,11 @@ async function rateCall(options: Parameters<typeof runJudge>[0]): Promise<JudgeR
       authorized: verdict.authorized,
       reason: verdict.reason,
       ms,
+      ...timing,
       cached: false,
     };
   } catch {
-    return judgeFailed(controller.signal.aborted ? aborted() : 'error', model, now() - started);
+    return judgeFailed(controller.signal.aborted ? aborted() : 'error', model, now() - started, timing);
   } finally {
     clearTimeout(timer);
     options.signal?.removeEventListener('abort', stop);
@@ -425,7 +447,9 @@ export class JudgeCache {
     const chat = this.chats.get(sessionId);
     if (!chat || chat.epoch !== epoch) return null;
     const hit = chat.allowed.get(key);
-    return hit ? { ...hit, ms: 0, cached: true } : null;
+    if (!hit) return null;
+    const { connectMs: _connectMs, ttfbMs: _ttfbMs, ...kept } = hit;
+    return { ...kept, ms: 0, cached: true };
   }
 
   remember(sessionId: string, epoch: JudgeEpoch, key: string, record: JudgeRecord): void {
