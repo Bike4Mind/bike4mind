@@ -546,6 +546,22 @@ describe('POST /api/v1/agent-executions/{id}/cancel', () => {
     expect(mockLoadTrace).toHaveBeenCalledTimes(2);
   });
 
+  it('returns 200 with the finished run when it completes between the read and the abort', async () => {
+    mockFindById.mockResolvedValue({ id: 'exec1', userId: 'u1', status: 'running' });
+    mockLoadTrace
+      .mockResolvedValueOnce({ ...trace, status: 'running' as const })
+      .mockResolvedValueOnce({ ...trace, status: 'completed' as const });
+    const { req, res } = cancel('exec1');
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await (cancelHandler as any)(req, res);
+
+    expect(res._getStatusCode()).toBe(200);
+    expect(res._getJSONData().status).toBe('completed');
+    expect(mockAbort).toHaveBeenCalledTimes(1);
+    expect(mockLoadTrace).toHaveBeenCalledTimes(2);
+  });
+
   it('404s, without stopping anything, when the run is missing', async () => {
     mockFindById.mockResolvedValue(null);
     const { req, res } = cancel('exec1');
