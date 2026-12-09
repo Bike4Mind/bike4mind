@@ -73,3 +73,13 @@ export const buildCursorInstallLink = (origin: string): string => {
   const params = new URLSearchParams({ name: MCP_SERVER_NAME, config: btoa(JSON.stringify(serverConfig)) });
   return `cursor://anysphere.cursor-deeplink/mcp/install?${params.toString()}`;
 };
+
+// One paste that points Claude Code at the hosted MCP endpoint (/mcp, rewritten to /api/mcp). Double
+// quotes are deliberate: Claude Code stores an HTTP header as given, so the shell expands the key once
+// at add time. Keep in sync with the keyless-tool-call hint in apps/client/server/mcp/hosted/credential.ts.
+export const buildHostedMcpClaudeCodeSnippet = (origin: string): string =>
+  [
+    `export ${API_KEY_ENV_VAR}="<paste your API key>"`,
+    `claude mcp add --transport http ${MCP_SERVER_NAME} ${origin}/mcp --scope user \\`,
+    `  --header "Authorization: Bearer $${API_KEY_ENV_VAR}"`,
+  ].join('\n');
