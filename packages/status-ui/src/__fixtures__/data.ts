@@ -197,6 +197,7 @@ export const ecosystemProduct = (
       { slug: 'web', name: 'Web app', url: 'https://app.example.com/web', order: 0, state: 'operational' },
       { slug: 'docs-site', name: 'Docs', url: 'https://docs.other.example.org/', order: 1, state: 'degraded' },
     ],
+    checks: [],
     ...overrides,
   },
 });

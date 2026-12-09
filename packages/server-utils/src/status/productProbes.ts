@@ -53,6 +53,7 @@ export interface ProductProbeView {
   lastChangeAt: Date;
   lastResultAt: Date;
   lastErrorClass?: string;
+  checks?: ProductCheckRow[];
 }
 
 export interface ProductProbePhaseResult {
@@ -264,7 +265,8 @@ export async function runProductProbePhase(args: {
       warnings.push(`product_skipped:${product.key}:budget`);
     }
 
-    const fields = stateFields(record);
+    // Child checks follow the latest reading; a result without them clears the old list.
+    const fields = { ...stateFields(record), checks: result.checks ?? [] };
     ops.push(
       previous
         ? {

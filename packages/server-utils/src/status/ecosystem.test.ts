@@ -5,6 +5,7 @@ import {
   buildEcosystemFiles,
   buildProductRuntimes,
   deriveProductState,
+  productDraftStates,
   productIntervalEntries,
   productIntervalKey,
   planEcosystemDeletes,
@@ -66,6 +67,42 @@ describe('buildProductRuntimes', () => {
     expect(derived).toMatchObject({ automaticState: 'partial_outage', siteStates: { web: 'partial_outage' } });
     expect(manual.automaticState).toBe('operational');
     expect(contract.automaticState).toBe('unknown');
+  });
+
+  it('gives a probed product and its sites the probe state and carries its child checks', () => {
+    const checks = [{ name: 'api', state: 'major_outage' as const }];
+    const probe = { state: 'major_outage' as const, lastChangeAt: NOW, lastResultAt: NOW, checks };
+    const [contract, alias] = buildProductRuntimes(
+      [
+        { ...product({ key: 'c', hosting: 'external', monitoring: 'contract' }), probe },
+        { ...product({ key: 'a', hosting: 'external', monitoring: 'alias' }), probe: { ...probe, checks: undefined } },
+      ],
+      []
+    );
+    expect(contract).toMatchObject({ automaticState: 'major_outage', siteStates: { web: 'major_outage' }, checks });
+    expect(alias).toMatchObject({ automaticState: 'major_outage', checks: [] });
+  });
+});
+
+describe('productDraftStates', () => {
+  it('lists probed contract and static products with a probe state, never alias, derived or unlisted ones', () => {
+    const view = { state: 'major_outage' as const, lastChangeAt: NOW, lastResultAt: NOW };
+    const views = new Map(['c', 's', 'a', 'd', 'p', 'n'].map(key => [key, view]));
+    const rows = productDraftStates(
+      [
+        product({ key: 'c', name: 'C', monitoring: 'contract' }),
+        product({ key: 's', name: 'S', monitoring: 'static' }),
+        product({ key: 'a', monitoring: 'alias' }),
+        product({ key: 'd' }),
+        product({ key: 'p', monitoring: 'contract', lifecycle: 'pending' }),
+        product({ key: 'x', monitoring: 'contract' }),
+      ],
+      views
+    );
+    expect(rows).toEqual([
+      { key: 'c', name: 'C', state: 'major_outage' },
+      { key: 's', name: 'S', state: 'major_outage' },
+    ]);
   });
 });
 

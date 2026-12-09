@@ -2566,4 +2566,65 @@ describe('product probes', () => {
       state: 'major_outage',
     });
   });
+
+  it('publishes the child checks of a contract product and clears them on an unknown reading', async () => {
+    await createProduct();
+    const handler = createStatusHandler({
+      cacheMs: 0,
+      detailToken: 'detail-token',
+      checks: [
+        { name: 'queue', critical: false, timeoutMs: 1000, run: () => 'ok' },
+        { name: 'api', critical: true, timeoutMs: 1000, run: () => 'ok' },
+      ],
+    });
+    const deps: TickDeps = {
+      productFetch: (url, init) => handler(new Request(url, init)),
+      resolveProductToken: async () => 'detail-token',
+    };
+    await StatusProduct.updateOne({ key: 'acme' }, { $set: { 'egress.credentialRef': 'acme' } });
+
+    await run({}, deps);
+    const checks = [
+      { name: 'api', state: 'operational' },
+      { name: 'queue', state: 'operational' },
+    ];
+    expect(await StatusProbeState.findOne({ probeKey: 'product:acme' }).lean()).toMatchObject({ checks });
+    const file = (await storedFile('ecosystem/products/acme.json')) as unknown as {
+      product: { state: string; checks: unknown };
+    } | null;
+    expect(file?.product).toMatchObject({ state: 'operational', checks });
+
+    advance(300_000);
+    await run({ now }, { ...deps, resolveProductToken: async () => null });
+    expect(await StatusProbeState.findOne({ probeKey: 'product:acme' }).lean()).toMatchObject({
+      state: 'unknown',
+      lastErrorClass: 'token_unavailable',
+      checks: [],
+    });
+  });
+
+  it('opens a separate auto-draft for an impaired product, apart from the hub draft of the same tick', async () => {
+    await createProduct();
+    outcomes['web-app'] = 'fail';
+    const deps: TickDeps = {
+      tickMode: 'manual',
+      productCheckers: {
+        contract: async () => ({ outcome: 'fail', errorClass: 'http_500', failImpact: 'major' }),
+      },
+    };
+
+    await run({}, deps);
+
+    const drafts = await StatusIncident.find({ source: 'auto_draft' }).sort({ title: 1 }).lean();
+    expect(drafts.map(draft => draft.components.map(c => c.componentKey))).toEqual([['product:acme'], ['web-app']]);
+    expect(drafts[0]).toMatchObject({
+      title: 'Investigating issues with Acme',
+      published: false,
+      detection: { probeKeys: ['product:acme'] },
+    });
+
+    advance(300_000);
+    await run({ now }, deps);
+    expect(await StatusIncident.countDocuments({ source: 'auto_draft' })).toBe(2);
+  });
 });

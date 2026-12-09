@@ -3,6 +3,8 @@ import { isHttpsUrl } from './linkPolicy';
 import { StatusProjectionError } from './project';
 import type { StatusProductRuntime, StatusProductSiteDoc } from './registry';
 import {
+  MAX_PRODUCT_CHECKS,
+  PRODUCT_CHECK_NAME_PATTERN,
   PublicEcosystemIndexSchema,
   PublicEcosystemProductSchema,
   type PublicEcosystemIndex,
@@ -73,6 +75,19 @@ function publicSites(runtime: StatusProductRuntime, drops: EcosystemProjectionDr
   return sites;
 }
 
+/** Name and state only; a name outside the check-name rule or seen twice is left out rather than failing the product. */
+function publicChecks(runtime: StatusProductRuntime): PublicEcosystemProduct['product']['checks'] {
+  const seen = new Set<string>();
+  const checks: PublicEcosystemProduct['product']['checks'] = [];
+  for (const check of runtime.checks ?? []) {
+    if (typeof check.name !== 'string' || !PRODUCT_CHECK_NAME_PATTERN.test(check.name) || seen.has(check.name))
+      continue;
+    seen.add(check.name);
+    checks.push({ name: check.name, state: check.state });
+  }
+  return checks.sort((a, b) => cmpStr(a.name, b.name)).slice(0, MAX_PRODUCT_CHECKS);
+}
+
 /**
  * Builds the ecosystem index and one summary per published product. Like projectPublicSnapshot,
  * public values are copied by name; egress, owners, notes, probe keys and internal keys never reach
@@ -118,6 +133,7 @@ export function projectEcosystem(input: EcosystemProjectionInput): ProjectedEcos
           state: runtime.automaticState,
           dependsOn,
           sites: publicSites(runtime, siteDrops),
+          checks: publicChecks(runtime),
         },
       };
     } catch {

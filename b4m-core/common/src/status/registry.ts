@@ -69,4 +69,6 @@ export interface StatusProductRuntime {
   automaticState: DisplayState;
   /** By site key; a site with no entry reads as unknown. */
   siteStates?: Readonly<Record<string, DisplayState>>;
+  /** Child checks from the product's own status endpoint, as last read. */
+  checks?: readonly { name: string; state: DisplayState }[];
 }

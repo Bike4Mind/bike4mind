@@ -13,6 +13,7 @@ import {
 import { StatusIncident } from '@bike4mind/database';
 import { Logger } from '@bike4mind/observability';
 import { probeFeedsComponent } from './componentState';
+import { productIntervalKey } from './ecosystem';
 import { mintUpdateId, SYSTEM_AUTHOR_ID, uniquePublicId } from './incidents';
 import type { SnapshotProbe } from './snapshot';
 
@@ -54,12 +55,15 @@ export interface AutoDraftInput {
   runtimes: readonly StatusComponentRuntime[];
   probes: readonly SnapshotProbe[];
   probeStates: ReadonlyMap<string, { state: DisplayState; lastChangeAt: Date }>;
+  /** Probed external products; each impaired one gets a draft of its own, keyed `product:<key>`. */
+  products?: readonly { key: string; name: string; state: DisplayState }[];
 }
 
 export interface AutoDraftResult {
   /** Components the summary would mark as detected automatically; the paging metric counts them. */
   impairmentCount: number;
   createdIncidentId: string | null;
+  createdProductIncidentIds: string[];
   repings: number;
   discarded: number;
 }
@@ -144,16 +148,42 @@ export function detectionEvidence(
   return { failingProbes, firstFailureAt };
 }
 
-async function createDraft(
-  candidates: readonly StatusComponentRuntime[],
-  input: AutoDraftInput
-): Promise<DraftIncident> {
-  const names = candidates.map(c => c.component.name);
-  const components = candidates.map(c => ({
-    componentKey: c.component.key,
-    impact: (c.automaticState === 'major_outage' ? 'major_outage' : 'partial_outage') as ComponentImpact,
-  }));
+interface DraftSpec {
+  names: string[];
+  components: { componentKey: string; impact: ComponentImpact }[];
+  probeKeys: string[];
+  firstFailureAt: Date;
+}
+
+const impactOf = (state: DisplayState): ComponentImpact =>
+  state === 'major_outage' ? 'major_outage' : 'partial_outage';
+
+function componentDraftSpec(candidates: readonly StatusComponentRuntime[], input: AutoDraftInput): DraftSpec {
   const { failingProbes, firstFailureAt } = detectionEvidence(candidates, input);
+  return {
+    names: candidates.map(c => c.component.name),
+    components: candidates.map(c => ({ componentKey: c.component.key, impact: impactOf(c.automaticState) })),
+    probeKeys: failingProbes.map(p => p.key),
+    firstFailureAt,
+  };
+}
+
+function productDraftSpec(
+  product: { key: string; name: string; state: DisplayState },
+  input: AutoDraftInput
+): DraftSpec {
+  const componentKey = productIntervalKey(product.key);
+  const changedAt = input.probeStates.get(componentKey)?.lastChangeAt;
+  return {
+    names: [product.name],
+    components: [{ componentKey, impact: impactOf(product.state) }],
+    probeKeys: [componentKey],
+    firstFailureAt: changedAt && changedAt < input.now ? changedAt : input.now,
+  };
+}
+
+async function createDraft(spec: DraftSpec, input: AutoDraftInput): Promise<DraftIncident> {
+  const { names, components, probeKeys, firstFailureAt } = spec;
   const publicId = await uniquePublicId();
   const created = await StatusIncident.create({
     publicId,
@@ -182,10 +212,10 @@ async function createDraft(
       {
         at: input.now,
         authorId: SYSTEM_AUTHOR_ID,
-        body: `Detected by ${failingProbes.map(p => p.key).join(', ') || 'component state'}; state changed ${firstFailureAt.toISOString()}.`,
+        body: `Detected by ${probeKeys.join(', ') || 'component state'}; state changed ${firstFailureAt.toISOString()}.`,
       },
     ],
-    detection: { firstFailureAt, probeKeys: failingProbes.map(p => p.key) },
+    detection: { firstFailureAt, probeKeys },
     version: 1,
     createdBy: SYSTEM_AUTHOR_ID,
   });
@@ -215,7 +245,8 @@ async function notifySafely(deps: AutoDraftDeps, notification: AutoDraftNotifica
 }
 
 /**
- * One draft per tick for every newly impaired component. While it sits unpublished the created ping is
+ * One draft per tick for every newly impaired component, plus one per newly impaired product so a product
+ * outage is never folded into a hub incident. While it sits unpublished the created ping is
  * retried until it lands, then re-pings go out at fixed minutes, and a draft is discarded after recovery.
  */
 export async function runAutoDrafts(input: AutoDraftInput, deps: AutoDraftDeps): Promise<AutoDraftResult> {
@@ -246,7 +277,10 @@ export async function runAutoDrafts(input: AutoDraftInput, deps: AutoDraftDeps):
       .filter(incident => isActive(incident, now))
       .flatMap(incident => incident.components.map(c => c.componentKey))
   );
-  const byKey = new Map(input.runtimes.map(runtime => [runtime.component.key, runtime]));
+  const byKey = new Map<string, { name: string; state: DisplayState }>([
+    ...input.runtimes.map(r => [r.component.key, { name: r.component.name, state: r.automaticState }] as const),
+    ...(input.products ?? []).map(p => [productIntervalKey(p.key), { name: p.name, state: p.state }] as const),
+  ]);
 
   const impaired = input.runtimes.filter(r => isHubRow(r) && IMPAIRED.includes(r.automaticState));
   const impairmentCount = impaired.filter(r => {
@@ -254,21 +288,45 @@ export async function runAutoDrafts(input: AutoDraftInput, deps: AutoDraftDeps):
     return base === r.automaticState && !acknowledged.has(r.component.key);
   }).length;
 
-  const result: AutoDraftResult = { impairmentCount, createdIncidentId: null, repings: 0, discarded: 0 };
+  const result: AutoDraftResult = {
+    impairmentCount,
+    createdIncidentId: null,
+    createdProductIncidentIds: [],
+    repings: 0,
+    discarded: 0,
+  };
 
   const candidates = impaired.filter(r => !r.activePin && !r.suppressed && !covered.has(r.component.key));
-  if (candidates.length > 0) {
+  const impairedProducts = (input.products ?? []).filter(
+    p => IMPAIRED.includes(p.state) && !covered.has(productIntervalKey(p.key))
+  );
+  if (candidates.length > 0 || impairedProducts.length > 0) {
     if (deps.confirmLease && !(await deps.confirmLease())) return result;
-    const draft = await createDraft(candidates, input);
-    result.createdIncidentId = draft.publicId;
-    drafts.push(draft);
+    const created: DraftIncident[] = [];
+    if (candidates.length > 0) {
+      const draft = await createDraft(componentDraftSpec(candidates, input), input);
+      result.createdIncidentId = draft.publicId;
+      created.push(draft);
+    }
+    for (const product of impairedProducts) {
+      const draft = await createDraft(productDraftSpec(product, input), input);
+      result.createdProductIncidentIds.push(draft.publicId);
+      created.push(draft);
+    }
+    drafts.push(...created);
     if (!deps.siteConfigured || !deps.notify) {
-      Logger.info('[status] auto-draft needs attention', { incidentId: draft.publicId });
+      for (const draft of created) Logger.info('[status] auto-draft needs attention', { incidentId: draft.publicId });
     }
   }
 
   for (const incident of drafts) {
-    const states = incident.components.map(c => byKey.get(c.componentKey)?.automaticState ?? 'operational');
+    // A product missing here may only mean its load failed this tick, so its draft is left as it is.
+    if (
+      incident.components.some(c => c.componentKey.startsWith(productIntervalKey('')) && !byKey.has(c.componentKey))
+    ) {
+      continue;
+    }
+    const states = incident.components.map(c => byKey.get(c.componentKey)?.state ?? 'operational');
     const stillImpaired = states.some(state => IMPAIRED.includes(state));
     const recovered = states.every(state => RECOVERED.includes(state));
     const marker = latestRecoveryMarker(incident);
@@ -306,7 +364,7 @@ export async function runAutoDrafts(input: AutoDraftInput, deps: AutoDraftDeps):
     const outcome = await notifySafely(deps, {
       kind: needsCreated ? 'created' : 'reping',
       incidentId: incident.publicId,
-      componentNames: incident.components.map(c => byKey.get(c.componentKey)?.component.name ?? c.componentKey),
+      componentNames: incident.components.map(c => byKey.get(c.componentKey)?.name ?? c.componentKey),
       minutesOpen: Math.floor(minutesOpen),
     });
     if (outcome !== 'sent') continue;

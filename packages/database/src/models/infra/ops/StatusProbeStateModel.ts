@@ -19,6 +19,8 @@ export interface IStatusProbeStateDoc {
   lastRowId?: string;
   /** Set by the server status probe while the deployment shows its offline page. */
   pageNotice?: 'offline';
+  /** External products only: child checks from the latest reading of the product's status endpoint. */
+  checks?: { name: string; state: DisplayState }[];
 }
 
 interface IStatusProbeStateModel extends Model<IStatusProbeStateDoc> {}
@@ -37,6 +39,15 @@ const StatusProbeStateSchema = new Schema<IStatusProbeStateDoc>(
     lastErrorClass: { type: String },
     lastRowId: { type: String },
     pageNotice: { type: String, enum: ['offline'] },
+    checks: {
+      type: [
+        new Schema(
+          { name: { type: String, required: true }, state: { type: String, enum: DISPLAY_STATES, required: true } },
+          { _id: false }
+        ),
+      ],
+      default: undefined,
+    },
   },
   { collection: 'statusProbeStates' }
 );

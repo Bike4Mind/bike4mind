@@ -19,7 +19,7 @@ import { syncCatalog } from './catalogSync';
 import { statusSiteConfigured, statusTickMode } from './config';
 import { isVendorProbe } from './componentState';
 import { claimDirtyDays, planRollupDays, settleDirtyDays, type RollupPlan } from './dirtyDays';
-import { loadListedProducts, productIntervalEntries } from './ecosystem';
+import { loadListedProducts, productDraftStates, productIntervalEntries } from './ecosystem';
 import {
   collectStatusDefinitions,
   type CollectedStatusDefinitions,
@@ -521,7 +521,13 @@ async function runProbePhase(args: {
   );
 
   const drafts = await runAutoDrafts(
-    { now, runtimes, probes: catalog.probes, probeStates: states },
+    {
+      now,
+      runtimes,
+      probes: catalog.probes,
+      probeStates: states,
+      products: productDraftStates(products, productPhase?.views),
+    },
     {
       notify: deps.notify,
       siteConfigured: deps.siteConfigured ?? statusSiteConfigured(process.env, environment.page().appUrl),

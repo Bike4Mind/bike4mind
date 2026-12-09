@@ -10,11 +10,17 @@ import {
 import { StatusProjectionError, projectPublicSnapshot } from './project';
 import { projectEcosystem, type EcosystemProjectionInput } from './projectEcosystem';
 import { PUBLIC_SNAPSHOT_KEY_PATHS, collectPublicSnapshotKeyPaths, collectSchemaKeyPaths } from './publicKeyPaths';
-import { ECOSYSTEM_INDEX_FILE, ecosystemProductFile, type StatusProductDoc } from './registry';
+import {
+  ECOSYSTEM_INDEX_FILE,
+  ecosystemProductFile,
+  type StatusProductDoc,
+  type StatusProductRuntime,
+} from './registry';
 import { StatusProductAdminSchema } from './schemas.admin';
 import {
   ECOSYSTEM_KEY_PATHS,
   LenientPublicEcosystemIndexSchema,
+  LenientPublicEcosystemProductSchema,
   PublicEcosystemIndexSchema,
   PublicEcosystemProductSchema,
   STRICT_ECOSYSTEM_SCHEMAS,
@@ -211,6 +217,34 @@ describe('projectEcosystem', () => {
     );
     expect(result.dropped).toEqual([]);
     expect(result.products['example-app'].product.sites.map(site => site.state)).toEqual(['unknown']);
+  });
+
+  it('publishes child checks by name and state only, sorted, leaving out bad and repeated names', () => {
+    const checks = [
+      { name: 'queue', state: 'degraded', message: 'internal detail', critical: true },
+      { name: 'api', state: 'major_outage' },
+      { name: 'Bad Name', state: 'operational' },
+      { name: 'api', state: 'operational' },
+    ] as unknown as StatusProductRuntime['checks'];
+    const result = projectEcosystem(
+      makeInput({ products: [{ product: makeProduct(), automaticState: 'major_outage', checks }] })
+    );
+    const summary = result.products['example-app'];
+    expect(summary.product.checks).toEqual([
+      { name: 'api', state: 'major_outage' },
+      { name: 'queue', state: 'degraded' },
+    ]);
+    expect(JSON.stringify(summary)).not.toContain('internal detail');
+    expect(result.dropped).toEqual([]);
+    expect(projected.products['example-app'].product.checks).toEqual([]);
+  });
+
+  it('requires checks in the strict schema and reads an older file without them as none', () => {
+    const summary = projected.products['example-app'];
+    const { checks: _checks, ...older } = summary.product;
+    expect(PublicEcosystemProductSchema.safeParse({ ...summary, product: older }).success).toBe(false);
+    const lenient = LenientPublicEcosystemProductSchema.safeParse({ ...summary, product: older });
+    expect(lenient.success && lenient.data.product.checks).toEqual([]);
   });
 
   it('throws on an invalid now', () => {
