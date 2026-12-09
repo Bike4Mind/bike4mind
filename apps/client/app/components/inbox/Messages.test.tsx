@@ -142,9 +142,9 @@ describe('Messages - search with no matches', () => {
     search('  no-such-message-xyz  ');
 
     expect(screen.getByTestId('inbox-messages-no-matches')).toHaveTextContent(
-      'No messages match “no-such-message-xyz”'
+      'No messages match \u201cno-such-message-xyz\u201d'
     );
-    expect(screen.getByTestId('inbox-messages-summary')).toHaveTextContent('2 people · 0 of 2 messages');
+    expect(screen.getByTestId('inbox-messages-summary')).toHaveTextContent('2 people \u00b7 0 of 2 messages');
     expect(screen.queryByText('Hello there')).toBeNull();
   });
 
@@ -158,7 +158,7 @@ describe('Messages - search with no matches', () => {
     expect(screen.queryByTestId('inbox-messages-no-matches')).toBeNull();
     expect(screen.getByText('Hello there')).toBeTruthy();
     expect(screen.getByText('Lunch?')).toBeTruthy();
-    expect(screen.getByTestId('inbox-messages-summary')).toHaveTextContent('2 people · 2 messages');
+    expect(screen.getByTestId('inbox-messages-summary')).toHaveTextContent('2 people \u00b7 2 messages');
     expect(screen.getByPlaceholderText('Search messages')).toHaveValue('');
   });
 
