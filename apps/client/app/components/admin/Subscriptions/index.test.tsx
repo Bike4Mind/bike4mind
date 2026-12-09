@@ -330,6 +330,7 @@ describe('AdminSubscriptions', () => {
     }));
     renderTab();
 
+    expect(await screen.findByTestId('admin-subscriptions-views-mismatched-count')).toHaveTextContent('3');
     fireEvent.click(await screen.findByTestId('subscriptions-mismatch-review-btn'));
 
     await waitFor(() => expect(lastListParams()).toEqual(expect.objectContaining({ mismatch: 'yes' })));
