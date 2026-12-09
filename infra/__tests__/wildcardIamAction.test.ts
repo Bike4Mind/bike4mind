@@ -109,12 +109,14 @@ function resolveExpression(expression: string, own: string, corpus: string[], de
   return { unresolved: `${text.split('\n')[0]} is not a literal` };
 }
 
-const PARAMETER_LIST = /\bfunction\b[^(]*\(([^()]*)\)|\(([^()]*)\)\s*(?::[^=;{}]*)?=>|([A-Za-z_$][\w$]*)\s*=>/g;
+const PARAMETER_LIST =
+  /\bfunction\b[^(]*\(([^()]*)\)|\(([^()]*)\)\s*(?::[^=;{}]*)?=>|([A-Za-z_$][\w$]*)\s*=>|(?<![\w$.])(?!(?:if|for|while|switch|with)\b)[A-Za-z_$][\w$]*\s*\(([^()]*)\)\s*(?::[^=;{}()]*)?\{/g;
 
 /** How many parameters across `source` are named `name`; scope is ignored, so any one counts. */
 function parameterCount(name: string, source: string): number {
   const id = new RegExp(`(?<![\\w$.])${name.replace(/\$/g, '\\$')}(?![\\w$])`);
-  return [...source.matchAll(PARAMETER_LIST)].filter(match => id.test(match[1] ?? match[2] ?? match[3])).length;
+  return [...source.matchAll(PARAMETER_LIST)].filter(match => id.test(match[1] ?? match[2] ?? match[3] ?? match[4]))
+    .length;
 }
 
 /**
@@ -292,6 +294,8 @@ describe('scanSource', () => {
     ["const list = ['s3:GetObject'];\nfunction grant(list) { return { actions: list, resources: [] }; }"],
     ["const list = ['s3:GetObject'];\nconst grant = (list) => ({ actions: list, resources: [] });"],
     ["const list = ['s3:GetObject'];\nconst grant = list => ({ actions: list, resources: [] });"],
+    ["const list = ['s3:GetObject'];\nclass Grant { constructor(list: string[]) { this.p = { actions: list }; } }"],
+    ["const list = ['s3:GetObject'];\nconst grants = { make(list) { return { actions: list, resources: [] }; } };"],
     [
       "function a() { const ACTIONS = ['s3:GetObject']; }\nfunction b() { const ACTIONS = ['*']; return { actions: ACTIONS }; }",
     ],
