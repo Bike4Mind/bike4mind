@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { json, makeCtx, mockTransport } from '../testUtils';
+import { IMAGE_STOP_NOTE } from './imageJob';
 import { budgetSeconds, stopJob, waitForJob } from './tools';
 
 const ID = '6f1c2a9e-3b7d-4c1e-9a0f-2d5b8e7c4a11';
@@ -174,7 +175,7 @@ describe('wait_for_job', () => {
   });
 
   it('reports an unknown kind as an error', async () => {
-    const res = await run(waitForJob, { jobs: ['image_job:abc'] });
+    const res = await run(waitForJob, { jobs: ['video_job:abc'] });
     expect(res.isError).toBe(true);
     expect((res.content[0] as { text: string }).text).toMatch(/Unknown job/);
   });
@@ -231,6 +232,26 @@ describe('stop_job', () => {
     await vi.advanceTimersByTimeAsync(10_000);
     const res = await p;
     expect(res.isError).toBe(true);
+  });
+
+  it('says an image cancel is only requested, may still be charged, and may report cancelled again', async () => {
+    const IMAGE_JOB = 'image_job:65a0000000000000000000aa';
+    const transport = mockTransport(async () => json(200, { state: 'running' }));
+    const res = await stopJob.handler({ job: IMAGE_JOB }, makeCtx({ transport }));
+    expect(res.structuredContent).toMatchObject({
+      status: 'done',
+      result: { job: IMAGE_JOB, state: 'cancelled', note: IMAGE_STOP_NOTE },
+    });
+    expect(IMAGE_STOP_NOTE).toMatch(/^Cancel requested\./);
+    expect(IMAGE_STOP_NOTE).toMatch(/can still complete and be charged/);
+    expect(IMAGE_STOP_NOTE).toMatch(/again .* reports cancelled again/);
+    expect(stopJob.description).toMatch(/a cancel is requested/);
+    expect(stopJob.description).toMatch(/can still complete and be charged/);
+  });
+
+  it('adds no note to a withdrawn confirmation', async () => {
+    const res = await stopJob.handler({ job: JOB }, makeCtx({ transport: mockTransport(async () => json(204)) }));
+    expect((res.structuredContent as { result: object }).result).not.toHaveProperty('note');
   });
 
   it('rejects a bad id without a transport call', async () => {

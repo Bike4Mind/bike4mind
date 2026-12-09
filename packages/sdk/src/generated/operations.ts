@@ -881,6 +881,10 @@ export const operations = {
     method: 'POST',
     path: '/api/v1/data-lakes/{id}/research/runs',
   },
+  stopQuest: {
+    method: 'POST',
+    path: '/api/v1/quests/{id}/stop',
+  },
   submitSkillMarketListingVersion: {
     method: 'POST',
     path: '/api/v1/skills/market/listings/{id}/versions',

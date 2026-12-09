@@ -1,8 +1,11 @@
+import { chatReplyJob } from './chatReply';
 import { confirmationJob } from './confirmation';
+import { imageJob } from './imageJob';
 import type { JobKind } from './types';
 
-// Only `confirmation` is wired; later job kinds register here.
-export const JOB_KINDS: Readonly<Record<string, JobKind>> = { [confirmationJob.kind]: confirmationJob };
+export const JOB_KINDS: Readonly<Record<string, JobKind>> = Object.fromEntries(
+  [confirmationJob, imageJob, chatReplyJob].map(kind => [kind.kind, kind])
+);
 
 export interface ParsedJob {
   kind: JobKind;

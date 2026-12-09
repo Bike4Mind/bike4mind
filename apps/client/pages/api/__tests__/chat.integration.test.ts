@@ -46,6 +46,7 @@ const {
   mockCreateSession,
   mockFindByIdAndUpdate,
   mockDeleteSession,
+  mockSessionFindById,
   mockSettleIfUnfinished,
   mockQuestFindById,
   mockReleaseReservedCredits,
@@ -77,6 +78,7 @@ const {
   mockFindByIdAndUpdate: vi.fn(),
   // Cleanup of a notebook this request opened when invoke rejects the turn (unknown model).
   mockDeleteSession: vi.fn(),
+  mockSessionFindById: vi.fn(),
   // What process() leaves on itself, rather than on the quest: the disclosed text is never
   // persisted. Holds a value only for the tests that opt in.
   mockSystemPromptText: { value: undefined as unknown },
@@ -274,6 +276,8 @@ vi.mock('@bike4mind/database/models/auth/SessionModel', async orig => {
     sessionRepository: {
       ...(actual.sessionRepository as object),
       delete: (...a: unknown[]) => mockDeleteSession(...a),
+      // The hosted MCP notebook-ownership check (the in-process dispatch describe below).
+      findById: (...a: unknown[]) => mockSessionFindById(...a),
     },
   };
 });
@@ -362,14 +366,19 @@ vi.mock('@bike4mind/server-utils/utils/untrustedCompletionQuota', async orig => 
 }));
 
 import handler from '../chat';
+import { markInProcessDispatch } from '@server/mcp/hosted/dispatchMarker';
 import {
   FILE_READ_TOOL_NAMES,
+  B4MLLMToolsList,
+  HOSTED_MCP_DENIED_TOOL_NAMES,
+  MEDIA_GENERATION_TOOL_NAMES,
   ApiKeyScope,
   BadRequestError,
   CreditHolderType,
   TooManyRequestsError,
 } from '@bike4mind/common';
 import { Types } from 'mongoose';
+import { premiumLlmToolNames } from '@bike4mind/server-utils/premiumLlmToolNames';
 import { recordFeatureOperationAttempt } from '@bike4mind/server-utils/analytics/featureOperations';
 
 const VALID_KEY = 'sk-test-valid-key';
@@ -402,13 +411,14 @@ function fire({
 }
 
 // A valid key whose scopes we set per-test.
-function validateWithScopes(scopes: ApiKeyScope[] | string[]) {
+function validateWithScopes(scopes: ApiKeyScope[] | string[], key: Record<string, unknown> = {}) {
   mockValidate.mockResolvedValue({
     isValid: true,
     keyId: 'k1',
     userId: 'user-1',
     scopes,
     rateLimit: { requestsPerMinute: 60, requestsPerDay: 1000 },
+    ...key,
   });
 }
 
@@ -1000,6 +1010,147 @@ describe('POST /api/chat (integration — scope enforcement via real middleware 
       await handler(req, res);
       expect(res._getStatusCode()).toBe(200);
       expect(invokedToolMode()).toBeUndefined();
+    });
+  });
+
+  describe('chat turns made with an MCP key (hosted or stdio)', () => {
+    type InvokedBody = { deniedTools?: string[]; skipAutoOffers?: boolean; disableUserIntegrations?: boolean };
+    const invokedBody = () => (mockInvoke.mock.calls[0][0] as { body: InvokedBody }).body;
+    const SMART = { message: 'hi', toolMode: 'smart', tools: ['web_search'] };
+    const MCP_KEY = { explicitScopeOnly: true };
+    const ORG_ID = new Types.ObjectId().toHexString();
+    // An org admin can mint an MCP key billed to the org; the hosted door refuses it, but over stdio it reaches here.
+    const ORG_BILLED_MCP_KEY = {
+      explicitScopeOnly: true,
+      billingOwnerType: CreditHolderType.Organization,
+      organizationId: ORG_ID,
+    };
+
+    async function fireMcp(
+      body: Record<string, unknown>,
+      {
+        hosted = true,
+        scopes = [ApiKeyScope.AI_CHAT],
+        key = MCP_KEY,
+      }: { hosted?: boolean; scopes?: ApiKeyScope[]; key?: Record<string, unknown> } = {}
+    ) {
+      validateWithScopes(scopes, key);
+      const { req, res } = fire({ body });
+      if (hosted) markInProcessDispatch(req);
+      await handler(req, res);
+      return res;
+    }
+
+    it.each([
+      ['hosted queued', true, false],
+      ['hosted inline', true, true],
+      ['stdio queued', false, false],
+      ['stdio inline', false, true],
+    ] as const)(
+      '%s: MCP tools-off vetoes forced tools and ignores a caller-supplied denylist',
+      async (_label, hosted, wait) => {
+        const res = await fireMcp(
+          { message: 'hi', toolMode: 'fast', wait, deniedTools: [] },
+          {
+            hosted,
+            scopes: [ApiKeyScope.AI_CHAT, ApiKeyScope.AI_GENERATE, ApiKeyScope.READ_FILES],
+          }
+        );
+
+        expect(res._getStatusCode()).toBe(200);
+        expect(invokedBody().deniedTools).toEqual(expect.arrayContaining([...B4MLLMToolsList, ...premiumLlmToolNames]));
+        expect(invokedBody()).toMatchObject({ skipAutoOffers: true, disableUserIntegrations: true });
+      }
+    );
+
+    it.each([
+      ['hosted', true],
+      ['stdio', false],
+    ])('%s: denies the open-world tools and drops auto offers and user integrations', async (_label, hosted) => {
+      const res = await fireMcp(SMART, { hosted });
+      expect(res._getStatusCode()).toBe(200);
+      expect(invokedBody().deniedTools).toEqual(expect.arrayContaining([...HOSTED_MCP_DENIED_TOOL_NAMES]));
+      expect(invokedBody()).toMatchObject({ skipAutoOffers: true, disableUserIntegrations: true });
+    });
+
+    it('stdio: an org-billed MCP key gets the same guards', async () => {
+      mockOrgFindById.mockResolvedValue({ id: ORG_ID, userId: 'user-1', users: [] });
+      const res = await fireMcp(SMART, { hosted: false, key: ORG_BILLED_MCP_KEY });
+      expect(res._getStatusCode()).toBe(200);
+      expect(invokedBody().deniedTools).toEqual(
+        expect.arrayContaining([...HOSTED_MCP_DENIED_TOOL_NAMES, ...MEDIA_GENERATION_TOOL_NAMES])
+      );
+      expect(invokedBody()).toMatchObject({ skipAutoOffers: true, disableUserIntegrations: true });
+    });
+
+    it.each([
+      ['hosted', true],
+      ['stdio', false],
+    ])('%s: denies the media-generation tools to a key without ai:generate', async (_label, hosted) => {
+      await fireMcp(SMART, { hosted });
+      expect(invokedBody().deniedTools).toEqual(
+        expect.arrayContaining([
+          'image_generation',
+          'edit_image',
+          'music_generation',
+          'audio_generation',
+          'video_generation',
+          'production_storyboard',
+          'production_generate_shot',
+          'production_add_audio',
+          'production_assemble',
+        ])
+      );
+    });
+
+    it('offers the media-generation tools to a key that also holds ai:generate', async () => {
+      await fireMcp(SMART, {
+        hosted: false,
+        scopes: [ApiKeyScope.AI_CHAT, ApiKeyScope.AI_GENERATE, ApiKeyScope.READ_FILES],
+      });
+      const denied = invokedBody().deniedTools ?? [];
+      expect(denied).toEqual(expect.arrayContaining([...HOSTED_MCP_DENIED_TOOL_NAMES]));
+      for (const tool of MEDIA_GENERATION_TOOL_NAMES) expect(denied).not.toContain(tool);
+    });
+
+    it.each([
+      ['hosted', true],
+      ['stdio', false],
+    ])('%s: runs a turn in a notebook the caller owns', async (_label, hosted) => {
+      mockSessionFindById.mockResolvedValue({ id: 'sess-1', userId: 'user-1' });
+      const res = await fireMcp({ ...SMART, sessionId: 'sess-1' }, { hosted });
+      expect(res._getStatusCode()).toBe(200);
+      expect(mockSessionFindById).toHaveBeenCalledWith('sess-1');
+    });
+
+    it.each([
+      ['hosted', "another user's notebook", true, { id: 'sess-1', userId: 'someone-else' }],
+      ['hosted', 'a missing notebook', true, null],
+      ['stdio', "another user's notebook", false, { id: 'sess-1', userId: 'someone-else' }],
+      ['stdio', 'a missing notebook', false, null],
+      ['stdio (org-billed key)', "another user's notebook", false, { id: 'sess-1', userId: 'someone-else' }, true],
+    ])('%s: refuses %s with notebook_not_owned before invoking', async (_t, _l, hosted, session, orgBilled = false) => {
+      mockSessionFindById.mockResolvedValue(session);
+      mockOrgFindById.mockResolvedValue({ id: ORG_ID, userId: 'user-1', users: [] });
+      const key = orgBilled ? ORG_BILLED_MCP_KEY : MCP_KEY;
+      const res = await fireMcp({ ...SMART, sessionId: 'sess-1' }, { hosted, key });
+      expect(res._getStatusCode()).toBe(403);
+      expect(res._getJSONData().errorCode).toBe('notebook_not_owned');
+      expect(mockInvoke).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['a plain API key', {}],
+      ['an OAuth exchange key', { explicitScopeOnly: true, oauthExchangeClientId: 'client-1' }],
+    ])('changes nothing for %s', async (_label, key) => {
+      validateWithScopes([ApiKeyScope.AI_CHAT, ApiKeyScope.DATALAKE_WRITE, ApiKeyScope.READ_FILES], key);
+      const { req, res } = fire({ body: { ...SMART, sessionId: 'sess-1' } });
+      await handler(req, res);
+      expect(res._getStatusCode()).toBe(200);
+      expect(mockSessionFindById).not.toHaveBeenCalled();
+      expect(invokedBody()).not.toHaveProperty('skipAutoOffers');
+      expect(invokedBody()).not.toHaveProperty('disableUserIntegrations');
+      expect(invokedBody().deniedTools).toBeUndefined();
     });
   });
 

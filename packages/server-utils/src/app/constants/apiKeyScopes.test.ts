@@ -60,6 +60,8 @@ describe('apiKeyScopes catalog', () => {
       ApiKeyScope.ARTIFACTS_PUBLISH,
       ApiKeyScope.FUNCTIONS_INVOKE,
       ApiKeyScope.FUNCTIONS_AUTHOR,
+      ApiKeyScope.AI_CHAT,
+      ApiKeyScope.AI_GENERATE,
     ];
     for (const scope of mcpScopes) {
       const row = USER_API_KEY_SCOPES.find(s => s.value === scope);
