@@ -1,4 +1,4 @@
-import { createElement, type ReactElement } from 'react';
+import { createElement } from 'react';
 import { productBadgeUrl, productStatusPageUrl, type StatusDomainTarget } from './statusDomain';
 
 export interface StatusBadgeProps extends StatusDomainTarget {
@@ -9,8 +9,21 @@ export interface StatusBadgeProps extends StatusDomainTarget {
   className?: string;
 }
 
+/** Structurally a React element; declared here so the published types do not need @types/react installed. */
+export interface StatusBadgeElement {
+  type: string;
+  props: unknown;
+  key: string | null;
+}
+
 /** The product's live badge image from the hosted status site, linked to its status page. */
-export function StatusBadge({ product, statusPage, name, link = true, className }: StatusBadgeProps): ReactElement {
+export function StatusBadge({
+  product,
+  statusPage,
+  name,
+  link = true,
+  className,
+}: StatusBadgeProps): StatusBadgeElement {
   const target = { product, statusPage };
   const image = createElement('img', {
     src: productBadgeUrl(target),
