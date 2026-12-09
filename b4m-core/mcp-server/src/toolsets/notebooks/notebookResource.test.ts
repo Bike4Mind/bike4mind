@@ -63,6 +63,12 @@ describe('notebook resource and continue-notebook prompt', () => {
     expect(without.getServerCapabilities()?.resources).toBeUndefined();
   });
 
+  it('lists no notebooks, instead of failing resources/list, when listing them fails', async () => {
+    const transport = mockTransport(async () => json(429, { error: 'slow down' }));
+    const client = await connectClient(makeCtx({ transport, scopes: ['notebooks:read'] }));
+    expect((await client.listResources()).resources.filter(r => r.uri.startsWith('b4m://notebook/'))).toEqual([]);
+  });
+
   it('continue-notebook tells the model to call read_notebook', async () => {
     const client = await connectClient(makeCtx());
     expect((await client.listPrompts()).prompts.map(p => p.name)).toContain('continue-notebook');

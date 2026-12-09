@@ -53,8 +53,9 @@ export const notebookResource = defineResource({
   toolset: 'notebooks',
   scope: 'notebooks:read',
   async list(ctx) {
+    // An empty list rather than a throw, so a failed listing does not take the static resources down with it.
     const res = await ctx.transport.call('listSessions', { query: { limit: LIST_LIMIT } });
-    if (res.status !== 200) throw refusal(res.status, 'Listing notebooks');
+    if (res.status !== 200) return [];
     const body = (res.json ?? {}) as { data?: { id?: unknown; name?: unknown }[] };
     return (body.data ?? []).map(s => ({ uri: `b4m://notebook/${String(s.id)}`, name: String(s.name ?? s.id) }));
   },
