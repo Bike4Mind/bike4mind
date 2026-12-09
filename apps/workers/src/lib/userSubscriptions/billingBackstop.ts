@@ -4,7 +4,7 @@ import type { Logger } from '@bike4mind/observability';
 import { findSubscriptionPlan } from '@bike4mind/server-utils/lib/userSubscriptions/constants';
 import { emitMetric } from '@bike4mind/server-utils/utils/cloudwatch';
 import { stripe } from '@bike4mind/server-utils/integrations/stripe/stripe';
-import { isStageSubscription } from '@workers/cron/subscriptionReconciliation/compareSubscription';
+import { isStageSubscription } from '@workers/lib/userSubscriptions/stageSubscription';
 import { Resource } from 'sst';
 import type Stripe from 'stripe';
 

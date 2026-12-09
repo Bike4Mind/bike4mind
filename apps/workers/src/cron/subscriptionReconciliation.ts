@@ -51,7 +51,8 @@ import {
   LIVE_STRIPE_STATUSES,
   orphanStripeFinding,
 } from '@workers/lib/userSubscriptions/billingBackstop';
-import { diffSubscription, isStageSubscription, withinGrace } from './subscriptionReconciliation/compareSubscription';
+import { isStageSubscription } from '@workers/lib/userSubscriptions/stageSubscription';
+import { diffSubscription, withinGrace } from './subscriptionReconciliation/compareSubscription';
 
 const CLOUDWATCH_NAMESPACE = 'Lumina5/Billing';
 const MAX_ALERT_LINES = 20;
