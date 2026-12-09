@@ -405,7 +405,10 @@ function ProductDrawer({
                   </Stack>
                   <DataTable<StatusProductProbeResult>
                     framed={false}
-                    rows={data.lastCheck.results}
+                    rows={[
+                      ...(data.lastCheck.product ? [{ siteKey: 'product', ...data.lastCheck.product }] : []),
+                      ...data.lastCheck.results,
+                    ]}
                     columns={resultColumns}
                     getRowId={row => `${row.siteKey}:${row.probeKey}`}
                     label="Last check results"

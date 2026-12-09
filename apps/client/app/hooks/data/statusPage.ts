@@ -132,7 +132,7 @@ export function useStatusIncidents(state: IncidentListState) {
 
 export type StatusIncidentDetail = {
   incident: StatusIncident;
-  components: { componentKey: string; impact: ComponentImpact; slug: string | null }[];
+  components: { componentKey: string; impact: ComponentImpact; slug: string | null; name: string | null }[];
 };
 
 export function useStatusIncident(publicId: string | null) {
@@ -333,7 +333,12 @@ export type StatusProductDetail = {
   product: StatusProduct;
   dependsOn: { componentKey: string; slug: string | null }[];
   openAlerts: StatusProductAlert[];
-  lastCheck: { tickFinishedAt: string | null; results: StatusProductProbeResult[] };
+  lastCheck: {
+    tickFinishedAt: string | null;
+    /** The product's own `product:<key>` check; null unless the product is probed. */
+    product: { probeKey: string; result: StatusProductProbeResult['result'] } | null;
+    results: StatusProductProbeResult[];
+  };
 };
 
 export type ProductSiteInput = {

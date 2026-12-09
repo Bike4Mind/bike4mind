@@ -1,6 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ProductCheckContext, ProductFetch } from '../productProbes';
+import { fetchPinned } from '../../utils/ssrfProtection';
+import { pinnedProductFetch, PRODUCT_BODY_MAX_BYTES } from './productContract';
 import { checkProductStatic } from './productStatic';
+
+vi.mock('../../utils/ssrfProtection', async importOriginal => ({
+  ...(await importOriginal<typeof import('../../utils/ssrfProtection')>()),
+  assertUrlAllowed: vi.fn(async () => undefined),
+  fetchPinned: vi.fn(async () => new Response(null)),
+}));
 
 const egress = { checkUrl: 'https://www.acme.example/', allowedHosts: ['www.acme.example'] };
 
@@ -23,6 +31,27 @@ describe('checkProductStatic', () => {
     const init = fetch.mock.calls[0][1];
     expect(init).toMatchObject({ method: 'GET', redirect: 'manual' });
     expect(JSON.stringify(init.headers)).not.toMatch(/authorization|detail-token/i);
+  });
+
+  it('reads a large 2xx page as up: it asks for an uncapped, discarded body', async () => {
+    const fetch = vi.fn<ProductFetch>(
+      async () =>
+        new Response('x'.repeat(PRODUCT_BODY_MAX_BYTES + 1), {
+          status: 200,
+          headers: { 'content-length': String(PRODUCT_BODY_MAX_BYTES + 1) },
+        })
+    );
+    expect(await checkProductStatic({ egress }, ctx(fetch))).toMatchObject({ outcome: 'ok', statusCode: 200 });
+    expect(fetch.mock.calls[0][2]).toEqual({ discardBody: true });
+
+    await pinnedProductFetch('https://www.acme.example/', {}, { discardBody: true });
+    expect(fetchPinned).toHaveBeenLastCalledWith('https://www.acme.example/', {}, { discardBody: true });
+    await pinnedProductFetch('https://status.acme.example/status', {});
+    expect(fetchPinned).toHaveBeenLastCalledWith(
+      'https://status.acme.example/status',
+      {},
+      { maxBodyBytes: PRODUCT_BODY_MAX_BYTES }
+    );
   });
 
   it('fails a redirect without following it, and any other non-2xx with its code', async () => {

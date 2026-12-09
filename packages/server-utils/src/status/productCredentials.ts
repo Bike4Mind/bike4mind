@@ -3,7 +3,10 @@
  * secret under this prefix; infra/statusProbeAccess.ts scopes the read grant to the same prefix.
  */
 export const STATUS_PRODUCT_SECRET_PREFIX = 'b4m-status-probe/';
-/** Self-host has no Secrets Manager: the token comes from STATUS_PRODUCT_TOKEN_<REF> instead. */
+/**
+ * Self-host has no Secrets Manager: the token comes from STATUS_PRODUCT_TOKEN_<REF> instead. The name is
+ * uppercased with every other character as `_`, so refs differing only there (`a.b`, `A-B`) share one variable.
+ */
 export const STATUS_PRODUCT_TOKEN_ENV_PREFIX = 'STATUS_PRODUCT_TOKEN_';
 
 export type ProductTokenResolver = (credentialRef: string) => Promise<string | null>;

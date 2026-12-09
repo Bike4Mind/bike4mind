@@ -75,7 +75,10 @@ function publicSites(runtime: StatusProductRuntime, drops: EcosystemProjectionDr
   return sites;
 }
 
-/** Name and state only; a name outside the check-name rule or seen twice is left out rather than failing the product. */
+/**
+ * Name and state only; a name outside the check-name rule or seen twice is left out rather than failing the product.
+ * These come from the product's detailed tier, so naming a detail token publishes the check names on the status page.
+ */
 function publicChecks(runtime: StatusProductRuntime): PublicEcosystemProduct['product']['checks'] {
   const seen = new Set<string>();
   const checks: PublicEcosystemProduct['product']['checks'] = [];

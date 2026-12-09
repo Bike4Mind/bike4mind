@@ -14,12 +14,11 @@ export async function checkProductStatic(
   const started = ctx.nowMs();
   let response: Response;
   try {
-    response = await ctx.fetch(url.toString(), {
-      method: 'GET',
-      redirect: 'manual',
-      headers: { accept: 'text/html,*/*;q=0.8' },
-      signal: ctx.signal,
-    });
+    response = await ctx.fetch(
+      url.toString(),
+      { method: 'GET', redirect: 'manual', headers: { accept: 'text/html,*/*;q=0.8' }, signal: ctx.signal },
+      { discardBody: true }
+    );
   } catch (error) {
     if (isSsrfError(error)) return unknown('blocked_address');
     return { outcome: 'fail', errorClass: networkErrorClass(error), latencyMs: ctx.nowMs() - started };

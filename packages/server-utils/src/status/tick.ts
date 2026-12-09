@@ -96,8 +96,10 @@ export type TickResult =
   | {
       ran: true;
       probesRun: number;
+      productProbesRun: number;
       impairmentCount: number;
       autoDraftIncidentId: string | null;
+      productDraftIncidentIds: string[];
       published: boolean;
       publishError?: 'busy' | 'failed' | 'skipped';
       seq: number | null;
@@ -165,8 +167,10 @@ function writableFields(record: StoredProbeState): Record<string, unknown> {
 interface ProbePhaseOutcome {
   probes: readonly StatusProbe[];
   probesRun: number;
+  productProbesRun: number;
   impairmentCount: number;
   autoDraftIncidentId: string | null;
+  productDraftIncidentIds: string[];
   warnings: string[];
   previousTickAt: Date | null;
   components: StatusComponentDoc[];
@@ -302,8 +306,10 @@ export async function runStatusTick(input: TickInput, deps: TickDeps = {}): Prom
   return {
     ran: true,
     probesRun: phase.probesRun,
+    productProbesRun: phase.productProbesRun,
     impairmentCount: phase.impairmentCount,
     autoDraftIncidentId: phase.autoDraftIncidentId,
+    productDraftIncidentIds: phase.productDraftIncidentIds,
     published,
     ...(publishError ? { publishError } : {}),
     seq,
@@ -381,7 +387,9 @@ async function runProbePhase(args: {
     oidcDiscoveryUrl: probeEnv.oidcDiscoveryUrl,
   };
 
+  let productsLoaded = true;
   const productsLoad = loadListedProducts().catch(error => {
+    productsLoaded = false;
     warnings.push(`ecosystem_history_skipped:${errorClass(error)}`);
     return [];
   });
@@ -526,7 +534,7 @@ async function runProbePhase(args: {
       runtimes,
       probes: catalog.probes,
       probeStates: states,
-      products: productDraftStates(products, productPhase?.views),
+      products: productsLoaded ? productDraftStates(products, productPhase?.views) : undefined,
     },
     {
       notify: deps.notify,
@@ -558,8 +566,10 @@ async function runProbePhase(args: {
   return {
     probes: catalog.probes,
     probesRun,
+    productProbesRun: productPhase?.probesRun ?? 0,
     impairmentCount: drafts.impairmentCount,
     autoDraftIncidentId: drafts.createdIncidentId,
+    productDraftIncidentIds: drafts.createdProductIncidentIds,
     warnings: kept,
     previousTickAt,
     components,

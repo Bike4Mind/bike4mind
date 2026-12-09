@@ -55,7 +55,10 @@ export interface AutoDraftInput {
   runtimes: readonly StatusComponentRuntime[];
   probes: readonly SnapshotProbe[];
   probeStates: ReadonlyMap<string, { state: DisplayState; lastChangeAt: Date }>;
-  /** Probed external products; each impaired one gets a draft of its own, keyed `product:<key>`. */
+  /**
+   * Probed external products; each impaired one gets a draft of its own, keyed `product:<key>`. Undefined
+   * when the product list failed to load: product drafts are then left alone instead of read as recovered.
+   */
   products?: readonly { key: string; name: string; state: DisplayState }[];
 }
 
@@ -320,8 +323,10 @@ export async function runAutoDrafts(input: AutoDraftInput, deps: AutoDraftDeps):
   }
 
   for (const incident of drafts) {
-    // A product missing here may only mean its load failed this tick, so its draft is left as it is.
+    // With the list loaded, a product missing from it is no longer probed (retired, unlisted or switched to
+    // another mode), so its draft reads as recovered and is discarded like any other.
     if (
+      input.products === undefined &&
       incident.components.some(c => c.componentKey.startsWith(productIntervalKey('')) && !byKey.has(c.componentKey))
     ) {
       continue;

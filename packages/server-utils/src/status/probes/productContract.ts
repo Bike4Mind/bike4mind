@@ -14,9 +14,13 @@ const MAX_CHECK_ROWS = 100;
 const SUPPORTED_SCHEMA_VERSION = 1;
 
 /** Validates the address (DNS included) first, then connects only to the address that passed. */
-export const pinnedProductFetch: ProductFetch = async (url, init) => {
+export const pinnedProductFetch: ProductFetch = async (url, init, options) => {
   await assertUrlAllowed(url);
-  return fetchPinned(url, init, { maxBodyBytes: PRODUCT_BODY_MAX_BYTES });
+  return fetchPinned(
+    url,
+    init,
+    options?.discardBody ? { discardBody: true } : { maxBodyBytes: PRODUCT_BODY_MAX_BYTES }
+  );
 };
 
 export const unknown = (errorClass: string, extra: Partial<ProductProbeResult> = {}): ProductProbeResult => ({
@@ -62,10 +66,6 @@ function checkState(status: 'ok' | 'degraded' | 'down', critical: boolean): Disp
   return critical ? 'major_outage' : 'partial_outage';
 }
 
-/**
- * GETs the product's status-kit endpoint with redirects off. Only the host-authored parts of the reply are
- * kept (overall status, check names and states): check messages, the body and the token are never stored.
- */
 /** The product's https check URL when its host is on the product's own allow-list, else null. */
 export function egressCheckUrl(product: Pick<StatusProductDoc, 'egress'>): URL | null {
   const egress = product.egress;
@@ -79,6 +79,10 @@ export function egressCheckUrl(product: Pick<StatusProductDoc, 'egress'>): URL |
   return url.protocol === 'https:' && makeAllowedHostChecker(egress.allowedHosts)(url.toString()) ? url : null;
 }
 
+/**
+ * GETs the product's status-kit endpoint with redirects off. Only the host-authored parts of the reply are
+ * kept (overall status, check names and states): check messages, the body and the token are never stored.
+ */
 export async function checkProductContract(
   product: Pick<StatusProductDoc, 'egress'>,
   ctx: ProductCheckContext

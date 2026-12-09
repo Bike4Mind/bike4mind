@@ -16,7 +16,8 @@ export const PRODUCT_PROBE_INTERVAL_SEC = 300;
 export const PRODUCT_PROBE_HYSTERESIS: ProbeHysteresis = { fail: 2, recover: 2 };
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-export type ProductFetch = (url: string, init: RequestInit) => Promise<Response>;
+/** `discardBody` is for a caller that reads only the status: no body cap applies, and it must cancel the body. */
+export type ProductFetch = (url: string, init: RequestInit, options?: { discardBody?: boolean }) => Promise<Response>;
 
 export interface ProductCheckRow {
   name: string;
@@ -100,6 +101,23 @@ export function selectProbedProducts(
 
 const OUTCOMES: readonly string[] = ['ok', 'degraded', 'fail', 'skipped'];
 const errorName = (error: unknown) => (error instanceof Error ? error.name : 'UnknownError');
+
+/** Rejects with a `TimeoutError` once `ms` pass, so a hung token lookup cannot outlast the tick budget. */
+async function withinMs<T>(
+  work: Promise<T>,
+  ms: number,
+  startTimer: (fire: () => void, ms: number) => () => void
+): Promise<T> {
+  let cancelTimer: (() => void) | undefined;
+  const timedOut = new Promise<never>((_, reject) => {
+    cancelTimer = startTimer(() => reject(Object.assign(new Error('timed out'), { name: 'TimeoutError' })), ms);
+  });
+  try {
+    return await Promise.race([work, timedOut]);
+  } finally {
+    cancelTimer?.();
+  }
+}
 
 async function runOneCheck(
   checker: ProductChecker,
@@ -212,20 +230,20 @@ export async function runProductProbePhase(args: {
 
   const results = await Promise.all(
     due.map(async (product): Promise<ProductProbeResult | null> => {
-      const timeoutMs = Math.min(args.timeoutCapMs, args.deadline - clock().getTime());
+      const remainingMs = () => Math.min(args.timeoutCapMs, args.deadline - clock().getTime());
       if (product.monitoring === 'alias') return aliasResult(product, states);
-      if (timeoutMs <= 0) return null;
+      if (remainingMs() <= 0) return null;
       const ref = product.egress?.credentialRef;
       let token: string | null = null;
       if (ref && product.monitoring === 'contract') {
-        token = await args.resolveToken(ref).catch((error: unknown) => {
-          warnings.push(
-            `product_token_unavailable:${product.key}:${error instanceof Error ? error.name : 'UnknownError'}`
-          );
+        token = await withinMs(args.resolveToken(ref), remainingMs(), args.startTimer).catch((error: unknown) => {
+          warnings.push(`product_token_unavailable:${product.key}:${errorName(error)}`);
           return null;
         });
         if (!token) return { outcome: 'skipped', unknown: true, errorClass: 'token_unavailable' };
       }
+      const timeoutMs = remainingMs();
+      if (timeoutMs <= 0) return null;
       const ctx = { fetch: args.fetch, nowMs: () => clock().getTime(), token };
       return runOneCheck(checkers[product.monitoring]!, product, ctx, timeoutMs, args.timeoutCapMs, args.startTimer);
     })

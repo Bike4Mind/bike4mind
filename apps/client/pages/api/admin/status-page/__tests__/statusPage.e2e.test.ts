@@ -575,6 +575,39 @@ describe('the status page admin API', () => {
       expect((await call(incidentRoute, 'GET', SUPPORT, { query: idQuery(publicId) })).status).toBe(200);
       expect(h.stepUp.calls).toHaveLength(0);
     });
+
+    it('names a product draft component without a slug, so an edit can send the slugs back', async () => {
+      const created = await call(incidentsRoute, 'POST', DELEGATE, { body: draftBody() });
+      const publicId = id(created);
+      await StatusProduct.create({
+        key: 'acme',
+        publicSlug: 'acme',
+        name: 'Acme',
+        order: 0,
+        lifecycle: 'published',
+        hosting: 'external',
+        monitoring: 'contract',
+        createdBy: 'a'.repeat(24),
+      });
+      await StatusIncident.updateOne(
+        { publicId },
+        { $push: { components: { componentKey: 'product:acme', impact: 'major_outage' } } }
+      );
+
+      const detail = await call(incidentRoute, 'GET', SUPPORT, { query: idQuery(publicId) });
+      expect(detail.body.components).toEqual([
+        expect.objectContaining({ componentKey: 'web-app', slug: 'web-app', name: null }),
+        expect.objectContaining({ componentKey: 'product:acme', slug: null, name: 'Acme' }),
+      ]);
+      const slugs = (detail.body.components as { slug: string | null; impact: string }[]).flatMap(c =>
+        c.slug ? [{ slug: c.slug, impact: c.impact }] : []
+      );
+      const edited = await call(incidentRoute, 'PATCH', DELEGATE, {
+        query: idQuery(publicId),
+        body: { version: 1, components: slugs },
+      });
+      expect(edited.status).toBe(200);
+    });
   });
 
   describe('security-classified incidents', () => {

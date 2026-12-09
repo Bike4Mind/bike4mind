@@ -2613,10 +2613,11 @@ describe('product probes', () => {
       },
     };
 
-    await run({}, deps);
+    const first = await run({}, deps);
 
     const drafts = await StatusIncident.find({ source: 'auto_draft' }).sort({ title: 1 }).lean();
     expect(drafts.map(draft => draft.components.map(c => c.componentKey))).toEqual([['product:acme'], ['web-app']]);
+    expect(first).toMatchObject({ productProbesRun: 1, productDraftIncidentIds: [drafts[0].publicId] });
     expect(drafts[0]).toMatchObject({
       title: 'Investigating issues with Acme',
       published: false,
@@ -2626,5 +2627,49 @@ describe('product probes', () => {
     advance(300_000);
     await run({ now }, deps);
     expect(await StatusIncident.countDocuments({ source: 'auto_draft' })).toBe(2);
+  });
+
+  const productDraft = () => StatusIncident.findOne({ 'components.componentKey': 'product:acme' }).lean();
+
+  it('discards a product draft an hour after its product stops being probed', async () => {
+    await createProduct();
+    const deps: TickDeps = {
+      tickMode: 'manual',
+      productCheckers: { contract: async () => ({ outcome: 'fail', errorClass: 'http_500' }) },
+    };
+    await run({}, deps);
+    expect(await productDraft()).toMatchObject({ published: false });
+
+    await StatusProduct.updateOne({ key: 'acme' }, { $set: { retiredAt: now } });
+    advance(60_000);
+    await run({ now }, deps);
+    expect((await productDraft())?.retracted).toBeUndefined();
+
+    advance(61 * 60_000);
+    await run({ now }, deps);
+    expect((await productDraft())?.retracted).toMatchObject({ by: 'system' });
+  });
+
+  it('leaves a product draft alone while the product list cannot be loaded', async () => {
+    await createProduct();
+    const deps: TickDeps = {
+      tickMode: 'manual',
+      productCheckers: { contract: async () => ({ outcome: 'fail', errorClass: 'http_500' }) },
+    };
+    await run({}, deps);
+    const find = vi.spyOn(StatusProduct, 'find').mockImplementation((() => {
+      throw new Error('product load failed');
+    }) as never);
+    try {
+      for (const step of [60_000, 61 * 60_000]) {
+        advance(step);
+        await run({ now }, deps);
+      }
+    } finally {
+      find.mockRestore();
+    }
+    const draft = await productDraft();
+    expect(draft?.retracted).toBeUndefined();
+    expect(draft?.internalNotes.map(note => note.body)).not.toContain('auto_draft.recovered');
   });
 });
