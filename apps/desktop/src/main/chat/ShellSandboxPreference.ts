@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import type { ChatApprovalMode, ShellSandboxSetting } from '@shared/chat';
 import { sandboxAvailable } from './tools/sandbox';
@@ -35,7 +35,13 @@ export class ShellSandboxPreference {
     return { enabled: choice === true, explicit: choice !== undefined, available: this.available() };
   }
 
+  /** `null` clears the choice; anything but a literal `true` or `null` records an off. */
   async record(next: unknown): Promise<ShellSandboxSetting> {
+    if (next === null) {
+      await rm(this.filePath, { force: true });
+      this.choice = undefined;
+      return { enabled: false, explicit: false, available: this.available() };
+    }
     const enabled = next === true;
     await mkdir(dirname(this.filePath), { recursive: true });
     const temporary = `${this.filePath}.${randomUUID()}.tmp`;

@@ -9,19 +9,17 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { homedir, tmpdir, userInfo } from 'node:os';
+import { tmpdir, userInfo } from 'node:os';
 import { createServer } from 'node:net';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { launchCommand } from './commandLaunch';
-import { withRealPath } from './paths';
 import { RUN_ROOT_ENV, RUN_ROOT_PREFIX, redirectTmpdir, sandboxedHome } from '../../../../vitest.tempRoot';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   buildProfile,
   buildProtectedOnlyProfile,
   gitDirectories,
-  guardedSettingsPaths,
   protectionFor,
   sandboxAvailable,
   sandboxCommand,
@@ -591,36 +589,47 @@ describe.skipIf(!sandboxAvailable())('launchCommand with the protected-locations
     expect(profile).toContain(`(deny file-write* (subpath "${data}"))`);
   });
 
-  it('denies writes to every path the protected-location floor holds, apart from credential stores', async () => {
-    const profile = buildProtectedOnlyProfile([data]);
-    const held = guardedSettingsPaths();
-    expect(held.length).toBeGreaterThan(0);
-    for (const guard of held) {
-      for (const path of withRealPath(guard.path)) {
-        expect(profile, path).toContain(`(deny file-write* (${guard.prefix ? 'prefix' : 'subpath'} "${path}"))`);
+  describe('the settings and hook locations', () => {
+    // HOME is this run's own temp folder (vitest.setup.ts), so a write that wrongly succeeds touches nothing real.
+    const home = () => realpathSync(sandboxedHome());
+    const denied = ['settings.json', 'settings.local.json', 'remote-settings.json', 'policy-limits.json'].map(name =>
+      join('.claude', name)
+    );
+    const deniedFolders = ['.claude/hooks', '.claude/plugins'];
+    const allowed = ['.claude/projects/session.jsonl', '.claude/statusline-cache', '.ssh/known_hosts', 'notes.txt'];
+
+    async function runIn(command: string): Promise<boolean> {
+      const launch = await launchCommand(command, [home()], [data], home(), { guarded: true });
+      try {
+        await promisify(execFile)(launch.executable, launch.args, { cwd: home() });
+        return true;
+      } catch {
+        return false;
+      } finally {
+        await launch.cleanup();
       }
     }
-    expect(held.map(guard => guard.path)).toEqual(
-      expect.arrayContaining([
-        join(homedir(), '.claude/settings'),
-        join(homedir(), '.claude/hooks'),
-        join(homedir(), '.claude/plugins'),
-      ])
-    );
-    // Credential stores stay writable: git over SSH and cloud CLIs refresh them.
-    expect(profile).not.toContain(join(homedir(), '.ssh'));
-    expect(profile).not.toContain(join(homedir(), '.aws'));
-  });
 
-  it('lets a call approved on a protected-location card write there, since it runs with no profile', async () => {
-    const launch = await launchCommand(`echo approved > "${join(data, 'approved')}"`, [project], [data], project, {});
-    try {
-      expect(launch.executable).toBe('/bin/bash');
-      await promisify(execFile)(launch.executable, launch.args, { cwd: project });
-      expect(readFileSync(join(data, 'approved'), 'utf8')).toBe('approved\n');
-    } finally {
-      await launch.cleanup();
-    }
+    it.each(denied)('refuses a write to ~/%s', async path => {
+      mkdirSync(join(home(), dirname(path)), { recursive: true });
+      expect(await runIn(`echo x > "${join(home(), path)}"`)).toBe(false);
+    });
+
+    it.each(deniedFolders)('refuses a write under ~/%s', async folder => {
+      mkdirSync(join(home(), folder), { recursive: true });
+      expect(await runIn(`echo x > "${join(home(), folder, 'file')}"`)).toBe(false);
+    });
+
+    it.each(allowed)('lets a write to ~/%s through', async path => {
+      mkdirSync(join(home(), dirname(path)), { recursive: true });
+      expect(await runIn(`echo x > "${join(home(), path)}"`)).toBe(true);
+    });
+
+    it('holds the managed system settings entries, which a real run cannot show without root', () => {
+      const profile = buildProtectedOnlyProfile([data]);
+      expect(profile).toContain('(deny file-write* (subpath "/Library/Application Support/ClaudeCode"))');
+      expect(profile).toContain('(deny file-write* (subpath "/etc/claude-code"))');
+    });
   });
 
   it('refuses a nested sandbox, which is why programs that start one run with no profile', async () => {

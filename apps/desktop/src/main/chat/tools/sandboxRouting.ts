@@ -304,22 +304,21 @@ export const UNSANDBOXED_PROPERTIES = {
   [UNSANDBOXED_INPUT]: {
     type: 'boolean',
     description:
-      'Only when the sandbox is on and a command failed because of it: run it outside the sandbox. ' +
-      'The user is always asked first. Never set it on a first try.',
+      'Only when the sandbox, or the protected-locations profile, blocked a command the task needs: run it ' +
+      'outside them. The user is always asked first. Never set it on a first try.',
   },
   [UNSANDBOXED_REASON_INPUT]: {
     type: 'string',
-    description: 'With `unsandboxed`: what the sandbox blocked and why the command needs it, shown to the user.',
+    description: 'With `unsandboxed`: what was blocked and why the command needs it, shown to the user.',
   },
 } as const;
 
 export const SANDBOX_DESCRIPTION =
-  "Every command runs under a macOS profile that denies writes to protected locations (the app's own data and " +
-  'the permission, hook and Claude settings files). When the user has turned on the sandbox, a command that does not plainly need the network runs in a ' +
+  'When the user has turned on the sandbox, a command that does not plainly need the network runs in a ' +
   'macOS sandbox: it can write only inside the shared folders, their git folders and the temp folder, ' +
   'reach nothing beyond this computer, read no credential folders, and not open apps. Such a command ' +
-  'is approved more readily. If a command fails because of the sandbox or that profile, call again with `unsandboxed: true` ' +
-  'and an `unsandboxed_reason`; the user is asked first.';
+  'is approved more readily. If a command fails because of the sandbox, or because it writes a protected ' +
+  'location the task needs, call again with `unsandboxed: true` and an `unsandboxed_reason`; the user is asked first.';
 
 /**
  * `callId` tells apart two identical commands approved in one batch, whose runs go concurrently; without it

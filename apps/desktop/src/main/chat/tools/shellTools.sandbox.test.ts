@@ -223,6 +223,11 @@ describe('the approved routing reaches the launch', () => {
       expect(launchOptions()).toEqual([{ sandboxed: false, guarded: guardHere }]);
     });
 
+    it('gives a mixed call the full sandbox when it is on', async () => {
+      await runApproved({ command: 'swift --version; true' }, { ...sandboxOn, callId: 'fg-mixed-on' });
+      expect(launchOptions()).toEqual([{ sandboxed: true, guarded: false }]);
+    });
+
     it('allows a cd beside a nesting program', async () => {
       await runApproved({ command: 'cd . && swift --version' }, { ...sandboxOn, callId: 'fg-cd' });
       expect(launchOptions()).toEqual([{ sandboxed: false, guarded: false }]);

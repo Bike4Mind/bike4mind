@@ -44,6 +44,13 @@ describe('ShellSandboxPreference', () => {
     expect(await preference.setting()).toEqual({ enabled: false, explicit: true, available: true });
   });
 
+  it('clears the stored choice, so the default applies again', async () => {
+    const preference = new ShellSandboxPreference(file, () => true);
+    await preference.record(false);
+    expect(await preference.record(null)).toEqual({ enabled: false, explicit: false, available: true });
+    expect(await new ShellSandboxPreference(file).read()).toBeUndefined();
+  });
+
   it('stores only a literal true, and reads it back from a new instance', async () => {
     const preference = new ShellSandboxPreference(file, () => true);
 

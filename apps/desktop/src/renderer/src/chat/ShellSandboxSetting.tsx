@@ -19,7 +19,7 @@ export function useShellSandbox() {
       live = false;
     };
   }, []);
-  const save = useCallback(async (enabled: boolean) => {
+  const save = useCallback(async (enabled: boolean | null) => {
     setError(null);
     try {
       setSetting(await window.b4m.chat.setShellSandbox(enabled));
@@ -33,13 +33,26 @@ export function useShellSandbox() {
 export function shellSandboxSummary(setting: ShellSandboxSetting | null): string {
   if (setting === null) return 'Loading';
   if (!setting.available) return 'Not available on this computer.';
-  if (setting.enabled) return 'Commands run sandboxed, so Approve for me asks less often.';
+  if (setting.enabled) return 'On. Commands run sandboxed, so Approve for me asks less often.';
   return setting.explicit
     ? 'Off. Commands run with your full access.'
-    : 'On by default in Approve for me; other modes keep it off until you turn it on here.';
+    : 'Default: on in Approve for me, off in other modes.';
 }
 
-/** What the switch shows: with no choice made it reads on, the default Approve for me applies. */
-export function shellSandboxShownOn(setting: ShellSandboxSetting | null): boolean {
-  return setting !== null && (setting.enabled || !setting.explicit);
+export type ShellSandboxChoice = 'default' | 'on' | 'off';
+
+export const SHELL_SANDBOX_CHOICES: readonly { value: ShellSandboxChoice; label: string }[] = [
+  { value: 'default', label: 'Default (on in Approve for me)' },
+  { value: 'on', label: 'On' },
+  { value: 'off', label: 'Off' },
+];
+
+export function shellSandboxChoice(setting: ShellSandboxSetting | null): ShellSandboxChoice {
+  if (setting === null || !setting.explicit) return 'default';
+  return setting.enabled ? 'on' : 'off';
+}
+
+/** What a choice stores: `null` clears the stored value so the default applies. */
+export function shellSandboxStored(choice: ShellSandboxChoice): boolean | null {
+  return choice === 'default' ? null : choice === 'on';
 }

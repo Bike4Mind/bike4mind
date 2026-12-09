@@ -106,12 +106,23 @@ function guards(): readonly Guard[] {
 }
 
 /**
- * The guards the `protected-location` floor holds for what makes Claude Code or this app run something or take a
- * grant: settings, hooks, plugins, status line and history, home-expanded. Credential stores are left out, since
- * commands outside the full sandbox use them (git over SSH, cloud CLIs); the minimal profile denies these writes.
+ * The guard entries the minimal profile write-denies: what makes Claude Code or this app run something or take a
+ * grant. Credential stores (commands outside the full sandbox use them), `~/.claude/projects` and the status line
+ * (the Claude Code CLI writes its own transcripts and cache there) and `~/.claude.json`, `sessions` and `daemon`
+ * (the CLI keeps its account state there) are left writable.
  */
+const GUARD_WRITE_DENIED: ReadonlySet<string> = new Set([
+  '~/.claude/settings',
+  '~/.claude/remote-settings',
+  '~/.claude/policy-limits',
+  '/Library/Application Support/ClaudeCode',
+  '/etc/claude-code',
+  '~/.claude/hooks',
+  '~/.claude/plugins',
+]);
+
 export function guardedSettingsPaths(): readonly Guard[] {
-  return guards().filter(guard => guard.reason !== CREDENTIALS);
+  return guards().filter(guard => GUARD_WRITE_DENIED.has(unexpand(guard.path)));
 }
 
 /** The secret stores, home-expanded: what no tool may read, let alone write. */
@@ -207,6 +218,11 @@ function profileRegexLiteral(value: string): string {
  */
 function gitControl(gitDirectory: string): string {
   return `${gitDirectory}/((modules/.+|worktrees/[^/]+)/)?(hooks(/|$)|config$|config[.]worktree$|commondir$)`;
+}
+
+function unexpand(value: string): string {
+  const home = homedir();
+  return value.startsWith(`${home}/`) ? `~/${value.slice(home.length + 1)}` : value;
 }
 
 function expandHome(value: string): string {
