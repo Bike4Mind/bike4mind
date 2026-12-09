@@ -861,16 +861,20 @@ function ProductionEditor({
   onBack,
   onSaved,
   onCopyCreated,
+  onExitError,
 }: {
   api: ProductionsApi & ProductionsEditingApi;
   id: string;
   onBack: () => void;
   onSaved: (summary: ProductionSummary) => void;
   onCopyCreated: (copy: ProductionDetail) => void;
+  onExitError: (message: string) => void;
 }) {
   const production = useProduction(api, id);
   const { detail, refresh } = production;
   const [editsUnsaved, setEditsUnsaved] = useState(false);
+  const [unsaveable, setUnsaveable] = useState(false);
+  const [leaving, setLeaving] = useState(false);
 
   const saved = (next: ProductionDetail | null) => {
     if (next) onSaved(toSummary(next));
@@ -888,7 +892,7 @@ function ProductionEditor({
         variant="plain"
         color="neutral"
         aria-label="Back to Productions"
-        onClick={onBack}
+        onClick={() => (unsaveable ? setLeaving(true) : onBack())}
         data-testid="studio-production-back-btn"
       >
         <ArrowLeftIcon />
@@ -950,7 +954,9 @@ function ProductionEditor({
         id={detail.id}
         onTimelineSaved={() => void refresh().then(saved)}
         onDirtyChange={setEditsUnsaved}
+        onUnsaveableChange={setUnsaveable}
         onCopyCreated={onCopyCreated}
+        onExitError={onExitError}
       />
       <Box
         sx={{
@@ -964,7 +970,30 @@ function ProductionEditor({
         <BrandKitPanel api={api} detail={detail} onSaved={plannedSave} />
       </Box>
       <ExportPanel api={api} detail={detail} disabled={production.saving || editsUnsaved} />
+      {leaving && <LeaveDialog onStay={() => setLeaving(false)} onDiscard={onBack} />}
     </Stack>
+  );
+}
+
+/** Mirrors web Studio's leave guard: only an edit that cannot be sent on the way out asks first. */
+function LeaveDialog({ onStay, onDiscard }: { onStay: () => void; onDiscard: () => void }) {
+  return (
+    <Modal open onClose={onStay}>
+      <ModalDialog sx={{ maxWidth: 440 }} data-testid="production-leave-dialog">
+        <DialogTitle>Leave without saving?</DialogTitle>
+        <DialogContent>
+          Your latest edits cannot be saved until the issues listed in the editor are fixed.
+        </DialogContent>
+        <DialogActions>
+          <Button color="danger" onClick={onDiscard} data-testid="production-leave-discard-btn">
+            Discard edits
+          </Button>
+          <Button variant="outlined" color="neutral" onClick={onStay} data-testid="production-leave-cancel-btn">
+            Keep editing
+          </Button>
+        </DialogActions>
+      </ModalDialog>
+    </Modal>
   );
 }
 
@@ -977,10 +1006,31 @@ export function StudioProductions({ api = window.b4m.productions }: { api?: Prod
   const accountKey = `${auth?.environment.url ?? ''}:${auth?.user?.id ?? ''}:${auth?.status ?? ''}`;
   const list = useProductionList(api, accountKey);
   const [openId, setOpenId] = useState<string | null>(null);
+  const [exitError, setExitError] = useState<string | null>(null);
   useEffect(() => setOpenId(null), [accountKey]);
 
   return (
     <Box sx={{ color: studioColor('text') }} data-testid="studio-productions">
+      {exitError && (
+        <Alert
+          color="danger"
+          sx={{ maxWidth: 960, mx: 'auto', mb: 2 }}
+          data-testid="studio-productions-exit-error"
+          endDecorator={
+            <Button
+              size="sm"
+              variant="plain"
+              color="danger"
+              onClick={() => setExitError(null)}
+              data-testid="studio-productions-exit-error-dismiss-btn"
+            >
+              Dismiss
+            </Button>
+          }
+        >
+          {exitError}
+        </Alert>
+      )}
       {openId ? (
         <ProductionEditor
           key={openId}
@@ -992,6 +1042,7 @@ export function StudioProductions({ api = window.b4m.productions }: { api?: Prod
             list.add(toSummary(copy));
             setOpenId(copy.id);
           }}
+          onExitError={setExitError}
         />
       ) : (
         <ProductionsList

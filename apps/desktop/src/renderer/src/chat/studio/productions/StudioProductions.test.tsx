@@ -342,6 +342,38 @@ describe('StudioProductions', () => {
     expect(saved.timeline.tracks.some(track => track.kind === 'captions' && track.clips.length === 1)).toBe(true);
   });
 
+  it('asks before leaving with timeline edits that cannot be saved, and sends nothing', async () => {
+    const api = fakeApi();
+    await openProduction(api);
+    await act(async () => el('production-add-captions-btn').click());
+    await typeInto(el('production-inspector-start-input') as HTMLInputElement, '-1');
+    expect(find('production-issues')).not.toBeNull();
+    await act(async () => el('studio-production-back-btn').click());
+    expect(find('production-leave-dialog')).not.toBeNull();
+    await act(async () => el('production-leave-cancel-btn').click());
+    expect(find('production-leave-dialog')).toBeNull();
+    expect(find('studio-production-editor')).not.toBeNull();
+    await act(async () => el('studio-production-back-btn').click());
+    await act(async () => el('production-leave-discard-btn').click());
+    await flush();
+    expect(find('studio-productions-list')).not.toBeNull();
+    expect(api.saveTimeline).not.toHaveBeenCalled();
+  });
+
+  it('shows a save that failed on the way out on the list', async () => {
+    const api = fakeApi({
+      saveTimeline: vi.fn(async () => ({ ok: false, error: { kind: 'failed', message: 'offline' } })),
+    });
+    await openProduction(api);
+    await act(async () => el('production-add-captions-btn').click());
+    await act(async () => el('studio-production-back-btn').click());
+    await flush();
+    expect(api.saveTimeline).toHaveBeenCalledTimes(1);
+    expect(el('studio-productions-exit-error').textContent).toContain('Your last edit was not saved: offline');
+    await act(async () => el('studio-productions-exit-error-dismiss-btn').click());
+    expect(find('studio-productions-exit-error')).toBeNull();
+  });
+
   it('exports the checked sizes and shows the new job', async () => {
     const started = job({ id: 'j2', groupId: 'g2', state: 'pending', progress: null });
     const renders = vi.fn(async () => ok<ProductionRenderJob[]>([]));

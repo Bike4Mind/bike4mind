@@ -264,7 +264,7 @@ export interface ProductionAsset {
   fileName: string;
   mimeType: string;
   mediaKind: StudioFileMediaKind;
-  /** A `b4m-media:` URL, or null while the file is still being scanned or is too large to preview. */
+  /** A `b4m-media:` URL, or null when it cannot be previewed: blocked, not a playable type, or over the size cap. */
   url: string | null;
 }
 

@@ -137,6 +137,7 @@ type BodyProps = {
   actions: ProductionActions;
   onTimelineSaved: () => void;
   onDirtyChange: (dirty: boolean) => void;
+  onUnsaveableChange: (unsaveable: boolean) => void;
   onCopyCreated: (copy: ProductionDetail) => void;
   onExitError: (message: string) => void;
 };
@@ -148,6 +149,7 @@ function WorkspaceBody({
   actions,
   onTimelineSaved,
   onDirtyChange,
+  onUnsaveableChange,
   onCopyCreated,
   onExitError,
 }: BodyProps) {
@@ -193,6 +195,10 @@ function WorkspaceBody({
   const dirty = timelineSave.isDirty || shotsSave.isDirty;
   useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange]);
   useEffect(() => () => onDirtyChange(false), [onDirtyChange]);
+  // An invalid draft is never sent on the way out, so leaving has to ask first.
+  const unsaveable = timelineSave.unsaveable;
+  useEffect(() => onUnsaveableChange(unsaveable), [unsaveable, onUnsaveableChange]);
+  useEffect(() => () => onUnsaveableChange(false), [onUnsaveableChange]);
   const actionsBlocked = dirty ? 'Saving your latest edits first' : undefined;
 
   const clock = usePlaybackClock(timeline.durationMs);
@@ -381,17 +387,22 @@ export function ProductionWorkspace({
   id,
   onTimelineSaved,
   onDirtyChange,
+  onUnsaveableChange,
   onCopyCreated,
+  onExitError,
 }: {
   api: ProductionsEditingApi;
   id: string;
   onTimelineSaved: () => void;
   onDirtyChange: (dirty: boolean) => void;
+  /** The timeline draft has edits that cannot be saved until its issues are fixed. */
+  onUnsaveableChange: (unsaveable: boolean) => void;
   onCopyCreated: (copy: ProductionDetail) => void;
+  /** A save sent as the editor closed failed; this component is gone by then, so the caller shows it. */
+  onExitError: (message: string) => void;
 }) {
   const editor = useProductionEditorState(api, id);
   const actions = useProductionActions(api, id, editor.refresh);
-  const [exitError, setExitError] = useState<string | null>(null);
 
   if (editor.error) {
     return (
@@ -413,23 +424,17 @@ export function ProductionWorkspace({
     );
   }
   return (
-    <>
-      {exitError && (
-        <Typography level="body-sm" sx={{ color: studioColor('danger') }} data-testid="production-exit-error">
-          {exitError}
-        </Typography>
-      )}
-      <WorkspaceBody
-        key={editor.version}
-        api={api}
-        id={id}
-        state={editor.state}
-        actions={actions}
-        onTimelineSaved={onTimelineSaved}
-        onDirtyChange={onDirtyChange}
-        onCopyCreated={onCopyCreated}
-        onExitError={setExitError}
-      />
-    </>
+    <WorkspaceBody
+      key={editor.version}
+      api={api}
+      id={id}
+      state={editor.state}
+      actions={actions}
+      onTimelineSaved={onTimelineSaved}
+      onDirtyChange={onDirtyChange}
+      onUnsaveableChange={onUnsaveableChange}
+      onCopyCreated={onCopyCreated}
+      onExitError={onExitError}
+    />
   );
 }

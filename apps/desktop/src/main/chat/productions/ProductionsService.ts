@@ -436,9 +436,11 @@ export class ProductionsService {
       return { ...base, url: null };
     }
     if (base.mediaKind === 'other' || !isSupportedMediaType(file.mime_type)) return { ...base, url: null };
+    const limit = base.mediaKind === 'video' ? MAX_VIDEO_OUTPUT_BYTES : MAX_ASSET_BYTES;
+    // Answered (and cached) without a download, so an oversized file is not fetched again on every asset change.
+    if (file.file_size > limit) return { ...base, url: null };
     const opened = await files.openVideoDownload(file.download_url, new AbortController().signal);
     const type = isSupportedMediaType(opened.contentType) ? opened.contentType : file.mime_type;
-    const limit = base.mediaKind === 'video' ? MAX_VIDEO_OUTPUT_BYTES : MAX_ASSET_BYTES;
     const saved = await this.deps.media.saveStream(PRODUCTIONS_BUCKET, opened.stream, type, limit);
     return { ...base, url: saved.url };
   }
