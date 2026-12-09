@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, Mock, vi } from 'vitest';
 import { get } from './get';
 import { IResearchTask, IResearchData } from '@bike4mind/common';
 import { IUserDocument } from '@bike4mind/common';
+import { NotFoundError } from '@bike4mind/utils';
 import { mockResearchTask } from '../__tests__/utils/testUtils';
 
 describe('researchTaskService - get', () => {
@@ -111,13 +112,15 @@ describe('researchTaskService - get', () => {
     );
   });
 
-  it('should throw error when research task is not found', async () => {
+  it('should throw NotFoundError when research task is not found', async () => {
     // Arrange
     const taskId = 'non-existent-task';
     (mockResearchTaskRepo.findByIdAndUserId as Mock).mockResolvedValueOnce(null);
 
     // Act & Assert
-    await expect(get(mockUser, { id: taskId }, adapters)).rejects.toThrow('Research task not found');
+    const result = get(mockUser, { id: taskId }, adapters);
+    await expect(result).rejects.toBeInstanceOf(NotFoundError);
+    await expect(result).rejects.toThrow('Research task not found');
   });
 
   it('does not sign anything when the task is not found', async () => {
