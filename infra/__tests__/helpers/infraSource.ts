@@ -8,8 +8,8 @@
  * Drops comments while leaving string and regex literals intact, in one pass so an apostrophe in
  * prose ("it is") reads as comment text rather than opening a string, and a quote inside a regex
  * (infra/routerFunctionCode.ts) does not flip string parity. A `/` opens a regex only after an
- * operator, an opening bracket or a keyword, never after an operand, which is how it tells one
- * from division. Pinned in contentHashCoverage.test.ts. `keepLines` keeps a block comment's
+ * operator, an opening bracket or a keyword, never after an operand or a postfix `++`/`--`, which
+ * is how it tells one from division. Pinned in contentHashCoverage.test.ts. `keepLines` keeps a block comment's
  * newlines so line numbers still match the original source.
  */
 export function stripComments(source: string, { keepLines = false } = {}): string {
@@ -59,6 +59,7 @@ const REGEX_AFTER_KEYWORD = /(?:^|[^\w$])(?:return|typeof|case|in|of|delete|void
 
 function regexMayStart(before: string): boolean {
   const prior = before.slice(-256).trimEnd();
+  if (/(?:\+\+|--)$/.test(prior)) return false;
   return prior === '' || /[(,=:[!&|?{};+\-*%<>~^]$/.test(prior) || REGEX_AFTER_KEYWORD.test(prior);
 }
 

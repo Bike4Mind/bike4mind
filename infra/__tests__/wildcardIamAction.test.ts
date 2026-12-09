@@ -109,10 +109,19 @@ function resolveExpression(expression: string, own: string, corpus: string[], de
   return { unresolved: `${text.split('\n')[0]} is not a literal` };
 }
 
-/** The initializer a `const|let <name> =` binds, in `own` first and then across the corpus. */
+/**
+ * The initializer a `const|let <name> =` binds in `own`, else an `export const|let <name> =` in the
+ * corpus; a non-exported binding in another file is not one `own` can reference.
+ */
 function declarationOf(name: string, own: string, corpus: string[]): string | null {
-  const declaration = new RegExp(`\\b(?:const|let)\\s+${name.replace(/\$/g, '\\$')}\\b\\s*(?::[^=]*)?=\\s*`);
-  for (const source of [own, ...corpus]) {
+  const binding = `(?:const|let)\\s+${name.replace(/\$/g, '\\$')}\\b\\s*(?::[^=]*)?=\\s*`;
+  const local = new RegExp(`\\b${binding}`);
+  const exported = new RegExp(`\\bexport\\s+${binding}`);
+  const candidates: Array<[string, RegExp]> = [
+    [own, local],
+    ...corpus.map((source): [string, RegExp] => [source, exported]),
+  ];
+  for (const [source, declaration] of candidates) {
     const match = declaration.exec(source);
     if (match) return expressionAt(source, match.index + match[0].length);
   }
@@ -193,9 +202,11 @@ function authoredPolicyArn(element: string, own: string, corpus: string[]): bool
   return name !== undefined && /^new\s+aws\.iam\.Policy\s*\(/.test(declarationOf(name, own, corpus) ?? '');
 }
 
+const isCorpusFile = (rel: string) => /\.[cm]?[jt]s$/.test(rel) && !rel.split(path.sep).includes('__tests__');
+
 function corpusFiles(): string[] {
   const infra = readdirSync(path.join(REPO_ROOT, 'infra'), { recursive: true, encoding: 'utf8' })
-    .filter(rel => /\.[cm]?[jt]s$/.test(rel) && !rel.split(path.sep).includes('__tests__'))
+    .filter(isCorpusFile)
     .map(rel => path.join('infra', rel));
   return ['sst.config.ts', ...infra].sort();
 }
@@ -268,6 +279,27 @@ describe('scanSource', () => {
     expect(
       flagged('export const p = { actions: SHARED_ACTIONS, resources: [] };', ["export const SHARED_ACTIONS = ['*'];"])
     ).toEqual([1]);
+  });
+
+  it('does not resolve a name through a non-exported binding in another corpus file', () => {
+    const source = 'function grant(list) { return { actions: list, resources: [] }; }';
+    expect(flagged(source, ["const list = ['s3:GetObject'];"])).toEqual([1]);
+  });
+
+  it.each([
+    ['sst.ts', true],
+    [path.join('premium-generated', 'x.mts'), true],
+    ['x.cjs', true],
+    ['x.js', true],
+    ['x.json', false],
+    [path.join('__tests__', 'x.ts'), false],
+  ])('treats infra/%s as corpus: %s', (rel, expected) => {
+    expect(isCorpusFile(rel)).toBe(expected);
+  });
+
+  it('reads `/` after a postfix increment as division, not a regex that flips string parity', () => {
+    const source = "n = i++ / 2; const u = 'https://a.com'; const v = 'https://b.com'; const p = { actions: ['*'] };";
+    expect(flagged(source)).toEqual([1]);
   });
 
   it('does not let a quote inside a regex literal hide a later grant', () => {
