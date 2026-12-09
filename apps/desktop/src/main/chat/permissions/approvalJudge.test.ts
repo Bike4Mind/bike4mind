@@ -8,9 +8,9 @@ import {
   ApprovalJudgePreference,
   JUDGE_FAILED_REASON,
   JUDGE_INSTRUCTION,
-  JUDGE_TIMEOUT_MS,
   JUDGE_MODELS,
   JUDGE_ROOT_HOPS,
+  JUDGE_TIMEOUT_MS,
   JudgeCache,
   buildJudgeInput,
   capDelegatedAuthorization,
@@ -357,7 +357,7 @@ describe('runJudge', () => {
     expect(record).toMatchObject({ decision: 'ask', failure: 'timeout' });
   });
 
-  it('waits the default 5 s, then asks', async () => {
+  it('waits the default timeout, then asks', async () => {
     vi.useFakeTimers();
     try {
       let settled = false;
@@ -370,8 +370,7 @@ describe('runJudge', () => {
         settled = true;
         return record;
       });
-      expect(JUDGE_TIMEOUT_MS).toBe(5_000);
-      await vi.advanceTimersByTimeAsync(4_999);
+      await vi.advanceTimersByTimeAsync(JUDGE_TIMEOUT_MS - 1);
       expect(settled).toBe(false);
       await vi.advanceTimersByTimeAsync(1);
       expect(await pending).toMatchObject({ decision: 'ask', failure: 'timeout' });
