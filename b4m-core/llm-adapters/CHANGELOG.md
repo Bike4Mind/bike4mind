@@ -1,5 +1,18 @@
 # @bike4mind/llm-adapters
 
+## 2.14.0
+
+### Minor Changes
+
+- [#9610](https://github.com/Bike4Mind/bike4mind/pull/9610) [`035820d`](https://github.com/Bike4Mind/bike4mind/commit/035820d7ba5536ebe1f5cdd9fab0c149666e80c2) Thanks [@angelolao](https://github.com/angelolao)! - Export the shared OpenAI response-model identity matcher for metered activity insights.
+
+- [#9610](https://github.com/Bike4Mind/bike4mind/pull/9610) [`035820d`](https://github.com/Bike4Mind/bike4mind/commit/035820d7ba5536ebe1f5cdd9fab0c149666e80c2) Thanks [@angelolao](https://github.com/angelolao)! - meter activity insights with protected report replay
+
+### Patch Changes
+
+- Updated dependencies [[`a926b54`](https://github.com/Bike4Mind/bike4mind/commit/a926b54bf38ce083d18e224c10b57c7cb0003504), [`035820d`](https://github.com/Bike4Mind/bike4mind/commit/035820d7ba5536ebe1f5cdd9fab0c149666e80c2), [`af04a73`](https://github.com/Bike4Mind/bike4mind/commit/af04a7380dd34c7b19983c8965e57603d262e211)]:
+  - @bike4mind/common@34.1.0
+
 ## 2.13.1
 
 ### Patch Changes
