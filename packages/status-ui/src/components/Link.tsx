@@ -1,7 +1,11 @@
 import { createContext, useContext, type MouseEvent, type ReactNode } from 'react';
 
 export type StatusRoute =
-  { name: 'overview' } | { name: 'history' } | { name: 'incident'; id: string } | { name: 'not-found' };
+  | { name: 'overview' }
+  | { name: 'history' }
+  | { name: 'incident'; id: string }
+  | { name: 'product'; slug: string }
+  | { name: 'not-found' };
 
 export interface StatusNavigation {
   hrefFor(route: StatusRoute): string;
@@ -10,7 +14,13 @@ export interface StatusNavigation {
 }
 
 export const defaultHrefFor = (route: StatusRoute): string =>
-  route.name === 'history' ? '/history' : route.name === 'incident' ? `/incidents/${route.id}` : '/';
+  route.name === 'history'
+    ? '/history'
+    : route.name === 'incident'
+      ? `/incidents/${route.id}`
+      : route.name === 'product'
+        ? `/products/${route.slug}`
+        : '/';
 
 export const NavigationContext = createContext<StatusNavigation>({ hrefFor: defaultHrefFor });
 

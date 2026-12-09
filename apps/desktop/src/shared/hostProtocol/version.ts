@@ -40,6 +40,8 @@ export const KNOWN_HOST_CAPABILITIES = [
   'terminals',
   'localModels',
   'browserTools',
+  // Since 1.6: loop/command and loop/get, and the session/loopChanged notification; gated by the
+  // capability alone. No host advertised `loops` before they were served.
   'loops',
   'videoJobs',
   // Since 1.4: session/configure.
