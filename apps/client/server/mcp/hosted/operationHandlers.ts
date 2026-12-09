@@ -58,4 +58,10 @@ export const OPERATION_HANDLERS = {
   downloadPublishedPageFile: () => import('@pages/api/v1/published-pages/[public_id]/files/download'),
   getMcpConfirmation: () => import('@pages/api/v1/mcp-confirmations/[id]/index'),
   withdrawMcpConfirmation: () => import('@pages/api/v1/mcp-confirmations/[id]/index'),
+  createImageJob: () => import('@pages/api/v1/image-jobs/index'),
+  getImageJob: () => import('@pages/api/v1/image-jobs/[id]/index'),
+  cancelImageJob: () => import('@pages/api/v1/image-jobs/[id]/cancel'),
+  sendChatMessage: () => import('@pages/api/chat'),
+  getQuest: () => import('@pages/api/v1/quests/[id]/index'),
+  stopQuest: () => import('@pages/api/v1/quests/[id]/stop'),
 } as const satisfies Record<OperationName, RouteLoader | null>;

@@ -151,6 +151,12 @@ jobs:
         run: pnpm turbo:core:build
       - name: Check desktop types
         run: pnpm --filter @bike4mind/desktop typecheck
+      # The secure channel runs in Electron's main process, whose BoringSSL-backed crypto lacks
+      # ciphers Node's has, so its suite also runs inside the Electron binary this job packages.
+      # macOS only: the Linux runner lacks Electron's shared libraries until the smoke step below.
+      - name: Test secure channel under Electron
+        if: matrix.platform == 'mac'
+        run: pnpm --filter @bike4mind/desktop test:electron-crypto
       # ci.yml's "Run Tests (desktop 1/2)" and "Run Tests (desktop 2/2)" legs run the desktop
       # suite on Linux. The macOS run also runs on PRs, so a test that only fails on macOS shows a red
       # check on the PR instead of first breaking a main release. That check is not required, so it

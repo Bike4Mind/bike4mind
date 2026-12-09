@@ -1,9 +1,11 @@
 import type { ChatApprovalMode } from '@shared/chat';
 import { type ApprovalGate, partAllowed } from '../tools/ApprovalGate';
+import { scanShell } from '../tools/shellScan';
 import type { ApprovalAlways, ApprovalPart, ApprovalPrompt, ToolContext, ToolDefinition } from '../tools/types';
 import { onlyTheAppMayAnswer } from './approvalJudge';
 import { decide, type Decision, type PartVerdict } from './decide';
 import { type GateFacts, partsFromPrompt } from './decideInputs';
+import { placeUnread } from './decideUnread';
 import { hardFloor } from './hardFloor';
 import { resolveSubject } from './resolveSubject';
 import { CLAUDE_CODE_TOOLS, type PermissionRuleSet, type PermissionSubject } from './rules';
@@ -28,6 +30,8 @@ export interface ShadowCall {
   rules?: PermissionRuleSet;
   /** The repeat-call guard fired for this call. */
   looping?: boolean;
+  /** Hold what the scan could not read on the sub-command that is unread (`placeUnread`), not on the call. */
+  placeUnread?: boolean;
 }
 
 export interface ShadowResult {
@@ -150,7 +154,13 @@ export async function shadowCall(call: ShadowCall): Promise<ShadowResult | null>
   }
   const command = SHELL_TOOL_NAMES.has(call.name) && typeof input.command === 'string' ? input.command : undefined;
   const gathered: Gathered = { prompt, subject, sessionId: context.sessionId ?? '', command };
-  const parts = partsFromPrompt(prompt, gateFacts(call, gathered), call.name);
+  const facts = gateFacts(call, gathered);
+  if (call.placeUnread && command !== undefined) {
+    const start = context.workingDirectory ?? context.roots[0] ?? process.cwd();
+    const scan = await scanShell(command, start, context.roots).catch(() => null);
+    facts.unread = stops => placeUnread(scan, stops);
+  }
+  const parts = partsFromPrompt(prompt, facts, call.name);
   return {
     legacy: legacyVerdict(call, gathered),
     next: decide({ mode: call.mode, parts, looping: call.looping, judge: 'ready' }),

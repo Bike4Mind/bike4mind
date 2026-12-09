@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type { TutorialTrack } from '@bike4mind/common';
+import { readTabWalk } from './pickUp';
 
 interface TutorialPickerState {
   open: boolean;
@@ -9,6 +10,11 @@ interface TutorialPickerState {
   hostMounted: boolean;
   /** A core walk shows on the open notebook: other first-run surfaces hold back while it does. */
   walkOnScreen: boolean;
+  /**
+   * This tab showed a walk before a reload and the host has not yet picked it up (or found nothing to pick up), so
+   * the route help banner holds back instead of flashing during the load.
+   */
+  walkResuming: boolean;
   /** A walk is being started or resumed: it holds the screen from the click until its first step shows. */
   launching: boolean;
   /** The recorded prompt the walk on screen waits for, when its step is a prompt step. */
@@ -25,7 +31,12 @@ interface TutorialPickerState {
   setOpen: (open: boolean) => void;
   requestTrack: (track: TutorialTrack) => void;
   clearTrackRequest: () => void;
-  setHostState: (state: { hostMounted?: boolean; walkOnScreen?: boolean; walkPrompt?: string | null }) => void;
+  setHostState: (state: {
+    hostMounted?: boolean;
+    walkOnScreen?: boolean;
+    walkResuming?: boolean;
+    walkPrompt?: string | null;
+  }) => void;
   setOfferWaiting: (offerWaiting: boolean) => void;
   setLaunching: (launching: boolean) => void;
   answerOffer: () => void;
@@ -38,6 +49,7 @@ export const useTutorialPicker = create<TutorialPickerState>(set => ({
   requestedTrack: null,
   hostMounted: false,
   walkOnScreen: false,
+  walkResuming: readTabWalk() !== null,
   launching: false,
   walkPrompt: null,
   offerWaiting: false,
