@@ -45,6 +45,11 @@ describe('accountErasure dispatch', () => {
     await expect(run(JSON.stringify({ userId: 'user-1' }))).rejects.toThrow('busy');
   });
 
+  it('throws on an account awaiting moderation so SQS redelivers', async () => {
+    h.completeAccountDeletion.mockResolvedValue({ deleted: false, reason: 'awaiting_moderation' });
+    await expect(run(JSON.stringify({ userId: 'user-1' }))).rejects.toThrow('awaiting_moderation');
+  });
+
   it('rethrows a purge error so SQS retries', async () => {
     h.completeAccountDeletion.mockRejectedValue(new Error('boom'));
     await expect(run(JSON.stringify({ userId: 'user-1' }))).rejects.toThrow('boom');
