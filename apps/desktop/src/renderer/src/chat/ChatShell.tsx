@@ -2652,7 +2652,7 @@ export function ChatShell({
                         color="neutral"
                         aria-label="Stop loop"
                         data-testid="loop-header-stop-btn"
-                        onClick={() => void window.b4m.chat.loopCommand(loop.sessionId, 'stop')}
+                        onClick={() => void hostChat.loopCommand(loop.sessionId, 'stop')}
                       >
                         Stop
                       </Button>
