@@ -2719,12 +2719,41 @@ describe('an automatic compaction', () => {
     expect(conversation.autoCompaction?.status).toBe('failed');
   });
 
+  it('drops a failure once the next message is sent', async () => {
+    await open('s1');
+    Object.assign(window.b4m.chat, { sendMessage: async () => ({ ok: true, messageId: 'm1' }) });
+    await emit({ type: 'auto-compact', sessionId: 's1', running: false, error: 'the summary failed' });
+    expect(conversation.autoCompaction?.status).toBe('failed');
+    await act(async () => {
+      await conversation.send('carry on');
+    });
+    expect(conversation.autoCompaction).toBeNull();
+  });
+
+  it('keeps a running compaction when a message is sent behind it', async () => {
+    await open('s1');
+    Object.assign(window.b4m.chat, { sendMessage: async () => ({ ok: true, messageId: 'm1' }) });
+    await emit({ type: 'auto-compact', sessionId: 's1', running: true });
+    await act(async () => {
+      await conversation.send('carry on');
+    });
+    expect(conversation.autoCompaction?.status).toBe('running');
+  });
+
   it('belongs to the session it was emitted for', async () => {
     await open('s1');
     await emit({ type: 'auto-compact', sessionId: 'other', running: true });
     expect(conversation.autoCompaction).toBeNull();
 
     await emit({ type: 'auto-compact', sessionId: 's1', running: true });
+    await open('s2');
+    expect(conversation.autoCompaction).toBeNull();
+  });
+
+  it('does not carry a failure into another session', async () => {
+    await open('s1');
+    await emit({ type: 'auto-compact', sessionId: 's1', running: false, error: 'the summary failed' });
+    expect(conversation.autoCompaction?.status).toBe('failed');
     await open('s2');
     expect(conversation.autoCompaction).toBeNull();
   });

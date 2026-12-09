@@ -882,6 +882,30 @@ describe('orchestrate mode in the chat shell', () => {
     expect(hidden()).toBe(false);
   });
 
+  it('keeps the composer shown while a /compact command is in progress, even with Hide composer on', async () => {
+    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+    window.localStorage.setItem('b4m.orchestrator.hideComposer', '1');
+    Object.assign(window.b4m.chat, {
+      listSkills: async () => ({ skills: [] }),
+      compactContext: () => new Promise(() => undefined),
+    });
+    await openParent();
+    await enterOrchestrate();
+    await act(async () => undefined);
+    const hidden = () => getComputedStyle(el('chat-composer-region')).display === 'none';
+    expect(hidden()).toBe(true);
+    const input = el('chat-composer-input') as HTMLTextAreaElement;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(input, '/compact');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    act(() => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    expect(query('chat-command-progress')).not.toBeNull();
+    expect(hidden()).toBe(false);
+  });
+
   describe('an automatic compaction', () => {
     const autoCompact = (patch: Record<string, unknown>) =>
       act(() => streamHandler()({ type: 'auto-compact', sessionId: PARENT.id, ...patch }));
