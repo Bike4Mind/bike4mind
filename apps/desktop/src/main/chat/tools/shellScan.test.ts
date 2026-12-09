@@ -883,6 +883,9 @@ describe('scanShell', () => {
         'gh pr view',
       ],
       ['for spec in a:x b:y; do n=${spec##*:}; ls src/$n; done', 'ls'],
+      ['for s in a:b:c; do n=${s#*:}; ls src/$n; done', 'ls'],
+      ['for s in a:1; do n=${s%:*}; ls $n; done', 'ls'],
+      ['for s in xa1 xb2; do n=${s#x?}; ls src/$n; done', 'ls'],
     ])('reads every use of the derived name: %s', async (command, use) => {
       const result = await scan(command);
       useOf(result.commands, use);
@@ -907,6 +910,10 @@ describe('scanShell', () => {
       ['a list word with *', 'for spec in a:* b:y; do n=${spec##*:}; ls src/$n; done'],
       ['a list word with $', 'for spec in a:$x b:y; do n=${spec##*:}; ls src/$n; done'],
       ['a set from another variable', 'for spec in a:x b:y; do n=${other##*:}; ls src/$n; done'],
+      ['an empty value from a ? pattern', 'for s in ab ac; do n=${s#a?}; ls src/$n; done'],
+      ['the name set by coproc', 'for s in a:x; do n=${s##*:}; coproc n { :; }; ls src/$n; done'],
+      ['the name set by wait -p', 'for s in a:x; do n=${s##*:}; wait -n -p n; ls src/$n; done'],
+      ['the name set by a {n}> redirection', 'for s in a:x; do n=${s##*:}; : {n}>/dev/null; ls src/$n; done'],
     ])('leaves the use unread with %s', async (_label, command) => {
       const { commands } = await scan(command);
       expect(useOf(commands, 'ls')?.unread).toBe(true);
@@ -927,6 +934,12 @@ describe('scanShell', () => {
       useOf(result.commands, 'ls');
       expect(result.setsEnvironment).toBe(true);
       expect(result.unreadScript).toBe(true);
+    });
+
+    it('unbinds a name an inner loop derives once that loop ends', async () => {
+      const { commands } = await scan('for s in a:x; do for t in b:y; do n=${t##*:}; ls src/$n; done; ls lib/$n; done');
+      expect(useOf(commands, 'ls src/')?.unread).toBeFalsy();
+      expect(useOf(commands, 'ls lib/')?.unread).toBe(true);
     });
 
     it('unbinds the derived name after the loop', async () => {
