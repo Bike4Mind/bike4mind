@@ -205,6 +205,10 @@ const Messages: React.FC = () => {
     return list.sort((a, b) => dayjs(b.createdAt).valueOf() - dayjs(a.createdAt).valueOf());
   }, [inbox, searchQuery]);
 
+  const trimmedQuery = searchQuery.trim();
+  const totalCount = inbox?.length || 0;
+  const showNoMatches = !inboxLoading && !!trimmedQuery && totalCount > 0 && filteredInbox.length === 0;
+
   const formatTime = (date: Date) => dayjs(date).format('HH:mm');
 
   return (
@@ -222,8 +226,9 @@ const Messages: React.FC = () => {
       <Box sx={{ px: 1, pt: 1.5, pb: 1, display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between' }}>
         <Box>
           <Typography sx={{ fontSize: '13px', color: 'text.primary50', mt: 0.5 }} data-testid="inbox-messages-summary">
-            {peopleCount} {peopleCount === 1 ? 'person' : 'people'} {'\u00b7'} {inbox?.length || 0}{' '}
-            {inbox?.length === 1 ? 'message' : 'messages'}
+            {peopleCount} {peopleCount === 1 ? 'person' : 'people'} {'\u00b7'}{' '}
+            {trimmedQuery ? `${filteredInbox.length} of ${totalCount}` : totalCount}{' '}
+            {totalCount === 1 ? 'message' : 'messages'}
           </Typography>
         </Box>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
@@ -269,6 +274,25 @@ const Messages: React.FC = () => {
         >
           <SentimentSatisfiedIcon sx={{ fontSize: '130px', color: 'inbox.text.placeholder' }} />
           <Typography sx={{ fontSize: '16px', color: 'inbox.text.placeholder' }}>{t('inbox.noMessages')}</Typography>
+        </Box>
+      )}
+
+      {showNoMatches && (
+        <Box
+          sx={{ mt: '20px', px: 2, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1 }}
+          data-testid="inbox-messages-no-matches"
+        >
+          <Typography sx={{ fontSize: '16px', color: 'inbox.text.placeholder', textAlign: 'center' }}>
+            {`No messages match \u201c${trimmedQuery}\u201d`}
+          </Typography>
+          <Button
+            variant="plain"
+            size="sm"
+            onClick={() => setSearchQuery('')}
+            data-testid="inbox-messages-clear-search-btn"
+          >
+            Clear search
+          </Button>
         </Box>
       )}
 

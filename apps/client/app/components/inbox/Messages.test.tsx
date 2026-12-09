@@ -8,6 +8,7 @@ import Messages from './Messages';
 
 const h = vi.hoisted(() => ({
   inbox: [] as Record<string, unknown>[],
+  isLoading: false,
 }));
 
 vi.mock('react-i18next', () => ({
@@ -20,7 +21,7 @@ vi.mock('@client/app/contexts/UserContext', () => ({
   },
 }));
 vi.mock('@client/app/hooks/data/inbox', () => ({
-  useGetInbox: () => ({ data: h.inbox, isLoading: false }),
+  useGetInbox: () => ({ data: h.inbox, isLoading: h.isLoading }),
   useReadInboxItems: () => ({ mutate: vi.fn() }),
   useSendInboxitem: () => ({ mutate: vi.fn() }),
   useDeleteInbox: () => ({ mutate: vi.fn(), isPending: false }),
@@ -120,5 +121,67 @@ describe('Messages - dialog semantics', () => {
     fireEvent.click(screen.getByTestId('inbox-messages-add-btn'));
 
     expect(screen.getByRole('dialog', { name: 'inbox.sendMessage' })).toHaveAttribute('aria-modal', 'true');
+  });
+});
+
+describe('Messages - search with no matches', () => {
+  const twoMessages = [
+    { id: 'm1', userId: 'u2', sender: { id: 'u2', name: 'Pat' }, type: 'common', title: 'Hello there', message: 'Hi' },
+    { id: 'm2', userId: 'u3', sender: { id: 'u3', name: 'Sam' }, type: 'common', title: 'Lunch?', message: 'Noon' },
+  ];
+
+  const search = (query: string) => {
+    fireEvent.click(screen.getByTestId('SearchRoundedIcon').closest('button')!);
+    fireEvent.change(screen.getByPlaceholderText('Search messages'), { target: { value: query } });
+  };
+
+  it('says which query matched nothing and counts the filtered list in the header', () => {
+    h.inbox = twoMessages;
+    render(<Messages />, { wrapper: TestWrapper });
+
+    search('  no-such-message-xyz  ');
+
+    expect(screen.getByTestId('inbox-messages-no-matches')).toHaveTextContent(
+      'No messages match “no-such-message-xyz”',
+    );
+    expect(screen.getByTestId('inbox-messages-summary')).toHaveTextContent('2 people · 0 of 2 messages');
+    expect(screen.queryByText('Hello there')).toBeNull();
+  });
+
+  it('restores the full list when the search is cleared', () => {
+    h.inbox = twoMessages;
+    render(<Messages />, { wrapper: TestWrapper });
+    search('no-such-message-xyz');
+
+    fireEvent.click(screen.getByTestId('inbox-messages-clear-search-btn'));
+
+    expect(screen.queryByTestId('inbox-messages-no-matches')).toBeNull();
+    expect(screen.getByText('Hello there')).toBeTruthy();
+    expect(screen.getByText('Lunch?')).toBeTruthy();
+    expect(screen.getByTestId('inbox-messages-summary')).toHaveTextContent('2 people · 2 messages');
+    expect(screen.getByPlaceholderText('Search messages')).toHaveValue('');
+  });
+
+  it('shows the spinner, not the no-matches state, while the inbox is loading', () => {
+    h.inbox = twoMessages;
+    h.isLoading = true;
+    try {
+      render(<Messages />, { wrapper: TestWrapper });
+      search('no-such-message-xyz');
+
+      expect(screen.getByRole('progressbar')).toBeTruthy();
+      expect(screen.queryByTestId('inbox-messages-no-matches')).toBeNull();
+    } finally {
+      h.isLoading = false;
+    }
+  });
+
+  it('keeps the plain empty-inbox placeholder when there are no messages at all', () => {
+    h.inbox = [];
+    render(<Messages />, { wrapper: TestWrapper });
+    search('anything');
+
+    expect(screen.getByText('inbox.noMessages')).toBeTruthy();
+    expect(screen.queryByTestId('inbox-messages-no-matches')).toBeNull();
   });
 });
