@@ -75,6 +75,7 @@ import {
   ADMIN_ASSISTANT_TOOL_NAMES,
   CALLABLE_FUNCTIONS_PROMPT_NOTE,
   ChatModels,
+  B4MLLMToolsList,
   CreditHolderType,
   DATA_LAKE_TOOL_NAMES,
   DATA_LAKE_WRITE_TOOL_NAMES,
@@ -100,6 +101,7 @@ import {
   type BuildToolPromptArgs,
   type BuildToolsArgs,
 } from './tools/ToolBuilder';
+import type { ToolDefinition } from './tools/base/types';
 import type { VideoToolConfig } from './tools/implementation/videoGeneration';
 import type { MusicToolConfig } from './tools/implementation/musicGeneration';
 import { SYSTEM_PROMPT_PRIORITY, TURN_CONTEXT_END, TURN_CONTEXT_HEADER } from './systemPromptSources';
@@ -234,6 +236,8 @@ const mockedUsdToCredits = vi.mocked(usdToCredits);
 const mockedUsdToCreditsStochastic = vi.mocked(usdToCreditsStochastic);
 const mockedGetSettingsValue = vi.mocked(getSettingsValue);
 const mockedGetSettingsMap = vi.mocked(getSettingsMap);
+// Capture before collected fixtures install their shared no-tools prototype spy.
+const actualBuildTools = ToolBuilder.prototype.buildTools;
 // Sets string admin settings read through getSettingsValue, keeping other keys' wiring; restored after the test.
 const setAdminSettingValues = (values: Record<string, string>) => {
   const prev = mockedGetSettingsValue.getMockImplementation();
@@ -4583,6 +4587,51 @@ describe('ChatCompletionProcess', () => {
           expect(offered()).not.toContain('current_model_details');
           expect(lastCompleteOpts().identityViaTool).toBe(false);
           expect(lastCompleteOpts().omitIdentityReminder).toBe(false);
+        });
+
+        it.each([true, false])('MCP tools-off contract reaches the final adapter (toolsOff=%s)', async toolsOff => {
+          setModel({ supportsTools: true });
+          const toolBuildSpy = vi.spyOn(ToolBuilder.prototype, 'buildTools');
+          const previousBuildTools = toolBuildSpy.getMockImplementation();
+          toolBuildSpy.mockClear();
+          toolBuildSpy.mockImplementation(actualBuildTools);
+          onTestFinished(() => {
+            if (previousBuildTools) toolBuildSpy.mockImplementation(previousBuildTools);
+            else toolBuildSpy.mockReset();
+            toolBuildSpy.mockClear();
+          });
+          mockSession.userId = 'user1';
+          mockSession.enabledTools = ['math_evaluate', 'blog_draft'];
+          const contributedToolCall = vi.fn(async () => 'unused');
+          const contributedTool = {
+            name: 'blog_draft',
+            implementation: () => ({
+              toolFn: contributedToolCall,
+              toolSchema: {
+                name: 'blog_draft',
+                description: 'Contributed fixture',
+                parameters: { type: 'object', properties: {} },
+              },
+            }),
+          } satisfies ToolDefinition;
+
+          // These are the trusted fast-turn fields asserted at the real chat route boundary.
+          const body = turnBody({
+            skipAutoOffers: true,
+            disableUserIntegrations: true,
+            ...(toolsOff ? { deniedTools: [...B4MLLMToolsList, 'blog_draft'] } : {}),
+          });
+          await service.process({
+            body,
+            logger: mockLogger,
+            prefetchedSession: mockSession,
+            externalTools: { blog_draft: contributedTool },
+            contributedToolNames: new Set(['blog_draft']),
+          });
+
+          if (toolsOff) expect(offered()).toEqual([]);
+          else expect(offered()).toEqual(expect.arrayContaining(['math_evaluate', 'blog_draft']));
+          expect(contributedToolCall).not.toHaveBeenCalled();
         });
 
         it('keeps the identity line on an Ollama model', async () => {
