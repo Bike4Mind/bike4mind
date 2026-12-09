@@ -88,6 +88,9 @@ statusPathTarget`;
     // Compiled output may rename the function; the body is what matters.
     expect(JSON.stringify(fn('/status/runs/r1', []))).toBe(JSON.stringify(qa('/admin/qa/runs/r1')));
     expect(JSON.stringify(fn(`/status/incidents/${ID}`, []))).toBe(JSON.stringify(status(`/incidents/${ID}`)));
+    expect(JSON.stringify(fn('/status/products/example-app', []))).toBe(
+      JSON.stringify(status('/products/example-app'))
+    );
     expect(JSON.stringify(fn('/status', ['branch']))).toBe(JSON.stringify(qa('/admin/qa')));
   });
 });
