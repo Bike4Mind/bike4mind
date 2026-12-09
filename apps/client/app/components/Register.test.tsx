@@ -440,6 +440,26 @@ describe('Register - second-factor handoff', () => {
     expect(await screen.findByTestId('register-form')).toBeInTheDocument();
   });
 
+  it('puts focus on the username field when Back returns to the form, keeping what was typed', async () => {
+    const user = userEvent.setup();
+    mocks.sendOTC.mockResolvedValue({ pendingToken: 'ptok-1' });
+    renderRegister();
+    expect(document.body).toHaveFocus();
+
+    await fill(user, within(screen.getByTestId('register-username-input')).getByRole('textbox'), 'newbie');
+    await fill(user, within(screen.getByTestId('register-email-input')).getByRole('textbox'), 'new@test.com');
+    await user.click(within(screen.getByTestId('register-aup-tos-checkbox')).getByRole('checkbox'));
+    await user.click(within(screen.getByTestId('register-age-checkbox')).getByRole('checkbox'));
+    await user.click(screen.getByTestId('register-submit-btn'));
+    await user.click(await screen.findByTestId('register-back-btn'));
+
+    await screen.findByTestId('register-form');
+    const usernameInput = within(screen.getByTestId('register-username-input')).getByRole('textbox');
+    expect(usernameInput).toHaveFocus();
+    expect(usernameInput).toHaveValue('newbie');
+    expect(within(screen.getByTestId('register-email-input')).getByRole('textbox')).toHaveValue('new@test.com');
+  });
+
   it('returns to the form with the refused invite shown on the invite field, and editing clears it', async () => {
     mocks.verifyOTC.mockRejectedValueOnce({
       message: 'Invalid invite code',
