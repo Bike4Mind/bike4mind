@@ -18,6 +18,7 @@ import type {
 import type { PlacedCodeSessionRequest, PlacedCodeSessionResult } from '@shared/ipc';
 import type { TaskDecisionAnswer, UserTaskAction } from '@shared/orchestration';
 import type { LocalHistoryResult, LocalHistoryState } from '@shared/history';
+import type { LoopResult, LoopState } from '@shared/loop';
 import { LOCAL_HOST_ID } from '@shared/hostBridge';
 import type { NewSessionDefaults } from '@shared/sessionDefaults';
 import type { SessionTreeDeletion } from '@shared/worktreeRemoval';
@@ -60,6 +61,15 @@ async function asTurnResult(call: Promise<SendMessageResult>): Promise<SendMessa
 
 /** A context command's refusal as the host reports one, so a lost host reads like a busy one. */
 async function asBoundaryResult(call: Promise<ContextBoundaryResult>): Promise<ContextBoundaryResult> {
+  try {
+    return await call;
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/** A loop command's refusal as the host reports one, so a lost host reads like a refused command. */
+async function asLoopResult(call: Promise<LoopResult>): Promise<LoopResult> {
   try {
     return await call;
   } catch (error) {
@@ -290,6 +300,17 @@ export function createHostChat(client: HostClient, local: () => LocalDesktop) {
      */
     moveCommandToBackground(sessionId: string, callId: string): Promise<ChatMoveToBackgroundResult> {
       return client.request(hostForSession(sessionId), 'background/moveToBackground', { sessionId, callId });
+    },
+
+    /** `/loop` with what followed it: a start, `stop`, `list` or `help`. Never rejects: a failure is `{ ok: false }`. */
+    loopCommand(sessionId: string, command: string): Promise<LoopResult> {
+      return asLoopResult(client.request(hostForSession(sessionId), 'loop/command', { sessionId, command }));
+    },
+
+    /** The session's loop on the host it lives on; null when none is running. */
+    async getLoop(sessionId: string): Promise<LoopState | null> {
+      const { state } = await client.request(hostForSession(sessionId), 'loop/get', { sessionId });
+      return state;
     },
 
     async stopBackgroundProcess(sessionId: string, processId: string): Promise<void> {

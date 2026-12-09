@@ -592,4 +592,29 @@
     <string name="artifacts_error_unreadable">This needs a newer version of Bike4Mind.</string>
     <string name="artifacts_error_server">The server could not load your artifacts (HTTP %1$d).</string>
     <string name="studio_tile_tracking_stopped">Status tracking stopped; the job may still be running</string>
+
+    <!-- Home-screen widgets (widgets/HomeWidgets.kt) -->
+    <string name="widget_latest_title">Latest creation</string>
+    <string name="widget_latest_description">The newest image you made in Studio.</string>
+    <string name="widget_latest_placeholder">Open Bike4Mind to see your newest image.</string>
+    <string name="widget_latest_image">Latest creation, %1$s</string>
+    <string name="widget_credits_title">Credits</string>
+    <string name="widget_credits_description">Your credit balance.</string>
+    <string name="widget_credits_placeholder">Open Bike4Mind to see your balance.</string>
+    <string name="widget_as_of">As of %1$s</string>
+    <string name="widget_agents_title">Agents</string>
+    <string name="widget_agents_description">Agents running from this phone.</string>
+    <string name="widget_agents_placeholder">Open Bike4Mind to follow your agents.</string>
+    <string name="widget_agents_idle">Nothing running</string>
+    <string name="widget_agents_stale">Open Bike4Mind to check on your agents.</string>
+    <string name="widget_agents_untitled">Untitled</string>
+    <string name="widget_agents_needs_you">Needs you</string>
+    <plurals name="widget_agents_running">
+        <item quantity="one">%1$d running</item>
+        <item quantity="other">%1$d running</item>
+    </plurals>
+    <string name="widget_decisions_title">Decisions</string>
+    <string name="widget_decisions_description">Approvals and brief decisions waiting on you.</string>
+    <string name="widget_decisions_placeholder">Open Bike4Mind to see what needs you.</string>
+    <string name="widget_decisions_waiting">waiting on you</string>
 </resources>

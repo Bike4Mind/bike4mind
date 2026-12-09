@@ -305,3 +305,41 @@ describe('the media row fed by the generation job probe', () => {
     expect(computeComponentAutomatic(input('operational', 1_000))?.automaticState).toBe('unknown');
   });
 });
+
+describe('provider key probes on provider rows', () => {
+  const keyProbe = probe('provider.openai', 'admin', 240, 'provider-openai');
+
+  it('leave a vendor row reading the feed only, however the key check fails', () => {
+    const feed = probe('vendor.openai', 'public', 300, 'provider-openai');
+    const withKeyOutage = computeComponentAutomatic({
+      componentKey: 'provider-openai',
+      monitoring: 'vendor',
+      probes: [feed, keyProbe],
+      states: new Map([
+        ['vendor.openai', stored('operational')],
+        ['provider.openai', stored('major_outage')],
+      ]),
+      now: NOW,
+    });
+    const feedOnly = computeComponentAutomatic({
+      componentKey: 'provider-openai',
+      monitoring: 'vendor',
+      probes: [feed],
+      states: new Map([['vendor.openai', stored('operational')]]),
+      now: NOW,
+    });
+    expect(withKeyOutage).toEqual(feedOnly);
+  });
+
+  it('leave a manual provider row with no automatic state', () => {
+    expect(
+      computeComponentAutomatic({
+        componentKey: 'provider-openai',
+        monitoring: 'manual',
+        probes: [keyProbe],
+        states: new Map([['provider.openai', stored('major_outage')]]),
+        now: NOW,
+      })
+    ).toBeNull();
+  });
+});

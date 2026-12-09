@@ -44,7 +44,7 @@ import { isCoreTutorialWalkActive } from '../../tutorial/core/walkActive';
 import FileBrowserActions from './Actions';
 import FileBrowserFilter from './Filter';
 import { withGeneratedFilter } from './GeneratedFilterToggle';
-import { hasUserFilters, isFilterLocked, toSearchFilters, withLockedFilters } from './browserFilters';
+import { hasLockedFilters, hasUserFilters, isFilterLocked, toSearchFilters, withLockedFilters } from './browserFilters';
 import LibraryFilterBar from './LibraryFilterBar';
 import FileBrowserList, { type FileBrowserListProps } from './List';
 import ResearchEngineModal from '../../ResarchEngine/Modal';
@@ -179,6 +179,8 @@ const FileBrowserContent = () => {
   const availableOptions = fileTags?.filter(tag => !filter.filters?.tags?.includes(tag.name)) || [];
 
   const hasFilters = hasUserFilters(filter);
+  // Wording only: a locked filter narrows the result too, but layout and the tag row follow `hasFilters`.
+  const isNarrowed = hasFilters || hasLockedFilters(lockedFilters);
 
   const allFiles = data?.data || [];
   const totalFiles = data?.total || 0;
@@ -188,7 +190,7 @@ const FileBrowserContent = () => {
   const searchTerm = filter.search?.trim() ?? '';
   const emptyDescription = searchTerm
     ? `No files match "${searchTerm}"`
-    : hasFilters
+    : isNarrowed
       ? 'No files match your filters'
       : 'You have no files';
 
@@ -701,10 +703,10 @@ const FileBrowserContent = () => {
                 }}
               >
                 <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75 }}>
-                  {hasFilters ? 'Matching Files' : 'Total Files'} - {totalFiles}
+                  {isNarrowed ? 'Matching Files' : 'Total Files'} - {totalFiles}
                   <FieldTooltip
                     ariaLabel="Help: Files count"
-                    content={`${hasFilters ? 'This is the number of your files matching the current search and filters.' : 'This is the number of unique files you own.'} Workspace counts below show how many of your files belong to each tag namespace - a single file can appear in multiple workspaces if it has tags from different namespaces, so workspace totals may add up to more than this number.`}
+                    content={`${isNarrowed ? 'This is the number of your files matching the current search and filters.' : 'This is the number of unique files you own.'} Workspace counts below show how many of your files belong to each tag namespace - a single file can appear in multiple workspaces if it has tags from different namespaces, so workspace totals may add up to more than this number.`}
                     placement="bottom-start"
                     iconSize={16}
                   />

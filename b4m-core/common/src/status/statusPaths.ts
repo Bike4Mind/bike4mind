@@ -1,10 +1,12 @@
 // Serialized with .toString() into an edge function: no imports, and the only free names the
-// function reads are the three constants below.
+// function reads are the constants below.
 
 export const QA_STATUS_SEARCH_KEYS = ['product', 'tenant', 'env', 'branch', 'from', 'to', 'range'] as const;
 
 const QA_KEYS: readonly string[] = QA_STATUS_SEARCH_KEYS;
 export const INCIDENT_ID_RE = /^[a-z0-9]{10}$/;
+// PUBLIC_SLUG_PATTERN in ./types.ts, inlined because the edge copy cannot import it.
+export const PRODUCT_SLUG_RE = /^[a-z][a-z0-9-]{2,40}$/;
 // RFC 3986 pchar without '/': a test key is free text the router encodes into one segment.
 export const QA_SEGMENT_RE = /^[A-Za-z0-9._~%!$&'()*+,;=:@-]{1,1024}$/;
 
@@ -22,8 +24,9 @@ export function statusPathTarget(uri: string, queryKeys: readonly string[]): Sta
   if (path === '/status/history') return { kind: 'status', path: '/history' };
   const parts = path.split('/');
   if (parts[1] === 'status') {
-    if (parts[2] === 'incidents' && parts.length === 4 && INCIDENT_ID_RE.test(parts[3])) {
-      return { kind: 'status', path: '/incidents/' + parts[3] };
+    const pageRe = parts[2] === 'incidents' ? INCIDENT_ID_RE : parts[2] === 'products' ? PRODUCT_SLUG_RE : null;
+    if (pageRe && parts.length === 4 && pageRe.test(parts[3])) {
+      return { kind: 'status', path: '/' + parts[2] + '/' + parts[3] };
     }
     if (parts[2] === 'runs' || parts[2] === 'tests') {
       const segment = parts[3];

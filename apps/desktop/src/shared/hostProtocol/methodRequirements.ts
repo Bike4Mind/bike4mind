@@ -35,6 +35,8 @@ export const hostMethodRequirements = {
   'background/list': { capability: 'backgroundControl', sinceMinor: 6 },
   'background/read': { capability: 'backgroundControl', sinceMinor: 6 },
   'background/moveToBackground': { capability: 'backgroundControl', sinceMinor: 6 },
+  'loop/command': { capability: 'loops', sinceMinor: 6 },
+  'loop/get': { capability: 'loops', sinceMinor: 6 },
   'client/focus': { capability: 'clientRequests', sinceMinor: 6 },
   'session/turnCursor': { capability: 'turnCursor', sinceMinor: 6 },
   'usage/local': { capability: 'localUsage', sinceMinor: 6 },

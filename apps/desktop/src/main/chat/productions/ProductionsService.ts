@@ -1,10 +1,15 @@
 import {
   MAX_VIDEO_OUTPUT_BYTES,
+  defaultStudioTimeline,
   type StudioCompositionResponse,
   type StudioCompositionSummaryResponse,
   type StudioRenderJob,
 } from '@bike4mind/common';
 import type {
+  ProductionBrandKitUpdate,
+  ProductionBriefUpdate,
+  ProductionLibraryImage,
+  ProductionLibraryImagesRequest,
   ProductionCreate,
   ProductionDetail,
   ProductionFileRef,
@@ -28,6 +33,9 @@ import { ReorderError, reorderTrackClips } from './reorderClips';
 export const PRODUCTIONS_BUCKET = 'productions-cache';
 
 export const PRODUCTIONS_PAGE_SIZE = 50;
+
+/** The picker's one page of Library images; the search route caps it at 100. */
+export const LIBRARY_IMAGES_LIMIT = 60;
 
 /** Poster downloads at once: a page of rows asks for every visible poster together. */
 const MAX_CONCURRENT_POSTERS = 4;
@@ -117,6 +125,8 @@ export function toDetail(composition: StudioCompositionResponse): ProductionDeta
     outputs: timeline.outputs.map(({ id, aspectRatio, width, height }) => ({ id, aspectRatio, width, height })),
     videoTracks,
     otherClipCount,
+    brief: composition.brief,
+    brandKit: composition.brandKit,
   };
 }
 
@@ -152,6 +162,7 @@ export class ProductionsService {
   private scope: string | null = null;
   private readonly stored = new Map<string, Promise<ProductionMedia>>();
   private readonly posters = new Map<string, Promise<ProductionMedia | null>>();
+  private readonly images = new Map<string, Promise<ProductionMedia | null>>();
   private posterSlots = MAX_CONCURRENT_POSTERS;
   private readonly posterQueue: Array<() => void> = [];
   private clearing: Promise<void>;
@@ -181,7 +192,11 @@ export class ProductionsService {
   }
 
   create(request: ProductionCreate): Promise<ProductionsResult<ProductionDetail>> {
-    return settle(async () => toDetail(await this.connect().productions.create(request)));
+    return settle(async () => {
+      const { sizing, ...body } = request;
+      const timeline = sizing ? defaultStudioTimeline(request.template, sizing) : undefined;
+      return toDetail(await this.connect().productions.create({ ...body, ...(timeline && { timeline }) }));
+    });
   }
 
   remove(ref: ProductionRef): Promise<ProductionsResult<ProductionRef>> {
@@ -253,6 +268,69 @@ export class ProductionsService {
     });
   }
 
+  updateBrief(request: ProductionBriefUpdate): Promise<ProductionsResult<ProductionDetail>> {
+    return settle(async () => {
+      const saved = toDetail(
+        await this.connect().productions.update(request.id, { brief: request.brief }, 'Saving the brief')
+      );
+      // The brief's product photo can be the list poster.
+      this.posters.delete(request.id);
+      return saved;
+    });
+  }
+
+  updateBrandKit(request: ProductionBrandKitUpdate): Promise<ProductionsResult<ProductionDetail>> {
+    return settle(async () => {
+      const saved = toDetail(
+        await this.connect().productions.update(request.id, { brandKit: request.brandKit }, 'Saving the brand kit')
+      );
+      this.posters.delete(request.id);
+      return saved;
+    });
+  }
+
+  libraryImages(request: ProductionLibraryImagesRequest): Promise<ProductionsResult<ProductionLibraryImage[]>> {
+    return settle(async () => {
+      const files = await this.connect().productions.searchImages(request.query, LIBRARY_IMAGES_LIMIT);
+      return files
+        .filter(file => file.mime_type.startsWith('image/') && file.moderation_status !== 'blocked')
+        .map(file => ({ id: file.id, fileName: file.file_name, createdAt: file.created_at }));
+    });
+  }
+
+  /** Read once per file per app run; a failure or a not-yet-downloadable file is not cached. */
+  image(ref: ProductionFileRef): Promise<ProductionsResult<ProductionMedia | null>> {
+    return settle(async () => {
+      const { files } = this.connect();
+      const cached = this.images.get(ref.fileId);
+      if (cached) return cached;
+      const scope = this.scope;
+      const load = this.withPosterSlot(() => this.loadImage(ref.fileId, files)).then(
+        media => {
+          if (!media && this.scope === scope) this.images.delete(ref.fileId);
+          return media;
+        },
+        (error: unknown) => {
+          if (this.scope === scope) this.images.delete(ref.fileId);
+          throw error;
+        }
+      );
+      this.images.set(ref.fileId, load);
+      return load;
+    });
+  }
+
+  private async loadImage(fileId: string, files: MediaApiClient): Promise<ProductionMedia | null> {
+    await this.clearing;
+    const file = await files.getFile(fileId).catch(() => null);
+    if (!file?.download_url || !file.mime_type.startsWith('image/')) return null;
+    const opened = await files.openVideoDownload(file.download_url, new AbortController().signal);
+    const type = isSupportedMediaType(opened.contentType) ? opened.contentType : file.mime_type;
+    if (!isSupportedMediaType(type)) return null;
+    const saved = await this.deps.media.saveStream(PRODUCTIONS_BUCKET, opened.stream, type, MAX_POSTER_BYTES);
+    return { url: saved.url, mimeType: saved.mimeType };
+  }
+
   /** The current connection; an account change drops the downloads tied to the previous one. */
   private connect() {
     const connection = this.deps.connection();
@@ -262,6 +340,7 @@ export class ProductionsService {
       this.scope = connection.scope;
       this.stored.clear();
       this.posters.clear();
+      this.images.clear();
     }
     return connection;
   }
