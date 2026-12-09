@@ -40,6 +40,7 @@ export default nextRouteForContract(createPublishedPageUploadContract, {
         files: uploaded.map(f => ({ path: f.path, size: f.size, mimeType: f.mime_type })),
         keep: body.keep,
         baseSha256Index: body.base_sha256_index,
+        createOnly: body.create_only,
         ...(stored.length && {
           fileSources: {
             resolve: buildPublishFileSourceResolver(req),

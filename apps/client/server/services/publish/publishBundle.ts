@@ -103,6 +103,7 @@ export const PUBLISH_BUNDLE_ERROR_CODES = {
   invalidVisibilityOverride: 'invalid_override', // 400
   baseVersionMismatch: 'base_version_mismatch', // 409: the page is not at the version the republish was built on
   keepMismatch: 'keep_mismatch', // 422: a kept path is not in the current version with that sha
+  slugTaken: 'slug_taken', // 409: a create-only publish found a live page at the address
 } as const;
 
 // Codes from this file that the legacy bodies never carried as `code`.
@@ -169,6 +170,10 @@ function baseVersionMismatch(): ConflictError {
   return new ConflictError('The page has changed since the version this republish was built on', {
     errorCode: PUBLISH_BUNDLE_ERROR_CODES.baseVersionMismatch,
   });
+}
+
+function slugTaken(): ConflictError {
+  return new ConflictError('A page already has this address', { errorCode: PUBLISH_BUNDLE_ERROR_CODES.slugTaken });
 }
 
 function keepMismatch(path: string): UnprocessableEntityError {
@@ -246,6 +251,8 @@ export interface CreateBundleUploadInput extends UploadUrlRequest {
   keep?: Array<{ path: string; sha256: string }>;
   /** The current version's `sha256Index` the republish was built on; a mismatch is a 409. */
   baseSha256Index?: string;
+  /** Refuse (409 `slug_taken`) when a live page already has the address, whoever owns it. Carried to finalize. */
+  createOnly?: boolean;
   /** Stored files copied in server-side at finalize, checked through `resolve` here and again there. */
   fileSources?: { resolve: PublishFileSourceResolver; entries: Array<{ path: string; fileId: string }> };
   credential?: PublicationCredential;
@@ -256,7 +263,7 @@ export interface CreateBundleUploadInput extends UploadUrlRequest {
  * uploaded file. `keep` and `fileSources` entries get no upload target; finalize fills them in.
  */
 export async function createBundleUpload(input: CreateBundleUploadInput): Promise<UploadUrlResponse> {
-  const { user, logger, credential, keep = [], baseSha256Index, fileSources, ...body } = input;
+  const { user, logger, credential, keep = [], baseSha256Index, createOnly, fileSources, ...body } = input;
   const sources = fileSources?.entries ?? [];
   const allPaths = [...body.files, ...sources, ...keep].map(f => f.path);
 
@@ -293,6 +300,7 @@ export async function createBundleUpload(input: CreateBundleUploadInput): Promis
       versions?: Array<{ sha256Index: string; indexBytes?: number }>;
       manifest?: ArtifactFile[];
     } | null>();
+  if (existing && createOnly) throw slugTaken();
   if (
     existing &&
     !(await mayRepublishSlug({ ownerId: existing.ownerId, tier: body.tier, scopeId: body.scopeId }, user))
@@ -382,6 +390,7 @@ export async function createBundleUpload(input: CreateBundleUploadInput): Promis
     files: body.files,
     keep: keep.length ? keep : undefined,
     baseSha256Index,
+    ...(createOnly ? { createOnly: true } : {}),
     fileSources: sources.length ? sources : undefined,
     // Handed back if finalize is frozen for the owner's confirmation and never runs (exposureCeiling.ts).
     allowanceActionId: action.actionId,
@@ -448,6 +457,7 @@ const DraftManifestSchema = z.object({
   // Optional so drafts written before incremental republish still parse.
   keep: z.array(z.object({ path: z.string(), sha256: z.string() })).optional(),
   baseSha256Index: z.string().optional(),
+  createOnly: z.boolean().optional(),
   fileSources: z.array(z.object({ path: z.string(), fileId: z.string() })).optional(),
   allowanceActionId: z.string().optional(),
 });
@@ -536,6 +546,8 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
       agentUpdatePermission?: { visibility: string } | null;
     } | null>();
 
+  // Checked again here: another publish may have taken the address since the upload.
+  if (previous && manifest.createOnly) throw slugTaken();
   if (
     previous &&
     !(await mayRepublishSlug({ ownerId: previous.ownerId, tier: manifest.tier, scopeId: manifest.scopeId }, user))

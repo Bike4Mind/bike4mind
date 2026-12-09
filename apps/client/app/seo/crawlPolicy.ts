@@ -177,14 +177,35 @@ export function normalizeOrigin(canonicalOrigin: string): string {
   return canonicalOrigin.replace(/\/+$/, '');
 }
 
+/** Root path, because robots.txt disallows /api/; rewritten to the handler in next.config.mjs. */
+export const PUBLISHED_SITEMAP_PATH = '/sitemap-published.xml';
+
 /**
- * The absolute `Sitemap:` URL for robots.txt, or undefined when there should be no
- * such line at all: with no configured origin it cannot be written absolutely (which
- * the spec requires), and with nothing to list it would point crawlers at an empty
- * file for no reason.
+ * Absolute `Sitemap:` URLs for robots.txt; empty without a configured origin, since the
+ * spec requires absolute URLs. The static sitemap is listed only when it has entries.
  */
-export function buildSitemapUrl(canonicalOrigin: string, sitemapPaths: readonly string[]): string | undefined {
+export function buildSitemapUrls(canonicalOrigin: string, sitemapPaths: readonly string[]): string[] {
   const origin = normalizeOrigin(canonicalOrigin);
-  if (!origin || sitemapPaths.length === 0) return undefined;
-  return `${origin}/sitemap.xml`;
+  if (!origin) return [];
+  return [...(sitemapPaths.length > 0 ? [`${origin}/sitemap.xml`] : []), `${origin}${PUBLISHED_SITEMAP_PATH}`];
+}
+
+const XML_ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' };
+
+function escapeXml(value: string): string {
+  return value.replace(/[&<>"']/g, ch => XML_ESCAPES[ch]);
+}
+
+export function buildPublishedSitemapXml(
+  canonicalOrigin: string,
+  entries: ReadonlyArray<{ path: string; lastmod: Date }>
+): string {
+  const origin = normalizeOrigin(canonicalOrigin);
+  const urls = origin
+    ? entries.map(({ path, lastmod }) => {
+        const mod = Number.isNaN(lastmod.getTime()) ? '' : `<lastmod>${lastmod.toISOString()}</lastmod>`;
+        return `<url><loc>${escapeXml(origin + path)}</loc>${mod}</url>\n`;
+      })
+    : [];
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.join('')}</urlset>\n`;
 }

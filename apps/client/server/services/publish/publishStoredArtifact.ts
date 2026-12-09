@@ -179,13 +179,15 @@ function contentState(artifact: StoredArtifactToPublish, content: string) {
   return { version: artifact.version, contentSha256: createHash('sha256').update(content).digest('hex') };
 }
 
-function findPreviousPage(artifactId: string, userId: string) {
+/** The caller's newest user-tier page for the artifact, or exactly `publicId` when given. */
+function findPreviousPage(artifactId: string, userId: string, publicId?: string) {
   return PublishedArtifact.findOne({
     'source.artifactId': artifactId,
     ownerId: userId,
     tier: 'user',
     scopeId: userId,
     deletedAt: null,
+    ...(publicId ? { publicId } : {}),
   })
     .sort(LATEST_PAGE_FIRST)
     .select(
@@ -437,9 +439,13 @@ export async function publishStoredArtifact(
   });
 }
 
-export async function republishStoredArtifact(input: PublishCommon): Promise<PublishedPage> {
+/**
+ * One artifact may have several pages (the web flow's "publish as new"); `publicId` names the one to refresh.
+ * Omitted, the newest of the caller's user-tier pages for the artifact is refreshed.
+ */
+export async function republishStoredArtifact(input: PublishCommon & { publicId?: string }): Promise<PublishedPage> {
   const { user, artifact } = input;
-  const previous = await findPreviousPage(artifact.id, user.id);
+  const previous = await findPreviousPage(artifact.id, user.id, input.publicId);
   if (!previous) throw new NotFoundError('Artifact is not published');
   await enforceExposureCeiling({
     credential: input.credential,
@@ -449,7 +455,7 @@ export async function republishStoredArtifact(input: PublishCommon): Promise<Pub
     to: () => pageAudience(previous),
     summary: { title: artifact.title, from: previous.visibility },
     frozen: {
-      params: { artifactId: artifact.id },
+      params: { artifactId: artifact.id, publicId: previous.publicId },
       ...contentState(artifact, input.content),
       pageSha256Index: previous.sha256Index ?? null,
       visibility: previous.visibility,

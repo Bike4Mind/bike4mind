@@ -83,7 +83,13 @@ describe('whoami over an in-memory MCP client', () => {
         scopes: ['me:read'],
         exposure_ceiling: 'organization',
         expires_at: null,
-        hidden_tools: [],
+        hidden_tools: [
+          { name: 'manage_live_artifact_share_link', toolset: 'live_artifacts', scope: 'artifacts:publish' },
+          { name: 'publish_live_artifact', toolset: 'live_artifacts', scope: 'artifacts:publish' },
+          { name: 'stage_live_artifact_upload', toolset: 'live_artifacts', scope: 'artifacts:publish' },
+          { name: 'unpublish_live_artifact', toolset: 'live_artifacts', scope: 'artifacts:publish' },
+          { name: 'update_live_artifact', toolset: 'live_artifacts', scope: 'artifacts:publish' },
+        ],
       },
       account: {
         id: 'u1',
@@ -123,8 +129,22 @@ describe('whoami over an in-memory MCP client', () => {
       scopes: [],
       exposure_ceiling: 'private',
       expires_at: '2027-01-01T00:00:00.000Z',
-      hidden_tools: [],
+      hidden_tools: [
+        { name: 'manage_live_artifact_share_link', toolset: 'live_artifacts', scope: 'artifacts:publish' },
+        { name: 'publish_live_artifact', toolset: 'live_artifacts', scope: 'artifacts:publish' },
+        { name: 'stage_live_artifact_upload', toolset: 'live_artifacts', scope: 'artifacts:publish' },
+        { name: 'unpublish_live_artifact', toolset: 'live_artifacts', scope: 'artifacts:publish' },
+        { name: 'update_live_artifact', toolset: 'live_artifacts', scope: 'artifacts:publish' },
+      ],
     });
+  });
+
+  it.each(['http', 'stdio'] as const)('reports an absent %s ceiling without inventing a restriction', async kind => {
+    const transport = mockTransport();
+    const result = await call(makeCtx({ transport, kind, scopes: [], exposureCeiling: undefined }));
+    expect(result.credential.exposure_ceiling).toBeNull();
+    expect(result.credential.kind).toBe(kind);
+    expect(transport.call).not.toHaveBeenCalled();
   });
 
   it('with unknown scopes reports them as null, hides nothing, and still looks up the account', async () => {
