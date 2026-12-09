@@ -868,6 +868,7 @@ function ProductionEditor({
   onExitError,
   onDirected,
   onOpenInChat,
+  directorRunning = false,
 }: {
   api: ProductionsApi & ProductionsEditingApi;
   id: string;
@@ -877,6 +878,8 @@ function ProductionEditor({
   onExitError: (message: string) => void;
   onDirected?: OnDirected;
   onOpenInChat?: (sessionId: string) => void;
+  /** Main reports a turn open in a session directing this production, whether or not its panel is shown. */
+  directorRunning?: boolean;
 }) {
   const production = useProduction(api, id);
   const { detail, refresh } = production;
@@ -884,24 +887,28 @@ function ProductionEditor({
   const [unsaveable, setUnsaveable] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const [directSessionId, setDirectSessionId] = useState<string | null>(null);
-  const [directing, setDirecting] = useState(false);
-  // Bumped once the reload after a director change lands, so the planning drafts start again from what it saved;
-  // saves stay paused until then, or a draft typed during the run would overwrite the director's work.
+  const [panelRunning, setPanelRunning] = useState(false);
+  const directing = panelRunning || directorRunning;
+  // Bumped once the reload after a director change lands, so the drafts start again from what it saved; saves stay
+  // paused until that reload settles, or a draft typed during the run would overwrite the director's work.
   const [revision, setRevision] = useState(0);
   const [syncing, setSyncing] = useState(false);
-  const syncingRef = useRef(false);
-  const reload = production.reload;
+  const syncRun = useRef(0);
   const productionChanged = useCallback(() => {
-    syncingRef.current = true;
+    const run = ++syncRun.current;
     setSyncing(true);
-    reload();
-  }, [reload]);
+    void refresh().then(next => {
+      if (run !== syncRun.current) return;
+      setSyncing(false);
+      if (next) setRevision(value => value + 1);
+    });
+  }, [refresh]);
+  const wasDirecting = useRef(directing);
   useEffect(() => {
-    if (!syncingRef.current) return;
-    syncingRef.current = false;
-    setSyncing(false);
-    setRevision(value => value + 1);
-  }, [detail]);
+    const was = wasDirecting.current;
+    wasDirecting.current = directing;
+    if (was && !directing) productionChanged();
+  }, [directing, productionChanged]);
   const planningPaused = directing || syncing;
   const direct: OnDirected | undefined = onDirected
     ? async (sessionId, prompt) => {
@@ -1045,11 +1052,11 @@ function ProductionEditor({
       <DirectPanel
         key={directSessionId}
         sessionId={directSessionId}
-        onRunningChange={setDirecting}
+        onRunningChange={setPanelRunning}
         onProductionChanged={productionChanged}
         onClose={() => {
           setDirectSessionId(null);
-          setDirecting(false);
+          setPanelRunning(false);
         }}
         onOpenInChat={onOpenInChat}
       />
@@ -1087,11 +1094,14 @@ export function StudioProductions({
   api = window.b4m.productions,
   onDirected,
   onOpenInChat,
+  directingProductionIds,
 }: {
   api?: ProductionsApi & ProductionsEditingApi;
   /** Sends a directed session's first turn; the editor shows its chat beside it. Without it there is no Direct. */
   onDirected?: OnDirected;
   onOpenInChat?: (sessionId: string) => void;
+  /** Productions with a directed session mid-turn, from main's session statuses. */
+  directingProductionIds?: ReadonlySet<string>;
 }) {
   const auth = useAuthState();
   const accountKey = `${auth?.environment.url ?? ''}:${auth?.user?.id ?? ''}:${auth?.status ?? ''}`;
@@ -1136,6 +1146,7 @@ export function StudioProductions({
           onExitError={setExitError}
           onDirected={onDirected}
           onOpenInChat={onOpenInChat}
+          directorRunning={directingProductionIds?.has(openId) ?? false}
         />
       ) : (
         <ProductionsList

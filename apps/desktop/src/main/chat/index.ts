@@ -695,14 +695,17 @@ export function registerChat(
     saveSteps: async (id, directorSteps) =>
       directClient().updateContent(id, { directorSteps }, 'Saving the Direct steps'),
     pricing: () =>
-      readDirectPricing({
-        imageModels: () => models.listImageModels(),
-        videoModels: () => models.listVideoModels(),
-        musicModels: async () => {
-          const api = auth.getApiClient();
-          return api ? new MediaApiClient(api).listMusicModels() : [];
+      readDirectPricing(
+        {
+          imageModels: () => models.listImageModels(),
+          videoModels: () => models.listVideoModels(),
+          musicModels: async () => {
+            const api = auth.getApiClient();
+            return api ? new MediaApiClient(api).listMusicModels() : [];
+          },
         },
-      }),
+        line => logger.warn(line)
+      ),
   });
   service.studioDisposed = studioIntegration.dispose;
   service.studioWithSessionDeletion = studioIntegration.withSessionDeletion;

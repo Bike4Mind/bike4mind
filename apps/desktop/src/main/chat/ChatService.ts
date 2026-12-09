@@ -5636,6 +5636,11 @@ export class ChatService {
       const productionId = normalizeProductionId(session.productionId);
       const production: ProductionToolContext | undefined =
         api && productionId ? { compositionId: productionId, client: new ProductionsClient(api) } : undefined;
+      if (productionId && !production) {
+        this.deps.logger.warn(
+          `DIRECT: session ${sessionId} directs a production but is signed out; no director context.`
+        );
+      }
       // Read per turn, so a brief or step change made in the editor reaches the next turn.
       const directorBriefing = production
         ? await loadDirectorBriefing(production, line => this.deps.logger.warn(line))

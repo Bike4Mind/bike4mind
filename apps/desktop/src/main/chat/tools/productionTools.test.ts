@@ -176,6 +176,39 @@ describe('production tools', () => {
     expect(second[0]?.runId).toBe(first[1]?.runId);
   });
 
+  it('makes takes again on a re-call after a storyboard rewrote the shots', async () => {
+    const { client, context } = harness(composition({ shots: [shot(), shot({ id: 'shot-2', prompt: 'a road' })] }));
+    client.runAction.mockImplementation(async (_id, { action }) => ({
+      status:
+        action.kind === 'regenerate_shot' && action.shotId === 'shot-1' ? ('done' as const) : ('pending' as const),
+    }));
+    const input = { compositionId: ID, animate: false };
+    await productionGenerateShotTool.run(input, context);
+    client.runAction.mockClear();
+    await productionGenerateShotTool.run(input, context);
+    expect(client.runAction.mock.calls.map(([, request]) => request.action)).toEqual([
+      { kind: 'regenerate_shot', shotId: 'shot-2' },
+    ]);
+    await productionStoryboardTool.run(
+      {
+        compositionId: ID,
+        replace: true,
+        rewriteLines: true,
+        shots: [
+          { title: 'New', prompt: 'a new frame here', durationSeconds: 4 },
+          { title: 'Road', prompt: 'a road', durationSeconds: 4 },
+        ],
+      },
+      context
+    );
+    client.runAction.mockClear();
+    await productionGenerateShotTool.run(input, context);
+    expect(client.runAction.mock.calls.map(([, request]) => request.action)).toContainEqual({
+      kind: 'regenerate_shot',
+      shotId: 'shot-1',
+    });
+  });
+
   it('waits on an add_audio re-call without making a finished part again', async () => {
     const { client, context } = harness(composition({ shots: [shot()] }));
     client.runAction.mockImplementation(async (_id, { action }) => ({

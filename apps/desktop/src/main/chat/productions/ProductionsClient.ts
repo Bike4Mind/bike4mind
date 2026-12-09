@@ -260,7 +260,7 @@ export class ProductionsClient {
   }
 }
 
-/** ms. The actions route waits on its jobs for up to about 150 s before answering pending. */
+/** ms. A ceiling well over the actions route's own wait (about 40 s, under its 60 s Lambda limit) before it answers pending. */
 const ACTION_TIMEOUT_MS = 200_000;
 
 const SpeechScriptResponseSchema = z.object({

@@ -276,6 +276,44 @@ describe('Direct on the production page', () => {
     expect(api.updateBrief).not.toHaveBeenCalled();
   });
 
+  it('unlocks the planning fields when the reload after a director turn fails', async () => {
+    const api = fakeApi();
+    await mountDirected(api);
+    await act(async () => el('studio-production-direct-btn').click());
+    await act(async () => el('studio-production-direct-submit-btn').click());
+    await flush();
+    await act(async () => el('fake-direct-run').click());
+    api.get.mockImplementation(async () => ({ ok: false, error: { kind: 'failed', message: 'offline' } }));
+    await act(async () => el('fake-direct-finish').click());
+    await flush();
+    expect(el('production-brief-audience-input').matches(':disabled')).toBe(false);
+  });
+
+  it('stays locked while main reports a directed turn running, with no panel open, and reloads after', async () => {
+    const api = fakeApi();
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    const render = (running: boolean) =>
+      act(async () =>
+        root?.render(
+          <CssVarsProvider>
+            <StudioProductions api={api as unknown as FullApi} directingProductionIds={new Set(running ? [ID] : [])} />
+          </CssVarsProvider>
+        )
+      );
+    await render(true);
+    await act(async () => el(`studio-productions-row-${ID}`).click());
+    await flush();
+    expect(find('studio-production-direct-panel')).toBeNull();
+    expect(el('production-brief-audience-input').matches(':disabled')).toBe(true);
+    const loads = api.get.mock.calls.length;
+    await render(false);
+    await flush();
+    expect(api.get.mock.calls.length).toBeGreaterThan(loads);
+    expect(el('production-brief-audience-input').matches(':disabled')).toBe(false);
+  });
+
   it('locks the brief and brand kit inputs while the director runs, so nothing typed is lost', async () => {
     const api = fakeApi();
     await mountDirected(api);

@@ -324,6 +324,7 @@ async function storyboard(input: Record<string, unknown>, production: Production
     },
     'Saving the storyboard'
   );
+  forgetProductionCalls(compositionId);
   const linesChanged = resolved.flatMap(({ shot, source }) =>
     source?.voiceLine && source.voiceLine !== shot.voiceLine
       ? [{ shot: source.id, was: source.voiceLine, now: shot.voiceLine ?? '' }]
@@ -435,7 +436,16 @@ type StepRun = { runId: string; done: boolean };
 // A finished job changes the files a fresh run id is built from, so a "keep waiting" re-call must reuse the
 // run ids its earlier call started and skip what finished, or a retake/reanimate/replace pays twice.
 const MAX_REMEMBERED_CALLS = 200;
-const rememberedCalls = new Map<string, Map<string, StepRun>>();
+/** ms. Past this a re-call starts over; far longer than any wait the director keeps up. */
+const REMEMBERED_CALL_TTL_MS = 30 * 60_000;
+const rememberedCalls = new Map<string, { compositionId: string; at: number; steps: Map<string, StepRun> }>();
+
+/** A storyboard renumbers and re-prompts shots, so nothing remembered for the production still applies. */
+export function forgetProductionCalls(compositionId: string): void {
+  for (const [key, entry] of rememberedCalls) {
+    if (entry.compositionId === compositionId) rememberedCalls.delete(key);
+  }
+}
 
 const canonical = (value: unknown): string =>
   JSON.stringify(value, (_key, entry: unknown) =>
@@ -446,9 +456,11 @@ const canonical = (value: unknown): string =>
 
 function callMemo(tool: string, sessionId: string, compositionId: string, input: Record<string, unknown>) {
   const key = [tool, sessionId, compositionId, canonical(input)].join('\0');
-  const steps = rememberedCalls.get(key) ?? new Map<string, StepRun>();
+  const now = Date.now();
+  const prior = rememberedCalls.get(key);
+  const steps = prior && now - prior.at < REMEMBERED_CALL_TTL_MS ? prior.steps : new Map<string, StepRun>();
   rememberedCalls.delete(key);
-  rememberedCalls.set(key, steps);
+  rememberedCalls.set(key, { compositionId, at: now, steps });
   while (rememberedCalls.size > MAX_REMEMBERED_CALLS) {
     const oldest = rememberedCalls.keys().next().value;
     if (oldest === undefined) break;
@@ -630,7 +642,7 @@ export const productionGenerateShotTool: ToolDefinition = {
         const outcome = await runStep(
           production,
           memo.steps,
-          `takes:${shot.id}`,
+          `takes:${shot.id}:${shot.prompt ?? ''}`,
           action,
           () =>
             actionRunId(
@@ -666,7 +678,7 @@ export const productionGenerateShotTool: ToolDefinition = {
           const outcome = await runStep(
             production,
             memo.steps,
-            `clip:${shot.id}`,
+            `clip:${shot.id}:${shot.chosenFileId ?? ''}`,
             action,
             () => actionRunId(sessionId, compositionId, action, `${shot.chosenFileId ?? ''}:${shot.clipFileId ?? ''}`),
             context.signal,

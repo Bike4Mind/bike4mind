@@ -18,15 +18,24 @@ export function oneImageCredits(ids: readonly string[]): number | null {
   }
 }
 
-export async function readDirectPricing(sources: {
-  imageModels(): Promise<string[]>;
-  videoModels(): Promise<{ id: string }[]>;
-  musicModels(): Promise<{ id: string }[]>;
-}): Promise<DirectPricing> {
+export async function readDirectPricing(
+  sources: {
+    imageModels(): Promise<string[]>;
+    videoModels(): Promise<{ id: string }[]>;
+    musicModels(): Promise<{ id: string }[]>;
+  },
+  warn: (line: string) => void = () => undefined
+): Promise<DirectPricing> {
+  const missing =
+    (kind: string) =>
+    (error: unknown): null => {
+      warn(`DIRECT: could not list the ${kind} models for the estimate: ${String(error)}`);
+      return null;
+    };
   const [images, videos, music] = await Promise.all([
-    sources.imageModels().catch(() => null),
-    sources.videoModels().catch(() => null),
-    sources.musicModels().catch(() => null),
+    sources.imageModels().catch(missing('image')),
+    sources.videoModels().catch(missing('video')),
+    sources.musicModels().catch(missing('music')),
   ]);
   return {
     imageCredits: images ? oneImageCredits(images) : null,
