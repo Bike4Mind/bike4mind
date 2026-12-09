@@ -1913,6 +1913,9 @@ describe('ShadowDetectionsTab case brief', () => {
         m.bulkDetectionGrade = { graded: 2, notGraded: 0 };
         const dialog = await openDialog(campaignBrief());
         expect(within(dialog).getByTestId('shadow-detection-apply-campaign-checkbox')).not.toBeChecked();
+        expect(within(dialog).getByTestId('shadow-detection-brief-cascade-note').textContent).toContain(
+          'still grades the 1 detection of the members it suspends'
+        );
         fireEvent.click(within(dialog).getByTestId('detection-case-brief-action-btn'));
         fireEvent.click(screen.getByTestId('bulk-dialog-stub-suspend'));
         expect(gradedBy()).toEqual({

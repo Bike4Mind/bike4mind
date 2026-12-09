@@ -1410,6 +1410,14 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
             slotProps={{ input: { 'data-testid': 'shadow-detection-apply-campaign-checkbox' } }}
           />
         )}
+        {verdict === 'confirmed_abuse' &&
+          briefAction &&
+          briefCascade.length > 0 &&
+          forRow(applyCascadeChoice) === undefined && (
+            <Typography level="body-xs" sx={muted} data-testid="shadow-detection-brief-cascade-note">
+              {`The case brief action still grades the ${countOf(briefCascade.length, 'detection')} of the members it suspends; tick and untick the box above to leave them out.`}
+            </Typography>
+          )}
         {!brief && <AbuseNextStep userIds={row.userIds} />}
         <SignalList row={row} />
         {!SELF_ASSESSED_SHADOW_DETECTORS.includes(row.detector) && (
