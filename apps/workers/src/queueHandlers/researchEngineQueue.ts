@@ -293,6 +293,7 @@ const downloadRelevantLinks = async (parameters: { id: string; userId: string },
         organizations: organizationRepository,
         fileTags: fileTagRepository,
         dataLakes: dataLakeRepository,
+        dataLakeAccessGrants: dataLakeAccessGrantRepository,
       },
       logger,
       storage: {

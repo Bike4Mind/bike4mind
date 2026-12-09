@@ -25,7 +25,7 @@ import {
 } from '@bike4mind/common';
 import { invokeImageProcessor, downloadImageAsBuffer } from './imageProcessorUtils';
 import { sniffImageFormat } from './sniffImageFormat';
-import { ImageModerationBlockedError } from './imageGenerationErrors';
+import { ImageInputRejectedError, ImageModerationBlockedError } from './imageGenerationErrors';
 
 // Re-exported for existing importers that pull it from this module.
 export { ImageModerationBlockedError };
@@ -95,6 +95,43 @@ export function toGptImageQuality(
     quality === 'standard' ? 'medium' : quality === 'hd' ? 'high' : quality
   );
   return isGptImageQuality(mapped) ? mapped : undefined;
+}
+
+// The request fields that carry the caller's own images (`image[0]` is the edit source, later
+// entries reference images). A 400 naming one is that image being refused, not an incident.
+const USER_IMAGE_PARAM = /^(image|mask)(\[\d+\])?$/;
+
+/**
+ * Flat, Slack-safe fields for logging an OpenAI API error. The provider text goes under
+ * `errorMessage`: the structured logger's own `message` key overwrites a `message` field.
+ */
+function apiErrorLogFields(error: InstanceType<typeof OpenAI.APIError>) {
+  return {
+    status: error.status,
+    code: error.code,
+    type: error.type,
+    param: error.param,
+    errorMessage: error.message,
+    requestId: error.requestID,
+  };
+}
+
+/**
+ * An ImageInputRejectedError when OpenAI refused one of the caller's images (unreadable data, an
+ * unsupported format), or null for any other failure. The caller reports it at warn: the user's
+ * file is the problem, and resending it fails the same way.
+ */
+export function buildInputRejectedError(error: InstanceType<typeof OpenAI.APIError>): ImageInputRejectedError | null {
+  if (error.status !== 400 || typeof error.param !== 'string' || !USER_IMAGE_PARAM.test(error.param)) {
+    return null;
+  }
+  const what = error.param.startsWith('mask') ? 'mask' : 'image';
+  // The SDK prefixes the provider's text with the status ("400 Invalid image data.").
+  const detail = error.message.replace(/^\d{3}\s+/, '');
+  return new ImageInputRejectedError(
+    `OpenAI could not use the ${what} you supplied (${detail}). Try a different PNG, JPEG or WebP image.`,
+    { reason: 'provider_rejected_input', provider: 'openai', ...apiErrorLogFields(error) }
+  );
 }
 
 // Only appends "..." when the prompt is actually cut, so a short prompt in a log line
@@ -507,6 +544,8 @@ export class OpenAIImageService extends AIImageService {
           this.logModerationBlocked(options.model, error, moderationError);
           throw moderationError;
         }
+        const inputRejectedError = buildInputRejectedError(error);
+        if (inputRejectedError) throw inputRejectedError;
       }
 
       Logger.globalInstance.error('[DEBUG] Error in OpenAI image generation:', {
@@ -519,13 +558,7 @@ export class OpenAIImageService extends AIImageService {
       });
 
       if (error instanceof OpenAI.APIError) {
-        Logger.globalInstance.error('[DEBUG] OpenAI API error details:', {
-          status: error.status,
-          message: error.message,
-          code: error.code,
-          type: error.type,
-          param: error.param,
-        });
+        Logger.globalInstance.error('[DEBUG] OpenAI API error details:', apiErrorLogFields(error));
 
         // Surface billing/auth/rate-limit failures with an actionable message instead of the raw
         // "Request failed with status code 402" the SDK throws. GPT Image models in particular
@@ -743,11 +776,12 @@ export class OpenAIImageService extends AIImageService {
           this.logModerationBlocked(model, error, moderationError);
           throw moderationError;
         }
+        const inputRejectedError = buildInputRejectedError(error);
+        if (inputRejectedError) throw inputRejectedError;
 
         Logger.globalInstance.error('[DEBUG] OpenAI API error details:', {
-          status: error.status,
-          message: error.message,
-          code: error.code,
+          model,
+          ...apiErrorLogFields(error),
         });
       }
       throw error instanceof Error ? error : new Error('OpenAI image edit error: Unknown error');

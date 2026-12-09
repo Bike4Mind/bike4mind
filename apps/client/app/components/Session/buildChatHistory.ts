@@ -15,6 +15,9 @@ const isRenderable = (message: IChatHistoryItem) =>
     message.type === 'voice_transcript' ||
     (message.prompt !== null && message.prompt !== undefined && typeof message.prompt === 'string'));
 
+/** Trim and collapse inner whitespace, so a padded or pasted query matches like the typed one. */
+export const normalizeNotebookSearch = (search: string) => search.trim().replace(/\s+/g, ' ');
+
 const matchesSearch = (message: IChatHistoryItem, lowCaseSearch: string) =>
   message.prompt.toLowerCase().includes(lowCaseSearch) ||
   (message?.replies ?? []).some(r => r.toLowerCase().includes(lowCaseSearch));
@@ -45,8 +48,9 @@ export function buildChatHistory(
     filtered = filtered.filter(message => message.pinned === true);
   }
 
-  if (search.trim()) {
-    const lowCaseSearch = search.toLowerCase();
+  const term = normalizeNotebookSearch(search);
+  if (term) {
+    const lowCaseSearch = term.toLowerCase();
     filtered = filtered.filter(message => matchesSearch(message, lowCaseSearch));
   }
 

@@ -8,7 +8,10 @@ import { defineTool } from '../../tool';
 const credentialSchema = z.object({
   kind: z.enum(['stdio', 'http']),
   scopes: z.array(z.string()).nullable().describe('null when the server does not know the scopes (stdio).'),
-  exposure_ceiling: z.enum(API_KEY_EXPOSURE_CEILINGS),
+  exposure_ceiling: z
+    .enum(API_KEY_EXPOSURE_CEILINGS)
+    .nullable()
+    .describe('null when no ceiling is supplied: uncapped for hosted credentials, possibly unknown in stdio.'),
   expires_at: z
     .string()
     .nullable()
@@ -38,7 +41,7 @@ function credential(ctx: ToolContext): z.infer<typeof credentialSchema> {
   return {
     kind: ctx.kind,
     scopes: ctx.scopes === 'all' ? null : [...ctx.scopes],
-    exposure_ceiling: ctx.exposureCeiling,
+    exposure_ceiling: ctx.exposureCeiling ?? null,
     ...(ctx.credentialExpiresAt === undefined ? {} : { expires_at: ctx.credentialExpiresAt }),
     hidden_tools: hiddenTools(ctx).map(t => ({ name: t.name, toolset: t.toolset, scope: t.scope ?? '' })),
   };

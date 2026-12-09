@@ -16,7 +16,7 @@ import {
   type PublishedPagePatch,
 } from '@server/services/publish/managePublishedPages';
 import { countOpenComments } from '@server/services/publish/commentInbox';
-import { toPublishedPageResource } from '@server/publish/publishedPageResource';
+import { toPublishedPageDetail, toPublishedPageResource } from '@server/publish/publishedPageResource';
 import { declaredStatuses, withStatusMap } from '@server/publish/v1PublishedPageRoute';
 import { loadManagedPage } from '@server/publish/publishedPageSubresources';
 import { publicationCredential } from '@server/publish/publicationCredential';
@@ -30,7 +30,7 @@ const getRoute = nextRouteForContract(getPublishedPageContract, {
   const openCounts = await countOpenComments([public_id]);
 
   res.setHeader('Cache-Control', 'private, no-store');
-  return res.json({ ...toPublishedPageResource(artifact), open_comment_count: openCounts.get(public_id) ?? 0 });
+  return res.json(toPublishedPageDetail(artifact, openCounts.get(public_id) ?? 0));
 });
 
 const patchRoute = nextRouteForContract(updatePublishedPageContract, {

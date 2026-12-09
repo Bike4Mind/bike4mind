@@ -184,7 +184,8 @@ export const createPublishedPageUploadContract = defineEndpoint({
     409: {
       description:
         'The slug is published by another user, `base_sha256_index` is not the current `index.html` SHA-256 or the page ' +
-        'does not exist (`base_version_mismatch`), or a `file_id` is still being scanned (`file_source_not_ready`). The ' +
+        'does not exist (`base_version_mismatch`), `create_only` is set and a page already has the address (`slug_taken`), ' +
+        'or a `file_id` is still being scanned (`file_source_not_ready`). The ' +
         'base pins `index.html` only: a re-uploaded file under an unchanged `index.html` is last-writer-wins unless it is ' +
         'listed in `keep`.',
       schema: ApiErrorSchema,
@@ -238,7 +239,8 @@ export const finalizePublishedPageContract = defineEndpoint({
     409: {
       description:
         'The slug was published by another request, the current `index.html` SHA-256 is no longer `base_sha256_index` ' +
-        'or the page no longer exists (`base_version_mismatch`; start a new upload from the current version), or a ' +
+        'or the page no longer exists (`base_version_mismatch`; start a new upload from the current version), the draft ' +
+        'is `create_only` and a page now has the address (`slug_taken`), or a ' +
         '`file_id` is still being scanned (`file_source_not_ready`).',
       schema: ApiErrorSchema,
     },
@@ -282,7 +284,10 @@ export const getPublishedPageContract = defineEndpoint({
   path: '/api/v1/published-pages/{public_id}',
   operationId: 'getPublishedPage',
   summary: 'Get a published page',
-  description: 'Returns the management metadata of a page you own, with its count of open comments.',
+  description:
+    'Returns the management metadata of a page you own, with its count of open comments, the files of its current ' +
+    'version and their SHA-256, and where its content came from. A republish that changes some files sends the rest ' +
+    'as `keep` with `base_sha256_index` set to `sha256_index`.',
   tags: TAGS,
   auth: 'apiKeyOrJwt',
   scopes: SCOPES,
@@ -292,7 +297,20 @@ export const getPublishedPageContract = defineEndpoint({
     200: {
       description: 'The page.',
       schema: PublishedPageDetailSchema,
-      example: { ...PAGE_EXAMPLE, open_comment_count: 2 },
+      example: {
+        ...PAGE_EXAMPLE,
+        open_comment_count: 2,
+        sha256_index: '9f2c4e6a8b0d1f3e5a7c9b1d3f5e7a9c0b2d4f6e8a1c3e5b7d9f0a2c4e6b8d1f',
+        files: [
+          {
+            path: 'index.html',
+            size: 20480,
+            mime_type: 'text/html',
+            sha256: '9f2c4e6a8b0d1f3e5a7c9b1d3f5e7a9c0b2d4f6e8a1c3e5b7d9f0a2c4e6b8d1f',
+          },
+        ],
+        source: { kind: 'bundle', artifact_id: null, artifact_type: null },
+      },
     },
     403: FORBIDDEN,
     404: NOT_YOURS,

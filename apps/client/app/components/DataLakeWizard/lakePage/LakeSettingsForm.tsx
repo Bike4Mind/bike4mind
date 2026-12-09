@@ -48,16 +48,6 @@ const ORIGIN_LABELS: Record<DataLakeOrigin, string> = {
 
 const ownerOnlyMsg = "Only the lake's owner can change who it is shared with.";
 
-/**
- * Joy's Select portals its listbox but keeps it in the dialog's React tree, so the Escape that closes an
- * open listbox bubbles on to the Modal or Drawer as well. Focus stays on the Select button while it is
- * open, and its aria-expanded has not re-rendered yet when the dialog sees the key.
- */
-export const isEscapeFromOpenListbox = (event: unknown): boolean => {
-  const target = (event as { target?: unknown } | null)?.target;
-  return target instanceof Element && !!target.closest('[aria-expanded="true"], [role="listbox"]');
-};
-
 /** The lake settings fields, driven by `useLakeSettingsForm`. */
 export function LakeSettingsForm({ form }: { form: LakeSettingsFormState }) {
   const { lake, fields, visibility, hasGate, draftHasGate, canShareToOrg } = form;

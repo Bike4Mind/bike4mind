@@ -18,6 +18,7 @@ export const envelope = <T extends z.ZodTypeAny>(result: T) => ({
     .string()
     .optional()
     .describe('With needs_confirmation: where the user approves the action. Show it to them; it is not yours to open.'),
+  note: z.string().optional().describe('Part of the call that is not covered by this answer, and how to finish it.'),
 });
 
 /** `limit` (default 20) and `cursor` for a paginated list; the matching output field is `next_cursor`. */

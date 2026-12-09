@@ -110,6 +110,7 @@ Keep any Compose override files in these commands. Wait for the model to appear 
 - [Configuration reference](./configuration.md)
 - [Updates and source builds](https://github.com/bike4mind/bike4mind/blob/main/SELF_HOST.md#updates-and-source-builds)
 - [Backup and restore](https://github.com/bike4mind/bike4mind/blob/main/SELF_HOST.md#backup-and-restore)
+- [Upgrading MongoDB](https://github.com/bike4mind/bike4mind/blob/main/SELF_HOST.md#upgrading-mongodb)
 - [Optional services](https://github.com/bike4mind/bike4mind/blob/main/SELF_HOST.md#optional-services)
 - [Troubleshooting](https://github.com/bike4mind/bike4mind/blob/main/SELF_HOST.md#troubleshooting)
 

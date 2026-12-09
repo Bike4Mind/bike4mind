@@ -9,7 +9,7 @@ DERIVED_DATA := $(CURDIR)/build/DerivedData
 # Generated sources are excluded from formatting so a regeneration diff is exactly the generator's output.
 SWIFT_SOURCES = $(shell find Bike4Mind Widgets CaptureUI ActivityIntents ShareExtension Tools/GenerateAppIcon.swift Packages -name '*.swift' -not -path '*/Generated/*' -not -path '*/.build/*')
 
-.PHONY: build device test format lint clean generate-client generate-tokens check-entitlements check-raw-colors
+.PHONY: build device test format lint clean generate-client generate-host-protocol generate-tokens check-entitlements check-raw-colors
 
 CLIENT_PKG := Packages/B4MClient
 GENERATOR_PKG := Tools/Generator
@@ -72,6 +72,17 @@ generate-client:
 	$(GENERATOR_PKG)/.build/debug/swift-openapi-generator generate build/openapi-open-enums.json \
 		--config $(CLIENT_PKG)/openapi-generator-config.yaml \
 		--output-directory $(CLIENT_PKG)/Sources/B4MClient/Generated
+
+# Regenerates the host protocol types (B4MKit HostProtocol/Generated) and their test fixtures from the desktop
+# app's checked-in protocol schema. `git diff` must stay empty after a run; after a protocol change, regenerate the
+# schema first (`pnpm --filter @bike4mind/desktop protocol:schema`), then this.
+HOST_PROTOCOL_DIR := scripts/host-protocol
+generate-host-protocol:
+	python3 -I ../../$(HOST_PROTOCOL_DIR)/generate.py swift \
+		--schema ../desktop/protocol/host-protocol.schema.json \
+		--out Packages/B4MKit/Sources/B4MKit/HostProtocol/Generated/HostProtocol.swift \
+		--fixtures ../../$(HOST_PROTOCOL_DIR)/fixtures.json \
+		--fixtures-out Packages/B4MKit/Tests/B4MKitTests/HostProtocol/Generated/HostProtocolFixtures.swift
 
 # Regenerates the design-token Swift (Packages/B4MKit/.../Theme/Generated) and the AccentColor sets from
 # packages/design-tokens. The design-tokens tests fail when the committed files drift from the tokens.

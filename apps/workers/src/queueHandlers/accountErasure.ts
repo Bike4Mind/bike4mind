@@ -29,9 +29,10 @@ export const dispatch = dispatchWithLogger(async (event, _context, logger) => {
     const { userId } = payload.data;
     logger.updateMetadata({ userId });
     const outcome = await completeAccountDeletion(userId, { logger, erasureRegistry });
-    if (!outcome.deleted && outcome.reason === 'busy') {
-      // A live purge or data export holds the account; SQS redelivers after the visibility timeout.
-      throw new Error(`Account erasure of user ${userId} deferred: the account is busy`);
+    if (!outcome.deleted && (outcome.reason === 'busy' || outcome.reason === 'awaiting_moderation')) {
+      // A live purge or export holds the account, or a file's moderation scan is still running;
+      // SQS redelivers after the visibility timeout, sooner than the daily sweep would retry it.
+      throw new Error(`Account erasure of user ${userId} deferred: ${outcome.reason}`);
     }
     if (outcome.deleted) {
       logger.info('Account erasure completed: account deleted');

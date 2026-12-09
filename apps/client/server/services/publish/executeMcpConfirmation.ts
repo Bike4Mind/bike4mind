@@ -223,7 +223,9 @@ async function replay(doc: McpConfirmation, logger: Logger): Promise<Record<stri
     }
     case 'republishStored': {
       const { artifact, content } = await loadArtifactForPublish(userId, String(params.artifactId));
-      const page = await republishStoredArtifact({ user, artifact, content, logger, credential });
+      // Older confirmations froze no page id; they refresh the newest page, as the original call did.
+      const target = typeof params.publicId === 'string' ? params.publicId : undefined;
+      const page = await republishStoredArtifact({ user, artifact, content, logger, credential, publicId: target });
       return { public_id: page.publicId };
     }
     case 'updateSettings':

@@ -1,5 +1,6 @@
 package com.bike4mind.app.ui
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.StartOffset
 import androidx.compose.animation.core.animateFloat
@@ -123,7 +124,10 @@ internal fun Turn(
     onRetry: () -> Unit = {},
     onRespond: (PendingAction, PendingActionDecision) -> Unit,
 ) {
-    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.m), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
+    Column(
+        modifier = Modifier.fillMaxWidth().animateContentSize().padding(horizontal = Spacing.m),
+        verticalArrangement = Arrangement.spacedBy(Spacing.s),
+    ) {
         turn.prompt?.let { prompt ->
             PromptBubble(prompt)
         }

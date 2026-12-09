@@ -26,7 +26,12 @@ import { fetchAndParseURL, ssrfSafeDownload } from '@bike4mind/fab-pipeline';
 import { getSettingsByNames } from '@bike4mind/utils';
 import type { Logger } from '@bike4mind/observability';
 import { isSpendFrozenError, RESEARCH_FEED_MAX_BYTES, researchFeedFingerprint } from '@bike4mind/common';
-import type { ResearchFeedCursor, ResearchRunTotals, SettleResearchRunInput } from '@bike4mind/common';
+import type {
+  IDataLakeResearchConfigDocument,
+  ResearchFeedCursor,
+  ResearchRunTotals,
+  SettleResearchRunInput,
+} from '@bike4mind/common';
 import { aiAccessDeniedMessage } from '@bike4mind/services/userService/accountState';
 import { spendFreezeSubjectForRequest } from '@bike4mind/server-utils/billing/spendFreezeSubject';
 import { lakeConfigAuditDb } from '@bike4mind/server-utils/dataLakes/lakeConfigAuditDb';
@@ -454,6 +459,47 @@ export async function runLakeResearch(
     }
     judgeProvider = models.find(m => m.id === model)?.backend;
 
+    // The trust rule is whoever last saved the config, so auto-admit acts only while that person can
+    // still manage the lake; otherwise results wait for review. Any save moves trust, including a
+    // schedule pause or resume that sends no site lists.
+    // The author's record and admin orgs are resolved once per run; grants stay live per admit.
+    const authorActors = new Map<string, Promise<dataLakeService.ManageActor | null>>();
+    const resolveAuthorActor = (authorId: string): Promise<dataLakeService.ManageActor | null> => {
+      let actor = authorActors.get(authorId);
+      if (!actor) {
+        actor = (async () => {
+          const author = await userRepository.findById(authorId);
+          if (!author || aiAccessDeniedMessage(author)) return null;
+          const administeredOrgIds = await organizationRepository.findIdsWithAdminRights(author.id);
+          return { userId: author.id, isAdmin: author.isAdmin === true, administeredOrgIds };
+        })().catch(error => {
+          // A transient lookup failure must not leave the rest of the run pending.
+          authorActors.delete(authorId);
+          throw error;
+        });
+        authorActors.set(authorId, actor);
+      }
+      return actor;
+    };
+    const configAuthorCanManage = async (
+      config: Pick<IDataLakeResearchConfigDocument, 'createdByUserId' | 'lastUpdatedByUserId'>,
+      grants: readonly dataLakeService.LakeGrant[],
+      owner: { user: { id: string; isAdmin?: boolean }; administeredOrgIds: string[] }
+    ): Promise<boolean> => {
+      // A platform admin's save makes that admin the author, so auto-admit then runs on the admin's trust.
+      const authorId = config.lastUpdatedByUserId || config.createdByUserId;
+      if (!authorId) return false;
+      const author =
+        authorId === owner.user.id
+          ? {
+              userId: owner.user.id,
+              isAdmin: owner.user.isAdmin === true,
+              administeredOrgIds: owner.administeredOrgIds,
+            }
+          : await resolveAuthorActor(authorId);
+      return author !== null && dataLakeService.canManageLake(lake, author, grants);
+    };
+
     // Re-resolved on every admit: ownership can transfer mid-run, and the rule must act as whoever
     // owns the lake now. The live config's off switch and site lists can only narrow admits mid-run;
     // enabling it, adding sites or adding item rules applies from the next run. Never throws: a failure leaves it pending.
@@ -467,7 +513,13 @@ export async function runLakeResearch(
         if (!ownerUser || aiAccessDeniedMessage(ownerUser)) return 'left_pending';
         const administeredOrgIds = await organizationRepository.findIdsWithAdminRights(ownerUser.id);
         const config = await dataLakeResearchConfigRepository.findByIdInLake(claimed.configId, lake.id);
-        const stopReason = !config ? 'config_missing' : config.autoAdmitTrusted !== true ? 'auto_admit_off' : null;
+        const stopReason = !config
+          ? 'config_missing'
+          : config.autoAdmitTrusted !== true
+            ? 'auto_admit_off'
+            : !(await configAuthorCanManage(config, grants, { user: ownerUser, administeredOrgIds }))
+              ? 'author_cannot_manage'
+              : null;
         if (!config || stopReason) {
           logger.info('[lakeResearch] auto-admit stopped by the live config', {
             runId,

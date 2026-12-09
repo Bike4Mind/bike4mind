@@ -2,7 +2,6 @@ import { z } from 'zod';
 import { createHash } from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import mongoose from 'mongoose';
-import type { ObjectId } from 'mongodb';
 import { ApiKey, McpServer, SlackDevWorkspace, User, SecretRotation } from '@bike4mind/database';
 import {
   apiKeySecretContext,
@@ -59,7 +58,9 @@ function reportFailures(failures: BackfillFailure[]): void {
  * decrypt it). Writes only the `mfa.totpSecret` path: a whole-`mfa` write would drop the backup codes.
  * Conditioned on the plaintext that was read, so a seed replaced since then is left alone.
  */
-export async function encryptLegacyTotpSecret(id: ObjectId, value: string): Promise<boolean> {
+// mongoose.Types.ObjectId, not the top-level `mongodb` package: User.collection runs on mongoose's
+// bundled driver, whose bson major can differ from the root mongodb dependency.
+export async function encryptLegacyTotpSecret(id: mongoose.Types.ObjectId, value: string): Promise<boolean> {
   const result = await User.collection.updateOne(
     { _id: id, 'mfa.totpSecret': value },
     { $set: { 'mfa.totpSecret': encryptAtRest(value) } }

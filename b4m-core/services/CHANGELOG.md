@@ -1,5 +1,49 @@
 # @bike4mind/services
 
+## 33.3.0
+
+### Minor Changes
+
+- [#9839](https://github.com/Bike4Mind/bike4mind/pull/9839) [`0b7cfcd`](https://github.com/Bike4Mind/bike4mind/commit/0b7cfcd69aeadc95553c14a14eea142cd6a6e8b7) Thanks [@vinchi777](https://github.com/vinchi777)! - one-click AI actions on production shots and audio
+
+### Patch Changes
+
+- [#8938](https://github.com/Bike4Mind/bike4mind/pull/8938) [`4daa5b6`](https://github.com/Bike4Mind/bike4mind/commit/4daa5b6cac52522a7877100fdf2ac25400a5c824) Thanks [@vinchi777](https://github.com/vinchi777)! - gate research auto-admit and prefix-arm joins on current manage rights
+
+- Updated dependencies [[`7874a0d`](https://github.com/Bike4Mind/bike4mind/commit/7874a0d0444b267602c8cf68c4a197fa8215c282), [`0b7cfcd`](https://github.com/Bike4Mind/bike4mind/commit/0b7cfcd69aeadc95553c14a14eea142cd6a6e8b7)]:
+  - @bike4mind/common@34.2.0
+  - @bike4mind/agents@1.9.5
+  - @bike4mind/auth@1.5.14
+  - @bike4mind/db-core@1.1.2
+  - @bike4mind/fab-pipeline@4.0.4
+  - @bike4mind/llm-adapters@2.14.1
+  - @bike4mind/mcp@2.3.4
+  - @bike4mind/utils@13.3.3
+
+## 33.2.0
+
+### Minor Changes
+
+- [#8874](https://github.com/Bike4Mind/bike4mind/pull/8874) [`a926b54`](https://github.com/Bike4Mind/bike4mind/commit/a926b54bf38ce083d18e224c10b57c7cb0003504) Thanks [@jjmarfa](https://github.com/jjmarfa)! - hosted MCP server for Live Artifacts and Bike4Mind context
+
+- [#9610](https://github.com/Bike4Mind/bike4mind/pull/9610) [`035820d`](https://github.com/Bike4Mind/bike4mind/commit/035820d7ba5536ebe1f5cdd9fab0c149666e80c2) Thanks [@angelolao](https://github.com/angelolao)! - meter activity insights with protected report replay
+
+- [#9835](https://github.com/Bike4Mind/bike4mind/pull/9835) [`af04a73`](https://github.com/Bike4Mind/bike4mind/commit/af04a7380dd34c7b19983c8965e57603d262e211) Thanks [@vinchi777](https://github.com/vinchi777)! - list Direct steps with per-step toggles and a credit estimate
+
+### Patch Changes
+
+- [#9862](https://github.com/Bike4Mind/bike4mind/pull/9862) [`ffe227f`](https://github.com/Bike4Mind/bike4mind/commit/ffe227f0b7182ddd92942c59c557a3dad36238d5) Thanks [@onoya](https://github.com/onoya)! - move cutouts off retired gpt-image-1.5 and keep OpenAI error details
+
+- Updated dependencies [[`035820d`](https://github.com/Bike4Mind/bike4mind/commit/035820d7ba5536ebe1f5cdd9fab0c149666e80c2), [`a926b54`](https://github.com/Bike4Mind/bike4mind/commit/a926b54bf38ce083d18e224c10b57c7cb0003504), [`035820d`](https://github.com/Bike4Mind/bike4mind/commit/035820d7ba5536ebe1f5cdd9fab0c149666e80c2), [`af04a73`](https://github.com/Bike4Mind/bike4mind/commit/af04a7380dd34c7b19983c8965e57603d262e211), [`ffe227f`](https://github.com/Bike4Mind/bike4mind/commit/ffe227f0b7182ddd92942c59c557a3dad36238d5)]:
+  - @bike4mind/llm-adapters@2.14.0
+  - @bike4mind/common@34.1.0
+  - @bike4mind/utils@13.3.2
+  - @bike4mind/agents@1.9.4
+  - @bike4mind/auth@1.5.13
+  - @bike4mind/db-core@1.1.1
+  - @bike4mind/fab-pipeline@4.0.3
+  - @bike4mind/mcp@2.3.3
+
 ## 33.1.0
 
 ### Minor Changes

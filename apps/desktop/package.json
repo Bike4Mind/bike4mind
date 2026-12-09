@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/desktop",
-  "version": "0.2.13",
+  "version": "0.2.15",
   "private": true,
   "description": "Bike4Mind Electron desktop client",
   "author": "Bike4Mind",
@@ -25,6 +25,7 @@
     "typecheck": "tsgo --noEmit -p tsconfig.node.json && tsgo --noEmit -p tsconfig.web.json",
     "test": "node --test scripts/test_package_local.cjs scripts/test_dev_version.cjs scripts/test_controlled_cost_evaluation.cjs scripts/test_host_artifact.cjs scripts/test_node_runtime.cjs && vitest run",
     "test:repo": "REPO_TEST_LANE=repo vitest run",
+    "test:electron-crypto": "node scripts/test-electron-crypto.mjs",
     "test:watch": "vitest",
     "check:curated": "vitest run --config vitest.curated.config.ts",
     "lint": "eslint .",

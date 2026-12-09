@@ -4,13 +4,14 @@ The Bike4Mind MCP tool framework, shared by the stdio server (`b4m mcp serve`) a
 I/O of its own: everything transport-specific arrives through the `ToolContext`.
 
 ```ts
-import { registerBike4MindTools, createStdioTransport, parseToolsets } from '@bike4mind/mcp-server';
+import { registerBike4MindTools, createFetchBlobs, createStdioTransport, parseToolsets } from '@bike4mind/mcp-server';
 
 registerBike4MindTools(server, {
   transport: createStdioTransport({ baseUrl, apiKey }),
+  blobs: createFetchBlobs({ baseUrl, allowedOrigins: [storageOrigin] }), // signed-URL GET/PUT, host-checked
   kind: 'stdio', // or 'http'
   scopes: 'all', // the key's scopes, or 'all' when unknown / keyless
-  exposureCeiling: 'private',
+  exposureCeiling: keyExposureCeiling, // omit when absent or unknown; publish services enforce the key's policy
   credentialExpiresAt: null, // ISO 8601, null = never expires; omit when unknown
   toolsets: parseToolsets(process.env.TOOLSETS), // `?toolsets=` / `--toolsets`
   waitBudgetSeconds: 900,
@@ -57,3 +58,28 @@ scopes an MCP key gets only when its minter opts in. On either transport, a `sen
 notebook the key's owner owns, and runs without web, research, blog, delegation, auto-offered or user-connected
 tools, and without the media-generation tools unless the key also holds `ai:generate` (the MCP-key guard in
 `apps/client/pages/api/chat.ts`).
+
+## Prompts and resources
+
+`registerBike4MindPrompts(server, ctx, { upstream })` claims `prompts/list` and `prompts/get`. Upstream prompts (the
+CLI's Briefcase prompts) are listed first, then the package's own, deduped by name. `registerBike4MindResources(server,
+ctx)` serves static docs. Both list only what `ctx`'s toolsets and scopes can use, and both must run before
+`server.connect()`.
+
+| Name                       | Kind                                                 | Listed when                        |
+| -------------------------- | ---------------------------------------------------- | ---------------------------------- |
+| `publish-live-artifact`    | prompt                                               | `publish_live_artifact` is visible |
+| `b4m://docs/publish-rules` | resource (text/markdown, `src/docs/publishRules.ts`) | `publish_live_artifact` is visible |
+
+## Live Artifacts
+
+The `live_artifacts` toolset (scope `artifacts:publish`) publishes and manages pages over the published-pages API:
+`publish_live_artifact`, `stage_live_artifact_upload`, `update_live_artifact`, `manage_live_artifact_share_link` and
+`unpublish_live_artifact`.
+
+- Bytes move through `ctx.blobs`, never the transport. Every signed URL is host-checked (`assertBlobHost`) against
+  `baseUrl`'s origin and the storage origins the host supplies, before it is used or handed out.
+- A republish resends only what changed: every current file not sent goes in `keep[]` with its SHA-256, and
+  `base_sha256_index` pins the version, so a concurrent change answers 409.
+- Tools never decide exposure. A route's 202 `needs_confirmation` becomes a `confirmation:<id>` job with its
+  `confirm_url`; `wait_for_job` reports the outcome.

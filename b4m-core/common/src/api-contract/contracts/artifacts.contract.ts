@@ -2,6 +2,7 @@ import { defineEndpoint } from '../defineEndpoint';
 import { ApiKeyScope } from '../../types/entities/UserApiKeyTypes';
 import {
   ArtifactIdParamSchema,
+  RepublishArtifactQuerySchema,
   ArtifactResourceSchema,
   ArtifactVersionParamSchema,
   ArtifactVersionSchema,
@@ -504,11 +505,13 @@ export const republishArtifactContract = defineEndpoint({
   summary: 'Republish an artifact',
   description:
     "Replaces the page's content with the artifact's current version. The address, visibility and access " +
-    'gate stay as they are, and earlier versions of the page are kept.',
+    'gate stay as they are, and earlier versions of the page are kept. An artifact can have more than one page: ' +
+    'pass `public_id` to refresh that one, or omit it to refresh your newest page for the artifact.',
   tags: ['Artifacts'],
   auth: 'apiKeyOrJwt',
   scopes: [ApiKeyScope.ARTIFACTS_PUBLISH],
   pathParams: ArtifactIdParamSchema,
+  queryParams: RepublishArtifactQuerySchema,
   emitsRateLimitHeaders: true,
   responses: {
     200: { description: 'The refreshed page.', schema: PublishedArtifactResourceSchema, example: PUBLISHED_EXAMPLE },
@@ -519,7 +522,9 @@ export const republishArtifactContract = defineEndpoint({
       schema: ApiErrorSchema,
     },
     404: {
-      description: `${NOT_YOURS_TO_PUBLISH} Also returned when the artifact has no published page to refresh.`,
+      description:
+        `${NOT_YOURS_TO_PUBLISH} Also returned when the artifact has no published page to refresh, or ` +
+        '`public_id` is not one of your pages for this artifact.',
       schema: ApiErrorSchema,
     },
   },

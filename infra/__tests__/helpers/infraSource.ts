@@ -5,12 +5,15 @@
  */
 
 /**
- * Drops comments while leaving string literals intact, in one pass so an apostrophe in prose
- * ("it is") reads as comment text rather than opening a string. None of the scanned infra files
- * (infra/mcp.ts, infra/cron.ts) contains a regex literal, which is the one construct this cannot
- * tell from a division operator; the scanner's own behaviour is pinned in contentHashCoverage.test.ts.
+ * Drops comments while leaving string and regex literals intact, in one pass so an apostrophe in
+ * prose ("it is") reads as comment text rather than opening a string, and a quote inside a regex
+ * (infra/routerFunctionCode.ts) does not flip string parity. A `/` opens a regex only after an
+ * operator, an opening bracket or a keyword, never after an operand or a postfix `++`/`--`, which
+ * is how it tells one from division. `keepLines` keeps a block comment's newlines so line numbers
+ * still match the original source. Comment and URL cases are pinned in contentHashCoverage.test.ts,
+ * regex, division and `keepLines` cases in wildcardIamAction.test.ts.
  */
-export function stripComments(source: string): string {
+export function stripComments(source: string, { keepLines = false } = {}): string {
   let out = '';
   let i = 0;
   while (i < source.length) {
@@ -21,8 +24,18 @@ export function stripComments(source: string): string {
     }
     if (two === '/*') {
       const end = source.indexOf('*/', i + 2);
-      i = end === -1 ? source.length : end + 2;
+      const next = end === -1 ? source.length : end + 2;
+      if (keepLines) out += source.slice(i, next).replace(/[^\n]/g, '');
+      i = next;
       continue;
+    }
+    if (source[i] === '/' && regexMayStart(out)) {
+      const end = regexEnd(source, i);
+      if (end !== -1) {
+        out += source.slice(i, end);
+        i = end;
+        continue;
+      }
     }
     const quote = source[i];
     if (quote === '"' || quote === "'" || quote === '`') {
@@ -41,6 +54,32 @@ export function stripComments(source: string): string {
     out += source[i++];
   }
   return out;
+}
+
+const REGEX_AFTER_KEYWORD = /(?:^|[^\w$])(?:return|typeof|case|in|of|delete|void|throw|new|else|do|yield|await)$/;
+
+function regexMayStart(before: string): boolean {
+  const prior = before.slice(-256).trimEnd();
+  if (/(?:\+\+|--)$/.test(prior)) return false;
+  return prior === '' || /[(,=:[!&|?{};+\-*%<>~^]$/.test(prior) || REGEX_AFTER_KEYWORD.test(prior);
+}
+
+/** Index just past the regex literal opening at `start` (flags included), or -1 if none closes on its line. */
+function regexEnd(source: string, start: number): number {
+  let inClass = false;
+  for (let i = start + 1; i < source.length; i++) {
+    const c = source[i];
+    if (c === '\n') return -1;
+    if (c === '\\') i++;
+    else if (c === '[') inClass = true;
+    else if (c === ']') inClass = false;
+    else if (c === '/' && !inClass) {
+      let j = i + 1;
+      while (/[a-z]/i.test(source[j] ?? '')) j++;
+      return j;
+    }
+  }
+  return -1;
 }
 
 /**
@@ -62,7 +101,7 @@ export function soleMatch(source: string, anchor: RegExp, what: string): RegExpE
 
 /**
  * Slice from the first `open` at or after `startIndex` through its matching close. Runs on
- * comment-stripped source; no path literal in infra/mcp.ts or infra/cron.ts contains a bracket or brace.
+ * comment-stripped source and does not skip string literals, so a bracket inside one miscounts.
  */
 export function balanced(source: string, startIndex: number, open: string, close: string): string {
   const start = source.indexOf(open, startIndex);
