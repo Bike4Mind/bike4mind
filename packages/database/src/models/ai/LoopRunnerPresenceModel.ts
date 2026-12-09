@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Model, Schema, model } from 'mongoose';
 import { ILoopRunnerPresence, ILoopRunnerPresenceRepository } from '@bike4mind/common';
 
