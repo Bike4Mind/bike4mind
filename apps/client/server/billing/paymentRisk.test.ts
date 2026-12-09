@@ -347,6 +347,14 @@ describe('screenPaymentOutcome', () => {
     expect(mocks.recordShadowDetection).toHaveBeenCalledTimes(1);
   });
 
+  it('still records when the internal-account lookup fails', async () => {
+    mocks.findInternalIds.mockRejectedValue(new Error('mongo down'));
+
+    await screenPaymentOutcome(input, logger, now);
+
+    expect(mocks.recordShadowDetection).toHaveBeenCalledTimes(1);
+  });
+
   it('still records when the card history is too large to list', async () => {
     mocks.listAccountsForCard.mockResolvedValue(null);
     mocks.findInternalIds.mockResolvedValue(new Set(['u1']));

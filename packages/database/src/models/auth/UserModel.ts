@@ -913,7 +913,7 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
     if (validIds.length === 0) return [];
     const rows = await this.model
       .find({ _id: { $in: convertIds(validIds) } })
-      .select('email isAdmin isSystem isSynthetic isInternal serviceAccountOrganizationId')
+      .select('email isAdmin isSystem isSynthetic isInternal emailVerified serviceAccountOrganizationId')
       .lean();
     return rows.map(row => ({ ...row, id: String(row._id) }));
   }

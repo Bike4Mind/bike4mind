@@ -34,7 +34,9 @@ export async function sweepCompletionSequences({
 }) {
   const scan = await load(now);
   const result = userService.findCompletionSequences(scan.events);
-  const internalIds = await findInternalIds([...new Set(result.patterns.flatMap(pattern => pattern.userIds))]);
+  const internalIds = await findInternalIds([...new Set(result.patterns.flatMap(pattern => pattern.userIds))]).catch(
+    () => new Set<string>()
+  );
   const recorded = { created: 0, updated: 0, unchanged: 0 };
   let failed = 0;
   let skippedInternal = 0;

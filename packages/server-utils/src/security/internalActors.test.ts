@@ -10,9 +10,29 @@ describe('isInternalActor', () => {
     ['a test account', { isSynthetic: true }],
     ['an Internal-flagged account', { isInternal: true }],
     ['an org service account', { serviceAccountOrganizationId: 'org1' }],
-    ['a staff-domain email', { email: 'Dev@Staff.Example' }],
+    ['a staff-domain email', { email: 'Dev@Staff.Example', emailVerified: true }],
   ])('treats %s as internal', (_label, account) => {
     expect(isInternalActor(account, domains)).toBe(true);
+  });
+
+  it('treats an unverified staff-domain email as external', () => {
+    expect(isInternalActor({ email: 'dev@staff.example', emailVerified: false }, domains)).toBe(false);
+    expect(isInternalActor({ email: 'dev@staff.example' }, domains)).toBe(false);
+  });
+
+  it('keeps a flagged account internal whether or not its email is verified', () => {
+    expect(isInternalActor({ isAdmin: true, emailVerified: false }, domains)).toBe(true);
+    expect(isInternalActor({ isAdmin: true }, domains)).toBe(true);
+  });
+
+  it('treats an unverified staff-domain email as external', () => {
+    expect(isInternalActor({ email: 'dev@staff.example', emailVerified: false }, domains)).toBe(false);
+    expect(isInternalActor({ email: 'dev@staff.example' }, domains)).toBe(false);
+  });
+
+  it('keeps a flagged account internal whether or not its email is verified', () => {
+    expect(isInternalActor({ isAdmin: true, emailVerified: false }, domains)).toBe(true);
+    expect(isInternalActor({ isAdmin: true }, domains)).toBe(true);
   });
 
   it('treats an ordinary customer as external', () => {

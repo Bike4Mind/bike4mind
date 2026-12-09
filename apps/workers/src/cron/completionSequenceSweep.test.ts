@@ -67,6 +67,17 @@ describe('completion sequence sweep', () => {
     expect(result).toMatchObject({ skippedInternal: 0, recorded: { created: 1 } });
   });
 
+  it('still records the pattern when the internal-account lookup fails', async () => {
+    const result = await sweepCompletionSequences({
+      now,
+      findInternalIds: async () => {
+        throw new Error('mongo down');
+      },
+    });
+    expect(mocks.record).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({ skippedInternal: 0, recorded: { created: 1 } });
+  });
+
   it('preserves incomplete coverage without inventing an abuse verdict', async () => {
     mocks.load.mockResolvedValue({ events, rowsScanned: 6, accountsScanned: 3, truncated: true });
     expect(await sweepCompletionSequences({ now })).toMatchObject({ scanTruncated: true });

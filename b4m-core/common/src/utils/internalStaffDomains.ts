@@ -94,11 +94,12 @@ export type InternalActorFields = {
   isSystem?: boolean | null;
   isSynthetic?: boolean | null;
   isInternal?: boolean | null;
+  emailVerified?: boolean | null;
   serviceAccountOrganizationId?: string | null;
 };
 
 /**
- * True when the account is the team's own rather than a customer: staff (admin or a staff-domain email),
+ * True when the account is the team's own rather than a customer: staff (admin or a verified staff-domain email),
  * an account flagged Internal for analytics, a test account, or any system or org service account.
  * Abuse detectors use this to leave out patterns made up only of such accounts; keep it the one place
  * that decides, so a new detector does not repeat the miss.
@@ -106,5 +107,5 @@ export type InternalActorFields = {
 export function isInternalActor(account: InternalActorFields, staffDomains: readonly string[]): boolean {
   if (INTERNAL_ACCOUNT_FLAGS.some(flag => account[flag] === true)) return true;
   if (account.isInternal === true || !!account.serviceAccountOrganizationId) return true;
-  return isInternalIdentity({ email: account.email }, staffDomains);
+  return account.emailVerified === true && isInternalIdentity({ email: account.email }, staffDomains);
 }
