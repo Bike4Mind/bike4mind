@@ -174,8 +174,7 @@ describe('ChatService permission rules', () => {
     expect(execute).not.toHaveBeenCalled();
   });
 
-  // The auto case was removed: an assembled settings write is just an unfollowable command now, which auto runs
-  // unasked unless the judge rates it high (covered in ChatService.approvalJudge.test.ts).
+  // A settings write the shell assembles at run time is held before it executes, and the file is left as it was.
   it.each(['full'] as const)('holds an assembled protected-settings write in %s', async mode => {
     await mkdir(join(root, '.claude'), { recursive: true });
     const settings = join(root, '.claude/settings.json');

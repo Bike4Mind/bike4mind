@@ -63,10 +63,8 @@ const isJudgeRequest = (body: Wire): boolean => body.messages?.[0]?.content === 
 const isTurnRequest = (body: Wire): boolean => body.model === 'test-model';
 
 /**
- * The approval judge at the gate (permissions/approvalJudge.ts). Approve for me runs everything but
- * a short critical list (permissions/criticalAsks.ts), so the judge's only veto is a high risk rating.
- * In shadow it rates the calls that reach its step and only logs the verdict: what the user sees is
- * the same as with the judge off.
+ * The approval gate in Approve for me, Ask and Full access against every judge setting: the judge is
+ * never requested, a call the floor, a rule or a sandbox escape holds asks, and any other call runs.
  */
 /** Only what a navigation touches; the tests here are about the approval, not the page. */
 const PAGE_URL = 'http://localhost:3080/app';
@@ -326,6 +324,28 @@ describe('ChatService approval judge', () => {
       await awaitCall('c1', 'awaiting-approval');
       await answer('deny');
       expect(bashExecute.run).not.toHaveBeenCalled();
+    });
+
+    itNoJudge('asks again for the same run outside the sandbox after an "Allow in this chat" answer', async () => {
+      shellSandbox = true;
+      await runTool('auto', 'bash_execute', { command: 'wc -l notes.txt', cwd: root, unsandboxed: true });
+      const first = await awaitCall('c1', 'awaiting-approval');
+      approvals.resolve(first.approvalId!, { decision: 'always' });
+      await vi.waitUntil(() => turns.length > 1, { timeout: 5000, interval: 5 });
+      turns[1].write(
+        frame({
+          type: 'tool_use',
+          tools: [
+            {
+              id: 'c2',
+              name: 'bash_execute',
+              arguments: JSON.stringify({ command: 'wc -l notes.txt', cwd: root, unsandboxed: true }),
+            },
+          ],
+        })
+      );
+      turns[1].write(frame('[DONE]'));
+      await awaitCall('c2', 'awaiting-approval');
     });
 
     itNoJudge('asks again for the same run outside the sandbox after the user allowed it once', async () => {
