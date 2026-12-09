@@ -15,8 +15,10 @@ import ModalDialog from '@mui/joy/ModalDialog';
 import Option from '@mui/joy/Option';
 import Select from '@mui/joy/Select';
 import Stack from '@mui/joy/Stack';
+import Textarea from '@mui/joy/Textarea';
 import Typography from '@mui/joy/Typography';
 import {
+  STUDIO_COMPOSITION_LIMITS,
   STUDIO_COMPOSITION_TEMPLATE_DEFINITIONS,
   STUDIO_COMPOSITION_TEMPLATES,
   type GenerationJobState,
@@ -42,6 +44,9 @@ import {
   type ProductionsError,
 } from './useProductions';
 import { useRenderJobs } from './useRenderJobs';
+import { BrandKitPanel } from './BrandKitPanel';
+import { BriefPanel } from './BriefPanel';
+import { initialShortFilmBrief, ShortFilmBriefFields, shortFilmCreateFields } from './ShortFilmBriefFields';
 import { ProductionWorkspace } from './ProductionWorkspace';
 
 const STATE_LABEL: Record<GenerationJobState, string> = {
@@ -76,9 +81,6 @@ const toSummary = ({ id, title, template, updatedAt }: ProductionSummary): Produ
   template,
   updatedAt,
 });
-
-// A short film needs a premise and output sizes up front, which only web Studio's form asks for.
-const CREATE_TEMPLATES = STUDIO_COMPOSITION_TEMPLATES.filter(template => template !== 'short_film');
 
 function CenteredState({
   title,
@@ -307,16 +309,27 @@ function CreateProductionForm({
 }) {
   const [title, setTitle] = useState('');
   const [template, setTemplate] = useState<StudioCompositionTemplate>('ad_campaign');
+  const [brief, setBrief] = useState('');
+  const [shortFilm, setShortFilm] = useState(initialShortFilmBrief);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const isShortFilm = template === 'short_film';
+  const canCreate = Boolean(title.trim()) && (!isShortFilm || shortFilm.aspects.length > 0);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     const trimmed = title.trim();
-    if (!trimmed || creating) return;
+    if (!canCreate || creating) return;
     setCreating(true);
     setError(null);
-    const result = await call(() => api.create({ title: trimmed, template }));
+    const summary = brief.trim();
+    const result = await call(() =>
+      api.create({
+        title: trimmed,
+        template,
+        ...(isShortFilm ? shortFilmCreateFields(shortFilm) : summary ? { brief: { summary } } : {}),
+      })
+    );
     setCreating(false);
     if (result.ok) onCreated(result.value);
     else setError(result.error.message);
@@ -350,7 +363,7 @@ function CreateProductionForm({
           sx={{ minWidth: 180 }}
           data-testid="studio-productions-create-template-select"
         >
-          {CREATE_TEMPLATES.map(option => (
+          {STUDIO_COMPOSITION_TEMPLATES.map(option => (
             <Option key={option} value={option}>
               {templateLabel(option)}
             </Option>
@@ -360,6 +373,26 @@ function CreateProductionForm({
       <Typography level="body-xs" sx={{ color: studioColor('text-muted') }}>
         {STUDIO_COMPOSITION_TEMPLATE_DEFINITIONS[template].description}
       </Typography>
+      {isShortFilm ? (
+        <ShortFilmBriefFields value={shortFilm} disabled={creating} onChange={setShortFilm} />
+      ) : (
+        <Textarea
+          size="sm"
+          minRows={2}
+          maxRows={6}
+          value={brief}
+          disabled={creating}
+          placeholder="Brief (optional): what is it about, who is it for?"
+          onChange={event => setBrief(event.target.value)}
+          slotProps={{
+            textarea: {
+              maxLength: STUDIO_COMPOSITION_LIMITS.briefSummaryMaxLength,
+              'aria-label': 'Brief',
+              'data-testid': 'studio-productions-create-brief-input',
+            },
+          }}
+        />
+      )}
       {error && (
         <Typography level="body-sm" sx={{ color: studioColor('danger') }} data-testid="studio-productions-create-error">
           {error}
@@ -380,7 +413,7 @@ function CreateProductionForm({
           type="submit"
           size="sm"
           loading={creating}
-          disabled={!title.trim()}
+          disabled={!canCreate}
           sx={{ bgcolor: studioColor('accent'), '&:hover': { bgcolor: studioColor('accent-hover') } }}
           data-testid="studio-productions-create-submit-btn"
         >
@@ -843,6 +876,11 @@ function ProductionEditor({
     if (next) onSaved(toSummary(next));
   };
 
+  const plannedSave = (next: ProductionDetail) => {
+    production.applySaved(next);
+    saved(next);
+  };
+
   const header = (
     <Stack direction="row" alignItems="center" spacing={1}>
       <IconButton
@@ -914,6 +952,17 @@ function ProductionEditor({
         onDirtyChange={setEditsUnsaved}
         onCopyCreated={onCopyCreated}
       />
+      <Box
+        sx={{
+          display: 'grid',
+          gap: 2,
+          gridTemplateColumns: { xs: '1fr', md: 'minmax(0, 1fr) minmax(0, 1fr)' },
+          alignItems: 'start',
+        }}
+      >
+        <BriefPanel api={api} detail={detail} onSaved={plannedSave} />
+        <BrandKitPanel api={api} detail={detail} onSaved={plannedSave} />
+      </Box>
       <ExportPanel api={api} detail={detail} disabled={production.saving || editsUnsaved} />
     </Stack>
   );
@@ -921,7 +970,7 @@ function ProductionEditor({
 
 /**
  * The Studio place's Productions tab: the account's productions, then one opened to edit its shots
- * and timeline and export it. Mirrors web Studio's list-then-editor flow.
+ * and timeline, plan its brief and brand kit, and export it. Mirrors web Studio's list-then-editor flow.
  */
 export function StudioProductions({ api = window.b4m.productions }: { api?: ProductionsApi & ProductionsEditingApi }) {
   const auth = useAuthState();

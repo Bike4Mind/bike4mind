@@ -79,16 +79,18 @@ describe('statusTick cron', () => {
     expect(web).not.toMatch(/\.\.\.statusProbeAccess\.permissions/);
   });
 
-  it('grants the probes only reads, each scoped to its one resource', () => {
+  it('grants the probes only reads, each scoped as narrowly as IAM allows', () => {
     const grants = PROBE_ACCESS.slice(PROBE_ACCESS.indexOf('permissions: ['));
-    expect(grants.match(/actions:/g)).toHaveLength(3);
+    expect(grants.match(/actions:/g)).toHaveLength(4);
     expect(grants).toMatch(/actions:\s*\['s3:ListBucket'\],\s*resources:\s*\[appFilesBucket\.arn\]/);
     expect(grants).toMatch(/variable:\s*'s3:prefix',\s*values:\s*\[FILES_PROBE_PREFIX\]/);
     expect(grants).toMatch(/actions:\s*\['sqs:GetQueueAttributes'\],\s*resources:\s*\[agentContinuationQueue\.arn\]/);
     expect(grants).toMatch(
       /actions:\s*\['cloudwatch:DescribeAlarms'\],\s*resources:\s*alarms\.map\(alarm => alarm\.arn\)/
     );
-    expect(PROBE_ACCESS).not.toMatch(/'\*'|s3:GetObject|s3:Put|s3:Delete|sqs:(Send|Receive|Delete)/);
+    expect(grants).toMatch(/actions:\s*\['bedrock:ListFoundationModels'\],\s*resources:\s*\['\*'\]/);
+    expect(PROBE_ACCESS.split("'*'").length - 1).toBe(1);
+    expect(PROBE_ACCESS).not.toMatch(/bedrock:(\*|Invoke)|s3:GetObject|s3:Put|s3:Delete|sqs:(Send|Receive|Delete)/);
   });
 
   it('hands the tick the docs address and both site markers, empty when unset', () => {

@@ -37,6 +37,7 @@ export function makeContext(overrides: Partial<ProbeContext> = {}): ProbeContext
     realtimeAlarms: null,
     sites: { website: null, docs: null },
     oidcDiscoveryUrl: null,
+    providerKeys: null,
     ...overrides,
   };
 }

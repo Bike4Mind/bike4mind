@@ -1,7 +1,13 @@
 import { z } from 'zod';
 import {
   STUDIO_COMPOSITION_TEMPLATES,
+  STUDIO_OUTPUT_ASPECT_RATIOS,
+  STUDIO_SHORT_FILM_LENGTHS_MS,
+  StudioBrandKitSchema,
+  StudioCompositionBriefSchema,
   type GenerationJobState,
+  type StudioBrandKit,
+  type StudioCompositionBrief,
   type StudioCompositionTemplate,
   type StudioOutputAspectRatio,
 } from '@bike4mind/common';
@@ -40,8 +46,29 @@ export type ProductionsListRequest = z.infer<typeof productionsListRequestSchema
 export const productionRefSchema = z.object({ id: productionIdSchema }).strict();
 export type ProductionRef = z.infer<typeof productionRefSchema>;
 
+/** A short film's chosen length and output sizes; main builds its starting timeline from them. */
+export const productionSizingSchema = z
+  .object({
+    durationMs: z
+      .number()
+      .int()
+      .refine(ms => (STUDIO_SHORT_FILM_LENGTHS_MS as readonly number[]).includes(ms)),
+    aspects: z
+      .array(z.enum(STUDIO_OUTPUT_ASPECT_RATIOS))
+      .min(1)
+      .max(STUDIO_OUTPUT_ASPECT_RATIOS.length)
+      .refine(aspects => new Set(aspects).size === aspects.length),
+  })
+  .strict();
+export type ProductionSizing = z.infer<typeof productionSizingSchema>;
+
 export const productionCreateSchema = z
-  .object({ title: z.string().trim().min(1).max(200), template: z.enum(STUDIO_COMPOSITION_TEMPLATES) })
+  .object({
+    title: z.string().trim().min(1).max(200),
+    template: z.enum(STUDIO_COMPOSITION_TEMPLATES),
+    brief: StudioCompositionBriefSchema.optional(),
+    sizing: productionSizingSchema.optional(),
+  })
   .strict();
 export type ProductionCreate = z.infer<typeof productionCreateSchema>;
 
@@ -110,6 +137,8 @@ export interface ProductionDetail extends ProductionSummary {
   videoTracks: ProductionVideoTrack[];
   /** Voice, music, sfx and caption clips, which this tab shows only as a count. */
   otherClipCount: number;
+  brief: StudioCompositionBrief;
+  brandKit: StudioBrandKit;
 }
 
 export interface ProductionRenderJob {
@@ -144,7 +173,7 @@ export type ProductionsErrorKind = 'signed-out' | 'not-enabled' | 'not-found' | 
 export type ProductionsResult<T> =
   { ok: true; value: T } | { ok: false; error: { kind: ProductionsErrorKind; message: string } };
 
-export interface ProductionsApi {
+export interface ProductionsApi extends ProductionsPlanningApi {
   list(request: ProductionsListRequest): Promise<ProductionsResult<ProductionsPage>>;
   get(ref: ProductionRef): Promise<ProductionsResult<ProductionDetail>>;
   /** Starts a production from the template's defaults. */
@@ -168,6 +197,41 @@ export const RENDER_IN_FLIGHT_STATES: readonly GenerationJobState[] = ['pending'
 
 export const isRenderInFlight = (job: Pick<ProductionRenderJob, 'state'>): boolean =>
   RENDER_IN_FLIGHT_STATES.includes(job.state);
+
+// Brief, brand kit and the Library image picker.
+
+export const productionBriefUpdateSchema = z
+  .object({ id: productionIdSchema, brief: StudioCompositionBriefSchema })
+  .strict();
+export type ProductionBriefUpdate = z.infer<typeof productionBriefUpdateSchema>;
+
+export const productionBrandKitUpdateSchema = z
+  .object({ id: productionIdSchema, brandKit: StudioBrandKitSchema })
+  .strict();
+export type ProductionBrandKitUpdate = z.infer<typeof productionBrandKitUpdateSchema>;
+
+export const productionLibraryImagesRequestSchema = z
+  .object({ query: z.string().trim().min(1).max(200).optional() })
+  .strict();
+export type ProductionLibraryImagesRequest = z.infer<typeof productionLibraryImagesRequestSchema>;
+
+export interface ProductionLibraryImage {
+  id: string;
+  fileName: string;
+  /** ISO 8601. */
+  createdAt: string;
+}
+
+export interface ProductionsPlanningApi {
+  /** Saves the whole brief (PATCH replaces it). */
+  updateBrief(request: ProductionBriefUpdate): Promise<ProductionsResult<ProductionDetail>>;
+  /** Saves the whole brand kit (PATCH replaces it). */
+  updateBrandKit(request: ProductionBrandKitUpdate): Promise<ProductionsResult<ProductionDetail>>;
+  /** The account's Library images, best matches first when `query` is set. */
+  libraryImages(request: ProductionLibraryImagesRequest): Promise<ProductionsResult<ProductionLibraryImage[]>>;
+  /** A Library image's local copy, or null while it is not downloadable. Cached for the app run. */
+  image(ref: ProductionFileRef): Promise<ProductionsResult<ProductionMedia | null>>;
+}
 
 /* --- Shots board and timeline editing --- */
 

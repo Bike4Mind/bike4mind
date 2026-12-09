@@ -8,6 +8,9 @@ import {
   productionRenderRequestSchema,
   productionReorderSchema,
   productionsListRequestSchema,
+  productionBrandKitUpdateSchema,
+  productionBriefUpdateSchema,
+  productionLibraryImagesRequestSchema,
 } from '@shared/productions';
 import {
   productionActionRequestSchema,
@@ -85,6 +88,18 @@ export function registerProductions(deps: {
   );
   ipc.handle(IPC_CHANNELS.productionsMedia, (_event, raw: unknown) =>
     service.media(productionFileRefSchema.parse(raw))
+  );
+  ipc.handle(IPC_CHANNELS.productionsUpdateBrief, (_event, raw: unknown) =>
+    service.updateBrief(productionBriefUpdateSchema.parse(raw))
+  );
+  ipc.handle(IPC_CHANNELS.productionsUpdateBrandKit, (_event, raw: unknown) =>
+    service.updateBrandKit(productionBrandKitUpdateSchema.parse(raw))
+  );
+  ipc.handle(IPC_CHANNELS.productionsLibraryImages, (_event, raw: unknown) =>
+    service.libraryImages(productionLibraryImagesRequestSchema.parse(raw))
+  );
+  ipc.handle(IPC_CHANNELS.productionsImage, (_event, raw: unknown) =>
+    service.image(productionFileRefSchema.parse(raw))
   );
   registerProductionEditing(ipc, service);
   return service;

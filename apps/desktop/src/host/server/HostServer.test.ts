@@ -31,6 +31,14 @@ const token = (sessionId: string, text: string): ChatStreamEvent => ({
   text,
 });
 
+const loopState = {
+  sessionId: 's1',
+  prompt: '/review',
+  intervalMs: 300_000,
+  phase: 'scheduled' as const,
+  nextRunAt: 1_700_000_000_000,
+};
+
 function fakeRuntime(eventLog = new SessionEventLog({ epoch: 'epoch-1' })) {
   const runtime = {
     listSessions: vi.fn(async () => [summary('s1'), summary('s2')]),
@@ -143,6 +151,12 @@ function fakeRuntime(eventLog = new SessionEventLog({ epoch: 'epoch-1' })) {
         ? { ok: false as const, message: 'That command is no longer running.' }
         : { ok: true as const, process: { id: 'p2', sessionId, status: 'running' } }
     ),
+    loopCommand: vi.fn(async (sessionId: string, command: string) =>
+      command === 'bad'
+        ? { ok: false as const, error: 'Invalid interval.' }
+        : { ok: true as const, state: { ...loopState, sessionId }, notice: 'Loop started.' }
+    ),
+    getLoop: vi.fn((sessionId: string) => (sessionId === 'idle' ? null : { ...loopState, sessionId })),
     historyState: vi.fn(() => ({ entries: 7 })),
     clearHistory: vi.fn(() => ({ entries: 0 })),
     queuedMessages: vi.fn(async (sessionId: string) => [{ id: 'q1', sessionId }]),
@@ -226,6 +240,8 @@ describe('HostServer', () => {
     ['background/list', { sessionId: 's1', extra: 1 }],
     ['background/read', { sessionId: 's1', processId: 'p1', cursor: -1 }],
     ['background/moveToBackground', { sessionId: 's1' }],
+    ['loop/command', { sessionId: 's1' }],
+    ['loop/get', { sessionId: 's1', extra: 1 }],
     ['fs/browse', { path: 3 }],
     ['fs/createDirectory', { parent: '/home/dev' }],
     ['fs/createDirectory', { parent: '/home/dev', name: '' }],
@@ -661,7 +677,7 @@ describe('HostServer', () => {
   });
 
   describe('background processes', () => {
-    it('lists a session\'s processes and reads their output by cursor', async () => {
+    it("lists a session's processes and reads their output by cursor", async () => {
       const { call } = serve().client();
       expect(resultOf(await call('background/list', { sessionId: 's1' }))).toMatchObject({
         processes: [{ id: 'p1', sessionId: 's1' }],
@@ -696,7 +712,7 @@ describe('HostServer', () => {
       });
     });
 
-    it('tells every connection the session\'s list as it now stands', () => {
+    it("tells every connection the session's list as it now stands", () => {
       const { client, sink } = serve();
       const first = client();
       const second = client();
@@ -708,6 +724,41 @@ describe('HostServer', () => {
             method: 'background/changed',
             params: { sessionId: 's1', processes: [expect.objectContaining({ id: 'p1' })] },
           },
+        ]);
+      }
+    });
+  });
+
+  describe('loops', () => {
+    it('runs a command and returns a refusal as a result', async () => {
+      const { call } = serve().client();
+      expect(resultOf(await call('loop/command', { sessionId: 's1', command: '5m /review' }))).toMatchObject({
+        ok: true,
+        state: { sessionId: 's1', phase: 'scheduled' },
+        notice: 'Loop started.',
+      });
+      expect(resultOf(await call('loop/command', { sessionId: 's1', command: 'bad' }))).toEqual({
+        ok: false,
+        error: 'Invalid interval.',
+      });
+    });
+
+    it("reads a session's loop, null when none is running", async () => {
+      const { call } = serve().client();
+      expect(resultOf(await call('loop/get', { sessionId: 's1' }))).toMatchObject({ state: { sessionId: 's1' } });
+      expect(resultOf(await call('loop/get', { sessionId: 'idle' }))).toEqual({ state: null });
+    });
+
+    it('tells every connection a loop change, and that it stopped', () => {
+      const { client, sink } = serve();
+      const first = client();
+      const second = client();
+      sink.loopChanged?.('s1', loopState);
+      sink.loopChanged?.('s1', null);
+      for (const { received } of [first, second]) {
+        expect(received).toEqual([
+          { jsonrpc: '2.0', method: 'session/loopChanged', params: { sessionId: 's1', state: loopState } },
+          { jsonrpc: '2.0', method: 'session/loopChanged', params: { sessionId: 's1', state: null } },
         ]);
       }
     });

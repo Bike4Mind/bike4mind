@@ -8,7 +8,6 @@ import type { LibraryApi } from './library';
 import type { ProductionsApi, ProductionsEditingApi } from './productions';
 import type { RolePolicy } from './orchestration';
 import type { AppWorktree, SessionWorktreeRemoval, WorktreeSweepItem } from './worktreeRemoval';
-import type { LoopResult, LoopState } from './loop';
 import type { RunSpend } from './runSpend';
 import type { NewWebChatRequest } from './webLinkedChat';
 import type { AttentionNotice, AttentionOpenEvent, NotifyScope } from './attention';
@@ -221,6 +220,10 @@ export const IPC_CHANNELS = {
   productionsRenders: 'productions:renders',
   productionsRender: 'productions:render',
   productionsMedia: 'productions:media',
+  productionsUpdateBrief: 'productions:update-brief',
+  productionsUpdateBrandKit: 'productions:update-brand-kit',
+  productionsLibraryImages: 'productions:library-images',
+  productionsImage: 'productions:image',
   productionsEditor: 'productions:editor',
   productionsSaveTimeline: 'productions:save-timeline',
   productionsSaveShots: 'productions:save-shots',
@@ -300,9 +303,6 @@ export const IPC_CHANNELS = {
   chatListWorktrees: 'chat:list-worktrees',
   chatRemoveWorktrees: 'chat:remove-worktrees',
   chatRevealWorktree: 'chat:reveal-worktree',
-  chatLoopCommand: 'chat:loop-command',
-  chatGetLoop: 'chat:get-loop',
-  chatLoopChanged: 'chat:loop-changed',
   chatSuggestNextPrompt: 'chat:suggest-next-prompt',
   chatGetRunSpend: 'chat:get-run-spend',
   chatGetHeldRelays: 'chat:get-held-relays',
@@ -1117,9 +1117,6 @@ export interface DesktopApi {
     removeWorktrees(directory: string, paths?: string[]): Promise<WorktreeSweepItem[]>;
     /** Reveals a currently listed worktree in the file manager; false when it is not listed. */
     revealWorktree(directory: string, path: string): Promise<boolean>;
-    loopCommand(sessionId: string, args: string): Promise<LoopResult>;
-    getLoop(sessionId: string): Promise<LoopState | null>;
-    onLoopChanged(listener: (event: { sessionId: string; state: LoopState | null }) => void): () => void;
     /**
      * Guess the message the user is most likely to send next, for the composer to draw greyed
      * out in its empty input. Null when there is nothing worth offering, which includes every
