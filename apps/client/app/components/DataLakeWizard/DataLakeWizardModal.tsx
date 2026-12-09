@@ -27,7 +27,7 @@ import UploadStep from './steps/UploadStep';
 import TopicConfigStep from './steps/TopicConfigStep';
 import { DATA_LAKE } from '@client/app/components/datalake/dataLakeBranding';
 import { useDuplicatePrefixLake } from '@client/app/hooks/data/dataLakes';
-import { isEscapeFromOpenListbox } from './lakePage/LakeSettingsForm';
+import { isEscapeFromOpenListbox } from '@client/app/utils/escapeFromOpenPopup';
 import { useWizardIdentityPreview } from '@client/app/hooks/data/useWizardIdentityPreview';
 import { driveCommitGate, useDriveFolderEstimate } from '@client/app/hooks/data/useDriveFolderEstimate';
 import {
