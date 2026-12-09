@@ -39,6 +39,7 @@ import {
   releaseLease,
 } from './leases';
 import { runMaintenanceMessages } from './maintenanceMessages';
+import { runProductProbePhase, type ProductCheckers, type ProductFetch } from './productProbes';
 import { impairmentMetric, noopMetricSink, publishSucceededMetric, type StatusMetricSink } from './metrics';
 import type { StatusPublisher } from './publish/types';
 import { recomputeDailyRollups } from './rollup';
@@ -82,6 +83,10 @@ export interface TickDeps {
   startTimer?: (fire: () => void, ms: number) => () => void;
   publishWaitMs?: number;
   publishPollMs?: number;
+  /** Replace the external product probes' fetch, detail-token lookup and per-mode checkers. */
+  productFetch?: ProductFetch;
+  resolveProductToken?: (credentialRef: string) => Promise<string | null>;
+  productCheckers?: ProductCheckers;
 }
 
 export type TickResult =
@@ -374,6 +379,32 @@ async function runProbePhase(args: {
     oidcDiscoveryUrl: probeEnv.oidcDiscoveryUrl,
   };
 
+  const productsLoad = loadListedProducts().catch(error => {
+    warnings.push(`ecosystem_history_skipped:${errorClass(error)}`);
+    return [];
+  });
+  const productRun = productsLoad
+    .then(products =>
+      runProductProbePhase({
+        products,
+        states,
+        checkers: deps.productCheckers,
+        fetch: deps.productFetch ?? (() => Promise.reject(new Error('product fetch unavailable'))),
+        resolveToken: deps.resolveProductToken ?? (async () => null),
+        clock,
+        startTimer,
+        deadline,
+        timeoutCapMs: PROBE_TIMEOUT_MS,
+        scheduledAt,
+        mode,
+        warnings,
+      })
+    )
+    .catch(error => {
+      warnings.push(`product_probes_failed:${errorClass(error)}`);
+      return null;
+    });
+
   const timeoutMs = Math.min(PROBE_TIMEOUT_MS, deadline - clock().getTime());
   const results: (ProbeRunResult | null)[] = await Promise.all(
     due.map(probe => (timeoutMs > 0 ? runOneProbe(probe, base, timeoutMs, startTimer) : null))
@@ -464,14 +495,17 @@ async function runProbePhase(args: {
   });
   if (stored.length > 0) await StatusProbeState.bulkWrite(stored, { ordered: false });
   if (resultRows.length > 0) await StatusProbeResult.insertMany(resultRows, { ordered: false });
+  const productPhase = await productRun;
+  if (productPhase) {
+    for (const [probeKey, record] of productPhase.records) states.set(probeKey, record);
+    if (productPhase.ops.length > 0) await StatusProbeState.bulkWrite(productPhase.ops, { ordered: false });
+    if (productPhase.rows.length > 0) await StatusProbeResult.insertMany(productPhase.rows, { ordered: false });
+  }
 
   const now = finishedAt;
   const overrides = await overridesInForce(now);
   const runtimes = buildComponentRuntimes({ components, probes: catalog.probes, states, overrides, now });
-  const products = await loadListedProducts().catch(error => {
-    warnings.push(`ecosystem_history_skipped:${errorClass(error)}`);
-    return [];
-  });
+  const products = await productsLoad;
   await recordComponentIntervals(
     [
       ...runtimes.map(runtime => ({
@@ -479,7 +513,7 @@ async function runProbePhase(args: {
         monitoring: runtime.component.monitoring,
         state: runtime.automaticState,
       })),
-      ...productIntervalEntries(products, runtimes),
+      ...productIntervalEntries(products, runtimes, productPhase?.views),
     ],
     now
   );

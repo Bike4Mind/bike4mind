@@ -1,0 +1,277 @@
+import type { AnyBulkWriteOperation } from 'mongoose';
+import type { DisplayState, ProductMonitoring, StatusProductDoc } from '@bike4mind/common/status';
+import {
+  STATUS_PROBE_RESULT_RETENTION_DAYS,
+  type IStatusProbeResultDoc,
+  type IStatusProbeStateDoc,
+} from '@bike4mind/database';
+import { productIntervalKey } from './ecosystem';
+import { resolveThresholds, stepProbeState, type ProbeStateRecord } from './hysteresis';
+import type { ProbeFailImpact, ProbeHysteresis, ProbeResult } from './registry';
+import { isProbeDue, type TickMode } from './schedule';
+
+export const PRODUCT_PROBE_INTERVAL_SEC = 300;
+export const PRODUCT_PROBE_HYSTERESIS: ProbeHysteresis = { fail: 2, recover: 2 };
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export type ProductFetch = (url: string, init: RequestInit) => Promise<Response>;
+
+export interface ProductCheckRow {
+  name: string;
+  state: DisplayState;
+}
+
+/**
+ * `unknown` marks a result that says nothing about the product (blocked address, missing token,
+ * unreadable body): it resets the counters and shows as unknown instead of counting toward an outage.
+ */
+export interface ProductProbeResult extends ProbeResult {
+  failImpact?: ProbeFailImpact;
+  unknown?: boolean;
+  checks?: ProductCheckRow[];
+}
+
+export interface ProductCheckContext {
+  fetch: ProductFetch;
+  signal: AbortSignal;
+  nowMs: () => number;
+  /** The detail token, or null for the anonymous tier. */
+  token: string | null;
+}
+
+export type ProductChecker = (product: StatusProductDoc, ctx: ProductCheckContext) => Promise<ProductProbeResult>;
+export type ProductCheckers = Partial<Record<ProductMonitoring, ProductChecker>>;
+
+export const DEFAULT_PRODUCT_CHECKERS: ProductCheckers = {};
+
+export interface ProductProbeView {
+  state: DisplayState;
+  lastChangeAt: Date;
+  lastResultAt: Date;
+  lastErrorClass?: string;
+}
+
+export interface ProductProbePhaseResult {
+  /** By product key, for every product with a stored or new probe state. */
+  views: Map<string, ProductProbeView>;
+  records: Map<string, ProbeStateRecord>;
+  ops: AnyBulkWriteOperation<IStatusProbeStateDoc>[];
+  rows: IStatusProbeResultDoc[];
+  probesRun: number;
+}
+
+const EGRESS_MODES: readonly ProductMonitoring[] = ['contract', 'static'];
+
+/** Listed products whose monitoring mode has a checker; contract and static ones also need an egress target. */
+export function selectProbedProducts(
+  products: readonly StatusProductDoc[],
+  checkers: ProductCheckers
+): StatusProductDoc[] {
+  return products.filter(
+    product =>
+      product.lifecycle === 'published' &&
+      !product.retiredAt &&
+      checkers[product.monitoring] !== undefined &&
+      (!EGRESS_MODES.includes(product.monitoring) || Boolean(product.egress?.checkUrl))
+  );
+}
+
+const OUTCOMES: readonly string[] = ['ok', 'degraded', 'fail', 'skipped'];
+const errorName = (error: unknown) => (error instanceof Error ? error.name : 'UnknownError');
+
+async function runOneCheck(
+  checker: ProductChecker,
+  product: StatusProductDoc,
+  ctx: Omit<ProductCheckContext, 'signal'>,
+  timeoutMs: number,
+  timeoutCapMs: number,
+  startTimer: (fire: () => void, ms: number) => () => void
+): Promise<ProductProbeResult> {
+  const controller = new AbortController();
+  let cancelTimer: (() => void) | undefined;
+  const timedOut = new Promise<ProductProbeResult>(resolve => {
+    cancelTimer = startTimer(() => {
+      controller.abort();
+      resolve(
+        timeoutMs < timeoutCapMs
+          ? { outcome: 'skipped', errorClass: 'budget' }
+          : { outcome: 'fail', errorClass: 'timeout' }
+      );
+    }, timeoutMs);
+  });
+  const running = Promise.resolve().then(() => checker(product, { ...ctx, signal: controller.signal }));
+  running.catch(() => undefined);
+  try {
+    const result: unknown = await Promise.race([running, timedOut]);
+    const outcome = (result as { outcome?: unknown } | null)?.outcome;
+    return typeof outcome === 'string' && OUTCOMES.includes(outcome)
+      ? (result as ProductProbeResult)
+      : { outcome: 'fail', errorClass: 'invalid_result' };
+  } catch (error) {
+    return { outcome: 'fail', errorClass: errorName(error) };
+  } finally {
+    cancelTimer?.();
+  }
+}
+
+function unknownRecord(
+  previous: ProbeStateRecord | null,
+  probeKey: string,
+  errorClass: string,
+  resultAt: Date,
+  scheduledAt: Date
+): ProbeStateRecord {
+  const changed = previous?.state !== 'unknown';
+  return {
+    probeKey,
+    componentKey: probeKey,
+    state: 'unknown',
+    fails: 0,
+    degradeds: 0,
+    passes: 0,
+    lastResultAt: resultAt,
+    lastRunScheduledAt: scheduledAt,
+    lastChangeAt: changed || !previous ? resultAt : previous.lastChangeAt,
+    lastErrorClass: errorClass,
+  };
+}
+
+function stateFields(record: ProbeStateRecord) {
+  return {
+    probeKey: record.probeKey,
+    componentKey: record.componentKey,
+    state: record.state,
+    fails: record.fails,
+    degradeds: record.degradeds,
+    passes: record.passes,
+    lastResultAt: record.lastResultAt,
+    lastChangeAt: record.lastChangeAt,
+    ...(record.lastErrorClass === undefined ? {} : { lastErrorClass: record.lastErrorClass }),
+  };
+}
+
+const viewOf = (record: ProbeStateRecord): ProductProbeView => ({
+  state: record.state,
+  lastChangeAt: record.lastChangeAt,
+  lastResultAt: record.lastResultAt,
+  ...(record.lastErrorClass === undefined ? {} : { lastErrorClass: record.lastErrorClass }),
+});
+
+/**
+ * Probes the due external products and returns the state writes and result rows; the caller writes them.
+ * State lives in StatusProbeState under `product:<key>`, so it never collides with a component probe key.
+ */
+export async function runProductProbePhase(args: {
+  products: readonly StatusProductDoc[];
+  states: ReadonlyMap<string, ProbeStateRecord>;
+  checkers?: ProductCheckers;
+  fetch: ProductFetch;
+  resolveToken: (credentialRef: string) => Promise<string | null>;
+  clock: () => Date;
+  startTimer: (fire: () => void, ms: number) => () => void;
+  /** Epoch ms after which no product starts. */
+  deadline: number;
+  /** Per-product cap, in ms. */
+  timeoutCapMs: number;
+  scheduledAt: Date;
+  mode: TickMode;
+  warnings: string[];
+}): Promise<ProductProbePhaseResult> {
+  const { states, clock, scheduledAt, mode, warnings } = args;
+  const checkers = args.checkers ?? DEFAULT_PRODUCT_CHECKERS;
+  const due = selectProbedProducts(args.products, checkers).filter(
+    product =>
+      mode === 'manual' ||
+      isProbeDue({ intervalSec: PRODUCT_PROBE_INTERVAL_SEC }, states.get(productIntervalKey(product.key)), scheduledAt)
+  );
+
+  const results = await Promise.all(
+    due.map(async (product): Promise<ProductProbeResult | null> => {
+      const timeoutMs = Math.min(args.timeoutCapMs, args.deadline - clock().getTime());
+      if (timeoutMs <= 0) return null;
+      const ref = product.egress?.credentialRef;
+      let token: string | null = null;
+      if (ref) {
+        token = await args.resolveToken(ref).catch(() => null);
+        if (!token) return { outcome: 'skipped', unknown: true, errorClass: 'token_unavailable' };
+      }
+      const ctx = { fetch: args.fetch, nowMs: () => clock().getTime(), token };
+      return runOneCheck(checkers[product.monitoring]!, product, ctx, timeoutMs, args.timeoutCapMs, args.startTimer);
+    })
+  );
+  const finishedAt = clock();
+
+  const records = new Map<string, ProbeStateRecord>();
+  const ops: AnyBulkWriteOperation<IStatusProbeStateDoc>[] = [];
+  const rows: IStatusProbeResultDoc[] = [];
+  let probesRun = 0;
+  due.forEach((product, index) => {
+    const result = results[index];
+    const probeKey = productIntervalKey(product.key);
+    if (result === null) {
+      warnings.push(`product_not_run:${product.key}:budget_exhausted`);
+      return;
+    }
+    probesRun += 1;
+    const previous = states.get(probeKey) ?? null;
+    const record =
+      result.unknown && result.errorClass
+        ? unknownRecord(previous, probeKey, result.errorClass, finishedAt, scheduledAt)
+        : stepProbeState(previous, result, {
+            probeKey,
+            componentKey: probeKey,
+            failImpact: result.failImpact ?? 'major',
+            thresholds: resolveThresholds({
+              probe: { key: probeKey, hysteresis: PRODUCT_PROBE_HYSTERESIS },
+              manualMode: mode === 'manual',
+            }),
+            resultAt: finishedAt,
+            scheduledAt,
+          });
+    records.set(probeKey, record);
+    if (result.outcome === 'skipped' && result.errorClass === 'budget') {
+      warnings.push(`product_skipped:${product.key}:budget`);
+    }
+
+    const fields = stateFields(record);
+    ops.push(
+      previous
+        ? {
+            updateOne: {
+              filter: { probeKey, lastResultAt: { $not: { $gt: finishedAt } } },
+              update: { $set: fields, $max: { lastRunScheduledAt: record.lastRunScheduledAt } },
+            },
+          }
+        : {
+            updateOne: {
+              filter: { probeKey },
+              update: { $setOnInsert: fields, $max: { lastRunScheduledAt: record.lastRunScheduledAt } },
+              upsert: true,
+            },
+          }
+    );
+    if (result.outcome !== 'skipped' || result.unknown) {
+      rows.push({
+        probeKey,
+        componentKey: probeKey,
+        tier: 'admin',
+        at: finishedAt,
+        scheduledAt,
+        outcome: result.outcome,
+        ...(result.latencyMs === undefined ? {} : { latencyMs: result.latencyMs }),
+        ...(result.statusCode === undefined ? {} : { statusCode: result.statusCode }),
+        ...(result.errorClass === undefined ? {} : { errorClass: result.errorClass }),
+        ...(result.errorDetail === undefined ? {} : { errorDetail: result.errorDetail.slice(0, 500) }),
+        expiresAt: new Date(finishedAt.getTime() + STATUS_PROBE_RESULT_RETENTION_DAYS * DAY_MS),
+      });
+    }
+  });
+
+  const views = new Map<string, ProductProbeView>();
+  for (const product of args.products) {
+    const probeKey = productIntervalKey(product.key);
+    const record = records.get(probeKey) ?? states.get(probeKey);
+    if (record) views.set(product.key, viewOf(record));
+  }
+  return { views, records, ops, rows, probesRun };
+}

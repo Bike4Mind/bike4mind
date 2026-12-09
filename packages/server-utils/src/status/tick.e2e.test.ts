@@ -2486,3 +2486,59 @@ describe('ecosystem rows', () => {
     });
   });
 });
+
+describe('product probes', () => {
+  const createProduct = (overrides: Record<string, unknown> = {}) =>
+    StatusProduct.create({
+      key: 'acme',
+      publicSlug: 'acme',
+      name: 'Acme',
+      order: 0,
+      lifecycle: 'published',
+      hosting: 'external',
+      monitoring: 'contract',
+      egress: { checkUrl: 'https://status.acme.example/status', allowedHosts: ['acme.example'] },
+      createdBy: 'a'.repeat(24),
+      ...overrides,
+    });
+
+  it('runs a listed product under product:<key>, turns it major after two failing ticks and records its history', async () => {
+    await createProduct();
+    const checker = vi.fn(async () => ({ outcome: 'fail' as const, errorClass: 'http_500' }));
+    const deps: TickDeps = { productCheckers: { contract: checker } };
+
+    expect((await run({}, deps)).ran).toBe(true);
+    expect(await StatusProbeState.findOne({ probeKey: 'product:acme' }).lean()).toMatchObject({
+      componentKey: 'product:acme',
+      state: 'operational',
+      fails: 1,
+    });
+    advance(300_000);
+    await run({ now }, deps);
+
+    expect(checker).toHaveBeenCalledTimes(2);
+    expect(await StatusProbeState.findOne({ probeKey: 'product:acme' }).lean()).toMatchObject({
+      state: 'major_outage',
+    });
+    expect(await StatusProbeResult.countDocuments({ probeKey: 'product:acme', outcome: 'fail', tier: 'admin' })).toBe(
+      2
+    );
+    expect(
+      await StatusComponentInterval.findOne({ componentKey: 'product:acme' }).sort({ from: -1 }).lean()
+    ).toMatchObject({ state: 'major_outage' });
+  });
+
+  it('leaves a pending product alone and does not run a product again before it is due', async () => {
+    await createProduct({ key: 'draft', publicSlug: 'draft', lifecycle: 'pending' });
+    await createProduct();
+    const checker = vi.fn(async () => ({ outcome: 'ok' as const }));
+    const deps: TickDeps = { productCheckers: { contract: checker } };
+
+    await run({}, deps);
+    advance(60_000);
+    await run({ now }, deps);
+
+    expect(checker).toHaveBeenCalledTimes(1);
+    expect(await StatusProbeState.exists({ probeKey: 'product:draft' })).toBeNull();
+  });
+});

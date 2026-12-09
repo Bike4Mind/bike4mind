@@ -13,6 +13,7 @@ import {
 } from '@bike4mind/common/status';
 import { StatusProduct, StatusSnapshot } from '@bike4mind/database';
 import type { IntervalTickEntry } from './intervals';
+import type { ProductProbeView } from './productProbes';
 import type { PublicFile } from './publish/types';
 
 const PRODUCT_FILE_PREFIX = 'ecosystem/products/';
@@ -66,22 +67,18 @@ export function buildProductRuntimes(
   });
 }
 
-/** History entries for listed derived products, from the raw dependency states. */
+const PROBED_MODES: readonly string[] = ['contract', 'static', 'alias'];
+
+/** History entries for listed products: derived ones from the raw dependency states, probed ones from their probe state. */
 export function productIntervalEntries(
   products: readonly StatusProductDoc[],
-  components: readonly StatusComponentRuntime[]
+  components: readonly StatusComponentRuntime[],
+  views: ReadonlyMap<string, ProductProbeView> = new Map()
 ): IntervalTickEntry[] {
   return products.filter(isListed).flatMap(product => {
-    const derived = deriveProductState(product, components);
-    return derived
-      ? [
-          {
-            componentKey: productIntervalKey(product.key),
-            monitoring: 'probed' as const,
-            state: derived.automaticState,
-          },
-        ]
-      : [];
+    const view = PROBED_MODES.includes(product.monitoring) ? views.get(product.key) : undefined;
+    const state = view?.state ?? deriveProductState(product, components)?.automaticState;
+    return state ? [{ componentKey: productIntervalKey(product.key), monitoring: 'probed' as const, state }] : [];
   });
 }
 

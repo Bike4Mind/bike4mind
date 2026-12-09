@@ -80,6 +80,19 @@ describe('productIntervalEntries', () => {
     ]);
     expect(productIntervalKey('example-app')).toBe('product:example-app');
   });
+
+  it('records probed products from their probe state and skips those never probed', () => {
+    const views = new Map([['probed', { state: 'major_outage' as const, lastChangeAt: NOW, lastResultAt: NOW }]]);
+    const entries = productIntervalEntries(
+      [
+        product({ key: 'probed', hosting: 'external', monitoring: 'contract' }),
+        product({ key: 'fresh', hosting: 'external', monitoring: 'contract' }),
+      ],
+      [],
+      views
+    );
+    expect(entries).toEqual([{ componentKey: 'product:probed', monitoring: 'probed', state: 'major_outage' }]);
+  });
 });
 
 describe('buildEcosystemFiles', () => {

@@ -1876,9 +1876,23 @@ describe('the status page admin API', () => {
           statusCode: 503,
           expiresAt: new Date(Date.now() + 86_400_000),
         },
+        {
+          probeKey: 'product:acme-docs',
+          componentKey: 'product:acme-docs',
+          tier: 'admin',
+          at,
+          scheduledAt: at,
+          outcome: 'skipped',
+          errorClass: 'blocked_address',
+          expiresAt: new Date(Date.now() + 86_400_000),
+        },
       ]);
 
       const detail = await call(productRoute, 'GET', SUPPORT, { query: keyQuery });
+      expect(detail.body.lastCheck.product).toEqual({
+        probeKey: 'product:acme-docs',
+        result: expect.objectContaining({ outcome: 'skipped', errorClass: 'blocked_address' }),
+      });
       expect(detail.status).toBe(200);
       expect(detail.body.openAlerts).toEqual([expect.objectContaining({ rule: 'silent' })]);
       expect(detail.body.lastCheck.results).toEqual([

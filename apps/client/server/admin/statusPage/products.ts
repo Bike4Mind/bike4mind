@@ -12,6 +12,7 @@ import {
   withTransaction,
   type IStatusProbeResultDoc,
 } from '@bike4mind/database';
+import { productIntervalKey } from '@bike4mind/server-utils/status/ecosystem';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
 import type {
   ProductCreateSchema,
@@ -206,39 +207,42 @@ async function openClientAlerts(clientId: string | undefined) {
   }));
 }
 
-/** The newest stored result of each live site's probes, and when the status tick last finished. */
+function resultView(result: IStatusProbeResultDoc | null) {
+  return result
+    ? {
+        at: result.at,
+        tier: result.tier,
+        outcome: result.outcome,
+        latencyMs: result.latencyMs ?? null,
+        statusCode: result.statusCode ?? null,
+        errorClass: result.errorClass ?? null,
+        errorDetail: result.errorDetail ?? null,
+      }
+    : null;
+}
+
+const PROBED_PRODUCT_MODES: readonly string[] = ['contract', 'static', 'alias'];
+
+/**
+ * The newest stored result of each live site's probes and, for a probed product, of its own
+ * `product:<key>` check, and when the status tick last finished.
+ */
 async function lastCheck(product: StatusProductDoc) {
   const probes = product.sites
     .filter(site => !site.retiredAt)
     .flatMap(site => site.probeKeys.map(probeKey => ({ siteKey: site.key, probeKey })));
-  const [runState, results] = await Promise.all([
+  const productProbeKey = PROBED_PRODUCT_MODES.includes(product.monitoring) ? productIntervalKey(product.key) : null;
+  const newest = (probeKey: string) =>
+    StatusProbeResult.findOne({ probeKey }).sort({ at: -1 }).lean<IStatusProbeResultDoc>();
+  const [runState, results, productResult] = await Promise.all([
     StatusRunState.findOne({ _id: STATUS_RUN_STATE_ID }).select('lastFinishedAt').lean<{ lastFinishedAt?: Date }>(),
-    Promise.all(
-      probes.map(({ probeKey }) =>
-        StatusProbeResult.findOne({ probeKey }).sort({ at: -1 }).lean<IStatusProbeResultDoc>()
-      )
-    ),
+    Promise.all(probes.map(({ probeKey }) => newest(probeKey))),
+    productProbeKey ? newest(productProbeKey) : null,
   ]);
   return {
     tickFinishedAt: runState?.lastFinishedAt ?? null,
-    results: probes.map(({ siteKey, probeKey }, index) => {
-      const result = results[index];
-      return {
-        siteKey,
-        probeKey,
-        result: result
-          ? {
-              at: result.at,
-              tier: result.tier,
-              outcome: result.outcome,
-              latencyMs: result.latencyMs ?? null,
-              statusCode: result.statusCode ?? null,
-              errorClass: result.errorClass ?? null,
-              errorDetail: result.errorDetail ?? null,
-            }
-          : null,
-      };
-    }),
+    product: productProbeKey ? { probeKey: productProbeKey, result: resultView(productResult) } : null,
+    results: probes.map(({ siteKey, probeKey }, index) => ({ siteKey, probeKey, result: resultView(results[index]) })),
   };
 }
 
