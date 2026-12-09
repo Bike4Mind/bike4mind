@@ -55,7 +55,7 @@ Any MCP client that accepts a server URL and custom headers can connect. Point i
 
 Send the key only in the `Authorization` header. A key in the URL or in an `x-api-key` header is refused.
 
-The hosted endpoint is the only way to get the tools on this page. The `b4m mcp serve` command of the Bike4Mind command line tool runs a separate MCP server with its own tool set, which this page does not cover.
+This HTTP endpoint is the only way to get the tools on this page. The `b4m mcp serve` command of the Bike4Mind command line tool runs a separate MCP server with its own tool set, which this page does not cover.
 
 ### Self-hosted deployments
 
