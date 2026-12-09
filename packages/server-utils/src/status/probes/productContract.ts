@@ -19,14 +19,14 @@ export const pinnedProductFetch: ProductFetch = async (url, init) => {
   return fetchPinned(url, init, { maxBodyBytes: PRODUCT_BODY_MAX_BYTES });
 };
 
-const unknown = (errorClass: string, extra: Partial<ProductProbeResult> = {}): ProductProbeResult => ({
+export const unknown = (errorClass: string, extra: Partial<ProductProbeResult> = {}): ProductProbeResult => ({
   outcome: 'skipped',
   unknown: true,
   errorClass,
   ...extra,
 });
 
-const isSsrfError = (error: unknown) => error instanceof Error && error.name === 'SsrfError';
+export const isSsrfError = (error: unknown) => error instanceof Error && error.name === 'SsrfError';
 
 /** Null when the body is larger than the cap; a fetch the caller injects is capped here too. */
 async function readBounded(response: Response, maxBytes: number): Promise<string | null> {
@@ -66,21 +66,25 @@ function checkState(status: 'ok' | 'degraded' | 'down', critical: boolean): Disp
  * GETs the product's status-kit endpoint with redirects off. Only the host-authored parts of the reply are
  * kept (overall status, check names and states): check messages, the body and the token are never stored.
  */
-export async function checkProductContract(
-  product: Pick<StatusProductDoc, 'egress'>,
-  ctx: ProductCheckContext
-): Promise<ProductProbeResult> {
+/** The product's https check URL when its host is on the product's own allow-list, else null. */
+export function egressCheckUrl(product: Pick<StatusProductDoc, 'egress'>): URL | null {
   const egress = product.egress;
-  if (!egress?.checkUrl) return unknown('host_not_allowed');
+  if (!egress?.checkUrl) return null;
   let url: URL;
   try {
     url = new URL(egress.checkUrl);
   } catch {
-    return unknown('host_not_allowed');
+    return null;
   }
-  if (url.protocol !== 'https:' || !makeAllowedHostChecker(egress.allowedHosts)(url.toString())) {
-    return unknown('host_not_allowed');
-  }
+  return url.protocol === 'https:' && makeAllowedHostChecker(egress.allowedHosts)(url.toString()) ? url : null;
+}
+
+export async function checkProductContract(
+  product: Pick<StatusProductDoc, 'egress'>,
+  ctx: ProductCheckContext
+): Promise<ProductProbeResult> {
+  const url = egressCheckUrl(product);
+  if (!url) return unknown('host_not_allowed');
 
   const headers: Record<string, string> = { accept: 'application/json' };
   if (ctx.token) headers.authorization = `Bearer ${ctx.token}`;

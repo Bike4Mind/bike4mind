@@ -200,3 +200,107 @@ describe('runProductProbePhase', () => {
     expect(phase.rows).toEqual([expect.objectContaining({ outcome: 'fail', errorClass: 'timeout' })]);
   });
 });
+
+describe('alias products', () => {
+  const site = (key: string, probeKeys: string[], retiredAt?: Date) => ({
+    key,
+    publicSlug: key,
+    name: key,
+    url: `https://${key}.example/`,
+    order: 0,
+    probeKeys,
+    ...(retiredAt ? { retiredAt } : {}),
+  });
+  const alias = (sites = [site('web', ['app-health', 'docs-site']), site('old', ['retired-probe'], T0)]) =>
+    product({ monitoring: 'alias', egress: undefined, sites });
+  const probe = (state: ProbeStateRecord['state']) => ({ state }) as ProbeStateRecord;
+
+  async function run(
+    states: Map<string, ProbeStateRecord>,
+    products = [alias()],
+    extra: { deadline?: number; resolveToken?: () => Promise<string | null> } = {}
+  ) {
+    const warnings: string[] = [];
+    const checker = vi.fn<ProductChecker>(async () => ({ outcome: 'ok' }));
+    const resolveToken = vi.fn(extra.resolveToken ?? (async () => null));
+    const phase = await runProductProbePhase({
+      products,
+      states,
+      checkers: { contract: checker, static: checker },
+      fetch: async () => new Response(null),
+      resolveToken,
+      clock: () => T0,
+      startTimer: neverTimer,
+      deadline: extra.deadline ?? T0.getTime() + 30_000,
+      timeoutCapMs: 10_000,
+      scheduledAt: T0,
+      mode: 'scheduled',
+      warnings,
+    });
+    return { ...phase, checker, resolveToken, warnings };
+  }
+
+  it('mirrors the worst live site probe at once, ignoring retired sites and other products', async () => {
+    const states = new Map([
+      ['app-health', probe('operational')],
+      ['docs-site', probe('partial_outage')],
+      ['retired-probe', probe('major_outage')],
+      ['product:other', probe('major_outage')],
+    ]);
+    const withProductKey = alias([site('web', ['app-health', 'docs-site', 'product:other'])]);
+    const phase = await run(states, [withProductKey]);
+    expect(phase.checker).not.toHaveBeenCalled();
+    expect(phase.views.get('acme')).toMatchObject({ state: 'partial_outage' });
+    expect(phase.records.get('product:acme')).toMatchObject({ fails: 0, passes: 0 });
+    expect(phase.records.get('product:acme')?.lastErrorClass).toBeUndefined();
+    expect(phase.rows).toEqual([expect.objectContaining({ probeKey: 'product:acme', outcome: 'fail' })]);
+  });
+
+  it('runs every tick, even right after a previous run and past the probe budget', async () => {
+    const states = new Map<string, ProbeStateRecord>([
+      ['app-health', probe('degraded')],
+      ['product:acme', { ...probe('operational'), lastRunScheduledAt: T0 } as ProbeStateRecord],
+    ]);
+    const phase = await run(states, [alias()], { deadline: T0.getTime() - 1 });
+    expect(phase.views.get('acme')).toMatchObject({ state: 'degraded' });
+    expect(phase.warnings).toEqual([]);
+  });
+
+  it('reads as unknown when no mirrored probe has a state, and is skipped with no probe keys', async () => {
+    const phase = await run(new Map());
+    expect(phase.views.get('acme')).toMatchObject({ state: 'unknown', lastErrorClass: 'alias_target_unknown' });
+    const none = await run(new Map(), [alias([site('web', [])])]);
+    expect(none.probesRun).toBe(0);
+  });
+
+  it('never looks up a detail token for an alias or static product', async () => {
+    const states = new Map([['app-health', probe('operational')]]);
+    const statics = product({
+      key: 'page',
+      monitoring: 'static',
+      egress: { checkUrl: 'https://www.acme.example/', allowedHosts: ['www.acme.example'], credentialRef: 'acme' },
+    });
+    const withRef = { ...alias(), egress: { checkUrl: '', allowedHosts: [], credentialRef: 'acme' } };
+    const phase = await run(states, [withRef, statics], { resolveToken: async () => 'detail-token' });
+    expect(phase.resolveToken).not.toHaveBeenCalled();
+    expect(phase.checker).toHaveBeenCalledWith(statics, expect.objectContaining({ token: null }));
+  });
+});
+
+describe('selectProbedProducts with the default checkers', () => {
+  it('selects static products with a check URL and alias products with a site probe key', async () => {
+    const { DEFAULT_PRODUCT_CHECKERS } = await import('./productProbes');
+    const site = { key: 's', publicSlug: 's', name: 's', url: 'https://s.example/', order: 0, probeKeys: ['p'] };
+    const selected = selectProbedProducts(
+      [
+        product({ key: 'static', monitoring: 'static' }),
+        product({ key: 'static-no-url', monitoring: 'static', egress: undefined }),
+        product({ key: 'alias', monitoring: 'alias', sites: [site] }),
+        product({ key: 'alias-empty', monitoring: 'alias', sites: [{ ...site, probeKeys: [] }] }),
+        product({ key: 'manual', monitoring: 'manual' }),
+      ],
+      DEFAULT_PRODUCT_CHECKERS
+    );
+    expect(selected.map(p => p.key)).toEqual(['static', 'alias']);
+  });
+});

@@ -1,5 +1,5 @@
 import type { AnyBulkWriteOperation } from 'mongoose';
-import type { DisplayState, ProductMonitoring, StatusProductDoc } from '@bike4mind/common/status';
+import { worstState, type DisplayState, type ProductMonitoring, type StatusProductDoc } from '@bike4mind/common/status';
 import {
   STATUS_PROBE_RESULT_RETENTION_DAYS,
   type IStatusProbeResultDoc,
@@ -7,6 +7,7 @@ import {
 } from '@bike4mind/database';
 import { productIntervalKey } from './ecosystem';
 import { checkProductContract } from './probes/productContract';
+import { checkProductStatic } from './probes/productStatic';
 import { resolveThresholds, stepProbeState, type ProbeStateRecord } from './hysteresis';
 import type { ProbeFailImpact, ProbeHysteresis, ProbeResult } from './registry';
 import { isProbeDue, type TickMode } from './schedule';
@@ -30,6 +31,8 @@ export interface ProductProbeResult extends ProbeResult {
   failImpact?: ProbeFailImpact;
   unknown?: boolean;
   checks?: ProductCheckRow[];
+  /** Alias only: the mirrored probe state, taken as is since that probe already applied its own hysteresis. */
+  mirrored?: DisplayState;
 }
 
 export interface ProductCheckContext {
@@ -43,7 +46,7 @@ export interface ProductCheckContext {
 export type ProductChecker = (product: StatusProductDoc, ctx: ProductCheckContext) => Promise<ProductProbeResult>;
 export type ProductCheckers = Partial<Record<ProductMonitoring, ProductChecker>>;
 
-export const DEFAULT_PRODUCT_CHECKERS: ProductCheckers = { contract: checkProductContract };
+export const DEFAULT_PRODUCT_CHECKERS: ProductCheckers = { contract: checkProductContract, static: checkProductStatic };
 
 export interface ProductProbeView {
   state: DisplayState;
@@ -63,7 +66,22 @@ export interface ProductProbePhaseResult {
 
 const EGRESS_MODES: readonly ProductMonitoring[] = ['contract', 'static'];
 
-/** Listed products whose monitoring mode has a checker; contract and static ones also need an egress target. */
+/** Probe keys an alias product mirrors: those of its live sites, never another product's state. */
+export function aliasTargets(product: Pick<StatusProductDoc, 'sites'>): string[] {
+  const keys = product.sites.filter(site => !site.retiredAt).flatMap(site => site.probeKeys);
+  return [...new Set(keys)].filter(key => !key.startsWith(productIntervalKey(''))).sort();
+}
+
+function aliasResult(product: StatusProductDoc, states: ReadonlyMap<string, ProbeStateRecord>): ProductProbeResult {
+  const mirrored = worstState(aliasTargets(product).map(key => states.get(key)?.state));
+  if (mirrored === 'unknown') return { outcome: 'skipped', unknown: true, errorClass: 'alias_target_unknown' };
+  return { outcome: mirrored === 'operational' ? 'ok' : mirrored === 'degraded' ? 'degraded' : 'fail', mirrored };
+}
+
+/**
+ * Listed products whose monitoring mode has a checker; contract and static ones also need an egress
+ * target, and alias ones a site probe key to mirror.
+ */
 export function selectProbedProducts(
   products: readonly StatusProductDoc[],
   checkers: ProductCheckers
@@ -72,8 +90,10 @@ export function selectProbedProducts(
     product =>
       product.lifecycle === 'published' &&
       !product.retiredAt &&
-      checkers[product.monitoring] !== undefined &&
-      (!EGRESS_MODES.includes(product.monitoring) || Boolean(product.egress?.checkUrl))
+      (product.monitoring === 'alias'
+        ? aliasTargets(product).length > 0
+        : checkers[product.monitoring] !== undefined &&
+          (!EGRESS_MODES.includes(product.monitoring) || Boolean(product.egress?.checkUrl)))
   );
 }
 
@@ -115,25 +135,27 @@ async function runOneCheck(
   }
 }
 
-function unknownRecord(
+/** A state taken without hysteresis: unknown results, and an alias's already-settled mirror. */
+function settledRecord(
   previous: ProbeStateRecord | null,
   probeKey: string,
-  errorClass: string,
+  state: DisplayState,
+  errorClass: string | undefined,
   resultAt: Date,
   scheduledAt: Date
 ): ProbeStateRecord {
-  const changed = previous?.state !== 'unknown';
+  const changed = previous?.state !== state;
   return {
     probeKey,
     componentKey: probeKey,
-    state: 'unknown',
+    state,
     fails: 0,
     degradeds: 0,
     passes: 0,
     lastResultAt: resultAt,
     lastRunScheduledAt: scheduledAt,
     lastChangeAt: changed || !previous ? resultAt : previous.lastChangeAt,
-    lastErrorClass: errorClass,
+    ...(errorClass === undefined ? {} : { lastErrorClass: errorClass }),
   };
 }
 
@@ -183,16 +205,18 @@ export async function runProductProbePhase(args: {
   const due = selectProbedProducts(args.products, checkers).filter(
     product =>
       mode === 'manual' ||
+      product.monitoring === 'alias' ||
       isProbeDue({ intervalSec: PRODUCT_PROBE_INTERVAL_SEC }, states.get(productIntervalKey(product.key)), scheduledAt)
   );
 
   const results = await Promise.all(
     due.map(async (product): Promise<ProductProbeResult | null> => {
       const timeoutMs = Math.min(args.timeoutCapMs, args.deadline - clock().getTime());
+      if (product.monitoring === 'alias') return aliasResult(product, states);
       if (timeoutMs <= 0) return null;
       const ref = product.egress?.credentialRef;
       let token: string | null = null;
-      if (ref) {
+      if (ref && product.monitoring === 'contract') {
         token = await args.resolveToken(ref).catch((error: unknown) => {
           warnings.push(
             `product_token_unavailable:${product.key}:${error instanceof Error ? error.name : 'UnknownError'}`
@@ -220,9 +244,10 @@ export async function runProductProbePhase(args: {
     }
     probesRun += 1;
     const previous = states.get(probeKey) ?? null;
-    const record =
-      result.unknown && result.errorClass
-        ? unknownRecord(previous, probeKey, result.errorClass, finishedAt, scheduledAt)
+    const record = result.mirrored
+      ? settledRecord(previous, probeKey, result.mirrored, undefined, finishedAt, scheduledAt)
+      : result.unknown && result.errorClass
+        ? settledRecord(previous, probeKey, 'unknown', result.errorClass, finishedAt, scheduledAt)
         : stepProbeState(previous, result, {
             probeKey,
             componentKey: probeKey,
