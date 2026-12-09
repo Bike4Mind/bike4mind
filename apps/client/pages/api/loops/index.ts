@@ -60,7 +60,7 @@ const handler = baseApi({ auth: 'jwtOnly' })
     await assertLoopsEnabled();
     const body = req.body as Partial<ILoop>;
 
-    if ((await loopRepository.listForUser(req.user!.id)).length >= LOOPS_PER_USER_MAX) {
+    if ((await loopRepository.countForUser(req.user!.id)) >= LOOPS_PER_USER_MAX) {
       throw new BadRequestError(`At most ${LOOPS_PER_USER_MAX} loops per user; delete one to create another`);
     }
 

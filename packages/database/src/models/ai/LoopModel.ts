@@ -33,6 +33,8 @@ const ModelName = 'Loop';
 const LANE_FREE = {
   $expr: { $lt: [{ $size: { $ifNull: ['$activeExecutionIds', []] } }, { $ifNull: ['$maxConcurrent', 1] }] },
 };
+/** Fields `foldRun` writes only while the loop is live. */
+const SCHEDULE_FIELDS = ['nextRunAt', 'statusReason'] as const;
 const NO_LANE_ACTIVE = { 'activeExecutionIds.0': { $exists: false } };
 // The `activeExecutionIds` predicate lets the planner use the partial index; the `.0` one alone matches its
 // partialFilterExpression but names no indexed key.
@@ -81,6 +83,10 @@ export class LoopRepository extends BaseRepository<ILoop> implements ILoopReposi
   async listForUser(userId: string): Promise<ILoop[]> {
     const results = await this.loopModel.find({ userId }).sort({ updatedAt: -1 }).limit(LOOPS_PER_USER_MAX);
     return results.map(doc => doc.toJSON());
+  }
+
+  async countForUser(userId: string): Promise<number> {
+    return this.loopModel.countDocuments({ userId });
   }
 
   async findByIdAndUserId(id: string, userId: string): Promise<ILoop | null> {
@@ -371,6 +377,11 @@ export class LoopRepository extends BaseRepository<ILoop> implements ILoopReposi
     for (const [key, value] of Object.entries(update.$set ?? {})) set[key] = { $literal: value };
     for (const [key, by] of Object.entries(update.$inc ?? {})) set[key] = { $add: [{ $ifNull: [`$${key}`, 0] }, by] };
     for (const key of Object.keys(update.$unset ?? {})) set[key] = '$$REMOVE';
+    // Another lane can pause the loop while this one runs (a budget pause sets its resume time in nextRunAt), so
+    // the run's scheduling only lands on a loop still live. Pausing, resuming and owner edits own them otherwise.
+    for (const key of SCHEDULE_FIELDS) {
+      if (key in set) set[key] = { $cond: [{ $eq: ['$status', 'live'] }, set[key], `$${key}`] };
+    }
     const result = await this.loopModel.updateOne(
       {
         _id: id,

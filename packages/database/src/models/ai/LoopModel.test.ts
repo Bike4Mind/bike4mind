@@ -91,6 +91,14 @@ describe('LoopRepository', () => {
     expect(listed[0].name).toBe(`Loop ${LOOPS_PER_USER_MAX}`);
   });
 
+  it('counts every loop a user has, past the list limit', async () => {
+    await Loop.collection.insertMany(
+      Array.from({ length: LOOPS_PER_USER_MAX + 1 }, (_, i) => ({ userId: USER, name: `Loop ${i}` }))
+    );
+    await create({ userId: 'user-2' });
+    expect(await loopRepository.countForUser(USER)).toBe(LOOPS_PER_USER_MAX + 1);
+  });
+
   describe('auto-paused loops', () => {
     const now = new Date('2026-10-30T00:00:00Z');
 
@@ -203,6 +211,72 @@ describe('LoopRepository', () => {
     expect(await loopRepository.foldRun(loop.id, 'a', {})).toBe(true);
     expect(await loopRepository.foldRun(loop.id, 'a', {})).toBe(false);
     expect((await loopRepository.findById(loop.id))?.activeExecutionIds).toEqual(['b']);
+  });
+
+  describe('foldRun on a loop paused while another lane ran', () => {
+    const now = new Date('2026-10-29T12:00:00Z');
+    const midnight = new Date('2026-10-30T00:00:00Z');
+
+    // Lane B's claim hit the loop budget while lane A was still running.
+    const pausedForBudget = async () => {
+      const loop = await create({
+        status: 'live',
+        nextRunAt: new Date(now.getTime() - 1000),
+        maxConcurrent: 2,
+        activeExecutionIds: ['a'],
+      });
+      expect((await loopRepository.claimDue(now, LEASE_MS))?.id).toBe(loop.id);
+      const pause = {
+        status: 'paused',
+        autoResume: 'budget',
+        statusReason: 'Daily budget reached',
+        nextRunAt: midnight,
+      };
+      expect(await loopRepository.updateForUser(loop.id, USER, { ...pause, leaseUntil: null }, 'live')).not.toBeNull();
+      return loop;
+    };
+
+    it('keeps the pause and its resume time when the lane unsets them', async () => {
+      const loop = await pausedForBudget();
+      const folded = await loopRepository.foldRun(loop.id, 'a', {
+        $set: { lastRunAt: now, idleStreak: 0 },
+        $inc: { runCount: 1 },
+        $unset: { statusReason: '', nextRunAt: '' },
+      });
+      expect(folded).toBe(true);
+      expect(await loopRepository.findById(loop.id)).toMatchObject({
+        status: 'paused',
+        autoResume: 'budget',
+        statusReason: 'Daily budget reached',
+        nextRunAt: midnight,
+        activeExecutionIds: [],
+        runCount: 1,
+        lastRunAt: now,
+      });
+    });
+
+    it('keeps the pause and its resume time when the lane sets new ones', async () => {
+      const loop = await pausedForBudget();
+      await loopRepository.foldRun(loop.id, 'a', {
+        $set: { lastRunAt: now, nextRunAt: new Date(now.getTime() + 60_000), statusReason: 'Run failed' },
+        $inc: { consecutiveFailures: 1 },
+      });
+      expect(await loopRepository.findById(loop.id)).toMatchObject({
+        status: 'paused',
+        statusReason: 'Daily budget reached',
+        nextRunAt: midnight,
+        consecutiveFailures: 1,
+      });
+    });
+
+    it('still schedules a live loop', async () => {
+      const loop = await create({ status: 'live', statusReason: 'Old', activeExecutionIds: ['a'] });
+      const next = new Date(now.getTime() + 60_000);
+      await loopRepository.foldRun(loop.id, 'a', { $set: { nextRunAt: next }, $unset: { statusReason: '' } });
+      const after = await loopRepository.findById(loop.id);
+      expect(after?.nextRunAt).toEqual(next);
+      expect(after?.statusReason).toBeUndefined();
+    });
   });
 
   it('rejects a maxConcurrent outside 1 to 5 or a fractional one', async () => {
