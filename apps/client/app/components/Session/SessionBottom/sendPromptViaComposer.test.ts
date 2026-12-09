@@ -1,6 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
 import type { TFunction } from 'i18next';
 import { sendPromptViaComposer } from './sendPromptViaComposer';
+import { getSendBlockedReason } from './sendBlockedReason';
+import { composerDraftSessionId } from './useMessageDraft';
 
 const t = ((_key: string, fallback: string) => fallback) as unknown as TFunction;
 
@@ -98,5 +100,42 @@ describe('sendPromptViaComposer', () => {
     });
 
     expect(sent).toBe(false);
+  });
+});
+
+// SessionBottom's wiring for a notebook opened by URL or reload: the host names nb-1 while the
+// sessions context is still null, then the context adopts it (see SessionBottom.blockedSendGate.test.ts).
+describe('sendPromptViaComposer - Enter while the notebook opens', () => {
+  const ready = {
+    isGenerating: false,
+    submitting: false,
+    isModelsLoading: false,
+    isModelsError: false,
+    hasModels: true,
+    isSocketOpen: true,
+    hasSocketEverOpened: true,
+    hasActiveUploads: false,
+  };
+  const reasonFor = (contextId: string | null, openingId: string) =>
+    getSendBlockedReason({ ...ready, isSessionOpening: composerDraftSessionId(contextId, openingId) !== contextId });
+
+  it('holds the Enter with a hint before the notebook is open, then sends once it is', async () => {
+    const handleSendClick = vi.fn().mockResolvedValue(undefined);
+    const toastInfo = vi.fn();
+    const send = (contextId: string | null) =>
+      sendPromptViaComposer({
+        sendBlockedReason: reasonFor(contextId, 'nb-1'),
+        shouldToastBlockedSend: () => true,
+        toastInfo,
+        t,
+        handleSendClick,
+      });
+
+    expect(await send(null)).toBe(false);
+    expect(handleSendClick).not.toHaveBeenCalled();
+    expect(toastInfo).toHaveBeenCalledWith('Loading notebook...');
+
+    expect(await send('nb-1')).toBe(true);
+    expect(handleSendClick).toHaveBeenCalledTimes(1);
   });
 });

@@ -26,6 +26,7 @@ describe('getSendBlockedReason', () => {
   it.each([
     [{ isGenerating: true }, 'generating'],
     [{ submitting: true }, 'sending'],
+    [{ isSessionOpening: true }, 'loadingNotebook'],
     [{ isModelsLoading: true }, 'loadingModels'],
     [{ hasModels: false }, 'noModels'],
     [{ hasModels: false, isModelsError: true }, 'modelsError'],
@@ -34,6 +35,13 @@ describe('getSendBlockedReason', () => {
     [{ hasActiveUploads: true }, 'uploading'],
   ] as const)('blocks with %o -> %s', (override, reason) => {
     expect(getSendBlockedReason({ ...ready, ...override })).toBe(reason);
+  });
+
+  it('holds a send while the notebook opens, after a live generation and ahead of model or socket waits', () => {
+    expect(getSendBlockedReason({ ...ready, isSessionOpening: true, isGenerating: true })).toBe('generating');
+    expect(getSendBlockedReason({ ...ready, isSessionOpening: true, isModelsLoading: true, isSocketOpen: false })).toBe(
+      'loadingNotebook'
+    );
   });
 
   it('reports a live generation ahead of a dropped socket', () => {
@@ -107,5 +115,15 @@ describe('createBlockedSendToastGate', () => {
     expect(shouldToast('sending', 2_000)).toBe(true);
     expect(shouldToast('reconnecting', 2_000)).toBe(true);
     expect(shouldToast('generating', 4_000)).toBe(true);
+  });
+});
+
+describe('loadingNotebook', () => {
+  const t = ((_key: string, fallback: string) => fallback) as unknown as TFunction;
+
+  it('is labelled and toasted from the composer, so an early Enter is visibly held', () => {
+    expect(getSendBlockedLabel('loadingNotebook', t)).toBe('Loading notebook...');
+    expect(getBlockedSendToastLabel('loadingNotebook', t)).toBe('Loading notebook...');
+    expect(createBlockedSendToastGate()('loadingNotebook', 0)).toBe(true);
   });
 });
