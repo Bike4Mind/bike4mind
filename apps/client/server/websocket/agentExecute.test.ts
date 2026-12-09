@@ -1097,6 +1097,9 @@ describe('WebSocket live activity settlement', () => {
   });
 
   it('aborts parked background children only while they still hold the status that was read', async () => {
+    mockFindById
+      .mockResolvedValueOnce({ ...baseExecution, status: 'running' })
+      .mockResolvedValueOnce({ ...baseExecution, status: 'running' });
     vi.mocked(agentExecutionRepository.findBackgroundChildrenOf).mockResolvedValueOnce([
       { id: 'bg-paused', status: 'paused' },
       { id: 'bg-running', status: 'running' },
