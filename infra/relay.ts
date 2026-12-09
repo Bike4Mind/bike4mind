@@ -20,8 +20,9 @@ import { cluster } from './vpc';
  * briefly; sockets on the old one are closed and reconnect to the new one.
  *
  * Production and staging (`dev`) only; never previews, shared-dev, personal stages or `sst dev`.
- * A hosted stage without RELAY_IMAGE (built from infra/deploy-contract.json) or RELAY_DOMAIN skips the
- * service with a warning, so the rest of the deploy is unaffected until the relay is provisioned.
+ * RELAY_DOMAIN switches it on per stage; until it is set the deploy skips the relay with a warning.
+ * Once it is set, RELAY_IMAGE (built from infra/deploy-contract.json) is required on every deploy:
+ * resolveRelayDeployment throws rather than tear a live relay down.
  *
  * Fail closed: RELAY_TICKET_PUBLIC_KEYS defaults to `not-configured`, which the relay reads as "no
  * keys": it stays healthy and answers every upgrade with 503 until the public half of
@@ -40,8 +41,8 @@ const deployment = resolveRelayDeployment({
   },
 });
 
-if (!deployment.enabled && deployment.reason !== 'notHostedStage' && process.env.CI === 'true') {
-  console.warn(`Relay service skipped on stage ${$app.stage}: ${deployment.reason}.`);
+if (!deployment.enabled && deployment.reason === 'notProvisioned') {
+  console.warn(`Relay service skipped on stage ${$app.stage}: RELAY_DOMAIN is not set.`);
 }
 
 /**
@@ -98,7 +99,7 @@ function createRelay(config: Extract<typeof deployment, { enabled: true }>, publ
     },
   });
 
-  return { service, url: `wss://${config.domain}` };
+  return { service };
 }
 
 export const relay = deployment.enabled && ticketPublicKeys ? createRelay(deployment, ticketPublicKeys) : undefined;

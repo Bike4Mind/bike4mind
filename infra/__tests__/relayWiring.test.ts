@@ -37,6 +37,7 @@ describe('relay service wiring', () => {
   it('declares the secret and the service only on relay stages', () => {
     expect(relaySource).toContain('const ticketPublicKeys = isRelayStage($app.stage, $dev)');
     expect(relaySource).toMatch(/export const relay =\s+deployment\.enabled && ticketPublicKeys \?/);
+    expect(read('index.ts')).toContain("export * from './relay';");
   });
 
   it('runs exactly one task: routing state is in memory', () => {
@@ -66,13 +67,6 @@ describe('relay service wiring', () => {
     expect(contract.builtImages).toContainEqual(
       expect.objectContaining({ name: 'relay', dockerfile: 'apps/relay/Dockerfile', env: 'RELAY_IMAGE' })
     );
-  });
-
-  it('is exported from infra/index.ts before the alarms that read it', () => {
-    const index = read('index.ts');
-    const relayAt = index.indexOf("export * from './relay';");
-    expect(relayAt).toBeGreaterThan(-1);
-    expect(relayAt).toBeLessThan(index.indexOf("export * from './serviceHealthAlarms';"));
   });
 });
 

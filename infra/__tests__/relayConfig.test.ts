@@ -42,15 +42,25 @@ describe('resolveRelayDeployment', () => {
     expect(resolveRelayDeployment({ stage: 'dev', isDevMode: true, env })).toMatchObject({ enabled: false });
   });
 
-  it('skips a hosted stage that has no image or no domain yet, instead of failing the deploy', () => {
-    expect(resolveRelayDeployment({ stage: 'dev', isDevMode: false, env: { ...env, RELAY_IMAGE: ' ' } })).toEqual({
+  it('skips a hosted stage until RELAY_DOMAIN is set, whatever the image', () => {
+    for (const RELAY_DOMAIN of [undefined, '', ' ']) {
+      expect(resolveRelayDeployment({ stage: 'dev', isDevMode: false, env: { ...env, RELAY_DOMAIN } })).toEqual({
+        enabled: false,
+        reason: 'notProvisioned',
+      });
+    }
+    expect(resolveRelayDeployment({ stage: 'dev', isDevMode: false, env: {} })).toEqual({
       enabled: false,
-      reason: 'missingImage',
+      reason: 'notProvisioned',
     });
-    expect(resolveRelayDeployment({ stage: 'dev', isDevMode: false, env: { RELAY_IMAGE: env.RELAY_IMAGE } })).toEqual({
-      enabled: false,
-      reason: 'missingDomain',
-    });
+  });
+
+  it('refuses to deploy a provisioned stage without the image, instead of deleting the live relay', () => {
+    for (const RELAY_IMAGE of [undefined, ' ']) {
+      expect(() =>
+        resolveRelayDeployment({ stage: 'production', isDevMode: false, env: { ...env, RELAY_IMAGE } })
+      ).toThrow(/RELAY_IMAGE is not/);
+    }
   });
 
   it('uses a provided certificate when RELAY_CERT_ARN is set', () => {

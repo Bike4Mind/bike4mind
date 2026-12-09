@@ -13,10 +13,7 @@ export const RELAY_CONTAINER_PORT = 8080;
  */
 export const RELAY_ALB_IDLE_TIMEOUT_SECONDS = 120;
 
-/**
- * TLS 1.3 plus TLS 1.2 with forward-secret AEAD suites only. Every relay client (Node 24, Electron,
- * iOS, Android) speaks TLS 1.3; 1.2 stays for networks whose middleboxes still downgrade.
- */
+/** TLS 1.3, plus TLS 1.2 restricted to forward-secret AEAD suites for older client stacks. */
 export const RELAY_TLS_POLICY = 'ELBSecurityPolicy-TLS13-1-2-Res-2021-06';
 
 /**
@@ -42,7 +39,7 @@ export type RelayDeployInput = {
   stage: string;
   /** True under `sst dev`. */
   isDevMode: boolean;
-  /** The deploy env: RELAY_IMAGE, RELAY_DOMAIN, RELAY_CERT_ARN. */
+  /** The deploy env: RELAY_DOMAIN (the per-stage switch), RELAY_IMAGE, RELAY_CERT_ARN. */
   env: Record<string, string | undefined>;
 };
 
@@ -55,7 +52,7 @@ export type RelayDeployment =
       certificateArn: string | undefined;
       sizing: RelaySizing;
     }
-  | { enabled: false; reason: 'notHostedStage' | 'missingImage' | 'missingDomain' };
+  | { enabled: false; reason: 'notHostedStage' | 'notProvisioned' };
 
 export type RelaySizing = { cpu: '0.25 vCPU' | '0.5 vCPU'; memory: '0.5 GB' | '1 GB' };
 
@@ -66,23 +63,29 @@ export function isRelayStage(stage: string, isDevMode: boolean): boolean {
 }
 
 /**
- * About 13 KiB per idle socket (apps/relay README, capacity test), so even the 20,000-socket task cap
- * fits in 0.5 GB; production gets headroom for bursts of in-flight frames.
+ * The relay's capacity test measured about 13 KiB RSS (4 KiB heap) per idle socket, so the
+ * 20,000-socket task cap is about 260 MB; production gets headroom for bursts of in-flight frames.
  */
 export function relaySizing(stage: string): RelaySizing {
   return stage === 'production' ? { cpu: '0.5 vCPU', memory: '1 GB' } : { cpu: '0.25 vCPU', memory: '0.5 GB' };
 }
 
 /**
- * Whether this deploy stands the relay up. A hosted stage without the image or the domain skips the
- * service instead of failing the deploy, so the rest of the stack ships before the relay is provisioned.
+ * Whether this deploy stands the relay up. RELAY_DOMAIN is the per-stage switch: a hosted stage
+ * without it skips the relay, so the rest of the stack ships before the relay is provisioned. Once
+ * the domain is set, a missing image throws: skipping then would delete a live relay, its domain
+ * and its alarms on a deploy whose image export failed.
  */
 export function resolveRelayDeployment({ stage, isDevMode, env }: RelayDeployInput): RelayDeployment {
   if (!isRelayStage(stage, isDevMode)) return { enabled: false, reason: 'notHostedStage' };
-  const image = nonEmpty(env.RELAY_IMAGE);
-  if (!image) return { enabled: false, reason: 'missingImage' };
   const domain = nonEmpty(env.RELAY_DOMAIN);
-  if (!domain) return { enabled: false, reason: 'missingDomain' };
+  if (!domain) return { enabled: false, reason: 'notProvisioned' };
+  const image = nonEmpty(env.RELAY_IMAGE);
+  if (!image) {
+    throw new Error(
+      `RELAY_DOMAIN is set for stage ${stage} but RELAY_IMAGE is not: refusing to deploy without the relay image.`
+    );
+  }
   return {
     enabled: true,
     image,

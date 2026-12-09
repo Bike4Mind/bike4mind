@@ -191,6 +191,7 @@ export default $config({
       eventBus,
       secrets,
       subscriberFanout,
+      relay,
       scheduleTaskCron,
       allSecrets,
       contributedSecrets,
@@ -374,6 +375,8 @@ export default $config({
       websocket: websocketApi.url,
       websocketEndpoint: websocketApi.managementEndpoint,
       subscriberFanout: subscriberFanout.urn,
+      // Relay ALB hostname, for the DNS record when RELAY_CERT_ARN means DNS is managed outside SST.
+      relayLoadBalancerDomain: relay?.service.nodes.loadBalancer.dnsName,
       scheduleTaskCron: scheduleTaskCron.urn,
       callableFunctionSubnetIds,
       callableFunctionDataEndpointId,
