@@ -3,7 +3,15 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider } from '@mui/joy/styles';
 import type { AuthState } from '@shared/auth';
-import type { ChatMessage, ChatQueuedMessage, ChatSession, ChatSessionSummary, CreationTool } from '@shared/chat';
+import type {
+  ChatMessage,
+  ChatQueuedMessage,
+  ChatQueueEvent,
+  ChatSession,
+  ChatSessionSummary,
+  CreationTool,
+  SendMessageResult,
+} from '@shared/chat';
 import type { LoadedModelState } from '@shared/models';
 import { EMPTY_SIDEBAR_SECTIONS } from '@shared/sidebarSections';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -90,7 +98,7 @@ function quietBridge(overrides: Record<string, unknown>) {
 
 let root: Root | null = null;
 let host: HTMLElement | null = null;
-const sendMessage = vi.fn(async () => ({ ok: true }));
+const sendMessage = vi.fn(async (): Promise<SendMessageResult> => ({ ok: true, messageId: 'sent' }));
 const listCreationTools = vi.fn();
 const cancelQueuedMessage = vi.fn(async () => undefined);
 const sendQueuedMessageNow = vi.fn(async () => undefined);
@@ -101,6 +109,7 @@ function stubBridge({
   messages = [],
   queued = [],
   processing = false,
+  onQueueChanged,
   model = HOSTED,
   loadedState,
   web,
@@ -111,20 +120,25 @@ function stubBridge({
   queued?: ChatQueuedMessage[];
   /** Report the session's turn as running, so the queue offers Send now. */
   processing?: boolean;
+  onQueueChanged?: (listener: (event: ChatQueueEvent) => void) => () => void;
   model?: string;
   loadedState?: LoadedModelState;
   /** Web sync for a signed-in account, and the models the server offers a synced chat. */
   web?: { enabled: boolean; offered: string[] };
 }) {
   const session = summary(mode, model);
+  const last = messages.at(-1);
+  const replyInFlight =
+    processing && last?.role === 'assistant' ? { messageId: last.id, startedAt: Date.now() } : undefined;
   listCreationTools.mockImplementation(async () => tools);
   (window as unknown as { b4m: unknown }).b4m = new Proxy(
     {
       host: chatBackedHostBridge(),
       chat: quietBridge({
         listSessions: async () => [session],
-        getSession: async () => ({ ...session, messageCount: messages.length, messages }) as ChatSession,
+        getSession: async () => ({ ...session, messageCount: messages.length, messages, replyInFlight }) as ChatSession,
         getQueuedMessages: async () => queued,
+        ...(onQueueChanged && { onQueueChanged }),
         getSessionStatuses: async () => (processing ? [{ sessionId: session.id, status: 'processing' }] : []),
         cancelQueuedMessage,
         sendQueuedMessageNow,
@@ -222,6 +236,64 @@ const cards = () => [...document.querySelectorAll<HTMLButtonElement>('[data-test
 const composer = () => document.querySelector<HTMLTextAreaElement>('[data-testid="chat-composer-input"]');
 
 describe('queued messages in the chat history', () => {
+  it('scrolls to a follow-up queued from the composer while external arrivals leave the reader in place', async () => {
+    const queuedAt = '2026-10-01T00:00:01.000Z';
+    let emitQueue: ((event: ChatQueueEvent) => void) | undefined;
+    stubBridge({
+      tools: [],
+      processing: true,
+      messages: [{ id: 'a1', role: 'assistant', content: 'Working on it', createdAt: queuedAt }],
+      onQueueChanged: listener => {
+        emitQueue = listener;
+        return () => {
+          emitQueue = undefined;
+        };
+      },
+    });
+    await openBlankSession();
+
+    const thread = document.querySelector<HTMLElement>('[data-testid="chat-thread"]')!;
+    Object.defineProperties(thread, {
+      scrollHeight: { value: 900 },
+      clientHeight: { value: 300 },
+    });
+    act(() => thread.dispatchEvent(new Event('scroll')));
+    const scrollIntoView = vi.spyOn(Element.prototype, 'scrollIntoView');
+    const relay = {
+      id: 'relay',
+      sessionId: 'blank-1',
+      text: 'Message from another session',
+      queuedAt,
+      relay: { fromSessionId: 'other', fromTitle: 'Other session', hops: 1 },
+    };
+    const automatic: ChatQueuedMessage = {
+      id: 'automatic',
+      sessionId: 'blank-1',
+      text: 'Background command finished',
+      queuedAt,
+      automatic: { kind: 'background-exit', processIds: ['p1'], summary: 'Background command finished' },
+    };
+    await act(async () => emitQueue?.({ sessionId: 'blank-1', queued: [relay, automatic] }));
+    expect(thread.querySelector('[data-testid="thread-queued-list"]')?.textContent).toContain(automatic.text);
+    expect(scrollIntoView).not.toHaveBeenCalled();
+
+    const typed = { id: 'typed', sessionId: 'blank-1', text: 'Follow-up', queuedAt };
+    sendMessage.mockImplementationOnce(async () => {
+      emitQueue?.({ sessionId: 'blank-1', queued: [relay, automatic, typed] });
+      return { ok: true, queued: true, message: typed };
+    });
+    const input = composer();
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+    act(() => {
+      setter?.call(input, typed.text);
+      input?.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="chat-send-btn"]')?.click());
+
+    expect(thread.querySelector('[data-testid="thread-queued-list"]')?.textContent).toContain(typed.text);
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'end' });
+  });
+
   it.each([false, true])('places the queue inside the scroller with sent history: %s', async hasHistory => {
     const createdAt = '2026-10-01T00:00:01.000Z';
     stubBridge({
