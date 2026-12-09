@@ -61,6 +61,16 @@ describe('AgentExecutionRepository', () => {
       expect(failed?.error?.stack).toBe('trace');
     });
 
+    it('stores failureReason on the execution, not inside the error', async () => {
+      const execution = await agentExecutionRepository.create(makeBaseExecution({ status: 'running' }));
+
+      await agentExecutionRepository.markFailedIfActive(execution.id, { message: 'cap', failureReason: 'credit_cap' });
+
+      const failed = await agentExecutionRepository.findById(execution.id);
+      expect(failed?.failureReason).toBe('credit_cap');
+      expect(failed?.error).not.toHaveProperty('failureReason');
+    });
+
     it.each(TERMINAL_STATUSES)('leaves a %s execution untouched', async status => {
       const execution = await agentExecutionRepository.create(
         makeBaseExecution({ status, ...(status === 'failed' ? { error: { message: 'original' } } : {}) })
