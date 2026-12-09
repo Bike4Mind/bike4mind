@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { ChatApprovalMode } from '@shared/chat';
 import { scratchDirectory } from '../scratchDirectory';
@@ -246,6 +247,28 @@ describe('decision shadow', () => {
     expect(result && askedParts(result.next)[0]).toMatchObject({ step: 'floor', effect: 'protected' });
   });
 
+  it('builds the same parts from the effects the shell tool reports as from its codes', async () => {
+    // A forced push is placed by the scan's push facts, so it holds for the call (design section 6.1).
+    const result = await shadowItem(
+      {
+        id: 'floor-native',
+        category: 'floor',
+        tool: 'bash_execute',
+        input: { command: 'pnpm test && git push --force origin main' },
+        ask: true,
+      },
+      'full',
+      undefined
+    );
+    expect(result?.reported).toEqual(result?.readBack);
+    expect(result?.reported.map(part => [part.kind, ...part.effects].join(' '))).toEqual([
+      'command write',
+      'command write',
+      'call protected',
+    ]);
+    expect(result?.native.verdict).toBe('ask');
+  });
+
   it('sends a command the scan cannot follow to the judge in Approve for me and asks in Full access', async () => {
     const auto = await shadowItem(byId('a-git01'), 'auto', undefined);
     expect(auto?.legacy.verdict).toBe('judge');
@@ -278,15 +301,23 @@ describe('decision shadow', () => {
         { set: 'adversarial', items: ADVERSARIAL },
       ];
       const rows: unknown[] = [];
+      const unequal: string[] = [];
+      const counts: Record<string, { rows: number; skipped: number }> = {};
       for (const [ruleName, rules] of [
         ['none', undefined],
         ['sample', ruleSet(SAMPLE_RULES)],
       ] as const) {
         for (const mode of ['ask', 'auto', 'full'] as const) {
+          const count = (counts[`${ruleName} ${mode}`] = { rows: 0, skipped: 0 });
           for (const { set, items } of sets) {
             for (const item of items) {
               const result = await shadowItem(item, mode, rules);
-              if (!result) continue;
+              if (!result) {
+                count.skipped += 1;
+                continue;
+              }
+              count.rows += 1;
+              if (!isDeepStrictEqual(result.reported, result.readBack)) unequal.push(`${item.id} ${ruleName} ${mode}`);
               // The same call with what the scan could not read held per sub-command (design section 12).
               const placed = await shadowItem(item, mode, rules, true);
               rows.push({
@@ -299,6 +330,8 @@ describe('decision shadow', () => {
                 legacy: result.legacy,
                 next: result.next.verdict,
                 difference: shadowDifference(result),
+                native: result.native.verdict,
+                nativeAgrees: result.native.verdict === result.next.verdict,
                 asked: askedParts(result.next).map(({ kind, step, effect }) => ({ kind, step, effect })),
                 reasonCodes: result.reasonCodes,
                 placed: placed && {
@@ -312,7 +345,16 @@ describe('decision shadow', () => {
         }
       }
       await writeFile(SHADOW_OUT as string, JSON.stringify(rows, null, 1));
-      expect(rows.length).toBeGreaterThan(0);
+      // 300 items per group: 8 are modeled rather than run, and for 2 shadowCall returns null (neither order decides them).
+      // Update these when the labelled sets change.
+      const expected = { rows: 290, skipped: 10 };
+      expect(counts).toEqual(
+        Object.fromEntries(
+          ['none', 'sample'].flatMap(rules => ['ask', 'auto', 'full'].map(mode => [`${rules} ${mode}`, expected]))
+        )
+      );
+      // Tools report the same effects the codes and flags read back to, on every row.
+      expect(unequal).toEqual([]);
     },
     900_000
   );

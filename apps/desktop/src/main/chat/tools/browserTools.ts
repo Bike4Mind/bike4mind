@@ -63,7 +63,7 @@ function onUserSession(context: ToolContext, url: string): boolean {
 }
 
 /** Added to an approval the user has to answer themselves, whatever mode they set. */
-const AS_THE_USER = { askInAuto: true, askInFull: true } as const;
+const AS_THE_USER = { askInAuto: true, askInFull: true, effects: ['consent'] } as const;
 
 function originOf(url: string): string {
   try {
