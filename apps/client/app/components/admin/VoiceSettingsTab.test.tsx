@@ -146,6 +146,26 @@ describe('VoiceSettingsTab', () => {
     ).toBe('Concierge');
   });
 
+  it('starts a new agent with no greeting, so the caller speaks first', async () => {
+    renderTab();
+
+    fireEvent.click(await screen.findByTestId('voice-settings-create-btn'));
+    const field = within(screen.getByTestId('voice-settings-editor-modal'))
+      .getByTestId('voice-settings-form-first-message')
+      .querySelector('input') as HTMLInputElement;
+    expect(field.value).toBe('');
+  });
+
+  it('shows no greeting for an agent whose record stores none', async () => {
+    renderTab();
+
+    fireEvent.click(await screen.findByTestId('voice-settings-row-agent-1'));
+    const field = within(screen.getByTestId('voice-settings-editor-modal'))
+      .getByTestId('voice-settings-form-first-message')
+      .querySelector('input') as HTMLInputElement;
+    expect(field.value).toBe('');
+  });
+
   it('toggles the default switch without opening the editor', async () => {
     renderTab();
 

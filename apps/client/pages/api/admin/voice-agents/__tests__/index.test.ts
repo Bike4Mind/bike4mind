@@ -105,6 +105,21 @@ describe('POST /api/admin/voice-agents', () => {
     expect(agentRepository.create).toHaveBeenCalledWith(expect.objectContaining({ description: 'Front desk' }));
   });
 
+  it('creates the agent with no greeting unless one is given', async () => {
+    agentRepository.create.mockResolvedValue({ id: 'agent-1' });
+
+    await route.post?.(makeReq({}), makeRes());
+    await route.post?.(makeReq({ firstMessage: 'Welcome back.' }), makeRes());
+
+    for (const [call, firstMessage] of [
+      [0, ''],
+      [1, 'Welcome back.'],
+    ] as const) {
+      expect(createElevenLabsAgent.mock.calls[call][1]).toEqual(expect.objectContaining({ firstMessage }));
+      expect(agentRepository.create.mock.calls[call][0]).toEqual(expect.objectContaining({ firstMessage }));
+    }
+  });
+
   it('deletes the ElevenLabs agent and rethrows when the save fails', async () => {
     agentRepository.create.mockRejectedValueOnce(new Error('save failed'));
 

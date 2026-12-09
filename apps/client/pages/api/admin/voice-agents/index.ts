@@ -11,14 +11,13 @@ import { adminApi } from '@server/middlewares/adminApi';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
 import { z } from 'zod';
 
-const DEFAULT_FIRST_MESSAGE = 'Hello! How can I help you today?';
-
 const CreateVoiceAgentBodySchema = z.object({
   name: z.string().min(1).max(100),
   description: z.string().max(500).optional(),
   voiceId: z.string().min(1),
   systemPrompt: z.string().min(1),
-  firstMessage: z.string().max(500).optional().default(DEFAULT_FIRST_MESSAGE),
+  // Empty by default: the agent stays silent and the caller speaks first.
+  firstMessage: z.string().max(500).optional().default(''),
   language: z.string().optional(),
   turnEagerness: z.enum(['patient', 'normal', 'eager']).optional(),
   turnTimeoutSeconds: z.number().int().min(1).max(30).optional(),

@@ -54,8 +54,6 @@ interface FormState {
   turnTimeoutSeconds: number;
 }
 
-const DEFAULT_FIRST_MESSAGE = 'Hello! How can I help you today?';
-
 // Mirrors DEFAULT_TURN_EAGERNESS in b4m-core/voice/src/elevenLabsAgentsApi.ts.
 const DEFAULT_TURN_EAGERNESS: TurnEagerness = 'normal';
 const DEFAULT_TURN_TIMEOUT_SECONDS = 10;
@@ -83,7 +81,7 @@ const EMPTY_FORM: FormState = {
   description: '',
   voiceId: '',
   systemPrompt: DEFAULT_SYSTEM_PROMPT,
-  firstMessage: DEFAULT_FIRST_MESSAGE,
+  firstMessage: '',
   turnEagerness: DEFAULT_TURN_EAGERNESS,
   turnTimeoutSeconds: DEFAULT_TURN_TIMEOUT_SECONDS,
 };
@@ -192,7 +190,7 @@ const VoiceSettingsTab: FC = () => {
       description: agent.description ?? '',
       voiceId: agent.elevenLabsVoiceId ?? '',
       systemPrompt: agent.systemPrompt ?? '',
-      firstMessage: agent.firstMessage ?? DEFAULT_FIRST_MESSAGE,
+      firstMessage: agent.firstMessage ?? '',
       turnEagerness: agent.turnEagerness ?? DEFAULT_TURN_EAGERNESS,
       turnTimeoutSeconds: agent.turnTimeoutSeconds ?? DEFAULT_TURN_TIMEOUT_SECONDS,
     });
@@ -430,7 +428,7 @@ const VoiceSettingsTab: FC = () => {
                 <Input
                   value={form.firstMessage}
                   onChange={e => setForm({ ...form, firstMessage: e.target.value })}
-                  placeholder="Spoken greeting the agent opens with"
+                  placeholder="Optional greeting; leave empty and the caller speaks first"
                   data-testid="voice-settings-form-first-message"
                 />
               </FormControl>
