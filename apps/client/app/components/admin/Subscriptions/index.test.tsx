@@ -311,12 +311,21 @@ describe('AdminSubscriptions', () => {
       ...SUMMARY,
       views: { ...SUMMARY.views, mismatched: 2 },
       mismatches: {
-        open: 2,
-        orphanStripe: 1,
+        open: 3,
+        orphanStripe: 2,
         lastSeenAt: '2026-10-01T06:30:00.000Z',
         orphans: [
           {
             stripeSubscriptionId: 'sub_orphan',
+            kind: 'orphan_stripe',
+            ownerType: null,
+            ownerId: null,
+            stripeStatus: 'active',
+            firstSeenAt: '2026-10-01T06:30:00.000Z',
+          },
+          {
+            stripeSubscriptionId: 'sub_second',
+            kind: 'duplicate_live',
             ownerType: null,
             ownerId: null,
             stripeStatus: 'active',
@@ -336,6 +345,10 @@ describe('AdminSubscriptions', () => {
     expect(screen.queryByTestId('subscriptions-mismatch-banner')).toBeNull();
     expect(screen.getByTestId('subscriptions-orphan-sub_orphan').getAttribute('href')).toBe(
       'https://dashboard.stripe.com/subscriptions/sub_orphan'
+    );
+    expect(screen.getByTestId('subscriptions-orphan-sub_orphan')).toHaveTextContent('sub_orphan (open in Stripe)');
+    expect(screen.getByTestId('subscriptions-orphan-sub_second')).toHaveTextContent(
+      'sub_second (duplicate, open in Stripe)'
     );
   });
 

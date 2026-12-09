@@ -23,7 +23,7 @@ async function readHostId(path: string): Promise<string | null> {
   const parsed = hostIdSchema.safeParse(contents.trim());
   // Never replaced silently: a new id would make every client see this machine as a new host.
   if (!parsed.success) throw new Error(`${path} does not hold a host id; remove it to give this host a new one`);
-  return parsed.data;
+  return parsed.data.toLowerCase();
 }
 
 async function createWithoutLink(path: string, created: string): Promise<string> {

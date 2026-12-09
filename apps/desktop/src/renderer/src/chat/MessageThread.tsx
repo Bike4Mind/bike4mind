@@ -1173,6 +1173,7 @@ export function MessageThread({
   onContinue,
   status,
   footer,
+  queuedMessages,
   onReplyToSelection,
   onSideChatFromSelection,
   statsRail = false,
@@ -1218,6 +1219,8 @@ export function MessageThread({
    * what this conversation set going, so it reads as the last thing that happened in it.
    */
   footer?: ReactNode;
+  /** Waiting to be sent; drawn after the footer, and keeps a queue-only session out of the empty state. */
+  queuedMessages?: ReactNode;
   /** Quote text the user highlighted in one message into the composer. Both or neither. */
   onReplyToSelection?: (text: string) => void;
   /** Branch a side chat about text the user highlighted in one message. */
@@ -1250,7 +1253,7 @@ export function MessageThread({
   const last = messages[messages.length - 1];
   const lastContent = (last?.content.length ?? 0) + (last?.toolCalls?.length ?? 0);
   const awaiting = awaitingApprovalKey(last);
-  const empty = messages.length === 0;
+  const empty = messages.length === 0 && !queuedMessages;
   // Only the LAST boundary divides the thread. Earlier ones fall inside the folded section and
   // draw their own divider there, which is what a conversation compacted twice should look like.
   const boundary = lastBoundaryIndex(messages);
@@ -1345,7 +1348,7 @@ export function MessageThread({
   useLayoutEffect(() => {
     if (last?.role === 'user') pinned.current = true;
     if (pinned.current) bottom.current?.scrollIntoView({ block: 'end' });
-  }, [messages.length, lastContent]);
+  }, [messages.length, lastContent, empty]);
 
   useLayoutEffect(() => {
     if (scrollToLatest === 0) return;
@@ -1362,8 +1365,8 @@ export function MessageThread({
     bottom.current?.scrollIntoView({ block: 'end' });
   }, [awaiting]);
 
-  // Content that grows or a viewport that shrinks with no new text (a plan panel, a queued
-  // banner, a taller composer) would otherwise leave the foot of the reply behind the composer.
+  // Content that grows or a viewport that shrinks with no new text (a plan panel, a taller
+  // composer) would otherwise leave the foot of the reply behind the composer.
   useEffect(() => {
     const el = host.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
@@ -1444,6 +1447,7 @@ export function MessageThread({
             )}
             <OrphanVideoJobs messages={messages} />
             {footer}
+            {queuedMessages}
             {/* Stays the LAST child: the auto-scroll targets it, so anything below it would be
             scrolled past rather than brought into view. */}
             <div ref={bottom} />

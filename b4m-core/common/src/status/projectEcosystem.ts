@@ -9,7 +9,7 @@ import {
   type PublicEcosystemIndexRow,
   type PublicEcosystemProduct,
 } from './schemas.ecosystem';
-import { STATUS_SCHEMA_VERSION } from './types';
+import { STATUS_HARD_STALE_AFTER_SECONDS, STATUS_SCHEMA_VERSION, STATUS_STALE_AFTER_SECONDS } from './types';
 
 export interface EcosystemProjectionInput {
   now: Date;
@@ -17,6 +17,9 @@ export interface EcosystemProjectionInput {
   products: readonly StatusProductRuntime[];
   /** Hub components shown on the public page, by internal key. A dependency outside this list is left out. */
   hubComponents: readonly { key: string; publicSlug: string }[];
+  /** Must match what the hub summary is projected with, so the product page and the hub agree on staleness. */
+  staleAfterSeconds?: number;
+  hardStaleAfterSeconds?: number;
 }
 
 export interface EcosystemProjectionDrop {
@@ -81,6 +84,8 @@ function publicSites(runtime: StatusProductRuntime, drops: EcosystemProjectionDr
 export function projectEcosystem(input: EcosystemProjectionInput): ProjectedEcosystem {
   if (Number.isNaN(input.now.getTime())) throw new StatusProjectionError('invalid now');
   const generatedAt = iso(input.now);
+  const staleAfterSeconds = input.staleAfterSeconds ?? STATUS_STALE_AFTER_SECONDS;
+  const hardStaleAfterSeconds = input.hardStaleAfterSeconds ?? STATUS_HARD_STALE_AFTER_SECONDS;
   const slugByKey = new Map(input.hubComponents.map(component => [component.key, component.publicSlug]));
   const dropped: EcosystemProjectionDrop[] = [];
   const products: Record<string, PublicEcosystemProduct> = {};
@@ -109,6 +114,8 @@ export function projectEcosystem(input: EcosystemProjectionInput): ProjectedEcos
         schemaVersion: STATUS_SCHEMA_VERSION,
         seq: input.seq,
         generatedAt,
+        staleAfterSeconds,
+        hardStaleAfterSeconds,
         product: {
           slug: product.publicSlug,
           name: product.name,
@@ -146,9 +153,11 @@ export function projectEcosystem(input: EcosystemProjectionInput): ProjectedEcos
     schemaVersion: STATUS_SCHEMA_VERSION,
     seq: input.seq,
     generatedAt,
+    staleAfterSeconds,
+    hardStaleAfterSeconds,
     products: rows,
   });
-  // Rows come from summaries that already passed the strict parse, so only a bad seq lands here.
+  // Rows come from summaries that already passed the strict parse, so only a bad seq or threshold lands here.
   if (!index.success) throw new StatusProjectionError('ecosystem index failed the strict schema');
 
   return { index: index.data, products, dropped };

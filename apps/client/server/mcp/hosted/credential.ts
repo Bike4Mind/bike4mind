@@ -87,8 +87,9 @@ interface KeyInfo {
 }
 
 /**
- * Refusal message for an authenticated key that is not a personal MCP key, else null. Mint already refuses an
- * org-owned or exchange MCP key; this holds the line if one ever exists.
+ * Refusal message for an authenticated key that is not a personal MCP key, else null. The hosted endpoint takes only
+ * personal MCP keys: mint refuses an org-owned or exchange MCP key, but an org admin can mint one billed to the org,
+ * and this refuses it here.
  */
 export function screenKey(info: KeyInfo | undefined): string | null {
   const personal = !info?.billingOwnerType || info.billingOwnerType === CreditHolderType.User;
@@ -96,6 +97,13 @@ export function screenKey(info: KeyInfo | undefined): string | null {
     ? null
     : CREDENTIAL_MESSAGES.notMcpKey;
 }
+
+/**
+ * Whether a request was authenticated by an MCP key of any billing owner, on any transport (hosted or a stdio client
+ * over HTTP). Deliberately not screenKey: the /api/chat guards must also cover an org-billed MCP key.
+ */
+export const isMcpKey = (info: KeyInfo | undefined): boolean =>
+  !!info?.explicitScopeOnly && !info.oauthExchangeClientId;
 
 /**
  * The message the route answers a 401 from its auth chain with, keyed by the validation reason. The credential has

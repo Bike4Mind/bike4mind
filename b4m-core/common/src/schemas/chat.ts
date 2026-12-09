@@ -6,6 +6,7 @@ import {
   MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE,
   ORG_MODEL_NOT_ALLOWED_ERROR_CODE,
   ORG_TOOL_NOT_ALLOWED_ERROR_CODE,
+  NOTEBOOK_NOT_OWNED_ERROR_CODE,
   REQUEST_TIMEOUT_ERROR_CODE,
   UPGRADE_REQUIRED_ERROR_CODE,
   OUTPUT_BUDGET_EXHAUSTED_ERROR_CODE,
@@ -552,12 +553,16 @@ export const ModelPolicyForbiddenErrorSchema = MeteredForbiddenErrorSchema.exten
     .optional(),
 });
 
-/** 403 on POST /api/chat: the completions refusals, or a built-in tool the organization policy does not allow. */
+/**
+ * 403 on POST /api/chat: the completions refusals, a built-in tool the organization policy does not allow, or a
+ * call made with an MCP key naming a notebook the caller does not own.
+ */
 export const ChatForbiddenErrorSchema = MeteredForbiddenErrorSchema.extend({
   errorCode: z
     .enum([
       ACCOUNT_SUSPENDED_ERROR_CODE,
       MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE,
+      NOTEBOOK_NOT_OWNED_ERROR_CODE,
       ORG_MODEL_NOT_ALLOWED_ERROR_CODE,
       ORG_TOOL_NOT_ALLOWED_ERROR_CODE,
       SPEND_FROZEN_ERROR_CODE,
