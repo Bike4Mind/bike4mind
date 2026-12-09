@@ -21,6 +21,7 @@ import { StandardUnit } from '@aws-sdk/client-cloudwatch';
 import { connectDB, sessionRepository } from '@bike4mind/database';
 import { VOICE_METRICS, VOICE_NAMESPACE } from '@bike4mind/infra';
 import { Logger } from '@bike4mind/observability';
+import { withCronHeartbeat } from '@bike4mind/server-utils/status/cronHeartbeat';
 import { emitMetrics } from '@bike4mind/server-utils/utils/cloudwatch';
 import { Config } from '@bike4mind/server-utils/utils/config';
 import { lastSeenAt, settleVoiceHold } from '@bike4mind/server-utils/voice/settleVoiceHold';
@@ -47,7 +48,7 @@ export interface VoiceHoldSweepResult {
   failed: number;
 }
 
-export async function runVoiceHoldSweep(now: Date = new Date()): Promise<VoiceHoldSweepResult> {
+async function sweepVoiceHolds(now: Date = new Date()): Promise<VoiceHoldSweepResult> {
   const startedBefore = new Date(now.getTime() - VOICE_HOLD_STALE_AFTER_MS);
   const realtimeStartedBefore = new Date(now.getTime() - REALTIME_VOICE_HOLD_STALE_AFTER_MS);
   const holds = await sessionRepository.findStaleVoiceHolds(
@@ -81,6 +82,8 @@ export async function runVoiceHoldSweep(now: Date = new Date()): Promise<VoiceHo
   logger.info('[voiceHoldSweep] sweep complete', { ...result, capped: holds.length === VOICE_HOLD_SWEEP_LIMIT });
   return result;
 }
+
+export const runVoiceHoldSweep = withCronHeartbeat('voiceHoldSweep', sweepVoiceHolds);
 
 export async function handler(): Promise<VoiceHoldSweepResult> {
   const stage = Resource.App.stage;

@@ -16,7 +16,8 @@ const ProjectSection: FC<{
   projects: IProjectDocument[];
   loading?: boolean;
   loadingMore?: boolean;
-}> = ({ title, projects = [], loading = false, loadingMore = false }) => {
+  searchTerm?: string;
+}> = ({ title, projects = [], loading = false, loadingMore = false, searchTerm = '' }) => {
   return (
     <Box display="flex" flexDirection="column" gap="20px" minHeight="400px">
       <Box sx={{ fontSize: '16px', lineHeight: '16px', fontWeight: '400' }}>{title}</Box>
@@ -29,7 +30,7 @@ const ProjectSection: FC<{
         </Box>
       ) : projects.length === 0 ? (
         <Box
-          data-testid="projects-empty-state"
+          data-testid={searchTerm ? 'projects-no-results' : 'projects-empty-state'}
           display="flex"
           flexDirection="column"
           alignItems="center"
@@ -40,12 +41,17 @@ const ProjectSection: FC<{
         >
           <FolderOpenOutlinedIcon sx={{ fontSize: 64, color: 'text.tertiary', opacity: 0.5 }} />
           <Typography level="title-lg" sx={{ color: 'text.primary' }}>
-            No projects yet
+            {searchTerm ? 'No matching projects' : 'No projects yet'}
           </Typography>
-          <Typography level="body-sm" sx={{ color: 'text.tertiary', textAlign: 'center', maxWidth: 360 }}>
-            Projects help you organize sessions, files, and collaborators in one place. Create one to get started.
+          <Typography
+            level="body-sm"
+            sx={{ color: 'text.tertiary', textAlign: 'center', maxWidth: 360, overflowWrap: 'anywhere' }}
+          >
+            {searchTerm
+              ? `No projects match "${searchTerm}". Try a different search.`
+              : 'Projects help you organize notebooks, files, and collaborators in one place. Create one to get started.'}
           </Typography>
-          <ProjectCreateModal label="Create your first project" testId="projects-empty-create-btn" />
+          {!searchTerm && <ProjectCreateModal label="Create your first project" testId="projects-empty-create-btn" />}
         </Box>
       ) : (
         <>
@@ -75,8 +81,10 @@ const PAGE_PADDING = '40px';
 
 const ProjectsPage = () => {
   const [search, setSearch] = useState('');
+  // Padded or pasted queries ("  refresh  ", "QA  refresh") match like the typed form; spaces alone are no search.
+  const searchTerm = search.trim().replace(/\s+/g, ' ');
   const { data, isLoading, hasNextPage, fetchNextPage, isFetching } = useSearchProjects(
-    search,
+    searchTerm,
     { favorite: false },
     { by: 'createdAt', direction: 'desc' },
     { enabled: true } // Always enabled, non-blocking
@@ -175,6 +183,7 @@ const ProjectsPage = () => {
           projects={flattenProjects}
           loading={isLoading}
           loadingMore={isFetching && !isLoading}
+          searchTerm={searchTerm}
         />
       </Box>
     </Box>

@@ -332,6 +332,24 @@ describe('loadBillingOverview', () => {
     expect(byMember).toEqual({ [userId]: 4_000, [otherId]: 1_000 });
   });
 
+  it('labels organization usage retained from a deleted account instead of failing the section', async () => {
+    const { userId, orgId } = await seed();
+    await usage({ userId: 'deleted-account', ownerId: orgId, ownerType: 'Organization', credits: 700, at: daysAgo(3) });
+
+    const overview = await loadBillingOverview(
+      { ownerType: 'organization', ownerId: orgId, range: '90d' },
+      logger,
+      NOW
+    );
+
+    if (overview.usage.status !== 'ok') throw new Error('usage unavailable');
+    const erased = overview.usage.attribution.find(row => row.credits === 700);
+    expect(erased).toMatchObject({ actorUserId: null, actorName: 'Deleted account', link: null });
+    // Live members still resolve by id.
+    expect(overview.usage.attribution.find(row => row.actorUserId === userId)).toMatchObject({ credits: 4_000 });
+    expect(overview.usage.attribution.find(row => row.actorUserId === userId)?.actorName).toBeTruthy();
+  });
+
   it('bounds every section by the window', async () => {
     const { userId } = await seed();
     const year = await loadBillingOverview({ ownerType: 'user', ownerId: userId, range: '365d' }, logger, NOW);

@@ -31,10 +31,17 @@
     <string name="sessions_studio">Studio</string>
     <string name="sessions_artifacts">Artifacts</string>
     <string name="sessions_new_chat">New chat</string>
+    <string name="sessions_open_action">open chat</string>
     <string name="sessions_default_model">Default model: %1$s</string>
-    <string name="sessions_load_failed">Could not load chats</string>
+    <string name="sessions_load_failed">Couldn\'t load your chats</string>
+    <string name="sessions_load_failed_body">Check your connection and try again.</string>
+    <string name="sessions_load_failed_later_body">Something went wrong on our side. Try again in a moment.</string>
+    <string name="sessions_load_failed_rate_limited_body">Too many requests. Try again in a moment.</string>
     <string name="sessions_search_hint">Search chats</string>
     <string name="sessions_search_clear">Clear</string>
+    <string name="sessions_loading">Loading chats</string>
+    <string name="sessions_empty_title">No chats yet</string>
+    <string name="sessions_empty_body">Tap New chat to start a conversation.</string>
     <string name="sessions_no_matches">No chats match \"%1$s\"</string>
 
     <!-- Chat -->
@@ -47,6 +54,7 @@
     <string name="shortcut_quest_long">Start quest</string>
     <string name="chat_title">Chat</string>
     <string name="chat_title_new">New chat</string>
+    <string name="chat_pane_empty">Pick a chat, or start a new one.</string>
     <string name="chat_message_placeholder">Message</string>
     <string name="chat_send">Send</string>
     <string name="chat_refused">The message was refused (%1$s)</string>
@@ -55,7 +63,7 @@
     <string name="chat_send_failed_reason">Not sent. %1$s</string>
     <string name="chat_reply_failed">The reply failed.</string>
     <string name="chat_reply_failed_code">The reply failed (%1$s).</string>
-    <string name="chat_reply_pending" translatable="false">...</string>
+    <string name="chat_reply_pending_label">Generating a reply</string>
     <string name="chat_agent_toggle">Agent</string>
     <string name="chat_agent_placeholder">Describe a task for the agent</string>
     <string name="chat_agent_no_attachments">An agent run cannot take attachments. Remove them, or turn off Agent.</string>
@@ -139,6 +147,33 @@
     <string name="media_export_write_failed">Couldn\'t save the file there. Try again or pick another place.</string>
     <string name="media_export_dismiss">Dismiss</string>
 
+    <!-- Studio scenes -->
+    <string name="scene_add_music">Add music</string>
+    <string name="scene_put_on_video">Put on a video</string>
+    <string name="scene_title">New Scene</string>
+    <string name="scene_cancel">Cancel</string>
+    <string name="scene_compose">Compose</string>
+    <string name="scene_picture">Picture</string>
+    <string name="scene_soundtrack">Soundtrack</string>
+    <string name="scene_videos_failed">Couldn\'t load your videos</string>
+    <string name="scene_music_failed">Couldn\'t load your music</string>
+    <string name="scene_no_videos">No videos yet. Create one first.</string>
+    <string name="scene_no_music">No music yet. Create a song first.</string>
+    <string name="scene_music">Music</string>
+    <string name="scene_fit_trim">Trim to fit</string>
+    <string name="scene_fit_loop">Loop to fit</string>
+    <string name="scene_fit_trim_hint">The music is cut where the video ends.</string>
+    <string name="scene_fit_loop_hint">The music repeats until the video ends.</string>
+    <string name="scene_fade">Fade out at the end</string>
+    <string name="scene_cover">Cover art (optional)</string>
+    <string name="scene_cover_none">None</string>
+    <string name="scene_cover_item">Cover, %1$s</string>
+    <string name="scene_title_field">Title (optional)</string>
+    <string name="scene_footer">The Scene runs as long as the video. Composing is free.</string>
+    <string name="scene_needs_video">Pick a video for the picture.</string>
+    <string name="scene_needs_audio">Pick a music track for the soundtrack.</string>
+    <string name="scene_title_too_long">Keep the title to at most %1$d characters.</string>
+
     <!-- Studio region edit -->
     <string name="region_edit_title">Edit regions</string>
     <string name="region_edit_cancel">Cancel</string>
@@ -155,6 +190,7 @@
     <string name="studio_kind_image">Image</string>
     <string name="studio_kind_video">Video</string>
     <string name="studio_kind_music">Music</string>
+    <string name="studio_kind_scene">Scene</string>
     <string name="studio_prompt_image">Describe an image</string>
     <string name="studio_prompt_video">Describe a video</string>
     <string name="studio_prompt_music">Describe a song</string>
@@ -306,6 +342,7 @@
     <string name="settings_notifications_intro">Choose what Bike4Mind tells you about. This applies to every device you\'re signed in on.</string>
     <string name="settings_notifications_off">Notifications are off for Bike4Mind on this device.</string>
     <string name="settings_notifications_open_system">Open notification settings</string>
+    <string name="settings_notifications_open_system_action">open notification settings</string>
     <string name="settings_busy_block_title">Brief after busy blocks</string>
     <string name="settings_busy_block_detail">Hold run updates while a calendar event marks you busy, then get one brief of what happened when it ends. Only event start and end times leave this device.</string>
     <string name="settings_busy_block_denied">Bike4Mind needs calendar access for this. Allow calendar access in system settings, then turn it on again.</string>
@@ -318,6 +355,8 @@
     <string name="settings_server">Server: %1$s</string>
     <string name="settings_sign_out">Sign out</string>
     <string name="settings_delete_account">Delete account</string>
+    <string name="settings_sign_out_action">sign out</string>
+    <string name="settings_delete_account_action">delete account</string>
     <string name="settings_delete_account_detail">Permanently deletes your account after a %1$d-day grace period.</string>
 
     <string name="category_agent_completed_title">Agent finished</string>

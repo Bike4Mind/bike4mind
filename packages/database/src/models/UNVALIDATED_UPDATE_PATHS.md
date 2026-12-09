@@ -204,6 +204,8 @@ The table below remains the literal-update inventory, not proof that all databas
 | DataLakeBatch | `taxonomyStatus` | enum | `ai/DataLakeModel.ts#DataLakeBatchRepository.setTaxonomyStatusIfActive` | route-schema | `b4m-core/services/src/dataLakeService/applyTaxonomySuggestions.ts#applyTaxonomySuggestions` | Every caller passes a literal 'to' value |
 | DataLakeFinding | `status` | enum | `ai/DataLakeFindingModel.ts#DataLakeFindingRepository.resolveFinding` | route-schema | `apps/client/pages/api/data-lakes/[id]/findings/[findingId].ts#handler` | Route sets status by ternary: resolved or dismissed from parsed action |
 | DataLakeFinding | `status` | enum | `ai/DataLakeFindingModel.ts#DataLakeFindingRepository.upsert` | repository-check | `literal` | writes "open" |
+| DataLakeGrantOffer | `status` | enum | `ai/DataLakeGrantOfferModel.ts#DataLakeGrantOfferRepository.expirePendingFor` | schema | `runValidators` | writes "expired" |
+| DataLakeGrantOffer | `status` | enum | `ai/DataLakeGrantOfferModel.ts#DataLakeGrantOfferRepository.resolve` | schema | `runValidators` | Callers pass literals accepted, declined, cancelled only |
 | DataLakeOwnershipOffer | `status` | enum | `ai/DataLakeOwnershipOfferModel.ts#DataLakeOwnershipOfferRepository.expirePendingForLake` | repository-check | `literal` | writes "expired" |
 | DataLakeOwnershipOffer | `status` | enum | `ai/DataLakeOwnershipOfferModel.ts#DataLakeOwnershipOfferRepository.resolve` | route-schema | `b4m-core/services/src/dataLakeService/lakeOwnershipOffer.ts#resolve` | Callers pass literals accepted, declined, cancelled only |
 | DataLakeProposal | `priorDisposition` | enum | `ai/DataLakeProposalModel.ts#DataLakeProposalRepository.restoreDeclined` | repository-check | `packages/database/src/models/ai/DataLakeProposalModel.ts#DataLakeProposalRepository.restoreDeclined` | Uses $ifNull of the stored value, else the literal 'declined' |
@@ -263,6 +265,11 @@ The table below remains the literal-update inventory, not proof that all databas
 | LakeFollow | `source` | enum | `ai/LakeFollowModel.ts#LakeFollowRepository.follow` | schema | `runValidators` | update call passes runValidators |
 | LakeMembershipDecision | `decision` | enum | `ai/LakeMembershipDecisionModel.ts#LakeMembershipDecisionRepository.upsertDecision` | schema | `runValidators` | update call passes runValidators |
 | LakeMembershipDecision | `source` | enum | `ai/LakeMembershipDecisionModel.ts#LakeMembershipDecisionRepository.upsertDecision` | schema | `runValidators` | update call passes runValidators |
+| McpConfirmation | `status` | enum | `content/McpConfirmationModel.ts#claim` | schema | `runValidators` | writes "executing" |
+| McpConfirmation | `status` | enum | `content/McpConfirmationModel.ts#decline` | schema | `runValidators` | writes "declined" |
+| McpConfirmation | `status` | enum | `content/McpConfirmationModel.ts#expireIfDue` | schema | `runValidators` | writes "expired" |
+| McpConfirmation | `status` | enum | `content/McpConfirmationModel.ts#failIfStuck` | schema | `runValidators` | writes "failed" |
+| McpConfirmation | `status` | enum | `content/McpConfirmationModel.ts#withdraw` | schema | `runValidators` | writes "withdrawn" |
 | McpConnection | `auth.apiKey.scheme` | enum | `ai/McpConnectionModel.ts#McpConnectionRepository.setApiKey` | schema | `runValidators` | update call passes runValidators |
 | McpConnection | `authChallenge.resourceMetadataUrl` | maxlength | `ai/McpConnectionModel.ts#McpConnectionRepository.setPendingAuth` | schema | `runValidators` | update call passes runValidators |
 | McpConnection | `authChallenge.scope` | maxlength | `ai/McpConnectionModel.ts#McpConnectionRepository.setPendingAuth` | schema | `runValidators` | update call passes runValidators |
@@ -276,6 +283,9 @@ The table below remains the literal-update inventory, not proof that all databas
 | McpConnection | `status` | enum | `ai/McpConnectionModel.ts#McpConnectionRepository.setNeedsReconnectIfHolder` | repository-check | `literal` | writes "needs_reconnect" |
 | McpConnection | `status` | enum | `ai/McpConnectionModel.ts#McpConnectionRepository.setOAuthConfig` | repository-check | `literal` | writes "pending_auth" |
 | McpConnection | `status` | enum | `ai/McpConnectionModel.ts#McpConnectionRepository.setPendingAuth` | schema | `runValidators` | update call passes runValidators |
+| LakeMemorySourceCoverage | `status` | enum | `ai/LakeMemorySourceCoverageModel.ts#claim` | schema | `runValidators` | writes "pending" |
+| LakeMemorySourceCoverage | `status` | enum | `ai/LakeMemorySourceCoverageModel.ts#complete` | schema | `runValidators` | writes "covered" |
+| LakeMemorySourceCoverage | `status` | enum | `ai/LakeMemorySourceCoverageModel.ts#fail` | schema | `runValidators` | writes "failed" |
 | MemoryPrincipalKey | `principalKind` | enum | `ai/MemoryPrincipalKeyModel.ts#MemoryPrincipalKeyRepository.getOrCreate` | schema | `runValidators` | update call passes runValidators |
 | ModelDiscoveryState | `suggestion.resolution` | enum | `ai/ModelDiscoveryStateModel.ts#ModelDiscoveryStateRepository.recordSuggestion` | route-schema | `b4m-core/services/src/modelDiscoveryService/runModelDiscovery.ts#recordSuggestions` | Sole caller builds the suggestion object with no resolution field |
 | ModelDiscoveryState | `suggestion.resolution` | enum | `ai/ModelDiscoveryStateModel.ts#ModelDiscoveryStateRepository.resolveSuggestion` | route-schema | `apps/client/pages/api/admin/model-deprecation-status.ts#resolveSuggestion` | Both callers pass literal 'dismissed' or 'accepted' |

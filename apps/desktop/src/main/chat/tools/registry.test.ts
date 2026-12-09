@@ -29,9 +29,7 @@ describe('toolsForRequest', () => {
       { roots: [], media: false, host: false },
       { roots: ['/tmp'], media: true, host: true, ask: true, delegates: true },
     ]) {
-      expect(names(options).filter(name => name === 'orchestrator_label')).toEqual([
-        'orchestrator_label',
-      ]);
+      expect(names(options).filter(name => name === 'orchestrator_label')).toEqual(['orchestrator_label']);
     }
     expect(names({ studio: true, roots: [], media: true, host: false })).not.toContain('orchestrator_label');
   });
@@ -198,6 +196,15 @@ describe('toolsForRequest', () => {
     expect(names({ roots: [], media: false, host: false, screen: true })).toContain('screen_capture');
     expect(names({ roots: ['/tmp'], media: true, host: true, browser: true })).not.toContain('screen_capture');
     expect(findTool('screen_capture')).toBeDefined();
+  });
+
+  it('offers the app_* tools beside screen capture only with a folder to launch from', () => {
+    expect(names({ roots: ['/tmp'], media: false, host: false, screen: true })).toEqual(
+      expect.arrayContaining(['app_launch', 'app_snapshot', 'app_click', 'app_type', 'app_screenshot', 'app_close'])
+    );
+    expect(names({ roots: [], media: false, host: false, screen: true })).not.toContain('app_launch');
+    expect(names({ roots: ['/tmp'], media: false, host: false })).not.toContain('app_launch');
+    expect(findTool('app_click')).toBeDefined();
   });
 
   it('offers explore only beside the local tools', () => {

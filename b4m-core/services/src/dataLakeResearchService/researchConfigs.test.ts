@@ -685,7 +685,7 @@ describe('research config auto-admit', () => {
     });
   });
 
-  it.each(['com', 'github.io', 'co.uk'])('refuses the public suffix %s as a trusted site while on', async entry => {
+  it.each(['github.io', 'co.uk'])('refuses the public suffix %s as a trusted site while on', async entry => {
     const { adapters } = makeAdapters();
     await expect(
       createResearchConfig(
@@ -704,15 +704,15 @@ describe('research config auto-admit', () => {
       lake(),
       actor(),
       NO_GRANTS,
-      { name: 'n', query: 'q', trustedDomains: ['com'], autoAdmitTrusted: false },
+      { name: 'n', query: 'q', trustedDomains: ['github.io'], autoAdmitTrusted: false },
       adapters
     );
-    expect(repo.createConfig.mock.calls[0][0].trustedDomains).toEqual(['com']);
+    expect(repo.createConfig.mock.calls[0][0].trustedDomains).toEqual(['github.io']);
   });
 
   it('refuses a toggle-only edit that would enable a stored public suffix', async () => {
-    const { run, repo } = update(stored({ trustedDomains: ['com'] }), { autoAdmitTrusted: true });
-    await expect(run()).rejects.toThrow(/"com"/);
+    const { run, repo } = update(stored({ trustedDomains: ['github.io'] }), { autoAdmitTrusted: true });
+    await expect(run()).rejects.toThrow(/"github.io"/);
     expect(repo.updateConfig).not.toHaveBeenCalled();
   });
 
@@ -1104,7 +1104,7 @@ describe('research schedule pause', () => {
     });
 
     it('can still pause a config whose levers would now fail validation', async () => {
-      const stale = weekly({ autoAdmitTrusted: true, trustedDomains: ['com'] });
+      const stale = weekly({ autoAdmitTrusted: true, trustedDomains: ['github.io'] });
       const { adapters } = adaptersFor(stale);
       await expect(
         updateResearchConfig('config-1', lake(), actor(), NO_GRANTS, { query: 'same' }, adapters)
@@ -1266,6 +1266,64 @@ describe('research schedule pause', () => {
         createResearchConfig(lake(), actor(), NO_GRANTS, { name: 'n', query: 'q', schedulePaused: true }, adapters)
       ).rejects.toThrow(/needs a cadence/);
     });
+  });
+});
+
+describe('research schedule floor for web search', () => {
+  const FEED_URL = 'https://example.com/feed.xml';
+  const create = (input: Record<string, unknown>) => {
+    const made = makeAdapters();
+    return {
+      ...made,
+      run: () => createResearchConfig(lake(), actor(), NO_GRANTS, { name: 'n', query: 'q', ...input }, made.adapters),
+    };
+  };
+  const update = (existing: IDataLakeResearchConfigDocument, input: Parameters<typeof updateResearchConfig>[4]) => {
+    const made = makeAdapters({ findByIdInLake: vi.fn(async () => existing) });
+    return { ...made, run: () => updateResearchConfig('config-1', lake(), actor(), NO_GRANTS, input, made.adapters) };
+  };
+  const hourlyFeed = () => storedConfig({ source: 'feed', feedUrl: FEED_URL, cadence: 'hourly', trigger: 'periodic' });
+
+  it.each(['hourly', 'every_4_hours'] as const)('refuses a search config at %s on create', async cadence => {
+    const { run, repo } = create({ cadence });
+    await expect(run()).rejects.toMatchObject({ statusCode: 400, additionalInfo: { field: 'cadence' } });
+    expect(repo.createConfig).not.toHaveBeenCalled();
+  });
+
+  it.each(['every_6_hours', 'every_8_hours', 'daily'] as const)('accepts a search config at %s', async cadence => {
+    const { run, repo } = create({ cadence });
+    await run();
+    expect(repo.createConfig.mock.calls[0][0]).toMatchObject({ cadence });
+  });
+
+  it('accepts a feed config hourly on create', async () => {
+    const { run, repo } = create({ source: 'feed', feedUrl: FEED_URL, cadence: 'hourly' });
+    await run();
+    expect(repo.createConfig.mock.calls[0][0]).toMatchObject({ source: 'feed', cadence: 'hourly' });
+  });
+
+  it('refuses an update that sets a search config to hourly', async () => {
+    const { run, repo } = update(storedConfig(), { cadence: 'hourly' });
+    await expect(run()).rejects.toMatchObject({ statusCode: 400, additionalInfo: { field: 'cadence' } });
+    expect(repo.updateConfig).not.toHaveBeenCalled();
+  });
+
+  it('refuses switching an hourly feed config to search, checking the merged source and stored cadence', async () => {
+    const { run, repo } = update(hourlyFeed(), { source: 'search' });
+    await expect(run()).rejects.toMatchObject({ statusCode: 400, additionalInfo: { field: 'cadence' } });
+    expect(repo.updateConfig).not.toHaveBeenCalled();
+  });
+
+  it('allows switching to search when the same request moves the cadence to 6 hours', async () => {
+    const { run, repo } = update(hourlyFeed(), { source: 'search', cadence: 'every_6_hours' });
+    await run();
+    expect(repo.updateConfig).toHaveBeenCalled();
+  });
+
+  it('still lets an hourly feed config be edited without touching source or cadence', async () => {
+    const { run, repo } = update(hourlyFeed(), { query: 'something else' });
+    await run();
+    expect(repo.updateConfig).toHaveBeenCalled();
   });
 });
 

@@ -12,6 +12,7 @@ const INFRA = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file: string) => readFileSync(path.join(INFRA, file), 'utf8');
 const SOURCE = read('statusPage.ts');
 const ACCESS = read('statusSnapshotAccess.ts');
+const PROBE_ACCESS = read('statusProbeAccess.ts');
 
 describe('statusTick cron', () => {
   const guard = SOURCE.indexOf('if (statusTickDLQ) {');
@@ -50,7 +51,9 @@ describe('statusTick cron', () => {
 
   it('dead-letters on both sides, drops a stale tick, and lets the rule deliver', () => {
     expect(block).toMatch(/createEventBusDeadLetter\('statusTickDLQ', statusTickDLQ\)/);
-    expect(block).toMatch(/permissions:\s*\[deadLetter\.sendPermission, \.\.\.statusSnapshotAccess\.tick\]/);
+    expect(block).toMatch(
+      /permissions:\s*\[deadLetter\.sendPermission, \.\.\.statusSnapshotAccess\.tick, \.\.\.statusProbeAccess\.permissions\]/
+    );
     expect(block).toMatch(
       /\.\.\.deadLetter\.functionTarget,\s*eventInvokeConfig:\s*\{\s*maximumEventAgeInSeconds:\s*60\s*\}/
     );
@@ -63,15 +66,54 @@ describe('statusTick cron', () => {
     expect(block).toMatch(/APP_URL:\s*appUrlForLambdaEnv\(\)/);
     expect(block).toMatch(/\.\.\.DEFAULT_LAMBDA_ENVIRONMENT/);
     expect(block).toMatch(/\.\.\.statusSnapshotAccess\.environment/);
+    expect(block).toMatch(/\.\.\.statusProbeAccess\.environment/);
   });
 
-  it('grants the tick only its dead-letter send and metric publishing in its own namespace', () => {
+  it('names the probe targets to the web function, and grants it the probe reads only where the tick is manual', () => {
+    const web = read('web.ts');
+    expect(web).toContain("import { statusProbeAccess } from './statusProbeAccess';");
+    expect(web.split('...statusProbeAccess.environment,').length - 1).toBe(1);
+    expect(web).toMatch(/import \{[^}]*\brunsScheduledJobs\b[^}]*\} from '\.\/constants';/);
+    expect(web.split('statusProbeAccess.permissions').length - 1).toBe(1);
+    expect(web).toContain('...(runsScheduledJobs ? [] : statusProbeAccess.permissions),');
+    expect(web).not.toMatch(/\.\.\.statusProbeAccess\.permissions/);
+  });
+
+  it('grants the probes only reads, each scoped to its one resource', () => {
+    const grants = PROBE_ACCESS.slice(PROBE_ACCESS.indexOf('permissions: ['));
+    expect(grants.match(/actions:/g)).toHaveLength(3);
+    expect(grants).toMatch(/actions:\s*\['s3:ListBucket'\],\s*resources:\s*\[appFilesBucket\.arn\]/);
+    expect(grants).toMatch(/variable:\s*'s3:prefix',\s*values:\s*\[FILES_PROBE_PREFIX\]/);
+    expect(grants).toMatch(/actions:\s*\['sqs:GetQueueAttributes'\],\s*resources:\s*\[agentContinuationQueue\.arn\]/);
+    expect(grants).toMatch(
+      /actions:\s*\['cloudwatch:DescribeAlarms'\],\s*resources:\s*alarms\.map\(alarm => alarm\.arn\)/
+    );
+    expect(PROBE_ACCESS).not.toMatch(/'\*'|s3:GetObject|s3:Put|s3:Delete|sqs:(Send|Receive|Delete)/);
+  });
+
+  it('hands the tick the docs address and both site markers, empty when unset', () => {
+    expect(block).toMatch(/DOCS_URL:\s*process\.env\.DOCS_URL \|\| ''/);
+    expect(block).toMatch(/STATUS_WEBSITE_MARKER:\s*process\.env\.STATUS_WEBSITE_MARKER \|\| ''/);
+    expect(block).toMatch(/STATUS_DOCS_MARKER:\s*process\.env\.STATUS_DOCS_MARKER \|\| ''/);
+  });
+
+  it('grants the tick metric publishing, snapshot writes and only break-glass reads', () => {
     const tick = ACCESS.slice(ACCESS.indexOf('tick: ['));
-    expect(tick.match(/actions:/g)).toHaveLength(1);
+    expect(tick.match(/actions:/g)).toHaveLength(7);
+    expect(tick).toMatch(/actions:\s*\['s3:PutObject', 's3:DeleteObject'\]/);
+    expect(tick).toContain('/data/v1/*');
     expect(tick).toMatch(/actions:\s*\['cloudwatch:PutMetricData'\]/);
     expect(tick).toMatch(/resources:\s*\['\*'\]/);
     expect(tick).toMatch(/variable:\s*'cloudwatch:namespace',\s*values:\s*\[STATUS_PAGE_NAMESPACE\]/);
-    expect(ACCESS).not.toMatch(/s3:/);
+    expect(tick).toMatch(/effect: 'deny' as const,\s*actions:\s*\['s3:PutObject', 's3:DeleteObject'\]/);
+    const reads = [...tick.matchAll(/actions:\s*\['s3:(?:Get|List)\w+'\],\s*resources:\s*\[([^\]]*)\]/g)];
+    expect(reads).toHaveLength(3);
+    for (const [, resources] of reads)
+      expect(resources).toMatch(/breakglass\.json`|breakglass\/journal\/\*`|STATUS_PRIVATE_BUCKET\}`/);
+  });
+
+  it('loads the break-glass operator group from the cron module', () => {
+    expect(read('cron.ts')).toContain("import './statusBreakGlassOperators';");
   });
 
   it('is loaded by the cron module and the admin DLQ logs policy, and registered with the DLQ surfaces', () => {

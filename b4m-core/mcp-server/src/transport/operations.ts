@@ -1,0 +1,98 @@
+import type { OperationId } from '@bike4mind/sdk';
+
+export interface OperationDef {
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+  path: string;
+  /** Set when the route has a contract in `@bike4mind/sdk`; the stdio transport then sends it through the SDK. */
+  sdkOperationId?: OperationId;
+}
+
+const PAGE = '/api/v1/published-pages/{public_id}';
+
+/**
+ * Every route a tool can reach. apps/client/server/__tests__/mcpOperationScopeGate.test.ts runs each entry through
+ * the route's real middleware chain with an MCP key, so a new entry must name a route that declares a scope the key
+ * can hold, or be ledgered there with a reason.
+ */
+export const OPERATIONS = {
+  listWhatsNew: { method: 'GET', path: '/api/v1/whats-new', sdkOperationId: 'listWhatsNew' },
+  listModels: { method: 'GET', path: '/api/v1/models', sdkOperationId: 'listModels' },
+  getMe: { method: 'GET', path: '/api/v1/me', sdkOperationId: 'getMe' },
+  getCreditBalance: { method: 'GET', path: '/api/v1/credits', sdkOperationId: 'getCreditBalance' },
+  publishArtifact: { method: 'POST', path: '/api/v1/artifacts/{id}/publish', sdkOperationId: 'publishArtifact' },
+  republishArtifact: { method: 'POST', path: '/api/v1/artifacts/{id}/republish', sdkOperationId: 'republishArtifact' },
+  listPublishedPages: { method: 'GET', path: '/api/v1/published-pages', sdkOperationId: 'listPublishedPages' },
+  createPublishedPageUpload: {
+    method: 'POST',
+    path: '/api/v1/published-pages/uploads',
+    sdkOperationId: 'createPublishedPageUpload',
+  },
+  finalizePublishedPage: {
+    method: 'POST',
+    path: '/api/v1/published-pages/uploads/{draft_id}/finalize',
+    sdkOperationId: 'finalizePublishedPage',
+  },
+  getPublishedPage: { method: 'GET', path: PAGE, sdkOperationId: 'getPublishedPage' },
+  updatePublishedPage: { method: 'PATCH', path: PAGE, sdkOperationId: 'updatePublishedPage' },
+  deletePublishedPage: { method: 'DELETE', path: PAGE, sdkOperationId: 'deletePublishedPage' },
+  restorePublishedPageVersion: {
+    method: 'POST',
+    path: `${PAGE}/restore`,
+    sdkOperationId: 'restorePublishedPageVersion',
+  },
+  listPublishedPageShareLinks: {
+    method: 'GET',
+    path: `${PAGE}/share-links`,
+    sdkOperationId: 'listPublishedPageShareLinks',
+  },
+  createPublishedPageShareLink: {
+    method: 'POST',
+    path: `${PAGE}/share-links`,
+    sdkOperationId: 'createPublishedPageShareLink',
+  },
+  revokePublishedPageShareLink: {
+    method: 'DELETE',
+    path: `${PAGE}/share-links/{link_id}`,
+    sdkOperationId: 'revokePublishedPageShareLink',
+  },
+  listPublishedPageComments: { method: 'GET', path: `${PAGE}/comments`, sdkOperationId: 'listPublishedPageComments' },
+  listPublishedPageCommentInbox: {
+    method: 'GET',
+    path: '/api/v1/published-pages/comments',
+    sdkOperationId: 'listPublishedPageCommentInbox',
+  },
+  createPublishedPageComment: {
+    method: 'POST',
+    path: `${PAGE}/comments`,
+    sdkOperationId: 'createPublishedPageComment',
+  },
+  updatePublishedPageComment: {
+    method: 'PATCH',
+    path: `${PAGE}/comments/{comment_id}`,
+    sdkOperationId: 'updatePublishedPageComment',
+  },
+  deletePublishedPageComment: {
+    method: 'DELETE',
+    path: `${PAGE}/comments/{comment_id}`,
+    sdkOperationId: 'deletePublishedPageComment',
+  },
+  // Owner read of any page's files, public or not: a 303 to a short-lived signed URL.
+  downloadPublishedPageFile: {
+    method: 'GET',
+    path: `${PAGE}/files/download`,
+    sdkOperationId: 'downloadPublishedPageFile',
+  },
+  // A publish above the key's exposure ceiling, waiting for its owner (the `confirmation` job kind).
+  getMcpConfirmation: {
+    method: 'GET',
+    path: '/api/v1/mcp-confirmations/{id}',
+    sdkOperationId: 'getMcpConfirmation',
+  },
+  withdrawMcpConfirmation: {
+    method: 'DELETE',
+    path: '/api/v1/mcp-confirmations/{id}',
+    sdkOperationId: 'withdrawMcpConfirmation',
+  },
+} as const satisfies Record<string, OperationDef>;
+
+export type OperationName = keyof typeof OPERATIONS;

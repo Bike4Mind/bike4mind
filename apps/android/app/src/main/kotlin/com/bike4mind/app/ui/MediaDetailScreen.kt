@@ -53,6 +53,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -91,6 +92,8 @@ fun MediaDetailScreen(
     onBack: () -> Unit,
     onOpen: (MediaItem) -> Unit,
     onEditRegions: ((imageUrl: String) -> Unit)? = null,
+    /** Starts a Scene from the shown video or track; absent elsewhere, which hides it. */
+    onScene: ((MediaItem) -> Unit)? = null,
     /** Studio's "Turn into..." for the shown item; absent elsewhere, which hides it. */
     turnInto: (@Composable (MediaItem) -> Unit)? = null,
 ) {
@@ -106,7 +109,7 @@ fun MediaDetailScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(shown.displayTitle ?: kindName(shown.kind), maxLines = 1) },
+                title = { TopBarTitle(shown.displayTitle ?: kindName(shown.kind)) },
                 navigationIcon = { TopBarBackButton(onClick = onBack, modifier = Modifier.testTag("media-detail-back-btn")) },
                 actions = {
                     turnInto?.invoke(shown)
@@ -118,6 +121,16 @@ fun MediaDetailScreen(
                             onClick = { onEditRegions(editable) },
                             enabled = export !is MediaExportState.Preparing,
                             modifier = Modifier.testTag("media-detail-edit-btn"),
+                        )
+                    }
+                    if (onScene != null && shown.kind != MediaKind.IMAGE) {
+                        val video = shown.kind == MediaKind.VIDEO
+                        TopBarIconButton(
+                            icon = if (video) R.drawable.ic_music_note else R.drawable.ic_movie,
+                            label = stringResource(if (video) R.string.scene_add_music else R.string.scene_put_on_video),
+                            onClick = { onScene(shown) },
+                            enabled = export !is MediaExportState.Preparing,
+                            modifier = Modifier.testTag("media-detail-scene-btn"),
                         )
                     }
                     ExportActions(
@@ -141,6 +154,7 @@ fun MediaDetailScreen(
                         title = stringResource(R.string.media_open_failed),
                         body = errorMessage(error),
                         tag = "media-detail-error",
+                        liveRegion = LiveRegionMode.Assertive,
                         action = stringResource(R.string.action_try_again) to controller::retry,
                         actionTag = "media-detail-retry-btn",
                     )

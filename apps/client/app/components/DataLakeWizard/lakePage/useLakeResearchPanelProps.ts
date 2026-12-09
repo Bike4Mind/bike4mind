@@ -7,7 +7,12 @@ import {
 } from '@client/app/hooks/data/dataLakes';
 import { useModelInfo } from '@client/app/hooks/data/useModelInfo';
 import { useConfirmation } from '@client/app/hooks/useConfirmation';
-import { researchDefaultModelLabel, researchJudgeModelOptions } from '@client/app/utils/researchJudgeModels';
+import { useAdminSettings } from '@client/app/contexts/AdminSettingsContext';
+import {
+  researchDefaultModelLabel,
+  researchJudgeModelOptions,
+  resolveResearchDefaultModelId,
+} from '@client/app/utils/researchJudgeModels';
 import type { DataLakeResearchPanelProps } from '../DataLakeResearchPanel';
 import type { LakeResearchData } from './useLakeResearchData';
 
@@ -21,12 +26,16 @@ export function useLakeResearchPanelProps({
   lakeId,
   canManage,
   lakeIsDraft,
+  lakeName,
+  lakeDescription,
   research,
   onReviewProposals,
 }: {
   lakeId: string | null;
   canManage: boolean;
   lakeIsDraft: boolean;
+  lakeName?: string;
+  lakeDescription?: string;
   research: LakeResearchData;
   /** Where "Review proposals" goes; undefined hides the button. */
   onReviewProposals?: () => void;
@@ -41,7 +50,13 @@ export function useLakeResearchPanelProps({
   const showResearchTab = canManage && !researchConfigs.isForbidden;
   const { data: modelCatalog, isLoading: modelsLoading } = useModelInfo();
   const researchModelOptions = useMemo(() => researchJudgeModelOptions(modelCatalog ?? []), [modelCatalog]);
-  const researchDefaultModel = useMemo(() => researchDefaultModelLabel(modelCatalog ?? []), [modelCatalog]);
+  const { getSetting } = useAdminSettings();
+  const storedDefault = getSetting('ResearchJudgeDefaultModel');
+  const defaultModelId = resolveResearchDefaultModelId(modelCatalog, storedDefault);
+  const researchDefaultModel = useMemo(
+    () => researchDefaultModelLabel(modelCatalog ?? [], defaultModelId),
+    [modelCatalog, defaultModelId]
+  );
   const confirm = useConfirmation();
   const confirmDeleteResearchConfig = (configId: string) => {
     const name = researchConfigs.data?.find(config => config.id === configId)?.name;
@@ -63,6 +78,7 @@ export function useLakeResearchPanelProps({
     modelOptions: researchModelOptions,
     modelsLoading,
     defaultModelLabel: researchDefaultModel,
+    defaultModelId,
     isCreating: createResearchConfig.isPending,
     savingConfigId: updateResearchConfig.isPending ? updateResearchConfig.variables?.configId : null,
     deletingConfigId: deleteResearchConfig.isPending ? deleteResearchConfig.variables : null,
@@ -74,6 +90,8 @@ export function useLakeResearchPanelProps({
     onDirtyChange: setResearchDirty,
     onReviewProposals,
     lakeIsDraft,
+    lakeName,
+    lakeDescription,
   };
 
   return { showResearchTab, researchDirty, panelProps };

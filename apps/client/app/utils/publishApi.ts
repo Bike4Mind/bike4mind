@@ -35,6 +35,11 @@ export interface ManagedArtifact {
   source: { kind: 'bundle' | 'reply' | 'fabfile'; artifactId?: string; reactSiblings?: string[] };
   size?: { totalBytes: number; fileCount: number };
   viewCount?: number;
+  /** Visitor events the artifact reported; the owner and crawlers are not counted. */
+  saveImageCount?: number;
+  searchCount?: number;
+  /** The five most-searched places, highest first. Owner rows only. */
+  topSearchTerms?: Array<{ term: string; count: number }>;
   publishedAt?: string;
   updatedAt?: string;
   /** accessGate.kind, projected without the passphrase hash. Absent = ungated. */
@@ -49,6 +54,8 @@ export interface ManagedArtifact {
    *  rows of `?mine=true` once a render has landed; unchanged across refetches within a 15-minute
    *  window, so the image stays cached. Absent means show the generated cover. */
   thumbnailUrl?: string;
+  /** Owner's standing permission for agent updates; honored only while its visibility matches the page's. */
+  agentUpdatePermission?: { visibility: string } | null;
 }
 
 /** How a re-publish of an already-published artifact should land. */
@@ -407,6 +414,7 @@ export interface PublishedManageState {
   embedOrigins: string[];
   commentPolicy: CommentPolicy;
   discoverable: boolean;
+  agentUpdatePermission: { visibility: string } | null;
 }
 
 export async function getPublishedManageState(publicId: string): Promise<PublishedManageState> {
@@ -420,7 +428,17 @@ export async function getPublishedManageState(publicId: string): Promise<Publish
     // Absent on rows predating the field -> false. Matches the server default: an
     // artifact is not search-discoverable until its owner says so.
     discoverable: a.discoverable ?? false,
+    agentUpdatePermission: a.agentUpdatePermission ?? null,
   };
+}
+
+/**
+ * Grant (pinned to the page's current visibility) or revoke the standing permission that lets the owner's
+ * API keys republish, restore and comment without a browser confirmation. Session only: a key is refused.
+ */
+export async function setAgentUpdatePermission(publicId: string, on: boolean): Promise<void> {
+  const url = `/api/v1/published-pages/${encodeURIComponent(publicId)}/agent-permission`;
+  await (on ? api.put(url) : api.delete(url));
 }
 
 /**

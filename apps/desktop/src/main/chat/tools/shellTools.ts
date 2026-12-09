@@ -32,7 +32,7 @@ import {
   type GuardSpellings,
   type SandboxedCommand,
 } from './sandbox';
-import { folderReaches, namesRuleFile, shellReachesProtected } from '../permissions/rules';
+import { folderReaches, namesSettingsPlace, shellReachesProtected } from '../permissions/rules';
 import type { ApprovalReasonCode } from '../permissions/approvalReasons';
 import { refusedShellCommand, shellFloorReasons } from '../permissions/hardFloor';
 import { shellEffectReasons } from '../permissions/shellEffects';
@@ -454,6 +454,31 @@ function readsSecret(scan: ShellScan, protectedPaths: readonly string[], spellin
   );
 }
 
+async function readsCatalogedSkills(
+  scan: ShellScan,
+  context: ToolContext,
+  spellings: GuardSpellings
+): Promise<boolean> {
+  // Whole-tree operands can reach files beyond the individual paths resolved by the scan.
+  if (scan.globFolders?.length || scan.dotlessGlobFolders?.length || !context.skills) return false;
+  const paths = scan.paths ?? [];
+  if (paths.length === 0) return false;
+  const skills = await context.skills.available();
+  const folders = skills
+    .filter(
+      skill =>
+        skill.source === 'global' &&
+        !skill.disableModelInvocation &&
+        !skill.untrusted &&
+        basename(skill.filePath).toLowerCase() === 'skill.md'
+    )
+    .flatMap(skill => spellings(dirname(skill.filePath)));
+  return (
+    paths.some(path => withinGuarded(folders, [path])) &&
+    paths.every(path => withinGuarded(folders, [path]) || withinGuarded(context.roots, [path]))
+  );
+}
+
 /** Why one part of a script needs a decision of its own, or undefined when the mode may decide it. */
 function partAsk(entry: ShellScan['commands'][number]): ApprovalPart['ask'] {
   if (!entry.envFiles?.length) return undefined;
@@ -612,9 +637,19 @@ export async function shellApproval(
     scan.unreadScript === true ||
     scan.commands.some(entry => entry.unread || entry.gitUnlisted);
   // The scan cannot rule out a protected write in what it cannot follow, but the command's own words can name one.
-  const uncheckedSettingsWrite = unchecked && !scan.readOnly && namesRuleFile(command);
+  const uncheckedSettingsWrite = unchecked && !scan.readOnly && namesSettingsPlace(command);
   const runsSessionCode = !!script || scriptCheckFailed;
   const partsAsk = parts.some(ask => ask !== undefined && ask.mode !== 'ask');
+  const skillRead =
+    tool === 'bash_execute' &&
+    scan.readOnly &&
+    !scan.potentialOutbound &&
+    !unchecked &&
+    !secret &&
+    !runsSessionCode &&
+    directories.length === 0 &&
+    unreachable.length === 0 &&
+    (await readsCatalogedSkills(scan, context, spellings));
   // Every condition that stops a mode is a reason here, so the card, the log and the decision share
   // one source: `scriptAsks` and `scriptAsksInFull` are derived from these flags. The file tools refuse
   // the protected writes, and reads of secrets, in every mode, so 'full' stops for those too.
@@ -692,7 +727,7 @@ export async function shellApproval(
           ),
         ]
       : []),
-    ...(touchesProtected || secret
+    ...((touchesProtected && !skillRead) || secret
       ? [
           shellReason(
             'protected-location',
@@ -815,9 +850,22 @@ export async function shellApproval(
   // A script unread as a whole has no part the scan can vouch for, so none is decided alone.
   const byPart =
     !scriptAsks && !scriptAsksInFull && !runsSessionCode && !scan.setsEnvironment && scan.unreadScript !== true;
+  // A part's own effects (shellEffects.ts) are the only reasons to stop auto that belong to one part alone.
+  const partEffects = scan.commands.map(entry => shellEffectReasons([entry]).map(([code]) => code));
+  const partEffectCodes = new Set(partEffects.flat());
+  // When those are the script's only reasons to stop auto, it is still decided part by part: each part with an
+  // effect, or that is not a readable read, needs an allow rule (see ApprovalPrompt.byPartWithRules).
+  const byPartWithRules =
+    scriptAsks &&
+    !scriptAsksInFull &&
+    !runsSessionCode &&
+    !scan.setsEnvironment &&
+    scan.unreadScript !== true &&
+    reasonList.every(reason => !reason.stopsAuto || partEffectCodes.has(reason.code));
   const reasons = reasonList.map(reason => reason.sentence);
   const codes = reasonList.map(reason => reason.code);
   const asks = scriptAsks || parts.some(ask => ask !== undefined && ask.mode !== 'ask');
+  const catalogSkillRead = skillRead && !asks && !scriptAsksInFull;
   // A shape allowance stands only for a command whose one reason to ask is that the scan cannot follow it.
   const shapeText =
     opaque &&
@@ -859,6 +907,7 @@ export async function shellApproval(
         }
       : {}),
     key: runKey,
+    ...(catalogSkillRead ? { catalogSkillRead: true as const } : {}),
     ...(asks ? { askInAuto: true as const } : {}),
     ...(scan.readOnly ? { repeatSafe: true as const } : {}),
     // The file tools refuse these writes, and reads of secrets, in every mode, so 'full' stops for them too.
@@ -870,10 +919,15 @@ export async function shellApproval(
     ...(scriptCheckFailed || signingRisk || escape ? { allowOnce: true as const } : {}),
     ...(offered ? { sandboxed } : {}),
     ...(byPart ? { byPart: true as const } : {}),
+    ...(byPartWithRules ? { byPartWithRules: true as const } : {}),
     always: {
       namespace: tool,
-      commands: scan.commands.map(({ text, always, coverable, words, opaque, expanded }, index) => {
-        const ask = byPart ? parts[index] : undefined;
+      commands: scan.commands.map(({ text, always, coverable, words, opaque, expanded, readOnly, unread }, index) => {
+        const ask = byPart || byPartWithRules ? parts[index] : undefined;
+        const codes = partEffects[index] ?? [];
+        // The mode never covers a part the scan cannot read, or one whose rule pattern drops what it runs.
+        const modeCoverable = readOnly === true && !unread && !opaque && coverable;
+        const needsRule = byPartWithRules && (codes.length > 0 || !modeCoverable);
         return {
           text,
           pattern: always,
@@ -883,6 +937,7 @@ export async function shellApproval(
           ...(expanded ? { expanded } : {}),
           ...(opaque ? { opaque } : {}),
           ...(ask ? { ask } : {}),
+          ...(needsRule ? { needsRule: { codes } } : {}),
         };
       }),
       directories: [...new Set([...directories, ...outside])],
@@ -1059,6 +1114,7 @@ export const bashExecute: ToolDefinition = {
       '',
       'Not for reading, searching or editing files: use file_read, grep_search, glob_files and',
       'apply_patch (or file_edit) instead. Independent calls placed in one reply run in parallel, so batch them instead of issuing one per turn.',
+      'Use the skill tool by name to load an available skill, including skills stored in Claude config folders.',
       '',
       'Raise `timeout` up front for anything that loops over network calls - a script making one',
       '`gh api` or `curl` call per item will outrun the default long before it is finished.',

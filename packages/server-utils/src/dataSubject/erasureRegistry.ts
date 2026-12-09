@@ -1,4 +1,5 @@
 import { mongoose } from '@bike4mind/database';
+import { purgeActivityReportAdmissions } from '../services/activityInsightsReportAdmission';
 import { retainDeletedSignupTraces } from '../auth/signupNetworkLimits';
 import { deleteReviewsOfOwnedCallableFunctions } from '../callableFunctions/reviews';
 import { purgeUserPublishedArtifacts } from '../services/publish/purgeUserPublishedArtifacts';
@@ -16,6 +17,7 @@ import { assertEveryModelClassified } from './subjectMatcher';
 export const BEFORE_ERASURE_HOOKS: Readonly<Record<string, (userId: string) => Promise<unknown>>> = {
   purgeUserPublishedArtifacts: userId => purgeUserPublishedArtifacts(userId, { deletedBy: userId }),
   retainDeletedSignupTraces,
+  purgeActivityReportAdmissions,
   deleteReviewsOfOwnedCallableFunctions,
 };
 
@@ -59,11 +61,15 @@ export const erasureRegistry: ErasureRegistry = {
       await new SubjectErasureExecutor(subject, assertLease, registryForStage(stage), session).run();
       return;
     }
-    for (const name of beforeErasureHooks()) {
-      const hook = BEFORE_ERASURE_HOOKS[name];
-      if (!hook) throw new Error(`No beforeErasure function is registered under ${name}`);
-      await assertLease();
-      await hook(subject.userId);
+    // The hooks erase per account; a person without one has nothing for them to reach.
+    const { userId } = subject;
+    if (userId) {
+      for (const name of beforeErasureHooks()) {
+        const hook = BEFORE_ERASURE_HOOKS[name];
+        if (!hook) throw new Error(`No beforeErasure function is registered under ${name}`);
+        await assertLease();
+        await hook(userId);
+      }
     }
     const registry = stage ? registryForStage(stage) : DATA_HOLDER_REGISTRY;
     await new SubjectErasureExecutor(subject, assertLease, registry).run();

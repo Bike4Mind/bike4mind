@@ -1,6 +1,7 @@
 import type { IpcMain } from 'electron';
 import { IPC_CHANNELS } from '@shared/ipc';
 import {
+  productionCreateSchema,
   productionFileRefSchema,
   productionRefSchema,
   productionRenameSchema,
@@ -35,6 +36,11 @@ export function registerProductions(deps: {
     service.list(productionsListRequestSchema.parse(raw))
   );
   ipc.handle(IPC_CHANNELS.productionsGet, (_event, raw: unknown) => service.get(productionRefSchema.parse(raw)));
+  ipc.handle(IPC_CHANNELS.productionsCreate, (_event, raw: unknown) =>
+    service.create(productionCreateSchema.parse(raw))
+  );
+  ipc.handle(IPC_CHANNELS.productionsDelete, (_event, raw: unknown) => service.remove(productionRefSchema.parse(raw)));
+  ipc.handle(IPC_CHANNELS.productionsPoster, (_event, raw: unknown) => service.poster(productionRefSchema.parse(raw)));
   ipc.handle(IPC_CHANNELS.productionsRename, (_event, raw: unknown) =>
     service.rename(productionRenameSchema.parse(raw))
   );

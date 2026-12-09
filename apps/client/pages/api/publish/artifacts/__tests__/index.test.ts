@@ -66,6 +66,16 @@ vi.mock('@server/services/publish', () => ({
   excludeNonLiveOwners: (...a: unknown[]) => excludeNonLiveOwners(...a),
 }));
 
+// listPublishedPages imports these per file rather than through the barrel above.
+vi.mock('@server/services/publish/buildListFilter', () => ({
+  buildListVisibilityFilter: (...a: unknown[]) => buildListVisibilityFilter(...a),
+}));
+vi.mock('@server/services/publish/buildListQuery', () => ({
+  buildListQuery: (...a: unknown[]) => buildListQuery(...a),
+}));
+vi.mock('@server/services/publish/loadLiveOwner', () => ({
+  excludeNonLiveOwners: (...a: unknown[]) => excludeNonLiveOwners(...a),
+}));
 vi.mock('@server/services/publish/thumbnailUrl', () => ({
   signOwnerThumbnailUrl: (publicId: string, key: string) => signOwnerThumbnailUrl(publicId, key),
 }));
@@ -535,6 +545,39 @@ describe('GET /api/publish/artifacts - non-owner row trimming', () => {
     expect('ownerId' in theirs).toBe(false);
     expect(mine.source).toEqual(OWN.source);
     expect('source' in theirs).toBe(false);
+  });
+
+  it('gives the owner their top searched places and keeps event counts off another user row', async () => {
+    const terms = Array.from({ length: 7 }, (_, i) => ({ term: `t${i}`, count: i }));
+    withRows([
+      { ...OWN, saveImageCount: 2, searchCount: 21, searchTerms: terms },
+      { ...THEIRS, saveImageCount: 3, searchCount: 4, searchTerms: terms },
+    ]);
+    const [mine, theirs] = artifacts(await run({ mine: 'true' }));
+    expect(mine.searchTerms).toBeUndefined();
+    expect(mine.topSearchTerms).toEqual([
+      { term: 't6', count: 6 },
+      { term: 't5', count: 5 },
+      { term: 't4', count: 4 },
+      { term: 't3', count: 3 },
+      { term: 't2', count: 2 },
+    ]);
+    expect(mine.saveImageCount).toBe(2);
+    for (const field of ['saveImageCount', 'searchCount', 'searchTerms', 'topSearchTerms']) {
+      expect(field in theirs).toBe(false);
+    }
+  });
+
+  it('reads search terms only for the owner listing and admins', async () => {
+    withRows([]);
+    await run({});
+    expect('searchTerms' in projectStage()).toBe(false);
+    aggregate.mockClear();
+    await run({ mine: 'true' });
+    expect(projectStage().searchTerms).toBe(1);
+    aggregate.mockClear();
+    await run({}, { id: USER, isAdmin: true });
+    expect(projectStage().searchTerms).toBe(1);
   });
 
   it('does not trim for an admin, whose surface is the reason the projection is wide', async () => {

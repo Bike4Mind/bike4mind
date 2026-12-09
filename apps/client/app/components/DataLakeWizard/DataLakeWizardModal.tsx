@@ -27,10 +27,12 @@ import UploadStep from './steps/UploadStep';
 import TopicConfigStep from './steps/TopicConfigStep';
 import { DATA_LAKE } from '@client/app/components/datalake/dataLakeBranding';
 import { useDuplicatePrefixLake } from '@client/app/hooks/data/dataLakes';
+import { isEscapeFromOpenListbox } from '@client/app/utils/escapeFromOpenPopup';
 import { useWizardIdentityPreview } from '@client/app/hooks/data/useWizardIdentityPreview';
 import { driveCommitGate, useDriveFolderEstimate } from '@client/app/hooks/data/useDriveFolderEstimate';
 import {
   getLakeTopicTemplate,
+  topicFeedUrlIssue,
   topicQueryIssue,
   topicUnlistedIssue,
 } from '@client/app/components/datalake/lakeTopicTemplates';
@@ -82,7 +84,11 @@ export default function DataLakeWizardModal() {
   // A topic needs no files: its source is a template plus, unless it starts empty, a usable query.
   const topicTemplate = getLakeTopicTemplate(topic.templateId);
   const topicReady =
-    !!topicTemplate && (!topicTemplate.research || (!topicQueryIssue(topic.query) && !topicUnlistedIssue(topic)));
+    !!topicTemplate &&
+    (!topicTemplate.research ||
+      (!topicQueryIssue(topic.query) &&
+        !topicUnlistedIssue(topic) &&
+        (topic.source !== 'feed' || (!!topic.feedUrl.trim() && !topicFeedUrlIssue(topic.feedUrl)))));
   const hasSource = isTopic ? topicReady : hasIncludedFiles || !!pendingDriveFolder;
   // Nothing to upload, so the commit is the create + Drive connect, not the upload pipeline.
   const isDriveOnlyCommit = !hasIncludedFiles && !!pendingDriveFolder;
@@ -268,7 +274,13 @@ export default function DataLakeWizardModal() {
   };
 
   return (
-    <Modal open={isOpen} onClose={handleClose}>
+    <Modal
+      open={isOpen}
+      onClose={(event, reason) => {
+        if (reason === 'escapeKeyDown' && isEscapeFromOpenListbox(event)) return;
+        handleClose();
+      }}
+    >
       <ModalDialog
         data-testid="data-lake-wizard-modal"
         sx={{

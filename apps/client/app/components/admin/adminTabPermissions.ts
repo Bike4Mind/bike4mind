@@ -5,6 +5,7 @@ import {
   MODERATION_PAGE_READ,
   SETTINGS_PAGE_READ,
   CREDITS_PAGE_READ,
+  STATUS_PAGE_READ,
   type AdminPermissionRequirement,
 } from '@bike4mind/common';
 import { AdminTab } from './adminSidebarConfig';
@@ -57,12 +58,17 @@ export const DELEGATED_ADMIN_TAB_PERMISSIONS: Readonly<Partial<Record<AdminTab, 
   [AdminTab.Approvals]: 'support:read',
   [AdminTab.StripeDisputes]: 'support:read',
   [AdminTab.ShadowDetections]: 'support:read',
-  // Reporting with no writes: the analytics, model-metrics, spend, event-metrics, revenue, payments
-  // and subscription GETs all accept support:read.
+  // Reporting with no writes: the analytics, model-metrics, spend, event-metrics and subscription GETs
+  // all accept support:read.
   [AdminTab.Analytics]: 'support:read',
   [AdminTab.ModelMetrics]: 'support:read',
   [AdminTab.SlackMetrics]: 'support:read',
-  [AdminTab.Revenue]: 'support:read',
+  [AdminTab.Revenue]: 'analytics:read',
+
+  // The Dashboard, Revenue and Credits tabs need analytics:read only; the routes only they call declare it,
+  // and the reads they share with other pages also accept support:read.
+  [AdminTab.Dashboard]: 'analytics:read',
+  [AdminTab.CreditAnalytics]: 'analytics:read',
 
   // Every read declares support:read; the scan, schedule and mapping writes need settings:manage
   // and gate themselves inside the tab (AdminPermissionAction).
@@ -77,8 +83,13 @@ export const DELEGATED_ADMIN_TAB_PERMISSIONS: Readonly<Partial<Record<AdminTab, 
   // Settings section need settings:manage as well and gate themselves.
   [AdminTab.Models]: 'support:read',
 
-  // View-only for support:read; replay actions gate on settings:manage inside the tab.
+  // View-only for support:read; replay actions gate on settings:manage inside the tab. Bodies on queues
+  // holding user content also need logs:read_restricted; without it the server withholds them.
   [AdminTab.DlqReplay]: 'support:read',
+
+  // Every status page GET declares STATUS_PAGE_READ; incident and component writes need status:manage and gate
+  // themselves inside the tab, and retract stays full-admin only.
+  [AdminTab.StatusPage]: STATUS_PAGE_READ,
 
   // Pages whose writes need settings:manage; their GET routes declare the same SETTINGS_PAGE_READ.
   [AdminTab.ToolDefinitions]: SETTINGS_PAGE_READ,
@@ -97,8 +108,17 @@ export const DELEGATED_ADMIN_TAB_PERMISSIONS: Readonly<Partial<Record<AdminTab, 
   [AdminTab.RateLimits]: MODERATION_PAGE_READ,
   [AdminTab.PublishedPages]: MODERATION_PAGE_READ,
   [AdminTab.TextModerationReview]: MODERATION_PAGE_READ,
-  // Moderation review and Spaces stay full-admin: their routes declare users:moderate, but the incident
-  // view (flagged images) and every admin spaces route (cross-tenant member emails) refuse delegates.
+  // Every GET these tabs make accepts logs:read_restricted: the lists declare MODEL_LOGS_READ and
+  // MODERATION_INCIDENTS_READ, a log's detail and an incident's view need it exactly. Moderation
+  // verdicts and escalation need users:moderate and gate themselves inside the tab.
+  [AdminTab.ModelLogs]: 'logs:read_restricted',
+  [AdminTab.ModerationIncidents]: 'logs:read_restricted',
+  // Every admin spaces route declares orgs:manage, with no full-admin check in its handler.
+  [AdminTab.Spaces]: 'orgs:manage',
+  // The org list, create and roster routes admit orgs:manage, and the org services give it every org's
+  // manageMembers (isPlatformRosterAdmin). The tab's credit, billing, segment, group-type, API key,
+  // storage and profile-edit controls need other permissions, so they skip their reads and disable.
+  [AdminTab.Organizations]: 'orgs:manage',
 };
 
 export function canOpenAdminTab(user: AdminIdentity, tab: AdminTab): boolean {

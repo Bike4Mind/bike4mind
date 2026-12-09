@@ -60,6 +60,7 @@ afterEach(() => {
 vi.mock('@client/app/hooks/useGearsStatus', () => ({ invalidateGearsStatusWhileLocked: () => {} }));
 
 import {
+  researchAssistErrorText,
   __resetPurgingLakesForTests,
   INITIAL_REBUILD_POLL_STATE,
   nextRebuildPoll,
@@ -110,6 +111,7 @@ import {
   useUnderChunkedCount,
   useGetDataLakesWithRetrievability,
   useGetScopedDataLakeTagCounts,
+  useGetDataLakeTagCounts,
   useRefreshLakePickerReads,
   useGetDataLakeArticles,
   useDataLakeSlugPreview,
@@ -274,6 +276,26 @@ describe('useRefreshLakePickerReads', () => {
     expect(invalidated(keys.publicCatalog)).toBe(false);
   });
 
+  it('with a panel scope also marks the scoped tag-count trees of its source stale', () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const keys = {
+      panelTagCounts: dataLakeKeys.tagCounts('datalakes', 'panel'),
+      scopedTagCounts: dataLakeKeys.tagCountsScoped('datalakes', ['lake-a']),
+      otherSourceScoped: dataLakeKeys.tagCountsScoped('opti', ['lake-a']),
+    };
+    for (const key of Object.values(keys)) queryClient.setQueryData(key, { seeded: true });
+    const wrapper: React.FC<{ children: React.ReactNode }> = ({ children }) =>
+      React.createElement(QueryClientProvider, { client: queryClient }, children);
+    const { result } = renderHook(() => useRefreshLakePickerReads('sess-1', 'datalakes', 'panel'), { wrapper });
+
+    act(() => result.current());
+
+    const invalidated = (key: readonly unknown[]) => queryClient.getQueryState(key)?.isInvalidated;
+    expect(invalidated(keys.panelTagCounts)).toBe(true);
+    expect(invalidated(keys.scopedTagCounts)).toBe(true);
+    expect(invalidated(keys.otherSourceScoped)).toBe(false);
+  });
+
   it('lets a lake list read already in flight finish rather than restarting it', async () => {
     apiGet.mockReset();
     apiGet.mockResolvedValueOnce({ data: { data: [{ id: 'a', name: 'New GitHub data lake' }] } });
@@ -310,6 +332,77 @@ describe('useRefreshLakePickerReads', () => {
     act(() => result.current());
 
     expect(queryClient.getQueryState(dataLakeKeys.listWithRetrievability(null))?.isInvalidated).toBe(true);
+  });
+});
+
+describe('panel scope', () => {
+  const wrapperFor = (queryClient: QueryClient): React.FC<{ children: React.ReactNode }> =>
+    function Wrapper({ children }) {
+      return React.createElement(QueryClientProvider, { client: queryClient }, children);
+    };
+
+  it('sends scope=panel on the list and tag counts, and keeps the manager read unscoped under its own key', async () => {
+    apiGet.mockReset();
+    apiGet.mockResolvedValue({ data: { data: [], tagCounts: [] } });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { result } = renderHook(
+      () => ({
+        panelList: useGetDataLakesWithRetrievability('s1', true, 'panel'),
+        panelCounts: useGetDataLakeTagCounts('datalakes', 'panel'),
+        managerCounts: useGetDataLakeTagCounts('datalakes'),
+      }),
+      { wrapper: wrapperFor(queryClient) }
+    );
+    await waitFor(() =>
+      expect(result.current.managerCounts.isSuccess && result.current.panelCounts.isSuccess).toBe(true)
+    );
+
+    expect(apiGet).toHaveBeenCalledWith('/api/data-lakes', {
+      params: { includeRetrievability: 'true', sessionId: 's1', scope: 'panel' },
+    });
+    expect(apiGet).toHaveBeenCalledWith('/api/data-lakes/tag-counts', { params: { scope: 'panel' } });
+    expect(apiGet).toHaveBeenCalledWith('/api/data-lakes/tag-counts', undefined);
+    expect(queryClient.getQueryData(dataLakeKeys.tagCounts('datalakes', 'panel'))).toBeDefined();
+    expect(queryClient.getQueryData(dataLakeKeys.tagCounts('datalakes'))).toBeDefined();
+    expect(queryClient.getQueryCache().findAll({ queryKey: dataLakeKeys.tagCountsRoot })).toHaveLength(2);
+  });
+
+  it('the picker refresh marks the panel list and tree stale and leaves the manager ones alone', () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const keys = {
+      panelList: dataLakeKeys.listWithRetrievability('s1', 'panel'),
+      managerList: dataLakeKeys.listWithRetrievability('s1'),
+      panelCounts: dataLakeKeys.tagCounts('datalakes', 'panel'),
+      managerCounts: dataLakeKeys.tagCounts('datalakes'),
+    };
+    for (const key of Object.values(keys)) queryClient.setQueryData(key, { seeded: true });
+    const { result } = renderHook(() => useRefreshLakePickerReads('s1', 'datalakes', 'panel'), {
+      wrapper: wrapperFor(queryClient),
+    });
+
+    act(() => result.current());
+
+    const stale = (key: readonly unknown[]) => queryClient.getQueryState(key)?.isInvalidated;
+    expect(stale(keys.panelList)).toBe(true);
+    expect(stale(keys.panelCounts)).toBe(true);
+    expect(stale(keys.managerList)).toBe(false);
+    expect(stale(keys.managerCounts)).toBe(false);
+  });
+
+  it('a follow invalidates the tag counts so the tree shows the lake at once', async () => {
+    apiPost.mockReset();
+    apiPost.mockResolvedValue({ data: {} });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient.setQueryData(dataLakeKeys.tagCounts('datalakes', 'panel'), { seeded: true });
+    queryClient.setQueryData(dataLakeKeys.tagCounts('opti'), { seeded: true });
+    const { result } = renderHook(() => useFollowDataLake(), { wrapper: wrapperFor(queryClient) });
+
+    await act(async () => {
+      await result.current.mutateAsync({ id: 'lake-9', name: 'Public lake' });
+    });
+
+    expect(queryClient.getQueryState(dataLakeKeys.tagCounts('datalakes', 'panel'))?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(dataLakeKeys.tagCounts('opti'))?.isInvalidated).toBe(true);
   });
 });
 
@@ -2377,7 +2470,7 @@ describe('the needs-attention list and its retry', () => {
     expect(keys).toContain(JSON.stringify(['dataLakeHealth', 'lake1']));
   });
 
-  it('publishing a draft refreshes that lake\'s health, so the serving chip leaves "Not serving: draft"', async () => {
+  it('publishing a draft refreshes that lake\'s health, so the serving chip leaves "Draft, not used in answers"', async () => {
     // Serving is derived from lake.status server-side and the health query does not refetch on
     // focus, so this invalidation is the only thing that moves the chip without a reload.
     const { wrapper, invalidate } = mountWith();
@@ -3182,5 +3275,20 @@ describe('useUpdateDataLake success toast', () => {
       await result.current.mutateAsync({ id: 'lake1', name: 'Renamed' });
     });
     expect(toast.success).not.toHaveBeenCalled();
+  });
+});
+
+describe('researchAssistErrorText', () => {
+  it('shows the server message on a refusal', () => {
+    expect(researchAssistErrorText(axiosRefusal(402, 'Out of credits.'))).toBe('Out of credits.');
+    expect(researchAssistErrorText(axiosRefusal(403, 'Not allowed.'))).toBe('Not allowed.');
+  });
+
+  it('keeps the rate limit text on a 429', () => {
+    expect(researchAssistErrorText(axiosRefusal(429, 'slow down'))).toBe('Too many requests. Try again in a while.');
+  });
+
+  it('falls back to the generic text for a non-axios error', () => {
+    expect(researchAssistErrorText(new Error('boom'))).toBe('Could not get a suggestion. Try again.');
   });
 });

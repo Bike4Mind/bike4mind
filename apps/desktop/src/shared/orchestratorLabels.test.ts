@@ -19,7 +19,7 @@ describe('orchestratorLabels shown', () => {
     expect([...orchestratorLabels([{ id: 'root', orchestrate: true }]).shown]).toEqual(['root']);
   });
 
-  it('keeps marking a toggle-on orchestrator after a relaunch drops the launch-scoped flag', () => {
+  it('keeps marking a session that carries only the orchestrator mark', () => {
     expect([...orchestratorLabels([{ id: 'root', orchestrator: true }]).shown]).toEqual(['root']);
   });
 

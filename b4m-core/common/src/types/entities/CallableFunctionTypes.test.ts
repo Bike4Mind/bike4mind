@@ -187,6 +187,7 @@ describe('sharing', () => {
         'description',
         'id',
         'inputs',
+        'mcp',
         'outputs',
         'ownerName',
         'pin',
@@ -239,6 +240,17 @@ describe('sharing', () => {
     expect(view.sources).toEqual(['rates.csv', 'base.csv']);
     expect(JSON.stringify(view)).not.toMatch(/data\.example\.com|private/);
     expect(shared(null).sources).toEqual([]);
+  });
+
+  it('names the MCP tools the function may call, so the recipient reviews them', () => {
+    const mcp = [{ server: 'mcp.example.org', tools: ['describe_tool', 'search_tools'] }];
+    const view = toCallableFunctionShared(doc({ state: 'live', contract: { ...contract, mcp } }), 'project', {
+      ownerName: 'Owner Name',
+      reviewHash: hash,
+      review: null,
+    });
+    expect(view.mcp).toEqual(mcp);
+    expect(shared(null).mcp).toEqual([]);
   });
 
   it('reads reviewed only while the review names the current hash and is on', () => {

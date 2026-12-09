@@ -18,7 +18,7 @@ type Size = 'sm' | 'md' | 'lg';
 
 // Joy sizes its controls for touch (32/36/44px). A pointer-driven desktop window reads better a
 // step denser, with one label size across the two sizes that carry nearly every control.
-const CONTROL_HEIGHT: Record<Size, string> = { sm: '28px', md: '32px', lg: '40px' };
+export const CONTROL_HEIGHT: Record<Size, string> = { sm: '28px', md: '32px', lg: '40px' };
 const CONTROL_FONT_SIZE: Record<Size, string> = { sm: '0.8125rem', md: '0.8125rem', lg: '0.875rem' };
 const CONTROL_RADIUS: Record<Size, string> = { sm: '6px', md: '8px', lg: '10px' };
 const CONTROL_PADDING: Record<Size, string> = { sm: '10px', md: '12px', lg: '16px' };

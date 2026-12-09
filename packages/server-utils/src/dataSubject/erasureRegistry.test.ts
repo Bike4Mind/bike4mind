@@ -5,10 +5,14 @@ const h = vi.hoisted(() => ({
   run: vi.fn(async () => []),
   collections: vi.fn(async () => []),
   executor: vi.fn(),
+  purgeAdmissions: vi.fn(async () => undefined),
 }));
 
 vi.mock('../services/publish/purgeUserPublishedArtifacts', () => ({
   purgeUserPublishedArtifacts: vi.fn(async () => undefined),
+}));
+vi.mock('../services/activityInsightsReportAdmission', () => ({
+  purgeActivityReportAdmissions: h.purgeAdmissions,
 }));
 vi.mock('../auth/signupNetworkLimits', () => ({
   retainDeletedSignupTraces: vi.fn(async () => undefined),
@@ -59,7 +63,7 @@ vi.mock('./subjectErasurePlan', () => ({
 
 import { erasureRegistry } from './erasureRegistry';
 
-const subject = { userId: 'user-1', email: 'person@example.com' };
+const subject = { userId: 'user-1', emails: ['person@example.com'] };
 const assertLease = async () => {};
 
 afterEach(() => {
@@ -72,6 +76,16 @@ describe('erasureRegistry with a model the registry does not classify', () => {
     const modelNames = mongoose.modelNames();
     return vi.spyOn(mongoose, 'modelNames').mockReturnValue([...modelNames, 'SyntheticNonCoreModel']);
   };
+
+  it('drains admitted activity placeholders before the ordinary registry scan and stops on cleanup failure', async () => {
+    h.purgeAdmissions.mockRejectedValueOnce(new Error('admission cleanup failed'));
+    await expect(erasureRegistry.erase(subject, assertLease, 'beforeDelete')).rejects.toThrow(
+      'admission cleanup failed'
+    );
+    expect(h.run).not.toHaveBeenCalled();
+    await erasureRegistry.erase(subject, assertLease, 'beforeDelete');
+    expect(h.purgeAdmissions.mock.invocationCallOrder.at(-1)).toBeLessThan(h.run.mock.invocationCallOrder.at(-1)!);
+  });
 
   it('erases the classified holders instead of refusing', async () => {
     withExtraModel();

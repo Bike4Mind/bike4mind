@@ -9,7 +9,7 @@ import type { HostEntry, SshAliasDescription, SshAliasEntry } from '@shared/host
 import type { SshHostRoute } from '@shared/sshTarget';
 import { useHostEntries } from '../host/hostRegistry';
 import { accountLine, hostStatusView, localHostNeedsAttention } from '../host/hostPresentation';
-import { useHostOperation } from '../host/hostOperations';
+import { OPERATION_LABEL, hostOperations, useHostOperation } from '../host/hostOperations';
 import { useDesktopVersion } from '../host/useDesktopVersion';
 import { useNow } from '../host/useNow';
 import { useSshAliases, useSshHostRoutes } from '../host/useSshAliases';
@@ -86,7 +86,7 @@ function HostRow({
   const view = hostStatusView(entry.state, desktopVersion, now, entry.kind);
   const { state } = entry;
   const installing = operation.status === 'running';
-  const statusLabel = installing ? (operation.kind === 'install' ? 'Installing' : 'Updating') : view.label;
+  const statusLabel = installing ? OPERATION_LABEL[operation.kind].running : view.label;
   return (
     <Sheet
       variant="outlined"
@@ -135,8 +135,10 @@ function HostRow({
         <HostOperationNotice
           operation={operation}
           hostKind={entry.kind}
+          hostLabel={entry.label}
           route={route}
           testId="connections-host-operation"
+          onDismiss={() => hostOperations.dismiss(entry.hostId)}
         />
         <HostActions entry={entry} testIdPrefix="connections-action" />
       </Stack>
@@ -210,8 +212,10 @@ export function ConnectionsSettings() {
   const descriptionOf = (route: SshHostRoute | null): SshAliasDescription | undefined =>
     route?.source === 'sshConfigAlias' ? descriptions.get(route.alias) : undefined;
 
+  // data-agent-no-drive: adding, connecting and installing a host run ssh and a remote shell as the
+  // user with no card, so app_* tools refuse the page.
   return (
-    <Stack spacing={1} data-testid="connections-settings">
+    <Stack spacing={1} data-testid="connections-settings" data-agent-no-drive="the remote host settings">
       <AddHostForm />
       {error && (
         <Alert color="danger" size="sm" data-testid="connections-aliases-error">

@@ -98,6 +98,7 @@ import { spendMonitorDeadLetter } from './spendMonitorDeadLetter';
 import { signupGrantHeldReleaseDeadLetter } from './signupGrantHeldReleaseDeadLetter';
 import { accountDeletionSweepDeadLetter } from './accountDeletionSweepDeadLetter';
 import { organizationRetentionDeadLetter } from './organizationRetention';
+import { dataRetentionEnforcementDeadLetter } from './dataRetentionEnforcement';
 import { revenueSnapshotDeadLetter } from './revenueSnapshotDeadLetter';
 import { subscriptionReconciliationDeadLetter } from './subscriptionReconciliationDeadLetter';
 import { imageModerationReviewSweepDeadLetter } from './imageModerationReviewSweepDeadLetter';
@@ -772,6 +773,15 @@ if (isMonitoredStage) {
       displayName: 'Organization Retention',
       application: 'Organization',
       queue: organizationRetentionDeadLetter.queue,
+    });
+  }
+
+  if (dataRetentionEnforcementDeadLetter) {
+    createDlqAlarms({
+      label: 'data-retention-enforcement',
+      displayName: 'Data Retention Enforcement',
+      application: 'Users',
+      queue: dataRetentionEnforcementDeadLetter.queue,
     });
   }
 

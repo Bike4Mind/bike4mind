@@ -7,6 +7,7 @@ import Menu from '@mui/joy/Menu';
 import MenuButton from '@mui/joy/MenuButton';
 import MenuItem from '@mui/joy/MenuItem';
 import Typography from '@mui/joy/Typography';
+import type { ColorPaletteProp } from '@mui/joy/styles';
 import { keyframes } from '@mui/system';
 import { useCallback, useEffect, useMemo, useRef, type ReactNode, useState } from 'react';
 import { CaretDownIcon } from '../icons';
@@ -91,6 +92,8 @@ export interface OrchestratorViewProps {
   inSceneDecisions?: boolean;
   /** Bumped when the "N need you" pill asks the in-scene requests to come forward. */
   needsYouFocusRequest?: number;
+  /** Done agents draw no last-line bubble. */
+  hideDoneBubbles?: boolean;
 }
 
 /** The parent conversation's front door in the scene: one thread, reached from the bar as well as the composer. */
@@ -169,8 +172,6 @@ export interface OrchestratorStageProps {
   /** An agent to open in the peek drawer (a clicked needs-you notice); reported back once opened. */
   focusAgent?: string | null;
   onFocusAgentConsumed?(): void;
-  /** An example quest picked on the empty stage: put its prompt in the composer. */
-  onExampleQuest?(prompt: string): void;
   /**
    * Whether this session could start an agent (ChatShell's orchestrateCapable). False when only the
    * orchestratorLabel override offers Agent View, so the empty stage says why none can start.
@@ -195,6 +196,7 @@ export interface OrchestratorStageProps {
   /** Showing the parent conversation takes precedence over an agent peek. */
   conversationRequest?: number;
   presenter?: StagePresenter;
+  hideDoneBubbles?: StagePresenter;
   /**
    * Fill window (useFillWindow.ts): the shell hides everything around the stage, and the header slims to
    * the view name, the counts and Exit. Without it the header offers no Fill window button.
@@ -252,6 +254,7 @@ export function OrchestratorStage({
   focus,
   conversationRequest,
   presenter,
+  hideDoneBubbles,
   paneSessions,
   fillWindow,
   composer,
@@ -370,19 +373,20 @@ export function OrchestratorStage({
   const needsYouPill = needsYou > 0 && (firstNeedsYou !== undefined || onParentFocus !== undefined);
   // Zero counts are noise, and the two that call for action get their own buttons instead. An empty
   // stage says nothing: "0 agents" would only repeat the empty state. An unknown cost is left out.
-  const summary =
+  const rosterCost = formatRosterCost(rosterSummary);
+  const summaryChips: Array<{ id: string; label: string; color: ColorPaletteProp }> =
     total === 0
-      ? ''
+      ? []
       : [
-          `${total} ${total === 1 ? 'agent' : 'agents'}`,
-          counts.working > 0 && `${counts.working} working`,
+          { id: 'total', label: `${total} ${total === 1 ? 'agent' : 'agents'}`, color: 'neutral' as const },
+          counts.working > 0 && { id: 'working', label: `${counts.working} working`, color: 'primary' as const },
           // The ambient line has no pill (its card names only one agent), so it carries the count.
-          needsYou > 0 && (settled || !needsYouPill) && `${needsYou} need you`,
-          counts.done > 0 && `${counts.done} done`,
-          formatRosterCost(rosterSummary),
-        ]
-          .filter(Boolean)
-          .join(' \u00B7 ');
+          needsYou > 0 &&
+            (settled || !needsYouPill) && { id: 'needs-you', label: `${needsYou} need you`, color: 'warning' as const },
+          counts.done > 0 && { id: 'done', label: `${counts.done} done`, color: 'success' as const },
+          rosterCost !== undefined && { id: 'cost', label: rosterCost, color: 'neutral' as const },
+        ].filter(chip => chip !== false);
+  const summary = summaryChips.map(chip => chip.label).join(' \u00B7 ');
 
   const quest = useMemo(() => questAgents(agents, report), [agents, report]);
   const finale = useFinale(rootId, quest, parent, report);
@@ -489,6 +493,7 @@ export function OrchestratorStage({
     restoreAction,
     inSceneDecisions,
     needsYouFocusRequest,
+    hideDoneBubbles: hideDoneBubbles?.on,
   };
 
   // A pane pinned to another session draws that session's roster; the stage's selection, drawer, finale and
@@ -595,32 +600,30 @@ export function OrchestratorStage({
         </Box>
       ) : (
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, px: 1.5, py: 1, minWidth: 0 }}>
-          {filling ? (
+          {filling && (
             <Typography level="title-sm" noWrap data-testid="orchestrator-fill-view-name" sx={{ flexShrink: 0 }}>
               {ORCHESTRATOR_VIEW_INFO[view].label}
             </Typography>
-          ) : (
-            <ViewSwitcher
-              layout={layout}
-              onLayoutChange={onLayoutChange}
-              ambient={ambient && { on: ambient.on, onToggle: ambient.onToggle }}
-              focus={focus}
-              presenter={presenter}
-              hideComposer={composer && { on: composer.hide, onToggle: composer.onToggleHide }}
-              miniWindow={miniWindow}
-              paneSessions={paneSessions && { activeId: rootId, sessions: paneSessions.sessions, presenting }}
-            />
           )}
           {presenting && <PresentingBadge />}
-          <Typography
-            level="body-sm"
-            noWrap
+          <Box
             title={summary}
             data-testid="orchestrator-summary-strip"
-            sx={{ flex: '0 1 auto', minWidth: 0 }}
+            sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flex: '0 1 auto', minWidth: 0, overflow: 'hidden' }}
           >
-            {summary}
-          </Typography>
+            {summaryChips.map(chip => (
+              <Chip
+                key={chip.id}
+                size="sm"
+                variant="soft"
+                color={chip.color}
+                data-testid={`orchestrator-summary-${chip.id}`}
+                sx={{ flexShrink: 0 }}
+              >
+                {chip.label}
+              </Chip>
+            ))}
+          </Box>
           {agents.length > 0 && archivedAgents.length > 0 && (
             <ArchivedAgentList archived={archivedAgents} presenting={presenting} onOpen={actions.open} compact />
           )}
@@ -657,6 +660,19 @@ export function OrchestratorStage({
             </Button>
           )}
           <Box sx={{ flex: 1 }} />
+          {!filling && (
+            <ViewSwitcher
+              layout={layout}
+              onLayoutChange={onLayoutChange}
+              ambient={ambient && { on: ambient.on, onToggle: ambient.onToggle }}
+              focus={focus}
+              presenter={presenter}
+              hideDoneBubbles={hideDoneBubbles}
+              hideComposer={composer && { on: composer.hide, onToggle: composer.onToggleHide }}
+              miniWindow={miniWindow}
+              paneSessions={paneSessions && { activeId: rootId, sessions: paneSessions.sessions, presenting }}
+            />
+          )}
           {composer && !filling && (
             // The title sits on a wrapper because a disabled Joy button takes no pointer events, so its own
             // title would never show the reason it is disabled.
@@ -700,20 +716,20 @@ export function OrchestratorStage({
                 Exit {'\u00b7'} Esc
               </Button>
             ) : (
-              <Button
+              <IconButton
                 size="sm"
                 variant="outlined"
-                color="primary"
+                color="neutral"
                 title="Fill window (F)"
+                aria-label="Fill window"
                 aria-keyshortcuts="F"
-                startDecorator={<ExpandIcon expanded={false} />}
                 data-testid="orchestrator-fill-window-btn"
                 data-fill-window-toggle
                 onClick={() => fillWindow.setOn(true)}
                 sx={{ flexShrink: 0 }}
               >
-                Fill window
-              </Button>
+                <ExpandIcon expanded={false} />
+              </IconButton>
             ))}
           {!filling && dockControl}
         </Box>

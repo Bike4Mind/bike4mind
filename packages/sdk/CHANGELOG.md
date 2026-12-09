@@ -1,5 +1,39 @@
 # @bike4mind/sdk
 
+## 7.2.0
+
+### Minor Changes
+
+- [#8874](https://github.com/Bike4Mind/bike4mind/pull/8874) [`a926b54`](https://github.com/Bike4Mind/bike4mind/commit/a926b54bf38ce083d18e224c10b57c7cb0003504) Thanks [@jjmarfa](https://github.com/jjmarfa)! - hosted MCP server for Live Artifacts and Bike4Mind context
+
+## 7.1.0
+
+### Minor Changes
+
+- [#9229](https://github.com/Bike4Mind/bike4mind/pull/9229) [`1b2377d`](https://github.com/Bike4Mind/bike4mind/commit/1b2377d18dc715c5e78679046e2d3432b5a1537d) Thanks [@onoya](https://github.com/onoya)! - platform pays for admin assistant turns within budget caps
+
+- [#9663](https://github.com/Bike4Mind/bike4mind/pull/9663) [`44a7393`](https://github.com/Bike4Mind/bike4mind/commit/44a73930a0f6d09c44cff70ced74261863c6ce88) Thanks [@onoya](https://github.com/onoya)! - remote host registry, relay tickets and device revoke
+
+- [#9675](https://github.com/Bike4Mind/bike4mind/pull/9675) [`499c974`](https://github.com/Bike4Mind/bike4mind/commit/499c974dab79f5c7350203324d200b523525e6ef) Thanks [@maconard](https://github.com/maconard)! - call tools on MCP servers the user has connected
+
+- [#9694](https://github.com/Bike4Mind/bike4mind/pull/9694) [`dd4ad79`](https://github.com/Bike4Mind/bike4mind/commit/dd4ad7910e056f5ffe6b115c5a745e0375ea4935) Thanks [@ken-b4m](https://github.com/ken-b4m)! - add sub-daily research schedules with a web search floor and split run caps
+
+### Patch Changes
+
+- [#9714](https://github.com/Bike4Mind/bike4mind/pull/9714) [`ade1a8c`](https://github.com/Bike4Mind/bike4mind/commit/ade1a8ce379787d37c7a99e9b9197fb64c81f582) Thanks [@dea0030](https://github.com/dea0030)! - treat a whitespace-only sidebar search as an empty box
+
+## 7.0.0
+
+### Major Changes
+
+- [#9322](https://github.com/Bike4Mind/bike4mind/pull/9322) [`9e79088`](https://github.com/Bike4Mind/bike4mind/commit/9e79088703355f0a59adb34085a8b443254999ae) Thanks [@dea0030](https://github.com/dea0030)! - remove the deprecated name field from the error envelope
+
+### Minor Changes
+
+- [#9246](https://github.com/Bike4Mind/bike4mind/pull/9246) [`efcc31d`](https://github.com/Bike4Mind/bike4mind/commit/efcc31d3391b7ac0c5f9d1a8a31731bd7366d850) Thanks [@ken-b4m](https://github.com/ken-b4m)! - follow, discover and site moves on the public API and MCP
+
+- [#9408](https://github.com/Bike4Mind/bike4mind/pull/9408) [`fc25dd5`](https://github.com/Bike4Mind/bike4mind/commit/fc25dd5d4d733e35a5b3491926fdf810fcbe8c34) Thanks [@ken-b4m](https://github.com/ken-b4m)! - public_lakes option keeps API callers on every public lake
+
 ## 6.5.0
 
 ### Minor Changes

@@ -32,7 +32,7 @@ A configuration is a saved set of research settings. A lake can hold up to 20.
 2. Enter a **Name**. Names are limited to 120 characters.
 3. Leave **Source** on **Web search**, or choose **Feed** to read an RSS or Atom feed. A feed adds a **Feed address** field.
 4. Describe **What to look for**, up to 500 characters. For a feed, the field is called **Topic**. A search uses this text as the web search and as the question each result is judged against.
-5. Pick a **Schedule**: **Off (Run now only)**, **Daily**, **Weekly** or **Monthly**.
+5. Pick a **Schedule**: **Off (Run now only)**, **Hourly**, **Every 4 hours**, **Every 6 hours**, **Every 8 hours**, **Daily**, **Weekly** or **Monthly**. Web search can run every 6 hours at most, so the hourly and every-4-hours options are disabled for it. A feed can run hourly.
 6. Pick a depth under **Depth and cost**: **Quick**, **Standard** or **Deep**. The line under the buttons shows the judge model, the number of results and proposals, and the cost ceiling for that choice.
 7. Choose **Save configuration**.
 
@@ -70,6 +70,8 @@ The saved configuration card shows each list as a row of coloured chips.
 
 Turning automatic adding off, or removing a trusted site, stops a run already in progress from adding more. Turning it on, adding sites or changing the limit applies from the next run. Each automatic addition is marked in the lake's History and on the source itself.
 
+Automatic adding works only while the person who last saved the research configuration can manage the lake. If they lose that right, new results wait for review until someone who can manage the lake saves the configuration again.
+
 ### Item rules
 
 An item rule is a short condition, for example "the author works for a named company". Each rule either **Block**s the item or sends it to review (**Send to review**). A model checks each **Block** rule on every item. It checks each **Send to review** rule only on an item that would otherwise be added automatically, because a review-tier item goes to a person anyway. The checks use the item's feed fields and the text of its page.
@@ -90,12 +92,14 @@ Changing the topic, the model, the relevance threshold, **Only results from the 
 
 ## Schedules, pause and held
 
-A schedule runs the configuration **Daily**, **Weekly** or **Monthly**. The card shows a line such as "Runs weekly. Next run: Tue 3 Dec. Held while 25 or more proposals are waiting."
+A schedule runs the configuration hourly, every 4, 6 or 8 hours, daily, weekly or monthly. The card shows a line such as "Runs weekly. Next run: Tue 3 Dec. Held while 25 or more proposals are waiting." For a schedule that runs more than once a day, the next run also shows the time.
+
+A lake runs one research run at a time. If **Run now** is pressed while a scheduled run is in progress, it is refused with "A scheduled run is in progress. Run now again when it finishes." A lake can start 25 scheduled runs and 25 manual runs in any 24 hours, counted separately, so scheduled runs never use up the budget for **Run now**.
 
 - **Pause schedule** stops scheduled runs and keeps the schedule. The card reads "Paused. Runs weekly when resumed." **Resume schedule** starts it again on the same schedule. **Run now** still works while paused.
 - **Held** means the schedule is waiting for you. The card says "Held: 30 proposals are waiting. Scheduled runs resume when fewer than 25 are waiting." A **Review proposals** link opens the Proposals tab.
 - **Hold scheduled runs at** sets the number. The default is 25, and the largest value is 500. **Run now** is never blocked by it. The card warns you when a run you start will add to a long queue.
-- When the scheduler skips a due run for another reason, the card says why and that it will retry in about an hour. The reasons are another run in progress, the daily run limit, too few credits for the lake owner, an inactive lake, or paused spending for the lake owner.
+- When the scheduler skips a due run for another reason, the card says why. If another run is in progress, it retries in about 15 minutes. If the lake is inactive, it waits for its next scheduled time. For the daily run limit, too few credits for the lake owner, or paused spending for the lake owner, it retries in about an hour.
 - When scheduled runs fail, the card shows how many failed in a row and the latest reason.
 
 ## Cost
@@ -103,7 +107,8 @@ A schedule runs the configuration **Daily**, **Weekly** or **Monthly**. The card
 Each run spends credits on relevance judgments. The **Cost ceiling** field says: "Judgement spend for one run, paid from the lake owner's credits (their organization's pool if they belong to one)." The run stops when it would exceed the ceiling.
 
 - The ceiling can be set from a fraction of a cent up to $5.00. **Quick** uses $0.05, **Standard** $0.25 and **Deep** $1.00.
-- With a schedule on, the form shows "Roughly up to $X a month at this schedule." It multiplies the ceiling by 31 runs for daily, 5 for weekly and 1 for monthly. It is an upper bound.
+- With a schedule that runs more than once a day, the form shows "Up to $X a run, up to $Y a day for this schedule." The daily figure is the ceiling times the runs per day: 24 for hourly, 6 for every 4 hours, 4 for every 6 hours and 3 for every 8 hours. It covers one configuration. Each configuration has its own schedule, so a lake with several scheduled configurations can spend more. A feed run with nothing new spends nothing on judging.
+- With a schedule on, the form shows "Roughly up to $X a month at this schedule." It multiplies the ceiling by 744 runs for hourly, 186 for every 4 hours, 124 for every 6 hours, 93 for every 8 hours, 31 for daily, 5 for weekly and 1 for monthly. It is an upper bound.
 - Approving a proposal also costs indexing, because the page is fetched and added to the lake like any other file. Indexing is separate from the ceiling.
 - A run is refused when the lake owner's credits cannot cover its ceiling.
 

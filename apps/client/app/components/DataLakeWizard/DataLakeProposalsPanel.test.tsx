@@ -175,10 +175,10 @@ describe('DataLakeProposalsPanel', () => {
       expect(text).not.toContain('third sentence');
     });
 
-    it("states the cost of adding in the lake owner's credits", () => {
+    it('says adding counts toward lake spend, not credits', () => {
       renderPanel();
       expect(screen.getByTestId('datalake-proposal-cost-line')).toHaveTextContent(
-        'Adding it uses indexing credits from the lake owner'
+        "Adding it counts toward this lake's indexing spend. It does not use credits."
       );
     });
 

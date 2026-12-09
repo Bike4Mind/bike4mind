@@ -17,6 +17,7 @@ import {
   Artifact,
   Tool,
   RegistrationInvite,
+  PackageInviterAssignment,
   FabFile,
   Agent,
   Project,
@@ -30,6 +31,7 @@ import {
   LakeMembershipDecisionModel,
   DataLakeCorpusActionModel,
   DataLakeOwnershipOfferModel,
+  DataLakeGrantOfferModel,
   PublishedArtifact,
   PublishedArtifactReport,
   PublishedArtifactViewAuditModel,
@@ -182,6 +184,10 @@ const handler = baseApi({ auth: false }).delete(
         'dataLakeOwnershipOffers',
         DataLakeOwnershipOfferModel.collection.deleteMany({ dataLakeId: { $in: lakeIdStrings } })
       ),
+      deleteFrom(
+        'dataLakeGrantOffers',
+        DataLakeGrantOfferModel.collection.deleteMany({ dataLakeId: { $in: lakeIdStrings } })
+      ),
     ]);
     await deleteFrom('dataLakes', DataLakeModel.collection.deleteMany({ createdByUserId: { $in: userIdStrings } }));
 
@@ -250,6 +256,13 @@ const handler = baseApi({ auth: false }).delete(
             { usedbyId: { $in: userIdStrings } },
             { 'usageHistory.userId': { $in: userIdStrings } },
           ],
+        })
+      ),
+
+      deleteFrom(
+        'packageInviterAssignments',
+        PackageInviterAssignment.collection.deleteMany({
+          userId: { $in: userIdStrings },
         })
       ),
 

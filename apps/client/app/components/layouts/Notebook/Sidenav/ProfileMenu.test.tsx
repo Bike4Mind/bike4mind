@@ -6,6 +6,7 @@ import { getThemeConfig } from '@client/app/utils/themes';
 import { UiNavigationEvents } from '@bike4mind/common';
 import { useCookieSettings } from '@client/app/components/CookieConsentBanner';
 import { defaultFeedbackRollupWindow } from '@client/app/utils/feedbackRollupWindow';
+import enLocale from '@client/app/locales/en.json';
 import ProfileMenu, { AccountCard, closeSideNavOnOverlay } from './ProfileMenu';
 import { useTutorialPicker } from '@client/app/components/tutorial/core/tutorialPickerStore';
 
@@ -106,6 +107,8 @@ vi.mock('@client/app/components/Credits/AccountSelector', () => ({
 vi.mock('..', () => ({
   useNotebookLayout: (select: (s: unknown) => unknown) => select({ setOpenSideNav: vi.fn() }),
 }));
+const statusLink = vi.hoisted(() => ({ href: null as string | null }));
+vi.mock('@client/app/components/status/statusData', () => ({ useStatusPageHref: () => statusLink.href }));
 
 const appTheme = extendTheme({ ...getThemeConfig() });
 const TestWrapper = ({ children }: { children: React.ReactNode }) => (
@@ -355,6 +358,21 @@ describe('ProfileMenu - API Docs', () => {
     expect(clicked[0].getAttribute('href')).toBe('/api/v1/docs');
     expect(clicked[0].target).toBe('_blank');
     expect(screen.queryByTestId('profile-menu-panel')).not.toBeInTheDocument();
+  });
+});
+
+describe('ProfileMenu - About Us', () => {
+  it('labels the row that opens the About page "About Us"', () => {
+    render(
+      <TestWrapper>
+        <ProfileMenu />
+      </TestWrapper>
+    );
+    fireEvent.click(screen.getByTestId('profile-menu-card'));
+    fireEvent.click(screen.getByTestId('profile-menu-more'));
+
+    expect(screen.getByTestId('profile-more-about')).toHaveTextContent('About Us');
+    expect(enLocale.about.title).toBe('About Us');
   });
 });
 
@@ -888,6 +906,43 @@ describe('ProfileMenu - roles and keyboard details', () => {
     fireEvent.click(screen.getByTestId('profile-menu-more'));
     fireEvent.click(screen.getByTestId('profile-more-changelog'));
     expect(focusedWhenOpened).toBe(trigger);
+  });
+});
+
+describe('ProfileMenu - System status', () => {
+  afterEach(() => {
+    statusLink.href = null;
+    vi.restoreAllMocks();
+  });
+
+  const openMoreFlyout = () => {
+    render(
+      <TestWrapper>
+        <ProfileMenu />
+      </TestWrapper>
+    );
+    fireEvent.click(screen.getByTestId('profile-menu-card'));
+    fireEvent.click(screen.getByTestId('profile-menu-more'));
+  };
+
+  it('opens the status page in a new tab and closes the menu', () => {
+    statusLink.href = 'https://status.example.com';
+    const clicked: HTMLAnchorElement[] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      clicked.push(this);
+    });
+    openMoreFlyout();
+    fireEvent.click(screen.getByTestId('profile-more-status'));
+    expect(clicked).toHaveLength(1);
+    expect(clicked[0].getAttribute('href')).toBe('https://status.example.com');
+    expect(clicked[0].target).toBe('_blank');
+    expect(screen.queryByTestId('profile-menu-panel')).not.toBeInTheDocument();
+  });
+
+  it('is absent while no status page is served', () => {
+    openMoreFlyout();
+    expect(screen.getByTestId('profile-more-changelog')).toBeInTheDocument();
+    expect(screen.queryByTestId('profile-more-status')).not.toBeInTheDocument();
   });
 });
 

@@ -62,6 +62,7 @@ const resolveImagePrompt = (args: Omit<Parameters<typeof resolveImagePromptImpl>
 vi.mock('@bike4mind/database', () => ({ apiKeyRepository: {}, adminSettingsRepository: {} }));
 vi.mock('@bike4mind/services', async () => ({
   ...(await import('../../../../b4m-core/services/src/billing/platformCompletionMeter')),
+  ...(await import('../../../../b4m-core/services/src/billing/auditedProviderRoute')),
   apiKeyService: {
     getEffectiveLLMApiKeys: mockSystemKeys,
     sharedAdminKeyProviders: () => undefined,
@@ -81,7 +82,7 @@ vi.mock('./imagePromptAccounting', async original => ({
     deadlineAt: Date.now() + 20000,
     persistenceReserveMs: 15000,
     accounting: {
-      diagnostics: async () => ({ attempts: [] }),
+      get: async () => null,
       register: async (input: object) => ({ ...input, state: 'registered' }),
       claimDispatch: async () => true,
       settle: async () => undefined,
@@ -432,7 +433,11 @@ describe('resolveImagePrompt', () => {
     });
 
     expect(result).toEqual({ rewrittenPrompt: 'different variant', intent: 'continuation' });
-    expect(mockLogger.error).toHaveBeenCalled();
+    expect(mockLogger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('without settled usage'),
+      expect.objectContaining({ reason: 'provider_usage_unresolved' })
+    );
+    expect(mockLogger.error).not.toHaveBeenCalled();
   });
 
   it('falls back when the LLM call exceeds the 5s timeout (prevents Lambda burn during degradation)', async () => {
@@ -456,7 +461,11 @@ describe('resolveImagePrompt', () => {
     const result = await resultPromise;
 
     expect(result).toEqual({ rewrittenPrompt: 'different variant', intent: 'continuation' });
-    expect(mockLogger.error).toHaveBeenCalled();
+    expect(mockLogger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('without settled usage'),
+      expect.objectContaining({ reason: 'provider_usage_unresolved' })
+    );
+    expect(mockLogger.error).not.toHaveBeenCalled();
     vi.useRealTimers();
   });
 

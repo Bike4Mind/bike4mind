@@ -416,7 +416,9 @@ describe('orchestrate mode in the chat shell', () => {
       expect(el('orchestrator-peek-drawer').textContent).toContain(CHILD.title);
       expect(window.localStorage.getItem(`b4m.orchestrator.view.${PARENT.id}`)).toBe('office');
       expect(window.localStorage.getItem(`b4m.orchestrator.layout.${PARENT.id}`)).toBe(layout);
-      await act(async () => el('orchestrator-peek-close-btn').click());
+      await act(async () => {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      });
       expect(query('orchestrator-peek-drawer')).toBeNull();
       expect(highlightedTitle()).toBe(PARENT.title);
     }
@@ -439,7 +441,9 @@ describe('orchestrate mode in the chat shell', () => {
     await clickSessionRow(CHILD.title);
     expect(highlightedTitle()).toBe(CHILD.title);
     expect(el('orchestrator-peek-drawer').textContent).toContain(CHILD.title);
-    await act(async () => el('orchestrator-peek-close-btn').click());
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
     await act(async () => tableRow.click());
     expect(highlightedTitle()).toBe(CHILD.title);
     expect(el('orchestrator-office')).toBe(office);
@@ -608,8 +612,10 @@ describe('orchestrate mode in the chat shell', () => {
     expect(el('orchestrator-dock-hidden').querySelector('[data-testid="chat-thread-empty-host"]')).not.toBeNull();
 
     act(() => el('orchestrator-dock-toggle-btn').click());
-    // The dock's own close button hands focus to the header's dock toggle.
-    act(() => el('orchestrator-dock-close-btn').click());
+    // Escape closes the dock and hands focus to the header's dock toggle.
+    act(() =>
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    );
     expect(query('orchestrator-dock')).toBeNull();
     expect(document.activeElement).toBe(el('orchestrator-dock-toggle-btn'));
 
@@ -864,23 +870,144 @@ describe('orchestrate mode in the chat shell', () => {
     return calls[calls.length - 1]?.at(-1) as (event: Record<string, unknown>) => void;
   };
 
-  it.each([
-    ['a notice', { type: 'context-trimmed', sessionId: PARENT.id, dropped: 2 }],
-    ['compaction progress', { type: 'auto-compact', sessionId: PARENT.id, running: true }],
-  ] as const)(
-    'keeps the composer shown while the region holds %s, even with Hide composer on',
-    async (_name, event) => {
+  it('keeps the composer shown while the region holds a notice, even with Hide composer on', async () => {
+    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+    window.localStorage.setItem('b4m.orchestrator.hideComposer', '1');
+    await openParent();
+    await enterOrchestrate();
+    await act(async () => undefined);
+    const hidden = () => getComputedStyle(el('chat-composer-region')).display === 'none';
+    expect(hidden()).toBe(true);
+    act(() => streamHandler()({ type: 'context-trimmed', sessionId: PARENT.id, dropped: 2 }));
+    expect(hidden()).toBe(false);
+  });
+
+  it('keeps the composer shown while a /compact command is in progress, even with Hide composer on', async () => {
+    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+    window.localStorage.setItem('b4m.orchestrator.hideComposer', '1');
+    Object.assign(window.b4m.chat, {
+      listSkills: async () => ({ skills: [] }),
+      compactContext: () => new Promise(() => undefined),
+    });
+    await openParent();
+    await enterOrchestrate();
+    await act(async () => undefined);
+    const hidden = () => getComputedStyle(el('chat-composer-region')).display === 'none';
+    expect(hidden()).toBe(true);
+    const input = el('chat-composer-input') as HTMLTextAreaElement;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(input, '/compact');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    act(() => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    expect(query('chat-command-progress')).not.toBeNull();
+    expect(hidden()).toBe(false);
+  });
+
+  describe('an automatic compaction', () => {
+    const autoCompact = (patch: Record<string, unknown>) =>
+      act(() => streamHandler()({ type: 'auto-compact', sessionId: PARENT.id, ...patch }));
+
+    beforeEach(() => {
       window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+      parentMessages = [
+        { id: 'u1', role: 'user', content: 'A long question', createdAt: '2026-10-01T00:00:00.000Z' },
+      ] as ChatMessage[];
+    });
+
+    it('is shown in the docked thread, leaving a tucked composer tucked', async () => {
       window.localStorage.setItem('b4m.orchestrator.hideComposer', '1');
       await openParent();
       await enterOrchestrate();
       await act(async () => undefined);
-      const hidden = () => getComputedStyle(el('chat-composer-region')).display === 'none';
-      expect(hidden()).toBe(true);
-      act(() => streamHandler()(event));
-      expect(hidden()).toBe(false);
-    }
-  );
+      autoCompact({ running: true });
+      expect(el('orchestrator-dock').querySelector('[data-testid="chat-compact-status"]')).not.toBeNull();
+      expect(getComputedStyle(el('chat-composer-region')).display).toBe('none');
+      expect(query('chat-command-progress')).toBeNull();
+      expect(query('chat-compact-pill')).toBeNull();
+    });
+
+    it('offers Show chat while the dock is hidden, which opens it', async () => {
+      await openParent();
+      await enterOrchestrate();
+      await act(async () => undefined);
+      act(() => el('orchestrator-dock-toggle-btn').click());
+      expect(query('orchestrator-dock')).toBeNull();
+
+      autoCompact({ running: true });
+      expect(el('chat-compact-pill').textContent).toContain('Show chat');
+      await act(async () => el('chat-compact-pill').click());
+
+      expect(query('orchestrator-dock')).not.toBeNull();
+      expect(query('chat-compact-pill')).toBeNull();
+      expect(query('chat-compact-status')).not.toBeNull();
+    });
+
+    it('offers Jump to latest when its row is scrolled out of view, which scrolls the thread to the foot', async () => {
+      const watchers: { callback: IntersectionObserverCallback; targets: Element[] }[] = [];
+      vi.stubGlobal(
+        'IntersectionObserver',
+        class {
+          callback: IntersectionObserverCallback;
+          targets: Element[] = [];
+          constructor(callback: IntersectionObserverCallback) {
+            this.callback = callback;
+            watchers.push(this);
+          }
+          observe(target: Element) {
+            this.targets.push(target);
+          }
+          unobserve() {}
+          disconnect() {}
+          takeRecords() {
+            return [];
+          }
+        }
+      );
+      const scrolled: Element[] = [];
+      Element.prototype.scrollIntoView = function (this: Element) {
+        scrolled.push(this);
+      };
+      await openParent();
+      autoCompact({ running: true });
+      const row = el('chat-compact-status');
+      const watcher = watchers.find(candidate => candidate.targets.includes(row));
+      if (!watcher) throw new Error('the row is not observed');
+      const report = (isIntersecting: boolean) =>
+        act(() =>
+          watcher.callback(
+            [{ isIntersecting, target: row } as unknown as IntersectionObserverEntry],
+            watcher as unknown as IntersectionObserver
+          )
+        );
+
+      report(false);
+      expect(el('chat-compact-pill').textContent).toContain('Jump to latest');
+      scrolled.length = 0;
+      act(() => el('chat-compact-pill').click());
+      // The foot of the thread is the column's last child, which is what the thread scrolls to.
+      expect(scrolled.at(-1)).toBe(el('chat-thread').firstElementChild?.lastElementChild);
+
+      report(true);
+      expect(query('chat-compact-pill')).toBeNull();
+    });
+
+    it('drops the pill once the compaction ends, and shows none for a failure', async () => {
+      await openParent();
+      await enterOrchestrate();
+      await act(async () => undefined);
+      act(() => el('orchestrator-dock-toggle-btn').click());
+      autoCompact({ running: true });
+      expect(query('chat-compact-pill')).not.toBeNull();
+
+      autoCompact({ running: false, error: 'the summary failed' });
+      expect(query('chat-compact-pill')).toBeNull();
+      expect(query('chat-notice')).toBeNull();
+      expect(el('chat-compact-failed').textContent).toContain('the summary failed');
+    });
+  });
 
   it('leaves the preference alone when the toggle is disabled by a notice in the composer region', async () => {
     window.localStorage.setItem(INTRO_SEEN_KEY, '1');
@@ -1054,12 +1181,11 @@ describe('orchestrate mode in the chat shell', () => {
     expect(el('orchestrator-table-sort-agent').getAttribute('aria-sort')).toBe('none');
   });
 
-  it('turning Orchestrate on exposes an empty agents scene while starting in conversation', async () => {
-    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+  it.each(['tavern', 'aquarium', 'office'])('offers the %s scene after turning Orchestrate on', async scene => {
     listed = [...SESSIONS, CODE];
     await openParent(CODE.title, 'code');
     expect(query('chat-surface-toggle')).toBeNull();
-    expect(query('orchestrate-example-quests')).toBeNull();
+    expect(query('orchestrate-scene-picker')).toBeNull();
 
     await act(async () => el('composer-orchestrate-toggle').click());
     await act(async () => el('orchestrate-budget-start-btn').click());
@@ -1068,27 +1194,24 @@ describe('orchestrate mode in the chat shell', () => {
     expect(query('chat-surface-toggle')).not.toBeNull();
     expect(query('orchestrator-stage')).toBeNull();
 
-    act(() => el('orchestrator-example-quest-1').click());
-    const composer = el('chat-composer-input') as HTMLTextAreaElement;
-    expect(composer.value).toMatch(/^Audit this repository using several agents in parallel/);
-    expect(document.activeElement).toBe(composer);
-
-    await enterOrchestrate();
-    expect(query('orchestrator-stage')).not.toBeNull();
-    expect(query('orchestrator-example-quest-1')).toBeNull();
+    act(() => el(`orchestrate-scene-picker-${scene}`).click());
+    expect(query(`orchestrator-${scene}`)).not.toBeNull();
+    expect(query('orchestrate-scene-picker')).toBeNull();
+    expect((el('chat-composer-input') as HTMLTextAreaElement).value).toBe('');
+    expect(window.localStorage.getItem(`b4m.orchestrator.view.${CODE.id}`)).toBe(scene);
     await act(async () => el('composer-orchestrate-toggle').click());
     expect(setSessionOrchestrate).toHaveBeenLastCalledWith(CODE.id, false);
-    expect(query('orchestrate-example-quests')).toBeNull();
+    expect(query('orchestrate-scene-picker')).toBeNull();
     expect(query('orchestrator-stage')).toBeNull();
     expect(query('chat-surface-toggle')).toBeNull();
   });
 
-  it('does not offer example quests on an orchestrating session that already has a transcript', async () => {
+  it('does not show the scene picker on an orchestrating session that already has a transcript', async () => {
     window.localStorage.setItem(INTRO_SEEN_KEY, '1');
     codeMessages = [{ id: 'm1', role: 'user', content: 'Earlier question', createdAt: '2026-10-01T00:00:00.000Z' }];
     listed = [...SESSIONS, { ...CODE, orchestrate: true } as ChatSessionSummary];
     await openParent(CODE.title, 'code');
-    expect(query('orchestrate-example-quests')).toBeNull();
+    expect(query('orchestrate-scene-picker')).toBeNull();
   });
 
   it("opens a new Code session on its project's last view", async () => {
@@ -1113,7 +1236,7 @@ describe('orchestrate mode in the chat shell', () => {
     const agent = { ...CHILD, id: 'code-child', mode: 'code', origin: { parentSessionId: CODE.id, seedPrompt: 'x' } };
     await relist([...SESSIONS, code, agent as ChatSessionSummary]);
     expect(el('chat-orchestrate-count').textContent).toBe('1');
-    expect(query('orchestrate-example-quests')).toBeNull();
+    expect(query('orchestrate-scene-picker')).toBeNull();
     await enterOrchestrate();
     expect(query('orchestrator-stage')).not.toBeNull();
   });
@@ -1158,7 +1281,7 @@ describe('orchestrate mode in the chat shell', () => {
     listed = [...SESSIONS, { ...CODE, orchestrate: true } as ChatSessionSummary];
     await openParent(CODE.title, 'code');
     expect(query('orchestrator-stage')).not.toBeNull();
-    expect(query('orchestrate-example-quests')).toBeNull();
+    expect(query('orchestrate-scene-picker')).toBeNull();
     expect(window.localStorage.getItem(`b4m.orchestrator.surface.${CODE.id}`)).toBe('orchestrate');
   });
 

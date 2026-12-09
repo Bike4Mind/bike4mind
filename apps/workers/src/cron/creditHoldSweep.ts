@@ -23,6 +23,7 @@ import {
 import { Logger } from '@bike4mind/observability';
 import { creditService } from '@bike4mind/services';
 import { emitMetrics as putMetrics } from '@bike4mind/server-utils/utils/cloudwatch';
+import { withCronHeartbeat } from '@bike4mind/server-utils/status/cronHeartbeat';
 import { Config } from '@bike4mind/server-utils/utils/config';
 import { Resource } from 'sst';
 import { registerOrgAlertObserver } from '@bike4mind/server-utils/organizations/registerOrgAlertObserver';
@@ -43,7 +44,7 @@ export interface CreditHoldSweepResult {
   failed: number;
 }
 
-export async function runCreditHoldSweep({
+async function sweepCreditHolds({
   now = new Date(),
   emitMetrics = true,
 }: { now?: Date; emitMetrics?: boolean } = {}): Promise<CreditHoldSweepResult> {
@@ -109,6 +110,8 @@ export async function runCreditHoldSweep({
   logger.info('[creditHoldSweep] sweep complete', { ...result, capped: expired.length === CREDIT_HOLD_SWEEP_LIMIT });
   return result;
 }
+
+export const runCreditHoldSweep = withCronHeartbeat('creditHoldSweep', sweepCreditHolds);
 
 export async function handler(): Promise<CreditHoldSweepResult> {
   await connectDB(Config.MONGODB_URI.replace('%STAGE%', Resource.App.stage));

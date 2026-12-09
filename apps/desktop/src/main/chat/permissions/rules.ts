@@ -369,6 +369,20 @@ export type ShellReach = Pick<
 /** Whether a path, or shell text, names `.claude` or the permission rules file anywhere. */
 export const namesRuleFile = (path: string): boolean => NAMES_RULE_FILE.test(caseFolded(path));
 
+/**
+ * `.claude` where it can open a path component, or the rules file. Right after literal file-name characters it is
+ * part of that name (`ChatService.claude.test.ts`); right after a `$NAME` expansion it still counts, as the value
+ * may end in `/`, and as a short option's attached value (`-o.claude/settings.json`) it is a path too. A literal
+ * assignment's value is in the text itself, so `T=.claude/x; ... > "$T"` counts. Quotes and backslashes are dropped
+ * first, as the shell removes them.
+ */
+const NAMES_SETTINGS_PLACE =
+  /(?<![\w-])\.claude|(?:^|[\s"'=,{(])-[A-Za-z]+\.claude|\$(?:[A-Za-z_]\w*|\d)\.claude|permission-rules/;
+
+/** Whether shell text names a place a settings or rules file can be at; see NAMES_SETTINGS_PLACE. */
+export const namesSettingsPlace = (text: string): boolean =>
+  NAMES_SETTINGS_PLACE.test(caseFolded(text).replace(/["'\\]/g, ''));
+
 /** Whether `tree` holds a `.claude` entry; one that cannot be looked at counts as holding it. */
 function holdsSettings(tree: string): boolean {
   try {

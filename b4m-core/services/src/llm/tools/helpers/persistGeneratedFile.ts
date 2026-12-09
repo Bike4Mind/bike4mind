@@ -116,6 +116,12 @@ function toolFileAdapters(context: ToolContext): Pick<SaveGeneratedAssetDeps, 'd
       users: db.users,
       organizations: db.organizations,
       dataLakes: db.dataLakes,
+      ...(db.dataLakeAccessGrants?.listByLake && {
+        dataLakeAccessGrants: {
+          listByLake: db.dataLakeAccessGrants.listByLake.bind(db.dataLakeAccessGrants),
+          listActiveByLakes: db.dataLakeAccessGrants.listActiveByLakes.bind(db.dataLakeAccessGrants),
+        },
+      }),
       ...(db.scopedSettings && { scopedSettings: db.scopedSettings }),
     },
     storage: {

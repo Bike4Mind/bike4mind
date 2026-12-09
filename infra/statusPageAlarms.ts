@@ -62,3 +62,25 @@ if (statusSiteConfigured) {
     tags: { Application: 'StatusPage', Severity: 'Critical' },
   });
 }
+
+// Only where infra/statusExternalWatch.ts deploys the watcher. The tick reports how old its last file is, and a
+// large age when the file is missing or unreadable, so a watcher that never wrote still fires this.
+if (statusSiteConfigured && dlqAlarmTopic && process.env.STATUS_EXTERNAL_WATCH_REGION?.trim()) {
+  new aws.cloudwatch.MetricAlarm('statusPageExternalCheckStale', {
+    name: alarmName('external-check-stale'),
+    alarmDescription: 'The off-app status check has not written a readable external.json for about 10 minutes',
+    namespace: STATUS_PAGE_NAMESPACE,
+    metricName: STATUS_PAGE_METRICS.ExternalCheckAgeSeconds,
+    statistic: 'Minimum',
+    period: 60,
+    // Age passes 300 s five minutes after the last write and must hold five periods: about 10 minutes in all.
+    evaluationPeriods: 5,
+    comparisonOperator: 'GreaterThanThreshold',
+    threshold: 300,
+    // The publish dead-man covers a tick that stops emitting.
+    treatMissingData: 'notBreaching',
+    alarmActions: [dlqAlarmTopic.arn],
+    okActions: [dlqAlarmTopic.arn],
+    tags: { Application: 'StatusPage', Severity: 'High' },
+  });
+}

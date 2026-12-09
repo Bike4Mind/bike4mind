@@ -1,14 +1,27 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import Alert from '@mui/joy/Alert';
 import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
 import Checkbox from '@mui/joy/Checkbox';
 import CircularProgress from '@mui/joy/CircularProgress';
+import DialogActions from '@mui/joy/DialogActions';
+import DialogContent from '@mui/joy/DialogContent';
+import DialogTitle from '@mui/joy/DialogTitle';
 import IconButton from '@mui/joy/IconButton';
 import Input from '@mui/joy/Input';
 import LinearProgress from '@mui/joy/LinearProgress';
+import Modal from '@mui/joy/Modal';
+import ModalDialog from '@mui/joy/ModalDialog';
+import Option from '@mui/joy/Option';
+import Select from '@mui/joy/Select';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
-import { STUDIO_COMPOSITION_TEMPLATE_DEFINITIONS, type GenerationJobState } from '@bike4mind/common';
+import {
+  STUDIO_COMPOSITION_TEMPLATE_DEFINITIONS,
+  STUDIO_COMPOSITION_TEMPLATES,
+  type GenerationJobState,
+  type StudioCompositionTemplate,
+} from '@bike4mind/common';
 import {
   isRenderInFlight,
   type ProductionDetail,
@@ -18,9 +31,16 @@ import {
   type ProductionVideoTrack,
 } from '@shared/productions';
 import { useAuthState } from '../../../auth/useAuthState';
-import { ArrowLeftIcon, ArrowUpIcon } from '../../icons';
+import { ArrowLeftIcon, ArrowUpIcon, PlusIcon, TrashIcon, VideoIcon } from '../../icons';
 import { studioColor, studioFocusSx, studioMicroLabelSx, studioPanelSx, studioRadius } from '../design/studioTokens';
-import { useProduction, useProductionList, useRenderMedia, type ProductionsError } from './useProductions';
+import {
+  call,
+  useProduction,
+  useProductionList,
+  useProductionPoster,
+  useRenderMedia,
+  type ProductionsError,
+} from './useProductions';
 import { useRenderJobs } from './useRenderJobs';
 
 const STATE_LABEL: Record<GenerationJobState, string> = {
@@ -48,6 +68,16 @@ export const formatSeconds = (ms: number) => `${(ms / 1000).toFixed(ms % 1000 ==
 
 const formatUpdated = (iso: string) =>
   new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+
+const toSummary = ({ id, title, template, updatedAt }: ProductionSummary): ProductionSummary => ({
+  id,
+  title,
+  template,
+  updatedAt,
+});
+
+// A short film needs a premise and output sizes up front, which only web Studio's form asks for.
+const CREATE_TEMPLATES = STUDIO_COMPOSITION_TEMPLATES.filter(template => template !== 'short_film');
 
 function CenteredState({
   title,
@@ -134,54 +164,303 @@ function ErrorState({
   );
 }
 
-function ProductionRow({ item, onOpen }: { item: ProductionSummary; onOpen: () => void }) {
+/** True once the element has come near the viewport; always true where IntersectionObserver is missing. */
+function useNearViewport<T extends Element>() {
+  const ref = useRef<T | null>(null);
+  const [near, setNear] = useState(() => typeof IntersectionObserver === 'undefined');
+  useEffect(() => {
+    const node = ref.current;
+    if (near || !node) return;
+    const observer = new IntersectionObserver(
+      entries => {
+        if (entries.some(entry => entry.isIntersecting)) {
+          setNear(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: '200px' }
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [near]);
+  return { ref, near };
+}
+
+function ProductionPoster({ api, id }: { api: Pick<ProductionsApi, 'poster'>; id: string }) {
+  const { ref, near } = useNearViewport<HTMLDivElement>();
+  const poster = useProductionPoster(api, id, near);
   return (
     <Box
-      component="button"
-      type="button"
-      onClick={onOpen}
+      ref={ref}
       sx={{
-        ...studioFocusSx,
+        width: 72,
+        height: 44,
+        flexShrink: 0,
+        overflow: 'hidden',
         display: 'flex',
         alignItems: 'center',
-        gap: 2,
-        width: '100%',
-        textAlign: 'left',
-        font: 'inherit',
-        cursor: 'pointer',
-        px: 2,
-        py: 1.5,
-        border: 0,
-        borderBottom: `1px solid ${studioColor('hairline')}`,
-        bgcolor: 'transparent',
-        color: studioColor('text'),
-        '&:last-of-type': { borderBottom: 0 },
-        '&:hover': { bgcolor: studioColor('hover') },
+        justifyContent: 'center',
+        borderRadius: studioRadius('sm'),
+        border: `1px solid ${studioColor('hairline')}`,
+        bgcolor: studioColor('sunken'),
+        color: studioColor('text-muted'),
       }}
-      data-testid={`studio-productions-row-${item.id}`}
+      data-testid={`studio-productions-poster-${id}`}
     >
-      <Stack sx={{ flex: 1, minWidth: 0 }}>
-        <Typography level="title-sm" noWrap sx={{ color: studioColor('text-strong') }}>
-          {item.title}
-        </Typography>
-        <Typography level="body-xs" sx={{ color: studioColor('text-muted') }}>
-          {templateLabel(item.template)}
-        </Typography>
-      </Stack>
-      <Typography level="body-xs" sx={{ color: studioColor('text-muted'), flexShrink: 0 }}>
-        Updated {formatUpdated(item.updatedAt)}
-      </Typography>
+      {poster.status === 'ready' ? (
+        <Box
+          component="img"
+          src={poster.media.url}
+          alt=""
+          sx={{ width: '100%', height: '100%', objectFit: 'cover' }}
+          data-testid={`studio-productions-poster-img-${id}`}
+        />
+      ) : poster.status === 'none' ? (
+        <Box component="span" sx={{ display: 'flex' }} data-testid={`studio-productions-poster-placeholder-${id}`}>
+          <VideoIcon />
+        </Box>
+      ) : null}
     </Box>
   );
 }
 
+function ProductionRow({
+  api,
+  item,
+  onOpen,
+  onDelete,
+}: {
+  api: Pick<ProductionsApi, 'poster'>;
+  item: ProductionSummary;
+  onOpen: () => void;
+  onDelete: () => void;
+}) {
+  return (
+    <Box
+      sx={{
+        display: 'flex',
+        alignItems: 'center',
+        pr: 1,
+        borderBottom: `1px solid ${studioColor('hairline')}`,
+        '&:last-of-type': { borderBottom: 0 },
+        '&:hover': { bgcolor: studioColor('hover') },
+      }}
+    >
+      <Box
+        component="button"
+        type="button"
+        onClick={onOpen}
+        sx={{
+          ...studioFocusSx,
+          display: 'flex',
+          alignItems: 'center',
+          gap: 2,
+          flex: 1,
+          minWidth: 0,
+          textAlign: 'left',
+          font: 'inherit',
+          cursor: 'pointer',
+          px: 2,
+          py: 1.25,
+          border: 0,
+          bgcolor: 'transparent',
+          color: studioColor('text'),
+        }}
+        data-testid={`studio-productions-row-${item.id}`}
+      >
+        <ProductionPoster api={api} id={item.id} />
+        <Stack sx={{ flex: 1, minWidth: 0 }}>
+          <Typography level="title-sm" noWrap sx={{ color: studioColor('text-strong') }}>
+            {item.title}
+          </Typography>
+          <Typography level="body-xs" sx={{ color: studioColor('text-muted') }}>
+            {templateLabel(item.template)}
+          </Typography>
+        </Stack>
+        <Typography level="body-xs" sx={{ color: studioColor('text-muted'), flexShrink: 0 }}>
+          Updated {formatUpdated(item.updatedAt)}
+        </Typography>
+      </Box>
+      <IconButton
+        size="sm"
+        variant="plain"
+        color="neutral"
+        aria-label={`Delete ${item.title}`}
+        onClick={onDelete}
+        data-testid={`studio-productions-delete-btn-${item.id}`}
+      >
+        <TrashIcon />
+      </IconButton>
+    </Box>
+  );
+}
+
+function CreateProductionForm({
+  api,
+  onCreated,
+  onCancel,
+}: {
+  api: Pick<ProductionsApi, 'create'>;
+  onCreated: (detail: ProductionDetail) => void;
+  onCancel: () => void;
+}) {
+  const [title, setTitle] = useState('');
+  const [template, setTemplate] = useState<StudioCompositionTemplate>('ad_campaign');
+  const [creating, setCreating] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    const trimmed = title.trim();
+    if (!trimmed || creating) return;
+    setCreating(true);
+    setError(null);
+    const result = await call(() => api.create({ title: trimmed, template }));
+    setCreating(false);
+    if (result.ok) onCreated(result.value);
+    else setError(result.error.message);
+  };
+
+  return (
+    <Stack
+      component="form"
+      onSubmit={event => void submit(event)}
+      spacing={1.25}
+      sx={{ ...studioPanelSx, p: 2 }}
+      data-testid="studio-productions-create-form"
+    >
+      <Typography sx={studioMicroLabelSx}>New production</Typography>
+      <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+        <Input
+          autoFocus
+          value={title}
+          disabled={creating}
+          placeholder="Title"
+          onChange={event => setTitle(event.target.value)}
+          slotProps={{ input: { maxLength: 200, 'aria-label': 'New production title' } }}
+          sx={{ flex: 1, minWidth: 200 }}
+          data-testid="studio-productions-create-title-input"
+        />
+        <Select
+          value={template}
+          disabled={creating}
+          onChange={(_event, next) => next && setTemplate(next)}
+          slotProps={{ button: { 'aria-label': 'Template' } }}
+          sx={{ minWidth: 180 }}
+          data-testid="studio-productions-create-template-select"
+        >
+          {CREATE_TEMPLATES.map(option => (
+            <Option key={option} value={option}>
+              {templateLabel(option)}
+            </Option>
+          ))}
+        </Select>
+      </Stack>
+      <Typography level="body-xs" sx={{ color: studioColor('text-muted') }}>
+        {STUDIO_COMPOSITION_TEMPLATE_DEFINITIONS[template].description}
+      </Typography>
+      {error && (
+        <Typography level="body-sm" sx={{ color: studioColor('danger') }} data-testid="studio-productions-create-error">
+          {error}
+        </Typography>
+      )}
+      <Stack direction="row" spacing={1} justifyContent="flex-end">
+        <Button
+          variant="plain"
+          color="neutral"
+          size="sm"
+          disabled={creating}
+          onClick={onCancel}
+          data-testid="studio-productions-create-cancel-btn"
+        >
+          Cancel
+        </Button>
+        <Button
+          type="submit"
+          size="sm"
+          loading={creating}
+          disabled={!title.trim()}
+          sx={{ bgcolor: studioColor('accent'), '&:hover': { bgcolor: studioColor('accent-hover') } }}
+          data-testid="studio-productions-create-submit-btn"
+        >
+          Create
+        </Button>
+      </Stack>
+    </Stack>
+  );
+}
+
+function DeleteProductionDialog({
+  api,
+  item,
+  onDeleted,
+  onClose,
+}: {
+  api: Pick<ProductionsApi, 'remove'>;
+  item: ProductionSummary;
+  onDeleted: (id: string) => void;
+  onClose: () => void;
+}) {
+  const [deleting, setDeleting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const confirm = async () => {
+    setDeleting(true);
+    setError(null);
+    const result = await call(() => api.remove({ id: item.id }));
+    setDeleting(false);
+    // Already gone (deleted on the web, say) is as good as deleted here.
+    if (result.ok || result.error.kind === 'not-found') onDeleted(item.id);
+    else setError(result.error.message);
+  };
+
+  return (
+    <Modal open onClose={deleting ? undefined : onClose}>
+      <ModalDialog sx={{ maxWidth: 440 }} data-testid="studio-productions-delete-dialog">
+        <DialogTitle>Delete production?</DialogTitle>
+        <DialogContent>{`"${item.title}" will be deleted. The Library files it uses are kept.`}</DialogContent>
+        {error && (
+          <Alert color="danger" data-testid="studio-productions-delete-error">
+            {error}
+          </Alert>
+        )}
+        <DialogActions>
+          <Button
+            color="danger"
+            loading={deleting}
+            onClick={() => void confirm()}
+            data-testid="studio-productions-delete-confirm-btn"
+          >
+            Delete
+          </Button>
+          <Button
+            variant="outlined"
+            color="neutral"
+            disabled={deleting}
+            onClick={onClose}
+            data-testid="studio-productions-delete-cancel-btn"
+          >
+            Cancel
+          </Button>
+        </DialogActions>
+      </ModalDialog>
+    </Modal>
+  );
+}
+
 function ProductionsList({
+  api,
   list,
   onOpen,
+  onCreated,
 }: {
+  api: Pick<ProductionsApi, 'create' | 'remove' | 'poster'>;
   list: ReturnType<typeof useProductionList>;
   onOpen: (id: string) => void;
+  onCreated: (detail: ProductionDetail) => void;
 }) {
+  const [creating, setCreating] = useState(false);
+  const [deleting, setDeleting] = useState<ProductionSummary | null>(null);
   if (list.error && list.items.length === 0) {
     return <ErrorState error={list.error} onRetry={list.refresh} testIdPrefix="studio-productions" />;
   }
@@ -194,26 +473,59 @@ function ProductionsList({
   }
   return (
     <Stack spacing={2} sx={{ maxWidth: 960, mx: 'auto' }} data-testid="studio-productions-list">
-      <Stack spacing={0.5}>
-        <Typography level="title-lg" sx={{ color: studioColor('text-strong'), fontWeight: 700 }}>
-          Productions
-        </Typography>
-        <Typography level="body-sm" sx={{ color: studioColor('text-secondary') }}>
-          Cut your takes into a finished piece, then export it for every screen. New productions start on the web.
-        </Typography>
+      <Stack direction="row" alignItems="flex-start" spacing={2}>
+        <Stack spacing={0.5} sx={{ flex: 1, minWidth: 0 }}>
+          <Typography level="title-lg" sx={{ color: studioColor('text-strong'), fontWeight: 700 }}>
+            Productions
+          </Typography>
+          <Typography level="body-sm" sx={{ color: studioColor('text-secondary') }}>
+            Cut your takes into a finished piece, then export it for every screen.
+          </Typography>
+        </Stack>
+        {!creating && (
+          <Button
+            size="sm"
+            startDecorator={<PlusIcon />}
+            onClick={() => setCreating(true)}
+            sx={{ flexShrink: 0, bgcolor: studioColor('accent'), '&:hover': { bgcolor: studioColor('accent-hover') } }}
+            data-testid="studio-productions-new-btn"
+          >
+            New production
+          </Button>
+        )}
       </Stack>
+      {creating && <CreateProductionForm api={api} onCreated={onCreated} onCancel={() => setCreating(false)} />}
       {list.items.length === 0 ? (
-        <CenteredState
-          title="No productions yet"
-          body="Start one in Studio on the web, then add clips from your Library. It shows up here to edit and export."
-          testId="studio-productions-empty"
-        />
+        !creating && (
+          <CenteredState
+            title="No productions yet"
+            body="Start one with New production, then add clips from your Library on the web. Order and export them here."
+            testId="studio-productions-empty"
+          />
+        )
       ) : (
         <Box sx={{ ...studioPanelSx, overflow: 'hidden' }}>
           {list.items.map(item => (
-            <ProductionRow key={item.id} item={item} onOpen={() => onOpen(item.id)} />
+            <ProductionRow
+              key={item.id}
+              api={api}
+              item={item}
+              onOpen={() => onOpen(item.id)}
+              onDelete={() => setDeleting(item)}
+            />
           ))}
         </Box>
+      )}
+      {deleting && (
+        <DeleteProductionDialog
+          api={api}
+          item={deleting}
+          onDeleted={id => {
+            list.remove(id);
+            setDeleting(null);
+          }}
+          onClose={() => setDeleting(null)}
+        />
       )}
       {list.error && list.items.length > 0 && (
         <Typography level="body-sm" sx={{ color: studioColor('danger') }}>
@@ -525,8 +837,7 @@ function ExportPanel({
           Export {selected.length} {selected.length === 1 ? 'size' : 'sizes'}
         </Button>
         <Typography level="body-xs" sx={{ color: studioColor('text-muted'), flex: 1, minWidth: 200 }}>
-          Billed per second of output to your account&apos;s active organization, as on the web. Credits are refunded if
-          an export fails.
+          Billed per second of output to the payer you picked. Credits are refunded if an export fails.
         </Typography>
       </Stack>
       {startError && (
@@ -610,7 +921,7 @@ function ProductionEditor({
   const { detail } = production;
 
   const saved = (next: ProductionDetail | null) => {
-    if (next) onSaved({ id: next.id, title: next.title, template: next.template, updatedAt: next.updatedAt });
+    if (next) onSaved(toSummary(next));
   };
 
   const move = async (track: ProductionVideoTrack, from: number, to: number) => {
@@ -715,7 +1026,7 @@ function ProductionEditor({
 /**
  * The Studio place's Productions tab: the account's productions, then one opened to rename it,
  * reorder its clips and export it. Mirrors web Studio's list-then-editor flow at a smaller scope;
- * creating, the brief, the brand kit and the multi-lane timeline stay on the web for now.
+ * the brief, the brand kit and the multi-lane timeline stay on the web for now.
  */
 export function StudioProductions({ api = window.b4m.productions }: { api?: ProductionsApi }) {
   const auth = useAuthState();
@@ -729,7 +1040,15 @@ export function StudioProductions({ api = window.b4m.productions }: { api?: Prod
       {openId ? (
         <ProductionEditor key={openId} api={api} id={openId} onBack={() => setOpenId(null)} onSaved={list.update} />
       ) : (
-        <ProductionsList list={list} onOpen={setOpenId} />
+        <ProductionsList
+          api={api}
+          list={list}
+          onOpen={setOpenId}
+          onCreated={detail => {
+            list.add(toSummary(detail));
+            setOpenId(detail.id);
+          }}
+        />
       )}
     </Box>
   );

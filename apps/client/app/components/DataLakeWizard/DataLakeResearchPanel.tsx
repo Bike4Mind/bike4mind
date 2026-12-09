@@ -19,6 +19,7 @@ import {
   Stack,
   Textarea,
   ToggleButtonGroup,
+  Tooltip,
   Typography,
 } from '@mui/joy';
 import type {
@@ -39,6 +40,7 @@ import type {
 import {
   feedLabel,
   cleanResearchItemRuleCondition,
+  isCadenceAllowedForSource,
   isResearchRunInFlight,
   RESEARCH_CONFIG_NAME_MAX_CHARS,
   RESEARCH_CONFIG_QUERY_MAX_CHARS,
@@ -67,10 +69,13 @@ import {
   upgradeLegacyResearchLevers,
 } from '@bike4mind/common';
 import type { ResearchConfigInput } from '@client/app/hooks/data/dataLakes';
+import { SEARCH_CADENCE_FLOOR_NOTE } from '@client/app/components/datalake/lakeTopicTemplates';
 import ModelSelection from '@client/app/components/Session/ModelSelection';
 import type { ResearchModelOption } from '@client/app/utils/researchJudgeModels';
+import { isHttpUrl } from '@client/app/components/datalake/lakeTopicTemplates';
 
 import { runDropHintParts, runStatusColor, runStatusWord } from './research/runVerdict';
+import { ImproveQueryButton } from './research/ImproveQueryButton';
 import { SiteListsEditor } from './research/SiteListsEditor';
 import { SITE_LIST_KEYS, SITE_LIST_LABELS } from './research/siteListLabels';
 
@@ -88,6 +93,8 @@ export interface DataLakeResearchPanelProps {
   modelsLoading?: boolean;
   /** The "no model chosen" option's label, naming what the run falls back to. */
   defaultModelLabel?: string;
+  /** The judge a blank model resolves to: the ResearchJudgeDefaultModel admin setting. */
+  defaultModelId?: string;
   isCreating?: boolean;
   /** The config a save, delete or start is in flight for, so only its own row shows busy. */
   savingConfigId?: string | null;
@@ -104,6 +111,8 @@ export interface DataLakeResearchPanelProps {
   onReviewProposals?: () => void;
   /** The scheduler skips a lake that is not live, so a draft lake's schedule says when it will start. */
   lakeIsDraft?: boolean;
+  lakeName?: string;
+  lakeDescription?: string;
 }
 
 interface ItemRuleDraft {
@@ -195,10 +204,25 @@ const formatCeiling = (micro: number): string =>
 
 /** Approximate ceiling on runs per month; an hourly retry can carry one extra run across a month boundary. */
 const MAX_RUNS_PER_MONTH: Record<Exclude<ResearchScheduleCadence, 'off'>, number> = {
+  hourly: 744,
+  every_4_hours: 186,
+  every_6_hours: 124,
+  every_8_hours: 93,
   daily: 31,
   weekly: 5,
   monthly: 1,
 };
+
+/** Most runs one schedule starts in a day. No entry for a cadence that runs less than daily. */
+const MAX_RUNS_PER_DAY: Partial<Record<ResearchScheduleCadence, number>> = {
+  hourly: 24,
+  every_4_hours: 6,
+  every_6_hours: 4,
+  every_8_hours: 3,
+  daily: 1,
+};
+
+const SEARCH_FLOOR_FALLBACK_CADENCE: ResearchScheduleCadence = 'every_6_hours';
 
 const pluralize = (count: number, singular: string, plural = `${singular}s`): string =>
   `${count} ${count === 1 ? singular : plural}`;
@@ -309,15 +333,6 @@ const rangeError = (
 };
 
 const costCeilingLimitUsd = RESEARCH_COST_CEILING_MICRO_USD_LIMIT / 1_000_000;
-
-const isHttpUrl = (value: string): boolean => {
-  try {
-    const { protocol } = new URL(value);
-    return protocol === 'http:' || protocol === 'https:';
-  } catch {
-    return false;
-  }
-};
 
 /** Row index -> index of the earlier row with the same rule (the server merges them, so a row would vanish). */
 const duplicateRuleRows = (rules: readonly ItemRuleDraft[]): Map<number, number> => {
@@ -508,10 +523,11 @@ const applyPreset = (
   draft: ConfigDraft,
   id: ResearchPresetId,
   offered: ReadonlyMap<string, string>,
-  modelsLoading: boolean
+  modelsLoading: boolean,
+  defaultModelId: string
 ): ConfigDraft => {
   // Re-picking the preset already in effect must not rewrite "1" as "1.00" and read as an unsaved edit.
-  if (matchingPreset(draft, offered, modelsLoading) === id) return draft;
+  if (matchingPreset(draft, offered, modelsLoading, defaultModelId) === id) return draft;
   const preset = RESEARCH_PRESETS[id];
   return {
     ...draft,
@@ -529,15 +545,16 @@ const applyPreset = (
 const matchingPreset = (
   draft: ConfigDraft,
   offered: ReadonlyMap<string, string>,
-  modelsLoading: boolean
+  modelsLoading: boolean,
+  defaultModelId: string
 ): ResearchPresetId | null => {
   const input = draftToInput(draft);
-  const judge = input.model || RESEARCH_RELEVANCE_MODEL_DEFAULT;
+  const judge = input.model || defaultModelId;
   return (
     RESEARCH_PRESET_IDS.find(id => {
       const preset = RESEARCH_PRESETS[id];
       return (
-        judge === (presetDraftModel(preset, offered, modelsLoading) || RESEARCH_RELEVANCE_MODEL_DEFAULT) &&
+        judge === (presetDraftModel(preset, offered, modelsLoading) || defaultModelId) &&
         input.maxResults === preset.maxResults &&
         input.maxProposals === preset.maxProposals &&
         input.costCeilingMicroUsd === preset.costCeilingMicroUsd
@@ -645,6 +662,10 @@ export const formatWhen = (value: Date | string | null | undefined): string => {
 /** The Schedule select's own copy - what a manager picks, not what the card later reports. */
 const CADENCE_OPTION_LABEL: Record<ResearchScheduleCadence, string> = {
   off: 'Off (Run now only)',
+  hourly: 'Hourly',
+  every_4_hours: 'Every 4 hours',
+  every_6_hours: 'Every 6 hours',
+  every_8_hours: 'Every 8 hours',
   daily: 'Daily',
   weekly: 'Weekly',
   monthly: 'Monthly',
@@ -653,23 +674,36 @@ const CADENCE_OPTION_LABEL: Record<ResearchScheduleCadence, string> = {
 /** How the schedule line on a config card names its own cadence. No entry for `off` - that line
  *  never renders for an off config. */
 const SCHEDULE_CADENCE_LABEL: Record<Exclude<ResearchScheduleCadence, 'off'>, string> = {
+  hourly: 'hourly',
+  every_4_hours: 'every 4 hours',
+  every_6_hours: 'every 6 hours',
+  every_8_hours: 'every 8 hours',
   daily: 'daily',
   weekly: 'weekly',
   monthly: 'monthly',
 };
 
-/** "Tue 3 Dec": a schedule slot is a day, and the clock time is noise on a card. */
-const formatNextRun = (value: Date | string | null | undefined): string => {
+/** "Tue 3 Dec": a daily or slower slot is a day. A sub-daily one adds the clock time ("Tue 3 Dec, 2:00 PM"). */
+const formatNextRun = (value: Date | string | null | undefined, cadence: ResearchScheduleCadence = 'daily'): string => {
   if (!value) return 'when you save a schedule';
   const date = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(date.getTime())) return 'unknown';
-  return date.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+  const day = date.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+  if ((MAX_RUNS_PER_DAY[cadence] ?? 0) <= 1) return day;
+  return `${day}, ${date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`;
 };
 
 /** A config saved before this feature carries neither field on the wire. */
 const configCadence = (config: IDataLakeResearchConfigResponse): ResearchScheduleCadence => config.cadence ?? 'off';
 const configReviewBacklogLimit = (config: IDataLakeResearchConfigResponse): number =>
   config.reviewBacklogLimit ?? RESEARCH_REVIEW_BACKLOG_LIMIT_DEFAULT;
+
+/** Mirrors the retry timing in `nextRunAtFor`; reasons not listed retry in about an hour. */
+const SCHEDULE_SKIP_RETRY: Partial<Record<ResearchScheduleSkipReason, string>> = {
+  run_in_progress: 'It will be retried in about 15 minutes.',
+  lake_inactive: 'It will run again at its next scheduled time.',
+};
+const SCHEDULE_SKIP_RETRY_DEFAULT = 'It will be retried in about an hour.';
 
 /** Why the scheduler skipped a tick, in the manager's terms. No entry for `review_backlog` - the
  *  held line above already covers that reason, and repeating it here would say the same thing twice. */
@@ -694,7 +728,7 @@ const scheduleOutcomeMessage = (
   if (outcome.outcome === 'failed') return { text: outcome.error, color: 'danger' };
   if (outcome.outcome === 'skipped' && outcome.reason !== 'review_backlog' && outcome.reason !== 'schedule_paused') {
     return {
-      text: `Last scheduled run was skipped: ${SCHEDULE_SKIP_LABEL[outcome.reason]}. It will be retried in about an hour.`,
+      text: `Last scheduled run was skipped: ${SCHEDULE_SKIP_LABEL[outcome.reason]}. ${SCHEDULE_SKIP_RETRY[outcome.reason] ?? SCHEDULE_SKIP_RETRY_DEFAULT}`,
       color: 'neutral',
     };
   }
@@ -852,6 +886,7 @@ export function DataLakeResearchPanel({
   modelOptions,
   modelsLoading = false,
   defaultModelLabel = 'Default',
+  defaultModelId = RESEARCH_RELEVANCE_MODEL_DEFAULT,
   isCreating,
   savingConfigId,
   deletingConfigId,
@@ -863,6 +898,8 @@ export function DataLakeResearchPanel({
   onDirtyChange,
   onReviewProposals,
   lakeIsDraft = false,
+  lakeName,
+  lakeDescription,
 }: DataLakeResearchPanelProps) {
   // null = the form is closed; '' = creating; an id = editing that config.
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -933,6 +970,14 @@ export function DataLakeResearchPanel({
       setAdvancedOpen(true);
   };
 
+  const changeSource = (source: ResearchSource) => {
+    setDraft(prev => ({
+      ...prev,
+      source,
+      cadence: isCadenceAllowedForSource(source, prev.cadence) ? prev.cadence : SEARCH_FLOOR_FALLBACK_CADENCE,
+    }));
+  };
+
   const setItemRule = (index: number, patch: Partial<ItemRuleDraft>) => {
     setDraft(prev => ({
       ...prev,
@@ -970,7 +1015,7 @@ export function DataLakeResearchPanel({
     setDraftBaseline(loaded);
     setAdvancedOpen(
       options.forceAdvanced === true ||
-        matchingPreset(loaded, modelLabelById, modelsLoading) === null ||
+        matchingPreset(loaded, modelLabelById, modelsLoading, defaultModelId) === null ||
         hasNonPresetLeverSet(loaded)
     );
     setEditingId(config.id);
@@ -1040,11 +1085,19 @@ export function DataLakeResearchPanel({
   // A saved model this picker no longer lists (retired, disabled, filtered) must still render as
   // selected, or the Select shows blank and a save silently keeps a model nobody can see.
   const orphanModelId = draft.model && !modelLabelById.has(draft.model) ? draft.model : null;
-  const activePreset = matchingPreset(draft, modelLabelById, modelsLoading);
+  const activePreset = matchingPreset(draft, modelLabelById, modelsLoading, defaultModelId);
   // An error in the advanced section must never be folded out of sight.
   const hasAdvancedErrors = Object.keys(errors).some(
     key => key !== 'feedUrl' && key !== 'unlistedSources' && key !== 'maxAutoAdmits'
   );
+  const ceilingMicroUsd = Math.round(
+    parseNumber(draft.costCeilingUsd, RESEARCH_COST_CEILING_MICRO_USD_DEFAULT / 1_000_000) * 1_000_000
+  );
+  const runsPerDay = MAX_RUNS_PER_DAY[draft.cadence];
+  const dailyCostText =
+    runsPerDay && runsPerDay > 1 && !errors.costCeilingUsd
+      ? `Up to ${formatCeiling(ceilingMicroUsd)} a run, up to ${formatCeiling(ceilingMicroUsd * runsPerDay)} a day for this schedule.`
+      : null;
   const monthlyCostText =
     draft.cadence !== 'off' && !errors.costCeilingUsd
       ? `Roughly up to ${formatCeiling(
@@ -1193,7 +1246,7 @@ export function DataLakeResearchPanel({
                   <Typography level="body-xs" textColor="text.tertiary" data-testid="datalake-research-schedule">
                     {schedulePaused
                       ? `Paused. Runs ${SCHEDULE_CADENCE_LABEL[cadence]} when resumed.`
-                      : `Runs ${SCHEDULE_CADENCE_LABEL[cadence]}. Next run: ${formatNextRun(config.nextRunAt)}. Held while ${reviewBacklogLimit} or more proposals are waiting.`}
+                      : `Runs ${SCHEDULE_CADENCE_LABEL[cadence]}. Next run: ${formatNextRun(config.nextRunAt, cadence)}. Held while ${reviewBacklogLimit} or more proposals are waiting.`}
                   </Typography>
                   {lakeIsDraft && !schedulePaused && (
                     <Typography level="body-xs" color="warning" data-testid="datalake-research-schedule-draft">
@@ -1335,7 +1388,7 @@ export function DataLakeResearchPanel({
               <FormLabel>Source</FormLabel>
               <Select
                 value={draft.source}
-                onChange={(_, value) => value && setField('source')(value)}
+                onChange={(_, value) => value && changeSource(value)}
                 slotProps={{ button: { 'data-testid': 'datalake-research-source-select' } }}
               >
                 <Option value="search">Web search</Option>
@@ -1380,9 +1433,23 @@ export function DataLakeResearchPanel({
                 {`${draft.source === 'feed' ? 'Each new feed item is judged against this.' : 'Used both as the web search and as the question each result is judged against.'} ${draft.query.length}/${RESEARCH_CONFIG_QUERY_MAX_CHARS}`}
               </FormHelperText>
             </FormControl>
+            {draft.source !== 'feed' && (
+              <ImproveQueryButton
+                testIdPrefix="datalake-research-query"
+                lakeName={lakeName ?? draft.name}
+                lakeDescription={lakeDescription}
+                query={draft.query}
+                onUse={value => setField('query')(value.slice(0, RESEARCH_CONFIG_QUERY_MAX_CHARS))}
+              />
+            )}
 
             <SiteListsEditor
               lists={{ trusted: draft.trustedDomains, review: draft.reviewDomains, blocked: draft.blockedDomains }}
+              assist={
+                draft.source === 'feed'
+                  ? undefined
+                  : { lakeName: lakeName ?? draft.name, lakeDescription, query: draft.query }
+              }
               onListChange={(key, values) => {
                 const field = { trusted: 'trustedDomains', review: 'reviewDomains', blocked: 'blockedDomains' }[key];
                 setDraft(prev => ({ ...prev, [field]: values }));
@@ -1434,11 +1501,27 @@ export function DataLakeResearchPanel({
                 onChange={(_e, value) => setDraft(prev => ({ ...prev, cadence: value ?? 'off' }))}
                 slotProps={{ button: { 'data-testid': 'datalake-research-cadence-select' } }}
               >
-                {RESEARCH_SCHEDULE_CADENCES.map(cadence => (
-                  <Option key={cadence} value={cadence}>
-                    {CADENCE_OPTION_LABEL[cadence]}
-                  </Option>
-                ))}
+                {RESEARCH_SCHEDULE_CADENCES.map(cadence => {
+                  const blocked = !isCadenceAllowedForSource(draft.source, cadence);
+                  return (
+                    <Option
+                      key={cadence}
+                      value={cadence}
+                      disabled={blocked}
+                      data-testid={`datalake-research-cadence-option-${cadence}`}
+                    >
+                      {blocked ? (
+                        <Tooltip title={SEARCH_CADENCE_FLOOR_NOTE} placement="right">
+                          <Box component="span" sx={{ display: 'block', width: '100%', pointerEvents: 'auto' }}>
+                            {CADENCE_OPTION_LABEL[cadence]}
+                          </Box>
+                        </Tooltip>
+                      ) : (
+                        CADENCE_OPTION_LABEL[cadence]
+                      )}
+                    </Option>
+                  );
+                })}
               </Select>
               <FormHelperText>
                 {draft.cadence === 'off'
@@ -1455,7 +1538,7 @@ export function DataLakeResearchPanel({
                   value={activePreset}
                   onChange={(_e, value) => {
                     if (!value) return;
-                    setDraft(prev => applyPreset(prev, value, modelLabelById, modelsLoading));
+                    setDraft(prev => applyPreset(prev, value, modelLabelById, modelsLoading, defaultModelId));
                   }}
                   data-testid="datalake-research-preset-picker"
                 >
@@ -1545,10 +1628,8 @@ export function DataLakeResearchPanel({
                       <ModalClose data-testid="datalake-research-model-close" />
                       <Box sx={{ overflowY: 'auto', height: '100%', p: 3 }}>
                         <ModelSelection
-                          model={(draft.model || RESEARCH_RELEVANCE_MODEL_DEFAULT) as ModelName}
-                          setModel={id =>
-                            setField('model')(!draft.model && id === RESEARCH_RELEVANCE_MODEL_DEFAULT ? '' : id)
-                          }
+                          model={(draft.model || defaultModelId) as ModelName}
+                          setModel={id => setField('model')(!draft.model && id === defaultModelId ? '' : id)}
                           hideManageModels
                           onSelectionComplete={() => setModelPickerOpen(false)}
                           imageModel={false}
@@ -1698,6 +1779,9 @@ export function DataLakeResearchPanel({
                       RESEARCH_COST_CEILING_MICRO_USD_LIMIT
                     )}.`}
                 </FormHelperText>
+                {dailyCostText && (
+                  <FormHelperText data-testid="datalake-research-daily-cost">{dailyCostText}</FormHelperText>
+                )}
                 {monthlyCostText && (
                   <FormHelperText data-testid="datalake-research-monthly-cost">{monthlyCostText}</FormHelperText>
                 )}

@@ -10,6 +10,14 @@
  * Dry run by default; pass --execute to write. On --execute the usable records are also copied into the
  * target, so the erasures stay repeatable after the next restore.
  *
+ * Counter-only identities left by older direct deletes are also checked. A current-key erasure
+ * record plus a missing User is required before counter IDs/names are anonymized; aggregate values
+ * are retained. Unknown subjects and rotated-key records are never silently treated as erased.
+ * Reports continue to refuse missing unproven subjects until an operator establishes ownership.
+ * `counterIdentityFormsMatched`/`counterIdentityFormsAnonymized` count exact stored ID spellings,
+ * not unique people. Records have no email evidence, so unproven metadata emails remain untouched.
+ * Run this tool in the existing erasure/restore maintenance window; it is not a live restore lock.
+ *
  * The records live in the database being restored, so a restore to a point before an erasure loses
  * that erasure's record. Name exactly one source that outlived the restore (there is no default):
  *   --records-uri <mongo uri>   the pre-restore cluster (hosted: point-in-time restores land in a new one);

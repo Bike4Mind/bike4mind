@@ -145,7 +145,7 @@ describe('account purge reconciliation', () => {
   const matched = (model: string, document: Record<string, unknown>) => {
     const holder = DATA_HOLDER_REGISTRY[model];
     if (holder.kind !== 'holder') throw new Error(`${model} must be a holder`);
-    const matcher = new SubjectMatcher({ userId, email: null });
+    const matcher = new SubjectMatcher({ userId, emails: [] });
     return holder.references.filter(reference => matcher.matches(document, reference)).map(({ action }) => action);
   };
 
@@ -200,7 +200,7 @@ describe('account purge reconciliation', () => {
       apiKeyId: 'key-1',
       ownerUserId: userId,
     };
-    const matcher = new SubjectMatcher({ userId, email: null });
+    const matcher = new SubjectMatcher({ userId, emails: [] });
     const ownerMatches = holder.references
       .filter(reference => matcher.matches(recipientCall, reference))
       .map(reference => ({ reference, throughArray: false }));

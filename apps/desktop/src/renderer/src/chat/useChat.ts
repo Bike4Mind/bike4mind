@@ -60,6 +60,7 @@ import {
 import type { ModelRuntimeStatus } from '@shared/models';
 import type { SidebarSectionsState } from '@shared/sidebarSections';
 import { appendArrived, OPTIMISTIC_ID_PREFIX } from './arrivedMessage';
+import { lastPromptId, type AutoCompaction } from './autoCompaction';
 import { addDirPath } from './commands';
 import { forgetSessionPrefs } from './orchestrator/orchestratorPrefs';
 import { describeReturn } from './queuedMessages';
@@ -1120,6 +1121,8 @@ export interface ConversationController {
   runCommand: (name: string, args: string) => Promise<void>;
   /** What a running command is doing, for the progress line. Null when none is. */
   commandProgress: string | null;
+  /** The open session's automatic compaction, drawn in the thread rather than by the composer. */
+  autoCompaction: AutoCompaction | null;
   /** Messages typed ahead of the live turn, oldest first. Empty unless one is streaming. */
   queued: ChatQueuedMessage[];
   /** Take one back. Its text returns through `returned`, which is also how it is edited. */
@@ -1212,6 +1215,10 @@ export function useConversation(
   localCopyRef.current = localCopy;
   const settledTurns = useSettledTurns();
   const [commandProgress, setCommandProgress] = useState<string | null>(null);
+  const [autoCompaction, setAutoCompaction] = useState<AutoCompaction | null>(null);
+  // Read by the stream handler, which is subscribed once and would otherwise see the first render's messages.
+  const messagesNow = useRef(messages);
+  messagesNow.current = messages;
   /**
    * Batch counter for returned text, monotonic for the life of this hook.
    *
@@ -1314,6 +1321,7 @@ export function useConversation(
     setLocalCopy(null);
     setQueued([]);
     setCommandProgress(null);
+    setAutoCompaction(null);
     setPreparing(null);
     setWebUploads(NO_WEB_UPLOADS);
     setPhase(null);
@@ -1646,6 +1654,8 @@ export function useConversation(
         workspaceVersion.current++;
         setPhase(null);
         setPreparing(null);
+        // The turn line takes over from the compaction's; a failure stays under its prompt.
+        setAutoCompaction(current => (current?.status === 'running' ? null : current));
         setStreaming(true);
         reasoning = '';
         const startedAt = Date.now();
@@ -1702,13 +1712,17 @@ export function useConversation(
         return;
       }
 
+      // Main compacts before it stores the prompt, so the prompt the user just sent is still the
+      // last one here; a failure is pinned to it so a later prompt cannot carry it off.
       if (event.type === 'auto-compact') {
-        setCommandProgress(event.running ? 'Context limit reached - compacting before your message goes out...' : null);
-        if (event.error) {
-          setNotice(
-            `Could not compact automatically, so your message went out with the whole conversation. ${event.error}`
-          );
-        }
+        if (event.running) setAutoCompaction({ status: 'running', startedAt: Date.now() });
+        else if (event.error)
+          setAutoCompaction({
+            status: 'failed',
+            error: event.error,
+            afterMessageId: lastPromptId(messagesNow.current),
+          });
+        else setAutoCompaction(null);
         return;
       }
 
@@ -1779,6 +1793,8 @@ export function useConversation(
       transcriptVersion.current++;
       setSendError(null);
       setNotice(null);
+      // Not a running one: a message sent during a compaction queues behind the turn it is for.
+      setAutoCompaction(current => (current?.status === 'failed' ? null : current));
       setWebUploads(NO_WEB_UPLOADS);
 
       // A turn already being prepared counts as one in flight: main queues behind it.
@@ -2229,7 +2245,7 @@ export function useConversation(
       if (!sessionId || session?.id !== sessionId) return;
       const version = historyVersion.current;
       try {
-        const updated = await window.b4m.chat.setSessionHistory(sessionId, enabled);
+        const updated = await hostChat.setSessionHistory(sessionId, enabled);
         if (!updated) return;
         outdateOpenRead(sessionId);
         if (version !== historyVersion.current) return;
@@ -2555,6 +2571,7 @@ export function useConversation(
     regenerate,
     runCommand,
     commandProgress,
+    autoCompaction,
     queued,
     cancelQueued,
     sendQueuedNow,

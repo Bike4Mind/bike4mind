@@ -47,9 +47,12 @@ export const infraHolders = {
     kind: 'holder',
     references: [{ path: 'decidedBy.userId', matchBy: 'userId', action: 'anonymize', alsoRedact: ['decidedBy.name'] }],
   },
+  // Platform AI call accounting. A platform-paid admin assistant turn names the admin it ran for; erasure
+  // keeps the row so spend totals still add up, and drops the admin and the links to their chat.
+  // suggestionId links a suggestion, not a user account.
   AdminAiAttempt: {
-    kind: 'noUserData',
-    note: 'Platform AI call accounting and outcome metadata; suggestionId links a suggestion, not a user account.',
+    kind: 'holder',
+    references: [{ path: 'actorUserId', matchBy: 'userId', action: 'anonymize', alsoRedact: ['sessionId', 'questId'] }],
   },
   AdminAiClass: {
     kind: 'noUserData',
@@ -118,7 +121,8 @@ export const infraHolders = {
       { path: 'targetId', matchBy: 'userId', action: 'retain', ...AUDIT_LOG, where: { action: 'member.removed' } },
     ],
   },
-  // Append-only, like OrganizationAuditEvent: the model rejects every update, so references are retained.
+  // Append-only, like OrganizationAuditEvent: erasure cannot anonymize in place. The retention job does,
+  // through the raw collection, once the period ends.
   SpaceAuditEvent: {
     kind: 'holder',
     references: [
@@ -131,7 +135,8 @@ export const infraHolders = {
     kind: 'holder',
     references: [{ path: 'createdBy', matchBy: 'userId', action: 'anonymize' }],
   },
-  // Append-only: the model rejects every update, so the entry cannot be anonymized in place. Free-text `summary`,
+  // Append-only: the model rejects every update, so erasure cannot anonymize the entry in place. The retention
+  // job (retentionEnforcement.ts) does, through the raw collection, once the period ends. Free-text `summary`,
   // `changes` and `details` are not scanned for the person.
   AdminAuditLog: {
     kind: 'holder',
@@ -297,6 +302,12 @@ export const infraHolders = {
     ],
     // 'model' or 'link_rule': which policy decided, not a person.
     unrelatedPaths: ['decidedBy'],
+  },
+  ActivityInsightsReport: {
+    beforeErasure: ['purgeActivityReportAdmissions'],
+    kind: 'holder',
+    references: [{ path: 'subjectIds', matchBy: 'userId', action: 'deleteDocument' }],
+    secretPaths: ['ownerToken'],
   },
   BusinessMetricState: {
     kind: 'noUserData',
@@ -662,6 +673,7 @@ export const infraHolders = {
   },
   StatusComponent: { kind: 'noUserData', note: 'Status page component catalog.' },
   StatusComponentInterval: { kind: 'noUserData', note: 'Automatic state history of a status page component.' },
+  StatusCronHeartbeat: { kind: 'noUserData', note: 'Last start, success and failure time of each scheduled job.' },
   StatusDailyRollup: { kind: 'noUserData', note: 'Daily uptime rollup per status page component.' },
   StatusExternalTransition: { kind: 'noUserData', note: 'Availability transitions from the out-of-band check.' },
   StatusHistoryCorrection: {
@@ -687,6 +699,15 @@ export const infraHolders = {
     references: [
       { path: 'actorId', matchBy: 'userId', action: 'anonymize' },
       { path: 'clearedBy', matchBy: 'userId', action: 'anonymize' },
+    ],
+  },
+  // A product in the status ecosystem registry. `internalNotes` is the admin's text and is not scanned.
+  StatusProduct: {
+    kind: 'holder',
+    references: [
+      { path: 'ownerIds', matchBy: 'userId', action: 'pullFromArray' },
+      { path: 'createdBy', matchBy: 'userId', action: 'anonymize' },
+      { path: 'contactEmail', matchBy: 'email', action: 'anonymize' },
     ],
   },
   StatusProbeResult: { kind: 'noUserData', note: 'Status page probe outcome.' },

@@ -5,6 +5,7 @@ import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
 import IconButton from '@mui/joy/IconButton';
 import Input from '@mui/joy/Input';
+import Snackbar from '@mui/joy/Snackbar';
 import Stack from '@mui/joy/Stack';
 import Tooltip from '@mui/joy/Tooltip';
 import Typography from '@mui/joy/Typography';
@@ -43,7 +44,6 @@ import { useSessionHost } from '../host/sessionHost';
 import { useHostSendBlock } from '../host/useHostSendBlock';
 import { LocalCopyDialog } from './LocalCopyDialog';
 import { useOnline } from './useOnline';
-import { ApprovedForYouMenu } from './ApprovedForYouMenu';
 import { HostComposerChip } from './HostBadge';
 import { sessionHostMemory } from '../host/sessionHostMemory';
 import { servingHostIds, useHostEntries } from '../host/hostRegistry';
@@ -105,6 +105,8 @@ import { ModelsScreen } from '../models/ModelsScreen';
 import { ComposerOllamaNotice } from '../models/OllamaNotRunning';
 import { useModelServers } from '../models/useModelHub';
 import { ConversationIcon, PanelRightIcon, StatsIcon } from './icons';
+import { SessionOverflowMenu } from './SessionOverflowMenu';
+import { useSessionCopy } from './useSessionCopy';
 import { PresenterPendingNotice } from './PresenterPendingNotice';
 import { OpenPaneButtons, PanesMenu, type PaneControl } from './PanesMenu';
 import { SessionArtifactsButton } from './SessionArtifactsButton';
@@ -163,6 +165,7 @@ import { useSpawnSuggestions } from './useSpawnSuggestions';
 import { TurnDot, turnState } from './TurnDot';
 import { TurnStatus } from './TurnStatus';
 import { workspacePhrase } from './workspaceProgress';
+import { CompactPill, type CompactPillAction } from './CompactPill';
 import { canHoldWorktree, worktreeByDefault } from './worktreeDefault';
 import { presentReply } from './codeStream';
 import { seedOnArrival } from './firstRunSeed';
@@ -192,7 +195,7 @@ import { SpawnFailureToast } from './SpawnFailureToast';
 import { useCreationTools } from './useCreationTools';
 import { OrchestratePill } from './orchestrator/OrchestratePill';
 import { OrchestrateToggle } from './orchestrator/OrchestrateToggle';
-import { ExampleQuestStrip } from './orchestrator/exampleQuests';
+import { ScenePicker, type PickableScene } from './orchestrator/ScenePicker';
 import { markSessionViewed } from './markSessionViewed';
 import { ambientHeld, isEditable, isPrintableKey, useAmbientSettle } from './orchestrator/ambient';
 import { inSceneDialogue } from './orchestrator/scene/dialogue';
@@ -201,11 +204,14 @@ import { OrchestratorSurface } from './orchestrator/OrchestratorSurface';
 import { agentsSurfaceAvailable as isAgentsSurfaceAvailable } from './orchestrator/agentsSurface';
 import { archivedAgentsOf } from '@shared/spawnTree';
 import {
+  forgetSessionPrefs,
   readAmbientHintSeen,
   readIntroSeen,
+  readLayout,
   readSurface,
   writeAmbientHintSeen,
   writeIntroSeen,
+  writeLayout,
   writeSurface,
 } from './orchestrator/orchestratorPrefs';
 import { singlePaneLayout, type OrchestratorLayout } from './orchestrator/orchestratorLayout';
@@ -449,7 +455,18 @@ export function ChatShell({
       }),
     []
   );
-  const sessionDraft = useSessionDraft(setActiveId, reload);
+  const openCreatedSession = useCallback(
+    (id: string) => {
+      if (activeId && isSessionDraft(activeId) && readSurface(activeId) === 'orchestrate') {
+        writeLayout(id, readLayout(activeId));
+        writeSurface(id, 'orchestrate');
+        forgetSessionPrefs(activeId);
+      }
+      setActiveId(id);
+    },
+    [activeId]
+  );
+  const sessionDraft = useSessionDraft(openCreatedSession, reload);
   const persistedId = isSessionDraft(activeId) ? null : activeId;
   const capabilities = useSessionCapabilities(activeId);
   const offeredCommands = useMemo(() => offeredCommandNames(capabilities), [capabilities]);
@@ -485,7 +502,7 @@ export function ChatShell({
     },
     [startSuggestion, markSessionStart]
   );
-  const background = useBackgroundProcesses(ipcSessionId);
+  const background = useBackgroundProcesses(capabilities.background ? persistedId : null);
   const loop = useLoop(capabilities.loops ? persistedId : null);
   const videoJobs = useVideoJobs(ipcSessionId);
   const draftSession = draftActive ? sessionDraft.session : null;
@@ -500,6 +517,7 @@ export function ChatShell({
   );
   const localMode = isLocalMode(auth);
   const catalog = useModelCatalog(localMode);
+  const sessionCopy = useSessionCopy(catalog.models);
   const noLocal = localMode ? noLocalModels(catalog) : null;
   // A remote host is signed in to this environment (HostLink checks it), so it offers the same
   // hosted models; this machine's local engine is not one it can run.
@@ -1091,9 +1109,10 @@ export function ChatShell({
   useEffect(() => {
     if (staleAgentsSurface) setOrchestratorSurface('chat');
   }, [staleAgentsSurface, setOrchestratorSurface]);
-  const showExampleQuests =
+  const showScenePicker =
     !opening &&
     !orchestrating &&
+    agentsSurfaceAvailable &&
     orchestrateCapable &&
     delegating &&
     !hasAgents &&
@@ -1219,6 +1238,10 @@ export function ChatShell({
     () => ({ on: orchestratorPrefs.presenter, onToggle: orchestratorPrefs.setPresenter }),
     [orchestratorPrefs.presenter, orchestratorPrefs.setPresenter]
   );
+  const stageHideDoneBubbles = useMemo(
+    () => ({ on: orchestratorPrefs.hideDoneBubbles, onToggle: orchestratorPrefs.setHideDoneBubbles }),
+    [orchestratorPrefs.hideDoneBubbles, orchestratorPrefs.setHideDoneBubbles]
+  );
 
   const parentReply = useMemo(() => {
     if (conversation.session?.id !== activeId) return undefined;
@@ -1252,6 +1275,9 @@ export function ChatShell({
     [sendToConversation, modelSessionId, conversationId, modelOption, activeHost]
   );
   const dockVisible = orchestratorPrefs.dockOpen && !ambient.settled && !fillWindow.on;
+  // Reported by the thread; true where it cannot tell, so the pill never asks for nothing.
+  const [compactRowInView, setCompactRowInView] = useState(true);
+  const [latestRequest, setLatestRequest] = useState(0);
   useEffect(() => {
     if (!persistedId || screen !== 'conversation' || (orchestrating && !dockVisible)) return;
     const acknowledge = () => markSessionViewed(persistedId);
@@ -1343,14 +1369,6 @@ export function ChatShell({
     unreadReplies
   );
   const clearAgentFocus = useCallback(() => setAgentFocus(null), []);
-  const pickExampleQuest = useCallback(
-    (prompt: string) => {
-      // The conversation the quest starts plays out in the dock, so a collapsed one would hide the reply.
-      setDockOpen(true);
-      fillComposer(prompt);
-    },
-    [setDockOpen, fillComposer]
-  );
   const changeOrchestratorLayout = useCallback(
     (layout: OrchestratorLayout) => {
       setIntroPhase('off');
@@ -1358,6 +1376,12 @@ export function ChatShell({
     },
     [setOrchestratorLayout]
   );
+  const pickScene = (scene: PickableScene) => {
+    // The first-run intro forces Tavern, so bypass it when the user picks another scene.
+    if (scene !== 'tavern') writeIntroSeen();
+    changeOrchestratorLayout(singlePaneLayout(scene));
+    setOrchestratorSurface('orchestrate');
+  };
   const missionControl = useMissionControlActions({
     activeId,
     activeHasAgents: hasAgents,
@@ -1392,8 +1416,11 @@ export function ChatShell({
    * flag is remembered; on a narrower region it folds into the header button and opens as an overlay,
    * which is never left open across conversations, launches or a resize.
    */
+  // A draft's first send shows its prompt before the session exists, but the session controls stay in
+  // their setup posture until the real session takes over the pane.
+  const settingUp = initialCodeSetup || sessionDraft.busy;
   const panelProject =
-    !opening && !initialCodeSetup && conversation.session?.mode === 'code' ? conversation.session.project : undefined;
+    !opening && !settingUp && conversation.session?.mode === 'code' ? conversation.session.project : undefined;
   const panelAvailable = !!panelProject || (!opening && !!loop);
   const orchestratorShown = orchestrating && activeId !== null;
   const panelLayout = sessionPanelLayout(threadRegionWidth, { centeredColumn: !orchestratorShown });
@@ -1410,7 +1437,7 @@ export function ChatShell({
   const bindingErrorHidden =
     !!panelProject && !!conversation.project.error && (!panelShown || panelPrefs.collapsed.has('environment'));
   const showSessionChips =
-    conversation.session?.mode === 'code' && !initialCodeSetup && (!conversation.session.project || bindingErrorHidden);
+    conversation.session?.mode === 'code' && !settingUp && (!conversation.session.project || bindingErrorHidden);
 
   // Agent View's opt-in hidden composer. Any composer focus request (Message, /, a talk action) brings it
   // back; Esc in an empty composer or a session switch tucks it again at the current request count.
@@ -1546,7 +1573,7 @@ export function ChatShell({
       ? hostBlock.reason
         ? 'Read-only until its host is connected'
         : 'This conversation could not be opened'
-      : creatingCode
+      : creatingCode || sessionDraft.busy
         ? 'Starting a session...'
         : mode === 'code'
           ? 'Start a Code session to type here'
@@ -1973,7 +2000,14 @@ export function ChatShell({
     [sessionDraft.start, clearCodeError, markSessionStart]
   );
 
-  const [deleteSessionId, setDeleteSessionId] = useState<string | null>(null);
+  const [deleteRequest, setDeleteRequest] = useState<{ id: string; keepWorktree?: boolean } | null>(null);
+  const deleteSessionId = deleteRequest?.id;
+  const pendingDeletions = useRef(new Set<string>());
+  const [deletingIds, setDeletingIds] = useState<ReadonlySet<string>>(() => new Set());
+  const deletingCount = deletingIds.size;
+  const deletingActiveSession = activeId !== null && deletingIds.has(activeId);
+  const [deleteFailures, setDeleteFailures] = useState<{ id: string; title: string; message: string }[]>([]);
+  const deleteFailure = deleteFailures[0];
   const deleteTarget = useMemo(
     () => (deleteSessionId ? sessions.find(session => session.id === deleteSessionId) : undefined),
     [sessions, deleteSessionId]
@@ -1984,28 +2018,47 @@ export function ChatShell({
     [sessions, deleteSessionId]
   );
   const onDelete = useCallback(
-    async (
+    (
       sessionId: string,
       removeWorktree: boolean,
       nestedIds: readonly string[] = [],
       nestedWorktreeIds: readonly string[] = []
     ) => {
-      const settle = (ids: readonly string[]) => {
-        for (const id of ids) {
+      const ids = [sessionId, ...nestedIds];
+      const pending = pendingDeletions.current;
+      const reportFailure = (message: string) =>
+        setDeleteFailures(current => [...current, { id: sessionId, title: deleteTarget?.title ?? '', message }]);
+      if (ids.some(id => pending.has(id))) {
+        reportFailure('One of these conversations is already being deleted.');
+        return;
+      }
+      for (const id of ids) pending.add(id);
+      setDeletingIds(new Set(pending));
+
+      const settle = (deleted: readonly string[]) => {
+        for (const id of deleted) {
           clearAddFolderAlert(id);
           clearDefaultsReadFailure(id);
         }
-        setActiveId(current => (current && ids.includes(current) ? null : current));
+        setActiveId(current => (current && deleted.includes(current) ? null : current));
       };
-      try {
-        settle(await remove(sessionId, removeWorktree, nestedIds, nestedWorktreeIds));
-      } catch (err) {
-        settle((err as { deleted?: string[] }).deleted ?? []);
-        throw err;
-      }
+      void remove(sessionId, removeWorktree, nestedIds, nestedWorktreeIds)
+        .then(settle)
+        .catch((err: unknown) => {
+          if (err instanceof Error && 'deleted' in err && Array.isArray(err.deleted)) settle(err.deleted);
+          reportFailure(err instanceof Error ? err.message : 'Could not delete the conversation');
+        })
+        .finally(() => {
+          for (const id of ids) pending.delete(id);
+          setDeletingIds(new Set(pending));
+        });
     },
-    [remove, clearAddFolderAlert, clearDefaultsReadFailure]
+    [remove, clearAddFolderAlert, clearDefaultsReadFailure, deleteTarget?.title]
   );
+
+  function openDeleteDialog(id: string, keepWorktree = false) {
+    if (!pendingDeletions.current.has(id)) setDeleteRequest({ id, keepWorktree });
+  }
 
   const thread = opening ? (
     <Box sx={{ flex: 1 }} data-testid="chat-thread-opening" />
@@ -2087,7 +2140,6 @@ export function ChatShell({
                           {...{ [EMPTY_STATE_ATTRIBUTE]: true }}
                           data-testid="chat-code-workspace-setup"
                         >
-
                           <Typography level="title-sm" sx={{ mb: 1.5 }}>
                             Set up this workspace
                           </Typography>
@@ -2122,14 +2174,17 @@ export function ChatShell({
                       onEditMessage: conversation.editMessage,
                       onRegenerate: () => void conversation.regenerate(),
                     })}
+                    {...(capabilities.background && { onMove: background.moveToBackground })}
                     {...(capabilities.desktopChat && {
-                      onMove: background.moveToBackground,
                       onReplyToSelection,
                       onSideChatFromSelection: (text: string) => void onSideChatFromSelection(text),
                     })}
                     status={conversation.turn && <TurnStatus turn={conversation.turn} activity={activity} />}
                     statsRail={statsRailFits && statsRailOn}
                     liveTurn={conversation.turn}
+                    autoCompaction={conversation.autoCompaction}
+                    onCompactStatusInView={setCompactRowInView}
+                    scrollToLatest={latestRequest}
                     // At the foot of the thread rather than above the composer: a background command is
                     // something this conversation started, so it reads as the last thing that happened
                     // in it. It scrolls with the transcript, which is the trade - the panel is reached
@@ -2163,6 +2218,23 @@ export function ChatShell({
   );
 
   const threadDockMode: ThreadDockMode = !orchestratorShown ? 'chat' : dockVisible ? 'docked' : 'hidden';
+  const compactPill: CompactPillAction | null =
+    conversation.autoCompaction?.status !== 'running'
+      ? null
+      : threadDockMode === 'hidden'
+        ? 'show'
+        : compactRowInView
+          ? null
+          : 'jump';
+  const onCompactPill = () => {
+    if (compactPill === 'jump') {
+      setLatestRequest(request => request + 1);
+      return;
+    }
+    // As the ambient Talk button does: it also brings back a dock the Tavern settled or Fill window hid.
+    wakeAmbient();
+    focusParentChat();
+  };
   const sceneConversation =
     orchestratorShown &&
     !orchestratorPrefs.focus &&
@@ -2206,6 +2278,7 @@ export function ChatShell({
       }}
     >
       <SpawnFailureToast />
+      {sessionCopy.toast}
       {conversation.localCopy && conversation.localCopy.sessionId === activeId && (
         <LocalCopyDialog
           key={conversation.localCopy.sessionId}
@@ -2222,9 +2295,65 @@ export function ChatShell({
           title={deleteTarget?.title ?? ''}
           nested={deleteNested}
           inspectWorktrees={deleteCapabilities.desktopChat}
+          defaultRemoveWorktree={!deleteRequest?.keepWorktree}
           onDelete={onDelete}
-          onClose={() => setDeleteSessionId(null)}
+          onClose={() => setDeleteRequest(null)}
         />
+      )}
+      {deletingCount > 0 && !deleteFailure && (
+        <Snackbar
+          open
+          role="status"
+          variant="soft"
+          anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}
+          data-testid="delete-session-progress"
+        >
+          {deletingCount === 1 ? 'Deleting conversation...' : `Deleting ${deletingCount} conversations...`}
+        </Snackbar>
+      )}
+      {deleteFailure && (
+        <Snackbar
+          open
+          color="danger"
+          variant="soft"
+          anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}
+          data-testid="delete-session-failure"
+          endDecorator={
+            <Stack direction="row" spacing={0.5}>
+              {sessions.some(session => session.id === deleteFailure.id) && (
+                <Button
+                  size="sm"
+                  variant="soft"
+                  color="danger"
+                  onClick={() => {
+                    openDeleteDialog(deleteFailure.id, true);
+                    setDeleteFailures(current => current.slice(1));
+                  }}
+                  data-testid="delete-session-retry-btn"
+                >
+                  Review deletion
+                </Button>
+              )}
+              <Button
+                size="sm"
+                variant="plain"
+                color="danger"
+                onClick={() => setDeleteFailures(current => current.slice(1))}
+              >
+                Dismiss
+              </Button>
+            </Stack>
+          }
+        >
+          <div>
+            <Typography level="title-sm" textColor="inherit">
+              {deleteFailure.title ? `Could not delete "${deleteFailure.title}"` : 'Deletion failed'}
+            </Typography>
+            <Typography level="body-sm" textColor="inherit">
+              {deleteFailure.message}
+            </Typography>
+          </div>
+        </Snackbar>
       )}
       {drop.over && (
         <Box
@@ -2314,12 +2443,13 @@ export function ChatShell({
             onNewSessionOnHost={hostId => void startOnHost(hostId)}
             onAddProject={(hostId, directory) => void startOnHost(hostId, directory)}
             hostListings={hostListings}
-            onDelete={setDeleteSessionId}
+            onDelete={openDeleteDialog}
             onTogglePin={session => void togglePin(session)}
             onSetOrchestratorLabel={(session, label) => void setOrchestratorLabel(session, label)}
             onToggleArchived={session => void toggleArchived(session)}
             onRename={(session, title) => void rename(session, title)}
             onDownload={session => void exportSession(session)}
+            onCopySession={(session, kind) => void sessionCopy.copy(session, kind)}
             downloadError={exportError}
             onDismissDownloadError={clearExportError}
             renameError={renameError}
@@ -2349,6 +2479,7 @@ export function ChatShell({
         <MissionControl
           sessions={sessions}
           statuses={statuses}
+          background={backgroundJobs}
           presenting={orchestratorPrefs.presenter}
           onOpen={missionControl.open}
           onOpenBeside={missionControl.openBeside}
@@ -2484,9 +2615,6 @@ export function ChatShell({
                     },
                   }}
                 >
-                  {conversation.session && activeHost === LOCAL_HOST_ID && (
-                    <ApprovedForYouMenu messages={conversation.messages} />
-                  )}
                   {loop && (!panelShown || panelPrefs.collapsed.has('background')) && (
                     <Box
                       role="status"
@@ -2580,6 +2708,13 @@ export function ChatShell({
                       </IconButton>
                     </Box>
                   </Tooltip>
+                  {persistedId && conversation.session?.id === persistedId && (
+                    <SessionOverflowMenu
+                      onCopy={kind =>
+                        void sessionCopy.copy({ id: persistedId, model: conversation.session?.model ?? '' }, kind)
+                      }
+                    />
+                  )}
                 </Box>
               </Box>
             </Box>
@@ -2636,13 +2771,13 @@ export function ChatShell({
                     selection={{ id: selectedRosterId, onChange: setSelectedAgentId }}
                     focusAgent={agentFocus?.rootId === activeId ? agentFocus.agentId : null}
                     onFocusAgentConsumed={clearAgentFocus}
-                    onExampleQuest={pickExampleQuest}
                     desk={innkeeperDesk}
                     ambient={stageAmbient}
                     focus={stageFocus}
                     composer={stageComposer}
                     conversationRequest={conversationRequest}
                     presenter={stagePresenter}
+                    hideDoneBubbles={stageHideDoneBubbles}
                     paneSessions={paneSessions}
                     fillWindow={fillWindow}
                     dockControl={
@@ -2771,6 +2906,12 @@ export function ChatShell({
                 </Box>
               </Box>
             )}
+            {/* Outside the composer region, which a quiet Tavern or a tucked composer hides. */}
+            {compactPill && (
+              <Box sx={contentColumnSx}>
+                <CompactPill action={compactPill} onClick={onCompactPill} />
+              </Box>
+            )}
             {/* Hidden, never unmounted, while the Tavern is quiet or fills the window: the composer keeps its draft. */}
             <Box
               data-testid="chat-composer-region"
@@ -2785,8 +2926,9 @@ export function ChatShell({
             >
               {!panelShown && <TodoPanel todos={plan} turnOpen={turnOpen} />}
 
-              {/* A compaction is a round trip the user is waiting on, with nothing streaming into the
-              thread to show for it. Above the error slot, because a refusal replaces it. */}
+              {/* A /compact or /clear is a round trip the user is waiting on, with nothing streaming into the
+              thread to show for it; an automatic compaction has its row in the thread (MessageThread's
+              CompactingRow). Above the error slot, because a refusal replaces it. */}
               {conversation.commandProgress && (
                 <Box sx={contentColumnSx}>
                   <Alert size="sm" color="neutral" variant="soft" data-testid="chat-command-progress">
@@ -2953,9 +3095,9 @@ export function ChatShell({
                 sx={contentColumnSx}
               />
 
-              {showExampleQuests && (
+              {showScenePicker && (
                 <Box sx={contentColumnSx}>
-                  <ExampleQuestStrip onPick={pickExampleQuest} />
+                  <ScenePicker onPick={pickScene} />
                 </Box>
               )}
 
@@ -2963,8 +3105,8 @@ export function ChatShell({
                 sessionId={activeId}
                 webLinked={linkedWebChat}
                 promptHistory={sentPrompts}
-                disabled={!activeId || creatingCode || sessionDraft.busy || openFailed}
-                disabledPlaceholder={disabledPlaceholder}
+                disabled={!activeId || deletingActiveSession || creatingCode || sessionDraft.busy || openFailed}
+                disabledPlaceholder={deletingActiveSession ? 'Deleting conversation...' : disabledPlaceholder}
                 streaming={turnOpen}
                 attachments={draft}
                 canAttach={capabilities.attachments}

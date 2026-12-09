@@ -1,4 +1,10 @@
-import { IRegInviteDocument, RegInviteStatusType } from '@bike4mind/common';
+import {
+  IRegInviteDocument,
+  RegInviteSource,
+  RegInviteStatusType,
+  assertFullAdmin,
+  isFullAdmin,
+} from '@bike4mind/common';
 import { logEvent } from '@bike4mind/server-utils/utils/analyticsLog';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { adminApi } from '@server/middlewares/adminApi';
@@ -46,6 +52,15 @@ const handler = adminApi({ adminPermissions: { POST: 'settings:manage' } }).post
     const user = req.user;
 
     const { ids, ...updates } = parseOrBadRequest(UpdateRegisterInviteSchema, req.body);
+
+    // A delegated invite is bounded by its inviter's pending cap, which a reopen or extension would bypass.
+    if (!isFullAdmin(user)) {
+      const delegated = await registrationInviteRepository.find(
+        { _id: { $in: ids }, source: RegInviteSource.delegated },
+        { limit: 1 }
+      );
+      if (delegated.length > 0) assertFullAdmin(user, 'update delegated invites');
+    }
 
     const updatedInvites = await withTransaction(async () => {
       // Read inside the transaction so a racing redemption cannot bypass the required reason.

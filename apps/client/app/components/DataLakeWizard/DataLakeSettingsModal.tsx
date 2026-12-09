@@ -21,12 +21,8 @@ import { useLakeHistoryPanelProps, useLakeSpendPanelProps } from './lakePage/use
 import { DataLakeResearchPanel } from './DataLakeResearchPanel';
 import OpenLakePageLink from './lakePage/OpenLakePageLink';
 import { useLakeSettingsForm, type EditableLake } from './lakePage/useLakeSettingsForm';
-import {
-  LakeSettingsForm,
-  LakeSettingsFormActions,
-  LakeSettingsFormDialogs,
-  isEscapeFromOpenListbox,
-} from './lakePage/LakeSettingsForm';
+import { LakeSettingsForm, LakeSettingsFormActions, LakeSettingsFormDialogs } from './lakePage/LakeSettingsForm';
+import { isEscapeFromOpenListbox } from '@client/app/utils/escapeFromOpenPopup';
 
 export type { EditableLake } from './lakePage/useLakeSettingsForm';
 
@@ -89,6 +85,8 @@ export function DataLakeSettingsModal({
     lakeId: lake?.id ?? null,
     canManage: !!lake?.canManage,
     lakeIsDraft: lake?.status === 'draft',
+    lakeName: lake?.name,
+    lakeDescription: lake?.description,
     research,
     onReviewProposals: showProposalsTab ? () => setTab('proposals') : undefined,
   });

@@ -13,7 +13,7 @@ import { MEDIA_RETRY } from './renderPolling';
 export type ProductionsError = { kind: ProductionsErrorKind; message: string };
 
 /** An IPC call as a result: a rejected invoke (a request the main side refused to parse) becomes `failed`. */
-async function call<T>(send: () => Promise<ProductionsResult<T>>): Promise<ProductionsResult<T>> {
+export async function call<T>(send: () => Promise<ProductionsResult<T>>): Promise<ProductionsResult<T>> {
   try {
     return await send();
   } catch (error) {
@@ -68,7 +68,50 @@ export function useProductionList(api: Pick<ProductionsApi, 'list'>, accountKey:
     setItems(previous => previous.map(item => (item.id === summary.id ? summary : item)));
   }, []);
 
-  return { items, loading, error, hasMore: nextSkip !== null, loadMore, refresh: () => setRun(v => v + 1), update };
+  /** The list is newest edit first, so a new production goes on top. */
+  const add = useCallback((summary: ProductionSummary) => {
+    setItems(previous => [summary, ...previous.filter(item => item.id !== summary.id)]);
+    setNextSkip(previous => (previous === null ? null : previous + 1));
+  }, []);
+
+  const remove = useCallback((id: string) => {
+    setItems(previous => previous.filter(item => item.id !== id));
+    setNextSkip(previous => (previous === null ? null : Math.max(0, previous - 1)));
+  }, []);
+
+  return {
+    items,
+    loading,
+    error,
+    hasMore: nextSkip !== null,
+    loadMore,
+    refresh: () => setRun(v => v + 1),
+    update,
+    add,
+    remove,
+  };
+}
+
+export type PosterState = { status: 'loading' } | { status: 'ready'; media: ProductionMedia } | { status: 'none' };
+
+/**
+ * A list row's poster, asked for only once `visible` turns true, so a long list reads posters as rows
+ * scroll into view. A failure falls back to the placeholder.
+ */
+export function useProductionPoster(api: Pick<ProductionsApi, 'poster'>, id: string, visible: boolean): PosterState {
+  const [state, setState] = useState<PosterState>({ status: 'loading' });
+  useEffect(() => {
+    if (!visible) return;
+    let live = true;
+    void call(() => api.poster({ id })).then(result => {
+      if (!live) return;
+      setState(result.ok && result.value ? { status: 'ready', media: result.value } : { status: 'none' });
+    });
+    return () => {
+      live = false;
+    };
+  }, [api, id, visible]);
+  return state;
 }
 
 /** One production, with rename and reorder; each edit answers with the saved production. */

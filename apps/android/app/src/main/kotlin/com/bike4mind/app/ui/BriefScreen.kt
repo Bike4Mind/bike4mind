@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -119,7 +120,7 @@ fun BriefScreen(graph: AppGraph, briefId: String?, onBack: () -> Unit, onOpenSes
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.brief_title)) },
+                title = { TopBarTitle(stringResource(R.string.brief_title)) },
                 navigationIcon = { TopBarBackButton(onClick = onBack, modifier = Modifier.testTag("brief-back-btn")) },
                 actions = {
                     TopBarIconButton(
@@ -139,7 +140,7 @@ fun BriefScreen(graph: AppGraph, briefId: String?, onBack: () -> Unit, onOpenSes
         // The first load shows its own spinner; after that a pull reloads whatever is on screen.
         PullToRefreshBox(
             isRefreshing = state.refreshing && !state.loading,
-            onRefresh = controller::load,
+            onRefresh = rememberRefreshHaptic(state.refreshing && !state.loading, state.error != null, controller::load),
             modifier = Modifier.fillMaxSize().padding(padding).testTag("brief-pull-refresh"),
         ) {
             val brief = state.brief
@@ -160,6 +161,7 @@ private fun BriefBody(state: BriefState, controller: BriefController, onOpenSess
             body = state.error,
             action = stringResource(R.string.action_try_again) to controller::load,
             tag = "brief-error",
+            liveRegion = LiveRegionMode.Assertive,
             actionTag = "brief-retry-btn",
         )
         brief == null -> Notice(
@@ -202,6 +204,7 @@ private fun BriefContent(
                 body = state.error,
                 action = stringResource(R.string.action_try_again) to onLoad,
                 tag = "brief-error",
+                liveRegion = LiveRegionMode.Assertive,
                 actionTag = "brief-retry-btn",
             )
         } else if (state.composeTimedOut) {
@@ -223,6 +226,7 @@ private fun BriefContent(
             body = stringResource(R.string.brief_failed_body),
             action = stringResource(R.string.action_try_again) to onCompose,
             tag = "brief-failed",
+            liveRegion = LiveRegionMode.Assertive,
             actionTag = "brief-failed-retry-btn",
         )
         BriefStatus.UNKNOWN -> Notice(
@@ -247,7 +251,7 @@ private fun BriefContent(
 @Composable
 private fun Ready(brief: Brief, error: String?, onOpenSession: (String) -> Unit, followUps: FollowUpActions) {
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Spacing.m).testTag("brief-content"),
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).readableWidth().padding(Spacing.m).testTag("brief-content"),
         verticalArrangement = Arrangement.spacedBy(Spacing.l),
     ) {
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }

@@ -69,6 +69,22 @@ export function isSignupGrantHeldForReview(
   );
 }
 
+/**
+ * The daily budget pause is holding a signup grant that has not started releasing. Once a grant is past
+ * `pending_email` some credits were released, so a zero balance then is spent, not paused.
+ */
+export function isSignupGrantBudgetPaused(
+  user: { signupGrantHeldReason?: string | null; signupGrant?: { stage?: string | null } | null } | null | undefined
+): boolean {
+  return (
+    user?.signupGrantHeldReason === 'budget_exhausted' &&
+    (!user.signupGrant || user.signupGrant.stage === 'pending_email')
+  );
+}
+
+/** Shown wherever the budget pause is explained, so the welcome card and the composer cannot drift. */
+export const SIGNUP_GRANT_BUDGET_PAUSE_COPY = 'Your free credits are being prepared.';
+
 /** Which review is holding the starter grant: this account alone, or its email domain. */
 export type SignupReviewHold = 'risk_review' | 'domain';
 

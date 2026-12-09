@@ -2,16 +2,17 @@ import type { ReactNode } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { getThemeConfig } from '@client/app/utils/themes';
 import type { IDataLakeResearchConfigResponse, IDataLakeResearchRunDocument } from '@bike4mind/common';
 import {
-  ChatModels,
   emptyResearchRunTotals,
   RESEARCH_COST_CEILING_MICRO_USD_DEFAULT,
   RESEARCH_ITEM_RULE_CONDITION_MAX_CHARS,
   RESEARCH_ITEM_RULES_MAX,
   RESEARCH_MAX_RESULTS_LIMIT,
   RESEARCH_MIN_RELEVANCE_DEFAULT,
+  RESEARCH_PRESETS,
   RESEARCH_RELEVANCE_MODEL_DEFAULT,
   RESEARCH_REVIEW_BACKLOG_LIMIT_DEFAULT,
   RESEARCH_RUN_STALE_AFTER_MS,
@@ -30,7 +31,7 @@ vi.mock('@client/app/components/Session/ModelSelection', () => ({
   }) => (
     <div data-testid="model-selection-stub" data-hide-manage-models={String(props.hideManageModels)}>
       {props.stickyHeader}
-      {['gpt-4.1-mini', 'gpt-4.1-mini-2025-04-14', 'o3-deep-research', 'claude-x']
+      {[RESEARCH_RELEVANCE_MODEL_DEFAULT, 'gpt-4.1-mini', 'gpt-4.1-mini-2025-04-14', 'o3-deep-research', 'claude-x']
         .filter(id => props.isModelSelectable?.({ id }) ?? true)
         .map(id => (
           <button
@@ -48,8 +49,11 @@ vi.mock('@client/app/components/Session/ModelSelection', () => ({
 }));
 
 const appTheme = extendTheme({ ...getThemeConfig() });
+const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
 const Wrapper = ({ children }: { children: ReactNode }) => (
-  <CssVarsProvider theme={appTheme}>{children}</CssVarsProvider>
+  <QueryClientProvider client={queryClient}>
+    <CssVarsProvider theme={appTheme}>{children}</CssVarsProvider>
+  </QueryClientProvider>
 );
 
 const config = (overrides: Partial<IDataLakeResearchConfigResponse> = {}) =>
@@ -155,6 +159,8 @@ const siteChips = (list: 'trusted' | 'review' | 'blocked') => {
   const chips = screen.queryByTestId(`research-sites-${list}-chips`);
   return chips ? Array.from(chips.children).map(chip => chip.textContent) : [];
 };
+
+const DEEP_MODEL = RESEARCH_PRESETS.deep.model as string;
 
 describe('DataLakeResearchPanel', () => {
   it('says up front that only a trusted site can skip review, never a score', () => {
@@ -1469,6 +1475,20 @@ describe('DataLakeResearchPanel', () => {
       expect(screen.getByTestId('datalake-research-schedule-outcome').textContent).toBe('Could not start.');
     });
 
+    it.each([
+      ['run_in_progress', 'another run was in progress. It will be retried in about 15 minutes.'],
+      ['lake_inactive', 'the data lake is not active. It will run again at its next scheduled time.'],
+      ['daily_cap', 'the lake reached its daily run limit. It will be retried in about an hour.'],
+    ] as const)('words the retry for a %s skip', (reason, expected) => {
+      const at = new Date('2026-03-02T00:00:00Z');
+      renderPanel({
+        configs: [config({ cadence: 'daily', lastScheduledOutcome: { outcome: 'skipped', at, reason } })],
+      });
+      expect(screen.getByTestId('datalake-research-schedule-outcome').textContent).toBe(
+        `Last scheduled run was skipped: ${expected}`
+      );
+    });
+
     it('adds no outcome line for a backlog skip or a started run', () => {
       const at = new Date('2026-03-02T00:00:00Z');
       renderPanel({
@@ -1585,15 +1605,15 @@ describe('DataLakeResearchPanel', () => {
 
   describe('quick-pick presets', () => {
     const offered = [
-      { id: ChatModels.GPT4_1_MINI, label: 'GPT-4.1 mini' },
-      { id: ChatModels.GPT4_1, label: 'GPT-4.1' },
+      { id: RESEARCH_RELEVANCE_MODEL_DEFAULT, label: 'Default judge' },
+      { id: DEEP_MODEL, label: 'Deep judge' },
     ];
     const pressed = (id: string) => screen.getByTestId(`datalake-research-preset-${id}`).getAttribute('aria-pressed');
     const advanced = () => screen.getByTestId('datalake-research-advanced');
     const noPresetPressed = () => ['quick', 'standard', 'deep'].every(id => pressed(id) !== 'true');
     const deepConfig = (overrides: Partial<IDataLakeResearchConfigResponse> = {}) =>
       config({
-        model: ChatModels.GPT4_1,
+        model: DEEP_MODEL,
         maxResults: 50,
         maxProposals: 25,
         costCeilingMicroUsd: 1_000_000,
@@ -1652,7 +1672,7 @@ describe('DataLakeResearchPanel', () => {
       fireEvent.click(screen.getByTestId('datalake-research-save-btn'));
       expect(spies.onCreate).toHaveBeenCalledWith(
         expect.objectContaining({
-          model: ChatModels.GPT4_1,
+          model: DEEP_MODEL,
           maxResults: 50,
           maxProposals: 25,
           costCeilingMicroUsd: 1_000_000,
@@ -1729,7 +1749,12 @@ describe('DataLakeResearchPanel', () => {
       renderPanel({
         modelOptions: offered,
         configs: [
-          config({ model: ChatModels.GPT4_1_MINI, maxResults: 10, maxProposals: 5, costCeilingMicroUsd: 50_000 }),
+          config({
+            model: RESEARCH_RELEVANCE_MODEL_DEFAULT,
+            maxResults: 10,
+            maxProposals: 5,
+            costCeilingMicroUsd: 50_000,
+          }),
         ],
       });
       fireEvent.click(screen.getByTestId('datalake-research-edit-btn-config-1'));
@@ -1743,7 +1768,7 @@ describe('DataLakeResearchPanel', () => {
         modelOptions: offered,
         configs: [
           config({
-            model: ChatModels.GPT4_1_MINI,
+            model: RESEARCH_RELEVANCE_MODEL_DEFAULT,
             maxResults: 10,
             maxProposals: 5,
             costCeilingMicroUsd: 50_000,
@@ -1767,9 +1792,7 @@ describe('DataLakeResearchPanel', () => {
     it('does not report unsaved edits after returning to the preset a saved config already uses', () => {
       renderPanel({
         modelOptions: offered,
-        configs: [
-          config({ model: ChatModels.GPT4_1, maxResults: 50, maxProposals: 25, costCeilingMicroUsd: 1_000_000 }),
-        ],
+        configs: [config({ model: DEEP_MODEL, maxResults: 50, maxProposals: 25, costCeilingMicroUsd: 1_000_000 })],
       });
       fireEvent.click(screen.getByTestId('datalake-research-edit-btn-config-1'));
       fireEvent.click(screen.getByTestId('datalake-research-preset-quick'));
@@ -1786,7 +1809,7 @@ describe('DataLakeResearchPanel', () => {
       fireEvent.click(screen.getByTestId('datalake-research-preset-deep'));
       fireEvent.click(screen.getByTestId('datalake-research-save-btn'));
 
-      expect(spies.onCreate).toHaveBeenCalledWith(expect.objectContaining({ model: ChatModels.GPT4_1 }));
+      expect(spies.onCreate).toHaveBeenCalledWith(expect.objectContaining({ model: DEEP_MODEL }));
     });
 
     it('falls back to the default judge for Deep when the loaded catalog is empty', () => {
@@ -1849,7 +1872,7 @@ describe('DataLakeResearchPanel', () => {
       expect(advanced()).not.toBeVisible();
     });
 
-    it('reads a default-judge config at Deep levers as Deep only when GPT-4.1 is not offered', () => {
+    it('reads a default-judge config at Deep levers as Deep only when its Deep judge is not offered', () => {
       const { unmount } = renderPanel({ modelOptions: [offered[0]], configs: [deepConfig({ model: undefined })] });
       fireEvent.click(screen.getByTestId('datalake-research-edit-btn-config-1'));
       expect(pressed('deep')).toBe('true');
@@ -1901,6 +1924,19 @@ describe('DataLakeResearchPanel', () => {
       fireEvent.click(screen.getByTestId('datalake-research-source-select'));
       fireEvent.click(within(screen.getByRole('listbox')).getByRole('option', { name }));
     };
+
+    it('hides the AI assist buttons for a feed config and shows them for web search', () => {
+      openCreate();
+      expect(screen.getByTestId('datalake-research-query-improve-btn')).toBeTruthy();
+      expect(screen.getByTestId('research-sites-suggest-btn')).toBeTruthy();
+
+      pickSource('Feed');
+      expect(screen.queryByTestId('datalake-research-query-improve-btn')).toBeNull();
+      expect(screen.queryByTestId('research-sites-suggest-btn')).toBeNull();
+
+      pickSource('Web search');
+      expect(screen.getByTestId('datalake-research-query-improve-btn')).toBeTruthy();
+    });
 
     it('shows the feed address and the topic wording only once Feed is chosen', () => {
       openCreate();
@@ -2459,17 +2495,105 @@ describe('DataLakeResearchPanel usability copy', () => {
     });
   });
 
+  describe('sub-daily schedules', () => {
+    const FLOOR_NOTE = 'Web search can run every 6 hours at most. Feeds can run hourly.';
+    const openNew = () => {
+      const spies = renderPanel();
+      fireEvent.click(screen.getByTestId('datalake-research-new-btn'));
+      return spies;
+    };
+    const pickCadence = (label: string) => {
+      fireEvent.click(screen.getByTestId('datalake-research-cadence-select'));
+      fireEvent.click(within(screen.getByRole('listbox')).getByRole('option', { name: label }));
+    };
+    const pickSourceOption = (label: string) => {
+      fireEvent.click(screen.getByTestId('datalake-research-source-select'));
+      fireEvent.click(within(screen.getByRole('listbox')).getByRole('option', { name: label }));
+    };
+
+    it('disables the options under 6 hours for a search config, with the floor note on hover', async () => {
+      openNew();
+      fireEvent.click(screen.getByTestId('datalake-research-cadence-select'));
+      expect(screen.getByTestId('datalake-research-cadence-option-hourly').getAttribute('aria-disabled')).toBe('true');
+      expect(screen.getByTestId('datalake-research-cadence-option-every_4_hours').getAttribute('aria-disabled')).toBe(
+        'true'
+      );
+      expect(
+        screen.getByTestId('datalake-research-cadence-option-every_6_hours').getAttribute('aria-disabled')
+      ).not.toBe('true');
+      fireEvent.mouseOver(within(screen.getByTestId('datalake-research-cadence-option-hourly')).getByText('Hourly'));
+      expect(await screen.findByText(FLOOR_NOTE)).toBeTruthy();
+    });
+
+    it('lets the floor note receive hover and leaves the schedule unchanged when a disabled label is clicked', () => {
+      openNew();
+      const before = screen.getByTestId('datalake-research-cadence-select').textContent;
+      fireEvent.click(screen.getByTestId('datalake-research-cadence-select'));
+      const label = within(screen.getByTestId('datalake-research-cadence-option-hourly')).getByText('Hourly');
+      expect(getComputedStyle(label).pointerEvents).toBe('auto');
+      fireEvent.click(label);
+      expect(screen.getByTestId('datalake-research-cadence-select').textContent).toBe(before);
+    });
+
+    it('offers hourly for a feed config', () => {
+      openNew();
+      pickSourceOption('Feed');
+      fireEvent.click(screen.getByTestId('datalake-research-cadence-select'));
+      expect(screen.getByTestId('datalake-research-cadence-option-hourly').getAttribute('aria-disabled')).not.toBe(
+        'true'
+      );
+    });
+
+    it('resets an hourly feed schedule to every 6 hours when the source goes back to search', () => {
+      openNew();
+      pickSourceOption('Feed');
+      pickCadence('Hourly');
+      expect(screen.getByTestId('datalake-research-cadence-select').textContent).toBe('Hourly');
+      pickSourceOption('Web search');
+      expect(screen.getByTestId('datalake-research-cadence-select').textContent).toBe('Every 6 hours');
+    });
+
+    it('shows the per-run ceiling and the most a day can cost, per schedule', () => {
+      openNew();
+      pickSourceOption('Feed');
+      fireEvent.change(screen.getByTestId('datalake-research-cost-ceiling-input'), { target: { value: '0.25' } });
+      pickCadence('Hourly');
+      expect(screen.getByTestId('datalake-research-daily-cost').textContent).toBe(
+        'Up to $0.25 a run, up to $6.00 a day for this schedule.'
+      );
+      expect(screen.getByTestId('datalake-research-monthly-cost').textContent).toBe(
+        'Roughly up to $186.00 a month at this schedule.'
+      );
+    });
+
+    it('shows no daily line for a daily schedule', () => {
+      openNew();
+      pickCadence('Daily');
+      expect(screen.queryByTestId('datalake-research-daily-cost')).toBeNull();
+    });
+
+    it('shows the clock time on a sub-daily config card and not on a weekly one', () => {
+      const next = new Date('2026-04-01T14:30:00.000Z');
+      const { unmount } = renderPanel({ configs: [config({ cadence: 'every_4_hours', nextRunAt: next })] });
+      const hourlyLine = screen.getByTestId('datalake-research-schedule').textContent ?? '';
+      expect(hourlyLine).toMatch(/Runs every 4 hours\. Next run: .*\d{1,2}:\d{2}/);
+      unmount();
+      renderPanel({ configs: [config({ cadence: 'weekly', nextRunAt: next })] });
+      expect(screen.getByTestId('datalake-research-schedule').textContent).not.toMatch(/\d{1,2}:\d{2}/);
+    });
+  });
+
   describe('site lists', () => {
-    it('lays out the three lists, the auto-add switch under Always use, then the unlisted choice', () => {
+    it('lays out the three lists, the auto-add switch, then the unlisted choice', () => {
       renderPanel();
       fireEvent.click(screen.getByTestId('datalake-research-new-btn'));
       const group = screen.getByTestId('datalake-research-sites-group');
       expect(within(group).getByText('Which sites to use')).toBeTruthy();
       const order = [
         'research-sites-trusted-input',
-        'datalake-research-auto-admit-toggle',
         'research-sites-review-input',
         'research-sites-blocked-input',
+        'datalake-research-auto-admit-toggle',
         'research-sites-unlisted-select',
       ].map(id => within(group).getByTestId(id));
       order.slice(1).forEach((el, i) => {
@@ -2509,6 +2633,7 @@ describe('DataLakeResearchPanel usability copy', () => {
 
 describe('DataLakeResearchPanel relevance model picker', () => {
   const offered = [
+    { id: RESEARCH_RELEVANCE_MODEL_DEFAULT, label: 'GPT-4.1 mini' },
     { id: 'gpt-4.1-mini', label: 'GPT-4.1 mini' },
     { id: 'gpt-4.1-mini-2025-04-14', label: 'GPT-4.1 mini (pinned)' },
     { id: 'claude-x', label: 'Claude X' },

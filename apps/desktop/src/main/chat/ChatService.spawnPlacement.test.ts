@@ -357,8 +357,8 @@ describe('ChatService spawn placement', () => {
     // its own, and the parent's are still where they were.
     expect((await stat(join(appWorktreeRoot(container), 'agent+the-thing', 'README.md'))).isFile()).toBe(true);
     expect((await store.get(parent.id))?.project?.workingDirectory).toBe(main);
-    // The approval-mode ceiling and the depth count hold for a child in its own worktree too.
-    expect((await child())?.approvalMode).toBe('auto');
+    // The inherited approval mode and the depth count hold for a child in its own worktree too.
+    expect((await child())?.approvalMode).toBe('full');
     expect((await child())?.origin).toMatchObject({ parentSessionId: parent.id, depth: 1 });
   });
 

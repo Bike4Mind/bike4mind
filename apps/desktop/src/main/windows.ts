@@ -3,6 +3,7 @@ import { BrowserWindow } from 'electron';
 const agentBrowserWindows = new WeakSet<BrowserWindow>();
 const developerWindows = new WeakSet<BrowserWindow>();
 const companionWindows = new WeakSet<BrowserWindow>();
+const installedAppWindows = new WeakSet<BrowserWindow>();
 
 /** The agent's hidden browser windows are not app windows: see {@link appWindows}. */
 export function markAgentBrowserWindow(window: BrowserWindow): void {
@@ -25,13 +26,25 @@ export function markCompanionWindow(window: BrowserWindow): void {
 }
 
 /**
+ * An installed app's window (main/apps) runs someone's artifact, not this app's renderer: it has
+ * its own narrow preload, must never receive app broadcasts, and is not "the app is open".
+ */
+export function markInstalledAppWindow(window: BrowserWindow): void {
+  installedAppWindows.add(window);
+}
+
+/**
  * The windows the user sees. `BrowserWindow.getAllWindows()` also returns the agent's hidden
  * browsers and the developer log window, none of which must receive app IPC, keep "reopen from
  * the dock" from firing, or keep the app alive after its last real window closes.
  */
 export function appWindows(): BrowserWindow[] {
   return BrowserWindow.getAllWindows().filter(
-    window => !agentBrowserWindows.has(window) && !developerWindows.has(window) && !companionWindows.has(window)
+    window =>
+      !agentBrowserWindows.has(window) &&
+      !developerWindows.has(window) &&
+      !companionWindows.has(window) &&
+      !installedAppWindows.has(window)
   );
 }
 

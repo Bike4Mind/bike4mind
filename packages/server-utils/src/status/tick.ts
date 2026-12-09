@@ -1,6 +1,6 @@
 import type { UpdateQuery } from 'mongoose';
 import type { ProbesTrigger, StatusComponentDoc } from '@bike4mind/common/status';
-import { isHttpOrHttpsUrl } from '@bike4mind/common/status';
+import { isHttpOrHttpsUrl, STATUS_SCHEMA_VERSION } from '@bike4mind/common/status';
 import {
   StatusComponent,
   StatusDailyRollup,
@@ -14,18 +14,22 @@ import {
 } from '@bike4mind/database';
 import { Logger } from '@bike4mind/observability';
 import { runAutoDrafts, type AutoDraftNotifier } from './autoDraft';
+import { reconcileBreakGlass, type BreakGlassSource } from './breakglass/reconcile';
 import { syncCatalog } from './catalogSync';
 import { statusSiteConfigured, statusTickMode } from './config';
 import { isVendorProbe } from './componentState';
 import { claimDirtyDays, planRollupDays, settleDirtyDays, type RollupPlan } from './dirtyDays';
+import { loadListedProducts, productIntervalEntries } from './ecosystem';
 import {
   collectStatusDefinitions,
   type CollectedStatusDefinitions,
+  type ExternalCheckFile,
   type ProbeContext,
   type ProbeResult,
   type StatusProbe,
 } from './registry';
 import type { StatusEnvironment } from './environment';
+import { externalCheckAgeSeconds, ingestExternalReading } from './externalIngest';
 import { resolveThresholds, stepProbeState, VENDOR_FEED_HYSTERESIS, type ProbeStateRecord } from './hysteresis';
 import { recordComponentIntervals } from './intervals';
 import {
@@ -37,8 +41,16 @@ import {
   releaseLease,
 } from './leases';
 import { runMaintenanceMessages } from './maintenanceMessages';
-import { impairmentMetric, noopMetricSink, publishSucceededMetric, type StatusMetricSink } from './metrics';
+import {
+  EXTERNAL_CHECK_MISSING_AGE_SECONDS,
+  externalCheckAgeMetric,
+  impairmentMetric,
+  noopMetricSink,
+  publishSucceededMetric,
+  type StatusMetricSink,
+} from './metrics';
 import type { StatusPublisher } from './publish/types';
+import { readExternalReachability } from './probes/externalInput';
 import { recomputeDailyRollups } from './rollup';
 import { effectiveScheduledAt, selectDueProbes, type TickMode } from './schedule';
 import { buildComponentRuntimes, overridesInForce, publishSnapshotInLease } from './snapshot';
@@ -70,6 +82,8 @@ export interface TickDeps {
   notify?: AutoDraftNotifier | null;
   /** Replaces the environment's publishers. */
   publishers?: readonly StatusPublisher[];
+  /** Replaces the environment's break-glass source; null skips reconcile. */
+  breakGlassSource?: BreakGlassSource | null;
   /** Replaces the catalog derived from the environment. */
   catalog?: CollectedStatusDefinitions;
   tickMode?: TickMode;
@@ -161,6 +175,22 @@ interface ProbePhaseOutcome {
   components: StatusComponentDoc[];
 }
 
+/** A reconcile failure is logged and surfaced as a publish warning; it never blocks the publish. */
+async function reconcileBreakGlassSafely(
+  source: BreakGlassSource | null,
+  linkHosts: readonly string[],
+  now: Date
+): Promise<string[]> {
+  if (!source) return [];
+  try {
+    await reconcileBreakGlass({ source, now, linkHosts: [...linkHosts] });
+    return [];
+  } catch (error) {
+    Logger.error('[status] break-glass reconcile failed', { errorClass: errorClass(error) });
+    return ['breakglass_reconcile_failed'];
+  }
+}
+
 export async function runStatusTick(input: TickInput, deps: TickDeps = {}): Promise<TickResult> {
   const environment = deps.environment ?? (await import('./environment')).createStatusEnvironment();
   const settings = await environment.settings();
@@ -224,12 +254,21 @@ export async function runStatusTick(input: TickInput, deps: TickDeps = {}): Prom
       publishError = 'busy';
     } else {
       try {
-        const result = await publishSnapshotInLease({
-          clock,
-          publishers: deps.publishers ?? environment.publishers(),
-          page,
-          probes: phase.probes,
-        });
+        // Before the build, so the incidents it applies and the bumped breakglassAppliedSeq ship in this publish.
+        const breakGlassWarnings = await reconcileBreakGlassSafely(
+          deps.breakGlassSource !== undefined ? deps.breakGlassSource : environment.breakGlassSource(),
+          page.linkHosts,
+          clock()
+        );
+        const result = await publishSnapshotInLease(
+          {
+            clock,
+            publishers: deps.publishers ?? environment.publishers(),
+            page,
+            probes: phase.probes,
+          },
+          { warnings: breakGlassWarnings }
+        );
         published = true;
         seq = result.seq;
         await emit(deps.metrics, [publishSucceededMetric()]);
@@ -288,6 +327,35 @@ async function emit(sink: StatusMetricSink | undefined, data: Parameters<StatusM
   }
 }
 
+/** A read failure skips ingest for this tick rather than recording an outage nobody observed. */
+async function readExternalFile(
+  environment: StatusEnvironment,
+  warnings: string[]
+): Promise<{ file: ExternalCheckFile | null; ingest: boolean }> {
+  if (!environment.readExternal) return { file: null, ingest: false };
+  try {
+    const file = await environment.readExternal();
+    if (file && file.schemaVersion !== STATUS_SCHEMA_VERSION) {
+      warnings.push('external_schema_mismatch');
+      return { file: null, ingest: true };
+    }
+    return { file, ingest: true };
+  } catch (error) {
+    warnings.push(`external_read_failed:${errorClass(error)}`);
+    return { file: null, ingest: false };
+  }
+}
+
+async function ingestExternal(file: ExternalCheckFile | null, now: Date, warnings: string[]): Promise<void> {
+  try {
+    const result = await ingestExternalReading(file, now);
+    warnings.push(...result.warnings);
+  } catch (error) {
+    Logger.warn('[status] external ingest failed', { errorClass: errorClass(error) });
+    warnings.push(`external_ingest_failed:${errorClass(error)}`);
+  }
+}
+
 async function runProbePhase(args: {
   input: TickInput;
   deps: TickDeps;
@@ -321,6 +389,8 @@ async function runProbePhase(args: {
   const deadline = startedAt.getTime() + (input.probeBudgetMs ?? DEFAULT_PROBE_BUDGET_MS);
   const startTimer = deps.startTimer ?? defaultStartTimer;
   const probeEnv = environment.probes();
+  const external = await readExternalFile(environment, warnings);
+  const externalDown = readExternalReachability(external.file, clock().getTime()) === 'down';
   const base: Omit<ProbeContext, 'signal'> = {
     fetch: probeEnv.fetch,
     vendorFetch: probeEnv.vendorFetch,
@@ -335,8 +405,14 @@ async function runProbePhase(args: {
       latest: name => probeEnv.latestIntegrationHealth(name),
       lastSeenRowId: name => rowIds.get(`integration.${name}`) ?? null,
     },
-    external: probeEnv.external,
+    external: external.file,
     mail: probeEnv.mail,
+    generationJobs: probeEnv.generationJobs,
+    files: probeEnv.files,
+    agentQueue: probeEnv.agentQueue,
+    realtimeAlarms: probeEnv.realtimeAlarms,
+    sites: probeEnv.sites,
+    oidcDiscoveryUrl: probeEnv.oidcDiscoveryUrl,
   };
 
   const timeoutMs = Math.min(PROBE_TIMEOUT_MS, deadline - clock().getTime());
@@ -359,7 +435,12 @@ async function runProbePhase(args: {
     const component = componentByKey.get(probe.componentKey);
     const thresholds = isVendorProbe(probe)
       ? VENDOR_FEED_HYSTERESIS
-      : resolveThresholds({ probe, componentOverride: component?.hysteresis, manualMode: mode === 'manual' });
+      : resolveThresholds({
+          probe,
+          componentOverride: component?.hysteresis,
+          manualMode: mode === 'manual',
+          externalDown,
+        });
     const record: StoredProbeState = stepProbeState(states.get(probe.key) ?? null, result, {
       ...(isVendorProbe(probe) ? { kind: 'vendorFeed' as const } : {}),
       probeKey: probe.key,
@@ -429,16 +510,28 @@ async function runProbePhase(args: {
   });
   if (stored.length > 0) await StatusProbeState.bulkWrite(stored, { ordered: false });
   if (resultRows.length > 0) await StatusProbeResult.insertMany(resultRows, { ordered: false });
+  if (environment.readExternal) {
+    const ageSeconds = externalCheckAgeSeconds(external.file, finishedAt) ?? EXTERNAL_CHECK_MISSING_AGE_SECONDS;
+    await emit(deps.metrics, [externalCheckAgeMetric(ageSeconds)]);
+  }
+  if (external.ingest) await ingestExternal(external.file, finishedAt, warnings);
 
   const now = finishedAt;
   const overrides = await overridesInForce(now);
   const runtimes = buildComponentRuntimes({ components, probes: catalog.probes, states, overrides, now });
+  const products = await loadListedProducts().catch(error => {
+    warnings.push(`ecosystem_history_skipped:${errorClass(error)}`);
+    return [];
+  });
   await recordComponentIntervals(
-    runtimes.map(runtime => ({
-      componentKey: runtime.component.key,
-      monitoring: runtime.component.monitoring,
-      state: runtime.automaticState,
-    })),
+    [
+      ...runtimes.map(runtime => ({
+        componentKey: runtime.component.key,
+        monitoring: runtime.component.monitoring,
+        state: runtime.automaticState,
+      })),
+      ...productIntervalEntries(products, runtimes),
+    ],
     now
   );
 

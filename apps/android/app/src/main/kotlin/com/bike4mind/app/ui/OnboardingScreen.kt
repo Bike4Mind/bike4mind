@@ -121,7 +121,6 @@ private fun PageIndicator(count: Int, current: Int) {
     }
 }
 
-private val CONTENT_MAX_WIDTH = 600.dp
 private val BUTTON_MIN_HEIGHT = 48.dp
 private val ICON_SIZE = 64.dp
 private val DOT_SIZE = 8.dp

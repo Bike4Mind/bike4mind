@@ -256,7 +256,20 @@ export function createImageJobHandler(deps: ImageJobDeps): GenerationJobHandler<
     // Not caught: a throw is an unknown outcome (the image may exist and be billed). See SyncGenerationProvider.
     const result = await provider.generate(job.payload.request, inputs, ctx);
     if (result.status !== 'succeeded') return unsuccessfulStep(job, result);
-    return storeOutput(job, provider, ctx, result.output, context, cutout);
+    return storeOutput(
+      {
+        ...job,
+        payload: {
+          ...job.payload,
+          ...(result.imageProviderUsage && { imageProviderUsage: result.imageProviderUsage }),
+        },
+      },
+      provider,
+      ctx,
+      result.output,
+      context,
+      cutout
+    );
   };
 
   const submitAsync = async (

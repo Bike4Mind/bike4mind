@@ -60,6 +60,9 @@ const makeAdapters = (
     config?: IDataLakeResearchConfigDocument | null;
     active?: number;
     startedToday?: number;
+    startedManual?: number;
+    startedScheduled?: number;
+    activeTrigger?: 'on_demand' | 'periodic' | null;
     owner?: {
       id: string;
       currentCredits?: number;
@@ -78,7 +81,12 @@ const makeAdapters = (
   const runs = {
     createRun: vi.fn(async (input: unknown) => ({ id: 'run-1', ...(input as object) })),
     countActiveByLake: vi.fn(async () => overrides.active ?? 0),
-    countStartedSince: vi.fn(async () => overrides.startedToday ?? 0),
+    countStartedSince: vi.fn(async (_lake: string, _since: Date, triggers?: readonly string[]) => {
+      if (triggers?.includes('on_demand')) return overrides.startedManual ?? overrides.startedToday ?? 0;
+      if (triggers) return overrides.startedScheduled ?? overrides.startedToday ?? 0;
+      return overrides.startedToday ?? 0;
+    }),
+    findActiveRunTrigger: vi.fn(async () => overrides.activeTrigger ?? 'on_demand'),
   };
   const record = vi.fn(async () => undefined);
   const users = { findById: vi.fn(async () => (overrides.owner === undefined ? fundedOwner() : overrides.owner)) };
@@ -193,6 +201,18 @@ describe('startResearchRun', () => {
     expect(runs.createRun).not.toHaveBeenCalled();
   });
 
+  it('names the capped trigger class in the refusal', async () => {
+    const manual = makeAdapters({ startedManual: RESEARCH_RUNS_PER_LAKE_PER_DAY, startedScheduled: 0 });
+    await expect(startResearchRun('config-1', lake(), onDemand(), manual.adapters)).rejects.toThrow(
+      `${RESEARCH_RUNS_PER_LAKE_PER_DAY} manual research runs in the last 24 hours`
+    );
+
+    const scheduled = makeAdapters({ startedScheduled: RESEARCH_RUNS_PER_LAKE_PER_DAY, startedManual: 0 });
+    await expect(startResearchRun('config-1', lake(), PERIODIC, scheduled.adapters)).rejects.toThrow(
+      `${RESEARCH_RUNS_PER_LAKE_PER_DAY} scheduled research runs in the last 24 hours`
+    );
+  });
+
   // Run now on a scheduled config is still a person pressing a button, so the run records how it
   // started rather than copying the config's trigger.
   it('records the trigger and starter of this run, not of the config', async () => {
@@ -222,7 +242,42 @@ describe('startResearchRun', () => {
   it('counts the daily cap over a rolling 24 hours from now', async () => {
     const { adapters, runs } = makeAdapters();
     await startResearchRun('config-1', lake(), onDemand(), adapters);
-    expect(runs.countStartedSince).toHaveBeenCalledWith(LAKE, new Date('2026-02-28T12:00:00.000Z'));
+    expect(runs.countStartedSince).toHaveBeenCalledWith(LAKE, new Date('2026-02-28T12:00:00.000Z'), ['on_demand']);
+  });
+
+  it('lets a manual run start after 25 scheduled runs, and refuses after 25 manual runs', async () => {
+    const afterScheduled = makeAdapters({ startedScheduled: RESEARCH_RUNS_PER_LAKE_PER_DAY, startedManual: 0 });
+    await expect(startResearchRun('config-1', lake(), onDemand(), afterScheduled.adapters)).resolves.toBeDefined();
+
+    const afterManual = makeAdapters({ startedManual: RESEARCH_RUNS_PER_LAKE_PER_DAY, startedScheduled: 0 });
+    await expect(startResearchRun('config-1', lake(), onDemand(), afterManual.adapters)).rejects.toMatchObject({
+      reason: 'daily_cap',
+    });
+  });
+
+  it('counts a periodic start against the scheduled budget only', async () => {
+    const { adapters, runs } = makeAdapters({ startedManual: RESEARCH_RUNS_PER_LAKE_PER_DAY, startedScheduled: 0 });
+    await startResearchRun('config-1', lake(), { trigger: 'periodic' }, adapters);
+    expect(runs.countStartedSince).toHaveBeenCalledWith(LAKE, new Date('2026-02-28T12:00:00.000Z'), [
+      'periodic',
+      'scheduled',
+    ]);
+  });
+
+  it('says a scheduled run is in progress when Run now is blocked by one', async () => {
+    const { adapters } = makeAdapters({ active: 1, activeTrigger: 'periodic' });
+    await expect(startResearchRun('config-1', lake(), onDemand(), adapters)).rejects.toMatchObject({
+      reason: 'run_in_progress',
+      message: 'A scheduled run is in progress. Run now again when it finishes.',
+    });
+  });
+
+  it('keeps the generic in-progress message when the active run is manual', async () => {
+    const { adapters } = makeAdapters({ active: 1, activeTrigger: 'on_demand' });
+    await expect(startResearchRun('config-1', lake(), onDemand(), adapters)).rejects.toMatchObject({
+      reason: 'run_in_progress',
+      message: 'A research run is already in progress for this data lake',
+    });
   });
 
   describe('balance pre-flight', () => {

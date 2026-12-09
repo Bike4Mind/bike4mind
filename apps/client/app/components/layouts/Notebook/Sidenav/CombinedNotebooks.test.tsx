@@ -306,6 +306,27 @@ describe('CombinedNotebooks - search empty state', () => {
     );
   });
 
+  it('treats a whitespace-only query as an empty box', async () => {
+    renderComponent();
+    search('Chain');
+    await waitFor(() => expect(mockUseGetOwnSessions).toHaveBeenLastCalledWith('Chain', undefined, undefined));
+
+    search('   ');
+
+    await waitFor(() => expect(mockUseGetOwnSessions).toHaveBeenLastCalledWith('', undefined, undefined));
+    expect(mockUseGetSharedSessions).toHaveBeenLastCalledWith('', undefined);
+    expect(screen.queryByTestId('notebook-search-empty-state')).toBeNull();
+  });
+
+  it('sends the query to the server lists without surrounding whitespace', async () => {
+    renderComponent();
+
+    search('  Chain  ');
+
+    await waitFor(() => expect(mockUseGetOwnSessions).toHaveBeenLastCalledWith('Chain', undefined, undefined));
+    expect(mockUseGetSharedSessions).toHaveBeenLastCalledWith('Chain', undefined);
+  });
+
   it('does not show it when the query has results', () => {
     mockUseGetOwnSessions.mockReturnValue({
       data: { pages: [{ data: [makeSession('s1')], hasMore: false }] },

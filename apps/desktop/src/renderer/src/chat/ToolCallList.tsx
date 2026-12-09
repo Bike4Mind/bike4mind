@@ -357,6 +357,9 @@ function ApprovalPrompt({
       sx={{ borderRadius: 'sm', px: 1.5, py: 1.25, my: 0.5 }}
       data-testid="chat-tool-approval"
       data-irreversible={irreversible ? 'true' : undefined}
+      // An agent driving this app with app_click asks its own user before answering this card
+      // (main/chat/app/appPageScripts.ts INSPECT_REF); this is the request it quotes to them.
+      data-agent-approval={`${call.name}: ${approvalText}`.slice(0, 600)}
     >
       <Typography level="body-sm" fontWeight="lg">
         {diff

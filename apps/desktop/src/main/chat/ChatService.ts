@@ -162,6 +162,7 @@ import { activeTodos, latestTodos, TODO_TOOL_NAME, todoProgress } from '@shared/
 import { autoFixToolRefusal } from '../pr/autoFix';
 import { autoReviewToolRefusal } from '../pr/autoReview';
 import type { PrMonitor } from '../pr/PrMonitor';
+import type { PrBinding } from '@shared/pullRequest';
 import type { ArtifactPublisher } from './artifacts/ArtifactPublisher';
 import type { CapabilityLedger } from './capabilities/CapabilityLedger';
 import { capabilityFor, capabilityScope } from './capabilities/approvalCapabilities';
@@ -218,7 +219,14 @@ import type { AttachmentStore } from './AttachmentStore';
 import type { ComposerDraftStore } from './ComposerDraftStore';
 import type { SidebarSectionStore } from './SidebarSectionStore';
 import { childOutcomeDisplay, classifyChildOutcome } from './childOutcome';
-import { childReplyBlock, childReportDetails, cutReply, lastAssistantMessage } from './childReport';
+import {
+  type ArchivedChild,
+  archivedChildNotice,
+  childReplyBlock,
+  childReportDetails,
+  cutReply,
+  lastAssistantMessage,
+} from './childReport';
 import { canExtendTurn, TurnClock } from './turnClock';
 import { DEFAULT_TURN_EXTENSIONS, parseTurnExtensions } from '@shared/turnExtensionSetting';
 import { sideChatOpening } from './sideChat';
@@ -349,7 +357,8 @@ import { QUEST_COMPLETE_TOOL_NAME, SESSION_SPAWN_TOOL_NAME } from './tools/hostT
 import { isWithin } from './tools/paths';
 import { BackgroundWake } from './backgroundWake';
 import type { ForegroundCommandRegistry } from './tools/ForegroundCommandRegistry';
-import { projectName, relayHoldReason, resolveSessionRef } from './sessionRef';
+import { projectName, relayHoldReason, resolveAgentName, resolveSessionRef } from './sessionRef';
+import { sceneNamesOf } from './agentNames';
 import { findTool, isOfferedEditTool, offeredMediaToolNames, toolsForRequest, usesApplyPatch } from './tools/registry';
 import { webContextFor } from './tools/webTools';
 import { DoomLoopTracker, THRESHOLD as LOOP_THRESHOLD } from './tools/doomLoop';
@@ -365,6 +374,7 @@ import {
   DEFAULT_APPROVAL_JUDGE,
   JudgeCache,
   buildJudgeInput,
+  findRootChat,
   judgeFailed,
   judgeSeesWholeCall,
   onlyTheAppMayAnswer,
@@ -436,11 +446,14 @@ import { importedHistoryNeedsCompaction, importedTurnAsText, isImportedToolTurn 
 /** The fields this client reads from `GET /api/settings/serverConfig`. */
 interface ServerTransportConfig {
   sseCompletionsUrl?: string;
+  approvalJudgeModel?: string;
 }
 
 /** What one serverConfig lookup yields. */
 interface ResolvedServerConfig {
   endpoint: string;
+  /** The server's ApprovalJudgeModel setting; absent from a server without it (pickJudgeModel reads that as `auto`). */
+  approvalJudgeModel?: string;
 }
 
 /**
@@ -546,6 +559,14 @@ const DISPOSED_REFUSAL = 'The app is shutting down, so this message was not sent
 /** Rides with a follow-up the user sends after the task was canceled; see isUserFollowUp. */
 const CLOSED_TASK_NOTE =
   'The structured task in this conversation was canceled and is closed. This message is a follow-up from the user, not a new attempt at that task: answer it as an ordinary request. task_report is unavailable and nothing from this turn reports back to the orchestrator.';
+
+async function isDirectory(path: string): Promise<boolean> {
+  try {
+    return (await stat(path)).isDirectory();
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Whether a turn is the user's own: typed, queued from the composer, run from a suggestion card,
@@ -760,6 +781,8 @@ export interface ChatServiceDeps {
   browser?: BrowserProvider;
   /** Each conversation's PR binding. Absent in tests that do not exercise it; set_session_pull_request is then not declared. */
   pullRequests?: Pick<PrMonitor, 'bindForAgent' | 'dismiss'>;
+  /** A conversation's PR binding, read without refreshing it; for the note a parent gets when its child is archived. */
+  pullRequestOf?(sessionId: string): Promise<Pick<PrBinding, 'url' | 'lastState' | 'role'> | null>;
   /** Other apps' windows, for screen_capture. Absent in tests that do not exercise it; the tool is then not declared. */
   screen?: ScreenCapturer;
   /**
@@ -1263,6 +1286,15 @@ export class ChatService {
   private readonly spawnWatch = new Map<string, { parentSessionId: string }>();
 
   /**
+   * Child id -> its parent, for an agent child whose turn in flight the user typed there.
+   *
+   * Unlike spawnWatch it holds no concurrency slot, but its end still reports to the parent: a user
+   * who answers or steers a child by hand often finishes its work that way, and a parent that never
+   * hears it would wait on that child for good.
+   */
+  private readonly attendedChildTurns = new Map<string, string>();
+
+  /**
    * Spawns that have passed the cap check but whose session does not exist yet.
    *
    * Counted separately and incremented SYNCHRONOUSLY, because the model can ask for several
@@ -1564,15 +1596,36 @@ export class ChatService {
   }
 
   async setSessionArchived(sessionId: string, archived: boolean): Promise<ChatSessionSummary | null> {
+    // Read before the cleanup below clears the live state it is read from.
+    const before = archived ? await this.deps.store.get(sessionId) : null;
+    const lastState = before ? this.childArchiveStatus(before) : 'finished';
     if (archived) this.archiveCleanup(sessionId);
-    const updated = await this.deps.store.setArchived(sessionId, archived);
+    // Read inside the serialized mutation, so of two concurrent archives only one saw it live.
+    let wasLive = false;
+    const updated = await this.deps.store.setArchived(sessionId, archived, session => {
+      wasLive = archived && !session.archived;
+      return true;
+    });
     if (updated && archived) {
       // Delivering to an archived target is what tells each sender it never arrived.
       for (const entry of this.heldRelaysFor(sessionId)) await this.resolveHeldRelay(sessionId, entry.id, true);
       this.dropHeldFrom(sessionId);
       await this.announceSuggestions(sessionId);
+      // Only a session that was live: archiving one already archived tells its parent nothing new.
+      if (wasLive) await this.tellParentArchived(sessionId, lastState);
     }
+    // Restores the decision card archiving put away; see archiveCleanup.
+    if (updated && !archived) this.syncTaskDecision(updated, this.deps.store.scopeKey());
     return this.liveSummary(updated);
+  }
+
+  private async tellParentArchived(sessionId: string, lastState: ArchivedChild['lastState']): Promise<void> {
+    try {
+      const child = await this.deps.store.get(sessionId);
+      if (child) await this.reportArchivedAgent(child, lastState);
+    } catch (error) {
+      this.deps.logger.warn(`CHAT: could not tell the parent of ${sessionId} it was archived: ${String(error)}`);
+    }
   }
 
   childArchiveStatus(session: Pick<ChatSessionSummary, 'id' | 'workerTask'>): 'finished' | 'running' | 'waiting' {
@@ -1607,11 +1660,24 @@ export class ChatService {
       this.dropHeldFrom(id);
       await this.announceSuggestions(id);
       this.emitSummary(updated);
+      // Checked 'finished' above, so none of these was waiting on the user.
+      await this.tellParentArchived(id, 'finished');
     }
   }
 
   private archiveCleanup(sessionId: string): void {
     this.stopLoop(sessionId);
+    // A turn parked on an approval would never end, leaving its parent waiting on an archived child
+    // (a spawned or user-typed turn it will report); aborting denies the open card and lets the turn
+    // settle. A running turn is left to finish, and so is any session no parent waits on: it stays
+    // parked, ready to approve on unarchive.
+    if (
+      this.parentAwaitsTurnOf(sessionId) &&
+      this.hasTurnInFlight(sessionId) &&
+      this.deps.activity?.runtimeStatusOf(sessionId) === 'needs-action'
+    ) {
+      this.stop(sessionId);
+    }
     this.wake?.forget(sessionId);
     // Stops polling only; opening the conversation again lists its cards, which resumes them.
     this.deps.videoJobs?.stopSession(sessionId);
@@ -1619,6 +1685,11 @@ export class ChatService {
     // Its tabs are live renderer processes; nothing is lost, since tabs never outlive the app either.
     void this.deps.browser?.closeSession(sessionId).catch(() => undefined);
     this.deps.sessionClosed?.(sessionId);
+    // An archived worker's question no longer waits on the user, nor holds its parent's wake
+    // (agentRunningNow); unarchiving it re-reads the task and asks again.
+    if (this.decisionIndex.delete(sessionId)) this.announceTaskDecisions();
+    const waitingScope = this.waitingTasks.get(sessionId);
+    if (waitingScope !== undefined) this.setTaskWaiting(sessionId, false, waitingScope);
   }
 
   listModels(force: boolean | 'local' = false): Promise<ChatModelCatalog> {
@@ -1668,9 +1739,9 @@ export class ChatService {
     }
   }
 
-  searchHistory(query: string): LocalHistoryResult[] {
+  searchHistory(query: string, limit?: number): LocalHistoryResult[] {
     if (!this.deps.history) throw new Error('Local history is unavailable. Restart the app and try again.');
-    return this.deps.history.search(query);
+    return this.deps.history.search(query, limit);
   }
 
   /**
@@ -2105,7 +2176,8 @@ export class ChatService {
     timer?: PhaseTimer
   ): Promise<{ error: string } | null> {
     const project = session.project;
-    if (!project || !awaitsWorktree(project)) return null;
+    if (!project) return null;
+    if (!awaitsWorktree(project)) return this.restoreMissingWorktree(session);
 
     const sessionId = session.id;
     const base = project.branch;
@@ -2291,6 +2363,63 @@ export class ChatService {
   }
 
   /**
+   * A worktree session whose folder was removed from disk while its branch survived: check that
+   * branch out again and save where it landed, so the conversation carries on rather than
+   * running tools in a folder that is gone. resolveWorkspace derives the path from the branch,
+   * so it comes back where it was, which the session bindings compare against.
+   *
+   * Never cuts a branch: with the branch gone too there is nothing of this session's to
+   * restore, and the turn is refused instead. Free on the common path: one stat of a folder
+   * that exists.
+   */
+  private async restoreMissingWorktree(
+    session: Pick<ChatSession, 'id' | 'project'>
+  ): Promise<{ error: string } | null> {
+    const project = session.project;
+    if (!project?.workspace || project.workingDirectory === project.directory) return null;
+    if (await isDirectory(project.workingDirectory)) return null;
+
+    return this.withWorkspaceBindings(async () => {
+      const current = (await this.deps.store.get(session.id))?.project;
+      if (!current) return { error: 'That conversation no longer exists.' };
+      // Another turn restored it, or re-pointed the session, while this one waited for the lease.
+      if (current.workingDirectory !== project.workingDirectory || (await isDirectory(current.workingDirectory))) {
+        session.project = current;
+        return null;
+      }
+      const missing = current.workingDirectory;
+      const unusable = await this.workspaceBindingReason(current.directory);
+      if (unusable) return { error: unusable };
+      const branch = current.workspaceBranch;
+      if (!branch || !(await branchExists(current.directory, branch))) {
+        const lost = branch ? `its branch ${branch} no longer exists either` : 'no branch was recorded for it';
+        return {
+          error: `This conversation's worktree folder ${missing} was removed, and ${lost}, so there is nothing to restore. Start a new conversation for this project.`,
+        };
+      }
+      try {
+        const resolved = await resolveWorkspace(current.directory, { branch });
+        const summary = await this.deps.store.updateProjectWorkspace(session.id, {
+          workspaceBranch: resolved.branch,
+          workingDirectory: resolved.workingDirectory,
+        });
+        if (!summary) return { error: 'That conversation no longer exists.' };
+        this.deps.logger.warn(`Restored the removed worktree ${missing} at ${resolved.workingDirectory}`);
+        this.emitSummary(summary);
+        session.project = summary.project;
+        // A fresh checkout has none of the folder's ignored files, installed dependencies included.
+        this.startDependencyInstall(session.id, resolved.workingDirectory, resolved.outcome);
+        return null;
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : 'unknown error';
+        return {
+          error: `This conversation's worktree folder ${missing} was removed and could not be restored: ${reason}`,
+        };
+      }
+    });
+  }
+
+  /**
    * Pin this conversation to a model. Not validated against the catalog: see `reconcileModel`.
    *
    * Reached only from a user's pick: the model picker, or Use in chat on the Models screen. That
@@ -2433,8 +2562,8 @@ export class ChatService {
   }
 
   /**
-   * Server run ids by local `rootRunId`, for a worker whose root no longer carries the policy (its
-   * orchestrate flag expired on restart) and whose own copy predates the id.
+   * Server run ids by local `rootRunId`, for a worker whose root no longer carries the policy (the
+   * user turned Orchestrate off) and whose own copy predates the id.
    */
   private serverRuns = new Map<string, ServerRun>();
 
@@ -2858,7 +2987,8 @@ export class ChatService {
   private syncTaskDecision(session: ChatSessionSummary | null, scope: string | null): void {
     if (!session || this.deps.store.scopeKey() !== scope) return;
     const status = session.workerTask?.state.status;
-    const decision = pendingDecisionOf(session.workerTask);
+    // An archived session's question waits on no one; unarchiving syncs it again.
+    const decision = session.archived ? null : pendingDecisionOf(session.workerTask);
     const known = this.decisionIndex.get(session.id);
     const parentId = session.origin?.parentSessionId;
     this.setTaskWaiting(
@@ -3877,6 +4007,7 @@ export class ChatService {
     // told. Dropping the watch here is also what gives its concurrency slot back, so deleting a
     // running spawned session does not leak one for the rest of the run.
     this.spawnWatch.delete(sessionId);
+    this.attendedChildTurns.delete(sessionId);
     this.childReports.delete(sessionId);
     this.waitNoticed.delete(sessionId);
     this.agentWakes.forget(sessionId);
@@ -3888,6 +4019,9 @@ export class ChatService {
     this.dropHeldFrom(sessionId);
     for (const [childId, watch] of this.spawnWatch) {
       if (watch.parentSessionId === sessionId) this.spawnWatch.delete(childId);
+    }
+    for (const [childId, parentId] of this.attendedChildTurns) {
+      if (parentId === sessionId) this.attendedChildTurns.delete(childId);
     }
   }
 
@@ -4173,7 +4307,7 @@ export class ChatService {
         // Covers a turn that failed before its upload step could end the preparing state.
         this.deps.activity?.preparingEnded(sessionId);
         // A refused send has no reply to read: the composer shows its error instead.
-        this.deps.activity?.replyEnded(sessionId, !refused && endsUnread(outcome, replyText));
+        this.deps.activity?.replyEnded(sessionId, !refused && endsUnread(outcome, replyText), outcome === 'failed');
         // The same end-of-turn hand-off as a local turn. relayMessage refuses a synced chat, so
         // anything queued here is refused on release and handed back (see strandRelay).
         this.settleQueue(sessionId, outcome);
@@ -4634,8 +4768,10 @@ export class ChatService {
       // The user typing here lifts a hold their stop put on agent wakes, restarts the wake cap,
       // and answers any batch waiting: its reports are already in the transcript this turn reads.
       this.agentWakes.release(sessionId);
+      this.trackAttendedChildTurn(session, closedTask);
     } else {
       this.attendedTurns.delete(sessionId);
+      this.attendedChildTurns.delete(sessionId);
       const parentSessionId = session.origin?.parentSessionId;
       if (parentSessionId && isAgentSession(session) && !closedTask)
         this.spawnWatch.set(sessionId, { parentSessionId });
@@ -4715,6 +4851,7 @@ export class ChatService {
     if (this.disposed) return { ok: false, error: DISPOSED_REFUSAL };
     // Reached only from the Continue button, so whoever clicked it is there to answer a card.
     this.attendedTurns.add(sessionId);
+    this.trackAttendedChildTurn(session, session.workerTask?.state.status === 'canceled');
     // A reply stored before it was stamped still says what it started on in its context snapshot.
     const startedOn = last.model ?? last.contextSnapshot?.model;
     const earlierStats = readReplyStats(last.stats);
@@ -5160,12 +5297,12 @@ export class ChatService {
         if (this.livePlans.delete(sessionId)) void this.pushStoredSummary(sessionId);
         // runReply has stored the turn's final state by now, so the sweep no longer needs to know.
         this.turnMarkers.end(sessionId);
-        this.deps.activity?.replyEnded(sessionId, endsUnread(outcome, finalReply.content));
+        this.deps.activity?.replyEnded(sessionId, endsUnread(outcome, finalReply.content), outcome === 'failed');
         // All three need the session to be idle, and this is the moment it becomes so: a
         // spawned run gives its concurrency slot back and reports to its parent, and a parent
         // that was mid-turn takes delivery of anything that finished while it was busy.
         // Reporting to the PARENT writes a different session's file, so it needs no ordering here.
-        void this.settleSpawnedTurn(sessionId, isLocalModel(session.model));
+        void this.settleChildTurn(sessionId, isLocalModel(session.model));
         // Read now: the queue flush below can start the next turn and reset turnRelay.
         const endedHops = this.turnRelay.get(sessionId)?.hops ?? 0;
         void this.notifySenders(sessionId, outcome, endedHops).catch(error =>
@@ -7153,7 +7290,7 @@ export class ChatService {
           ...(pullRequests && attended
             ? {
                 pullRequests: {
-                  bind: (target: string) => pullRequests.bindForAgent(sessionId, target),
+                  bind: (target, role) => pullRequests.bindForAgent(sessionId, target, role),
                   clear: () => pullRequests.dismiss(sessionId),
                 },
               }
@@ -7300,9 +7437,21 @@ export class ChatService {
     // A ref is matched against the caller's own project first, so a title another project happens
     // to share cannot make it ambiguous; only a miss widens to every project.
     const resolveAnywhere = async (ref: string) => {
-      const all = (await this.deps.store.list())
+      const stored = await this.deps.store.list();
+      const all = stored
         .filter(entry => entry.mode !== 'studio')
         .map(entry => ({ ...entry, title: visibleTitle(entry) }));
+      // Names come from the stored titles, as the stage computes them; only the caller's own agents count.
+      const names = sceneNamesOf(stored, session.id);
+      const named =
+        names.size > 0
+          ? resolveAgentName(
+              ref,
+              all.filter(entry => names.has(entry.id)),
+              names
+            )
+          : null;
+      if (named) return named;
       const inProject = resolveSessionRef(
         ref,
         all.filter(entry => entry.project?.directory === project.directory)
@@ -7335,6 +7484,8 @@ export class ChatService {
         return base;
       },
 
+      sceneName: async sessionId => sceneNamesOf(await this.deps.store.list(), session.id).get(sessionId),
+
       listSessions: async ({ includeArchived, scope, childrenOnly }) => {
         const all = await this.deps.store.list();
         const rows = all
@@ -7349,10 +7500,17 @@ export class ChatService {
         const known = rows.some(entry => entry.project?.directory !== project.directory)
           ? await this.knownSessionIds(session.id)
           : new Set<string>();
+        const names = sceneNamesOf(all, session.id);
         return rows.map(entry => {
           const { lastSnippet, ...view } = this.toHostView(entry);
           const readable = entry.project?.directory === project.directory || known.has(entry.id);
-          return { ...view, ...(readable && lastSnippet ? { lastSnippet } : {}), title: visibleTitle(entry) };
+          const sceneName = names.get(entry.id);
+          return {
+            ...view,
+            ...(sceneName ? { sceneName } : {}),
+            ...(readable && lastSnippet ? { lastSnippet } : {}),
+            title: visibleTitle(entry),
+          };
         });
       },
 
@@ -7685,8 +7843,8 @@ export class ChatService {
         ...(project ? { project: childProject(project, null) } : {}),
         ...(parent.grantedDirectories?.length ? { grantedDirectories: [...parent.grantedDirectories] } : {}),
         origin: { parentSessionId: parent.id, depth, seedPrompt: opening.selection, kind: 'side-chat' },
-        // The same ceiling a spawn gets; see spawnSessionWithWorkspaceLease.
-        approvalMode: parent.approvalMode === 'full' ? 'auto' : parent.approvalMode,
+        // Inherited as a spawn inherits it; see spawnSessionWithWorkspaceLease.
+        approvalMode: parent.approvalMode,
       });
       const stored = await this.deps.store.appendMessage(child.id, {
         id: randomUUID(),
@@ -8492,13 +8650,13 @@ export class ChatService {
         // continued, and never holds a folder the parent did not.
         ...(parent.grantedDirectories?.length ? { grantedDirectories: [...parent.grantedDirectories] } : {}),
         origin: { parentSessionId: parent.id, depth, seedPrompt: brief },
-        // Inherit, never widen - the rule the folder grants above already follow - with one
-        // ceiling on top of it: 'full' does not cross into a session nobody is watching. It
-        // is the mode where a command may read any file on the machine, and it is already
-        // scoped to the run of the app the user chose it in; handing it to an autonomous
-        // child would make it outlive both the choice and the person who made it. There is
-        // deliberately no argument on session_spawn through which a mode could be named.
-        approvalMode: parent.approvalMode === 'full' ? 'auto' : parent.approvalMode,
+        // Inherit, never widen - the rule the folder grants above already follow. Read live, not
+        // from `parent`: that is the snapshot the turn started with, so a mode the user lowered
+        // mid-turn would otherwise still reach the child. A child's 'full' is stamped with this
+        // launch like the parent's, so it expires on relaunch. Later changes to the parent's mode
+        // do not reach it. There is deliberately no argument on session_spawn through which a
+        // mode could be named.
+        approvalMode: await this.deps.store.approvalMode(parent.id),
       });
       timer.lap('create');
 
@@ -8669,16 +8827,18 @@ export class ChatService {
     );
     this.deps.queue?.giveBack(child.id, seed, 'stopped');
     this.deps.logger.debug(`CHAT: ${child.id} was stopped before its first turn and kept`);
+    const stoppedName = await this.sceneNameUnder(parentId, child.id);
     await this.deliverChildReport(parentId, {
       localOnly: isLocalModel(child.model),
       content:
-        `The session you started, "${child.title}" (${child.id}), was stopped by the user before it began. ` +
+        `The session you started, ${stoppedName ? `${stoppedName} - ` : ''}"${child.title}" (${child.id}), was stopped by the user before it began. ` +
         'Its task was saved there unsent and nothing is running for it. Do not restart it unless the user asks.',
       display: `The session "${child.title}" was stopped before it began.`,
     });
     await this.recordAgentSettled(parentId, {
       sessionId: child.id,
       title: child.title,
+      ...(stoppedName ? { name: stoppedName } : {}),
       outcome: 'aborted',
       lastReply: null,
     });
@@ -8906,9 +9066,9 @@ export class ChatService {
    * user's switch is the standing instruction to carry the plan on. Any other parent reads the
    * report on the next turn someone takes, since resuming it would spend credits nobody asked for.
    */
-  private async settleSpawnedTurn(sessionId: string, localOnly: boolean): Promise<void> {
+  private async settleChildTurn(sessionId: string, localOnly: boolean): Promise<void> {
     const watch = this.spawnWatch.get(sessionId);
-    if (!watch) return;
+    if (!watch) return this.settleAttendedChildTurn(sessionId, localOnly);
     const parentId = watch.parentSessionId;
     this.spawnWatch.delete(sessionId);
     const settling = Symbol();
@@ -8944,7 +9104,129 @@ export class ChatService {
   }
 
   /**
-   * The half of settleSpawnedTurn a host that stopped never got to: the startup sweep
+   * A turn the user typed in an agent child ended: tell its parent as if the agent had settled.
+   *
+   * Reported only once the child is idle - nothing queued to run next, no decision or approval
+   * waiting - since a child mid-conversation with the user has not finished anything yet. The
+   * task is left as the user left it: unlike an autonomous run, a missing task result here is not
+   * the agent's failure to report.
+   */
+  private async settleAttendedChildTurn(sessionId: string, localOnly: boolean): Promise<void> {
+    const parentId = this.attendedChildTurns.get(sessionId);
+    if (!parentId) return;
+    this.attendedChildTurns.delete(sessionId);
+    const settling = Symbol();
+    this.agentsSettling.set(sessionId, { parentId, settling });
+    try {
+      const child = await this.deps.store.get(sessionId);
+      if (!child || !this.childIdle(child)) return;
+      this.emitSummary(summarizeSession(child));
+      await this.reportSettledAgent(parentId, child, localOnly, ATTENDED_CHILD_TURN_NOTE);
+    } finally {
+      if (this.agentsSettling.get(sessionId)?.settling === settling) this.agentsSettling.delete(sessionId);
+    }
+    await this.wakeParentUnlessWaiting(parentId);
+  }
+
+  /** True while a parent will hear how `sessionId`'s current turn ended (see settleChildTurn). */
+  private parentAwaitsTurnOf(sessionId: string): boolean {
+    return this.spawnWatch.has(sessionId) || this.attendedChildTurns.has(sessionId);
+  }
+
+  /** Mark a turn the user started by hand in an agent child, so its end is reported to the parent. */
+  private trackAttendedChildTurn(session: ChatSession, closedTask: boolean): void {
+    const parentSessionId = session.origin?.parentSessionId;
+    if (parentSessionId && isAgentSession(session) && !closedTask && !this.spawnWatch.has(session.id))
+      this.attendedChildTurns.set(session.id, parentSessionId);
+    else this.attendedChildTurns.delete(session.id);
+  }
+
+  private childIdle(child: ChatSession): boolean {
+    if (pendingDecisionOf(child.workerTask)) return false;
+    if (this.deps.activity?.runtimeStatusOf(child.id) === 'needs-action') return false;
+    return !this.hasTurnInFlight(child.id) && (this.deps.queue?.list(child.id).length ?? 0) === 0;
+  }
+
+  /**
+   * The user archived an agent child: tell its parent, with the child's last known state, and
+   * count it toward the parent's next wake. Without this a parent waiting on that child would
+   * never be woken, since an archived child ends no more turns.
+   *
+   * `lastState` is read by the caller before the archive cleared the child's live state. A child
+   * archived mid-turn still reports that turn when it ends (settleChildTurn), so it is not
+   * counted toward the wake here.
+   */
+  private async reportArchivedAgent(child: ChatSession, lastState: ArchivedChild['lastState']): Promise<void> {
+    const parentId = child.origin?.parentSessionId;
+    if (!parentId || !isAgentSession(child)) return;
+    const parent = await this.deps.store.get(parentId);
+    if (!parent || parent.archived) return;
+    // A queued "waiting" notice is stale now; the archived note below supersedes it.
+    if (this.waitNoticed.delete(child.id)) this.dropQueuedWaiting(parentId, child.id);
+    const withheld = isLocalModel(child.model) && !isLocalModel(parent.model);
+    const binding = withheld ? null : await this.pullRequestOfChild(child.id);
+    const branch = child.project?.workspace ? child.project.workspaceBranch : undefined;
+    const name = await this.sceneNameUnder(parentId, child.id);
+    const notice = archivedChildNotice({
+      id: child.id,
+      title: mentionTitle(child.title),
+      ...(name ? { name } : {}),
+      ...(branch && !withheld ? { branch } : {}),
+      ...(binding
+        ? {
+            pullRequest: {
+              url: binding.url,
+              ...(binding.lastState ? { state: binding.lastState } : {}),
+              ...(binding.role === 'reviewer' ? { reviewer: true } : {}),
+            },
+          }
+        : {}),
+      lastState,
+      withheld,
+    });
+    await this.deliverChildReport(parentId, { localOnly: false, childId: child.id, kind: 'archived', ...notice });
+    // A turn still in flight reports when it ends (settleChildTurn), and a report of its last turn
+    // still waiting to wake the parent says more than "archived" does. A child 'running' only
+    // background processes or a held queue has no such report coming, so it counts here.
+    const turnWillReport =
+      this.parentAwaitsTurnOf(child.id) && (this.hasTurnInFlight(child.id) || this.launching.has(child.id));
+    if (turnWillReport || this.agentWakes.hasPendingFor(parentId, child.id)) return;
+    await this.recordAgentSettled(parentId, {
+      sessionId: child.id,
+      title: wakeEntryTitle(child, withheld),
+      ...(name ? { name } : {}),
+      outcome: classifyChildOutcome(child),
+      lastReply: null,
+      archived: true,
+    });
+    await this.wakeParentUnlessWaiting(parentId);
+  }
+
+  private async pullRequestOfChild(sessionId: string): Promise<Pick<PrBinding, 'url' | 'lastState' | 'role'> | null> {
+    try {
+      return (await this.deps.pullRequestOf?.(sessionId)) ?? null;
+    } catch (error) {
+      this.deps.logger.warn(`CHAT: could not read the pull request of ${sessionId}: ${String(error)}`);
+      return null;
+    }
+  }
+
+  /**
+   * wakeParentForAgents, unless the parent is itself waiting on the user: their answer resumes its
+   * turn, whose end wakes it for this news then (see settleQueue). Used by the paths that report a
+   * child the user closed or drove by hand, which can land while the parent is parked on them.
+   * Spawned, recovered and own-turn wakes deliberately skip this gate: those report work the parent
+   * itself started agents for, so they wake it as before; only news the user caused waits for them.
+   */
+  private async wakeParentUnlessWaiting(parentId: string): Promise<void> {
+    if (this.deps.activity?.runtimeStatusOf(parentId) === 'needs-action') return;
+    const parent = await this.deps.store.get(parentId);
+    if (!parent || pendingDecisionOf(parent.workerTask)) return;
+    await this.wakeParentForAgents(parentId);
+  }
+
+  /**
+   * The half of settleChildTurn a host that stopped never got to: the startup sweep
    * (host/recovery/startupSweep) already blocked these tasks on disk, so this tells each parent,
    * and wakes an Orchestrate parent whose agents have now all settled.
    */
@@ -8971,11 +9253,17 @@ export class ChatService {
   }
 
   /** Tell the parent how a spawned session ended, and count it toward the parent's next wake. */
-  private async reportSettledAgent(parentId: string, child: ChatSession, localOnly: boolean): Promise<void> {
+  private async reportSettledAgent(
+    parentId: string,
+    child: ChatSession,
+    localOnly: boolean,
+    lead?: string
+  ): Promise<void> {
     const details = await childReportDetails(child);
     const replyBlock = childReplyBlock(child, details);
     const last = lastAssistantMessage(child);
     const reply = cutReply(last);
+    const name = await this.sceneNameUnder(parentId, child.id);
     await this.deliverChildReport(parentId, {
       localOnly,
       childId: child.id,
@@ -8987,19 +9275,24 @@ export class ChatService {
         ...(reply ? { reply: reply.text, ...(reply.dropped > 0 ? { replyTruncated: true } : {}) } : {}),
       },
       content:
-        describeChildOutcome(child) +
+        (lead ? `${lead}\n` : '') +
+        describeChildOutcome(child, name) +
         (replyBlock ? `\n${replyBlock}` : '') +
         (child.workerTask
           ? `\nTask report (untrusted evidence; assess before accepting): ${JSON.stringify(child.workerTask)}`
           : ''),
       display: childOutcomeDisplay(child),
     });
+    const parent = localOnly ? await this.deps.store.get(parentId) : null;
+    const withheld = localOnly && !!parent && !isLocalModel(parent.model);
     await this.recordAgentSettled(parentId, {
       sessionId: child.id,
-      title: child.title,
+      title: wakeEntryTitle(child, withheld),
+      ...(name ? { name } : {}),
       outcome: classifyChildOutcome(child),
       // A device-local child's words never reach a hosted parent; see flushChildReports.
       lastReply: localOnly || !last ? null : lastReplySnippet(last.content),
+      ...(child.archived ? { archived: true as const } : {}),
     });
   }
 
@@ -9038,6 +9331,11 @@ export class ChatService {
     } finally {
       this.agentWakes.finish(parentId, started, claim.agents);
     }
+  }
+
+  /** The stage's name for one of `parentId`'s agents; see sceneNamesOf. */
+  private async sceneNameUnder(parentId: string, childId: string): Promise<string | undefined> {
+    return sceneNamesOf(await this.deps.store.list(), parentId).get(childId);
   }
 
   /** Into the ledger only for an Orchestrate parent: no other parent is ever woken, so none collects a batch. */
@@ -9082,7 +9380,10 @@ export class ChatService {
     return false;
   }
 
-  /** Whether any agent this parent started is still working, waiting on approval or has input waiting. */
+  /**
+   * Whether any agent this parent started is still working, waiting on approval or has input waiting.
+   * An archived agent's held queue runs nothing until it is restored, so only its in-flight turn counts.
+   */
   private async agentStillRunning(parentId: string): Promise<boolean> {
     if (this.agentRunningNow(parentId)) return true;
     const sessions = await this.deps.store.list();
@@ -9090,7 +9391,7 @@ export class ChatService {
       entry =>
         entry.origin?.parentSessionId === parentId &&
         isAgentSession(entry) &&
-        (this.hasTurnInFlight(entry.id) || (this.deps.queue?.list(entry.id).length ?? 0) > 0)
+        (this.hasTurnInFlight(entry.id) || (!entry.archived && (this.deps.queue?.list(entry.id).length ?? 0) > 0))
     );
   }
 
@@ -9107,8 +9408,10 @@ export class ChatService {
   private async deliverChildReport(parentSessionId: string, report: ChildReport): Promise<void> {
     // A newer report from the same child supersedes one still queued, so a child that ends
     // several turns while its parent is busy lands once, with its latest state.
+    // An archived note only adds to a queued report, whose reply and task result it does not carry.
     const queued = (this.childReports.get(parentSessionId) ?? []).filter(
-      entry => !report.childId || entry.childId !== report.childId
+      entry =>
+        !report.childId || entry.kind === 'archived' || report.kind === 'archived' || entry.childId !== report.childId
     );
     queued.push(report);
     this.childReports.set(parentSessionId, queued);
@@ -9155,9 +9458,11 @@ export class ChatService {
     const what = waitingReasonText(reason);
     // A device-local child's title is its model's words too; a hosted parent gets neither.
     const withheld = isLocalModel(child.model) && !isLocalModel(parent.model);
+    const sceneName = await this.sceneNameUnder(parentId, childId);
+    const prefix = sceneName ? `${sceneName} - ` : '';
     const named = withheld
-      ? `A device-local session you started (${childId})`
-      : `The session you started, ${JSON.stringify(mentionTitle(child.title))} (${childId}),`;
+      ? `A device-local session you started (${prefix}${childId})`
+      : `The session you started, ${prefix}${JSON.stringify(mentionTitle(child.title))} (${childId}),`;
     const call = reason === 'approval' ? this.parkedCallOf(childId, child.messages) : undefined;
     const summary = call && !withheld ? approvalSummary(call) : undefined;
     await this.deliverChildReport(parentId, {
@@ -9415,7 +9720,7 @@ export class ChatService {
     if (!gate) return { input: call.input };
 
     const askedByRule = verdict.decision === 'ask' ? `Asked because of the rule ${describeRule(verdict.rule)}.` : null;
-    if (!gatedPrompt && !askedByRule) return { input: call.input };
+    if ((!gatedPrompt || gatedPrompt.catalogSkillRead) && !askedByRule) return { input: call.input };
     let prompt: ApprovalPrompt = gatedPrompt ?? {
       detail: `${call.name} ${JSON.stringify(call.input)}`,
       key: `rule-ask\x00${call.name}\x00${JSON.stringify(call.input)}`,
@@ -9516,7 +9821,7 @@ export class ChatService {
     if (parts && parts.uncovered.length === 0 && parts.directories.length === 0) {
       return {
         input: applyOption(call.input, runnable[0]),
-        approval: approvalRecord('allowed', parts.decidedBy),
+        approval: { ...approvalRecord('allowed', parts.decidedBy), coveredParts: parts.coveredParts },
         mode,
         patterns,
         reasonCodes,
@@ -9559,7 +9864,6 @@ export class ChatService {
         // Counted before the await so parallel calls of one reply cannot all pass the cap together.
         this.judgeBreaker.recordAllow(sessionId, epoch);
         judge = await this.judgeCall(sessionId, call, context, prompt, signal);
-        // The same rules the card's "Always allow" would save, so "Ask next time" can save them as ask rules.
         const decidedBy = judge
           ? judgeDecider(judge, this.deps.permissions ? everySessionRules(asked.subject, asked.prompt) : [])
           : null;
@@ -10315,14 +10619,18 @@ export class ChatService {
     try {
       const session = await this.deps.store.get(sessionId);
       if (!session) return undefined;
-      const epoch = latestUserMessageId(session);
-      if (epoch === null) return undefined;
+      const turn = latestUserMessageId(session);
+      if (turn === null) return undefined;
+      // A spawned chat is judged against what the user typed in its root chat, so a new message
+      // there also starts a fresh set of cached allows. A local root's text never goes to a hosted
+      // judge: the child is then judged on its own messages, as a top-level chat is.
+      const found = await findRootChat(session, parentId => this.deps.store.get(parentId));
+      const root = found && isLocalModel(found.model) && !isLocalModel(session.model) ? null : found;
+      const epoch = root ? `${turn}\x00${latestUserMessageId(root) ?? ''}` : turn;
       const key = JudgeCache.key(call, context.workingDirectory ?? null);
       const cached = this.judgeCache.get(sessionId, epoch, key);
       if (cached) return cached;
-      const model = isLocalModel(session.model)
-        ? null
-        : pickJudgeModel(this.deps.models?.cached() ?? (await this.listModels()).models);
+      const model = isLocalModel(session.model) ? null : await this.judgeModel();
       let attributed: AuxiliaryRun | undefined;
       try {
         attributed = model ? await this.auxiliaryRun(session, model, 'approval') : undefined;
@@ -10333,7 +10641,7 @@ export class ChatService {
       const api = this.deps.getApiClient();
       const record = await runJudge({
         model,
-        input: buildJudgeInput(session.messages, call, context, prompt.reasonCodes),
+        input: buildJudgeInput(session.messages, call, context, prompt.reasonCodes, root),
         signal,
         complete: async (request, judgeSignal) => {
           let reply = '';
@@ -10407,6 +10715,13 @@ export class ChatService {
         attributed && !attributed.budgeted ? this.forgetServerRun(attributed.session, attributed.run.runId) : undefined,
       { budgeted: attributed?.budgeted }
     );
+  }
+
+  /** The model the deployment's ApprovalJudgeModel setting resolves to here, or null when none is usable. */
+  private async judgeModel(): Promise<string | null> {
+    const api = this.deps.getApiClient();
+    const chosen = api ? (await this.resolveServerConfig(api)).approvalJudgeModel : undefined;
+    return pickJudgeModel(this.deps.models?.cached() ?? (await this.listModels()).models, chosen);
   }
 
   /**
@@ -10594,7 +10909,7 @@ export class ChatService {
    * Hosted deploys route the same-origin completions path to the ChatCompletion service, but a
    * self-host stack has no CDN doing that and advertises the service's own origin as
    * `sseCompletionsUrl` instead. A failed lookup is non-fatal - the same-origin path is the right
-   * guess for deploys that omit the field.
+   * guess for deploys that omit the field. Only a successful lookup is cached.
    */
   private async resolveServerConfig(api: AuthenticatedApiClient): Promise<ResolvedServerConfig> {
     const environmentUrl = this.deps.getEnvironmentUrl();
@@ -10604,12 +10919,16 @@ export class ChatService {
     try {
       const served = await api.get<ServerTransportConfig>('/api/settings/serverConfig');
       if (served?.sseCompletionsUrl) config.endpoint = served.sseCompletionsUrl;
+      if (typeof served?.approvalJudgeModel === 'string') config.approvalJudgeModel = served.approvalJudgeModel;
     } catch (err) {
       this.deps.logger.debug(
         `CHAT: serverConfig lookup failed, using ${DEFAULT_COMPLETIONS_PATH}: ${
           err instanceof Error ? err.message : 'unknown'
         }`
       );
+      // Uncached so the next call retries. '' names no judge model, so the judge asks instead of
+      // falling back to auto while the admin's choice is unknown.
+      return { ...config, approvalJudgeModel: '' };
     }
 
     this.serverConfigCache = { environmentUrl, config };
@@ -11114,6 +11433,11 @@ const SCREEN_GUIDANCE: readonly string[] = [
   'see. To check a desktop app - an Electron dev build you started with bash_background, say -',
   'wait for its window to open, then capture it by title instead of guessing how it looks. A',
   'whole-screen capture asks the user first. For web pages use the browser tools.',
+  'To use an Electron app rather than only look at it, start it with app_launch instead of',
+  'bash_background (in a session with a folder), then app_snapshot and click and type by ref with',
+  'app_click and app_type, and check the result with app_screenshot. Drive the flow yourself instead',
+  'of asking the user to click through it. Only apps started that way can be driven; the user fills',
+  "password and one-time-code fields and decides the app's own permission prompts.",
 ];
 
 const SIMULATOR_GUIDANCE: readonly string[] = [
@@ -11317,6 +11641,7 @@ const ORCHESTRATOR_GUIDANCE: readonly string[] = [
   "repository, so one agent's pop can take another's changes. Set work aside with a commit.",
   `At most ${MAX_CONCURRENT_SPAWNED} agents run at once; plan within that, and if a start is refused for`,
   'the limit, wait for one to finish before starting another.',
+  'Agents also go by the scene name the user sees (e.g. "Halvard"), usable as a session id.',
   'Track them with session_list and session_read if you need to. Once every agent you started',
   'has stopped running, the app wakes this conversation with how each one ended, so end your',
   'turn after starting them rather than polling or sleeping. When woken, review their results',
@@ -11524,8 +11849,11 @@ type ChildReport = {
   localOnly?: boolean;
   /** The reporting child, so a newer report from it replaces an older one still queued. */
   childId?: string;
-  /** 'waiting' for a child blocked on the user; dropped from the queue once it moves on. */
-  kind?: 'waiting';
+  /**
+   * 'waiting' for a child blocked on the user, dropped from the queue once it moves on;
+   * 'archived' for one the user archived, which never supersedes a report still queued.
+   */
+  kind?: 'waiting' | 'archived';
   content: string;
   display: string;
   /** The thread card's data; becomes ChatMessage.childReport unless the report is withheld. */
@@ -11533,6 +11861,15 @@ type ChildReport = {
   /** Set on a 'waiting' notice; becomes ChatMessage.childWaiting. */
   waiting?: ChatChildWaiting;
 };
+
+/** A child's title in its parent's wake entry; a device-local child's title stays off a hosted parent. */
+function wakeEntryTitle(child: Pick<ChatSession, 'title'>, withheld: boolean): string {
+  return withheld ? 'a device-local session' : child.title;
+}
+
+/** Heads the report of a child turn the user typed, so the parent does not take it for its own agent's run. */
+const ATTENDED_CHILD_TURN_NOTE =
+  '[App notice: the user took this turn in that conversation themselves, not at your request.]';
 
 /**
  * The header of what a finished spawned session tells its parent.
@@ -11550,9 +11887,10 @@ function waitingReasonText(reason: 'approval' | 'decision' | 'message' | undefin
   return 'their input';
 }
 
-function describeChildOutcome(child: ChatSession): string {
+function describeChildOutcome(child: ChatSession, name?: string): string {
   const last = [...child.messages].reverse().find(message => message.role === 'assistant');
-  const header = `The session you started, "${child.title}" (${child.id}), has finished.`;
+  const who = `The session you started, ${name ? `${name} - ` : ''}"${child.title}" (${child.id})`;
+  const header = `${who}, has finished.`;
   const read = `Its last reply is quoted below; use session_read (${child.id}) only if you need more than that.`;
 
   switch (classifyChildOutcome(child)) {
@@ -11561,7 +11899,7 @@ function describeChildOutcome(child: ChatSession): string {
     case 'failed':
       return `${header}\nIt failed: ${last?.error ?? 'no reason was given'}`;
     case 'turn-budget':
-      return `The session you started, "${child.title}" (${child.id}), paused at its turn budget before finishing, so its work is incomplete. Its last step is in its transcript; send it a message if it should carry on.\n${read}`;
+      return `${who}, paused at its turn budget before finishing, so its work is incomplete. Its last step is in its transcript; send it a message if it should carry on.\n${read}`;
     case 'context-limit':
       return `${header} It filled the model context and stopped, so its work may be incomplete.\n${read}`;
     case 'max-tokens':
@@ -11868,6 +12206,8 @@ interface PartDecision {
   directories: string[];
   /** What covered the call, once nothing is left uncovered. */
   decidedBy: ChatApprovalDecidedBy;
+  /** Which parts each kind of cover settled, by index into the prompt's parts; see ChatToolApproval.coveredParts. */
+  coveredParts: NonNullable<ChatToolApproval['coveredParts']>;
 }
 
 /** The folders outside the shared ones a mode asks about: 'auto' only the ones the command may write in. */
@@ -11883,7 +12223,8 @@ function modeCovers(mode: ChatApprovalMode, part: ApprovalPart): boolean {
 
 /**
  * Each part of a `byPart` shell prompt, decided on its own: by an allow rule, an "Allow in this chat" given here
- * or in a session that spawned this one, or the mode. Null for any other prompt, which is decided whole.
+ * or in a session that spawned this one, or the mode. A `byPartWithRules` prompt the same, except that a part
+ * marked `needsRule` is covered by an allow rule alone. Null for any other prompt, which is decided whole.
  */
 function decideParts(
   prompt: ApprovalPrompt,
@@ -11896,17 +12237,32 @@ function decideParts(
   withoutModeCover = false
 ): PartDecision | null {
   const always = prompt.always;
-  if (!prompt.byPart || !always || always.commands.length === 0 || always.ungranted?.length) return null;
+  if (
+    !(prompt.byPart || prompt.byPartWithRules) ||
+    !always ||
+    always.commands.length === 0 ||
+    always.ungranted?.length
+  ) {
+    return null;
+  }
+  // Null when any part is one the rule set never covers (unreadable, a protected path): see shellParts.
   const byRule = rules?.size ? rules.shellParts(subject) : null;
   const allowed = gate.allowedPatterns(sessionId, always.namespace);
   let rule: CompiledRule | null = null;
   let allowance = false;
   const uncovered: ApprovalPart[] = [];
+  const coveredParts: PartDecision['coveredParts'] = { rule: [], chat: [], mode: [] };
   always.commands.forEach((part, index) => {
     const covering = byRule?.[index] ?? null;
-    if (covering) rule ??= covering;
-    else if (partAllowed(allowed, part)) allowance = true;
-    else if (withoutModeCover || !modeCovers(mode, part)) uncovered.push(part);
+    if (covering) {
+      rule ??= covering;
+      coveredParts.rule.push(index);
+    } else if (part.needsRule) uncovered.push(part);
+    else if (partAllowed(allowed, part)) {
+      allowance = true;
+      coveredParts.chat.push(index);
+    } else if (withoutModeCover || !modeCovers(mode, part)) uncovered.push(part);
+    else coveredParts.mode.push(index);
   });
   // A Read or Edit rule clears a folder only for a call that rules allow whole, as PermissionRuleSet.allowing does.
   const allByRule = always.commands.every((_, index) => byRule?.[index]);
@@ -11918,7 +12274,7 @@ function decideParts(
     : rule
       ? ruleDecider(rule)
       : { kind: 'mode', mode };
-  return { uncovered, directories, decidedBy };
+  return { uncovered, directories, decidedBy, coveredParts };
 }
 
 interface AskedCard {
