@@ -770,6 +770,7 @@
   },
   "file_browser": {
     "my_files": "My Files",
+    "file_actions_menu": "Actions for {{name}}",
     "shared_with_me": "Shared with Me",
     "total_files": "Total Knowledge Items",
     "search_placeholder": "Search by name or tag...",
