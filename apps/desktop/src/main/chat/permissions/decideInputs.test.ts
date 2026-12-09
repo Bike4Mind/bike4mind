@@ -330,7 +330,8 @@ describe('partsFromEffects', () => {
     expect(shown(partsFromEffects(plain, NO_FACTS, 'tool'))).toEqual(['call write']);
   });
 
-  // Each tool site that sets a flag today, and the effect it now reports beside it (step 1 of the migration).
+  // Hand-built prompts in the shape each flag-setting tool site returns, with the effect it reports beside the
+  // flag; no tool runs here (shellTools.effects.test.ts, toolEffects.test.ts and appTools.test.ts run real ones).
   it.each([
     [
       'an MCP remote delete',
@@ -370,8 +371,11 @@ describe('partsFromEffects', () => {
       { reasonCodes: ['sandbox-escape', 'unreadable'], askInAuto: true, askInFull: true },
       ['escape', 'unverifiable'],
     ],
-  ] as const)('reports what the flags read back to for %s', (_, flags, effects) => {
-    const parts = bothWays({ detail: 'd', key: 'k', ...flags } as ApprovalPrompt, { call: effects });
-    expect(parts.at(-1)?.effects).toEqual(['write', ...effects]);
-  });
+  ] as const)(
+    'builds the same parts from a hand-built prompt for %s, from the effect or from the flags',
+    (_, flags, effects) => {
+      const parts = bothWays({ detail: 'd', key: 'k', ...flags } as ApprovalPrompt, { call: effects });
+      expect(parts.at(-1)?.effects).toEqual(['write', ...effects]);
+    }
+  );
 });
