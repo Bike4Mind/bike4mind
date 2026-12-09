@@ -1192,9 +1192,10 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
     : '';
   // OPEN-public shares emit full server-rendered meta + a noscript body + a link to
   // the raw plain-text variant so unfurlers, LLM URL fetchers, and non-JS crawlers see
-  // more than the JS shell. Gated shares (access gate OR non-public) deliberately do
-  // not - the pre-auth shells carry no artifact data, and even post-auth renders skip
-  // the SEO surface so a gate regression can never leak meta to crawlers.
+  // more than the JS shell. Passphrase- and domain-gated pages deliberately get no meta -
+  // the pre-auth shells carry no artifact data, and even post-auth renders skip the SEO
+  // surface so a gate regression can never leak meta to crawlers. An ungated share-token
+  // link gets only the author-chosen card (no body text, no canonical or og:url).
   //
   // Intentionally keyed on isOpenPublic and NOT on `discoverable`: unfurling and search
   // indexing are different things. Pasting a link into Slack should still produce a
