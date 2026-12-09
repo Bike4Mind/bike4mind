@@ -327,6 +327,24 @@ describe('releaseAppBundle', () => {
     expect(a.storage.objects.has(ownerFileKey(ALICE, bundle.generation, bundle.content.files[0]!.hash))).toBe(true);
   });
 
+  it('keeps the files of a leftover releasing record that a pin hands back to ready after the lookup', async () => {
+    const a = adapters();
+    const bundle = await buildAppBundle(first, html, a);
+    const store = a.db.installedAppBundles;
+    await store.claim(first, bundle.generation);
+    const findBySource = store.findBySource;
+    store.findBySource = async source => {
+      const found = await findBySource(source);
+      await pin(a, bundle.hash);
+      await store.unclaim(first, bundle.generation);
+      return found;
+    };
+    await releaseAppBundle(first, a);
+
+    expect(await findBySource(first)).toEqual({ ...bundle, state: 'ready' });
+    expect(a.storage.objects.has(ownerFileKey(ALICE, bundle.generation, bundle.content.files[0]!.hash))).toBe(true);
+  });
+
   it('deletes the claimed generation when a build replaced the record while it held the claim', async () => {
     const a = adapters();
     const claimed = await buildAppBundle(first, html, a);

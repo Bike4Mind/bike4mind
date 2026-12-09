@@ -291,7 +291,8 @@ export type ReleaseAppBundleAdapters = InstalledAppBundleAdapters & {
  * the record it built is still ready in the same generation (install.ts). So either this pin check
  * sees the new install and hands the record back, or the install's re-validation sees the claim and
  * builds a fresh generation, whose file keys this release never touches. Files are only deleted
- * under a claim, and only within the claimed generation's prefix.
+ * under a claim, taken here or inherited by re-claiming a leftover releasing record, and only within
+ * the claimed generation's prefix.
  */
 export async function releaseAppBundle(source: AppBundleSource, adapters: ReleaseAppBundleAdapters): Promise<void> {
   const store = adapters.db.installedAppBundles;
@@ -299,12 +300,11 @@ export async function releaseAppBundle(source: AppBundleSource, adapters: Releas
   if (await pinned()) return;
   const record = await store.findBySource(source);
   if (!record) return;
-  // A record still claimed here means an earlier release failed after claiming it; finish that one.
-  if (record.state === 'ready') {
-    if (!(await store.claim(source, record.generation))) return;
-    // A false unclaim means a build replaced the claimed record; its generation is then unreferenced.
-    if ((await pinned()) && (await store.unclaim(source, record.generation))) return;
-  }
+  // A leftover claim means an earlier release failed; take it over by re-claiming, never delete under it.
+  if (record.state === 'releasing' && !(await store.unclaim(source, record.generation))) return;
+  if (!(await store.claim(source, record.generation))) return;
+  // A false unclaim means a build replaced the claimed record; its generation is then unreferenced.
+  if ((await pinned()) && (await store.unclaim(source, record.generation))) return;
   await adapters.storage.deletePrefix(generationFilesPrefix(source.ownerId, record.generation));
   await store.deleteClaimed(source, record.generation);
 }
