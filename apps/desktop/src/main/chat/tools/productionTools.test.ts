@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { DIRECTOR_TOOLS, type StudioShot } from '@bike4mind/common';
+import { DIRECTOR_TOOLS, type ProductionAction, type StudioShot } from '@bike4mind/common';
 import {
   PRODUCTION_TOOLS,
   actionRunId,
@@ -39,7 +39,9 @@ function harness(initial: ProductionComposition, actions: Array<'done' | 'pendin
       current = { ...current, ...patch } as ProductionComposition;
       return current;
     }),
-    runAction: vi.fn(async () => ({ status: queue.shift() ?? ('done' as const) })),
+    runAction: vi.fn(async (_id: string, _request: { action: ProductionAction; runId: string }) => ({
+      status: queue.shift() ?? ('done' as const),
+    })),
   };
   const production: ProductionToolContext = { compositionId: ID, client, waitMs: 0, pollMs: 0 };
   const context = {
@@ -152,6 +154,30 @@ describe('production tools', () => {
       'change_music',
     ]);
     expect(result.added).toEqual({ voiceover: true, music: true });
+  });
+
+  it('starts a new music job for a replace after an earlier one finished', async () => {
+    const runIdFor = async (musicFileId: string) => {
+      const timeline = {
+        durationMs: 4000,
+        outputs: [],
+        tracks: [
+          {
+            id: 'director-music',
+            kind: 'music',
+            enabled: true,
+            clips: [{ id: 'music-bed', fileId: musicFileId, startMs: 0, durationMs: 4000 }],
+          },
+        ],
+      };
+      const { client, context } = harness(composition({ shots: [shot()], timeline } as never));
+      await productionAddAudioTool.run(
+        { compositionId: ID, voiceover: false, music: { prompt: 'synth' }, replace: ['music'] },
+        context
+      );
+      return client.runAction.mock.calls[0]?.[1].runId;
+    };
+    expect(await runIdFor(TAKE)).not.toBe(await runIdFor(CLIP));
   });
 
   it('lays out the cut from each shot picture with captions', async () => {

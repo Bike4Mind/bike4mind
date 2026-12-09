@@ -581,7 +581,12 @@ export const productionGenerateShotTool: ToolDefinition = {
         const outcome = await runToDone(
           production,
           action,
-          actionRunId(sessionId, compositionId, action, `${shot.prompt ?? ''}:${shot.chosenFileId ?? ''}`),
+          actionRunId(
+            sessionId,
+            compositionId,
+            action,
+            `${shot.prompt ?? ''}:${shot.chosenFileId ?? ''}:${shot.fileIds.join(',')}`
+          ),
           context.signal,
           deadline
         );
@@ -609,7 +614,7 @@ export const productionGenerateShotTool: ToolDefinition = {
           const outcome = await runToDone(
             production,
             action,
-            actionRunId(sessionId, compositionId, action, `${shot.chosenFileId ?? ''}:${plan.reanimate}`),
+            actionRunId(sessionId, compositionId, action, `${shot.chosenFileId ?? ''}:${shot.clipFileId ?? ''}`),
             context.signal,
             deadline
           );
@@ -645,6 +650,7 @@ export const productionGenerateShotTool: ToolDefinition = {
 
 const AUDIO_PARTS = ['music', 'voiceover', 'soundEffects'] as const;
 type AudioPart = (typeof AUDIO_PARTS)[number];
+const AUDIO_TRACK = { music: 'music', voiceover: 'voice', soundEffects: 'sfx' } as const;
 
 interface AudioPlan {
   composition: ProductionComposition;
@@ -753,10 +759,14 @@ export const productionAddAudioTool: ToolDefinition = {
       const lines = plan.composition.shots.map(shot => shot.voiceLine ?? '').join('|');
       for (const { part, action } of plan.parts) {
         context.report?.progress(`Making the ${part}...`);
+        // The lane's current clips are in the key, so a replace after a finished one starts a new job.
+        const laid = directorClips(plan.composition.timeline, AUDIO_TRACK[part])
+          .map(clip => ('fileId' in clip ? clip.fileId : clip.id))
+          .join(',');
         const outcome = await runToDone(
           production,
           action,
-          actionRunId(context.sessionId ?? '', production.compositionId, action, lines),
+          actionRunId(context.sessionId ?? '', production.compositionId, action, `${lines}:${laid}`),
           context.signal,
           deadline
         );
