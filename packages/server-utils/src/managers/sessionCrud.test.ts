@@ -108,6 +108,7 @@ vi.mock('@bike4mind/common', async importOriginal => {
   const actual = await importOriginal<typeof import('@bike4mind/common')>();
   return {
     isSessionPinnableAttachment: actual.isSessionPinnableAttachment,
+    isTemporarySession: actual.isTemporarySession,
     AdminRoleIdSchema: actual.AdminRoleIdSchema,
     sortAdminPermissions: actual.sortAdminPermissions,
     hasAdminPermission: actual.hasAdminPermission,

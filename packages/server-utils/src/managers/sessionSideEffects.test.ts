@@ -22,6 +22,7 @@ vi.mock('@bike4mind/database/models/content/ActivityModel', () => ({ activityRep
 
 vi.mock('@bike4mind/common', () => ({
   SessionEvents: { CREATE_SESSION: 'session.create' },
+  isTemporarySession: (s: { retentionMode?: string } | null | undefined) => s?.retentionMode === 'temporary',
   ProjectEvents: { ADD_SESSION: 'project.addSession' },
   // Faithful stub of the real helper: shallow copy minus server-owned fields.
   redactSessionForClient: (s: Record<string, unknown> | null | undefined) => {
