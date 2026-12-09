@@ -59,11 +59,12 @@ describe('TemporaryChatMarker', () => {
     const wrapperStart = source.indexOf("xs: project ? 'block' : 'none'");
     const sessionTop = source.indexOf('<SessionTop ', wrapperStart);
     const wrapperEnd = source.indexOf('</Box>', sessionTop);
-    const markers = source.match(/<TemporaryChatMarker\b/g) ?? [];
+    // One each for the main, floating and docked chat layouts.
+    const markers = [...source.matchAll(/<TemporaryChatMarker\b/g)].map(m => m.index ?? -1);
 
     expect(wrapperStart).toBeGreaterThan(-1);
     expect(sessionTop).toBeGreaterThan(wrapperStart);
-    expect(markers).toHaveLength(1);
-    expect(source.indexOf('<TemporaryChatMarker')).toBeGreaterThan(wrapperEnd);
+    expect(markers).toHaveLength(3);
+    for (const at of markers) expect(at < wrapperStart || at > wrapperEnd).toBe(true);
   });
 });
