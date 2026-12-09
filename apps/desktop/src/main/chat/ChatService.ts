@@ -5170,12 +5170,13 @@ export class ChatService {
     const localWindow = isLocalModel(session.model) ? window : undefined;
     // The latest turns go across verbatim and the user's own words are carried by the app, so the
     // summary is the only part a model writes - see compaction.verbatimTailLength.
-    const keep = verbatimTailLength(session.messages, effectiveContextLimit(window));
+    const limit = effectiveContextLimit(window);
+    const keep = verbatimTailLength(session.messages, limit);
     const summarised = history.slice(0, history.length - keep);
     const previous = history[0]?.boundary?.kind === 'compact' ? history[0].boundary.userMessages : undefined;
     const carried: Pick<ChatContextBoundary, 'keptFrom' | 'userMessages'> = {
       ...(keep > 0 ? { keptFrom: session.messages[session.messages.length - keep]!.id } : {}),
-      userMessages: carriedUserMessages(previous, summarised),
+      userMessages: carriedUserMessages(previous, summarised, limit),
     };
     let transcript = renderForSummary(
       summarised,

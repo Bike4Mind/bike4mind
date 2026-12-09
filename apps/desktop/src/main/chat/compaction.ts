@@ -192,8 +192,15 @@ export function verbatimTailLength(messages: readonly ChatMessage[], contextLimi
 /** Per message, so one pasted log cannot take the whole budget below. */
 const USER_MESSAGE_CHARS = 8_000;
 
-/** All of the user's words a marker carries: about 12k tokens of the 400k cap. */
+/** All of the user's words a marker carries, at most: about 12k tokens of the 400k cap. */
 const USER_MESSAGES_CHARS = 48_000;
+
+/**
+ * And at most this share of the context limit, so a small local window is not filled by them:
+ * they are carried into every later compaction, so a fixed size would set a floor the
+ * conversation could never compact below.
+ */
+const USER_MESSAGES_SHARE = 0.1;
 
 /** How many of the earliest messages survive trimming: the opening brief and what followed it. */
 const USER_MESSAGES_HEAD = 2;
@@ -203,12 +210,14 @@ const USER_MESSAGES_HEAD = 2;
  * what the user typed in the stretch being summarised. A skill run is carried as the command
  * the user typed rather than its expanded body, which is a file the model can read again.
  *
- * Over budget, the earliest few and the newest are kept and the middle is dropped, saying so:
- * the brief sets the rules and the latest messages are the ones in force.
+ * Over budget (USER_MESSAGES_CHARS, and USER_MESSAGES_SHARE of `contextLimit` in estimated
+ * tokens), the earliest few and the newest are kept and the middle is dropped, saying so: the
+ * brief sets the rules and the latest messages are the ones in force.
  */
 export function carriedUserMessages(
   previous: readonly string[] | undefined,
-  summarised: readonly ChatMessage[]
+  summarised: readonly ChatMessage[],
+  contextLimit: number
 ): string[] {
   const typed = summarised.filter(isTypedByUser).map(message => {
     const text = message.skill
@@ -218,16 +227,23 @@ export function carriedUserMessages(
   });
   const all = [...(previous ?? []), ...typed].filter(text => text.length > 0);
 
-  const size = (list: readonly string[]) => list.reduce((sum, text) => sum + text.length, 0);
-  if (size(all) <= USER_MESSAGES_CHARS) return all;
-  const head = all.slice(0, USER_MESSAGES_HEAD);
+  const tokenBudget = Math.floor(contextLimit * USER_MESSAGES_SHARE);
+  let chars = 0;
+  let tokens = 0;
+  const take = (text: string): boolean => {
+    const cost = estimateTextTokens(text);
+    if (chars + text.length > USER_MESSAGES_CHARS || tokens + cost > tokenBudget) return false;
+    chars += text.length;
+    tokens += cost;
+    return true;
+  };
+  if (all.every(take)) return all;
+
+  chars = 0;
+  tokens = 0;
+  const head = all.slice(0, USER_MESSAGES_HEAD).filter(take);
   const tail: string[] = [];
-  let used = size(head);
-  for (let index = all.length - 1; index >= USER_MESSAGES_HEAD; index--) {
-    if (used + all[index]!.length > USER_MESSAGES_CHARS) break;
-    tail.unshift(all[index]!);
-    used += all[index]!.length;
-  }
+  for (let index = all.length - 1; index >= USER_MESSAGES_HEAD && take(all[index]!); index--) tail.unshift(all[index]!);
   const dropped = all.length - head.length - tail.length;
   return [...head, `[${dropped} earlier message${dropped === 1 ? '' : 's'} omitted for length]`, ...tail];
 }

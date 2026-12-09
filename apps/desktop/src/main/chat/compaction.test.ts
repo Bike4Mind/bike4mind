@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatMessage } from '@shared/chat';
 import { carriedUserMessages, frameUserMessages, renderForSummary, verbatimTailLength } from './compaction';
+import { estimateTextTokens } from '@shared/contextLimit';
 
 const message = (id: string, content: string): ChatMessage => ({ id, role: 'user', content, createdAt: '' });
 
@@ -75,7 +76,7 @@ describe('carriedUserMessages', () => {
       },
       { ...message('s', 'the expanded skill body'), skill: { name: 'review', args: '#12', source: 'global' } },
     ];
-    expect(carriedUserMessages(['the original brief'], summarised)).toEqual([
+    expect(carriedUserMessages(['the original brief'], summarised, 400_000)).toEqual([
       'the original brief',
       'address every finding, blockers included',
       '/review #12',
@@ -84,7 +85,7 @@ describe('carriedUserMessages', () => {
 
   it('keeps the earliest and the newest when over budget, saying what was dropped', () => {
     const many = Array.from({ length: 20 }, (_, index) => message(`u${index}`, `${index}:${'z'.repeat(5000)}`));
-    const carried = carriedUserMessages(undefined, many);
+    const carried = carriedUserMessages(undefined, many, 400_000);
     expect(carried[0]!.startsWith('0:')).toBe(true);
     expect(carried[1]!.startsWith('1:')).toBe(true);
     expect(carried[2]).toMatch(/^\[\d+ earlier messages omitted for length\]$/);
@@ -92,8 +93,24 @@ describe('carriedUserMessages', () => {
     expect(carried.join('').length).toBeLessThan(50_000);
   });
 
+  it('stays within a tenth of a small window, keeping the newest', () => {
+    const many = Array.from({ length: 12 }, (_, index) => message(`u${index}`, `${index}:${'w'.repeat(2000)}`));
+    const carried = carriedUserMessages(undefined, many, 16_384);
+    const tokens = carried.reduce((sum, text) => sum + estimateTextTokens(text), 0);
+    expect(tokens).toBeLessThanOrEqual(1_700);
+    expect(carried.at(-1)!.startsWith('11:')).toBe(true);
+    expect(carried.some(text => /omitted for length/.test(text))).toBe(true);
+  });
+
+  it('measures dense scripts by tokens, not characters', () => {
+    const cjk = Array.from({ length: 4 }, (_, index) => message(`c${index}`, `${index}:${'\u6f22'.repeat(3000)}`));
+    const carried = carriedUserMessages(undefined, cjk, 32_768);
+    const tokens = carried.reduce((sum, text) => sum + estimateTextTokens(text), 0);
+    expect(tokens).toBeLessThanOrEqual(3_277);
+  });
+
   it('truncates one oversized message rather than letting it take the budget', () => {
-    const [only] = carriedUserMessages(undefined, [message('u', 'p'.repeat(20_000))]);
+    const [only] = carriedUserMessages(undefined, [message('u', 'p'.repeat(20_000))], 400_000);
     expect(only!.length).toBeLessThan(8_100);
     expect(only).toContain('[... truncated ...]');
   });
