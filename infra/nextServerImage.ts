@@ -78,8 +78,9 @@ function imageRepository() {
     }),
   });
   // Lambda pulls the image with its own service principal; granting it here means Lambda never has to
-  // rewrite the repository policy itself on CreateFunction.
-  new aws.ecr.RepositoryPolicy('FrontendServerImagePull', {
+  // rewrite the repository policy itself on CreateFunction. Scoped by account: the function's name is
+  // autonamed, so an ARN condition could only be a function wildcard.
+  const pullPolicy = new aws.ecr.RepositoryPolicy('FrontendServerImagePull', {
     repository: repository.name,
     policy: $jsonStringify({
       Version: '2012-10-17',
@@ -89,16 +90,12 @@ function imageRepository() {
           Effect: 'Allow',
           Principal: { Service: 'lambda.amazonaws.com' },
           Action: ['ecr:BatchGetImage', 'ecr:GetDownloadUrlForLayer'],
-          Condition: {
-            StringLike: {
-              'aws:sourceArn': $interpolate`arn:${aws.getPartitionOutput().partition}:lambda:${aws.getRegionOutput().region}:${aws.getCallerIdentityOutput().accountId}:function:*`,
-            },
-          },
+          Condition: { StringEquals: { 'aws:SourceAccount': aws.getCallerIdentityOutput().accountId } },
         },
       ],
     }),
   });
-  return repository;
+  return { repository, pullPolicy };
 }
 
 /**
@@ -140,27 +137,32 @@ export function packageServerAsImage(args: ServerArgs): void {
     },
   };
 
-  const repository = imageRepository();
-  const image = $output(built).apply(({ contextDir, tag }) => {
-    const push = new command.local.Command(
-      'FrontendServerImagePush',
-      {
-        create: BUILD_AND_PUSH,
-        environment: {
-          CONTEXT_DIR: contextDir,
-          DOCKERFILE: dockerfile,
-          TAG: tag,
-          REGION: aws.getRegionOutput().region,
-          REPOSITORY_NAME: repository.name,
-          REPOSITORY_URL: repository.repositoryUrl,
-          REGISTRY: repository.repositoryUrl.apply(url => url.split('/')[0]),
-        },
-        triggers: [tag],
+  // SST runs hook.postbuild inside an apply on the function's build inputs, which never runs during a preview
+  // when a linked resource is still to be created; waiting on `built` there would hang the preview. A preview
+  // never runs the push either, so the context is reported as unknown instead.
+  const context: $util.Output<BuiltContext> = $util.runtime.isDryRun()
+    ? ($util.output($util.unknown) as $util.Output<BuiltContext>)
+    : $output(built);
+  const { repository, pullPolicy } = imageRepository();
+  const push = new command.local.Command(
+    'FrontendServerImagePush',
+    {
+      create: BUILD_AND_PUSH,
+      environment: {
+        CONTEXT_DIR: context.contextDir,
+        DOCKERFILE: dockerfile,
+        TAG: context.tag,
+        REGION: aws.getRegionOutput().region,
+        REPOSITORY_NAME: repository.name,
+        REPOSITORY_URL: repository.repositoryUrl,
+        REGISTRY: repository.repositoryUrl.apply(url => url.split('/')[0]),
       },
-      { dependsOn: [repository] }
-    );
-    return push.stdout.apply(stdout => stdout.trim());
-  });
+      // A recreated repository is empty, so the push must rerun even for an unchanged bundle.
+      triggers: [context.tag, repository.arn],
+    },
+    { dependsOn: [repository, pullPolicy] }
+  );
+  const image = push.stdout.apply(stdout => stdout.trim());
 
   const previousFunctionTransform = args.transform?.function;
   args.transform = {
