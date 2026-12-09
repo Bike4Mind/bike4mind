@@ -37,7 +37,10 @@ const handler = baseApi({ auth: 'jwtOnly' })
     await assertLoopsEnabled();
     const value = (req.body as { dailyCredits?: unknown } | undefined)?.dailyCredits;
     if (value === undefined) throw new BadRequestError('dailyCredits is required (null clears it)');
-    await userRepository.setLoopsDailyCredits(req.user!.id, value === null ? null : validateLoopBudget(value));
+    await userRepository.setLoopsDailyCredits(
+      req.user!.id,
+      value === null ? null : validateLoopBudget(value, 'dailyCredits')
+    );
     res.json(await budgetFor(req.user!.id));
   });
 

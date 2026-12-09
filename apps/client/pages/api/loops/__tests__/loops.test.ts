@@ -34,6 +34,7 @@ vi.mock('@server/middlewares/baseApi', () => {
 
 const repo = vi.hoisted(() => ({
   listForUser: vi.fn(),
+  countForUser: vi.fn(),
   findByIdAndUserId: vi.fn(),
   updateForUser: vi.fn(),
   deleteForUser: vi.fn(),
@@ -188,6 +189,7 @@ beforeEach(() => {
   settings.EnableLoops = true;
   executions.sumCreditsByLoop.mockResolvedValue({});
   repo.listForUser.mockResolvedValue([]);
+  repo.countForUser.mockResolvedValue(0);
   directives.listForLoop.mockResolvedValue([]);
   tickets.countBlockedByLoop.mockResolvedValue({});
   getOrCreateSession.mockResolvedValue({ sessionId: 's-new' });
@@ -285,7 +287,7 @@ describe('POST /api/loops', () => {
   });
 
   it('refuses a new loop once the caller has the per-user maximum', async () => {
-    repo.listForUser.mockResolvedValue(Array.from({ length: LOOPS_PER_USER_MAX }, () => loop()));
+    repo.countForUser.mockResolvedValue(LOOPS_PER_USER_MAX);
     const { res, result } = call('collection', 'post', { body: validBody });
     await expect(result).rejects.toThrow(`At most ${LOOPS_PER_USER_MAX} loops per user`);
 
@@ -782,6 +784,12 @@ describe('/api/loops/budget', () => {
       await expect(call('budget', 'put', { body: { dailyCredits } }).result).rejects.toMatchObject({ statusCode: 400 });
     }
     expect(users.setLoopsDailyCredits).toHaveBeenCalledTimes(2);
+  });
+
+  it('names dailyCredits, not the per-loop field, when the cap is not positive', async () => {
+    await expect(call('budget', 'put', { body: { dailyCredits: 0 } }).result).rejects.toThrow(
+      'dailyCredits must be a positive number'
+    );
   });
 
   it('is a 404 when EnableLoops is off', async () => {

@@ -243,9 +243,9 @@ export function validateLoopMaxConcurrent(value: unknown): number {
   return value;
 }
 
-export function validateLoopBudget(value: unknown): number {
+export function validateLoopBudget(value: unknown, field = 'budgetCreditsPerDay'): number {
   if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
-    throw new BadRequestError('budgetCreditsPerDay must be a positive number');
+    throw new BadRequestError(`${field} must be a positive number`);
   }
   return value;
 }
