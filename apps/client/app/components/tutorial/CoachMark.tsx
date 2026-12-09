@@ -1011,12 +1011,14 @@ export function CoachMark({
   });
   /* eslint-enable react-hooks/refs */
   if (stayed) position = stayed;
+  const positionKey = JSON.stringify(position);
   useLayoutEffect(() => {
     const box = cardRef.current;
     if (!box || hidden || veiled || panel || phone) return;
     const { left, top, right, bottom } = box.getBoundingClientRect();
     shownAt.current = { stepKey, rect: { left, top, right, bottom } };
-  });
+    // positionKey and the card size re-measure the card when it moves or resizes
+  }, [stepKey, positionKey, card.width, card.height, hidden, veiled, panel, phone]);
   const label = progress ? `Step ${progress.index} of ${progress.count}` : heading;
   const frame = panel
     ? {
