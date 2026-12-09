@@ -1,9 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const put = vi.fn().mockResolvedValue({ data: {} });
-vi.mock('@client/app/contexts/ApiContext', () => ({ api: { put: (...args: unknown[]) => put(...args) } }));
+const post = vi.fn().mockResolvedValue({ data: {} });
+vi.mock('@client/app/contexts/ApiContext', () => ({
+  api: { put: (...args: unknown[]) => put(...args), post: (...args: unknown[]) => post(...args) },
+}));
 
-import { updateSessionToServer } from './sessionsAPICalls';
+import { generateNewSession, updateSessionToServer } from './sessionsAPICalls';
 
 describe('includeLibraryFiles on the session PUT', () => {
   beforeEach(() => put.mockClear());
@@ -21,5 +24,23 @@ describe('includeLibraryFiles on the session PUT', () => {
   it('sends a lone choice as exactly the flag', async () => {
     await updateSessionToServer({ id: 's1', includeLibraryFilesChoice: true });
     expect(put).toHaveBeenCalledWith('/api/sessions/s1', { id: 's1', includeLibraryFiles: true });
+  });
+});
+
+describe('generateNewSession', () => {
+  beforeEach(() => post.mockClear());
+
+  it('posts the requested retentionMode with the create', async () => {
+    await generateNewSession('chat', [], ['agent-1'], undefined, 'model-1', undefined, { retentionMode: 'temporary' });
+    expect(post).toHaveBeenCalledWith(
+      '/api/sessions/create',
+      expect.objectContaining({ name: 'chat', agentIds: ['agent-1'], retentionMode: 'temporary' }),
+      expect.anything()
+    );
+  });
+
+  it('leaves retentionMode unset when no option is passed', async () => {
+    await generateNewSession('chat');
+    expect(post.mock.calls[0][1].retentionMode).toBeUndefined();
   });
 });
