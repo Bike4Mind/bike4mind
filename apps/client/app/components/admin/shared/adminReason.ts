@@ -171,12 +171,17 @@ export const ADMIN_REASON_PRESETS = {
     'Provider announced the deprecation',
     'Experimental or early-access model',
     'Confirmed with the provider',
+    'Already shut down by the provider',
+    'Successor corrected by hand',
+    "Gone from the provider's model list",
   ],
   modelLifecycleDismiss: [
     'Provider signal is wrong',
     'Model is still supported',
     'Experimental or early-access model',
     'Duplicate of another suggestion',
+    'Third-party feed disagrees with the vendor page',
+    'Still in use; migration not ready',
   ],
   dlqDiscard: ['Account refused', 'Job obsolete', 'Fixed with no replay needed', 'Bad payload', 'Other'],
   // Moderation review reasons name the review step, never what the image shows.

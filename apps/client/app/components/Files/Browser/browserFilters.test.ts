@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   hasUserFilters,
+  hasLockedFilters,
   isFilterLocked,
   lockedFilterLabels,
   toSearchFilters,
@@ -73,5 +74,15 @@ describe('locked filter helpers', () => {
       { key: 'model', label: 'veo-3' },
       { key: 'starred', label: 'Starred' },
     ]);
+  });
+});
+
+describe('hasLockedFilters', () => {
+  it('is true only when a lock narrows the list', () => {
+    expect(hasLockedFilters({ type: 'image' })).toBe(true);
+    expect(hasLockedFilters({ source: 'uploaded' })).toBe(true);
+    expect(hasLockedFilters({ starred: false, model: '' })).toBe(false);
+    expect(hasLockedFilters({})).toBe(false);
+    expect(hasLockedFilters(undefined)).toBe(false);
   });
 });
