@@ -80,6 +80,17 @@ describe('commandApprovalOf', () => {
     });
   });
 
+  it('passes the signing grant offer through', () => {
+    expect(commandApprovalOf(approval('a', 'p1', { approvalOnceOnly: true }))?.signingGrant).toBeUndefined();
+    expect(
+      commandApprovalOf(approval('a', 'p1', { approvalOnceOnly: true, approvalSigningGrant: {} }))?.signingGrant
+    ).toEqual({ project: false });
+    expect(
+      commandApprovalOf(approval('a', 'p1', { approvalOnceOnly: true, approvalSigningGrant: { project: '/r' } }))
+        ?.signingGrant
+    ).toEqual({ project: true });
+  });
+
   it('flags the choices only the full card offers', () => {
     expect(commandApprovalOf(approval('a', 'p1', { approvalRules: ['Bash(pnpm test)'] }))?.moreInDetails).toBe(true);
   });

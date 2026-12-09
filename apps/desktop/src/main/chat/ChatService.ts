@@ -10005,6 +10005,9 @@ export class ChatService {
             ...(prompt.diffs ? { approvalDiffs: prompt.diffs } : {}),
             ...(prompt.irreversible ? { approvalIrreversible: true } : {}),
             ...(onceOnly(prompt) ? { approvalOnceOnly: true } : {}),
+            ...(signingOffer && signingAt
+              ? { approvalSigningGrant: signingAt.project ? { project: signingAt.root } : {} }
+              : {}),
             ...(approvalWhy ? { approvalWhy } : {}),
             ...(asked.prompt.askInFull ? { approvalInAppOnly: true } : {}),
             ...(alwaysScope

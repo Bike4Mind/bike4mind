@@ -144,6 +144,22 @@ describe('SceneDialogue', () => {
     expect(chat.respondToApproval).not.toHaveBeenCalled();
   });
 
+  it('offers the signing grants a signing approval carries', async () => {
+    decisions.byId = new Map([
+      ['a', [approval('a', 'p1', { approvalOnceOnly: true, approvalSigningGrant: { project: '/repo' } })]],
+    ]);
+    await render();
+    expect(query('scene-dialogue-allow-chat')).toBeNull();
+    await act(async () => button('scene-dialogue-allow-signing-project').click());
+    expect(chat.respondToApproval).toHaveBeenCalledWith('p1', { decision: 'once', signing: 'project' });
+  });
+
+  it('offers no signing grant without one', async () => {
+    await render();
+    expect(query('scene-dialogue-allow-signing-chat')).toBeNull();
+    expect(query('scene-dialogue-allow-signing-project')).toBeNull();
+  });
+
   it('keeps the full card for an approval it does not restyle', async () => {
     decisions.byId = new Map([['a', [approval('a', 'p1', { approvalIrreversible: true })]]]);
     await render();

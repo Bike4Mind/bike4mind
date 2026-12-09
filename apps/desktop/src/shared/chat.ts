@@ -217,6 +217,11 @@ export interface ChatToolCall {
   /** Set with `approvalId` when main will honour only an allow-once, so the card offers no "always". */
   approvalOnceOnly?: boolean;
   /**
+   * Set on a git-signing card in Approve for me: the card may also allow signing in this chat, and in the project
+   * root `project` when set. Main honours ChatApprovalAnswer.signing only on a card it set this on.
+   */
+  approvalSigningGrant?: { project?: string };
+  /**
    * Set with `approvalId` when the card asks for a reason the user may not expect: a hard-floor
    * stop (`floor`), the approval judge's own verdict (`judge`), or a judge that could not or would
    * no longer rate the call (`unchecked`). `reason` is one sentence, ready to display.

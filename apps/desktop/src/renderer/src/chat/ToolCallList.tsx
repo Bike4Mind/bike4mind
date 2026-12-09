@@ -454,6 +454,29 @@ function ApprovalPrompt({
                     ? 'Generate it'
                     : 'Allow once'}
             </Button>
+            {call.approvalSigningGrant && (
+              <Button
+                size="sm"
+                variant="outlined"
+                color="neutral"
+                onClick={() => onRespond(approvalId, { decision: 'once', signing: 'chat' })}
+                data-testid="chat-tool-approve-signing-chat"
+              >
+                Allow signing in this chat
+              </Button>
+            )}
+            {call.approvalSigningGrant?.project && (
+              <Button
+                size="sm"
+                variant="outlined"
+                color="neutral"
+                title={call.approvalSigningGrant.project}
+                onClick={() => onRespond(approvalId, { decision: 'once', signing: 'project' })}
+                data-testid="chat-tool-approve-signing-project"
+              >
+                Allow signing in this project
+              </Button>
+            )}
             {!noAlways && (
               <Button
                 size="sm"

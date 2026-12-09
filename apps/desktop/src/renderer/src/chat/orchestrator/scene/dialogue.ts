@@ -59,6 +59,8 @@ export interface CommandApproval {
   scope?: string;
   /** The full card has choices this box leaves out (in this project, always allow). */
   moreInDetails: boolean;
+  /** Allow signing in this chat is offered, and in this project when `project` (ChatToolCall.approvalSigningGrant). */
+  signingGrant?: { project: boolean };
 }
 
 const SHELL_TOOLS = new Set(['bash_execute', 'bash_background']);
@@ -110,6 +112,9 @@ function plainApproval({ call, approvalId, collectsSecrets }: ApprovalPendingDec
     scope: allowInChat ? call.approvalAlways : undefined,
     moreInDetails:
       allowInChat && ((call.approvalProjectRules?.length ?? 0) > 0 || (call.approvalRules?.length ?? 0) > 0),
+    ...(call.approvalSigningGrant
+      ? { signingGrant: { project: call.approvalSigningGrant.project !== undefined } }
+      : {}),
   };
 }
 

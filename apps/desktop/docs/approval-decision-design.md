@@ -227,7 +227,7 @@ to no effect. "Part" means the code can be placed on the sub-command that caused
 | `git-hooks-changed` | none (context) | - |
 | `git-program` | `foreign-code` | call |
 | `git-path-unplaced` | `foreign-code` | call |
-| `git-signing` | `consent`, `once` | call |
+| `git-signing` | `consent`, `once`; in Approve for me a chat or project signing grant clears this stop only (never a floor, an ask rule or another reason), and is not offered when the signing config is unread or changed in the same script; Full access asks every time | call |
 | `remote-clone` | `foreign-code` | call |
 | `protected-location` | `protected` when it stops Full access, `guarded` when it stops Approve for me only, none when context | call |
 | `unfollowable` | `unverifiable` when it stops a mode (not contained by the sandbox), else none | call |

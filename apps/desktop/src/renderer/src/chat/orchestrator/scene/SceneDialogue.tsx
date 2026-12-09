@@ -678,6 +678,30 @@ function CommandAsk({
             Allow in this chat <Key colors={colors}>C</Key>
           </Box>
         )}
+        {command.signingGrant && (
+          <Box
+            component="button"
+            type="button"
+            disabled={sending}
+            onClick={() => void respond({ decision: 'once', signing: 'chat' })}
+            data-testid="scene-dialogue-allow-signing-chat"
+            sx={choiceSx(colors)}
+          >
+            Allow signing in this chat
+          </Box>
+        )}
+        {command.signingGrant?.project && (
+          <Box
+            component="button"
+            type="button"
+            disabled={sending}
+            onClick={() => void respond({ decision: 'once', signing: 'project' })}
+            data-testid="scene-dialogue-allow-signing-project"
+            sx={choiceSx(colors)}
+          >
+            Allow signing in this project
+          </Box>
+        )}
         <Box
           component="button"
           type="button"

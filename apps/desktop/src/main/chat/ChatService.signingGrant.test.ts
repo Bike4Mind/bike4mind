@@ -149,6 +149,7 @@ describe('ChatService signing grant', () => {
     await answerCard(id, signing(), { decision: 'once', signing: 'project' }, '/repo');
     expect(signingProjects.has('/repo')).toBe(true);
     expect(approvals.signingGranted(id, '/repo')).toBe(false);
+    expect(cards()[0]?.approvalSigningGrant).toEqual({ project: '/repo' });
     const outcome = await decide(await chat(), signing(), '/repo', '/repo');
     expect(outcome.approval?.decidedBy).toEqual({ kind: 'signing-grant', scope: 'project' });
     await answerCard(await chat(), signing(), { decision: 'deny' }, '/other');
@@ -173,6 +174,7 @@ describe('ChatService signing grant', () => {
     approvals.grantSigning(id, '/repo');
     await answerCard(id, signing(), { decision: 'deny' });
     expect(cards()).toHaveLength(1);
+    expect(cards()[0]?.approvalSigningGrant).toBeUndefined();
   });
 
   it('ignores a signing answer on a card that did not offer it', async () => {

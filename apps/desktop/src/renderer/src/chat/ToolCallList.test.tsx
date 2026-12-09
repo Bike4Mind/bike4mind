@@ -314,6 +314,17 @@ describe('ToolCallList', () => {
     expect(html).not.toContain('data-testid="chat-tool-approval-scope"');
   });
 
+  it('offers signing grants only on a card main marked for them, in the project only with a root', () => {
+    const chatOnly = markup([awaiting({ approvalOnceOnly: true, approvalSigningGrant: {} })]);
+    expect(chatOnly).toContain('data-testid="chat-tool-approve-signing-chat"');
+    expect(chatOnly).not.toContain('data-testid="chat-tool-approve-signing-project"');
+    expect(chatOnly).not.toContain('data-testid="chat-tool-approve-always"');
+    const withProject = markup([awaiting({ approvalOnceOnly: true, approvalSigningGrant: { project: '/repo' } })]);
+    expect(withProject).toContain('data-testid="chat-tool-approve-signing-project"');
+    const plain = markup([awaiting({ approvalOnceOnly: true })]);
+    expect(plain).not.toContain('chat-tool-approve-signing');
+  });
+
   /** The write variants keep their own wording either side of the restructured button row. */
   it('keeps the diff wording for one file and for a patch across several', () => {
     const diff = (path: string) => ({ path, operation: 'edit' as const, added: 1, removed: 0, lines: [] });
