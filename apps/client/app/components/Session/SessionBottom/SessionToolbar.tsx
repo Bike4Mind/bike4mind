@@ -15,6 +15,7 @@ import { composerActionDarkFill } from './composerActionSx';
 import { getSendBlockedLabel, type SendBlockedReason } from './sendBlockedReason';
 import { useChatInput } from '@client/app/hooks/useChatInput';
 import TemporaryChatSwitch from './TemporaryChatSwitch';
+import { useTemporaryChat } from '@client/app/stores/useTemporaryChat';
 
 import AttachFileButton from '@client/app/components/Session/AttachFileButton';
 import AdvancedAISettings from '@client/app/components/Session/AdvancedAISettings';
@@ -132,6 +133,8 @@ export function SessionToolbar(props: SessionToolbarProps) {
   // Toolbar-local state
   const voiceRecordRef = useRef<VoiceRecordButtonRef>(null);
   const [recording, setRecording] = useState(false);
+  // Only ever on at /new: the store resets once a session exists.
+  const temporaryChatOn = useTemporaryChat(s => s.enabled);
   const voiceCallActive = useConversationalVoiceStore(s => isCallActivePhase(s.phase));
   // On phones and when the row is collapsed (a split view, a narrow window) the voice pill takes over
   // the model, Tools and Agents' space, reaching to the plus button; at full desktop width they keep
@@ -269,14 +272,18 @@ export function SessionToolbar(props: SessionToolbarProps) {
               {/* Voice v2 - model-agnostic conversational voice (ElevenLabs CAI).
                   Gated by voiceV2Enabled admin setting; renders nothing otherwise.
                   Hidden once the composer has text so only the send button shows, and while a
-                  prompt is being dictated so only the recording and its confirm button show. */}
-              {!recording && (!chatInputValue || chatInputValue.trim() === '') && (
-                <ConversationalVoiceButton
-                  currentSessionId={currentSessionId}
-                  reasoningModelId={model}
-                  stretch={stretchVoice}
-                />
-              )}
+                  prompt is being dictated so only the recording and its confirm button show. Also hidden
+                  while the Temporary chat switch is on and no call is live: the voice session create
+                  cannot carry retentionMode. */}
+              {!recording &&
+                (!temporaryChatOn || voiceCallActive) &&
+                (!chatInputValue || chatInputValue.trim() === '') && (
+                  <ConversationalVoiceButton
+                    currentSessionId={currentSessionId}
+                    reasoningModelId={model}
+                    stretch={stretchVoice}
+                  />
+                )}
               {shouldShowStopButton ? (
                 <Tooltip title="Stop Generation">
                   <Button

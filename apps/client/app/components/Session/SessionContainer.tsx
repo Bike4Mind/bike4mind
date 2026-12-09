@@ -666,6 +666,7 @@ const SessionContainerBody: FC<SessionContainerBodyProps> = ({
                   off the input divider since the input has no top padding. */}
               {/* px aligns the message/status content with the input row (SessionBottom
                   pads 16px) so nothing hugs the narrow docked/floating panel edges. */}
+              <TemporaryChatMarker />
               <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', px: '16px', pb: '24px' }}>
                 {!currentSessionId ? (
                   customSplash || <NotebookSplash />
@@ -738,6 +739,7 @@ const SessionContainerBody: FC<SessionContainerBodyProps> = ({
                   pads 16px) so nothing hugs the narrow docked/floating panel edges. minHeight,
                   not overflow hidden: the scroll-to-bottom button (SessionMiddle) hangs below
                   this pane into the status line and must stay visible. */}
+              <TemporaryChatMarker />
               <Box
                 sx={{
                   flex: 1,
