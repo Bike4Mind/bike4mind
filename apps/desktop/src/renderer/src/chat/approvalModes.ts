@@ -34,7 +34,7 @@ export const APPROVAL_MODE_OPTIONS: readonly ApprovalModeOption[] = [
     mode: 'auto',
     label: 'Approve for me',
     description:
-      'Runs everything except changes to protected settings, deletes outside this project, force-pushes and branch deletes, sending credentials off this computer, publishing and merging, repeated calls, leaving the sandbox, and anything your ask rules name',
+      'Runs everything except the always-ask list, repeated calls, leaving the sandbox and what your ask rules name',
     tone: 'neutral',
   },
   {
@@ -45,6 +45,31 @@ export const APPROVAL_MODE_OPTIONS: readonly ApprovalModeOption[] = [
     tone: 'warning',
   },
 ];
+
+/**
+ * What "Approve for me" asks about every time: one phrase per hard-floor reason code (the codes of
+ * `permissions/hardFloor.ts`, kept complete by ApprovalChoice.test.tsx).
+ */
+export const APPROVAL_ALWAYS_ASK: Readonly<Record<string, string>> = {
+  'protected-location': 'a command that reaches a location Desktop protects',
+  'settings-write-unfollowable': 'a command that may write permission or hook settings',
+  'protected-unresolved': 'a write while Desktop cannot resolve a protected folder',
+  irreversible: 'an action that cannot be undone, such as deleting a conversation',
+  'delete-outside-folders': 'a delete outside your folders',
+  'git-clean': 'a git clean',
+  publish: 'publishing a package',
+  'force-push': 'a force-push',
+  'remote-delete': 'a branch or tag delete on the remote',
+  'credential-outbound': 'sending credentials off this computer',
+  'credential-write': 'writing a .env file',
+  'environment-dump': 'printing the whole environment',
+  'pr-merge': 'merging a pull request',
+  'volume-delete': 'deleting container volumes',
+  'wsl-distro-outside-project': 'a command that reaches a WSL distro this project has no folder in',
+  'wsl-unnamed-distro': 'a WSL command that does not name its distro',
+  'wsl-system-distro': 'a command in the WSL system distro',
+  'wsl-management': 'a command that manages WSL itself',
+};
 
 /**
  * What the popover says about every mode at once.
@@ -61,7 +86,7 @@ export const APPROVAL_MODE_OPTIONS: readonly ApprovalModeOption[] = [
 export const APPROVAL_MODE_FOOTNOTES: readonly string[] = [
   'Commands run as you and are not confined to the folders you have shared; file edits are.',
   '"Approve for me" runs every other command and edit without asking, including builds, installs, downloads, programs Desktop cannot follow, and commands that write outside your folders, as you.',
-  '"Approve for me" asks before a delete outside your folders, a force-push or a branch delete, a change to protected settings, sending credentials off this computer, publishing or merging, the same call made three times in a row, a run outside the sandbox, and anything your ask rules name.',
+  `"Approve for me" asks before ${Object.values(APPROVAL_ALWAYS_ASK).join('; ')}; the same call made three times in a row; a run outside the sandbox; and anything your ask rules name.`,
   'Your own permission rules still apply in every mode: deny rules block and ask rules ask.',
   'Deleting a conversation always asks, in every mode, because it cannot be undone.',
   'File edits into this app\'s own data folder or your credential folders such as ~/.ssh are refused in every mode. A command that writes one asks in "Approve for me".',

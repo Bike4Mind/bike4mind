@@ -16,11 +16,15 @@ describe('the critical table', () => {
   it.each(['unfollowable', 'git-signing', 'git-unlisted', 'outbound-write', 'discards-changes'] as const)(
     'lets %s run',
     code => {
-      expect(CRITICALITY[code]).toBe('non-critical');
+      expect(CRITICALITY[code]).toBe('runs');
     }
   );
 
-  it.each(['refused', 'ask-rule', 'sandbox-escape'] as const)('leaves %s as it was', code => {
-    expect(CRITICALITY[code]).toBe('unchanged');
+  it('refuses a refused command', () => {
+    expect(CRITICALITY.refused).toBe('refuses');
+  });
+
+  it.each(['ask-rule', 'loop', 'sandbox-escape', 'interactive'] as const)('asks for %s', code => {
+    expect(CRITICALITY[code]).toBe('asks');
   });
 });

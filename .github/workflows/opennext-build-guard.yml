@@ -42,6 +42,8 @@ on:
       - apps/client/scripts/check-server-bundle-size.mjs
       # Rewrites the traces this build packages from; the guard checks no traced file is lost.
       - apps/client/scripts/pruneServerTrace.mjs
+      # Deletes chunks from the tree this build packages and repoints the traces at the copy kept.
+      - apps/client/scripts/dedupeServerChunks.mjs
       - .github/workflows/opennext-build-guard.yml
 
 env:

@@ -278,6 +278,14 @@ export const reservationOutputTokens = (requestedMaxTokens: number, reasonsWithi
     reasonsWithinOutputBudget ? PREFLIGHT_RESERVATION_REASONING_OUTPUT_TOKENS : PREFLIGHT_RESERVATION_OUTPUT_TOKENS
   );
 
+/**
+ * Upper bound, in serialized characters, on the tool schemas every in-app chat turn carries before the
+ * user enables anything (navigate_view and current_model_details, auto-added by ChatCompletionProcess).
+ * The server counts them into the admission hold; the client's credit estimate cannot import the
+ * schemas, so it counts this instead. autoAddedToolSchemaBudget.test.ts in services fails when they outgrow it.
+ */
+export const AUTO_ADDED_TOOL_SCHEMA_CHARS = 1_600;
+
 const TOKENS_PER_MILLION = 1_000_000;
 
 /**

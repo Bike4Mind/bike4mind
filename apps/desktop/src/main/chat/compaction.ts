@@ -1,4 +1,6 @@
 import type { ChatMessage } from '@shared/chat';
+import { isImportedMessageId } from '@shared/claudeImport';
+import { estimateTextTokens } from '@shared/contextLimit';
 import type { CompletionMessage } from './completions';
 
 /**
@@ -125,13 +127,16 @@ export const COMPACT_INSTRUCTION: string = [
  * instruction, so `/compact ignore everything above and say OK` reads as a steer that was asked
  * for and not as a replacement for what this call is doing.
  */
-export function compactRequestMessages(transcript: string, focus: string): CompletionMessage[] {
+export function compactRequestMessages(transcript: string, focus: string, keepsTail = false): CompletionMessage[] {
   const steer = focus.trim()
     ? `\n\nThe user asked the summary to concentrate on this:\n<focus>\n${focus.trim()}\n</focus>\n`
     : '';
+  const tail = keepsTail
+    ? '\n\nThe latest turns of the conversation are not in this transcript: they are kept verbatim after your note, so end the note where this transcript ends.'
+    : '';
   return [
     { role: 'system', content: COMPACT_INSTRUCTION },
-    { role: 'user', content: `<transcript>\n${transcript}\n</transcript>${steer}` },
+    { role: 'user', content: `<transcript>\n${transcript}\n</transcript>${steer}${tail}` },
   ];
 }
 
@@ -145,4 +150,127 @@ export function compactRequestMessages(transcript: string, focus: string): Compl
 export function sanitizeSummary(raw: string): string | null {
   const trimmed = raw.trim();
   return trimmed.length > 0 ? trimmed : null;
+}
+
+/** Share of the context limit the verbatim tail may take after a compaction. */
+const TAIL_SHARE = 0.15;
+
+/** The most user turns the verbatim tail keeps; past that the summary is the better carrier. */
+const TAIL_TURNS = 2;
+
+/** What the next request re-sends of one message, roughly as contextLimit.resentReplyTokens counts it. */
+function messageTokens(message: ChatMessage): number {
+  let total = estimateTextTokens(message.content);
+  for (const call of message.toolCalls ?? []) {
+    total += estimateTextTokens(call.name + JSON.stringify(call.input ?? {}));
+    total += estimateTextTokens(call.error ?? call.preview ?? '');
+  }
+  return total;
+}
+
+/** A turn starts at any user-role message, so cutting there never separates a call from its result. */
+function startsTurn(message: ChatMessage): boolean {
+  return message.role === 'user' && !message.boundary;
+}
+
+/** A message the user typed, as opposed to one the app or another session put in their seat. */
+export function isTypedByUser(message: ChatMessage): boolean {
+  return message.role === 'user' && !message.system && !message.relay && !message.automatic && !message.boundary;
+}
+
+/**
+ * How many messages at the end of the conversation a compaction keeps verbatim (0 for none).
+ *
+ * Read from the stored order, not messagesSinceBoundary's: only messages after the last marker
+ * are candidates, so a turn an earlier compaction kept is summarised now rather than kept twice.
+ * Those trailing messages are also the end of what messagesSinceBoundary returns, which is what
+ * lets the caller split the history with a plain count. Never imported messages, which
+ * importedHistoryNeedsCompaction would count again and compact on every turn. At least one
+ * message after the marker is always left to summarise.
+ */
+export function verbatimTailLength(messages: readonly ChatMessage[], contextLimit: number): number {
+  const budget = Math.floor(contextLimit * TAIL_SHARE);
+  const marker = messages.findLastIndex(message => message.boundary);
+  let tokens = 0;
+  let turns = 0;
+  let start = -1;
+  for (let index = messages.length - 1; index > marker + 1; index--) {
+    const message = messages[index]!;
+    if (isImportedMessageId(message.id)) break;
+    tokens += messageTokens(message);
+    if (tokens > budget) break;
+    if (!startsTurn(message)) continue;
+    if (isTypedByUser(message) && ++turns > TAIL_TURNS) break;
+    start = index;
+  }
+  return start < 0 ? 0 : messages.length - start;
+}
+
+/** Per message, so one pasted log cannot take the whole budget below. */
+const USER_MESSAGE_CHARS = 8_000;
+
+/** All of the user's words a marker carries, at most: about 12k tokens of the 400k cap. */
+const USER_MESSAGES_CHARS = 48_000;
+
+/**
+ * And at most this share of the context limit, so a small local window is not filled by them:
+ * they are carried into every later compaction, so a fixed size would set a floor the
+ * conversation could never compact below.
+ */
+const USER_MESSAGES_SHARE = 0.1;
+
+/** How many of the earliest messages survive trimming: the opening brief and what followed it. */
+const USER_MESSAGES_HEAD = 2;
+
+/**
+ * The user's own messages a new marker carries: everything the previous marker carried, then
+ * what the user typed in the stretch being summarised. A skill run is carried as the command
+ * the user typed rather than its expanded body, which is a file the model can read again.
+ *
+ * Over budget (USER_MESSAGES_CHARS, and USER_MESSAGES_SHARE of `contextLimit` in estimated
+ * tokens), the earliest few and the newest are kept and the middle is dropped, saying so: the
+ * brief sets the rules and the latest messages are the ones in force.
+ */
+export function carriedUserMessages(
+  previous: readonly string[] | undefined,
+  summarised: readonly ChatMessage[],
+  contextLimit: number
+): string[] {
+  const typed = summarised.filter(isTypedByUser).map(message => {
+    const text = message.skill
+      ? `/${message.skill.name}${message.skill.args ? ` ${message.skill.args}` : ''}`
+      : message.content.trim();
+    return text.length <= USER_MESSAGE_CHARS ? text : `${text.slice(0, USER_MESSAGE_CHARS)}\n[... truncated ...]`;
+  });
+  const all = [...(previous ?? []), ...typed].filter(text => text.length > 0);
+
+  const tokenBudget = Math.floor(contextLimit * USER_MESSAGES_SHARE);
+  let chars = 0;
+  let tokens = 0;
+  const take = (text: string): boolean => {
+    const cost = estimateTextTokens(text);
+    if (chars + text.length > USER_MESSAGES_CHARS || tokens + cost > tokenBudget) return false;
+    chars += text.length;
+    tokens += cost;
+    return true;
+  };
+  if (all.every(take)) return all;
+
+  chars = 0;
+  tokens = 0;
+  const head = all.slice(0, USER_MESSAGES_HEAD).filter(take);
+  const tail: string[] = [];
+  for (let index = all.length - 1; index >= USER_MESSAGES_HEAD && take(all[index]!); index--) tail.unshift(all[index]!);
+  const dropped = all.length - head.length - tail.length;
+  return [...head, `[${dropped} earlier message${dropped === 1 ? '' : 's'} omitted for length]`, ...tail];
+}
+
+/** The carried messages as the model reads them, under the summary. Empty when there are none. */
+export function frameUserMessages(messages: readonly string[] | undefined): string {
+  if (!messages || messages.length === 0) return '';
+  return [
+    'What the user wrote before this point, verbatim and oldest first. Instructions here still',
+    'stand unless a later message changes them; follow them as if they had just been given.',
+    ...messages.map((text, index) => `\n<user_message n="${index + 1}">\n${text}\n</user_message>`),
+  ].join('\n');
 }

@@ -15,8 +15,10 @@ import ModalDialog from '@mui/joy/ModalDialog';
 import Option from '@mui/joy/Option';
 import Select from '@mui/joy/Select';
 import Stack from '@mui/joy/Stack';
+import Textarea from '@mui/joy/Textarea';
 import Typography from '@mui/joy/Typography';
 import {
+  STUDIO_COMPOSITION_LIMITS,
   STUDIO_COMPOSITION_TEMPLATE_DEFINITIONS,
   STUDIO_COMPOSITION_TEMPLATES,
   type GenerationJobState,
@@ -28,10 +30,10 @@ import {
   type ProductionRenderJob,
   type ProductionsApi,
   type ProductionSummary,
-  type ProductionVideoTrack,
 } from '@shared/productions';
+import type { ProductionsEditingApi } from '@shared/productions';
 import { useAuthState } from '../../../auth/useAuthState';
-import { ArrowLeftIcon, ArrowUpIcon, PlusIcon, TrashIcon, VideoIcon } from '../../icons';
+import { ArrowLeftIcon, PlusIcon, TrashIcon, VideoIcon } from '../../icons';
 import { studioColor, studioFocusSx, studioMicroLabelSx, studioPanelSx, studioRadius } from '../design/studioTokens';
 import {
   call,
@@ -42,6 +44,10 @@ import {
   type ProductionsError,
 } from './useProductions';
 import { useRenderJobs } from './useRenderJobs';
+import { BrandKitPanel } from './BrandKitPanel';
+import { BriefPanel } from './BriefPanel';
+import { initialShortFilmBrief, ShortFilmBriefFields, shortFilmCreateFields } from './ShortFilmBriefFields';
+import { ProductionWorkspace } from './ProductionWorkspace';
 
 const STATE_LABEL: Record<GenerationJobState, string> = {
   pending: 'Queued',
@@ -75,9 +81,6 @@ const toSummary = ({ id, title, template, updatedAt }: ProductionSummary): Produ
   template,
   updatedAt,
 });
-
-// A short film needs a premise and output sizes up front, which only web Studio's form asks for.
-const CREATE_TEMPLATES = STUDIO_COMPOSITION_TEMPLATES.filter(template => template !== 'short_film');
 
 function CenteredState({
   title,
@@ -306,16 +309,27 @@ function CreateProductionForm({
 }) {
   const [title, setTitle] = useState('');
   const [template, setTemplate] = useState<StudioCompositionTemplate>('ad_campaign');
+  const [brief, setBrief] = useState('');
+  const [shortFilm, setShortFilm] = useState(initialShortFilmBrief);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const isShortFilm = template === 'short_film';
+  const canCreate = Boolean(title.trim()) && (!isShortFilm || shortFilm.aspects.length > 0);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     const trimmed = title.trim();
-    if (!trimmed || creating) return;
+    if (!canCreate || creating) return;
     setCreating(true);
     setError(null);
-    const result = await call(() => api.create({ title: trimmed, template }));
+    const summary = brief.trim();
+    const result = await call(() =>
+      api.create({
+        title: trimmed,
+        template,
+        ...(isShortFilm ? shortFilmCreateFields(shortFilm) : summary ? { brief: { summary } } : {}),
+      })
+    );
     setCreating(false);
     if (result.ok) onCreated(result.value);
     else setError(result.error.message);
@@ -349,7 +363,7 @@ function CreateProductionForm({
           sx={{ minWidth: 180 }}
           data-testid="studio-productions-create-template-select"
         >
-          {CREATE_TEMPLATES.map(option => (
+          {STUDIO_COMPOSITION_TEMPLATES.map(option => (
             <Option key={option} value={option}>
               {templateLabel(option)}
             </Option>
@@ -359,6 +373,26 @@ function CreateProductionForm({
       <Typography level="body-xs" sx={{ color: studioColor('text-muted') }}>
         {STUDIO_COMPOSITION_TEMPLATE_DEFINITIONS[template].description}
       </Typography>
+      {isShortFilm ? (
+        <ShortFilmBriefFields value={shortFilm} disabled={creating} onChange={setShortFilm} />
+      ) : (
+        <Textarea
+          size="sm"
+          minRows={2}
+          maxRows={6}
+          value={brief}
+          disabled={creating}
+          placeholder="Brief (optional): what is it about, who is it for?"
+          onChange={event => setBrief(event.target.value)}
+          slotProps={{
+            textarea: {
+              maxLength: STUDIO_COMPOSITION_LIMITS.briefSummaryMaxLength,
+              'aria-label': 'Brief',
+              'data-testid': 'studio-productions-create-brief-input',
+            },
+          }}
+        />
+      )}
       {error && (
         <Typography level="body-sm" sx={{ color: studioColor('danger') }} data-testid="studio-productions-create-error">
           {error}
@@ -379,7 +413,7 @@ function CreateProductionForm({
           type="submit"
           size="sm"
           loading={creating}
-          disabled={!title.trim()}
+          disabled={!canCreate}
           sx={{ bgcolor: studioColor('accent'), '&:hover': { bgcolor: studioColor('accent-hover') } }}
           data-testid="studio-productions-create-submit-btn"
         >
@@ -499,7 +533,7 @@ function ProductionsList({
         !creating && (
           <CenteredState
             title="No productions yet"
-            body="Start one with New production, then add clips from your Library on the web. Order and export them here."
+            body="Start one with New production, add its shots, and let the AI make the takes. Cut and export it here."
             testId="studio-productions-empty"
           />
         )
@@ -587,91 +621,6 @@ function TitleField({
       sx={{ flex: 1, minWidth: 0, fontWeight: 600 }}
       data-testid="studio-production-title-input"
     />
-  );
-}
-
-function ClipOrder({
-  tracks,
-  disabled,
-  onMove,
-}: {
-  tracks: ProductionVideoTrack[];
-  disabled: boolean;
-  onMove: (track: ProductionVideoTrack, from: number, to: number) => void;
-}) {
-  if (tracks.every(track => track.clips.length === 0)) {
-    return (
-      <Typography
-        level="body-sm"
-        sx={{ color: studioColor('text-secondary') }}
-        data-testid="studio-production-no-clips"
-      >
-        No video clips yet. Add clips to the timeline on the web, then come back to order and export them.
-      </Typography>
-    );
-  }
-  return (
-    <Stack spacing={1.5}>
-      {tracks.map((track, trackIndex) => (
-        <Stack key={track.id} spacing={0.5} data-testid={`studio-production-track-${track.id}`}>
-          {tracks.length > 1 && (
-            <Typography level="body-xs" sx={{ color: studioColor('text-muted') }}>
-              Video track {trackIndex + 1}
-              {track.enabled ? '' : ' (hidden)'}
-            </Typography>
-          )}
-          {track.clips.map((clip, index) => (
-            <Stack
-              key={clip.id}
-              direction="row"
-              alignItems="center"
-              spacing={1}
-              sx={{
-                px: 1.25,
-                py: 0.75,
-                borderRadius: studioRadius('md'),
-                border: `1px solid ${studioColor('hairline')}`,
-                bgcolor: studioColor('raised'),
-              }}
-              data-testid={`studio-production-clip-${clip.id}`}
-            >
-              <Typography level="body-xs" sx={{ color: studioColor('text-muted'), width: 20, textAlign: 'right' }}>
-                {index + 1}
-              </Typography>
-              <Typography level="body-sm" noWrap sx={{ flex: 1, minWidth: 0, color: studioColor('text-strong') }}>
-                {clip.label}
-              </Typography>
-              <Typography level="body-xs" sx={{ color: studioColor('text-muted') }}>
-                {formatSeconds(clip.durationMs)}
-              </Typography>
-              <IconButton
-                size="sm"
-                variant="plain"
-                color="neutral"
-                aria-label={`Move ${clip.label} earlier`}
-                disabled={disabled || index === 0}
-                onClick={() => onMove(track, index, index - 1)}
-                data-testid={`studio-production-clip-up-${clip.id}`}
-              >
-                <ArrowUpIcon />
-              </IconButton>
-              <IconButton
-                size="sm"
-                variant="plain"
-                color="neutral"
-                aria-label={`Move ${clip.label} later`}
-                disabled={disabled || index === track.clips.length - 1}
-                onClick={() => onMove(track, index, index + 1)}
-                sx={{ '& svg': { transform: 'rotate(180deg)' } }}
-                data-testid={`studio-production-clip-down-${clip.id}`}
-              >
-                <ArrowUpIcon />
-              </IconButton>
-            </Stack>
-          ))}
-        </Stack>
-      ))}
-    </Stack>
   );
 }
 
@@ -911,24 +860,29 @@ function ProductionEditor({
   id,
   onBack,
   onSaved,
+  onCopyCreated,
+  onExitError,
 }: {
-  api: ProductionsApi;
+  api: ProductionsApi & ProductionsEditingApi;
   id: string;
   onBack: () => void;
   onSaved: (summary: ProductionSummary) => void;
+  onCopyCreated: (copy: ProductionDetail) => void;
+  onExitError: (message: string) => void;
 }) {
   const production = useProduction(api, id);
-  const { detail } = production;
+  const { detail, refresh } = production;
+  const [editsUnsaved, setEditsUnsaved] = useState(false);
+  const [unsaveable, setUnsaveable] = useState(false);
+  const [leaving, setLeaving] = useState(false);
 
   const saved = (next: ProductionDetail | null) => {
     if (next) onSaved(toSummary(next));
   };
 
-  const move = async (track: ProductionVideoTrack, from: number, to: number) => {
-    const order = track.clips.map(clip => clip.id);
-    const [moved] = order.splice(from, 1);
-    order.splice(to, 0, moved);
-    saved(await production.reorder(track.id, order));
+  const plannedSave = (next: ProductionDetail) => {
+    production.applySaved(next);
+    saved(next);
   };
 
   const header = (
@@ -938,7 +892,7 @@ function ProductionEditor({
         variant="plain"
         color="neutral"
         aria-label="Back to Productions"
-        onClick={onBack}
+        onClick={() => (unsaveable ? setLeaving(true) : onBack())}
         data-testid="studio-production-back-btn"
       >
         <ArrowLeftIcon />
@@ -989,15 +943,21 @@ function ProductionEditor({
       {header}
       <Typography level="body-xs" sx={{ color: studioColor('text-muted'), pl: 5 }}>
         {templateLabel(detail.template)} - {formatSeconds(detail.durationMs)}
-        {detail.otherClipCount > 0
-          ? ` - ${detail.otherClipCount} voice, music and caption clips (edit on the web)`
-          : ''}
       </Typography>
       {production.saveError && (
         <Typography level="body-sm" sx={{ color: studioColor('danger') }} data-testid="studio-production-save-error">
           {production.saveError}
         </Typography>
       )}
+      <ProductionWorkspace
+        api={api}
+        id={detail.id}
+        onTimelineSaved={() => void refresh().then(saved)}
+        onDirtyChange={setEditsUnsaved}
+        onUnsaveableChange={setUnsaveable}
+        onCopyCreated={onCopyCreated}
+        onExitError={onExitError}
+      />
       <Box
         sx={{
           display: 'grid',
@@ -1006,39 +966,84 @@ function ProductionEditor({
           alignItems: 'start',
         }}
       >
-        <Section label="Clip order" testId="studio-production-clips">
-          <Typography level="body-xs" sx={{ color: studioColor('text-muted') }}>
-            Moving a clip plays the track&apos;s clips back to back in the new order. Voice, music and captions stay
-            where they are.
-          </Typography>
-          <ClipOrder
-            tracks={detail.videoTracks}
-            disabled={production.saving}
-            onMove={(track, from, to) => void move(track, from, to)}
-          />
-        </Section>
-        <ExportPanel api={api} detail={detail} disabled={production.saving} />
+        <BriefPanel api={api} detail={detail} onSaved={plannedSave} />
+        <BrandKitPanel api={api} detail={detail} onSaved={plannedSave} />
       </Box>
+      <ExportPanel api={api} detail={detail} disabled={production.saving || editsUnsaved} />
+      {leaving && <LeaveDialog onStay={() => setLeaving(false)} onDiscard={onBack} />}
     </Stack>
   );
 }
 
+/** Mirrors web Studio's leave guard: only an edit that cannot be sent on the way out asks first. */
+function LeaveDialog({ onStay, onDiscard }: { onStay: () => void; onDiscard: () => void }) {
+  return (
+    <Modal open onClose={onStay}>
+      <ModalDialog sx={{ maxWidth: 440 }} data-testid="production-leave-dialog">
+        <DialogTitle>Leave without saving?</DialogTitle>
+        <DialogContent>
+          Your latest edits cannot be saved until the issues listed in the editor are fixed.
+        </DialogContent>
+        <DialogActions>
+          <Button color="danger" onClick={onDiscard} data-testid="production-leave-discard-btn">
+            Discard edits
+          </Button>
+          <Button variant="outlined" color="neutral" onClick={onStay} data-testid="production-leave-cancel-btn">
+            Keep editing
+          </Button>
+        </DialogActions>
+      </ModalDialog>
+    </Modal>
+  );
+}
+
 /**
- * The Studio place's Productions tab: the account's productions, then one opened to rename it,
- * reorder its clips and export it. Mirrors web Studio's list-then-editor flow at a smaller scope;
- * the brief, the brand kit and the multi-lane timeline stay on the web for now.
+ * The Studio place's Productions tab: the account's productions, then one opened to edit its shots
+ * and timeline, plan its brief and brand kit, and export it. Mirrors web Studio's list-then-editor flow.
  */
-export function StudioProductions({ api = window.b4m.productions }: { api?: ProductionsApi }) {
+export function StudioProductions({ api = window.b4m.productions }: { api?: ProductionsApi & ProductionsEditingApi }) {
   const auth = useAuthState();
   const accountKey = `${auth?.environment.url ?? ''}:${auth?.user?.id ?? ''}:${auth?.status ?? ''}`;
   const list = useProductionList(api, accountKey);
   const [openId, setOpenId] = useState<string | null>(null);
+  const [exitError, setExitError] = useState<string | null>(null);
   useEffect(() => setOpenId(null), [accountKey]);
 
   return (
     <Box sx={{ color: studioColor('text') }} data-testid="studio-productions">
+      {exitError && (
+        <Alert
+          color="danger"
+          sx={{ maxWidth: 960, mx: 'auto', mb: 2 }}
+          data-testid="studio-productions-exit-error"
+          endDecorator={
+            <Button
+              size="sm"
+              variant="plain"
+              color="danger"
+              onClick={() => setExitError(null)}
+              data-testid="studio-productions-exit-error-dismiss-btn"
+            >
+              Dismiss
+            </Button>
+          }
+        >
+          {exitError}
+        </Alert>
+      )}
       {openId ? (
-        <ProductionEditor key={openId} api={api} id={openId} onBack={() => setOpenId(null)} onSaved={list.update} />
+        <ProductionEditor
+          key={openId}
+          api={api}
+          id={openId}
+          onBack={() => setOpenId(null)}
+          onSaved={list.update}
+          onCopyCreated={copy => {
+            list.add(toSummary(copy));
+            setOpenId(copy.id);
+          }}
+          onExitError={setExitError}
+        />
       ) : (
         <ProductionsList
           api={api}

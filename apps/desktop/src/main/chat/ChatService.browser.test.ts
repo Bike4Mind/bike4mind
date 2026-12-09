@@ -377,7 +377,7 @@ describe('ChatService agent browser', () => {
     ).toBeUndefined();
   });
 
-  it('opens a signed-in site in Approve for me without a card, the judge being off', async () => {
+  it('opens a signed-in site in Approve for me without a card', async () => {
     imported = ['mail.example.com'];
     const id = await codeSession();
     await store.setApprovalMode(id, 'auto');

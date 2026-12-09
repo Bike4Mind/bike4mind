@@ -157,7 +157,7 @@ The anatomy matches the users list (`Users/index.tsx`, `Users/List/*`).
 | Canceling | canceledAt set (cancel requested) and status not terminal, via `cancel=scheduled`; switches to the mirrored Stripe cancel fields (6.1) once they are backfilled | J4 |
 | Comped | source admin_grant, not terminal | J5 |
 | Churned (30 days) | status canceled, canceledAt within 30 days. Windows on canceledAt (when the cancel was requested), not when the subscription ended, until an endedAt mirror exists | J8 |
-| Mismatched | has an open reconciliation finding | J6 |
+| Mismatched | has an open reconciliation finding. The count also includes open Stripe orphans, which have no row and are listed above the table | J6 |
 | All | none | |
 
    The default view is Paying (status active or past_due, source stripe), so comps and canceled rows stay hidden until another view or the Source filter brings them in.

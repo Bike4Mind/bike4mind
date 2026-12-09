@@ -586,17 +586,19 @@ describe('ChatService approval modes', () => {
       expect(calls('done')).toHaveLength(0);
     });
 
-    // An unparseable command that also names a settings file is not held here; that case is a separate decision.
-    it.each(['D=.claude; cp notes.txt "$D/settings.json"'])(
-      'asks in full access before the settings write %s, which it cannot follow',
-      async command => {
-        await startTurn('full');
-        streams[0].write(toolTurn('c1', 'bash_execute', { command, cwd: root }));
-        streams[0].write(frame('[DONE]'));
-        await awaitStatus('awaiting-approval');
-        expect(calls('done')).toHaveLength(0);
-      }
-    );
+    it.each(
+      (['auto', 'full'] as const).flatMap(mode =>
+        ['D=.claude; cp notes.txt "$D/settings.json"', 'cp notes.txt .claude/settings.json; if then fi (('].map(
+          command => [mode, command] as const
+        )
+      )
+    )('asks in %s mode before the settings write %s, which it cannot follow', async (mode, command) => {
+      await startTurn(mode);
+      streams[0].write(toolTurn('c1', 'bash_execute', { command, cwd: root }));
+      streams[0].write(frame('[DONE]'));
+      await awaitStatus('awaiting-approval');
+      expect(calls('done')).toHaveLength(0);
+    });
 
     it('retains remote-clone destination evidence after a Git reference change', async () => {
       const context = { roots: [root], workingDirectory: root, signal: new AbortController().signal };

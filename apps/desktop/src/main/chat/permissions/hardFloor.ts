@@ -15,8 +15,8 @@ import type { ApprovalReasonCode, CodedReason } from './approvalReasons';
  * The hard floor: the short list of irreversible and protected actions that no approval mode lets
  * through unasked, Full access included, and that no saved allow rule or prefix allowance covers.
  * A command Desktop cannot check (unfollowable, unparsed, an unlisted git form) is not a floor item
- * unless it may reach a protected location: it still asks in every mode through the tool's own
- * `askInFull`, and the user's rules may cover it.
+ * unless it may reach a protected location: it asks in Ask and Full access through the tool's own
+ * `askInFull` and runs in Approve for me (criticalAsks.ts), and the user's rules may cover it.
  *
  * ChatService.awaitApproval consults it right after the user's deny rules and before everything
  * else (ask rules, allow rules, "Allow in this chat", the mode), so the order is:

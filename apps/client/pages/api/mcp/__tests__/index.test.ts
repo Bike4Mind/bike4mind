@@ -9,6 +9,7 @@ import { createMocks } from 'node-mocks-http';
 
 const {
   mockValidate,
+  mockExpiredKey,
   mockFindUser,
   mockLogUsage,
   mockCheckRateLimit,
@@ -23,6 +24,7 @@ const {
   mockCallerModels,
 } = vi.hoisted(() => ({
   mockValidate: vi.fn(),
+  mockExpiredKey: vi.fn(),
   mockFindUser: vi.fn(),
   mockLogUsage: vi.fn(),
   mockCheckRateLimit: vi.fn(),
@@ -91,6 +93,7 @@ vi.mock('@bike4mind/database/connect', () => ({ connectDB: vi.fn().mockResolvedV
 vi.mock('@bike4mind/services/userApiKeyService/validate', async orig => ({
   ...(await orig<Record<string, unknown>>()),
   validateUserApiKey: (...a: unknown[]) => mockValidate(...a),
+  isExpiredExplicitScopeOnlyKey: (...a: unknown[]) => mockExpiredKey(...a),
 }));
 vi.mock('@bike4mind/database/models/auth/UserModel', async orig => {
   const actual = await orig<Record<string, unknown>>();
@@ -264,6 +267,7 @@ async function post(
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockExpiredKey.mockReset().mockResolvedValue(false);
   mockFindUser.mockResolvedValue({
     id: USER_ID,
     _id: USER_ID,
@@ -353,6 +357,70 @@ describe('credential screen', () => {
     expect(res.status).toBe(401);
     expect(res.json).toMatchObject({ error: CREDENTIAL_MESSAGES.refused });
   }, 60_000);
+
+  it('preserves the expired-key reason and renewal metadata after a prefix lookup miss', async () => {
+    vi.stubEnv('APP_URL', 'https://app.example.test');
+    mockValidate.mockResolvedValue({ isValid: false, reason: 'not_found' });
+    mockExpiredKey.mockResolvedValue(true);
+
+    const res = await post(initialize('2025-06-18'));
+
+    expect(mockExpiredKey).toHaveBeenCalledWith('b4m_live_test', expect.any(Object));
+    expect(res.status).toBe(401);
+    expect(res.headers['www-authenticate']).toBe('Bearer');
+    expect(res.json).toMatchObject({
+      error: CREDENTIAL_MESSAGES.expired,
+      errorCode: 'api_key_expired',
+      renewal: { renew_url: 'https://app.example.test/profile?tab=api-keys' },
+    });
+    expect(mockRegister).not.toHaveBeenCalled();
+    expect(mockAcquire).not.toHaveBeenCalled();
+  }, 60_000);
+
+  it('answers an expired key on tools/call with the typed 401 and renewal link', async () => {
+    vi.stubEnv('APP_URL', 'https://app.example.test');
+    mockValidate.mockResolvedValue({ isValid: false, reason: 'not_found' });
+    mockExpiredKey.mockResolvedValue(true);
+
+    const res = await post(toolCall('about_bike4mind'));
+
+    expect(res.status).toBe(401);
+    expect(res.headers['www-authenticate']).toBe('Bearer');
+    expect(res.json).toMatchObject({
+      error: CREDENTIAL_MESSAGES.expired,
+      errorCode: 'api_key_expired',
+      renewal: { renew_url: 'https://app.example.test/profile?tab=api-keys' },
+    });
+    expect(mockRegister).not.toHaveBeenCalled();
+  }, 60_000);
+
+  it('keeps an expired key typed when no renewal origin is configured', async () => {
+    vi.stubEnv('APP_URL', '');
+    mockValidate.mockResolvedValue({ isValid: false, reason: 'not_found' });
+    mockExpiredKey.mockResolvedValue(true);
+
+    const res = await post(initialize('2025-06-18'));
+
+    expect(res.status).toBe(401);
+    expect(res.json).toMatchObject({ error: CREDENTIAL_MESSAGES.expired, errorCode: 'api_key_expired' });
+    expect(res.json).not.toHaveProperty('renewal');
+  }, 60_000);
+
+  it.each(['unknown', 'lookup failure'])(
+    'keeps %s key refusals generic without expiry metadata',
+    async state => {
+      mockValidate.mockResolvedValue({ isValid: false, reason: 'not_found' });
+      if (state === 'lookup failure') mockExpiredKey.mockRejectedValue(new Error('unavailable'));
+
+      const res = await post(initialize('2025-06-18'));
+
+      expect(res.status).toBe(401);
+      expect(res.json).toMatchObject({ error: CREDENTIAL_MESSAGES.invalid });
+      expect(res.json).not.toHaveProperty('errorCode');
+      expect(res.json).not.toHaveProperty('renewal');
+    },
+    60_000
+  );
 
   const everyMethod = [
     ['initialize', initialize('2025-06-18')],
