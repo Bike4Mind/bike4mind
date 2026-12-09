@@ -3,6 +3,7 @@ import { renderHook } from '@testing-library/react';
 
 const h = vi.hoisted(() => ({
   navigate: vi.fn(),
+  pathname: '/gears',
   setOpen: vi.fn(),
   post: vi.fn(),
   openInNewTab: vi.fn(),
@@ -14,7 +15,11 @@ const h = vi.hoisted(() => ({
   },
 }));
 
-vi.mock('@tanstack/react-router', () => ({ useNavigate: () => h.navigate }));
+vi.mock('@tanstack/react-router', () => ({
+  useNavigate: () => h.navigate,
+  useRouterState: ({ select }: { select: (s: { location: { pathname: string } }) => string }) =>
+    select({ location: { pathname: h.pathname } }),
+}));
 vi.mock('@client/app/components/Files/Browser', () => ({ useFileBrowser: () => ({ setOpen: h.setOpen }) }));
 vi.mock('@client/app/contexts/ApiContext', () => ({ api: { post: h.post } }));
 vi.mock('@client/app/utils/externalLinks', () => ({ openInNewTab: h.openInNewTab }));
@@ -36,6 +41,7 @@ beforeEach(() => {
   h.post.mockResolvedValue({});
   h.isFeatureEnabled.mockReturnValue(true);
   h.settings = { experimentalFeatures: { enableResearchMode: true } };
+  h.pathname = '/gears';
 });
 
 describe('useGearCta', () => {
@@ -104,6 +110,22 @@ describe('useGearCta', () => {
       const { result } = renderHook(() => useGearCta());
       result.current({ ctaAction: 'open:models' });
       expect(h.openModal).toHaveBeenCalledWith('ai-settings');
+      expect(h.navigate).toHaveBeenCalledWith({ to: '/new' });
+    });
+
+    it('opens the model picker in place on a session page', () => {
+      h.pathname = '/notebooks/abc';
+      const { result } = renderHook(() => useGearCta());
+      result.current({ ctaAction: 'open:models' });
+      expect(h.openModal).toHaveBeenCalledWith('ai-settings');
+      expect(h.navigate).not.toHaveBeenCalled();
+    });
+
+    it('only navigates for an unknown feature', () => {
+      const { result } = renderHook(() => useGearCta());
+      result.current({ ctaAction: 'open:toString' });
+      expect(h.openModal).not.toHaveBeenCalled();
+      expect(h.setLakeMode).not.toHaveBeenCalled();
       expect(h.navigate).toHaveBeenCalledWith({ to: '/new' });
     });
 
