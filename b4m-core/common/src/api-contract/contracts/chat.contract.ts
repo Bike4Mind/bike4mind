@@ -156,7 +156,9 @@ export const chatContract = defineEndpoint({
         'The API key does not hold any of the required scopes, the account is suspended (`errorCode: "account_suspended"`), ' +
         'a free-tier account named a model outside the free-tier allowlist (`errorCode: "model_requires_subscription"`), ' +
         'organization-policy preflight refuses the model (`errorCode: "org_model_not_allowed"`), or an API-key ' +
-        `caller named a built-in tool the organization does not allow (\`errorCode: "org_tool_not_allowed"\`). ${SPEND_FROZEN_FORBIDDEN_NOTE}`,
+        `caller named a built-in tool the organization does not allow (\`errorCode: "org_tool_not_allowed"\`), or a ` +
+        'call made with an MCP key named a `sessionId` the caller does not own (`errorCode: "notebook_not_owned"`). ' +
+        SPEND_FROZEN_FORBIDDEN_NOTE,
       schema: ChatForbiddenErrorSchema,
     },
     404: { description: 'No notebook/session exists to attach the message to.', schema: ApiErrorSchema },

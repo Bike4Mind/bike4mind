@@ -1,5 +1,5 @@
 import { uuidSchema } from '../ids';
-import type { JobKind, JobStatus } from './types';
+import { isTransientStatus, type JobKind, type JobStatus } from './types';
 
 // GET /api/v1/mcp-confirmations/{id} (mcpConfirmations.contract.ts in @bike4mind/common). `executing`, and any
 // status this build does not know, stay pending.
@@ -12,9 +12,6 @@ const STATE: Record<string, JobStatus['state']> = {
   withdrawn: 'cancelled',
 };
 
-// Retryable by definition: request timeout, too early, rate limited.
-const TRANSIENT = new Set([408, 425, 429]);
-
 export const confirmationJob: JobKind = {
   kind: 'confirmation',
   idSchema: uuidSchema,
@@ -22,8 +19,7 @@ export const confirmationJob: JobKind = {
   async poll(id, ctx, signal) {
     const res = await ctx.transport.call('getMcpConfirmation', { params: { id }, signal });
     if (res.status === 404) return { state: 'failed', error: 'Confirmation not found or already expired.' };
-    if (TRANSIENT.has(res.status) || res.status >= 500)
-      throw new Error(`confirmation lookup returned HTTP ${res.status}`);
+    if (isTransientStatus(res.status)) throw new Error(`confirmation lookup returned HTTP ${res.status}`);
     if (res.status < 200 || res.status >= 300) {
       return { state: 'failed', error: `Confirmation lookup was refused with HTTP ${res.status}.` };
     }
