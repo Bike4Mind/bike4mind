@@ -57,11 +57,25 @@ export async function assertImagePromptAdmission(
   }
 }
 
+/**
+ * Meter outcomes that leave no unaccounted provider spend, so the resolver may use its fallback prompt:
+ * the call was never dispatched (`deadline_exhausted`, `admission_refused`), or it was dispatched and its
+ * attempt is already durably marked `unresolved` (`provider_usage_unresolved`, e.g. the five-second provider
+ * deadline aborted it before usage arrived). If that write fails the meter raises `unresolved_persistence_failed`
+ * instead, which stays fatal.
+ */
+const RECORDED_IMAGE_PROMPT_ACCOUNTING_REASONS: readonly string[] = [
+  'deadline_exhausted',
+  'admission_refused',
+  'provider_usage_unresolved',
+];
+
+export function isRecordedImagePromptAccountingError(error: unknown): error is PlatformCompletionAccountingError {
+  return isPlatformCompletionAccountingError(error) && RECORDED_IMAGE_PROMPT_ACCOUNTING_REASONS.includes(error.reason);
+}
+
 export function isFatalImagePromptAccountingError(error: unknown): boolean {
-  return (
-    isPlatformCompletionAccountingError(error) &&
-    !['deadline_exhausted', 'admission_refused', 'provider_usage_unresolved'].includes(error.reason)
-  );
+  return isPlatformCompletionAccountingError(error) && !isRecordedImagePromptAccountingError(error);
 }
 
 export async function recoverImagePromptAccounting(
