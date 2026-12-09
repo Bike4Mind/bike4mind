@@ -1652,6 +1652,40 @@ if (isMonitoredStage) {
     tags: { Application: 'Billing', Severity: 'Medium' },
   });
 
+  // Emitted by apps/workers/src/lib/userSubscriptions/billingBackstop.ts (the invoice webhook) and the
+  // reconciliation cron. Each is a customer Stripe is billing with no one-to-one row, so one is enough to page.
+  const billingBackstopAlarms = [
+    {
+      id: 'duplicateLiveSubscription',
+      slug: 'duplicate-live-subscription',
+      metricName: 'DuplicateLiveSubscription',
+      description: 'A customer has a second live Stripe subscription for the same plan (see Admin > Subscriptions)',
+    },
+    {
+      id: 'renewalWithoutRow',
+      slug: 'renewal-without-row',
+      metricName: 'RenewalWithoutRow',
+      description: 'A paid Stripe renewal has no Subscription row (see Admin > Subscriptions > Mismatched)',
+    },
+  ];
+  for (const { id, slug, metricName, description } of billingBackstopAlarms) {
+    new aws.cloudwatch.MetricAlarm(id, {
+      name: `${$app.name}-${$app.stage}-${slug}`,
+      alarmDescription: description,
+      comparisonOperator: 'GreaterThanThreshold',
+      evaluationPeriods: 1,
+      metricName,
+      namespace: 'Lumina5/Billing',
+      dimensions: { Stage: $app.stage },
+      period: 300,
+      statistic: 'Sum',
+      threshold: 0,
+      treatMissingData: 'notBreaching',
+      alarmActions: [dlqAlarmTopic.arn],
+      tags: { Application: 'Billing', Severity: 'High' },
+    });
+  }
+
   /**
    * Alarm: Data Lake un-chunked rescue sweep, failing enqueues
    *
