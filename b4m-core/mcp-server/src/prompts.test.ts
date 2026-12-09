@@ -107,6 +107,14 @@ describe('registerBike4MindPrompts', () => {
     expect(text).toContain('The since 2026-12-01T00:00:00Z you gave was ignored');
     expect(text).toMatch(/Skip comments with resolved: true, and replies whose thread root is resolved/);
     expect(text).toMatch(/thread_root_id when it is not null, else its id/);
+    expect(text).toMatch(/call again with resolve: true for the comment, then for the job's comment_id \(your reply\)/);
+  });
+
+  it('rejects a since the inbox tool would refuse', async () => {
+    const client = await connect();
+    await expect(client.getPrompt({ name: 'triage-comments', arguments: { since: '2026-12-01' } })).rejects.toThrow();
+    const prompt = (await client.listPrompts()).prompts.find(p => p.name === 'triage-comments')!;
+    expect(prompt.arguments?.find(a => a.name === 'since')?.description).toMatch(/at or after/);
   });
 });
 

@@ -2,7 +2,20 @@ import { z } from 'zod';
 import { objectIdSchema } from '../../ids';
 import { envelope, fail, ok } from '../../results';
 import { defineTool } from '../../tool';
-import { expectOk, pageInput, PUBLISH_SCOPE, resolvePublicId, runStep, withNote } from './shared';
+import {
+  expectOk,
+  isConfirmation,
+  pageInput,
+  PUBLISH_SCOPE,
+  resolvePublicId,
+  runStep,
+  StepError,
+  withNote,
+} from './shared';
+
+/** Any failure as a StepError, so a note can still say what already landed. */
+const asStep = (error: unknown): StepError =>
+  error instanceof StepError ? error : new StepError(fail(error instanceof Error ? error.message : String(error)));
 
 export const replyToLiveArtifactComment = defineTool({
   name: 'reply_to_live_artifact_comment',
@@ -51,9 +64,16 @@ export const replyToLiveArtifactComment = defineTool({
           );
           replyId = (res.json as { id: string }).id;
         } catch (error) {
+          // The confirmed job posts the reply and returns its id as comment_id; that reply is open until resolved.
           throw args.resolve === undefined
             ? error
-            : withNote(error, 'resolve was not sent; call again with resolve only once the reply is posted.');
+            : withNote(
+                error,
+                args.resolve
+                  ? `resolve was not sent. Once wait_for_job returns, call again with resolve: true for comment_id ` +
+                      `${args.comment_id}, then again with resolve: true and comment_id set to the job's comment_id (the reply).`
+                  : `resolve was not sent; call again with resolve: false only once the reply is posted.`
+              );
         }
       }
       const setResolved = async (commentId: string, resolved: boolean, action: string) =>
@@ -72,7 +92,19 @@ export const replyToLiveArtifactComment = defineTool({
             args.resolve ? 'Resolving the comment' : 'Reopening the comment'
           );
         } catch (error) {
-          throw replyId ? withNote(error, `The reply was posted (reply_id ${replyId}); only resolve is left.`) : error;
+          if (!replyId) throw error;
+          throw withNote(
+            asStep(error),
+            isConfirmation(error)
+              ? `The reply was posted (reply_id ${replyId}). ` +
+                  (args.resolve
+                    ? `Once the job is done, call again with resolve: true for comment_id ${replyId} (the reply).`
+                    : 'The job reopens the comment once approved.')
+              : args.resolve
+                ? `The reply was posted (reply_id ${replyId}). Still left: call again with resolve: true for comment_id ` +
+                  `${args.comment_id}, then for comment_id ${replyId} (the reply).`
+                : `The reply was posted (reply_id ${replyId}); only reopening comment_id ${args.comment_id} is left.`
+          );
         }
       }
       // A reply is its own open comment; left open, it would come back in every open-inbox triage.
@@ -81,8 +113,9 @@ export const replyToLiveArtifactComment = defineTool({
           await setResolved(replyId, true, 'Resolving the reply');
         } catch (error) {
           throw withNote(
-            error,
-            `The reply was posted (reply_id ${replyId}) and the comment resolved; only the reply is still open.`
+            asStep(error),
+            `The reply was posted (reply_id ${replyId}) and the comment resolved; only the reply is still open: ` +
+              `call again with resolve: true for comment_id ${replyId}.`
           );
         }
       }

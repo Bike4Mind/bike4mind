@@ -23,6 +23,7 @@ const deployment = () => {
 };
 const resultOf = (r: { structuredContent?: unknown }) =>
   (r.structuredContent as { result: Record<string, unknown> }).result;
+const allText = (r: { content: unknown }) => (r.content as { text: string }[]).map(c => c.text).join('\n');
 const ops = (dep: ReturnType<typeof fakeDeployment>) => dep.call.mock.calls.map(([op]) => op);
 
 describe('reply_to_live_artifact_comment', () => {
@@ -46,6 +47,8 @@ describe('reply_to_live_artifact_comment', () => {
       'updatePublishedPageComment',
       'updatePublishedPageComment',
     ]);
+    const patched = dep.call.mock.calls.slice(1).map(([, req]) => req?.params?.comment_id);
+    expect(patched).toEqual([COMMENT, REPLY]);
     expect(res.structuredContent).toEqual({
       status: 'done',
       result: { public_id: PUBLIC_ID, comment_id: COMMENT, reply_id: REPLY, resolved: true, reply_resolved: true },
@@ -98,7 +101,35 @@ describe('reply_to_live_artifact_comment', () => {
       confirm_url: 'https://app.example.com/mcp/confirm/x',
       note: expect.stringMatching(/resolve was not sent/),
     });
+    const note = (res.structuredContent as { note: string }).note;
+    expect(note).toContain(`resolve: true for comment_id ${COMMENT}`);
+    expect(note).toMatch(/comment_id set to the job's comment_id \(the reply\)/);
     expect(ops(dep)).not.toContain('updatePublishedPageComment');
+  });
+
+  it('names the reply and both resolves still left when resolving the comment fails after the post', async () => {
+    const dep = deployment();
+    dep.overrides.updatePublishedPageComment = () => ({ status: 500, headers: {}, json: { error: 'boom' } });
+    const res = await reply(dep, { reply: 'Fixed.', resolve: true });
+    expect(res.isError).toBe(true);
+    expect(allText(res)).toContain(
+      `The reply was posted (reply_id ${REPLY}). Still left: call again with resolve: true for comment_id ${COMMENT}, ` +
+        `then for comment_id ${REPLY} (the reply).`
+    );
+  });
+
+  it('names the posted reply when a resolve PATCH throws instead of answering', async () => {
+    for (const failOn of [COMMENT, REPLY]) {
+      const dep = deployment();
+      dep.overrides.updatePublishedPageComment = (req?: { params?: Record<string, string> }) => {
+        if (req?.params?.comment_id === failOn) throw new Error('socket hang up');
+        return { status: 200, headers: {}, json: { id: COMMENT } };
+      };
+      const res = await reply(dep, { reply: 'Fixed.', resolve: true });
+      expect(res.isError).toBe(true);
+      expect(allText(res)).toContain('socket hang up');
+      expect(allText(res)).toContain(`reply_id ${REPLY}`);
+    }
   });
 
   it('returns the confirmation job when resolving needs approval, naming the reply that landed', async () => {
@@ -108,7 +139,7 @@ describe('reply_to_live_artifact_comment', () => {
     expect(res.structuredContent).toMatchObject({
       status: 'needs_confirmation',
       job: `confirmation:${CONFIRMATION_ID}`,
-      note: expect.stringContaining(REPLY),
+      note: `The reply was posted (reply_id ${REPLY}). Once the job is done, call again with resolve: true for comment_id ${REPLY} (the reply).`,
     });
     const resolveOnly = deployment();
     resolveOnly.overrides.updatePublishedPageComment = () => needsConfirmation();

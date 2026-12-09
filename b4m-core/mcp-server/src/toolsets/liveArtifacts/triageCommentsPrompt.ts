@@ -12,8 +12,11 @@ export const triageCommentsPrompt = definePrompt({
     page: z.string().optional().describe('One page (its /p/ URL or public id). Omit for the inbox across all pages.'),
     since: z
       .string()
+      .datetime({ offset: true })
       .optional()
-      .describe('Inbox only, ignored with page: ISO 8601 time; only comments created or changed after it.'),
+      .describe(
+        'Inbox only, ignored with page: ISO 8601 time with offset; only comments created or changed at or after it.'
+      ),
   },
   build: ({ page, since }) => {
     const source = page
@@ -38,7 +41,9 @@ export const triageCommentsPrompt = definePrompt({
               '4. Propose the edits to the user. Once they agree, republish with publish_live_artifact `edits`.',
               '5. Reply and resolve with reply_to_live_artifact_comment, passing the thread root as comment_id ' +
                 "(the comment's thread_root_id when it is not null, else its id). resolve: true also resolves your " +
-                'reply. If it answers needs_confirmation, give the user the confirm_url and wait with wait_for_job.',
+                'reply. If it answers needs_confirmation, give the user the confirm_url and wait with wait_for_job. ' +
+                'When the reply itself needed confirmation, resolve is not sent: once the job is done, call again ' +
+                "with resolve: true for the comment, then for the job's comment_id (your reply).",
               '6. Summarize what changed, what you replied, and what is still open.',
             ].join('\n'),
           },

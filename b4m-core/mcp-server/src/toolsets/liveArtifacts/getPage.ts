@@ -1,7 +1,7 @@
 import type { PublishedPageDetail } from '@bike4mind/common';
 import { z } from 'zod';
 import type { ToolContext } from '../../context';
-import { envelope, ok, UNTRUSTED_NOTE } from '../../results';
+import { envelope, fail, ok, UNTRUSTED_NOTE } from '../../results';
 import { defineTool } from '../../tool';
 import {
   addNote,
@@ -66,7 +66,11 @@ async function readSource(ctx: ToolContext, detail: PublishedPageDetail) {
         if (error instanceof ReadbackUnavailable) {
           note = READBACK_UNAVAILABLE_NOTE;
           skipped.push({ path: f.path, reason: 'not read' });
-        } else if (error instanceof StepError && !ctx.signal?.aborted) {
+        } else if (ctx.signal?.aborted) {
+          throw new StepError(
+            fail("Reading the page's files ran out of time. Call again with include_source: false, or retry.")
+          );
+        } else if (error instanceof StepError) {
           // One unreadable file (404, host refusal) should not cost the caller the rest of the page.
           skipped.push({ path: f.path, reason: 'read failed' });
         } else throw error;

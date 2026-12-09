@@ -97,6 +97,24 @@ describe('list_live_artifact_comments', () => {
     expect(JSON.stringify(comments[0].page)).not.toContain('sha256_index');
   });
 
+  it('inbox: a page with no current version marks no comment current, even one with no version', async () => {
+    const dep = fakeDeployment();
+    dep.overrides.listPublishedPageCommentInbox = () =>
+      ok([
+        row({
+          artifact_version_sha: null,
+          page: {
+            public_id: PUBLIC_ID,
+            title: 'Report',
+            url: 'https://app.example.com/p/u/u1/report',
+            open_comment_count: 1,
+            sha256_index: null,
+          },
+        }),
+      ]);
+    expect(commentsOf(await list(dep)).comments[0]).toMatchObject({ is_current_version: false });
+  });
+
   it('inbox defaults to open comments', async () => {
     const dep = fakeDeployment();
     dep.overrides.listPublishedPageCommentInbox = () => ok([]);

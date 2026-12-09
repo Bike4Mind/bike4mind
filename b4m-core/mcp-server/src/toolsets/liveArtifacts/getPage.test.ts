@@ -132,6 +132,8 @@ describe('get_live_artifact', () => {
     };
     const res = await get(dep, { include_source: true });
     expect(res.isError).toBe(true);
+    expect(textOf(res)).toMatch(/ran out of time\. Call again with include_source: false/);
+    expect(textOf(res)).not.toContain('stage_live_artifact_upload');
     expect(dep.call.mock.calls.filter(([op]) => op === 'downloadPublishedPageFile')).toHaveLength(1);
   });
 
