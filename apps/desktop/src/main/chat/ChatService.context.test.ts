@@ -341,6 +341,26 @@ describe('ChatService context boundaries', () => {
     expect(transcript).not.toContain('omitted for length');
   });
 
+  it('retries a hosted summary refused for length with the budget that always fits', async () => {
+    const id = await created();
+    for (let turn = 0; turn < 25; turn++) {
+      await service.send(id, `prompt ${turn} ${'x'.repeat(3000)}`);
+      await answer(turn, `reply ${turn} ${'y'.repeat(3000)}`);
+      await settled(turn + 1);
+    }
+
+    const compacting = service.compactContext(id, '');
+    await vi.waitUntil(() => streams.length === 26, { timeout: 3000, interval: 5 });
+    streams[25].destroy(new Error('prompt is too long: 213000 tokens > 200000 maximum'));
+    await answer(26, 'The user sent many long prompts.');
+    expect(await compacting).toMatchObject({ ok: true });
+
+    expect(String(wire(25).at(-1)?.content).length).toBeGreaterThan(TRANSCRIPT_CHARS);
+    const retried = String(wire(26).at(-1)?.content);
+    expect(retried).toContain('omitted for length');
+    expect(retried.length).toBeLessThan(TRANSCRIPT_CHARS + 1_000);
+  });
+
   describe('automatic compaction', () => {
     /** One exchange whose last request measured `measured` tokens of context. */
     async function grown(measured: number): Promise<string> {

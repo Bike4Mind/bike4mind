@@ -19,6 +19,13 @@ import type { CompletionMessage } from './completions';
  */
 export const COMPACT_MAX_TOKENS = 6144;
 
+/**
+ * The same ceiling for a local model, left where it was: its reply room comes out of a small
+ * window that the transcript also needs (localTranscriptChars), and on CPU every extra token of
+ * reply is time against LOCAL_COMPACT_TIMEOUT_MS.
+ */
+export const LOCAL_COMPACT_MAX_TOKENS = 1536;
+
 /** Per message, so one pasted file cannot crowd out the forty turns around it. */
 const MESSAGE_EXCERPT_CHARS = 4000;
 
