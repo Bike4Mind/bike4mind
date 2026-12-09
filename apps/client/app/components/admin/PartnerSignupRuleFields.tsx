@@ -51,12 +51,14 @@ export function PartnerRuleOrganizationField({
   value,
   onChange,
   seedOrganizationId,
+  disabled = false,
 }: {
   value: OrganizationOption | null;
   /** Receives a patch builder so a late seed cannot overwrite an org picked meanwhile. */
   onChange: (update: (current: PartnerRuleOrganizationValue) => Partial<PartnerRuleOrganizationValue>) => void;
   /** A saved rule stores only the org id, so its name is fetched to label the picker. */
   seedOrganizationId: string | null;
+  disabled?: boolean;
 }) {
   // The Autocomplete input stays uncontrolled so it shows the selected org's label; onInputChange feeds the search.
   const { debouncedValue: orgSearch, setValue: setOrgSearchInput } = useDebounceValue('');
@@ -95,6 +97,7 @@ export function PartnerRuleOrganizationField({
         options={orgOptions}
         value={value}
         loading={orgOptionsLoading}
+        disabled={disabled}
         getOptionLabel={option => option.name}
         isOptionEqualToValue={(option, selected) => option.id === selected.id}
         onInputChange={(_event, input) => setOrgSearchInput(input)}

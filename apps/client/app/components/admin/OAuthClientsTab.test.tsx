@@ -711,15 +711,50 @@ describe('OAuthClientsTab for an identity:manage delegate', () => {
     expect(control.closest('[data-testid="admin-missing-permission-action"]')).toBeNull();
   };
 
-  it('enables register, edit, rotate and the active switch for an identity:manage delegate', async () => {
+  it('disables register with the full-admin reason but keeps edit, rotate and the active switch open', async () => {
     signInAs({ isAdmin: false, adminPermissions: ['identity:manage'] });
     renderTab();
-    expectOpen(await screen.findByTestId('oauth-client-add-btn'));
+    const add = await screen.findByTestId('oauth-client-add-btn');
+    expect(add).toHaveProperty('disabled', true);
+    expect(add.closest('[data-testid="admin-missing-permission-action"]')?.getAttribute('aria-label')).toBe(
+      'Only full administrators can perform this action'
+    );
     expectOpen(await screen.findByTestId(`oauth-client-toggle-${client.clientId}`));
 
     fireEvent.click(await screen.findByTestId(`oauth-client-actions-${client.clientId}`));
     expectOpen(await screen.findByTestId(`oauth-client-edit-${client.clientId}`));
     expectOpen(screen.getByTestId(`oauth-client-rotate-${client.clientId}`));
+  });
+
+  it('disables the federated trust controls in the edit dialog and shows why', async () => {
+    signInAs({ isAdmin: false, adminPermissions: ['identity:manage'] });
+    renderTab();
+    fireEvent.click(await screen.findByTestId(`oauth-client-actions-${client.clientId}`));
+    fireEvent.click(await screen.findByTestId(`oauth-client-edit-${client.clientId}`));
+    const toggle = await screen.findByTestId('oauth-client-edit-federated-switch');
+    expect(toggle).toHaveProperty('disabled', true);
+    expect(screen.getByTestId('oauth-client-edit-federated-blocked')).toHaveTextContent(
+      'Only full administrators can change federated trust'
+    );
+  });
+
+  it('leaves the federated switch open for a full admin', async () => {
+    signInAs({ isAdmin: true });
+    renderTab();
+    fireEvent.click(await screen.findByTestId(`oauth-client-actions-${client.clientId}`));
+    fireEvent.click(await screen.findByTestId(`oauth-client-edit-${client.clientId}`));
+    expect(await screen.findByTestId('oauth-client-edit-federated-switch')).toHaveProperty('disabled', false);
+    expect(screen.queryByTestId('oauth-client-edit-federated-blocked')).toBeNull();
+  });
+});
+
+describe('buildEditPayload for a client with federated trust', () => {
+  it('never carries federatedIdp when federation cannot be edited', () => {
+    const base = { ...client, federatedIdp: undefined } as never;
+    const form = editFormFromClient(base);
+    const changed = { ...form, federated: { ...form.federated, enabled: true, issuer: 'https://i.example.test' } };
+    expect(buildEditPayload(base, changed)).toHaveProperty('federatedIdp');
+    expect(buildEditPayload(base, changed, { canEditFederation: false })).not.toHaveProperty('federatedIdp');
   });
 });
 
@@ -1388,16 +1423,17 @@ describe('OAuthClientsTab remaining interactions', () => {
 describe('OAuthClientsTab for a delegated admin', () => {
   beforeEach(() => signInAs({ isAdmin: false, adminPermissions: ['settings:manage', 'support:read'] }));
 
-  const expectBlocked = (control: HTMLElement) => {
+  const expectBlocked = (control: HTMLElement, reason = 'Missing permission: identity:manage') => {
     expect(control).toHaveProperty('disabled', true);
-    expect(control.closest('[data-testid="admin-missing-permission-action"]')?.getAttribute('aria-label')).toBe(
-      'Missing permission: identity:manage'
-    );
+    expect(control.closest('[data-testid="admin-missing-permission-action"]')?.getAttribute('aria-label')).toBe(reason);
   };
 
   it('disables register, edit, rotate and the active switch, which need identity:manage', async () => {
     renderTab();
-    expectBlocked(await screen.findByTestId('oauth-client-add-btn'));
+    expectBlocked(
+      await screen.findByTestId('oauth-client-add-btn'),
+      'Only full administrators can perform this action'
+    );
     expectBlocked(await screen.findByTestId(`oauth-client-toggle-${client.clientId}`));
 
     fireEvent.click(screen.getByTestId(`oauth-client-actions-${client.clientId}`));
@@ -1421,6 +1457,9 @@ describe('OAuthClientsTab for a delegated admin', () => {
   it('disables the empty-state register action', async () => {
     api.fetchOAuthClients.mockResolvedValue([]);
     renderTab();
-    expectBlocked(await screen.findByTestId('oauth-clients-empty-add-btn'));
+    expectBlocked(
+      await screen.findByTestId('oauth-clients-empty-add-btn'),
+      'Only full administrators can perform this action'
+    );
   });
 });

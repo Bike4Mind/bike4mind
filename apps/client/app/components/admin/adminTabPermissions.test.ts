@@ -272,8 +272,6 @@ const TAB_ROUTES: ReadonlyArray<[AdminTab, readonly string[]]> = [
     [
       'GET admin/oauth-clients/index.ts',
       'GET admin/oauth-clients/stats.ts',
-      'POST admin/oauth-clients/index.ts',
-      'PATCH admin/oauth-clients/[id]/index.ts',
       'POST admin/oauth-clients/[id]/rotate-secret.ts',
       'GET admin/oauth-clients/[id]/roles/index.ts',
     ],
@@ -467,6 +465,25 @@ it.each(['GET admin/partner-signup-rules/index.ts', 'GET admin/grant-packages/in
     );
   }
 );
+
+// Full-admin-only writes: the UI disables them for a delegate with the full-admin reason, so they are outside
+// TAB_ROUTES. The OAuth client PATCH is identity:manage except for a federatedIdp change, which the handler
+// guards with assertFullAdmin.
+it.each([
+  'POST admin/identity-providers/index.ts',
+  'PUT admin/identity-providers/[id].ts',
+  'POST admin/oauth-clients/index.ts',
+  'POST admin/partner-signup-rules/backfill.ts',
+])('lists %s in fullAdminMethods', entry => {
+  const [method, route] = entry.split(' ');
+  expect(fullAdminMethods(routeSource(route))).toContain(method);
+});
+
+it('guards an OAuth client federatedIdp change with a full-admin check', () => {
+  const source = routeSource('admin/oauth-clients/[id]/index.ts');
+  expect(fullAdminMethods(source)).not.toContain('PATCH');
+  expect(fullAdminChecks(source, 'PATCH')).toEqual(['assertFullAdmin']);
+});
 
 // These controls are gated on settings:manage in the UI (OAuth role edits, deletes), a stronger permission
 // than their tab's identity:manage, so they are deliberately outside TAB_ROUTES.

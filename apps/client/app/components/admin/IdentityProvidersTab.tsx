@@ -39,7 +39,7 @@ import {
 } from './shared';
 import { ADMIN_REGION_GAP } from './shared/adminStyles';
 import { RowActionsMenu } from './shared/RowActionsMenu';
-import { AdminPermissionAction } from './shared/MissingPermission';
+import { AdminPermissionAction, useFullAdminOnlyReason, FULL_ADMIN_ONLY } from './shared/MissingPermission';
 
 interface IdentityProvider {
   id: string;
@@ -81,11 +81,13 @@ function ProviderRowMenu({
   onSpMetadata,
   onEdit,
   onDelete,
+  writeBlocked,
 }: {
   idp: IdentityProvider;
   onSpMetadata: () => void;
   onEdit: () => void;
   onDelete: () => void;
+  writeBlocked: string | null;
 }) {
   return (
     <RowActionsMenu testId={`identity-provider-actions-${idp.id}`} ariaLabel={`Actions for ${idp.name}`}>
@@ -94,7 +96,7 @@ function ProviderRowMenu({
           View SP metadata
         </MenuItem>
       )}
-      <AdminPermissionAction requirement="identity:manage">
+      <AdminPermissionAction requirement={FULL_ADMIN_ONLY} blockedReason={writeBlocked}>
         {disabled => (
           <MenuItem disabled={disabled} onClick={onEdit} data-testid={`identity-provider-edit-${idp.id}`}>
             Edit provider
@@ -125,6 +127,7 @@ const CellText = ({ text, testId }: { text: string; testId?: string }) => (
 );
 
 const IdentityProvidersTab: React.FC = () => {
+  const writeBlocked = useFullAdminOnlyReason();
   const [idps, setIdps] = useState<IdentityProvider[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
@@ -329,7 +332,7 @@ const IdentityProvidersTab: React.FC = () => {
         actions={
           <>
             <ContextHelpButton helpId="admin/identity-providers" tooltipText="Identity providers help" />
-            <AdminPermissionAction requirement="identity:manage">
+            <AdminPermissionAction requirement={FULL_ADMIN_ONLY} blockedReason={writeBlocked}>
               {disabled => (
                 <Button
                   size="sm"
@@ -361,7 +364,7 @@ const IdentityProvidersTab: React.FC = () => {
             title="No identity providers yet"
             description="Add a SAML or Okta provider to route an email domain to single sign-on."
             action={
-              <AdminPermissionAction requirement="identity:manage">
+              <AdminPermissionAction requirement={FULL_ADMIN_ONLY} blockedReason={writeBlocked}>
                 {disabled => (
                   <Button
                     size="sm"
@@ -387,6 +390,7 @@ const IdentityProvidersTab: React.FC = () => {
             }}
             onEdit={() => handleEdit(idp)}
             onDelete={() => setDeleteTarget(idp)}
+            writeBlocked={writeBlocked}
           />
         )}
         // Name and domain truncate; below 44rem the table scrolls sideways inside its frame.

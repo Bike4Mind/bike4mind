@@ -451,18 +451,42 @@ describe('PartnerRulesSection for a delegated admin', () => {
     expect(screen.getByTestId('partner-rule-backfill-partner.com').getAttribute('aria-disabled')).toBe('true');
   });
 
-  it('enables create, edit and backfill with identity:manage', async () => {
+  it('enables create and edit but blocks backfill with the full-admin reason for identity:manage', async () => {
     signInAs({ isAdmin: false, adminPermissions: ['identity:manage'] });
     renderTab();
 
     expect(await screen.findByTestId('partner-rule-add-btn')).toHaveProperty('disabled', false);
     await openRowMenu('partner.com');
     expect((await screen.findByTestId('partner-rule-edit-partner.com')).getAttribute('aria-disabled')).not.toBe('true');
-    expect(screen.getByTestId('partner-rule-backfill-partner.com').getAttribute('aria-disabled')).not.toBe('true');
+    const backfill = screen.getByTestId('partner-rule-backfill-partner.com');
+    expect(backfill.getAttribute('aria-disabled')).toBe('true');
+    expect(backfill.closest('[data-testid="admin-missing-permission-action"]')?.getAttribute('aria-label')).toBe(
+      'Only full administrators can perform this action'
+    );
+  });
+
+  it('leaves backfill open for a full admin', async () => {
+    signInAs({ isAdmin: true });
+    renderTab();
+    await openRowMenu('partner.com');
+    expect((await screen.findByTestId('partner-rule-backfill-partner.com')).getAttribute('aria-disabled')).not.toBe(
+      'true'
+    );
+  });
+
+  it('blocks the Enabled toggle on a rule that grants anything, with the reason, for a delegate', async () => {
+    signInAs({ isAdmin: false, adminPermissions: ['identity:manage'] });
+    renderTab();
+
+    const toggle = await screen.findByTestId('partner-rule-toggle-partner.com');
+    expect(toggle.closest('[data-testid="admin-missing-permission-action"]')?.getAttribute('aria-label')).toBe(
+      'Only full administrators can save a partner signup rule that grants an organization'
+    );
   });
 
   it('blocks delete with a settings:manage reason but keeps the toggle enabled for identity:manage alone', async () => {
     signInAs({ isAdmin: false, adminPermissions: ['identity:manage'] });
+    api.fetchPartnerSignupRules.mockResolvedValue(listOf([makeRule()]));
     renderTab();
 
     const toggle = await screen.findByTestId('partner-rule-toggle-partner.com');
@@ -486,5 +510,54 @@ describe('PartnerRulesSection for a delegated admin', () => {
     expect((await screen.findByTestId('partner-rule-delete-partner.com')).getAttribute('aria-disabled')).not.toBe(
       'true'
     );
+  });
+});
+
+describe('PartnerRulesSection form for an identity:manage delegate', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    api.searchOrganizations.mockResolvedValue([]);
+    signInAs({ isAdmin: false, adminPermissions: ['identity:manage'] });
+  });
+
+  it('locks the grant fields on a new rule, pins credits at 0 and still allows saving', async () => {
+    api.fetchPartnerSignupRules.mockResolvedValue(listOf([]));
+    renderTab();
+    await userEvent.click(await screen.findByTestId('partner-rule-add-btn'));
+
+    const credits = (await screen.findByTestId('partner-rule-credits-input')).querySelector('input');
+    expect(credits).toHaveValue(0);
+    expect(credits).toBeDisabled();
+    expect(screen.getByTestId('partner-rule-subscription-select').closest('.Mui-disabled')).not.toBeNull();
+    expect(screen.getByTestId('partner-rule-grant-package-select').closest('.Mui-disabled')).not.toBeNull();
+    expect(screen.getByTestId('partner-rule-org-input').querySelector('input')).toBeDisabled();
+    expect(screen.getByTestId('partner-rule-grant-fields-locked')).toBeInTheDocument();
+    expect(screen.queryByTestId('partner-rule-save-blocked')).toBeNull();
+    expect(screen.getByTestId('partner-rule-save-btn')).not.toBeDisabled();
+  });
+
+  it('disables Save with the reason when editing a rule that already grants credits', async () => {
+    api.fetchPartnerSignupRules.mockResolvedValue(listOf([makeRule({ signupCredits: 50 })]));
+    renderTab();
+    await openRowMenu('partner.com');
+    await userEvent.click(await screen.findByTestId('partner-rule-edit-partner.com'));
+
+    expect(await screen.findByTestId('partner-rule-save-blocked')).toHaveTextContent(
+      'Only full administrators can save a partner signup rule that grants signup credits'
+    );
+    expect(screen.getByTestId('partner-rule-save-btn')).toBeDisabled();
+  });
+
+  it('leaves the grant fields and Save open for a full admin', async () => {
+    signInAs({ isAdmin: true });
+    api.fetchPartnerSignupRules.mockResolvedValue(listOf([makeRule({ signupCredits: 50 })]));
+    renderTab();
+    await openRowMenu('partner.com');
+    await userEvent.click(await screen.findByTestId('partner-rule-edit-partner.com'));
+
+    expect((await screen.findByTestId('partner-rule-credits-input')).querySelector('input')).not.toBeDisabled();
+    expect(screen.queryByTestId('partner-rule-grant-fields-locked')).toBeNull();
+    expect(screen.queryByTestId('partner-rule-save-blocked')).toBeNull();
+    expect(screen.getByTestId('partner-rule-save-btn')).not.toBeDisabled();
   });
 });

@@ -18,7 +18,7 @@ import { MoreHorizontal } from 'lucide-react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { useDebounceValue } from '@client/app/hooks/useDebouncedValue';
-import type { IPartnerSignupRuleDocument } from '@bike4mind/common';
+import { partnerRuleFullAdminReason, type IPartnerSignupRuleDocument } from '@bike4mind/common';
 import {
   fetchPartnerSignupRules,
   updatePartnerSignupRule,
@@ -41,7 +41,12 @@ import {
   type DataColumn,
 } from '../../shared';
 import { ADMIN_REGION_GAP } from '../../shared/adminStyles';
-import { AdminPermissionAction, useMissingAdminPermission } from '../../shared/MissingPermission';
+import {
+  AdminPermissionAction,
+  useFullAdminOnlyReason,
+  useMissingAdminPermission,
+  FULL_ADMIN_ONLY,
+} from '../../shared/MissingPermission';
 import PartnerSignupRuleFormDialog, { planLabelForPriceId } from '../../PartnerSignupRuleFormDialog';
 
 const QUERY_KEY = 'partner-signup-rules';
@@ -61,6 +66,7 @@ const plural = (count: number) => (count === 1 ? '' : 's');
 
 export default function PartnerRulesSection() {
   const canManageIdentity = !useMissingAdminPermission('identity:manage');
+  const fullAdminOnlyReason = useFullAdminOnlyReason();
   const queryClient = useQueryClient();
   // useDebounceValue owns the input state; `value` mirrors keystrokes, `debouncedValue` drives the query.
   const { value: searchInput, debouncedValue: search, setValue: setSearchInput } = useDebounceValue('');
@@ -225,7 +231,11 @@ export default function PartnerRulesSection() {
       render: rule => (
         // A disabled Switch ignores pointer events, so the click would reach the row and open a stale edit form.
         <Stack direction="row" alignItems="center" gap={1} onClick={e => e.stopPropagation()}>
-          <AdminPermissionAction requirement="identity:manage">
+          <AdminPermissionAction
+            requirement="identity:manage"
+            // The server checks the stored rule, so a delegate cannot flip a rule that grants anything.
+            blockedReason={fullAdminOnlyReason ? partnerRuleFullAdminReason(rule) : null}
+          >
             {blocked => (
               <Tooltip title={rule.enabled ? 'Enabled - click to disable' : 'Disabled - click to enable'}>
                 <Switch
@@ -268,7 +278,7 @@ export default function PartnerRulesSection() {
           )}
         </AdminPermissionAction>
         {rule.organizationId && (
-          <AdminPermissionAction requirement="identity:manage">
+          <AdminPermissionAction requirement={FULL_ADMIN_ONLY} blockedReason={fullAdminOnlyReason}>
             {disabled => (
               <MenuItem
                 disabled={disabled}

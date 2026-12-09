@@ -345,26 +345,26 @@ describe('IdentityProvidersTab for a delegated admin', () => {
     api.get.mockResolvedValue({ data: [samlIdp, oktaIdp] });
   });
 
-  const expectBlocked = (control: HTMLElement) => {
+  const FULL_ADMIN_REASON = 'Only full administrators can perform this action';
+
+  const expectBlocked = (control: HTMLElement, reason: string) => {
     expect(control).toHaveProperty('disabled', true);
-    expect(control.closest('[data-testid="admin-missing-permission-action"]')?.getAttribute('aria-label')).toBe(
-      'Missing permission: identity:manage'
-    );
+    expect(control.closest('[data-testid="admin-missing-permission-action"]')?.getAttribute('aria-label')).toBe(reason);
   };
 
-  describe('holding settings:manage only', () => {
-    beforeEach(() => signInAs({ isAdmin: false, adminPermissions: ['settings:manage'] }));
+  // Creating and editing a provider are full-admin only on the server; settings:manage still deletes.
+  describe.each(['settings:manage', 'identity:manage'])('holding %s only', permission => {
+    beforeEach(() => signInAs({ isAdmin: false, adminPermissions: [permission] }));
 
-    it('disables add and edit, which need identity:manage, and keeps delete and SP metadata open', async () => {
+    it('shows the tab and disables add and edit with the full-admin reason', async () => {
       renderTab();
-      expectBlocked(await screen.findByTestId('identity-provider-add-btn'));
+      expectBlocked(await screen.findByTestId('identity-provider-add-btn'), FULL_ADMIN_REASON);
 
       fireEvent.click(await screen.findByTestId(`identity-provider-actions-${samlIdp.id}`));
       const edit = await screen.findByTestId(`identity-provider-edit-${samlIdp.id}`);
       expect(edit.getAttribute('aria-disabled')).toBe('true');
-      expect(edit.closest('[data-testid="admin-missing-permission-action"]')).not.toBeNull();
-      expect(screen.getByTestId(`identity-provider-delete-${samlIdp.id}`).getAttribute('aria-disabled')).not.toBe(
-        'true'
+      expect(edit.closest('[data-testid="admin-missing-permission-action"]')?.getAttribute('aria-label')).toBe(
+        FULL_ADMIN_REASON
       );
       expect(screen.getByTestId(`identity-provider-sp-metadata-${samlIdp.id}`).getAttribute('aria-disabled')).not.toBe(
         'true'
@@ -374,37 +374,37 @@ describe('IdentityProvidersTab for a delegated admin', () => {
     it('disables the empty-state add action', async () => {
       api.get.mockResolvedValue({ data: [] });
       renderTab();
-      expectBlocked(await screen.findByTestId('identity-provider-empty-add-btn'));
+      expectBlocked(await screen.findByTestId('identity-provider-empty-add-btn'), FULL_ADMIN_REASON);
     });
   });
 
-  describe('holding identity:manage', () => {
-    beforeEach(() => signInAs({ isAdmin: false, adminPermissions: ['identity:manage'] }));
+  it('lets a settings:manage delegate delete', async () => {
+    signInAs({ isAdmin: false, adminPermissions: ['settings:manage'] });
+    renderTab();
+    fireEvent.click(await screen.findByTestId(`identity-provider-actions-${samlIdp.id}`));
+    expect(
+      (await screen.findByTestId(`identity-provider-delete-${samlIdp.id}`)).getAttribute('aria-disabled')
+    ).not.toBe('true');
+  });
 
-    it('enables add and edit', async () => {
-      renderTab();
-      expect(await screen.findByTestId('identity-provider-add-btn')).toHaveProperty('disabled', false);
+  it('blocks delete for an identity:manage delegate with a settings:manage reason', async () => {
+    signInAs({ isAdmin: false, adminPermissions: ['identity:manage'] });
+    renderTab();
+    fireEvent.click(await screen.findByTestId(`identity-provider-actions-${samlIdp.id}`));
+    const del = await screen.findByTestId(`identity-provider-delete-${samlIdp.id}`);
+    expect(del.getAttribute('aria-disabled')).toBe('true');
+    expect(del.closest('[data-testid="admin-missing-permission-action"]')?.getAttribute('aria-label')).toBe(
+      'Missing permission: settings:manage'
+    );
+  });
 
-      fireEvent.click(await screen.findByTestId(`identity-provider-actions-${samlIdp.id}`));
-      const edit = await screen.findByTestId(`identity-provider-edit-${samlIdp.id}`);
-      expect(edit.getAttribute('aria-disabled')).not.toBe('true');
-      expect(edit.closest('[data-testid="admin-missing-permission-action"]')).toBeNull();
-    });
-
-    it('enables the empty-state add action', async () => {
-      api.get.mockResolvedValue({ data: [] });
-      renderTab();
-      expect(await screen.findByTestId('identity-provider-empty-add-btn')).toHaveProperty('disabled', false);
-    });
-
-    it('blocks delete with a settings:manage reason', async () => {
-      renderTab();
-      fireEvent.click(await screen.findByTestId(`identity-provider-actions-${samlIdp.id}`));
-      const del = await screen.findByTestId(`identity-provider-delete-${samlIdp.id}`);
-      expect(del.getAttribute('aria-disabled')).toBe('true');
-      expect(del.closest('[data-testid="admin-missing-permission-action"]')?.getAttribute('aria-label')).toBe(
-        'Missing permission: settings:manage'
-      );
-    });
+  it('leaves add and edit open for a full admin', async () => {
+    signInAs({ isAdmin: true });
+    renderTab();
+    expect(await screen.findByTestId('identity-provider-add-btn')).toHaveProperty('disabled', false);
+    fireEvent.click(await screen.findByTestId(`identity-provider-actions-${samlIdp.id}`));
+    expect((await screen.findByTestId(`identity-provider-edit-${samlIdp.id}`)).getAttribute('aria-disabled')).not.toBe(
+      'true'
+    );
   });
 });
