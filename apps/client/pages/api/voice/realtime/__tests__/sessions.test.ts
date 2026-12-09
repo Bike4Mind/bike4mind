@@ -1,0 +1,208 @@
+// @vitest-environment node
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { createMocks } from 'node-mocks-http';
+
+type RouteHandler = (req: unknown, res: unknown) => unknown;
+
+const SESSION_ID = '0123456789abcdef01234567';
+
+const h = vi.hoisted(() => ({
+  postHandler: null as null | RouteHandler,
+  settings: {} as Record<string, unknown>,
+  findSession: vi.fn(),
+  activeCalls: vi.fn(),
+  createSession: vi.fn(),
+  admissionAssert: vi.fn(),
+  mintToken: vi.fn(),
+  assertAgent: vi.fn(),
+  reserve: vi.fn(),
+  settlePrior: vi.fn(),
+  refusal: vi.fn(),
+  frozen: vi.fn(),
+}));
+
+vi.mock('@server/middlewares/baseApi', () => {
+  const chain = {
+    post: (fn: RouteHandler) => {
+      h.postHandler = fn;
+      return chain;
+    },
+  };
+  return { baseApi: () => chain };
+});
+vi.mock('@bike4mind/database', () => ({
+  adminSettingsRepository: {},
+  agentRepository: {},
+  fabFileRepository: {},
+  projectRepository: {},
+  spendFreezeRepository: {},
+  sessionRepository: { findByIdAndUserId: h.findSession, countActiveVoiceSessionsByUserId: h.activeCalls },
+}));
+vi.mock('@bike4mind/services', () => ({ sessionService: { createSession: h.createSession } }));
+vi.mock('@bike4mind/services/creditService', () => ({ assertSpendNotFrozen: h.frozen }));
+vi.mock('@bike4mind/server-utils/billing/spendFreezeSubject', () => ({
+  billedOrganizationIdForFreeze: () => null,
+  spendFreezeSubjectForRequest: () => ({}),
+}));
+vi.mock('@bike4mind/utils', () => ({
+  getSettingsMap: vi.fn().mockResolvedValue({}),
+  getSettingsValue: (name: string) => h.settings[name],
+}));
+vi.mock('@bike4mind/voice', () => ({
+  estimateElevenLabsConversationalCost: () => ({ creditsToReserve: 100 }),
+}));
+vi.mock('@bike4mind/server-utils/billing/meterPlatformCompletion', () => ({
+  createModelAdmission: vi.fn(async () => ({ assert: h.admissionAssert })),
+}));
+vi.mock('@bike4mind/server-utils/voice/settleVoiceHold', () => ({
+  reserveVoiceHold: h.reserve,
+  settlePriorVoiceHold: h.settlePrior,
+}));
+vi.mock('@server/managers/sessionOrigin', () => ({ resolveSessionOrigin: () => ({ channel: 'web' }) }));
+vi.mock('@bike4mind/server-utils/auth/assertAiAccessAllowed', () => ({ assertAiAccessAllowed: vi.fn() }));
+vi.mock('@bike4mind/server-utils/utils/untrustedCompletionQuota', () => ({ admitRequestCompletion: vi.fn() }));
+vi.mock('@bike4mind/server-utils/billing/newAccountSpendCapWithAlert', () => ({
+  newAccountSpendCapAdaptersWithAlert: {},
+}));
+vi.mock('@bike4mind/server-utils/billing/userLimitEvents', () => ({ recordVoiceRefusal: h.refusal }));
+vi.mock('@server/voice/realtimeVoiceAgent', () => {
+  class RealtimeAgentNotReadyError extends Error {}
+  return {
+    RealtimeAgentNotReadyError,
+    mintRealtimeConversationToken: h.mintToken,
+    assertRealtimeAgentReady: h.assertAgent,
+  };
+});
+
+await import('../sessions');
+const { RealtimeAgentNotReadyError } = await import('@server/voice/realtimeVoiceAgent');
+
+const post = async (body: Record<string, unknown> = { sessionId: SESSION_ID }, credits = 1000) => {
+  const { req, res } = createMocks({ method: 'POST', body });
+  Object.assign(req, {
+    user: { id: 'user-1', currentCredits: credits },
+    logger: { info: vi.fn(), error: vi.fn() },
+  });
+  await h.postHandler!(req, res);
+  return res;
+};
+
+describe('POST /api/voice/realtime/sessions', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    h.settings = {
+      voiceRealtimeEnabled: true,
+      voiceRealtimeAgentId: 'agent-1',
+      enforceCredits: true,
+      elevenLabsServerApiKey: 'el-key',
+    };
+    h.findSession.mockResolvedValue({ id: SESSION_ID, voiceSessionStartedAt: null });
+    h.activeCalls.mockResolvedValue(0);
+    h.mintToken.mockResolvedValue('conv-token');
+    h.assertAgent.mockResolvedValue(undefined);
+    h.reserve.mockResolvedValue(true);
+  });
+
+  it("opens a hold on the caller's notebook and returns the token to connect with", async () => {
+    const res = await post();
+
+    expect(res._getStatusCode()).toBe(200);
+    expect(res._getJSONData()).toEqual({ sessionId: SESSION_ID, isNewSession: false, conversationToken: 'conv-token' });
+    expect(h.findSession).toHaveBeenCalledWith(SESSION_ID, 'user-1');
+    expect(h.mintToken).toHaveBeenCalledWith('el-key', 'agent-1');
+    expect(h.assertAgent).toHaveBeenCalledWith('el-key', 'agent-1');
+    expect(h.admissionAssert).toHaveBeenCalledWith('elevenlabs');
+    expect(h.reserve).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: 'user-1', sessionId: SESSION_ID, reservedCredits: 100, realtime: false })
+    );
+  });
+
+  it('settles a call left open on the notebook before reserving over it', async () => {
+    const startedAt = new Date('2026-10-12T12:00:00.000Z');
+    const session = { id: SESSION_ID, voiceSessionStartedAt: startedAt };
+    h.findSession.mockResolvedValue(session);
+
+    await post();
+
+    expect(h.settlePrior).toHaveBeenCalledWith(session);
+    expect(h.settlePrior.mock.invocationCallOrder[0]).toBeLessThan(h.reserve.mock.invocationCallOrder[0]);
+    expect(h.reserve).toHaveBeenCalledWith(expect.objectContaining({ priorStartedAt: startedAt }));
+  });
+
+  it('makes a notebook for a call started outside one', async () => {
+    h.createSession.mockResolvedValue({ id: 'new-session', voiceSessionStartedAt: null });
+
+    const res = await post({});
+
+    expect(res._getJSONData()).toMatchObject({ sessionId: 'new-session', isNewSession: true });
+    expect(h.createSession).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'user-1' }),
+      { name: 'Voice call' },
+      expect.anything(),
+      { origin: { channel: 'web' } }
+    );
+  });
+
+  it('makes no notebook for a call the provider refuses', async () => {
+    h.mintToken.mockRejectedValue(new Error('refused'));
+    await expect(post({})).rejects.toMatchObject({ statusCode: 502 });
+    expect(h.createSession).not.toHaveBeenCalled();
+  });
+
+  it('opens the hold without a reserve when credits are not enforced', async () => {
+    h.settings.enforceCredits = false;
+    await post(undefined, 0);
+    expect(h.reserve).toHaveBeenCalledWith(expect.objectContaining({ reservedCredits: null }));
+  });
+
+  it('refuses while the switch is off', async () => {
+    h.settings.voiceRealtimeEnabled = false;
+    await expect(post()).rejects.toMatchObject({ statusCode: 403 });
+    expect(h.mintToken).not.toHaveBeenCalled();
+  });
+
+  it.each(['voiceRealtimeAgentId', 'elevenLabsServerApiKey'])('answers 503 without %s', async name => {
+    h.settings[name] = '';
+    await expect(post()).rejects.toMatchObject({ statusCode: 503 });
+    expect(h.reserve).not.toHaveBeenCalled();
+  });
+
+  it('refuses a caller with no credits, and one who cannot cover the hold', async () => {
+    await expect(post(undefined, 0)).rejects.toMatchObject({ statusCode: 422 });
+    await expect(post(undefined, 99)).rejects.toMatchObject({ statusCode: 422 });
+    expect(h.refusal).toHaveBeenCalledTimes(2);
+    expect(h.mintToken).not.toHaveBeenCalled();
+    expect(h.reserve).not.toHaveBeenCalled();
+  });
+
+  it('refuses a third concurrent call', async () => {
+    h.activeCalls.mockResolvedValue(2);
+    await expect(post()).rejects.toMatchObject({ statusCode: 403 });
+  });
+
+  it("answers 404 for a malformed id and for someone else's notebook", async () => {
+    await expect(post({ sessionId: 'nope' })).rejects.toMatchObject({ statusCode: 404 });
+    h.findSession.mockResolvedValue(null);
+    await expect(post()).rejects.toMatchObject({ statusCode: 404 });
+  });
+
+  it('answers 503 and reserves nothing when the agent is not fit for calls', async () => {
+    h.assertAgent.mockRejectedValue(new RealtimeAgentNotReadyError('agent does not require authentication'));
+    await expect(post()).rejects.toMatchObject({
+      statusCode: 503,
+      message: expect.not.stringContaining('authentication'),
+    });
+    expect(h.reserve).not.toHaveBeenCalled();
+  });
+
+  it('answers 502 and reserves nothing when the token cannot be minted', async () => {
+    h.mintToken.mockRejectedValue(new Error('ElevenLabs conversation token fetch failed: 401 secret detail'));
+    await expect(post()).rejects.toMatchObject({ statusCode: 502, message: expect.not.stringContaining('secret') });
+    expect(h.reserve).not.toHaveBeenCalled();
+  });
+
+  it('answers 409 when another call opened the hold first', async () => {
+    h.reserve.mockResolvedValue(false);
+    await expect(post()).rejects.toMatchObject({ statusCode: 409 });
+  });
+});

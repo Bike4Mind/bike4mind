@@ -26,6 +26,8 @@ import VoiceInlineButton, {
   VOICE_DEBUG_STATE,
 } from '@client/app/components/Session/VoiceSessionModal/VoiceInlineIndicator';
 import ConversationalVoiceButton from '@client/app/components/Session/ConversationalVoice/ConversationalVoiceButton';
+import RealtimeVoiceButton from '@client/app/components/Session/RealtimeVoice/RealtimeVoiceButton';
+import { useGetSettingsValue } from '@client/app/hooks/data/settings';
 import {
   isCallActivePhase,
   useConversationalVoiceStore,
@@ -137,6 +139,7 @@ export function SessionToolbar(props: SessionToolbarProps) {
   // it is on, since their session create cannot carry retentionMode.
   const temporaryChatOn = useTemporaryChat(s => s.enabled);
   const voiceCallActive = useConversationalVoiceStore(s => isCallActivePhase(s.phase));
+  const realtimeVoiceEnabled = !!useGetSettingsValue('voiceRealtimeEnabled');
   // On phones and when the row is collapsed (a split view, a narrow window) the voice pill takes over
   // the model, Tools and Agents' space, reaching to the plus button; at full desktop width they keep
   // their place beside it.
@@ -278,11 +281,17 @@ export function SessionToolbar(props: SessionToolbarProps) {
               {!recording &&
                 (!temporaryChatOn || voiceCallActive) &&
                 (!chatInputValue || chatInputValue.trim() === '') && (
-                  <ConversationalVoiceButton
-                    currentSessionId={currentSessionId}
-                    reasoningModelId={model}
-                    stretch={stretchVoice}
-                  />
+                  <>
+                    {realtimeVoiceEnabled ? (
+                      <RealtimeVoiceButton currentSessionId={currentSessionId} />
+                    ) : (
+                      <ConversationalVoiceButton
+                        currentSessionId={currentSessionId}
+                        reasoningModelId={model}
+                        stretch={stretchVoice}
+                      />
+                    )}
+                  </>
                 )}
               {shouldShowStopButton ? (
                 <Tooltip title="Stop Generation">

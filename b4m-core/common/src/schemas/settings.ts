@@ -751,6 +751,8 @@ export const SettingKeySchema = z.enum([
   // VOICE SESSION SETTINGS
   'enableVoiceSession',
   'voiceV2Enabled',
+  'voiceRealtimeEnabled',
+  'voiceRealtimeAgentId',
   'elevenLabsServerApiKey',
   'elevenLabsMusicConcurrencyLimit',
   'elevenLabsSoundConcurrencyLimit',
@@ -2644,6 +2646,8 @@ export const API_SERVICE_GROUPS = {
       { key: 'elevenLabsPlanCycleStartDay', order: 10 },
       { key: 'elevenLabsPlanMonthlyCredits', order: 11 },
       { key: 'elevenLabsPlanAgentMinutes', order: 12 },
+      { key: 'voiceRealtimeEnabled', order: 13 },
+      { key: 'voiceRealtimeAgentId', order: 14 },
     ],
   },
   XAI: {
@@ -8503,6 +8507,27 @@ export const settingsMap = {
     category: 'AI',
     group: API_SERVICE_GROUPS.VOICE_SESSION.id,
     order: 10,
+  }),
+  voiceRealtimeEnabled: makeBooleanSetting({
+    key: 'voiceRealtimeEnabled',
+    userReadable: true,
+    name: 'Enable Realtime Voice Calls',
+    defaultValue: false,
+    description:
+      'When enabled, the voice button starts a speech-to-speech call with the ElevenLabs agent set in Realtime Voice Agent ID, in place of Voice v2. The agent answers on its own: the call does not use the notebook, its model or its tools. Needs the ElevenLabs server API key.',
+    category: 'AI',
+    group: API_SERVICE_GROUPS.VOICE_SESSION.id,
+    order: 17,
+  }),
+  voiceRealtimeAgentId: makeStringSetting({
+    key: 'voiceRealtimeAgentId',
+    name: 'Realtime Voice Agent ID',
+    defaultValue: '',
+    description:
+      'ID of the ElevenLabs agent realtime voice calls connect to. The agent must be in Realtime voice mode, require authentication, and cap a conversation at 300 seconds or less; a call is refused until all three hold. The ElevenLabs server API key must be able to read the agent.',
+    category: 'AI',
+    group: API_SERVICE_GROUPS.VOICE_SESSION.id,
+    order: 18,
   }),
   elevenLabsServerApiKey: makeStringSetting({
     key: 'elevenLabsServerApiKey',

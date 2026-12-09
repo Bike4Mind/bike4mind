@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   // onRecordingStart from each VoiceRecordButton render, oldest first.
   voiceRecordingStarts: [] as (() => void)[],
   rowCompact: false,
+  realtimeVoice: false,
 }));
 
 // Children and hooks reach `api` at module load.
@@ -61,6 +62,12 @@ vi.mock('@client/app/components/Session/VoiceSessionModal/VoiceInlineIndicator',
 }));
 vi.mock('@client/app/components/Session/ConversationalVoice/ConversationalVoiceButton', () => ({
   default: () => <div data-testid="conversational-voice-btn" />,
+}));
+vi.mock('@client/app/components/Session/RealtimeVoice/RealtimeVoiceButton', () => ({
+  default: () => <div data-testid="realtime-voice-btn" />,
+}));
+vi.mock('@client/app/hooks/data/settings', () => ({
+  useGetSettingsValue: (key: string) => key === 'voiceRealtimeEnabled' && mocks.realtimeVoice,
 }));
 
 import { SessionToolbar, appendTranscript } from './SessionToolbar';
@@ -122,6 +129,7 @@ beforeEach(() => {
   mocks.voiceRecordingEnds.length = 0;
   mocks.voiceRecordingStarts.length = 0;
   mocks.rowCompact = false;
+  mocks.realtimeVoice = false;
   baseProps.onVoiceSendBlocked.mockClear();
   useConversationalVoiceStore.setState({ phase: 'idle' });
   useTemporaryChat.getState().reset();
@@ -219,6 +227,13 @@ describe('SessionToolbar - voice call', () => {
     expect(screen.queryByTestId('conversational-voice-btn')).toBeNull();
     act(() => useConversationalVoiceStore.setState({ phase: 'connected' }));
     expect(screen.getByTestId('conversational-voice-btn')).toBeInTheDocument();
+  });
+
+  it('shows the realtime call button in place of Voice v2 when realtime voice is on', () => {
+    mocks.realtimeVoice = true;
+    render(<SessionToolbar {...baseProps} />, { wrapper: Wrapper });
+    expect(screen.getByTestId('realtime-voice-btn')).toBeInTheDocument();
+    expect(screen.queryByTestId('conversational-voice-btn')).toBeNull();
   });
 
   it('hides the admin voice session button while Temporary chat is on', () => {
