@@ -73,8 +73,6 @@ export type ActionDialogProps = {
   initialReason?: AdminReasonDraft;
   /** Changing it remounts the form, re-seeding `initialReason` and clearing typed input in an open dialog. */
   formKey?: string | number;
-  /** Called when the admin edits the reason, so a caller re-seeding it later can leave typed text alone. */
-  onReasonEdit?: () => void;
   /** Rows the reason note grows to before it scrolls (ReasonPicker default 4). */
   reasonMaxRows?: number;
   /** Derived ids: `<id>-reason-input`, `<id>-confirm-btn`, `<id>-cancel-btn`, `<id>-hint`, `<id>-typed-input`. */
@@ -112,7 +110,6 @@ const ActionDialogForm: React.FC<ActionDialogProps> = ({
   secondaryAction,
   cancelStopsWrite = false,
   initialReason = EMPTY_ADMIN_REASON,
-  onReasonEdit,
   reasonMaxRows,
   'data-testid': testId,
   testIds = {},
@@ -196,10 +193,7 @@ const ActionDialogForm: React.FC<ActionDialogProps> = ({
             <ReasonPicker
               presets={reasonPresets}
               value={reason}
-              onChange={draft => {
-                setReason(draft);
-                onReasonEdit?.();
-              }}
+              onChange={setReason}
               disabled={busy}
               audited={reasonAudited}
               minLength={reasonMinLength}
