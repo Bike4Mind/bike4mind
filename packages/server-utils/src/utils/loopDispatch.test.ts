@@ -5,7 +5,9 @@ const h = vi.hoisted(() => ({
   sendToQueue: vi.fn(),
   sendToClient: vi.fn(),
   resource: {} as Record<string, unknown>,
+  getSourceQueueUrl: vi.fn(),
 }));
+vi.mock('./dlqRegistry', () => ({ getSourceQueueUrl: h.getSourceQueueUrl }));
 vi.mock('@bike4mind/server-utils/utils/sqs', () => ({ sendToQueue: h.sendToQueue }));
 vi.mock('@bike4mind/server-utils/websocket/utils', () => ({ sendToClient: h.sendToClient }));
 // A getter per key, like the SST shim: an unlinked resource throws on access.
@@ -36,11 +38,22 @@ describe('requestLoopDispatch', () => {
     expect(h.sendToQueue).toHaveBeenCalledWith('q-url', { loopId: 'l1' });
   });
 
+  it('falls back to the sourceQueueUrls entry where the queue is not linked directly', async () => {
+    h.resource = {};
+    h.getSourceQueueUrl.mockReturnValueOnce('registry-url');
+    await requestLoopDispatch('l1', logger);
+    expect(h.getSourceQueueUrl).toHaveBeenCalledWith('loopDispatchQueue');
+    expect(h.sendToQueue).toHaveBeenCalledWith('registry-url', { loopId: 'l1' });
+  });
+
   it('logs and swallows a send failure or a missing queue link', async () => {
     h.sendToQueue.mockRejectedValueOnce(new Error('throttled'));
     await expect(requestLoopDispatch('l1', logger)).resolves.toBeUndefined();
 
     h.resource = {};
+    h.getSourceQueueUrl.mockImplementationOnce(() => {
+      throw new Error('not linked');
+    });
     await expect(requestLoopDispatch('l1', logger)).resolves.toBeUndefined();
     expect(logger.warn).toHaveBeenCalledTimes(2);
   });

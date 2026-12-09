@@ -1328,7 +1328,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   hostedOnly(
     'schedule:infra/apiProbeDetector.ts:apiProbeDetector',
-    'c7d1b444d4fd53c42cb7d1801959d2db0ca6ba05a940eda4d724952c86dff54e',
+    '73b143a8ecd2c4e9e46ccd92d4402e7cd3d4bc2da61c6268223ca49b75fc6095',
     'Queries the hosted server function CloudWatch log group; a portable deployment has none.',
     [
       'bedrock:*',
