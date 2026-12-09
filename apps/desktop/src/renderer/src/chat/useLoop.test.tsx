@@ -21,6 +21,7 @@ vi.mock('../host/HostClient', () => ({
   },
 }));
 vi.mock('../host/sessionHost', () => ({
+  useSessionHost: (sessionId: string | null) => (sessionId === 'r1' ? 'devbox' : 'local'),
   hostForSession: (sessionId: string) => (sessionId === 'r1' ? 'devbox' : 'local'),
 }));
 vi.mock('../host/useSessionEvents', () => ({

@@ -6,7 +6,7 @@ import Typography from '@mui/joy/Typography';
 import { formatLoopInterval, formatLoopUntil, type LoopState } from '@shared/loop';
 import { hostClient } from '../host/HostClient';
 import { hostChat } from '../host/hostChat';
-import { hostForSession } from '../host/sessionHost';
+import { useSessionHost } from '../host/sessionHost';
 import { useSessionEvents } from '../host/useSessionEvents';
 import { useSecondTick } from './backgroundTasks';
 import { ClockIcon, CloseIcon, StopIcon } from './icons';
@@ -21,6 +21,8 @@ export function useLoop(sessionId: string | null) {
   const [state, setState] = useState<LoopState | null>(null);
   // Bumped by a resync, which may have skipped a push: the loop is read again.
   const [reads, setReads] = useState(0);
+  // A session's host can be learned after it first renders, so it is a dependency, not a constant.
+  const hostId = useSessionHost(sessionId);
 
   useEffect(() => {
     setState(null);
@@ -30,7 +32,6 @@ export function useLoop(sessionId: string | null) {
     if (!sessionId) return;
     let live = true;
     let pushed = false;
-    const hostId = hostForSession(sessionId);
     const unsubscribe = hostClient.onNotification('session/loopChanged', (event, from) => {
       if (from !== hostId || event.sessionId !== sessionId) return;
       pushed = true;
@@ -46,7 +47,7 @@ export function useLoop(sessionId: string | null) {
       live = false;
       unsubscribe();
     };
-  }, [sessionId, reads]);
+  }, [sessionId, hostId, reads]);
 
   useSessionEvents(sessionId, { event: () => undefined, resync: () => setReads(count => count + 1) });
 
