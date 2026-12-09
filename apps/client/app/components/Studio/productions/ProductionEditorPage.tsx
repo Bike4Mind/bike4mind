@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Box, Button, CircularProgress, Typography } from '@mui/joy';
 import { useIsMutating } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
@@ -15,8 +15,10 @@ import StudioV2Frame from '../v2/StudioV2Frame';
 import DirectChatPanel from './DirectChatPanel';
 import { ReadyToExportBanner } from './ExportPanel';
 import ProductionEditor from './ProductionEditor';
+import { ProductionActionsContext } from './productionActionsContext';
 import { useDirectedProductionRun } from './useDirectedProductionRun';
 import { useDirectRunProgress } from './useDirectRunProgress';
+import { useProductionActions } from './useProductionActions';
 
 /**
  * The production's stored Direct notebook, once its session loads (the session route answers only its owner) and
@@ -46,7 +48,14 @@ const ProductionEditorPage = ({
   // waits for that save to land in the cache. Latched, so the editor's own saves never unmount it.
   const savesInFlight = useIsMutating({ mutationKey: studioCompositionKeys.update(compositionId) });
   const [isReady, setIsReady] = useState(false);
-  const { isLocked } = useDirectedProductionRun(compositionId);
+  const { isLocked: isDirecting } = useDirectedProductionRun(compositionId);
+  const actions = useProductionActions(compositionId, composition.data);
+  // A one-click action writes to the production like Direct does, so it holds the same lock while it runs.
+  const isLocked = isDirecting || actions.running !== null;
+  const actionsValue = useMemo(
+    () => ({ ...actions, ...(isDirecting && { blockedReason: 'Direct is editing this production' }) }),
+    [actions, isDirecting]
+  );
   if (!isReady && savesInFlight === 0 && composition.data) setIsReady(true);
   // The editor's drafts read their data once, so it remounts on each server version that lands while locked (the
   // agent's writes). Only once it has rendered locked: an editor unmounting before then would send its draft on the
@@ -138,14 +147,16 @@ const ProductionEditorPage = ({
                 onDismiss={() => setDismissedRunId(run.executionId)}
               />
             )}
-            {/* Keyed so opening another production starts a fresh draft instead of carrying this one's state over. */}
-            <ProductionEditor
-              key={`${composition.data.id}:${editorMount}`}
-              composition={composition.data}
-              locked={isLocked}
-              exportOpen={exportOpen}
-              onExportOpenChange={setExportOpen}
-            />
+            <ProductionActionsContext.Provider value={actionsValue}>
+              {/* Keyed so opening another production starts a fresh draft instead of carrying this one's state over. */}
+              <ProductionEditor
+                key={`${composition.data.id}:${editorMount}`}
+                composition={composition.data}
+                locked={isLocked}
+                exportOpen={exportOpen}
+                onExportOpenChange={setExportOpen}
+              />
+            </ProductionActionsContext.Provider>
           </Box>
           {chatOpen && (
             <DirectChatPanel
