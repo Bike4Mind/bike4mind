@@ -31,6 +31,7 @@ import {
   SUBSCRIPTIONS_BUILT_IN_VIEWS,
   activeSubscriptionsView,
   applySubscriptionsView,
+  stripeSubscriptionsHave,
   subscriptionsViewEmptyState,
 } from './subscriptionsListViews';
 import { SubscriptionsToolbar } from './SubscriptionsToolbar';
@@ -356,10 +357,7 @@ const AdminSubscriptions: React.FC = () => {
       {activeView?.id === 'mismatched' && mismatches && mismatches.orphans.length > 0 && (
         <Alert color="warning" data-testid="subscriptions-orphans">
           <Stack gap={0.5}>
-            <span>
-              {mismatches.orphanStripe} Stripe{' '}
-              {mismatches.orphanStripe === 1 ? 'subscription has' : 'subscriptions have'} no record here:
-            </span>
+            <span>{stripeSubscriptionsHave(mismatches.orphanStripe)} no record here:</span>
             {mismatches.orphans.map(orphan => (
               <Link
                 key={orphan.stripeSubscriptionId}

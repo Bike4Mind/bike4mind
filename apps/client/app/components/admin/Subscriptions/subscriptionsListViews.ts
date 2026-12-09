@@ -132,7 +132,7 @@ export function activeSubscriptionsView(params: SubscriptionsListView): Subscrip
   return matchSavedView(SUBSCRIPTIONS_BUILT_IN_VIEWS, filterValues(params), view => filterValues(view.filters));
 }
 
-const stripeSubscriptionsHave = (count: number) =>
+export const stripeSubscriptionsHave = (count: number) =>
   `${count} Stripe ${count === 1 ? 'subscription has' : 'subscriptions have'}`;
 
 /**
