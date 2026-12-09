@@ -18,8 +18,8 @@ import type { AbuseAssessmentGroupEvidenceSource } from './abuseAssessment';
  * the accounts sharing their signup IP or card (and whether any is already blocked), an OAuth signup
  * that landed on another account's notebook, banned accounts used from the same uncommon device
  * (the ban-evasion device rule, autoContainment/deviceLinkEvaluation.ts, at the configured policy), how
- * many of the detection's own accounts signed in from one uncommon device (the same common-device
- * guard as the Detections case brief, ../detectionCaseBrief/loadCaseBriefs.ts), the
+ * many of the detection's own accounts signed in from one uncommon device (the same spread measure as
+ * the Detections case brief, ../detectionCaseBrief/loadCaseBriefs.ts, at the configured threshold), the
  * turn that settled furthest above its credit hold, and how and from what network they signed up.
  * Counts and flags only; members are referenced by the assessment's own refs, so no id, IP or email
  * reaches the provider.
