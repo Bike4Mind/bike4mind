@@ -82,6 +82,7 @@ const createMock = vi.fn().mockImplementation(async () => ({ id: 'child-1' }));
 const checkAbortFlagMock = vi.fn().mockResolvedValue(false);
 const setAbortFlagMock = vi.fn().mockResolvedValue(undefined);
 const markAbortedMock = vi.fn().mockResolvedValue(undefined);
+const markAbortedIfStatusMock = vi.fn().mockResolvedValue(true);
 
 vi.mock('@bike4mind/database', () => ({
   agentExecutionRepository: {
@@ -92,6 +93,7 @@ vi.mock('@bike4mind/database', () => ({
     checkAbortFlag: (...args: unknown[]) => checkAbortFlagMock(...args),
     setAbortFlag: (...args: unknown[]) => setAbortFlagMock(...args),
     markAborted: (...args: unknown[]) => markAbortedMock(...args),
+    markAbortedIfStatus: (...args: unknown[]) => markAbortedIfStatusMock(...args),
   },
 }));
 
@@ -803,6 +805,7 @@ describe('abort before a DAG node starts', () => {
     checkAbortFlagMock.mockReset().mockResolvedValue(false);
     setAbortFlagMock.mockClear();
     markAbortedMock.mockClear();
+    markAbortedIfStatusMock.mockReset().mockResolvedValue(true);
   });
 
   it('dispatchNode sends the node when the parent is not aborted', async () => {
@@ -846,7 +849,20 @@ describe('abort before a DAG node starts', () => {
 
     // A running child's own executor records the abort; parked ones are marked here.
     expect(setAbortFlagMock.mock.calls.map(c => c[0])).toEqual(['running-1']);
-    expect(markAbortedMock.mock.calls.map(c => c[0])).toEqual(['pending-1', 'parked-1']);
+    expect(markAbortedIfStatusMock.mock.calls).toEqual([
+      ['pending-1', ['pending']],
+      ['parked-1', ['awaiting_permission']],
+    ]);
+  });
+
+  it('abortDagChildren only flags a parked child that was claimed or finished since the read', async () => {
+    findDagChildrenLeanMock.mockResolvedValueOnce([{ _id: 'pending-1', status: 'pending', dagNodeId: 'a' }]);
+    markAbortedIfStatusMock.mockResolvedValueOnce(false);
+
+    await abortDagChildren('p1', silentLogger);
+
+    expect(markAbortedMock).not.toHaveBeenCalled();
+    expect(setAbortFlagMock.mock.calls.map(c => c[0])).toEqual(['pending-1']);
   });
 
   it('abortDagChildren keeps going when one child write fails', async () => {
@@ -854,10 +870,10 @@ describe('abort before a DAG node starts', () => {
       { _id: 'pending-1', status: 'pending', dagNodeId: 'a' },
       { _id: 'pending-2', status: 'pending', dagNodeId: 'b' },
     ]);
-    markAbortedMock.mockRejectedValueOnce(new Error('write failed'));
+    markAbortedIfStatusMock.mockRejectedValueOnce(new Error('write failed'));
 
     await abortDagChildren('p1', silentLogger);
 
-    expect(markAbortedMock.mock.calls.map(c => c[0])).toEqual(['pending-1', 'pending-2']);
+    expect(markAbortedIfStatusMock.mock.calls.map(c => c[0])).toEqual(['pending-1', 'pending-2']);
   });
 });

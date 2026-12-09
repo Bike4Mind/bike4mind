@@ -168,10 +168,9 @@ export function makeDagDispatcher(args: {
 }
 
 /**
- * Abort one child of an aborted parent. A child in a parked status is marked aborted outright,
- * since no executor is polling its flag; a running one gets the flag and stops at its next
- * abort check. A pending node already sent to SQS can be claimed between the caller's status
- * read and this write; its executor still sees `abortedAt` at the loop-top abort check.
+ * Abort one child of an aborted parent. A child still in the parked `status` the caller read is
+ * marked aborted outright, since no executor is polling its flag; otherwise (running, or claimed
+ * or finished since the read) it only gets the flag, so a live executor stops at its next check.
  */
 export async function abortChildExecution(
   childExecutionId: string,
@@ -181,11 +180,9 @@ export async function abortChildExecution(
   const terminalStatuses: AgentExecutionStatus[] = ['completed', 'failed', 'aborted'];
   if (terminalStatuses.includes(status)) return;
   try {
-    if (status === 'pending' || status === 'awaiting_permission' || status === 'paused') {
-      await agentExecutionRepository.markAborted(childExecutionId);
-    } else {
-      await agentExecutionRepository.setAbortFlag(childExecutionId);
-    }
+    const parked = status === 'pending' || status === 'awaiting_permission' || status === 'paused';
+    if (parked && (await agentExecutionRepository.markAbortedIfStatus(childExecutionId, [status]))) return;
+    await agentExecutionRepository.setAbortFlag(childExecutionId);
   } catch (err) {
     logger.warn('[Abort] Failed to abort child execution', {
       childExecutionId,

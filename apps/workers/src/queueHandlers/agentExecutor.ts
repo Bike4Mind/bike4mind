@@ -2173,7 +2173,7 @@ async function runExecution(
         return childStatus;
       },
       abortChild: async childExecutionId => {
-        const child = await agentExecutionRepository.getPollableStatus(childExecutionId);
+        const child = await agentExecutionRepository.getPollableStatus(childExecutionId).catch(() => null);
         await abortChildExecution(childExecutionId, child?.status ?? 'running', logger);
       },
     };

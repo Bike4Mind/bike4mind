@@ -653,6 +653,22 @@ describe('AgentExecutionRepository', () => {
       expect(updated?.checkpoint).toBeUndefined();
     });
 
+    it('markAbortedIfStatus aborts a child still in the read status and leaves one that moved on', async () => {
+      const parked = await agentExecutionRepository.create(makeBaseExecution({ status: 'pending' }));
+      const finished = await agentExecutionRepository.create(makeBaseExecution({ status: 'completed' }));
+
+      expect(await agentExecutionRepository.markAbortedIfStatus(parked.id, ['pending'])).toBe(true);
+      expect(await agentExecutionRepository.markAbortedIfStatus(finished.id, ['pending'])).toBe(false);
+
+      const parkedAfter = await agentExecutionRepository.findById(parked.id);
+      expect(parkedAfter?.status).toBe('aborted');
+      expect(parkedAfter?.abortedAt).toBeInstanceOf(Date);
+      expect(parkedAfter?.completedAt).toBeInstanceOf(Date);
+      const finishedAfter = await agentExecutionRepository.findById(finished.id);
+      expect(finishedAfter?.status).toBe('completed');
+      expect(finishedAfter?.abortedAt).toBeUndefined();
+    });
+
     it('clears waitingOnChild and resets status to running', async () => {
       const exec = await agentExecutionRepository.create(makeBaseExecution({ status: 'running' }));
 

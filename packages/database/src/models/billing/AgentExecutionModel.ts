@@ -1942,6 +1942,17 @@ class AgentExecutionRepository extends BaseRepository<IAgentExecution> {
     await this.model.updateOne({ _id: id }, { $set: update });
   }
 
+  /** `markAborted` only while the status is still one of `fromStatuses`; false when it moved on. */
+  async markAbortedIfStatus(id: string, fromStatuses: AgentExecutionStatus[]): Promise<boolean> {
+    const now = new Date();
+    const result = await this.model.updateOne(
+      { _id: id, status: { $in: fromStatuses } },
+      { $set: { status: 'aborted', abortedAt: now, completedAt: now } },
+      { runValidators: true }
+    );
+    return result.modifiedCount > 0;
+  }
+
   async setAbortFlag(id: string): Promise<void> {
     await this.model.updateOne({ _id: id }, { $set: { abortedAt: new Date() } });
   }
