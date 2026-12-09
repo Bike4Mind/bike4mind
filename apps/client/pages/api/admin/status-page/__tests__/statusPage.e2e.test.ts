@@ -41,6 +41,7 @@ const h = vi.hoisted(() => ({
   clockNow: 0,
   rateLimits: [] as unknown[],
   csrfWired: 0,
+  domainFetch: null as null | ((url: string) => Promise<Response>),
 }));
 
 vi.mock('@server/middlewares/baseApi', () => ({
@@ -143,7 +144,8 @@ vi.mock('@bike4mind/server-utils/status/environment', () => {
       }),
       probes: () => ({
         fetch: async () => new Response('ok', { status: 200 }),
-        vendorFetch: async () => new Response('ok', { status: 200 }),
+        vendorFetch: async (input: RequestInfo | URL) =>
+          h.domainFetch ? h.domainFetch(String(input)) : new Response('ok', { status: 200 }),
         appHealthUrl: 'https://app.example.com/api/health',
         chatCompletionBaseUrl: null,
         wsGatewayHealthUrl: null,
@@ -285,6 +287,7 @@ beforeEach(async () => {
   h.publishers = [createMongoPublisher()];
   h.clockStepMs = 0;
   h.clockNow = 0;
+  h.domainFetch = null;
   await Promise.all([
     StatusComponent.deleteMany({}),
     StatusIncident.deleteMany({}),
@@ -1636,6 +1639,54 @@ describe('the status page admin API', () => {
       });
       expect(after).toMatchObject({ status: 400, body: { message: 'A retired product cannot be changed' } });
       expect(h.audit.map(entry => entry.action)).toEqual(['status.product.created', 'status.product.retired']);
+    });
+
+    it('refuses retirement while a status domain is listed or a removed one still redirects', async () => {
+      const redirecting = async () =>
+        new Response(null, {
+          status: 302,
+          headers: {
+            location: 'https://status.example.com/products/acme-docs',
+            'x-b4m-status-product': 'acme-docs',
+          },
+        });
+      h.domainFetch = redirecting;
+      await call(productsRoute, 'POST', DELEGATE, { body: productBody({ statusDomains: ['status.acme.example'] }) });
+      const retire = (version: number) =>
+        call(productRoute, 'DELETE', DELEGATE, {
+          query: keyQuery,
+          body: { version, reason: 'The product was shut down' },
+        });
+
+      expect(await retire(1)).toMatchObject({
+        status: 400,
+        body: { code: 'status_product_domains_listed', hosts: ['status.acme.example'] },
+      });
+
+      const removed = await call(productRoute, 'PATCH', DELEGATE, {
+        query: keyQuery,
+        body: { version: 1, reason: 'Status domain taken down', statusDomains: [] },
+      });
+      expect(removed.status).toBe(200);
+      expect(removed.body.product.statusDomains).toEqual([
+        expect.objectContaining({ host: 'status.acme.example', removedAt: expect.anything() }),
+      ]);
+      expect(h.audit.at(-1)).toMatchObject({
+        action: 'status.product.edited',
+        changes: [{ field: 'statusDomains', before: ['status.acme.example'], after: [] }],
+      });
+
+      expect(await retire(2)).toMatchObject({
+        status: 400,
+        body: { code: 'status_product_domain_redirecting', hosts: ['status.acme.example'] },
+      });
+
+      h.domainFetch = async () => {
+        throw new Error('getaddrinfo ENOTFOUND');
+      };
+      const retired = await retire(2);
+      expect(retired.status).toBe(200);
+      expect(retired.body.product.retiredAt).toBeDefined();
     });
 
     const publishedExternal = async () => {
