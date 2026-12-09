@@ -104,6 +104,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -286,6 +288,9 @@ class AppGraph(context: Context, val environment: ServerEnvironment) {
         mediaImages.clear()
         withContext(Dispatchers.IO) {
             mediaExports.deleteRecursively()
+            // A poll or fetch still in flight would write the last account's data back after the reset.
+            agentRunMonitor.stopAll()
+            widgetScope.coroutineContext.job.children.forEach { it.cancelAndJoin() }
             widgets.signOut()
         }
     }
