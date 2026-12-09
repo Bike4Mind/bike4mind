@@ -37,6 +37,14 @@ vi.mock('@client/app/contexts/ApiContext', () => ({
   },
 }));
 
+const callCues = vi.hoisted(() => ({
+  primeCallCues: vi.fn(),
+  playReadyCue: vi.fn(),
+  playEndCue: vi.fn(),
+  releaseCallCues: vi.fn(),
+}));
+vi.mock('./callCues', () => callCues);
+
 // A fresh module per test: the hook keeps its /end chain and call state at module level, so a link
 // left hanging by one test must not stall the next.
 let useConversationalVoiceStore: typeof import('./useConversationalVoice').useConversationalVoiceStore;
@@ -939,5 +947,122 @@ describe('useConversationalVoice - call controls', () => {
     useConversationalVoiceStore.setState({ dropped: true });
     useConversationalVoiceStore.getState().dismissDropped();
     expect(useConversationalVoiceStore.getState().dropped).toBe(false);
+  });
+});
+
+describe('useConversationalVoice - call cues', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    capturedOptions = null;
+    startSessionMock.mockClear();
+    getUserMedia.mockReset();
+    getUserMedia.mockResolvedValue(micStream());
+    apiPost.mockReset();
+    apiPost.mockImplementation((url: string) =>
+      Promise.resolve({ data: url === '/api/voice/v2/sessions' ? BOOTSTRAP : {} })
+    );
+    Object.values(callCues).forEach(mock => mock.mockClear());
+  });
+
+  afterEach(async () => {
+    await useConversationalVoiceStore.getState().end();
+    vi.useRealTimers();
+  });
+
+  it('primes the cue inside the starting click and plays it once the call is live', async () => {
+    const starting = useConversationalVoiceStore.getState().start({ sessionId: 's1' });
+    // Before anything is awaited: later the click no longer counts as a gesture.
+    expect(callCues.primeCallCues).toHaveBeenCalledTimes(1);
+    expect(callCues.playReadyCue).not.toHaveBeenCalled();
+
+    await starting;
+    expect(callCues.playReadyCue).not.toHaveBeenCalled();
+
+    onConnect();
+    expect(callCues.playReadyCue).toHaveBeenCalledTimes(1);
+    expect(callCues.releaseCallCues).not.toHaveBeenCalled();
+  });
+
+  it('plays it again when a dropped call is back', async () => {
+    await useConversationalVoiceStore.getState().start({ sessionId: 's1' });
+    onConnect();
+    onDisconnect({ reason: 'error', message: 'socket closed', context: new Event('close') });
+    expect(callCues.releaseCallCues).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(1000);
+    onConnect();
+
+    expect(callCues.playReadyCue).toHaveBeenCalledTimes(2);
+  });
+
+  it('lets go of the audio context when the call never starts', async () => {
+    getUserMedia.mockRejectedValue(new DOMException('denied', 'NotAllowedError'));
+
+    await useConversationalVoiceStore.getState().start({ sessionId: 's1' });
+
+    expect(useConversationalVoiceStore.getState().phase).toBe('error');
+    expect(callCues.primeCallCues).toHaveBeenCalledTimes(1);
+    expect(callCues.playReadyCue).not.toHaveBeenCalled();
+    expect(callCues.playEndCue).not.toHaveBeenCalled();
+    expect(callCues.releaseCallCues).toHaveBeenCalled();
+  });
+
+  it('plays the end cue when a live call is hung up', async () => {
+    await useConversationalVoiceStore.getState().start({ sessionId: 's1' });
+    onConnect();
+
+    await useConversationalVoiceStore.getState().end();
+
+    expect(callCues.playEndCue).toHaveBeenCalledTimes(1);
+  });
+
+  it('plays no end cue for a call cancelled before it connected', async () => {
+    await useConversationalVoiceStore.getState().start({ sessionId: 's1' });
+
+    await useConversationalVoiceStore.getState().end();
+
+    expect(callCues.playEndCue).not.toHaveBeenCalled();
+    expect(callCues.releaseCallCues).toHaveBeenCalled();
+  });
+
+  it('plays the end cue once when a call that already failed is then ended', async () => {
+    await useConversationalVoiceStore.getState().start({ sessionId: 's1' });
+    onConnect();
+    apiPost.mockImplementation((url: string) =>
+      url === '/api/voice/v2/sessions' ? Promise.reject(new Error('offline')) : Promise.resolve({ data: {} })
+    );
+    onDisconnect({ reason: 'error', message: 'drop', context: new Event('close') });
+    await vi.advanceTimersByTimeAsync(1000 + 2000 + 4000);
+    expect(useConversationalVoiceStore.getState().phase).toBe('error');
+    expect(callCues.playEndCue).toHaveBeenCalledTimes(1);
+
+    await useConversationalVoiceStore.getState().end();
+
+    expect(callCues.playEndCue).toHaveBeenCalledTimes(1);
+  });
+
+  it('plays the end cue when the agent ends the call', async () => {
+    await useConversationalVoiceStore.getState().start({ sessionId: 's1' });
+    onConnect();
+
+    onDisconnect({ reason: 'agent', context: new CloseEvent('close') });
+
+    expect(callCues.playEndCue).toHaveBeenCalledTimes(1);
+  });
+
+  it('plays the end cue once when a dropped call cannot be brought back', async () => {
+    await useConversationalVoiceStore.getState().start({ sessionId: 's1' });
+    onConnect();
+    const drop = () => onDisconnect({ reason: 'error', message: 'drop', context: new Event('close') });
+    for (let i = 0; i < 3; i++) {
+      drop();
+      await vi.advanceTimersByTimeAsync(4000);
+    }
+    expect(callCues.playEndCue).not.toHaveBeenCalled();
+
+    drop();
+
+    expect(useConversationalVoiceStore.getState().phase).toBe('ended');
+    expect(callCues.playEndCue).toHaveBeenCalledTimes(1);
   });
 });

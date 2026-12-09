@@ -6,6 +6,7 @@ import axios from 'axios';
 import { createInstantInterrupt } from './instantInterrupt';
 import { createVoiceLatencyTracker, type VoiceLatencyTracker } from './voiceLatency';
 import { watchPlayback } from './playbackWatch';
+import { playEndCue, playReadyCue, primeCallCues, releaseCallCues } from './callCues';
 
 export interface ConversationalClientBootstrap {
   transport: 'elevenlabs-conversational';
@@ -428,6 +429,8 @@ async function establishConnection(
         startSpeechLevelPoll(get);
         set({ phase: 'connected', errorMessage: null, connectedAt: get().connectedAt ?? Date.now() });
         if (get().isMuted) conversation?.setMicMuted(true);
+        // Last, so a sound that fails to play cannot cut the connect handling short.
+        playReadyCue();
       },
       onDisconnect: details => {
         if (isStale()) return;
@@ -549,6 +552,8 @@ export const useConversationalVoiceStore = create<ConversationalVoiceState>((set
 
   start: async ({ sessionId, reasoningModelId, onSessionResolved }) => {
     if (conversation) return;
+    // Before the first await, while the click that started the call still counts as a gesture.
+    primeCallCues();
     clearReconnectTimer();
     reconnectAttempts = 0;
     const myGen = ++startGen;
@@ -604,3 +609,11 @@ export const useConversationalVoiceStore = create<ConversationalVoiceState>((set
     await queueSettle(sid);
   },
 }));
+
+// Every way a call stops (hang-up, error, spent reconnects) ends in one of these phases.
+useConversationalVoiceStore.subscribe((state, previous) => {
+  if (!isCallActivePhase(previous.phase) || isCallActivePhase(state.phase)) return;
+  // connectedAt is set by the first connect: a call that never went live had no ready cue to pair with.
+  if (previous.connectedAt !== null) playEndCue();
+  else releaseCallCues();
+});
