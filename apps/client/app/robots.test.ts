@@ -68,10 +68,10 @@ describe('robots.txt', () => {
     }
   });
 
-  // Emitting a `Sitemap:` line pointing at an empty urlset is worse than omitting it,
-  // and with no configured origin it could not be written absolutely anyway.
-  it('omits the sitemap line when there is nothing to list', async () => {
-    expect(await loadRobots('https://example.test')).not.toHaveProperty('sitemap');
+  // The static sitemap is advertised only when it has entries; the published-pages sitemap
+  // is database-backed, so it is advertised whenever an origin is configured.
+  it('lists only the published-pages sitemap when the static one has nothing to list', async () => {
+    expect((await loadRobots('https://example.test')).sitemap).toEqual(['https://example.test/sitemap-published.xml']);
   });
 
   it('omits the sitemap line when no origin is configured', async () => {
@@ -79,9 +79,9 @@ describe('robots.txt', () => {
     expect(result).not.toHaveProperty('sitemap');
   });
 
-  it('points at an absolute sitemap url once an overlay contributes a path', async () => {
+  it('points at both absolute sitemap urls once an overlay contributes a path', async () => {
     const result = await loadRobots('https://example.test/', [{ sitemapPaths: ['/x'], disallowPaths: [] }]);
-    expect(result.sitemap).toBe('https://example.test/sitemap.xml');
+    expect(result.sitemap).toEqual(['https://example.test/sitemap.xml', 'https://example.test/sitemap-published.xml']);
   });
 
   // The single line that makes this a build-time file rather than per-request Lambda

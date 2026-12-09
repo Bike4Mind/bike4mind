@@ -618,6 +618,7 @@ apps/client/pages/api/publish/gate/owner.ts
 apps/client/pages/api/publish/gate/passphrase.ts
 apps/client/pages/api/publish/reply.ts
 apps/client/pages/api/publish/serve/[...path].ts
+apps/client/pages/api/publish/sitemap.ts  # deliberately unauthenticated (auth: false): the crawler sitemap of search-listed published pages; reads only pages their owners opted into search, CDN-cached
 apps/client/pages/api/publish/tags.ts
 apps/client/pages/api/publish/view.ts
 apps/client/pages/api/publish/widget.ts
