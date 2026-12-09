@@ -35,6 +35,9 @@ class HostRequestTable {
     private var lastId = 0L
     private var closed = false
 
+    /** Test seam: runs after a response removes its entry and before it completes the caller. */
+    internal var beforeComplete: () -> Unit = {}
+
     /** Requests still waiting for an answer. */
     val pendingCount: Int get() = synchronized(lock) { entries.size }
 
@@ -96,7 +99,11 @@ class HostRequestTable {
      */
     fun receive(message: HostMessage): Boolean =
         when (message) {
-            is HostMessage.Success -> take(message.id)?.result?.complete(message.result) ?: false
+            is HostMessage.Success ->
+                take(message.id)?.let { entry ->
+                    beforeComplete()
+                    entry.result.complete(message.result)
+                } ?: false
             is HostMessage.Failure ->
                 message.id?.let { take(it) }?.result?.completeExceptionally(HostRequestException.Host(message.error)) ?: false
             is HostMessage.Request, is HostMessage.Notification -> false

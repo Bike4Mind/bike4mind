@@ -160,9 +160,9 @@ class HostRequestTableTest {
             val call = async { runCatching { table.send("turn/send", timeoutMs = 30, write = wire::write) } }
             runCurrent()
             val answer = JsonObject(mapOf("ok" to JsonPrimitive(true)))
-            // Both events happen at the same virtual instant: the answer first, then the timeout.
+            // The timer fires after receive removed the entry but before it completes the caller.
+            table.beforeComplete = { advanceTimeBy(31) }
             assertTrue(table.receive(HostMessage.Success(wire.sent[0].id, answer)))
-            advanceTimeBy(31)
             assertEquals(answer, call.await().getOrThrow())
         }
 
