@@ -8,7 +8,7 @@ import type {
   ProductMonitoring,
 } from '@bike4mind/common/status';
 import type { AdminStatusTone } from '@client/app/utils/themes/admin';
-import type { StatusComponentRow, StatusIncident, StatusProduct } from '@client/app/hooks/data/statusPage';
+import type { StatusComponentRow, StatusIncident, StatusProbe, StatusProduct } from '@client/app/hooks/data/statusPage';
 
 export const INCIDENT_STATUS_LABELS: Record<IncidentStatus, string> = {
   investigating: 'Investigating',
@@ -107,6 +107,30 @@ export function probedState(component: Pick<StatusComponentRow, 'probes'>): Disp
     (worst, probe) => (worst === null || STATE_RANK[probe.state] > STATE_RANK[worst] ? probe.state : worst),
     null
   );
+}
+
+/** Wording for a probe's last error class; any class missing here shows as its raw key. */
+export const PROBE_ERROR_CLASS_LABELS: Record<string, string> = {
+  key_rejected: 'Key rejected',
+  rate_limited: 'Rate limited',
+  not_configured: 'Not configured',
+  not_authorized: 'Not authorized',
+};
+
+/** Names the component's worst non-operational probe and why, or null when every probe is operational. */
+export function probeIssue(component: Pick<StatusComponentRow, 'probes'>): string | null {
+  const worst = component.probes.reduce<StatusProbe | null>(
+    (found, probe) =>
+      probe.state !== 'operational' && (found === null || STATE_RANK[probe.state] > STATE_RANK[found.state])
+        ? probe
+        : found,
+    null
+  );
+  if (!worst) return null;
+  const reason = worst.lastErrorClass
+    ? (PROBE_ERROR_CLASS_LABELS[worst.lastErrorClass] ?? worst.lastErrorClass)
+    : DISPLAY_STATE_LABELS[worst.state];
+  return `${worst.probeKey}: ${reason}`;
 }
 
 export const PIN_DURATIONS = [

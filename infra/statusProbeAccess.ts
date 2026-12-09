@@ -8,7 +8,7 @@ import {
   STATUS_REALTIME_ALARMS_ENV,
 } from '../packages/server-utils/src/status/probes/probeTargets';
 
-// Read-only grants for the status tick's storage, queue and alarm probes, and the env naming their
+// Read-only grants for the status tick's storage, queue, alarm and Bedrock key probes, and the env naming their
 // targets. The runtime skips a probe whose target is unset; a named target without the grant reads as not authorized.
 const alarms = realtimeHealthAlarms;
 
@@ -33,5 +33,7 @@ export const statusProbeAccess = {
     ...(alarms.length > 0
       ? [{ actions: ['cloudwatch:DescribeAlarms'], resources: alarms.map(alarm => alarm.arn) }]
       : []),
+    // ListFoundationModels has no resource type, so IAM only accepts a wildcard resource for it.
+    { actions: ['bedrock:ListFoundationModels'], resources: ['*'] },
   ],
 };
