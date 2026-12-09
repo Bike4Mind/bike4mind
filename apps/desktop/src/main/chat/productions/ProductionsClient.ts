@@ -177,6 +177,9 @@ export class ProductionsClient {
       });
       return SearchFilesResponseSchema.parse(response).files;
     } catch (error) {
+      // The item mapping would word a 404 as a missing production; here it means a server without this route.
+      if (isAxiosError(error) && error.response?.status === 404)
+        throw new ProductionsError('failed', 'Listing your Library images failed: this server does not offer it.');
       throw toProductionsError(error, 'Listing your Library images', 'item');
     }
   }
