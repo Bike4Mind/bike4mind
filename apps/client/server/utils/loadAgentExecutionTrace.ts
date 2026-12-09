@@ -8,6 +8,7 @@
  */
 
 import { agentExecutionRepository, sessionRepository, type AgentExecutionStatus } from '@bike4mind/database';
+import type { IAgentExecution } from '@bike4mind/database/models/billing/AgentExecutionModel';
 import { planStepProgress, redactAgentStepsForViewer, type IAgentStep, type PlanStepProgress } from '@bike4mind/common';
 import { isSessionOwnedByUser } from '@server/utils/sessionOwnership';
 import { toUserFacingFailureMessage } from '@bike4mind/server-utils/utils/agentFailureMessage';
@@ -59,6 +60,17 @@ function toCallerSafeError(error: { message?: string; callerSafe?: boolean } | n
  * way, so an execution id cannot be probed for existence.
  */
 export async function loadAgentExecutionTrace(id: string, userId: string): Promise<AgentExecutionTrace | null> {
+  return (await loadAgentExecutionWithTrace(id, userId))?.trace ?? null;
+}
+
+/**
+ * `loadAgentExecutionTrace` plus the raw document it read, for a caller that acts on
+ * the run (the cancel route) and would otherwise read it a second time.
+ */
+export async function loadAgentExecutionWithTrace(
+  id: string,
+  userId: string
+): Promise<{ execution: IAgentExecution; trace: AgentExecutionTrace } | null> {
   const execution = await agentExecutionRepository.findById(id);
   if (!execution) return null;
 
@@ -87,7 +99,7 @@ export async function loadAgentExecutionTrace(id: string, userId: string): Promi
   // The checkpoint carries the same shape and is what `markComplete` snapshots.
   const checkpoint = execution.checkpoint as { steps?: IAgentStep[]; iteration?: number } | null | undefined;
 
-  return {
+  const trace: AgentExecutionTrace = {
     id,
     status: execution.status,
     sessionId: execution.sessionId ?? null,
@@ -100,4 +112,5 @@ export async function loadAgentExecutionTrace(id: string, userId: string): Promi
     createdAt: execution.createdAt,
     updatedAt: execution.updatedAt,
   };
+  return { execution, trace };
 }

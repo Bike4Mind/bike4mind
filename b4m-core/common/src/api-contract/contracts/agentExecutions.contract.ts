@@ -160,7 +160,8 @@ export const cancelAgentExecutionContract = defineEndpoint({
     202: {
       description:
         'Stop requested; the run is finishing its current iteration. Poll `GET /api/v1/agent-executions/{id}` ' +
-        'until `status` is terminal (`completed`, `failed` or `aborted`).',
+        'until `status` is terminal (`completed`, `failed` or `aborted`). A run that was still `pending` ' +
+        '(never picked up by an executor) may stay `pending` until the abandoned-run sweep resolves it.',
       schema: AgentExecutionStatusResponseSchema,
     },
     403: {

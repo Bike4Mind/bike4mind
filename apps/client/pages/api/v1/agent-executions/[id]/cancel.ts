@@ -8,9 +8,8 @@
 
 import { ForbiddenError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { ACTIVE_AGENT_EXECUTION_STATUSES, cancelAgentExecutionContract } from '@bike4mind/common';
-import { agentExecutionRepository } from '@bike4mind/database/models/billing/AgentExecutionModel';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
-import { loadAgentExecutionTrace } from '@server/utils/loadAgentExecutionTrace';
+import { loadAgentExecutionTrace, loadAgentExecutionWithTrace } from '@server/utils/loadAgentExecutionTrace';
 import { abortAgentExecution } from '@server/utils/abortAgentExecution';
 import { toAgentExecutionStatusResponse } from '@server/utils/agentExecutionStatusResponse';
 
@@ -18,11 +17,11 @@ const handler = nextRouteForContract(cancelAgentExecutionContract).post(async (r
   const { id } = req.validatedParams;
   const userId = req.user.id;
 
-  const execution = await agentExecutionRepository.findById(id);
-  const trace = execution && (await loadAgentExecutionTrace(id, userId));
-  if (!execution || !trace) {
+  const loaded = await loadAgentExecutionWithTrace(id, userId);
+  if (!loaded) {
     throw new NotFoundError('Execution not found');
   }
+  const { execution, trace } = loaded;
   if (execution.userId !== userId) {
     throw new ForbiddenError('Only the user who started this execution can cancel it');
   }
@@ -33,7 +32,8 @@ const handler = nextRouteForContract(cancelAgentExecutionContract).post(async (r
     throw new NotFoundError('Execution not found');
   }
 
-  // A live executor only sees the abort flag at its next iteration boundary.
+  // A live executor only sees the abort flag at its next iteration boundary. `pending` is
+  // active on purpose: a never-dispatched run stays pending until the abandoned-run sweep ends it.
   const stillStopping = ACTIVE_AGENT_EXECUTION_STATUSES.includes(current.status);
   return res.status(stillStopping ? 202 : 200).json(toAgentExecutionStatusResponse(current));
 });
