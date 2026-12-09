@@ -362,6 +362,8 @@ describe('assessShadowDetection', () => {
       mocks.findDetection.mockResolvedValueOnce(campaign(memberIds, 'links'));
       expect(await run()).toMatchObject({ status: 'assessed', cached: true });
       expect(mocks.providerDecide).toHaveBeenCalledTimes(1);
+      const earliestSignups = memberIds.slice(0, ABUSE_ASSESSMENT_MAX_ACCOUNTS);
+      expect(mocks.findSummaries.mock.calls.map(([ids]) => ids)).toEqual([earliestSignups, earliestSignups]);
     });
 
     it('asks again when an account joins, even past the summary cap', async () => {
