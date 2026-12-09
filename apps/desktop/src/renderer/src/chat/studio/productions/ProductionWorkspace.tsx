@@ -257,17 +257,13 @@ function WorkspaceBody({
             })}
           </Stack>
         </Stack>
-        <HookVariationButton
-          api={api}
-          source={source}
-          disabled={paused || dirty}
-          onCreated={onCopyCreated}
-        />
+        <HookVariationButton api={api} source={source} disabled={paused || dirty} onCreated={onCopyCreated} />
         <Typography
           level="body-xs"
           sx={{
             ml: 'auto',
-            color: status.kind === 'error' || status.kind === 'invalid' ? studioColor('danger') : studioColor('text-muted'),
+            color:
+              status.kind === 'error' || status.kind === 'invalid' ? studioColor('danger') : studioColor('text-muted'),
           }}
           data-testid="production-autosave-status"
           data-status={status.kind}

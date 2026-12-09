@@ -108,7 +108,11 @@ function HookVariationDialog({
             </>
           )}
           {error && (
-            <Typography level="body-sm" sx={{ color: studioColor('danger') }} data-testid="production-hook-variation-error">
+            <Typography
+              level="body-sm"
+              sx={{ color: studioColor('danger') }}
+              data-testid="production-hook-variation-error"
+            >
               {error}
             </Typography>
           )}

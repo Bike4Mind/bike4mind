@@ -59,7 +59,12 @@ function CommitText({
     onChange: (event: { target: { value: string } }) => setDraft(event.target.value),
   };
   return multiline ? (
-    <Textarea {...shared} minRows={2} maxRows={5} slotProps={{ textarea: { 'aria-label': label, 'data-testid': testId } }} />
+    <Textarea
+      {...shared}
+      minRows={2}
+      maxRows={5}
+      slotProps={{ textarea: { 'aria-label': label, 'data-testid': testId } }}
+    />
   ) : (
     <Input
       {...shared}

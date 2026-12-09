@@ -23,9 +23,7 @@ import { call } from './useProductions';
 type Outcome = { kind: 'done'; count: number; timing: VoiceCaptionTiming } | { kind: 'error'; message: string };
 
 type ScriptState =
-  | { status: 'loading' }
-  | { status: 'ready'; script: ProductionSpeechScript | null }
-  | { status: 'error' };
+  { status: 'loading' } | { status: 'ready'; script: ProductionSpeechScript | null } | { status: 'error' };
 
 const TIMING_LABELS: Record<VoiceCaptionTiming, string> = {
   aligned: 'timed from the spoken words',

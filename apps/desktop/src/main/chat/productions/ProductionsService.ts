@@ -353,7 +353,8 @@ export class ProductionsService {
     };
     // Still scanning, or blocked: listed by name only. A pending file is not cached, so a later read can play it.
     if (!file.download_url) {
-      if (file.moderation_status === 'pending') throw new ProductionsError('not-ready', 'The file is still being saved.');
+      if (file.moderation_status === 'pending')
+        throw new ProductionsError('not-ready', 'The file is still being saved.');
       return { ...base, url: null };
     }
     if (base.mediaKind === 'other' || !isSupportedMediaType(file.mime_type)) return { ...base, url: null };

@@ -198,7 +198,10 @@ export function useProductionActions(
           await afterCallRef.current();
           if (!live.current) return;
           if (!result.ok) {
-            setOutcome({ kind: 'error', message: `${result.error.message} Run it again to pick up where it left off.` });
+            setOutcome({
+              kind: 'error',
+              message: `${result.error.message} Run it again to pick up where it left off.`,
+            });
             return;
           }
           if (result.value.status === 'done') {
@@ -207,7 +210,10 @@ export function useProductionActions(
             return;
           }
         }
-        setOutcome({ kind: 'pending', message: 'Still generating. Run the action again in a minute to pick up the result.' });
+        setOutcome({
+          kind: 'pending',
+          message: 'Still generating. Run the action again in a minute to pick up the result.',
+        });
       } finally {
         busy.current = false;
         if (live.current) setRunning(null);

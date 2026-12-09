@@ -171,7 +171,9 @@ export const isRenderInFlight = (job: Pick<ProductionRenderJob, 'state'>): boole
 
 /* --- Shots board and timeline editing --- */
 
-export const productionSaveTimelineSchema = z.object({ id: productionIdSchema, timeline: StudioTimelineSchema }).strict();
+export const productionSaveTimelineSchema = z
+  .object({ id: productionIdSchema, timeline: StudioTimelineSchema })
+  .strict();
 export type ProductionSaveTimeline = z.infer<typeof productionSaveTimelineSchema>;
 
 export const productionSaveShotsSchema = z
