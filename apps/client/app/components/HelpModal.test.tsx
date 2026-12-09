@@ -113,10 +113,13 @@ describe('HelpModal', () => {
     expect(h.updatePreferences).toHaveBeenCalledWith({ showHelp: false });
   });
 
-  it('has no anchors pointing at the removed /knowledge and /guide routes', () => {
+  it('renders no route links and points uploads at the Files Manager', () => {
     renderModal();
 
-    expect(document.querySelector('a[href="/knowledge"], a[href="/guide"]')).toBeNull();
+    expect(document.querySelector('a[href]')).toBeNull();
+    expect(screen.getByTestId('help-modal-files-link').closest('li')).toHaveTextContent(
+      'Upload your files - Add your own PDF, TXT, CSV, and JSON data sources in the Files Manager.'
+    );
   });
 
   it('does not toast at all while the submission is still pending (no premature success toast)', async () => {
