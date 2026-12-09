@@ -218,6 +218,9 @@ export const HELP_CENTER_PROMPT = `HELP CENTER: Bike4Mind has a built-in Help Ce
  * answers WITHOUT searching the knowledge base). Kept short
  * on purpose - it must be cheap and behaviorally light.
  */
+/** Leads the date line every chat turn's system prompt opens with; the client credit estimate sizes it too. */
+export const DATE_CONTEXT_PREFIX = 'Current date: ';
+
 export const ABSTENTION_PROMPT = `When a request is underspecified or your sources do not cover it, say so and name what is missing. "I do not have enough to answer that" is a correct, high-value answer. Never invent facts about the user, their business, or their data, and never state a specific customer, competitor, deal, or figure as fact - or cite a source for it - unless your sources support it, even when the question assumes it.`;
 
 /**
