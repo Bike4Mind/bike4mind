@@ -268,18 +268,18 @@ describe('signing consent a grant may clear', () => {
   });
 
   it('a loop whose later value reaches a remote the scan cannot check keeps that stop past a grant', async () => {
-    git(['remote', 'add', 'origin', 'https://example.com/repo']);
     git(['remote', 'add', 'helper', 'foo::https://example.com/repo']);
     try {
       const unblocked = (prompt: Awaited<ReturnType<typeof approval>>): boolean =>
         prompt.signingConsent !== undefined && !prompt.signingConsent.stopCodes.auto.includes('git-unlisted');
-      expect(unblocked(await approval('for r in origin origin; do git pull "$r" main; done'))).toBe(true);
-      const prompt = await approval('for r in origin helper; do git pull "$r" main; done');
+      expect(unblocked(await approval('for m in a b; do git commit --allow-empty -m "$m"; done'))).toBe(true);
+      const prompt = await approval(
+        'for d in . .; do git -C "$d" commit --allow-empty -m a; git -C "$d" pull helper main; done'
+      );
       expect(prompt.reasonCodes).toContain('git-signing');
       expect(unblocked(prompt)).toBe(false);
     } finally {
       git(['remote', 'remove', 'helper']);
-      git(['remote', 'remove', 'origin']);
     }
   });
 
