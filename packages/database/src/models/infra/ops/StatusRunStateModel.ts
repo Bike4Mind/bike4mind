@@ -1,6 +1,7 @@
 import '../../../registerMongoosePlugins';
 import mongoose, { Model, Schema, model } from 'mongoose';
 import { PROBES_TRIGGERS, type ProbesTrigger } from '@bike4mind/common/status';
+import { STATUS_EXTERNAL_STATES, type StatusExternalState } from './StatusExternalTransitionModel';
 
 const ModelName = 'StatusRunState';
 
@@ -35,11 +36,21 @@ export interface IStatusRunStateDoc {
   breakglassAppliedSeq: number;
   externalIgnoredUntil?: Date;
   lastExternalSeq?: number;
+  /** Admin-only: the off-app watcher's file as the last tick read it. */
+  externalReading?: IStatusExternalReading;
   lastTrigger?: ProbesTrigger;
   lastScheduledFinishedAt: Date;
   lastManualStartedAt: Date;
   /** Admin-only: never copied into a public file. */
   lastManualActorId?: string;
+}
+
+export interface IStatusExternalReading {
+  state: StatusExternalState;
+  seq?: number;
+  since?: Date;
+  checkedAt?: Date;
+  readAt: Date;
 }
 
 interface IStatusRunStateModel extends Model<IStatusRunStateDoc> {
@@ -77,6 +88,18 @@ const StatusRunStateSchema = new Schema<IStatusRunStateDoc, IStatusRunStateModel
     breakglassAppliedSeq: { type: Number },
     externalIgnoredUntil: { type: Date },
     lastExternalSeq: { type: Number },
+    externalReading: {
+      type: new Schema(
+        {
+          state: { type: String, enum: STATUS_EXTERNAL_STATES, required: true },
+          seq: { type: Number },
+          since: { type: Date },
+          checkedAt: { type: Date },
+          readAt: { type: Date, required: true },
+        },
+        { _id: false }
+      ),
+    },
     lastTrigger: { type: String, enum: PROBES_TRIGGERS },
     lastScheduledFinishedAt: { type: Date },
     lastManualStartedAt: { type: Date },
