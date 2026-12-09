@@ -320,7 +320,7 @@ describe('ChatService context boundaries', () => {
     expect(await compacting).toMatchObject({ ok: true });
 
     const marker = (await store.get(id))?.messages.at(-1);
-    expect(marker?.boundary).toEqual({ kind: 'compact' });
+    expect(marker?.boundary).toEqual({ kind: 'compact', userMessages: ['tell me about widgets'] });
     expect(marker?.content).toMatch(/^The user asked about wid\n\n\[This handoff note was cut off/);
   });
 
