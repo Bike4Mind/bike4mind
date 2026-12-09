@@ -279,10 +279,13 @@ const Messages: React.FC = () => {
 
       {showNoMatches && (
         <Box
+          role="status"
           sx={{ mt: '20px', px: 2, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1 }}
           data-testid="inbox-messages-no-matches"
         >
-          <Typography sx={{ fontSize: '16px', color: 'inbox.text.placeholder', textAlign: 'center' }}>
+          <Typography
+            sx={{ fontSize: '16px', color: 'inbox.text.placeholder', textAlign: 'center', overflowWrap: 'anywhere' }}
+          >
             {`No messages match \u201c${trimmedQuery}\u201d`}
           </Typography>
           <Button

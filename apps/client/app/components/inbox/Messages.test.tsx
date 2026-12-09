@@ -142,7 +142,7 @@ describe('Messages - search with no matches', () => {
     search('  no-such-message-xyz  ');
 
     expect(screen.getByTestId('inbox-messages-no-matches')).toHaveTextContent(
-      'No messages match “no-such-message-xyz”',
+      'No messages match “no-such-message-xyz”'
     );
     expect(screen.getByTestId('inbox-messages-summary')).toHaveTextContent('2 people · 0 of 2 messages');
     expect(screen.queryByText('Hello there')).toBeNull();
