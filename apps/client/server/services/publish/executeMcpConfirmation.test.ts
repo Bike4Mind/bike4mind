@@ -314,9 +314,9 @@ describe('approveMcpConfirmation', () => {
     ],
     [
       'republishStored',
-      { params: { artifactId: 'art-1' } },
+      { params: { artifactId: 'art-1', publicId: 'pg-1' } },
       () => m.republishStoredArtifact,
-      { user: ownerUser, artifact: { id: 'art-1' }, content: 'html', logger },
+      { user: ownerUser, artifact: { id: 'art-1' }, content: 'html', logger, publicId: 'pg-1' },
       { public_id: 'pg-new' },
       () => expect(m.loadArtifactForPublish).toHaveBeenCalledWith(OWNER, 'art-1'),
     ],
