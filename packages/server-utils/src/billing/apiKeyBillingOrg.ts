@@ -3,6 +3,7 @@ import {
   BadRequestError,
   CreditHolderType,
   ForbiddenError,
+  type IUserDocument,
 } from '@bike4mind/common';
 import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
 import {
@@ -12,11 +13,15 @@ import {
 } from '@bike4mind/server-utils/billing/assertApiKeyOrgMembership';
 import { resolveBillingOrgId } from '@bike4mind/server-utils/utils/orgAccess';
 import { resolveApiKeyOwnerType } from '../utils/resolveApiKeyOwnerType';
-import type { Request } from 'express';
+import type { Logger } from '@bike4mind/observability';
+import type { ApiKeyInfo } from '../cli/auth';
 
-type ApiKeyBillingFields = Pick<Express.ApiKeyInfo, 'billingOwnerType' | 'organizationId'>;
+type ApiKeyBillingFields = Pick<ApiKeyInfo, 'billingOwnerType' | 'organizationId'>;
 
-type BillingRequest = Pick<Request, 'user' | 'logger'> & {
+// Structural, not `Request`: the `user`/`logger` augmentation lives in apps/client/global.d.ts, outside this package.
+type BillingRequest = {
+  user?: IUserDocument;
+  logger?: Pick<Logger, 'warn'>;
   apiKeyInfo?: ApiKeyBillingFields;
 };
 

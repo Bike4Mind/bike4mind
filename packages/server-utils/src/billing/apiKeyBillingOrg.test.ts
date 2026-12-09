@@ -29,7 +29,7 @@ const orgWithMembers = (...userIds: string[]) => ({
 const orgKeyRequest = {
   user,
   logger,
-  apiKeyInfo: { billingOwnerType: CreditHolderType.Organization, organizationId: KEY_ORG },
+  apiKeyInfo: { billingOwnerType: CreditHolderType.Organization, organizationId: KEY_ORG } as const,
 };
 
 describe('resolveRequestBillingOrgId', () => {
@@ -89,8 +89,8 @@ describe('resolveRequestBillingOrgId', () => {
   });
 
   it.each([
-    ['a user-billed API key', { billingOwnerType: CreditHolderType.User }],
-    ['an org-billed key with no organization id', { billingOwnerType: CreditHolderType.Organization }],
+    ['a user-billed API key', { billingOwnerType: CreditHolderType.User } as const],
+    ['an org-billed key with no organization id', { billingOwnerType: CreditHolderType.Organization } as const],
     ['a session caller', undefined],
   ])('leaves %s on the session billing rules', async (_label, apiKeyInfo) => {
     const req = { user, logger, apiKeyInfo };
@@ -102,7 +102,7 @@ describe('resolveRequestBillingOrgId', () => {
 });
 
 describe('resolveApiKeyBillingOrg', () => {
-  const orgKey = { billingOwnerType: CreditHolderType.Organization, organizationId: KEY_ORG };
+  const orgKey = { billingOwnerType: CreditHolderType.Organization, organizationId: KEY_ORG } as const;
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -111,7 +111,7 @@ describe('resolveApiKeyBillingOrg', () => {
 
   it.each([
     ['no key', undefined],
-    ['a user-billed key', { billingOwnerType: CreditHolderType.User }],
+    ['a user-billed key', { billingOwnerType: CreditHolderType.User } as const],
   ])('reports not_org_billed for %s without reading the org', async (_label, apiKeyInfo) => {
     await expect(resolveApiKeyBillingOrg({ apiKeyInfo, user, requestedOrgId: OTHER_ORG })).resolves.toEqual({
       kind: 'not_org_billed',
