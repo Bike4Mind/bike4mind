@@ -13,11 +13,6 @@ import { escapeHtml } from '@bike4mind/server-utils/services/publish/viewerSecur
 
 const MAX_DESCRIPTION_LEN = 300;
 const MAX_EXCERPT_LEN = 1500;
-// Phrasing tags join their text to its neighbors ("<b>Sunbeam</b>," -> "Sunbeam,"); any
-// other tag is a word boundary.
-const INLINE_TAG_RE =
-  /<\/?(?:a|abbr|b|bdi|bdo|cite|code|data|del|dfn|em|i|ins|kbd|mark|q|s|samp|small|span|strong|sub|sup|time|u|var)\b[^>]*>/gi;
-
 // Inline tags render with no gap of their own, so they are removed outright;
 // every other tag becomes a space so adjacent blocks don't run together.
 const INLINE_TAG_RE =

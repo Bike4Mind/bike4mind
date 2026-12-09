@@ -13,11 +13,6 @@ describe('stripToText', () => {
     expect(stripToText(html, 500)).toBe('Tom & Jerry <live>');
   });
 
-  it('joins inline tags to adjacent text but keeps block tags as word boundaries', () => {
-    const html = '<p>Introducing <strong>Sunbeam</strong>, a <a href="/x">new</a> <em>feature</em>.</p><p>Next</p>';
-    expect(stripToText(html, 500)).toBe('Introducing Sunbeam, a new feature. Next');
-  });
-
   it('truncates with an ellipsis when longer than max', () => {
     const html = '<p>' + 'a'.repeat(100) + '</p>';
     const out = stripToText(html, 20);
@@ -39,9 +34,7 @@ describe('stripToText', () => {
   });
 
   it('keeps spacing between inline elements and around words that already had it', () => {
-    expect(stripToText('<p>a <b>bold</b> and <i>italic</i> <span>text</span></p>', 500)).toBe(
-      'a bold and italic text'
-    );
+    expect(stripToText('<p>a <b>bold</b> and <i>italic</i> <span>text</span></p>', 500)).toBe('a bold and italic text');
   });
 
   it('joins text split by inline tags inside a word, as a browser renders it', () => {
