@@ -135,6 +135,20 @@ export async function resolveComponentSlugs(
   });
 }
 
+/** A product key has no slug an edit could send, so replacing a draft's components keeps the product ones. */
+export async function replaceComponents(
+  before: readonly IncidentComponentInput[],
+  inputs: readonly { slug: string; impact: IncidentComponentInput['impact'] }[]
+): Promise<IncidentComponentInput[]> {
+  const prefix = productIntervalKey('');
+  return [
+    ...(await resolveComponentSlugs(inputs)),
+    ...before
+      .filter(c => c.componentKey.startsWith(prefix))
+      .map(({ componentKey, impact }) => ({ componentKey, impact })),
+  ];
+}
+
 /**
  * For audit entries and responses: the slug an admin recognises in place of the stored key. A product
  * auto-draft lists `product:<key>`, which reads as the product's name.

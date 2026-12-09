@@ -607,6 +607,8 @@ describe('the status page admin API', () => {
         body: { version: 1, components: slugs },
       });
       expect(edited.status).toBe(200);
+      const stored = await StatusIncident.findOne({ publicId }).lean();
+      expect(stored?.components.map(c => c.componentKey)).toEqual(['web-app', 'product:acme']);
     });
   });
 

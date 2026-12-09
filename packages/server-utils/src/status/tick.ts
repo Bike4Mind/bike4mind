@@ -534,7 +534,8 @@ async function runProbePhase(args: {
       runtimes,
       probes: catalog.probes,
       probeStates: states,
-      products: productsLoaded ? productDraftStates(products, productPhase?.views) : undefined,
+      // A failed load or product phase leaves no reading at all, so the product drafts are not judged this tick.
+      products: productsLoaded && productPhase ? productDraftStates(products, productPhase.views) : undefined,
     },
     {
       notify: deps.notify,

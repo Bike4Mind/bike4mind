@@ -2672,4 +2672,31 @@ describe('product probes', () => {
     expect(draft?.retracted).toBeUndefined();
     expect(draft?.internalNotes.map(note => note.body)).not.toContain('auto_draft.recovered');
   });
+
+  it('leaves a product draft alone while the product phase fails', async () => {
+    await createProduct();
+    await run(
+      {},
+      { tickMode: 'manual', productCheckers: { contract: async () => ({ outcome: 'fail', errorClass: 'http_500' }) } }
+    );
+    const failing: TickDeps = {
+      tickMode: 'manual',
+      productCheckers: new Proxy({} as NonNullable<TickDeps['productCheckers']>, {
+        get: () => {
+          throw new Error('product phase failed');
+        },
+      }),
+    };
+    let last: Awaited<ReturnType<typeof run>> | undefined;
+    for (const step of [60_000, 61 * 60_000]) {
+      advance(step);
+      last = await run({ now }, failing);
+    }
+    expect(last).toMatchObject({
+      warnings: expect.arrayContaining([expect.stringMatching(/^product_probes_failed:/)]),
+    });
+    const draft = await productDraft();
+    expect(draft?.retracted).toBeUndefined();
+    expect(draft?.internalNotes.map(note => note.body)).not.toContain('auto_draft.recovered');
+  });
 });

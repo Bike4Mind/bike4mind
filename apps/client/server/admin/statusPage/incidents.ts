@@ -49,6 +49,7 @@ import {
   requireStatusStepUp,
   resolveComponentSlugs,
   sha256,
+  replaceComponents,
   slugsForKeys,
   withoutStorageFields,
   type StatusRequest,
@@ -255,7 +256,7 @@ export async function patchIncident(req: StatusRequest, publicId: string, input:
     ...(fields.body !== undefined ? { body: checkPublicText('updateBody', fields.body, options).text } : {}),
     ...(fields.status ? { status: fields.status } : {}),
     ...(fields.impact ? { impact: fields.impact } : {}),
-    ...(fields.components ? { components: await resolveComponentSlugs(fields.components) } : {}),
+    ...(fields.components ? { components: await replaceComponents(doc.components, fields.components) } : {}),
     ...(fields.scheduledStartAt ? { scheduledStartAt: fields.scheduledStartAt } : {}),
     ...(fields.scheduledEndAt ? { scheduledEndAt: fields.scheduledEndAt } : {}),
     ...(fields.plannedMessages
@@ -342,7 +343,7 @@ export async function addIncidentUpdate(
     classification: doc.classification,
     acknowledged: input.acknowledgedWarnings,
   });
-  const components = input.components ? await resolveComponentSlugs(input.components) : undefined;
+  const components = input.components ? await replaceComponents(doc.components, input.components) : undefined;
   const change = await atomically(
     req,
     () =>

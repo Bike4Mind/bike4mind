@@ -236,10 +236,15 @@ export async function runProductProbePhase(args: {
       const ref = product.egress?.credentialRef;
       let token: string | null = null;
       if (ref && product.monitoring === 'contract') {
-        token = await withinMs(args.resolveToken(ref), remainingMs(), args.startTimer).catch((error: unknown) => {
-          warnings.push(`product_token_unavailable:${product.key}:${errorName(error)}`);
+        const lookupMs = remainingMs();
+        let budgetCut = false;
+        token = await withinMs(args.resolveToken(ref), lookupMs, args.startTimer).catch((error: unknown) => {
+          // Cut short by the tick deadline rather than its own cap, the product simply did not run this tick.
+          budgetCut = errorName(error) === 'TimeoutError' && lookupMs < args.timeoutCapMs;
+          if (!budgetCut) warnings.push(`product_token_unavailable:${product.key}:${errorName(error)}`);
           return null;
         });
+        if (budgetCut) return null;
         if (!token) return { outcome: 'skipped', unknown: true, errorClass: 'token_unavailable' };
       }
       const timeoutMs = remainingMs();

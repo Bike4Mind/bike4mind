@@ -175,7 +175,7 @@ describe('runProductProbePhase', () => {
     expect(h.checker).not.toHaveBeenCalled();
   });
 
-  it('bounds the token lookup by the budget, reading a hung lookup as an unavailable token', async () => {
+  it('bounds the token lookup by the budget, leaving the product unrun when the deadline cuts it short', async () => {
     const withRef = product({ egress: { checkUrl: 'https://a.example/s', allowedHosts: [], credentialRef: 'acme' } });
     const checker = vi.fn<ProductChecker>(async () => ({ outcome: 'ok' }));
     const timers: number[] = [];
@@ -199,6 +199,36 @@ describe('runProductProbePhase', () => {
       warnings,
     });
     expect(timers).toEqual([4_000]);
+    expect(checker).not.toHaveBeenCalled();
+    expect(warnings).toEqual(['product_not_run:acme:budget_exhausted']);
+    expect(phase.ops).toEqual([]);
+    expect(phase.views.has('acme')).toBe(false);
+  });
+
+  it('reads a lookup hung past its own cap as an unavailable token', async () => {
+    const withRef = product({ egress: { checkUrl: 'https://a.example/s', allowedHosts: [], credentialRef: 'acme' } });
+    const checker = vi.fn<ProductChecker>(async () => ({ outcome: 'ok' }));
+    const timers: number[] = [];
+    const warnings: string[] = [];
+    const phase = await runProductProbePhase({
+      products: [withRef],
+      states: new Map(),
+      checkers: { contract: checker },
+      fetch: async () => new Response(null),
+      resolveToken: () => new Promise(() => undefined),
+      clock: () => T0,
+      startTimer: (fire, ms) => {
+        timers.push(ms);
+        fire();
+        return () => undefined;
+      },
+      deadline: T0.getTime() + 60_000,
+      timeoutCapMs: 10_000,
+      scheduledAt: T0,
+      mode: 'scheduled',
+      warnings,
+    });
+    expect(timers).toEqual([10_000]);
     expect(checker).not.toHaveBeenCalled();
     expect(warnings).toEqual(['product_token_unavailable:acme:TimeoutError']);
     expect(phase.views.get('acme')).toMatchObject({ state: 'unknown', lastErrorClass: 'token_unavailable' });

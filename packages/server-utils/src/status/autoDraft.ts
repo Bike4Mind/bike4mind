@@ -57,7 +57,7 @@ export interface AutoDraftInput {
   probeStates: ReadonlyMap<string, { state: DisplayState; lastChangeAt: Date }>;
   /**
    * Probed external products; each impaired one gets a draft of its own, keyed `product:<key>`. Undefined
-   * when the product list failed to load: product drafts are then left alone instead of read as recovered.
+   * when the product list or product phase failed: product drafts are then left alone instead of read as recovered.
    */
   products?: readonly { key: string; name: string; state: DisplayState }[];
 }
