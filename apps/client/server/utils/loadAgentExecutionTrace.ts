@@ -59,9 +59,21 @@ function toCallerSafeError(error: { message?: string; callerSafe?: boolean } | n
  * Returns null for "not found OR not yours" - the caller turns that into a 404 either
  * way, so an execution id cannot be probed for existence.
  */
-export async function loadAgentExecutionTrace(id: string, userId: string): Promise<AgentExecutionTrace | null> {
-  return (await loadAgentExecutionWithTrace(id, userId))?.trace ?? null;
+export async function loadAgentExecutionTrace(
+  id: string,
+  userId: string,
+  options?: LoadAgentExecutionOptions
+): Promise<AgentExecutionTrace | null> {
+  return (await loadAgentExecutionWithTrace(id, userId, options))?.trace ?? null;
 }
+
+export type LoadAgentExecutionOptions = {
+  /**
+   * Let the user who started the run see it even when its session is gone or no longer
+   * shared with them. The cancel route sets it, matching the WebSocket `abort` check.
+   */
+  starterBypassesSession?: boolean;
+};
 
 /**
  * `loadAgentExecutionTrace` plus the raw document it read, for a caller that acts on
@@ -69,7 +81,8 @@ export async function loadAgentExecutionTrace(id: string, userId: string): Promi
  */
 export async function loadAgentExecutionWithTrace(
   id: string,
-  userId: string
+  userId: string,
+  options?: LoadAgentExecutionOptions
 ): Promise<{ execution: IAgentExecution; trace: AgentExecutionTrace } | null> {
   const execution = await agentExecutionRepository.findById(id);
   if (!execution) return null;
@@ -78,7 +91,8 @@ export async function loadAgentExecutionWithTrace(
   // a shared session's members read the run, minus the tool output, tool input and confidence
   // text of the owner's turns. The user who started the run counts as its owner too: it is their own.
   let isOwner = execution.userId === userId;
-  if (execution.sessionId) {
+  const skipSessionCheck = isOwner && options?.starterBypassesSession;
+  if (execution.sessionId && !skipSessionCheck) {
     const session = await sessionRepository.findById(execution.sessionId);
     if (!session) return null;
     if (!isSessionOwnedByUser(session, userId)) return null;

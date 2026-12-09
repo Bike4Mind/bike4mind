@@ -2,8 +2,9 @@
  * POST /api/v1/agent-executions/{id}/cancel - stop a run started by POST /api/v1/agent-executions.
  *
  * The stop itself is `abortAgentExecution`, shared with the WebSocket `abort` command, and
- * who may stop a run matches it: only the user who started it. Someone who can merely read
- * the run (session owner, share holder) gets 403; anyone else gets 404, as on GET.
+ * who may stop a run matches it: only the user who started it, even if the run's session is
+ * gone or no longer shared with them. Someone who can merely read the run (session owner,
+ * share holder) gets 403; anyone else gets 404, as on GET.
  */
 
 import { ForbiddenError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
@@ -17,7 +18,8 @@ const handler = nextRouteForContract(cancelAgentExecutionContract).post(async (r
   const { id } = req.validatedParams;
   const userId = req.user.id;
 
-  const loaded = await loadAgentExecutionWithTrace(id, userId);
+  const loadOptions = { starterBypassesSession: true };
+  const loaded = await loadAgentExecutionWithTrace(id, userId, loadOptions);
   if (!loaded) {
     throw new NotFoundError('Execution not found');
   }
@@ -27,7 +29,7 @@ const handler = nextRouteForContract(cancelAgentExecutionContract).post(async (r
   }
 
   const { alreadyTerminal } = await abortAgentExecution(execution, req.logger);
-  const current = alreadyTerminal ? trace : await loadAgentExecutionTrace(id, userId);
+  const current = alreadyTerminal ? trace : await loadAgentExecutionTrace(id, userId, loadOptions);
   if (!current) {
     throw new NotFoundError('Execution not found');
   }

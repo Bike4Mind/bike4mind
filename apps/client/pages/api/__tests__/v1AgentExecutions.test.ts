@@ -13,15 +13,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMocks } from 'node-mocks-http';
 import { AgentExecutionAckSchema, AgentExecutionStatusResponseSchema, ApiKeyScope } from '@bike4mind/common';
 
-const { mockStart, mockLoadTrace, mockLoadWithTrace, mockResolveCallerDefaultModel, mockFindById, mockAbort } =
-  vi.hoisted(() => ({
-    mockStart: vi.fn(),
-    mockLoadWithTrace: vi.fn(),
-    mockFindById: vi.fn(),
-    mockAbort: vi.fn(),
-    mockResolveCallerDefaultModel: vi.fn(async (model: string) => model),
-    mockLoadTrace: vi.fn(),
-  }));
+const { mockStart, mockLoadTrace, mockLoadWithTrace, mockResolveCallerDefaultModel, mockAbort } = vi.hoisted(() => ({
+  mockStart: vi.fn(),
+  mockLoadWithTrace: vi.fn(),
+  mockAbort: vi.fn(),
+  mockResolveCallerDefaultModel: vi.fn(async (model: string) => model),
+  mockLoadTrace: vi.fn(),
+}));
 
 // Strip the middleware chain but keep next-connect's registrar shape, so
 // nextRouteForContract's prelude (validation + drift check) still composes and runs.
@@ -55,13 +53,7 @@ vi.mock('@server/utils/loadAgentExecutionTrace', () => ({
   loadAgentExecutionTrace: mockLoadTrace,
   loadAgentExecutionWithTrace: mockLoadWithTrace,
 }));
-vi.mock('@bike4mind/database', () => ({
-  adminSettingsRepository: {},
-  agentExecutionRepository: { findById: mockFindById },
-}));
-vi.mock('@bike4mind/database/models/billing/AgentExecutionModel', () => ({
-  agentExecutionRepository: { findById: mockFindById },
-}));
+vi.mock('@bike4mind/database', () => ({ adminSettingsRepository: {} }));
 // The stop and its cascade are covered by server/utils/abortAgentExecution.test.ts.
 vi.mock('@server/utils/abortAgentExecution', () => ({ abortAgentExecution: mockAbort }));
 // The quota itself is covered by v1/agent-executions/__tests__/index.quota.test.ts.
@@ -585,6 +577,18 @@ describe('POST /api/v1/agent-executions/{id}/cancel', () => {
     expect(mockLoadTrace).toHaveBeenCalledTimes(1);
   });
 
+  it('lets the starter cancel even when the run is no longer visible through its session', async () => {
+    mockLoadTrace.mockResolvedValue({ ...trace, status: 'aborted' as const });
+    const { req, res } = cancel('exec1');
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await (cancelHandler as any)(req, res);
+
+    expect(res._getStatusCode()).toBe(200);
+    expect(mockLoadWithTrace).toHaveBeenCalledWith('exec1', 'u1', { starterBypassesSession: true });
+    expect(mockLoadTrace).toHaveBeenCalledWith('exec1', 'u1', { starterBypassesSession: true });
+  });
+
   it('404s, without stopping anything, when the run is missing or not visible to the caller', async () => {
     mockLoadWithTrace.mockResolvedValue(null);
     const { req, res } = cancel('exec1');
@@ -592,7 +596,7 @@ describe('POST /api/v1/agent-executions/{id}/cancel', () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     expect(await statusOf((cancelHandler as any)(req, res))).toBe(404);
     expect(mockAbort).not.toHaveBeenCalled();
-    expect(mockLoadWithTrace).toHaveBeenCalledWith('exec1', 'u1');
+    expect(mockLoadWithTrace).toHaveBeenCalledWith('exec1', 'u1', { starterBypassesSession: true });
   });
 
   it('403s, without stopping anything, when the caller can read the run but did not start it', async () => {
@@ -602,6 +606,6 @@ describe('POST /api/v1/agent-executions/{id}/cancel', () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     expect(await statusOf((cancelHandler as any)(req, res))).toBe(403);
     expect(mockAbort).not.toHaveBeenCalled();
-    expect(mockLoadWithTrace).toHaveBeenCalledWith('exec1', 'u1');
+    expect(mockLoadWithTrace).toHaveBeenCalledWith('exec1', 'u1', { starterBypassesSession: true });
   });
 });
