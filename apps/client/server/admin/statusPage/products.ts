@@ -78,7 +78,7 @@ const productTarget = (doc: Pick<StatusProductDoc, 'key' | 'name'>) => ({
 const needsEgress = (doc: Pick<StatusProductDoc, 'hosting' | 'monitoring' | 'egress'>): boolean =>
   doc.hosting === 'external' && PROBES_THE_PRODUCT.includes(doc.monitoring) && !doc.egress;
 
-/** Mirrors the gate in deriveProductState (packages/server-utils/src/status/ecosystem.ts). */
+/** A hub derived product takes its state only from dependsOn (deriveProductState, server-utils status/ecosystem.ts). */
 const lacksDependency = (doc: Pick<StatusProductDoc, 'hosting' | 'monitoring' | 'dependsOn'>): boolean =>
   doc.hosting === 'hub' && doc.monitoring === 'derived' && (doc.dependsOn ?? []).length === 0;
 
