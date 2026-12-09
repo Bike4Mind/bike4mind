@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AgentExecutionModel, Inbox, Loop, LoopDirective, LoopEvent, WorkItem } from '@bike4mind/database';
-import migration, { ensureIndexes, LOOP_INDEXES } from './20261120044925_ensure-loop-indexes';
+import migration, { ensureIndexes, LOOP_INDEXES } from './20261209130410_ensure-loop-indexes';
 
 const models = [
   [AgentExecutionModel, LOOP_INDEXES.agentExecution],

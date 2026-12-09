@@ -67,8 +67,9 @@ export const LOOP_INDEXES: Record<
 };
 
 const migration: MigrationFile = {
-  id: 20261120044925,
+  id: 20261209130410,
   name: 'ensure loop indexes',
+  rerunSafe: 'createIndex is a no-op for an index that already exists, so a rerun only builds what is missing.',
 
   up: async () => {
     await ensureIndexes(AgentExecutionModel, LOOP_INDEXES.agentExecution);
