@@ -252,11 +252,14 @@ describe('ChatService approval judge', () => {
       setting = judgeSetting;
     });
 
-    afterEach(() => {
-      expect(judged).toHaveLength(0);
-    });
+    /** An `it` that also asserts the judge was never requested. */
+    const itNoJudge = (name: string, body: () => Promise<void>) =>
+      it(name, async () => {
+        await body();
+        expect(judged).toHaveLength(0);
+      });
 
-    it('runs a command the scan cannot vouch for', async () => {
+    itNoJudge('runs a command the scan cannot vouch for', async () => {
       await run('auto', UNCHECKED);
       const entry = await ranUnasked();
       expect(entry.approval).toMatchObject({
@@ -268,14 +271,14 @@ describe('ChatService approval judge', () => {
       expect(entry.judgeShadow).toBeUndefined();
     });
 
-    it('runs a signed git command', async () => {
+    itNoJudge('runs a signed git command', async () => {
       execFileSync('git', ['init', '-q', root]);
       await writeFile(join(root, '.git/config'), '[core]\nrepositoryformatversion = 0\n[commit]\ngpgsign = true\n');
       await run('auto', 'git status; git commit -m test');
       await ranUnasked();
     });
 
-    it('runs a tool that asks by design, a signed-in site', async () => {
+    itNoJudge('runs a tool that asks by design, a signed-in site', async () => {
       imported = ['mail.example.com'];
       await runTool('auto', 'browser_navigate', { url: 'https://mail.example.com/' });
       await ranUnasked();
@@ -295,22 +298,59 @@ describe('ChatService approval judge', () => {
       expect(asked.approvalWhy?.by).toBe('floor');
       await answer('deny');
       expect(bashExecute.run).not.toHaveBeenCalled();
+      expect(judged).toHaveLength(0);
     });
 
-    it('refuses sudo outright', async () => {
+    itNoJudge('refuses sudo outright', async () => {
       await run('auto', 'sudo rm -rf /var/log');
       await awaitCall('c1', 'denied');
       expect(bashExecute.run).not.toHaveBeenCalled();
     });
 
-    it('asks for a run outside the sandbox, and runs it once the user allows', async () => {
+    itNoJudge(
+      'asks for a run outside the sandbox, offering once or deny only, and runs it once the user allows',
+      async () => {
+        shellSandbox = true;
+        await runTool('auto', 'bash_execute', { command: 'wc -l notes.txt', cwd: root, unsandboxed: true });
+        const asked = await awaitCall('c1', 'awaiting-approval');
+        expect(asked.approvalOnceOnly).toBe(true);
+        await answer('once');
+        expect(bashExecute.run).toHaveBeenCalledTimes(1);
+      }
+    );
+
+    itNoJudge('asks for a run outside the sandbox over an allow rule', async () => {
+      shellSandbox = true;
+      rules = ruleSet({ allow: ['Bash(wc:*)'] });
+      await runTool('auto', 'bash_execute', { command: 'wc -l notes.txt', cwd: root, unsandboxed: true });
+      await awaitCall('c1', 'awaiting-approval');
+      await answer('deny');
+      expect(bashExecute.run).not.toHaveBeenCalled();
+    });
+
+    itNoJudge('asks again for the same run outside the sandbox after the user allowed it once', async () => {
       shellSandbox = true;
       await runTool('auto', 'bash_execute', { command: 'wc -l notes.txt', cwd: root, unsandboxed: true });
       await answer('once');
+      await vi.waitUntil(() => turns.length > 1, { timeout: 5000, interval: 5 });
+      turns[1].write(
+        frame({
+          type: 'tool_use',
+          tools: [
+            {
+              id: 'c2',
+              name: 'bash_execute',
+              arguments: JSON.stringify({ command: 'wc -l notes.txt', cwd: root, unsandboxed: true }),
+            },
+          ],
+        })
+      );
+      turns[1].write(frame('[DONE]'));
+      await awaitCall('c2', 'awaiting-approval');
       expect(bashExecute.run).toHaveBeenCalledTimes(1);
     });
 
-    it('asks for an irreversible call', async () => {
+    itNoJudge('asks for an irreversible call', async () => {
       const first = await service.createCodeSession({ directory: root, branch: '', workspace: false });
       const other = await service.createCodeSession({ directory: root, branch: '', workspace: false });
       if (!first.ok || !other.ok) throw new Error('could not create the sessions');
@@ -329,14 +369,14 @@ describe('ChatService approval judge', () => {
       expect(await store.get(other.session.id)).not.toBeNull();
     });
 
-    it('lets an ask rule win', async () => {
+    itNoJudge('lets an ask rule win', async () => {
       rules = ruleSet({ ask: ['Bash(git frobnicate)'] });
       await run('auto', UNCHECKED);
       await awaitCall('c1', 'awaiting-approval');
       await answer('deny');
     });
 
-    it('lets a deny rule win', async () => {
+    itNoJudge('lets a deny rule win', async () => {
       rules = ruleSet({ deny: ['Bash(git frobnicate)'] });
       await run('auto', UNCHECKED);
       await awaitCall('c1', 'denied');

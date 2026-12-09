@@ -390,7 +390,7 @@ describe('ChatService agent browser', () => {
     expect(events.find(e => e.type === 'tool-end' && e.call.name === 'browser_navigate')).toBeUndefined();
   });
 
-  it('opens a signed-in site in Approve for me without a card, the judge being off', async () => {
+  it('opens a signed-in site in Approve for me without a card', async () => {
     imported = ['mail.example.com'];
     const id = await codeSession();
     await store.setApprovalMode(id, 'auto');

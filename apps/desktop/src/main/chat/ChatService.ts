@@ -10508,11 +10508,9 @@ export class ChatService {
    * else's - a signed-in site's. Deciding the agent may edit files and run the shell says nothing
    * about whether the user wants a script run with their cookies on a site they happen to have open.
    *
-   * 'auto' follows opencode: everything runs except a call that names a reason to stop - a
-   * repeat of the last two calls, a read of a `.env` file, a write the scan sees, or a command's
-   * own words name, reach permission settings, or a folder outside the project the user has not
-   * allowed that the command may write in. Commands the scan cannot follow or parse ask in
-   * every mode.
+   * 'auto' runs a call unless the hard floor, an ask rule, the repeat-call guard, an irreversible step
+   * or a run outside the sandbox holds it; `awaitApproval` decides that after this returns false, since
+   * a call a tool asks about by design (askInAuto) or whose folders are not yet allowed is not held here.
    */
   private autoApproves(
     mode: ChatApprovalMode,
