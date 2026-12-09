@@ -485,3 +485,12 @@ The table below remains the literal-update inventory, not proof that all databas
 | UserUsagePatternSignals | `signals.id` | enum | `auth/UserUsagePatternSignalsModel.ts#UserUsagePatternSignalsRepository.upsertLatest` | route-schema | `b4m-core/services/src/userService/usagePatternSignals.ts#computeUsagePatternSignals` | Signals built by fixed signal functions with literal ids |
 | UserUsagePatternSignals | `skipped` | enum | `auth/UserUsagePatternSignalsModel.ts#UserUsagePatternSignalsRepository.markSkipped` | route-schema | `apps/workers/src/cron/usagePatternSignals.ts#markSkipped` | Sole caller passes literal paid |
 | WebhookDelivery | `status` | enum | `infra/webhooks/WebhookDeliveryModel.ts#WebhookDeliveryRepository.writeAttempt` | schema | `runValidators` | update call passes runValidators |
+| WorkItem | `prioritySetBy` | enum | `ai/WorkItemModel.ts#WorkItemRepository.defaultUntriaged` | schema | `runValidators` | update call passes runValidators |
+| WorkItem | `prioritySetBy` | enum | `ai/WorkItemModel.ts#WorkItemRepository.demoteIfAgentSet` | schema | `runValidators` | update call passes runValidators |
+| WorkItem | `priority` | enum | `ai/WorkItemModel.ts#WorkItemRepository.defaultUntriaged` | schema | `runValidators` | update call passes runValidators |
+| WorkItem | `priority` | enum | `ai/WorkItemModel.ts#WorkItemRepository.demoteIfAgentSet` | schema | `runValidators` | update call passes runValidators |
+| WorkItem | `status` | enum | `ai/WorkItemModel.ts#WorkItemRepository.claimForRun` | schema | `runValidators` | update call passes runValidators |
+| WorkItem | `status` | enum | `ai/WorkItemModel.ts#WorkItemRepository.claimForRunner` | schema | `runValidators` | update call passes runValidators |
+| WorkItem | `status` | enum | `ai/WorkItemModel.ts#WorkItemRepository.releaseClaim` | schema | `runValidators` | update call passes runValidators |
+| WorkItem | `status` | enum | `ai/WorkItemModel.ts#WorkItemRepository.releaseStranded` | schema | `runValidators` | update call passes runValidators |
+| WorkItem | `status` | enum | `ai/WorkItemModel.ts#WorkItemRepository.resumeBlockedRun` | schema | `runValidators` | update call passes runValidators |
