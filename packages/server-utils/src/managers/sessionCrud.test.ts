@@ -276,6 +276,18 @@ describe('sessionCrud', () => {
       expect(params).toEqual(expect.objectContaining({ agentIds: [] }));
     });
 
+    it('forwards a requested retentionMode to createSession, and omits it when none was asked for', async () => {
+      createSessionService.mockResolvedValue({ id: 'sess-new', name: 'New Notebook' });
+
+      await getOrCreateSession({ user, ability: allowAbility, logger, retentionMode: 'temporary' });
+      expect(createSessionService.mock.calls.at(-1)![1]).toEqual(
+        expect.objectContaining({ retentionMode: 'temporary' })
+      );
+
+      await getOrCreateSession({ user, ability: allowAbility, logger });
+      expect(createSessionService.mock.calls.at(-1)![1]).not.toHaveProperty('retentionMode');
+    });
+
     it('ignores agentIds when an existing session is resolved (no create, no attach)', async () => {
       sessionRepoFindByIdAndUserId.mockResolvedValueOnce({ id: 'owned', name: 'Owned' });
 

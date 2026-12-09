@@ -56,6 +56,8 @@ const BARE_SESSION_FIELDS: ReadonlySet<string> = new Set([
   'lastUsedModel',
   'temperature',
   'autoNamePlaceholder',
+  // Only narrows where the session can travel, so it attaches it to nothing shared.
+  'retentionMode',
 ]);
 
 /** See the cap check in the handler - bounds a sequential, two-reads-per-id authorization loop. */

@@ -150,6 +150,7 @@ const handler = baseApi({ auth: 'jwtOnly' }).post(
       const { sessionId, asyncPromises, session } = await getOrCreateSession({
         sessionId: body.sessionId,
         projectId: body.projectId,
+        retentionMode: body.retentionMode,
         user: req.user,
         ability: req.ability,
         logger: req.logger,

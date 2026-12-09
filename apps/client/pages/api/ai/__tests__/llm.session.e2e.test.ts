@@ -6,6 +6,7 @@ import {
   createMongoServer,
   MONGO_TEST_TIMEOUT_MS,
 } from '../../../../../../packages/database/src/__test__/createMongoServer';
+import { INCLUDE_TEMPORARY_SESSIONS_OPTION } from '@bike4mind/common';
 import { Session, User } from '@bike4mind/database';
 import type { IUserDocument } from '@bike4mind/database';
 import defineAbilitiesFor from '@bike4mind/server-utils/auth/ability';
@@ -92,14 +93,21 @@ const createSession = (fields: Record<string, unknown> = {}) =>
   Session.create({ firstCreated: new Date(), lastUpdated: new Date(), userId: owner.id, name: 'nb', ...fields });
 
 /** Calls the route and returns the JSON body as it would cross the wire. */
-const post = async (sessionId: string): Promise<JsonResponse> => {
+const post = async (sessionId: string | undefined, extraBody: Record<string, unknown> = {}): Promise<JsonResponse> => {
   const json = vi.fn((payload: unknown) => payload);
   const status = vi.fn(() => ({ json }));
   const req = {
     user: owner,
     ability: defineAbilitiesFor(owner),
     headers: {},
-    body: { sessionId, message: 'Hello there', historyCount: 10, fabFileIds: [], params: { model: 'gpt-4o' } },
+    body: {
+      sessionId,
+      message: 'Hello there',
+      historyCount: 10,
+      fabFileIds: [],
+      params: { model: 'gpt-4o' },
+      ...extraBody,
+    },
     logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
   };
   await (handler as unknown as (req: unknown, res: unknown) => Promise<unknown>)(req, {
@@ -187,5 +195,26 @@ describe('POST /api/ai/llm with a real session (Mongo)', () => {
     expect(response.session).not.toHaveProperty('systemPromptText');
     expect(response.session).not.toHaveProperty('preauthorizedLakeIds');
     expect(response.session.origin).not.toHaveProperty('apiKeyId');
+  });
+
+  it('creates a requested temporary session and keeps it out of an ordinary list read', async () => {
+    const response = await post(undefined, { retentionMode: 'temporary' });
+
+    const id = response.session.id as string;
+    expect(response.session).toMatchObject({ retentionMode: 'temporary' });
+    const stored = await Session.findById(id)
+      .setOptions({ [INCLUDE_TEMPORARY_SESSIONS_OPTION]: true })
+      .lean();
+    expect(stored?.retentionMode).toBe('temporary');
+    expect(await Session.find({ userId: owner.id, _id: id }).lean()).toEqual([]);
+  });
+
+  it('ignores retentionMode when the request names an existing session', async () => {
+    const session = await createSession();
+
+    await post(session.id, { retentionMode: 'temporary' });
+
+    const stored = await Session.findById(session.id).lean();
+    expect(stored?.retentionMode).toBeUndefined();
   });
 });

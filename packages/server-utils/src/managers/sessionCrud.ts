@@ -25,6 +25,7 @@ import {
   IUserDocument,
   isSessionPinnableAttachment,
   SessionListFilters,
+  type SessionRetentionMode,
 } from '@bike4mind/common';
 import { escapeRegex } from '@bike4mind/utils/escapeRegex';
 import { MongoQuery } from '@casl/ability';
@@ -100,6 +101,8 @@ export interface GetOrCreateSessionParams {
   agentIds?: string[];
   /** Stamped on a newly created session only (see resolveSessionOrigin); ignored for an existing one. */
   origin?: ISessionOrigin;
+  /** Requested retention for a newly created session only; ignored for an existing one. */
+  retentionMode?: SessionRetentionMode;
 }
 
 export interface GetOrCreateSessionResult {
@@ -225,6 +228,7 @@ export async function getOrCreateSession(params: GetOrCreateSessionParams): Prom
     messageOnlyFileIds,
     agentIds,
     origin,
+    retentionMode,
   } = params;
   const userId = user.id;
 
@@ -280,6 +284,7 @@ export async function getOrCreateSession(params: GetOrCreateSessionParams): Prom
         knowledgeIds: [...(fabFileIds ?? []), ...messageKnowledgeIds],
         agentIds: agentIds ?? [],
         projectId,
+        ...(retentionMode ? { retentionMode } : {}),
       },
       {
         db: {

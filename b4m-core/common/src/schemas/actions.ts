@@ -12,6 +12,7 @@ import { StudioJobCompletionSchema } from './studioJobCompleted';
 import { SessionHandoffAction } from './sessionHandoff';
 import { LOW_CONFIDENCE_COMPLETION_MODES } from './settings';
 import { supportedChatModels } from '../models';
+import { SESSION_RETENTION_MODES } from '../sessionRetention';
 import { shareableDocumentSchema, QUEST_OUTCOME_ERROR_CODES, CHAT_HISTORY_ITEM_TYPES } from '../types';
 import { AGENT_EXECUTION_STATUSES, type AgentExecutionStatus } from '../constants/agentExecutionStatus';
 import { PERSISTED_SESSION_SUMMARY_TRIGGERS } from '../constants/sessionSummary';
@@ -1177,6 +1178,7 @@ export const SessionCreatedAction = shareableDocumentSchema.extend({
   isAutoNamed: z.boolean().optional(),
   lastUsedModel: z.string().nullable().optional(),
   summaryModelId: supportedChatModels.optional(),
+  retentionMode: z.enum(SESSION_RETENTION_MODES).optional(),
   curatedNotebookFileId: z.string().optional(),
   curatedAt: z.date().optional(),
   curationContentHash: z.string().optional(),
