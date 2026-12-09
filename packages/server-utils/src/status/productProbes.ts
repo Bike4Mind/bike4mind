@@ -6,6 +6,7 @@ import {
   type IStatusProbeStateDoc,
 } from '@bike4mind/database';
 import { productIntervalKey } from './ecosystem';
+import { checkProductContract } from './probes/productContract';
 import { resolveThresholds, stepProbeState, type ProbeStateRecord } from './hysteresis';
 import type { ProbeFailImpact, ProbeHysteresis, ProbeResult } from './registry';
 import { isProbeDue, type TickMode } from './schedule';
@@ -42,7 +43,7 @@ export interface ProductCheckContext {
 export type ProductChecker = (product: StatusProductDoc, ctx: ProductCheckContext) => Promise<ProductProbeResult>;
 export type ProductCheckers = Partial<Record<ProductMonitoring, ProductChecker>>;
 
-export const DEFAULT_PRODUCT_CHECKERS: ProductCheckers = {};
+export const DEFAULT_PRODUCT_CHECKERS: ProductCheckers = { contract: checkProductContract };
 
 export interface ProductProbeView {
   state: DisplayState;

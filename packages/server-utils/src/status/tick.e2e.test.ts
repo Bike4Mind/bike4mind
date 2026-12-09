@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createStatusHandler } from '@bike4mind/status-kit';
 import mongoose from 'mongoose';
 import { MAX_INCIDENT_UPDATES, parsePublicFile, type PublicFileKind } from '@bike4mind/common/status';
 import {
@@ -2540,5 +2541,29 @@ describe('product probes', () => {
 
     expect(checker).toHaveBeenCalledTimes(1);
     expect(await StatusProbeState.exists({ probeKey: 'product:draft' })).toBeNull();
+  });
+
+  it('checks a contract product against a real status-kit handler with the default checker', async () => {
+    await createProduct();
+    let down = false;
+    const handler = createStatusHandler({
+      cacheMs: 0,
+      checks: [{ name: 'api', critical: true, timeoutMs: 1000, run: () => (down ? 'down' : 'ok') }],
+    });
+    const deps: TickDeps = { productFetch: (url, init) => handler(new Request(url, init)) };
+
+    await run({}, deps);
+    expect(await StatusProbeResult.findOne({ probeKey: 'product:acme' }).lean()).toMatchObject({
+      outcome: 'ok',
+      statusCode: 200,
+    });
+    down = true;
+    for (let tick = 0; tick < 2; tick += 1) {
+      advance(300_000);
+      await run({ now }, deps);
+    }
+    expect(await StatusProbeState.findOne({ probeKey: 'product:acme' }).lean()).toMatchObject({
+      state: 'major_outage',
+    });
   });
 });

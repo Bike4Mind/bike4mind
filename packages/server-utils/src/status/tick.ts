@@ -39,6 +39,7 @@ import {
   releaseLease,
 } from './leases';
 import { runMaintenanceMessages } from './maintenanceMessages';
+import { pinnedProductFetch } from './probes/productContract';
 import { runProductProbePhase, type ProductCheckers, type ProductFetch } from './productProbes';
 import { impairmentMetric, noopMetricSink, publishSucceededMetric, type StatusMetricSink } from './metrics';
 import type { StatusPublisher } from './publish/types';
@@ -389,7 +390,7 @@ async function runProbePhase(args: {
         products,
         states,
         checkers: deps.productCheckers,
-        fetch: deps.productFetch ?? (() => Promise.reject(new Error('product fetch unavailable'))),
+        fetch: deps.productFetch ?? pinnedProductFetch,
         resolveToken: deps.resolveProductToken ?? (async () => null),
         clock,
         startTimer,
