@@ -5,7 +5,8 @@ import { onlyTheAppMayAnswer } from './approvalJudge';
 import { decide, type Decision, type PartVerdict } from './decide';
 import { type GateFacts, partsFromPrompt } from './decideInputs';
 import { hardFloor } from './hardFloor';
-import { onceOnly } from './onceOnly';
+import { onceOnly, withoutSigning } from './onceOnly';
+import { isWithin } from '../tools/paths';
 import { resolveSubject } from './resolveSubject';
 import { CLAUDE_CODE_TOOLS, type PermissionRuleSet, type PermissionSubject } from './rules';
 import { permissionSubject } from './subject';
@@ -63,7 +64,21 @@ function legacyVerdict(call: ShadowCall, gathered: Gathered): ShadowResult['lega
   const floorHeld = floor.kind === 'ask';
   const askedByRule = verdict.decision === 'ask';
   if (!gatedPrompt && !askedByRule) return { verdict: 'allow', by: 'ungated' };
-  const prompt: ApprovalPrompt = gatedPrompt ?? { detail: call.name, key: `rule-ask\x00${call.name}` };
+  // The chat signing grant as awaitApproval consults it, keyed on the working folder; a project grant needs
+  // PermissionService, which this does not have.
+  const root = call.context.workingDirectory;
+  const signed =
+    gatedPrompt?.signingConsent !== undefined &&
+    mode === 'auto' &&
+    !floorHeld &&
+    !askedByRule &&
+    root !== undefined &&
+    gatedPrompt.signingConsent.folders.every(folder => isWithin(root, folder)) &&
+    gate.signingGranted(sessionId, root);
+  const prompt: ApprovalPrompt =
+    gatedPrompt && signed
+      ? withoutSigning(gatedPrompt)
+      : (gatedPrompt ?? { detail: call.name, key: `rule-ask\x00${call.name}` });
   const stuck = call.looping === true && mode === 'auto' && !prompt.repeatSafe;
   const escapesSandbox = prompt.reasonCodes?.includes('sandbox-escape') === true;
   if (verdict.decision === 'allow' && !floorHeld && !escapesSandbox) return { verdict: 'allow', by: 'allow-rule' };

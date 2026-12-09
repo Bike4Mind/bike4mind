@@ -834,6 +834,8 @@ export interface ApprovalPrompt {
    * `askInFull` and `stopCodes` would be without the git-signing reason. Read both through `onceOnly()`.
    */
   signingConsent?: {
+    /** The folders the signing parts run git in; a grant clears the stop only when it covers each. */
+    folders: readonly string[];
     askInAuto?: true;
     askInFull?: true;
     stopCodes: { auto: readonly ApprovalReasonCode[]; full: readonly ApprovalReasonCode[] };

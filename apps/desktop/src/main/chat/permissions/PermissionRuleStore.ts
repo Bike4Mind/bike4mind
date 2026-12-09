@@ -1,5 +1,5 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
-import { dirname, resolve } from 'node:path';
+import { dirname, isAbsolute, resolve } from 'node:path';
 import { z } from 'zod';
 import { PERMISSION_LISTS, type PermissionRuleLists } from '@shared/permissions';
 
@@ -73,7 +73,8 @@ export class PermissionRuleStore {
     );
     const signingProjects = [
       ...new Set(
-        parsed.signingProjects.filter(directory => directory.trim() !== '').map(directory => resolve(directory))
+        // A relative entry would resolve against wherever the app was started, not a project.
+        parsed.signingProjects.filter(directory => isAbsolute(directory)).map(directory => resolve(directory))
       ),
     ];
     this.cached = { ...parsed, user: readLists(parsed.user), projects, signingProjects };
@@ -120,6 +121,7 @@ export class PermissionRuleStore {
   }
 
   async addSigningProject(directory: string): Promise<StoredPermissions> {
+    if (!isAbsolute(directory)) throw new Error(`Not an absolute project folder: ${directory}`);
     const key = resolve(directory);
     return this.update(current =>
       current.signingProjects.includes(key)

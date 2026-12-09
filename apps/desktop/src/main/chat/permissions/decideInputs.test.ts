@@ -160,7 +160,7 @@ describe('partsFromPrompt', () => {
 
   it('treats a signing call no grant has cleared as once-only consent', () => {
     const prompt = shellPrompt([command('git commit -m x')], [], {
-      signingConsent: { stopCodes: { auto: [], full: [] } },
+      signingConsent: { folders: [], stopCodes: { auto: [], full: [] } },
     });
     const parts = partsFromPrompt(prompt, { ...NO_FACTS, partRules: ['Bash(git commit:*)'] }, 'bash_execute');
     expect(parts).toMatchObject([{ once: true }]);

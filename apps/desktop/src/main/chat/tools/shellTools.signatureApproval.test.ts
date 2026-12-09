@@ -146,6 +146,7 @@ describe('signing consent a grant may clear', () => {
     expect(prompt.signingConsent?.stopCodes.full).not.toContain('git-signing');
     expect(prompt.signingConsent?.stopCodes.auto).not.toContain('git-unlisted');
     expect(prompt.signingConsent?.askInAuto).toBeUndefined();
+    expect(prompt.signingConsent?.folders).toEqual([root]);
   });
 
   it('carries signingConsent for signing the command asks for itself', async () => {
@@ -171,9 +172,31 @@ describe('signing consent a grant may clear', () => {
     expect(prompt.signingConsent?.askInFull).toBe(true);
   });
 
+  it('names the repository a -C call signs in, apart from the chat folder', async () => {
+    const other = realpathSync(mkdtempSync(join(tmpdir(), 'b4m-signing-other-')));
+    try {
+      execFileSync('git', ['-C', other, 'init', '-q']);
+      execFileSync('git', ['-C', other, 'config', 'commit.gpgsign', 'true']);
+      const prompt = await approval(`git -C ${other} commit --allow-empty -m test`);
+      expect(prompt.signingConsent?.folders).toEqual([other]);
+    } finally {
+      rmSync(other, { recursive: true, force: true });
+    }
+  });
+
   it.each([
     'git config commit.gpgsign true && git commit --allow-empty -m test',
     'git -c commit.gpgsign=$(cat flag) commit --allow-empty -m test',
+    // Unlisted for a reason of its own: a program override, an interactive or --exec rebase.
+    'git -c gpg.program=/tmp/x commit -S --allow-empty -m test',
+    'git -c gpg.ssh.program=/tmp/x commit --allow-empty -m test',
+    'git rebase -i -S HEAD',
+    "git rebase --exec 'touch pwned' HEAD",
+    // Signing config changed earlier in the same script, for a call that signs by its own words.
+    'git config gpg.program /tmp/x && git commit -S --allow-empty -m test',
+    'git config gpg.format ssh; git commit -S --allow-empty -m test',
+    'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=gpg.program GIT_CONFIG_VALUE_0=/tmp/x git commit -S --allow-empty -m test',
+    'git --git-dir=/tmp/elsewhere/.git commit -S --allow-empty -m test',
   ])('stays allowOnce with no signingConsent when the script may change signing: %s', async command => {
     const prompt = await approval(command);
     expect(prompt.reasonCodes).toContain('git-signing');

@@ -18,7 +18,7 @@ const signing = (overrides: Partial<ApprovalPrompt> = {}): ApprovalPrompt => ({
   askInFull: true,
   reasonCodes: ['git-signing'],
   stopCodes: { auto: ['git-signing'], full: ['git-signing'] },
-  signingConsent: { stopCodes: { auto: [], full: [] } },
+  signingConsent: { folders: ['/repo'], stopCodes: { auto: [], full: [] } },
   ...overrides,
 });
 
@@ -30,6 +30,7 @@ describe('ChatService signing grant', () => {
   let sessionsDirectory: string;
   let signingProjects: Set<string>;
   let saveFails: boolean;
+  let grants: unknown[];
   const signal = new AbortController().signal;
 
   beforeEach(async () => {
@@ -40,7 +41,13 @@ describe('ChatService signing grant', () => {
     store = new SessionStore(sessionsDirectory, 'test-model');
     signingProjects = new Set();
     saveFails = false;
+    grants = [];
     service = new ChatService({
+      capabilities: {
+        grant: async (grant: unknown) => {
+          grants.push(grant);
+        },
+      } as unknown as ConstructorParameters<typeof ChatService>[0]['capabilities'],
       store,
       access: { list: async () => [] } as unknown as AccessStore,
       approvals,
@@ -133,7 +140,9 @@ describe('ChatService signing grant', () => {
   it('still asks for a signing call with another stop, in another chat, or in another folder', async () => {
     const id = await chat();
     await grantIn(id);
-    const other = signing({ signingConsent: { askInAuto: true, stopCodes: { auto: ['env-file-read'], full: [] } } });
+    const other = signing({
+      signingConsent: { folders: ['/repo'], askInAuto: true, stopCodes: { auto: ['env-file-read'], full: [] } },
+    });
     await answerCard(id, other, { decision: 'deny' });
     await answerCard(await chat(), signing(), { decision: 'deny' });
     const before = cards().length;
@@ -142,6 +151,25 @@ describe('ChatService signing grant', () => {
     approvals.resolve(card.approvalId as string, { decision: 'deny' });
     await elsewhere;
     expect(cards()).toHaveLength(4);
+  });
+
+  it('neither clears nor offers a grant for signing in a repository outside the chat folder', async () => {
+    const id = await chat();
+    await grantIn(id);
+    const elsewhere = signing({
+      signingConsent: { folders: ['/repo', '/other-repo'], stopCodes: { auto: [], full: [] } },
+    });
+    await answerCard(id, elsewhere, { decision: 'deny' });
+    expect(cards()).toHaveLength(2);
+    expect(cards()[1]?.approvalSigningGrant).toBeUndefined();
+  });
+
+  it('records a chat grant on the chat and a project grant on the project', async () => {
+    const id = await chat();
+    await grantIn(id);
+    await answerCard(await chat(), signing(), { decision: 'once', signing: 'project' }, '/repo');
+    expect(grants.map(grant => (grant as { subject: { kind: string } }).subject.kind)).toEqual(['session', 'project']);
+    expect((grants[1] as { subject: unknown }).subject).toEqual({ kind: 'project', directory: '/repo' });
   });
 
   it('lets a project grant cover a new chat in the same project only', async () => {

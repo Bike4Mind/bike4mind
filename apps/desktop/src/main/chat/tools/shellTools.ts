@@ -696,14 +696,10 @@ export async function shellApproval(
       : []),
     ...(signingRisk
       ? [
-          shellReason(
-            'git-signing',
-            'Runs git in a form that signs or verifies, which needs fresh consent each time.',
-            {
-              auto: true,
-              full: true,
-            }
-          ),
+          shellReason('git-signing', 'Runs git in a form that signs or verifies, which needs your consent.', {
+            auto: true,
+            full: true,
+          }),
         ]
       : []),
     ...(gitProgram
@@ -853,13 +849,14 @@ export async function shellApproval(
     !escape &&
     scan.gitSigningRisk !== true &&
     scan.commands.every(entry => !entry.gitSigningRisk || entry.gitSigningGrantable === true);
-  // A signing part is also unlisted git; that reason goes with the signing one unless another part is unlisted too.
-  const unlistedOnlySigns = scan.commands.every(entry => !entry.gitUnlisted || entry.gitSigningRisk);
+  // A grantable signing part is listed git whose only unlisted reason is the signing one; any other part keeps it.
+  const unlistedOnlySigns = scan.commands.every(entry => !entry.gitUnlisted || entry.gitSigningGrantable === true);
   const unsigned = reasonList.filter(
     reason => reason.code !== 'git-signing' && !(reason.code === 'git-unlisted' && unlistedOnlySigns)
   );
   const signingConsent = signingGrantable
     ? {
+        folders: [...new Set(scan.commands.flatMap(entry => entry.gitSigningFolder ?? []))],
         ...(unsigned.some(reason => reason.stopsAuto) || parts.some(ask => ask !== undefined && ask.mode !== 'ask')
           ? { askInAuto: true as const }
           : {}),

@@ -296,12 +296,12 @@ describe('PermissionService', () => {
     expect(await linked.signingAllowed(worktree)).toBe(false);
   });
 
-  it('reads a file without signing grants, and resolves and de-duplicates stored ones', async () => {
+  it('reads a file without signing grants, and resolves and de-duplicates stored ones, dropping a relative one', async () => {
     const path = join(userData, 'permission-rules.json');
     await mkdir(userData, { recursive: true });
     await writeFile(path, JSON.stringify({ user: { allow: ['Bash(pwd)'] } }), 'utf8');
     expect((await new PermissionRuleStore(path).read()).signingProjects).toEqual([]);
-    await writeFile(path, JSON.stringify({ signingProjects: [project, `${project}/.`, ''] }), 'utf8');
+    await writeFile(path, JSON.stringify({ signingProjects: [project, `${project}/.`, '', 'relative/dir'] }), 'utf8');
     expect((await new PermissionRuleStore(path).read()).signingProjects).toEqual([project]);
   });
 });

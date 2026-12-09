@@ -1,6 +1,6 @@
 import type { Capability, CapabilityGrant, CapabilityScope } from '@shared/capabilities';
 import type { PermissionScope } from '@shared/permissions';
-import type { ApprovalGate } from '../tools/ApprovalGate';
+import { signingGrantKey, type ApprovalGate } from '../tools/ApprovalGate';
 import { spendsCredits } from '../tools/riskAssessment';
 
 export function capabilityFor(toolName: string, approvalKey?: string): Capability {
@@ -58,6 +58,8 @@ export type RevocationTargets = {
   revokeAllow(scope: PermissionScope, rule: string): Promise<boolean>;
   /** Stops the download a model-pull grant approved; resolves true once it is no longer running. */
   cancelModelPull(key: string): Promise<boolean>;
+  /** Drops a project's signing grant (PermissionService.revokeProjectSigning); true once it no longer applies. */
+  revokeProjectSigning(root: string): Promise<boolean>;
 };
 
 /** The ledger may record a revoke only after enforcement actually withdrew access. */
@@ -73,6 +75,9 @@ export async function enforceRevocation(grant: CapabilityGrant, targets: Revocat
     const scope: PermissionScope =
       grant.subject.kind === 'project' ? { kind: 'project', directory: grant.subject.directory } : { kind: 'user' };
     return targets.revokeAllow(scope, grant.scope.value);
+  }
+  if (grant.subject.kind === 'project' && grant.approvalKey === signingGrantKey(grant.subject.directory)) {
+    return targets.revokeProjectSigning(grant.subject.directory);
   }
   return revokeSessionCapability(grant, targets.approvals);
 }

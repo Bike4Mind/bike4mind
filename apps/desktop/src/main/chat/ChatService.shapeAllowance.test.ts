@@ -128,7 +128,7 @@ describe('ChatService shape allowance', () => {
   });
 
   it('asks for a signing call no grant has cleared', async () => {
-    await expectCard(promptWith({ signingConsent: { stopCodes: { auto: [], full: [] } } }));
+    await expectCard(promptWith({ signingConsent: { folders: [], stopCodes: { auto: [], full: [] } } }));
   });
 
   it('asks about an irreversible call', async () => {

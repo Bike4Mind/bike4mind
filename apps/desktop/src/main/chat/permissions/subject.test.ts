@@ -206,7 +206,7 @@ describe('everySessionRules', () => {
       rulesFor(
         'bash_execute',
         { command: 'git commit -m x' },
-        { detail: '', key: 'k', signingConsent: { stopCodes: { auto: [], full: [] } } }
+        { detail: '', key: 'k', signingConsent: { folders: [], stopCodes: { auto: [], full: [] } } }
       )
     ).toEqual([]);
   });

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { CapabilityGrant } from '@shared/capabilities';
-import { ApprovalGate } from '../tools/ApprovalGate';
+import { ApprovalGate, signingGrantKey } from '../tools/ApprovalGate';
 import { capabilityFor, capabilityScope, enforceRevocation, revokeSessionCapability } from './approvalCapabilities';
 
 describe('approval capabilities', () => {
@@ -67,6 +67,7 @@ describe('approval capabilities', () => {
       untrustProject: vi.fn().mockResolvedValue(true),
       revokeAllow: vi.fn().mockResolvedValue(true),
       cancelModelPull: vi.fn().mockResolvedValue(true),
+      revokeProjectSigning: vi.fn().mockResolvedValue(true),
     });
     const grant = (fields: Pick<CapabilityGrant, 'subject' | 'capability' | 'scope'> & Partial<CapabilityGrant>) => ({
       id: 'grant',
@@ -124,6 +125,22 @@ describe('approval capabilities', () => {
       );
       expect(revoked).toBe(true);
       expect(t.cancelModelPull).toHaveBeenCalledWith('qwen3:0.6b#q4');
+      expect(t.approvals.revoke).not.toHaveBeenCalled();
+    });
+
+    it('drops a project signing grant from the project, not a chat', async () => {
+      const t = targets();
+      const revoked = await enforceRevocation(
+        grant({
+          subject: { kind: 'project', directory: '/work/p' },
+          capability: 'tool',
+          scope: { kind: 'tool', value: 'bash_execute' },
+          approvalKey: signingGrantKey('/work/p'),
+        }),
+        t
+      );
+      expect(revoked).toBe(true);
+      expect(t.revokeProjectSigning).toHaveBeenCalledWith('/work/p');
       expect(t.approvals.revoke).not.toHaveBeenCalled();
     });
 

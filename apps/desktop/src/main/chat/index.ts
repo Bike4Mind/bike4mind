@@ -70,6 +70,7 @@ import { ModelSettingsStore } from './ModelSettingsStore';
 import { registerLocalContextIpc } from './localContextIpc';
 import { localContextSizing, localHardware, localLlamaServer, relistAfterSave } from './localContextSizing';
 import { findOnPath, resolveUserPath } from './tools/userPath';
+import { signingGrantKey } from './tools/ApprovalGate';
 import { SidebarSectionStore } from './SidebarSectionStore';
 import { ComposerDraftStore } from './ComposerDraftStore';
 import { registerComposerDraftsIpc } from './composerDraftsIpc';
@@ -848,7 +849,18 @@ export function registerChat(
   );
   ipcMain.handle(IPC_CHANNELS.permissionsRevokeSigning, async (_event, directory: unknown) =>
     typeof directory === 'string' && directory !== ''
-      ? permissions.revokeProjectSigning(directory)
+      ? permissions.revokeProjectSigning(directory).then(async state => {
+          await capabilitiesReady;
+          await capabilityLedger
+            .revokeMatching(
+              grant =>
+                grant.subject.kind === 'project' &&
+                grant.subject.directory === directory &&
+                grant.approvalKey === signingGrantKey(directory)
+            )
+            .catch(error => logger.warn(`CAPABILITIES: could not record the signing revoke: ${String(error)}`));
+          return state;
+        })
       : permissions.state()
   );
   // Written only where the user picks in the save dialog: the digest never leaves the machine otherwise.
@@ -892,6 +904,10 @@ export function registerChat(
       },
       revokeAllow: (scope, rule) => permissions.revokeAllow(scope, rule),
       cancelModelPull: key => hooks.cancelModelPull?.(key) ?? Promise.resolve(false),
+      revokeProjectSigning: async root => {
+        await permissions.revokeProjectSigning(root);
+        return !(await permissions.signingAllowed(root));
+      },
     },
   });
   ipcMain.handle(IPC_CHANNELS.capabilitiesGetState, () => capabilityIpc.getState());

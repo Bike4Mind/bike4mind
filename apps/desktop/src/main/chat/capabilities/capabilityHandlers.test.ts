@@ -27,6 +27,7 @@ function setup() {
     untrustProject: vi.fn().mockResolvedValue(true),
     revokeAllow: vi.fn().mockResolvedValue(true),
     cancelModelPull: vi.fn().mockResolvedValue(true),
+    revokeProjectSigning: vi.fn().mockResolvedValue(true),
   };
   const sessions = vi.fn(async () => []);
   const handlers = capabilityHandlers({

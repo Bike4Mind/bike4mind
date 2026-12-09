@@ -112,11 +112,17 @@ export interface ShellCommand {
   gitUnlisted?: string;
   /**
    * The git form this part runs signs or verifies: its own words ask for it, or config the scan read or the script
-   * sets turns it on. Auto and Full require fresh consent (shellTools.ts `signingRisk`).
+   * sets turns it on. Auto and Full require consent (shellTools.ts `signingRisk`); in Auto a signing grant may give it
+   * when gitSigningGrantable is set.
    */
   gitSigningRisk?: true;
-  /** Every reason this part signs came from git config the scan read, or its own words: a signing grant may clear it. */
+  /**
+   * This listed git part signs only from git config the scan read as it stands, or from its own words with that config
+   * settled: a signing grant may clear it.
+   */
   gitSigningGrantable?: true;
+  /** For a grantable signing part: the folder git runs in, so a grant covers only the repository it was given for. */
+  gitSigningFolder?: string;
   /** This part deletes recursively or forcefully (`rm -r`/`-f`, `find -delete`, `find -exec rm {}`). */
   deletes?: true;
   /** For a deleting part: the paths it names and the folder it runs in, so a delete is placed on its own. */
@@ -3383,8 +3389,8 @@ interface SigningFinding {
 interface GitReason {
   kind: 'unlisted' | 'signing';
   reason: string;
-  /** A signing reason a signing grant may clear (ShellCommand.gitSigningGrantable). */
-  grantable?: true;
+  /** For a signing reason a signing grant may clear (ShellCommand.gitSigningGrantable): the folder git runs in. */
+  folder?: string;
 }
 
 /** Config keys whose value can turn signing or verifying on, change what log prints, or move an include. */
@@ -7509,11 +7515,16 @@ export async function scanShell(
      * contacts a remote the scan cannot check; the programs a listed form looks up on PATH go through checkPathPrograms.
      */
     const ordinaryGitReason = (reason: string): GitReason => ({ kind: 'unlisted', reason });
-    const signingGitReason = (reason: string, grantable: boolean): GitReason => ({
+    const signingGitReason = (reason: string, folder: string | null): GitReason => ({
       kind: 'signing',
       reason,
-      ...(grantable ? { grantable: true as const } : {}),
+      ...(folder !== null ? { folder } : {}),
     });
+    // Where a grantable signing part runs git; a call placed by --git-dir or --work-tree reaches another repository.
+    const signingFolder = (words: readonly GitWord[], finding: SigningFinding | null): string | null => {
+      const place = finding?.grantable ? gitPlace(words) : null;
+      return place && place.call.gitDir === null && place.call.workTree === null ? place.folder : null;
+    };
     const gitUnlistedReason = async (
       node: Node,
       tokens: readonly string[],
@@ -7530,7 +7541,9 @@ export async function scanShell(
             : undefined;
       for (const words of gitCalls(args, scope(), fill)) {
         // xargs adds the words it reads after the ones it was given.
-        const listing = gitListed(feeds && replace === null ? [...words, OPEN_GIT_WORD] : words);
+        const listed = (given: readonly GitWord[]) =>
+          gitListed(feeds && replace === null ? [...given, OPEN_GIT_WORD] : given);
+        const listing = listed(words);
         const own = commandSigning(words);
         const signs = (keys: readonly string[]): readonly string[] => keys.filter(key => !own?.off.includes(key));
         const output = listing.listed ? listing.signatureFormat : own?.format;
@@ -7539,19 +7552,32 @@ export async function scanShell(
         if (!listing.listed) {
           const named = unlistedSigning(words);
           if (named === null) return ordinaryGitReason(listing.reason);
-          if (explicit !== undefined) return signingGitReason(`${named.form} ${explicit}`, true);
+          // A grant may clear only a call whose sole unlisted word is its -S: never a -c program or a rebase --exec.
+          const unsigned = words.filter(word => !(word.whole && /^(-S.*|--gpg-sign(=.*)?)$/.test(word.text)));
+          const plain = own?.text !== undefined && unsigned.length < words.length ? listed(unsigned) : null;
+          if (explicit !== undefined && plain?.listed) {
+            const programs = [...plain.programs, ...(plain.contacts ? ['ssh'] : [])];
+            if (programs.length > 0) await checkPathPrograms(node, gitFolder(words) ?? state.cwd, programs);
+            // Signing it asks for itself still runs the program config names, which the script may have changed.
+            const config = await signingReason(named.form, signs(named.signs), words, node, output, true);
+            return signingGitReason(`${named.form} ${explicit}`, signingFolder(words, config));
+          }
+          if (explicit !== undefined) return signingGitReason(`${named.form} ${explicit}`, null);
           const signing = await signingReason(named.form, signs(named.signs), words, node, output);
           return signing?.asks
-            ? signingGitReason(`${named.form} ${signing.text}`, signing.grantable === true)
+            ? signingGitReason(`${named.form} ${signing.text}`, null)
             : ordinaryGitReason(listing.reason);
         }
         const folder = gitFolder(words);
         const programs = [...listing.programs, ...(listing.contacts ? ['ssh'] : [])];
         if (programs.length > 0) await checkPathPrograms(node, folder ?? state.cwd, programs);
-        if (explicit !== undefined) return signingGitReason(`${listing.form} ${explicit}`, true);
+        if (explicit !== undefined) {
+          const config = await signingReason(listing.form, signs(listing.signs), words, node, output, true);
+          return signingGitReason(`${listing.form} ${explicit}`, signingFolder(words, config));
+        }
         // Read before the user config checks, which give a reason that does not ask.
         const signing = await signingReason(listing.form, signs(listing.signs), words, node, output);
-        if (signing?.asks) return signingGitReason(`${listing.form} ${signing.text}`, signing.grantable === true);
+        if (signing?.asks) return signingGitReason(`${listing.form} ${signing.text}`, signingFolder(words, signing));
         const moved = movedUserConfig(node, folder);
         if (moved === null) return ordinaryGitReason(`${listing.form} with a user config the scan cannot place`);
         if (moved.length > 0) {
@@ -7746,7 +7772,9 @@ export async function scanShell(
       signs: readonly string[],
       words: readonly GitWord[],
       node: Node,
-      output?: SignatureFormat
+      output?: SignatureFormat,
+      // The call signs whatever its config says (its own -S): only where the config may change is in question.
+      forced = false
     ): Promise<SigningFinding | null> => {
       const selected = output?.value;
       // Runtime-selected formats can request signature verification through configured programs.
@@ -7755,7 +7783,7 @@ export async function scanShell(
       }
       const pretty =
         output?.kind === 'pretty' && (selected === undefined || (selected.whole && prettyNamesAlias(selected.text)));
-      if (signs.length === 0 && !pretty) return null;
+      if (signs.length === 0 && !pretty && !forced) return null;
       const unread = { text: 'with git config the scan cannot read for signing', asks: true };
       const place = gitPlace(words);
       const scripted = place && scriptEnvironment(node, place.folder);
@@ -7803,9 +7831,12 @@ export async function scanShell(
         const read = await signingAt(at, how);
         if (read === null) return unread;
         const on = settingsOn(read, signs);
-        // Only a read of the config as it stands now (no lead) is one a grant may clear.
-        const grantable = lead === '' ? { grantable: true as const } : {};
+        // Only a read of the config as it stands now (no lead), in the folder's own repository, is one a grant may
+        // clear: a GIT_ variable the script sets (GIT_CONFIG_COUNT and the like) may name another signing program.
+        const gitVariables = variables.set.some(({ name }) => /^GIT_/i.test(name.replace(/\[[^]*$/, '')));
+        const grantable = lead === '' && !configs && !gitVariables ? { grantable: true as const } : {};
         if (on.length > 0) return { text: `${lead}with ${on[0]} set`, asks: true, ...grantable };
+        if (forced) return { text: `${lead}with the signing config it reads`, asks: true, ...grantable };
         if (!pretty) return null;
         const formats = await prettyAt(at, how);
         if (formats === null) return unread;
@@ -9617,7 +9648,9 @@ export async function scanShell(
           words: original,
           gitUnlisted: reason.reason,
           ...(reason.kind === 'signing' ? { gitSigningRisk: true } : {}),
-          ...(reason.kind === 'signing' && reason.grantable ? { gitSigningGrantable: true } : {}),
+          ...(reason.kind === 'signing' && reason.folder !== undefined
+            ? { gitSigningGrantable: true, gitSigningFolder: reason.folder }
+            : {}),
         });
       }
       return entry;
@@ -10493,6 +10526,7 @@ export async function scanShell(
       if (finding?.asks && part !== undefined) {
         // A signing setting the script itself may change is never one a grant clears.
         delete part.entry.gitSigningGrantable;
+        delete part.entry.gitSigningFolder;
         if (!part.entry.gitSigningRisk) {
           Object.assign(part.entry, {
             coverable: false,
