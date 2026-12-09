@@ -3,6 +3,7 @@ import {
   STUDIO_COMPOSITION_LIMITS,
   StudioFileIdSchema,
   VIDEO_MODEL_CATALOG,
+  directorStepOn,
   productImageReferenceFileIds,
   productReferenceFileIds,
   shotCharacters,
@@ -319,19 +320,21 @@ export const productionGenerateShotTool: ToolDefinition = {
             args.retake
           );
           shots = taken.shots;
+          const animate = args.animate !== false && directorStepOn(composition.directorSteps, 'clips');
           // A prompt-less shot is an editor-made still; animate it only when the director names it.
           const toAnimate = shots.filter(shot => shot.prompt || args.shotIds?.includes(shot.id));
-          if (args.animate !== false) {
+          if (animate) {
             for (const shot of shots.filter(
               candidate => candidate.chosenFileId && !toAnimate.includes(candidate) && !candidate.clipFileId
             )) {
               reports.set(shot.id, { ...reports.get(shot.id), id: shot.id, problem: STILL_KEPT });
             }
           }
-          const videoNote =
-            args.animate === false
+          const videoNote = !animate
+            ? args.animate === false
               ? undefined
-              : await makeClips(context, config, args.compositionId, toAnimate, reports);
+              : 'Animated clips are turned off for this production, so the chosen stills are the cut.'
+            : await makeClips(context, config, args.compositionId, toAnimate, reports);
 
           const final = await config.compositions.get(args.compositionId);
           const summary = final.shots

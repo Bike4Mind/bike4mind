@@ -235,6 +235,24 @@ describe('catalog signal initial delivery ordering', () => {
     mockCloseConnection.mockResolvedValue(undefined);
   });
 
+  it.each([false, true])(
+    'does not expose an internal activity report collection through registration (admin=%s)',
+    async isAdmin => {
+      vi.mocked(User.findById).mockResolvedValue({
+        _id: 'caller-1',
+        id: 'caller-1',
+        isAdmin,
+        tokenVersion: undefined,
+      } as never);
+      await expect(
+        invoke({ collectionName: 'activityinsightsreports', query: {}, initialDataAfterSubscribe: false })
+      ).rejects.toThrow('Invalid collectionName: activityinsightsreports');
+      expect(mockFindModelByCollectionName).not.toHaveBeenCalled();
+      expect(mockUpsertSubscriber).not.toHaveBeenCalled();
+      expect(find).not.toHaveBeenCalled();
+    }
+  );
+
   it.each([false, true])('preserves generic order and opts signal delivery in explicitly (flag=%s)', async flag => {
     await invoke({ initialDataAfterSubscribe: flag });
     expect(trace).toEqual(flag ? ['find', 'upsert', 'send'] : ['find', 'send', 'upsert']);

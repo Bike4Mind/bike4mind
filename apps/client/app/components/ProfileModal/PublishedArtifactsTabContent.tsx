@@ -36,6 +36,7 @@ import {
   deletePublishedArtifact,
   updatePublishedVisibility,
   updatePublishedCommentPolicy,
+  setAgentUpdatePermission,
   restorePreviousVersion,
   toArtifactSharePath,
   fetchPublishedExport,
@@ -340,6 +341,14 @@ export default function PublishedArtifactsTabContent() {
     },
     onError: (e: unknown) => toast.error(apiError(e, 'Failed to update comments')),
   });
+  const agentUpdatesMut = useMutation({
+    mutationFn: (v: { publicId: string; on: boolean }) => setAgentUpdatePermission(v.publicId, v.on),
+    onSuccess: (_d, v) => {
+      toast.success(v.on ? 'Agents can update this page' : 'Agent updates now ask you first');
+      invalidate();
+    },
+    onError: (e: unknown) => toast.error(apiError(e, 'Failed to update agent permission')),
+  });
   const restoreMut = useMutation({
     mutationFn: (publicId: string) => restorePreviousVersion(publicId),
     onSuccess: () => {
@@ -426,6 +435,7 @@ export default function PublishedArtifactsTabContent() {
     tagsMut.isPending ||
     visibilityMut.isPending ||
     commentsMut.isPending ||
+    agentUpdatesMut.isPending ||
     restoreMut.isPending ||
     refreshMut.isPending ||
     deleteMut.isPending;
@@ -558,6 +568,7 @@ export default function PublishedArtifactsTabContent() {
       onTagsChange={tags => tagsMut.mutate({ publicId: a.publicId, tags })}
       onVisibilityChange={visibility => visibilityMut.mutate({ publicId: a.publicId, visibility })}
       onCommentsChange={on => commentsMut.mutate({ publicId: a.publicId, on })}
+      onAgentUpdatesChange={on => agentUpdatesMut.mutate({ publicId: a.publicId, on })}
       onExport={(format, action) => void runExport(a, format, action)}
       onPrint={() => void runPrint(a)}
       onRefresh={() => refreshMut.mutate(a)}

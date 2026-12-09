@@ -1,5 +1,5 @@
 import React from 'react';
-import { hasAdminPermission, isThrottleExempt } from '@bike4mind/common';
+import { hasAdminPermission, isFullAdmin, isThrottleExempt } from '@bike4mind/common';
 import { Avatar, Button, Dropdown, ListDivider, Menu, MenuButton, MenuItem, Stack, Typography } from '@mui/joy';
 import MoreHorizIcon from '@mui/icons-material/MoreHoriz';
 import { useUser } from '@client/app/contexts/UserContext';
@@ -37,12 +37,14 @@ const menuEntries = (
   user: AdminUserProfile,
   deletionBlocked: string | null,
   loginAsBlocked: string | null,
-  moderationBlocked: string | null
+  moderationBlocked: string | null,
+  applyPackageBlocked: string | null
 ): MenuEntry[] => [
   { action: 'editProfile', label: 'Edit profile' },
   gateEntry({ action: 'loginAs', label: 'Log in as user' }, loginAsBlocked),
   { action: 'message', label: 'Send message' },
   { action: 'subscription', label: 'Grant subscription' },
+  gateEntry({ action: 'applyPackage', label: 'Apply package' }, applyPackageBlocked),
   { action: 'role', label: 'Change role' },
   { action: 'productAccess', label: 'Manage product access' },
   'divider',
@@ -183,7 +185,8 @@ export const UserProfileHeader: React.FC<UserProfileHeaderProps> = ({ user, onAc
                 user,
                 deletionBlockedReason(currentUser, user),
                 adminActionBlockedReason(currentUser, user, 'users:impersonate'),
-                moderationBlocked
+                moderationBlocked,
+                isFullAdmin(currentUser) ? null : 'Only a full admin can apply a package.'
               ).map((entry, index) =>
                 entry === 'divider' ? (
                   <ListDivider key={`divider-${index}`} />

@@ -172,6 +172,14 @@ export const authHolders = {
     references: [{ path: 'createdBy', matchBy: 'userId', action: 'anonymize' }],
     secretPaths: ['verificationToken'],
   },
+  // An assignment is the holder's permission to invite; it goes with them. `grantedBy` is the admin who made it.
+  PackageInviterAssignment: {
+    kind: 'holder',
+    references: [
+      { path: 'userId', matchBy: 'userId', action: 'deleteDocument' },
+      { path: 'grantedBy', matchBy: 'userId', action: 'anonymize' },
+    ],
+  },
   PartnerSignupRule: {
     kind: 'holder',
     references: [{ path: 'createdBy', matchBy: 'userId', action: 'anonymize' }],
@@ -229,6 +237,8 @@ export const authHolders = {
       { path: 'usedbyId', matchBy: 'userId', action: 'anonymize' },
       { path: 'usageHistory.userId', matchBy: 'userId', action: 'pullFromArray' },
       { path: 'email', matchBy: 'email', action: 'anonymize' },
+      // The admin who sent a delegated invite for this inviter; the invite itself is the inviter's record.
+      { path: 'sentByAdminId', matchBy: 'userId', action: 'anonymize' },
     ],
     // A usable invite code admits whoever holds it.
     secretPaths: ['code'],
@@ -346,6 +356,8 @@ export const authHolders = {
     // Declared `ref: 'User'`, but `recordReferrals` stores the ids of the invites this user created.
     unrelatedPaths: ['regInvites', 'roleAssignmentVersion'],
     secretPaths: [
+      'activityInsightsReportAdmissions',
+      'activityCounterWriteFence',
       'password',
       'personaLoginCodeHash',
       'mfa.totpSecret',

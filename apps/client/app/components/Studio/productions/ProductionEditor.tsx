@@ -21,7 +21,7 @@ import { studioColor } from '../design/studioTokens';
 import BrandKitPanel from './BrandKitPanel';
 import BriefPanel from './BriefPanel';
 import ClipInspector from './ClipInspector';
-import DirectButton, { DIRECT_EMPTY_LABEL } from './DirectButton';
+import DirectButton from './DirectButton';
 import HookVariationButton from './HookVariationButton';
 import { probeMediaDurationMs } from './probeMediaDuration';
 import ProductionActionButton from './ProductionActionButton';
@@ -152,9 +152,14 @@ const PlaybackTransport = ({ clock, durationMs }: { clock: PlaybackClock; durati
 const ProductionEditor = ({
   composition,
   locked = false,
+  exportOpen,
+  onExportOpenChange,
 }: {
   composition: StudioCompositionResponse;
   locked?: boolean;
+  /** The export dialog, opened from outside by the Ready to export banner. */
+  exportOpen?: boolean;
+  onExportOpenChange?: (open: boolean) => void;
 }) => {
   const [timeline, setTimelineState] = useState(composition.timeline);
   // Every edit goes through here, so captions synced to a voice clip follow its audio when it moves.
@@ -259,14 +264,6 @@ const ProductionEditor = ({
   const showAudioActions = actions !== null && noShots === undefined;
 
   const timelineIsEmpty = timeline.tracks.every(track => track.clips.length === 0);
-  const directFromEmpty = (testId: string) => (
-    <DirectButton
-      composition={composition}
-      blocked={blocksNavigation || locked}
-      label={DIRECT_EMPTY_LABEL}
-      testId={testId}
-    />
-  );
 
   return (
     <AutosavePausedContext.Provider value={locked}>
@@ -328,6 +325,8 @@ const ProductionEditor = ({
                   compositionId={composition.id}
                   timeline={timeline}
                   canExport={status.kind === 'saved' && dirtyFields.size === 0}
+                  open={exportOpen}
+                  onOpenChange={onExportOpenChange}
                 />
               </Toolbar>
 
@@ -340,7 +339,6 @@ const ProductionEditor = ({
                 timeline={timeline}
                 onTimelineChange={setTimeline}
                 onSendTake={file => void appendFiles([file], 'video')}
-                emptyAction={directFromEmpty('production-shots-empty-direct-btn')}
               />
 
               <Workspace>
@@ -383,10 +381,9 @@ const ProductionEditor = ({
 
               <StudioPanel testId="production-timeline-panel">
                 {timelineIsEmpty && (
-                  <Stack spacing={1} alignItems="flex-start" data-testid="production-timeline-empty">
-                    {directFromEmpty('production-timeline-empty-direct-btn')}
-                    <Typography level="body-sm">Or add clips to the tracks below yourself.</Typography>
-                  </Stack>
+                  <Typography level="body-sm" data-testid="production-timeline-empty">
+                    Use Direct with AI above, or add clips to the tracks below yourself.
+                  </Typography>
                 )}
                 {showAudioActions && (
                   <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap data-testid="production-audio-actions">
@@ -453,7 +450,8 @@ const ProductionEditor = ({
  */
 const LeaveGuard = ({ isDirty, blocksNavigation }: { isDirty: boolean; blocksNavigation: boolean }) => {
   const blocker = useBlocker({
-    shouldBlockFn: () => blocksNavigation,
+    // Opening or closing the Direct chat changes only the search; the editor stays mounted with its draft.
+    shouldBlockFn: ({ current, next }) => blocksNavigation && current.pathname !== next.pathname,
     enableBeforeUnload: isDirty,
     withResolver: true,
   });

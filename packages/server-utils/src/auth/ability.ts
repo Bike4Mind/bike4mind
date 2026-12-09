@@ -26,7 +26,7 @@ import { SubscriptionOwnerType } from '../lib/subscriptions/types';
 
 export type Ability = MongoAbility;
 function defineAbilitiesFor(user: IUserDocument | undefined) {
-  const { can: allow, build } = new AbilityBuilder(createMongoAbility);
+  const { can: allow, cannot: deny, build } = new AbilityBuilder(createMongoAbility);
 
   if (user) {
     /*
@@ -172,6 +172,7 @@ function defineAbilitiesFor(user: IUserDocument | undefined) {
       allow(Permission.delete, Prompt);
     }
   }
+  deny(['read', 'update'], User, ['activityInsightsReportAdmissions', 'activityCounterWriteFence']);
   return build({
     detectSubjectType: item => item.constructor as ExtractSubjectType<any>,
   });

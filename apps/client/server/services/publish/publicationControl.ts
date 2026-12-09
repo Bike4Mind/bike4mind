@@ -56,6 +56,19 @@ export async function ownerHoldsPublication(artifact: ControlledPublication, use
 }
 
 /**
+ * Query clause limiting an owner-scoped PublishedArtifact lookup to the pages the owner still holds:
+ * the query-side form of ownerHoldsPublication. Pair it with `ownerId`. A soft-deleted org is absent
+ * from the find (softDeletePlugin), so its pages drop out too.
+ */
+export async function heldPublicationsFilter(userId: string): Promise<Record<string, unknown>> {
+  const { Organization } = await import('@bike4mind/database');
+  const orgs = await Organization.find({ $or: [{ userId }, { 'users.userId': userId }] })
+    .select('_id')
+    .lean<Array<{ _id: unknown }>>();
+  return { $or: [{ tier: { $ne: 'organization' } }, { scopeId: { $in: orgs.map(org => String(org._id)) } }] };
+}
+
+/**
  * May this actor manage (edit, revise, restore, delete, share, republish) the publication? A platform
  * admin, the owner while they hold it, or, on the organization tier, anyone the org grants
  * `manageContent`, so the org can reclaim a page whose owner has left.

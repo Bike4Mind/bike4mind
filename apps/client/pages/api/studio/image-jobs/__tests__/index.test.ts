@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   createImageJobs: vi.fn(),
   getCreateImageJobsDeps: vi.fn(),
   listOwnGenerationJobs: vi.fn(),
+  findExistingIdsByIds: vi.fn(),
   resolveMediaBillingOrgId: vi.fn(),
   assertAiAccessAllowed: vi.fn(),
   flag: { open: true },
@@ -64,6 +65,9 @@ vi.mock('@bike4mind/server-utils/generationJobs/wiring', () => ({
   getCreateImageJobsDeps: mocks.getCreateImageJobsDeps,
 }));
 vi.mock('@server/generations/listOwnGenerationJobs', () => ({ listOwnGenerationJobs: mocks.listOwnGenerationJobs }));
+vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({
+  fabFileRepository: { findExistingIdsByIds: mocks.findExistingIdsByIds },
+}));
 vi.mock('@server/billing/resolveMediaBillingOrgId', () => ({
   resolveMediaBillingOrgId: mocks.resolveMediaBillingOrgId,
 }));
@@ -124,6 +128,7 @@ describe('/api/studio/image-jobs', () => {
     mocks.flag.open = true;
     mocks.getCreateImageJobsDeps.mockReturnValue(DEPS);
     mocks.resolveMediaBillingOrgId.mockResolvedValue('org-1');
+    mocks.findExistingIdsByIds.mockImplementation(async (ids: string[]) => ids);
   });
 
   describe('POST', () => {
@@ -291,6 +296,37 @@ describe('/api/studio/image-jobs', () => {
       expect(mocks.listOwnGenerationJobs).toHaveBeenCalledWith(
         expect.objectContaining({ limit: 5, cursor: 'c1', userId: 'user-1' })
       );
+    });
+
+    it('drops jobs whose output file was deleted and keeps the rest, passing next_cursor through', async () => {
+      const withFile = (id: string, fileId: string | null) => {
+        const doc = jobDoc(id);
+        return { ...doc, payload: { ...doc.payload, output: { ...doc.payload.output, fileId } } };
+      };
+      const noOutput = {
+        ...jobDoc('no-output'),
+        state: 'running',
+        payload: { ...jobDoc('x').payload, output: undefined },
+      };
+      mocks.listOwnGenerationJobs.mockResolvedValue({
+        jobs: [withFile('kept', 'file-kept'), withFile('gone', 'file-gone'), noOutput, withFile('null-file', null)],
+        nextCursor: 'next-1',
+      });
+      mocks.findExistingIdsByIds.mockResolvedValue(['file-kept']);
+      const { status, body } = await call({ method: 'GET' });
+      expect(status).toBe(200);
+      expect(mocks.findExistingIdsByIds).toHaveBeenCalledOnce();
+      expect(mocks.findExistingIdsByIds).toHaveBeenCalledWith(['file-kept', 'file-gone']);
+      expect((body.data as { id: string }[]).map(job => job.id)).toEqual(['kept', 'no-output', 'null-file']);
+      expect(body.next_cursor).toBe('next-1');
+    });
+
+    it('skips the file lookup when no job on the page has an output file', async () => {
+      const noOutput = { ...jobDoc('j1'), state: 'running', payload: { ...jobDoc('j1').payload, output: undefined } };
+      mocks.listOwnGenerationJobs.mockResolvedValue({ jobs: [noOutput], nextCursor: null });
+      const { body } = await call({ method: 'GET' });
+      expect(mocks.findExistingIdsByIds).not.toHaveBeenCalled();
+      expect((body.data as { id: string }[]).map(job => job.id)).toEqual(['j1']);
     });
 
     it('answers 400 when limit is above the maximum', async () => {

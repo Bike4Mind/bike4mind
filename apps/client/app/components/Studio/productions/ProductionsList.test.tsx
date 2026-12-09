@@ -118,7 +118,7 @@ describe('ProductionsList', () => {
     expect(screen.queryByTestId('productions-short-film-brief')).not.toBeInTheDocument();
     fireEvent.click(screen.getByTestId('productions-template-short_film'));
     expect(screen.getByTestId('productions-short-film-brief')).toBeInTheDocument();
-    expect(screen.getByTestId('productions-create-btn')).toHaveTextContent('Create short film');
+    expect(screen.getByTestId('productions-create-btn')).toHaveTextContent('Create empty');
     fireEvent.click(screen.getByTestId('productions-template-ad_campaign'));
     expect(screen.queryByTestId('productions-short-film-brief')).not.toBeInTheDocument();
   });

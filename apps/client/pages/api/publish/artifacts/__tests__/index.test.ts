@@ -66,6 +66,16 @@ vi.mock('@server/services/publish', () => ({
   excludeNonLiveOwners: (...a: unknown[]) => excludeNonLiveOwners(...a),
 }));
 
+// listPublishedPages imports these per file rather than through the barrel above.
+vi.mock('@server/services/publish/buildListFilter', () => ({
+  buildListVisibilityFilter: (...a: unknown[]) => buildListVisibilityFilter(...a),
+}));
+vi.mock('@server/services/publish/buildListQuery', () => ({
+  buildListQuery: (...a: unknown[]) => buildListQuery(...a),
+}));
+vi.mock('@server/services/publish/loadLiveOwner', () => ({
+  excludeNonLiveOwners: (...a: unknown[]) => excludeNonLiveOwners(...a),
+}));
 vi.mock('@server/services/publish/thumbnailUrl', () => ({
   signOwnerThumbnailUrl: (publicId: string, key: string) => signOwnerThumbnailUrl(publicId, key),
 }));

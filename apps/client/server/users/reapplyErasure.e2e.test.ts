@@ -3,6 +3,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import mongoose from 'mongoose';
 import type { MongoMemoryReplSet } from 'mongodb-memory-server';
 import {
+  ActivityInsightsReport,
+  activityInsightsReportRepository,
   Connection,
   QuerySubscription,
   ErasureRecordModel,
@@ -95,6 +97,12 @@ vi.mock('@bike4mind/server-utils/billing/cancelAccountSubscriptions', () => ({
 
 import { hardDeleteUser } from '@bike4mind/server-utils/services/hardDeleteUser';
 import { reapplyErasure } from './reapplyErasure';
+import { ActivityInsightsRun } from '@bike4mind/server-utils/services/activityInsightsRun';
+import {
+  admitActivityReportSubjects,
+  purgeActivityReportAdmissions,
+} from '@bike4mind/server-utils/services/activityInsightsReportAdmission';
+import { BEFORE_ERASURE_HOOKS } from '@bike4mind/server-utils/dataSubject/erasureRegistry';
 
 vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
 let database: MongoMemoryReplSet;
@@ -231,6 +239,51 @@ const rowCounts = async () => ({
 });
 
 describe('reapplyErasure after a simulated restore', () => {
+  it.each([false, true])(
+    'fences restored report writers before registry cleanup (cleanup failure: %s)',
+    async failCleanup => {
+      const { id, insertRows } = await seedAccount();
+      await hardDeleteUser(id, { deletedBy: id, initiatedBy: 'self', logger }, users => users.delete(id));
+      const record = (await ErasureRecordModel.findOne({ idHash: erasureIdHash(id) }).lean())!;
+      await restoreAccount(id, insertRows);
+      const owned = await ActivityInsightsRun.acquire(
+        { executionId: 'restored-report', reportType: 'daily', startDate: '2026-12-01', endDate: '2026-12-01' },
+        { stage: 'test', deadlineAt: Date.now() + 300_000 }
+      );
+      await owned.bindSubjects([id]);
+      const artifact = (await ActivityInsightsReport.findOne().lean())!;
+      await admitActivityReportSubjects(artifact.reportId, [id]);
+      const hook = vi.spyOn(BEFORE_ERASURE_HOOKS, 'purgeActivityReportAdmissions').mockImplementation(async userId => {
+        const anchor = await raw(User).findOne({ _id: new mongoose.Types.ObjectId(id) });
+        expect(anchor?.deletion?.purgeStartedAt).toBeUndefined();
+        expect(anchor?.accountFilePurge?.startedAt).toBeInstanceOf(Date);
+        await expect(admitActivityReportSubjects(artifact.reportId, [id])).rejects.toMatchObject({
+          reason: 'report_subject_unavailable',
+        });
+        await purgeActivityReportAdmissions(userId);
+        expect(await ActivityInsightsReport.countDocuments()).toBe(0);
+        await expect(owned.assertProviderReady()).rejects.toMatchObject({ reason: 'report_artifact_unavailable' });
+      });
+      try {
+        if (failCleanup) {
+          const failure = vi
+            .spyOn(ActivityInsightsReport.collection, 'deleteMany')
+            .mockRejectedValueOnce(new Error('report cleanup unavailable'));
+          await expect(reapplyErasure(id, { record, logger })).rejects.toThrow('report cleanup unavailable');
+          const anchor = await raw(User).findOne({ _id: new mongoose.Types.ObjectId(id) });
+          expect(anchor?.accountFilePurge?.startedAt).toBeInstanceOf(Date);
+          expect(anchor?.activityInsightsReportAdmissions).toContain(artifact.reportId);
+          failure.mockRestore();
+        }
+        await reapplyErasure(id, { record, logger });
+        expect(await raw(User).findOne({ _id: new mongoose.Types.ObjectId(id) })).toBeNull();
+        expect(await activityInsightsReportRepository.read(artifact.key)).toBeNull();
+      } finally {
+        hook.mockRestore();
+      }
+    }
+  );
+
   it('resumes a restored self erasure after strict legacy export deletion fails', async () => {
     const { id, insertRows } = await seedAccount();
     await hardDeleteUser(id, { deletedBy: id, initiatedBy: 'self', logger }, users => users.delete(id));

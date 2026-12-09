@@ -241,7 +241,7 @@ const CreateProductionForm = () => {
                   onClick={() => createProduction(true)}
                   data-testid="productions-create-direct-btn"
                 >
-                  Create and make it with AI
+                  Create and direct with AI
                 </Button>
               </span>
             </Tooltip>
@@ -253,7 +253,7 @@ const CreateProductionForm = () => {
               disabled={!canCreate || directing}
               data-testid="productions-create-btn"
             >
-              Create {STUDIO_COMPOSITION_TEMPLATE_DEFINITIONS[template].label.toLowerCase()}
+              Create empty
             </Button>
           </Stack>
         </Stack>

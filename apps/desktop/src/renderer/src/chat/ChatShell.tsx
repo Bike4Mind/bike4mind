@@ -43,7 +43,6 @@ import { useSessionHost } from '../host/sessionHost';
 import { useHostSendBlock } from '../host/useHostSendBlock';
 import { LocalCopyDialog } from './LocalCopyDialog';
 import { useOnline } from './useOnline';
-import { ApprovedForYouMenu } from './ApprovedForYouMenu';
 import { HostComposerChip } from './HostBadge';
 import { sessionHostMemory } from '../host/sessionHostMemory';
 import { servingHostIds, useHostEntries } from '../host/hostRegistry';
@@ -2496,9 +2495,6 @@ export function ChatShell({
                     },
                   }}
                 >
-                  {conversation.session && activeHost === LOCAL_HOST_ID && (
-                    <ApprovedForYouMenu messages={conversation.messages} />
-                  )}
                   {loop && (!panelShown || panelPrefs.collapsed.has('background')) && (
                     <Box
                       role="status"

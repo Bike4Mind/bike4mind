@@ -8,11 +8,21 @@ import { getThemeConfig } from '@client/app/utils/themes';
 
 const VIDEO_FILE_ID = 'f'.repeat(24);
 
+type BlockArgs = { current: { pathname: string }; next: { pathname: string } };
+const leaving: BlockArgs = {
+  current: { pathname: '/studio/productions/c1' },
+  next: { pathname: '/studio/productions' },
+};
+const stayingOnPage: BlockArgs = {
+  current: { pathname: '/studio/productions/c1' },
+  next: { pathname: '/studio/productions/c1' },
+};
+
 const h = vi.hoisted(() => ({
   updateMutate: vi.fn(),
   pickedFiles: [] as unknown[],
   blocker: {
-    options: null as null | { shouldBlockFn: () => boolean; enableBeforeUnload: boolean },
+    options: null as null | { shouldBlockFn: (args: BlockArgs) => boolean; enableBeforeUnload: boolean },
     status: 'idle' as 'idle' | 'blocked',
     proceed: vi.fn(),
     reset: vi.fn(),
@@ -21,7 +31,7 @@ const h = vi.hoisted(() => ({
 
 vi.mock('@tanstack/react-router', async importOriginal => ({
   ...(await importOriginal<typeof import('@tanstack/react-router')>()),
-  useBlocker: (options: { shouldBlockFn: () => boolean; enableBeforeUnload: boolean }) => {
+  useBlocker: (options: { shouldBlockFn: (args: BlockArgs) => boolean; enableBeforeUnload: boolean }) => {
     h.blocker.options = options;
     return { status: h.blocker.status, proceed: h.blocker.proceed, reset: h.blocker.reset };
   },
@@ -212,15 +222,16 @@ describe('ProductionEditor', () => {
   it('guards navigation only while the unsaved edits cannot be sent on the way out', () => {
     renderEditor(composition());
     expect(h.blocker.options).toMatchObject({ enableBeforeUnload: false });
-    expect(h.blocker.options?.shouldBlockFn()).toBe(false);
+    expect(h.blocker.options?.shouldBlockFn(leaving)).toBe(false);
 
     fireEvent.click(screen.getByTestId('production-add-captions-btn'));
     expect(h.blocker.options).toMatchObject({ enableBeforeUnload: true });
-    expect(h.blocker.options?.shouldBlockFn()).toBe(false);
+    expect(h.blocker.options?.shouldBlockFn(leaving)).toBe(false);
 
     fireEvent.click(screen.getByTestId('production-add-captions-btn'));
     fireEvent.change(screen.getByTestId('production-inspector-start-input'), { target: { value: '1' } });
-    expect(h.blocker.options?.shouldBlockFn()).toBe(true);
+    expect(h.blocker.options?.shouldBlockFn(leaving)).toBe(true);
+    expect(h.blocker.options?.shouldBlockFn(stayingOnPage)).toBe(false);
   });
 
   it('enables the unload guard for a field edit that has not saved yet', () => {
@@ -256,7 +267,9 @@ describe('ProductionEditor', () => {
         { id: 'shot-2', title: 'Product', fileIds: [] },
       ],
     });
-    expect(screen.getByTestId('production-shots-send-all-btn')).toBeDisabled();
+    fireEvent.click(screen.getByTestId('production-shots-advanced-btn'));
+    expect(screen.getByTestId('production-shots-send-all-btn')).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.keyDown(screen.getByTestId('production-shots-send-all-btn'), { key: 'Escape' });
 
     fireEvent.click(screen.getByTestId('production-shot-0-add-takes-btn'));
     fireEvent.click(screen.getByTestId('picker-stub-add'));
@@ -272,6 +285,7 @@ describe('ProductionEditor', () => {
     // The take's media kind comes from its Library record, which the thumbnails load.
     await elapse(0);
     expect(screen.getByTestId(second)).toHaveAttribute('title', 'hero.mp4');
+    fireEvent.click(screen.getByTestId('production-shots-advanced-btn'));
     fireEvent.click(screen.getByTestId('production-shots-send-all-btn'));
     await elapse(0);
     expect(clipsIn('video')).toHaveLength(1);
@@ -295,7 +309,7 @@ describe('ProductionEditor', () => {
     expect(h.updateMutate).toHaveBeenLastCalledWith({ brief: {} });
   });
 
-  it('offers Direct first in the toolbar and in every empty area of a new production', () => {
+  it('offers one Direct entry point in the toolbar and text hints in the empty areas of a new production', () => {
     renderEditor({
       ...composition(),
       shots: [
@@ -304,13 +318,13 @@ describe('ProductionEditor', () => {
       ],
     });
     const toolbarDirect = screen.getByTestId('production-direct-btn');
-    expect(toolbarDirect).toHaveTextContent('Make it with AI');
+    expect(toolbarDirect).toHaveTextContent('Direct with AI');
     expect(toolbarDirect).toBeEnabled();
     expect(screen.getByTestId('production-shots-unstarted')).toBeInTheDocument();
-    expect(screen.getByTestId('production-shots-empty-direct-btn')).toHaveTextContent(
-      'Describe your video and let AI build it'
-    );
-    expect(screen.getByTestId('production-timeline-empty-direct-btn')).toBeEnabled();
+    expect(screen.getByTestId('production-shots-unstarted')).toHaveTextContent('Use Direct with AI above');
+    expect(screen.getByTestId('production-timeline-empty')).toHaveTextContent('Use Direct with AI above');
+    expect(screen.queryByTestId('production-shots-empty-direct-btn')).toBeNull();
+    expect(screen.queryByTestId('production-timeline-empty-direct-btn')).toBeNull();
   });
 
   it('drops the empty-state Direct actions once shots are authored and clips placed', () => {
@@ -338,10 +352,9 @@ describe('ProductionEditor', () => {
     expect(h.updateMutate).not.toHaveBeenCalled();
   });
 
-  it('disables every Direct entry point while locked', () => {
+  it('disables the Direct entry point while locked', () => {
     renderEditor(composition(), true);
     expect(screen.getByTestId('production-direct-btn')).toBeDisabled();
-    expect(screen.getByTestId('production-timeline-empty-direct-btn')).toBeDisabled();
   });
 
   it('shows no AI banner when unlocked', () => {

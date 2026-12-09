@@ -364,10 +364,7 @@ export type ChatApprovalDecidedBy =
       /** Wall clock of the judge call, 0 for a cached verdict. */
       ms: number;
       cached: boolean;
-      /**
-       * The rules the card's "Always allow" would have saved for this call, so the chat's
-       * "Approved for you" list can save them as ask rules instead. Absent when there are none.
-       */
+      /** The rules the card's "Always allow" would have saved for this call. */
       rules?: string[];
     }
   | { kind: 'system'; reason: ChatApprovalSystemReason; detail?: string };

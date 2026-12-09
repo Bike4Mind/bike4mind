@@ -79,6 +79,9 @@ const useGetDataLakesMock = vi.fn((..._args: unknown[]) => ({
 }));
 
 vi.mock('@client/app/hooks/data/dataLakes', () => ({
+  useImproveResearchQuery: () => ({ mutate: vi.fn(), isPending: false }),
+  useSuggestResearchSites: () => ({ mutate: vi.fn(), isPending: false }),
+  researchAssistErrorText: () => 'error',
   useUpdateDataLake: () => ({ mutate: updateMutate, isPending: false }),
   useSetLakeVisibility: () => ({ mutate: visibilityMutate, isPending: false }),
   serverRefusalMessage: (e: unknown) => (e instanceof Error ? e.message : undefined),
