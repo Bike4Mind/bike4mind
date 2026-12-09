@@ -85,7 +85,8 @@ const unique = <T>(values: readonly T[]): T[] => [...new Set(values)];
  */
 export function partsFromPrompt(prompt: ApprovalPrompt | undefined, facts: GateFacts, tool: string): DecisionPart[] {
   const wholeRule = facts.verdict ?? undefined;
-  if (!prompt) {
+  // A read the shell tool confined to the catalog's skill folders is not gated, like a call no tool gates.
+  if (!prompt || prompt.catalogSkillRead) {
     const call: DecisionPart = { id: tool, kind: 'call', effects: facts.refused ? ['refused'] : [] };
     return [wholeRule ? { ...call, rule: wholeRule } : call];
   }
@@ -127,6 +128,18 @@ export function partsFromPrompt(prompt: ApprovalPrompt | undefined, facts: GateF
     };
   });
 
+  // Beside a part with an effect of its own, only a part the tool vouches for as a readable read rides
+  // on the mode (ApprovalPart.needsRule); any other takes a rule or the same answer as the effect.
+  const besideEffect = parts.some(part => part.effects.some(effect => OWN_EFFECTS.has(effect)));
+  if (besideEffect) {
+    parts.forEach((part, index) => {
+      const vouched = prompt.byPartWithRules === true && !commands[index]?.needsRule;
+      if (!vouched && !part.effects.some(effect => STOPS_AUTO.has(effect))) {
+        parts[index] = { ...part, effects: [...part.effects, 'guarded'] };
+      }
+    });
+  }
+
   const everyCommandByRule = commands.length > 0 && commands.every((_, index) => facts.partRules?.[index]);
   const written = prompt.always?.writtenDirectories ?? prompt.always?.directories ?? [];
   for (const directory of prompt.always?.directories ?? []) {
@@ -167,6 +180,8 @@ export function partsFromPrompt(prompt: ApprovalPrompt | undefined, facts: GateF
   return parts;
 }
 
+/** The effects a sub-command's own words can carry that stop Approve for me alone. */
+const OWN_EFFECTS: ReadonlySet<Effect> = new Set(['remote-write', 'discard', 'foreign-code']);
 const STOPS_FULL: ReadonlySet<Effect> = new Set(['unverifiable', 'consent', 'escape', 'protected', 'irreversible']);
 const STOPS_AUTO: ReadonlySet<Effect> = new Set([
   ...STOPS_FULL,
