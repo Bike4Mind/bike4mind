@@ -18,11 +18,29 @@ import { termsConsentSessionParams } from '@server/integrations/stripe/termsCons
 import { backfillCustomerSignupMetadata, signupNetworkMetadata } from '@server/integrations/stripe/riskMetadata';
 import { readNetworkMeta } from '@server/auth/networkMeta';
 import { assertCheckoutAllowed } from '@server/billing/checkoutGate';
+import {
+  assertNoLiveSubscriptionForPlan,
+  checkoutSessionExpiresAt,
+  expireOpenCheckoutSessionsForPlan,
+  productIdOfPrice,
+  type RequestedPlan,
+} from '@bike4mind/server-utils/billing/duplicateSubscriptionGuard';
 import { Request } from 'express';
 import Stripe from 'stripe';
 import { z } from 'zod';
 
 type RequestBody = z.infer<typeof subscriptionCheckoutSchema>;
+
+async function retrievePrice(priceId: string): Promise<Stripe.Price> {
+  try {
+    return await stripe.prices.retrieve(priceId);
+  } catch (error) {
+    if (error instanceof Stripe.errors.StripeError && error.code === 'resource_missing') {
+      throw new BadRequestError('Plan does not exist');
+    }
+    throw error;
+  }
+}
 
 const handler = baseApi()
   .use(requireStripeWebhook())
@@ -104,15 +122,12 @@ const handler = baseApi()
       }
     }
 
-    try {
-      await stripe.prices.retrieve(priceId);
-    } catch (error) {
-      if (error instanceof Stripe.errors.StripeError && error.code === 'resource_missing') {
-        throw new BadRequestError('Plan does not exist');
-      } else {
-        throw error;
-      }
-    }
+    const price = await retrievePrice(priceId);
+    const checkoutPlan: RequestedPlan = { priceId, productId: productIdOfPrice(price) };
+
+    // The Mongo row above can be missing for a subscription Stripe is billing, so Stripe is the
+    // authority. A failed Stripe read propagates: never open a checkout on an unverified customer.
+    await assertNoLiveSubscriptionForPlan(req.user.stripeCustomerId, checkoutPlan);
 
     const threeDSecureOptions = await firstPurchaseCardOptions(
       { stripeCustomerId: req.user.stripeCustomerId, accountCreatedAt: req.user.createdAt },
@@ -121,8 +136,11 @@ const handler = baseApi()
 
     const termsConsentParams = await termsConsentSessionParams(req.user.id);
 
+    await expireOpenCheckoutSessionsForPlan(req.user.stripeCustomerId, checkoutPlan, req.logger);
+
     const session = await stripe.checkout.sessions.create({
       mode: 'subscription',
+      expires_at: checkoutSessionExpiresAt(),
       ...USD_CHECKOUT_SESSION_PARAMS,
       payment_method_types: ['card'],
       ...threeDSecureOptions,

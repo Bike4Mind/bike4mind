@@ -84,8 +84,10 @@ describe('whoami over an in-memory MCP client', () => {
         exposure_ceiling: 'organization',
         expires_at: null,
         hidden_tools: [
+          { name: 'generate_image', toolset: 'generate', scope: 'ai:generate' },
           { name: 'manage_live_artifact_share_link', toolset: 'live_artifacts', scope: 'artifacts:publish' },
           { name: 'publish_live_artifact', toolset: 'live_artifacts', scope: 'artifacts:publish' },
+          { name: 'send_message', toolset: 'chat', scope: 'ai:chat' },
           { name: 'stage_live_artifact_upload', toolset: 'live_artifacts', scope: 'artifacts:publish' },
           { name: 'unpublish_live_artifact', toolset: 'live_artifacts', scope: 'artifacts:publish' },
           { name: 'update_live_artifact', toolset: 'live_artifacts', scope: 'artifacts:publish' },
@@ -130,8 +132,10 @@ describe('whoami over an in-memory MCP client', () => {
       exposure_ceiling: 'private',
       expires_at: '2027-01-01T00:00:00.000Z',
       hidden_tools: [
+        { name: 'generate_image', toolset: 'generate', scope: 'ai:generate' },
         { name: 'manage_live_artifact_share_link', toolset: 'live_artifacts', scope: 'artifacts:publish' },
         { name: 'publish_live_artifact', toolset: 'live_artifacts', scope: 'artifacts:publish' },
+        { name: 'send_message', toolset: 'chat', scope: 'ai:chat' },
         { name: 'stage_live_artifact_upload', toolset: 'live_artifacts', scope: 'artifacts:publish' },
         { name: 'unpublish_live_artifact', toolset: 'live_artifacts', scope: 'artifacts:publish' },
         { name: 'update_live_artifact', toolset: 'live_artifacts', scope: 'artifacts:publish' },

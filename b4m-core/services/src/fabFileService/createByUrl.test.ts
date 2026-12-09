@@ -39,6 +39,7 @@ function adapters() {
       users: {
         findById: vi.fn().mockResolvedValue({ id: 'user-1', storageLimit: 1_000_000, currentStorageSize: 0 } as never),
       },
+      dataLakes: { findByDatalakeTag: vi.fn().mockResolvedValue(null), find: vi.fn().mockResolvedValue([]) },
     },
     storage: {
       upload: storageUpload,

@@ -19,6 +19,7 @@ const tagged = (row: Row, tag = TAG) => (row.tags ?? [{ name: TAG }]).some(t => 
 
 vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
 vi.mock('@bike4mind/database/models/ai/DataLakeModel', () => ({ dataLakeRepository: {} }));
+vi.mock('@bike4mind/database/models/ai/DataLakeAccessGrantModel', () => ({ dataLakeAccessGrantRepository: {} }));
 vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({ organizationRepository: {} }));
 vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({ sessionRepository: {} }));
 vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ User: {}, userRepository: {} }));

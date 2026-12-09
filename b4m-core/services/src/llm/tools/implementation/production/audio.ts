@@ -59,7 +59,11 @@ function toResult(
  * job functions hold and settle credits per clip and save it to Files. Keyed like the other director jobs, so a
  * re-call attaches to a clip still running and a failed one is tried again under the next key.
  */
-export function createProductionAudio(context: Context, audio: ProductionAudioSettings): ProductionAudioAdapter {
+export function createProductionAudio(
+  context: Context,
+  audio: ProductionAudioSettings,
+  { jobScope, deadlineAt }: { jobScope?: string; deadlineAt?: number } = {}
+): ProductionAudioAdapter {
   const { jobs } = audio;
 
   const run = async (
@@ -82,7 +86,7 @@ export function createProductionAudio(context: Context, audio: ProductionAudioSe
       saveToFiles: true,
       sessionId: context.sessionId,
       questId: context.questId,
-      idempotencyKey: attemptKey(context, { kind, ...request }, attempt),
+      idempotencyKey: attemptKey(context, { kind, ...request }, attempt, jobScope),
     });
     let created: CreatedAudioJob | undefined;
     try {
@@ -106,10 +110,13 @@ export function createProductionAudio(context: Context, audio: ProductionAudioSe
     }
     // Audio jobs run inline and have no Quest job card (QUEST_GENERATION_JOB_KINDS), as in audio_generation.
     await context.statusUpdate({}, kind === 'speech' ? 'Generating voiceover...' : 'Generating sound effect...');
-    const job = await jobs.runInline(created.job.id, {
-      timeoutMs: AUDIO_JOB_INLINE_TIMEOUT_MS,
-      minStepMs: inlineMinStepMs(kind),
-    });
+    const timeoutMs =
+      deadlineAt === undefined
+        ? AUDIO_JOB_INLINE_TIMEOUT_MS
+        : Math.min(AUDIO_JOB_INLINE_TIMEOUT_MS, deadlineAt - Date.now());
+    // Out of time: the job stays pending and a re-call with the same scope steps it on.
+    if (timeoutMs < inlineMinStepMs(kind)) return toResult(null, fallbackSeconds, maxSeconds);
+    const job = await jobs.runInline(created.job.id, { timeoutMs, minStepMs: inlineMinStepMs(kind) });
     return toResult(job, fallbackSeconds, maxSeconds);
   };
 

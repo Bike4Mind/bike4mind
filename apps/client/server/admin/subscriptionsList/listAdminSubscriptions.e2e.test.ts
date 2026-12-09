@@ -477,6 +477,7 @@ describe('mismatched findings', () => {
     expect(summary.mismatches.orphans).toEqual([
       {
         stripeSubscriptionId: 'sub_orphan',
+        kind: 'orphan_stripe',
         ownerType: 'User',
         ownerId: 'u1',
         stripeStatus: 'active',

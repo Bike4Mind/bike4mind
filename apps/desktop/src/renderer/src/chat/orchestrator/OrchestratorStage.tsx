@@ -172,8 +172,6 @@ export interface OrchestratorStageProps {
   /** An agent to open in the peek drawer (a clicked needs-you notice); reported back once opened. */
   focusAgent?: string | null;
   onFocusAgentConsumed?(): void;
-  /** An example quest picked on the empty stage: put its prompt in the composer. */
-  onExampleQuest?(prompt: string): void;
   /**
    * Whether this session could start an agent (ChatShell's orchestrateCapable). False when only the
    * orchestratorLabel override offers Agent View, so the empty stage says why none can start.

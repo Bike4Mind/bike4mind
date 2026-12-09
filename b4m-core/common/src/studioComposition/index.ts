@@ -9,3 +9,4 @@ export * from './voiceCaptions';
 export * from './productReferences';
 export * from './director';
 export * from './directorSteps';
+export * from './productionActions';

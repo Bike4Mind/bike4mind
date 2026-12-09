@@ -5,12 +5,14 @@ import { KnowledgeType } from '@bike4mind/common';
 // createMongoServer is not exported from the package barrel / dist; deep-import the source.
 import { createMongoServer, MONGO_TEST_TIMEOUT_MS } from '../../../../packages/database/src/__test__/createMongoServer';
 import {
+  dataLakeAccessGrantRepository,
   DataLakeModel,
   dataLakeRepository,
   FabFile,
   fabFileRepository,
   fileTagRepository,
   memoryLedgerRepository,
+  userRepository,
 } from '@bike4mind/database';
 import { tagService } from '@bike4mind/services';
 
@@ -42,6 +44,8 @@ const db = {
   tags: fileTagRepository,
   fabFiles: fabFileRepository,
   dataLakes: dataLakeRepository,
+  dataLakeAccessGrants: dataLakeAccessGrantRepository,
+  users: userRepository,
   memoryLedger: memoryLedgerRepository,
 };
 

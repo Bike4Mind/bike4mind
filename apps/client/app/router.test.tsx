@@ -25,6 +25,7 @@ import {
   legacyQaTestRoute,
   statusHistoryRoute,
   statusIncidentRoute,
+  statusProductRoute,
   statusSplatRoute,
   newRoute,
   notebooksIndexRoute,
@@ -554,7 +555,7 @@ describe('public status routes', () => {
     };
     const guardFor = (path: string) => {
       const id = router.matchRoutes(path, {}).at(-1)!.routeId;
-      return [statusSplatRoute, statusHistoryRoute, statusIncidentRoute].find(r => r.id === id)!;
+      return [statusSplatRoute, statusHistoryRoute, statusIncidentRoute, statusProductRoute].find(r => r.id === id)!;
     };
 
     beforeEach(() => {
@@ -571,6 +572,7 @@ describe('public status routes', () => {
       ['/status?product=x', '/admin/qa'],
       ['/status/history', null],
       ['/status/incidents/k3v9q2m7xa', null],
+      ['/status/products/example-app', null],
       ['/status/runs/a/b', '/admin/qa'],
       ['/status/nope', null],
     ] as const)('%s goes to %s', (href, to) => {

@@ -11,6 +11,16 @@ const h = vi.hoisted(() => ({
   logEventMutate: vi.fn(),
   updatePreferences: vi.fn(),
   currentSessionId: null as string | null,
+  setFileBrowserOpen: vi.fn(),
+  openHelpCenter: vi.fn(),
+}));
+
+vi.mock('@client/app/components/Files/fileBrowserStore', () => ({
+  useFileBrowser: (selector: (s: { setOpen: unknown }) => unknown) => selector({ setOpen: h.setFileBrowserOpen }),
+}));
+
+vi.mock('@client/app/hooks/useHelpPanel', () => ({
+  openHelpCenter: h.openHelpCenter,
 }));
 
 vi.mock('@client/app/utils/feedbackAPICalls', () => ({
@@ -72,6 +82,8 @@ beforeEach(() => {
   h.createFeedbackOnServer.mockReset();
   h.logEventMutate.mockClear();
   h.updatePreferences.mockClear();
+  h.setFileBrowserOpen.mockClear();
+  h.openHelpCenter.mockClear();
   vi.mocked(toast.success).mockClear();
   vi.mocked(toast.warning).mockClear();
   vi.mocked(toast.error).mockClear();
@@ -83,6 +95,33 @@ const submitFeedback = (content: string) => {
 };
 
 describe('HelpModal', () => {
+  it('opens the Files Manager and closes the dialog from the files link', () => {
+    renderModal();
+
+    fireEvent.click(screen.getByTestId('help-modal-files-link'));
+
+    expect(h.setFileBrowserOpen).toHaveBeenCalledWith(true);
+    expect(h.updatePreferences).toHaveBeenCalledWith({ showHelp: false });
+  });
+
+  it('opens the Help Center and closes the dialog from the help center button', () => {
+    renderModal();
+
+    fireEvent.click(screen.getByTestId('help-modal-help-center-btn'));
+
+    expect(h.openHelpCenter).toHaveBeenCalled();
+    expect(h.updatePreferences).toHaveBeenCalledWith({ showHelp: false });
+  });
+
+  it('renders no route links and points uploads at the Files Manager', () => {
+    renderModal();
+
+    expect(document.querySelector('a[href]')).toBeNull();
+    expect(screen.getByTestId('help-modal-files-link').closest('li')).toHaveTextContent(
+      'Upload your files - Add your own PDF, TXT, CSV, and JSON data sources in the Files Manager.'
+    );
+  });
+
   it('does not toast at all while the submission is still pending (no premature success toast)', async () => {
     h.createFeedbackOnServer.mockReturnValue(new Promise(() => {}));
     renderModal();

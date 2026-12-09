@@ -797,6 +797,8 @@ describe('UserApiKeysTab - MCP access level', () => {
     expect(sent.rateLimit).toEqual({ requestsPerMinute: 240, requestsPerDay: 5000 });
     expect(sent.scopes).toEqual(expect.arrayContaining([ApiKeyScope.ME_READ, ApiKeyScope.READ_NOTEBOOKS]));
     expect(sent.scopes).not.toContain(ApiKeyScope.FUNCTIONS_INVOKE);
+    expect(sent.scopes).not.toContain(ApiKeyScope.AI_CHAT);
+    expect(sent.scopes).not.toContain(ApiKeyScope.AI_GENERATE);
     const days = ((sent.expiresAt as Date).getTime() - Date.now()) / 86_400_000;
     expect(days).toBeGreaterThan(179);
     expect(days).toBeLessThan(181);
@@ -892,6 +894,20 @@ describe('UserApiKeysTab - MCP access level', () => {
     } finally {
       h.functionsEnabled = false;
     }
+  });
+
+  it('posts the AI scopes once their opt-in checkboxes are ticked', () => {
+    openModal();
+    fireEvent.click(mcpChip());
+    fireEvent.click(screen.getByTestId('api-key-mcp-ai-chat-checkbox').querySelector('input')!);
+    fireEvent.click(screen.getByTestId('api-key-mcp-ai-generate-checkbox').querySelector('input')!);
+    const summary = screen.getByTestId('api-key-mcp-summary');
+    expect(summary.textContent).toContain(ApiKeyScope.AI_CHAT);
+    expect(summary.textContent).toContain(ApiKeyScope.AI_GENERATE);
+    expect(summary.textContent).toContain('Also use AI generation (images, video, music and audio; uses credits)');
+    const sent = submit();
+    expect(sent.scopes).toEqual(expect.arrayContaining([ApiKeyScope.AI_CHAT, ApiKeyScope.AI_GENERATE]));
+    expect(sent.explicitScopeOnly).toBe(true);
   });
 
   it('posts a non-default exposure ceiling', () => {

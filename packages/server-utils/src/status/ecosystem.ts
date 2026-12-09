@@ -13,7 +13,7 @@ import {
 } from '@bike4mind/common/status';
 import { StatusProduct, StatusSnapshot } from '@bike4mind/database';
 import type { IntervalTickEntry } from './intervals';
-import type { PublicFile } from './publish/types';
+import { productBadgeKey, productUnfurlKey, type PublicFile } from './publish/types';
 
 const PRODUCT_FILE_PREFIX = 'ecosystem/products/';
 
@@ -101,10 +101,14 @@ export function buildEcosystemFiles(input: {
   seq: number;
   products: readonly StatusProductDoc[];
   components: readonly StatusComponentRuntime[];
+  /** The hub summary's own thresholds, so a product file and the hub agree on when it is stale. */
+  staleness?: { staleAfterSeconds: number; hardStaleAfterSeconds: number };
 }): EcosystemFiles {
   const projected = projectEcosystem({
     now: input.now,
     seq: input.seq,
+    staleAfterSeconds: input.staleness?.staleAfterSeconds,
+    hardStaleAfterSeconds: input.staleness?.hardStaleAfterSeconds,
     products: buildProductRuntimes(input.products, input.components),
     hubComponents: input.components
       .filter(runtime => runtime.component.visibility === 'public')
@@ -129,12 +133,37 @@ export async function staleProductKeys(written: readonly PublicFile[]): Promise<
   const stored = await StatusSnapshot.find({ key: { $regex: `^${PRODUCT_FILE_PREFIX}` } })
     .select('key')
     .lean<{ key: string }[]>();
-  return stored.map(doc => doc.key).filter(key => !keep.has(key));
+  // Feeds, badges and unfurl stubs live only in the bucket, so they are found through their product file.
+  return stored
+    .map(doc => doc.key)
+    .filter(key => !keep.has(key))
+    .flatMap(key => {
+      const slug = productSlugOf(key);
+      return slug === undefined
+        ? [key]
+        : [
+            key,
+            ...PRODUCT_FEED_EXTENSIONS.map(extension => `${PRODUCT_FILE_PREFIX}${slug}.${extension}`),
+            productBadgeKey(slug),
+            productUnfurlKey(slug),
+          ];
+    });
 }
 
-const EcosystemDeleteKeys = z.array(
-  z.string().regex(new RegExp(`^ecosystem/products/${PUBLIC_SLUG_PATTERN.source.replace(/^\^|\$$/g, '')}\\.json$`))
+const PRODUCT_FEED_EXTENSIONS = ['atom', 'rss'] as const;
+const SLUG_SOURCE = PUBLIC_SLUG_PATTERN.source.replace(/^\^|\$$/g, '');
+const PRODUCT_KEY = new RegExp(
+  `^ecosystem/(?:products/(${SLUG_SOURCE})\\.(?:json|atom|rss)|badges/(${SLUG_SOURCE})\\.svg|` +
+    `unfurl/(${SLUG_SOURCE})\\.html)$`
 );
+
+/** The product slug a product file, feed, badge or unfurl key belongs to. */
+function productSlugOf(key: string): string | undefined {
+  const match = PRODUCT_KEY.exec(key);
+  return match ? (match[1] ?? match[2] ?? match[3]) : undefined;
+}
+
+const EcosystemDeleteKeys = z.array(z.string().regex(PRODUCT_KEY));
 
 /** Current product writes cancel old deletion intent before any publisher receives the batch. */
 export function planEcosystemDeletes(input: {
@@ -142,7 +171,10 @@ export function planEcosystemDeletes(input: {
   staleKeys: readonly string[];
   files: readonly PublicFile[];
 }): string[] {
-  const active = new Set(input.files.filter(file => file.kind === 'ecosystemProduct').map(file => file.key));
+  // A written product file cancels pending deletes of its bucket-only siblings, whether or not this run rebuilt them.
+  const active = new Set(
+    input.files.filter(file => file.kind === 'ecosystemProduct').map(file => productSlugOf(file.key))
+  );
   const keys = EcosystemDeleteKeys.parse([...input.pendingKeys, ...input.staleKeys]);
-  return [...new Set(keys)].filter(key => !active.has(key)).sort();
+  return [...new Set(keys)].filter(key => !active.has(productSlugOf(key))).sort();
 }
