@@ -113,6 +113,7 @@ export function probedState(component: Pick<StatusComponentRow, 'probes'>): Disp
 export const PROBE_ERROR_CLASS_LABELS: Record<string, string> = {
   key_rejected: 'Key rejected',
   rate_limited: 'Rate limited',
+  vendor_error: 'Provider error',
   not_configured: 'Not configured',
   not_authorized: 'Not authorized',
 };

@@ -1,12 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ProviderKeyProbeTarget } from '../registry';
 import { clock, makeContext } from './__fixtures__/context';
-import {
-  createProviderKeyProbe,
-  isKeyCheckedBackend,
-  KEY_CHECKED_BACKENDS,
-  PROVIDER_KEY_CHECKS,
-} from './providerKey';
+import { createProviderKeyProbe, isKeyCheckedBackend, KEY_CHECKED_BACKENDS, PROVIDER_KEY_CHECKS } from './providerKey';
 
 const SECRET = 'sk-live-should-never-surface';
 
@@ -66,6 +61,20 @@ describe('provider key probe', () => {
   });
 
   it.each([
+    ['UnrecognizedClientException', 'fail', 'key_rejected'],
+    ['InvalidSignatureException', 'fail', 'key_rejected'],
+    ['ExpiredTokenException', 'fail', 'key_rejected'],
+    ['ThrottlingException', 'degraded', 'rate_limited'],
+    ['ServiceUnavailableException', 'degraded', 'vendor_error'],
+  ])('reads an SDK %s carrying a 403 as %s %s, not a not-authorized skip', async (name, outcome, errorClass) => {
+    const result = await run(async () => {
+      throw Object.assign(new Error(`rejected ${SECRET}`), { name, $metadata: { httpStatusCode: 403 } });
+    });
+    expect(result).toMatchObject({ outcome, errorClass });
+    expect(JSON.stringify(result)).not.toContain(SECRET);
+  });
+
+  it.each([
     ['AbortError', 'timeout'],
     ['TypeError', 'network'],
   ])('reads a thrown %s as degraded %s', async (name, errorClass) => {
@@ -86,8 +95,27 @@ describe('provider key probe', () => {
     for (const [backend, entry] of Object.entries(PROVIDER_KEY_CHECKS)) {
       expect(entry.url, backend).not.toContain(SECRET);
       expect(new URL(entry.url).search, backend).toBe('');
-      expect(Object.values(entry.headers(SECRET)).some(value => value.includes(SECRET)), backend).toBe(true);
+      expect(
+        Object.values(entry.headers(SECRET)).some(value => value.includes(SECRET)),
+        backend
+      ).toBe(true);
     }
+  });
+
+  it('reads a BFL malformed-key 422 as a rejected key, and a 422 elsewhere as a refused check', async () => {
+    const ctx = (code: number) => makeContext({ providerKeys: { check: status(code) }, nowMs: clock(0, 120) });
+    expect(await createProviderKeyProbe('bfl').run(ctx(422))).toMatchObject({
+      outcome: 'fail',
+      errorClass: 'key_rejected',
+    });
+    expect(await createProviderKeyProbe('bfl').run(ctx(403))).toMatchObject({
+      outcome: 'fail',
+      errorClass: 'key_rejected',
+    });
+    expect(await createProviderKeyProbe('openai').run(ctx(422))).toMatchObject({
+      outcome: 'fail',
+      errorClass: 'http_422',
+    });
   });
 
   it('checks bedrock without a key entry', () => {
