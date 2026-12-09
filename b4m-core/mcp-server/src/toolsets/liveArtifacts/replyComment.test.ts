@@ -107,7 +107,9 @@ describe('reply_to_live_artifact_comment', () => {
     expect((res.structuredContent as { note: string }).note).toBe(
       `resolve was not sent. If wait_for_job reports done, call again with resolve: true for comment_id ${COMMENT}, ` +
         `then again with resolve: true and comment_id set to the job's comment_id (the reply). ` +
-        'If it reports failed or cancelled, nothing was posted; leave the comment open.'
+        'If it reports cancelled, or failed for any reason but outcome_unknown, nothing was posted; leave the ' +
+        'comment open. On outcome_unknown, check list_live_artifact_comments for the reply first, and if it ' +
+        'is there, resolve as on done.'
     );
     expect(ops(dep)).not.toContain('updatePublishedPageComment');
   });
