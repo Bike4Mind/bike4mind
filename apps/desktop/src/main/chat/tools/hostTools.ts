@@ -739,6 +739,7 @@ export const sessionDelete: ToolDefinition = {
             ].join('\n'),
       key: `session_delete:${ids.join(',')}`,
       irreversible: true,
+      effects: ['irreversible'],
     };
   },
   async run(input, context) {
