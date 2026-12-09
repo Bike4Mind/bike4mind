@@ -241,6 +241,74 @@ describe('ChatService context boundaries', () => {
     expect(await compacting).toEqual({ ok: false, error: expect.stringContaining('empty') });
     expect(JSON.stringify((await store.get(id))?.messages)).toBe(before);
   });
+
+  /**
+   * What a long session needs to survive a compaction word for word: the user's standing
+   * instructions, and the turns in hand when it happened.
+   */
+  describe('what a compaction carries verbatim', () => {
+    async function threeExchanges(): Promise<string> {
+      const id = await created();
+      await service.send(id, 'RULE: address every finding, blockers included, without asking');
+      await answer(0, 'Understood, all findings.');
+      await settled(1);
+      await service.send(id, 'now look at the second file');
+      await answer(1, 'SECOND REPLY');
+      await settled(2);
+      await service.send(id, 'and the third');
+      await answer(2, 'THIRD REPLY');
+      await settled(3);
+      return id;
+    }
+
+    it('summarises only what came before the latest turns, and sends those turns as they were', async () => {
+      const id = await threeExchanges();
+
+      const compacting = service.compactContext(id, '');
+      await answer(3, 'HANDOFF: the first exchange.');
+      expect(await compacting).toMatchObject({ ok: true });
+
+      const request = JSON.stringify(wire(3));
+      expect(request).toContain('RULE: address every finding');
+      expect(request).not.toContain('SECOND REPLY');
+      expect(request).toContain('kept verbatim after your note');
+
+      await service.send(id, 'carry on');
+      await answer(4, 'Right.');
+      await settled(4);
+
+      const next = wire(4).map(message => JSON.stringify(message.content));
+      const summary = next.findIndex(text => text.includes('HANDOFF'));
+      expect(summary).toBeGreaterThanOrEqual(0);
+      expect(next[summary]).toContain('RULE: address every finding');
+      expect(next[summary]).toContain('Instructions here still');
+      expect(next.findIndex(text => text.includes('now look at the second file'))).toBeGreaterThan(summary);
+      expect(next.findIndex(text => text.includes('THIRD REPLY'))).toBeGreaterThan(summary);
+      expect(next.some(text => text.includes('Understood, all findings.'))).toBe(false);
+    });
+
+    it('carries the user words forward through a second compaction', async () => {
+      const id = await threeExchanges();
+      const first = service.compactContext(id, '');
+      await answer(3, 'HANDOFF ONE');
+      expect(await first).toMatchObject({ ok: true });
+
+      await service.send(id, 'fourth');
+      await answer(4, 'FOURTH REPLY');
+      await settled(4);
+      const second = service.compactContext(id, '');
+      await answer(5, 'HANDOFF TWO');
+      expect(await second).toMatchObject({ ok: true });
+
+      const marker = (await store.get(id))?.messages.at(-1);
+      expect(marker?.content).toBe('HANDOFF TWO');
+      expect(marker?.boundary?.userMessages?.[0]).toBe(
+        'RULE: address every finding, blockers included, without asking'
+      );
+      expect(marker?.boundary?.userMessages).toContain('now look at the second file');
+    });
+  });
+
   describe('automatic compaction', () => {
     /** One exchange whose last request measured `measured` tokens of context. */
     async function grown(measured: number): Promise<string> {
@@ -274,7 +342,7 @@ describe('ChatService context boundaries', () => {
 
       const messages = (await store.get(id))?.messages ?? [];
       const boundary = messages.findIndex(message => message.boundary);
-      expect(messages[boundary]?.boundary).toEqual({ kind: 'compact', automatic: true });
+      expect(messages[boundary]?.boundary).toMatchObject({ kind: 'compact', automatic: true });
       expect(messages[boundary + 1]).toMatchObject({ role: 'user', content: 'carry on' });
 
       expect(progress()).toEqual([
