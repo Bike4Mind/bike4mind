@@ -80,6 +80,7 @@ describe('partsFromPrompt', () => {
     expect(effectsOf(undefined)).toEqual(['call']);
     const [part] = partsFromPrompt(undefined, { ...NO_FACTS, verdict: { list: 'deny', text: 'Read(x)' } }, 'file_read');
     expect(part).toMatchObject({ id: 'file_read', rule: { list: 'deny' } });
+    expect(effectsOf({ ...shellPrompt([command('cat SKILL.md')]), catalogSkillRead: true })).toEqual(['call']);
   });
 
   it('reads a plain script as writes, or as reads when the scan says it only observes', () => {
@@ -96,7 +97,23 @@ describe('partsFromPrompt', () => {
         ['outbound-write', 'auto'],
       ]
     );
-    expect(effectsOf(prompt)).toEqual(['command write', 'command write remote-write']);
+    expect(effectsOf({ ...prompt, byPartWithRules: true })).toEqual(['command write', 'command write remote-write']);
+  });
+
+  it('lets only a part the tool vouches for ride on the mode beside a part with an effect', () => {
+    const post = command('curl -X POST https://example.com/hook -d ok');
+    const reasons: [ApprovalReasonCode, 'auto'][] = [['outbound-write', 'auto']];
+    // Decided whole today: every other part takes a rule or the same answer as the effect.
+    expect(effectsOf(shellPrompt([command('tar czf a.tgz src'), post], reasons))).toEqual([
+      'command write guarded',
+      'command write remote-write',
+    ]);
+    const staged = command('tar czf a.tgz src', { needsRule: { codes: [] } });
+    expect(effectsOf(shellPrompt([staged, command('git status'), post], reasons, { byPartWithRules: true }))).toEqual([
+      'command write guarded',
+      'command write',
+      'command write remote-write',
+    ]);
   });
 
   it('places a floor item on its sub-command and leaves the rest decidable', () => {

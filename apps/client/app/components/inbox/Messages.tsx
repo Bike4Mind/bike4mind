@@ -21,7 +21,7 @@ import {
   Typography,
   Link,
 } from '@mui/joy';
-import React, { FormEvent, useMemo, useState } from 'react';
+import React, { FormEvent, useId, useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '@mui/joy/styles';
@@ -230,7 +230,12 @@ const Messages: React.FC = () => {
           <IconButton variant="plain" color="neutral" onClick={() => setShowSearch(v => !v)}>
             <SearchRoundedIcon />
           </IconButton>
-          <IconButton variant="plain" color="primary" onClick={() => setOpenSend(true)}>
+          <IconButton
+            variant="plain"
+            color="primary"
+            onClick={() => setOpenSend(true)}
+            data-testid="inbox-messages-add-btn"
+          >
             <AddIcon />
           </IconButton>
         </Box>
@@ -484,6 +489,7 @@ const InboxDisplayModal: React.FC<{
 }) => {
   const maxChars = 800;
   const [showSenderInfoModal, setShowSenderInfoModal] = useState<boolean>(false);
+  const titleId = useId();
 
   return (
     <>
@@ -500,6 +506,9 @@ const InboxDisplayModal: React.FC<{
         onClose={onClose}
       >
         <Sheet
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={titleId}
           variant="outlined"
           sx={{
             width: '616px',
@@ -515,6 +524,7 @@ const InboxDisplayModal: React.FC<{
           <ModalClose />
           <Box sx={{ mb: 2 }}>
             <Typography
+              id={titleId}
               sx={{
                 color: 'text.primary',
                 fontSize: '20px',
@@ -667,6 +677,7 @@ const InboxCreateModal: React.FC<{
 }> = ({ open, onClose, onSubmit, loading, messageValue, setMessageValue }) => {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
+  const titleId = useId();
   const maxChars = 800;
 
   const handleClose = () => {
@@ -677,6 +688,9 @@ const InboxCreateModal: React.FC<{
   return (
     <Modal sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center' }} open={open} onClose={handleClose}>
       <Sheet
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
         variant="outlined"
         sx={{
           minWidth: isMobile ? '95%' : '616px',
@@ -687,7 +701,7 @@ const InboxCreateModal: React.FC<{
         }}
       >
         <ModalClose />
-        <Typography sx={{ color: 'text.primary', fontSize: '20px', fontWeight: '400' }}>
+        <Typography id={titleId} sx={{ color: 'text.primary', fontSize: '20px', fontWeight: '400' }}>
           {t('inbox.sendMessage')}
         </Typography>
         <form onSubmit={onSubmit}>

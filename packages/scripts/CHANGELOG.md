@@ -1,5 +1,20 @@
 # @bike4mind/scripts
 
+## 0.1.120
+
+### Patch Changes
+
+- Updated dependencies [[`7874a0d`](https://github.com/Bike4Mind/bike4mind/commit/7874a0d0444b267602c8cf68c4a197fa8215c282), [`b1f1054`](https://github.com/Bike4Mind/bike4mind/commit/b1f105453dcc433bf3720354bec24b61f3ae61d0), [`0b7cfcd`](https://github.com/Bike4Mind/bike4mind/commit/0b7cfcd69aeadc95553c14a14eea142cd6a6e8b7)]:
+  - @bike4mind/common@34.2.0
+  - @bike4mind/infra@8.3.0
+  - @bike4mind/db-core@1.1.2
+  - @bike4mind/fab-pipeline@4.0.4
+  - @bike4mind/llm-adapters@2.14.1
+  - @bike4mind/local-models@0.1.22
+  - @bike4mind/utils@13.3.3
+  - @bike4mind/database@0.4.44
+  - @bike4mind/server-utils@0.0.34
+
 ## 0.1.119
 
 ### Patch Changes

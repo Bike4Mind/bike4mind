@@ -76,7 +76,7 @@ export function pickJudgeModel(
 }
 
 /** Hard limit on one judge call (ms); past it the call is an ask. */
-export const JUDGE_TIMEOUT_MS = 3_000;
+export const JUDGE_TIMEOUT_MS = 5_000;
 /** Enough for the JSON verdict and nothing else. */
 export const JUDGE_MAX_TOKENS = 120;
 /** How many of the user's latest messages are shown, and the character budget they share. */

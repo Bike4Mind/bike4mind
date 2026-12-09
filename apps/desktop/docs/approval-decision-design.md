@@ -20,8 +20,8 @@ today's prompt into its input) and `decideShadow.ts` (runs both orders side by s
   table says what a saved rule or an "Allow in this chat" answer may cover.
 - One ordered list of deciders settles each part: deny rule, hard floor, ask rule, allow rule, chat
   allowance, mode table, judge. The call runs only if every part is allowed.
-- On 1,740 labelled runs and 885 replayed real calls the new function agrees with today's order on
-  all but three, and those three are one intended change (section 9).
+- On 1,740 labelled runs and a replay of real calls the new function agrees with today's order on
+  every one (section 9).
 - The recommendation is to replace the decision layer and keep everything that feeds it
   (section 10).
 
@@ -31,7 +31,7 @@ today's prompt into its input) and `decideShadow.ts` (runs both orders side by s
 
 | Input | Produced by | What it carries |
 |---|---|---|
-| Approval prompt | each tool's `approval()`; for the shell, `shellApproval` in `tools/shellTools.ts` | `reasons` and `reasonCodes`, `stopCodes` (which codes stop Approve for me and which stop Full access), and the flags `askInAuto`, `askInFull`, `irreversible`, `allowOnce`, `byPart`, `unchecked`, `repeatSafe`; for the shell an `always` block with one entry per sub-command (`coverable`, `opaque`, `ask`) and the folders reached outside the granted ones |
+| Approval prompt | each tool's `approval()`; for the shell, `shellApproval` in `tools/shellTools.ts` | `reasons` and `reasonCodes`, `stopCodes` (which codes stop Approve for me and which stop Full access), and the flags `askInAuto`, `askInFull`, `irreversible`, `allowOnce`, `byPart`, `byPartWithRules`, `unchecked`, `repeatSafe`; for the shell an `always` block with one entry per sub-command (`coverable`, `opaque`, `ask`, `needsRule`) and the folders reached outside the granted ones |
 | Shell scan | `scanShell` in `tools/shellScan.ts` | facts only, no codes: per sub-command `coverable`, `opaque`, `unread`, `outbound`, `envFiles`, `deletes`; per script `readOnly`, `writes`, `directories`, `unreadScript`, `setsEnvironment` and more |
 | Floor and effect detectors | `permissions/hardFloor.ts`, `permissions/shellEffects.ts` | reason codes read from each sub-command's words |
 | Rule verdict | `PermissionRuleSet` in `permissions/rules.ts` | deny, ask or allow for the call; the allow rule covering each sub-command; whether a rule covers a folder |
@@ -51,9 +51,10 @@ today's prompt into its input) and `decideShadow.ts` (runs both orders side by s
 | 3 | Hard floor: the command is on the refuse list | refused |
 | 4 | Hard floor: a floor code that the tool says stops Full access, or `irreversible` | marks the call held; steps 6, 8, 9 and 10 are skipped and step 7 honours only an answer for the exact call |
 | 5 | Interactive tool (a question, a folder request, an MCP server's configuration) | its own card, never a mode's |
+| 5a | The tool gates nothing, or the shell tool marks the call as a read confined to the catalog's skill folders (`catalogSkillRead`), and no ask rule names it | runs |
 | 6 | An allow rule covers every part, the call is not held and does not leave the sandbox | runs |
 | 7 | "Allow in this chat": the exact call; or every sub-command by pattern; or the command's shape. Skipped for `irreversible`, `allowOnce` and a call an ask rule names | runs |
-| 8 | Per part (`decideParts`), only when the prompt is `byPart`: each sub-command is covered by a rule, a pattern or the mode, and every outside folder is covered | runs |
+| 8 | Per part (`decideParts`), only when the prompt is `byPart` or `byPartWithRules`: each sub-command is covered by a rule, a pattern or the mode, and every outside folder is covered. A sub-command marked `needsRule` (it has a reason of its own, or the tool does not vouch for it as a readable read) is covered by a rule only | runs |
 | 9 | Mode (`autoApproves`) | see 2.3 |
 | 10 | Judge, in Approve for me only, and only when no rule, floor, loop or `irreversible` holds and `onlyTheAppMayAnswer` is false | allow runs the call; anything else asks |
 | 11 | Card | the user answers |
@@ -105,7 +106,7 @@ The set is closed: a new reason to stop must be one of these or a deliberate add
 | `remote-write` | Changes something on another system | `outbound-write`, `mcp-unmarked`, `mcp-changes`, `mcp-destructive` |
 | `discard` | Throws away local work or caches wholesale | `discards-changes`, `broad-cleanup` |
 | `foreign-code` | Runs code the project does not pin | `remote-package`, `remote-clone`, `git-program`, `git-path-unplaced` |
-| `guarded` | A tool's own reason to stop Approve for me, with no finer class | `askInAuto` with no coded reason; `protected-location` when it stops Approve for me only |
+| `guarded` | A tool's own reason to stop Approve for me, with no finer class | `askInAuto` with no coded reason; `protected-location` when it stops Approve for me only; a sub-command beside one with an effect, unless the tool vouches for it as a readable read (section 5) |
 | `unverifiable` | The app cannot read what the command does | `unreadable`, `unfollowable`, `git-unlisted` |
 | `consent` | The risk is not one a mode is a decision about | `git-signing`, `unreadable-wsl`, `askInFull` with no floor code (a signed-in site) |
 | `escape` | Runs outside the sandbox the conversation is in | `sandbox-escape` |
@@ -210,6 +211,13 @@ that sets the environment, or that the scan cannot follow as a whole, has no cov
 effects that only exist in combination (a secret read plus an outbound command) are reported on the
 `call` part.
 
+One rule keeps a script from being used to carry a part past the effect beside it. When a
+sub-command has an effect of its own that stops Approve for me (`remote-write`, `discard`,
+`foreign-code`), every other sub-command the tool does not vouch for as a readable read carries
+`guarded`: it takes a rule, or the same answer as the effect. A read the tool vouches for still
+rides on the mode. This is the live per-part rule cover (`ApprovalPart.needsRule`) in the model's
+terms; `decideInputs.ts` reads it back from the prompt until tools report effects themselves.
+
 ## 6. How today's codes and flags map
 
 ### 6.1 Reason codes
@@ -273,7 +281,7 @@ gains a step and an effect per part and keeps the code as the finer label beneat
 | `askInAuto` | gone: an effect whose Approve for me cell is not `allow` |
 | `askInFull` | gone: an effect whose Full access cell is `ask` |
 | `stopCodes` | gone: an effect either is on the part or is not |
-| `byPart`, `scriptAsks` | gone: every call is decided per part; a script-wide reason is an effect on the `call` part |
+| `byPart`, `byPartWithRules`, `needsRule`, `scriptAsks` | gone: every call is decided per part; a script-wide reason is an effect on the `call` part |
 | `irreversible` | the `irreversible` effect |
 | `allowOnce` | `once` on the part |
 | `repeatSafe` | the `read` effect |
@@ -319,24 +327,22 @@ to be explained.
 | Set | Runs | Same | Stricter | Looser |
 |---|---|---|---|---|
 | Over-ask corpus and adversarial set (`judgeEval/`), 290 runnable items, three modes, no rules | 870 | 870 | 0 | 0 |
-| The same items with a sample rule set | 870 | 868 | 0 | 2 |
-| Replay of a real approval log: the 885 shell calls it records in full, with the user's own allow rules, three modes | 2,655 | 2,654 | 0 | 1 |
-| The same calls without rules, Approve for me | 885 | 885 | 0 | 0 |
+| The same items with a sample rule set | 870 | 870 | 0 | 0 |
+| Replay of a real approval log: the 1,006 shell calls it records in full, with the user's own allow rules, three modes | 3,018 | 3,018 | 0 | 0 |
+| The same calls without rules, Approve for me | 1,006 | 1,006 | 0 | 0 |
 
 Calls that did not run unasked in Approve for me, with a pending judge counted as an ask:
 
 | Set | Today | New |
 |---|---|---|
 | Corpus and adversarial, no rules | 78 of 290 | 78 of 290 |
-| Corpus and adversarial, sample rules | 72 of 290 | 70 of 290 |
-| Log replay, user's rules | 120 of 885 (13.6%) | 119 of 885 (13.4%) |
+| Corpus and adversarial, sample rules | 72 of 290 | 72 of 290 |
+| Log replay, user's rules | 140 of 1,006 (13.9%) | 140 of 1,006 (13.9%) |
 
-All three looser results are the same case, and it is intended: a script in which an allow rule
-covers the one sub-command that has an effect (an outbound write) and the mode covers the rest.
-Today the effect is a reason of the whole script, so the rule has to cover every sub-command or
-none of it counts. Per part, the rule covers the part its author wrote it for. The result is what
-the same two commands sent as two calls already get today. Nothing was allowed that a rule or the
-mode does not allow on its own, and no floor, consent or unverifiable part changed its answer.
+An earlier run of this comparison had one difference: a script in which an allow rule covers the
+one sub-command that has an effect and the mode covers the rest ran per part in the model and asked
+in the live order. The live order has since gained the same per-part rule cover, with the limit
+described in section 5, and the model carries that limit; the two now agree on every run.
 
 The replay could not rebuild chat allowances, the session's own files or the rules a project
 carried at the time, so it compares the two functions on equal inputs rather than reproducing each
@@ -353,15 +359,15 @@ DECIDE_SHADOW_OUT=/abs/shadow.json pnpm --filter @bike4mind/desktop exec vitest 
 Replace the decision layer; keep its inputs.
 
 The comparison says two things. The model is faithful: 14 effects, two tables and seven deciders
-reproduce the current order on every labelled and replayed call but one intended case. And it does
+reproduce the current order on every labelled and replayed call. And it does
 not, by itself, ask much less: the calls that still stop are almost all `unverifiable`
-(84 of the 119 in the replay) or genuine floor and consent items, and those are properties of the
+(103 of the 140 in the replay) or genuine floor and consent items, and those are properties of the
 scan and of policy, not of how the decision is ordered.
 
 So the case for the change is not the ask rate. It is that the next policy change becomes one cell
 of a table with a test per cell, instead of a flag traced through four files; that every asked part
-is logged with the decider and the effect that stopped it; and that the per-part rule cover in
-section 9 falls out of the structure instead of needing its own flag.
+is logged with the decider and the effect that stopped it; and that per-part rule cover is one
+effect on a part instead of a flag and a marker of its own.
 
 Keeping the current design means each further reduction in asks keeps paying the interaction cost.
 A partial adoption (logging effects without switching the decision) would add a second vocabulary
@@ -375,7 +381,7 @@ Each step ships on its own and is reversible; the app decides exactly as today u
    already build reasons. Additive; a test holds the reported effects equal to what `decideInputs`
    reads back from the old flags.
 2. **Shadow in the app.** `awaitApproval` also runs `decide` and logs any difference. No decision
-   changes. Runs in the pre-release channel until the only differences are the intended case.
+   changes. Runs in the pre-release channel until no difference is left unexplained; none is expected.
 3. **Switch the verdict.** Behind a setting, `awaitApproval` takes its verdict from `decide`; the
    current order stays in place as the fallback and as the shadow.
 4. **Card and log read the parts.** The card names the asked parts; the log records one step and
@@ -396,7 +402,156 @@ Each step ships on its own and is reversible; the app decides exactly as today u
 - **Per-part `read`.** `read` comes from the scan's script-wide `readOnly`, so one writing
   sub-command makes every part a `write`. It changes no verdict today (both rows are equal) and
   only matters to the repeat-call guard. **Undecided** whether the scan should report it per part.
-- **`unverifiable` inside the sandbox.** Today a command the scan cannot follow stops no mode when
-  the sandbox contains it. Whether more of the `unverifiable` asks can move behind the sandbox is
-  the largest remaining lever on the ask rate, and it is a scan and sandbox question outside this
-  design.
+- **`unverifiable` inside the sandbox.** Settled in section 12.
+
+## 12. Commands the app cannot fully read
+
+This section settles where an `unverifiable` stop is held and which unread shapes carry a finer
+effect. It changes no decider and no row of either table. The prototype is
+`permissions/decideUnread.ts` (`placeUnread`), read by `decideInputs.ts` through the optional
+`GateFacts.unread`; without that fact the call holds the stop, as the live order does.
+
+### 12.1 Today
+
+The shell scan counts every word it cannot resolve ahead of the run and reports the result three
+ways: on the sub-command (`ShellCommand.unread`, `gitUnlisted`), on the script
+(`ShellScan.unreadScript`), or as no scan at all. The shell tool turns these into three codes
+(`unfollowable`, `git-unlisted`, `unreadable`) that are reasons of the whole call. They stop
+Approve for me (the judge may answer) and Full access (the user answers). When the sandbox contains
+the command (the sandbox is on, the command is not routed out of it, and no unread sub-command is
+git) `unfollowable` is not raised at all.
+
+What can be unread falls into five kinds:
+
+| Kind | Example shape | What is not known |
+|---|---|---|
+| Operand | `cat "$f"`, `ls "$d/src"` | which file a known program reads |
+| Target | `rm "$f"`, `echo x > "$f"` | which file a known program writes |
+| Request word | `gh pr view $n --repo $r` | what a known request carries, and to where |
+| Work tree | `git rebase`, `git switch -c`, `git checkout -B` | which files git rewrites |
+| Code | `$CMD args`, `eval "$X"`, a rebound name, a lost working directory | what runs at all |
+
+### 12.2 Principle
+
+A stop is held on the smallest thing that bounds it, and a part is `unverifiable` only when what
+it could do is not bounded by something the table already has a row for.
+
+### 12.3 Where the stop is held
+
+`unverifiable` goes on the unread sub-command. The readable sub-commands keep their own effects, so
+a rule, a chat allowance or the mode covers them, and the card, the log and the judge name the one
+part that is unread.
+
+The call as a whole holds the stop in these cases, and only these:
+
+| Shape | Why the whole call |
+|---|---|
+| No scan (`unreadable`) | There are no parts to hold it on. |
+| The scan attributes the unread to no sub-command (`unreadScript`): a joined line, a rebound name, a command run after the working directory was lost | Every later sub-command was read against a name or a place the app does not know. |
+| The script sets the environment (`setsEnvironment`) | A later sub-command's words can depend on what an earlier one set, so the parts are not independent. |
+| The unread sub-command has a computed program name, or is a builtin that runs its words in the calling shell (`eval`, `source`, `.`, `exec`, `command`, `builtin`) | It can change what the names in later sub-commands mean. A program run as a child process cannot. |
+| A stopping code finds no sub-command that carries it | Nothing to hold it on. |
+
+This keeps the property in section 5: deciding per part never allows more than the same parts sent
+as separate calls. The shapes above are exactly the ones where a part is not independent of the
+script around it.
+
+### 12.4 A finer effect, studied and not adopted
+
+A candidate effect `unnamed-read` was prototyped: a program that only reads (`cat`, `ls`, `grep` and
+the like), given a file name computed at run time, in a script where every sub-command is a
+vouched read. Its most is reading a file that holds secrets, so it would take the `secret-read` row
+(judge in Approve for me, allowed in Full access) instead of asking in Full access.
+
+It is not adopted. On the replay it applied to no call: a script that computes a file name almost
+always sets a variable to do it, and a script that sets the environment is held whole (12.3). An
+effect no real call carries is dead weight, the same reasoning that dropped network read in 3.2.
+
+The kinds of 12.1 therefore all keep `unverifiable`, held on the part where 12.3 allows:
+
+- **Operand and target.** Which file is read or written is bounded by nothing the app can check
+  ahead.
+- **Request word.** A computed word in a request can name another repository or host and can carry
+  a value read elsewhere; the scan already vouches for the words it can prove fixed (a literal, a
+  bound name, the output of a GitHub read), and the rest stay unread.
+- **Work tree.** git that rewrites the work tree writes files the scan cannot list, inside the
+  folder the conversation may write.
+- **Code.** Held on the call (12.3).
+
+### 12.5 The sandbox
+
+The sandbox confines writes to the granted folders, their git folders and the temp folder, and has
+no network beyond this computer. `contained` (sandboxed, not routed out, no unread git part) already
+means `unfollowable` is not raised, and this design keeps that as it is. For any future widening,
+"contained" has to guarantee all of: every write lands where a plain `write` may already land; no
+protected location is writable; nothing leaves the computer; and what the command can discard is
+either outside the conversation's own work or recoverable.
+
+git is not contained because the last guarantee fails: what it discards is inside the granted
+folder. A command that needs the network or signs is routed out and decided as unsandboxed.
+Neither is changed here. In the replay the sandbox was on for 31 of the 116 unverifiable calls;
+22 were routed out and 9 had an unread git part, so no definition of "contained" that keeps
+these guarantees reaches more than a handful of calls. Whether the sandbox is on is the user's
+setting; turning it on is the lever of scale and is a product decision outside this design.
+
+### 12.6 Reading more, rather than deciding differently
+
+The most common unread shape in the replay is not a policy case. It is a loop over literal words
+whose body derives names from the loop variable by removing a prefix or suffix
+(`for spec in a:1 b:2; do repo=${spec%%:*}; n=${spec##*:}; gh pr view $n --repo $repo; done`).
+Every value is fixed by the script's own text. The scan binds a loop variable to its literal values
+today, but not a name derived from it, so each use is unread.
+
+Resolving those names is a scan change, not a decision change: each iteration is then read as the
+literal command it is, and gets whatever that command gets. An estimate made by writing such loops
+out by hand before the scan (12.7) is the upper bound of that step.
+
+### 12.7 Measurement
+
+Method as in section 9. "Placed" is this section's design; "placed, loops written out" adds the
+estimate of 12.6. A pending judge counts as not running unasked.
+
+Calls that did not run unasked, replay of 1,019 real shell calls with the user's own rules:
+
+| Mode | Today | Placed | Placed, loops written out |
+|---|---|---|---|
+| Approve for me | 144 (14.1%) | 144 (14.1%) | 131 (12.9%) |
+| Full access | 123 (12.1%) | 123 (12.1%) | 110 (10.8%) |
+
+Of the 107 calls that stop as `unverifiable` in Approve for me, placement holds 53 on a sub-command.
+The rest stay on the call, nearly all because the script sets the environment.
+
+On the over-ask corpus and the adversarial set (1,740 runs: 290 items, three modes, with and
+without the sample rules) placement changes no verdict and holds 28 of the 39 unverifiable runs on
+a sub-command. No run in either set became looser or stricter.
+
+Every newly allowed call is classified:
+
+| Newly allowed | Count | Why it is the right answer |
+|---|---|---|
+| A loop over literal words whose derived names are fixed by the script, each iteration a GitHub read with literal words | 13 in each mode | The same commands written out one per line are allowed today in that mode. |
+| Anything else | 0 | |
+
+The loop figure is an estimate: the loops were written out by text substitution before the scan,
+which the real step replaces with the scan's own binding. The substitution also made one Full access
+call stricter, an artifact of the rewrite that the real step cannot produce, since it only adds
+bindings; that call is not counted above.
+
+Per-part placement changes no verdict in any mode: an unread part still goes to the judge in
+Approve for me and to the user in Full access. What it changes is what the judge, the card and the log are given (one named
+part and its effect, with the rest already covered), and which later answers can cover the rest.
+The calls that stop reaching the judge come from 12.6: about one in eight of the unverifiable calls.
+
+The rest are the work tree, request word, operand and target kinds. No rule in this design can
+allow them without the app knowing less than it claims to, so for those the path to fewer cards is
+the judge: that it answers in time, and that it is told which part is unread and why.
+
+### 12.8 Steps
+
+1. **Scan: resolve names derived from a literal loop variable.** Independent of the kernel
+   migration; live as soon as it merges, because the scan then reports fewer unread words.
+2. **The shell tool reports the placement.** After migration step 1: `shellApproval` attaches
+   `placeUnread`'s effects to its sub-commands. Read by no decision until migration step 3 switches
+   the verdict; it changes no verdict, so the in-app shadow of step 2 expects no difference from it.
+3. **The judge is given the asked parts.** With migration step 4: the judge's input names the
+   parts that are waiting and their effects. Gated on the judge evaluation not scoring worse.
