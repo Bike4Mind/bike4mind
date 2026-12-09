@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, Mock, vi } from 'vitest';
 import { remove } from './remove';
 import { IUserDocument } from '@bike4mind/common';
+import { NotFoundError } from '@bike4mind/utils';
 import { mockResearchAgent } from '../__tests__/utils/testUtils';
 
 describe('researchAgentService - remove', () => {
@@ -60,13 +61,15 @@ describe('researchAgentService - remove', () => {
     });
   });
 
-  it('should throw error when research agent is not found', async () => {
+  it('should throw NotFoundError when research agent is not found', async () => {
     // Arrange
     const nonExistentId = 'non-existent-id';
     (mockResearchAgentRepo.findByIdAndUserId as Mock).mockResolvedValueOnce(null);
 
     // Act & Assert
-    await expect(remove(mockUser, { id: nonExistentId }, adapters)).rejects.toThrow('Research agent not found');
+    const result = remove(mockUser, { id: nonExistentId }, adapters);
+    await expect(result).rejects.toBeInstanceOf(NotFoundError);
+    await expect(result).rejects.toThrow('Research agent not found');
     expect(mockResearchTaskRepo.updateManyByResearchAgentId).not.toHaveBeenCalled();
   });
 
