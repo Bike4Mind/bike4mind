@@ -370,6 +370,8 @@ export type ChatApprovalDecidedBy =
   | { kind: 'system'; reason: ChatApprovalSystemReason; detail?: string };
 
 export interface ChatToolApproval {
+  /** Set when Approve for me ran the call without a judge verdict, and why: the judge was off, failed, tripped, or could not see the whole call. */
+  unjudged?: 'judge-off' | 'judge-failed' | 'breaker' | 'too-long' | 'no-turn';
   outcome: 'allowed' | 'denied';
   decidedBy: ChatApprovalDecidedBy;
   /** Whether a card was shown for this call. */

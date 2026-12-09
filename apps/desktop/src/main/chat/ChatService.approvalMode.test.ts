@@ -227,15 +227,21 @@ describe('ChatService approval modes', () => {
       expect(calls('awaiting-approval')).toHaveLength(0);
     });
 
-    it('runs the same effectful call a third time in a row without asking', async () => {
+    it('asks about the same effectful call made a third time in a row', async () => {
       await startTurn('auto');
       for (const id of ['c1', 'c2', 'c3']) {
         streams[0].write(toolTurn(id, 'bash_execute', { command: 'touch again.txt', cwd: root }));
       }
       streams[0].write(frame('[DONE]'));
 
-      await vi.waitUntil(() => calls('done').length === 3, { timeout: 8000, interval: 10 });
-      expect(calls('awaiting-approval')).toHaveLength(0);
+      const asked = await awaitStatus('awaiting-approval');
+      expect(asked.id).toBe('c3');
+      await vi.waitUntil(() => calls('done').length === 2, { timeout: 5000, interval: 10 });
+      expect(
+        calls('done')
+          .map(call => call.id)
+          .sort()
+      ).toEqual(['c1', 'c2']);
     });
 
     /** Sends the same call in three model rounds, one after the other, each after the last one settled. */
@@ -256,11 +262,26 @@ describe('ChatService approval modes', () => {
       expect(calls('awaiting-approval')).toHaveLength(0);
     });
 
-    it('runs an effectful call repeated after its last run failed without asking', async () => {
+    it('still asks about an effectful call repeated after its last run failed', async () => {
       await repeatAcrossRounds('touch again.txt && exit 3');
 
-      await vi.waitUntil(() => calls('done').length + calls('error').length === 3, { timeout: 8000, interval: 10 });
-      expect(calls('awaiting-approval')).toHaveLength(0);
+      const asked = await awaitStatus('awaiting-approval');
+      expect(asked.id).toBe('c3');
+    });
+
+    it('lets an "always" answered on a looping call cover the repeats waiting behind it', async () => {
+      await startTurn('auto');
+      for (const id of ['c1', 'c2', 'c3', 'c4']) {
+        streams[0].write(toolTurn(id, 'bash_execute', { command: 'touch again.txt', cwd: root }));
+      }
+      streams[0].write(frame('[DONE]'));
+
+      const asked = await awaitStatus('awaiting-approval');
+      expect(['c3', 'c4']).toContain(asked.id);
+      approvals.resolve(asked.approvalId as string, { decision: 'always' });
+
+      await vi.waitUntil(() => calls('done').length === 4, { timeout: 8000, interval: 10 });
+      expect(calls('awaiting-approval').length).toBeLessThanOrEqual(2);
     });
 
     // The loop guard no longer stops Approve for me, so there is no looping-call card for an "always" to cover.

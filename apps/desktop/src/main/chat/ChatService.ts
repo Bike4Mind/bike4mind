@@ -383,7 +383,6 @@ import {
   type ApprovalJudgeSetting,
   type JudgeRecord,
 } from './permissions/approvalJudge';
-import { autoHoldsAsCritical, systemChangeStops } from './permissions/criticalAsks';
 import { JudgeBreaker, type JudgeEpoch } from './permissions/judgeBreaker';
 import { JudgeConnection, type JudgeRequestOptions } from './permissions/judgeConnection';
 import { resolveSubject } from './permissions/resolveSubject';
@@ -9737,11 +9736,7 @@ export class ChatService {
     const runnable = (prompt.choice?.options ?? []).filter(option => !option.redirect);
     const mode = await this.deps.store.approvalMode(sessionId);
     if (mode === 'auto') this.prewarmJudgeConnection();
-    // Approve for me also holds a command that changes system settings or the keychain; no other mode does.
-    const floorStops: readonly CodedReason[] = [
-      ...hardFloorStops,
-      ...(mode === 'auto' ? systemChangeStops(shellCommandOf(call)) : []),
-    ];
+    const floorStops = hardFloorStops;
     const floorHeld = floorStops.length > 0;
     const patterns = prompt.always?.commands.map(command => command.pattern);
     const reasonCodes = prompt.reasonCodes ? [...prompt.reasonCodes] : undefined;
@@ -9855,39 +9850,39 @@ export class ChatService {
       };
     }
 
-    // Approve for me runs everything but a short critical list (permissions/criticalAsks.ts): what is
-    // left here is a call the scan could not prove safe, which is not by itself a reason to ask. Only an
-    // ask rule, a floor stop (hardFloor.ts, plus system settings above), a tool only the app may answer
-    // or a judge rating of high risk holds it. The judge, when on, spots the clearly dangerous: a failure,
-    // a timeout or a call it cannot see whole runs the call rather than asking. In shadow it runs beside
-    // the call and only its verdict is logged.
-    const autoRuns = mode === 'auto' && !askedByRule && !floorHeld && !autoHoldsAsCritical(prompt);
+    // Approve for me runs everything but the critical list (permissions/criticalAsks.ts): what is left
+    // here is a call the scan could not prove safe, which is not by itself a reason to ask. A floor stop
+    // (hardFloor.ts), an ask rule, the loop guard or a judge rating of high risk holds it. The judge,
+    // when on, spots the clearly dangerous; with it off, failing, tripped or unable to see the whole call,
+    // the call runs, and the log says so (`unjudged`). In shadow the judge runs beside the call and only
+    // its verdict is logged.
+    const autoRuns = mode === 'auto' && !askedByRule && !floorHeld && !stuck;
     const judgeMode = autoRuns ? await this.judgeSetting() : 'off';
     const judgeShadow = judgeMode === 'shadow' ? this.judgeCall(sessionId, call, context, prompt, signal) : undefined;
     let judge: JudgeRecord | undefined;
     let approvalWhy: ChatToolCall['approvalWhy'] = floorHeld ? { by: 'floor', reason: floorStops[0][1] } : undefined;
     let judgeHolds = false;
+    let unjudged: NonNullable<ChatToolApproval['unjudged']> | undefined = judgeMode === 'on' ? undefined : 'judge-off';
     if (judgeMode === 'on') {
       const epoch = await this.judgeEpoch(sessionId);
-      if (epoch !== null && judgeSeesWholeCall(call.input)) {
-        if (this.judgeBreaker.tripped(sessionId, epoch)) {
-          // The user has declined cards this turn: the judge stops deciding, so the next call asks too.
-          judgeHolds = true;
-          approvalWhy = { by: 'unchecked', reason: JUDGE_BREAKER_REASON };
-        } else {
-          judge = await this.judgeCall(sessionId, call, context, prompt, signal);
-          judgeHolds = judgeHoldsCall(judge);
-          if (judgeHolds) approvalWhy = { by: 'judge', reason: judge?.reason ?? '' };
-        }
+      if (epoch === null) unjudged = 'no-turn';
+      else if (!judgeSeesWholeCall(call.input)) unjudged = 'too-long';
+      else if (this.judgeBreaker.tripped(sessionId, epoch)) unjudged = 'breaker';
+      else {
+        judge = await this.judgeCall(sessionId, call, context, prompt, signal);
+        judgeHolds = judgeHoldsCall(judge);
+        if (judgeHolds) approvalWhy = { by: 'judge', reason: judge?.reason ?? '' };
+        else if (!judge || judge.failure) unjudged = 'judge-failed';
       }
     }
     if (autoRuns && !judgeHolds && !signal.aborted) {
       const judgeAllowed = judge
         ? judgeDecider(judge, this.deps.permissions ? everySessionRules(asked.subject, asked.prompt) : [])
         : null;
+      const decidedBy: ChatApprovalDecidedBy = judgeAllowed ?? { kind: 'mode', mode };
       return {
         input: applyOption(call.input, runnable[0]),
-        approval: approvalRecord('allowed', judgeAllowed ?? { kind: 'mode', mode }),
+        approval: { ...approvalRecord('allowed', decidedBy), ...(judgeAllowed || !unjudged ? {} : { unjudged }) },
         mode,
         patterns,
         reasonCodes,
@@ -12049,8 +12044,6 @@ interface ApprovalOutcome {
   judge?: JudgeRecord;
 }
 
-/** approvalWhy on a card the judge would have rated, had the breaker not stopped it for this turn. */
-const JUDGE_BREAKER_REASON = 'Asking for the rest of this turn.';
 /** A status line bash_execute appends after the command's output (shellTools.ts `formatSections`). */
 const SHELL_STATUS_LINE = /^\[(exit [^\]\n]*|timed out [^\n]*|killed by [^\n]*)\]$/gm;
 

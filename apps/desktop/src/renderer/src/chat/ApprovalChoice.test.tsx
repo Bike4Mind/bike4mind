@@ -135,6 +135,7 @@ describe('approval mode copy', () => {
     expect(approvalModeOption('auto').description).toMatch(/deletes outside this project/i);
     expect(approvalModeOption('auto').description).toMatch(/changes to protected settings/i);
     expect(approvalModeOption('auto').description).toMatch(/rates high risk/i);
+    expect(approvalModeOption('auto').description).toMatch(/repeated calls/i);
     expect(approvalModeOption('auto').description).not.toMatch(/external content/i);
   });
 

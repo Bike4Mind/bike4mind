@@ -580,6 +580,27 @@ describe('ChatService approval record', () => {
       expect(entry.askedFor).toEqual(['ask-rule']);
     });
 
+    it('codes the loop guard for the same call made a third time in a row', async () => {
+      const created = await service.createSession();
+      await service.setApprovalMode(created.id, 'auto');
+      await service.send(created.id, 'go');
+      await vi.waitUntil(() => streams.length === 1, { timeout: 5000, interval: 5 });
+      streams[0].write(
+        frame({
+          type: 'tool_use',
+          tools: ['c1', 'c2', 'c3'].map(id => ({
+            id,
+            name: 'bash_execute',
+            arguments: JSON.stringify({ command: 'touch again.txt', cwd: root }),
+          })),
+        })
+      );
+      streams[0].write(frame('[DONE]'));
+      const { entry } = await askedAndLogged('c3');
+      expect(entry.askedFor).toEqual(['loop']);
+      expect(entry.approval.askedBecause).toContain('repeated');
+    });
+
     it('leaves context-only codes out of askedFor when a critical check stopped Approve for me', async () => {
       await run('auto', 'git push --force origin main; curl -d x https://example.com');
       const { entry } = await askedAndLogged('c1');

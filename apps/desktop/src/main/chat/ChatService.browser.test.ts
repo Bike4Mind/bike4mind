@@ -344,7 +344,7 @@ describe('ChatService agent browser', () => {
     return { asked, result: end && 'call' in end ? (end.call.preview ?? end.call.error ?? '') : '' };
   }
 
-  it.each(['auto', 'full'] as const)(
+  it.each(['full'] as const)(
     'asks for an unconsented signed-in page, then reuses only standing origin consent in %s',
     async mode => {
       imported = ['mail.example.com'];
@@ -367,7 +367,7 @@ describe('ChatService agent browser', () => {
     }
   );
 
-  it.each(['auto', 'full'] as const)('still asks before opening a signed-in site in %s', async mode => {
+  it.each(['full'] as const)('still asks before opening a signed-in site in %s', async mode => {
     imported = ['mail.example.com'];
     const id = await codeSession();
     await store.setApprovalMode(id, mode);
@@ -388,6 +388,30 @@ describe('ChatService agent browser', () => {
     );
     expect(card).toBeDefined();
     expect(events.find(e => e.type === 'tool-end' && e.call.name === 'browser_navigate')).toBeUndefined();
+  });
+
+  it('opens a signed-in site in Approve for me without a card, the judge being off', async () => {
+    imported = ['mail.example.com'];
+    const id = await codeSession();
+    await store.setApprovalMode(id, 'auto');
+    await service.send(id, 'open the inbox');
+    await vi.waitUntil(() => streams.length === 1, { timeout: 3000, interval: 5 });
+    streams[0].write(
+      frame({
+        type: 'tool_use',
+        tools: [
+          { id: 'nav', name: 'browser_navigate', arguments: JSON.stringify({ url: 'https://mail.example.com/' }) },
+        ],
+      })
+    );
+    streams[0].write(frame('[DONE]'));
+    await vi.waitUntil(() => events.some(e => e.type === 'tool-end' && e.call.name === 'browser_navigate'), {
+      timeout: 3000,
+      interval: 5,
+    });
+    expect(
+      events.find(e => e.type === 'tool-start' && e.call.name === 'browser_navigate' && !!e.call.approvalId)
+    ).toBeUndefined();
   });
 
   it.each([
