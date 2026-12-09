@@ -1,5 +1,5 @@
 import { IUserDocument } from '@bike4mind/common';
-import { secureParameters } from '@bike4mind/utils';
+import { NotFoundError, secureParameters } from '@bike4mind/utils';
 import { IResearchAgentRepository, IResearchTaskRepository } from '@bike4mind/common';
 import { z } from 'zod';
 
@@ -26,7 +26,7 @@ export const remove = async (
   const researchAgent = await db.researchAgents.findByIdAndUserId(id, user.id);
 
   if (!researchAgent) {
-    throw new Error('Research agent not found');
+    throw new NotFoundError('Research agent not found');
   }
 
   researchAgent.deletedAt = new Date();
