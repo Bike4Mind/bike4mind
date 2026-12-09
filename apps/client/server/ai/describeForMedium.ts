@@ -94,7 +94,7 @@ export const buildDescribeInstructions = (
     file_name: clip(file.fileName, MAX_FILE_NAME_CHARS),
     notes: file.notes ? clip(file.notes, MAX_NOTES_CHARS) : undefined,
     prompt_that_made_it: sourcePrompt,
-  });
+  }).replace(/</g, '\\u003c');
   const evidence = inspectsPixels
     ? 'The attached image is the source. Describe what you see.'
     : 'You cannot see or hear the source itself, so work only from what is known about it below.';
@@ -136,10 +136,10 @@ const parseJsonObject = (text: string): Record<string, unknown> | undefined => {
  * never thrown away over formatting.
  */
 export const parseDraft = (raw: string, target: MediumDescriptionTarget): MediumDraft | undefined => {
-  const body = raw.match(/<medium_draft>([\s\S]*?)<\/medium_draft>/)?.[1]?.trim() ?? raw.trim();
+  const body = raw.match(/<medium_draft>([\s\S]*?)(?:<\/medium_draft>|$)/)?.[1]?.trim() ?? raw.trim();
   if (!body) return undefined;
   const json = parseJsonObject(body);
-  if (typeof json?.prompt !== 'string') return { prompt: body, params: {} };
+  if (typeof json?.prompt !== 'string') return body.startsWith('{') ? undefined : { prompt: body, params: {} };
   const prompt = json.prompt.trim();
   if (!prompt) return undefined;
   const rawParams = isRecord(json.params) ? json.params : {};
