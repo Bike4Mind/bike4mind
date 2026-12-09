@@ -14,6 +14,7 @@ import {
   userFileCspInjection as userFileCspInjectionFor,
 } from './routerFunctionCode';
 import { AUTH_NETWORK_HEADERS, authNetworkCacheBehaviors, authNetworkJa4Injection } from './authNetworkForwarding';
+import { MCP_CHALLENGE_RESPONSE_HEADERS_POLICY_ARGS, mcpChallengeCacheBehaviors } from './mcpAuthChallenge';
 import { deleteRouterKvDataWithRouter } from './routerKvData';
 import { statusSiteWebEnvironment } from './statusSnapshotAccess';
 
@@ -204,6 +205,18 @@ const authNetworkOriginRequestPolicyId = shouldUseSharedRouter
       queryStringsConfig: { queryStringBehavior: 'all' },
     }).id);
 
+// Same per-account cap as above (20 custom response headers policies by default): a deployer can point every
+// stage at one account-level policy built from MCP_CHALLENGE_RESPONSE_HEADERS_POLICY_ARGS.
+const sharedMcpChallengeResponseHeadersPolicyId = process.env.MCP_CHALLENGE_RESPONSE_HEADERS_POLICY_ID || undefined;
+
+const mcpChallengeResponseHeadersPolicyId = shouldUseSharedRouter
+  ? undefined
+  : (sharedMcpChallengeResponseHeadersPolicyId ??
+    new aws.cloudfront.ResponseHeadersPolicy(
+      'McpChallengeResponseHeadersPolicy',
+      MCP_CHALLENGE_RESPONSE_HEADERS_POLICY_ARGS
+    ).id);
+
 const routerInstance = shouldUseSharedRouter
   ? sst.aws.Router.get('Router', process.env.DEV_ROUTER_DISTRIBUTION_ID!)
   : new sst.aws.Router('Router', {
@@ -305,6 +318,18 @@ const routerInstance = shouldUseSharedRouter
               ...authNetworkCacheBehaviors(
                 args.defaultCacheBehavior as aws.types.input.cloudfront.DistributionDefaultCacheBehavior,
                 authNetworkOriginRequestPolicyId
+              ),
+            ];
+          }
+
+          if (mcpChallengeResponseHeadersPolicyId && args.defaultCacheBehavior) {
+            const existing = args.orderedCacheBehaviors as
+              aws.types.input.cloudfront.DistributionOrderedCacheBehavior[] | undefined;
+            args.orderedCacheBehaviors = [
+              ...(existing ?? []),
+              ...mcpChallengeCacheBehaviors(
+                args.defaultCacheBehavior as aws.types.input.cloudfront.DistributionDefaultCacheBehavior,
+                mcpChallengeResponseHeadersPolicyId
               ),
             ];
           }

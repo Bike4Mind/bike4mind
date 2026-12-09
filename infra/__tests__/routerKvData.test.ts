@@ -96,6 +96,7 @@ describe('router.ts wiring', () => {
     vi.stubEnv('IS_PREVIEW', '');
     vi.stubEnv('DEV_ROUTER_DISTRIBUTION_ID', sharedRouter ? 'shared-router' : '');
     vi.stubEnv('AUTH_NETWORK_ORIGIN_REQUEST_POLICY_ID', 'shared-policy');
+    vi.stubEnv('MCP_CHALLENGE_RESPONSE_HEADERS_POLICY_ID', 'shared-mcp-policy');
     vi.stubEnv('PREVIEW_SHARED_RESPONSE_FUNCTION_ARN', '');
     vi.stubEnv('SERVER_DOMAIN', 'example.test');
     const registerStackTransformation = vi.fn();
