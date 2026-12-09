@@ -5,6 +5,7 @@ import type { TutorialProgressEntry, TutorialRunModule } from '@bike4mind/common
 
 const post = vi.hoisted(() => vi.fn());
 const enabled = vi.hoisted(() => ({ current: false }));
+const off = vi.hoisted(() => ({ current: false }));
 const runData = vi.hoisted(() => ({
   modules: [] as TutorialRunModule[],
   progress: {} as Record<string, TutorialProgressEntry>,
@@ -17,7 +18,10 @@ const toast = vi.hoisted(() => Object.assign(vi.fn(), { info: vi.fn() }));
 const questsFor = vi.hoisted(() => vi.fn());
 
 vi.mock('@client/app/contexts/ApiContext', () => ({ api: { post, get: vi.fn(), put: vi.fn() } }));
-vi.mock('@client/app/hooks/data/tutorials', () => ({ useTutorialsEnabled: () => enabled.current }));
+vi.mock('@client/app/hooks/data/tutorials', () => ({
+  useTutorialsEnabled: () => enabled.current,
+  useCoreTutorialsOff: () => off.current,
+}));
 vi.mock('@client/app/contexts/SessionsContext', () => ({ useSessions: () => ({ currentSessionId: runData.session }) }));
 vi.mock('@client/app/hooks/data/sessions', () => ({
   useGetSessionQuests: (sessionId: string | null) => {

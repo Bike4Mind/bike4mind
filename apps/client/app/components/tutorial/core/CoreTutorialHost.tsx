@@ -4,7 +4,7 @@ import { useLocation, useNavigate } from '@tanstack/react-router';
 import { walkIsCurrent, type TutorialRunModule } from '@bike4mind/common';
 import { useSessions } from '@client/app/contexts/SessionsContext';
 import { useGetSessionQuests } from '@client/app/hooks/data/sessions';
-import { useTutorialsEnabled } from '@client/app/hooks/data/tutorials';
+import { useCoreTutorialsOff, useTutorialsEnabled } from '@client/app/hooks/data/tutorials';
 import { useTutorialProgress, useTutorialRunModules } from '@client/app/hooks/tutorials/useTutorialRun';
 import { useTutorialAutoRouteOff } from '../agentMode';
 import { notify } from '../notify';
@@ -27,7 +27,14 @@ const NO_MODULES: readonly TutorialRunModule[] = [];
  * Renders nothing, and asks the server nothing, until an admin switches core tutorials on.
  */
 export function CoreTutorialHost() {
-  if (!useTutorialsEnabled()) return null;
+  const enabled = useTutorialsEnabled();
+  const coreOff = useCoreTutorialsOff();
+  const setHostState = useTutorialPicker(state => state.setHostState);
+  // With tutorials off nothing picks a reloaded walk up.
+  useEffect(() => {
+    if (coreOff) setHostState({ walkResuming: false });
+  }, [coreOff, setHostState]);
+  if (!enabled) return null;
   return (
     <TutorialHostProvider apiBase={CORE_TUTORIALS_API_BASE} steps={CORE_TUTORIAL_STEPS}>
       <CoreTutorialHostInner />
