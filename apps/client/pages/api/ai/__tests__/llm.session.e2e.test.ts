@@ -44,6 +44,13 @@ vi.mock('@bike4mind/services/llm/ChatCompletionInvoke', async orig => ({
   },
 }));
 vi.mock('@bike4mind/utils/queue', () => ({ SQSService: class {} }));
+// Creating a session pushes session.created over the deployed websocket (no Resource in a test) and
+// writes its analytics event in a transaction, which this standalone mongod cannot run.
+vi.mock('../../../../../../packages/server-utils/src/managers/sessionSideEffects', async orig => ({
+  ...(await orig<object>()),
+  notifySessionCreated: vi.fn().mockResolvedValue(undefined),
+  logSessionCreatedEvent: vi.fn().mockResolvedValue(undefined),
+}));
 vi.mock('@bike4mind/server-utils/utils/chatCompletionDefaults', () => ({
   getDefaultChatCompletionOptions: () => ({}),
   getSharedTokenizer: () => ({}),
@@ -206,7 +213,9 @@ describe('POST /api/ai/llm with a real session (Mongo)', () => {
       .setOptions({ [INCLUDE_TEMPORARY_SESSIONS_OPTION]: true })
       .lean();
     expect(stored?.retentionMode).toBe('temporary');
-    expect(await Session.find({ userId: owner.id, _id: id }).lean()).toEqual([]);
+    // A read pinning one _id opens the chat on purpose; a listing is what must not see it.
+    const listed = await Session.find({ userId: owner.id }).lean();
+    expect(listed.map(doc => String(doc._id))).not.toContain(id);
   });
 
   it('ignores retentionMode when the request names an existing session', async () => {
