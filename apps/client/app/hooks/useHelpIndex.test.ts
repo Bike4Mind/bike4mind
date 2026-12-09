@@ -63,6 +63,22 @@ describe('searchEntries', () => {
     expect(searchEntries([upload], 'how to')).toEqual([]);
   });
 
+  it('does not match everything for a punctuation-only query', () => {
+    expect(searchEntries(entries, '?')).toEqual([]);
+    expect(searchEntries(entries, '?!.')).toEqual([]);
+  });
+
+  it('treats regex-special characters as plain text', () => {
+    expect(searchEntries(entries, '(.*)+')).toEqual([]);
+    expect(searchEntries(entries, '[a-z]{1,')).toEqual([]);
+    expect(searchEntries(entries, '(a+)+$ spreadsheet')).toEqual([]);
+    expect(searchEntries(entries, `${'a'.repeat(5000)}!`)).toEqual([]);
+  });
+
+  it('is case-insensitive and ignores extra whitespace between words', () => {
+    expect(searchEntries([upload, models], '  UPLOAD    File  ')).toEqual([upload]);
+  });
+
   it('ranks whole-phrase matches before word-only matches', () => {
     expect(searchEntries([upload, exactPhrase], 'upload file')).toEqual([exactPhrase, upload]);
   });

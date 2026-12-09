@@ -141,12 +141,13 @@ export const searchEntries = (entries: HelpIndexEntry[], query: string): HelpInd
   const searchableText = (entry: HelpIndexEntry): string[] =>
     [entry.title, entry.description, ...entry.headings.map(h => h.text), ...entry.tags].map(f => f.toLowerCase());
 
-  const matchesPhrase = (fields: string[]): boolean =>
-    fields.some(lower => lower.includes(normalizedQuery) || (cleanedQuery !== normalizedQuery && lower.includes(cleanedQuery)));
+  // A punctuation-only query ("?") sanitizes to '', and every string includes '', so it must not be tried.
+  const tryCleanedPhrase = cleanedQuery !== '' && cleanedQuery !== normalizedQuery;
 
-  const words = cleanedQuery
-    .split(' ')
-    .filter(word => word && !SEARCH_STOP_WORDS.has(word));
+  const matchesPhrase = (fields: string[]): boolean =>
+    fields.some(lower => lower.includes(normalizedQuery) || (tryCleanedPhrase && lower.includes(cleanedQuery)));
+
+  const words = cleanedQuery.split(' ').filter(word => word && !SEARCH_STOP_WORDS.has(word));
 
   const matchesAllWords = (fields: string[]): boolean =>
     words.length > 0 && words.every(word => fields.some(lower => lower.includes(word)));
