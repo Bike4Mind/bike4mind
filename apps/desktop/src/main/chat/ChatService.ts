@@ -9732,7 +9732,7 @@ export class ChatService {
       const decidedBy: ChatApprovalDecidedBy = { kind: 'floor', reason: floor.reason };
       return { ...refuseUnasked('denied', deniedMessage(decidedBy), decidedBy), reasonCodes: ['refused'] };
     }
-    const hardFloorStops = floor.kind === 'ask' ? floor.stops : [];
+    const floorStops = floor.kind === 'ask' ? floor.stops : [];
     // Interactive tools never reach the approval mode below, so no mode - "Approve for me" and
     // full access included - can answer a folder request on the user's behalf.
     if (tool.interactive && call.name === REQUEST_DIRECTORY_TOOL_NAME) {
@@ -9760,7 +9760,6 @@ export class ChatService {
     // either - only the options that actually run the call can have been remembered.
     const runnable = (prompt.choice?.options ?? []).filter(option => !option.redirect);
     const mode = await this.deps.store.approvalMode(sessionId);
-    const floorStops = hardFloorStops;
     const floorHeld = floorStops.length > 0;
     const patterns = prompt.always?.commands.map(command => command.pattern);
     const reasonCodes = prompt.reasonCodes ? [...prompt.reasonCodes] : undefined;
@@ -10506,7 +10505,7 @@ export class ChatService {
    * mode: there is nothing to undo it with. 'full' runs everything else, which is the rule of 'auto'
    * minus its ask for a run outside the sandbox.
    *
-   * 'auto' runs a call unless the hard floor, an ask rule, the repeat-call guard, an irreversible step
+   * 'auto' (Approve for me) runs a call unless the hard floor, an ask rule, the repeat-call guard, an irreversible step
    * or a run outside the sandbox holds it; `awaitApproval` decides that after this returns false, since
    * a call a tool asks about by design (askInAuto) or whose folders are not yet allowed is not held here.
    */
