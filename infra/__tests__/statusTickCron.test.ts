@@ -7,6 +7,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { STATUS_PRODUCT_SECRET_PREFIX } from '../../packages/server-utils/src/status/productCredentials';
 
 const INFRA = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file: string) => readFileSync(path.join(INFRA, file), 'utf8');
@@ -81,7 +82,7 @@ describe('statusTick cron', () => {
 
   it('grants the probes only reads, each scoped to its one resource', () => {
     const grants = PROBE_ACCESS.slice(PROBE_ACCESS.indexOf('permissions: ['));
-    expect(grants.match(/actions:/g)).toHaveLength(3);
+    expect(grants.match(/actions:/g)).toHaveLength(5);
     expect(grants).toMatch(/actions:\s*\['s3:ListBucket'\],\s*resources:\s*\[appFilesBucket\.arn\]/);
     expect(grants).toMatch(/variable:\s*'s3:prefix',\s*values:\s*\[FILES_PROBE_PREFIX\]/);
     expect(grants).toMatch(/actions:\s*\['sqs:GetQueueAttributes'\],\s*resources:\s*\[agentContinuationQueue\.arn\]/);
@@ -89,6 +90,17 @@ describe('statusTick cron', () => {
       /actions:\s*\['cloudwatch:DescribeAlarms'\],\s*resources:\s*alarms\.map\(alarm => alarm\.arn\)/
     );
     expect(PROBE_ACCESS).not.toMatch(/'\*'|s3:GetObject|s3:Put|s3:Delete|sqs:(Send|Receive|Delete)/);
+  });
+
+  it('scopes the product detail-token read to the fixed secret prefix, decrypted only via Secrets Manager', () => {
+    expect(PROBE_ACCESS).toMatch(
+      /actions:\s*\['secretsmanager:GetSecretValue'\],\s*resources:\s*\[\s*\$interpolate`arn:\$\{partition\}:secretsmanager:\$\{region\}:\$\{accountId\}:secret:\$\{STATUS_PRODUCT_SECRET_PREFIX\}\*`,?\s*\]/
+    );
+    expect(PROBE_ACCESS).toMatch(
+      /actions:\s*\['kms:Decrypt'\],\s*resources:\s*\[\$interpolate`arn:\$\{partition\}:kms:\$\{region\}:\$\{accountId\}:key\/\*`\],\s*conditions:\s*\[\s*\{\s*test:\s*'StringEquals',\s*variable:\s*'kms:ViaService',\s*values:\s*\[\$interpolate`secretsmanager\.\$\{region\}\.amazonaws\.com`\]/
+    );
+    expect(PROBE_ACCESS).not.toMatch(/secretsmanager:(Put|Create|Delete|Update|List)|kms:(Encrypt|GenerateDataKey)/);
+    expect(STATUS_PRODUCT_SECRET_PREFIX).toMatch(/^[a-z0-9-]+\/$/);
   });
 
   it('hands the tick the docs address and both site markers, empty when unset', () => {

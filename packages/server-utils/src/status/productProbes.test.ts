@@ -30,7 +30,10 @@ const product = (overrides: Partial<StatusProductDoc> = {}): StatusProductDoc =>
 
 const neverTimer = () => () => undefined;
 
-function harness(results: ProductProbeResult[], opts: { mode?: 'scheduled' | 'manual' } = {}) {
+function harness(
+  results: ProductProbeResult[],
+  opts: { mode?: 'scheduled' | 'manual'; resolveToken?: (ref: string) => Promise<string | null> } = {}
+) {
   const states = new Map<string, ProbeStateRecord>();
   const checker = vi.fn<ProductChecker>(async () => results.shift() ?? { outcome: 'ok' });
   let now = T0.getTime();
@@ -42,7 +45,7 @@ function harness(results: ProductProbeResult[], opts: { mode?: 'scheduled' | 'ma
       states,
       checkers: { contract: checker },
       fetch: async () => new Response(null),
-      resolveToken: async () => null,
+      resolveToken: opts.resolveToken ?? (async () => null),
       clock: () => at,
       startTimer: neverTimer,
       deadline: extra.deadline ?? now + 30_000,
@@ -117,6 +120,23 @@ describe('runProductProbePhase', () => {
     ]);
     expect(h.checker).not.toHaveBeenCalled();
     expect(phase.views.get('acme')).toMatchObject({ state: 'unknown', lastErrorClass: 'token_unavailable' });
+  });
+
+  it('records only the error name when the token lookup fails, and hands a resolved token to the checker', async () => {
+    const withRef = product({ egress: { checkUrl: 'https://a.example/s', allowedHosts: [], credentialRef: 'acme' } });
+    const failing = harness([], {
+      resolveToken: async () => {
+        throw Object.assign(new Error('secret value sk-should-not-leak'), { name: 'AccessDeniedException' });
+      },
+    });
+    const failed = await failing.run([withRef]);
+    expect(failing.checker).not.toHaveBeenCalled();
+    expect(failed.warnings).toEqual(['product_token_unavailable:acme:AccessDeniedException']);
+    expect(failed.views.get('acme')).toMatchObject({ state: 'unknown', lastErrorClass: 'token_unavailable' });
+
+    const resolved = harness([], { resolveToken: async () => 'detail-token' });
+    await resolved.run([withRef]);
+    expect(resolved.checker).toHaveBeenCalledWith(withRef, expect.objectContaining({ token: 'detail-token' }));
   });
 
   it('skips a product that is not due, but runs every time in manual mode', async () => {

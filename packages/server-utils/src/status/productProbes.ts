@@ -193,7 +193,12 @@ export async function runProductProbePhase(args: {
       const ref = product.egress?.credentialRef;
       let token: string | null = null;
       if (ref) {
-        token = await args.resolveToken(ref).catch(() => null);
+        token = await args.resolveToken(ref).catch((error: unknown) => {
+          warnings.push(
+            `product_token_unavailable:${product.key}:${error instanceof Error ? error.name : 'UnknownError'}`
+          );
+          return null;
+        });
         if (!token) return { outcome: 'skipped', unknown: true, errorClass: 'token_unavailable' };
       }
       const ctx = { fetch: args.fetch, nowMs: () => clock().getTime(), token };

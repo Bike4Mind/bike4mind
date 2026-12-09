@@ -7,10 +7,14 @@ import {
   STATUS_FILES_BUCKET_ENV,
   STATUS_REALTIME_ALARMS_ENV,
 } from '../packages/server-utils/src/status/probes/probeTargets';
+import { STATUS_PRODUCT_SECRET_PREFIX } from '../packages/server-utils/src/status/productCredentials';
 
 // Read-only grants for the status tick's storage, queue and alarm probes, and the env naming their
 // targets. The runtime skips a probe whose target is unset; a named target without the grant reads as not authorized.
 const alarms = realtimeHealthAlarms;
+const partition = aws.getPartitionOutput().partition;
+const accountId = aws.getCallerIdentityOutput().accountId;
+const region = aws.getRegionOutput().name;
 
 export const statusProbeAccess = {
   environment: {
@@ -33,5 +37,23 @@ export const statusProbeAccess = {
     ...(alarms.length > 0
       ? [{ actions: ['cloudwatch:DescribeAlarms'], resources: alarms.map(alarm => alarm.arn) }]
       : []),
+    // External product detail tokens: only secrets under the fixed prefix, decrypted only through Secrets Manager.
+    {
+      actions: ['secretsmanager:GetSecretValue'],
+      resources: [
+        $interpolate`arn:${partition}:secretsmanager:${region}:${accountId}:secret:${STATUS_PRODUCT_SECRET_PREFIX}*`,
+      ],
+    },
+    {
+      actions: ['kms:Decrypt'],
+      resources: [$interpolate`arn:${partition}:kms:${region}:${accountId}:key/*`],
+      conditions: [
+        {
+          test: 'StringEquals',
+          variable: 'kms:ViaService',
+          values: [$interpolate`secretsmanager.${region}.amazonaws.com`],
+        },
+      ],
+    },
   ],
 };
