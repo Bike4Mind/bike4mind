@@ -28,6 +28,9 @@ vi.mock('@server/middlewares/baseApi', () => ({
     return chain;
   },
 }));
+vi.mock('@bike4mind/server-utils/installedApps/installedAppAdapters', () => ({
+  revokeAppAdapters: () => ({ kind: 'revoke' }),
+}));
 vi.mock('@bike4mind/services', () => ({
   artifactService: { get: vi.fn(), update: mockUpdate, delete: mockDelete },
 }));

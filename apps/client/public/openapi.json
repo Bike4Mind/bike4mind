@@ -13872,6 +13872,11 @@
             "maxLength": 80,
             "pattern": "\\S"
           },
+          "description": {
+            "type": "string",
+            "maxLength": 500,
+            "pattern": "\\S"
+          },
           "grants": {
             "type": "array",
             "items": {
@@ -14737,6 +14742,11 @@
                   "maxLength": 80,
                   "pattern": "\\S"
                 },
+                "description": {
+                  "type": "string",
+                  "maxLength": 500,
+                  "pattern": "\\S"
+                },
                 "grants": {
                   "type": "array",
                   "items": {
@@ -15401,6 +15411,11 @@
           "name": {
             "type": "string",
             "maxLength": 80,
+            "pattern": "\\S"
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 500,
             "pattern": "\\S"
           },
           "grants": {

@@ -208,11 +208,28 @@ describe('getBundle', () => {
     expectDownloadsExist(response);
   });
 
-  it('repins the install when the rebuilt bundle hashes differently, keeping its name', async () => {
+  it('rebuilds with the pinned name and description, so a renamed artifact keeps the pinned hash', async () => {
+    h.addArtifact({ id: 'a1', userId: ALICE, title: 'Timer', description: 'Old notes' });
+    const installed = await install(ALICE, { artifact_id: 'a1', artifact_version: 1, grants: [] }, h.adapters);
+    expect(installed.description).toBe('Old notes');
+    h.installedAppBundles.bundles.clear();
+    h.updateArtifact('a1', { title: 'Renamed', description: 'New notes' });
+
+    const response = await getBundle(ALICE, installed.app_id, h.adapters);
+
+    expect((await h.installedApps.findByAppId(installed.app_id))?.bundle_hash).toBe(installed.bundle_hash);
+    expect(response.bundle.hash).toBe(installed.bundle_hash);
+    expect(response.bundle.manifest).toMatchObject({ name: 'Timer', description: 'Old notes' });
+    expectDownloadsExist(response);
+  });
+
+  it('repins the install when the rebuilt bundle hashes differently, keeping its name and description', async () => {
     h.addArtifact({ id: 'a1', userId: ALICE, title: 'Timer', description: 'Old notes' });
     const installed = await install(ALICE, { artifact_id: 'a1', artifact_version: 1, grants: [] }, h.adapters);
     h.installedAppBundles.bundles.clear();
-    h.updateArtifact('a1', { title: 'Renamed', description: 'New notes' });
+    const render = h.adapters.renderSource;
+    h.adapters.renderSource = async input =>
+      (await render(input)).map(file => ({ ...file, bytes: new Uint8Array([...file.bytes, 0x0a]) }));
 
     const response = await getBundle(ALICE, installed.app_id, h.adapters);
 
@@ -221,7 +238,7 @@ describe('getBundle', () => {
     expect(record?.bundle_hash).not.toBe(installed.bundle_hash);
     expect(record?.bundle_hash).toBe(stored?.hash);
     expect(response.bundle.hash).toBe(stored?.hash);
-    expect(response.bundle.manifest).toMatchObject({ name: 'Timer', description: 'New notes' });
+    expect(response.bundle.manifest).toMatchObject({ name: 'Timer', description: 'Old notes' });
     expectDownloadsExist(response);
   });
 

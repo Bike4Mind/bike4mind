@@ -23,6 +23,7 @@ export type IInstalledAppDocument = {
   artifact_version: number;
   bundle_hash: string;
   name: string;
+  description?: string;
   grants: unknown[];
   declined: unknown[];
   status: { state: InstalledAppState } & Record<string, unknown>;
@@ -70,6 +71,7 @@ const schema = new Schema<IInstalledAppDocument>(
     artifact_version: { type: Number, required: true },
     bundle_hash: { type: String, required: true },
     name: { type: String, required: true },
+    description: { type: String },
     grants: { type: [grantSchema], default: [] },
     declined: { type: [Schema.Types.Mixed], default: [] },
     status: { type: statusSchema, required: true },
@@ -80,6 +82,8 @@ const schema = new Schema<IInstalledAppDocument>(
 );
 
 schema.index({ owner_id: 1, _id: -1 }, { name: 'installed_app_owner_newest' });
+// Every owner's installs of one artifact, for retiring them when the artifact is deleted.
+schema.index({ artifact_id: 1 }, { name: 'installed_app_artifact' });
 // Enforces the contract's "already installed" rule under concurrent installs.
 schema.index(
   { owner_id: 1, artifact_id: 1 },
@@ -106,6 +110,7 @@ function toInstalledApp(document: LeanInstalledApp): InstalledApp {
     artifact_version: document.artifact_version,
     bundle_hash: document.bundle_hash,
     name: document.name,
+    ...(document.description === undefined ? {} : { description: document.description }),
     grants: document.grants,
     declined: document.declined,
     status: document.status,
@@ -131,6 +136,7 @@ export type InstalledAppStatusMatch = { state: InstalledAppState; reason?: strin
 
 function targetFilter(target: InstalledAppTarget): Record<string, unknown> {
   if ('appId' in target) return { app_id: target.appId };
+  if ('artifactId' in target) return { artifact_id: target.artifactId };
   return target.organizationId === undefined
     ? { owner_id: target.ownerId }
     : { owner_id: target.ownerId, organization_id: target.organizationId };

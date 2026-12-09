@@ -102,6 +102,8 @@ export const InstalledAppSchema = z
     bundle_hash: AppContentHashSchema,
     /** The pinned manifest's name, so a list renders without fetching bundles. */
     name: AppManifestSchema.shape.name,
+    /** The pinned manifest's description, so a rebuild of the pinned version reproduces its hash. */
+    description: AppManifestSchema.shape.description,
     grants: z
       .array(AppCapabilityGrantSchema)
       .refine(grants => hasUniqueKeys(grants, grant => grant.capability.kind), ONE_PER_KIND),

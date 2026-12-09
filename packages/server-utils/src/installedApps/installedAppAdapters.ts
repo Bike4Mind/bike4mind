@@ -42,12 +42,10 @@ function bundleStorage(): AppFileStorage {
   return createAppFileStorage(getPublishedArtifactsStorage());
 }
 
-/** Adapters for installedAppService.list. */
-export function installedAppCoreAdapters(): InstalledAppCoreAdapters {
-  return coreAdapters();
-}
-
-/** Adapters for installedAppService.revoke, which also releases the install's bundle. */
+/**
+ * Adapters for installedAppService.revoke and list, and for retiring the installs of a deleted
+ * artifact: each can revoke an install, which releases its bundle.
+ */
 export function revokeAppAdapters(): RevokeAdapters {
   const core = coreAdapters();
   return {
@@ -75,6 +73,15 @@ export function installAppAdapters(): InstallAppAdapters {
     storage: bundleStorage(),
     renderSource: createAppSourceRenderer(),
   };
+}
+
+/**
+ * Retires every user's installs of artifacts about to be hard-deleted, releasing their bundles
+ * (installedAppService.retireArtifactInstalls). Throws when any release fails, so the caller keeps
+ * the artifacts and retries.
+ */
+export async function retireInstallsOfDeletedArtifacts(artifactIds: readonly string[]): Promise<void> {
+  await installedAppService.retireArtifactInstalls(artifactIds, revokeAppAdapters());
 }
 
 /**

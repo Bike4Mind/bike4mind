@@ -89,4 +89,11 @@ describe('localizeBlessedScripts', () => {
       expect(() => localizeBlessedScripts(reactPage([src]))).toThrow('outside the blessed set');
     }
   );
+
+  it.each([
+    '<script type="module" src="/static/lib/react@18.x.js"></script>',
+    "<script src='https://example.test/x.js' defer></script>",
+  ])('refuses a script tag it cannot localize instead of leaving it to fail offline: %s', tag => {
+    expect(() => localizeBlessedScripts(`<!doctype html><html><body>${tag}</body></html>`)).toThrow('cannot localize');
+  });
 });

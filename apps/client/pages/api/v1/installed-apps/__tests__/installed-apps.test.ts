@@ -6,7 +6,6 @@ const { contracts, service, adapters } = vi.hoisted(() => ({
   service: { install: vi.fn(), list: vi.fn(), revoke: vi.fn(), getBundle: vi.fn() },
   adapters: {
     installAppAdapters: vi.fn(() => ({ kind: 'install' })),
-    installedAppCoreAdapters: vi.fn(() => ({ kind: 'core' })),
     revokeAppAdapters: vi.fn(() => ({ kind: 'revoke' })),
     installedAppBundleAdapters: vi.fn(() => ({ kind: 'bundle' })),
   },
@@ -88,7 +87,7 @@ describe('/api/v1/installed-apps', () => {
       validatedQuery: { limit: 1, cursor: encodeCursor('v1.installed-apps', afterId) },
     });
 
-    expect(service.list).toHaveBeenCalledWith(USER.id, { afterId, limit: 1 }, { kind: 'core' });
+    expect(service.list).toHaveBeenCalledWith(USER.id, { afterId, limit: 1 }, { kind: 'revoke' });
     expect(res._getJSONData()).toEqual({
       data: [{ app_id: 'a1' }],
       next_cursor: encodeCursor('v1.installed-apps', '64a00000000000000000eeee'),

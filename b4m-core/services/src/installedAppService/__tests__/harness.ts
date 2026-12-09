@@ -87,8 +87,10 @@ export function createInstalledAppStore() {
         const matchesTarget =
           'appId' in target
             ? row.record.app_id === target.appId
-            : row.record.owner_id === target.ownerId &&
-              (target.organizationId === undefined || row.record.organization_id === target.organizationId);
+            : 'artifactId' in target
+              ? row.record.artifact_id === target.artifactId
+              : row.record.owner_id === target.ownerId &&
+                (target.organizationId === undefined || row.record.organization_id === target.organizationId);
         const status = row.record.status as { state: string; reason?: string };
         const matchesStatus = from.some(
           match => status.state === match.state && (match.reason === undefined || status.reason === match.reason)
@@ -153,7 +155,14 @@ export const sourceKey = (source: AppBundleSource) =>
   `${source.ownerId}|${source.artifactId}|${source.artifactVersion}`;
 
 type Hook = () => Promise<void>;
-type BundleStoreOp = 'findBySource' | 'insertIfAbsent' | 'supersedeOutdated' | 'replace' | 'claim' | 'deleteClaimed';
+type BundleStoreOp =
+  | 'findBySource'
+  | 'insertIfAbsent'
+  | 'supersedeOutdated'
+  | 'replace'
+  | 'claim'
+  | 'deleteClaimed'
+  | 'listSourcesByArtifact';
 
 /** A promise the test resolves by hand, to hold one flow at a hook while another runs. */
 export function deferred() {
@@ -168,6 +177,9 @@ export function createBundleStore() {
   const bundles = new Map<string, AppBundleRecord & { ownerId: string }>();
   /** Records stored in an older bundle format, by source key: findBySource does not return them. */
   const outdated = new Map<string, { generation: string | null }>();
+  /** Insertion order of each source's record, standing in for its Mongo _id. */
+  const ids = new Map<string, number>();
+  let nextId = 0;
   /** Runs before the named operation reads or writes, so a test can interleave another flow there. */
   const before: Partial<Record<BundleStoreOp, Hook>> = {};
   const hook = async (op: BundleStoreOp) => {
@@ -206,6 +218,7 @@ export function createBundleStore() {
       const key = sourceKey(source);
       if (bundles.has(key) || outdated.has(key)) return false;
       bundles.set(key, ready(source, bundle));
+      ids.set(key, (nextId += 1));
       return true;
     },
     async supersedeOutdated(source, bundle) {
@@ -215,6 +228,7 @@ export function createBundleStore() {
       if (!previous) return null;
       outdated.delete(key);
       bundles.set(key, ready(source, bundle));
+      ids.set(key, (nextId += 1));
       return { supersededGeneration: previous.generation };
     },
     async replace(source, expected, bundle) {
@@ -236,7 +250,25 @@ export function createBundleStore() {
       const key = sourceKey(source);
       if (!matches(key, { generation, state: 'releasing' })) return false;
       bundles.delete(key);
+      ids.delete(key);
       return true;
+    },
+    async listSourcesByArtifact(artifactId, page) {
+      await hook('listSourcesByArtifact');
+      const after = page.afterId === undefined ? 0 : Number(page.afterId);
+      const rows = [...bundles.keys()]
+        .filter(key => key.split('|')[1] === artifactId)
+        .map(key => ({ key, id: ids.get(key)! }))
+        .filter(row => row.id > after)
+        .sort((a, b) => a.id - b.id)
+        .slice(0, page.limit);
+      return {
+        sources: rows.map(({ key }) => {
+          const [ownerId, id, version] = key.split('|');
+          return { ownerId: ownerId!, artifactId: id!, artifactVersion: Number(version) };
+        }),
+        nextAfterId: rows.length === page.limit ? String(rows.at(-1)!.id) : null,
+      };
     },
   };
   return store;
@@ -325,27 +357,34 @@ export function createHarness() {
   const installedAppBundles = createBundleStore();
   const storage = createFileStorage();
 
+  function artifactDocument(id: string): IArtifactDocument | null {
+    const fixture = artifacts.get(id);
+    if (!fixture) return null;
+    return {
+      id: fixture.id,
+      userId: fixture.userId,
+      type: fixture.type ?? 'html',
+      title: fixture.title ?? 'Pomodoro',
+      description: fixture.description,
+      organizationId: fixture.organizationId ?? undefined,
+      visibility: fixture.visibility ?? 'private',
+      permissions: { canRead: fixture.canRead ?? [], canWrite: [], canDelete: [], isPublic: false },
+      deletedAt: fixture.deletedAt ?? undefined,
+    } as unknown as IArtifactDocument;
+  }
+
   const adapters: InstallAppAdapters = {
     db: {
       installedApps,
       installedAppBundles,
       artifacts: {
-        findOne: async (filter: { id?: string }) => {
-          const fixture = filter.id === undefined ? undefined : artifacts.get(filter.id);
-          if (!fixture) return null;
-          return {
-            id: fixture.id,
-            userId: fixture.userId,
-            type: fixture.type ?? 'html',
-            title: fixture.title ?? 'Pomodoro',
-            description: fixture.description,
-            organizationId: fixture.organizationId ?? undefined,
-            visibility: fixture.visibility ?? 'private',
-            permissions: { canRead: fixture.canRead ?? [], canWrite: [], canDelete: [], isPublic: false },
-            deletedAt: fixture.deletedAt ?? undefined,
-          } as unknown as IArtifactDocument;
-        },
-      } as InstallAppAdapters['db']['artifacts'],
+        findOne: async (filter: { id?: string }) => (filter.id === undefined ? null : artifactDocument(filter.id)),
+        find: async (filter: { id?: { $in?: string[] } }) =>
+          (filter.id?.$in ?? []).flatMap(id => {
+            const document = artifactDocument(id);
+            return document ? [document] : [];
+          }),
+      } as unknown as InstallAppAdapters['db']['artifacts'],
       artifactContents: {
         findByArtifactVersion: async (artifactId: string, version: number) => {
           const content = artifacts.get(artifactId)?.versions?.[version];

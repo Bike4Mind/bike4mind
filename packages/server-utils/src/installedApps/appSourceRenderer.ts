@@ -56,6 +56,7 @@ async function buildReactEntry(
 }
 
 const SCRIPT_SRC_PATTERN = /<script src="([^"]+)"><\/script>/g;
+const ANY_SCRIPT_SRC_PATTERN = /<script\b[^>]*\bsrc\s*=\s*["']?([^"'\s>]+)/gi;
 const BLESSED_ORIGIN = PUBLISH_HOST ? `https://${PUBLISH_HOST}` : '';
 
 /**
@@ -73,6 +74,9 @@ export function localizeBlessedScripts(indexHtml: string): { html: string; bless
     blessedPaths.add(blessedPath);
     return `<script src="${blessedPath.slice(1)}"></script>`;
   });
+  // A script tag of another shape would not be localized and would fail offline; fail the build instead.
+  const leftover = [...html.matchAll(ANY_SCRIPT_SRC_PATTERN)].find(([, src]) => !blessedPaths.has(`/${src}`));
+  if (leftover) throw new Error(`React bundle has a script tag the renderer cannot localize: ${leftover[0]}`);
   return { html, blessedPaths: [...blessedPaths] };
 }
 

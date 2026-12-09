@@ -33,7 +33,7 @@ import { buildPublishS3KeyPrefix } from '../services/publish/paths';
 import { withdrawAuthorListings } from '../skillMarket/market';
 import { retainDeletedSignupTraces } from '../auth/signupNetworkLimits';
 import { purgeUserPublishedArtifacts } from '../services/publish/purgeUserPublishedArtifacts';
-import { purgeUserInstalledAppFiles } from '../installedApps/installedAppAdapters';
+import { purgeUserInstalledAppFiles, retireInstallsOfDeletedArtifacts } from '../installedApps/installedAppAdapters';
 
 type PurgeOptions = { logger: Pick<Logger, 'info' | 'warn' | 'error'>; assertLease: () => Promise<void> };
 const BATCH_SIZE = 100;
@@ -189,6 +189,10 @@ async function purgeArtifacts(
       .limit(BATCH_SIZE)
       .toArray();
     if (batch.length === 0) return;
+    // Before the rows go: other users' installs hold copies of the content, found by artifact id. A
+    // failure aborts the purge with this batch intact, so the retried deletion retires it again.
+    await assertLease();
+    await retireInstallsOfDeletedArtifacts(batch.map(artifact => z.string().min(1).parse(artifact.id)));
     for (const artifact of batch) {
       await assertLease();
       const artifactId = z.string().min(1).parse(artifact.id);

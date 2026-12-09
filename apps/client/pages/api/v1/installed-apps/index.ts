@@ -6,10 +6,7 @@
 import { installAppContract, listInstalledAppsContract, UnprocessableEntityError } from '@bike4mind/common';
 import { installedAppService } from '@bike4mind/services';
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
-import {
-  installAppAdapters,
-  installedAppCoreAdapters,
-} from '@bike4mind/server-utils/installedApps/installedAppAdapters';
+import { installAppAdapters, revokeAppAdapters } from '@bike4mind/server-utils/installedApps/installedAppAdapters';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { dispatchByMethod } from '@server/middlewares/dispatchByMethod';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
@@ -28,7 +25,7 @@ const listRoute = nextRouteForContract(listInstalledAppsContract, {
   const { limit, cursor } = req.validatedQuery;
   const afterId = cursor === undefined ? undefined : decodeCursor(cursor, CURSOR_SCOPE);
   if (afterId !== undefined && !isValidObjectId(afterId)) throw new UnprocessableEntityError('Invalid cursor');
-  const page = await installedAppService.list(req.user.id, { afterId, limit }, installedAppCoreAdapters());
+  const page = await installedAppService.list(req.user.id, { afterId, limit }, revokeAppAdapters());
   return res.json({
     data: page.items,
     next_cursor: page.nextAfterId === null ? null : encodeCursor(CURSOR_SCOPE, page.nextAfterId),

@@ -7,9 +7,17 @@ import {
   Session,
   adminAuditLogRepository,
   fabFileRepository,
+  installedAppBundleRepository,
+  installedAppRepository,
   sessionRepository,
 } from '@bike4mind/database';
-import { ConcurrencyConflictError } from '@bike4mind/common';
+import {
+  APP_BRIDGE_API_VERSION,
+  AppIdSchema,
+  ConcurrencyConflictError,
+  computeAppBundleHash,
+  type AppBundleContent,
+} from '@bike4mind/common';
 import {
   createMongoReplSet,
   settleAutoIndexBuilds,
@@ -318,6 +326,65 @@ describe('permanent personal-content purge', () => {
         dek: { $exists: true },
       })
     ).toBeNull();
+  });
+
+  it("retires another user's install of a purged artifact before the artifact goes, retrying after a failure", async () => {
+    const artifactId = 'shared-artifact';
+    await collection('Artifact').insertOne({ id: artifactId, userId: ownerId, visibility: 'public' });
+    const content: AppBundleContent = {
+      manifest: {
+        manifest_version: 1,
+        api_version: APP_BRIDGE_API_VERSION,
+        name: 'App',
+        entry: 'index.html',
+        capabilities: [],
+      },
+      files: [
+        { path: 'index.html', size: 1, hash: `sha256:${'c'.repeat(64)}`, content_type: 'text/html; charset=utf-8' },
+      ],
+    };
+    const hash = await computeAppBundleHash(content);
+    const AT = new Date('2026-12-01T00:00:00.000Z');
+    const source = { ownerId: otherOwnerId, artifactId, artifactVersion: 1 };
+    await installedAppBundleRepository.insertIfAbsent(
+      source,
+      { hash, content, runtimePaths: [], generation: 'gen1' },
+      AT
+    );
+    const appId = AppIdSchema.parse(`a${'1'.padStart(24, '0')}`);
+    await installedAppRepository.insert({
+      app_id: appId,
+      owner_id: otherOwnerId,
+      organization_id: null,
+      artifact_id: artifactId,
+      artifact_version: 1,
+      bundle_hash: hash,
+      name: 'App',
+      grants: [],
+      declined: [],
+      status: { state: 'active' },
+      created_at: AT.toISOString(),
+      updated_at: AT.toISOString(),
+    });
+    const installerPrefix = `installed-apps/owners/${otherOwnerId}/bundles/gen1/`;
+    effects.deletePrefix.mockImplementation(async (prefix: string) => {
+      if (prefix === installerPrefix) {
+        effects.deletePrefix.mockImplementation(async () => undefined);
+        throw new Error('bundle storage unavailable');
+      }
+    });
+
+    await expect(purgeAccountContent(ownerId, { logger, assertLease })).rejects.toThrow(AggregateError);
+    expect(await collection('Artifact').countDocuments({ id: artifactId })).toBe(1);
+    expect((await installedAppRepository.findByAppId(appId))?.status).toMatchObject({
+      state: 'revoked',
+      reason: 'artifact_deleted',
+    });
+
+    await purgeAccountContent(ownerId, { logger, assertLease });
+    expect(effects.deletePrefix).toHaveBeenCalledWith(installerPrefix);
+    expect(await installedAppBundleRepository.findBySource(source)).toBeNull();
+    expect(await collection('Artifact').countDocuments({ id: artifactId })).toBe(0);
   });
 
   it('rejects stale grant writes after removing a deleted project from surviving documents', async () => {

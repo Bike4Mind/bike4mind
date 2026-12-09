@@ -13,7 +13,11 @@ import type { ScopedSettingsDb } from '../settings';
 // a database or storage implementation. packages/server-utils/src/installedApps wires the real ones.
 
 /** One install, or an owner's installs (optionally of one organization scope; `null` is personal). */
-export type InstalledAppTarget = { appId: AppId } | { ownerId: string; organizationId?: string | null };
+export type InstalledAppTarget =
+  | { appId: AppId }
+  | { ownerId: string; organizationId?: string | null }
+  /** Every owner's installs of one artifact. */
+  | { artifactId: string };
 export type InstalledAppStatusMatch = { state: InstalledAppState; reason?: string };
 
 /** Implemented by installedAppRepository in packages/database (InstalledAppModel.ts). */
@@ -95,6 +99,11 @@ export type InstalledAppBundleStore = {
   claim(source: AppBundleSource, generation: string): Promise<boolean>;
   /** Deletes the record only while it is this generation and releasing. */
   deleteClaimed(source: AppBundleSource, generation: string): Promise<boolean>;
+  /** One page, oldest first, of the sources of any owner that have a bundle record of the artifact. */
+  listSourcesByArtifact(
+    artifactId: string,
+    page: { afterId?: string; limit: number }
+  ): Promise<{ sources: AppBundleSource[]; nextAfterId: string | null }>;
 };
 
 /** Object storage for bundle file bytes (keys in bundle.ts). */
@@ -139,7 +148,7 @@ export type InstalledAppOrganizations = {
 export type InstalledAppCoreAdapters = {
   db: {
     installedApps: InstalledAppStore;
-    artifacts: Pick<IArtifactRepository, 'findOne'>;
+    artifacts: Pick<IArtifactRepository, 'findOne' | 'find'>;
     settings: ScopedSettingsDb;
   };
   organizations: InstalledAppOrganizations;

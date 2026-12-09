@@ -70,6 +70,8 @@ export async function install(
   if (await adapters.db.installedApps.findLiveByOwnerAndArtifact(userId, artifact.id)) {
     throw new ConflictError(ALREADY_INSTALLED);
   }
+  // A soft cap: concurrent installs of different artifacts can each pass the count before inserting.
+  // The install rate limit keeps the overshoot to a handful.
   if ((await adapters.db.installedApps.countLiveByOwner(userId)) >= MAX_LIVE_INSTALLS_PER_USER) {
     throw new ConflictError(`You can have at most ${MAX_LIVE_INSTALLS_PER_USER} installed apps; revoke one first`);
   }
@@ -97,6 +99,9 @@ export async function install(
       artifact_version: version,
       bundle_hash: bundle.hash,
       name: bundle.content.manifest.name,
+      ...(bundle.content.manifest.description === undefined
+        ? {}
+        : { description: bundle.content.manifest.description }),
       grants: consent.grants,
       declined: consent.declined,
       status: { state: 'active' },

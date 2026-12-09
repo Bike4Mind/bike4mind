@@ -6,10 +6,9 @@ import {
   type AppBundleDescriptor,
   type AppBundleFetchResponse,
   type InstalledApp,
-  type InstalledAppStatus,
 } from '@bike4mind/common';
-import { canUserReadArtifact } from '../artifactService/get';
 import { currentTime, type AppBundleSource, type InstalledAppCoreAdapters, type StoredAppBundle } from './adapters';
+import { applyArtifactStanding, standingOf, type SyncResult } from './artifactStanding';
 import { buildableKind, buildAppBundle, bundleFileKey, repinInstall, toBundleDescriptor } from './bundle';
 import { applyInstalledAppsGate, installedAppsGate, installedAppsOffMessage } from './featureGate';
 import type { InstallAppAdapters } from './install';
@@ -21,68 +20,13 @@ export const APP_BUNDLE_DOWNLOAD_TTL_SECONDS = 15 * 60;
 /** Rebuilding a released or replaced bundle needs what an install needs. */
 export type GetAppBundleAdapters = InstallAppAdapters;
 
-/** Whether this call moved the install to revoked, so its cleanup runs once. */
-type SyncResult = { record: InstalledApp; revokedNow: boolean };
-
-type ArtifactStanding = 'readable' | 'unreadable' | 'deleted';
-
-async function artifactStanding(
-  userId: string,
-  artifactId: string,
-  adapters: Pick<InstalledAppCoreAdapters, 'db'>
-): Promise<ArtifactStanding> {
-  const artifact = await adapters.db.artifacts.findOne({ id: artifactId });
-  if (!artifact || artifact.deletedAt) return 'deleted';
-  return canUserReadArtifact(userId, artifact) ? 'readable' : 'unreadable';
-}
-
-/**
- * Applies the pinned artifact's current standing to the install: deleted revokes it, unreadable
- * (the owner lost access) disables it, and readable again restores an install disabled for that
- * reason. Returns the record as it now stands.
- */
+/** Applies the pinned artifact's current standing to the install (artifactStanding.ts). */
 async function syncWithArtifact(
   record: InstalledApp,
   adapters: Pick<InstalledAppCoreAdapters, 'db' | 'now'>
 ): Promise<SyncResult> {
-  const standing = await artifactStanding(record.owner_id, record.artifact_id, adapters);
-  const at = currentTime(adapters);
-  const target = { appId: record.app_id };
-  const system = { kind: 'system' } as const;
-  const transitions: Record<ArtifactStanding, () => Promise<number>> = {
-    // One conditional update from either live state, so a concurrent restore cannot slip between.
-    deleted: () => {
-      const revoked: InstalledAppStatus = {
-        state: 'revoked',
-        reason: 'artifact_deleted',
-        revoked_at: at.toISOString(),
-        revoked_by: system,
-      };
-      return adapters.db.installedApps.transitionStatus(
-        target,
-        [{ state: 'active' }, { state: 'disabled' }],
-        revoked,
-        at
-      );
-    },
-    unreadable: () =>
-      adapters.db.installedApps.transitionStatus(
-        target,
-        [{ state: 'active' }],
-        { state: 'disabled', reason: 'access_lost', disabled_at: at.toISOString(), disabled_by: system },
-        at
-      ),
-    readable: () =>
-      adapters.db.installedApps.transitionStatus(
-        target,
-        [{ state: 'disabled', reason: 'access_lost' }],
-        { state: 'active' },
-        at
-      ),
-  };
-  const changed = await transitions[standing]();
-  const current = (await adapters.db.installedApps.findByAppId(record.app_id)) ?? record;
-  return { record: current, revokedNow: standing === 'deleted' && changed > 0 };
+  const artifact = await adapters.db.artifacts.findOne({ id: record.artifact_id });
+  return applyArtifactStanding(record, standingOf(record.owner_id, artifact), adapters);
 }
 
 const BUNDLE_UNAVAILABLE = "This app's pinned version can no longer be built";
@@ -101,9 +45,9 @@ async function verify(record: InstalledApp, stored: StoredAppBundle) {
 }
 
 /**
- * Rebuilds the install's bundle from its pinned artifact version, named as the install is so the
- * manifest matches what was pinned, and moves the install to the result. A pinned version that is
- * gone or no longer builds is the contract's 403, not a server fault.
+ * Rebuilds the install's bundle from its pinned artifact version, named and described as the install
+ * is so the manifest (and so the hash) matches what was pinned, and moves the install to the result.
+ * A pinned version that is gone or no longer builds is the contract's 403, not a server fault.
  */
 async function rebuildPinned(
   record: InstalledApp,
@@ -115,7 +59,7 @@ async function rebuildPinned(
     artifact && (await adapters.db.artifactContents.findByArtifactVersion(artifact.id, record.artifact_version));
   const kind = artifact && buildableKind(artifact.type);
   if (!artifact || !content || !kind) throw new ForbiddenError(BUNDLE_UNAVAILABLE);
-  const input = { kind, source: content.content, title: record.name, description: artifact.description };
+  const input = { kind, source: content.content, title: record.name, description: record.description };
   try {
     const stored = await buildAppBundle(sourceOf(record), input, adapters, { discardGeneration });
     return { record: await repinInstall(record, stored, adapters), stored };

@@ -58,6 +58,8 @@ const schema = new Schema<IInstalledAppBundleDocument>(
 );
 
 schema.index({ owner_id: 1, artifact_id: 1, artifact_version: 1 }, { unique: true, name: SOURCE_INDEX });
+// Every owner's bundles of one artifact, oldest first, for releasing them when the artifact is deleted.
+schema.index({ artifact_id: 1, _id: 1 }, { name: 'installed_app_bundle_artifact' });
 
 export const InstalledAppBundleModel =
   (mongoose.models.InstalledAppBundle as mongoose.Model<IInstalledAppBundleDocument> | undefined) ??
@@ -211,5 +213,29 @@ export const installedAppBundleRepository = {
       expectationFilter(source, { generation, state: 'releasing' })
     );
     return result.deletedCount === 1;
+  },
+
+  /** One page of the sources (any owner, version or bundle format) that have a bundle of the artifact. */
+  async listSourcesByArtifact(
+    artifactId: string,
+    page: { afterId?: string; limit: number }
+  ): Promise<{ sources: AppBundleSource[]; nextAfterId: string | null }> {
+    const documents = await InstalledAppBundleModel.find(
+      { artifact_id: artifactId, ...(page.afterId ? { _id: { $gt: new mongoose.Types.ObjectId(page.afterId) } } : {}) },
+      { owner_id: 1, artifact_id: 1, artifact_version: 1 }
+    )
+      .sort({ _id: 1 })
+      .limit(page.limit)
+      .lean<Pick<IInstalledAppBundleDocument, '_id' | 'owner_id' | 'artifact_id' | 'artifact_version'>[]>()
+      .exec();
+    const last = documents.at(-1);
+    return {
+      sources: documents.map(document => ({
+        ownerId: document.owner_id,
+        artifactId: document.artifact_id,
+        artifactVersion: document.artifact_version,
+      })),
+      nextAfterId: documents.length === page.limit && last ? last._id.toString() : null,
+    };
   },
 };

@@ -8820,6 +8820,7 @@ export interface components {
       artifact_version: number;
       bundle_hash: string;
       name: string;
+      description?: string;
       grants: {
         capability:
           | {
@@ -9045,6 +9046,7 @@ export interface components {
         artifact_version: number;
         bundle_hash: string;
         name: string;
+        description?: string;
         grants: {
           capability:
             | {
@@ -9215,6 +9217,7 @@ export interface components {
       artifact_version: number;
       bundle_hash: string;
       name: string;
+      description?: string;
       grants: {
         capability:
           | {

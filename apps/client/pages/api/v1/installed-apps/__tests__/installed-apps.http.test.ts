@@ -90,7 +90,6 @@ vi.mock('@bike4mind/services', async orig => ({
 }));
 vi.mock('@bike4mind/server-utils/installedApps/installedAppAdapters', () => ({
   installAppAdapters: () => ({ kind: 'install' }),
-  installedAppCoreAdapters: () => ({ kind: 'core' }),
   revokeAppAdapters: () => ({ kind: 'revoke' }),
   installedAppBundleAdapters: () => ({ kind: 'bundle' }),
 }));

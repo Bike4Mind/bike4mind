@@ -1,10 +1,12 @@
 export { install, findReadableArtifact, MAX_LIVE_INSTALLS_PER_USER } from './install';
 export type { InstallAppAdapters } from './install';
 export { list } from './list';
-export type { InstalledAppListPage } from './list';
+export type { InstalledAppListPage, ListInstalledAppsAdapters } from './list';
 export { revoke, KEPT_REVOKED_INSTALLS_PER_USER } from './revoke';
 export type { RevokeAdapters } from './revoke';
 export { getBundle, APP_BUNDLE_DOWNLOAD_TTL_SECONDS } from './getBundle';
+export { retireArtifactInstalls, RETIRE_PAGE_SIZE } from './retireArtifactInstalls';
+export type { RetireArtifactInstallsAdapters } from './retireArtifactInstalls';
 export type { GetAppBundleAdapters } from './getBundle';
 export {
   buildAppBundle,

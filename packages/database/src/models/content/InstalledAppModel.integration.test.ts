@@ -224,6 +224,49 @@ describe('installedAppRepository', () => {
     );
   });
 
+  it("revokes every owner's live installs of one artifact, and nothing else", async () => {
+    const mine = record({ artifact_id: 'shared' });
+    const theirs = record({
+      owner_id: OTHER,
+      artifact_id: 'shared',
+      status: {
+        state: 'disabled',
+        reason: 'access_lost',
+        disabled_at: AT.toISOString(),
+        disabled_by: { kind: 'system' },
+      },
+    });
+    const unrelated = record();
+    for (const each of [mine, theirs, unrelated]) await installedAppRepository.insert(each);
+    const deleted: InstalledAppStatus = {
+      state: 'revoked',
+      reason: 'artifact_deleted',
+      revoked_at: AT.toISOString(),
+      revoked_by: { kind: 'system' },
+    };
+
+    expect(
+      await installedAppRepository.transitionStatus(
+        { artifactId: 'shared' },
+        [{ state: 'active' }, { state: 'disabled' }],
+        deleted,
+        AT
+      )
+    ).toBe(2);
+    expect((await installedAppRepository.findByAppId(theirs.app_id))?.status).toEqual(deleted);
+    expect((await installedAppRepository.findByAppId(unrelated.app_id))?.status.state).toBe('active');
+  });
+
+  it('round-trips the pinned description, and its absence', async () => {
+    const described = record({ description: 'Notes' });
+    const plain = record();
+    await installedAppRepository.insert(described);
+    await installedAppRepository.insert(plain);
+
+    expect(await installedAppRepository.findByAppId(described.app_id)).toEqual(described);
+    expect(await installedAppRepository.findByAppId(plain.app_id)).not.toHaveProperty('description');
+  });
+
   it('counts live installs, finds a live pin, and prunes the oldest revoked records', async () => {
     const live = record({ artifact_id: 'pinned', artifact_version: 2 });
     await installedAppRepository.insert(live);
@@ -420,5 +463,23 @@ describe('installedAppBundleRepository', () => {
 
   it('returns null for an unknown source', async () => {
     expect(await installedAppBundleRepository.findBySource(source)).toBeNull();
+  });
+
+  it("pages through every owner's bundles of one artifact, oldest first", async () => {
+    const owners = ['64a0000000000000000000c1', '64a0000000000000000000c2', '64a0000000000000000000c3'];
+    for (const ownerId of owners) {
+      await installedAppBundleRepository.insertIfAbsent({ ...source, ownerId }, await stored(), AT);
+    }
+    await installedAppBundleRepository.insertIfAbsent({ ...source, artifactId: 'other' }, await stored(), AT);
+
+    const first = await installedAppBundleRepository.listSourcesByArtifact(source.artifactId, { limit: 2 });
+    expect(first.sources).toEqual(owners.slice(0, 2).map(ownerId => ({ ...source, ownerId })));
+    expect(first.nextAfterId).not.toBeNull();
+
+    const second = await installedAppBundleRepository.listSourcesByArtifact(source.artifactId, {
+      limit: 2,
+      afterId: first.nextAfterId!,
+    });
+    expect(second).toEqual({ sources: [{ ...source, ownerId: owners[2] }], nextAfterId: null });
   });
 });
