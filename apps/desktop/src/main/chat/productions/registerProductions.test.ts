@@ -45,6 +45,14 @@ function setup() {
     media: vi
       .spyOn(ProductionsService.prototype, 'media')
       .mockResolvedValue({ ok: false, error: { kind: 'not-found', message: '' } }),
+    updateBrief: vi
+      .spyOn(ProductionsService.prototype, 'updateBrief')
+      .mockResolvedValue({ ok: false, error: { kind: 'not-found', message: '' } }),
+    updateBrandKit: vi
+      .spyOn(ProductionsService.prototype, 'updateBrandKit')
+      .mockResolvedValue({ ok: false, error: { kind: 'not-found', message: '' } }),
+    libraryImages: vi.spyOn(ProductionsService.prototype, 'libraryImages').mockResolvedValue({ ok: true, value: [] }),
+    image: vi.spyOn(ProductionsService.prototype, 'image').mockResolvedValue({ ok: true, value: null }),
   };
   registerProductions({
     ipc: ipc as unknown as IpcMain,
@@ -66,6 +74,32 @@ const valid: Array<[keyof ReturnType<typeof setup>['spies'], string, unknown]> =
   ['renders', IPC_CHANNELS.productionsRenders, { id: ID }],
   ['render', IPC_CHANNELS.productionsRender, { id: ID, outputIds: ['o1'] }],
   ['media', IPC_CHANNELS.productionsMedia, { fileId: ID }],
+  [
+    'create',
+    IPC_CHANNELS.productionsCreate,
+    {
+      title: 'Film',
+      template: 'short_film',
+      brief: { summary: 'A keeper', tone: 'Wistful' },
+      sizing: { durationMs: 90_000, aspects: ['16:9', '9:16'] },
+    },
+  ],
+  ['updateBrief', IPC_CHANNELS.productionsUpdateBrief, { id: ID, brief: { summary: 'Idea', productFileId: ID } }],
+  [
+    'updateBrandKit',
+    IPC_CHANNELS.productionsUpdateBrandKit,
+    {
+      id: ID,
+      brandKit: {
+        logoFileId: ID,
+        colors: ['#3366FF'],
+        productFileIds: [ID],
+        characters: [{ id: 'character-a', name: 'Ada', fileId: ID }],
+      },
+    },
+  ],
+  ['libraryImages', IPC_CHANNELS.productionsLibraryImages, { query: 'logo' }],
+  ['image', IPC_CHANNELS.productionsImage, { fileId: ID }],
 ];
 
 describe('registerProductions', () => {
@@ -96,6 +130,24 @@ describe('registerProductions', () => {
     [IPC_CHANNELS.productionsCreate, { title: 'x', template: 'not-a-template' }],
     [IPC_CHANNELS.productionsCreate, { title: '  ', template: 'blank' }],
     [IPC_CHANNELS.productionsDelete, { id: '../etc' }],
+    [
+      IPC_CHANNELS.productionsCreate,
+      { title: 'x', template: 'short_film', sizing: { durationMs: 45_000, aspects: ['16:9'] } },
+    ],
+    [
+      IPC_CHANNELS.productionsCreate,
+      { title: 'x', template: 'short_film', sizing: { durationMs: 60_000, aspects: [] } },
+    ],
+    [
+      IPC_CHANNELS.productionsCreate,
+      { title: 'x', template: 'short_film', sizing: { durationMs: 60_000, aspects: ['16:9', '16:9'] } },
+    ],
+    [IPC_CHANNELS.productionsUpdateBrief, { id: ID, brief: { summary: 'x'.repeat(4001) } }],
+    [IPC_CHANNELS.productionsUpdateBrief, { id: ID, brief: { productFileId: '../etc' } }],
+    [IPC_CHANNELS.productionsUpdateBrandKit, { id: ID, brandKit: { colors: ['red'] } }],
+    [IPC_CHANNELS.productionsUpdateBrandKit, { id: ID, brandKit: { colors: Array(9).fill('#000000') } }],
+    [IPC_CHANNELS.productionsLibraryImages, { query: '   ' }],
+    [IPC_CHANNELS.productionsImage, { fileId: 'not-an-id' }],
   ])('rejects a malformed request on %s', async (channel, request) => {
     const { handlers } = setup();
     await expect(Promise.resolve().then(() => handlers.get(channel)!({}, request))).rejects.toThrow();

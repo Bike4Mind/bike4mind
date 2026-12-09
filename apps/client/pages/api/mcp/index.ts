@@ -7,7 +7,8 @@
  * guidance as a tool error.
  */
 import type { Request, Response } from 'express';
-import { ApiKeyScope, TooManyRequestsError } from '@bike4mind/common';
+import { API_KEY_EXPIRED_ERROR_CODE, ApiKeyScope, TooManyRequestsError } from '@bike4mind/common';
+import { z } from 'zod';
 import {
   ALL_TOOLS,
   parseToolsets,
@@ -54,9 +55,16 @@ export const MCP_ROUTE_SCOPES = [
   ApiKeyScope.ARTIFACTS_PUBLISH,
   ApiKeyScope.FUNCTIONS_INVOKE,
   ApiKeyScope.FUNCTIONS_AUTHOR,
+  ApiKeyScope.AI_CHAT,
+  ApiKeyScope.AI_GENERATE,
 ];
 
 const SERVER_INFO = { name: 'bike4mind', version: '1.0.0' };
+const ExpiredKeyRefusalSchema = z.object({
+  errorCode: z.literal(API_KEY_EXPIRED_ERROR_CODE),
+  renewal: z.object({ renew_url: z.url({ protocol: /^https?$/ }) }).optional(),
+});
+type ExpiredKeyRefusal = z.infer<typeof ExpiredKeyRefusalSchema>;
 
 /** The transport reads only these; the credential and any session id stay out of it. */
 const FORWARDED_HEADERS = ['accept', 'content-type', 'mcp-protocol-version'];
@@ -91,10 +99,16 @@ const toolErrorBody = (req: Pick<Request, 'body'>, text: string) => ({
  * Answers a credential refusal with a 401 and the Bearer challenge, on every method. A keyless tool call never gets
  * here: keylessHandler answers it with a tool error, because MCP clients take a 401 as the start of an OAuth sign-in.
  */
-function refuse(req: Request, res: Response, text: string, send: (body: unknown) => unknown = b => res.json(b)) {
+function refuse(
+  req: Request,
+  res: Response,
+  text: string,
+  send: (body: unknown) => unknown = b => res.json(b),
+  expiry?: ExpiredKeyRefusal
+) {
   res.status(401);
   if (!res.headersSent) res.setHeader('WWW-Authenticate', 'Bearer');
-  return send({ error: text, ...(req.requestId ? { request_id: req.requestId } : {}) });
+  return send({ ...expiry, error: text, ...(req.requestId ? { request_id: req.requestId } : {}) });
 }
 
 function toWebRequest(req: Request): globalThis.Request {
@@ -279,7 +293,17 @@ export default async function mcpRoute(req: Request, res: Response) {
     const scopeRefusal =
       res.statusCode === 403 && !!body && typeof body === 'object' && 'required_scopes' in body && !req.apiKeyInfo;
     if (scopeRefusal) return refuse(req, res, CREDENTIAL_MESSAGES.notMcpKey, json);
-    if (res.statusCode === 401) return refuse(req, res, chainRefusalMessage(req.apiKeyFailureReason), json);
+    if (res.statusCode === 401) {
+      // Preserve only the public expiry contract, never arbitrary authentication error details.
+      const expiry = ExpiredKeyRefusalSchema.safeParse(body);
+      return refuse(
+        req,
+        res,
+        chainRefusalMessage(req.apiKeyFailureReason),
+        json,
+        expiry.success ? expiry.data : undefined
+      );
+    }
     return json(body);
   }) as Response['json'];
 

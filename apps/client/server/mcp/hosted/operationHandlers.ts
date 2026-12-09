@@ -68,4 +68,10 @@ export const OPERATION_HANDLERS = {
   searchArtifacts: () => import('@pages/api/v1/artifacts/search'),
   getArtifact: () => import('@pages/api/v1/artifacts/[id]/index'),
   getArtifactVersion: () => import('@pages/api/v1/artifacts/[id]/versions/[version]'),
+  createImageJob: () => import('@pages/api/v1/image-jobs/index'),
+  getImageJob: () => import('@pages/api/v1/image-jobs/[id]/index'),
+  cancelImageJob: () => import('@pages/api/v1/image-jobs/[id]/cancel'),
+  sendChatMessage: () => import('@pages/api/chat'),
+  getQuest: () => import('@pages/api/v1/quests/[id]/index'),
+  stopQuest: () => import('@pages/api/v1/quests/[id]/stop'),
 } as const satisfies Record<OperationName, RouteLoader | null>;

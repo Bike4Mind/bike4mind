@@ -313,7 +313,7 @@ export const EXCHANGE_KEY_COMBINABLE_CONFINED_SCOPES: readonly ApiKeyScope[] = [
 /**
  * Scopes an MCP key (`explicitScopeOnly`) may hold: an allowlist, so a scope added later is refused until it is
  * added here on purpose. Includes the confined `functions:*` scopes, which an MCP key may hold beside the
- * ordinary ones.
+ * ordinary ones, and {@link MCP_OPT_IN_API_KEY_SCOPES}.
  */
 export const MCP_API_KEY_SCOPES: readonly ApiKeyScope[] = [
   ApiKeyScope.ME_READ,
@@ -324,7 +324,12 @@ export const MCP_API_KEY_SCOPES: readonly ApiKeyScope[] = [
   ApiKeyScope.ARTIFACTS_PUBLISH,
   ApiKeyScope.FUNCTIONS_INVOKE,
   ApiKeyScope.FUNCTIONS_AUTHOR,
+  ApiKeyScope.AI_CHAT,
+  ApiKeyScope.AI_GENERATE,
 ];
+
+/** MCP scopes that spend credits, so the mint form leaves them unchecked until the minter opts in. */
+export const MCP_OPT_IN_API_KEY_SCOPES: readonly ApiKeyScope[] = [ApiKeyScope.AI_CHAT, ApiKeyScope.AI_GENERATE];
 
 /** Scopes an MCP key must never hold. Documents intent and is asserted disjoint from {@link MCP_API_KEY_SCOPES}. */
 export const MCP_FORBIDDEN_API_KEY_SCOPES: readonly ApiKeyScope[] = [
@@ -674,6 +679,8 @@ export interface IUserApiKey {
    * scopes it holds. Chosen at mint (never inferred from the scope set) and not updatable.
    */
   explicitScopeOnly?: boolean;
+  /** When the expiry reminder for this key was claimed; set once so a re-run never emails twice. */
+  expiryReminderSentAt?: Date;
   /** Widest audience an `explicitScopeOnly` key may publish or share to. Set at mint by a session caller, never updatable. */
   exposureCeiling?: ApiKeyExposureCeiling;
   /** Optional white-label config for an embed key (see {@link IEmbedBranding}). */
@@ -800,6 +807,19 @@ export interface IUserApiKeyRepository extends IBaseRepository<IUserApiKeyDocume
    * revokeIfNotDisabled.
    */
   findDisabledByKeyPrefix?: (keyPrefix: string) => Promise<IUserApiKeyDocument[]>;
+  /** ACTIVE MCP keys whose `expiresAt` is after `now` and no later than `until` and that have no reminder claimed. */
+  findExpiringExplicitScopeOnly: (now: Date, until: Date) => Promise<IUserApiKeyDocument[]>;
+  /** Marks the expiry reminder claimed. True only for the one call that claimed it, so overlapping runs send once. */
+  claimExpiryReminder: (
+    id: string,
+    claimedAt: Date,
+    expectedExpiresAt: Date,
+    expectedUserId: string
+  ) => Promise<boolean>;
+  /** Undoes a claim after a failed send, only if it is still the one stamped `claimedAt`, so the next run retries. */
+  releaseExpiryReminder: (id: string, claimedAt: Date) => Promise<void>;
+  /** ACTIVE MCP keys under a prefix whose `expiresAt` has passed, so an expired key can be told how to renew. */
+  findExpiredExplicitScopeOnlyByKeyPrefix: (keyPrefix: string) => Promise<IUserApiKeyDocument[]>;
   deactivateAllByUserId: (userId: string) => Promise<void>;
   /**
    * Disables the key and stamps revokedAt/revokedBy/revokedReason, only if it is not already DISABLED.

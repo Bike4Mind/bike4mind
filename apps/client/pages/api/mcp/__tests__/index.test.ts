@@ -9,6 +9,7 @@ import { createMocks } from 'node-mocks-http';
 
 const {
   mockValidate,
+  mockExpiredKey,
   mockFindUser,
   mockLogUsage,
   mockCheckRateLimit,
@@ -24,6 +25,7 @@ const {
   mockCallerModels,
 } = vi.hoisted(() => ({
   mockValidate: vi.fn(),
+  mockExpiredKey: vi.fn(),
   mockFindUser: vi.fn(),
   mockLogUsage: vi.fn(),
   mockCheckRateLimit: vi.fn(),
@@ -93,6 +95,7 @@ vi.mock('@bike4mind/database/connect', () => ({ connectDB: vi.fn().mockResolvedV
 vi.mock('@bike4mind/services/userApiKeyService/validate', async orig => ({
   ...(await orig<Record<string, unknown>>()),
   validateUserApiKey: (...a: unknown[]) => mockValidate(...a),
+  isExpiredExplicitScopeOnlyKey: (...a: unknown[]) => mockExpiredKey(...a),
 }));
 vi.mock('@bike4mind/database/models/auth/UserModel', async orig => {
   const actual = await orig<Record<string, unknown>>();
@@ -175,11 +178,22 @@ vi.mock('@server/mcp/hosted/operationHandlers', async orig => {
   };
   // The notebook resource's routes, stubbed so resources/list and resources/read dispatch without a DB.
   const notebook = async () => ({ default: (req: unknown, res: unknown) => notebookRoute(req, res) });
+  // generate_image dispatches createImageJob: the stub answers with a queued job.
+  const createImageJob = async () => {
+    const { baseApi } = await import('@server/middlewares/baseApi');
+    return {
+      default: baseApi({ requiredScopes: ['ai:generate'] as never }).post((req, res) => {
+        innerRoute(req);
+        res.status(202).json({ group_id: 'g', data: [{ id: '65a0000000000000000000aa', state: 'pending' }] });
+      }),
+    };
+  };
   return {
     ...actual,
     OPERATION_HANDLERS: {
       ...actual.OPERATION_HANDLERS,
       listWhatsNew,
+      createImageJob,
       listSessions: notebook,
       getSessionById: notebook,
       listSessionQuests: notebook,
@@ -267,6 +281,7 @@ async function post(
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockExpiredKey.mockReset().mockResolvedValue(false);
   mockFindUser.mockResolvedValue({
     id: USER_ID,
     _id: USER_ID,
@@ -359,6 +374,70 @@ describe('credential screen', () => {
     expect(res.status).toBe(401);
     expect(res.json).toMatchObject({ error: CREDENTIAL_MESSAGES.refused });
   }, 60_000);
+
+  it('preserves the expired-key reason and renewal metadata after a prefix lookup miss', async () => {
+    vi.stubEnv('APP_URL', 'https://app.example.test');
+    mockValidate.mockResolvedValue({ isValid: false, reason: 'not_found' });
+    mockExpiredKey.mockResolvedValue(true);
+
+    const res = await post(initialize('2025-06-18'));
+
+    expect(mockExpiredKey).toHaveBeenCalledWith('b4m_live_test', expect.any(Object));
+    expect(res.status).toBe(401);
+    expect(res.headers['www-authenticate']).toBe('Bearer');
+    expect(res.json).toMatchObject({
+      error: CREDENTIAL_MESSAGES.expired,
+      errorCode: 'api_key_expired',
+      renewal: { renew_url: 'https://app.example.test/profile?tab=api-keys' },
+    });
+    expect(mockRegister).not.toHaveBeenCalled();
+    expect(mockAcquire).not.toHaveBeenCalled();
+  }, 60_000);
+
+  it('answers an expired key on tools/call with the typed 401 and renewal link', async () => {
+    vi.stubEnv('APP_URL', 'https://app.example.test');
+    mockValidate.mockResolvedValue({ isValid: false, reason: 'not_found' });
+    mockExpiredKey.mockResolvedValue(true);
+
+    const res = await post(toolCall('about_bike4mind'));
+
+    expect(res.status).toBe(401);
+    expect(res.headers['www-authenticate']).toBe('Bearer');
+    expect(res.json).toMatchObject({
+      error: CREDENTIAL_MESSAGES.expired,
+      errorCode: 'api_key_expired',
+      renewal: { renew_url: 'https://app.example.test/profile?tab=api-keys' },
+    });
+    expect(mockRegister).not.toHaveBeenCalled();
+  }, 60_000);
+
+  it('keeps an expired key typed when no renewal origin is configured', async () => {
+    vi.stubEnv('APP_URL', '');
+    mockValidate.mockResolvedValue({ isValid: false, reason: 'not_found' });
+    mockExpiredKey.mockResolvedValue(true);
+
+    const res = await post(initialize('2025-06-18'));
+
+    expect(res.status).toBe(401);
+    expect(res.json).toMatchObject({ error: CREDENTIAL_MESSAGES.expired, errorCode: 'api_key_expired' });
+    expect(res.json).not.toHaveProperty('renewal');
+  }, 60_000);
+
+  it.each(['unknown', 'lookup failure'])(
+    'keeps %s key refusals generic without expiry metadata',
+    async state => {
+      mockValidate.mockResolvedValue({ isValid: false, reason: 'not_found' });
+      if (state === 'lookup failure') mockExpiredKey.mockRejectedValue(new Error('unavailable'));
+
+      const res = await post(initialize('2025-06-18'));
+
+      expect(res.status).toBe(401);
+      expect(res.json).toMatchObject({ error: CREDENTIAL_MESSAGES.invalid });
+      expect(res.json).not.toHaveProperty('errorCode');
+      expect(res.json).not.toHaveProperty('renewal');
+    },
+    60_000
+  );
 
   const everyMethod = [
     ['initialize', initialize('2025-06-18')],
@@ -791,6 +870,39 @@ describe('resources and prompts', () => {
     expect(res.json.result.resources).toEqual([expect.objectContaining({ uri: 'b4m://docs/publish-rules' })]);
     expect(notebookRoute).toHaveBeenCalledTimes(1);
     expectSlotReleased();
+  }, 60_000);
+});
+
+describe('credit-spending tools', () => {
+  const listed = async () => ((await post(rpc('tools/list'))).json.result.tools as { name: string }[]).map(t => t.name);
+  const AI_SCOPES: string[] = [ApiKeyScope.AI_CHAT, ApiKeyScope.AI_GENERATE];
+
+  it('lists generate_image and send_message only to a key that opted into their scopes', async () => {
+    withKey({ scopes: MCP_API_KEY_SCOPES.filter(scope => !AI_SCOPES.includes(scope)) });
+    expect(await listed()).not.toContain('generate_image');
+    expect(await listed()).not.toContain('send_message');
+    withKey({ scopes: [ApiKeyScope.ME_READ, ApiKeyScope.AI_GENERATE] });
+    expect(await listed()).toContain('generate_image');
+    expect(await listed()).not.toContain('send_message');
+    withKey({ scopes: [ApiKeyScope.ME_READ, ApiKeyScope.AI_CHAT] });
+    expect(await listed()).toContain('send_message');
+    expect(await listed()).not.toContain('generate_image');
+  }, 60_000);
+
+  it('starts an image through the in-process route and returns its job', async () => {
+    const res = await post(
+      toolCall('generate_image', { prompt: 'a lighthouse', model: 'gpt-image-1', wait_seconds: 0 })
+    );
+    expect(res.status).toBe(200);
+    expect(res.json.result.structuredContent).toMatchObject({
+      status: 'pending',
+      job: 'image_job:65a0000000000000000000aa',
+    });
+    expect(innerRoute.mock.calls[0][0].body).toEqual({
+      model: 'gpt-image-1',
+      mode: 'generate',
+      prompt: 'a lighthouse',
+    });
   }, 60_000);
 });
 

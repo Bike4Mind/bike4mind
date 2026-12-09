@@ -9,6 +9,8 @@ import type { ToolsetId } from './toolsets';
 import { aboutTools } from './toolsets/about';
 import { accountTools } from './toolsets/account';
 import { lakeTools } from './toolsets/lakes';
+import { chatTools } from './toolsets/chat';
+import { generateTools } from './toolsets/generate';
 import { liveArtifactTools } from './toolsets/liveArtifacts';
 import { notebookPrompts, notebookResources, notebookTools } from './toolsets/notebooks';
 
@@ -16,6 +18,8 @@ import { notebookPrompts, notebookResources, notebookTools } from './toolsets/no
 export const ALL_TOOLS: readonly Tool[] = [
   ...aboutTools,
   ...accountTools,
+  ...chatTools,
+  ...generateTools,
   ...jobTools,
   ...lakeTools,
   ...liveArtifactTools,

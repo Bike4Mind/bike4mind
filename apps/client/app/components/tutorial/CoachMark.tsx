@@ -573,6 +573,35 @@ export function dockCard({ side, card, viewport, obstacles }: DockCardInput): nu
   return Math.min(bottom, Math.max(DOCK, viewport.height - h - EDGE));
 }
 
+export interface HoldCardInput {
+  /** Where the previous step's card sat, or null before any card has been shown. */
+  held: Rect | null;
+  /** The ringed anchor, or null when the step has none on screen. */
+  target: Rect | null;
+  /** What the card must not cover: the step's avoided elements, and any open dialog's controls. */
+  obstacles: readonly Rect[];
+  card: { width: number; height: number };
+  viewport: { width: number; height: number };
+}
+
+/**
+ * The top-left corner for a card that stays where the previous step's card was, or null when that spot is
+ * off screen or would cover the target or an obstacle, so the step's own placement decides. A card that grew or
+ * shrank is kept by its top edge, else by its bottom edge, so one docked low grows upward instead of giving way.
+ */
+export function holdCard({ held, target, obstacles, card, viewport }: HoldCardInput) {
+  if (!held) return null;
+  const { left } = held;
+  const clear = (top: number) => {
+    const rect = { left, top, right: left + card.width, bottom: top + card.height };
+    const fits =
+      left >= EDGE && top >= EDGE && rect.right <= viewport.width - EDGE && rect.bottom <= viewport.height - EDGE;
+    return fits && !(target && overlap(rect, target) > 0) && !obstacles.some(obstacle => overlap(rect, obstacle) > 0);
+  };
+  const top = [held.top, held.bottom - card.height].find(clear);
+  return top === undefined ? null : { left, top };
+}
+
 export interface DockOverDialogInput {
   /** The side to try first, then the other. */
   side: 'left' | 'right';
@@ -708,6 +737,8 @@ export interface CoachMarkProps {
   placement?: TutorialCardSide;
   /** A CSS selector for what the card keeps clear of, beside its anchor or, with none, where it docks. */
   avoid?: string;
+  /** Stay where the previous step's card was while that spot is clear of the target and what the step avoids. */
+  keepPosition?: boolean;
   /** Card width in px; the default suits a short body. */
   width?: number;
   /** Opens the card over the middle of the page, on a scrim, in place of beside an anchor. */
@@ -743,6 +774,7 @@ export function CoachMark({
   anchorScope,
   placement,
   avoid,
+  keepPosition = false,
   width: cardWidth = CARD_WIDTH,
   panel = false,
   done = false,
@@ -899,6 +931,9 @@ export function CoachMark({
     hide();
   };
 
+  // Where the card last sat, and where it sat as this step began: the spot a keepPosition step holds.
+  const shownAt = useRef<{ stepKey: string; rect: Rect } | null>(null);
+  const carriedIn = useRef<{ stepKey: string; rect: Rect | null } | null>(null);
   const dockSide = placement === 'left' ? 'left' : 'right';
   // A dialog over the page that the step's anchor is not in: the card docks clear of what the step has the
   // user press there, rather than in its corner over the dialog's footer.
@@ -961,6 +996,29 @@ export function CoachMark({
     const { left, top } = placeCard({ target, obstacles, card, viewport, prefer: placement });
     position = { left, top };
   }
+  // The spot the previous step's card was last shown in, frozen once per step so the card does not chase its own
+  // latest spot; the effect below keeps the latest one current. Refs are read in render so a new step's first paint
+  // is already in place.
+  /* eslint-disable react-hooks/refs */
+  if (carriedIn.current?.stepKey !== stepKey) carriedIn.current = { stepKey, rect: shownAt.current?.rect ?? null };
+  const held = keepPosition && !phone && !panel ? carriedIn.current.rect : null;
+  const stayed = holdCard({
+    held,
+    target,
+    obstacles: [...obstacles, ...dialog.actions, ...dialog.controls],
+    card,
+    viewport,
+  });
+  /* eslint-enable react-hooks/refs */
+  if (stayed) position = stayed;
+  const positionKey = JSON.stringify(position);
+  useLayoutEffect(() => {
+    const box = cardRef.current;
+    if (!box || hidden || veiled || panel || phone) return;
+    const { left, top, right, bottom } = box.getBoundingClientRect();
+    shownAt.current = { stepKey, rect: { left, top, right, bottom } };
+    // positionKey and the card size re-measure the card when it moves or resizes
+  }, [stepKey, positionKey, card.width, card.height, hidden, veiled, panel, phone]);
   const label = progress ? `Step ${progress.index} of ${progress.count}` : heading;
   const frame = panel
     ? {

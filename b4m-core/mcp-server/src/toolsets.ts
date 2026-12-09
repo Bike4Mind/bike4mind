@@ -5,12 +5,15 @@ export const TOOLSETS = {
   lakes: { description: 'List data lakes and search their passages.' },
   live_artifacts: { description: 'Publish, update, share and unpublish Live Artifacts (published pages).' },
   notebooks: { description: 'Search and read notebooks, and list and read their artifacts.' },
+  generate: { description: 'Generate images. Spends credits; needs the ai:generate scope.' },
+  chat: { description: 'Chat with Bike4Mind AI models. Spends credits; needs the ai:chat scope.' },
 } as const;
 
 export type ToolsetId = keyof typeof TOOLSETS;
 
 export const TOOLSET_IDS = Object.keys(TOOLSETS) as ToolsetId[];
 
+// `generate` and `chat` are listed only to keys holding their scope, which a minter opts into.
 export const DEFAULT_TOOLSETS: readonly ToolsetId[] = [
   'about',
   'account',
@@ -18,6 +21,8 @@ export const DEFAULT_TOOLSETS: readonly ToolsetId[] = [
   'lakes',
   'live_artifacts',
   'notebooks',
+  'generate',
+  'chat',
 ];
 
 /** Enabled regardless of what the caller asks for: a client that started a job must always be able to wait on it. */

@@ -62,6 +62,8 @@ describe('apiKeyScopes catalog', () => {
       ApiKeyScope.FUNCTIONS_AUTHOR,
       ApiKeyScope.DATALAKE_READ,
       ApiKeyScope.DATALAKE_QUERY,
+      ApiKeyScope.AI_CHAT,
+      ApiKeyScope.AI_GENERATE,
     ];
     for (const scope of mcpScopes) {
       const row = USER_API_KEY_SCOPES.find(s => s.value === scope);

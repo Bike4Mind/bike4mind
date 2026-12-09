@@ -29,8 +29,14 @@ import { usageEventRepository } from '@bike4mind/database/models/billing/UsageEv
 import { User } from '@bike4mind/database/models/auth/UserModel';
 import {
   B4MLLMTools,
+  B4MLLMToolsList,
   BadGatewayError,
   BadRequestError,
+  ForbiddenError,
+  ApiKeyScope,
+  HOSTED_MCP_DENIED_TOOL_NAMES,
+  MEDIA_GENERATION_TOOL_NAMES,
+  NOTEBOOK_NOT_OWNED_ERROR_CODE,
   NotFoundError,
   UnprocessableEntityError,
   chatContract,
@@ -48,6 +54,9 @@ import {
 } from '@bike4mind/common';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { isApiKeyAuth } from '@server/middlewares/apiKeyAuth';
+import { isInProcessDispatch } from '@server/mcp/hosted/dispatchMarker';
+import { isMcpKey } from '@server/mcp/hosted/credential';
+import { holdsApiKeyScope } from '@bike4mind/server-utils/middlewares/apiKeyScopeGate';
 import { resolveSessionOrigin } from '@server/managers/sessionOrigin';
 import type { Request, Response } from 'express';
 import { dispatchQuest } from '@server/utils/dispatchQuest';
@@ -231,18 +240,33 @@ async function handleChat(
   // already minted one. `createdNotebook` marks a session this request opened, so a later reject
   // from invoke (an unknown/disabled model) can remove it - see the invoke try/catch below.
   apiTimer.phase('session');
+  // An MCP key acts for its owner from outside the app, hosted or over stdio, so it may write only to their own notebook.
+  const mcpKey = isInProcessDispatch(req) || isMcpKey(req.apiKeyInfo);
+  if (mcpKey && simplifiedRequest.sessionId) {
+    const target = await sessionRepository.findById(simplifiedRequest.sessionId);
+    if (target?.userId !== req.user.id) {
+      throw new ForbiddenError('This notebook is not yours. Omit the notebook to start a new one.', {
+        errorCode: NOTEBOOK_NOT_OWNED_ERROR_CODE,
+      });
+    }
+  }
   const { sessionId, createdNotebook } = await resolveChatSessionId(req, simplifiedRequest);
 
   // Transform to internal format. The resolved organizationId (already a validated hex string,
   // or undefined for personal) also scopes team-wide system prompts downstream.
-  const internalRequest = transformToInternalFormat(
-    { ...simplifiedRequest, model, sessionId },
-    req.user.id,
-    organizationId,
-    recommendations,
-    requestedTools,
-    apiKeyToolsDeniedFor(req)
-  );
+  const internalRequest = {
+    ...transformToInternalFormat(
+      { ...simplifiedRequest, model, sessionId },
+      req.user.id,
+      organizationId,
+      recommendations,
+      requestedTools,
+      mcpKey ? mcpKeyDeniedTools(req, simplifiedRequest.toolMode === 'fast') : apiKeyToolsDeniedFor(req)
+    ),
+    // Both ride the quest body, so they hold on the queued (wait=false) path as well as inline. No auto-offered
+    // tools, and no user MCP servers, connectors or agent delegation.
+    ...(mcpKey ? { skipAutoOffers: true, disableUserIntegrations: true } : {}),
+  };
 
   // Read off internalRequest.tools rather than recomputing, so what is reported cannot drift
   // from what was actually sent to the service layer.
@@ -644,6 +668,20 @@ async function resolveChatSessionId(
   }
 
   throw new NotFoundError('No notebook found. Please create a notebook first using POST /api/v1/sessions');
+}
+
+/**
+ * The tools a turn made with an MCP key is denied: the key's own scope gaps, the open-world set, and media generation
+ * unless the key also holds ai:generate.
+ */
+function mcpKeyDeniedTools(req: Request, toolsOff: boolean): string[] {
+  return [
+    ...apiKeyToolsDeniedFor(req),
+    // Fast MCP turns also veto notebook-forced tools, including contributed tools.
+    ...(toolsOff ? [...B4MLLMToolsList, ...premiumLlmToolNames] : []),
+    ...HOSTED_MCP_DENIED_TOOL_NAMES,
+    ...(holdsApiKeyScope(req, [ApiKeyScope.AI_GENERATE]) ? [] : MEDIA_GENERATION_TOOL_NAMES),
+  ];
 }
 
 /**

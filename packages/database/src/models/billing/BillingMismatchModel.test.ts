@@ -113,4 +113,63 @@ describe('BillingMismatchRepository', () => {
     expect(await repo.openCounts()).toEqual({ open: 3, orphanStripe: 1, lastSeenAt: T1 });
     expect((await repo.listOpenOrphanStripe(20)).map(f => f.stripeSubscriptionId)).toEqual(['sub_o']);
   });
+
+  describe('duplicate_live', () => {
+    const duplicate = (id: string, overrides: Partial<BillingMismatchFinding> = {}) =>
+      finding(id, {
+        kind: 'duplicate_live',
+        stripeCustomerId: 'cus_1',
+        fields: [{ field: 'duplicateOf', mongo: null, stripe: 'sub_first' }],
+        ...overrides,
+      });
+
+    it('stores the customer id and stays open on a partial listing, resolving after a complete one', async () => {
+      await repo.upsertOpen(duplicate('sub_dup'), T0);
+      expect((await statusOf('sub_dup')).stripeCustomerId).toBe('cus_1');
+
+      const run = (completeListing: boolean) =>
+        repo.resolveMissing({ coveredIds: ['sub_dup'], seenIds: [], completeListing, now: T1 });
+      expect(await run(false)).toBe(0);
+      expect((await statusOf('sub_dup')).status).toBe('open');
+      expect(await run(true)).toBe(1);
+      expect((await statusOf('sub_dup')).status).toBe('resolved');
+    });
+
+    it('is not resolved by Sync, which cannot undo a second subscription', async () => {
+      const rowId = new mongoose.Types.ObjectId().toString();
+      await repo.upsertOpen(duplicate('sub_dup', { subscriptionRowId: rowId }), T0);
+
+      await repo.resolveForSubscription(rowId, 'sync', T1);
+
+      expect((await statusOf('sub_dup')).status).toBe('open');
+    });
+
+    it('is only refreshed by another kind, unless the caller read the whole listing', async () => {
+      await repo.upsertOpen(duplicate('sub_dup', { subscriptionRowId: null }), T0);
+
+      expect(await repo.upsertOpen(finding('sub_dup', { kind: 'orphan_stripe', subscriptionRowId: null }), T1)).toBe(
+        false
+      );
+      expect(await statusOf('sub_dup')).toMatchObject({ kind: 'duplicate_live', status: 'open', lastSeenAt: T1 });
+
+      await repo.upsertOpen(finding('sub_dup'), new Date('2026-11-03T06:30:00Z'), { replaceDuplicate: true });
+      expect(await statusOf('sub_dup')).toMatchObject({ kind: 'drift', stripeCustomerId: null });
+    });
+
+    it('counts an open finding of another kind turning duplicate as opened, keeping its first-seen time', async () => {
+      await repo.upsertOpen(finding('sub_drifted'), T0);
+
+      expect(await repo.upsertOpen(duplicate('sub_drifted'), T1)).toBe(true);
+      expect(await statusOf('sub_drifted')).toMatchObject({ kind: 'duplicate_live', firstSeenAt: T0, lastSeenAt: T1 });
+      expect(await repo.upsertOpen(duplicate('sub_drifted'), T1)).toBe(false);
+    });
+
+    it('lists and counts a row-less duplicate with the orphans, and one with a row with neither', async () => {
+      await repo.upsertOpen(duplicate('sub_rowless', { subscriptionRowId: null }), T0);
+      await repo.upsertOpen(duplicate('sub_with_row'), T1);
+
+      expect(await repo.openCounts()).toEqual({ open: 2, orphanStripe: 1, lastSeenAt: T1 });
+      expect((await repo.listOpenOrphanStripe(20)).map(f => f.stripeSubscriptionId)).toEqual(['sub_rowless']);
+    });
+  });
 });

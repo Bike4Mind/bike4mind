@@ -17,9 +17,11 @@ export const DAILY_FREE_LIMIT_REACHED_ERROR_CODE = 'daily_free_limit_reached';
 export const UPGRADE_REQUIRED_ERROR_CODE = 'upgrade_required';
 export const SPEND_FROZEN_ERROR_CODE = 'spend_frozen';
 export const ACCOUNT_SUSPENDED_ERROR_CODE = 'account_suspended';
+export const API_KEY_EXPIRED_ERROR_CODE = 'api_key_expired';
 export const RUN_NOT_FOUND_ERROR_CODE = 'run_not_found';
 export const ORG_MODEL_NOT_ALLOWED_ERROR_CODE = 'org_model_not_allowed';
 export const ORG_TOOL_NOT_ALLOWED_ERROR_CODE = 'org_tool_not_allowed';
+export const NOTEBOOK_NOT_OWNED_ERROR_CODE = 'notebook_not_owned';
 export const RUN_BUDGET_EXHAUSTED_ERROR_CODE = 'run_budget_exhausted';
 export const RUN_BUDGET_NOT_RAISED_ERROR_CODE = 'run_budget_not_raised';
 export const MCP_ACTION_REPLACED_ERROR_CODE = 'action_replaced';
@@ -59,6 +61,8 @@ export const API_ERROR_CODES = [
   ACCOUNT_TRUST_REQUIRED_ERROR_CODE,
   /** The credential is valid but its owner's account is suspended; the body carries `suspension` (category, terms, appeal). Not retryable. */
   ACCOUNT_SUSPENDED_ERROR_CODE,
+  /** The secret is a real MCP key past its `expiresAt`; the body may carry `renewal.renew_url`. Remediation is minting a replacement key. */
+  API_KEY_EXPIRED_ERROR_CODE,
   /** An admin paused new metered spend for the user, organization or API key; the body carries `frozenScope` and `frozenAt`, never the reason. Not retryable. */
   SPEND_FROZEN_ERROR_CODE,
   /** The user owns as many agents as their tier allows; remediation is deleting one or upgrading. */
@@ -105,6 +109,8 @@ export const API_ERROR_CODES = [
   ORG_MODEL_NOT_ALLOWED_ERROR_CODE,
   /** A 403: the request names a built-in tool the caller's organization policy does not allow. */
   ORG_TOOL_NOT_ALLOWED_ERROR_CODE,
+  /** A 403: a call made with an MCP key named a notebook the caller does not own; omit it to start a new one. */
+  NOTEBOOK_NOT_OWNED_ERROR_CODE,
   /** A 422: the completion's `run` has no budget left for it; remediation is raising the run budget (POST /api/v1/completion-runs/{runId}/budget), not buying credits. */
   RUN_BUDGET_EXHAUSTED_ERROR_CODE,
   /** A 409: a run budget change that is not a raise - the new budget is not above the current one, or the run was minted without one. */

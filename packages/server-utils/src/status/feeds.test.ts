@@ -3,7 +3,18 @@
 /// <reference lib="dom" />
 import { describe, expect, it } from 'vitest';
 import type { PublicIncidentDetail } from '@bike4mind/common/status';
-import { buildAtomFeed, buildFeedEntries, buildRssFeed, FEED_MAX_ENTRIES, type FeedInput } from './feeds';
+import type { PublicEcosystemProduct, PublicIncidentsIndex, PublicSummary } from '@bike4mind/common/status';
+import {
+  buildAtomFeed,
+  buildFeedEntries,
+  buildProductFeedInput,
+  buildRssFeed,
+  FEED_MAX_ENTRIES,
+  FEED_MAX_INCIDENTS,
+  feedIncidentIds,
+  feedIncidentIdsFor,
+  type FeedInput,
+} from './feeds';
 
 const policy = { linkHosts: ['docs.example.com'], supportEmail: null };
 const SITE = 'https://app.example.com/status';
@@ -240,5 +251,68 @@ describe('buildRssFeed', () => {
   it('keeps only 50 items', () => {
     const doc = parseXml(buildRssFeed(input(Array.from({ length: 80 }, (_, n) => detail(n)))));
     expect(doc.getElementsByTagName('item')).toHaveLength(FEED_MAX_ENTRIES);
+  });
+});
+
+describe('product feeds', () => {
+  const row = (n: number, slug: string) => ({
+    id: `a${String(n).padStart(9, '0')}`,
+    components: [{ slug, impact: 'partial_outage' }],
+    updatedAt: `2026-11-23T${String(10 + Math.floor(n / 60)).padStart(2, '0')}:${String(n % 60).padStart(2, '0')}:00Z`,
+  });
+  const index = (rows: ReturnType<typeof row>[]) =>
+    ({ generatedAt: '2026-11-23T19:40:00Z', incidents: rows }) as unknown as PublicIncidentsIndex;
+  const summary = { page: { linkHosts: ['docs.example.com'], supportEmail: null } } as unknown as PublicSummary;
+  const product = (name: string, dependsOn: string[]) =>
+    ({
+      generatedAt: '2026-11-23T19:40:00Z',
+      product: { slug: 'example-app', name, dependsOn },
+    }) as unknown as PublicEcosystemProduct;
+
+  it('keeps only incidents on the given components, filtering before the cap', () => {
+    const busy = [...Array.from({ length: 30 }, (_, i) => row(100 + i, 'web-app')), row(1, 'chat'), row(2, 'sign-in')];
+    expect(feedIncidentIds(index(busy))).not.toContain(row(1, 'chat').id);
+    expect(feedIncidentIdsFor(index(busy), ['chat', 'sign-in'])).toEqual([row(2, 'x').id, row(1, 'x').id]);
+    expect(feedIncidentIdsFor(index(busy), ['web-app'])).toHaveLength(FEED_MAX_INCIDENTS);
+    expect(feedIncidentIdsFor(index(busy), [])).toEqual([]);
+  });
+
+  it('titles the feed after the product and builds entries only from its dependencies', () => {
+    const chat = detail(1);
+    const other = detail(2);
+    const built = buildProductFeedInput(
+      product('Example App', ['chat']),
+      summary,
+      index([row(1, 'chat'), row(2, 'web-app')]),
+      [chat, other],
+      SITE,
+      'https://app.example.com/api/status/ecosystem/products/example-app.atom'
+    );
+    expect(built.title).toBe('Example App status');
+    expect(built.entries.map(entry => entry.incidentId)).toEqual([chat.incident.id]);
+    expect(built.updatedAt).toBe(built.entries[0].at);
+  });
+
+  it('is a valid empty feed for a product with no dependencies, dated by the product file', () => {
+    const built = buildProductFeedInput(
+      product('Example App', []),
+      summary,
+      index([row(1, 'chat')]),
+      [detail(1)],
+      SITE,
+      SITE
+    );
+    expect(built.entries).toEqual([]);
+    expect(built.updatedAt).toBe('2026-11-23T19:40:00Z');
+    expect(parseXml(buildAtomFeed(built)).querySelectorAll('entry')).toHaveLength(0);
+    expect(parseXml(buildRssFeed(built)).querySelectorAll('item')).toHaveLength(0);
+  });
+
+  it('escapes the product name', () => {
+    const built = buildProductFeedInput(product('A <b>&"x"', []), summary, index([]), [], SITE, SITE);
+    const atom = buildAtomFeed(built);
+    expect(atom).toContain('<title>A &lt;b&gt;&amp;&quot;x&quot; status</title>');
+    expect(parseXml(atom).querySelector('feed > title')?.textContent).toBe('A <b>&"x" status');
+    expect(parseXml(buildRssFeed(built)).querySelector('channel > title')?.textContent).toBe('A <b>&"x" status');
   });
 });

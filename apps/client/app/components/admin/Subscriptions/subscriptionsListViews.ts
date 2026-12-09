@@ -131,3 +131,21 @@ const filterValues = (view: Partial<SubscriptionsListView>): SavedViewValues =>
 export function activeSubscriptionsView(params: SubscriptionsListView): SubscriptionsBuiltInView | undefined {
   return matchSavedView(SUBSCRIPTIONS_BUILT_IN_VIEWS, filterValues(params), view => filterValues(view.filters));
 }
+
+export const stripeSubscriptionsHave = (count: number) =>
+  `${count} Stripe ${count === 1 ? 'subscription has' : 'subscriptions have'}`;
+
+/**
+ * The copy for an empty view. Stripe orphans have no row, so an empty Mismatched list can still sit under
+ * the orphan callout; it must not then claim everything agrees.
+ */
+export function subscriptionsViewEmptyState(
+  view: SubscriptionsBuiltInView,
+  orphanStripe: number
+): SubscriptionsBuiltInView['empty'] {
+  if (view.id !== 'mismatched' || orphanStripe === 0) return view.empty;
+  return {
+    title: 'No subscription rows differ from Stripe',
+    description: `${stripeSubscriptionsHave(orphanStripe)} no record here; see the list above.`,
+  };
+}

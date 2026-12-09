@@ -63,7 +63,23 @@ and the `continue-notebook` prompt.
 ## Jobs
 
 Long-running work is an opaque `<kind>:<id>` string. `wait_for_job` and `stop_job` dispatch on the kind through
-`src/jobs/registry.ts`. Only `confirmation` is wired.
+`src/jobs/registry.ts`. A tool that starts work polls it inline with `pollJobs` for up to its `wait_seconds` (capped
+by the transport's wait budget) and returns the job only if it has not settled.
+
+| Kind | Started by | Polls | Stops |
+| --- | --- | --- | --- |
+| `confirmation:<uuid>` | a publish above the key's exposure ceiling | `GET /api/v1/mcp-confirmations/{id}` | withdraws it |
+| `image_job:<id>` | `generate_image` | `GET /api/v1/image-jobs/{id}` | `POST .../cancel` requests a cancel (a render already finishing may still complete and be charged); a sync model's is refused once rendering |
+| `chat_reply:<questId>` | `send_message` | `GET /api/v1/quests/{id}` | `POST /api/v1/quests/{id}/stop` |
+
+`poll` returns `failed` only for a definitive answer and throws on a transient one (408, 425, 429, 5xx), so the job
+stays pending.
+
+The `generate` and `chat` toolsets are on by default but listed only to keys holding `ai:generate` or `ai:chat`,
+scopes an MCP key gets only when its minter opts in. On either transport, a `send_message` turn may name only a
+notebook the key's owner owns, and runs without web, research, blog, delegation, auto-offered or user-connected
+tools, and without the media-generation tools unless the key also holds `ai:generate` (the MCP-key guard in
+`apps/client/pages/api/chat.ts`).
 
 ## Prompts and resources
 

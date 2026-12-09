@@ -7,13 +7,14 @@ import { PERSONAL_PAYER } from '../../account/billingPayer';
 import type { MediaApiClient } from '../media/MediaApiClient';
 import { NOT_ENABLED_MESSAGE, ProductionsClient, toProductionsError } from './ProductionsClient';
 import {
+  LIBRARY_IMAGES_LIMIT,
   posterFileId,
   PRODUCTIONS_BUCKET,
   PRODUCTIONS_PAGE_SIZE,
   ProductionsService,
   toDetail,
 } from './ProductionsService';
-import { StudioCompositionResponseSchema } from '@bike4mind/common';
+import { defaultStudioTimeline, StudioCompositionResponseSchema } from '@bike4mind/common';
 
 const ID = 'c'.repeat(24);
 const FILE = 'f'.repeat(24);
@@ -370,6 +371,64 @@ describe('ProductionsService', () => {
       Object.fromEntries(detail.videoTracks[0].clips.map(clip => [clip.id, clip.label]));
     expect(after.value.videoTracks[0].clips.map(clip => clip.id)).toEqual(['b', 'a']);
     expect(labels(after.value)).toEqual(labels(before.value));
+  });
+
+  it('creates a short film with a timeline built from the sizing, and leaves sizing out of the body', async () => {
+    const { service, api } = setup();
+    await service.create({ title: 'Film', template: 'short_film', sizing: { durationMs: 60_000, aspects: ['9:16'] } });
+    const body = api.post.mock.calls[0][1] as Record<string, unknown>;
+    expect(body).not.toHaveProperty('sizing');
+    expect(body.timeline).toEqual(defaultStudioTimeline('short_film', { durationMs: 60_000, aspects: ['9:16'] }));
+  });
+
+  it('lists only Library images that are not blocked', async () => {
+    const { service, api } = setup();
+    const file = (id: string, mime_type: string, moderation_status: string | null) => ({
+      id,
+      file_name: `${id}.bin`,
+      mime_type,
+      file_size: 10,
+      moderation_status,
+      download_url: null,
+      download_url_expires_at: null,
+      created_at: NOW,
+    });
+    api.get.mockResolvedValueOnce({
+      files: [
+        file('keep', 'image/png', 'clean'),
+        file('pending', 'image/jpeg', 'pending'),
+        file('blocked', 'image/png', 'blocked'),
+        file('video', 'video/mp4', 'clean'),
+      ],
+    });
+    const result = await service.libraryImages({ query: 'logo' });
+    expect(api.get).toHaveBeenCalledWith(
+      '/api/v1/files/search',
+      expect.objectContaining({ params: { type: 'image', limit: LIBRARY_IMAGES_LIMIT, q: 'logo' } })
+    );
+    expect(result).toEqual({
+      ok: true,
+      value: [
+        { id: 'keep', fileName: 'keep.bin', createdAt: NOW },
+        { id: 'pending', fileName: 'pending.bin', createdAt: NOW },
+      ],
+    });
+  });
+
+  it('downloads a Library image once, asks again after a null, and forgets it on an account change', async () => {
+    const { service, files, account } = setup();
+    const image = { ...(await files.getFile()), mime_type: 'image/png' };
+    files.getFile.mockClear();
+    files.getFile.mockResolvedValueOnce({ ...image, download_url: null }).mockResolvedValue(image);
+    files.openVideoDownload.mockResolvedValue({ stream: Readable.from([]), contentType: 'image/png' });
+    expect(await service.image({ fileId: FILE })).toEqual({ ok: true, value: null });
+    const ready = await service.image({ fileId: FILE });
+    expect(ready).toMatchObject({ ok: true, value: { url: expect.any(String) } });
+    expect(await service.image({ fileId: FILE })).toEqual(ready);
+    expect(files.getFile).toHaveBeenCalledTimes(2);
+    account.scope = 'other';
+    await service.image({ fileId: FILE });
+    expect(files.getFile).toHaveBeenCalledTimes(3);
   });
 
   it('answers not-ready while the file has no URL, and retries on the next ask', async () => {

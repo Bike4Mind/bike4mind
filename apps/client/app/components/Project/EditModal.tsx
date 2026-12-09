@@ -37,9 +37,9 @@ interface ProjectEditModalProps {
 const ProjectEditModal: FC<ProjectEditModalProps> = ({ project, children, onSuccess, open, setOpen }) => {
   const [openModal, setOpenModal] = useState(false);
   const { mutate: updateProject, isPending } = useUpdateProject({
-    onSuccess: (project: IProjectDocument) => {
-      onSuccess?.(project);
-      handleClose();
+    onSuccess: (savedProject: IProjectDocument) => {
+      onSuccess?.(savedProject);
+      handleClose(savedProject);
     },
   });
   const {
@@ -59,8 +59,9 @@ const ProjectEditModal: FC<ProjectEditModalProps> = ({ project, children, onSucc
     ),
   });
 
-  const handleClose = () => {
-    reset(project);
+  // After a save the form resets to the saved project, since the project prop is still the pre-save value.
+  const handleClose = (values?: IProjectDocument) => {
+    reset(values ?? project);
     setOpen?.(false);
     setOpenModal(false);
   };
@@ -78,7 +79,7 @@ const ProjectEditModal: FC<ProjectEditModalProps> = ({ project, children, onSucc
   return (
     <>
       {open === undefined && children?.({ onClick: () => setOpenModal(true) })}
-      <Modal open={open || openModal} onClose={handleClose} className="project-edit-modal">
+      <Modal open={open || openModal} onClose={() => handleClose()} className="project-edit-modal">
         <ModalDialog className="project-edit-modal-dialog">
           <ModalClose className="project-edit-modal-close" />
           <Box
@@ -155,7 +156,7 @@ const ProjectEditModal: FC<ProjectEditModalProps> = ({ project, children, onSucc
               <Button
                 fullWidth
                 variant="outlined"
-                onClick={handleClose}
+                onClick={() => handleClose()}
                 color="neutral"
                 className="project-edit-cancel-button"
               >

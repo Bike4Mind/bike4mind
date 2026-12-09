@@ -6,6 +6,7 @@ import {
   ProjectEvents,
   redactSessionForClient,
   PersistedSessionSummaryTrigger,
+  isTemporarySession,
 } from '@bike4mind/common';
 import { ClientMessageSender } from '@bike4mind/utils/ws/ClientMessageSender';
 import { Logger } from '@bike4mind/observability';
@@ -59,7 +60,8 @@ export function logSessionCreatedEvent(userId: string, session: ISessionDocument
       type: AnalyticsSessionEvents.CREATE_SESSION,
       metadata: {
         sessionId: session.id,
-        sessionName: session.name,
+        // A temporary chat's name is its first prompt; the analytics log outlives the chat's deletion.
+        sessionName: isTemporarySession(session) ? '' : session.name,
         knowledgeIds: session.knowledgeIds ?? [],
         agentIds: session.agentIds ?? [],
       },
