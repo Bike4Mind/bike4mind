@@ -21,7 +21,7 @@ import {
   Typography,
   Link,
 } from '@mui/joy';
-import React, { FormEvent, useId, useMemo, useState } from 'react';
+import React, { FormEvent, useId, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '@mui/joy/styles';
@@ -182,17 +182,22 @@ const Messages: React.FC = () => {
 
   const [showSearch, setShowSearch] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
-  const peopleCount = useMemo(() => {
-    if (!inbox) return 0;
-    const set = new Set((inbox || []).filter(i => i.userId !== 'SYSTEM').map(i => i.userId));
-    return set.size;
-  }, [inbox]);
+  // Items whose sender did not populate are never listed, so the header must not count them either.
+  const displayableInbox = useMemo(
+    () => (inbox || []).filter(item => item.userId === 'SYSTEM' || !!(item as any).sender),
+    [inbox]
+  );
+
+  const peopleCount = useMemo(
+    () => new Set(displayableInbox.filter(i => i.userId !== 'SYSTEM').map(i => i.userId)).size,
+    [displayableInbox]
+  );
 
   const filteredInbox = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const list = (inbox || []).filter(item => {
-      if (item.userId !== 'SYSTEM' && !(item as any).sender) return false;
+    const list = displayableInbox.filter(item => {
       if (!q) return true;
       const sender = (item as any).sender;
       const senderName = getSenderName(item.userId, sender).toLowerCase();
@@ -203,11 +208,17 @@ const Messages: React.FC = () => {
       );
     });
     return list.sort((a, b) => dayjs(b.createdAt).valueOf() - dayjs(a.createdAt).valueOf());
-  }, [inbox, searchQuery]);
+  }, [displayableInbox, searchQuery]);
 
   const trimmedQuery = searchQuery.trim();
-  const totalCount = inbox?.length || 0;
-  const showNoMatches = !inboxLoading && !!trimmedQuery && totalCount > 0 && filteredInbox.length === 0;
+  const totalCount = displayableInbox.length;
+  const isFiltering = !!trimmedQuery && totalCount > 0;
+  const showNoMatches = !inboxLoading && isFiltering && filteredInbox.length === 0;
+
+  const clearSearch = () => {
+    setSearchQuery('');
+    searchInputRef.current?.focus();
+  };
 
   const formatTime = (date: Date) => dayjs(date).format('HH:mm');
 
@@ -227,7 +238,7 @@ const Messages: React.FC = () => {
         <Box>
           <Typography sx={{ fontSize: '13px', color: 'text.primary50', mt: 0.5 }} data-testid="inbox-messages-summary">
             {peopleCount} {peopleCount === 1 ? 'person' : 'people'} {'\u00b7'}{' '}
-            {trimmedQuery ? `${filteredInbox.length} of ${totalCount}` : totalCount}{' '}
+            {isFiltering ? `${filteredInbox.length} of ${totalCount}` : totalCount}{' '}
             {totalCount === 1 ? 'message' : 'messages'}
           </Typography>
         </Box>
@@ -252,6 +263,7 @@ const Messages: React.FC = () => {
             value={searchQuery}
             onChange={(e: React.ChangeEvent<HTMLInputElement>) => setSearchQuery(e.target.value)}
             placeholder="Search messages"
+            slotProps={{ input: { ref: searchInputRef } }}
             startDecorator={<SearchRoundedIcon />}
             sx={{ borderRadius: '10px' }}
           />
@@ -286,12 +298,13 @@ const Messages: React.FC = () => {
           <Typography
             sx={{ fontSize: '16px', color: 'inbox.text.placeholder', textAlign: 'center', overflowWrap: 'anywhere' }}
           >
-            {`No messages match \u201c${trimmedQuery}\u201d`}
+            No messages match &quot;{trimmedQuery}&quot;
           </Typography>
           <Button
-            variant="plain"
+            variant="outlined"
+            color="neutral"
             size="sm"
-            onClick={() => setSearchQuery('')}
+            onClick={clearSearch}
             data-testid="inbox-messages-clear-search-btn"
           >
             Clear search

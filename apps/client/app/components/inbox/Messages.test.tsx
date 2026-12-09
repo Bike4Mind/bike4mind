@@ -129,11 +129,16 @@ describe('Messages - search with no matches', () => {
     { id: 'm1', userId: 'u2', sender: { id: 'u2', name: 'Pat' }, type: 'common', title: 'Hello there', message: 'Hi' },
     { id: 'm2', userId: 'u3', sender: { id: 'u3', name: 'Sam' }, type: 'common', title: 'Lunch?', message: 'Noon' },
   ];
+  // A non-SYSTEM item whose sender did not populate is never listed.
+  const senderless = { id: 'm3', userId: 'u4', type: 'common', title: 'Orphan', message: 'Lost' };
 
   const search = (query: string) => {
     fireEvent.click(screen.getByTestId('SearchRoundedIcon').closest('button')!);
     fireEvent.change(screen.getByPlaceholderText('Search messages'), { target: { value: query } });
   };
+  const summary = () => screen.getByTestId('inbox-messages-summary').textContent;
+  // Built at runtime: prettier rewrites a '\u00b7' escape into the literal character.
+  const DOT = String.fromCharCode(0xb7);
 
   it('says which query matched nothing and counts the filtered list in the header', () => {
     h.inbox = twoMessages;
@@ -141,14 +146,34 @@ describe('Messages - search with no matches', () => {
 
     search('  no-such-message-xyz  ');
 
-    expect(screen.getByTestId('inbox-messages-no-matches')).toHaveTextContent(
-      'No messages match \u201cno-such-message-xyz\u201d'
-    );
-    expect(screen.getByTestId('inbox-messages-summary')).toHaveTextContent('2 people \u00b7 0 of 2 messages');
+    expect(screen.getByRole('status')).toHaveTextContent('No messages match "no-such-message-xyz"');
+    expect(summary()).toBe(`2 people ${DOT} 0 of 2 messages`);
     expect(screen.queryByText('Hello there')).toBeNull();
   });
 
-  it('restores the full list when the search is cleared', () => {
+  it('counts a partial match as K of M and lists only the matches', () => {
+    h.inbox = twoMessages;
+    render(<Messages />, { wrapper: TestWrapper });
+
+    search('hello');
+
+    expect(summary()).toBe(`2 people ${DOT} 1 of 2 messages`);
+    expect(screen.queryByTestId('inbox-messages-no-matches')).toBeNull();
+    expect(screen.getByText('Hello there')).toBeTruthy();
+    expect(screen.queryByText('Lunch?')).toBeNull();
+  });
+
+  it('treats a whitespace-only query as no search', () => {
+    h.inbox = twoMessages;
+    render(<Messages />, { wrapper: TestWrapper });
+
+    search('   ');
+
+    expect(summary()).toBe(`2 people ${DOT} 2 messages`);
+    expect(screen.queryByTestId('inbox-messages-no-matches')).toBeNull();
+  });
+
+  it('restores the full list and refocuses the field when the search is cleared', () => {
     h.inbox = twoMessages;
     render(<Messages />, { wrapper: TestWrapper });
     search('no-such-message-xyz');
@@ -158,12 +183,31 @@ describe('Messages - search with no matches', () => {
     expect(screen.queryByTestId('inbox-messages-no-matches')).toBeNull();
     expect(screen.getByText('Hello there')).toBeTruthy();
     expect(screen.getByText('Lunch?')).toBeTruthy();
-    expect(screen.getByTestId('inbox-messages-summary')).toHaveTextContent('2 people \u00b7 2 messages');
-    expect(screen.getByPlaceholderText('Search messages')).toHaveValue('');
+    expect(summary()).toBe(`2 people ${DOT} 2 messages`);
+    const input = screen.getByPlaceholderText('Search messages');
+    expect(input).toHaveValue('');
+    expect(input).toHaveFocus();
   });
 
+  it('leaves messages with no populated sender out of the header count', () => {
+    h.inbox = [...twoMessages, senderless];
+    render(<Messages />, { wrapper: TestWrapper });
+    expect(summary()).toBe(`2 people ${DOT} 2 messages`);
+
+    search('o');
+    expect(summary()).toBe(`2 people ${DOT} 2 of 2 messages`);
+  });
+
+  it('shows no empty state when only hidden messages exist and nothing is searched', () => {
+    h.inbox = [senderless];
+    render(<Messages />, { wrapper: TestWrapper });
+
+    expect(screen.queryByTestId('inbox-messages-no-matches')).toBeNull();
+  });
+
+  // Guard test: react-query reports no data while the first load is in flight.
   it('shows the spinner, not the no-matches state, while the inbox is loading', () => {
-    h.inbox = twoMessages;
+    h.inbox = undefined as unknown as Record<string, unknown>[];
     h.isLoading = true;
     try {
       render(<Messages />, { wrapper: TestWrapper });
@@ -176,6 +220,7 @@ describe('Messages - search with no matches', () => {
     }
   });
 
+  // Guard test: the unfiltered empty placeholder and header are unchanged.
   it('keeps the plain empty-inbox placeholder when there are no messages at all', () => {
     h.inbox = [];
     render(<Messages />, { wrapper: TestWrapper });
@@ -183,5 +228,6 @@ describe('Messages - search with no matches', () => {
 
     expect(screen.getByText('inbox.noMessages')).toBeTruthy();
     expect(screen.queryByTestId('inbox-messages-no-matches')).toBeNull();
+    expect(summary()).toBe(`0 people ${DOT} 0 messages`);
   });
 });
