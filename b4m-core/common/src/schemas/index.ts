@@ -74,6 +74,7 @@ export * from './transcriptionPublic';
 export * from './embeddingsApi';
 export * from './slackMessagesApi';
 export * from './textRefinement';
+export * from './mediumDescription';
 export * from './toolSideEffects';
 export * from './bfl';
 export * from './embedding';

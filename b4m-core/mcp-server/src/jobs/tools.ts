@@ -34,6 +34,44 @@ const raceAbort = <T>(work: Promise<T>, signal: AbortSignal): Promise<T> =>
     work.then(settle(resolve), settle(reject));
   });
 
+/**
+ * Polls `jobs` with backoff until none is pending or `budgetMs` ends, and returns their last statuses in order. A
+ * poll that throws is transient: the job stays pending with the error. Shared by wait_for_job and the tools that
+ * wait inline for the job they just started.
+ */
+export async function pollJobs(jobs: readonly ParsedJob[], budgetMs: number, ctx: ToolContext): Promise<JobStatus[]> {
+  const statuses: JobStatus[] = jobs.map(() => ({ state: 'pending' }));
+  if (budgetMs <= 0) return statuses;
+  const deadline = Date.now() + budgetMs;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), budgetMs);
+  let delay = POLL_START_MS;
+  try {
+    for (;;) {
+      await Promise.all(
+        jobs.map(async (job, i) => {
+          if (statuses[i].state !== 'pending') return;
+          try {
+            statuses[i] = await raceAbort(job.kind.poll(job.id, ctx, controller.signal), controller.signal);
+          } catch (error) {
+            // The budget ended mid-poll: keep what the earlier rounds recorded.
+            if (controller.signal.aborted) return;
+            statuses[i] = { state: 'pending', error: error instanceof Error ? error.message : String(error) };
+          }
+        })
+      );
+      const left = deadline - Date.now();
+      if (!statuses.some(s => s.state === 'pending') || left <= 0 || controller.signal.aborted) break;
+      await sleep(Math.min(delay, left));
+      if (controller.signal.aborted || deadline - Date.now() <= 0) break;
+      delay = Math.min(delay * 1.5, POLL_MAX_MS);
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+  return statuses;
+}
+
 const jobStatusSchema = z.object({
   job: z.string(),
   state: z.enum(['pending', 'done', 'failed', 'cancelled']),
@@ -63,46 +101,12 @@ export const waitForJob = defineTool({
       parsed.push({ job, parsed: p });
     }
 
-    const budgetMs = budgetSeconds(max_wait_seconds, ctx) * 1000;
-    const deadline = Date.now() + budgetMs;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), budgetMs);
-    const statuses = new Map<string, JobStatus>(parsed.map(p => [p.job, { state: 'pending' }]));
-    let delay = POLL_START_MS;
-
-    try {
-      for (;;) {
-        await Promise.all(
-          parsed
-            .filter(p => statuses.get(p.job)?.state === 'pending')
-            .map(async p => {
-              try {
-                statuses.set(
-                  p.job,
-                  await raceAbort(p.parsed.kind.poll(p.parsed.id, ctx, controller.signal), controller.signal)
-                );
-              } catch (error) {
-                // The budget ended mid-poll: keep what the earlier rounds recorded.
-                if (controller.signal.aborted) return;
-                // A thrown poll is transient by contract: keep the job pending and report the last error.
-                statuses.set(p.job, {
-                  state: 'pending',
-                  error: error instanceof Error ? error.message : String(error),
-                });
-              }
-            })
-        );
-        const left = deadline - Date.now();
-        if (![...statuses.values()].some(s => s.state === 'pending') || left <= 0 || controller.signal.aborted) break;
-        await sleep(Math.min(delay, left));
-        if (controller.signal.aborted || deadline - Date.now() <= 0) break;
-        delay = Math.min(delay * 1.5, POLL_MAX_MS);
-      }
-    } finally {
-      clearTimeout(timer);
-    }
-
-    const list = parsed.map(p => ({ job: p.job, ...statuses.get(p.job)! }));
+    const statuses = await pollJobs(
+      parsed.map(p => p.parsed),
+      budgetSeconds(max_wait_seconds, ctx) * 1000,
+      ctx
+    );
+    const list = parsed.map((p, i) => ({ job: p.job, ...statuses[i] }));
     const settled = list.every(j => j.state !== 'pending');
     return withStatus(settled ? 'done' : 'pending', { jobs: list });
   },
@@ -112,12 +116,18 @@ export const stopJob = defineTool({
   name: 'stop_job',
   title: 'Stop a job',
   description:
-    'Cancels a running job. For a confirmation, this withdraws it. Stopping a finished or unknown job changes nothing and reports not_found.',
+    'Cancels a running job. For a confirmation, this withdraws it; for a chat reply, it stops the turn. For an ' +
+    'image job, a cancel is requested: on an asynchronous model (such as FLUX) while it renders, on any other model ' +
+    'only before it starts rendering. A render already finishing can still complete and be charged, and a repeated ' +
+    'stop before the cancel takes effect reports cancelled again; the result carries a note saying so. Stopping a ' +
+    'finished, already stopped or unknown job changes nothing and reports not_found.',
   toolset: 'jobs',
   scope: null,
   annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
   inputSchema: { job: z.string().min(1).max(200).describe('Job id returned by another tool.') },
-  outputSchema: envelope(z.object({ job: z.string(), state: z.enum(['cancelled', 'not_found']) })),
+  outputSchema: envelope(
+    z.object({ job: z.string(), state: z.enum(['cancelled', 'not_found']), note: z.string().optional() })
+  ),
   async handler({ job }, ctx) {
     const parsed = parseJob(job);
     if (typeof parsed === 'string') return fail(parsed);
@@ -131,7 +141,8 @@ export const stopJob = defineTool({
     } finally {
       clearTimeout(timer);
     }
-    return ok({ job, state: stopped ? 'cancelled' : 'not_found' });
+    const note = stopped ? parsed.kind.stopNote : undefined;
+    return ok({ job, state: stopped ? 'cancelled' : 'not_found', ...(note ? { note } : {}) });
   },
 });
 

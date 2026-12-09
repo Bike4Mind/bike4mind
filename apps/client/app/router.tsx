@@ -1506,6 +1506,16 @@ export const statusIncidentRoute = createRoute({
   },
 });
 
+export const statusProductRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/status/products/$slug',
+  beforeLoad: leaveForExternalStatusSite,
+  component: function StatusProductRoute() {
+    const { slug } = statusProductRoute.useParams();
+    return <StatusView route={{ name: 'product', slug }} />;
+  },
+});
+
 // /status itself and any /status/... path no route above claims. A splat route ranks above a static
 // /status for the bare path, so it carries the overview too: an empty splat is the overview, anything
 // else is the in-app not-found, and a QA deep link redirects to /admin/qa.
@@ -1735,6 +1745,7 @@ const routeTree = rootRoute.addChildren([
   ]),
   statusHistoryRoute,
   statusIncidentRoute,
+  statusProductRoute,
   legacyQaRunRoute,
   legacyQaTestRoute,
   ...legacyQaSegmentlessRoutes,
