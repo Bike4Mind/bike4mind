@@ -140,7 +140,15 @@ describe('Messages - header button names', () => {
 
     const toggle = screen.getByTestId('inbox-messages-search-btn');
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByPlaceholderText('Search messages')).toBeNull();
+
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.change(screen.getByPlaceholderText('Search messages'), { target: { value: 'hello' } });
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByPlaceholderText('Search messages')).toBeNull();
   });
 });
