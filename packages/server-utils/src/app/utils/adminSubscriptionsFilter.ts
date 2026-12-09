@@ -227,6 +227,8 @@ export type AdminSubscriptionsListResponse = {
 /** A live Stripe subscription with no row here: it cannot appear in the table, so the Mismatched view lists it. */
 export type AdminSubscriptionOrphan = {
   stripeSubscriptionId: string;
+  /** `duplicate_live` when the row-less subscription is also a second live one for its customer and plan. */
+  kind: 'orphan_stripe' | 'duplicate_live';
   ownerType: string | null;
   ownerId: string | null;
   stripeStatus: string | null;

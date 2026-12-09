@@ -1,5 +1,4 @@
 import React, { useState } from 'react';
-import Link from 'next/link';
 
 import { useUserSettings } from '@client/app/contexts/UserSettingsContext';
 import { toast } from 'sonner';
@@ -15,6 +14,7 @@ import {
   Stack,
   IconButton,
   Box,
+  Link as JoyLink,
 } from '@mui/joy';
 import { createFeedbackOnServer } from '@client/app/utils/feedbackAPICalls';
 import { buildFeedbackClientContext } from '@client/app/utils/feedbackClientContext';
@@ -32,6 +32,8 @@ import { useLogEvent } from '../hooks/data/analytics';
 import { FeedbackEvents } from '@bike4mind/common';
 import useGetLogo from '../hooks/useGetLogo';
 import { APP_NAME } from '@client/config/general';
+import { useFileBrowser } from '@client/app/components/Files/fileBrowserStore';
+import { openHelpCenter } from '@client/app/hooks/useHelpPanel';
 
 // Internal discriminant only (never displayed); the displayed brand is APP_NAME.
 enum ProductType {
@@ -51,6 +53,7 @@ export const HelpModal: React.FC = () => {
   const [productType] = useState<ProductType>(ProductType.Bike4Mind);
   const [productTitle] = useState<string>(APP_NAME);
   const logoUrl = useGetLogo();
+  const setFileBrowserOpen = useFileBrowser(s => s.setOpen);
 
   // Function that matches the signature expected by the `onClose` prop of Modal
   const handleClose = (
@@ -71,15 +74,16 @@ export const HelpModal: React.FC = () => {
     updatePreferences({ showHelp });
   };
 
-  const toggleSettingsMenu = () => updatePreferences({ showHelp: false });
+  const closeHelp = () => updatePreferences({ showHelp: false });
 
-  const handleLinkClick = (event: React.MouseEvent<HTMLAnchorElement>) => {
-    event.preventDefault();
-    toggleShowHelp();
-    const href = event.currentTarget.getAttribute('href');
-    if (href) {
-      window.location.href = href;
-    }
+  const openFilesManager = () => {
+    closeHelp();
+    setFileBrowserOpen(true);
+  };
+
+  const openHelp = () => {
+    closeHelp();
+    openHelpCenter();
   };
 
   /**
@@ -169,24 +173,25 @@ export const HelpModal: React.FC = () => {
               <li>Chat with leading AI models from OpenAI, Anthropic, Google, xAI and more</li>
               <li>Try the voice to text and dictate your prompts</li>
               <li>
-                Upload new <Link href="/knowledge" onClick={handleLinkClick}></Link> - Add your own PDF, TXT, CSV, and
-                JSON data sources.
+                Upload your files - Add your own PDF, TXT, CSV, and JSON data sources in the{' '}
+                <JoyLink
+                  component="button"
+                  type="button"
+                  data-testid="help-modal-files-link"
+                  onClick={openFilesManager}
+                >
+                  Files Manager
+                </JoyLink>
+                .
               </li>
               <li>
-                Upload your files - See{' '}
-                <Link href="/knowledge" target="_blank" rel="noopener noreferrer" onClick={handleLinkClick}>
-                  Knowledge
-                </Link>{' '}
-                for more.
+                Experiment with all of the LLM settings such as temperature, presence penalty and frequency penalty
               </li>
-              <li>Experiment with all of the LLM settings such as temperature, presence and frequency penalties, </li>
             </ul>
             <div style={{ display: 'flex', alignItems: 'center' }}>
-              <div style={{ marginRight: '10px' }}>For a deep dive, read the</div>
-              <Button variant="outlined">
-                <Link href="/guide" target="_blank" rel="noopener noreferrer" onClick={handleLinkClick}>
-                  Guide
-                </Link>
+              <div style={{ marginRight: '10px' }}>For a deep dive, visit the</div>
+              <Button variant="outlined" data-testid="help-modal-help-center-btn" onClick={openHelp}>
+                Help Center
               </Button>
             </div>
           </>
@@ -223,7 +228,7 @@ export const HelpModal: React.FC = () => {
                   aria-label="Settings"
                   variant="outlined"
                   size="sm"
-                  onClick={() => toggleSettingsMenu()}
+                  onClick={closeHelp}
                 >
                   <SettingsIcon />
                 </IconButton>
