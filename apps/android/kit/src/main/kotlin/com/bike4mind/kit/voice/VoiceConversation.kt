@@ -140,6 +140,7 @@ class VoiceConversation(
     suspend fun start() {
         if (phase != VoicePhase.Idle && phase !is VoicePhase.Failed) return
         if (!listener.hasPermission()) return fail(VoiceConversationError.PERMISSION_DENIED)
+        fruitlessRestarts = 0
 
         audioJob = scope.launch { audioSession.events().collect { handleAudio(it) } }
         try {
@@ -333,15 +334,18 @@ class VoiceConversation(
             if (failed is ApiException && failed.status == UNAUTHORIZED) return fail(VoiceConversationError.SIGNED_OUT)
             return endTurn(phrases.sendFailed)
         }
+        // Adopt the session before the token check: a stopped turn still created it, and the next turn must reuse it.
+        if (receipt is ChatReceipt.Accepted) {
+            val session = receipt.sessionId
+            if (session != null && session != mutableState.value.sessionId) {
+                mutableState.update { it.copy(sessionId = session) }
+                onSessionStarted(session)
+            }
+        }
         if (token != turnToken) return
         when (receipt) {
             is ChatReceipt.Refused -> endTurn(receipt.message?.takeIf { it.isNotBlank() } ?: refusalNotice(receipt.errorCode))
             is ChatReceipt.Accepted -> {
-                val session = receipt.sessionId
-                if (session != null && session != mutableState.value.sessionId) {
-                    mutableState.update { it.copy(sessionId = session) }
-                    onSessionStarted(session)
-                }
                 questId = receipt.questId
                 startSpeaking(token)
                 startWatchdog(token, receipt.questId)
