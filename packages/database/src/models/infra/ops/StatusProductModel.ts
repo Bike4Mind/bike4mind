@@ -32,6 +32,7 @@ const StatusDomainCheckSchema = new Schema(
     verified: { type: Boolean, required: true },
     reason: { type: String, enum: STATUS_DOMAIN_FAILURES },
     detail: { type: String },
+    redirectsHere: { type: Boolean, required: true },
   },
   { _id: false }
 );

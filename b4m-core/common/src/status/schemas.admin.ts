@@ -171,6 +171,7 @@ export const StatusProductAdminSchema = describes<StatusProductDoc>()(
               verified: z.boolean(),
               reason: z.enum(STATUS_DOMAIN_FAILURES).optional(),
               detail: z.string().optional(),
+              redirectsHere: z.boolean(),
             })
             .optional(),
         })

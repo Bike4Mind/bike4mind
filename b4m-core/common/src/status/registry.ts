@@ -44,6 +44,8 @@ export interface StatusDomainCheckDoc {
   verified: boolean;
   reason?: StatusDomainFailureReason;
   detail?: string;
+  /** The host still answers with the marker or a redirect to the status site, verified or not. */
+  redirectsHere: boolean;
 }
 
 /** A host that redirects to the product's page on the status site; see STATUS_DOMAIN.md in status-kit. */
