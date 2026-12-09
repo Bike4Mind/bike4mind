@@ -2626,3 +2626,135 @@ describe('session placement', () => {
     });
   });
 });
+
+describe('an automatic compaction', () => {
+  const at = '2026-12-01T00:00:00.000Z';
+  const sessionNamed = (id: string): ChatSession => ({
+    id,
+    title: id,
+    model: 'local:',
+    mode: 'chat',
+    approvalMode: 'ask',
+    reasoningEffort: 'default',
+    createdAt: at,
+    updatedAt: at,
+    messages: [{ id: `${id}-prompt`, role: 'user', content: 'A long question', createdAt: at }],
+  });
+  let root: Root;
+  let host: HTMLElement;
+  let conversation: ConversationController;
+  let listeners: ((event: ChatStreamEvent) => void)[] = [];
+  const emit = (event: ChatStreamEvent) => act(async () => listeners.forEach(listener => listener(event)));
+
+  function Harness({ id }: { id: string }) {
+    conversation = useConversation(id, () => {});
+    return null;
+  }
+
+  beforeEach(() => {
+    listeners = [];
+    Object.assign(window, {
+      b4m: {
+        host: chatBackedHostBridge(),
+        chat: {
+          getSession: async (id: string) => sessionNamed(id),
+          getQueuedMessages: async () => [],
+          onSessionSummary: () => () => {},
+          onQueueChanged: () => () => {},
+          onStreamEvent: (listener: (event: ChatStreamEvent) => void) => {
+            listeners.push(listener);
+            return () => {
+              listeners = listeners.filter(item => item !== listener);
+            };
+          },
+        },
+        claudeImport: { onSessionsChanged: () => () => {} },
+      },
+    });
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+  });
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    host.remove();
+  });
+
+  const open = async (id: string) => {
+    await act(async () => root.render(<Harness id={id} />));
+    await vi.waitFor(() => expect(conversation.messages).toHaveLength(1), { interval: 5 });
+  };
+
+  it('is held as compaction state while it runs, not as command progress, and cleared when it ends', async () => {
+    await open('s1');
+    await emit({ type: 'auto-compact', sessionId: 's1', running: true });
+    expect(conversation.autoCompaction?.status).toBe('running');
+    expect(conversation.commandProgress).toBeNull();
+
+    await emit({ type: 'auto-compact', sessionId: 's1', running: false });
+    expect(conversation.autoCompaction).toBeNull();
+    expect(conversation.notice).toBeNull();
+  });
+
+  it('hands over to the turn line when the reply starts', async () => {
+    await open('s1');
+    await emit({ type: 'auto-compact', sessionId: 's1', running: true });
+    await emit({ type: 'start', sessionId: 's1', messageId: 'r1' } as ChatStreamEvent);
+    expect(conversation.autoCompaction).toBeNull();
+    expect(conversation.streaming).toBe(true);
+  });
+
+  it('keeps a failure under the prompt it ran for, through the reply, and raises no notice', async () => {
+    await open('s1');
+    await emit({ type: 'auto-compact', sessionId: 's1', running: true });
+    await emit({ type: 'auto-compact', sessionId: 's1', running: false, error: 'the summary failed' });
+    expect(conversation.autoCompaction).toEqual({
+      status: 'failed',
+      error: 'the summary failed',
+      afterMessageId: 's1-prompt',
+    });
+    expect(conversation.notice).toBeNull();
+
+    await emit({ type: 'start', sessionId: 's1', messageId: 'r1' } as ChatStreamEvent);
+    expect(conversation.autoCompaction?.status).toBe('failed');
+  });
+
+  it('drops a failure once the next message is sent', async () => {
+    await open('s1');
+    Object.assign(window.b4m.chat, { sendMessage: async () => ({ ok: true, messageId: 'm1' }) });
+    await emit({ type: 'auto-compact', sessionId: 's1', running: false, error: 'the summary failed' });
+    expect(conversation.autoCompaction?.status).toBe('failed');
+    await act(async () => {
+      await conversation.send('carry on');
+    });
+    expect(conversation.autoCompaction).toBeNull();
+  });
+
+  it('keeps a running compaction when a message is sent behind it', async () => {
+    await open('s1');
+    Object.assign(window.b4m.chat, { sendMessage: async () => ({ ok: true, messageId: 'm1' }) });
+    await emit({ type: 'auto-compact', sessionId: 's1', running: true });
+    await act(async () => {
+      await conversation.send('carry on');
+    });
+    expect(conversation.autoCompaction?.status).toBe('running');
+  });
+
+  it('belongs to the session it was emitted for', async () => {
+    await open('s1');
+    await emit({ type: 'auto-compact', sessionId: 'other', running: true });
+    expect(conversation.autoCompaction).toBeNull();
+
+    await emit({ type: 'auto-compact', sessionId: 's1', running: true });
+    await open('s2');
+    expect(conversation.autoCompaction).toBeNull();
+  });
+
+  it('does not carry a failure into another session', async () => {
+    await open('s1');
+    await emit({ type: 'auto-compact', sessionId: 's1', running: false, error: 'the summary failed' });
+    expect(conversation.autoCompaction?.status).toBe('failed');
+    await open('s2');
+    expect(conversation.autoCompaction).toBeNull();
+  });
+});

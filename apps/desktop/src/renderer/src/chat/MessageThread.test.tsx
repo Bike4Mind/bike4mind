@@ -11,6 +11,8 @@ import { QuoteChip } from './QuoteChip';
 import { REGENERATE_WARNING_TEXT, REWIND_WARNING_TEXT } from './RewindControls';
 import { SessionOpenerContext } from './SessionLink';
 import { findShortcut } from './useThreadFind';
+import type { AutoCompaction } from './autoCompaction';
+import { desktopTheme } from '../theme';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -976,5 +978,69 @@ describe('message actions', () => {
       // The notice's url is still a link.
       expect(hrefs(within('chat-message-system'), 'chat-message-link')).toEqual(['https://example.com/pr/1']);
     });
+  });
+});
+
+describe('an automatic compaction in the thread', () => {
+  const at = '2026-12-01T00:00:00.000Z';
+  const prompt: ChatMessage = { id: 'u1', role: 'user', content: 'A long question', createdAt: at };
+  const reply: ChatMessage = { id: 'a1', role: 'assistant', content: 'An answer', createdAt: at };
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    Element.prototype.scrollIntoView = () => undefined;
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  const render = (messages: ChatMessage[], autoCompaction: AutoCompaction | null, status?: string) =>
+    act(() =>
+      root.render(
+        <CssVarsProvider theme={desktopTheme}>
+          <MessageThread
+            messages={messages}
+            sessionId="s1"
+            streaming={status !== undefined}
+            onRespond={() => undefined}
+            status={status !== undefined ? <span data-testid="test-turn-status">{status}</span> : undefined}
+            autoCompaction={autoCompaction}
+          />
+        </CssVarsProvider>
+      )
+    );
+  const one = (testId: string) => container.querySelector<HTMLElement>(`[data-testid="${testId}"]`);
+  const follows = (later: HTMLElement | null, earlier: HTMLElement | null) =>
+    !!later && !!earlier && (earlier.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+
+  it('draws its status under the sent prompt while it runs, and nothing once the turn line takes over', () => {
+    render([prompt], { status: 'running', startedAt: Date.now() });
+    expect(one('chat-compact-status')?.textContent).toContain('Compacting conversation - context limit reached');
+    expect(follows(one('chat-compact-status'), one('chat-message-user'))).toBe(true);
+
+    render([prompt, { ...reply, content: '' }], null, 'Thinking');
+    expect(one('chat-compact-status')).toBeNull();
+    expect(one('test-turn-status')).not.toBeNull();
+  });
+
+  it('draws a failure under the prompt it was for, above the reply that went out anyway', () => {
+    const failed: AutoCompaction = { status: 'failed', error: 'the summary failed', afterMessageId: 'u1' };
+    render([prompt, reply], failed);
+    const row = one('chat-compact-failed');
+    expect(row?.textContent).toBe("Couldn't compact, so this went out with the whole conversation. the summary failed");
+    expect(follows(row, one('chat-message-user'))).toBe(true);
+    expect(follows(one('chat-message-assistant'), row)).toBe(true);
+  });
+
+  it('falls back to the last prompt once the recorded one is gone', () => {
+    const stored: ChatMessage = { ...prompt, id: 'stored-u1' };
+    render([stored, reply], { status: 'failed', error: 'boom', afterMessageId: 'optimistic-gone' });
+    expect(follows(one('chat-message-assistant'), one('chat-compact-failed'))).toBe(true);
   });
 });
