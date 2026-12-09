@@ -3,7 +3,15 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { ApprovalGate } from './ApprovalGate';
 import { arityPrefix, directoryOptionValues } from './bashArity';
-import { globMatches, isWrapper, opaqueForm, outboundReason, requiresExactShellRule, scanShell } from './shellScan';
+import {
+  globMatches,
+  isWrapper,
+  opaqueForm,
+  outboundReason,
+  requiresExactShellRule,
+  scanShell,
+  trimByPattern,
+} from './shellScan';
 
 const home = '/Users/tester';
 vi.mock('node:os', async importOriginal => ({
@@ -853,6 +861,54 @@ describe('scanShell', () => {
       expect((await scan(command)).directories).not.toEqual([]);
     });
   });
+
+  describe('names a loop body derives from a literal loop variable', () => {
+    const fullyRead = async (command: string) => {
+      const result = await scan(command);
+      expect(result.commands.filter(entry => entry.unread)).toEqual([]);
+      expect(result.unread).toBeUndefined();
+      expect(result.unreadScript).toBeUndefined();
+      expect(result.setsEnvironment).toBeUndefined();
+    };
+
+    it.each([
+      'for spec in owner/a:12 owner/b:34; do repo=${spec%%:*}; n=${spec##*:}; gh pr view $n --repo $repo --json title; done',
+      'for spec in owner/a:12 owner/b:34; do repo="${spec%%:*}"; n="${spec##*:}"; gh pr view $n --repo $repo --json title; done',
+      'for spec in owner/a:12 owner/b:34; do n=${spec##*:}; gh pr view $n --repo owner/a --json title; done',
+      'for spec in a:x b:y; do n=${spec##*:}; ls src/$n; done',
+    ])('reads every use of the derived name: %s', fullyRead);
+
+    it.each([
+      ['a pattern with $', 'for spec in a:x b:y; do n=${spec##*$x}; ls src/$n; done'],
+      ['a pattern with [', 'for spec in a:x b:y; do n=${spec##*[:]}; ls src/$n; done'],
+      ['the name assigned again later', 'for spec in a:x b:y; do n=${spec##*:}; ls src/$n; n=z; done'],
+      ['the set after another statement', 'for spec in a:x b:y; do pwd; n=${spec##*:}; ls src/$n; done'],
+      ['a list word with *', 'for spec in a:* b:y; do n=${spec##*:}; ls src/$n; done'],
+      ['a list word with $', 'for spec in a:$x b:y; do n=${spec##*:}; ls src/$n; done'],
+      [
+        'a body calling a function of the script',
+        'f() { :; }; for spec in a:x b:y; do n=${spec##*:}; f; ls src/$n; done',
+      ],
+      ['a set from another variable', 'for spec in a:x b:y; do n=${other##*:}; ls src/$n; done'],
+    ])('leaves the use unread with %s', async (_label, command) => {
+      const result = await scan(command);
+      // A command is never marked unread when the whole script is (unreadScript).
+      const use = result.commands.find(entry => entry.text.startsWith('ls'));
+      expect(use?.unread ?? result.unreadScript).toBe(true);
+    });
+
+    it.each([
+      ['an uppercase name', 'for spec in a:x b:y; do REPO=${spec##*:}; ls src/$REPO; done'],
+      ['a name with an underscore', 'for spec in a:x b:y; do my_n=${spec##*:}; ls src/$my_n; done'],
+    ])('still sets the environment with %s', async (_label, command) => {
+      expect((await scan(command)).setsEnvironment).toBe(true);
+    });
+
+    it('unbinds the derived name after the loop', async () => {
+      const { commands } = await scan('for s in a:1; do n=${s##*:}; done; ls $n');
+      expect(commands.at(-1)?.unread).toBe(true);
+    });
+  });
 });
 
 describe('a standing "always" on git status', () => {
@@ -1082,5 +1138,21 @@ describe('lookup tables keyed by a command word', () => {
       expect(arityPrefix([name, 'sub', 'x'])).toEqual([name]);
       expect(directoryOptionValues([name, '-C', 'dir'])).toEqual([]);
     });
+  });
+});
+
+describe('trimByPattern', () => {
+  it.each([
+    ['a:1', '%%', ':*', 'a'],
+    ['a:1', '##', '*:', '1'],
+    ['a:b:c', '%', ':*', 'a:b'],
+    ['a:b:c', '%%', ':*', 'a'],
+    ['a:b:c', '#', '*:', 'b:c'],
+    ['a:b:c', '##', '*:', 'c'],
+    ['abc', '%%', ':*', 'abc'],
+    ['abc', '#', 'a?', 'c'],
+    ['abc', '%', '', 'abc'],
+  ] as const)('trims %s by %s%s to %s', (value, op, pattern, expected) => {
+    expect(trimByPattern(value, op, pattern)).toBe(expected);
   });
 });
