@@ -272,7 +272,6 @@ const TAB_ROUTES: ReadonlyArray<[AdminTab, readonly string[]]> = [
     [
       'GET admin/oauth-clients/index.ts',
       'GET admin/oauth-clients/stats.ts',
-      'POST admin/oauth-clients/[id]/rotate-secret.ts',
       'GET admin/oauth-clients/[id]/roles/index.ts',
     ],
   ],
@@ -467,8 +466,8 @@ it.each(['GET admin/partner-signup-rules/index.ts', 'GET admin/grant-packages/in
 );
 
 // Full-admin-only writes: the UI disables them for a delegate with the full-admin reason, so they are outside
-// TAB_ROUTES. The OAuth client PATCH is identity:manage except for a federatedIdp change, which the handler
-// guards with assertFullAdmin.
+// TAB_ROUTES. The OAuth client PATCH and secret rotation are identity:manage except on a first-party client
+// (and, for PATCH, a federatedIdp change), which the handlers guard with assertFullAdmin.
 it.each([
   'POST admin/identity-providers/index.ts',
   'PUT admin/identity-providers/[id].ts',
@@ -479,10 +478,21 @@ it.each([
   expect(fullAdminMethods(routeSource(route))).toContain(method);
 });
 
-it('guards an OAuth client federatedIdp change with a full-admin check', () => {
+it('guards an OAuth client federatedIdp change and a first-party client with full-admin checks', () => {
   const source = routeSource('admin/oauth-clients/[id]/index.ts');
   expect(fullAdminMethods(source)).not.toContain('PATCH');
-  expect(fullAdminChecks(source, 'PATCH')).toEqual(['assertFullAdmin']);
+  expect(fullAdminChecks(source, 'PATCH')).toEqual(['assertFullAdmin', 'isFullAdmin', 'assertFullAdmin']);
+});
+
+it("delegates an OAuth client's secret rotation to identity:manage except on a first-party client", () => {
+  const source = routeSource('admin/oauth-clients/[id]/rotate-secret.ts');
+  expect(fullAdminMethods(source)).not.toContain('POST');
+  const declared = declaredRequirement(source, 'POST');
+  expect(declared).toBeDefined();
+  expect(meetsAdminPermissionRequirement(delegate('identity:manage'), declared as AdminPermissionRequirement)).toBe(
+    true
+  );
+  expect(fullAdminChecks(source, 'POST')).toEqual(['isFullAdmin', 'assertFullAdmin']);
 });
 
 // These controls are gated on settings:manage in the UI (OAuth role edits, deletes), a stronger permission
