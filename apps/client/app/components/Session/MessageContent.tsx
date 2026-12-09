@@ -878,7 +878,6 @@ const MessageContent: React.FC<ContentProps> = memo(
 
     return (
       <Stack
-        key={index}
         className="message-content-stack"
         sx={{
           gap: 2,

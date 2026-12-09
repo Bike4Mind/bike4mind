@@ -45,3 +45,25 @@ export const makeCtx = (over: Partial<ToolContext> = {}): ToolContext => ({
   baseUrl: 'https://app.example.com',
   ...over,
 });
+
+/** An in-memory client connected to a server carrying every tool, resource and prompt `ctx` allows. */
+export async function connectClient(ctx: ToolContext) {
+  const [{ Client }, { InMemoryTransport }, { McpServer }, register, resources, prompts] = await Promise.all([
+    import('@modelcontextprotocol/sdk/client/index.js'),
+    import('@modelcontextprotocol/sdk/inMemory.js'),
+    import('@modelcontextprotocol/sdk/server/mcp.js'),
+    import('./register'),
+    import('./resources'),
+    import('./prompts'),
+  ]);
+  const server = new McpServer({ name: 'test', version: '0.0.0' });
+  register.registerBike4MindTools(server, ctx);
+  resources.registerBike4MindResources(server, ctx);
+  prompts.registerBike4MindPrompts(server, ctx);
+  const client = new Client({ name: 'test-client', version: '0.0.0' });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await Promise.all([server.connect(a), client.connect(b)]);
+  return client;
+}
+
+export const resultText = (r: { content: unknown }) => (r.content as { type: string; text: string }[])[0].text;

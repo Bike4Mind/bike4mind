@@ -8,7 +8,7 @@ import { AUTO_LOCAL_CONTEXT, type LocalContextSetting } from '@shared/localConte
 import { afterEach, expect, it, vi } from 'vitest';
 import { describeCompaction, formatTokens } from '../../renderer/src/chat/statusLine';
 import { ChatService } from './ChatService';
-import { COMPACT_MAX_TOKENS } from './compaction';
+import { LOCAL_COMPACT_MAX_TOKENS } from './compaction';
 import { cpuMachine, discreteMachine, GIB, lowConfidenceMachine, stubArch, unifiedMachine } from './fitStub.testHelper';
 import { localTranscriptChars, shrunkTranscriptChars } from './localContext';
 import type { ModelCatalog } from './ModelCatalog';
@@ -134,7 +134,9 @@ it('uses measured Ollama input tokens to compact before the next local turn', as
   expect((await store.get(id))?.messages.at(-1)?.usage).toMatchObject({ inputTokens: 90, outputTokens: 12 });
   await send('second prompt');
   expect(requests).toHaveLength(3);
-  expect(requests[1].options?.num_predict).toBe(COMPACT_MAX_TOKENS);
+  expect(requests[1].options?.num_predict).toBe(LOCAL_COMPACT_MAX_TOKENS);
+  // Pinned: a local summary keeps its old reply room, which also sizes its transcript.
+  expect(LOCAL_COMPACT_MAX_TOKENS).toBe(1536);
   expect(events).toContainEqual({ type: 'auto-compact', sessionId: id, seq: expect.any(Number), running: true });
   expect((await store.get(id))?.messages.some(message => message.boundary)).toBe(true);
 });
@@ -147,7 +149,7 @@ it('compacts at the old window when growing the local model fails', async () => 
     await send('second prompt');
     expect(grow).toHaveBeenCalled();
     expect(requests).toHaveLength(3);
-    expect(requests[1].options?.num_predict).toBe(COMPACT_MAX_TOKENS);
+    expect(requests[1].options?.num_predict).toBe(LOCAL_COMPACT_MAX_TOKENS);
     expect(events).toContainEqual({ type: 'auto-compact', sessionId: id, seq: expect.any(Number), running: true });
     expect((await store.get(id))?.messages.some(message => message.boundary)).toBe(true);
   } finally {
@@ -176,7 +178,7 @@ it('drops the oldest turns of an overflowing prompt, says so, and compacts befor
   expect(events).toContainEqual({ type: 'context-trimmed', sessionId: id, seq: expect.any(Number), dropped: 2 });
   expect((await store.get(id))?.messages.at(-1)?.usage).toMatchObject({ inputTokens: 17_000 });
   await send('third prompt');
-  expect(requests[3].options?.num_predict).toBe(COMPACT_MAX_TOKENS);
+  expect(requests[3].options?.num_predict).toBe(LOCAL_COMPACT_MAX_TOKENS);
   expect(events).toContainEqual({ type: 'auto-compact', sessionId: id, seq: expect.any(Number), running: true });
 });
 
@@ -186,7 +188,7 @@ it('sizes a local summary request to the model window', async () => {
   expect(await service.compactContext(id)).toMatchObject({ ok: true });
   const transcript = requests.at(-1)?.messages.at(-1)?.content ?? '';
   expect(transcript).toContain('omitted for length');
-  expect(transcript.length).toBeLessThan(localTranscriptChars(4096, COMPACT_MAX_TOKENS) + 200);
+  expect(transcript.length).toBeLessThan(localTranscriptChars(4096, LOCAL_COMPACT_MAX_TOKENS) + 200);
 });
 
 it('trims a replayed history whose earlier replies used tools, and answers', async () => {
@@ -266,7 +268,7 @@ it('compacts at the threshold under a Fixed size, which never grows', async () =
   );
   await send('first prompt');
   await send('second prompt');
-  expect(requests[1].options?.num_predict).toBe(COMPACT_MAX_TOKENS);
+  expect(requests[1].options?.num_predict).toBe(LOCAL_COMPACT_MAX_TOKENS);
   expect(requests.every(request => request.options?.num_ctx === 16_384)).toBe(true);
   expect(events).toContainEqual(expect.objectContaining({ type: 'auto-compact', running: true }));
 });
@@ -325,10 +327,10 @@ it.each([
     await send('second prompt');
     measured.push(threshold - resent);
     await send('third prompt');
-    expect(requests.map(request => request.options?.num_predict === COMPACT_MAX_TOKENS)).toEqual([false, false]);
+    expect(requests.map(request => request.options?.num_predict === LOCAL_COMPACT_MAX_TOKENS)).toEqual([false, false]);
 
     await send('fourth prompt');
-    expect(requests[2].options?.num_predict).toBe(COMPACT_MAX_TOKENS);
+    expect(requests[2].options?.num_predict).toBe(LOCAL_COMPACT_MAX_TOKENS);
     expect(requests[2].options?.num_ctx).toBe(numCtx);
 
     const window = (await new OllamaLocal().models())[0]?.contextWindow ?? null;
@@ -341,7 +343,7 @@ it.each([
 
 it('compacts before re-sending the large tool result of a turn that stopped on its budget', async () => {
   const { store, requests, id, send } = await localService(32_768, request => {
-    if (request.options?.num_predict === COMPACT_MAX_TOKENS) return answer(400);
+    if (request.options?.num_predict === LOCAL_COMPACT_MAX_TOKENS) return answer(400);
     const carriesResult = request.messages.some(message => message.content.includes('BIGRESULT'));
     return carriesResult ? overflow(17_150, 16_384) : answer(1200);
   });
@@ -366,7 +368,7 @@ it('compacts before re-sending the large tool result of a turn that stopped on i
   });
   await new OllamaLocal().models();
   await send('carry on');
-  expect(requests[0].options?.num_predict).toBe(COMPACT_MAX_TOKENS);
+  expect(requests[0].options?.num_predict).toBe(LOCAL_COMPACT_MAX_TOKENS);
 });
 
 it('compacts before re-sending a reply whose artifact the wire puts back', async () => {
@@ -393,13 +395,13 @@ it('compacts before re-sending a reply whose artifact the wire puts back', async
   });
   await new OllamaLocal().models();
   await send('make the button blue');
-  expect(requests[0].options?.num_predict).toBe(COMPACT_MAX_TOKENS);
+  expect(requests[0].options?.num_predict).toBe(LOCAL_COMPACT_MAX_TOKENS);
 });
 
 it('keeps the promised compaction when a trimmed reply is stopped', async () => {
   let phase = 'answer';
   const { service, events, requests, id, send } = await localService(32_768, (request, signal) => {
-    if (request.options?.num_predict === COMPACT_MAX_TOKENS) return answer(300);
+    if (request.options?.num_predict === LOCAL_COMPACT_MAX_TOKENS) return answer(300);
     if (phase === 'refuse') {
       phase = 'hang';
       return overflow(17_000, 16_384);
@@ -430,7 +432,7 @@ it('keeps the promised compaction when a trimmed reply is stopped', async () => 
 
   const before = requests.length;
   await send('third prompt');
-  expect(requests[before].options?.num_predict).toBe(COMPACT_MAX_TOKENS);
+  expect(requests[before].options?.num_predict).toBe(LOCAL_COMPACT_MAX_TOKENS);
   expect(events.filter(event => event.type === 'context-trimmed')).toHaveLength(1);
 });
 
@@ -452,7 +454,7 @@ it('stores a reply that thinks until the window is full as a length stop, keepin
 it('keeps the measured size of a trimmed round stopped before its first token, after a tool round', async () => {
   let phase = 'answer';
   const { service, store, events, requests, id, send } = await localService(32_768, (request, signal) => {
-    if (request.options?.num_predict === COMPACT_MAX_TOKENS) return answer(300);
+    if (request.options?.num_predict === LOCAL_COMPACT_MAX_TOKENS) return answer(300);
     if (phase === 'refuse') {
       phase = 'hang';
       return overflow(16_410, 16_384);
@@ -487,14 +489,14 @@ it('keeps the measured size of a trimmed round stopped before its first token, a
 
   const before = requests.length;
   await send('next question');
-  expect(requests[before].options?.num_predict).toBe(COMPACT_MAX_TOKENS);
+  expect(requests[before].options?.num_predict).toBe(LOCAL_COMPACT_MAX_TOKENS);
 });
 
 it('counts the measured round tool results when the round after it was stopped mid-reply', async () => {
   let phase = 'answer';
   const preview = `// notes.ts\n${'export const value = computeSomething(input, options);\n'.repeat(480)}`;
   const { service, store, events, requests, id, send } = await localService(32_768, (request, signal) => {
-    if (request.options?.num_predict === COMPACT_MAX_TOKENS) return answer(300);
+    if (request.options?.num_predict === LOCAL_COMPACT_MAX_TOKENS) return answer(300);
     if (phase === 'stream') {
       phase = 'answer';
       return hanging(signal, { message: { content: 'Partial answer' }, done: false });
@@ -516,14 +518,14 @@ it('counts the measured round tool results when the round after it was stopped m
 
   const before = requests.length;
   await send('next question');
-  expect(requests[before].options?.num_predict).toBe(COMPACT_MAX_TOKENS);
+  expect(requests[before].options?.num_predict).toBe(LOCAL_COMPACT_MAX_TOKENS);
 });
 
 it('compacts before re-sending a Devanagari reply that fills the window', async () => {
   const hindi = String.fromCodePoint(0x0915, 0x093e, 0x092e, 0x0020).repeat(1000);
   let first = true;
   const { requests, send } = await localService(32_768, request => {
-    if (request.options?.num_predict === COMPACT_MAX_TOKENS) return answer(300);
+    if (request.options?.num_predict === LOCAL_COMPACT_MAX_TOKENS) return answer(300);
     if (!first) return answer(15_300);
     first = false;
     return new Response(
@@ -534,24 +536,26 @@ it('compacts before re-sending a Devanagari reply that fills the window', async 
   await send('please answer in Hindi');
   const before = requests.length;
   await send('and again');
-  expect(requests[before].options?.num_predict).toBe(COMPACT_MAX_TOKENS);
+  expect(requests[before].options?.num_predict).toBe(LOCAL_COMPACT_MAX_TOKENS);
 });
 
 it('retries a refused summary with a transcript shrunk by what Ollama measured', async () => {
   let refuseSummary = true;
   const { service, requests, id, send } = await localService(32_768, request => {
-    if (request.options?.num_predict !== COMPACT_MAX_TOKENS || !refuseSummary) return answer(50);
+    if (request.options?.num_predict !== LOCAL_COMPACT_MAX_TOKENS || !refuseSummary) return answer(50);
     refuseSummary = false;
     return overflow(30_000, 16_384);
   });
   const chinese = String.fromCharCode(0x4e2d, 0x6587);
   for (let turn = 0; turn < 6; turn++) await send(`prompt ${turn} ${chinese.repeat(1500)}`);
   expect(await service.compactContext(id)).toMatchObject({ ok: true });
-  const summaries = requests.filter(request => request.options?.num_predict === COMPACT_MAX_TOKENS);
+  const summaries = requests.filter(request => request.options?.num_predict === LOCAL_COMPACT_MAX_TOKENS);
   expect(summaries).toHaveLength(2);
   const [first, second] = summaries.map(request => request.messages.at(-1)?.content ?? '');
   expect(second).toContain('omitted for length');
-  expect(second.length).toBeLessThan(shrunkTranscriptChars(first.length, 30_000, 16_384, COMPACT_MAX_TOKENS) + 200);
+  expect(second.length).toBeLessThan(
+    shrunkTranscriptChars(first.length, 30_000, 16_384, LOCAL_COMPACT_MAX_TOKENS) + 200
+  );
 });
 
 it('keeps the model and its tools for a local turn whose catalog /api/show timed out', async () => {

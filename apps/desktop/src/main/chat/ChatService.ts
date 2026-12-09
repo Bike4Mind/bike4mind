@@ -52,6 +52,7 @@ import type {
   ChatArtifact,
   ChatAttachment,
   ChatAutomaticOrigin,
+  ChatContextBoundary,
   ChatDiff,
   ChatMedia,
   ChatMessage,
@@ -129,7 +130,13 @@ import {
   SERVER_CREDENTIALS_STOP,
   SESSION_EXPIRED_STOP,
 } from '@shared/chat';
-import { AUTO_COMPACT_PERCENT, inputSide, occupiedTokens, shouldAutoCompact } from '@shared/contextLimit';
+import {
+  AUTO_COMPACT_PERCENT,
+  effectiveContextLimit,
+  inputSide,
+  occupiedTokens,
+  shouldAutoCompact,
+} from '@shared/contextLimit';
 import { carriedNotes, isTypedPrompt, regenerableReply } from '@shared/threadRewind';
 import { estimateContextOverhead, type ContextSnapshot } from '@shared/contextBreakdown';
 import { requestGeneration, type GenerationSettings } from '@shared/generation';
@@ -299,7 +306,18 @@ import { PhaseTimer } from './PhaseTimer';
 import type { ModelMemory } from './ModelPreference';
 import { createThinkFilter, type ThinkSplit } from './thinkFilter';
 import { readableThinking } from './thinkingBlocks';
-import { COMPACT_MAX_TOKENS, compactRequestMessages, renderForSummary, sanitizeSummary } from './compaction';
+import {
+  carriedUserMessages,
+  COMPACT_MAX_TOKENS,
+  LOCAL_COMPACT_MAX_TOKENS,
+  compactRequestMessages,
+  frameUserMessages,
+  renderForSummary,
+  sanitizeSummary,
+  TRANSCRIPT_CHARS,
+  transcriptCharsFor,
+  verbatimTailLength,
+} from './compaction';
 import { pickTitleModel, sanitizeGeneratedTitle, TITLE_MAX_TOKENS, titleRequestMessages } from './sessionTitle';
 import {
   pickSuggestionModel,
@@ -664,9 +682,10 @@ const LOCAL_SUGGESTION_TIMEOUT_MS = 30_000;
  *
  * Generous where a title's is not: the user asked for this one and is watching it, the input is
  * a whole conversation rather than one sentence, and the alternative to waiting is the context
- * limit. Abandoning it changes nothing - see compactContext.
+ * limit. Abandoning it changes nothing - see compactContext. Sized for a full COMPACT_MAX_TOKENS
+ * reply from a large model, which can take two minutes on its own.
  */
-const COMPACT_TIMEOUT_MS = 120_000;
+const COMPACT_TIMEOUT_MS = 240_000;
 // A local summary reads most of the window, about 14k tokens on a 16k model: over two minutes of
 // CPU prefill. Stop cannot reach a compaction, so this stays the bound on the user's wait.
 const LOCAL_COMPACT_TIMEOUT_MS = 300_000;
@@ -5164,22 +5183,39 @@ export class ChatService {
       return { ok: false, error: 'There is nothing in this conversation to compact yet.' };
     }
     const history = messagesSinceBoundary(session.messages);
-    const localWindow = isLocalModel(session.model) ? await this.contextWindowOf(session.model) : undefined;
+    const window = await this.contextWindowOf(session.model);
+    // The latest turns go across verbatim and the user's own words are carried by the app, so the
+    // summary is the only part a model writes - see compaction.verbatimTailLength.
+    const limit = effectiveContextLimit(window);
+    const keep = verbatimTailLength(session.messages, limit);
+    const summarised = history.slice(0, history.length - keep);
+    const previous = history[0]?.boundary?.kind === 'compact' ? history[0].boundary.userMessages : undefined;
+    const carried: Pick<ChatContextBoundary, 'keptFrom' | 'userMessages'> = {
+      ...(keep > 0 ? { keptFrom: session.messages[session.messages.length - keep]!.id } : {}),
+      userMessages: carriedUserMessages(previous, summarised, limit),
+    };
+    const local = isLocalModel(session.model);
+    const replyTokens = local ? LOCAL_COMPACT_MAX_TOKENS : COMPACT_MAX_TOKENS;
     let transcript = renderForSummary(
-      history,
-      localWindow === undefined ? undefined : localTranscriptChars(localWindow, COMPACT_MAX_TOKENS)
+      summarised,
+      local
+        ? // CPU prefill: a local summary keeps the fixed budget even on a large num_ctx.
+          window === undefined
+          ? TRANSCRIPT_CHARS
+          : Math.min(localTranscriptChars(window, replyTokens), TRANSCRIPT_CHARS)
+        : transcriptCharsFor(window)
     );
 
     const controller = new AbortController();
     let timer: NodeJS.Timeout | undefined;
     let answer = '';
+    let stopReason: string | undefined;
     try {
       const attributed = await this.auxiliaryRun(session, session.model, 'compaction');
-      timer = setTimeout(
-        () => controller.abort(),
-        isLocalModel(session.model) ? LOCAL_COMPACT_TIMEOUT_MS : COMPACT_TIMEOUT_MS
-      );
+      timer = setTimeout(() => controller.abort(), local ? LOCAL_COMPACT_TIMEOUT_MS : COMPACT_TIMEOUT_MS);
       for (let attempt = 0; ; attempt++) {
+        answer = '';
+        stopReason = undefined;
         try {
           await this.streamAuxiliary(
             api,
@@ -5188,25 +5224,35 @@ export class ChatService {
               // kind of reading a small model does badly, and this one is the handoff everything
               // after the boundary depends on.
               model: session.model,
-              messages: compactRequestMessages(transcript, focus),
+              messages: compactRequestMessages(transcript, focus, keep > 0),
               tools: [],
-              maxTokens: COMPACT_MAX_TOKENS,
+              maxTokens: replyTokens,
             },
             event => {
-              if (event.type === 'content') answer += event.text ?? '';
+              if (event.type !== 'content') return;
+              answer += event.text ?? '';
+              if (event.stopReason) stopReason = event.stopReason;
             },
             controller.signal,
             attributed
           );
           break;
         } catch (err) {
-          // One message cannot be trimmed by OllamaLocal, so the transcript shrinks by what Ollama
-          // measured: dense text such as CJK runs far fewer characters to a token than estimated.
-          if (!(err instanceof ContextOverflowError) || attempt === SUMMARY_SHRINK_RETRIES) throw err;
-          transcript = renderForSummary(
-            history,
-            shrunkTranscriptChars(transcript.length, err.tokens, err.limit, COMPACT_MAX_TOKENS)
-          );
+          if (attempt === SUMMARY_SHRINK_RETRIES) throw err;
+          if (err instanceof ContextOverflowError) {
+            // One message cannot be trimmed by OllamaLocal, so the transcript shrinks by what Ollama
+            // measured: dense text such as CJK runs far fewer characters to a token than estimated.
+            transcript = renderForSummary(
+              summarised,
+              shrunkTranscriptChars(transcript.length, err.tokens, err.limit, replyTokens)
+            );
+          } else if (!local && err instanceof Error && isContextOverflow(err) && transcript.length > TRANSCRIPT_CHARS) {
+            // transcriptCharsFor fills the window at an estimated 3 characters a token; denser text
+            // (JSON, non-Latin scripts) can run over it, so fall back to the budget that always fit.
+            transcript = renderForSummary(summarised, TRANSCRIPT_CHARS);
+          } else {
+            throw err;
+          }
         }
       }
     } catch (err) {
@@ -5217,11 +5263,14 @@ export class ChatService {
       clearTimeout(timer);
     }
 
-    const summary = sanitizeSummary(answer);
+    if (stopReason === 'max_tokens') {
+      this.deps.logger.warn(`CHAT: compaction summary for ${sessionId} hit its ${replyTokens}-token ceiling`);
+    }
+    const summary = sanitizeSummary(answer, stopReason);
     if (!summary) {
       return { ok: false, error: 'The summary came back empty, so nothing was changed. Try again.' };
     }
-    return this.applyBoundary(sessionId, 'compact', summary, automatic);
+    return this.applyBoundary(sessionId, 'compact', summary, automatic, carried);
   }
 
   /**
@@ -5235,7 +5284,8 @@ export class ChatService {
     sessionId: string,
     kind: 'clear' | 'compact',
     content: string,
-    automatic = false
+    automatic = false,
+    carried: Pick<ChatContextBoundary, 'keptFrom' | 'userMessages'> = {}
   ): Promise<ContextBoundaryResult> {
     const marker: ChatMessage = {
       id: randomUUID(),
@@ -5246,7 +5296,7 @@ export class ChatService {
       content,
       createdAt: new Date().toISOString(),
       system: true,
-      boundary: { kind, ...(automatic ? { automatic: true } : {}) },
+      boundary: { kind, ...(automatic ? { automatic: true } : {}), ...carried },
     };
     const session = await this.deps.store.appendMessage(sessionId, marker);
     if (!session) return { ok: false, error: 'That conversation no longer exists.' };
@@ -12764,12 +12814,14 @@ export function describeSuggestionOutcome(suggestion: ChatSpawnSuggestion): stri
  */
 function frameBoundary(message: ChatMessage, text: string): string {
   if (message.boundary?.kind !== 'compact' || text.length === 0) return text;
+  const carried = frameUserMessages(message.boundary.userMessages);
   return [
     '[This conversation was compacted here. Everything before this point is no longer in your',
     'context; what follows is a summary of it, written for you. Treat it as the record of what',
     'has already happened, not as a new request, and carry on from where it leaves off.]',
     '',
     text,
+    ...(carried ? ['', carried] : []),
   ].join('\n');
 }
 

@@ -562,6 +562,7 @@ describe('CompletionSseErrorEventSchema', () => {
       'provider_rejected',
       'content_blocked',
       'output_budget_exhausted',
+      'usage_recording_unconfirmed',
     ]);
   });
 });

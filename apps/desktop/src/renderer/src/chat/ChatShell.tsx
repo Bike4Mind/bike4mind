@@ -109,7 +109,6 @@ import { SessionOverflowMenu } from './SessionOverflowMenu';
 import { useSessionCopy } from './useSessionCopy';
 import { PresenterPendingNotice } from './PresenterPendingNotice';
 import { OpenPaneButtons, PanesMenu, type PaneControl } from './PanesMenu';
-import { SessionArtifactsButton } from './SessionArtifactsButton';
 import { paneDocument, sessionArtifacts, type SessionArtifact } from './sessionArtifacts';
 import { StudioPane } from './studio/StudioPane';
 import { StudioProductions } from './studio/productions/StudioProductions';
@@ -1169,10 +1168,12 @@ export function ChatShell({
   // composer out of the way until Exit or Escape. Never settles: its own header is already minimal.
   const fillWindow = useFillWindow(orchestrating && activeId !== null && screen === 'conversation' && inSessionPlace);
 
-  // Focus lands on the header toggle, the way back in, rather than on a dock that just hid.
   const closeDock = useCallback(() => {
     setDockOpen(false);
-    dockToggle.current?.focus();
+    const opener =
+      dockToggle.current ??
+      threadHost.current?.parentElement?.querySelector<HTMLButtonElement>('button[data-conversation-toggle]:enabled');
+    opener?.focus();
   }, [setDockOpen]);
   const parentReport = useMemo(
     () => (conversation.session?.id === activeId ? latestQuestReport(conversation.messages) : undefined),
@@ -2289,11 +2290,11 @@ export function ChatShell({
       if (handledConversationClicks.current.has(event)) return;
       if (event.target instanceof Element && event.target.closest('[role="menu"], [role="listbox"], [role="dialog"]'))
         return;
-      closeDock();
+      setDockOpen(false);
     };
     window.addEventListener('click', onClick);
     return () => window.removeEventListener('click', onClick);
-  }, [sceneConversation, dockVisible, closeDock]);
+  }, [sceneConversation, dockVisible, setDockOpen]);
 
   return (
     <Box
@@ -2316,7 +2317,7 @@ export function ChatShell({
         // Fill window hides the dock and Exit brings it back as it was, so neither click closes it.
         if (event.target.closest('[data-fill-window-toggle]')) return;
         if (event.target.closest('[data-testid="chat-composer-input"]')) return;
-        closeDock();
+        setDockOpen(false);
       }}
     >
       <SpawnFailureToast />
@@ -2715,12 +2716,6 @@ export function ChatShell({
                       </IconButton>
                     </Tooltip>
                   )}
-                  {/* Inside the reading column, not out at the window edge: a popup opening from
-                  here cannot reach the pane, and one over the pane would be drawn behind the
-                  web page - see agentBrowser.ts. */}
-                  {capabilities.browser && (
-                    <SessionArtifactsButton artifacts={artifactsInSession} onOpen={openSessionArtifact} />
-                  )}
                   <OpenPaneButtons panes={paneControls} focusAfterClose={panesMenuButtonRef} />
                   <PanesMenu
                     buttonRef={panesMenuButtonRef}
@@ -2758,6 +2753,11 @@ export function ChatShell({
                   </Tooltip>
                   {persistedId && conversation.session?.id === persistedId && (
                     <SessionOverflowMenu
+                      artifactActions={
+                        capabilities.browser
+                          ? { artifacts: artifactsInSession, onOpen: openSessionArtifact }
+                          : undefined
+                      }
                       onCopy={kind =>
                         void sessionCopy.copy({ id: persistedId, model: conversation.session?.model ?? '' }, kind)
                       }

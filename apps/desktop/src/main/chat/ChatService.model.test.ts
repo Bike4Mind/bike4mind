@@ -15,7 +15,7 @@ import type { ModelLoadSettings, ModelSettings } from '@shared/modelSettings';
 import { ollamaControls } from './modelControls';
 import { forgetLocalContexts, OllamaLocal } from './OllamaLocal';
 import { ChatModels, type VideoModel } from '@bike4mind/common';
-import { COMPACT_MAX_TOKENS } from './compaction';
+import { COMPACT_MAX_TOKENS, LOCAL_COMPACT_MAX_TOKENS } from './compaction';
 import { SUGGESTION_INSTRUCTION, SUGGESTION_MAX_TOKENS, SUGGESTION_MODELS } from './nextPrompt';
 import { publicVideoModel } from './media/__fixtures__/videoModels';
 import type { MediaStore } from './media/MediaStore';
@@ -732,7 +732,7 @@ describe('generation', () => {
       expect(bodies.at(-1)?.options).toEqual({ num_ctx: expect.any(Number), num_predict: SUGGESTION_MAX_TOKENS });
 
       expect(await service.compactContext(id, '')).toMatchObject({ ok: true });
-      expect(bodies.at(-1)?.options).toEqual({ num_ctx: expect.any(Number), num_predict: COMPACT_MAX_TOKENS });
+      expect(bodies.at(-1)?.options).toEqual({ num_ctx: expect.any(Number), num_predict: LOCAL_COMPACT_MAX_TOKENS });
     });
   });
 });
@@ -1253,7 +1253,7 @@ describe('modelDefaults', () => {
       expect(await service.compactContext(id, '')).toMatchObject({ ok: true });
       expect(bodies.at(-1)?.options).toEqual({
         num_ctx: expect.any(Number),
-        num_predict: COMPACT_MAX_TOKENS,
+        num_predict: LOCAL_COMPACT_MAX_TOKENS,
         temperature: 0.6,
       });
     });

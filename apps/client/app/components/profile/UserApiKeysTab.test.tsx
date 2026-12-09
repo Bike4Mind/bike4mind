@@ -896,6 +896,22 @@ describe('UserApiKeysTab - MCP access level', () => {
     }
   });
 
+  it('leaves the credit-spending datalake:query off an MCP key until it is ticked', () => {
+    openModal();
+    fireEvent.click(mcpChip());
+    expect(screen.getByTestId('api-key-mcp-summary').textContent).toContain(
+      'Searching notebooks with a query spends credits.'
+    );
+    expect(submit().scopes).not.toContain(ApiKeyScope.DATALAKE_QUERY);
+    fireEvent.click(screen.getByTestId('api-key-created-continue-btn'));
+    h.createMutate.mockClear();
+    fireEvent.click(screen.getByTestId('api-keys-create-btn'));
+    fireEvent.click(mcpChip());
+    fireEvent.click(screen.getByTestId('api-key-mcp-datalake-query-checkbox').querySelector('input')!);
+    const sent = submit();
+    expect(sent.scopes).toEqual(expect.arrayContaining([ApiKeyScope.DATALAKE_QUERY, ApiKeyScope.DATALAKE_READ]));
+  });
+
   it('posts the AI scopes once their opt-in checkboxes are ticked', () => {
     openModal();
     fireEvent.click(mcpChip());

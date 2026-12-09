@@ -49,5 +49,6 @@ export async function envReadPrompt(tool: string, requested: unknown, context: T
     detail: `Read ${path}\n\nThis file usually holds secrets.`,
     key: `${tool}\x00${path}`,
     askInAuto: true,
+    effects: ['guarded'],
   };
 }
