@@ -1,7 +1,8 @@
 import { IUserDocument } from '@bike4mind/common';
 import { IResearchAgentRepository } from '@bike4mind/common';
 import { z } from 'zod';
-import { NotFoundError, secureParameters } from '@bike4mind/utils';
+import { NotFoundError } from '@bike4mind/common';
+import { secureParameters } from '@bike4mind/utils';
 
 const researchAgentUpdateSchema = z.object({
   id: z.string(),

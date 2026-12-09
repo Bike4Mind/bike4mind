@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, Mock, vi } from 'vitest';
 import { remove } from './remove';
 import { IUserDocument } from '@bike4mind/common';
-import { NotFoundError } from '@bike4mind/utils';
+import { NotFoundError } from '@bike4mind/common';
 import { mockResearchAgent } from '../__tests__/utils/testUtils';
 
 describe('researchAgentService - remove', () => {

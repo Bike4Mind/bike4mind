@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, Mock, vi } from 'vitest';
 import { get } from './get';
 import { IResearchTask, IResearchData } from '@bike4mind/common';
 import { IUserDocument } from '@bike4mind/common';
-import { NotFoundError } from '@bike4mind/utils';
+import { NotFoundError } from '@bike4mind/common';
 import { mockResearchTask } from '../__tests__/utils/testUtils';
 
 describe('researchTaskService - get', () => {

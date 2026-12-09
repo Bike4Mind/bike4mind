@@ -1,4 +1,5 @@
-import { NotFoundError, secureParameters, UnprocessableEntityError } from '@bike4mind/utils';
+import { NotFoundError } from '@bike4mind/common';
+import { secureParameters, UnprocessableEntityError } from '@bike4mind/utils';
 import {
   IResearchTaskRepository,
   ResearchTaskStatus,
