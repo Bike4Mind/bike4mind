@@ -38,6 +38,9 @@ vi.mock('@bike4mind/server-utils/analytics/featureOperations', () => ({
 const mockRegisterTurnsRoutes = vi.hoisted(() => vi.fn());
 vi.mock('./external/turnsRoute', () => ({ registerTurnsRoutes: mockRegisterTurnsRoutes }));
 
+// The warm-up steps import real database models; main() alone runs them (bootWarmupSteps.test.ts).
+vi.mock('./bootWarmupSteps', () => ({ chatCompletionWarmupSteps: () => [] }));
+
 // Scale-in protection is driven by the drain set's in-flight count (unit-tested in taskProtection.test.ts).
 const mockProtectionUpdate = vi.hoisted(() => vi.fn());
 vi.mock('./taskProtection', () => ({

@@ -16,6 +16,8 @@ import { registerEmbedRoutes } from './external/embedRoute';
 import { registerTurnsRoutes } from './external/turnsRoute';
 import { registerVoiceLlmProxyRoutes } from './external/voiceLlmProxyRoute';
 import { requireOriginVerify } from './originVerify';
+import { runBootWarmup } from './bootWarmup';
+import { chatCompletionWarmupSteps } from './bootWarmupSteps';
 import { ensureSecretsAtRest } from './secretsAtRestBoot';
 import { createTaskProtection } from './taskProtection';
 
@@ -220,6 +222,7 @@ async function main() {
     .then(() => {
       bootLogger.info('MongoDB connected at boot');
       checkModelCatalogWired(bootLogger);
+      void runBootWarmup({ steps: chatCompletionWarmupSteps(), logger: bootLogger });
     })
     .catch(err =>
       bootLogger.error('MongoDB connection failed at boot', {
