@@ -115,7 +115,19 @@ describe('probeStatusDomain', () => {
     });
   });
 
-  it.each(['status.product.test/path', 'user@status.product.test', ''])('rejects host %j', async host => {
+  it('probes an internationalised host by its punycode form', async () => {
+    const fetchMock = vi.fn(async () => new Response(null, { status: 404 }));
+    await probeStatusDomain('status.b\u00fccher.test', TARGET, { fetch: fetchMock });
+    expect(fetchMock).toHaveBeenCalledWith('https://status.xn--bcher-kva.test/', expect.anything());
+  });
+
+  it.each([
+    'status.product.test/path',
+    'user@status.product.test',
+    'status.product.test?x=1',
+    'status.product.test#x',
+    '',
+  ])('rejects host %j', async host => {
     await expect(probeStatusDomain(host, TARGET, { fetch: vi.fn() })).rejects.toThrow(TypeError);
   });
 });

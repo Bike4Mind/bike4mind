@@ -119,7 +119,7 @@ export async function probeStatusDomain(
   } catch {
     throw new TypeError(`invalid status domain host: ${JSON.stringify(host)}`);
   }
-  if (url.host !== host.toLowerCase() || url.pathname !== '/') {
+  if (url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
     throw new TypeError(`invalid status domain host: ${JSON.stringify(host)}`);
   }
   productStatusPageUrl(target);
