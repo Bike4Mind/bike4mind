@@ -232,12 +232,13 @@ export function coachSuggestions(input: CoachInput): LoopCoachSuggestion[] {
         )
         .sort((a, b) => tokenPrice(a)! - tokenPrice(b)!)[0];
       if (cheaper) {
+        const saving = Math.round((1 - (tokenPrice(cheaper) ?? currentPrice) / currentPrice) * 100);
         add({
           key: `cheaper_model:${stage}`,
           kind: 'model',
           stage,
           title: `Try a cheaper model for ${stage}`,
-          evidence: `${stage}: ${up} of ${up + down} rated up; ${cheaper.id} costs ~${Math.round((1 - tokenPrice(cheaper)! / currentPrice) * 100)}% less per token than ${current}`,
+          evidence: `${stage}: ${up} of ${up + down} rated up; ${cheaper.id} costs ~${saving}% less per token than ${current}`,
           patch: { stageConfig: withStage(loop, stage, entry => ({ ...entry, model: cheaper.id })) },
           trialable: true,
         });
