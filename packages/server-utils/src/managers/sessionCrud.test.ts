@@ -532,6 +532,22 @@ describe('sessionCrud', () => {
       expect(recordNotebookAddedToProjectActivity).toHaveBeenCalledWith('proj-1', 'user-1');
       await Promise.all(result.asyncPromises);
     });
+
+    it('logs no project add or activity for a temporary session, which createSession keeps out of the project', async () => {
+      createSessionService.mockResolvedValueOnce({ id: 'sess-new', name: 'New Notebook', retentionMode: 'temporary' });
+
+      await getOrCreateSession({
+        projectId: 'proj-1',
+        retentionMode: 'temporary',
+        user,
+        ability: allowAbility,
+        logger,
+      });
+
+      expect(projectGet).not.toHaveBeenCalled();
+      expect(logProjectSessionAddedEvent).not.toHaveBeenCalled();
+      expect(recordNotebookAddedToProjectActivity).not.toHaveBeenCalled();
+    });
   });
 
   describe('createSession', () => {

@@ -49,6 +49,7 @@ import { formatSessionTitle } from '@client/app/utils/sessionTitle';
 import { visibleReplyForExport } from '@bike4mind/server-utils/shared/replyUtils';
 import { getInsufficientCreditsMessage } from '@client/app/utils/error';
 import { useSendToDataLakeStore } from '@client/app/stores/useSendToDataLakeStore';
+import { useTemporaryChat } from '@client/app/stores/useTemporaryChat';
 
 export function useDeleteAllSessions(options: { onSuccess?: () => void } = {}) {
   const queryClient = useQueryClient();
@@ -839,18 +840,22 @@ export const useCreateNewSession = (callbacks?: {
     mutationFn: async () => {
       const newSessionName: string = `New ${t('llm.session')}`;
       const projectIdParam = projectId as string;
+      // Roll dice and attach-file on /new create the session here, so they honor the switch too.
+      const retentionMode = useTemporaryChat.getState().enabled ? 'temporary' : undefined;
       const newSession = await generateNewSession(
         newSessionName,
         workBenchFiles.map(file => file.id),
         workBenchAgents.map(agent => agent.id),
         projectIdParam,
         model,
-        useUser.getState().currentUser?.organizationId ?? undefined
+        useUser.getState().currentUser?.organizationId ?? undefined,
+        { retentionMode }
       );
 
       return newSession;
     },
     onSuccess: session => {
+      useTemporaryChat.getState().reset();
       updateSessionsQueryData(queryClient, 'write', session);
       if (projectId) {
         queryClient.invalidateQueries({ queryKey: ['sessions', 'projects', projectId] });

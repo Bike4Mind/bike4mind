@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import { useTemporaryChat } from '@client/app/stores/useTemporaryChat';
+import useDataLakeMode from '@client/app/hooks/useDataLakeMode';
 import TemporaryChatSwitch from './TemporaryChatSwitch';
 
 let mockLocation: { pathname: string; search: Record<string, unknown> } = { pathname: '/new', search: {} };
@@ -21,6 +22,7 @@ describe('TemporaryChatSwitch', () => {
   beforeEach(() => {
     mockLocation = { pathname: '/new', search: {} };
     useTemporaryChat.setState({ enabled: false, restored: false });
+    useDataLakeMode.setState({ enabled: false });
   });
 
   it('turns the temporary choice on from /new', () => {
@@ -37,6 +39,14 @@ describe('TemporaryChatSwitch', () => {
     mockLocation = { pathname: '/new', search: { projectId: 'p1' } };
     renderSwitch();
     expect(screen.queryByTestId('temporary-chat-switch')).toBeNull();
+  });
+
+  it('hides and resets when Data Lake mode turns on, since that send creates an ordinary notebook', () => {
+    renderSwitch();
+    act(() => useTemporaryChat.getState().setEnabled(true));
+    act(() => useDataLakeMode.setState({ enabled: true }));
+    expect(screen.queryByTestId('temporary-chat-switch')).toBeNull();
+    expect(useTemporaryChat.getState().enabled).toBe(false);
   });
 
   it('resets when the user leaves /new', () => {

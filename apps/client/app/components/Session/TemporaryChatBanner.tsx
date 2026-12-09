@@ -6,7 +6,7 @@ import { TEMPORARY_SESSION_RETENTION_DAYS } from '@bike4mind/common';
 export const TEMPORARY_CHAT_COPY = {
   title: 'Temporary chat',
   kept: 'Works normally while open and uses credits as usual.',
-  notKept: 'Not in your notebook list or search, not shared, exported or used for memory.',
+  notKept: 'Not in your notebook list or search, and cannot be shared, exported to a file or used for memory.',
   deletion: `Deleted ${TEMPORARY_SESSION_RETENTION_DAYS} days after it was started.`,
 } as const;
 

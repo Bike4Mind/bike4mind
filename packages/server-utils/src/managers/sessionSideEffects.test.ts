@@ -124,6 +124,14 @@ describe('sessionSideEffects', () => {
       );
     });
 
+    it('leaves out the name of a temporary session, which outlives the chat in the analytics log', async () => {
+      await logSessionCreatedEvent(
+        'user-1',
+        mockSession({ id: 's1', name: 'my first prompt', retentionMode: 'temporary' })
+      );
+      expect(logEvent.mock.calls[0][0].metadata.sessionName).toBe('');
+    });
+
     it('defaults knowledgeIds and agentIds to empty arrays when absent', async () => {
       await logSessionCreatedEvent('user-1', mockSession({ id: 's1', name: 'NB' }));
       expect(logEvent.mock.calls[0][0].metadata).toMatchObject({ knowledgeIds: [], agentIds: [] });

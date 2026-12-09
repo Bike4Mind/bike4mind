@@ -251,7 +251,8 @@ const SessionSidenavItem: FC<{
 
   const canShare = useMemo(() => userCanShareDoc(currentUser, session), [currentUser, session]);
   const canUpdate = useMemo(() => userCanUpdateDoc(currentUser, session), [currentUser, session]);
-  // A temporary chat cannot leave itself: the server refuses share, export, clone, move and project.
+  // The server refuses share, file export, clone, move and project for a temporary chat; Copy as
+  // Markdown stays, since it only copies what is already on screen.
   const isTemporary = isTemporarySession(session);
   const canDelete = useMemo(() => userCanDeleteDoc(currentUser, session), [currentUser, session]);
 

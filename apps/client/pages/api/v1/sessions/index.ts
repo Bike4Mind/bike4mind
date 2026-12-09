@@ -34,6 +34,7 @@ import {
   getWorkspaceSurface,
   ADMIN_ASSISTANT_SURFACE,
   isAdminAssistantGateOpen,
+  isTemporarySession,
 } from '@bike4mind/common';
 import { surfaceAccessForRequest } from '@server/entitlements/surfaceAccess';
 import * as projectService from '@bike4mind/services/projectService';
@@ -254,7 +255,8 @@ export const createSessionRouter = nextRouteForContract(createSessionContract).p
         type: SessionEvents.CREATE_SESSION,
         metadata: {
           sessionId: newSession.id,
-          sessionName: newSession.name,
+          // A temporary chat's name is its first prompt; the analytics log outlives the chat's deletion.
+          sessionName: isTemporarySession(newSession) ? '' : newSession.name,
           knowledgeIds: newSession.knowledgeIds ?? [],
           agentIds: newSession.agentIds ?? [],
         },
@@ -263,10 +265,12 @@ export const createSessionRouter = nextRouteForContract(createSessionContract).p
     )
   );
 
-  if (projectId) {
+  // createSession never attaches a temporary session to the requested project.
+  const createdProjectId = isTemporarySession(newSession) ? undefined : projectId;
+  if (createdProjectId) {
     const project = await projectService.get(
       userId,
-      { id: projectId },
+      { id: createdProjectId },
       {
         db: {
           projects: projectRepository,
@@ -281,7 +285,7 @@ export const createSessionRouter = nextRouteForContract(createSessionContract).p
           userId,
           type: ProjectEvents.ADD_SESSION,
           metadata: {
-            projectId,
+            projectId: createdProjectId,
             projectName: project.name,
             contentId: newSession.id,
             contentType: 'session',
@@ -294,7 +298,7 @@ export const createSessionRouter = nextRouteForContract(createSessionContract).p
     asyncPromises.push(
       activityRepository.createActivity(
         ActivityType.NOTEBOOK_ADDED_TO_PROJECT,
-        { type: 'Project', id: projectId },
+        { type: 'Project', id: createdProjectId },
         { type: 'User', id: userId }
       )
     );

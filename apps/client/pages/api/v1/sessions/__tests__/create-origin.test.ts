@@ -64,6 +64,7 @@ vi.mock('@bike4mind/services/dataLakeService/authorizeLakeManage', async orig =>
 }));
 vi.mock('@bike4mind/services/projectService', () => ({ get: vi.fn() }));
 
+import { get as projectGet } from '@bike4mind/services/projectService';
 import handler from '../index';
 
 const makeRes = () => {
@@ -100,5 +101,26 @@ describe('POST /api/v1/sessions - origin stamping', () => {
   it('never takes the origin from the body', async () => {
     await run(post({ name: 'N', origin: { channel: 'slack' } }, { apiKeyInfo: { keyId: 'key-1', scopes: [] } }));
     expect(optionsOf()?.origin).toEqual({ channel: 'api', apiKeyId: 'key-1' });
+  });
+});
+
+describe('POST /api/v1/sessions - temporary session side effects', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    h.findByIdAndUpdate.mockResolvedValue(undefined);
+  });
+
+  it('logs no project add and no session name for a temporary session asked into a project', async () => {
+    h.createSession.mockResolvedValue({
+      id: 's1',
+      name: 'my first prompt',
+      retentionMode: 'temporary',
+      knowledgeIds: [],
+      agentIds: [],
+    });
+    await run(post({ name: 'my first prompt', projectId: 'a'.repeat(24), retentionMode: 'temporary' }));
+    expect(projectGet).not.toHaveBeenCalled();
+    expect(h.logEvent).toHaveBeenCalledTimes(1);
+    expect(h.logEvent.mock.calls[0][0].metadata.sessionName).toBe('');
   });
 });
