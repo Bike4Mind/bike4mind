@@ -1,12 +1,12 @@
 /**
  * The `loop_ticket_*` tools a loop run uses to read and file tickets (loop-linked WorkItems) in its own
- * loop, and to hand them to the same user's loops in its loop's `handoffTargets` (`@server/utils/loopHandoff`). Built per execution, closing over the run's owner and loop, and
+ * loop, and to hand them to the same user's loops in its loop's `handoffTargets` (`@bike4mind/server-utils/utils/loopHandoff`). Built per execution, closing over the run's owner and loop, and
  * never added to `b4mTools`, so nothing outside a loop run can be offered them.
  *
  * Like Lattice (`agentExecutor.latticeTools.ts`) the names are appended after profile resolution and the
  * definitions merged into `externalTools`, so an exclusive orchestration profile cannot drop them. The gate
  * (`execution.loopId` + `EnableLoops`) is re-read on every invocation, so a continuation keeps them.
- * Headless loop runs pre-approve them in `startAgentExecution`. Stage rule: `@server/utils/loopTickets`.
+ * Headless loop runs pre-approve them in `startAgentExecution`. Stage rule: `@bike4mind/server-utils/utils/loopTickets`.
  */
 import {
   desktopStagesOf,

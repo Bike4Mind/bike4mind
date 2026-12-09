@@ -1,5 +1,5 @@
 /**
- * Pure validators for loop fields, shared by the `/api/loops` routes (apps/client/server/utils/loopValidation.ts)
+ * Pure validators for loop fields, shared by the `/api/loops` routes (packages/server-utils/src/utils/loopValidation.ts)
  * and Desktop loops. Kept in sync with LoopModel's constraints - see packages/database/src/models/ai/LoopModel.ts.
  */
 

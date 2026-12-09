@@ -327,7 +327,7 @@ export class LoopRepository extends BaseRepository<ILoop> implements ILoopReposi
 
   /**
    * Pauses every live loop of a user; conditional on `live`, so an owner pause is never overwritten. A loop
-   * with a run in flight is left live (its fold would rewrite the pause); admission pauses it on its next claim.
+   * with a run in flight is left live; admission pauses it on its next claim.
    */
   async pauseAllLiveForUser(
     userId: string,
@@ -544,7 +544,7 @@ export const LoopSchema = new Schema<ILoop, ILoopModel>(
     },
     tools: { type: [String], default: [] },
     stages: { type: [String], default: () => [...DEFAULT_LOOP_STAGES] },
-    // Kept in sync with validateLoopStageConfig (apps/client/server/utils/loopValidation.ts).
+    // Kept in sync with validateLoopStageConfig (packages/server-utils/src/utils/loopValidation.ts).
     stageConfig: {
       type: [
         new Schema(
@@ -568,12 +568,12 @@ export const LoopSchema = new Schema<ILoop, ILoopModel>(
       ],
       default: undefined,
     },
-    // Kept in sync with validateLoopBudget (apps/client/server/utils/loopValidation.ts).
+    // Kept in sync with validateLoopBudget (packages/server-utils/src/utils/loopValidation.ts).
     budgetCreditsPerDay: {
       type: Number,
       validate: { validator: (value: number) => value > 0, message: 'budgetCreditsPerDay must be positive' },
     },
-    // Kept in sync with validateLoopPriorityPolicy (apps/client/server/utils/loopValidation.ts).
+    // Kept in sync with validateLoopPriorityPolicy (packages/server-utils/src/utils/loopValidation.ts).
     serviceLevelHours: {
       type: new Schema(
         {
@@ -605,7 +605,7 @@ export const LoopSchema = new Schema<ILoop, ILoopModel>(
     nextRunAt: { type: Date },
     lastExecutionId: { type: String },
     activeExecutionIds: { type: [String], default: undefined },
-    // Kept in sync with validateLoopMaxConcurrent (apps/client/server/utils/loopValidation.ts).
+    // Kept in sync with validateLoopMaxConcurrent (packages/server-utils/src/utils/loopValidation.ts).
     maxConcurrent: {
       type: Number,
       min: 1,

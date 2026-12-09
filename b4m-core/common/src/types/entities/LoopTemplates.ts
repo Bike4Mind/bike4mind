@@ -18,7 +18,7 @@ export interface ILoopTemplate extends Pick<
 // Instructions never say "move the ticket to <next stage>": a completed run already advances its ticket
 // (`advancePatch` in loops/tickets.ts). A run moves its ticket only to send it somewhere else.
 // No template sets a daily budget: admission needs the budget left to cover one run priced at a full reply on the
-// owner's model (`loopAdmission` in apps/client/server/utils/loopBudget.ts), which no single default fits.
+// owner's model (`loopAdmission` in packages/server-utils/src/utils/loopBudget.ts), which no single default fits.
 const BUDGET_NOTE =
   'Set a daily budget before you set it live. If it is too small for one run on your model, the loop pauses and ' +
   'says how much it needs.';

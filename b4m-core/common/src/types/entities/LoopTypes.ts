@@ -45,7 +45,7 @@ export const LOOPS_PER_USER_MAX = 100;
 
 /**
  * Stored on the woken loop: when a ticket of `fromLoopId` reaches `stage`, a linked copy is filed into this loop
- * in `toStage` (default its first stage). See `fireStageTriggers` (apps/client/server/utils/loopHandoff.ts).
+ * in `toStage` (default its first stage). See `fireStageTriggers` (packages/server-utils/src/utils/loopHandoff.ts).
  */
 export interface ILoopTrigger {
   fromLoopId: string;
@@ -527,6 +527,7 @@ export type ILoopWithUsage = ILoop & { creditsUsed: number; creditsToday: number
 
 export interface ILoopRepository extends IBaseRepository<ILoop> {
   listForUser(userId: string): Promise<ILoop[]>;
+  countForUser(userId: string): Promise<number>;
   findByIdAndUserId(id: string, userId: string): Promise<ILoop | null>;
   /**
    * Scoped update - a `null` in `patch` unsets the field. With `expectedStatus` it only applies while

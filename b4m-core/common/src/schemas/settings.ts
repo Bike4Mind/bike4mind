@@ -8785,7 +8785,7 @@ export const settingsMap = {
     order: 14,
     dependsOn: 'EnableLoops',
   }),
-  // Clamped again at read time by loopLaneLimits (apps/client/server/utils/loopBudget.ts).
+  // Clamped again at read time by loopLaneLimits (packages/server-utils/src/utils/loopBudget.ts).
   LoopsMaxActiveRuns: makeNumberSetting({
     key: 'LoopsMaxActiveRuns',
     name: 'Loops: Cloud Runs at Once (Server-wide)',
@@ -8806,7 +8806,7 @@ export const settingsMap = {
     name: 'Loops: Cloud Runs at Once per User',
     defaultValue: 2,
     min: 1,
-    // MAX_CONCURRENT_EXECUTIONS_PER_USER - 1 (apps/client/server/utils/executionLimits.ts), so a chat slot stays free; keep in sync.
+    // MAX_CONCURRENT_EXECUTIONS_PER_USER - 1 (packages/server-utils/src/utils/executionLimits.ts), so a chat slot stays free; keep in sync.
     max: 2,
     int: true,
     description:

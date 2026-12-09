@@ -45,7 +45,7 @@ import LoopTicketRating from './LoopTicketRating';
 
 const TITLE_MAX = 300;
 const DESCRIPTION_MAX = 10_000;
-/** Mirrors HANDOFF_NOTE_MAX (apps/client/server/utils/loopHandoff.ts). */
+/** Mirrors HANDOFF_NOTE_MAX (packages/server-utils/src/utils/loopHandoff.ts). */
 const HANDOFF_NOTE_MAX = 1000;
 
 const STATUS_COLOR: Record<WorkItemStatus, ColorPaletteProp> = {

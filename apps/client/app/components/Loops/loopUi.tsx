@@ -36,7 +36,7 @@ const STATUS_LABEL: Record<LoopStatus, string> = {
   error: 'Error',
 };
 
-/** Client mirror of the PATCH transitions in apps/client/server/utils/loopValidation.ts (nextStatusPatch). */
+/** Client mirror of the PATCH transitions in packages/server-utils/src/utils/loopValidation.ts (nextStatusPatch). */
 export const canSetLive = (status: LoopStatus) => status !== 'live';
 // Pausing a scheduler pause (`autoResume`) turns it into an owner pause.
 export const canPause = (loop: Pick<ILoop, 'status' | 'autoResume'>) =>

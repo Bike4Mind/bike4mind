@@ -402,7 +402,7 @@ export interface IAgentExecution {
   /** Tickets a loop run has created with the loop ticket tools, across its executor continuations. */
   loopTicketCreates?: number;
   /**
-   * Set on a loop run a desktop runner works (apps/client/server/utils/loopRunner.ts). No executor runs it:
+   * Set on a loop run a desktop runner works (packages/server-utils/src/utils/loopRunner.ts). No executor runs it:
    * the runner posts its progress and outcome, and its lease (`runnerLeaseUntil`) keeps it alive.
    */
   runner?: 'desktop';

@@ -4,7 +4,7 @@ import { pacedAllowance, pacedReadyAt, runCreditCap, type LoopAdmission } from '
 /**
  * Admission before a Desktop loop run, in the server's order: the loop's daily budget and the all-loops budget each
  * have one iteration left, then their paced allowances cover one. Must stay in sync with loopAdmission
- * (apps/client/server/utils/loopBudget.ts). Account credits are not checked here: the completion route's refusal
+ * (packages/server-utils/src/utils/loopBudget.ts). Account credits are not checked here: the completion route's refusal
  * (session.ts CREDIT_STOP) caps the loop instead. Spend is the local runs' credits; `price` is one iteration.
  */
 export function localAdmission(

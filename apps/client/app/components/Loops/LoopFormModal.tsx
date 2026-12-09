@@ -56,7 +56,7 @@ import {
   type LoopFormPayload,
 } from '@client/app/hooks/data/loops';
 
-// Limits mirror apps/client/server/utils/loopValidation.ts; keep in sync.
+// Limits mirror packages/server-utils/src/utils/loopValidation.ts; keep in sync.
 const NAME_MAX = 120;
 const GOAL_MAX = 8000;
 const TOOLS_MAX = 50;
@@ -68,7 +68,7 @@ const STAGE_INSTRUCTIONS_MAX = 4000;
 const STAGE_SKILLS_MAX = 10;
 const INTERVAL_MIN = 5;
 const INTERVAL_MAX = 10_080;
-// Mirrors validateLoopStages (apps/client/server/utils/loopValidation.ts): the last stage means closed.
+// Mirrors validateLoopStages (packages/server-utils/src/utils/loopValidation.ts): the last stage means closed.
 const STAGES_MIN = 2;
 
 const UNIT_MINUTES = { minutes: 1, hours: 60, days: 1440 } as const;
@@ -149,7 +149,7 @@ export type LoopFormErrors = Partial<
 
 /**
  * The hint under Runs at once: cloud only, and the lower of the admin lane limits when the value is above one
- * (`loopLaneLimits`, apps/client/server/utils/loopBudget.ts).
+ * (`loopLaneLimits`, packages/server-utils/src/utils/loopBudget.ts).
  */
 export function maxConcurrentHint(value: number, limits?: ILoopsBudget['laneLimits']): string {
   const parts = ["Cloud runs at once; Desktop runs use your machine's own lanes."];
@@ -182,7 +182,7 @@ export function validateLoopForm(
     errors.interval = `Interval must be from ${INTERVAL_MIN} minutes to 7 days`;
   }
 
-  // Mirrors validateLoopMaxConcurrent (apps/client/server/utils/loopValidation.ts).
+  // Mirrors validateLoopMaxConcurrent (packages/server-utils/src/utils/loopValidation.ts).
   const maxConcurrent = Number(values.maxConcurrent);
   if (!Number.isInteger(maxConcurrent) || maxConcurrent < 1 || maxConcurrent > LOOP_MAX_CONCURRENT) {
     errors.maxConcurrent = `Runs at once must be a whole number from 1 to ${LOOP_MAX_CONCURRENT}`;
@@ -193,7 +193,7 @@ export function validateLoopForm(
   if (values.handoffTargets.length > HANDOFF_TARGETS_MAX) {
     errors.handoffTargets = `Pick ${HANDOFF_TARGETS_MAX} loops or fewer`;
   }
-  // Mirrors validateLoopTriggers (apps/client/server/utils/loopValidation.ts).
+  // Mirrors validateLoopTriggers (packages/server-utils/src/utils/loopValidation.ts).
   if (values.triggers.length > LOOP_TRIGGERS_MAX) errors.triggers = `Add ${LOOP_TRIGGERS_MAX} triggers or fewer`;
   else if (values.triggers.some(trigger => !trigger.fromLoopId || !trigger.stage)) {
     errors.triggers = 'Pick a loop and a stage for each trigger';
@@ -210,13 +210,13 @@ export function validateLoopForm(
     errors.stages = 'Stage names must be unique';
   }
 
-  // Mirrors validateLoopBudget (apps/client/server/utils/loopValidation.ts).
+  // Mirrors validateLoopBudget (packages/server-utils/src/utils/loopValidation.ts).
   const budget = Number(values.budget);
   if (values.budget.trim() && !(Number.isFinite(budget) && budget > 0)) {
     errors.budget = 'Budget must be a positive number of credits';
   }
 
-  // Mirrors validateLoopPriorityPolicy (apps/client/server/utils/loopValidation.ts).
+  // Mirrors validateLoopPriorityPolicy (packages/server-utils/src/utils/loopValidation.ts).
   const sla = { p0: values.slaP0.trim(), p1: values.slaP1.trim() };
   const serviceLevelHours = Object.fromEntries(
     Object.entries(sla)
@@ -231,7 +231,7 @@ export function validateLoopForm(
     errors.p2Cap = `Must be a whole number from 0 to ${LOOP_P2_RUNS_PER_DAY_MAX}`;
   }
 
-  // Mirrors validateLoopStageConfig (apps/client/server/utils/loopValidation.ts): blank fields are unset,
+  // Mirrors validateLoopStageConfig (packages/server-utils/src/utils/loopValidation.ts): blank fields are unset,
   // and the last stage has no settings.
   const stageConfig: ILoopStageConfig[] = [];
   for (const stage of stages.slice(0, -1)) {

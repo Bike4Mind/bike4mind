@@ -495,7 +495,7 @@ const OWNER_ONLY_ACTIONS = new Set(['permission_request']);
  * With `viewerExecutionId`, every frame is also sent to that execution's
  * `viewerConnectionIds` (the WS `subscribe` command in `apps/client/server/websocket/agentExecute.ts`),
  * even on a headless run. Viewers never change `connectionId` or `hasApprover`.
- * A desktop loop run's frames reach viewers through relayToViewers (apps/client/server/utils/relayToViewers.ts)
+ * A desktop loop run's frames reach viewers through relayToViewers (packages/server-utils/src/utils/relayToViewers.ts)
  * instead: keep the frame shapes in sync.
  */
 export function createWsSender(connectionId: string, logger: Logger, viewerExecutionId?: string) {

@@ -114,7 +114,7 @@ export interface ILoopTicketsResponse {
 /**
  * Every loops query shares the `['loops']` prefix. `['loops', id]` covers one loop's detail, tickets and events;
  * the list is `all` matched `exact`. The server pushes `invalidate_query ['loops', id]` when a run changes a loop
- * (apps/client/server/utils/loopDispatch.ts `pushLoopChanged`), so keep these shapes in sync with it.
+ * (packages/server-utils/src/utils/loopDispatch.ts `pushLoopChanged`), so keep these shapes in sync with it.
  */
 export const loopKeys = {
   all: ['loops'] as const,

@@ -37,7 +37,7 @@ export type WorkItemPrioritySetter = (typeof WORK_ITEM_PRIORITY_SETTERS)[number]
 export const WORK_ITEM_BLOCKERS = ['dependencies'] as const;
 export type WorkItemBlocker = (typeof WORK_ITEM_BLOCKERS)[number];
 
-/** One move of a ticket between loops (`handoffTicket`, apps/client/server/utils/loopHandoff.ts). Names are copied. */
+/** One move of a ticket between loops (`handoffTicket`, packages/server-utils/src/utils/loopHandoff.ts). Names are copied. */
 export interface IWorkItemHandoff {
   fromLoopId: string;
   fromLoopName: string;
@@ -120,7 +120,7 @@ export interface IWorkItem {
    * it. Display-only callers rank a missing one as DEFAULT_WORK_ITEM_PRIORITY.
    */
   priority?: WorkItemPriority;
-  /** Set with every `priority` write (`priorityPatch` in apps/client/server/utils/loopTickets.ts); starts the service-level clock. */
+  /** Set with every `priority` write (`priorityPatch` in packages/server-utils/src/utils/loopTickets.ts); starts the service-level clock. */
   prioritySetAt?: Date;
   prioritySetBy?: WorkItemPrioritySetter;
   /** Split into child tickets (its `dependencies`); parked on them and closed by the scheduler once they all close. */

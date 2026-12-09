@@ -283,7 +283,7 @@ export const reservationOutputTokens = (requestedMaxTokens: number, reasonsWithi
  * Credits the next iteration can cost: a request as large as the last one the run sent, priced
  * uncached, plus a reservation-sized reply. The executor checks the payer's live balance against
  * it before every iteration (and at admission), so a run stops before an iteration it cannot pay
- * for instead of settling the balance below zero. Loop admission (apps/client/server/utils/loopBudget.ts)
+ * for instead of settling the balance below zero. Loop admission (packages/server-utils/src/utils/loopBudget.ts)
  * prices a loop's first iteration with it too.
  */
 export function nextIterationCredits(modelInfo: ModelInfo, inputTokens: number): number {
