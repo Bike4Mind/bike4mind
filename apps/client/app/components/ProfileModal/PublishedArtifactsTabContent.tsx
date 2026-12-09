@@ -805,10 +805,16 @@ export default function PublishedArtifactsTabContent() {
               : 'This page is empty - returning you to the last page that has results.'}
           </Typography>
         ) : (
-          <Typography level="body-sm" textColor="text.secondary" data-testid="published-artifacts-empty">
-            You haven&apos;t published anything yet. Share an artifact or run the publish-to-bike4mind skill to get
-            started.
-          </Typography>
+          <Box data-testid="published-artifacts-empty" sx={{ py: 2, maxWidth: 560, color: 'text.secondary' }}>
+            <Typography level="title-md" sx={{ mb: 1 }}>
+              No Live Artifacts yet
+            </Typography>
+            <Typography level="body-sm" textColor="inherit">
+              A Live Artifact is an artifact you publish to its own link, so other people can open it without a
+              notebook. Click Share on an artifact in a notebook, or run the publish-to-bike4mind skill from the CLI.
+              Everything you publish shows up here to manage.
+            </Typography>
+          </Box>
         )
       ) : view === 'grid' ? (
         <Box
