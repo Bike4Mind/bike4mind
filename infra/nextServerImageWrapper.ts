@@ -1,5 +1,14 @@
 import { createHash } from 'node:crypto';
-import { copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import {
+  copyFileSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+} from 'node:fs';
 import path from 'node:path';
 
 // The image runs this file instead of SST's server-index.mjs, which SST only writes into its zip.
@@ -74,9 +83,11 @@ export function handlerFileExtension(bundleDir: string, handler: string): string
 }
 
 /**
- * Copies `sourceDir` into an empty `targetDir` the way SST zips a function bundle (platform function.ts): a
- * symlinked file is copied as its target's content, a symlinked directory is left out. Returns a sha256 over
- * every copied path and its bytes, so an unchanged bundle maps to the same image tag.
+ * Copies `sourceDir` into an empty `targetDir` the way SST zips a function bundle (platform function.ts:
+ * archiver lstat()s each glob match and stores a symlink as a link entry). So every symlink is recreated as
+ * the same link, dangling ones included: Next's hashed externals under .next/node_modules can point outside
+ * the bundle. Returns a sha256 over every copied path and its bytes or link target, so an unchanged bundle
+ * maps to the same image tag.
  */
 export function copyBundleForImage(sourceDir: string, targetDir: string): string {
   rmSync(targetDir, { recursive: true, force: true });
@@ -89,12 +100,14 @@ export function copyBundleForImage(sourceDir: string, targetDir: string): string
     for (const entry of entries) {
       const relativePath = path.join(relativeDir, entry.name);
       const sourcePath = path.join(sourceDir, relativePath);
-      const isDirectory = entry.isDirectory();
-      const isFile = entry.isFile() || (entry.isSymbolicLink() && statSync(sourcePath).isFile());
-      if (isDirectory) {
+      if (entry.isSymbolicLink()) {
+        const linkTarget = readlinkSync(sourcePath);
+        symlinkSync(linkTarget, path.join(targetDir, relativePath));
+        hash.update(relativePath).update('\0->').update(linkTarget).update('\0');
+      } else if (entry.isDirectory()) {
         mkdirSync(path.join(targetDir, relativePath), { recursive: true });
         copyDirectory(relativePath);
-      } else if (isFile) {
+      } else if (entry.isFile()) {
         copyFileSync(sourcePath, path.join(targetDir, relativePath));
         hash.update(relativePath).update('\0').update(readFileSync(sourcePath)).update('\0');
       }

@@ -1,5 +1,15 @@
 /** @vitest-environment node */
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -43,15 +53,24 @@ describe('copyBundleForImage', () => {
     writeFileSync(path.join(outside, 'linked.js'), 'linked content');
     symlinkSync(path.join(outside, 'linked.js'), path.join(source, 'linked.js'));
     symlinkSync(outside, path.join(source, 'linked-dir'));
-    return { root, source };
+    symlinkSync('../missing-package', path.join(source, 'node_modules/dangling'));
+    return { root, source, outside };
   }
 
-  it('copies files, resolves symlinked files and leaves symlinked directories out, as SST zips them', () => {
-    const { root, source } = bundle();
+  it('copies files and recreates every symlink as the same link, dangling ones included, as SST zips them', () => {
+    const { root, source, outside } = bundle();
     const target = path.join(root, 'image');
     copyBundleForImage(source, target);
-    expect(listFiles(target).sort()).toEqual(['index.mjs', 'linked.js', path.join('node_modules', 'pkg', 'index.js')]);
-    expect(readFileSync(path.join(target, 'linked.js'), 'utf8')).toBe('linked content');
+    expect(listFiles(target).sort()).toEqual(
+      ['index.mjs', 'linked-dir', 'linked.js', 'node_modules/dangling', 'node_modules/pkg/index.js'].map(file =>
+        path.join(...file.split('/'))
+      )
+    );
+    for (const link of ['linked.js', 'linked-dir', 'node_modules/dangling']) {
+      expect(lstatSync(path.join(target, link)).isSymbolicLink(), link).toBe(true);
+      expect(readlinkSync(path.join(target, link))).toBe(readlinkSync(path.join(source, link)));
+    }
+    expect(readlinkSync(path.join(target, 'linked-dir'))).toBe(outside);
   });
 
   it('hashes the same bundle to the same value and a changed file to a different one', () => {
