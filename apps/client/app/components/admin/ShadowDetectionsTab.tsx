@@ -1413,9 +1413,10 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
         {verdict === 'confirmed_abuse' &&
           briefAction &&
           briefCascade.length > 0 &&
+          !applyCascade &&
           forRow(applyCascadeChoice) === null && (
             <Typography level="body-xs" sx={muted} data-testid="shadow-detection-brief-cascade-note">
-              {`The case brief action still grades the ${countOf(briefCascade.length, 'detection')} of the members it suspends; tick and untick the box above to leave them out.`}
+              {`The case brief action still grades the ${countOf(briefCascade.length, 'detection')} of the members it acts on; tick and untick the box above to leave them out.`}
             </Typography>
           )}
         {!brief && <AbuseNextStep userIds={row.userIds} />}
