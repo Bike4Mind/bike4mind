@@ -150,6 +150,20 @@ describe('DataLakeWizardModal - topic source', () => {
     expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
   });
 
+  it('lets Escape close the open Source select without closing the wizard or losing the query', () => {
+    renderModal();
+    fireEvent.click(screen.getByTestId('topic-template-card-aiLabReleases'));
+    fireEvent.change(screen.getByTestId('topic-query-input'), { target: { value: 'Edited query' } });
+    const source = screen.getByTestId('topic-source-type-select');
+    fireEvent.click(source);
+    expect(source).toHaveAttribute('aria-expanded', 'true');
+
+    fireEvent.keyDown(source, { key: 'Escape' });
+
+    expect(useDataLakeWizardStore.getState().isOpen).toBe(true);
+    expect(screen.getByTestId('topic-query-input')).toHaveValue('Edited query');
+  });
+
   describe('close, back and the create gate', () => {
     const toConfig = () => {
       renderModal();
@@ -195,6 +209,18 @@ describe('DataLakeWizardModal - topic source', () => {
       fireEvent.keyDown(screen.getByTestId('data-lake-wizard-modal'), { key: 'Escape' });
       expect(confirmSpy).not.toHaveBeenCalled();
       expect(useDataLakeWizardStore.getState().isOpen).toBe(false);
+    });
+
+    it('lets Escape close an open select on the config step without closing the wizard', () => {
+      toConfig();
+      const cadence = screen.getByTestId('topic-cadence-select');
+      fireEvent.click(cadence);
+      expect(cadence).toHaveAttribute('aria-expanded', 'true');
+
+      fireEvent.keyDown(cadence, { key: 'Escape' });
+
+      expect(useDataLakeWizardStore.getState().isOpen).toBe(true);
+      expect(screen.getByTestId('wizard-topic-config-step')).toBeInTheDocument();
     });
 
     it('hides Back while the create is running', () => {
