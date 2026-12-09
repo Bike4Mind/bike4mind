@@ -1619,6 +1619,7 @@ describe('DataLakeExplorer phone layout', () => {
   const body = () => document.querySelector('.datalake-explorer-body');
   const showTree = () => screen.queryByTestId('datalake-mobile-show-tree-btn');
   const showChat = () => screen.queryByTestId('datalake-mobile-show-chat-btn');
+  const sidePadding = (el: Element, side: 'paddingLeft' | 'paddingRight') => parseFloat(getComputedStyle(el)[side]);
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -1708,6 +1709,30 @@ describe('DataLakeExplorer phone layout', () => {
     expect(body()).toHaveAttribute('data-mobile-pane', 'chat');
   });
 
+  // jsdom has no layout, so the 375px phone geometry is worked from the body's computed padding:
+  // the phone composer is 100vw wide (SessionBottom), so it starts at the left padding and its
+  // right edge must not pass the body's inner right edge, where overflow:hidden clips it.
+  it('runs the chat pane edge to edge so the 375px composer is not shifted 12px right or clipped', () => {
+    const viewport = 375;
+    renderExplorer();
+    const composerLeft = sidePadding(body()!, 'paddingLeft');
+    const visibleRight = viewport - sidePadding(body()!, 'paddingRight');
+    expect(composerLeft).toBe(0);
+    expect(composerLeft + viewport).toBeLessThanOrEqual(visibleRight);
+    expect(getComputedStyle(body()!).transition).toBe('none');
+    // The switch keeps its place above the chat.
+    expect(sidePadding(showTree()!.parentElement!, 'paddingLeft')).toBe(12);
+    expect(sidePadding(showTree()!.parentElement!, 'paddingRight')).toBe(12);
+  });
+
+  it('keeps the 12px gutters around the tree pane', () => {
+    renderExplorer();
+    fireEvent.click(showTree()!);
+    expect(sidePadding(body()!, 'paddingLeft')).toBe(12);
+    expect(sidePadding(body()!, 'paddingRight')).toBe(12);
+    expect(sidePadding(showChat()!.parentElement!, 'paddingLeft')).toBe(0);
+  });
+
   it('keeps the side-by-side layout on an overlay host', () => {
     renderExplorer({ chatEmbedded: false });
     expect(body()).not.toHaveAttribute('data-mobile-pane');
@@ -1724,5 +1749,8 @@ describe('DataLakeExplorer phone layout', () => {
     expect(screen.getByTestId('mock-tree')).toBeInTheDocument();
     expect(screen.getByTestId('my-chat')).toBeInTheDocument();
     expect(screen.getByTestId('mock-tree')).toHaveAttribute('data-display', '');
+    expect(sidePadding(body()!, 'paddingLeft')).toBe(12);
+    expect(sidePadding(body()!, 'paddingRight')).toBe(12);
+    expect(getComputedStyle(body()!).transition).toBe('padding-left 0.2s ease');
   });
 });
