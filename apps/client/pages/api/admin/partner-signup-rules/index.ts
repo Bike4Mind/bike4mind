@@ -9,6 +9,7 @@ import {
   assertKnownSubscriptionPlan,
 } from '@bike4mind/server-utils/entitlements/partnerRules';
 import { assertGrantPackageExists, assertOrganizationExists } from '@server/entitlements/assertOrganizationExists';
+import { assertPartnerRuleWritable } from '@server/entitlements/assertPartnerRuleWritable';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
 import { z } from 'zod';
 
@@ -50,6 +51,7 @@ const handler = adminApi({
       } catch (error) {
         toBadRequest(error);
       }
+      assertPartnerRuleWritable(req.user, data);
       assertKnownEntitlements(data.entitlements);
       await assertOrganizationExists(data.organizationId);
       await assertGrantPackageExists(data.grantPackageId, { requireActive: true });

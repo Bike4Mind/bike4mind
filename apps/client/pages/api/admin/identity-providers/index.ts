@@ -6,7 +6,8 @@ import { respond } from '@server/utils/respond';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
 
 const handler = adminApi({
-  adminPermissions: { GET: ['settings:manage', 'identity:manage'], POST: 'identity:manage' },
+  adminPermissions: { GET: ['settings:manage', 'identity:manage'], POST: 'settings:manage' },
+  fullAdminMethods: ['POST'],
   requiredScopes: [ApiKeyScope.ADMIN],
 })
   .get(async (req, res) => {

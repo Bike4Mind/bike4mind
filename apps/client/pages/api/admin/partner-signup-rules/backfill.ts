@@ -33,7 +33,8 @@ const backfillSchema = z.object({
 const SAMPLE_LIMIT = 25;
 
 const handler = adminApi({
-  adminPermissions: { POST: 'identity:manage' },
+  adminPermissions: { POST: 'settings:manage' },
+  fullAdminMethods: ['POST'],
   requiredScopes: [ApiKeyScope.ADMIN],
 }).post(
   asyncHandler(async (req, res) => {

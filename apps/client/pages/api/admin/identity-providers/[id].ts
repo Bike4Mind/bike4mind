@@ -33,7 +33,8 @@ function diffIdentityProvider(existing: IIdentityProviderDocument, updated: IIde
 }
 
 const handler = adminApi({
-  adminPermissions: { GET: ['settings:manage', 'identity:manage'], PUT: 'identity:manage', DELETE: 'settings:manage' },
+  adminPermissions: { GET: ['settings:manage', 'identity:manage'], PUT: 'settings:manage', DELETE: 'settings:manage' },
+  fullAdminMethods: ['PUT'],
   requiredScopes: [ApiKeyScope.ADMIN],
 })
   .get(async (req, res) => {

@@ -4,7 +4,7 @@ import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/admi
 import { updateOAuthClient } from '@bike4mind/database';
 import { userApiKeyRepository } from '@bike4mind/database/auth';
 import { endKeyRealtimeConnections } from '@server/utils/adminApiKeyActions';
-import { ApiKeyScope, updateOAuthClientSchema } from '@bike4mind/common';
+import { ApiKeyScope, assertFullAdmin, updateOAuthClientSchema } from '@bike4mind/common';
 
 const handler = adminApi({
   adminPermissions: { PATCH: 'identity:manage' },
@@ -14,6 +14,9 @@ const handler = adminApi({
   if (typeof id !== 'string' || !id) throw new BadRequestError('OAuth client id required');
 
   const input = parseOrBadRequest(updateOAuthClientSchema, req.body);
+  // identity:manage covers the client's own settings; its federated sign-in trust stays with full admins.
+  if (input.federatedIdp !== undefined)
+    assertFullAdmin(req.user, "change an OAuth client's federated identity provider");
   const { before, after } = await updateOAuthClient(id, input);
 
   // After the flip, so no new mint can land behind the sweep; ai-token re-checks the client after it mints.

@@ -399,3 +399,41 @@ describe('POST /api/admin/oauth-clients/[id]/rotate-secret', () => {
     expect(recordAdminActionFromRequest).not.toHaveBeenCalled();
   });
 });
+
+describe('identity:manage delegate on /api/admin/oauth-clients/[id]', () => {
+  const delegate = { isAdmin: false, id: 'delegate-1', adminPermissions: ['identity:manage'] };
+  const idp = { subjectSource: 'sub', issuer: 'https://b4m.example.test', jwksUri: 'https://b4m.example.test/jwks' };
+
+  it("edits the client's own settings", async () => {
+    db.updateOAuthClient.mockResolvedValue({ before: view(), after: view({ allowedScopes: ['openid', 'email'] }) });
+    const { req, res } = makeReqRes('PATCH', { user: delegate, body: { allowedScopes: ['openid', 'email'] } });
+    await handlers.update.patch(req, res);
+    expect(res._getStatusCode()).toBe(200);
+    expect(db.updateOAuthClient).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['sets', idp],
+    ['removes', null],
+  ])('refuses an edit that %s the federated identity provider and never writes', async (_verb, federatedIdp) => {
+    const { req, res } = makeReqRes('PATCH', { user: delegate, body: { allowedScopes: ['openid'], federatedIdp } });
+    await expect(handlers.update.patch(req, res)).rejects.toThrow(
+      "Only full administrators can change an OAuth client's federated identity provider"
+    );
+    expect(db.updateOAuthClient).not.toHaveBeenCalled();
+  });
+
+  it('lets a full admin set the federated identity provider', async () => {
+    db.updateOAuthClient.mockResolvedValue({ before: view(), after: view() });
+    const { req, res } = makeReqRes('PATCH', { body: { federatedIdp: idp } });
+    await handlers.update.patch(req, res);
+    expect(db.updateOAuthClient).toHaveBeenCalledOnce();
+  });
+
+  it('rotates the secret', async () => {
+    db.rotateOAuthClientSecret.mockResolvedValue({ client: view(), clientSecret: SECRET });
+    const { req, res } = makeReqRes('POST', { user: delegate });
+    await handlers.rotate.post(req, res);
+    expect(db.rotateOAuthClientSecret).toHaveBeenCalledOnce();
+  });
+});

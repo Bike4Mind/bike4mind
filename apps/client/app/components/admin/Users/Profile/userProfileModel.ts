@@ -166,7 +166,7 @@ export const ADMIN_PERMISSION_LABELS: Record<AdminPermissionId, { label: string;
   'identity:manage': {
     label: 'Manage identity',
     description:
-      'Create and edit identity providers, OAuth clients and partner signup rules, and rotate OAuth client secrets.',
+      'View identity providers, OAuth clients and partner signup rules, edit existing OAuth clients and rotate their secrets, and create or edit partner signup rules that grant no credits, subscription, package or organization.',
   },
   'credits:self_grant': {
     label: 'Self-grant credits',

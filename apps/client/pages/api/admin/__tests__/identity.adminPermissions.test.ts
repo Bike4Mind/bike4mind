@@ -8,7 +8,7 @@ vi.mock('@server/middlewares/baseApi', async () =>
   (await import('@server/__tests__/adminPermissionsHarness')).baseApiMock(state)
 );
 
-/** A write that needs identity:manage: settings:manage alone, which these routes accepted before, is refused. */
+/** A write that needs identity:manage: settings:manage alone is refused. */
 const identityWrite = (file: string, method: string, allowedMethods = [method]): AdminPermissionCase => ({
   file,
   method,
@@ -28,11 +28,8 @@ const identityRead = (file: string, allowedMethods: string[] = ['GET']): AdminPe
 
 const cases: AdminPermissionCase[] = [
   identityRead('../identity-providers/index', ['GET', 'POST']),
-  identityWrite('../identity-providers/index', 'POST', ['GET', 'POST']),
   identityRead('../identity-providers/[id]', ['GET', 'PUT', 'DELETE']),
-  identityWrite('../identity-providers/[id]', 'PUT', ['GET', 'PUT', 'DELETE']),
   identityRead('../oauth-clients/index', ['GET', 'POST']),
-  identityWrite('../oauth-clients/index', 'POST', ['GET', 'POST']),
   identityRead('../oauth-clients/stats'),
   identityWrite('../oauth-clients/[id]/index', 'PATCH'),
   identityWrite('../oauth-clients/[id]/rotate-secret', 'POST'),
@@ -44,7 +41,6 @@ const cases: AdminPermissionCase[] = [
   identityRead('../partner-signup-rules/index', ['GET', 'POST']),
   identityWrite('../partner-signup-rules/index', 'POST', ['GET', 'POST']),
   identityWrite('../partner-signup-rules/[id]', 'PUT', ['PUT', 'DELETE']),
-  identityWrite('../partner-signup-rules/backfill', 'POST'),
   // The Partner signups form lists grant packages, so the read also admits identity:manage; creating one does not.
   identityRead('../grant-packages/index', ['GET', 'POST']),
   {
