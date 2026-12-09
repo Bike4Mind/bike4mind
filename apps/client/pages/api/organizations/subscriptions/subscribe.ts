@@ -11,6 +11,13 @@ import { Config } from '@bike4mind/server-utils/utils/config';
 import { createCustomer, CustomerType, stripe } from '@bike4mind/server-utils/integrations/stripe/stripe';
 import { USD_CHECKOUT_SESSION_PARAMS } from '@server/integrations/stripe/checkoutCurrency';
 import { appendSuccessParams, isAllowedCallbackOrigin } from '@server/integrations/stripe/callbackUrl';
+import {
+  assertNoLiveSubscriptionForPlan,
+  checkoutSessionExpiresAt,
+  expireOpenCheckoutSessionsForPlan,
+  productIdOfPrice,
+  type RequestedPlan,
+} from '@bike4mind/server-utils/billing/duplicateSubscriptionGuard';
 import { Request } from 'express';
 import { z } from 'zod';
 import { subscriptionRepository } from '@bike4mind/server-utils/models/Subscription';
@@ -109,6 +116,7 @@ const handler = baseApi()
     let minSeats = planMinSeats;
 
     let customerId: string | undefined;
+    let requestedPlan: RequestedPlan | undefined;
     if (organization) {
       // Race-safe: a plain `organizationRepository.update(organization)` here was last-writer-wins,
       // so two concurrent owner requests each created a Stripe customer and the loser's write
@@ -118,6 +126,12 @@ const handler = baseApi()
       // The org's customer pays the invoices, so the buyer's signup network rides on it for
       // Radar (`::customer:signup_is_datacenter::`); an existing customer is left as it is.
       customerId = await attachOrgStripeCustomer(organization, signupNetworkMetadata(req.user));
+
+      // The Mongo rows above can miss a subscription Stripe is billing, so Stripe is the authority.
+      // A failed Stripe read propagates: never open a checkout on an unverified customer.
+      const price = await stripe.prices.retrieve(priceId);
+      requestedPlan = { priceId, productId: productIdOfPrice(price) };
+      await assertNoLiveSubscriptionForPlan(customerId, requestedPlan);
 
       // Clamp at the ceiling so an over-cap org's checkout minimum can't exceed the maximum (#1424) -
       // without this, minimum > maximum makes Stripe reject the session and the self-serve checkout wedges.
@@ -155,8 +169,13 @@ const handler = baseApi()
 
     const termsConsentParams = await termsConsentSessionParams(req.user.id);
 
+    if (customerId && requestedPlan) {
+      await expireOpenCheckoutSessionsForPlan(customerId, requestedPlan, req.logger);
+    }
+
     const session = await stripe.checkout.sessions.create({
       mode: 'subscription',
+      expires_at: checkoutSessionExpiresAt(),
       ...USD_CHECKOUT_SESSION_PARAMS,
       customer: customerId,
       payment_method_types: ['card'],

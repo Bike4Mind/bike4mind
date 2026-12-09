@@ -96,11 +96,23 @@ vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
 
 const mockSessionsCreate = vi.fn();
 const mockCreateCustomer = vi.fn();
+const mockPricesRetrieve = vi.fn();
+const mockSubscriptionsList = vi.fn();
+const mockCheckoutSessionsList = vi.fn();
+const mockCheckoutSessionsExpire = vi.fn();
 vi.mock('@bike4mind/server-utils/integrations/stripe/stripe', () => ({
   createCustomer: (...args: unknown[]) => mockCreateCustomer(...args),
   CustomerType: { User: 'User', Organization: 'Organization' },
   stripe: {
-    checkout: { sessions: { create: (...args: unknown[]) => mockSessionsCreate(...args) } },
+    prices: { retrieve: (...args: unknown[]) => mockPricesRetrieve(...args) },
+    subscriptions: { list: (...args: unknown[]) => mockSubscriptionsList(...args) },
+    checkout: {
+      sessions: {
+        create: (...args: unknown[]) => mockSessionsCreate(...args),
+        list: (...args: unknown[]) => mockCheckoutSessionsList(...args),
+        expire: (...args: unknown[]) => mockCheckoutSessionsExpire(...args),
+      },
+    },
   },
 }));
 
@@ -121,6 +133,10 @@ const CALLBACK_URL = 'https://app.example.com/cb';
 
 beforeEach(() => {
   mockFirstPurchaseCardOptions.mockResolvedValue({});
+  mockPricesRetrieve.mockResolvedValue({ id: ORGANIZATION_SUBSCRIPTION_PRICE_ID, product: 'prod_team' });
+  mockSubscriptionsList.mockResolvedValue({ data: [] });
+  mockCheckoutSessionsList.mockResolvedValue({ data: [] });
+  mockCheckoutSessionsExpire.mockResolvedValue({});
 });
 
 function makeReq(callbackUrl = CALLBACK_URL) {
@@ -132,6 +148,7 @@ function makeReq(callbackUrl = CALLBACK_URL) {
     callbackUrl,
   };
   (req as Record<string, unknown>).user = { id: 'user_1', email: 'buyer@example.com', name: 'Buyer' };
+  (req as Record<string, unknown>).logger = { warn: vi.fn() };
   return { req, res };
 }
 
@@ -900,5 +917,159 @@ describe('POST /api/organizations/subscriptions/subscribe - checkout terms conse
     const args = mockSessionsCreate.mock.calls[0][0] as Record<string, unknown>;
     expect(args).not.toHaveProperty('consent_collection');
     expect(args).not.toHaveProperty('client_reference_id');
+  });
+});
+
+const stripeSubscription = (status: string, priceId: string, productId: string) => ({
+  id: 'sub_1',
+  status,
+  items: { data: [{ price: { id: priceId, product: productId } }] },
+});
+const openCheckoutSession = (id: string, priceId: string, productId: string) => ({
+  id,
+  line_items: { data: [{ price: { id: priceId, product: productId } }] },
+});
+
+describe('POST /api/organizations/subscriptions/subscribe - Stripe duplicate guard', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockGetSettingsValue.mockResolvedValue(true);
+    mockIsAllowedCallbackOrigin.mockReturnValue(true);
+    mockFindNonTerminalSubscriptionsByOwner.mockResolvedValue([]); // the Mongo row is missing
+    mockVerifyOrgPermission.mockResolvedValue({
+      id: 'org_1',
+      name: 'Org One',
+      billingContact: 'billing@example.com',
+      users: [{ userId: 'user_1' }],
+    });
+    mockAttachOrgStripeCustomer.mockResolvedValue('cus_org');
+    mockCreateCustomer.mockResolvedValue({ id: 'cus_new' });
+    mockSessionsCreate.mockResolvedValue({ url: 'https://checkout.stripe/session' });
+    mockPricesRetrieve.mockResolvedValue({ id: ORGANIZATION_SUBSCRIPTION_PRICE_ID, product: 'prod_team' });
+    mockSubscriptionsList.mockResolvedValue({ data: [] });
+    mockCheckoutSessionsList.mockResolvedValue({ data: [] });
+    mockCheckoutSessionsExpire.mockResolvedValue({});
+  });
+
+  it('refuses a live subscription on the same price with a 400 and opens no session', async () => {
+    mockSubscriptionsList.mockResolvedValue({
+      data: [stripeSubscription('active', ORGANIZATION_SUBSCRIPTION_PRICE_ID, 'prod_team')],
+    });
+    const { req, res } = makeReq();
+
+    const result = (handler as HandlerFn)(req, res);
+
+    await expect(result).rejects.toBeInstanceOf(BadRequestError);
+    await expect(result).rejects.toMatchObject({ statusCode: HttpStatus.BadRequest });
+    expect(mockSubscriptionsList).toHaveBeenCalledWith({ customer: 'cus_org', limit: 100 });
+    expect(mockSessionsCreate).not.toHaveBeenCalled();
+  });
+
+  it('refuses a live subscription on the same product under a different price', async () => {
+    mockSubscriptionsList.mockResolvedValue({ data: [stripeSubscription('trialing', 'price_other', 'prod_team')] });
+    const { req, res } = makeReq();
+
+    await expect((handler as HandlerFn)(req, res)).rejects.toBeInstanceOf(BadRequestError);
+    expect(mockSessionsCreate).not.toHaveBeenCalled();
+  });
+
+  it('allows a live subscription on a different product', async () => {
+    mockSubscriptionsList.mockResolvedValue({ data: [stripeSubscription('active', 'price_other', 'prod_other')] });
+    const { req, res } = makeReq();
+
+    await (handler as HandlerFn)(req, res);
+
+    expect(mockSessionsCreate).toHaveBeenCalledTimes(1);
+    expect(res.statusCode).toBe(200);
+  });
+
+  it.each(['canceled', 'incomplete_expired'])('allows checkout over a %s subscription', async status => {
+    mockSubscriptionsList.mockResolvedValue({
+      data: [stripeSubscription(status, ORGANIZATION_SUBSCRIPTION_PRICE_ID, 'prod_team')],
+    });
+    const { req, res } = makeReq();
+
+    await (handler as HandlerFn)(req, res);
+
+    expect(mockSessionsCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it('tells an org with a past_due subscription to fix payment instead of buying again', async () => {
+    mockSubscriptionsList.mockResolvedValue({
+      data: [stripeSubscription('past_due', ORGANIZATION_SUBSCRIPTION_PRICE_ID, 'prod_team')],
+    });
+    const { req, res } = makeReq();
+
+    const result = (handler as HandlerFn)(req, res);
+
+    await expect(result).rejects.toBeInstanceOf(BadRequestError);
+    await expect(result).rejects.toThrow('payment problem');
+    expect(mockSessionsCreate).not.toHaveBeenCalled();
+  });
+
+  it('fails the request, without a session, when Stripe cannot list subscriptions', async () => {
+    mockSubscriptionsList.mockRejectedValue(new Error('stripe unavailable'));
+    const { req, res } = makeReq();
+
+    await expect((handler as HandlerFn)(req, res)).rejects.toThrow('stripe unavailable');
+    expect(mockSessionsCreate).not.toHaveBeenCalled();
+  });
+
+  it('skips the Stripe checks for a brand-new org, which gets a fresh customer', async () => {
+    const { req, res } = makeReq();
+    const body = req.body as Record<string, unknown>;
+    delete body.organizationId;
+    body.organizationData = { name: 'New Team' };
+    mockVerifyOrgPermission.mockResolvedValue(null);
+
+    await (handler as HandlerFn)(req, res);
+
+    expect(mockSubscriptionsList).not.toHaveBeenCalled();
+    expect(mockCheckoutSessionsList).not.toHaveBeenCalled();
+    expect(mockSessionsCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it('expires an open session for the same product before creating the new one, and leaves other products alone', async () => {
+    mockCheckoutSessionsList.mockResolvedValue({
+      data: [
+        openCheckoutSession('cs_same', ORGANIZATION_SUBSCRIPTION_PRICE_ID, 'prod_team'),
+        openCheckoutSession('cs_other', 'price_other', 'prod_other'),
+      ],
+    });
+    const { req, res } = makeReq();
+
+    await (handler as HandlerFn)(req, res);
+
+    expect(mockCheckoutSessionsList).toHaveBeenCalledWith({
+      customer: 'cus_org',
+      status: 'open',
+      limit: 100,
+      expand: ['data.line_items'],
+    });
+    expect(mockCheckoutSessionsExpire).toHaveBeenCalledTimes(1);
+    expect(mockCheckoutSessionsExpire).toHaveBeenCalledWith('cs_same');
+    expect(mockCheckoutSessionsExpire.mock.invocationCallOrder[0]).toBeLessThan(
+      mockSessionsCreate.mock.invocationCallOrder[0]
+    );
+  });
+
+  it('fails the request, without a session, when open sessions cannot be listed', async () => {
+    mockCheckoutSessionsList.mockRejectedValue(new Error('stripe unavailable'));
+    const { req, res } = makeReq();
+
+    await expect((handler as HandlerFn)(req, res)).rejects.toThrow('stripe unavailable');
+    expect(mockSessionsCreate).not.toHaveBeenCalled();
+  });
+
+  it('gives the new session a lifetime just over the 30 minute Stripe minimum and no idempotency key', async () => {
+    const before = Math.floor(Date.now() / 1000);
+    const { req, res } = makeReq();
+
+    await (handler as HandlerFn)(req, res);
+
+    const { expires_at: expiresAt } = mockSessionsCreate.mock.calls[0][0] as { expires_at: number };
+    expect(expiresAt).toBeGreaterThanOrEqual(before + 30 * 60);
+    expect(expiresAt).toBeLessThanOrEqual(before + 31 * 60 + 5);
+    expect(mockSessionsCreate.mock.calls[0]).toHaveLength(1);
   });
 });
