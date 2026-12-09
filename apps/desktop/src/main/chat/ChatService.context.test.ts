@@ -6,6 +6,7 @@ import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
 import type { ChatStreamEvent } from '@shared/chat';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatService } from './ChatService';
+import { TRANSCRIPT_CHARS } from './compaction';
 import { MessageQueue } from './MessageQueue';
 import type { ModelCatalog } from './ModelCatalog';
 import { SessionStore } from './SessionStore';
@@ -321,6 +322,23 @@ describe('ChatService context boundaries', () => {
     const marker = (await store.get(id))?.messages.at(-1);
     expect(marker?.boundary).toEqual({ kind: 'compact' });
     expect(marker?.content).toMatch(/^The user asked about wid\n\n\[This handoff note was cut off/);
+  });
+
+  it('gives a hosted summary the transcript budget its window allows, past the 120k fallback', async () => {
+    const id = await created();
+    for (let turn = 0; turn < 25; turn++) {
+      await service.send(id, `prompt ${turn} ${'x'.repeat(3000)}`);
+      await answer(turn, `reply ${turn} ${'y'.repeat(3000)}`);
+      await settled(turn + 1);
+    }
+
+    const compacting = service.compactContext(id, '');
+    await answer(25, 'The user sent many long prompts.');
+    expect(await compacting).toMatchObject({ ok: true });
+
+    const transcript = String(wire(25).at(-1)?.content);
+    expect(transcript.length).toBeGreaterThan(TRANSCRIPT_CHARS);
+    expect(transcript).not.toContain('omitted for length');
   });
 
   describe('automatic compaction', () => {
