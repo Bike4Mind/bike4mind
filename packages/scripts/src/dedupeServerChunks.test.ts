@@ -113,6 +113,52 @@ describe('dedupeServerChunks.mjs', () => {
     );
   });
 
+  it('rewrites standalone manifests, root-level traces and the root instrumentation entry', () => {
+    write(server('chunks', 'a._.js'), 'same');
+    write(server('chunks', 'b._.js'), 'same');
+    write(server('app', 'page_client-reference-manifest.json'), '{"chunks":["server/chunks/b._.js"]}');
+    write(
+      path.join(nextDir, 'next-server.js.nft.json'),
+      JSON.stringify({ version: 1, files: ['server/chunks/b._.js'] })
+    );
+    write(
+      path.join(nextDir, 'server', 'instrumentation.js.nft.json'),
+      JSON.stringify({ version: 1, files: ['chunks/b._.js'] })
+    );
+    write(path.join(nextDir, 'server', 'instrumentation.js'), routeLoading('b._.js'));
+
+    const { status, output } = dedupe();
+
+    expect(status, output).toBe(0);
+    expect(fs.readFileSync(server('app', 'page_client-reference-manifest.json'), 'utf8')).toBe(
+      '{"chunks":["server/chunks/a._.js"]}'
+    );
+    expect(readTrace(path.join(nextDir, 'next-server.js.nft.json'))).toEqual(['server/chunks/a._.js']);
+    expect(readTrace(path.join(nextDir, 'server', 'instrumentation.js.nft.json'))).toEqual(['chunks/a._.js']);
+    expect(fs.readFileSync(path.join(nextDir, 'server', 'instrumentation.js'), 'utf8')).toBe(routeLoading('a._.js'));
+  });
+
+  it('never rewrites a client chunk that shares a removed server chunk name', () => {
+    write(server('chunks', 'a._.js'), 'same');
+    write(server('chunks', 'b._.js'), 'same');
+    write(server('pages', 'x.js'), 'load("static/chunks/b._.js")');
+
+    expect(dedupe().status).toBe(0);
+    expect(fs.readFileSync(server('pages', 'x.js'), 'utf8')).toBe('load("static/chunks/b._.js")');
+  });
+
+  it('fails when a deleted chunk is still named in a spelling it cannot rewrite', () => {
+    write(server('chunks', 'a._.js'), 'same');
+    write(server('chunks', 'b._.js'), 'same');
+    write(server('pages', 'x.json'), '{"file":"chunks\\\\b._.js"}');
+
+    const { status, output } = dedupe();
+
+    expect(status).toBe(1);
+    expect(output).toContain('deleted chunks are still referenced');
+    expect(output).toContain('b._.js');
+  });
+
   it('is a no-op without a standalone build when --if-standalone is set', () => {
     fs.mkdirSync(nextDir, { recursive: true });
     const { status, output } = dedupe();

@@ -30,19 +30,39 @@ import { pathToFileURL } from 'node:url';
 
 // A chunk path as routes, chunks and traces spell it: `server/chunks/x.js`, `../../chunks/ssr/x.js`,
 // or `chunks/x.js` from a trace beside server/chunks. The match is the path below server/, the key
-// every map here uses.
-const CHUNK_REFERENCE = /(?<=^|[/"'`])(chunks\/(?:[^"'`\s/\\]+\/)*[^"'`\s/\\]+\.js)(?![\w.-])/g;
+// every map here uses. Client chunks (`static/chunks/...`) are never server chunks.
+const CHUNK_REFERENCE = /(?<=^|[/"'`])(?<!static\/)(chunks\/(?:[^"'`\s/\\]+\/)*[^"'`\s/\\]+\.js)(?![\w.-])/g;
 
 const REWRITTEN_EXTENSIONS = new Set(['.js', '.json']);
 
-function walkFiles(dir) {
+// Directories at the .next root (only there) holding no trace OpenNext reads.
+const SKIPPED_ROOT_DIRS = new Set(['standalone', 'cache']);
+
+function walkFiles(dir, skippedDirs = new Set()) {
   const found = [];
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) found.push(...walkFiles(full));
-    else if (entry.isFile()) found.push(full);
+    if (entry.isDirectory()) {
+      if (!skippedDirs.has(entry.name)) found.push(...walkFiles(full));
+    } else if (entry.isFile()) found.push(full);
   }
   return found;
+}
+
+const traceFiles = nextDir => walkFiles(nextDir, SKIPPED_ROOT_DIRS).filter(file => file.endsWith('.nft.json'));
+
+/**
+ * The compiled entries directly in the .next root's server/ (instrumentation.js, middleware.js).
+ * OpenNext copies one from there into the standalone tree when Next did not put it there, so its
+ * chunk references must name the copy that ships too.
+ */
+function rootServerEntries(nextDir) {
+  const dir = path.join(nextDir, 'server');
+  if (!fs.existsSync(dir)) return [];
+  return fs
+    .readdirSync(dir, { withFileTypes: true })
+    .filter(entry => entry.isFile() && entry.name.endsWith('.js'))
+    .map(entry => path.join(dir, entry.name));
 }
 
 const toPosix = file => file.split(path.sep).join('/');
@@ -73,10 +93,11 @@ export function rewriteChunkReferences(text, canonical) {
   return text.replace(CHUNK_REFERENCE, reference => canonical.get(reference) ?? reference);
 }
 
-function rewriteServerFiles(serverDir, canonical) {
+const referencingFiles = serverDir => walkFiles(serverDir).filter(file => REWRITTEN_EXTENSIONS.has(path.extname(file)));
+
+function rewriteFiles(files, canonical) {
   let rewritten = 0;
-  for (const file of walkFiles(serverDir)) {
-    if (!REWRITTEN_EXTENSIONS.has(path.extname(file))) continue;
+  for (const file of files) {
     const text = fs.readFileSync(file, 'utf8');
     const next = rewriteChunkReferences(text, canonical);
     if (next === text) continue;
@@ -92,9 +113,7 @@ function rewriteServerFiles(serverDir, canonical) {
  */
 export function rewriteTraces(nextDir, canonical) {
   let traces = 0;
-  for (const file of walkFiles(nextDir)) {
-    const relative = toPosix(path.relative(nextDir, file));
-    if (!relative.endsWith('.nft.json') || /^(?:standalone|cache)\//.test(relative)) continue;
+  for (const file of traceFiles(nextDir)) {
     const trace = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (!Array.isArray(trace.files)) throw new Error(`${file}: no "files" array`);
     const files = [...new Set(trace.files.map(traced => rewriteChunkReferences(traced, canonical)))];
@@ -103,6 +122,50 @@ export function rewriteTraces(nextDir, canonical) {
     traces++;
   }
   return traces;
+}
+
+/**
+ * Fails the build when any file still names a deleted chunk. OpenNext only logs a file it cannot
+ * copy, so a reference spelled in a way CHUNK_REFERENCE misses would otherwise reach the Lambda and
+ * fail there with MODULE_NOT_FOUND.
+ */
+const PATH_END = new Set(['"', "'", '`', ' ', '\t', '\n', '\r', '\\']);
+const NAME_END = new Set([...PATH_END, '/']);
+const NAME_CONTINUES = /[\w.-]/;
+const CLIENT_CHUNK = /(?:^|\/)static\/chunks\//;
+
+function startOf(text, end, stops) {
+  let start = end;
+  while (start > 0 && !stops.has(text[start - 1])) start--;
+  return start;
+}
+
+/**
+ * Every `.js` path in `text` whose file name is in `names`, however the path before it is spelled.
+ * A linear scan: a regex with an unbounded prefix retries from every character of a minified line.
+ */
+function pathsNaming(text, names) {
+  const found = [];
+  for (let at = text.indexOf('.js'); at !== -1; at = text.indexOf('.js', at + 3)) {
+    const end = at + 3;
+    if (end < text.length && NAME_CONTINUES.test(text[end])) continue;
+    if (!names.has(text.slice(startOf(text, at, NAME_END), end))) continue;
+    found.push(text.slice(startOf(text, at, PATH_END), end));
+  }
+  return found;
+}
+
+function assertNoReferenceTo(removed, files) {
+  const removedNames = new Set([...removed.keys()].map(copy => path.posix.basename(copy)));
+  const dangling = [];
+  for (const file of files) {
+    for (const reference of pathsNaming(fs.readFileSync(file, 'utf8'), removedNames)) {
+      if (!CLIENT_CHUNK.test(reference)) dangling.push(`${file}: ${reference}`);
+    }
+  }
+  if (dangling.length) {
+    throw new Error(`dedupeServerChunks: deleted chunks are still referenced:\n${dangling.slice(0, 10).join('\n')}`);
+  }
 }
 
 /**
@@ -125,7 +188,7 @@ export function dedupeServerChunks(nextDir, standaloneNextDir) {
     const canonical = findDuplicateChunks(serverDir, chunkKeys);
     if (canonical.size === 0) break;
     passes++;
-    rewriteServerFiles(serverDir, canonical);
+    rewriteFiles(referencingFiles(serverDir), canonical);
     for (const [copy, kept] of canonical) {
       const file = path.join(serverDir, copy);
       bytes += fs.statSync(file).size;
@@ -136,7 +199,10 @@ export function dedupeServerChunks(nextDir, standaloneNextDir) {
     // A copy removed in an earlier pass may point at one removed in this pass.
     for (const [copy, kept] of removed) removed.set(copy, canonical.get(kept) ?? kept);
   }
-  const traces = removed.size ? rewriteTraces(nextDir, removed) : 0;
+  if (removed.size === 0) return { removed: 0, bytes, passes, traces: 0, chunks: chunkKeys.size };
+  const traces = rewriteTraces(nextDir, removed);
+  rewriteFiles(rootServerEntries(nextDir), removed);
+  assertNoReferenceTo(removed, [...referencingFiles(serverDir), ...traceFiles(nextDir), ...rootServerEntries(nextDir)]);
   return { removed: removed.size, bytes, passes, traces, chunks: chunkKeys.size };
 }
 
