@@ -43,3 +43,31 @@ describe('SpaceInvitesTab email validation', () => {
     expect(h.invite).toHaveBeenCalledWith('a@b.co', expect.anything());
   });
 });
+
+describe('SpaceInvitesTab double-click guard', () => {
+  const sendTwice = () => {
+    render(
+      <CssVarsProvider theme={appTheme}>
+        <SpaceInvitesTab spaceId="s1" />
+      </CssVarsProvider>
+    );
+    fireEvent.change(screen.getByTestId('space-invite-email-input'), { target: { value: 'a@b.co' } });
+    const send = screen.getByTestId('space-invite-send-btn');
+    fireEvent.click(send);
+    fireEvent.click(send);
+    return send;
+  };
+
+  it('sends once when clicked again while the first request is pending', () => {
+    sendTwice();
+    expect(h.invite).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends again after the first request settles', () => {
+    const send = sendTwice();
+    const options = h.invite.mock.calls[0][1] as { onSettled: () => void };
+    options.onSettled();
+    fireEvent.click(send);
+    expect(h.invite).toHaveBeenCalledTimes(2);
+  });
+});
