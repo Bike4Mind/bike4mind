@@ -87,6 +87,7 @@ const handler = baseApi()
     // the Customer, where Radar reads it as `::customer:signup_is_datacenter::` (riskMetadata.ts).
     // Recreate the customer if there is none yet or Stripe no longer has it (missing or deleted).
     let existing: Stripe.Customer | Stripe.DeletedCustomer | null = null;
+    let stripeCustomerId: string;
     if (req.user.stripeCustomerId) {
       try {
         existing = await stripe.customers.retrieve(req.user.stripeCustomerId);
@@ -103,11 +104,13 @@ const handler = baseApi()
         type: CustomerType.User,
         metadata: signupNetworkMetadata(req.user),
       });
+      stripeCustomerId = customer.id;
       req.user.stripeCustomerId = customer.id;
       await userRepository.update({ id: req.user.id, stripeCustomerId: customer.id });
     } else {
+      stripeCustomerId = existing.id;
       await backfillCustomerSignupMetadata(
-        { customerId: existing.id, user: req.user, existingMetadata: existing.metadata },
+        { customerId: stripeCustomerId, user: req.user, existingMetadata: existing.metadata },
         req.logger
       );
     }
@@ -117,16 +120,16 @@ const handler = baseApi()
 
     // The Mongo row above can be missing for a subscription Stripe is billing, so Stripe is the
     // authority. A failed Stripe read propagates: never open a checkout on an unverified customer.
-    await assertNoLiveSubscriptionForPlan(req.user.stripeCustomerId, checkoutPlan);
+    await assertNoLiveSubscriptionForPlan(stripeCustomerId, checkoutPlan);
 
     const threeDSecureOptions = await firstPurchaseCardOptions(
-      { stripeCustomerId: req.user.stripeCustomerId, accountCreatedAt: req.user.createdAt },
+      { stripeCustomerId, accountCreatedAt: req.user.createdAt },
       req.logger
     );
 
     const termsConsentParams = await termsConsentSessionParams(req.user.id);
 
-    await expireOpenCheckoutSessionsForPlan(req.user.stripeCustomerId, checkoutPlan, req.logger);
+    await expireOpenCheckoutSessionsForPlan(stripeCustomerId, checkoutPlan, req.logger);
 
     const session = await stripe.checkout.sessions.create({
       mode: 'subscription',
@@ -141,7 +144,7 @@ const handler = baseApi()
           quantity: 1,
         },
       ],
-      customer: req.user.stripeCustomerId,
+      customer: stripeCustomerId,
       // The individual-plan success redirect used to be a bare callbackUrl, so a
       // completed purchase came back indistinguishable from a cancel: no toast,
       // no cache invalidation, and no way to report revenue. `{CHECKOUT_SESSION_ID}`
