@@ -60,7 +60,7 @@ export function ClipInspector({
       <Typography sx={studioMicroLabelSx} noWrap>
         {'fileId' in clip ? (files.get(clip.fileId)?.fileName ?? 'Clip') : 'Caption'}
       </Typography>
-      <Stack direction="row" spacing={1}>
+      <Stack direction="row" spacing={1} sx={{ '& > *': { flex: 1, minWidth: 0 } }}>
         <SecondsField
           label="Start"
           valueMs={clip.startMs}
@@ -95,7 +95,7 @@ export function ClipInspector({
               slotProps={{ input: { 'aria-label': 'Volume', 'data-testid': 'production-inspector-volume-slider' } }}
             />
           </FormControl>
-          <Stack direction="row" spacing={1}>
+          <Stack direction="row" spacing={1} sx={{ '& > *': { flex: 1, minWidth: 0 } }}>
             <SecondsField
               label="Fade in"
               valueMs={clip.fadeInMs}
@@ -168,7 +168,7 @@ export function ClipInspector({
               slotProps={{ input: { 'data-testid': 'production-inspector-caption-sync-checkbox' } }}
             />
           )}
-          <Stack direction="row" spacing={1}>
+          <Stack direction="row" spacing={1} sx={{ '& > *': { flex: 1, minWidth: 0 } }}>
             <FormControl size="sm" sx={{ flex: 1 }}>
               <FormLabel>Position</FormLabel>
               <Select

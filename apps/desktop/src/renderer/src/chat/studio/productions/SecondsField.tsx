@@ -30,7 +30,7 @@ export function SecondsField({
     if (Math.round(Number(text) * MS_PER_S) !== valueMs) setText(String(valueMs / MS_PER_S));
   }
   return (
-    <FormControl size="sm">
+    <FormControl size="sm" sx={{ minWidth: 0 }}>
       <FormLabel>{label}</FormLabel>
       <Input
         type="number"
@@ -38,6 +38,7 @@ export function SecondsField({
         disabled={disabled}
         slotProps={{ input: { min: 0, step: 0.1, 'aria-label': label, 'data-testid': testId } }}
         endDecorator="s"
+        sx={{ minWidth: 0 }}
         onChange={event => {
           setText(event.target.value);
           const seconds = Number(event.target.value);
