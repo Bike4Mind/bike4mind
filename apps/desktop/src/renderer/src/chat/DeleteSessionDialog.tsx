@@ -24,6 +24,7 @@ export function DeleteSessionDialog({
   title,
   nested = [],
   inspectWorktrees = true,
+  defaultRemoveWorktree = true,
   onDelete,
   onClose,
 }: {
@@ -36,18 +37,18 @@ export function DeleteSessionDialog({
    * process, so a session on another host is deleted without it (see sessionCapabilities).
    */
   inspectWorktrees?: boolean;
+  defaultRemoveWorktree?: boolean;
   onDelete: (
     sessionId: string,
     removeWorktree: boolean,
     nestedIds?: readonly string[],
     nestedWorktreeIds?: readonly string[]
-  ) => Promise<void>;
+  ) => void;
   onClose: () => void;
 }) {
   const [inspections, setInspections] = useState<Inspections | null>(null);
   const [loading, setLoading] = useState(true);
   const [removeWorktree, setRemoveWorktree] = useState(false);
-  const [deleting, setDeleting] = useState<'alone' | 'withNested' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const seeded = useRef(false);
   const nestedIds = nested.map(session => session.id);
@@ -82,7 +83,10 @@ export function DeleteSessionDialog({
         if (!seeded.current) {
           seeded.current = true;
           setRemoveWorktree(
-            alone?.removable === true || withNested?.removable === true || own.some(entry => entry.inspection.removable)
+            defaultRemoveWorktree &&
+              (alone?.removable === true ||
+                withNested?.removable === true ||
+                own.some(entry => entry.inspection.removable))
           );
         }
       } catch (err) {
@@ -95,29 +99,20 @@ export function DeleteSessionDialog({
     return () => {
       cancelled = true;
     };
-  }, [sessionId, nestedKey, inspectWorktrees]);
+  }, [sessionId, nestedKey, inspectWorktrees, defaultRemoveWorktree]);
 
-  async function confirm(scope: 'alone' | 'withNested') {
-    setDeleting(scope);
-    setError(null);
-    try {
-      const removable = inspections?.[scope]?.removable === true;
-      if (scope === 'alone') {
-        await onDelete(sessionId, removeWorktree && removable, undefined);
-      } else {
-        // Only the nested worktrees listed here, so nothing goes that the user was not shown.
-        const nestedWorktreeIds = removeWorktree
-          ? (inspections?.nested ?? []).filter(entry => entry.inspection.removable).map(entry => entry.id)
-          : [];
-        await onDelete(sessionId, removeWorktree && removable, nestedIds, nestedWorktreeIds);
-      }
-      onClose();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not delete the conversation');
-      setRemoveWorktree(false);
-    } finally {
-      setDeleting(null);
+  function confirm(scope: 'alone' | 'withNested') {
+    const removable = inspections?.[scope]?.removable === true;
+    if (scope === 'alone') {
+      onDelete(sessionId, removeWorktree && removable, undefined);
+    } else {
+      // Only the nested worktrees listed here, so nothing goes that the user was not shown.
+      const nestedWorktreeIds = removeWorktree
+        ? (inspections?.nested ?? []).filter(entry => entry.inspection.removable).map(entry => entry.id)
+        : [];
+      onDelete(sessionId, removeWorktree && removable, nestedIds, nestedWorktreeIds);
     }
+    onClose();
   }
 
   const alone = inspections?.alone ?? null;
@@ -127,10 +122,9 @@ export function DeleteSessionDialog({
   const nestedWorktrees = inspections?.nested ?? [];
   const anyRemovable = shown?.removable === true || nestedWorktrees.some(entry => entry.inspection.removable);
   const nestedCount = nested.length;
-  const busy = deleting !== null;
 
   return (
-    <Modal open onClose={busy ? undefined : onClose}>
+    <Modal open onClose={onClose}>
       <ModalDialog data-testid="delete-session-dialog" sx={{ maxWidth: 520 }}>
         <DialogTitle>{nestedCount > 0 ? 'Delete session?' : 'Delete conversation?'}</DialogTitle>
         <DialogContent data-testid="delete-session-message">
@@ -146,7 +140,7 @@ export function DeleteSessionDialog({
               data-testid="delete-session-worktree-checkbox"
               label={nestedCount > 0 ? 'Also remove worktrees and branches' : 'Also remove its worktree and branch'}
               checked={removeWorktree}
-              disabled={busy || !anyRemovable}
+              disabled={!anyRemovable}
               onChange={event => setRemoveWorktree(event.target.checked)}
             />
             {shown && (
@@ -185,9 +179,8 @@ export function DeleteSessionDialog({
         <DialogActions>
           <Button
             color="danger"
-            loading={deleting === 'alone'}
-            disabled={loading || (busy && deleting !== 'alone')}
-            onClick={() => void confirm('alone')}
+            disabled={loading}
+            onClick={() => confirm('alone')}
             data-testid="delete-session-confirm-btn"
           >
             {nestedCount > 0 ? 'Delete this session' : 'Delete'}
@@ -196,21 +189,14 @@ export function DeleteSessionDialog({
             <Button
               color="danger"
               variant="soft"
-              loading={deleting === 'withNested'}
-              disabled={loading || (busy && deleting !== 'withNested')}
-              onClick={() => void confirm('withNested')}
+              disabled={loading}
+              onClick={() => confirm('withNested')}
               data-testid="delete-session-with-nested-btn"
             >
               {`Delete ${nestedCount + 1} sessions`}
             </Button>
           )}
-          <Button
-            variant="outlined"
-            color="neutral"
-            disabled={busy}
-            onClick={onClose}
-            data-testid="delete-session-cancel-btn"
-          >
+          <Button variant="outlined" color="neutral" onClick={onClose} data-testid="delete-session-cancel-btn">
             Cancel
           </Button>
         </DialogActions>

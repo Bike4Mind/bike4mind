@@ -36,6 +36,7 @@ import { toggleShotCharacter } from './characterEdits';
 import { isAuthoredShot } from './DirectButton';
 import FieldSaveStatus from './FieldSaveStatus';
 import LibraryThumb from './LibraryThumb';
+import ProductionActionButton from './ProductionActionButton';
 import {
   addShot,
   addTakes,
@@ -373,6 +374,18 @@ const ShotRow = ({
             }
           />
         )}
+        <ProductionActionButton
+          action={{ kind: 'regenerate_shot', shotId: shot.id }}
+          label="Regenerate"
+          testId={`${testId}-regenerate-btn`}
+          unavailableReason={shot.prompt ? undefined : 'Give this shot a prompt first'}
+        />
+        <ProductionActionButton
+          action={{ kind: 'animate_shot', shotId: shot.id }}
+          label={shot.clipFileId ? 'Animate again' : 'Animate'}
+          testId={`${testId}-animate-btn`}
+          unavailableReason={shot.chosenFileId ? undefined : 'Choose a take first'}
+        />
         {shot.fileIds.length < STUDIO_COMPOSITION_LIMITS.shotFilesMax && (
           <Button size="sm" variant="outlined" onClick={onPickTakes} data-testid={`${testId}-add-takes-btn`}>
             {shot.fileIds.length === 0 ? 'Add takes from Library' : 'Add takes'}
