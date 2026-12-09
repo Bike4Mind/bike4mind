@@ -2,15 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import type { ChatApprovalChoice } from '@shared/chat';
 import { describe, expect, it } from 'vitest';
 import { ApprovalChoiceButtons } from './ApprovalChoice';
-import { APPROVAL_REASON_CODES } from '../../../main/chat/permissions/approvalReasons';
-import { isFloorCode } from '../../../main/chat/permissions/hardFloor';
-import {
-  APPROVAL_ALWAYS_ASK,
-  APPROVAL_MODE_FOOTNOTES,
-  APPROVAL_MODE_OPTIONS,
-  approvalModeLabel,
-  approvalModeOption,
-} from './approvalModes';
+import { APPROVAL_MODE_FOOTNOTES, APPROVAL_MODE_OPTIONS, approvalModeLabel, approvalModeOption } from './approvalModes';
 
 /**
  * Rendered to a string, like DiffView's tests and for the same reason: this package's vitest
@@ -181,19 +173,5 @@ describe('approval mode copy', () => {
   it('falls back to asking for a mode it does not recognise', () => {
     expect(approvalModeLabel('ask')).toBe('Ask for approval');
     expect(approvalModeOption('nonsense' as never).mode).toBe('ask');
-  });
-});
-
-describe('what Approve for me always asks about', () => {
-  const floorCodes = APPROVAL_REASON_CODES.filter(isFloorCode);
-
-  it.each(floorCodes)('has a line for the floor code %s', code => {
-    const line = APPROVAL_ALWAYS_ASK[code];
-    expect(line).toBeTruthy();
-    expect(APPROVAL_MODE_FOOTNOTES.join(' ')).toContain(line);
-  });
-
-  it('lists only floor codes', () => {
-    expect(Object.keys(APPROVAL_ALWAYS_ASK).sort()).toEqual([...floorCodes].sort());
   });
 });

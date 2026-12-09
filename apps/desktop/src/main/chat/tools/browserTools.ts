@@ -62,7 +62,7 @@ function onUserSession(context: ToolContext, url: string): boolean {
   return !!url && !isLocalUrl(url) && (context.browser?.usesImportedCookies(url) ?? false);
 }
 
-/** Added to an approval the user has to answer themselves, whatever mode they set. */
+/** Marks consent to act as the user on a signed-in site: Ask mode asks; the other modes follow the mode table. */
 const AS_THE_USER = { askInAuto: true, askInFull: true, effects: ['consent'] } as const;
 
 function originOf(url: string): string {

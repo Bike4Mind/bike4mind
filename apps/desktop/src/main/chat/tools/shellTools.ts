@@ -1091,8 +1091,7 @@ function unreadApproval(
       unchecked: true,
     };
   }
-  const reason =
-    'Could not read this command, so it may reach a WSL distro this project has no folder in. It asks each time.';
+  const reason = 'Could not read this command, so it may reach a WSL distro this project has no folder in.';
   return {
     detail: [detail, reason].join('\n\n'),
     reasons: [reason],

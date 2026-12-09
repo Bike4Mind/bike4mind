@@ -635,7 +635,7 @@ describe('ChatService approval modes', () => {
       streams[0].write(frame('[DONE]'));
       const asked = await awaitStatus('awaiting-approval');
       expect(asked.approvalDetail).toContain('may reach a WSL distro');
-      expect(asked.approvalDetail).toContain('It asks each time');
+      expect(asked.approvalDetail).toContain('may reach a WSL distro this project has no folder in');
       expect(calls('done')).toHaveLength(0);
     });
 
