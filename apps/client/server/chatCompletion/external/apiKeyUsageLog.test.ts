@@ -10,8 +10,8 @@ vi.mock('@bike4mind/server-utils/managers/apiKeyUsageManager', () => ({
   ApiKeyUsageManager: { logUsage: mockLogUsage, beginCompletionUsage: mockBeginUsage },
 }));
 vi.mock('@bike4mind/server-utils/utils/ip', () => ({ getClientIp: () => '1.2.3.4' }));
-vi.mock('@server/utils/resolveApiKeyOwnerType', async importOriginal => ({
-  ...(await importOriginal<typeof import('@server/utils/resolveApiKeyOwnerType')>()),
+vi.mock('@bike4mind/server-utils/utils/resolveApiKeyOwnerType', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/server-utils/utils/resolveApiKeyOwnerType')>()),
   resolveApiKeyOwnerType: () => 'User',
 }));
 

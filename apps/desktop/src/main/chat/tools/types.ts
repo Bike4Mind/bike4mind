@@ -481,12 +481,21 @@ export interface ToolContext {
   /** The calling session's PR binding. Absent in tests; set_session_pull_request then refuses. */
   pullRequests?: PullRequestContext;
   /**
+   * Set in a loop runner session: every process a shell tool starts runs at below-normal
+   * priority, so unattended work yields to the user's own. See lowerPriority.
+   */
+  lowPriority?: boolean;
+  /** A loop runner session's merge, under its stage's policy. Absent elsewhere; loop_merge_pr refuses. */
+  loopMerge?: { merge(prUrl: string): Promise<string> };
+  /**
    * The calling session's sidebar orchestrator label, bound to that session alone. Absent in tests
    * and in a turn the user did not type; orchestrator_label then refuses.
    */
   orchestratorLabel?: OrchestratorLabelContext;
   /** The calling session's /loop. Absent when no user is present; the `loop` tool then refuses. */
   loop?: LoopContext;
+  /** A Desktop loop run's loop_ticket_* tools, bound to its run. Absent elsewhere; they refuse. */
+  localLoopTickets?: { call(tool: string, input: Record<string, unknown>): Promise<string> };
   /** Absent outside the chat loop; every tool treats it as optional. */
   report?: ToolReporter;
   /**

@@ -173,6 +173,7 @@ export const SELF_VIEW_PASSTHROUGH_FIELDS = {
   roleAdminPermissions: true,
   storageLimit: true,
   storageLimitOverride: true,
+  loopsDailyCredits: true,
   planStorageLimit: true,
   currentStorageSize: true,
   tags: true,

@@ -17,7 +17,7 @@ import { refuseExchangeKey } from '@server/auth/refuseExchangeKey';
 import type { Request } from 'express';
 import { baseApi } from '@server/middlewares/baseApi';
 import { BadRequestError, NotFoundError, UnauthorizedError } from '@bike4mind/server-utils/utils/errors';
-import { loadAgentExecutionTrace } from '@server/utils/loadAgentExecutionTrace';
+import { loadAgentExecutionTrace } from '@bike4mind/server-utils/utils/loadAgentExecutionTrace';
 import { buildChildExecutionSnapshots } from '@server/utils/childExecutionSnapshot';
 
 const handler = baseApi({
@@ -55,6 +55,12 @@ const handler = baseApi({
     error: trace.error,
     steps: trace.steps,
     totalIterations: trace.totalIterations,
+    // The loop run drawer's header (apps/client/app/routes/loops/$id.tsx).
+    model: trace.model,
+    escalated: trace.escalated,
+    loopRunKind: trace.loopRunKind,
+    loopReflection: trace.loopReflection,
+    failureReason: trace.failureReason,
     children,
   });
 });

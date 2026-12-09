@@ -463,6 +463,15 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
     super(model);
   }
 
+  /** Sets the user's own all-loops daily credit cap; null clears it. */
+  async setLoopsDailyCredits(userId: string, credits: number | null): Promise<void> {
+    await this.model.updateOne(
+      { _id: userId },
+      credits === null ? { $unset: { loopsDailyCredits: '' } } : { $set: { loopsDailyCredits: credits } },
+      { runValidators: true }
+    );
+  }
+
   /** Remove the given group ids from EVERY user that has them (group-type revoke/delete). */
   async removeGroupsFromAllUsers(groupIds: string[]): Promise<void> {
     if (groupIds.length === 0) return;
@@ -2366,6 +2375,7 @@ export const UserSchema = new Schema<IUserDocument, IUserModel>(
     adminRoleIds: { type: [Schema.Types.ObjectId], ref: 'AdminRole', default: [] },
     storageLimit: { type: Number, default: 1000 }, // Decimal MB
     storageLimitOverride: { type: Number },
+    loopsDailyCredits: { type: Number },
     planStorageLimit: { type: Number },
     currentStorageSize: { type: Number, default: 0 }, // Bytes
     currentCredits: { type: Number, default: 0 },

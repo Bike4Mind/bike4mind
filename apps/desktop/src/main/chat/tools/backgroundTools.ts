@@ -176,6 +176,7 @@ export const bashBackground: ToolDefinition = {
         requestsUnsandboxed(input)
       ),
       wakeOnExit: true,
+      ...(context.lowPriority ? { lowPriority: true } : {}),
       longRunning: input.keeps_running === true,
     });
 

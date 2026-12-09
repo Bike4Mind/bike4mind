@@ -8,6 +8,8 @@ export type NeedsYouMonitorDeps = {
   sessionMessages(sessionId: string): Promise<readonly ChatMessage[]>;
   /** Every session's status as the local host has it, read when it is connected again. */
   sessionStatuses(): ChatSessionStatusEvent[];
+  /** Needs-you items that are not sessions (Desktop loops: shared/needsYou loopNeedsYouCount), added to the badge. */
+  extraCount?(): number;
   /** Whether plain sessions alert too; the same setting the renderer follows. The badge ignores it. */
   notifyScope(): NotifyScope;
   /** An app window is open; its renderer then announces entries and owns the badge. */
@@ -93,6 +95,11 @@ export class NeedsYouMonitor {
    * is recounted from the new one's list. With a window open its renderer does that as the chat remounts.
    */
   scopeChanged(): void {
+    this.recount();
+  }
+
+  /** Something behind `extraCount` changed: with no window open, the badge is main's to update. */
+  recount(): void {
     if (this.deps.hasWindow()) return;
     this.enqueue(() => this.update(null));
   }
@@ -112,7 +119,7 @@ export class NeedsYouMonitor {
     const sessions = await this.deps.listSessions();
     // A window that opened while the list was read has a renderer that took over from here.
     if (this.deps.hasWindow()) return;
-    this.deps.setBadge(needsYouBadgeCount(this.statuses, sessions));
+    this.deps.setBadge(needsYouBadgeCount(this.statuses, sessions) + (this.deps.extraCount?.() ?? 0));
     const scope = this.deps.notifyScope();
     if (entered === null || !this.asking.has(entered)) return;
     if (!alertableSessions(sessions, scope).has(entered)) return;

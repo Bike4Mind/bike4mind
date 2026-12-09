@@ -48,7 +48,7 @@ vi.mock('@server/middlewares/baseApi', () => ({
 }));
 
 vi.mock('@server/utils/callerModelList', () => ({ getCallerModelList }));
-vi.mock('@server/billing/apiKeyBillingOrg', () => ({ resolveRequestBillingOrgId }));
+vi.mock('@bike4mind/server-utils/billing/apiKeyBillingOrg', () => ({ resolveRequestBillingOrgId }));
 
 const { default: handler } = await import('@pages/api/v1/models');
 

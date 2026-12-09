@@ -15,7 +15,7 @@ const { mockLoadTrace, mockChildren } = vi.hoisted(() => ({
 vi.mock('@server/middlewares/baseApi', () => ({
   baseApi: () => ({ get: (handler: unknown) => handler }),
 }));
-vi.mock('@server/utils/loadAgentExecutionTrace', () => ({ loadAgentExecutionTrace: mockLoadTrace }));
+vi.mock('@bike4mind/server-utils/utils/loadAgentExecutionTrace', () => ({ loadAgentExecutionTrace: mockLoadTrace }));
 vi.mock('@server/utils/childExecutionSnapshot', () => ({ buildChildExecutionSnapshots: mockChildren }));
 
 const { default: handler } = await import('@pages/api/agent-executions/[id]/index');
@@ -71,6 +71,23 @@ describe('GET /api/agent-executions/[id]', () => {
     await (handler as any)(req, res);
 
     expect(res._getJSONData().error).toBeNull();
+  });
+
+  it('returns the failure reason of a blocked runner run, which is stored as completed', async () => {
+    mockLoadTrace.mockResolvedValue({
+      status: 'completed',
+      answer: null,
+      error: null,
+      steps: [],
+      totalIterations: 1,
+      failureReason: 'blocked',
+    });
+    const { req, res } = get('exec1');
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await (handler as any)(req, res);
+
+    expect(res._getJSONData()).toMatchObject({ status: 'completed', failureReason: 'blocked' });
   });
 
   it.each([true, false])('builds the child snapshots for a viewer whose isOwner is %s', async isOwner => {

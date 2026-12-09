@@ -47,10 +47,12 @@ const mockDlqUrls = vi.hoisted(() => ({
   'github-lake-ingest': 'https://sqs.us-east-2.amazonaws.com/123456789/githubLakeIngestQueueDLQ',
   'github-lake-revoke': 'https://sqs.us-east-2.amazonaws.com/123456789/githubLakeRevokeQueueDLQ',
   'publish-thumbnail': 'https://sqs.us-east-2.amazonaws.com/123456789/publishThumbnailQueueDLQ',
+  'loop-dispatch': 'https://sqs.us-east-2.amazonaws.com/123456789/loopDispatchQueueDLQ',
   ...Object.fromEntries(
     [
       'young-account-spend-alert',
       'api-probe-detector',
+      'loop-scheduler',
       'detection-clear-case-digest',
       'cloud-security-scan',
       'image-moderation-review-sweep',
@@ -110,6 +112,7 @@ const mockSourceQueueUrls = vi.hoisted(() => ({
   sreJobQueue: 'https://sqs.us-east-2.amazonaws.com/123456789/sreJobQueue',
   overwatchAnalyticsQueue: 'https://sqs.us-east-2.amazonaws.com/123456789/overwatchAnalyticsQueue',
   agentContinuationQueue: 'https://sqs.us-east-2.amazonaws.com/123456789/agentContinuationQueue',
+  loopDispatchQueue: 'https://sqs.us-east-2.amazonaws.com/123456789/loopDispatchQueue',
   optihashiRunCompletionQueue: 'https://sqs.us-east-2.amazonaws.com/123456789/optihashiRunCompletionQueue',
   bobRunQueue: 'https://sqs.us-east-2.amazonaws.com/123456789/bobRunQueue',
   libreoncologyAudioRenderQueue: 'https://sqs.us-east-2.amazonaws.com/123456789/libreoncologyAudioRenderQueue',

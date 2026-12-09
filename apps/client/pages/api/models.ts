@@ -9,7 +9,7 @@
 import { ApiKeyScope } from '@bike4mind/common';
 import { baseApi } from '@server/middlewares/baseApi';
 import { resolveActiveOrg } from '@bike4mind/server-utils/utils/resolveActiveOrg';
-import { apiKeyBillingOrgId } from '@server/billing/apiKeyBillingOrg';
+import { apiKeyBillingOrgId } from '@bike4mind/server-utils/billing/apiKeyBillingOrg';
 import { getCallerModelList } from '@server/utils/callerModelList';
 
 const handler = baseApi({

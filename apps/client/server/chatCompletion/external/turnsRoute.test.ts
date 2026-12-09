@@ -96,7 +96,9 @@ vi.mock('@bike4mind/server-utils/utils/untrustedCompletionQuota', () => ({
   NO_COMPLETION_QUOTA: { release: () => Promise.resolve() },
   admitRequestCompletion: vi.fn(async () => ({ release: quotaRelease })),
 }));
-vi.mock('@server/billing/apiKeyBillingOrg', () => ({ resolveRequestBillingOrgId: vi.fn().mockResolvedValue(null) }));
+vi.mock('@bike4mind/server-utils/billing/apiKeyBillingOrg', () => ({
+  resolveRequestBillingOrgId: vi.fn().mockResolvedValue(null),
+}));
 vi.mock('@server/managers/sessionOrigin', () => ({ resolveSessionOrigin: () => ({ channel: 'api' }) }));
 const processQuest = vi.hoisted(() => vi.fn());
 vi.mock('@server/queueHandlers/questProcessor', () => ({

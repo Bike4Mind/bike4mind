@@ -321,7 +321,7 @@ function pickerStart(): string {
 }
 
 /** The OS folder picker, parented to the window that asked when there is one. */
-async function pickDirectory(sender: WebContents): Promise<string | null> {
+export async function pickDirectory(sender: WebContents): Promise<string | null> {
   const window = BrowserWindow.fromWebContents(sender);
   const properties: ('openDirectory' | 'createDirectory')[] = ['openDirectory', 'createDirectory'];
   const options = { properties, defaultPath: pickerStart() };
@@ -347,6 +347,14 @@ export function registerChat(
     cancelModelPull?(key: string): Promise<boolean>;
     /** The curated list's projector sizes, so chat sizes a vision model the way the Models screen does. */
     pinnedProjectors?(): ReadonlyMap<string, number>;
+    /** Every stream event of this process's own runtime, for the loop runners; see LoopRunner.observe. */
+    observeStream?(event: ChatStreamEvent): void;
+    /** A card in a loop runner session was denied unanswered; see ApprovalGate.setUnattended. */
+    loopUnattended?(sessionId: string): void;
+    /** loop_merge_pr. Called only once the runner is registered, after this returns. */
+    loopMerge?(sessionId: string, prUrl: string): Promise<string>;
+    /** loop_ticket_* of a Desktop loop run. Called only once the scheduler is registered, after this returns. */
+    localLoopTickets?(sessionId: string, tool: string, input: Record<string, unknown>): Promise<string>;
     /** The curated family sampling for an installed local model; see ModelHubService.catalogSampling. */
     catalogSampling?: CatalogSamplingHook;
   } = {}
@@ -453,6 +461,7 @@ export function registerChat(
   // Windows get stream events from the host protocol (HostServer); this is main's own reaction to them.
   const observeStreamEvent = (event: ChatStreamEvent) => {
     logDownstream('session/event', event);
+    hooks.observeStream?.(event);
     if (event.type === 'tool-start') pullRequests.observeToolStart(event.sessionId, event.call);
     if (event.type === 'tool-end') pullRequests.observeToolEnd(event.sessionId, event.call);
     if (event.type === 'tool-end' && event.call.media?.length) {
@@ -608,6 +617,9 @@ export function registerChat(
     hooks: {
       sessionClosed: hooks.sessionClosed,
       releaseSessionTerminals: hooks.releaseSessionTerminals,
+      ...(hooks.loopUnattended ? { loopUnattended: hooks.loopUnattended } : {}),
+      ...(hooks.loopMerge ? { loopMerge: hooks.loopMerge } : {}),
+      ...(hooks.localLoopTickets ? { localLoopTickets: hooks.localLoopTickets } : {}),
     },
     optional: {
       history: changed => new LocalHistory(join(userData, 'local-history.sqlite'), historyScopeKey, changed),

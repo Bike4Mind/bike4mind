@@ -57,6 +57,8 @@ export function buildExploreContext(options: {
   models: readonly ChatModelOption[];
   sessionModel: string;
   onUsage(usage: ChatUsage): void;
+  /** See CompletionRequest.loopRunId. */
+  loopRunId?: string;
   /** The turn's run attribution, read per request so a run the server refused mid-turn is not resent. */
   run?: () => CompletionRunAttribution | undefined;
   /** True when the run has a credit budget: a refused run is then never resent without it. */
@@ -80,7 +82,7 @@ export function buildExploreContext(options: {
           streamCompletion(
             options.axios,
             options.endpoint,
-            run ? { ...request, run } : request,
+            { ...request, ...(run ? { run } : {}), ...(options.loopRunId ? { loopRunId: options.loopRunId } : {}) },
             onEvent,
             signal,
             payerOption(options.runPayer)

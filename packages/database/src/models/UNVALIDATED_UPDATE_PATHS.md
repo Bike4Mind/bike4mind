@@ -103,6 +103,8 @@ The table below remains the literal-update inventory, not proof that all databas
 | AgentExecution | `confidenceGate.threshold` | min,max | `billing/AgentExecutionModel.ts#AgentExecutionRepository.persistConfidenceGate` | route-schema | `apps/client/server/utils/agentValidation.ts#validateConfidenceGateThreshold` | Agent or admin profile value, checked 0..1 by OrchestrationDefaultsSchema; otherwise fallback constant |
 | AgentExecution | `dagSpec.tasks.agentType` | enum | `billing/AgentExecutionModel.ts#AgentExecutionRepository.setDagSpec` | route-schema | `b4m-core/agents/src/dag/schemas.ts#DecomposedTaskSchema` | LLM decomposition goes through DecomposeTaskInputSchema.safeParse in coordinateTask before handoff |
 | AgentExecution | `dagSpec.tasks.onFailure` | enum | `billing/AgentExecutionModel.ts#AgentExecutionRepository.setDagSpec` | route-schema | `b4m-core/agents/src/dag/schemas.ts#FailurePolicySchema` | LLM decomposition goes through DecomposeTaskInputSchema.safeParse in coordinateTask before handoff |
+| AgentExecution | `gateHistory.resolution` | enum | `billing/AgentExecutionModel.ts#AgentExecutionRepository.clearPendingGate` | route-schema | `apps/client/server/websocket/agentExecute.ts#handleGateResponse` | Only callers pass the literals "resumed" or "rejected" |
+| AgentExecution | `loopOutcome` | enum | `billing/AgentExecutionModel.ts#AgentExecutionRepository.setLoopOutcome` | schema | `runValidators` | update call passes runValidators |
 | AgentExecution | `status` | enum | `billing/AgentExecutionModel.ts#AgentExecutionRepository.cleanupStaleActive` | repository-check | `literal` | writes "aborted" |
 | AgentExecution | `status` | enum | `billing/AgentExecutionModel.ts#AgentExecutionRepository.clearWaitingOnChild` | repository-check | `literal` | writes "running" |
 | AgentExecution | `status` | enum | `billing/AgentExecutionModel.ts#AgentExecutionRepository.clearWaitingOnDagChildren` | repository-check | `literal` | writes "running" |
@@ -266,6 +268,30 @@ The table below remains the literal-update inventory, not proof that all databas
 | LakeFollow | `source` | enum | `ai/LakeFollowModel.ts#LakeFollowRepository.follow` | schema | `runValidators` | update call passes runValidators |
 | LakeMembershipDecision | `decision` | enum | `ai/LakeMembershipDecisionModel.ts#LakeMembershipDecisionRepository.upsertDecision` | schema | `runValidators` | update call passes runValidators |
 | LakeMembershipDecision | `source` | enum | `ai/LakeMembershipDecisionModel.ts#LakeMembershipDecisionRepository.upsertDecision` | schema | `runValidators` | update call passes runValidators |
+| Loop | `alarm.kind` | enum | `ai/LoopModel.ts#LoopRepository.foldRun` | schema | `runValidators` | update call passes runValidators |
+| Loop | `alarm.kind` | enum | `ai/LoopModel.ts#LoopRepository.markDispatched` | schema | `runValidators` | update call passes runValidators |
+| Loop | `alarm.kind` | enum | `ai/LoopModel.ts#LoopRepository.setAlarm` | schema | `runValidators` | update call passes runValidators |
+| Loop | `hold.kind` | enum | `ai/LoopModel.ts#LoopRepository.deferUntil` | schema | `runValidators` | update call passes runValidators |
+| Loop | `hold.kind` | enum | `ai/LoopModel.ts#LoopRepository.foldRun` | schema | `runValidators` | update call passes runValidators |
+| Loop | `hold.kind` | enum | `ai/LoopModel.ts#LoopRepository.holdForCapacity` | schema | `runValidators` | update call passes runValidators |
+| Loop | `hold.kind` | enum | `ai/LoopModel.ts#LoopRepository.markDispatched` | schema | `runValidators` | update call passes runValidators |
+| Loop | `hold.kind` | enum | `ai/LoopModel.ts#LoopRepository.setCapacityHolds` | schema | `runValidators` | update call passes runValidators |
+| Loop | `hold.limit` | enum | `ai/LoopModel.ts#LoopRepository.deferUntil` | schema | `runValidators` | update call passes runValidators |
+| Loop | `hold.limit` | enum | `ai/LoopModel.ts#LoopRepository.foldRun` | schema | `runValidators` | update call passes runValidators |
+| Loop | `hold.limit` | enum | `ai/LoopModel.ts#LoopRepository.holdForCapacity` | schema | `runValidators` | update call passes runValidators |
+| Loop | `hold.limit` | enum | `ai/LoopModel.ts#LoopRepository.markDispatched` | schema | `runValidators` | update call passes runValidators |
+| Loop | `hold.limit` | enum | `ai/LoopModel.ts#LoopRepository.setCapacityHolds` | schema | `runValidators` | update call passes runValidators |
+| Loop | `status` | enum | `ai/LoopModel.ts#LoopRepository.markErroredIfFailing` | schema | `runValidators` | update call passes runValidators |
+| Loop | `status` | enum | `ai/LoopModel.ts#LoopRepository.pauseAllLiveForUser` | schema | `runValidators` | update call passes runValidators |
+| Loop | `status` | enum | `ai/LoopModel.ts#LoopRepository.resumeAutoPaused` | schema | `runValidators` | update call passes runValidators |
+| LoopDirective | `replies.by` | enum | `ai/LoopDirectiveModel.ts#LoopDirectiveRepository.transition` | schema | `runValidators` | update call passes runValidators |
+| LoopDirective | `replies.note` | maxlength | `ai/LoopDirectiveModel.ts#LoopDirectiveRepository.transition` | schema | `runValidators` | update call passes runValidators |
+| LoopDirective | `replies.outcome` | enum | `ai/LoopDirectiveModel.ts#LoopDirectiveRepository.transition` | schema | `runValidators` | update call passes runValidators |
+| LoopDirective | `state` | enum | `ai/LoopDirectiveModel.ts#LoopDirectiveRepository.transition` | schema | `runValidators` | update call passes runValidators |
+| LoopEvent | `kind` | enum | `ai/LoopEventModel.ts#LoopEventRepository.recordUnsure` | schema | `runValidators` | update call passes runValidators |
+| LoopEvent | `resolution.outcome` | enum | `ai/LoopEventModel.ts#LoopEventRepository.closeAskedForHandoff` | schema | `runValidators` | update call passes runValidators |
+| LoopEvent | `resolution.outcome` | enum | `ai/LoopEventModel.ts#LoopEventRepository.resolveAsked` | schema | `runValidators` | update call passes runValidators |
+| LoopEvent | `resolution.outcome` | enum | `ai/LoopEventModel.ts#LoopEventRepository.resolveUnsure` | schema | `runValidators` | update call passes runValidators |
 | McpConfirmation | `status` | enum | `content/McpConfirmationModel.ts#claim` | schema | `runValidators` | writes "executing" |
 | McpConfirmation | `status` | enum | `content/McpConfirmationModel.ts#decline` | schema | `runValidators` | writes "declined" |
 | McpConfirmation | `status` | enum | `content/McpConfirmationModel.ts#expireIfDue` | schema | `runValidators` | writes "expired" |
@@ -459,3 +485,12 @@ The table below remains the literal-update inventory, not proof that all databas
 | UserUsagePatternSignals | `signals.id` | enum | `auth/UserUsagePatternSignalsModel.ts#UserUsagePatternSignalsRepository.upsertLatest` | route-schema | `b4m-core/services/src/userService/usagePatternSignals.ts#computeUsagePatternSignals` | Signals built by fixed signal functions with literal ids |
 | UserUsagePatternSignals | `skipped` | enum | `auth/UserUsagePatternSignalsModel.ts#UserUsagePatternSignalsRepository.markSkipped` | route-schema | `apps/workers/src/cron/usagePatternSignals.ts#markSkipped` | Sole caller passes literal paid |
 | WebhookDelivery | `status` | enum | `infra/webhooks/WebhookDeliveryModel.ts#WebhookDeliveryRepository.writeAttempt` | schema | `runValidators` | update call passes runValidators |
+| WorkItem | `prioritySetBy` | enum | `ai/WorkItemModel.ts#WorkItemRepository.defaultUntriaged` | schema | `runValidators` | update call passes runValidators |
+| WorkItem | `prioritySetBy` | enum | `ai/WorkItemModel.ts#WorkItemRepository.demoteIfAgentSet` | schema | `runValidators` | update call passes runValidators |
+| WorkItem | `priority` | enum | `ai/WorkItemModel.ts#WorkItemRepository.defaultUntriaged` | schema | `runValidators` | update call passes runValidators |
+| WorkItem | `priority` | enum | `ai/WorkItemModel.ts#WorkItemRepository.demoteIfAgentSet` | schema | `runValidators` | update call passes runValidators |
+| WorkItem | `status` | enum | `ai/WorkItemModel.ts#WorkItemRepository.claimForRun` | schema | `runValidators` | update call passes runValidators |
+| WorkItem | `status` | enum | `ai/WorkItemModel.ts#WorkItemRepository.claimForRunner` | schema | `runValidators` | update call passes runValidators |
+| WorkItem | `status` | enum | `ai/WorkItemModel.ts#WorkItemRepository.releaseClaim` | schema | `runValidators` | update call passes runValidators |
+| WorkItem | `status` | enum | `ai/WorkItemModel.ts#WorkItemRepository.releaseStranded` | schema | `runValidators` | update call passes runValidators |
+| WorkItem | `status` | enum | `ai/WorkItemModel.ts#WorkItemRepository.resumeBlockedRun` | schema | `runValidators` | update call passes runValidators |

@@ -34,6 +34,8 @@ import { closeBrowsersOnScopeChange } from './chat/browser/browserScope';
 import { resolveUserPath } from './chat/tools/userPath';
 import { attachDevLogShortcut, closeDevLogWindow, registerDevLog } from './devlog';
 import { registerFleet } from './fleet';
+import { registerLoopRunner } from './loops';
+import { registerLocalLoops } from './loops/local';
 import { registerLocalHost } from './localHost';
 import { registerModels } from './models';
 import { isExternallyOpenable } from '@shared/externalLinks';
@@ -250,6 +252,24 @@ void app.whenReady().then(async () => {
     {
       sessionClosed: sessionId => terminals.killSession(sessionId),
       releaseSessionTerminals: sessionId => terminals.acquireSessionCleanup(sessionId),
+      // Fleet, the watch and the needs-you monitor follow the host through localSessions; the loop runners are
+      // fed from this process's own runtime, as they drive its ChatService directly.
+      observeStream: event => {
+        loops.runner.observe(event);
+        localLoops?.scheduler.observe(event);
+      },
+      loopUnattended: sessionId =>
+        chat.isLocalLoopRun(sessionId)
+          ? localLoops?.scheduler.unattended(sessionId)
+          : loops.runner.unattended(sessionId),
+      loopMerge: (sessionId, prUrl) =>
+        chat.isLocalLoopRun(sessionId)
+          ? (localLoops?.scheduler.merge(sessionId, prUrl) ?? Promise.reject(new Error('Loops are unavailable.')))
+          : loops.runner.merge(sessionId, prUrl),
+      localLoopTickets: async (sessionId, tool, input) => {
+        if (!localLoops) throw new Error('Loops are unavailable.');
+        return localLoops.scheduler.ticketTool(sessionId, tool, input);
+      },
       cancelModelPull: key => models.stop(key),
       pinnedProjectors: () => models.pinnedProjectors(),
       catalogSampling: ({ name, modelBlob, parameters, hasAdapter }) =>
@@ -307,18 +327,21 @@ void app.whenReady().then(async () => {
     ...(localDaemon ? { localProvisioner: localDaemon.provisioner } : {}),
     log: message => host.logger.warn(message),
   });
+  const loops = registerLoopRunner(auth, chat, background, () => localLoops?.scheduler.busy ?? 0);
+  const localLoops = registerLocalLoops(auth, chat, background, loops.runner, loops.store);
   const models = registerModels(
     modelServers,
     { localContext: () => localContext.read(), modelSettings: modelId => modelSettings.get(modelId) },
     capabilityLedger
   );
-  const needsYou = attention.watchNeedsYou(localSessions);
+  const needsYou = attention.watchNeedsYou(localSessions, { extraCount: () => localLoops?.needsYouCount() ?? 0 });
   // The Orchestrate mini window: fed by the stage, toggled from its view menu and the menu-bar item.
   const orchestrateMini = registerOrchestrateMini({
     openSession: open => attention.openSession(open),
     isQuitting: () => quitState === 'cleaning-up' || quitState === 'ready',
     ...(rendererDevUrl ? { rendererDevUrl } : {}),
   });
+  localLoops?.onChanged(() => needsYou.recount());
   // The menu-bar item and the mini Tavern: the same status feed and approval gate as above.
   const watch = registerWatch({
     sessions: localSessions,
@@ -373,6 +396,8 @@ void app.whenReady().then(async () => {
   const prepareQuit = async () => {
     quitState = 'cleaning-up';
     const results = await Promise.allSettled([
+      loops.runner.releaseAll(),
+      localLoops?.scheduler.releaseAll(true),
       background.shutdown(),
       mcp.shutdown(),
       terminals.shutdown(),
@@ -454,6 +479,8 @@ void app.whenReady().then(async () => {
     composerDrafts.flushSync();
     auth.dispose();
     fleet.dispose();
+    loops.runner.dispose();
+    localLoops?.dispose();
     localSessions.dispose();
     models.dispose();
     chat.dispose();
@@ -497,6 +524,7 @@ void app.whenReady().then(async () => {
     })
   );
   onAuthStateChanged(closeBrowsersOnScopeChange(auth.getState(), () => browser.closeAll()));
+  onAuthStateChanged(() => void loops.sync());
   let importScope = sessionScopeKeyOf(auth.getState());
   onAuthStateChanged(state => {
     const next = sessionScopeKeyOf(state);

@@ -15,7 +15,7 @@ import { isApiKeyAccessAllowed } from '@bike4mind/server-utils/utils/apiKeyAcces
 import { ConflictError, HTTPError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { getPublishedArtifactsStorage } from '@bike4mind/server-utils/utils/storage/index';
 import { assertOutboundActionAllowed } from '@server/auth/assertOutboundActionAllowed';
-import { apiKeyBillingOrgId } from '@server/billing/apiKeyBillingOrg';
+import { apiKeyBillingOrgId } from '@bike4mind/server-utils/billing/apiKeyBillingOrg';
 import { loadArtifactForPublish } from '@server/artifacts/publishStoredArtifactHelpers';
 import { toBundlePublisher } from '@server/publish/v1PublishedPageRoute';
 import { createAnnotation, updateAnnotation } from './annotations';

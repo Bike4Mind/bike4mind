@@ -52,6 +52,7 @@ import {
 } from './eventBus';
 import { youngAccountSpendAlertDeadLetter } from './youngAccountSpendAlertDeadLetter';
 import { apiProbeDetectorDeadLetter } from './apiProbeDetectorDeadLetter';
+import { loopSchedulerDeadLetter } from './loopSchedulerDeadLetter';
 import { detectionClearCaseDigestDeadLetter } from './detectionClearCaseDigestDeadLetter';
 import { imageModerationReviewSweepDeadLetter } from './imageModerationReviewSweepDeadLetter';
 import { spendMonitorDeadLetter } from './spendMonitorDeadLetter';
@@ -104,6 +105,8 @@ import {
   lakeMemoryQueueDLQ,
   riskEvidenceQueue,
   riskEvidenceQueueDLQ,
+  loopDispatchQueue,
+  loopDispatchQueueDLQ,
   lakeInconsistencyModelQueue,
   lakeInconsistencyModelQueueDLQ,
   driveLakeIngestQueue,
@@ -303,6 +306,8 @@ const dlqUrls = new sst.Linkable('dlqUrls', {
         'young-account-spend-alert': youngAccountSpendAlertDeadLetter.queue.url,
       }),
       ...(apiProbeDetectorDeadLetter && { 'api-probe-detector': apiProbeDetectorDeadLetter.queue.url }),
+      ...(loopDispatchQueueDLQ && { 'loop-dispatch': loopDispatchQueueDLQ.url }),
+      ...(loopSchedulerDeadLetter && { 'loop-scheduler': loopSchedulerDeadLetter.queue.url }),
       ...(detectionClearCaseDigestDeadLetter && {
         'detection-clear-case-digest': detectionClearCaseDigestDeadLetter.queue.url,
       }),
@@ -388,6 +393,7 @@ const sourceQueueUrls = new sst.Linkable('sourceQueueUrls', {
     sreJobQueue: sreJobQueue.url,
     overwatchAnalyticsQueue: overwatchAnalyticsQueue.url,
     agentContinuationQueue: agentContinuationQueue.url,
+    ...(loopDispatchQueue && { loopDispatchQueue: loopDispatchQueue.url }),
     optihashiRunCompletionQueue: optihashiRunCompletionQueue.url,
     bobRunQueue: bobRunQueue.url,
     libreoncologyAudioRenderQueue: libreoncologyAudioRenderQueue.url,

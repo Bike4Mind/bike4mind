@@ -116,4 +116,7 @@ export type HostCollaborators = Pick<
   modelServerNames?(): Promise<ReadonlyMap<string, string>>;
 };
 
-export type HostHooks = Pick<ChatServiceDeps, 'sessionClosed' | 'releaseSessionTerminals'>;
+export type HostHooks = Pick<ChatServiceDeps, 'sessionClosed' | 'releaseSessionTerminals' | 'loopMerge' | 'localLoopTickets'> & {
+  /** A card in a loop runner session was denied unanswered; see ApprovalGate.setUnattended. */
+  loopUnattended?(sessionId: string): void;
+};

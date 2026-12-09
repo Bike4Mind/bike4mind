@@ -1,12 +1,13 @@
 import { execFileSync, execSync } from 'child_process';
 import { readFileSync } from 'fs';
 import { computeHelpCorpusHash } from '@bike4mind/infra';
-import { DEFAULT_LAMBDA_ENVIRONMENT, runsScheduledJobs } from './constants';
+import { DEFAULT_LAMBDA_ENVIRONMENT, runsLoopScheduler, runsScheduledJobs, SINGLE_RECORD_BATCH } from './constants';
 import { emailJobQueue } from './emailMarketing';
 import { allSecrets } from './secrets';
 import { providerAdminKeyCronAccess, providerAdminKeyStore } from './providerAdminKeys';
 import { providerSpendScopeCronAccess } from './providerSpendScope';
 import { eventBus } from './bus';
+import { toolRuntimeAssets } from './toolRuntimeAssets';
 import {
   researchEngineQueue,
   agentProactiveMessageQueue,
@@ -20,6 +21,7 @@ import {
   generationCallbackQueue,
   generationJobQueue,
   riskEvidenceQueue,
+  loopDispatchQueue,
   contributedQueues,
   overwatchAnalyticsEmitDLQ,
 } from './queues';
@@ -35,6 +37,8 @@ import {
   publishedArtifactsBucket,
 } from './buckets';
 import { websocketApi } from './websocket';
+import { loopSchedulerDeadLetter } from './loopSchedulerDeadLetter';
+import { agentExecutor } from './agentExecutor';
 import { spendMonitorDeadLetter } from './spendMonitorDeadLetter';
 import { alarmSlackMentionFunctionArgs } from './alarmSlackMention';
 import { signupGrantHeldReleaseDeadLetter } from './signupGrantHeldReleaseDeadLetter';
@@ -945,6 +949,78 @@ const deepAgentWakeCron = runsScheduledJobs
     })
   : undefined;
 
+// Loop scheduler - folds finished loop runs back into their loops, then dispatches due live loops
+// as headless agent executions. Idles (claims nothing) while the EnableLoops admin setting is off.
+const loopSchedulerCron =
+  runsLoopScheduler && loopSchedulerDeadLetter
+    ? new sst.aws.Cron('loopSchedulerCron', {
+        schedule: 'rate(5 minutes)',
+        function: {
+          vpc: lambdaVpc,
+          handler: 'apps/workers/src/cron/loopScheduler.handler',
+          runtime: 'nodejs24.x',
+          timeout: '2 minutes',
+          // startAgentExecution resolves the executor through the AgentExecutor link; websocketApi pushes
+          // loop changes to open loop pages (pushLoopChanged).
+          link: [...allSecrets, agentExecutor, websocketApi, eventBus],
+          environment: {
+            ...DEFAULT_LAMBDA_ENVIRONMENT,
+          },
+          permissions: [
+            loopSchedulerDeadLetter.sendPermission,
+            { actions: ['lambda:InvokeFunction'], resources: [agentExecutor.arn] },
+            { actions: ['execute-api:ManageConnections'], resources: ['*'] },
+          ],
+          copyFiles: toolRuntimeAssets(),
+          transform: loopSchedulerDeadLetter.functionTarget,
+          logging: {
+            retention: '1 week',
+          },
+        },
+        transform: {
+          target: {
+            ...loopSchedulerDeadLetter.ruleTarget.target,
+            // SST defaults to a literal {} input; omit it to retain EventBridge's scheduled time.
+            input: undefined,
+          },
+        },
+      })
+    : undefined;
+
+if (loopSchedulerCron && loopSchedulerDeadLetter) {
+  loopSchedulerDeadLetter.allowRules([$util.output(loopSchedulerCron)]);
+}
+
+// Loop dispatch - starts one loop's next run within seconds of the event that made it due, so loops do not
+// wait for the tick above. Same stages as the scheduler (the queue only exists there); same gate in code.
+const loopDispatchSubscription = loopDispatchQueue?.subscribe(
+  {
+    vpc: lambdaVpc,
+    handler: 'apps/workers/src/queueHandlers/loopDispatch.handler',
+    runtime: 'nodejs24.x',
+    // Within the queue's 2-minute visibility timeout (infra/queues.ts).
+    timeout: '1 minute',
+    link: [...allSecrets, agentExecutor, websocketApi, eventBus],
+    environment: {
+      ...DEFAULT_LAMBDA_ENVIRONMENT,
+    },
+    permissions: [
+      { actions: ['lambda:InvokeFunction'], resources: [agentExecutor.arn] },
+      { actions: ['execute-api:ManageConnections'], resources: ['*'] },
+    ],
+    copyFiles: toolRuntimeAssets(),
+    logging: {
+      retention: '1 week',
+    },
+  },
+  {
+    ...SINGLE_RECORD_BATCH,
+    // Bounds how far concurrent dispatches can overshoot MAX_ACTIVE_LOOP_RUNS (see dispatchLoopNow).
+    // 2 is the lowest value AWS accepts.
+    transform: { eventSourceMapping: { scalingConfig: { maximumConcurrency: 2 } } },
+  }
+);
+
 // Data Lake Research Schedule - fires research configs whose cadence is due, skipping any lake whose
 // pending-proposal queue is at the config's review limit. Runs every 15 minutes; cadences go down to
 // hourly, and a config blocked by a run in flight retries on the next tick. Self-host drives the
@@ -1842,6 +1918,8 @@ export {
   integrationHealthCheckCron,
   securityScanSchedulerCron,
   deepAgentWakeCron,
+  loopSchedulerCron,
+  loopDispatchSubscription,
   dataLakeResearchScheduleCron,
   telemetryCleanupCron,
   signupIpRetentionCron,

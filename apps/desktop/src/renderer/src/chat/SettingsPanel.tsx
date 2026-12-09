@@ -29,6 +29,8 @@ import { ClaudeImportSettings, claudeImportSummary, useClaudeImport } from './Cl
 import type { LocalContextFit, LocalContextSetting } from '@shared/localContextSetting';
 import { LocalContextSettings, localContextSummary, useLocalContextSetting } from './LocalContextSettings';
 import { LocalHistorySettings } from './LocalHistorySettings';
+import type { LoopRunnerState } from '@shared/loopRunner';
+import { LoopRunnerSettings, loopRunnerSummary, useLoopRunnerState } from './LoopRunnerSettings';
 import type { ModelServerView } from '@shared/modelServers';
 import { ConnectionsSettings, connectionsAttention, connectionsSummary } from './ConnectionsSettings';
 import { ModelServersSettings, modelServersSummary, useModelServers } from './ModelServersSettings';
@@ -593,6 +595,23 @@ function localHistoryEntry(): ConfigEntry {
   };
 }
 
+function loopRunnerEntry(state: LoopRunnerState | null, setState: (state: LoopRunnerState) => void): ConfigEntry {
+  return {
+    id: 'loop-runner',
+    icon: <ServerIcon />,
+    label: 'Loop runner',
+    summary: loopRunnerSummary(state),
+    control: (
+      <>
+        <LoopRunnerSettings state={state} onState={setState} />
+        <Typography level="body-xs" sx={{ mt: 1 }} data-testid="loop-runner-loops-pointer">
+          Loops you create on this Desktop use these settings too: open Loops in the sidebar, then Machine.
+        </Typography>
+      </>
+    ),
+  };
+}
+
 function errorText(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
   // Electron prefixes a rejected invoke with where it came from; the user needs the reason only.
@@ -880,6 +899,7 @@ function useSettingsEntries(
   const [localContext, setLocalContext, localContextError, localContextFit] = useLocalContextSetting();
   const [modelServers, setModelServers, modelServersError] = useModelServers();
   const curatedList = useCuratedListSettings();
+  const [loopRunner, setLoopRunner] = useLoopRunnerState();
   const hosts = useHostEntries();
 
   const entries: ConfigEntry[] = [
@@ -934,6 +954,7 @@ function useSettingsEntries(
     permissionsEntry(permissions, setPermissions, permissionsError, retryPermissions),
     shellSandboxEntry(shellSandbox, next => void setShellSandbox(next), shellSandboxError),
     localHistoryEntry(),
+    ...(loopRunner ? [loopRunnerEntry(loopRunner, setLoopRunner)] : []),
     localDataExportEntry(),
     claudeImportEntry(claudeImport, setClaudeImport, importError, retryImport, importFocus),
     ...(auth ? [serverEntry(auth)] : []),

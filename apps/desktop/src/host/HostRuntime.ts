@@ -257,6 +257,7 @@ export class HostRuntime {
       {
         requested: sessionId => this.activity.approvalRequested(sessionId),
         settled: sessionId => this.activity.approvalSettled(sessionId),
+        unattended: sessionId => hooks.loopUnattended?.(sessionId),
       },
       this.store,
       undefined,
@@ -341,6 +342,8 @@ export class HostRuntime {
       loopChanged: (sessionId, state) => events.loopChanged?.(sessionId, state),
       sessionClosed: hooks.sessionClosed,
       releaseSessionTerminals: hooks.releaseSessionTerminals,
+      ...(hooks.loopMerge ? { loopMerge: hooks.loopMerge } : {}),
+      ...(hooks.localLoopTickets ? { localLoopTickets: hooks.localLoopTickets } : {}),
     });
     if (this.recoveredAgents.length > 0) this.agentsRecovered(this.recoveredAgents.splice(0));
   }

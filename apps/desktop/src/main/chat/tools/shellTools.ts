@@ -52,6 +52,7 @@ import {
   UNSANDBOXED_PROPERTIES,
   UNSANDBOXED_REASON_INPUT,
 } from './sandboxRouting';
+import { lowerPriority } from './lowPriority';
 import { shownPath, wslLocation } from '../../wsl/wslPath';
 import {
   MAX_TOOL_OUTPUT_CHARS,
@@ -112,6 +113,8 @@ export interface RunOptions {
   offerMove?(move: () => BackgroundProcessInfo | null): () => void;
   /** Perform the handover. Required alongside `offerMove`; throwing leaves the command running. */
   adopt?(handover: Handover): BackgroundProcessInfo;
+  /** See ToolContext.lowPriority. */
+  lowPriority?: boolean;
 }
 
 /** Exported so backgrounding a command cannot be a way around the same refusals; the list is the hard floor's. */
@@ -189,6 +192,7 @@ function runCommand(
       reject(err instanceof Error ? spawnFailure(err, cwd, launch) : err);
       return;
     }
+    if (options.lowPriority) lowerPriority(child.pid);
 
     const stdout = new CappedOutput();
     const stderr = new CappedOutput();
@@ -1251,6 +1255,7 @@ export const bashExecute: ToolDefinition = {
       const outcome = await runCommand(launch, cwd, env, timeoutMs, context.signal, {
         ...bashExecuteRunOptions,
         ...movableOptions(context, { command, cwd, startedAt, launch }),
+        ...(context.lowPriority ? { lowPriority: true } : {}),
       });
 
       if (outcome.movedToBackground) {

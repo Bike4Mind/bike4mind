@@ -153,7 +153,6 @@
   "packages/database/src/models/ai/SkillListingVersionModel.ts": { "b4m/require-update-validators": { "count": 2 } },
   "packages/database/src/models/ai/ToolDefinitionOverrideModel.ts": { "b4m/require-update-validators": { "count": 3 } },
   "packages/database/src/models/ai/TransformBatchModel.ts": { "b4m/require-update-validators": { "count": 3 } },
-  "packages/database/src/models/ai/WorkItemModel.ts": { "b4m/require-update-validators": { "count": 1 } },
   "packages/database/src/models/analytics/AnalyticsDailyModel.ts": { "b4m/require-update-validators": { "count": 1 } },
   "packages/database/src/models/analytics/AnalyticsHopModel.ts": { "b4m/require-update-validators": { "count": 2 } },
   "packages/database/src/models/auth/AccountDeletionNoticeModel.ts": { "b4m/require-update-validators": { "count": 3 } },
@@ -3098,11 +3097,6 @@
   "apps/client/pages/api/websocket/__tests__/ticket.test.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 1
-    }
-  },
-  "apps/client/pages/api/work-items/__tests__/workItems.test.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 5
     }
   },
   "apps/client/scripts/test-slack-search.ts": {
