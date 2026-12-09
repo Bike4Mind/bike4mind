@@ -121,6 +121,10 @@ export const operations = {
     method: 'POST',
     path: '/api/v1/image-jobs',
   },
+  createMediumDescription: {
+    method: 'POST',
+    path: '/api/v1/medium-descriptions',
+  },
   createMusicGeneration: {
     method: 'POST',
     path: '/api/v1/music-generations',

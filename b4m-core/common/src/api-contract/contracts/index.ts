@@ -121,6 +121,7 @@ import {
   updateFunctionContract,
 } from './functionsAuthoring.contract';
 import { createTextRefinementContract } from './textRefinement.contract';
+import { createMediumDescriptionContract } from './mediumDescription.contract';
 import { createDecisionContract, listDecisionModelsContract } from './decisions.contract';
 import { getQuestContract, listQuestFilesContract } from './quest.contract';
 import {
@@ -364,6 +365,7 @@ export const CONTRACTS: readonly EndpointContract[] = [
   createEmbeddingsContract,
   listEmbeddingModelsContract,
   createTextRefinementContract,
+  createMediumDescriptionContract,
   createDecisionContract,
   listDecisionModelsContract,
   getQuestContract,

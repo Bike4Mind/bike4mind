@@ -143,6 +143,7 @@ export const DERIVED_API_KEY_SCOPE_ENDPOINTS: Readonly<Partial<Record<ApiKeyScop
     'GET /api/v1/image-jobs/:id',
     'POST /api/v1/image-jobs/:id/cancel',
     'GET /api/v1/image-models',
+    'POST /api/v1/medium-descriptions',
     'GET /api/v1/models',
     'GET|POST /api/v1/music-generations',
     'GET /api/v1/music-generations/:id',
