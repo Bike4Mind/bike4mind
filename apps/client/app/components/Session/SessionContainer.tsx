@@ -470,7 +470,7 @@ const SessionContainerBody: FC<SessionContainerBodyProps> = ({
   const knowledgePanePadding = isVerticalSplit ? { paddingLeft: '8px' } : {};
 
   const composer = !readOnly ? (
-    <SessionBottom ref={sessionBottomRef} />
+    <SessionBottom ref={sessionBottomRef} openingSessionId={currentSessionId} />
   ) : showViewOnlyComposer && currentSession ? (
     <ViewOnlyComposer ownerId={String(currentSession.userId)} />
   ) : null;

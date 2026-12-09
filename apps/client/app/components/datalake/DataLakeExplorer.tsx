@@ -198,6 +198,9 @@ export default function DataLakeExplorer({
     lastSessionIdRef.current = currentSessionId;
     if (currentSessionId) setMobilePane('chat');
   }, [currentSessionId]);
+  // The phone composer is 100vw wide (SessionBottom), so any side padding here shifts it right and
+  // clips its Send button; the chat pane runs edge to edge like /new.
+  const phoneChatPane = phoneSinglePane && mobilePane === 'chat';
   const setLakeScope = useSetLakeScope();
   // Lake scope chosen BEFORE there is a session to write it to: /new defers creation to the first
   // message, and useCreateDataLakeSession reads this store to create the session already scoped.
@@ -744,18 +747,18 @@ export default function DataLakeExplorer({
           minHeight: 0,
           overflow: 'hidden',
           p: '12px',
-          pl: sidenavOpen || phoneSinglePane ? '12px' : '48px',
+          pl: phoneChatPane ? 0 : sidenavOpen || phoneSinglePane ? '12px' : '48px',
           // With the viewer in the centre pane, the host's splitter is immediately to our right.
           // Keeping the padding would leave a gap between the two, so the splitter reads as part
           // of the chat dock rather than the boundary between the viewer and the chat - which is
           // how the embedded host's splitter reads, sitting flush against both panes.
-          pr: railViewerOpen ? 0 : '12px',
+          pr: railViewerOpen || phoneChatPane ? 0 : '12px',
           gap: '8px',
-          transition: 'padding-left 0.2s ease',
+          transition: phoneSinglePane ? 'none' : 'padding-left 0.2s ease',
         }}
       >
         {phoneSinglePane && (
-          <Box sx={{ display: 'flex' }}>
+          <Box sx={{ display: 'flex', px: phoneChatPane ? '12px' : 0 }}>
             {mobilePane === 'tree' ? (
               <Button
                 size="sm"

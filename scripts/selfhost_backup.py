@@ -2,7 +2,8 @@
 """Back up and restore self-host Compose state: MongoDB plus every MinIO user-data bucket.
 
 Online and logical: `mongodump --oplog` (point-in-time consistent) then `mc mirror`
-per bucket. Mongo is dumped first, so an object may exist without a database row
+per bucket. Also hosts the guarded MongoDB major upgrade: `upgrade-preflight` before the
+image swap and `set-fcv` after burn-in (SELF_HOST.md#upgrading-mongodb). Mongo is dumped first, so an object may exist without a database row
 (harmless); the reverse is rare and needs an object deleted or expired during the
 backup window. Python stdlib only; see SELF_HOST.md#backup-and-restore.
 """
@@ -30,6 +31,11 @@ SYSTEM_DBS = {'admin', 'local', 'config'}
 MONGO_HOST = 'mongo'
 S3_HOST = 'minio'
 MC_ALIAS = 'mc alias set local http://minio:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" >/dev/null'
+# MongoDB upgrades one major at a time, from a server whose featureCompatibilityVersion
+# already equals its own major. Keep in sync with selfhost/kubernetes/backup.py.
+UPGRADE_FROM = {'8.0': '7.0'}
+DEFAULT_MAX_BACKUP_AGE_HOURS = 24
+DEFAULT_BURN_IN_HOURS = 24
 
 
 def resolve_targets(config):
@@ -94,10 +100,33 @@ def mongorestore_cmd(compose):
     return exec_cmd(compose, with_config('mongorestore --oplogReplay --stopOnError --archive --gzip'))
 
 
+def mongosh_cmd(compose, js):
+    """mongosh connecting from the URI env var, so no credential reaches its argv."""
+    script = f'const m = new Mongo(process.env.{URI_ENV}); {js}'
+    return exec_cmd(compose, f'mongosh --nodb --quiet --eval {shlex.quote(script)}')
+
+
 def user_dbs_cmd(compose, action):
     names = ('m.getDBNames().filter(n => !' + json.dumps(sorted(SYSTEM_DBS)) + '.includes(n))')
-    js = f'const m = new Mongo(process.env.{URI_ENV}); const names = {names}; {action}'
-    return exec_cmd(compose, f'mongosh --nodb --quiet --eval {shlex.quote(js)}')
+    return mongosh_cmd(compose, f'const names = {names}; {action}')
+
+
+# runCommand throws on a failed command, so mongosh exits non-zero rather than printing partial info.
+SERVER_INFO_JS = (
+    "const a = m.getDB('admin'); "
+    "const f = a.runCommand({getParameter: 1, featureCompatibilityVersion: 1}).featureCompatibilityVersion; "
+    "print(JSON.stringify({version: a.runCommand({buildInfo: 1}).version, fcv: f.version, "
+    "fcvTarget: f.targetVersion || null, uptimeSeconds: a.runCommand({serverStatus: 1}).uptime}))")
+
+
+def mongo_server_info_cmd(compose):
+    return mongosh_cmd(compose, SERVER_INFO_JS)
+
+
+def set_fcv_cmd(compose, target):
+    js = ("const r = m.getDB('admin').runCommand({setFeatureCompatibilityVersion: "
+          f"{json.dumps(target)}, confirm: true}}); if (!r.ok) throw new Error(JSON.stringify(r)); print('ok')")
+    return mongosh_cmd(compose, js)
 
 
 def mongo_user_dbs_cmd(compose):
@@ -173,10 +202,11 @@ def utcnow():
     return datetime.datetime.now(datetime.timezone.utc).isoformat()
 
 
-def build_manifest(dest, buckets, started, finished, revision):
+def build_manifest(dest, buckets, started, finished, revision, server):
     archive = Path(dest) / MONGO_ARCHIVE
     return {
         'version': 1, 'started': started, 'finished': finished, 'revision': revision,
+        'mongo_server': {'version': server['version'], 'fcv': server['fcv']},
         'mongo': {'file': MONGO_ARCHIVE, 'bytes': archive.stat().st_size, 'sha256': sha256(archive)},
         'buckets': {name: {'objects': count_files(Path(dest) / 'objects' / name)}
                     for name in buckets.values()},
@@ -201,6 +231,95 @@ def check_manifest(dest, buckets):
         if count_files(directory) != info['objects']:
             raise ValueError(f'Object count mismatch for bucket {name}')
     return manifest
+
+
+def major(version):
+    """'7.0.14' -> '7.0'. Raises on anything that is not a MongoDB version string."""
+    found = re.match(r'^(\d+)\.(\d+)(?:\.|$)', str(version or ''))
+    if not found:
+        raise ValueError(f'Unrecognised MongoDB version: {version!r}')
+    return f'{found[1]}.{found[2]}'
+
+
+def major_key(version):
+    return tuple(int(part) for part in major(version).split('.'))
+
+
+def parse_server_info(text):
+    info = json.loads(text)
+    major(info['version'])
+    return info
+
+
+def parse_utc(stamp):
+    """Manifest timestamps; 'Z' is spelled out for Python < 3.11."""
+    parsed = datetime.datetime.fromisoformat(str(stamp).replace('Z', '+00:00'))
+    if parsed.tzinfo is None:
+        raise ValueError(f'Timestamp without a timezone: {stamp!r}')
+    return parsed
+
+
+def preflight_problems(server, backup_server, backup_finished, target, now, max_backup_age_hours):
+    """Why upgrading this server to `target` is not safe yet; empty when it is.
+
+    backup_server/backup_finished come from a backup manifest already verified against its artifacts.
+    """
+    source = UPGRADE_FROM.get(target)
+    if source is None:
+        return [f'No supported upgrade to MongoDB {target}; supported targets: {", ".join(sorted(UPGRADE_FROM))}']
+    problems = []
+    running = major(server['version'])
+    if running == target:
+        problems.append(f'MongoDB is already running {server["version"]}; the remaining step is set-fcv')
+    elif running != source:
+        problems.append(f'MongoDB {server["version"]} cannot upgrade to {target} directly; '
+                        f'it must be running {source} first (one major at a time)')
+    if server.get('fcvTarget'):
+        problems.append(f'featureCompatibilityVersion is mid-transition to {server["fcvTarget"]}; finish or revert it first')
+    elif running == source and server['fcv'] != source:
+        problems.append(f'featureCompatibilityVersion is {server["fcv"]}, it must be {source} before the image swap: '
+                        f'run set-fcv --target {source} --yes')
+    if not backup_server:
+        problems.append('The backup does not record the MongoDB server version; take a new backup with this tool')
+    elif major(backup_server['version']) != running:
+        problems.append(f'The backup was taken on MongoDB {backup_server["version"]}, not the running {server["version"]}; take a new backup')
+    age = now - parse_utc(backup_finished)
+    if age > datetime.timedelta(hours=max_backup_age_hours):
+        problems.append(f'The backup finished {age.total_seconds() / 3600:.1f}h ago, older than {max_backup_age_hours}h; take a new backup')
+    return problems
+
+
+def set_fcv_problems(server, target, burn_in_hours):
+    """Why raising featureCompatibilityVersion to `target` should not run yet; empty when it may.
+
+    `target` must be the running major. Raising it to a major reached by an upgrade is the point
+    of no return, so that waits for the burn-in; catching an older FCV up (e.g. 6.0 data on a
+    7.0 server, before upgrading further) does not.
+    """
+    running = major(server['version'])
+    if target != running:
+        return [f'featureCompatibilityVersion can only be set to the running major {running}, not {target}']
+    if server.get('fcvTarget'):
+        return []  # resuming an interrupted transition is always allowed
+    if server['fcv'] == target:
+        return [f'featureCompatibilityVersion is already {target}']
+    uptime = datetime.timedelta(seconds=server['uptimeSeconds'])
+    if target in UPGRADE_FROM and uptime < datetime.timedelta(hours=burn_in_hours):
+        return [f'MongoDB {server["version"]} has run for {uptime.total_seconds() / 3600:.1f}h, under the '
+                f'{burn_in_hours}h burn-in; wait, or pass --burn-in-hours to shorten it']
+    return []
+
+
+def restore_version_problem(manifest, target_server):
+    """Refuse a backup from a newer MongoDB major than the target: older binaries cannot read it."""
+    recorded = manifest.get('mongo_server')
+    if not recorded:
+        return None
+    if major_key(recorded['version']) > major_key(target_server['version']):
+        return (f'The backup is from MongoDB {recorded["version"]} (featureCompatibilityVersion {recorded["fcv"]}), '
+                f'newer than the target {target_server["version"]}; restore into a {major(recorded["version"])} '
+                'target, or pass --allow-newer-backup to try anyway')
+    return None
 
 
 def run(cmd, env=None, redact_stderr=False, **kwargs):
@@ -262,6 +381,11 @@ def source_revision():
         return None
 
 
+def server_info(compose, env):
+    out = step('mongo server info', mongo_server_info_cmd(compose), redact_stderr=True, env=env, stdout=subprocess.PIPE).stdout
+    return parse_server_info(out)
+
+
 def backup(args):
     compose, buckets, env = load(args)
     dest = Path(args.dest).resolve()
@@ -272,13 +396,14 @@ def backup(args):
     (dest / 'objects').mkdir(mode=0o700)
     started = utcnow()
     try:
+        server = server_info(compose, env)
         with open(dest / MONGO_ARCHIVE, 'wb') as out:
             step('mongodump', mongodump_cmd(compose), redact_stderr=True, env=env, stdout=out)
         step('object mirror', mc_cmd(compose, dest / 'objects', mirror_script(buckets.values(), restore=False), False), env=env)
     except SystemExit as error:
         raise SystemExit(f'{error}; {dest} is incomplete, remove it before retrying') from None
     revision = source_revision()
-    manifest = build_manifest(dest, buckets, started, utcnow(), revision)
+    manifest = build_manifest(dest, buckets, started, utcnow(), revision, server)
     (dest / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
     print(f'Backup complete: {dest}')
     print('Not included: .env.selfhost. Store it (especially SECRET_ENCRYPTION_KEY) separately and securely.')
@@ -289,6 +414,15 @@ def restore(args):
     dest = Path(args.source).resolve()
     manifest = check_manifest(dest, buckets)
     step('start mongo and minio', [*compose, 'up', '-d', '--no-deps', '--wait', 'mongo', 'minio'])
+    target_server = server_info(compose, env)
+    if not manifest.get('mongo_server'):
+        print('Warning: the backup does not record its MongoDB version (taken before version tracking); '
+              'it is assumed to be 7.0.', file=sys.stderr)
+    problem = restore_version_problem(manifest, target_server)
+    if problem and not args.allow_newer_backup:
+        raise SystemExit(problem)
+    if problem:
+        print(f'Warning: {problem}', file=sys.stderr)
     existing = step('target check', mongo_user_dbs_cmd(compose), redact_stderr=True, env=env, stdout=subprocess.PIPE).stdout.strip()
     objects = dest / 'objects'
 
@@ -317,6 +451,37 @@ def restore(args):
     print(f'Restore complete from {dest}')
 
 
+def upgrade_preflight(args):
+    compose, buckets, env = load(args)
+    manifest = check_manifest(Path(args.source).resolve(), buckets)
+    server = server_info(compose, env)
+    now = datetime.datetime.now(datetime.timezone.utc)
+    problems = preflight_problems(server, manifest.get('mongo_server'), manifest['finished'], args.target, now,
+                                  args.max_backup_age_hours)
+    if problems:
+        raise SystemExit('Upgrade preflight failed:\n' + '\n'.join(f'  - {p}' for p in problems))
+    print(f'Upgrade preflight passed: MongoDB {server["version"]} (featureCompatibilityVersion {server["fcv"]}), '
+          f'verified backup {args.source} from {manifest["finished"]}.')
+    print(f'Next: switch the mongo image to {args.target} and run `up -d`. Do not run set-fcv until the burn-in is over.')
+
+
+def set_fcv(args):
+    compose, _, env = load(args)
+    server = server_info(compose, env)
+    problems = set_fcv_problems(server, args.target, args.burn_in_hours)
+    if problems:
+        raise SystemExit('set-fcv refused:\n' + '\n'.join(f'  - {p}' for p in problems))
+    if not args.yes:
+        raise SystemExit(f'Setting featureCompatibilityVersion {args.target} on MongoDB {server["version"]}. Raising it is '
+                         'the point of no return: afterwards the previous image cannot start on this data, and a backup '
+                         'taken before the upgrade is the only way back. Re-run with --yes to proceed.')
+    step('setFeatureCompatibilityVersion', set_fcv_cmd(compose, args.target), redact_stderr=True, env=env, stdout=subprocess.PIPE)
+    after = server_info(compose, env)
+    if after['fcv'] != args.target or after.get('fcvTarget'):
+        raise SystemExit(f'featureCompatibilityVersion is {after["fcv"]} after the command, expected {args.target}')
+    print(f'featureCompatibilityVersion is now {args.target} on MongoDB {after["version"]}.')
+
+
 def parser():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('-f', '--file', action='append', help='Compose file, repeatable (default: compose.selfhost.yaml)')
@@ -329,14 +494,25 @@ def parser():
     r = sub.add_parser('restore', help='Restore a backup directory into the selected project')
     r.add_argument('--from', dest='source', required=True)
     r.add_argument('--yes', action='store_true', help='Overwrite a target that already has data (Mongo or any bucket object): drops every non-system database and removes objects not in the backup')
+    r.add_argument('--allow-newer-backup', action='store_true', help='Restore a backup taken on a newer MongoDB major than the target (unsupported; expect failure)')
+    u = sub.add_parser('upgrade-preflight', help='Read-only: check the running MongoDB and a backup are ready for a major upgrade')
+    u.add_argument('--from', dest='source', required=True, help='Backup directory taken on the running server')
+    u.add_argument('--target', default='8.0', choices=sorted(UPGRADE_FROM))
+    u.add_argument('--max-backup-age-hours', type=float, default=DEFAULT_MAX_BACKUP_AGE_HOURS)
+    f = sub.add_parser('set-fcv', help='Set featureCompatibilityVersion (after an upgrade and its burn-in)')
+    f.add_argument('--target', required=True, choices=sorted(set(UPGRADE_FROM) | set(UPGRADE_FROM.values())))
+    f.add_argument('--burn-in-hours', type=float, default=DEFAULT_BURN_IN_HOURS,
+                   help='Minimum mongod uptime on the new major before raising (default: %(default)s)')
+    f.add_argument('--yes', action='store_true', help='Confirm: raising featureCompatibilityVersion cannot be undone')
     return p
 
 
 def main(argv=None):
     args = parser().parse_args(argv)
     try:
-        {'backup': backup, 'restore': restore}[args.command](args)
-    except (ValueError, OSError) as error:
+        {'backup': backup, 'restore': restore, 'upgrade-preflight': upgrade_preflight,
+         'set-fcv': set_fcv}[args.command](args)
+    except (ValueError, KeyError, OSError) as error:
         raise SystemExit(f'Error: {error}') from None
     return 0
 

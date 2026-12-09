@@ -101,6 +101,8 @@ const NOT_A_REWRITE = new Set([
   'packages/server-utils/src/callableFunctions/dataPins.ts',
   // Publishes the public status files to the snapshot bucket; it writes no FabFile bytes.
   'packages/server-utils/src/status/publish/s3Publisher.ts',
+  // Writes the external reachability file to the status snapshot bucket; no FabFile row exists.
+  'packages/server-utils/src/status/externalWatch.ts',
 ]);
 
 /**

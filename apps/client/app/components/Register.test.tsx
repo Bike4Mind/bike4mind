@@ -51,7 +51,19 @@ vi.mock('@client/app/hooks/data/auth', async () => {
       };
     },
     useSendOTC: () => ({ mutateAsync: mocks.sendOTC, isPending: false }),
-    useVerifyOTC: () => ({ mutateAsync: mocks.verifyOTC, isPending: false }),
+    // Mirrors the real mutation: isPending is true while the call is in flight, so the code input is disabled then.
+    useVerifyOTC: () => {
+      const [isPending, setIsPending] = useState(false);
+      const mutateAsync = async (...args: unknown[]) => {
+        setIsPending(true);
+        try {
+          return await mocks.verifyOTC(...args);
+        } finally {
+          setIsPending(false);
+        }
+      };
+      return { mutateAsync, isPending };
+    },
     useStartOAuthSignIn: () => mocks.startOAuthSignIn,
   };
 });
@@ -440,6 +452,26 @@ describe('Register - second-factor handoff', () => {
     expect(await screen.findByTestId('register-form')).toBeInTheDocument();
   });
 
+  it('puts focus on the username field when Back returns to the form, keeping what was typed', async () => {
+    const user = userEvent.setup();
+    mocks.sendOTC.mockResolvedValue({ pendingToken: 'ptok-1' });
+    renderRegister();
+    expect(document.body).toHaveFocus();
+
+    await fill(user, within(screen.getByTestId('register-username-input')).getByRole('textbox'), 'newbie');
+    await fill(user, within(screen.getByTestId('register-email-input')).getByRole('textbox'), 'new@test.com');
+    await user.click(within(screen.getByTestId('register-aup-tos-checkbox')).getByRole('checkbox'));
+    await user.click(within(screen.getByTestId('register-age-checkbox')).getByRole('checkbox'));
+    await user.click(screen.getByTestId('register-submit-btn'));
+    await user.click(await screen.findByTestId('register-back-btn'));
+
+    await screen.findByTestId('register-form');
+    const usernameInput = within(screen.getByTestId('register-username-input')).getByRole('textbox');
+    expect(usernameInput).toHaveFocus();
+    expect(usernameInput).toHaveValue('newbie');
+    expect(within(screen.getByTestId('register-email-input')).getByRole('textbox')).toHaveValue('new@test.com');
+  });
+
   it('returns to the form with the refused invite shown on the invite field, and editing clears it', async () => {
     mocks.verifyOTC.mockRejectedValueOnce({
       message: 'Invalid invite code',
@@ -478,6 +510,119 @@ describe('Register - second-factor handoff', () => {
     await waitFor(() => expect(mocks.toast.error).toHaveBeenCalledWith('Invalid code.'));
     expect(screen.getByTestId('register-otc-input')).toBeInTheDocument();
     expect(screen.queryByTestId('register-invite-error')).not.toBeInTheDocument();
+  });
+
+  describe('code input focus after a failed verify', () => {
+    // A failing assertion must not leave queued rejections for the tests that follow.
+    afterEach(() => {
+      mocks.verifyOTC.mockReset();
+    });
+
+    const CODE = '12345678';
+
+    const codeInput = () => within(screen.getByTestId('register-otc-input')).getByRole('textbox') as HTMLInputElement;
+
+    const expectCodeSelectedAndFocused = async (input: HTMLInputElement) => {
+      await waitFor(() => expect(input).toHaveFocus());
+      expect(input).toBeEnabled();
+      expect(input.selectionStart).toBe(0);
+      expect(input.selectionEnd).toBe(CODE.length);
+    };
+
+    it('puts focus back on the code and selects it after a wrong code submitted with the button', async () => {
+      mocks.verifyOTC.mockRejectedValueOnce({ message: 'Invalid code. 2 attempts remaining.', pendingToken: 'p2' });
+      const user = userEvent.setup();
+      renderRegister();
+
+      await submitCode(user);
+
+      await waitFor(() => expect(mocks.toast.error).toHaveBeenCalledWith('Invalid code. 2 attempts remaining.'));
+      await expectCodeSelectedAndFocused(codeInput());
+    });
+
+    it('puts focus back on the code and selects it after a wrong code submitted with Enter', async () => {
+      mocks.verifyOTC.mockRejectedValueOnce({ message: 'Invalid code. 1 attempt remaining.', pendingToken: 'p2' });
+      const user = userEvent.setup();
+      renderRegister();
+      mocks.sendOTC.mockResolvedValue({ pendingToken: 'ptok-1' });
+      await fill(user, within(screen.getByTestId('register-username-input')).getByRole('textbox'), 'newbie');
+      await fill(user, within(screen.getByTestId('register-email-input')).getByRole('textbox'), 'new@test.com');
+      await user.click(within(screen.getByTestId('register-aup-tos-checkbox')).getByRole('checkbox'));
+      await user.click(within(screen.getByTestId('register-age-checkbox')).getByRole('checkbox'));
+      await user.click(screen.getByTestId('register-submit-btn'));
+      const input = within(await screen.findByTestId('register-otc-input')).getByRole('textbox') as HTMLInputElement;
+      await fill(user, input, CODE);
+
+      await user.keyboard('{Enter}');
+
+      await waitFor(() => expect(mocks.toast.error).toHaveBeenCalledWith('Invalid code. 1 attempt remaining.'));
+      await expectCodeSelectedAndFocused(input);
+    });
+
+    it('waits for the code input to be enabled again before refocusing it', async () => {
+      let rejectVerify: (reason: unknown) => void = () => {};
+      mocks.verifyOTC.mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            rejectVerify = reject;
+          })
+      );
+      const user = userEvent.setup();
+      renderRegister();
+
+      await submitCode(user);
+      const input = codeInput();
+      await waitFor(() => expect(input).toBeDisabled());
+      expect(input).not.toHaveFocus();
+
+      await act(async () => {
+        rejectVerify({ message: 'Invalid code. 2 attempts remaining.' });
+      });
+
+      await expectCodeSelectedAndFocused(input);
+    });
+
+    it('refocuses the code again on every wrong attempt', async () => {
+      mocks.verifyOTC
+        .mockRejectedValueOnce({ message: 'Invalid code. 2 attempts remaining.', pendingToken: 'p2' })
+        .mockRejectedValueOnce({ message: 'Invalid code. 1 attempt remaining.', pendingToken: 'p3' });
+      const user = userEvent.setup();
+      renderRegister();
+
+      await submitCode(user);
+      const input = codeInput();
+      await expectCodeSelectedAndFocused(input);
+      await user.keyboard('87654321');
+      await user.click(screen.getByTestId('register-verify-btn'));
+
+      await waitFor(() => expect(mocks.verifyOTC).toHaveBeenCalledTimes(2));
+      await expectCodeSelectedAndFocused(input);
+    });
+
+    it('does not move focus to the code after a successful verify', async () => {
+      mocks.verifyOTC.mockResolvedValueOnce({ user: { id: 'new-user' }, accessToken: 'full' });
+      const user = userEvent.setup();
+      renderRegister();
+
+      await submitCode(user);
+
+      await waitFor(() => expect(mocks.setCurrentUser).toHaveBeenCalled());
+      const input = codeInput();
+      await waitFor(() => expect(input).toBeEnabled());
+      expect(input).not.toHaveFocus();
+    });
+
+    it('does not refocus a code input that is gone when a refused invite sends the user back to the form', async () => {
+      mocks.verifyOTC.mockRejectedValueOnce({ message: 'Invalid invite code', field: 'inviteCode', pendingToken: 'p2' });
+      const user = userEvent.setup();
+      renderRegister();
+
+      await fill(user, within(screen.getByTestId('register-invite-input')).getByRole('textbox'), 'BADCODE');
+      await submitCode(user);
+
+      expect(await screen.findByTestId('register-invite-error')).toBeInTheDocument();
+      expect(screen.queryByTestId('register-otc-input')).not.toBeInTheDocument();
+    });
   });
 
   it('ignores a second Resend click while a resend is still in flight', async () => {

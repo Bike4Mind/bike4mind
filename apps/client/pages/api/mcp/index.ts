@@ -33,6 +33,7 @@ import {
   screenKey,
 } from '@server/mcp/hosted/credential';
 import { createInProcessTransport, dispatchUserAgent } from '@server/mcp/hosted/inProcessTransport';
+import { createHostedBlobs, configuredOrigin } from '@server/mcp/hosted/blobs';
 import { acquireToolCallSlot, chargeHandshake, MCP_MAX_IN_FLIGHT } from '@server/mcp/hosted/inFlight';
 
 const MAX_BODY_BYTES = 6 * 1024 * 1024;
@@ -128,7 +129,7 @@ async function serve(
   res: Response,
   {
     scopes,
-    exposureCeiling = 'private',
+    exposureCeiling,
     credentialExpiresAt,
     toolsets,
     release,
@@ -139,14 +140,18 @@ async function serve(
   let server: McpServer | undefined;
   try {
     server = new McpServer(SERVER_INFO);
+    const signal = AbortSignal.timeout(WAIT_BUDGET_SECONDS.http * 1000);
     const ctx = {
       transport: createInProcessTransport({
         outer: req,
-        signal: AbortSignal.timeout(WAIT_BUDGET_SECONDS.http * 1000),
+        signal,
         mcpClient: resolveRequestMcpClient(req),
         logger: req.logger,
       }),
       kind: 'http',
+      // Transfers are allowed to the configured origin only: the Host header picks links, never where bytes go.
+      blobs: createHostedBlobs(configuredOrigin()),
+      signal,
       scopes,
       exposureCeiling,
       credentialExpiresAt,
@@ -245,7 +250,7 @@ const handler = baseApi({
 
     return serve(req, res, {
       scopes: req.apiKeyInfo!.scopes,
-      exposureCeiling: req.apiKeyInfo!.exposureCeiling ?? 'private',
+      exposureCeiling: req.apiKeyInfo!.exposureCeiling,
       credentialExpiresAt: req.apiKeyInfo!.expiresAt ? new Date(req.apiKeyInfo!.expiresAt).toISOString() : null,
       toolsets,
       release,

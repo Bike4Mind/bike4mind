@@ -65,7 +65,7 @@ describe('notebook resource and continue-notebook prompt', () => {
 
   it('continue-notebook tells the model to call read_notebook', async () => {
     const client = await connectClient(makeCtx());
-    expect((await client.listPrompts()).prompts.map(p => p.name)).toEqual(['continue-notebook']);
+    expect((await client.listPrompts()).prompts.map(p => p.name)).toContain('continue-notebook');
     const { messages } = await client.getPrompt({ name: 'continue-notebook', arguments: { notebook_id: ID } });
     expect(messages[0].role).toBe('user');
     expect((messages[0].content as { text: string }).text).toContain(`read_notebook with notebook_id "${ID}"`);
@@ -73,6 +73,6 @@ describe('notebook resource and continue-notebook prompt', () => {
 
   it('offers continue-notebook only with notebooks:read', async () => {
     const without = await connectClient(makeCtx({ scopes: ['datalake:read'] }));
-    expect(without.getServerCapabilities()?.prompts).toBeUndefined();
+    expect((await without.listPrompts()).prompts).toEqual([]);
   });
 });

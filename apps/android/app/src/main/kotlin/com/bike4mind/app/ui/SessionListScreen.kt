@@ -252,7 +252,7 @@ internal fun SessionListBody(
         val openLabel = stringResource(R.string.sessions_open_action)
         PullToRefreshBox(
             isRefreshing = state.refreshing && (state.sessions.isNotEmpty() || state.loaded),
-            onRefresh = onRefresh,
+            onRefresh = rememberRefreshHaptic(state.refreshing, state.loadFailed, onRefresh),
             modifier = Modifier.fillMaxWidth().weight(1f).testTag("sessions-pull-refresh"),
         ) {
             LazyColumn(modifier = Modifier.fillMaxSize().testTag("sessions-list")) {

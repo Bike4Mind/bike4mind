@@ -1,5 +1,17 @@
 # @bike4mind/sdk
 
+## 7.3.0
+
+### Minor Changes
+
+- [#9760](https://github.com/Bike4Mind/bike4mind/pull/9760) [`7874a0d`](https://github.com/Bike4Mind/bike4mind/commit/7874a0d0444b267602c8cf68c4a197fa8215c282) Thanks [@jjmarfa](https://github.com/jjmarfa)! - Live Artifact write tools, publish prompt and rules resource
+
+## 7.2.0
+
+### Minor Changes
+
+- [#8874](https://github.com/Bike4Mind/bike4mind/pull/8874) [`a926b54`](https://github.com/Bike4Mind/bike4mind/commit/a926b54bf38ce083d18e224c10b57c7cb0003504) Thanks [@jjmarfa](https://github.com/jjmarfa)! - hosted MCP server for Live Artifacts and Bike4Mind context
+
 ## 7.1.0
 
 ### Minor Changes

@@ -9,10 +9,18 @@ import type { ToolsetId } from './toolsets';
 import { aboutTools } from './toolsets/about';
 import { accountTools } from './toolsets/account';
 import { lakeTools } from './toolsets/lakes';
+import { liveArtifactTools } from './toolsets/liveArtifacts';
 import { notebookPrompts, notebookResources, notebookTools } from './toolsets/notebooks';
 
 /** Every tool the package ships. Add a toolset's tools here. */
-export const ALL_TOOLS: readonly Tool[] = [...aboutTools, ...accountTools, ...jobTools, ...lakeTools, ...notebookTools];
+export const ALL_TOOLS: readonly Tool[] = [
+  ...aboutTools,
+  ...accountTools,
+  ...jobTools,
+  ...lakeTools,
+  ...liveArtifactTools,
+  ...notebookTools,
+];
 export const ALL_RESOURCES: readonly Resource[] = [...notebookResources];
 export const ALL_PROMPTS: readonly Prompt[] = [...notebookPrompts];
 
@@ -23,7 +31,7 @@ interface Gated {
 }
 
 /** What `ctx` may see: toolset first, then scope, sorted by name. Pure, so listing is deterministic. */
-function selectGated<T extends Gated>(ctx: Pick<ToolContext, 'toolsets' | 'scopes'>, items: readonly T[]): T[] {
+export function selectGated<T extends Gated>(ctx: Pick<ToolContext, 'toolsets' | 'scopes'>, items: readonly T[]): T[] {
   const scopes = ctx.scopes;
   return items
     .filter(t => ctx.toolsets.has(t.toolset))
@@ -76,7 +84,7 @@ export function registerBike4MindTools(server: McpServer, ctx: ToolContext): str
 }
 
 /** Registers the resource templates `ctx` allows and returns their names. */
-export function registerBike4MindResources(
+export function registerDeclaredResources(
   server: McpServer,
   ctx: ToolContext,
   resources: readonly Resource[] = ALL_RESOURCES
@@ -100,19 +108,4 @@ export function registerBike4MindResources(
     );
   }
   return selected.map(r => r.name);
-}
-
-/** Registers the prompts `ctx` allows and returns their names. */
-export function registerBike4MindPrompts(
-  server: McpServer,
-  ctx: ToolContext,
-  prompts: readonly Prompt[] = ALL_PROMPTS
-): string[] {
-  const selected = selectGated(ctx, prompts);
-  for (const p of selected) {
-    server.registerPrompt(p.name, { title: p.title, description: p.description, argsSchema: p.argsSchema }, args =>
-      p.build(args as Record<string, string | undefined>, ctx)
-    );
-  }
-  return selected.map(p => p.name);
 }

@@ -1,31 +1,22 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { useNavigate } from '@tanstack/react-router';
-import { useQueryClient } from '@tanstack/react-query';
 import { Button, FormControl, FormLabel, Modal, ModalDialog, Stack, Textarea, Tooltip, Typography } from '@mui/joy';
 import { toast } from 'sonner';
 import {
-  DIRECTOR_TOOLS,
-  buildDirectorSystemContext,
   normalizeDirectorSteps,
   sameDirectorSteps,
   studioDirectorBriefing,
   type DirectorSteps,
   type IFabFileDocument,
-  type IResolvedPromptDispatch,
   type StudioCompositionResponse,
-  randomUuid,
 } from '@bike4mind/common';
 import EmbeddedFileBrowser, { type EmbeddedFileBrowserHandle } from '@client/app/components/Files/EmbeddedFileBrowser';
-import { updateSessionsQueryData } from '@client/app/hooks/data/sessions';
 import { compositionErrorMessage, useUpdateStudioComposition } from '@client/app/hooks/data/studioCompositions';
-import { useChatInput } from '@client/app/hooks/useChatInput';
 import { useFeatureEnabled } from '@client/app/hooks/useFeatureEnabled';
-import { generateNewSession } from '@client/app/utils/sessionsAPICalls';
 import { directShotPlan } from './directEstimate';
 import DirectStepsPicker from './DirectStepsPicker';
+import { useDirectLaunch } from './useDirectLaunch';
 
 const BRIEF_MAX_LENGTH = 1000;
-const SESSION_NAME_BRIEF_LENGTH = 40;
 
 const productLines = (picked: IFabFileDocument | null, brandProducts: readonly string[]): string[] => {
   if (picked) return [`Product photo (Files id): ${picked.id}`];
@@ -102,13 +93,11 @@ type DirectComposition = Pick<StudioCompositionResponse, 'id' | 'brief' | 'brand
   Partial<Pick<StudioCompositionResponse, 'template' | 'timeline' | 'directorSteps'>>;
 
 /**
- * Starts a Direct run: a new notebook launched in agent mode with the director tools, then opens the production with
- * that notebook in its chat panel. Resolves false (after a toast) when it could not start.
+ * Starts Direct on an existing production through useDirectLaunch, adding the product photo, character and re-direct
+ * lines. Resolves false (after a toast) when it could not start.
  */
 export const useStartDirect = () => {
-  const navigate = useNavigate();
-  const queryClient = useQueryClient();
-  const setProgrammaticLaunch = useChatInput(state => state.setProgrammaticLaunch);
+  const launchDirect = useDirectLaunch();
 
   return useCallback(
     async (
@@ -125,37 +114,15 @@ export const useStartDirect = () => {
           ? studioDirectorBriefing({ template, brief: composition.brief, timeline, directorSteps: steps })
           : steps && { template: 'ad_campaign' as const, steps };
       try {
-        const session = await generateNewSession(`Direct: ${trimmedBrief.slice(0, SESSION_NAME_BRIEF_LENGTH)}`);
-        updateSessionsQueryData(queryClient, 'write', session);
-        const promptContent = [
-          `Direct this production: ${trimmedBrief}`,
-          // The executor re-injects the director context on every turn of the marked session; the visible id is a
-          // second anchor the model can quote back.
-          `Production id: ${composition.id}`,
-          'On every turn, change it only through the production tools, and report only what their results show.',
-          ...(copy.productPhoto ? productLines(product, composition.brandKit?.productFileIds ?? []) : []),
-          ...characterLines(composition.brandKit?.characters ?? []),
-          ...redirectLines(composition.shots ?? [], trimmedBrief, composition.brief?.summary, copy.piece),
-        ].join('\n');
-        const dispatch: IResolvedPromptDispatch = {
-          promptId: 'production-direct',
-          dispatchNonce: randomUuid(),
-          promptContent,
-          promptName: 'Direct production',
-          isHidden: false,
-          requiredTools: [...DIRECTOR_TOOLS],
-          systemContext: buildDirectorSystemContext(composition.id, briefing),
-          forceAgent: true,
-          sessionId: session.id,
-          // Marks the notebook as directed, so a follow-up turn stays in agent mode with the production tools.
-          productionCompositionId: composition.id,
-        };
-        setProgrammaticLaunch(dispatch);
-        // The editor locks while the run edits the production (useDirectedProductionRun), so it can stay open.
-        await navigate({
-          to: '/studio/productions/$compositionId',
-          params: { compositionId: composition.id },
-          search: { direct: session.id },
+        await launchDirect({
+          compositionId: composition.id,
+          brief: trimmedBrief,
+          briefing,
+          extraLines: [
+            ...(copy.productPhoto ? productLines(product, composition.brandKit?.productFileIds ?? []) : []),
+            ...characterLines(composition.brandKit?.characters ?? []),
+            ...redirectLines(composition.shots ?? [], trimmedBrief, composition.brief?.summary, copy.piece),
+          ],
         });
         return true;
       } catch (error) {
@@ -163,7 +130,7 @@ export const useStartDirect = () => {
         return false;
       }
     },
-    [navigate, queryClient, setProgrammaticLaunch]
+    [launchDirect]
   );
 };
 

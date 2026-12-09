@@ -421,6 +421,7 @@ const processScrape = async (
         const createFileAdapters = {
           db: adapters.db,
           storage: adapters.storage,
+          dropRefusedPrefixArmJoins: true,
         };
         mainFile = await fabFilesService.createFabFile(user.id, mainFileData, createFileAdapters);
         if (result) await db.researchDatas.update({ id: result.researchData.id, fabFileId: mainFile.id });
@@ -642,6 +643,7 @@ const processDeepResearch = async (
     const createFileAdapters = {
       db: adapters.db,
       storage: adapters.storage,
+      dropRefusedPrefixArmJoins: true,
     };
     const mainFile = await fabFilesService.createFabFile(user.id, mainFileData, createFileAdapters);
     files.push(mainFile);

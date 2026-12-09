@@ -38,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -57,6 +58,7 @@ import com.bike4mind.app.R
 import com.bike4mind.app.capture.PickedFile
 import com.bike4mind.kit.capture.readyFileIds
 import com.bike4mind.kit.chat.ChatError
+import com.bike4mind.kit.feedback.Haptic
 
 class ChatViewModel(graph: AppGraph, sessionId: String?) : ViewModel() {
     val controller = graph.chat(sessionId, viewModelScope).also { it.start() }
@@ -113,6 +115,8 @@ fun ChatScreen(
     var offeredScan by remember { mutableStateOf<Pair<PickedFile, String>?>(null) }
     var handoff by remember { mutableStateOf<Pair<PickedFile, String>?>(null) }
     val list = rememberLazyListState()
+    val haptics = LocalHapticFeedback.current
+    PlayHaptic(state.haptic)
     val fileIds = attachments.readyFileIds()
     val attachedMessage = stringResource(R.string.capture_attached_message, attachments.joinToString(", ") { it.name })
 
@@ -151,10 +155,16 @@ fun ChatScreen(
                 verticalArrangement = Arrangement.spacedBy(Spacing.m),
             ) {
                 items(state.turns, key = { it.id }) { turn ->
-                    Turn(turn, state, onRetry = { model.controller.retryTurn(turn.id) }) { action, decision -> model.controller.respond(turn.id, action, decision) }
+                    Turn(turn, state, onRetry = {
+                        haptics.perform(Haptic.TAP)
+                        model.controller.retryTurn(turn.id)
+                    }) { action, decision -> model.controller.respond(turn.id, action, decision) }
                 }
                 items(state.failedSends, key = { it.id }) { failed ->
-                    FailedSendRow(failed, retryEnabled = !state.sending) { model.controller.retry(failed.id) }
+                    FailedSendRow(failed, retryEnabled = !state.sending) {
+                        haptics.perform(Haptic.TAP)
+                        model.controller.retry(failed.id)
+                    }
                 }
             }
             LiveRegionText(
@@ -228,6 +238,7 @@ fun ChatScreen(
                         // A turn needs words; files sent on their own go out named.
                         val message = draft.text.ifBlank { attachedMessage }
                         val sentFileIds = fileIds.orEmpty()
+                        haptics.perform(Haptic.TAP)
                         model.controller.send(message, sentFileIds) { model.attachments.clear(sentFileIds) }
                         draft = TextFieldValue()
                     },

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { Box, Button, FormControl, FormHelperText, FormLabel, Input, Stack, Typography } from '@mui/joy';
 import { toast } from 'sonner';
 import { useCancelSpaceInvite, useInviteToSpace, useSpaceInvites } from '@client/app/hooks/data/spaces';
@@ -16,13 +16,19 @@ const SpaceInvitesTab: React.FC<{ spaceId: string }> = ({ spaceId }) => {
   const trimmed = email.trim();
   const valid = EMAIL_PATTERN.test(trimmed);
   const showInvalid = trimmed !== '' && !valid;
+  // A ref, not invite.isPending: isPending only flips after a re-render, so a fast second click would still get through.
+  const sendInFlight = useRef(false);
 
   const handleSend = () => {
-    if (!valid) return;
+    if (!valid || sendInFlight.current) return;
+    sendInFlight.current = true;
     invite.mutate(trimmed, {
       onSuccess: () => {
         setEmail('');
         toast.success('Invitation sent');
+      },
+      onSettled: () => {
+        sendInFlight.current = false;
       },
     });
   };

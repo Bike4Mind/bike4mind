@@ -46,6 +46,8 @@ import { LinkifiedText } from './ExternalLink';
 import { ReasoningRow } from './ReasoningRow';
 import { EditMessageButton, PromptEditor, RegenerateButton } from './RewindControls';
 import { OPTIMISTIC_ID_PREFIX } from './arrivedMessage';
+import { failureAnchor, type AutoCompaction } from './autoCompaction';
+import { TurnStatus } from './TurnStatus';
 import { AttachmentRow } from './Attachments';
 import { ChevronIcon } from './icons';
 import { contentColumnSx, scrollingColumnHostSx } from './layout';
@@ -826,6 +828,60 @@ function CollapsedTurn({
   );
 }
 
+const COMPACTING_LABEL = 'Compacting conversation - context limit reached';
+
+/**
+ * Where the turn line will appear once the reply starts, so the wait before it has a clock too.
+ * Reports whether it is in view: the composer offers a way back to it when it is not.
+ */
+function CompactingRow({
+  startedAt,
+  host,
+  onInView,
+}: {
+  startedAt: number;
+  host: RefObject<HTMLDivElement | null>;
+  onInView: ((inView: boolean) => void) | undefined;
+}) {
+  const row = useRef<HTMLDivElement>(null);
+  const report = useRef(onInView);
+  report.current = onInView;
+
+  useEffect(() => {
+    const target = row.current;
+    const root = host.current;
+    if (!target || !root || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      entries => {
+        const entry = entries[entries.length - 1];
+        if (entry) report.current?.(entry.isIntersecting);
+      },
+      { root }
+    );
+    observer.observe(target);
+    return () => {
+      observer.disconnect();
+      // Nothing is out of view once the row is gone.
+      report.current?.(true);
+    };
+  }, [host]);
+
+  return (
+    <Box ref={row} data-testid="chat-compact-status">
+      <TurnStatus turn={{ startedAt, tokens: null }} activity={{ kind: 'tool', label: COMPACTING_LABEL }} />
+    </Box>
+  );
+}
+
+/** The turn went out uncompacted; said under the prompt it was for, where the user is looking. */
+function CompactFailedRow({ error }: { error: string }) {
+  return (
+    <Alert size="sm" color="warning" variant="soft" sx={{ whiteSpace: 'pre-line' }} data-testid="chat-compact-failed">
+      {`Couldn't compact, so this went out with the whole conversation. ${error}`}
+    </Alert>
+  );
+}
+
 /**
  * The divider a `/clear` or `/compact` left behind.
  *
@@ -1117,6 +1173,7 @@ export function MessageThread({
   onContinue,
   status,
   footer,
+  queuedMessages,
   onReplyToSelection,
   onSideChatFromSelection,
   statsRail = false,
@@ -1126,6 +1183,9 @@ export function MessageThread({
   findable = false,
   childSessions,
   compact = false,
+  autoCompaction = null,
+  onCompactStatusInView,
+  scrollToLatest = 0,
 }: {
   messages: ChatMessage[];
   /** Needed to read attachment bytes back; they are stored per conversation. */
@@ -1159,6 +1219,8 @@ export function MessageThread({
    * what this conversation set going, so it reads as the last thing that happened in it.
    */
   footer?: ReactNode;
+  /** Waiting to be sent; drawn after the footer, and keeps a queue-only session out of the empty state. */
+  queuedMessages?: ReactNode;
   /** Quote text the user highlighted in one message into the composer. Both or neither. */
   onReplyToSelection?: (text: string) => void;
   /** Branch a side chat about text the user highlighted in one message. */
@@ -1177,6 +1239,12 @@ export function MessageThread({
   childSessions?: ChildCardsLive;
   /** A narrow panel (the agent drawer): prompts fold their task preamble and clamp when long. */
   compact?: boolean;
+  /** An automatic compaction: its live row in the turn line's slot, or its failure under the prompt. */
+  autoCompaction?: AutoCompaction | null;
+  /** Whether the compaction's live row is scrolled into view. Not called where nothing can tell. */
+  onCompactStatusInView?: (inView: boolean) => void;
+  /** Bumped to bring the foot of the thread into view and follow it again. */
+  scrollToLatest?: number;
 }) {
   const bottom = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
@@ -1185,7 +1253,7 @@ export function MessageThread({
   const last = messages[messages.length - 1];
   const lastContent = (last?.content.length ?? 0) + (last?.toolCalls?.length ?? 0);
   const awaiting = awaitingApprovalKey(last);
-  const empty = messages.length === 0;
+  const empty = messages.length === 0 && !queuedMessages;
   // Only the LAST boundary divides the thread. Earlier ones fall inside the folded section and
   // draw their own divider there, which is what a conversation compacted twice should look like.
   const boundary = lastBoundaryIndex(messages);
@@ -1196,6 +1264,7 @@ export function MessageThread({
   const budgetPaused = useMemo(() => budgetPausedReplyIndex(messages), [messages]);
   const regenerateWarns = useMemo(() => (regenerable ? turnsChangedThings([regenerable]) : false), [regenerable]);
   const childCards = useMemo(() => childCardLayout(messages, childSessions), [messages, childSessions]);
+  const compactFailedAfter = useMemo(() => failureAnchor(autoCompaction, messages), [autoCompaction, messages]);
   const drawnAt = (index: number) => {
     const message = messages[index];
     return !message || !childCards.folded.has(message.id) || index === childCards.anchor;
@@ -1224,14 +1293,19 @@ export function MessageThread({
     if (message.role === 'user') {
       // An optimistic prompt has no stored id yet for main to rewind to.
       const editWarning = message.id.startsWith(OPTIMISTIC_ID_PREFIX) ? undefined : warnings.get(message.id);
+      // Always a fragment, so the prompt is not remounted when the failure row comes and goes.
       return (
-        <UserTurn
-          key={message.id}
-          message={message}
-          sessionId={sessionId}
-          compact={compact}
-          {...(onEditMessage && editWarning ? { editWarning, editDisabled: streaming, onEdit } : {})}
-        />
+        <Fragment key={message.id}>
+          <UserTurn
+            message={message}
+            sessionId={sessionId}
+            compact={compact}
+            {...(onEditMessage && editWarning ? { editWarning, editDisabled: streaming, onEdit } : {})}
+          />
+          {autoCompaction?.status === 'failed' && compactFailedAfter === message.id && (
+            <CompactFailedRow error={autoCompaction.error} />
+          )}
+        </Fragment>
       );
     }
     // One fragment whether or not the rail is drawn, so the reply keeps its state across the breakpoint.
@@ -1274,7 +1348,13 @@ export function MessageThread({
   useLayoutEffect(() => {
     if (last?.role === 'user') pinned.current = true;
     if (pinned.current) bottom.current?.scrollIntoView({ block: 'end' });
-  }, [messages.length, lastContent]);
+  }, [messages.length, lastContent, empty]);
+
+  useLayoutEffect(() => {
+    if (scrollToLatest === 0) return;
+    pinned.current = true;
+    bottom.current?.scrollIntoView({ block: 'end' });
+  }, [scrollToLatest]);
 
   // A turn parked on a prompt shows nothing else until it is answered, so the prompt is brought
   // into view however far up the reader was. Its own key because a call turning into a prompt
@@ -1285,8 +1365,8 @@ export function MessageThread({
     bottom.current?.scrollIntoView({ block: 'end' });
   }, [awaiting]);
 
-  // Content that grows or a viewport that shrinks with no new text (a plan panel, a queued
-  // banner, a taller composer) would otherwise leave the foot of the reply behind the composer.
+  // Content that grows or a viewport that shrinks with no new text (a plan panel, a taller
+  // composer) would otherwise leave the foot of the reply behind the composer.
   useEffect(() => {
     const el = host.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
@@ -1359,8 +1439,15 @@ export function MessageThread({
             {streaming && status && last && !(last.role === 'assistant' && !last.relay && !last.system) && (
               <Box>{status}</Box>
             )}
+            {autoCompaction?.status === 'running' && (
+              <CompactingRow startedAt={autoCompaction.startedAt} host={host} onInView={onCompactStatusInView} />
+            )}
+            {autoCompaction?.status === 'failed' && compactFailedAfter === null && (
+              <CompactFailedRow error={autoCompaction.error} />
+            )}
             <OrphanVideoJobs messages={messages} />
             {footer}
+            {queuedMessages}
             {/* Stays the LAST child: the auto-scroll targets it, so anything below it would be
             scrolled past rather than brought into view. */}
             <div ref={bottom} />

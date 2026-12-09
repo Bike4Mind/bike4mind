@@ -1,0 +1,1355 @@
+{
+  "format": "b4m-secure-channel-vectors/1",
+  "description": "Test vectors for the Bike4Mind remote secure channel. Format: apps/desktop/protocol/README.md.",
+  "generator": {
+    "path": "apps/desktop/protocol/vector-generator",
+    "noise": "snow 0.10.3",
+    "cipherIntroSealed": "RustCrypto aes-gcm 0.10, hkdf 0.12, hmac 0.12, sha2 0.10, x25519-dalek 2",
+    "keys": "every private key, psk and secret is SHA-256(\"b4m-secure-channel-vectors/1/\" || label)"
+  },
+  "constants": {
+    "maxNoiseMessageBytes": 65535,
+    "maxRecordDataBytes": 65518,
+    "recordsPerRekey": 65536,
+    "maxEnvelopeBytes": 16777216,
+    "closeCodes": {
+      "deviceRefused": 4403,
+      "versionMismatch": 4426
+    }
+  },
+  "noise": [
+    {
+      "source": "cacophony vectors/cacophony.txt",
+      "protocolName": "Noise_XX_25519_AESGCM_SHA256",
+      "initPrologue": "4a6f686e2047616c74",
+      "initPsks": [],
+      "initStatic": "e61ef9919cde45dd5f82166404bd08e38bceb5dfdfded0a34c8df7ed542214d1",
+      "initEphemeral": "893e28b9dc6ca8d611ab664754b8ceb7bac5117349a4439a6b0569da977c464a",
+      "respPrologue": "4a6f686e2047616c74",
+      "respPsks": [],
+      "respStatic": "4a3acbfdb163dec651dfa3194dece676d437029c62a408b4c5ea9114246e4893",
+      "respEphemeral": "bbdb4cdbd309f1a1f2e1456967fe288cadd6f712d65dc7b7793d5e63da6b375b",
+      "messages": [
+        {
+          "payload": "4c756477696720766f6e204d69736573",
+          "ciphertext": "ca35def5ae56cec33dc2036731ab14896bc4c75dbb07a61f879f8e3afa4c79444c756477696720766f6e204d69736573"
+        },
+        {
+          "payload": "4d757272617920526f746862617264",
+          "ciphertext": "95ebc60d2b1fa672c1f46a8aa265ef51bfe38e7ccb39ec5be34069f144808843757117acceb05bd7a45733bc22015c97a9d0cbaf41b80446d5988ff5127235d76b79eade70f473d6a4ef521fdcbeda5340d01e028ba793fc059f2724a83af05f12dda0448a7621a926b379a92477fd"
+        },
+        {
+          "payload": "462e20412e20486179656b",
+          "ciphertext": "c90f1cf77eba4e50edb038991565e36c9758943a989229b6051244dc4fbecb6946744b401af2ee1a5881b65fbb87fd07cb6a328ececc9ce6ce84c399dc332d4fd521fa4bb7f467ce909395"
+        },
+        {
+          "payload": "4361726c204d656e676572",
+          "ciphertext": "bc3fa77f6aca3e8466d7dc6bea10013e88a6a29add5132b461806c"
+        },
+        {
+          "payload": "4a65616e2d426170746973746520536179",
+          "ciphertext": "250b01074cdfe0df2ecf8ccbf1737b15a2ddb5b52fd9a396604e9c793cee3b3bb9"
+        },
+        {
+          "payload": "457567656e2042f6686d20766f6e2042617765726b",
+          "ciphertext": "449d4d433b3cdc3d02bf6fc881774b9df54366ebcffb9689bb13f14709822cd7ef42bcdb4d"
+        }
+      ],
+      "handshakeHash": "1b7aefb1125762aa21a252890d00af54519638b76437444538f9a52f21e2e0dc"
+    },
+    {
+      "source": "cacophony vectors/cacophony.txt",
+      "protocolName": "Noise_XXpsk3_25519_AESGCM_SHA256",
+      "initPrologue": "4a6f686e2047616c74",
+      "initPsks": [
+        "54686973206973206d7920417573747269616e20706572737065637469766521"
+      ],
+      "initStatic": "e61ef9919cde45dd5f82166404bd08e38bceb5dfdfded0a34c8df7ed542214d1",
+      "initEphemeral": "893e28b9dc6ca8d611ab664754b8ceb7bac5117349a4439a6b0569da977c464a",
+      "respPrologue": "4a6f686e2047616c74",
+      "respPsks": [
+        "54686973206973206d7920417573747269616e20706572737065637469766521"
+      ],
+      "respStatic": "4a3acbfdb163dec651dfa3194dece676d437029c62a408b4c5ea9114246e4893",
+      "respEphemeral": "bbdb4cdbd309f1a1f2e1456967fe288cadd6f712d65dc7b7793d5e63da6b375b",
+      "messages": [
+        {
+          "payload": "4c756477696720766f6e204d69736573",
+          "ciphertext": "ca35def5ae56cec33dc2036731ab14896bc4c75dbb07a61f879f8e3afa4c7944ad6766e442bec99c94ff573cd5316da008cbcc1ebcf47fbe43991ed633bcbb75"
+        },
+        {
+          "payload": "4d757272617920526f746862617264",
+          "ciphertext": "95ebc60d2b1fa672c1f46a8aa265ef51bfe38e7ccb39ec5be34069f14480884336a2439b0bafb5e97fee2c19b6f9f741125f810ad98e7e9659c48ca3e19652d316d1121073a281e0402b7bc1acb476caa1e7308faad7f75337b30f12435c98303cac63cac1d69ac11f2e1971e138ac"
+        },
+        {
+          "payload": "462e20412e20486179656b",
+          "ciphertext": "2504a7905dbd6a56820581eb314085df196fda55aa5e77745d61c0b526355733d5ee67b9a4f345be7dc7c6583d3807626eb0f42c69388955ff0c9f35b03951129db18848a76f6a4d270022"
+        },
+        {
+          "payload": "4361726c204d656e676572",
+          "ciphertext": "b20ca762013411bc55d65fc7137a2e719d432cd549cb037f5e9c84"
+        },
+        {
+          "payload": "4a65616e2d426170746973746520536179",
+          "ciphertext": "6b10e774950e93bc7cc50f225a105e656eb418310c00c374a81c1452b48cb12000"
+        },
+        {
+          "payload": "457567656e2042f6686d20766f6e2042617765726b",
+          "ciphertext": "6d617e8fd817a630755b8dffdee52ad3c39964bdca895a56847fd5f1edb49d14f555cc314b"
+        }
+      ],
+      "handshakeHash": "033c8317037cb66a83308d5ae57ebbbea254e7ef2267f296c40baa4beaae4fcc"
+    },
+    {
+      "source": "noise-c tests/vector/cacophony.txt",
+      "protocolName": "Noise_XX_25519_AESGCM_SHA256",
+      "initPrologue": "4a6f686e2047616c74",
+      "initPsks": [],
+      "initStatic": "e61ef9919cde45dd5f82166404bd08e38bceb5dfdfded0a34c8df7ed542214d1",
+      "initEphemeral": "893e28b9dc6ca8d611ab664754b8ceb7bac5117349a4439a6b0569da977c464a",
+      "respPrologue": "4a6f686e2047616c74",
+      "respPsks": [],
+      "respStatic": "4a3acbfdb163dec651dfa3194dece676d437029c62a408b4c5ea9114246e4893",
+      "respEphemeral": "bbdb4cdbd309f1a1f2e1456967fe288cadd6f712d65dc7b7793d5e63da6b375b",
+      "messages": [
+        {
+          "payload": "4c756477696720766f6e204d69736573",
+          "ciphertext": "ca35def5ae56cec33dc2036731ab14896bc4c75dbb07a61f879f8e3afa4c79444c756477696720766f6e204d69736573"
+        },
+        {
+          "payload": "4d757272617920526f746862617264",
+          "ciphertext": "95ebc60d2b1fa672c1f46a8aa265ef51bfe38e7ccb39ec5be34069f144808843757117acceb05bd7a45733bc22015c97a9d0cbaf41b80446d5988ff5127235d76b79eade70f473d6a4ef521fdcbeda5340d01e028ba793fc059f2724a83af05f12dda0448a7621a926b379a92477fd"
+        },
+        {
+          "payload": "462e20412e20486179656b",
+          "ciphertext": "c90f1cf77eba4e50edb038991565e36c9758943a989229b6051244dc4fbecb6946744b401af2ee1a5881b65fbb87fd07cb6a328ececc9ce6ce84c399dc332d4fd521fa4bb7f467ce909395"
+        },
+        {
+          "payload": "4361726c204d656e676572",
+          "ciphertext": "bc3fa77f6aca3e8466d7dc6bea10013e88a6a29add5132b461806c"
+        },
+        {
+          "payload": "4a65616e2d426170746973746520536179",
+          "ciphertext": "250b01074cdfe0df2ecf8ccbf1737b15a2ddb5b52fd9a396604e9c793cee3b3bb9"
+        },
+        {
+          "payload": "457567656e2042f6686d20766f6e2042617765726b",
+          "ciphertext": "449d4d433b3cdc3d02bf6fc881774b9df54366ebcffb9689bb13f14709822cd7ef42bcdb4d"
+        }
+      ]
+    },
+    {
+      "source": "noise-c tests/vector/noise-c-basic.txt",
+      "protocolName": "Noise_XX_25519_AESGCM_SHA256",
+      "initPrologue": "50726f6c6f677565313233",
+      "initPsks": [],
+      "initStatic": "e61ef9919cde45dd5f82166404bd08e38bceb5dfdfded0a34c8df7ed542214d1",
+      "initEphemeral": "893e28b9dc6ca8d611ab664754b8ceb7bac5117349a4439a6b0569da977c464a",
+      "respPrologue": "50726f6c6f677565313233",
+      "respPsks": [],
+      "respStatic": "4a3acbfdb163dec651dfa3194dece676d437029c62a408b4c5ea9114246e4893",
+      "respEphemeral": "bbdb4cdbd309f1a1f2e1456967fe288cadd6f712d65dc7b7793d5e63da6b375b",
+      "messages": [
+        {
+          "payload": "4c756477696720766f6e204d69736573",
+          "ciphertext": "ca35def5ae56cec33dc2036731ab14896bc4c75dbb07a61f879f8e3afa4c79444c756477696720766f6e204d69736573"
+        },
+        {
+          "payload": "4d757272617920526f746862617264",
+          "ciphertext": "95ebc60d2b1fa672c1f46a8aa265ef51bfe38e7ccb39ec5be34069f144808843757117acceb05bd7a45733bc22015c97a9d0cbaf41b80446d5988ff5127235d78c9ea8b1c117179204c8a49f9a83a7f640d01e028ba793fc059f2724a83af08e993c1d87032f536390f1d612be65f7"
+        },
+        {
+          "payload": "462e20412e20486179656b",
+          "ciphertext": "c90f1cf77eba4e50edb038991565e36c9758943a989229b6051244dc4fbecb6928dadfe5492c3bf6aab568b11ddc6ebdcb6a328ececc9ce6ce84c336e421a792bc6eaca1d9d2c93636f8ff"
+        },
+        {
+          "payload": "4361726c204d656e676572",
+          "ciphertext": "bc3fa77f6aca3e8466d7dc6bea10013e88a6a29add5132b461806c"
+        },
+        {
+          "payload": "4a65616e2d426170746973746520536179",
+          "ciphertext": "250b01074cdfe0df2ecf8ccbf1737b15a2ddb5b52fd9a396604e9c793cee3b3bb9"
+        },
+        {
+          "payload": "457567656e2042f6686d20766f6e2042617765726b",
+          "ciphertext": "449d4d433b3cdc3d02bf6fc881774b9df54366ebcffb9689bb13f14709822cd7ef42bcdb4d"
+        }
+      ],
+      "handshakeHash": "b1fee4b75a0da34a3d1e338b093de8e46801eeafd1af0a7185b020cd27007ce4"
+    }
+  ],
+  "relayHandshakes": [
+    {
+      "id": "relay-pinned",
+      "description": "Client has pinned the host key and sends no introSecretId.",
+      "hostId": "3f1c2a9e-7b4d-4e8a-9c1f-5a6b7c8d9e0f",
+      "prologue": "62346d2d72656c61792f310033663163326139652d376234642d346538612d396331662d356136623763386439653066",
+      "clientStatic": "bec96da13768137483522cae92bf0737a5962ffc11ab22fc8840bd1e53685a8f",
+      "clientStaticPublic": "adaa8069fb36efa47a68988068cc244df635e937061c8d21b9588f2d44ade62b",
+      "clientEphemeral": "aee577ec0eb11e88e195991c00cf9bfd1a66b0e3730632119ffc9e36d8639167",
+      "hostStatic": "9d04977599da80a556393cc39035b43e643bfae1dbb9779ffdbc009468ed53dc",
+      "hostStaticPublic": "1dd714cb13f07e64bd5032a64004f642ae30ae291e469ddfcb76a9357c3bc615",
+      "hostEphemeral": "4368e211d6d9a1c90062c64c6d4a15aa470d642949c7a199f5a9ad36a6f4a5e1",
+      "clientVersions": [
+        1
+      ],
+      "hostKeyEpoch": "1",
+      "hostVersions": [
+        1
+      ],
+      "messages": [
+        {
+          "payload": "7b2276223a5b315d7d",
+          "ciphertext": "0911c7a188801fcda445dcbbf1ac70554fa1fc86c1595a1095291f442eddc73a7b2276223a5b315d7d"
+        },
+        {
+          "payload": "7b2276223a312c22686f73744e616d65223a22566563746f7220486f7374227d",
+          "ciphertext": "e05be26fac52b142adadca6b7a524598820a254eea0b60f8b1894e488f706a4e3f0e9e508cef3023d8c83728e8e45ee4a57892cabf66061edcbd5a9906a51171c45f0737098e93c111712c168355ac633547775ea1e0dac58d062fe5c1ac5596b2ea2e42ac07697fb9e4a08681e8cd7bb021d9620188ec4bcedaa94847dd6491"
+        },
+        {
+          "payload": "7b226465766963654964223a2239623266346331652d336435612d346236632d386437652d316632613362346335643665222c226465766963654e616d65223a22566563746f722050686f6e65227d",
+          "ciphertext": "ec4daa8f5ddbc37a92757af2178bccc26b648b13bdd244dd1c1df84fbee694759de393c1a4d49425eb57c94471c33c252335fa1d60f501b38a337873e81e4af7b92220825b6b0abeb2de72b4012f5cc1a03e913428e5c9c489d4ef7741c670cdad0d77531ee477de140adc8cc7d49e210aeb6a8dec4a9c83d72d37a58db600fa3a608ce6871ced4e46e0847bb987df"
+        }
+      ],
+      "handshakeHash": "5a2c47a704a730246cb55de3edbd9c9b832b3922731bb8308f41456d04af47b8",
+      "transport": [
+        {
+          "direction": "clientToHost",
+          "envelope": "7b226a736f6e727063223a22322e30222c226964223a312c226d6574686f64223a22686f73742f696e697469616c697a65227d",
+          "records": [
+            "57adf22d778c0224e4ad2bb6c2e2d59949fd3fe04c4deb32fa40bc8f6cf08dc34c2e6328682a76a3a21b831ecf11b5d2fa6b95bbe41c2424c7a6dc952d017bc4fde689f4"
+          ]
+        },
+        {
+          "direction": "hostToClient",
+          "envelope": "7b226a736f6e727063223a22322e30222c226964223a312c22726573756c74223a7b7d7d",
+          "records": [
+            "271a77775a15a0f94a79b5808573bd534b73600cf44b3727befe99db0708e594b1a4fde95dd3b3619a53e50427f7fcf985bae7a71a"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "relay-introduced",
+      "description": "Client has not pinned the host: it asks for intro 'intro-1' and pins the key the intro vouches for.",
+      "hostId": "3f1c2a9e-7b4d-4e8a-9c1f-5a6b7c8d9e0f",
+      "prologue": "62346d2d72656c61792f310033663163326139652d376234642d346538612d396331662d356136623763386439653066",
+      "clientStatic": "bec96da13768137483522cae92bf0737a5962ffc11ab22fc8840bd1e53685a8f",
+      "clientStaticPublic": "adaa8069fb36efa47a68988068cc244df635e937061c8d21b9588f2d44ade62b",
+      "clientEphemeral": "aee577ec0eb11e88e195991c00cf9bfd1a66b0e3730632119ffc9e36d8639167",
+      "hostStatic": "9d04977599da80a556393cc39035b43e643bfae1dbb9779ffdbc009468ed53dc",
+      "hostStaticPublic": "1dd714cb13f07e64bd5032a64004f642ae30ae291e469ddfcb76a9357c3bc615",
+      "hostEphemeral": "4368e211d6d9a1c90062c64c6d4a15aa470d642949c7a199f5a9ad36a6f4a5e1",
+      "clientVersions": [
+        1
+      ],
+      "hostKeyEpoch": "1",
+      "hostVersions": [
+        1
+      ],
+      "messages": [
+        {
+          "payload": "7b2276223a5b315d2c22696e74726f5365637265744964223a22696e74726f2d31227d",
+          "ciphertext": "0911c7a188801fcda445dcbbf1ac70554fa1fc86c1595a1095291f442eddc73a7b2276223a5b315d2c22696e74726f5365637265744964223a22696e74726f2d31227d"
+        },
+        {
+          "payload": "7b2276223a312c22686f73744e616d65223a22566563746f7220486f7374222c22696e74726f5365637265744964223a22696e74726f2d31222c22696e74726f223a22326e5230464b56755f336f42616b6150746961364333704b4652326832304d716b41633656585a6c4a5973222c226b657945706f6368223a2231227d",
+          "ciphertext": "e05be26fac52b142adadca6b7a524598820a254eea0b60f8b1894e488f706a4e3f0e9e508cef3023d8c83728e8e45ee4a57892cabf66061edcbd5a9906a511719ec86e52658222a7ffe5a12dc50524eb3547775ea1e0dac58d062fe5c1ac5596b2ea2e42ac07697fb9e4a08681e8cd2a80cca9086ce2064a10f9717bf8fd9a27a63f6c24591194a3d7392508f26ff8ab00b67e2776e2cb4c4d471bcb6d00ce3690f0039278e4d201417ba13533081e0eec2fdff5b3dafed92c97522f00de7cc0cecc5c8f2fa86549b815d34412ffa16e03915bd8b9a0a49d578500df860c3d"
+        },
+        {
+          "payload": "7b226465766963654964223a2239623266346331652d336435612d346236632d386437652d316632613362346335643665222c226465766963654e616d65223a22566563746f722050686f6e65227d",
+          "ciphertext": "ec4daa8f5ddbc37a92757af2178bccc26b648b13bdd244dd1c1df84fbee694754614978a3e280915de8c0d07860192792335fa1d60f501b38a337873e81e4af7b92220825b6b0abeb2de72b4012f5cc1a03e913428e5c9c489d4ef7741c670cdad0d77531ee477de140adc8cc7d49e210aeb6a8dec4a9c83d72d37a58db60017a169d2160bc97b8d861ab96e8fbb7a"
+        }
+      ],
+      "handshakeHash": "6c95c2ab0d3ed5efc035a66ed5770c9c5040a85773bffbc47162697aba661f32",
+      "transport": [
+        {
+          "direction": "clientToHost",
+          "envelope": "7b226a736f6e727063223a22322e30222c226964223a312c226d6574686f64223a22686f73742f696e697469616c697a65227d",
+          "records": [
+            "57adf22d778c0224e4ad2bb6c2e2d59949fd3fe04c4deb32fa40bc8f6cf08dc34c2e6328682a76a3a21b831ecf11b5d2fa6b95bbe41c2424c7a6dc952d017bc4fde689f4"
+          ]
+        },
+        {
+          "direction": "hostToClient",
+          "envelope": "7b226a736f6e727063223a22322e30222c226964223a312c22726573756c74223a7b7d7d",
+          "records": [
+            "271a77775a15a0f94a79b5808573bd534b73600cf44b3727befe99db0708e594b1a4fde95dd3b3619a53e50427f7fcf985bae7a71a"
+          ]
+        }
+      ],
+      "introSecretId": "intro-1",
+      "introSecret": "2d95fa5798f715619b942f586ac81b4bf5579e80acb45d2e9131630613037c1b"
+    },
+    {
+      "id": "relay-versions",
+      "description": "Client offers versions [1, 2]; the host speaks [1] and answers 1.",
+      "hostId": "3f1c2a9e-7b4d-4e8a-9c1f-5a6b7c8d9e0f",
+      "prologue": "62346d2d72656c61792f310033663163326139652d376234642d346538612d396331662d356136623763386439653066",
+      "clientStatic": "bec96da13768137483522cae92bf0737a5962ffc11ab22fc8840bd1e53685a8f",
+      "clientStaticPublic": "adaa8069fb36efa47a68988068cc244df635e937061c8d21b9588f2d44ade62b",
+      "clientEphemeral": "aee577ec0eb11e88e195991c00cf9bfd1a66b0e3730632119ffc9e36d8639167",
+      "hostStatic": "9d04977599da80a556393cc39035b43e643bfae1dbb9779ffdbc009468ed53dc",
+      "hostStaticPublic": "1dd714cb13f07e64bd5032a64004f642ae30ae291e469ddfcb76a9357c3bc615",
+      "hostEphemeral": "4368e211d6d9a1c90062c64c6d4a15aa470d642949c7a199f5a9ad36a6f4a5e1",
+      "clientVersions": [
+        1,
+        2
+      ],
+      "hostKeyEpoch": "1",
+      "hostVersions": [
+        1
+      ],
+      "messages": [
+        {
+          "payload": "7b2276223a5b312c325d7d",
+          "ciphertext": "0911c7a188801fcda445dcbbf1ac70554fa1fc86c1595a1095291f442eddc73a7b2276223a5b312c325d7d"
+        },
+        {
+          "payload": "7b2276223a312c22686f73744e616d65223a22566563746f7220486f7374227d",
+          "ciphertext": "e05be26fac52b142adadca6b7a524598820a254eea0b60f8b1894e488f706a4e3f0e9e508cef3023d8c83728e8e45ee4a57892cabf66061edcbd5a9906a51171810ffef61f8857fce595d9045e07d1883547775ea1e0dac58d062fe5c1ac5596b2ea2e42ac07697fb9e4a08681e8cd7b13230389a7c773aebe5d3000827362ee"
+        },
+        {
+          "payload": "7b226465766963654964223a2239623266346331652d336435612d346236632d386437652d316632613362346335643665222c226465766963654e616d65223a22566563746f722050686f6e65227d",
+          "ciphertext": "ec4daa8f5ddbc37a92757af2178bccc26b648b13bdd244dd1c1df84fbee694751d12e5adc26a2da3ea02d1fd54214dd82335fa1d60f501b38a337873e81e4af7b92220825b6b0abeb2de72b4012f5cc1a03e913428e5c9c489d4ef7741c670cdad0d77531ee477de140adc8cc7d49e210aeb6a8dec4a9c83d72d37a58db600af929347f130ac8308425a04e2174732"
+        }
+      ],
+      "handshakeHash": "d6cd86bfd5d3e97a1183dc3edd75a8db81ea1afa505b02ffcf7c039988f6446b",
+      "transport": [
+        {
+          "direction": "clientToHost",
+          "envelope": "7b226a736f6e727063223a22322e30222c226964223a312c226d6574686f64223a22686f73742f696e697469616c697a65227d",
+          "records": [
+            "57adf22d778c0224e4ad2bb6c2e2d59949fd3fe04c4deb32fa40bc8f6cf08dc34c2e6328682a76a3a21b831ecf11b5d2fa6b95bbe41c2424c7a6dc952d017bc4fde689f4"
+          ]
+        },
+        {
+          "direction": "hostToClient",
+          "envelope": "7b226a736f6e727063223a22322e30222c226964223a312c22726573756c74223a7b7d7d",
+          "records": [
+            "271a77775a15a0f94a79b5808573bd534b73600cf44b3727befe99db0708e594b1a4fde95dd3b3619a53e50427f7fcf985bae7a71a"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "relay-rekey",
+      "description": "Fresh handshake whose transport the rekey vector runs on.",
+      "hostId": "3f1c2a9e-7b4d-4e8a-9c1f-5a6b7c8d9e0f",
+      "prologue": "62346d2d72656c61792f310033663163326139652d376234642d346538612d396331662d356136623763386439653066",
+      "clientStatic": "c52f09e9f900d64f8725c7c1ec61c6e75b7cee9eea96f1991403672b1038ce91",
+      "clientStaticPublic": "85b395b60f4850b8849a949a821b30369ae71a65d5d50ca3146b5014797df64a",
+      "clientEphemeral": "cc90f205cc88d8b7515194bd7c0de3e2e39089062f6d42df63db8a29ad9c68d1",
+      "hostStatic": "cc0f6ec0a6db36093814ba56fcebe6544bc9ee9cbce28af83fd0a4ee2dcd68ad",
+      "hostStaticPublic": "d72ddbfdc7eabd408c0b8260c0a125fc34a0aa3394f70f783868b216743b876b",
+      "hostEphemeral": "b61b85115cf03e2257885dc9bda690975c16adba43d6b933e51cf35fc2e98ba1",
+      "clientVersions": [
+        1
+      ],
+      "hostKeyEpoch": "1",
+      "hostVersions": [
+        1
+      ],
+      "messages": [
+        {
+          "payload": "7b2276223a5b315d7d",
+          "ciphertext": "2eee17cc8812a14e521d4dfa42dd64c85e152ea168ee7ef3608042882612aa397b2276223a5b315d7d"
+        },
+        {
+          "payload": "7b2276223a312c22686f73744e616d65223a22566563746f7220486f7374227d",
+          "ciphertext": "0661807f3cfe00e3809a487047133dc59ed161ccd45beb9b45781a80673f6607ebf9254b6c2310fc17b85b219a7085ad4cbe49c6918134e6bd28b9d8093381ff703939d57032eb03a2c093a35dfc6dea84b1805f0b38c7f8b829759a83ef594191d5ce305456966abc1ee44a5594cead68a5dc65d8d197f90feb841e8c82f2b1"
+        },
+        {
+          "payload": "7b226465766963654964223a2239623266346331652d336435612d346236632d386437652d316632613362346335643665222c226465766963654e616d65223a22566563746f722050686f6e65227d",
+          "ciphertext": "a0257880fc5baa9d6cb2b6bb62a5288b75ced7d73fff908c08b1644fc83ccc6d8b5011e81f7cd6d0c909285453074651ff40322694f61e07d9b52b563ff726e2b3ba548ffb915d6f89da7e3014ddb418effb1ad931a2582271a53e2f4a69381a9a013bcc345ac001ddcb20e8b346f3efa9befdc95893e7b939cec5d6d573f8b41aafb1ecced79744728bcfa7cde877"
+        }
+      ],
+      "handshakeHash": "b7e9ed32cd00ac3af516f2aa425149ff07cff9b5aeb53a0ca0d29f3356168405",
+      "transport": [
+        {
+          "direction": "clientToHost",
+          "envelope": "7b226a736f6e727063223a22322e30222c226964223a312c226d6574686f64223a22686f73742f696e697469616c697a65227d",
+          "records": [
+            "1e1cfde158b5f12dcd58aa9c2c72a6db0b994b3a3ffaf20c7aa70724b6e9e5e8f6d4ef2be5477b85512b40b5d640060bf71fbf7cb426947cef1e8e9081d1c041de534ac3"
+          ]
+        },
+        {
+          "direction": "hostToClient",
+          "envelope": "7b226a736f6e727063223a22322e30222c226964223a312c22726573756c74223a7b7d7d",
+          "records": [
+            "723bc5fa5c285e0560836182f7fa04b1f2267742eaa970ffa1d0d6f39e011f938539472e4b0eb78bb6f35538c024e2990620554d72"
+          ]
+        }
+      ]
+    }
+  ],
+  "pairingHandshakes": [
+    {
+      "id": "pairing",
+      "description": "Phone (initiator) and Desktop (responder) with the pairing code's secret as psk.",
+      "prologue": "62346d2d706169722f31",
+      "psk": "e25b0d957fe433f602d6ae733f692918b4f458e9a5fd2f9a9dc48f3bdce0fe40",
+      "initiatorStatic": "082b0a9293f40f798883f5dbb3d193fb251f1a255cac88817cc652ffa1ab6ee2",
+      "initiatorStaticPublic": "9dea00c1f05aff5b9eb7d7f87c333d9c9391dd2f3bd19712f966eacef837f100",
+      "initiatorEphemeral": "559e61f62dda9ef9765e906cc237a30c6321d269c58cc665138885f5271433d0",
+      "responderStatic": "ae9b9e47acc62c651249ad46ee5ca939c9ccc879896f9ac63b6565312db9263b",
+      "responderStaticPublic": "43ecb50f2e23feb43adf12bf973463fcb9d6ae2724656be95c32db69a69cff19",
+      "responderEphemeral": "9c8d63f8afc3b3ede50a18cdb929601e3438f67e526997628b5a519eac23e5b2",
+      "messages": [
+        {
+          "payload": "",
+          "ciphertext": "9723acc917bb5b15d32af1878e942a0ea9b3cc92fdcd921262f7d08a968353314f1d2cd50f7a2f300d004f330fab65e6"
+        },
+        {
+          "payload": "",
+          "ciphertext": "47dfcf045a679bd0efa33b848fcb78daddc5c74f61e2f4216972bec463737b04907d0b1c317216f75f51cd5f302e3692c4763003733dd07fffa70c0bbb3f5ee8b7b593e1308a42b9825f168b53bf47f7c734a1e5ab06260ec3c5244f5892e9e6"
+        },
+        {
+          "payload": "",
+          "ciphertext": "3b09eb4429d2100d3d5d95cd6bbd02306d67c34b990c58956743143bcd840b74c76d8743a2b6dbbe5f0826bb44f222b1d3388cce059e3c036fcecc9e00147f6e"
+        }
+      ],
+      "handshakeHash": "ca529886d16b65e60a2fd2f8f8377b17480eb91304200bb8b5bf5ae209ee0534",
+      "transport": [
+        {
+          "direction": "initiatorToResponder",
+          "envelope": "7b226465766963654964223a2239623266346331652d336435612d346236632d386437652d316632613362346335643665222c226e616d65223a22566563746f722050686f6e65222c22706c6174666f726d223a22696f73227d",
+          "records": [
+            "9ae134eadd129c8e594f48676de85a32b1b55e2fe07943143a27533eb20f3156bccae17716b7a149df52aced5283ea2d6c7be9e9b424762270f422afdd1dd8bd8d12b42e8e89d59e2a076739d48122752ce3f2115545151056f499014174fb1aa799a7f02c2b4ff35d94f8"
+          ]
+        }
+      ]
+    }
+  ],
+  "records": [
+    {
+      "id": "records-client-to-host",
+      "handshake": "relay-pinned",
+      "direction": "clientToHost",
+      "envelopes": [
+        {
+          "length": 0,
+          "patternIndex": 0,
+          "recordCount": 1,
+          "recordLengths": [
+            17
+          ],
+          "recordsSha256": "3c4eca2dbf3c89061ccad66c11362f6332f5eb03ded80496b665a16f6df6ce2f",
+          "records": [
+            "576bfde182c357b63f0e562793f920d3ca"
+          ]
+        },
+        {
+          "length": 1,
+          "patternIndex": 1,
+          "recordCount": 1,
+          "recordLengths": [
+            18
+          ],
+          "recordsSha256": "948830094a157689921032373ff85d4cbadacab64e577ed39039e3aa5f463c96",
+          "records": [
+            "3f13c6dd4fe1182c36a568d4d17181eef130"
+          ]
+        },
+        {
+          "length": 65517,
+          "patternIndex": 2,
+          "recordCount": 1,
+          "recordLengths": [
+            65534
+          ],
+          "recordsSha256": "5827526889b5384547ab31928061e8a2acc99e1aa97a290824f7963e15ff3bf2"
+        },
+        {
+          "length": 65518,
+          "patternIndex": 3,
+          "recordCount": 1,
+          "recordLengths": [
+            65535
+          ],
+          "recordsSha256": "6edca9ad48b7930a50da6a277491154e91a56e6047f83388c6f6f9d74a9fac6b"
+        },
+        {
+          "length": 65519,
+          "patternIndex": 4,
+          "recordCount": 2,
+          "recordLengths": [
+            65535,
+            18
+          ],
+          "recordsSha256": "620e1942bebb219bd75e9896dd7fd506b2d8580afe99875a95e159f125f66781"
+        },
+        {
+          "length": 131036,
+          "patternIndex": 5,
+          "recordCount": 2,
+          "recordLengths": [
+            65535,
+            65535
+          ],
+          "recordsSha256": "9e977fc1af393f716c60d125964f663265a23b25470051fb6d62a348449c1e33"
+        },
+        {
+          "length": 131037,
+          "patternIndex": 6,
+          "recordCount": 3,
+          "recordLengths": [
+            65535,
+            65535,
+            18
+          ],
+          "recordsSha256": "0cbf7705e3135ffe0c52a329511d7444d710539553b6f21d1341def1302c6a17"
+        },
+        {
+          "length": 16777216,
+          "patternIndex": 7,
+          "recordCount": 257,
+          "recordLengths": [
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            65535,
+            4625
+          ],
+          "recordsSha256": "a7c877047c4b6656dffb2e4978a4240dd45aa7ee13bfaa40071edc32b1c65954"
+        }
+      ]
+    },
+    {
+      "id": "records-host-to-client",
+      "handshake": "relay-pinned",
+      "direction": "hostToClient",
+      "envelopes": [
+        {
+          "length": 2,
+          "patternIndex": 0,
+          "recordCount": 1,
+          "recordLengths": [
+            19
+          ],
+          "recordsSha256": "d80c4c47b49d976cbd1526a6e891cdcc776ea91e4747b2d89e22996431d73dd6",
+          "records": [
+            "276154a665b470ef7b9cba8cd19f69ede73c2b"
+          ]
+        },
+        {
+          "length": 70000,
+          "patternIndex": 1,
+          "recordCount": 2,
+          "recordLengths": [
+            65535,
+            4499
+          ],
+          "recordsSha256": "1ec8081d62d1d4fc2af79e0944fac0c66674a2b41ca930d50099124839c21188"
+        }
+      ]
+    }
+  ],
+  "rekey": [
+    {
+      "id": "rekey-boundaries",
+      "handshake": "relay-rekey",
+      "direction": "clientToHost",
+      "envelopeCount": 131074,
+      "envelope": "u64 big-endian of the envelope index",
+      "samples": [
+        {
+          "index": 0,
+          "ciphertext": "1e67df8b2bda9f5fbdb8652d05f220444b1b6954c86a8fa169"
+        },
+        {
+          "index": 1,
+          "ciphertext": "068fba493fea481ba60074e7db5d86b30d58a0089f6ab6107f"
+        },
+        {
+          "index": 65535,
+          "ciphertext": "38e2f830a0d054388097fd22e7a07e19343779028fa89694b2"
+        },
+        {
+          "index": 65536,
+          "ciphertext": "81073d4c9a1e13ee31cadc505ae7d834a5dcceef0a10005a84"
+        },
+        {
+          "index": 65537,
+          "ciphertext": "4bad8283b6895fddfecb7cc641d66c1b6df41bd7c9a0068961"
+        },
+        {
+          "index": 131071,
+          "ciphertext": "37f3633209b1db9afcc9a5000967f9e40f733bec04e80ccddc"
+        },
+        {
+          "index": 131072,
+          "ciphertext": "8ec3c56b41190a4afee1e23dba37f1906b5e0b5da9030ee7fe"
+        },
+        {
+          "index": 131073,
+          "ciphertext": "0a54f5d2244c31b3abfb2b4c7d58e7928863fc849fa00661df"
+        }
+      ],
+      "recordsSha256": "540a4d0e2ce95da1b6ccb7ed537f2e73ea9e46208e6e5b6ac06c79e4f8a173be"
+    }
+  ],
+  "cipher": [
+    {
+      "id": "nonce-0",
+      "key": "6628bade71ffd59e9e3eaa801a7c0899eba28a5cf0f2fee8a030e38cece74c27",
+      "nonce": "0",
+      "ad": "6164",
+      "plaintext": "68656c6c6f",
+      "ciphertext": "90c5ac77933570596e0d020ccbc0c9538c2cc6b697"
+    },
+    {
+      "id": "nonce-1",
+      "key": "6628bade71ffd59e9e3eaa801a7c0899eba28a5cf0f2fee8a030e38cece74c27",
+      "nonce": "1",
+      "ad": "",
+      "plaintext": "68656c6c6f",
+      "ciphertext": "c4f0b0fb0204142abb5639f3de713830a1c32475ca"
+    },
+    {
+      "id": "nonce-2^32",
+      "key": "6628bade71ffd59e9e3eaa801a7c0899eba28a5cf0f2fee8a030e38cece74c27",
+      "nonce": "4294967296",
+      "ad": "",
+      "plaintext": "68656c6c6f",
+      "ciphertext": "4c389856f51e0eff50dff29bfcd8a1f15292f598b1"
+    },
+    {
+      "id": "last-nonce",
+      "description": "2^64-2 is the last nonce a message may use; the next encrypt or decrypt fails with nonceExhausted.",
+      "key": "6628bade71ffd59e9e3eaa801a7c0899eba28a5cf0f2fee8a030e38cece74c27",
+      "nonce": "18446744073709551614",
+      "ad": "",
+      "plaintext": "68656c6c6f",
+      "ciphertext": "1da5968ab8e30b3d19477427b731b45fcbefa58529",
+      "thenError": "nonceExhausted"
+    },
+    {
+      "id": "rekey",
+      "description": "REKEY(k) = first 32 bytes of ENCRYPT(k, 2^64-1, empty, 32 zero bytes); the nonce is unchanged.",
+      "key": "6628bade71ffd59e9e3eaa801a7c0899eba28a5cf0f2fee8a030e38cece74c27",
+      "rekeyed": "5baba2b39155f37b01f5e2b0e7cf4e530ea00970e0673a81016bbe5dd420c4af",
+      "nonce": "7",
+      "ad": "",
+      "plaintext": "68656c6c6f",
+      "ciphertext": "c1c308907b1d4f35ccc93b58c89f4cdb05ab0f8d70"
+    }
+  ],
+  "intros": [
+    {
+      "id": "intro",
+      "introSecret": "2d95fa5798f715619b942f586ac81b4bf5579e80acb45d2e9131630613037c1b",
+      "hostId": "3f1c2a9e-7b4d-4e8a-9c1f-5a6b7c8d9e0f",
+      "hostPublicKey": "1dd714cb13f07e64bd5032a64004f642ae30ae291e469ddfcb76a9357c3bc615",
+      "keyEpoch": "1",
+      "intro": "da747414a56eff7a016a468fb626ba0b7a4a151da1db432a90073a557665258b"
+    },
+    {
+      "id": "intro-epoch-2",
+      "introSecret": "2d95fa5798f715619b942f586ac81b4bf5579e80acb45d2e9131630613037c1b",
+      "hostId": "3f1c2a9e-7b4d-4e8a-9c1f-5a6b7c8d9e0f",
+      "hostPublicKey": "1dd714cb13f07e64bd5032a64004f642ae30ae291e469ddfcb76a9357c3bc615",
+      "keyEpoch": "2",
+      "intro": "089e8325097653f4b0cc83b58763ef8e169310aa19bff0189c745fdda1509c4c"
+    },
+    {
+      "id": "intro-max-epoch",
+      "introSecret": "2d95fa5798f715619b942f586ac81b4bf5579e80acb45d2e9131630613037c1b",
+      "hostId": "3f1c2a9e-7b4d-4e8a-9c1f-5a6b7c8d9e0f",
+      "hostPublicKey": "1dd714cb13f07e64bd5032a64004f642ae30ae291e469ddfcb76a9357c3bc615",
+      "keyEpoch": "18446744073709551615",
+      "intro": "d611aa6f8d1440ded83f8fbfad9c7726af7f721e4a91e37dcc20560bc8b0fdc2"
+    },
+    {
+      "id": "intro-other-host",
+      "introSecret": "2d95fa5798f715619b942f586ac81b4bf5579e80acb45d2e9131630613037c1b",
+      "hostId": "0b7e6d5c-4a3b-4c2d-8e1f-9a8b7c6d5e4f",
+      "hostPublicKey": "1dd714cb13f07e64bd5032a64004f642ae30ae291e469ddfcb76a9357c3bc615",
+      "keyEpoch": "1",
+      "intro": "a8b7e14b0842272383bd86ecebaedbd030d49ee54b1f2be2ab3f034b4415639a"
+    }
+  ],
+  "sealed": [
+    {
+      "id": "sealed",
+      "hostId": "3f1c2a9e-7b4d-4e8a-9c1f-5a6b7c8d9e0f",
+      "hostStatic": "9d04977599da80a556393cc39035b43e643bfae1dbb9779ffdbc009468ed53dc",
+      "hostPublicKey": "1dd714cb13f07e64bd5032a64004f642ae30ae291e469ddfcb76a9357c3bc615",
+      "recipientStatic": "082b0a9293f40f798883f5dbb3d193fb251f1a255cac88817cc652ffa1ab6ee2",
+      "recipientPublicKey": "9dea00c1f05aff5b9eb7d7f87c333d9c9391dd2f3bd19712f966eacef837f100",
+      "ephemeral": "0605e764d7cf27946b2d46b0a0ca70d0adf02021d337b7237aefc1d945af875c",
+      "plaintext": "7b2276223a312c22686f73744964223a2233663163326139652d376234642d346538612d396331662d356136623763386439653066222c2273657373696f6e4964223a22732d31222c226b696e64223a22617070726f76616c5f6e6565646564222c22617070726f76616c4964223a22612d31222c227469746c65223a22566563746f7220486f7374222c2264657461696c223a22417070726f766520706e706d20746573743f222c226174223a313736343830363430303030307d",
+      "sealed": "6ac1b9654ee9d18d1b400bf47965470e293a3521df163621f5499a8cdcdd2127154133ec85222589ce9ca0542b73637705262740e2c49fdf136c60f6fa82bdd8b7df72de3ce353230cbdfc2e97f926a88819e08b8535d9c8857312d875fd7536fd3322eccceb8a6b81ab7a0352df6ec17283f3a22f76948847f90e030f3f4f35d6d149f2da9388ef6ec706b3d7113622e9f79d602ad2b63910db0d937213cf44fc20d63d519c4dafeee6e96791ec8dbf601c4e9dad341abbc438addbb0b3de8abaa449a869638176edea9ba6b14c08c23817001afc15e107fb082533201d6c582aa3281636787abf59754c44"
+    },
+    {
+      "id": "sealed-empty",
+      "hostId": "3f1c2a9e-7b4d-4e8a-9c1f-5a6b7c8d9e0f",
+      "hostStatic": "9d04977599da80a556393cc39035b43e643bfae1dbb9779ffdbc009468ed53dc",
+      "hostPublicKey": "1dd714cb13f07e64bd5032a64004f642ae30ae291e469ddfcb76a9357c3bc615",
+      "recipientStatic": "082b0a9293f40f798883f5dbb3d193fb251f1a255cac88817cc652ffa1ab6ee2",
+      "recipientPublicKey": "9dea00c1f05aff5b9eb7d7f87c333d9c9391dd2f3bd19712f966eacef837f100",
+      "ephemeral": "fa05b3f819aabf00c799e0a7811c15d829de0ec3db59d2f33cdacc553c8e3469",
+      "plaintext": "",
+      "sealed": "56f4f14639638cad132fa2f4949fb2f7dc10e26c7efb87071241d454822f0a073f603d372df40b5a5cc83438e2ea3974"
+    }
+  ],
+  "failures": {
+    "handshake": [
+      {
+        "id": "relay-tampered-message-2",
+        "handshake": "relay-pinned",
+        "description": "Client reads message 2 with its last byte flipped.",
+        "side": "client",
+        "replaceMessage": {
+          "index": 1,
+          "ciphertext": "e05be26fac52b142adadca6b7a524598820a254eea0b60f8b1894e488f706a4e3f0e9e508cef3023d8c83728e8e45ee4a57892cabf66061edcbd5a9906a51171c45f0737098e93c111712c168355ac633547775ea1e0dac58d062fe5c1ac5596b2ea2e42ac07697fb9e4a08681e8cd7bb021d9620188ec4bcedaa94847dd6490"
+        },
+        "error": "decryptFailed"
+      },
+      {
+        "id": "relay-wrong-host-id",
+        "handshake": "relay-pinned",
+        "description": "Host built for another hostId: prologues differ, so the client cannot read message 2.",
+        "side": "client",
+        "hostIdSeenByHost": "0b7e6d5c-4a3b-4c2d-8e1f-9a8b7c6d5e4f",
+        "error": "decryptFailed"
+      },
+      {
+        "id": "relay-low-order-ephemeral",
+        "handshake": "relay-pinned",
+        "description": "Message 1 carries the all-zero point as e; the host fails computing ee while writing message 2.",
+        "side": "host",
+        "replaceMessage": {
+          "index": 0,
+          "ciphertext": "00000000000000000000000000000000000000000000000000000000000000007b2276223a5b315d7d"
+        },
+        "error": "invalidPublicKey"
+      },
+      {
+        "id": "relay-version-mismatch",
+        "handshake": "relay-pinned",
+        "description": "Client offers only version 2.",
+        "side": "host",
+        "clientVersions": [
+          2
+        ],
+        "error": "versionMismatch",
+        "closeCode": 4426
+      },
+      {
+        "id": "relay-host-unknown",
+        "handshake": "relay-pinned",
+        "description": "Client has no pin and no intro.",
+        "side": "client",
+        "pinnedHost": null,
+        "error": "hostRefused"
+      },
+      {
+        "id": "relay-host-key-changed",
+        "handshake": "relay-pinned",
+        "description": "Client pinned another key for this hostId and has no intro.",
+        "side": "client",
+        "pinnedHost": {
+          "publicKey": "4272c589b99d51349a2ef22ff750d30172fcfbab9014ec725fba83215aeb0979",
+          "keyEpoch": "1"
+        },
+        "error": "hostKeyChanged"
+      },
+      {
+        "id": "relay-intro-for-other-key",
+        "handshake": "relay-introduced",
+        "description": "The host presents an intro made for another key.",
+        "side": "client",
+        "hostIntro": {
+          "intro": "f4bd424cd626da7e5a94eb5dc42d1f935b19474bcaf930ce2d6cfda15cd7ca35",
+          "keyEpoch": "1"
+        },
+        "error": "hostRefused"
+      },
+      {
+        "id": "relay-intro-wrong-epoch",
+        "handshake": "relay-introduced",
+        "description": "The host presents the epoch-1 intro but claims keyEpoch 2.",
+        "side": "client",
+        "hostIntro": {
+          "intro": "da747414a56eff7a016a468fb626ba0b7a4a151da1db432a90073a557665258b",
+          "keyEpoch": "2"
+        },
+        "error": "hostRefused"
+      },
+      {
+        "id": "relay-pin-matches-intro-ignored",
+        "handshake": "relay-introduced",
+        "description": "Client pinned the presented key at epoch 5: trust is pinned and the intro (epoch 1) is ignored.",
+        "side": "client",
+        "pinnedHost": {
+          "publicKey": "1dd714cb13f07e64bd5032a64004f642ae30ae291e469ddfcb76a9357c3bc615",
+          "keyEpoch": "5"
+        },
+        "expectTrust": "pinned",
+        "expectHostKeyEpoch": "5"
+      },
+      {
+        "id": "relay-intro-newer-epoch-replaces-pin",
+        "handshake": "relay-introduced",
+        "description": "Client pinned another key at epoch 1; a valid intro at epoch 2 vouches for the presented one.",
+        "side": "client",
+        "pinnedHost": {
+          "publicKey": "4272c589b99d51349a2ef22ff750d30172fcfbab9014ec725fba83215aeb0979",
+          "keyEpoch": "1"
+        },
+        "hostIntro": {
+          "intro": "089e8325097653f4b0cc83b58763ef8e169310aa19bff0189c745fdda1509c4c",
+          "keyEpoch": "2"
+        },
+        "expectTrust": "replacedPin",
+        "expectHostKeyEpoch": "2"
+      },
+      {
+        "id": "relay-intro-same-epoch-other-key",
+        "handshake": "relay-introduced",
+        "description": "Client pinned another key at epoch 2; a valid intro at the same epoch cannot replace it.",
+        "side": "client",
+        "pinnedHost": {
+          "publicKey": "4272c589b99d51349a2ef22ff750d30172fcfbab9014ec725fba83215aeb0979",
+          "keyEpoch": "2"
+        },
+        "hostIntro": {
+          "intro": "089e8325097653f4b0cc83b58763ef8e169310aa19bff0189c745fdda1509c4c",
+          "keyEpoch": "2"
+        },
+        "error": "hostKeyChanged"
+      },
+      {
+        "id": "relay-intro-older-epoch",
+        "handshake": "relay-introduced",
+        "description": "Client pinned another key at epoch 3; a valid intro at epoch 2 cannot replace it.",
+        "side": "client",
+        "pinnedHost": {
+          "publicKey": "4272c589b99d51349a2ef22ff750d30172fcfbab9014ec725fba83215aeb0979",
+          "keyEpoch": "3"
+        },
+        "hostIntro": {
+          "intro": "089e8325097653f4b0cc83b58763ef8e169310aa19bff0189c745fdda1509c4c",
+          "keyEpoch": "2"
+        },
+        "error": "hostKeyChanged"
+      },
+      {
+        "id": "relay-pin-at-max-epoch",
+        "handshake": "relay-introduced",
+        "description": "Client pinned another key at epoch 2^64-1; no intro can carry a higher epoch, so the pin cannot be replaced.",
+        "side": "client",
+        "pinnedHost": {
+          "publicKey": "4272c589b99d51349a2ef22ff750d30172fcfbab9014ec725fba83215aeb0979",
+          "keyEpoch": "18446744073709551615"
+        },
+        "hostIntro": {
+          "intro": "d611aa6f8d1440ded83f8fbfad9c7726af7f721e4a91e37dcc20560bc8b0fdc2",
+          "keyEpoch": "18446744073709551615"
+        },
+        "error": "hostKeyChanged"
+      },
+      {
+        "id": "relay-intro-max-epoch",
+        "handshake": "relay-introduced",
+        "description": "Client has no pin; a valid intro at epoch 2^64-1 introduces the key.",
+        "side": "client",
+        "pinnedHost": null,
+        "hostIntro": {
+          "intro": "d611aa6f8d1440ded83f8fbfad9c7726af7f721e4a91e37dcc20560bc8b0fdc2",
+          "keyEpoch": "18446744073709551615"
+        },
+        "expectTrust": "introduced",
+        "expectHostKeyEpoch": "18446744073709551615"
+      },
+      {
+        "id": "relay-key-epoch-overflow",
+        "handshake": "relay-introduced",
+        "description": "Message 2 carries keyEpoch 2^64, one past the largest epoch.",
+        "side": "client",
+        "replaceMessage": {
+          "index": 1,
+          "ciphertext": "e05be26fac52b142adadca6b7a524598820a254eea0b60f8b1894e488f706a4e3f0e9e508cef3023d8c83728e8e45ee4a57892cabf66061edcbd5a9906a511719ec86e52658222a7ffe5a12dc50524eb3547775ea1e0dac58d062fe5c1ac5596b2ea2e42ac07697fb9e4a08681e8cd2a80cca9086ce2064a10f9717bf8fd9a27a63f6c24591194a3d7392508f26ff8ab00b67e2776e2cb4c4d471bcb6d00ce3690f0039278e4d201417ba13533081e0eec2fdff5b3dafed92c97522f00de7cc0cecc5c8f2fa86549b815d34412e5e8e83a7fcbb36aa07ea2d26da77b68b6bd24786864bc8bb9175b20f2092bbc87cdab2ed1"
+        },
+        "error": "handshakeFailed"
+      },
+      {
+        "id": "relay-key-epoch-zero",
+        "handshake": "relay-introduced",
+        "description": "Message 2 carries keyEpoch 0; epochs start at 1.",
+        "side": "client",
+        "replaceMessage": {
+          "index": 1,
+          "ciphertext": "e05be26fac52b142adadca6b7a524598820a254eea0b60f8b1894e488f706a4e3f0e9e508cef3023d8c83728e8e45ee4a57892cabf66061edcbd5a9906a511719ec86e52658222a7ffe5a12dc50524eb3547775ea1e0dac58d062fe5c1ac5596b2ea2e42ac07697fb9e4a08681e8cd2a80cca9086ce2064a10f9717bf8fd9a27a63f6c24591194a3d7392508f26ff8ab00b67e2776e2cb4c4d471bcb6d00ce3690f0039278e4d201417ba13533081e0eec2fdff5b3dafed92c97522f00de7cc0cecc5c8f2fa86549b815d34413ffa124a5ab75183c1da1014c55b498015320"
+        },
+        "error": "handshakeFailed"
+      },
+      {
+        "id": "relay-key-epoch-leading-zero",
+        "handshake": "relay-introduced",
+        "description": "Message 2 carries keyEpoch \"01\", not a canonical decimal.",
+        "side": "client",
+        "replaceMessage": {
+          "index": 1,
+          "ciphertext": "e05be26fac52b142adadca6b7a524598820a254eea0b60f8b1894e488f706a4e3f0e9e508cef3023d8c83728e8e45ee4a57892cabf66061edcbd5a9906a511719ec86e52658222a7ffe5a12dc50524eb3547775ea1e0dac58d062fe5c1ac5596b2ea2e42ac07697fb9e4a08681e8cd2a80cca9086ce2064a10f9717bf8fd9a27a63f6c24591194a3d7392508f26ff8ab00b67e2776e2cb4c4d471bcb6d00ce3690f0039278e4d201417ba13533081e0eec2fdff5b3dafed92c97522f00de7cc0cecc5c8f2fa86549b815d34413ecfea1132d18f10ecad0040779a8003a295ec1"
+        },
+        "error": "handshakeFailed"
+      },
+      {
+        "id": "relay-key-epoch-number",
+        "handshake": "relay-introduced",
+        "description": "Message 2 carries keyEpoch as a JSON number, not a string.",
+        "side": "client",
+        "replaceMessage": {
+          "index": 1,
+          "ciphertext": "e05be26fac52b142adadca6b7a524598820a254eea0b60f8b1894e488f706a4e3f0e9e508cef3023d8c83728e8e45ee4a57892cabf66061edcbd5a9906a511719ec86e52658222a7ffe5a12dc50524eb3547775ea1e0dac58d062fe5c1ac5596b2ea2e42ac07697fb9e4a08681e8cd2a80cca9086ce2064a10f9717bf8fd9a27a63f6c24591194a3d7392508f26ff8ab00b67e2776e2cb4c4d471bcb6d00ce3690f0039278e4d201417ba13533081e0eec2fdff5b3dafed92c97522f00de7cc0cecc5c8f2fa86549b815d3575eaf439dc765d7eb60cee1b3c55f833f60"
+        },
+        "error": "handshakeFailed"
+      },
+      {
+        "id": "relay-intro-without-key-epoch",
+        "handshake": "relay-introduced",
+        "description": "Message 2 carries an intro and no keyEpoch.",
+        "side": "client",
+        "replaceMessage": {
+          "index": 1,
+          "ciphertext": "e05be26fac52b142adadca6b7a524598820a254eea0b60f8b1894e488f706a4e3f0e9e508cef3023d8c83728e8e45ee4a57892cabf66061edcbd5a9906a511719ec86e52658222a7ffe5a12dc50524eb3547775ea1e0dac58d062fe5c1ac5596b2ea2e42ac07697fb9e4a08681e8cd2a80cca9086ce2064a10f9717bf8fd9a27a63f6c24591194a3d7392508f26ff8ab00b67e2776e2cb4c4d471bcb6d00ce3690f0039278e4d201417ba13533081e0eec2fdff5b3dafed92c97522f00de7c91428bdaf53795d28ea1b32a77763f789e"
+        },
+        "error": "handshakeFailed"
+      },
+      {
+        "id": "relay-key-epoch-without-intro",
+        "handshake": "relay-introduced",
+        "description": "Message 2 carries a keyEpoch and no intro.",
+        "side": "client",
+        "replaceMessage": {
+          "index": 1,
+          "ciphertext": "e05be26fac52b142adadca6b7a524598820a254eea0b60f8b1894e488f706a4e3f0e9e508cef3023d8c83728e8e45ee4a57892cabf66061edcbd5a9906a511719ec86e52658222a7ffe5a12dc50524eb3547775ea1e0dac58d062fe5c1ac5596b2ea2e42ac07697fb9e4a08681e8cd2a80cca9086ce2064a10f9717bf8fd9a27a63f6c24591194a3d739250af962cfb44def34372292ca287bcb31f630491b5793d2c7a7424cb81cd0"
+        },
+        "error": "handshakeFailed"
+      },
+      {
+        "id": "relay-device-not-paired",
+        "handshake": "relay-pinned",
+        "description": "Host has no key stored for the deviceId.",
+        "side": "host",
+        "pairedPublicKey": null,
+        "error": "deviceRefused",
+        "closeCode": 4403
+      },
+      {
+        "id": "relay-device-key-mismatch",
+        "handshake": "relay-pinned",
+        "description": "Host stored another key for the deviceId.",
+        "side": "host",
+        "pairedPublicKey": "4272c589b99d51349a2ef22ff750d30172fcfbab9014ec725fba83215aeb0979",
+        "error": "deviceRefused",
+        "closeCode": 4403
+      },
+      {
+        "id": "pairing-wrong-psk",
+        "handshake": "pairing",
+        "description": "Responder holds another pairing secret: message 3 fails.",
+        "side": "responder",
+        "responderPsk": "f7ea7d3c2ff678dd19734234668804c8b24734798efeaf33e03309fcbf4f4f87",
+        "error": "decryptFailed"
+      },
+      {
+        "id": "pairing-wrong-responder-key",
+        "handshake": "pairing",
+        "description": "The pairing code named another responder key.",
+        "side": "initiator",
+        "expectedResponderKey": "4272c589b99d51349a2ef22ff750d30172fcfbab9014ec725fba83215aeb0979",
+        "error": "hostRefused"
+      }
+    ],
+    "record": [
+      {
+        "id": "record-tampered",
+        "description": "Second record's last tag byte flipped.",
+        "deliver": [
+          "57adad5a144da3c939e9ebde6f89d34a75a8b0",
+          "3f4f6bd3e1d174339892686bea33966e0ecd6b"
+        ],
+        "failsAt": 1,
+        "error": "decryptFailed"
+      },
+      {
+        "id": "record-replayed",
+        "description": "The first record delivered twice.",
+        "deliver": [
+          "57adad5a144da3c939e9ebde6f89d34a75a8b0",
+          "57adad5a144da3c939e9ebde6f89d34a75a8b0"
+        ],
+        "failsAt": 1,
+        "error": "decryptFailed"
+      },
+      {
+        "id": "record-reordered",
+        "description": "Second record delivered first.",
+        "deliver": [
+          "3f4f6bd3e1d174339892686bea33966e0ecd6a",
+          "57adad5a144da3c939e9ebde6f89d34a75a8b0"
+        ],
+        "failsAt": 0,
+        "error": "decryptFailed"
+      },
+      {
+        "id": "record-unknown-header",
+        "description": "Header byte 0x02.",
+        "deliver": [
+          "54aee480d35ffe124fa566a4105c401161ee"
+        ],
+        "failsAt": 0,
+        "error": "malformedRecord"
+      },
+      {
+        "id": "record-short-continuation",
+        "description": "A 0x00 (more follows) record with one data byte instead of 65,518.",
+        "deliver": [
+          "56ae2206a15b46eb53cb8e43a19d11f463f4"
+        ],
+        "failsAt": 0,
+        "error": "malformedRecord"
+      },
+      {
+        "id": "record-oversize",
+        "description": "65,536 bytes, one over the Noise message limit: refused before decryption.",
+        "deliverZeroBytesOfLength": 65536,
+        "failsAt": 0,
+        "error": "malformedRecord"
+      },
+      {
+        "id": "record-undersize",
+        "description": "16 bytes: a tag with no header byte, refused before decryption.",
+        "deliverZeroBytesOfLength": 16,
+        "failsAt": 0,
+        "error": "malformedRecord"
+      },
+      {
+        "id": "record-empty-final-after-full",
+        "description": "A full 0x00 record (pattern 0 data) then an empty 0x01 record: a second encoding of a 65,518-byte envelope, refused.",
+        "craftFullContinuationRecords": 1,
+        "craftFinalData": "",
+        "failsAt": 1,
+        "error": "malformedRecord"
+      },
+      {
+        "id": "record-envelope-too-large",
+        "description": "257 full 0x00 records (data per the envelope pattern, index 0) crafted with the raw send cipher: the 257th takes the envelope past 16 MiB.",
+        "craftFullContinuationRecords": 257,
+        "failsAt": 256,
+        "error": "envelopeTooLarge"
+      }
+    ],
+    "sealed": [
+      {
+        "id": "sealed-tampered",
+        "description": "Last tag byte flipped.",
+        "hostId": "3f1c2a9e-7b4d-4e8a-9c1f-5a6b7c8d9e0f",
+        "hostPublicKey": "1dd714cb13f07e64bd5032a64004f642ae30ae291e469ddfcb76a9357c3bc615",
+        "recipientStatic": "082b0a9293f40f798883f5dbb3d193fb251f1a255cac88817cc652ffa1ab6ee2",
+        "sealed": "6ac1b9654ee9d18d1b400bf47965470e293a3521df163621f5499a8cdcdd2127154133ec85222589ce9ca0542b73637705262740e2c49fdf136c60f6fa82bdd8b7df72de3ce353230cbdfc2e97f926a88819e08b8535d9c8857312d875fd7536fd3322eccceb8a6b81ab7a0352df6ec17283f3a22f76948847f90e030f3f4f35d6d149f2da9388ef6ec706b3d7113622e9f79d602ad2b63910db0d937213cf44fc20d63d519c4dafeee6e96791ec8dbf601c4e9dad341abbc438addbb0b3de8abaa449a869638176edea9ba6b14c08c23817001afc15e107fb082533201d6c582aa3281636787abf59754c45",
+        "error": "decryptFailed"
+      },
+      {
+        "id": "sealed-forged",
+        "description": "Sealed with another static key to the right recipient; the receiver checks against its pinned host key.",
+        "hostId": "3f1c2a9e-7b4d-4e8a-9c1f-5a6b7c8d9e0f",
+        "hostPublicKey": "1dd714cb13f07e64bd5032a64004f642ae30ae291e469ddfcb76a9357c3bc615",
+        "recipientStatic": "082b0a9293f40f798883f5dbb3d193fb251f1a255cac88817cc652ffa1ab6ee2",
+        "sealed": "a22b4bb91cfb42af822988136b2f5233599558ecfd69667045e1202e347beb6bd74a2c31803f7f9fe1abf2c9d1a6a38bf1c8868da1b8e13ae44177ccf0d93a4b81d78cbbf39be2001a6bf3a30358dc194735096f26fa03e79bd2052116affd4da83dc3b4668d49e4958955721ac663ac28670ef05fbeb0080eb41255222885dee9a1f478ec086602a9dda3ddb378c0474551f299e1bc721aedf682493597ff59aa4f949f61a7a628a6fdde6fff55ad3d28a396b13b39e9a8da4f274c15379290a0c43167f06e39349f1217f0d854a28d4028c7eb757a1b6fef22e2a68d144339a58739ec6023e2762d9c9a19",
+        "error": "decryptFailed"
+      },
+      {
+        "id": "sealed-wrong-recipient",
+        "description": "Opened with a different recipient key.",
+        "hostId": "3f1c2a9e-7b4d-4e8a-9c1f-5a6b7c8d9e0f",
+        "hostPublicKey": "1dd714cb13f07e64bd5032a64004f642ae30ae291e469ddfcb76a9357c3bc615",
+        "recipientStatic": "bec96da13768137483522cae92bf0737a5962ffc11ab22fc8840bd1e53685a8f",
+        "sealed": "6ac1b9654ee9d18d1b400bf47965470e293a3521df163621f5499a8cdcdd2127154133ec85222589ce9ca0542b73637705262740e2c49fdf136c60f6fa82bdd8b7df72de3ce353230cbdfc2e97f926a88819e08b8535d9c8857312d875fd7536fd3322eccceb8a6b81ab7a0352df6ec17283f3a22f76948847f90e030f3f4f35d6d149f2da9388ef6ec706b3d7113622e9f79d602ad2b63910db0d937213cf44fc20d63d519c4dafeee6e96791ec8dbf601c4e9dad341abbc438addbb0b3de8abaa449a869638176edea9ba6b14c08c23817001afc15e107fb082533201d6c582aa3281636787abf59754c44",
+        "error": "decryptFailed"
+      },
+      {
+        "id": "sealed-wrong-host-id",
+        "description": "Opened under another hostId.",
+        "hostId": "0b7e6d5c-4a3b-4c2d-8e1f-9a8b7c6d5e4f",
+        "hostPublicKey": "1dd714cb13f07e64bd5032a64004f642ae30ae291e469ddfcb76a9357c3bc615",
+        "recipientStatic": "082b0a9293f40f798883f5dbb3d193fb251f1a255cac88817cc652ffa1ab6ee2",
+        "sealed": "6ac1b9654ee9d18d1b400bf47965470e293a3521df163621f5499a8cdcdd2127154133ec85222589ce9ca0542b73637705262740e2c49fdf136c60f6fa82bdd8b7df72de3ce353230cbdfc2e97f926a88819e08b8535d9c8857312d875fd7536fd3322eccceb8a6b81ab7a0352df6ec17283f3a22f76948847f90e030f3f4f35d6d149f2da9388ef6ec706b3d7113622e9f79d602ad2b63910db0d937213cf44fc20d63d519c4dafeee6e96791ec8dbf601c4e9dad341abbc438addbb0b3de8abaa449a869638176edea9ba6b14c08c23817001afc15e107fb082533201d6c582aa3281636787abf59754c44",
+        "error": "decryptFailed"
+      },
+      {
+        "id": "sealed-low-order-ephemeral",
+        "description": "Ephemeral key replaced by the all-zero point (all-zero DH output).",
+        "hostId": "3f1c2a9e-7b4d-4e8a-9c1f-5a6b7c8d9e0f",
+        "hostPublicKey": "1dd714cb13f07e64bd5032a64004f642ae30ae291e469ddfcb76a9357c3bc615",
+        "recipientStatic": "082b0a9293f40f798883f5dbb3d193fb251f1a255cac88817cc652ffa1ab6ee2",
+        "sealed": "0000000000000000000000000000000000000000000000000000000000000000154133ec85222589ce9ca0542b73637705262740e2c49fdf136c60f6fa82bdd8b7df72de3ce353230cbdfc2e97f926a88819e08b8535d9c8857312d875fd7536fd3322eccceb8a6b81ab7a0352df6ec17283f3a22f76948847f90e030f3f4f35d6d149f2da9388ef6ec706b3d7113622e9f79d602ad2b63910db0d937213cf44fc20d63d519c4dafeee6e96791ec8dbf601c4e9dad341abbc438addbb0b3de8abaa449a869638176edea9ba6b14c08c23817001afc15e107fb082533201d6c582aa3281636787abf59754c44",
+        "error": "decryptFailed"
+      },
+      {
+        "id": "sealed-truncated",
+        "description": "Shorter than ephemeral key plus tag.",
+        "hostId": "3f1c2a9e-7b4d-4e8a-9c1f-5a6b7c8d9e0f",
+        "hostPublicKey": "1dd714cb13f07e64bd5032a64004f642ae30ae291e469ddfcb76a9357c3bc615",
+        "recipientStatic": "082b0a9293f40f798883f5dbb3d193fb251f1a255cac88817cc652ffa1ab6ee2",
+        "sealed": "6ac1b9654ee9d18d1b400bf47965470e293a3521df163621f5499a8cdcdd2127154133ec85222589ce9ca0542b7363",
+        "error": "decryptFailed"
+      }
+    ]
+  }
+}

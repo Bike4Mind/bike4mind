@@ -51,6 +51,20 @@ const call = async (ctx: ToolContext) => {
   return result;
 };
 
+const HIDDEN_TOOLS = [
+  { name: 'get_artifact', toolset: 'notebooks', scope: 'notebooks:read' },
+  { name: 'list_artifacts', toolset: 'notebooks', scope: 'notebooks:read' },
+  { name: 'list_lakes', toolset: 'lakes', scope: 'datalake:read' },
+  { name: 'manage_live_artifact_share_link', toolset: 'live_artifacts', scope: 'artifacts:publish' },
+  { name: 'publish_live_artifact', toolset: 'live_artifacts', scope: 'artifacts:publish' },
+  { name: 'read_notebook', toolset: 'notebooks', scope: 'notebooks:read' },
+  { name: 'search_lakes', toolset: 'lakes', scope: 'datalake:query' },
+  { name: 'search_notebooks', toolset: 'notebooks', scope: 'notebooks:read' },
+  { name: 'stage_live_artifact_upload', toolset: 'live_artifacts', scope: 'artifacts:publish' },
+  { name: 'unpublish_live_artifact', toolset: 'live_artifacts', scope: 'artifacts:publish' },
+  { name: 'update_live_artifact', toolset: 'live_artifacts', scope: 'artifacts:publish' },
+];
+
 describe('whoami over an in-memory MCP client', () => {
   it('is listed for a key with no scopes, read-only, with an output schema', async () => {
     const { tools } = await (await connect(makeCtx({ scopes: [] }))).listTools();
@@ -83,14 +97,7 @@ describe('whoami over an in-memory MCP client', () => {
         scopes: ['me:read'],
         exposure_ceiling: 'organization',
         expires_at: null,
-        hidden_tools: [
-          { name: 'get_artifact', toolset: 'notebooks', scope: 'notebooks:read' },
-          { name: 'list_artifacts', toolset: 'notebooks', scope: 'notebooks:read' },
-          { name: 'list_lakes', toolset: 'lakes', scope: 'datalake:read' },
-          { name: 'read_notebook', toolset: 'notebooks', scope: 'notebooks:read' },
-          { name: 'search_lakes', toolset: 'lakes', scope: 'datalake:query' },
-          { name: 'search_notebooks', toolset: 'notebooks', scope: 'notebooks:read' },
-        ],
+        hidden_tools: HIDDEN_TOOLS,
       },
       account: {
         id: 'u1',
@@ -130,15 +137,16 @@ describe('whoami over an in-memory MCP client', () => {
       scopes: [],
       exposure_ceiling: 'private',
       expires_at: '2027-01-01T00:00:00.000Z',
-      hidden_tools: [
-        { name: 'get_artifact', toolset: 'notebooks', scope: 'notebooks:read' },
-        { name: 'list_artifacts', toolset: 'notebooks', scope: 'notebooks:read' },
-        { name: 'list_lakes', toolset: 'lakes', scope: 'datalake:read' },
-        { name: 'read_notebook', toolset: 'notebooks', scope: 'notebooks:read' },
-        { name: 'search_lakes', toolset: 'lakes', scope: 'datalake:query' },
-        { name: 'search_notebooks', toolset: 'notebooks', scope: 'notebooks:read' },
-      ],
+      hidden_tools: HIDDEN_TOOLS,
     });
+  });
+
+  it.each(['http', 'stdio'] as const)('reports an absent %s ceiling without inventing a restriction', async kind => {
+    const transport = mockTransport();
+    const result = await call(makeCtx({ transport, kind, scopes: [], exposureCeiling: undefined }));
+    expect(result.credential.exposure_ceiling).toBeNull();
+    expect(result.credential.kind).toBe(kind);
+    expect(transport.call).not.toHaveBeenCalled();
   });
 
   it('with unknown scopes reports them as null, hides nothing, and still looks up the account', async () => {

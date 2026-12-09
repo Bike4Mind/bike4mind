@@ -205,11 +205,11 @@ const publishOne = (body: object = { visibility: 'public' }) =>
     query: { id: ARTIFACT_ID },
     body,
   });
-const republishOne = () =>
+const republishOne = (query: Record<string, string> = {}) =>
   fire(republishRoute, {
     method: 'POST',
     url: `/api/v1/artifacts/${ARTIFACT_ID}/republish`,
-    query: { id: ARTIFACT_ID },
+    query: { id: ARTIFACT_ID, ...query },
     body: {},
   });
 const unpublishOne = () =>
@@ -395,6 +395,14 @@ describe('/api/v1/artifacts publish, republish and unpublish scope enforcement (
     const credential = { billingOrganizationId: null, keyId: 'k1' };
     expect(mockPublish).toHaveBeenCalledWith(expect.objectContaining({ credential }));
     expect(mockRepublish).toHaveBeenCalledWith(expect.objectContaining({ credential }));
+  });
+
+  it('republishes the page named by public_id, and the newest page without it', async () => {
+    withScopes([ApiKeyScope.ARTIFACTS_PUBLISH]);
+    await republishOne({ public_id: 'pub2' });
+    await republishOne();
+    expect(mockRepublish.mock.calls[0][0]).toMatchObject({ publicId: 'pub2' });
+    expect(mockRepublish.mock.calls[1][0].publicId).toBeUndefined();
   });
 
   it('answers an organization policy refusal as 403 with its message and errorCode', async () => {

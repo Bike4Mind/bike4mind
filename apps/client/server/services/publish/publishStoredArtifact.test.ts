@@ -280,6 +280,24 @@ describe('republishStoredArtifact', () => {
     expect(page.slug).toBe('signup-flow');
   });
 
+  it('looks up exactly the page named, and freezes it for a confirmation', async () => {
+    m.findOne.mockReturnValue(query(previousPage));
+    await republishStoredArtifact({ ...base, publicId: previousPage.publicId });
+    expect(m.findOne.mock.calls[0][0]).toMatchObject({
+      'source.artifactId': artifact.id,
+      tier: 'user',
+      publicId: previousPage.publicId,
+    });
+  });
+
+  it('answers 404 when the page named is not one of the caller pages for the artifact', async () => {
+    await expect(republishStoredArtifact({ ...base, publicId: 'someone-elses' })).rejects.toMatchObject({
+      statusCode: 404,
+    });
+    expect(m.findOne.mock.calls[0][0]).toMatchObject({ publicId: 'someone-elses', ownerId: user.id });
+    expect(m.findOneAndUpdate).not.toHaveBeenCalled();
+  });
+
   it('runs the public-link policy check for a public page', async () => {
     m.findOne.mockReturnValue(query(previousPage));
     await republishStoredArtifact(base);
@@ -392,7 +410,11 @@ describe('exposure ceiling', () => {
     await expect(
       republishStoredArtifact({ user, artifact, content: 'graph TD; A-->C', logger, credential: key('private') })
     ).rejects.toMatchObject({ statusCode: 202 });
-    expect(pendingOf()).toMatchObject({ operation: 'republishStored', publicId: previousPage.publicId });
+    expect(pendingOf()).toMatchObject({
+      operation: 'republishStored',
+      publicId: previousPage.publicId,
+      frozen: { params: { artifactId: artifact.id, publicId: previousPage.publicId } },
+    });
     expect(m.findOneAndUpdate).not.toHaveBeenCalled();
     expect(m.consumePublishAction).not.toHaveBeenCalled();
   });
