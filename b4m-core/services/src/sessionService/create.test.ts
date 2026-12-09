@@ -540,4 +540,41 @@ describe('createSession retention mode', () => {
 
     expect(create.mock.calls[0][0]).not.toHaveProperty('retentionMode');
   });
+  it('honors a requested temporary session and drops its project', async () => {
+    const { create, findAccessibleById, adapters } = makeAdapters();
+
+    await createSession(user, { name: 'S', retentionMode: 'temporary', projectId: 'project-1' }, adapters);
+
+    expect(create.mock.calls[0][0].retentionMode).toBe('temporary');
+    expect(findAccessibleById).not.toHaveBeenCalled();
+  });
+
+  it('never stores a requested standard mode, so the field stays absent', async () => {
+    const { create, adapters } = makeAdapters();
+
+    await createSession(user, { name: 'S', retentionMode: 'standard' }, adapters);
+
+    expect(create.mock.calls[0][0]).not.toHaveProperty('retentionMode');
+  });
+
+  it('keeps an admin-assistant session temporary when the request asks for standard', async () => {
+    const { create, adapters } = makeAdapters();
+
+    await createSession(user, { name: 'S', surface: ADMIN_ASSISTANT_SURFACE, retentionMode: 'standard' }, adapters);
+
+    expect(create.mock.calls[0][0].retentionMode).toBe('temporary');
+  });
+
+  it('rejects an unknown retention mode instead of silently dropping it', async () => {
+    const { create, adapters } = makeAdapters();
+
+    await expect(
+      createSession(
+        user,
+        { name: 'S', retentionMode: 'forever' } as unknown as Parameters<typeof createSession>[1],
+        adapters
+      )
+    ).rejects.toThrow(UnprocessableEntityError);
+    expect(create).not.toHaveBeenCalled();
+  });
 });

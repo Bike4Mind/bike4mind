@@ -8,6 +8,7 @@ import {
   MAX_BULK_ITEMS,
   SessionListFilters,
   SessionUpdateRequest,
+  type SessionRetentionMode,
 } from '@bike4mind/common';
 import { getSurfaceChatContext } from '@client/app/utils/surfaceChatContext';
 
@@ -181,11 +182,12 @@ export const generateNewSession = async (
   agentIds: string[] = [],
   projectId?: string,
   lastUsedModel?: string,
-  organizationId?: string
+  organizationId?: string,
+  options: { retentionMode?: SessionRetentionMode } = {}
 ) => {
   const response = await api.post<ISessionDocument>(
     `/api/sessions/create`,
-    { name, knowledgeIds, agentIds, projectId, lastUsedModel, organizationId },
+    { name, knowledgeIds, agentIds, projectId, lastUsedModel, organizationId, retentionMode: options.retentionMode },
     { timeout: SEND_REQUEST_TIMEOUT_MS }
   );
   return response.data;

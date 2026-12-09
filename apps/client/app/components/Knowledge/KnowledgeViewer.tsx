@@ -11,6 +11,7 @@ import { inlineBlessedScripts } from '@client/app/utils/inlineBlessedScripts';
 import {
   useSessions,
   useWorkBenchFiles,
+  useWorkBenchStore,
   useSystemPromptFiles,
   useWorkBenchActions,
 } from '@client/app/contexts/SessionsContext';
@@ -464,6 +465,7 @@ interface KnowledgeViewerProps {
 const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({ autoHideOnEmpty = true, showLayoutControls = true }) => {
   const { currentSession, currentSessionId } = useSessions();
   const workBenchFiles = useWorkBenchFiles(currentSessionId);
+  const workBenchHydrated = useWorkBenchStore(state => state.sessionStates[currentSessionId ?? '']?.hydrated ?? false);
   const { systemFiles, isLoading: systemFilesLoading } = useSystemPromptFiles();
   const { subscribeToAction } = useWebsocket();
   const { setWorkBenchFiles } = useWorkBenchActions();
@@ -969,12 +971,13 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({ autoHideOnEmpty = tru
   // A pane restored open on page load comes back without its artifact tabs (recentArtifacts is
   // not persisted), so once the notebook's own sources have settled with nothing to show, close it
   // rather than tell the user the notebook is empty. Decided once per load; a pane opened by hand
-  // never carries the marker and keeps the empty state. knowledgeIds stands in for the workbench
-  // files, which load a round-trip after the session doc.
+  // never carries the marker and keeps the empty state. Pinned workbench files load a round-trip
+  // after the session doc, so retain the marker until that session's workbench fetch has settled.
   const knowledgeIds = currentSession?.id === currentSessionId ? currentSession?.knowledgeIds : undefined;
   useEffect(() => {
     if (!layoutRestoredOnLoad || !autoHideOnEmpty) return;
     if (!Array.isArray(knowledgeIds) || !messageFilesFetched || systemFilesLoading) return;
+    if (knowledgeIds.length > 0 && !workBenchHydrated) return;
     const hasContent = knowledgeItems.length > 0 || recentArtifacts.length > 0 || knowledgeIds.length > 0;
     if (hasContent) {
       useSessionLayout.setState({ layoutRestoredOnLoad: false });
@@ -985,6 +988,7 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({ autoHideOnEmpty = tru
     layoutRestoredOnLoad,
     autoHideOnEmpty,
     knowledgeIds,
+    workBenchHydrated,
     messageFilesFetched,
     systemFilesLoading,
     knowledgeItems.length,

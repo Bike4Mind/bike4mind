@@ -179,6 +179,7 @@ describePosix('the built b4m-host program', () => {
       'folderCreate',
       'history',
       'backgroundControl',
+      'loops',
     ]);
     expect(hello.account).toMatchObject({ userId: USER_ID });
     expect(await result(first.request('host/info'))).toMatchObject({ hostId: hello.hostId });

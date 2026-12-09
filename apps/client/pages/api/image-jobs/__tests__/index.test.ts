@@ -177,6 +177,11 @@ describe('POST /api/image-jobs', () => {
     }
   );
 
+  it('passes a requested temporary chat to the session it creates', async () => {
+    await call(generateBody({ sessionId: undefined, retentionMode: 'temporary' }));
+    expect(mocks.getOrCreateSession).toHaveBeenCalledWith(expect.objectContaining({ retentionMode: 'temporary' }));
+  });
+
   it('creates a chat-made image job on a new quest and settles the quest with the job refs', async () => {
     const { status, body } = await call(generateBody({ count: 2, organizationId: 'org-1' }));
 

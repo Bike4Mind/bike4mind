@@ -4,7 +4,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, act, cleanup, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider, skipToken, useQuery } from '@tanstack/react-query';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
-import type { HtmlArtifact } from '@bike4mind/common';
+import type { HtmlArtifact, IFabFileDocument } from '@bike4mind/common';
 import { getThemeConfig } from '@client/app/utils/themes';
 import { fabFileKeys } from '@client/app/hooks/data/fabFileKeys';
 
@@ -17,12 +17,24 @@ const h = vi.hoisted(() => ({
   systemFilesLoading: false,
 }));
 
-vi.mock('@client/app/contexts/SessionsContext', () => ({
-  useSessions: () => ({ currentSession: h.currentSession, currentSessionId: h.currentSessionId }),
-  useWorkBenchFiles: () => [],
-  useSystemPromptFiles: () => ({ systemFiles: [], isLoading: h.systemFilesLoading }),
-  useWorkBenchActions: () => ({ setWorkBenchFiles: vi.fn() }),
-}));
+vi.mock('@client/app/contexts/SessionsContext', async () => {
+  const { create } = await import('zustand');
+  const emptyFiles: IFabFileDocument[] = [];
+  const useWorkBenchStore = create<{
+    sessionStates: Record<
+      string,
+      { workBenchFiles: IFabFileDocument[]; fabFiles: IFabFileDocument[]; hydrated: boolean }
+    >;
+  }>(() => ({ sessionStates: {} }));
+  return {
+    useSessions: () => ({ currentSession: h.currentSession, currentSessionId: h.currentSessionId }),
+    useWorkBenchStore,
+    useWorkBenchFiles: (sessionId: string | null) =>
+      useWorkBenchStore(state => state.sessionStates[sessionId ?? '']?.workBenchFiles ?? emptyFiles),
+    useSystemPromptFiles: () => ({ systemFiles: [], isLoading: h.systemFilesLoading }),
+    useWorkBenchActions: () => ({ setWorkBenchFiles: vi.fn() }),
+  };
+});
 vi.mock('@client/app/hooks/useMessageFiles', () => ({ useMessageFiles: () => h.messageFiles }));
 vi.mock('@client/app/contexts/WebsocketContext', () => ({
   useWebsocket: () => ({ subscribeToAction: () => () => {} }),
@@ -64,6 +76,7 @@ vi.mock('../Chess/InteractiveChessBoard', () => ({ default: () => null }));
 vi.mock('../common/DownloadMenu', () => ({ default: () => null, downloadFile: vi.fn(), copyToClipboard: vi.fn() }));
 
 import KnowledgeViewer, { setKnowledgeViewer } from './KnowledgeViewer';
+import { useWorkBenchStore } from '@client/app/contexts/SessionsContext';
 import useSessionLayout, { setSessionLayout, type ArtifactData } from '@client/app/hooks/useSessionLayout';
 
 const EMPTY_STATE_TESTID = 'knowledge-viewer-empty-state';
@@ -93,6 +106,20 @@ const textFile = (id: string) => ({
   fileSize: 12,
   createdAt: '2026-01-01T00:00:00.000Z',
 });
+
+// Drive the same per-session bucket both the file hook and the hydration selector observe.
+const setWorkbench = (sessionId: string, files: ReturnType<typeof textFile>[], hydrated: boolean) => {
+  useWorkBenchStore.setState(state => ({
+    sessionStates: {
+      ...state.sessionStates,
+      [sessionId]: {
+        workBenchFiles: files as unknown as IFabFileDocument[],
+        fabFiles: [],
+        hydrated,
+      },
+    },
+  }));
+};
 
 /**
  * A page load: the persisted slice is read back from localStorage exactly as the persist middleware
@@ -125,6 +152,7 @@ const ui = (client: QueryClient, props: React.ComponentProps<typeof KnowledgeVie
 
 describe('KnowledgeViewer pane restored on page load', () => {
   beforeEach(() => {
+    useWorkBenchStore.setState({ sessionStates: {} });
     h.currentSessionId = 'session-A';
     h.currentSession = { id: 'session-A', knowledgeIds: [] };
     h.messageFiles = [];
@@ -261,14 +289,81 @@ describe('KnowledgeViewer pane restored on page load', () => {
     expect(useSessionLayout.getState().layoutRestoredOnLoad).toBe(true);
   });
 
-  it('keeps a restored pane open when the notebook has workbench files still on their way', async () => {
+  it('keeps the restored loading state through the session doc and workbench file hydration', async () => {
+    await reloadWithStoredLayout('vertical');
+    h.currentSession = null;
+    const client = settledClient('session-A');
+    const { rerender } = render(ui(client));
+    expect(screen.getByTestId(RESTORING_TESTID)).toBeTruthy();
+
+    // The document arrives one round trip before fetchFiles fills the workbench bucket.
+    h.currentSession = { id: 'session-A', knowledgeIds: ['file-pinned'] };
+    await act(async () => rerender(ui(client)));
+    expect(useSessionLayout.getState().layout).toBe('vertical');
+    expect(useSessionLayout.getState().layoutRestoredOnLoad).toBe(true);
+    expect(screen.getByLabelText('Loading notebook')).toBeTruthy();
+    expect(screen.queryByText('No files or artifacts yet')).toBeNull();
+
+    // Mirror the provider's setter order, with a render between them rather than assuming batching.
+    await act(async () => setWorkbench('session-A', [textFile('file-pinned')], false));
+    await waitFor(() => expect(screen.getByTestId('text-viewer')).toBeTruthy());
+    expect(useSessionLayout.getState().layoutRestoredOnLoad).toBe(true);
+    expect(screen.queryByText('No files or artifacts yet')).toBeNull();
+
+    await act(async () => setWorkbench('session-A', [textFile('file-pinned')], true));
+    expect(useSessionLayout.getState().layoutRestoredOnLoad).toBe(false);
+    expect(useSessionLayout.getState().layout).toBe('vertical');
+    expect(screen.getByTestId('text-viewer')).toBeTruthy();
+    expect(screen.queryByTestId(RESTORING_TESTID)).toBeNull();
+    expect(screen.queryByText('No files or artifacts yet')).toBeNull();
+  });
+
+  it('finishes restoring when a successful workbench fetch returns no available files', async () => {
+    await reloadWithStoredLayout('vertical');
+    h.currentSession = { id: 'session-A', knowledgeIds: ['deleted-file'] };
+    render(ui(settledClient('session-A')));
+    await act(async () => {});
+    expect(screen.getByTestId(RESTORING_TESTID)).toBeTruthy();
+    expect(screen.queryByText('No files or artifacts yet')).toBeNull();
+
+    // The IDs still exist on the session, but fetchFiles has successfully settled to [].
+    await act(async () => setWorkbench('session-A', [], true));
+    expect(useSessionLayout.getState().layoutRestoredOnLoad).toBe(false);
+    expect(useSessionLayout.getState().layout).toBe('vertical');
+    expect(screen.queryByTestId(RESTORING_TESTID)).toBeNull();
+    expect(screen.getByTestId(EMPTY_STATE_TESTID)).toBeTruthy();
+    expect(screen.getByText('No files or artifacts yet')).toBeTruthy();
+  });
+
+  it('does not finish restoring session A when only session B has hydrated', async () => {
     await reloadWithStoredLayout('vertical');
     h.currentSession = { id: 'session-A', knowledgeIds: ['file-pinned'] };
-
     render(ui(settledClient('session-A')));
     await act(async () => {});
 
-    expect(useSessionLayout.getState().layout).toBe('vertical');
+    await act(async () => setWorkbench('session-B', [], true));
+    expect(useSessionLayout.getState().layoutRestoredOnLoad).toBe(true);
+    expect(screen.getByTestId(RESTORING_TESTID)).toBeTruthy();
+    expect(screen.queryByText('No files or artifacts yet')).toBeNull();
+
+    await act(async () => setWorkbench('session-A', [], true));
+    expect(useSessionLayout.getState().layoutRestoredOnLoad).toBe(false);
+    expect(screen.queryByTestId(RESTORING_TESTID)).toBeNull();
+  });
+
+  it('lets Close end restoration while pinned files are pending and does not reopen on completion', async () => {
+    await reloadWithStoredLayout('vertical');
+    h.currentSession = { id: 'session-A', knowledgeIds: ['file-pinned'] };
+    render(ui(settledClient('session-A')));
+    await act(async () => {});
+    expect(screen.getByTestId(RESTORING_TESTID)).toBeTruthy();
+
+    act(() => screen.getByTestId('knowledge-viewer-empty-close').click());
+    expect(useSessionLayout.getState().layout).toBe('hide');
+    expect(useSessionLayout.getState().layoutRestoredOnLoad).toBe(false);
+
+    await act(async () => setWorkbench('session-A', [], true));
+    expect(useSessionLayout.getState().layout).toBe('hide');
     expect(useSessionLayout.getState().layoutRestoredOnLoad).toBe(false);
   });
 
@@ -373,6 +468,7 @@ describe('KnowledgeViewer pane restored on page load', () => {
  */
 describe('KnowledgeViewer and the message-files query it reads', () => {
   beforeEach(() => {
+    useWorkBenchStore.setState({ sessionStates: {} });
     h.currentSessionId = 'session-A';
     h.currentSession = { id: 'session-A', knowledgeIds: [] };
     h.messageFiles = [];

@@ -22,6 +22,8 @@ vi.mock('sonner', () => ({ toast: { error: h.toastError, success: h.toastSuccess
 vi.mock('@client/app/contexts/ApiContext', () => ({ api: { get: vi.fn(), post: h.post, put: vi.fn() } }));
 
 vi.mock('@client/app/contexts/SessionsContext', () => ({
+  useWorkBenchStore: (selector: (state: { sessionStates: Record<string, { hydrated: boolean }> }) => unknown) =>
+    selector({ sessionStates: {} }),
   useSessions: () => ({ currentSession: { id: 'session-A' }, currentSessionId: 'session-A' }),
   useWorkBenchFiles: () => [
     { id: 'file-1', fileName: 'notes.txt', mimeType: 'text/plain', fileSize: 10, fileUrl: 'https://f.test/n' },

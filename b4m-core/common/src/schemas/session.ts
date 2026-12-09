@@ -7,6 +7,7 @@ import {
   SESSION_ORIGIN_CHANNELS,
 } from '../types/entities/SessionTypes';
 import { PaginationQuerySchema, paginatedResponseSchema } from './pagination';
+import { SESSION_RETENTION_MODES } from '../sessionRetention';
 
 // Shared by the request and response schemas below - kept to one definition so the two
 // can't quietly diverge on what a tag looks like.
@@ -153,6 +154,10 @@ export const SessionResponseSchema = z.object({
     .optional()
     .describe("The chat's prompt-cache lifetime. Absent when never set, which follows your default."),
   lastUsedModel: z.string().nullish(),
+  retentionMode: z
+    .enum(SESSION_RETENTION_MODES)
+    .optional()
+    .describe('`temporary` for a temporary chat. Absent on an ordinary notebook.'),
   // Plain z.date(), not z.coerce.date(): these are always set on a session (ISession has
   // them as required Date fields), and coerce accepts null (Date(null) -> epoch) which
   // zod-to-openapi then renders as a falsely-nullable field in the generated spec.
@@ -287,6 +292,14 @@ export const CreateSessionRequestSchema = z.object({
   autoNamePlaceholder: z.string().optional(),
   tags: z.array(SessionTagSchema).optional(),
   lastUsedModel: z.string().nullish(),
+  retentionMode: z
+    .enum(SESSION_RETENTION_MODES)
+    .optional()
+    .describe(
+      'Send `temporary` for a temporary chat: kept out of notebook lists and search, never shared, ' +
+        'exported or used for memory, and deleted 30 days after it is created. `standard` or absent ' +
+        'creates an ordinary notebook. A temporary chat never joins a project, so `projectId` is ignored.'
+    ),
 });
 
 export type CreateSessionRequest = z.infer<typeof CreateSessionRequestSchema>;
