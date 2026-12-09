@@ -49,6 +49,14 @@ describe('IPC_CHANNELS', () => {
     for (const channel of channels) expect(Object.values(IPC_CHANNELS)).not.toContain(channel);
   });
 
+  // Loops travel the host protocol (`loops`) too.
+  it('has no channel for the loops the host protocol serves', () => {
+    const names = ['chatLoopCommand', 'chatGetLoop', 'chatLoopChanged'];
+    const channels = ['chat:loop-command', 'chat:get-loop', 'chat:loop-changed'];
+    for (const name of names) expect(IPC_CHANNELS).not.toHaveProperty(name);
+    for (const channel of channels) expect(Object.values(IPC_CHANNELS)).not.toContain(channel);
+  });
+
   it('namespaces every channel', () => {
     for (const channel of Object.values(IPC_CHANNELS)) {
       expect(channel).toMatch(/^[a-z]+:[a-z-]+$/);

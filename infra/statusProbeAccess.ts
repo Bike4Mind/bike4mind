@@ -9,7 +9,7 @@ import {
 } from '../packages/server-utils/src/status/probes/probeTargets';
 import { STATUS_PRODUCT_SECRET_PREFIX } from '../packages/server-utils/src/status/productCredentials';
 
-// Read-only grants for the status tick's storage, queue and alarm probes, and the env naming their
+// Read-only grants for the status tick's storage, queue, alarm and Bedrock model-list probes, and the env naming their
 // targets. The runtime skips a probe whose target is unset; a named target without the grant reads as not authorized.
 const alarms = realtimeHealthAlarms;
 const partition = aws.getPartitionOutput().partition;
@@ -40,6 +40,8 @@ export const statusProbeAccess = {
     ...(alarms.length > 0
       ? [{ actions: ['cloudwatch:DescribeAlarms'], resources: alarms.map(alarm => alarm.arn) }]
       : []),
+    // ListFoundationModels has no resource type, so IAM only accepts a wildcard resource for it.
+    { actions: ['bedrock:ListFoundationModels'], resources: ['*'] },
   ],
   // External product detail tokens: only secrets under the fixed prefix, decrypted only through Secrets Manager.
   productTokenReads: [

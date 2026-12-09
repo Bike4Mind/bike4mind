@@ -54,6 +54,7 @@ import {
   incidentLifecycle,
   incidentStateChip,
   probedState,
+  probeIssue,
   type IncidentLifecycle,
 } from './StatusPage/statusPageLabels';
 
@@ -275,7 +276,18 @@ export default function StatusPageTab() {
       label: 'Probes',
       render: row => {
         const state = probedState(row);
-        return state ? <StatusChip tone={DISPLAY_STATE_TONES[state]} label={DISPLAY_STATE_LABELS[state]} /> : <Dash />;
+        if (!state) return <Dash />;
+        const chip = <StatusChip tone={DISPLAY_STATE_TONES[state]} label={DISPLAY_STATE_LABELS[state]} />;
+        const issue = probeIssue(row);
+        return issue ? (
+          <Tooltip title={issue}>
+            <span tabIndex={0} data-testid={`status-component-probes-${row.publicSlug}`}>
+              {chip}
+            </span>
+          </Tooltip>
+        ) : (
+          chip
+        );
       },
       width: '9rem',
     },

@@ -127,6 +127,14 @@ describe('runProductProbePhase', () => {
     expect(after.ops[0]).toMatchObject({ updateOne: { update: { $unset: { heldState: 1 } } } });
   });
 
+  it('drops the stored error class when a later failure carries none', async () => {
+    const h = harness([{ outcome: 'fail', errorClass: 'http_500' }, { outcome: 'fail' }]);
+    expect((await h.run()).records.get('product:acme')?.lastErrorClass).toBe('http_500');
+    const after = await h.run();
+    expect(after.records.get('product:acme')?.lastErrorClass).toBeUndefined();
+    expect(after.ops[0]).toMatchObject({ updateOne: { update: { $unset: { lastErrorClass: 1 } } } });
+  });
+
   it('needs the recover threshold after an outage hidden by an unknown reading', async () => {
     const h = harness([
       { outcome: 'fail' },

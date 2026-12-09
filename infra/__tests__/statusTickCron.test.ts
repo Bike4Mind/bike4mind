@@ -93,9 +93,9 @@ describe('statusTick cron', () => {
     );
   });
 
-  it('grants the probes only reads, each scoped to its one resource', () => {
+  it('grants the probes only reads, each scoped as narrowly as IAM allows', () => {
     const grants = PROBE_ACCESS.slice(PROBE_ACCESS.indexOf('export const statusProbeAccess'));
-    expect(grants.match(/actions:/g)).toHaveLength(5);
+    expect(grants.match(/actions:/g)).toHaveLength(6);
     expect(PROBE_ACCESS).not.toMatch(/permissions:/);
     expect(grants).toMatch(/actions:\s*\['s3:ListBucket'\],\s*resources:\s*\[appFilesBucket\.arn\]/);
     expect(grants).toMatch(/variable:\s*'s3:prefix',\s*values:\s*\[FILES_PROBE_PREFIX\]/);
@@ -103,7 +103,9 @@ describe('statusTick cron', () => {
     expect(grants).toMatch(
       /actions:\s*\['cloudwatch:DescribeAlarms'\],\s*resources:\s*alarms\.map\(alarm => alarm\.arn\)/
     );
-    expect(PROBE_ACCESS).not.toMatch(/'\*'|s3:GetObject|s3:Put|s3:Delete|sqs:(Send|Receive|Delete)/);
+    expect(grants).toMatch(/actions:\s*\['bedrock:ListFoundationModels'\],\s*resources:\s*\['\*'\]/);
+    expect(PROBE_ACCESS.split("'*'").length - 1).toBe(1);
+    expect(PROBE_ACCESS).not.toMatch(/bedrock:(\*|Invoke)|s3:GetObject|s3:Put|s3:Delete|sqs:(Send|Receive|Delete)/);
   });
 
   it('scopes the product detail-token read to the fixed secret prefix, decrypted only via Secrets Manager', () => {

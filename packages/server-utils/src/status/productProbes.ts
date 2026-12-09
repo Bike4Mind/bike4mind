@@ -328,7 +328,13 @@ export async function runProductProbePhase(args: {
 
     // Child checks follow the latest reading; a result without them clears the old list.
     const fields = { ...stateFields(record), checks: result.checks ?? [] };
-    const unsetHeld = record.heldState === undefined && previous?.heldState !== undefined;
+    // stepProbeState drops the class on a classless failure, so the stored one must go too.
+    const unset = {
+      ...(record.heldState === undefined && previous?.heldState !== undefined ? { heldState: 1 as const } : {}),
+      ...(record.lastErrorClass === undefined && previous?.lastErrorClass !== undefined
+        ? { lastErrorClass: 1 as const }
+        : {}),
+    };
     ops.push(
       previous
         ? {
@@ -337,7 +343,7 @@ export async function runProductProbePhase(args: {
               update: {
                 $set: fields,
                 $max: { lastRunScheduledAt: record.lastRunScheduledAt },
-                ...(unsetHeld ? { $unset: { heldState: 1 as const } } : {}),
+                ...(Object.keys(unset).length > 0 ? { $unset: unset } : {}),
               },
             },
           }
