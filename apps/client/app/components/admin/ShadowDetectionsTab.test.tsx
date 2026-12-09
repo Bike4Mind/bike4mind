@@ -2031,6 +2031,22 @@ describe('ShadowDetectionsTab case brief', () => {
       expect(within(next).getByTestId('shadow-detection-verdict-option-confirmed_abuse')).not.toBeChecked();
     });
 
+    it("does not carry a brief action's reason to the next row", async () => {
+      m.bulkDetectionGrade = { graded: 0, notGraded: 1 };
+      const dialog = await openFirstOfTwo(nextAbuseBrief);
+      fireEvent.click(within(dialog).getByTestId('detection-case-brief-action-btn'));
+      fireEvent.click(screen.getByTestId('bulk-dialog-stub-suspend'));
+      const seeded = screen.getByTestId('shadow-detection-verdict-dialog');
+      await within(seeded).findByText(/not graded confirmed abuse/);
+      expect(reasonInput(seeded)).toHaveValue(caseBriefReason(abuseBrief).note);
+      const next = await saveAndNext(seeded);
+      expect(m.mutateAsync).toHaveBeenCalledWith(
+        expect.objectContaining({ id: DETECTION_ID, reason: caseBriefReason(abuseBrief).note })
+      );
+      expect(reasonInput(next)).toHaveValue('');
+      expect(within(next).getByTestId('shadow-detection-verdict-option-confirmed_abuse')).not.toBeChecked();
+    });
+
     it('leaves a typed reason alone when the admin grades against the brief', async () => {
       m.useShadowDetections.mockReturnValue(queryResult(withBrief(abuseBrief)));
       renderTab();

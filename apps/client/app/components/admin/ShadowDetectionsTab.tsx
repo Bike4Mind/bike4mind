@@ -54,6 +54,7 @@ import {
   AdminPageHeader,
   BulkActionBar,
   DataTable,
+  EMPTY_ADMIN_REASON,
   EmptyState,
   FilterBar,
   Kbd,
@@ -1036,6 +1037,8 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
   // The server's explanation of a stale verdict, or null when there is no conflict to show.
   const [conflictChoice, setConflictChoice] = useState<RowChoice<string>>(null);
   const [failureChoice, setFailureChoice] = useState<RowChoice<string>>(null);
+  // Set when the reason is this row's brief, re-seeded after its action; never carried to the next row.
+  const [briefReasonChoice, setBriefReasonChoice] = useState<RowChoice<true>>(null);
   const forRow = <T,>(choice: RowChoice<T>): T | null => (choice?.rowId === row.id ? choice.value : null);
   const verdictTouched = verdictChoice?.rowId === row.id;
   const seedReason = (draft: AdminReasonDraft) => {
@@ -1143,7 +1146,10 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
     });
     // Picked with the action's reason so Record grades what it meant to, against the refreshed revisions.
     pickVerdict('confirmed_abuse');
-    if (brief) seedReason(caseBriefReason(brief));
+    if (brief) {
+      seedReason(caseBriefReason(brief));
+      setBriefReasonChoice({ rowId: row.id, value: true });
+    }
   };
 
   return (
@@ -1179,7 +1185,9 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
             label: 'Save and next',
             onConfirm: async reason => {
               const graded = await record(reason);
-              if (graded) onNext(graded);
+              if (!graded) return;
+              if (forRow(briefReasonChoice)) seedReason(EMPTY_ADMIN_REASON);
+              onNext(graded);
             },
           }
         }
