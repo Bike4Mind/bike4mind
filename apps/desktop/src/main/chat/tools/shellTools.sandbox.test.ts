@@ -12,11 +12,12 @@ import type { ToolContext } from './types';
 
 vi.mock('./commandLaunch', async importOriginal => {
   const actual = await importOriginal<typeof import('./commandLaunch')>();
-  // Records the routing it was handed, then launches plainly so no test needs sandbox-exec.
+  // Records the routing it was handed, then launches a no-op so no test starts the approved program (a cold
+  // Swift or Nix start alone can outlast the test timeout) or needs sandbox-exec.
   return {
     ...actual,
-    launchCommand: vi.fn((command: string, roots: readonly string[], protectedPaths: readonly string[], cwd: string) =>
-      actual.launchCommand(command, roots, protectedPaths, cwd)
+    launchCommand: vi.fn((_command: string, roots: readonly string[], protectedPaths: readonly string[], cwd: string) =>
+      actual.launchCommand('true', roots, protectedPaths, cwd)
     ),
   };
 });
