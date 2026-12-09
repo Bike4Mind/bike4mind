@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ComponentType } from 'react';
 import Alert from '@mui/joy/Alert';
 import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
@@ -24,16 +24,28 @@ import type {
 } from '@shared/localLoops';
 import { ArrowLeftIcon } from '../chat/icons';
 import { LoopRunnerSettings, useLoopRunnerState } from '../chat/LoopRunnerSettings';
-import { OrchestratorStage, type AgentActions } from '../chat/orchestrator/OrchestratorStage';
+import {
+  OrchestratorStage,
+  type AgentActions,
+  type OrchestratorViewProps,
+} from '../chat/orchestrator/OrchestratorStage';
 import { singlePaneLayout, type OrchestratorLayout } from '../chat/orchestrator/orchestratorLayout';
+import type { OrchestratorViewId } from '../chat/orchestrator/orchestratorPrefs';
 import { TableView } from '../chat/orchestrator/TableView';
-import { TavernView } from '../chat/orchestrator/tavern/TavernView';
+import { ORCHESTRATOR_VIEW_COMPONENTS } from '../chat/orchestrator/viewRegistry';
+import { hostChat } from '../host/hostChat';
 import { LoopBoardView, type TicketMove } from './LoopBoardView';
 import { LoopFormModal } from './LoopFormModal';
 import { NeedsYouInbox } from './NeedsYouInbox';
 import { buildLoopRoster, isLoopSessionId } from './roster';
 import { TicketDetail } from './TicketDetail';
 import { useLocalLoop, type useLocalLoopList } from './useLocalLoops';
+
+/** The Board tab draws these two stock views over the loop's lanes; every other view is the ticket board. */
+const STOCK_VIEWS: Partial<Record<OrchestratorViewId, ComponentType<OrchestratorViewProps>>> = {
+  tavern: ORCHESTRATOR_VIEW_COMPONENTS.tavern,
+  table: TableView,
+};
 
 const statusColor = (status: LocalLoopSummary['loop']['status']) =>
   status === 'live' ? 'success' : status === 'error' ? 'danger' : 'neutral';
@@ -302,7 +314,7 @@ function LoopPane({
     open: id => isLoopSessionId(id) && onOpenSession(id),
     // The scheduler sees the stop and ends the run as blocked ("Stopped on the desktop").
     stop: id => {
-      if (isLoopSessionId(id)) void window.b4m.chat.stopReply(id);
+      if (isLoopSessionId(id)) void hostChat.stopReply(id);
     },
     archive: () => undefined,
     isSession: isLoopSessionId,
@@ -420,8 +432,8 @@ function LoopPane({
           introPlaying={false}
           actions={laneActions}
           renderView={(id, props) => {
-            if (id === 'tavern') return <TavernView {...props} />;
-            if (id === 'table') return <TableView {...props} />;
+            const StockView = STOCK_VIEWS[id];
+            if (StockView) return <StockView {...props} />;
             return (
               <LoopBoardView
                 detail={detail}
