@@ -53,9 +53,23 @@ export class PairingRegistry<T> {
     this.#limits = limits;
   }
 
-  join(userId: string, id: string, member: T, nowMs: number): JoinOutcome<T> {
+  /**
+   * `isLive` says whether a waiting member can still receive: a socket the peer already started
+   * closing must not be matched, or the code would be spent on a pair that cannot form.
+   */
+  join(
+    userId: string,
+    id: string,
+    member: T,
+    nowMs: number,
+    isLive: (member: T) => boolean = () => true
+  ): JoinOutcome<T> {
     const key = keyOf(userId, id);
     const record = this.#records.get(key);
+    if (record && !record.spent && record.members.length === 1 && !isLive(record.members[0] as T)) {
+      record.members = [member];
+      return { kind: 'waiting' };
+    }
     if (!record) {
       const accountCount = this.#perAccount.get(userId) ?? 0;
       if (this.#records.size >= this.#limits.maxRendezvous || accountCount >= this.#limits.maxRendezvousPerAccount) {

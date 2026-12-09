@@ -168,6 +168,17 @@ describe('pairing rendezvous: limits', () => {
     expect(await next.first.closed).toEqual({ code: CloseCode.limit });
   });
 
+  it('does not count control messages against the pairing budget', async () => {
+    const h = await start({ maxPairMessagesPerSocket: 3 });
+    const { first, second } = await pairedSockets(h);
+    for (let i = 0; i < 5; i += 1) {
+      first.sendControl({ t: 'ping' });
+      expect(await first.nextControl()).toEqual({ t: 'pong' });
+    }
+    first.ws.send(Buffer.from('still within budget'));
+    expect(await second.nextBinary()).toEqual(Buffer.from('still within budget'));
+  });
+
   it('caps one message at the binary message limit (1009)', async () => {
     const h = await start({ maxBinaryMessageBytes: 1_024 });
     const { first } = await pairedSockets(h);

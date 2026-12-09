@@ -97,4 +97,11 @@ describe('PairingRegistry', () => {
     expect(pairs.leave('u', 'r', 'stranger')).toEqual([]);
     expect(pairs.join('u', 'r', 'second', 0).kind).toBe('matched');
   });
+
+  it('replaces a waiting member that is no longer live instead of matching it', () => {
+    const pairs = registry();
+    pairs.join('u', 'r', 'dying', 0);
+    expect(pairs.join('u', 'r', 'second', 10, member => member !== 'dying')).toEqual({ kind: 'waiting' });
+    expect(pairs.join('u', 'r', 'third', 20)).toEqual({ kind: 'matched', peer: 'second' });
+  });
 });

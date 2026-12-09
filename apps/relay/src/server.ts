@@ -79,6 +79,9 @@ type PairConn = ConnBase & {
   /** The rendezvous id; a routing secret, so it is kept off every log line. */
   rendezvousId: string;
   peer: PairConn | undefined;
+  /** Binary traffic only, so liveness pings do not eat the pairing budget. */
+  binaryBytes: number;
+  binaryMessages: number;
 };
 
 type Conn = HostConn | ClientConn | PairConn;
@@ -374,6 +377,8 @@ export function createRelayServer(options: RelayServerOptions): RelayServer {
         deviceId: claims.deviceId,
         rendezvousId: route.rendezvousId ?? '',
         peer: undefined,
+        binaryBytes: 0,
+        binaryMessages: 0,
       }),
     }[route.role]();
 
@@ -452,7 +457,13 @@ export function createRelayServer(options: RelayServerOptions): RelayServer {
   }
 
   function attachPair(pair: PairConn): void {
-    const outcome = pairs.join(pair.userId, pair.rendezvousId, pair, now());
+    const outcome = pairs.join(
+      pair.userId,
+      pair.rendezvousId,
+      pair,
+      now(),
+      waiting => !waiting.closing && waiting.ws.readyState === waiting.ws.OPEN
+    );
     switch (outcome.kind) {
       case 'waiting':
         return;
@@ -526,10 +537,9 @@ export function createRelayServer(options: RelayServerOptions): RelayServer {
   function onPairBinary(pair: PairConn, data: Buffer): void {
     const { peer } = pair;
     if (!peer) return closeConn(pair, CloseCode.protocolError);
-    if (
-      pair.counters.bytesIn > limits.maxPairBytesPerSocket ||
-      pair.counters.messagesIn > limits.maxPairMessagesPerSocket
-    )
+    pair.binaryBytes += data.length;
+    pair.binaryMessages += 1;
+    if (pair.binaryBytes > limits.maxPairBytesPerSocket || pair.binaryMessages > limits.maxPairMessagesPerSocket)
       return closeConn(pair, CloseCode.limit);
     if (peer.closing) return;
     if (!forward(peer, data)) closeConn(pair, CloseCode.backpressure);
