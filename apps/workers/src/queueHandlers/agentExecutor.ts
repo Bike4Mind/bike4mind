@@ -586,7 +586,8 @@ async function resumeAfterSubagentHandoff(args: {
     // Parent abort while waiting - cascade to child and fail.
     const aborted = await agentExecutionRepository.checkAbortFlag(executionId);
     if (aborted) {
-      await agentExecutionRepository.setAbortFlag(waitingOnChild.childExecutionId).catch(() => {});
+      const child = await agentExecutionRepository.getPollableStatus(waitingOnChild.childExecutionId).catch(() => null);
+      await abortChildExecution(waitingOnChild.childExecutionId, child?.status ?? 'running', logger);
       await agentExecutionRepository.markAborted(executionId);
       await sendWs('failed', { executionId, reason: 'aborted' });
       return false;
@@ -2172,7 +2173,8 @@ async function runExecution(
         return childStatus;
       },
       abortChild: async childExecutionId => {
-        await agentExecutionRepository.setAbortFlag(childExecutionId);
+        const child = await agentExecutionRepository.getPollableStatus(childExecutionId);
+        await abortChildExecution(childExecutionId, child?.status ?? 'running', logger);
       },
     };
 
