@@ -397,34 +397,37 @@ describe('ChatService approval judge', () => {
       setting = 'on';
     });
 
-    afterEach(() => {
-      expect(judged).toHaveLength(0);
-    });
+    /** An `it` that also asserts the judge was never requested. */
+    const itNoJudge = (name: string, body: () => Promise<void>) =>
+      it(name, async () => {
+        await body();
+        expect(judged).toHaveLength(0);
+      });
 
-    it('runs a command the scan cannot vouch for, with no judge call', async () => {
+    itNoJudge('runs a command the scan cannot vouch for, with no judge call', async () => {
       await run('full', UNCHECKED);
       await ranUnasked();
     });
 
-    it('runs a tool that asks by design, a signed-in site', async () => {
+    itNoJudge('runs a tool that asks by design, a signed-in site', async () => {
       imported = ['mail.example.com'];
       await runTool('full', 'browser_navigate', { url: 'https://mail.example.com/' });
       await ranUnasked();
     });
 
-    it('runs a command outside the sandbox, the one difference from Approve for me', async () => {
+    itNoJudge('runs a command outside the sandbox, the one difference from Approve for me', async () => {
       shellSandbox = true;
       await runTool('full', 'bash_execute', { command: 'wc -l notes.txt', cwd: root, unsandboxed: true });
       await ranUnasked();
     });
 
-    it('still asks for a floor call', async () => {
+    itNoJudge('still asks for a floor call', async () => {
       await run('full', 'git push --force origin main');
       await awaitCall('c1', 'awaiting-approval');
       await answer('deny');
     });
 
-    it('still lets an ask rule win', async () => {
+    itNoJudge('still lets an ask rule win', async () => {
       rules = ruleSet({ ask: ['Bash(git frobnicate)'] });
       await run('full', UNCHECKED);
       await awaitCall('c1', 'awaiting-approval');

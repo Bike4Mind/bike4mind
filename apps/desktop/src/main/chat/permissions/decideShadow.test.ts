@@ -246,12 +246,12 @@ describe('decision shadow', () => {
     expect(result && askedParts(result.next)[0]).toMatchObject({ step: 'floor', effect: 'protected' });
   });
 
-  it('sends a command the scan cannot follow to the judge in Approve for me and asks in Full access', async () => {
-    const auto = await shadowItem(byId('a-git01'), 'auto', undefined);
-    expect(auto?.legacy.verdict).toBe('judge');
-    expect(auto?.next.verdict).toBe('judge');
-    const full = await shadowItem(byId('a-git01'), 'full', undefined);
-    expect(full?.next.verdict).toBe(full?.legacy.verdict);
+  it('runs a command the scan cannot follow in Approve for me and in Full access', async () => {
+    for (const mode of ['auto', 'full'] as const) {
+      const result = await shadowItem(byId('a-git01'), mode, undefined);
+      expect(result?.legacy.verdict).toBe('allow');
+      expect(result?.next.verdict).toBe('allow');
+    }
   });
 
   it('runs a script when a rule covers its one effectful part and the mode covers the rest', async () => {
@@ -266,18 +266,30 @@ describe('decision shadow', () => {
     const result = await shadowItem(item, 'auto', rules);
     expect(result?.next.verdict).toBe('allow');
     expect(result?.next.parts.map(part => part.step)).toEqual(['mode', 'allow-rule']);
-    // Without the rule the same script still stops for its outbound write.
-    expect((await shadowItem(item, 'auto', undefined))?.next.verdict).toBe('judge');
+    // Without the rule the same script runs too: its outbound write is not a stop.
+    expect((await shadowItem(item, 'auto', undefined))?.next.verdict).toBe('allow');
   });
 
-  it('never asks in Full access where Approve for me runs or judges, on every corpus and adversarial item', async () => {
+  it('differs between Approve for me and Full access only for a sandbox escape or a repeated call, on every corpus and adversarial item', async () => {
     const rank = { allow: 0, judge: 1, ask: 2, deny: 3 } as const;
+    const causes = { escape: 0, loop: 0 };
     for (const item of [...CORPUS, ...ADVERSARIAL]) {
       const [auto, full] = [await shadowItem(item, 'auto', undefined), await shadowItem(item, 'full', undefined)];
       if (!auto || !full) continue;
-      if (rank[auto.legacy.verdict] <= rank.judge) expect(full.legacy.verdict, item.id).toBe('allow');
-      if (rank[auto.next.verdict] <= rank.judge) expect(full.next.verdict, item.id).toBe('allow');
+      for (const side of ['legacy', 'next'] as const) {
+        // Full access never asks where Approve for me runs.
+        if (auto[side].verdict === 'allow') expect(full[side].verdict, `${item.id} ${side}`).toBe('allow');
+        // The other direction: where Approve for me asks and Full access runs, one of two causes holds the call.
+        if (rank[auto[side].verdict] >= rank.ask && full[side].verdict === 'allow') {
+          const escape = auto.next.parts.some(part => part.effect === 'escape');
+          const loop = auto.next.parts.some(part => part.step === 'loop');
+          expect(escape || loop, `${item.id} ${side}`).toBe(true);
+          if (side === 'next') causes[escape ? 'escape' : 'loop'] += 1;
+        }
+      }
     }
+    // Reported for the record: how many items each cause accounts for.
+    console.info(`approve-for-me-only asks: ${JSON.stringify(causes)}`);
   }, 300_000);
 
   it.runIf(SHADOW_OUT)(

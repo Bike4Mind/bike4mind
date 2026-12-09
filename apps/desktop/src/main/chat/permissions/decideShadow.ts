@@ -100,14 +100,16 @@ function legacyVerdict(call: ShadowCall, gathered: Gathered): ShadowResult['lega
     if (open.length === 0 && uncovered(outside).length === 0) return { verdict: 'allow', by: 'parts' };
   }
 
-  if (!askedByRule && !floorHeld && !prompt.irreversible) {
-    if (mode === 'full') return { verdict: 'allow', by: 'mode' };
-    if (mode === 'auto' && !stuck && !prompt.askInAuto && !prompt.askInFull) {
-      if (uncovered(always ? askedDirectories(always, mode) : []).length === 0) return { verdict: 'allow', by: 'mode' };
-    }
+  // Neither mode consults a judge: both run what no rule, floor stop, loop or irreversible step holds, and
+  // Approve for me also asks for a run outside the sandbox.
+  if (
+    !askedByRule &&
+    !floorHeld &&
+    !prompt.irreversible &&
+    (mode === 'full' || (mode === 'auto' && !stuck && !escapesSandbox))
+  ) {
+    return { verdict: 'allow', by: 'mode' };
   }
-  const judged = mode === 'auto' && !askedByRule && !floorHeld && !stuck && !prompt.irreversible;
-  if (judged) return { verdict: 'judge', by: 'judge' };
   const by = askedByRule ? 'ask-rule' : floorHeld ? 'floor' : stuck ? 'loop' : 'mode';
   return { verdict: 'ask', by };
 }

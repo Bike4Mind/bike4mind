@@ -10503,9 +10503,8 @@ export class ChatService {
    * the turn started, so a user who lowers it mid-reply is obeyed by the very next tool call.
    *
    * A hard-floor call (hardFloor.ts) never reaches here, and an irreversible call is asked in every
-   * mode: there is nothing to undo it with. 'full' runs everything else, so it never asks where
-   * Approve for me does not: a command Desktop cannot follow, signing git, a run outside the sandbox
-   * and a tool that acts on a signed-in site all run.
+   * mode: there is nothing to undo it with. 'full' runs everything else, which is the rule of 'auto'
+   * minus its ask for a run outside the sandbox.
    *
    * 'auto' runs a call unless the hard floor, an ask rule, the repeat-call guard, an irreversible step
    * or a run outside the sandbox holds it; `awaitApproval` decides that after this returns false, since
