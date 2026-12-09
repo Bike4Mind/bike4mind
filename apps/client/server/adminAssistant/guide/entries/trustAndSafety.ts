@@ -256,7 +256,9 @@ export const TRUST_AND_SAFETY_GUIDE: readonly AdminGuideEntry[] = [
     views: ['admin.partner_signups'],
     settings: [],
     howTo: [
-      'Viewing rules, and creating or editing rules that grant no signup credits, subscription, grant package or organization, needs the Manage identity permission (identity:manage) or full admin access; saving a rule with any of those grants needs full admin access; delete needs settings:manage. Click Add rule: enter the bare Domain, then optionally a Label, Entitlements, User tags, Subscription, Signup credits (or a grant package), Organization and Notes. Search by domain or label above the list.',
+      'Viewing rules, and creating or editing rules that grant no signup credits, subscription, grant package or organization, needs the Manage identity permission (identity:manage) or full admin access.',
+      'Saving a rule with signup credits, a subscription, a grant package or an organization needs full admin access. Delete needs settings:manage.',
+      'Click Add rule: enter the bare Domain, then optionally a Label, Entitlements, User tags, Subscription, Signup credits (or a grant package), Organization and Notes. Search by domain or label above the list.',
       'Rules apply at email verification. Use the row toggle to enable or disable one; a disabled rule confers nothing. Domain cannot be edited; delete and re-add to change it.',
       'Delete rule stops future signups getting its grants. Existing users keep what they already have.',
       'Backfill into organization shows only on rules with an Organization. It previews how many existing verified users on the domain will be added, then confirms. Nobody is removed.',
@@ -364,7 +366,9 @@ export const TRUST_AND_SAFETY_GUIDE: readonly AdminGuideEntry[] = [
     settings: [],
     howTo: [
       'Permissions: support:read, logs:read_restricted, credits:adjust, users:moderate, users:impersonate, keys:revoke, users:delete, users:export, settings:manage, models:curate, analytics:read, status:manage, orgs:manage and identity:manage.',
-      'status:manage runs the public status page incidents and component states. orgs:manage manages organization rosters and groups and opens Organizations and Spaces. identity:manage views identity providers, OAuth clients and partner signup rules, edits an existing OAuth client and rotates its secret, and edits partner signup rules that grant no credits, subscription, grant package or organization (registering clients, identity provider edits, granting rules and backfill need full admin access; deletes and OAuth client roles need settings:manage).',
+      'status:manage runs the public status page incidents and component states. orgs:manage manages organization rosters and groups and opens Organizations and Spaces.',
+      'identity:manage views identity providers, OAuth clients and partner signup rules. It edits an existing relying-party OAuth client and rotates its secret, and edits partner signup rules that grant no credits, subscription, grant package or organization.',
+      'Registering clients, changing a first-party client, identity provider edits, granting rules and backfill need full admin access. Deletes and OAuth client roles need settings:manage.',
       'An admin with credits:adjust can grant any user, their own account included, up to 100,000 credits in 24 hours at once. Above that the whole grant becomes one approval request for another approver, with I UNDERSTAND and a reason. No grant goes above 500,000, except subscription grants.',
       'Super Admins hold credits:approve_self_grant: they grant others up to 500,000 at once, but their own account only 100,000.',
       'support:read is read-only and opens Audit log, Approvals, Stripe disputes, Shadow detections, API key scopes and the Retrieval, Webhook logs, Help analytics and Integration demand tabs.',

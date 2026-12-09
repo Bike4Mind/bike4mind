@@ -674,14 +674,22 @@ function ClientIdCell({ clientId }: { clientId: string }) {
 
 const isConfidential = (client: OAuthClientView) => client.tokenEndpointAuthMethod === 'client_secret_post';
 
+// Mirrors the PATCH and rotate-secret routes: a first-party client is a trust anchor, so only full admins change it.
+const firstPartyBlockedReason = (client: OAuthClientView, writeBlocked: string | null) =>
+  writeBlocked && client.clientType === 'first-party'
+    ? 'Only full administrators can change a first-party client'
+    : null;
+
 function ClientRowMenu({
   client,
+  blockedReason,
   onEdit,
   onRotate,
   onViewUsage,
   onManageRoles,
 }: {
   client: OAuthClientView;
+  blockedReason: string | null;
   onEdit: () => void;
   onRotate: () => void;
   onViewUsage: () => void;
@@ -689,7 +697,7 @@ function ClientRowMenu({
 }) {
   return (
     <RowActionsMenu testId={`oauth-client-actions-${client.clientId}`} ariaLabel={`Actions for ${client.name}`}>
-      <AdminPermissionAction requirement="identity:manage">
+      <AdminPermissionAction requirement="identity:manage" blockedReason={blockedReason}>
         {disabled => (
           <MenuItem disabled={disabled} onClick={onEdit} data-testid={`oauth-client-edit-${client.clientId}`}>
             Edit client
@@ -707,7 +715,7 @@ function ClientRowMenu({
         )}
       </AdminTabAction>
       {isConfidential(client) && (
-        <AdminPermissionAction requirement="identity:manage">
+        <AdminPermissionAction requirement="identity:manage" blockedReason={blockedReason}>
           {disabled => (
             <MenuItem disabled={disabled} onClick={onRotate} data-testid={`oauth-client-rotate-${client.clientId}`}>
               Rotate secret
@@ -996,7 +1004,10 @@ export default function OAuthClientsTab() {
       label: 'Active',
       width: '5rem',
       render: client => (
-        <AdminPermissionAction requirement="identity:manage">
+        <AdminPermissionAction
+          requirement="identity:manage"
+          blockedReason={firstPartyBlockedReason(client, writeBlocked)}
+        >
           {disabled => (
             <Switch
               size="sm"
@@ -1093,6 +1104,7 @@ export default function OAuthClientsTab() {
         rowActions={client => (
           <ClientRowMenu
             client={client}
+            blockedReason={firstPartyBlockedReason(client, writeBlocked)}
             onEdit={() => openEdit(client)}
             onRotate={() => setRotateTarget(client)}
             onManageRoles={() => setRolesTarget(client)}

@@ -7,7 +7,7 @@ const { handlers, configs, db, keys, recordAdminActionFromRequest, endKeyRealtim
   keys: { revokeLiveExchangeKeysByOAuthClientId: vi.fn() },
   configs: {} as Record<string, unknown>,
   handlers: {} as Record<string, Record<string, (req: unknown, res: unknown) => unknown>>,
-  db: { updateOAuthClient: vi.fn(), rotateOAuthClientSecret: vi.fn() },
+  db: { getOAuthClient: vi.fn(), updateOAuthClient: vi.fn(), rotateOAuthClientSecret: vi.fn() },
   recordAdminActionFromRequest: vi.fn().mockResolvedValue(null),
 }));
 
@@ -68,6 +68,7 @@ function makeReqRes(method: string, over: { user?: unknown; body?: unknown; quer
 
 beforeEach(async () => {
   vi.clearAllMocks();
+  db.getOAuthClient.mockResolvedValue(view());
   if (!handlers.update) {
     current = 'update';
     await import('@pages/api/admin/oauth-clients/[id]/index');
@@ -435,5 +436,38 @@ describe('identity:manage delegate on /api/admin/oauth-clients/[id]', () => {
     const { req, res } = makeReqRes('POST', { user: delegate });
     await handlers.rotate.post(req, res);
     expect(db.rotateOAuthClientSecret).toHaveBeenCalledOnce();
+  });
+
+  it('refuses any edit to a first-party client and never writes', async () => {
+    db.getOAuthClient.mockResolvedValue(view({ clientType: 'first-party' }));
+    const { req, res } = makeReqRes('PATCH', {
+      user: delegate,
+      body: { redirectUris: ['https://elsewhere.example.test/cb'] },
+    });
+    await expect(handlers.update.patch(req, res)).rejects.toThrow(
+      'Only full administrators can change a first-party OAuth client'
+    );
+    expect(db.updateOAuthClient).not.toHaveBeenCalled();
+  });
+
+  it("refuses to rotate a first-party client's secret before any secret is issued", async () => {
+    db.getOAuthClient.mockResolvedValue(view({ clientType: 'first-party' }));
+    const { req, res } = makeReqRes('POST', { user: delegate });
+    await expect(handlers.rotate.post(req, res)).rejects.toThrow(
+      'Only full administrators can rotate the secret of a first-party OAuth client'
+    );
+    expect(db.rotateOAuthClientSecret).not.toHaveBeenCalled();
+  });
+
+  it('lets a full admin edit and rotate a first-party client without the extra lookup', async () => {
+    db.updateOAuthClient.mockResolvedValue({ before: view(), after: view() });
+    db.rotateOAuthClientSecret.mockResolvedValue({ client: view(), clientSecret: SECRET });
+    const patch = makeReqRes('PATCH', { body: { redirectUris: ['https://app.example.test/cb'] } });
+    await handlers.update.patch(patch.req, patch.res);
+    const rotate = makeReqRes('POST');
+    await handlers.rotate.post(rotate.req, rotate.res);
+    expect(db.updateOAuthClient).toHaveBeenCalledOnce();
+    expect(db.rotateOAuthClientSecret).toHaveBeenCalledOnce();
+    expect(db.getOAuthClient).not.toHaveBeenCalled();
   });
 });

@@ -1,8 +1,8 @@
 import { adminApi } from '@server/middlewares/adminApi';
 import { BadRequestError } from '@bike4mind/server-utils/utils/errors';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
-import { rotateOAuthClientSecret } from '@bike4mind/database';
-import { ApiKeyScope } from '@bike4mind/common';
+import { getOAuthClient, rotateOAuthClientSecret } from '@bike4mind/database';
+import { ApiKeyScope, assertFullAdmin, isFullAdmin } from '@bike4mind/common';
 
 const handler = adminApi({
   adminPermissions: { POST: 'identity:manage' },
@@ -10,6 +10,10 @@ const handler = adminApi({
 }).post(async (req, res) => {
   const { id } = req.query;
   if (typeof id !== 'string' || !id) throw new BadRequestError('OAuth client id required');
+
+  // Same trust-anchor rule as PATCH: a first-party client's secret stays with full admins.
+  if (!isFullAdmin(req.user) && (await getOAuthClient(id)).clientType === 'first-party')
+    assertFullAdmin(req.user, 'rotate the secret of a first-party OAuth client');
 
   const result = await rotateOAuthClientSecret(id);
 

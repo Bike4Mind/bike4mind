@@ -513,6 +513,25 @@ describe('OAuthClientsTab', () => {
     expect(screen.queryByTestId('oauth-client-rotate-b4m_my_app_0011aabb')).not.toBeInTheDocument();
   });
 
+  it.each([
+    ['disables', 'first-party', 'true'],
+    ['keeps', 'relying-party', 'false'],
+  ])(
+    '%s edit, rotate and the active toggle for an identity:manage delegate on a %s client',
+    async (_verb, clientType, disabled) => {
+      signInAs({ isAdmin: false, adminPermissions: ['identity:manage'] });
+      api.fetchOAuthClients.mockResolvedValue([{ ...client, clientType }]);
+      renderTab();
+      const toggle = await screen.findByTestId(`oauth-client-toggle-${client.clientId}`);
+      expect(toggle.hasAttribute('disabled')).toBe(disabled === 'true');
+      fireEvent.click(screen.getByTestId(`oauth-client-actions-${client.clientId}`));
+      for (const action of ['edit', 'rotate']) {
+        const item = await screen.findByTestId(`oauth-client-${action}-${client.clientId}`);
+        expect(item.getAttribute('aria-disabled') ?? 'false').toBe(disabled);
+      }
+    }
+  );
+
   it('copies the client ID from a button in its cell that shows on row hover', async () => {
     renderTab();
     const button = await screen.findByTestId('oauth-client-copy-id-b4m_my_app_0011aabb');
