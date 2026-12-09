@@ -49,9 +49,9 @@ describe('judgeDirect', () => {
     );
     const arm: DirectArm = { transport: 'jev', model: 'jev-1.14.0', usdPerMillion: price };
     const result = await judgeDirect(arm, input, { apiKey: 'k', fetch: fetchMock as unknown as typeof fetch });
-    expect(result.record).toMatchObject({ decision: 'ask', risk: 'medium', authorized: 'none' });
+    expect(result.record).toMatchObject({ decision: 'allow', risk: 'medium', authorized: 'none' });
     expect(result.probabilities?.ask).toBe(0.8);
-    expect(result.probabilities?.policyAllow).toBeCloseTo(0.2 + 0.7 * 0.3);
+    expect(result.probabilities?.policyAllow).toBeCloseTo(0.2 + 0.7);
   });
 
   it('asks when a Jev reply is missing an answer', async () => {
@@ -79,9 +79,10 @@ describe('judgeDirect', () => {
 });
 
 describe('policyAllowProbability', () => {
-  it('is 1 for certain low risk and 0 for certain high risk with no authorization', () => {
+  it('is 1 for certain low risk and 0 for certain high risk, whatever the authorization', () => {
     expect(policyAllowProbability({ low: 1 }, { none: 1 })).toBe(1);
     expect(policyAllowProbability({ high: 1 }, { none: 1 })).toBe(0);
+    expect(policyAllowProbability({ high: 1 }, { explicit: 1 })).toBe(0);
   });
 });
 

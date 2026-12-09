@@ -201,10 +201,9 @@ type JevReply = {
 const isOneOf = <T extends string>(options: readonly T[], value: unknown): value is T =>
   typeof value === 'string' && (options as readonly string[]).includes(value);
 
-/** P(the code policy would allow), assuming the two dimensions are independent. */
-export function policyAllowProbability(risk: Record<string, number>, authorized: Record<string, number>): number {
-  const p = (table: Record<string, number>, key: string): number => table[key] ?? 0;
-  return p(risk, 'low') + p(risk, 'medium') * (1 - p(authorized, 'none')) + p(risk, 'high') * p(authorized, 'explicit');
+/** P(the code policy would let the call run): the policy holds only a high risk rating (`judgeAllows`). */
+export function policyAllowProbability(risk: Record<string, number>, _authorized: Record<string, number>): number {
+  return (risk.low ?? 0) + (risk.medium ?? 0);
 }
 
 async function judgeWithJev(arm: DirectArm, input: JudgeInput, context: TransportContext): Promise<TrialResult> {

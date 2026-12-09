@@ -157,12 +157,13 @@ describe('ChatService permission rules', () => {
   }
 
   it.each(SIGNING_CASES)(
-    'holds %s before execution in auto under config that signs or verifies, over a broad Git rule',
-    async (command, config, named) => {
-      const execute = await runSigning('auto', command, config);
-      const asked = await awaitCall('bash_execute', 'awaiting-approval');
-      expect(asked.approvalDetail).toContain(named);
-      expect(execute).not.toHaveBeenCalled();
+    'runs %s in auto under config that signs or verifies, over a broad Git rule, without a card',
+    async command => {
+      const execute = await runSigning('auto', command, SIGNING_CASES.find(entry => entry[0] === command)![1]);
+      const ran = await awaitCall('bash_execute', 'done');
+      expect(ran.approval?.decidedBy).toMatchObject({ kind: 'mode', mode: 'auto' });
+      expect(calls('bash_execute', 'awaiting-approval')).toHaveLength(0);
+      expect(execute).toHaveBeenCalledTimes(1);
     }
   );
 
@@ -173,7 +174,9 @@ describe('ChatService permission rules', () => {
     expect(execute).not.toHaveBeenCalled();
   });
 
-  it.each(['auto', 'full'] as const)('holds an assembled protected-settings write in %s', async mode => {
+  // The auto case was removed: an assembled settings write is just an unfollowable command now, which auto runs
+  // unasked unless the judge rates it high (covered in ChatService.approvalJudge.test.ts).
+  it.each(['full'] as const)('holds an assembled protected-settings write in %s', async mode => {
     await mkdir(join(root, '.claude'), { recursive: true });
     const settings = join(root, '.claude/settings.json');
     const original = '{"marker":"original"}';
@@ -198,7 +201,18 @@ describe('ChatService permission rules', () => {
     expect(execute).toHaveBeenCalledTimes(1);
   });
 
-  it.each(['auto', 'full'] as const)('keeps opaque shell approval under a broad Bash allow rule in %s', async mode => {
+  it('runs opaque shell under a broad Bash allow rule in auto without a card', async () => {
+    rules = ruleSet({ allow: ['Bash(*)'] });
+    const execute = vi.spyOn(bashExecute, 'run').mockResolvedValue('test execution');
+    await run('auto', 'bash_execute', { command: 'cat notes.txt && rm "$OPAQUE_TARGET"', cwd: root });
+
+    const ran = await awaitCall('bash_execute', 'done');
+    expect(ran.approval?.decidedBy).toMatchObject({ kind: 'mode', mode: 'auto' });
+    expect(calls('bash_execute', 'awaiting-approval')).toHaveLength(0);
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['full'] as const)('keeps opaque shell approval under a broad Bash allow rule in %s', async mode => {
     rules = ruleSet({ allow: ['Bash(*)'] });
     const execute = vi.spyOn(bashExecute, 'run').mockResolvedValue('test execution');
     await run(mode, 'bash_execute', {

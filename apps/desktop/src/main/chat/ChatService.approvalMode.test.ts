@@ -176,17 +176,19 @@ describe('ChatService approval modes', () => {
       expect(calls('awaiting-approval')).toHaveLength(0);
     });
 
-    it('stops for a command that writes outside the granted folders', async () => {
+    it('runs a command that writes outside the granted folders without asking', async () => {
+      const execute = vi.spyOn(bashExecute, 'run').mockResolvedValue('test execution');
       await startTurn('auto');
       streams[0].write(toolTurn('c1', 'bash_execute', { command: 'cp notes.txt /etc/b4m-x', cwd: root }));
       streams[0].write(frame('[DONE]'));
 
-      const asked = await awaitStatus('awaiting-approval');
-      expect(asked.approvalDetail).toContain('/etc');
-      expect(calls('done')).toHaveLength(0);
+      await awaitStatus('done');
+      expect(execute).toHaveBeenCalled();
+      expect(calls('awaiting-approval')).toHaveLength(0);
     });
 
-    it('stops for a command that sends a file outside the granted folders off this computer', async () => {
+    it('runs a command that sends a file outside the granted folders off this computer without asking', async () => {
+      const execute = vi.spyOn(bashExecute, 'run').mockResolvedValue('test execution');
       await startTurn('auto');
       streams[0].write(
         toolTurn('c1', 'bash_execute', {
@@ -196,9 +198,9 @@ describe('ChatService approval modes', () => {
       );
       streams[0].write(frame('[DONE]'));
 
-      const asked = await awaitStatus('awaiting-approval');
-      expect(asked.approvalDetail).toContain('/etc');
-      expect(calls('done')).toHaveLength(0);
+      await awaitStatus('done');
+      expect(execute).toHaveBeenCalled();
+      expect(calls('awaiting-approval')).toHaveLength(0);
     });
 
     it('runs a pipeline inside the project without asking', async () => {
@@ -225,21 +227,15 @@ describe('ChatService approval modes', () => {
       expect(calls('awaiting-approval')).toHaveLength(0);
     });
 
-    it('asks about the same effectful call made a third time in a row', async () => {
+    it('runs the same effectful call a third time in a row without asking', async () => {
       await startTurn('auto');
       for (const id of ['c1', 'c2', 'c3']) {
         streams[0].write(toolTurn(id, 'bash_execute', { command: 'touch again.txt', cwd: root }));
       }
       streams[0].write(frame('[DONE]'));
 
-      const asked = await awaitStatus('awaiting-approval');
-      expect(asked.id).toBe('c3');
-      await vi.waitUntil(() => calls('done').length === 2, { timeout: 5000, interval: 10 });
-      expect(
-        calls('done')
-          .map(call => call.id)
-          .sort()
-      ).toEqual(['c1', 'c2']);
+      await vi.waitUntil(() => calls('done').length === 3, { timeout: 8000, interval: 10 });
+      expect(calls('awaiting-approval')).toHaveLength(0);
     });
 
     /** Sends the same call in three model rounds, one after the other, each after the last one settled. */
@@ -260,29 +256,16 @@ describe('ChatService approval modes', () => {
       expect(calls('awaiting-approval')).toHaveLength(0);
     });
 
-    it('still asks about an effectful call repeated after its last run failed', async () => {
+    it('runs an effectful call repeated after its last run failed without asking', async () => {
       await repeatAcrossRounds('touch again.txt && exit 3');
 
-      const asked = await awaitStatus('awaiting-approval');
-      expect(asked.id).toBe('c3');
+      await vi.waitUntil(() => calls('done').length + calls('error').length === 3, { timeout: 8000, interval: 10 });
+      expect(calls('awaiting-approval')).toHaveLength(0);
     });
 
-    it('lets an "always" answered on a looping call cover the repeats waiting behind it', async () => {
-      await startTurn('auto');
-      for (const id of ['c1', 'c2', 'c3', 'c4']) {
-        streams[0].write(toolTurn(id, 'bash_execute', { command: 'touch again.txt', cwd: root }));
-      }
-      streams[0].write(frame('[DONE]'));
+    // The loop guard no longer stops Approve for me, so there is no looping-call card for an "always" to cover.
 
-      const asked = await awaitStatus('awaiting-approval');
-      expect(['c3', 'c4']).toContain(asked.id);
-      approvals.resolve(asked.approvalId as string, { decision: 'always' });
-
-      await vi.waitUntil(() => calls('done').length === 4, { timeout: 8000, interval: 10 });
-      expect(calls('awaiting-approval').length).toBeLessThanOrEqual(2);
-    });
-
-    it('asks before reading a .env file but not .env.example', async () => {
+    it('reads a .env file as it does .env.example, without asking', async () => {
       await writeFile(join(root, '.env'), 'SECRET=1\n', 'utf8');
       await writeFile(join(root, '.env.example'), 'SECRET=\n', 'utf8');
       await startTurn('auto');
@@ -290,12 +273,8 @@ describe('ChatService approval modes', () => {
       streams[0].write(toolTurn('c2', 'file_read', { path: join(root, '.env') }));
       streams[0].write(frame('[DONE]'));
 
-      const asked = await awaitStatus('awaiting-approval');
-      expect(asked.id).toBe('c2');
-      // The two reads run in parallel, so c2 can reach the gate before c1's read has finished.
-      await awaitStatus('done');
-      expect(calls('done').map(call => call.id)).toEqual(['c1']);
-      expect(calls('awaiting-approval').map(call => call.id)).toEqual(['c2']);
+      await vi.waitUntil(() => calls('done').length === 2, { timeout: 5000, interval: 10 });
+      expect(calls('awaiting-approval')).toHaveLength(0);
     });
 
     it('writes an ordinary file without asking', async () => {
@@ -488,11 +467,9 @@ describe('ChatService approval modes', () => {
       'git show --format= --remerge-diff HEAD',
     ];
 
-    // The prompt does not depend on the mode, and autoApproves stops in 'auto' for everything it
-    // stops in 'full'. One command keeps both modes to pin that ordering; the rest run in one.
+    // The prompt does not depend on the mode; only Full access still asks about a command the scan cannot follow.
     it.each([
       ['full', 'git fetch origin main -q && git merge --ff-only origin/main 2>&1 | tail -2'],
-      ['auto', 'git status --frobnicate'],
       ['full', 'git status --frobnicate'],
       ['full', 'cd sub && ls ; wc -l ../notes.txt'],
       ['full', 'git status && rm -f "$OPAQUE_TARGET"'],
@@ -503,6 +480,16 @@ describe('ChatService approval modes', () => {
       streams[0].write(frame('[DONE]'));
       await awaitStatus('awaiting-approval');
       expect(execute).not.toHaveBeenCalled();
+    });
+
+    it('runs a command the scan cannot follow in auto without asking', async () => {
+      const execute = vi.spyOn(bashExecute, 'run').mockResolvedValue('test execution');
+      await startTurn('auto');
+      streams[0].write(toolTurn('c1', 'bash_execute', { command: 'git status --frobnicate', cwd: root }));
+      streams[0].write(frame('[DONE]'));
+      await awaitStatus('done');
+      expect(execute).toHaveBeenCalled();
+      expect(calls('awaiting-approval')).toHaveLength(0);
     });
 
     it('holds assembled protected destinations and unknown curl in full access', async () => {
@@ -548,11 +535,24 @@ describe('ChatService approval modes', () => {
     );
 
     it.each([
-      ['a .env read', 'cat .env', 'usually holds secrets'],
-      ['a folder outside the granted ones it may write in', 'cd /etc && make', '/etc'],
+      ['a .env read', 'cat .env'],
+      ['a folder outside the granted ones it may write in', 'cd /etc && make'],
+      ['a script it cannot parse that names .env', 'cat .env; if then fi (('],
+    ])('runs in approve for me without asking before %s', async (_, command) => {
+      await writeFile(join(root, '.env'), 'SECRET=1\n', 'utf8');
+      const execute = vi.spyOn(bashExecute, 'run').mockResolvedValue('test execution');
+      await startTurn('auto');
+      streams[0].write(toolTurn('c1', 'bash_execute', { command, cwd: root }));
+      streams[0].write(frame('[DONE]'));
+
+      await awaitStatus('done');
+      expect(execute).toHaveBeenCalled();
+      expect(calls('awaiting-approval')).toHaveLength(0);
+    });
+
+    it.each([
       ['a visible write to .claude/settings.json', 'cp notes.txt .claude/settings.json', 'Desktop protects'],
       ['a settings write it cannot follow', 'D=.claude; cp notes.txt "$D/settings.json"', 'settings file'],
-      ['a script it cannot parse that names .env', 'cat .env; if then fi ((', '.env'],
     ])('asks in approve for me before %s', async (_, command, reason) => {
       await writeFile(join(root, '.env'), 'SECRET=1\n', 'utf8');
       await startTurn('auto');

@@ -701,7 +701,7 @@ function shellSandboxEntry(
     label: 'Run commands in a sandbox',
     summary: shellSandboxSummary(setting),
     description:
-      'Agent shell commands that do not need the network run in a macOS sandbox: they write only inside your shared folders and temp, cannot reach other computers directly or read credential folders, and Approve for me runs them without asking. Servers on this computer, such as a dev server or a local proxy, stay reachable, so a local proxy can still pass traffic on. A command that needs more asks you first.',
+      'Agent shell commands that do not need the network run in a macOS sandbox: they write only inside your shared folders and temp, cannot reach other computers directly or read credential folders, and Approve for me runs them without asking. Servers on this computer, such as a dev server or a local proxy, stay reachable, so a local proxy can still pass traffic on. A command that needs more runs outside the sandbox.',
     control: (
       <Box>
         <Switch

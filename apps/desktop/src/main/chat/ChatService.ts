@@ -377,12 +377,13 @@ import {
   findRootChat,
   judgeFailed,
   judgeSeesWholeCall,
-  onlyTheAppMayAnswer,
+  judgeHoldsCall,
   pickJudgeModel,
   runJudge,
   type ApprovalJudgeSetting,
   type JudgeRecord,
 } from './permissions/approvalJudge';
+import { autoHoldsAsCritical, systemChangeStops } from './permissions/criticalAsks';
 import { JudgeBreaker, type JudgeEpoch } from './permissions/judgeBreaker';
 import { resolveSubject } from './permissions/resolveSubject';
 import {
@@ -9704,8 +9705,7 @@ export class ChatService {
       const decidedBy: ChatApprovalDecidedBy = { kind: 'floor', reason: floor.reason };
       return { ...refuseUnasked('denied', deniedMessage(decidedBy), decidedBy), reasonCodes: ['refused'] };
     }
-    const floorStops = floor.kind === 'ask' ? floor.stops : [];
-    const floorHeld = floorStops.length > 0;
+    const hardFloorStops = floor.kind === 'ask' ? floor.stops : [];
     // Interactive tools never reach the approval mode below, so no mode - "Approve for me" and
     // full access included - can answer a folder request on the user's behalf.
     if (tool.interactive && call.name === REQUEST_DIRECTORY_TOOL_NAME) {
@@ -9733,6 +9733,12 @@ export class ChatService {
     // either - only the options that actually run the call can have been remembered.
     const runnable = (prompt.choice?.options ?? []).filter(option => !option.redirect);
     const mode = await this.deps.store.approvalMode(sessionId);
+    // Approve for me also holds a command that changes system settings or the keychain; no other mode does.
+    const floorStops: readonly CodedReason[] = [
+      ...hardFloorStops,
+      ...(mode === 'auto' ? systemChangeStops(shellCommandOf(call)) : []),
+    ];
+    const floorHeld = floorStops.length > 0;
     const patterns = prompt.always?.commands.map(command => command.pattern);
     const reasonCodes = prompt.reasonCodes ? [...prompt.reasonCodes] : undefined;
     const sandboxed = prompt.sandboxed;
@@ -9845,44 +9851,46 @@ export class ChatService {
       };
     }
 
-    // The judge's step: a call 'auto' would otherwise ask about that no rule, floor stop, loop or
-    // irreversible action holds. In shadow it runs beside the card and only its verdict is logged;
-    // when on, the card waits for it (bounded by JUDGE_TIMEOUT_MS) and an allow runs the call unasked.
-    const judgeEligible =
-      mode === 'auto' && !askedByRule && !floorHeld && !stuck && !prompt.irreversible && !onlyTheAppMayAnswer(prompt);
-    const judgeMode = judgeEligible ? await this.judgeSetting() : 'off';
+    // Approve for me runs everything but a short critical list (permissions/criticalAsks.ts): what is
+    // left here is a call the scan could not prove safe, which is not by itself a reason to ask. Only an
+    // ask rule, a floor stop (hardFloor.ts, plus system settings above), a tool only the app may answer
+    // or a judge rating of high risk holds it. The judge, when on, spots the clearly dangerous: a failure,
+    // a timeout or a call it cannot see whole runs the call rather than asking. In shadow it runs beside
+    // the call and only its verdict is logged.
+    const autoRuns = mode === 'auto' && !askedByRule && !floorHeld && !autoHoldsAsCritical(prompt);
+    const judgeMode = autoRuns ? await this.judgeSetting() : 'off';
     const judgeShadow = judgeMode === 'shadow' ? this.judgeCall(sessionId, call, context, prompt, signal) : undefined;
     let judge: JudgeRecord | undefined;
     let approvalWhy: ChatToolCall['approvalWhy'] = floorHeld ? { by: 'floor', reason: floorStops[0][1] } : undefined;
+    let judgeHolds = false;
     if (judgeMode === 'on') {
       const epoch = await this.judgeEpoch(sessionId);
-      if (epoch === null || !judgeSeesWholeCall(call.input)) {
-        approvalWhy = { by: 'unchecked', reason: JUDGE_UNCHECKED_REASON };
-      } else if (this.judgeBreaker.tripped(sessionId, epoch)) {
-        approvalWhy = { by: 'unchecked', reason: JUDGE_BREAKER_REASON };
-      } else {
-        // Counted before the await so parallel calls of one reply cannot all pass the cap together.
-        this.judgeBreaker.recordAllow(sessionId, epoch);
-        judge = await this.judgeCall(sessionId, call, context, prompt, signal);
-        const decidedBy = judge
-          ? judgeDecider(judge, this.deps.permissions ? everySessionRules(asked.subject, asked.prompt) : [])
-          : null;
-        if (judge && decidedBy && !signal.aborted) {
-          return {
-            input: applyOption(call.input, runnable[0]),
-            approval: approvalRecord('allowed', decidedBy),
-            mode,
-            patterns,
-            reasonCodes,
-            judge,
-          };
+      if (epoch !== null && judgeSeesWholeCall(call.input)) {
+        if (this.judgeBreaker.tripped(sessionId, epoch)) {
+          // The user has declined cards this turn: the judge stops deciding, so the next call asks too.
+          judgeHolds = true;
+          approvalWhy = { by: 'unchecked', reason: JUDGE_BREAKER_REASON };
+        } else {
+          judge = await this.judgeCall(sessionId, call, context, prompt, signal);
+          judgeHolds = judgeHoldsCall(judge);
+          if (judgeHolds) approvalWhy = { by: 'judge', reason: judge?.reason ?? '' };
         }
-        this.judgeBreaker.releaseAllow(sessionId, epoch);
-        approvalWhy =
-          judge && !judge.failure
-            ? { by: 'judge', reason: judge.reason }
-            : { by: 'unchecked', reason: JUDGE_UNCHECKED_REASON };
       }
+    }
+    if (autoRuns && !judgeHolds && !signal.aborted) {
+      const judgeAllowed = judge
+        ? judgeDecider(judge, this.deps.permissions ? everySessionRules(asked.subject, asked.prompt) : [])
+        : null;
+      return {
+        input: applyOption(call.input, runnable[0]),
+        approval: approvalRecord('allowed', judgeAllowed ?? { kind: 'mode', mode }),
+        mode,
+        patterns,
+        reasonCodes,
+        sandboxed,
+        ...(judge ? { judge } : {}),
+        ...(judgeShadow ? { judgeShadow } : {}),
+      };
     }
 
     const askedAlways = asked.prompt.always;
@@ -12016,7 +12024,6 @@ interface ApprovalOutcome {
 
 /** approvalWhy on a card the judge would have rated, had the breaker not stopped it for this turn. */
 const JUDGE_BREAKER_REASON = 'Asking for the rest of this turn.';
-const JUDGE_UNCHECKED_REASON = "Couldn't check this automatically.";
 /** A status line bash_execute appends after the command's output (shellTools.ts `formatSections`). */
 const SHELL_STATUS_LINE = /^\[(exit [^\]\n]*|timed out [^\n]*|killed by [^\n]*)\]$/gm;
 

@@ -34,6 +34,6 @@ export function shellSandboxSummary(setting: ShellSandboxSetting | null): string
   if (setting === null) return 'Loading';
   if (!setting.available) return 'Not available on this computer.';
   return setting.enabled
-    ? 'Commands run sandboxed, so Approve for me asks less often.'
+    ? 'Commands run sandboxed inside your shared folders and temp.'
     : 'Off. Commands run with your full access.';
 }

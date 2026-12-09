@@ -410,8 +410,17 @@ describe('ChatService running a script written in the same session', () => {
     expect(run).toHaveBeenCalledExactlyOnceWith({ command, cwd: root }, expect.objectContaining({ sessionId: id }));
   });
 
-  it('asks before git told to run a program through -c, with nothing written', async () => {
+  it('runs git told to run a program through -c in auto, with nothing written, without a card', async () => {
     const id = await session('auto');
+    await reply(id, [shell('git -c core.fsmonitor=./x status')]);
+
+    await settled('bash_execute');
+    expect(calls('bash_execute', 'awaiting-approval')).toHaveLength(0);
+    expect(calls('bash_execute', 'done')).toHaveLength(1);
+  });
+
+  it('asks before git told to run a program through -c in ask mode, with nothing written', async () => {
+    const id = await session('ask');
     await reply(id, [shell('git -c core.fsmonitor=./x status')]);
 
     const asked = await awaitCall('bash_execute', 'awaiting-approval');

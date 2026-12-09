@@ -132,17 +132,18 @@ describe('approval mode copy', () => {
 
   it('does not promise that approve-for-me checks everything', () => {
     expect(approvalModeOption('auto').description).toMatch(/everything except/i);
-    expect(approvalModeOption('auto').description).toMatch(/write outside this project/i);
-    expect(approvalModeOption('auto').description).toMatch(/write protected settings/i);
-    expect(approvalModeOption('auto').description).toMatch(/cannot fully follow/i);
+    expect(approvalModeOption('auto').description).toMatch(/deletes outside this project/i);
+    expect(approvalModeOption('auto').description).toMatch(/changes to protected settings/i);
+    expect(approvalModeOption('auto').description).toMatch(/rates high risk/i);
     expect(approvalModeOption('auto').description).not.toMatch(/external content/i);
   });
 
-  it('says approve-for-me and full access ask for commands Desktop cannot parse or fully follow', () => {
+  it('says full access asks for commands Desktop cannot parse, and approve-for-me runs them', () => {
     const notes = APPROVAL_MODE_FOOTNOTES.join(' ');
-    expect(notes).toMatch(/ask before a command Desktop cannot parse or fully follow/);
-    expect(notes).toMatch(/only reads outside your folders runs/i);
-    expect(notes).toMatch(/explicit user permission rules still apply/i);
+    expect(notes).toMatch(/"Full access" asks before a command Desktop cannot parse or fully follow/);
+    expect(notes).toMatch(/programs Desktop cannot follow/i);
+    expect(notes).toMatch(/If the check cannot run, the call runs/);
+    expect(notes).toMatch(/deny rules block and ask rules ask/i);
     expect(notes).not.toMatch(/after a reply reads web/i);
   });
 
