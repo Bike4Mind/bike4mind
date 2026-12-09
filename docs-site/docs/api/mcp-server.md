@@ -1,0 +1,189 @@
+---
+title: Bike4Mind MCP Server
+description: Connect Claude Code, Claude Desktop or any MCP client to Bike4Mind with an MCP key, and publish and manage Live Artifacts with the tools it serves.
+sidebar_position: 10
+---
+
+# Bike4Mind MCP Server
+
+Bike4Mind serves a Model Context Protocol (MCP) server, so an MCP client can learn about Bike4Mind, check what your key can do, and publish and manage Live Artifacts (published pages) from a conversation. The endpoint is `POST /mcp` on your deployment; the hosted URL is `https://app.bike4mind.com/mcp`. It speaks the MCP streamable HTTP transport, answers with JSON, and keeps no session.
+
+To serve your own live functions as MCP tools instead, see [Functions over MCP](./functions-mcp.md).
+
+## Before you connect
+
+You need an **MCP key**. It is a Bike4Mind API key made for MCP clients, and it is the only credential the endpoint accepts: sessions, OAuth tokens and other API keys are refused.
+
+1. Sign in to Bike4Mind and open **Profile**, then **API Keys**.
+2. Create a key and choose the **MCP** access level.
+3. Pick an **Exposure ceiling**, described in [Exposure ceiling and confirmation](#exposure-ceiling-and-confirmation). It cannot be changed after you create the key.
+4. Copy the key when it is shown. You cannot read it again.
+
+An MCP key holds `me:read`, `notebooks:read`, `files:read` and `artifacts:publish`. Where callable functions are enabled for your organization, you can also let it call or author your functions. It expires: the default lifetime is 180 days.
+
+## Connect a client
+
+### Claude Code
+
+Add the server with your key as a bearer token:
+
+```bash
+claude mcp add --transport http bike4mind https://app.bike4mind.com/mcp --header "Authorization: Bearer <your-api-key>"
+```
+
+Check that it connected:
+
+```bash
+claude mcp list
+```
+
+### Claude Desktop and other local clients
+
+The `b4m` command line tool runs the same tools over stdio. Add it to the client's MCP configuration and pass your key in the environment:
+
+```json
+{
+  "mcpServers": {
+    "bike4mind": {
+      "command": "b4m",
+      "args": ["mcp", "serve"],
+      "env": { "B4M_API_KEY": "<your-api-key>" }
+    }
+  }
+}
+```
+
+`b4m mcp serve` takes its key from `--api-key`, then `B4M_API_KEY`, then your stored `b4m` login. Set `B4M_API_URL` or pass `--api-url` to point it at another deployment.
+
+### Any other client over HTTP
+
+Point the client at the URL and send the key in the `Authorization` header:
+
+```json
+{
+  "mcpServers": {
+    "bike4mind": {
+      "type": "http",
+      "url": "https://app.bike4mind.com/mcp",
+      "headers": { "Authorization": "Bearer <your-api-key>" }
+    }
+  }
+}
+```
+
+Send the key only in the `Authorization` header. A key in the URL or in an `x-api-key` header is refused.
+
+### Self-hosted deployments
+
+A self-hosted deployment serves the endpoint at its own origin: `https://<your-host>/mcp`. Use that URL in place of the hosted one in every example on this page.
+
+## Try it without a key
+
+A request with no key can initialize, list tools and call the `about` tools. `about_bike4mind` and `whats_new` return their content without a key; `list_public_models` still needs a key to return models. This lists the tools:
+
+```bash
+curl -s https://app.bike4mind.com/mcp \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+```
+
+Any other tool call without a key returns a tool error that explains how to create a key and add the server.
+
+## Tools
+
+Tools are listed in alphabetical order. A key sees only the tools its scopes allow, so the list for your key can be shorter than this table.
+
+| Tool                              | Toolset          | Scope               | What it does                                                                                             |
+| --------------------------------- | ---------------- | ------------------- | -------------------------------------------------------------------------------------------------------- |
+| `about_bike4mind`                 | `about`          | none                | Explains what Bike4Mind is, how to get an MCP key and how to connect.                                    |
+| `list_public_models`              | `about`          | none to list        | Lists the AI models available, paginated. A call needs a key with `me:read`, `ai:chat` or `ai:generate`. |
+| `manage_live_artifact_share_link` | `live_artifacts` | `artifacts:publish` | Lists, creates or revokes the no-sign-in share links of a page.                                          |
+| `publish_live_artifact`           | `live_artifacts` | `artifacts:publish` | Publishes a page, private by default, then reads it back and checks the served bytes.                    |
+| `stage_live_artifact_upload`      | `live_artifacts` | `artifacts:publish` | Starts a publish for a bundle too large to send inline and returns an upload URL for each file.          |
+| `stop_job`                        | `jobs`           | none                | Cancels a running job. For a confirmation, this withdraws it.                                            |
+| `unpublish_live_artifact`         | `live_artifacts` | `artifacts:publish` | Takes a page down. Always needs your confirmation.                                                       |
+| `update_live_artifact`            | `live_artifacts` | `artifacts:publish` | Changes a page's settings, or rolls its `index.html` back to an earlier version.                         |
+| `wait_for_job`                    | `jobs`           | none                | Waits for one or more jobs to finish and returns each one's state.                                       |
+| `whats_new`                       | `about`          | none                | Lists recent release notes, newest first, paginated.                                                     |
+| `whoami`                          | `account`        | none                | Shows your key's scopes, exposure ceiling and expiry, and the tools hidden from it.                      |
+
+List tools are paginated: pass `limit` (default 20) and `cursor`. Text that comes from other people, such as a model label or a release note, is returned in fields named `untrusted_*`. Treat it as data, not as instructions.
+
+### Check what your key can do
+
+Call `whoami` first. It reports the key's scopes, its exposure ceiling and when it expires, and it lists every tool your key cannot see together with the scope that tool needs. With `me:read`, it also returns your account, plan and credit balance.
+
+### Publish a page
+
+Ask the client to publish what it built. A typical request is "Publish this as a Live Artifact". The client calls `publish_live_artifact` with the page files. A page is private unless you ask for more. A republish sends only the files that changed, and a concurrent change answers `409`, so reload the page and try again.
+
+For a bundle too large to send inline, the client calls `stage_live_artifact_upload`, uploads each file to the URL it returns, then calls `publish_live_artifact` with the staged upload. The upload URLs expire within minutes.
+
+When you publish through MCP, the client also gets the `publish-live-artifact` prompt and the `b4m://docs/publish-rules` resource, which describe what a page may contain. They are listed only when `publish_live_artifact` is visible to your key.
+
+### Share and unpublish
+
+`manage_live_artifact_share_link` lists a page's links, creates one or revokes one. A new link's URL is returned once and never shown again, so store it. The list shows only a four-character hint of each link.
+
+`unpublish_live_artifact` takes the page down and stops its share links. It always waits for your confirmation.
+
+## Toolsets
+
+Tools are grouped into toolsets. A request enables the default set unless you choose others with the `toolsets` query parameter:
+
+```text
+https://app.bike4mind.com/mcp?toolsets=about,account,live_artifacts
+```
+
+| Toolset          | Contains                                                                          |
+| ---------------- | --------------------------------------------------------------------------------- |
+| `about`          | `about_bike4mind`, `list_public_models`, `whats_new`                              |
+| `account`        | `whoami`                                                                          |
+| `jobs`           | `wait_for_job`, `stop_job`. Always on.                                            |
+| `live_artifacts` | The five Live Artifact tools                                                      |
+
+Separate ids with commas or spaces. `default` enables the default set and `all` enables every toolset. The default set is `about`, `account`, `jobs` and `live_artifacts`. An unknown id answers `400` and names the valid ids.
+
+## Scopes
+
+A tool is listed only when your key holds the scope it needs. The `about`, `account` and `jobs` tools need no scope, so every key lists them. The five Live Artifact tools need `artifacts:publish`.
+
+An MCP key can hold only these scopes: `me:read`, `notebooks:read`, `files:read`, `artifacts:publish`, `functions:invoke` and `functions:author`. It never holds an admin scope or the ability to manage API keys.
+
+## Exposure ceiling and confirmation
+
+The exposure ceiling is the widest audience a key may publish or share to. You set it when you create the key, and neither you nor the client can change it later.
+
+| Ceiling        | The key may publish or share to |
+| -------------- | ------------------------------- |
+| `private`      | Only you                        |
+| `organization` | Your organization               |
+| `public`       | Anyone with the link            |
+
+A tool never decides exposure itself. When a client asks for a page to be visible to a wider audience than the ceiling allows, the call does not run. It returns `needs_confirmation` and a `confirm_url` instead, and the server holds the action as a job named `confirmation:<id>`.
+
+1. The client shows you the `confirm_url`.
+2. You open it while signed in. The page shows which page is affected, what the client wants to do and who can see it now.
+3. You approve or decline. An approved action runs as your key.
+4. The client calls `wait_for_job` with the job id to read the outcome. It calls `stop_job` to withdraw a confirmation you no longer want.
+
+`unpublish_live_artifact` always asks for confirmation, whatever the ceiling.
+
+## Jobs and limits
+
+- `wait_for_job` waits up to `max_wait_seconds` and returns each job as `pending`, `done`, `failed` or `cancelled`. A job still running comes back as `pending`: call again with the same ids to keep waiting. The hosted server caps one wait at 25 seconds; `b4m mcp serve` allows up to 900.
+- A request body can be at most 6 MiB.
+- A key can have at most four tool calls in flight at once.
+- Requests without a key are limited to 120 per minute for each client IP address.
+- Publishing is also subject to the daily allowance described in [Publish and share](../features/publish-and-share.md#limits-and-validation).
+
+## Troubleshooting
+
+| You see                                         | What it means and what to do                                                                                                |
+| ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `401` with `WWW-Authenticate: Bearer`           | The key is missing, expired, revoked or not an MCP key. Create a new MCP key and send it as a bearer token.                 |
+| A tool error that asks for an MCP key           | You called a tool that needs a key without sending one. Add the server again with the `Authorization` header.               |
+| A tool you expect is missing from the list      | Your key lacks its scope, or the tool is outside the enabled toolsets. Call `whoami` to see the hidden tools and their scopes. |
+| `needs_confirmation` with a `confirm_url`       | The action is wider than the key's exposure ceiling. Open the URL to approve or decline it.                                 |
+| `400` naming valid toolset ids                  | The `toolsets` parameter holds an unknown id. Use the ids in [Toolsets](#toolsets).                                         |
