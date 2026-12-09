@@ -51,6 +51,8 @@ For each variable, the system tries environment-specific variables first, then f
 
 - `AUTH_NETWORK_ORIGIN_REQUEST_POLICY_ID`: Optional shared origin request policy for the authentication routes. Set it so stages stop creating one each; see `docs/ja4-forwarding.md`
 
+- `MCP_CHALLENGE_RESPONSE_HEADERS_POLICY_ID`: Optional shared response headers policy for the MCP endpoint routes. Set it so stages stop creating one each; see `infra/mcp-challenge-response-headers-policy.md`
+
 - `PREVIEW_CHAT_ORIGIN_CERT_ARN`: Optional certificate that preview stages share for the ChatCompletion load balancer instead of requesting one each; see `infra/preview-shared-origin-certificate.md`
 
 - `PREVIEW_CHAT_SHARED_LISTENER_ARN`: Optional HTTPS listener of a load balancer that preview stages share for the ChatCompletion service instead of creating one each; see `infra/preview-shared-chat-origin-alb.md`

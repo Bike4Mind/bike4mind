@@ -2,6 +2,7 @@
 // /api/mcp). Its 401s carry `WWW-Authenticate: Bearer` at the origin, but the Lambda function URL in front of
 // the server delivers that header as `x-amzn-remapped-www-authenticate`, and CloudFront runs no viewer-response
 // function on a 4xx. So these behaviors attach a response headers policy that restores the challenge.
+// A shared policy built from these args must stay in step: infra/mcp-challenge-response-headers-policy.md.
 export const MCP_CHALLENGE_PATHS = ['/mcp', '/api/mcp', '/api/mcp/*'] as const;
 
 // Must match the challenge apps/client/pages/api/mcp/index.ts sets on its 401s.

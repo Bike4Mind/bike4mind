@@ -206,7 +206,7 @@ const authNetworkOriginRequestPolicyId = shouldUseSharedRouter
     }).id);
 
 // Same per-account cap as above (20 custom response headers policies by default): a deployer can point every
-// stage at one account-level policy built from MCP_CHALLENGE_RESPONSE_HEADERS_POLICY_ARGS.
+// stage at one account-level policy (infra/mcp-challenge-response-headers-policy.md has the create command).
 const sharedMcpChallengeResponseHeadersPolicyId = process.env.MCP_CHALLENGE_RESPONSE_HEADERS_POLICY_ID || undefined;
 
 const mcpChallengeResponseHeadersPolicyId = shouldUseSharedRouter
