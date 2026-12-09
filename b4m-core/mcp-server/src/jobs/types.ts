@@ -20,4 +20,10 @@ export interface JobKind {
   poll(id: string, ctx: ToolContext, signal: AbortSignal): Promise<JobStatus>;
   /** Cancels the work and returns whether anything was cancelled. Idempotent: a finished or missing job is not an error. */
   stop(id: string, ctx: ToolContext, signal: AbortSignal): Promise<boolean>;
+  /** Shown with a `cancelled` stop when the cancel is only requested and the work may still finish. */
+  stopNote?: string;
 }
+
+// Retryable by definition: request timeout, too early, rate limited, server error.
+export const isTransientStatus = (status: number) =>
+  status === 408 || status === 425 || status === 429 || status >= 500;

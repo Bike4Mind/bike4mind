@@ -52,6 +52,8 @@ export const MCP_ROUTE_SCOPES = [
   ApiKeyScope.ARTIFACTS_PUBLISH,
   ApiKeyScope.FUNCTIONS_INVOKE,
   ApiKeyScope.FUNCTIONS_AUTHOR,
+  ApiKeyScope.AI_CHAT,
+  ApiKeyScope.AI_GENERATE,
 ];
 
 const SERVER_INFO = { name: 'bike4mind', version: '1.0.0' };

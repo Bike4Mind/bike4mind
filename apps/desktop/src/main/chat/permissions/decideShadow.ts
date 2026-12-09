@@ -1,9 +1,11 @@
 import type { ChatApprovalMode } from '@shared/chat';
 import { type ApprovalGate, partAllowed } from '../tools/ApprovalGate';
+import { scanShell } from '../tools/shellScan';
 import type { ApprovalAlways, ApprovalPart, ApprovalPrompt, ToolContext, ToolDefinition } from '../tools/types';
 import { onlyTheAppMayAnswer } from './approvalJudge';
 import { decide, type Decision, type PartVerdict } from './decide';
 import { type GateFacts, partsFromPrompt } from './decideInputs';
+import { placeUnread } from './decideUnread';
 import { hardFloor } from './hardFloor';
 import { resolveSubject } from './resolveSubject';
 import { CLAUDE_CODE_TOOLS, type PermissionRuleSet, type PermissionSubject } from './rules';
@@ -28,6 +30,8 @@ export interface ShadowCall {
   rules?: PermissionRuleSet;
   /** The repeat-call guard fired for this call. */
   looping?: boolean;
+  /** Hold what the scan could not read on the sub-command that is unread (`placeUnread`), not on the call. */
+  placeUnread?: boolean;
 }
 
 export interface ShadowResult {
@@ -61,7 +65,7 @@ function legacyVerdict(call: ShadowCall, gathered: Gathered): ShadowResult['lega
   if (floor.kind === 'refuse') return { verdict: 'deny', by: 'floor' };
   const floorHeld = floor.kind === 'ask';
   const askedByRule = verdict.decision === 'ask';
-  if (!gatedPrompt && !askedByRule) return { verdict: 'allow', by: 'ungated' };
+  if ((!gatedPrompt || gatedPrompt.catalogSkillRead) && !askedByRule) return { verdict: 'allow', by: 'ungated' };
   const prompt: ApprovalPrompt = gatedPrompt ?? { detail: call.name, key: `rule-ask\x00${call.name}` };
   const stuck = call.looping === true && mode === 'auto' && !prompt.repeatSafe;
   const escapesSandbox = prompt.reasonCodes?.includes('sandbox-escape') === true;
@@ -83,11 +87,13 @@ function legacyVerdict(call: ShadowCall, gathered: Gathered): ShadowResult['lega
   }
 
   const byPart = !(prompt.irreversible || prompt.allowOnce || askedByRule || floorHeld);
-  if (byPart && prompt.byPart && always && always.commands.length > 0 && !always.ungranted?.length) {
+  const perPart = prompt.byPart || prompt.byPartWithRules;
+  if (byPart && perPart && always && always.commands.length > 0 && !always.ungranted?.length) {
     const byRule = rules?.size ? rules.shellParts(subject) : null;
     const allowed = gate.allowedPatterns(sessionId, always.namespace);
     const open = always.commands.filter(
-      (part, index) => !byRule?.[index] && !partAllowed(allowed, part) && (stuck || !modeCovers(mode, part))
+      (part, index) =>
+        !byRule?.[index] && (part.needsRule || (!partAllowed(allowed, part) && (stuck || !modeCovers(mode, part))))
     );
     const allByRule = always.commands.every((_, index) => byRule?.[index]);
     const asked = askedDirectories(always, mode);
@@ -148,7 +154,13 @@ export async function shadowCall(call: ShadowCall): Promise<ShadowResult | null>
   }
   const command = SHELL_TOOL_NAMES.has(call.name) && typeof input.command === 'string' ? input.command : undefined;
   const gathered: Gathered = { prompt, subject, sessionId: context.sessionId ?? '', command };
-  const parts = partsFromPrompt(prompt, gateFacts(call, gathered), call.name);
+  const facts = gateFacts(call, gathered);
+  if (call.placeUnread && command !== undefined) {
+    const start = context.workingDirectory ?? context.roots[0] ?? process.cwd();
+    const scan = await scanShell(command, start, context.roots).catch(() => null);
+    facts.unread = stops => placeUnread(scan, stops);
+  }
+  const parts = partsFromPrompt(prompt, facts, call.name);
   return {
     legacy: legacyVerdict(call, gathered),
     next: decide({ mode: call.mode, parts, looping: call.looping, judge: 'ready' }),

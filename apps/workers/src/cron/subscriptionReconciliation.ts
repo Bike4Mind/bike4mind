@@ -8,9 +8,10 @@
  * Reads this stage's non-canceled Stripe subscriptions and matches them to the non-terminal
  * Stripe-sourced rows by subscription id. Rows the listing never showed are retrieved one by one:
  * canceled at Stripe is status drift, deleted at Stripe is an orphan. A live Stripe subscription with
- * no row is the other orphan. Open findings whose row has since turned terminal are re-checked so they
- * resolve. The comparison covers status, price, quantity, period end, the cancel flag, amount and the
- * organization's seats, all read through the projection Sync writes (stripeSubscriptionRowFields); Sync
+ * no row is the other orphan. Two live subscriptions on one customer for the same Stripe product or plan
+ * family are a duplicate: every one but the oldest is flagged. Open findings whose row has since turned
+ * terminal are re-checked so they resolve. The comparison covers status, price, quantity, period end, the
+ * cancel flag, amount and the organization's seats, all read through the projection Sync writes (stripeSubscriptionRowFields); Sync
  * applies that whole projection, which includes fields the comparison does not look at.
  *
  * Read-only against Stripe (subscriptions.list and subscriptions.retrieve only) and it never repairs:
@@ -41,17 +42,46 @@ import { subscriptionRepository } from '@bike4mind/server-utils/models/Subscript
 import { emitMetric } from '@bike4mind/server-utils/utils/cloudwatch';
 import { Config } from '@bike4mind/server-utils/utils/config';
 import { Resource } from 'sst';
-import { diffSubscription, isStageSubscription, withinGrace } from './subscriptionReconciliation/compareSubscription';
+import {
+  BillingBackstopMetric,
+  duplicateLiveFinding,
+  emitBillingMetric,
+  compareByAge,
+  duplicateKeysOf,
+  LIVE_STRIPE_STATUSES,
+  orphanStripeFinding,
+} from '@workers/lib/userSubscriptions/billingBackstop';
+import { isStageSubscription } from '@workers/lib/userSubscriptions/stageSubscription';
+import { diffSubscription, withinGrace } from './subscriptionReconciliation/compareSubscription';
 
 const CLOUDWATCH_NAMESPACE = 'Lumina5/Billing';
 const MAX_ALERT_LINES = 20;
 // Left in the Lambda for the findings write and the Slack post after the Stripe calls stop.
 const BUDGET_MARGIN_MS = 60 * 1000;
 const TERMINAL_STATUSES = new Set<string>(TERMINAL_SUBSCRIPTION_STATUSES);
-const ORPHAN_STATUSES = new Set(['active', 'trialing', 'past_due']);
 
 // Derived rather than imported: the stripe package is a dependency of apps/client, not of workers.
 type StripeSubscription = Omit<Awaited<ReturnType<typeof stripe.subscriptions.retrieve>>, 'lastResponse'>;
+
+const customerIdOf = (sub: StripeSubscription) => (typeof sub.customer === 'string' ? sub.customer : sub.customer.id);
+
+/** Subscription id -> the oldest live subscription on its customer sharing a duplicateKeysOf key, for all but that oldest. */
+function findDuplicateLive(subs: StripeSubscription[]): Map<string, string> {
+  const groups = new Map<string, StripeSubscription[]>();
+  for (const sub of subs) {
+    for (const duplicateKey of duplicateKeysOf(sub)) {
+      const key = `${customerIdOf(sub)}:${duplicateKey}`;
+      groups.set(key, [...(groups.get(key) ?? []), sub]);
+    }
+  }
+  const duplicateOf = new Map<string, string>();
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    const [oldest, ...rest] = [...group].sort(compareByAge);
+    for (const sub of rest) if (!duplicateOf.has(sub.id)) duplicateOf.set(sub.id, oldest.id);
+  }
+  return duplicateOf;
+}
 
 export interface SubscriptionReconciliationResult {
   checked: number;
@@ -75,7 +105,12 @@ const isResourceMissing = (error: unknown) =>
 function formatAlert(stage: string, result: SubscriptionReconciliationResult): string {
   // Owner ids only, never emails: this lands in a shared channel.
   const lines = result.findings.slice(0, MAX_ALERT_LINES).map(f => {
-    const what = f.kind === 'drift' ? f.fields.map(x => x.field).join(', ') : f.kind.replace('_', ' ');
+    const what =
+      f.kind === 'drift'
+        ? f.fields.map(x => x.field).join(', ')
+        : f.kind === 'duplicate_live'
+          ? `duplicate of ${f.fields.find(x => x.field === 'duplicateOf')?.stripe ?? 'another live subscription'}`
+          : f.kind.replace('_', ' ');
     return `- ${f.stripeSubscriptionId} (${f.ownerType ?? 'unknown'} ${f.ownerId ?? 'unknown'}): ${what}`;
   });
   const more = result.findings.length - lines.length;
@@ -96,13 +131,13 @@ export async function runSubscriptionReconciliation(
 ): Promise<SubscriptionReconciliationResult> {
   const stage = Resource.App.stage;
   const rows = await subscriptionRepository.findNonTerminalStripeRows();
-  const unseen = new Map(rows.map(row => [row.subscriptionId as string, row]));
+  const rowsBySubscriptionId = new Map(rows.map(row => [row.subscriptionId as string, row]));
+  const unseen = new Map(rowsBySubscriptionId);
   const findings: BillingMismatchFinding[] = [];
   const covered = new Set<string>();
   let checked = 0;
   let truncated = false;
 
-  const customerIdOf = (sub: StripeSubscription) => (typeof sub.customer === 'string' ? sub.customer : sub.customer.id);
   // The row as read at the start; the findings are re-checked against the live row before they are written.
   const snapshotUpdatedAt = new Map<string, number>();
 
@@ -130,6 +165,7 @@ export async function runSubscriptionReconciliation(
   // instead of one awaited lookup per subscription inside the paging loop.
   const matched: { row: (typeof rows)[number]; sub: StripeSubscription }[] = [];
   const unmatched: StripeSubscription[] = [];
+  const liveListed: StripeSubscription[] = [];
   await stripe.subscriptions.list({ limit: 100 }).autoPagingEach(async sub => {
     if (Date.now() > deadline) {
       truncated = true;
@@ -137,6 +173,7 @@ export async function runSubscriptionReconciliation(
     }
     if (!isStageSubscription(sub, stage)) return;
     checked++;
+    if (LIVE_STRIPE_STATUSES.has(sub.status)) liveListed.push(sub);
     const row = unseen.get(sub.id);
     unseen.delete(sub.id);
     if (!row) {
@@ -167,16 +204,8 @@ export async function runSubscriptionReconciliation(
       if (resolveSubscriptionSource(row) !== SubscriptionSource.Stripe) continue;
       if (TERMINAL_STATUSES.has(row.status) && TERMINAL_STATUSES.has(sub.status)) continue;
       matched.push({ row, sub });
-    } else if (ORPHAN_STATUSES.has(sub.status)) {
-      orphans.push({
-        stripeSubscriptionId: sub.id,
-        kind: 'orphan_stripe',
-        subscriptionRowId: null,
-        ownerType: sub.metadata?.ownerType ?? null,
-        ownerId: sub.metadata?.organizationId || sub.metadata?.userId || null,
-        fields: [],
-        stripeStatus: sub.status,
-      });
+    } else if (LIVE_STRIPE_STATUSES.has(sub.status)) {
+      orphans.push(orphanStripeFinding(sub));
     }
   }
   findings.push(...orphans);
@@ -281,9 +310,38 @@ export async function runSubscriptionReconciliation(
     }
   }
 
+  // Only a complete listing shows a subscription has no pair, so a truncated run flags none (and resolveMissing
+  // keeps the open ones). A duplicate outranks the drift or orphan finding on the same subscription, since a
+  // subscription has one finding; that one surfaces once the duplicate is gone.
+  const duplicates = completeListing ? findDuplicateLive(liveListed) : new Map<string, string>();
+  if (duplicates.size > 0) {
+    for (let i = findings.length - 1; i >= 0; i--) {
+      if (duplicates.has(findings[i].stripeSubscriptionId)) findings.splice(i, 1);
+    }
+    for (const sub of liveListed) {
+      const duplicateOf = duplicates.get(sub.id);
+      if (!duplicateOf) continue;
+      const row = rowsBySubscriptionId.get(sub.id) ?? unmatchedRows.get(sub.id);
+      covered.add(sub.id);
+      findings.push(
+        duplicateLiveFinding({
+          subscription: sub,
+          customerId: customerIdOf(sub),
+          ownerType: row?.ownerType ?? sub.metadata?.ownerType ?? null,
+          ownerId: row?.ownerId ?? (sub.metadata?.organizationId || sub.metadata?.userId || null),
+          subscriptionRowId: row ? String(row.id) : null,
+          duplicateOf,
+        })
+      );
+    }
+  }
+
   let newFindings = 0;
+  let newDuplicates = 0;
   for (const finding of findings) {
-    if (await billingMismatchRepository.upsertOpen(finding, now)) newFindings++;
+    if (!(await billingMismatchRepository.upsertOpen(finding, now, { replaceDuplicate: completeListing }))) continue;
+    newFindings++;
+    if (finding.kind === 'duplicate_live') newDuplicates++;
   }
   const resolved = await billingMismatchRepository.resolveMissing({
     coveredIds: [...covered],
@@ -310,6 +368,8 @@ export async function runSubscriptionReconciliation(
     { Stage: stage },
     StandardUnit.Count
   );
+  // New ones only: the webhook already counted a duplicate it opened, and an open one should not re-alarm nightly.
+  await emitBillingMetric(BillingBackstopMetric.DuplicateLiveSubscription, newDuplicates);
   if (newFindings > 0) await postMessageToSlack(formatAlert(stage, result));
 
   logger.log(

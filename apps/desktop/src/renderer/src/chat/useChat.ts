@@ -1101,7 +1101,12 @@ export interface ConversationController {
   dismissNotice: () => void;
   /** False when main refused the turn; the text is already back in the composer. */
   /** `notes` reach the model with this turn and are never drawn; see SendMessageRequest.notes. */
-  send: (text: string, attachments?: readonly ChatAttachment[], notes?: readonly string[]) => Promise<boolean>;
+  send: (
+    text: string,
+    attachments?: readonly ChatAttachment[],
+    notes?: readonly string[],
+    onQueued?: () => void
+  ) => Promise<boolean>;
   /** Device-local: move a conversation whose model is not installed to the one a send would use. */
   settleLocalModel: () => Promise<void>;
   stop: () => void;
@@ -1783,7 +1788,8 @@ export function useConversation(
     async (
       text: string,
       attachments: readonly ChatAttachment[] = [],
-      notes: readonly string[] = []
+      notes: readonly string[] = [],
+      onQueued?: () => void
     ): Promise<boolean> => {
       if (!sessionId) return true;
       const prompt = text.trim();
@@ -1892,9 +1898,9 @@ export function useConversation(
           });
         return false;
       }
-      // It queued after all: the pending row above the composer is where it lives now.
       if (result.queued) {
         discardOptimistic();
+        onQueued?.();
         return true;
       }
       if (result.notice) setNotice(result.notice);

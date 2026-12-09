@@ -164,6 +164,8 @@ export const ecosystemIndex = (products: PublicEcosystemIndex['products'] = []):
   schemaVersion: 1,
   seq: 48211,
   generatedAt: minutesAgo(1),
+  staleAfterSeconds: 240,
+  hardStaleAfterSeconds: 900,
   products,
 });
 
@@ -185,6 +187,8 @@ export const ecosystemProduct = (
   schemaVersion: 1,
   seq: 48211,
   generatedAt: minutesAgo(1),
+  staleAfterSeconds: 240,
+  hardStaleAfterSeconds: 900,
   product: {
     slug: 'example-app',
     name: 'Example App',

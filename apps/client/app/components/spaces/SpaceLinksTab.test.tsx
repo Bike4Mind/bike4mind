@@ -67,6 +67,33 @@ describe('Space link form expiry', () => {
   });
 });
 
+describe('Space link create double-click guard', () => {
+  const createTwice = () => {
+    render(
+      <CssVarsProvider theme={appTheme}>
+        <SpaceLinksTab spaceId="s1" />
+      </CssVarsProvider>
+    );
+    const create = screen.getByTestId('space-link-create-btn');
+    fireEvent.click(create);
+    fireEvent.click(create);
+    return create;
+  };
+
+  it('creates once when clicked again while the first request is pending', () => {
+    createTwice();
+    expect(h.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('creates again after the first request settles', () => {
+    const create = createTwice();
+    const options = h.create.mock.calls[0][1] as { onSettled: () => void };
+    options.onSettled();
+    fireEvent.click(create);
+    expect(h.create).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('Space link rows', () => {
   const linkRow = (overrides: Record<string, unknown>) => ({
     id: 'l1',

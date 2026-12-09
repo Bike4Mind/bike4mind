@@ -10,6 +10,7 @@ import { Headline } from './components/Headline';
 import { HistoryPage } from './components/HistoryPage';
 import { IncidentPage, NotFound } from './components/IncidentPage';
 import { IncidentCard, MoreActive, PastIncidents } from './components/Incidents';
+import { ProductPage } from './components/ProductPage';
 import { NavigationContext, defaultHrefFor, type StatusNavigation, type StatusRoute } from './components/Link';
 
 export interface StatusPageProps {
@@ -111,6 +112,16 @@ function PageBody({
                 names={names}
                 policy={policy}
                 permalinkBase={permalinkBase}
+              />
+            )}
+            {route.name === 'product' && (
+              <ProductPage
+                source={dataSource}
+                slug={route.slug}
+                components={merged.components}
+                incidents={merged.incidents}
+                linkHosts={policy.linkHosts}
+                now={now}
               />
             )}
             {route.name === 'not-found' && <NotFound what="Page" />}

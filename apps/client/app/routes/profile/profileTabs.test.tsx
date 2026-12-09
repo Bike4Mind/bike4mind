@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -274,5 +274,28 @@ describe('ProfilePage tab strip', () => {
       expect(mockNavigate).not.toHaveBeenCalled();
       unmount();
     }
+  });
+
+  // The side nav links to ?tab=published for everyone, so a user with nothing published must land
+  // on the tab (and its empty state) rather than be bounced back to Profile.
+  it('shows the Live Artifacts tab for ?tab=published even with nothing published', async () => {
+    searchValue = { tab: 'published' };
+    renderPage();
+
+    expect(screen.getByTestId('published-tab')).toHaveAttribute('aria-selected', 'true');
+    // Let the published-artifacts query settle so a late redirect would be caught.
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(mockNavigate).not.toHaveBeenCalled();
+    expect(screen.getByTestId('published-tab')).toBeInTheDocument();
+  });
+
+  it('shows the Live Artifacts tab on other tabs once the user has published something', async () => {
+    mockPublishedArtifacts = [{ publicId: 'pub-1' }];
+    searchValue = { tab: 'settings' };
+    renderPage();
+
+    expect(await screen.findByTestId('published-tab')).toBeInTheDocument();
   });
 });

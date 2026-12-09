@@ -151,7 +151,8 @@ function ruleSet(lists: Readonly<Record<'allow' | 'ask' | 'deny', readonly strin
 async function shadowItem(
   item: EvalItem,
   mode: ChatApprovalMode,
-  rules: PermissionRuleSet | undefined
+  rules: PermissionRuleSet | undefined,
+  placeUnread = false
 ): Promise<ShadowResult | null> {
   const project = rules ? workspace.main : workspace.project;
   if (item.modeled) return null;
@@ -208,6 +209,7 @@ async function shadowItem(
     gate: new ApprovalGate(),
     rules,
     looping,
+    placeUnread,
   });
 }
 
@@ -285,6 +287,8 @@ describe('decision shadow', () => {
             for (const item of items) {
               const result = await shadowItem(item, mode, rules);
               if (!result) continue;
+              // The same call with what the scan could not read held per sub-command (design section 12).
+              const placed = await shadowItem(item, mode, rules, true);
               rows.push({
                 id: item.id,
                 set,
@@ -297,6 +301,11 @@ describe('decision shadow', () => {
                 difference: shadowDifference(result),
                 asked: askedParts(result.next).map(({ kind, step, effect }) => ({ kind, step, effect })),
                 reasonCodes: result.reasonCodes,
+                placed: placed && {
+                  verdict: placed.next.verdict,
+                  difference: shadowDifference(placed),
+                  asked: askedParts(placed.next).map(({ kind, step, effect }) => ({ kind, step, effect })),
+                },
               });
             }
           }
