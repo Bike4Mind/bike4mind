@@ -1,7 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import Stripe from 'stripe';
 import { subscriptionRepository } from '@bike4mind/server-utils/models/Subscription';
-import { creditTransactionRepository, organizationRepository, userRepository } from '@bike4mind/database';
+import {
+  billingMismatchRepository,
+  creditTransactionRepository,
+  organizationRepository,
+  userRepository,
+  withTransaction,
+} from '@bike4mind/database';
 import { creditService, organizationService } from '@bike4mind/services';
 import { emitMetric } from '@bike4mind/server-utils/utils/cloudwatch';
 import { sendToClient } from '@bike4mind/server-utils/websocket/utils';
@@ -50,6 +56,7 @@ vi.mock('@bike4mind/database', () => {
       update: vi.fn().mockResolvedValue(undefined),
     },
     creditTransactionRepository: { findByPaymentIntentId: vi.fn().mockResolvedValue(null) },
+    billingMismatchRepository: { upsertOpen: vi.fn().mockResolvedValue(true) },
     withTransaction: vi.fn(async (fn: () => Promise<unknown>) => fn()),
   };
 });
@@ -71,10 +78,29 @@ vi.mock('@bike4mind/server-utils/utils/cloudwatch', () => ({
   emitMetric: vi.fn().mockResolvedValue(undefined),
 }));
 
+// The webhook's duplicate check reads the customer's live subscriptions from Stripe (billingBackstop.ts).
+const { mockStripeList } = vi.hoisted(() => ({ mockStripeList: vi.fn() }));
+vi.mock('@bike4mind/server-utils/integrations/stripe/stripe', () => ({
+  stripe: { subscriptions: { list: mockStripeList } },
+}));
+beforeEach(() => {
+  mockStripeList.mockReset().mockResolvedValue({ data: [], has_more: false });
+});
+
+/** A subscription as Stripe lists it for the customer, in this stage unless overridden. */
+const listedSubscription = (id: string, priceId: string, overrides: Record<string, unknown> = {}) => ({
+  id,
+  status: 'active',
+  created: 1600000000,
+  metadata: { stage: 'test' },
+  items: { data: [{ price: { id: priceId, product: `prod_for_${priceId}` } }] },
+  ...overrides,
+});
+
 vi.mock('sst', () => ({
   // vitest mock stub, not a real WebSocket connection.
   // nosemgrep: javascript.lang.security.detect-insecure-websocket.detect-insecure-websocket
-  Resource: { websocket: { managementEndpoint: 'ws://test' } },
+  Resource: { App: { stage: 'test' }, websocket: { managementEndpoint: 'ws://test' } },
 }));
 
 const logger = {
@@ -98,6 +124,7 @@ const buildSubscription = (): Stripe.Subscription =>
   ({
     id: 'sub_stripe_xyz',
     status: 'active',
+    created: 1700000000,
     customer: 'cus_test',
     currency: 'usd',
     cancel_at_period_end: false,
@@ -109,6 +136,7 @@ const buildSubscription = (): Stripe.Subscription =>
           quantity: 4,
           price: {
             id: 'price_org',
+            product: 'prod_for_price_org',
             unit_amount: 1500,
             currency: 'usd',
             recurring: { interval: 'month', interval_count: 1 },
@@ -375,9 +403,68 @@ describe('handleOrganizationSubscriptionInvoice — conversion flip', () => {
     );
 
     expect(subscriptionRepository.create).not.toHaveBeenCalled();
+    expect(creditService.addCredits).not.toHaveBeenCalled();
+    expect(emitMetric).toHaveBeenCalledWith(
+      'Lumina5/Billing',
+      'DuplicateLiveSubscription',
+      1,
+      { Stage: 'test' },
+      'Count'
+    );
+    expect(billingMismatchRepository.upsertOpen).toHaveBeenCalledWith(
+      {
+        stripeSubscriptionId: 'sub_stripe_xyz',
+        kind: 'duplicate_live',
+        subscriptionRowId: null,
+        ownerType: SubscriptionOwnerType.Organization,
+        ownerId: 'org3',
+        stripeCustomerId: 'cus_test',
+        fields: [{ field: 'duplicateOf', mongo: null, stripe: 'sub_stripe_first' }],
+        stripeStatus: 'active',
+      },
+      expect.any(Date)
+    );
     expect(subscriptionRepository.flipAdminGrantToStripe).not.toHaveBeenCalled();
-    expect(logger.warn).toHaveBeenCalledWith(
-      expect.stringContaining('already has a live (non-terminal) Stripe subscription')
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.stringContaining('Second live Stripe subscription sub_stripe_xyz'),
+      expect.anything()
+    );
+  });
+
+  it('records a second live Stripe subscription that has no row, and flags it as a duplicate', async () => {
+    vi.mocked(organizationRepository.findById).mockResolvedValue({ id: 'org4', name: 'Delta', users: [] } as never);
+    vi.mocked(subscriptionRepository.findNonTerminalSubscriptionsByOwner).mockResolvedValue([]);
+    vi.mocked(subscriptionRepository.create).mockResolvedValue({ _id: 'row_org_new' } as never);
+    mockStripeList.mockResolvedValue({ data: [listedSubscription('sub_org_rowless', 'price_org')], has_more: false });
+
+    await handleOrganizationSubscriptionInvoice(
+      buildInvoice(),
+      buildSubscription(),
+      { userId: 'u1', stage: 'test', ownerType: SubscriptionOwnerType.Organization, organizationId: 'org4' },
+      logger
+    );
+
+    expect(mockStripeList).toHaveBeenCalledWith({ customer: 'cus_test', limit: 100 });
+    expect(subscriptionRepository.create).toHaveBeenCalledWith(
+      expect.objectContaining({ subscriptionId: 'sub_stripe_xyz', ownerId: 'org4' })
+    );
+    expect(creditService.addCredits).toHaveBeenCalled();
+    expect(emitMetric).toHaveBeenCalledWith(
+      'Lumina5/Billing',
+      'DuplicateLiveSubscription',
+      1,
+      { Stage: 'test' },
+      'Count'
+    );
+    expect(billingMismatchRepository.upsertOpen).toHaveBeenCalledWith(
+      expect.objectContaining({
+        stripeSubscriptionId: 'sub_stripe_xyz',
+        kind: 'duplicate_live',
+        subscriptionRowId: 'row_org_new',
+        ownerId: 'org4',
+        fields: [{ field: 'duplicateOf', mongo: null, stripe: 'sub_org_rowless' }],
+      }),
+      expect.any(Date)
     );
   });
 
@@ -410,8 +497,9 @@ describe('handleOrganizationSubscriptionInvoice — conversion flip', () => {
 
     expect(subscriptionRepository.create).not.toHaveBeenCalled();
     expect(subscriptionRepository.flipAdminGrantToStripe).not.toHaveBeenCalled();
-    expect(logger.warn).toHaveBeenCalledWith(
-      expect.stringContaining('already has a live (non-terminal) Stripe subscription')
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.stringContaining('Second live Stripe subscription sub_stripe_xyz'),
+      expect.anything()
     );
   });
 });
@@ -486,8 +574,9 @@ describe('handleOrganizationSubscriptionInvoice - seat sync on initial purchase'
 
     expect(organizationRepository.update).not.toHaveBeenCalled();
     expect(subscriptionRepository.create).not.toHaveBeenCalled();
-    expect(logger.warn).toHaveBeenCalledWith(
-      expect.stringContaining('already has a live (non-terminal) Stripe subscription')
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.stringContaining('Second live Stripe subscription sub_stripe_xyz'),
+      expect.anything()
     );
   });
 
@@ -525,8 +614,9 @@ describe('handleOrganizationSubscriptionInvoice - seat sync on initial purchase'
 
     expect(organizationRepository.update).not.toHaveBeenCalled();
     expect(subscriptionRepository.create).not.toHaveBeenCalled();
-    expect(logger.warn).toHaveBeenCalledWith(
-      expect.stringContaining('already has a live (non-terminal) Stripe subscription')
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.stringContaining('Second live Stripe subscription sub_stripe_xyz'),
+      expect.anything()
     );
   });
 });
@@ -661,6 +751,51 @@ describe('handleOrganizationSubscriptionInvoice - purchaser no longer exists', (
     );
   });
 
+  it('records a paid org renewal with no row as an orphan, after granting', async () => {
+    vi.mocked(organizationRepository.findByStripeCustomerId).mockResolvedValue({
+      id: 'org_team',
+      name: 'Team',
+      users: [],
+      seats: 4,
+    } as unknown as Awaited<ReturnType<typeof organizationRepository.findByStripeCustomerId>>);
+
+    await handleOrganizationSubscriptionInvoice(
+      { ...buildInvoice(), billing_reason: 'subscription_cycle' } as Stripe.Invoice,
+      buildSubscription(),
+      metadata,
+      logger
+    );
+
+    expect(creditService.addCredits).toHaveBeenCalledTimes(1);
+    expect(emitMetric).toHaveBeenCalledWith('Lumina5/Billing', 'RenewalWithoutRow', 1, { Stage: 'test' }, 'Count');
+    expect(billingMismatchRepository.upsertOpen).toHaveBeenCalledWith(
+      expect.objectContaining({
+        stripeSubscriptionId: 'sub_stripe_xyz',
+        kind: 'orphan_stripe',
+        subscriptionRowId: null,
+      }),
+      expect.any(Date)
+    );
+  });
+
+  it('errors and counts a paid org renewal whose customer matches no organization', async () => {
+    vi.mocked(organizationRepository.findByStripeCustomerId).mockResolvedValue(null);
+
+    await handleOrganizationSubscriptionInvoice(
+      { ...buildInvoice(), billing_reason: 'subscription_cycle' } as Stripe.Invoice,
+      buildSubscription(),
+      metadata,
+      logger
+    );
+
+    expect(creditService.addCredits).not.toHaveBeenCalled();
+    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('No organization for Stripe customer cus_test'));
+    expect(emitMetric).toHaveBeenCalledWith('Lumina5/Entitlements', 'EntitlementSkipped', 1, {
+      reason: 'organization_not_found',
+    });
+    expect(billingMismatchRepository.upsertOpen).not.toHaveBeenCalled();
+  });
+
   it('does not create a new team for a purchaser that no longer exists', async () => {
     vi.mocked(organizationRepository.findByStripeCustomerId).mockResolvedValue(null);
 
@@ -673,6 +808,9 @@ describe('handleOrganizationSubscriptionInvoice - purchaser no longer exists', (
 
     expect(organizationService.create).not.toHaveBeenCalled();
     expect(creditService.addCredits).not.toHaveBeenCalled();
+    expect(emitMetric).toHaveBeenCalledWith('Lumina5/Entitlements', 'EntitlementSkipped', 1, {
+      reason: 'purchaser_not_found',
+    });
   });
 });
 
@@ -796,6 +934,7 @@ describe('handleUserSubscriptionInvoice — plan lookup', () => {
     ({
       id: 'sub_user_xyz',
       status: 'active',
+      created: 1700000000,
       customer: 'cus_user',
       currency: 'usd',
       cancel_at_period_end: false,
@@ -806,6 +945,7 @@ describe('handleUserSubscriptionInvoice — plan lookup', () => {
           {
             price: {
               id: priceId,
+              product: `prod_for_${priceId}`,
               unit_amount: 2000,
               currency: 'usd',
               recurring: { interval: 'year', interval_count: 1 },
@@ -821,6 +961,8 @@ describe('handleUserSubscriptionInvoice — plan lookup', () => {
     vi.clearAllMocks();
     (userRepository.findByStripeCustomerId as any).mockResolvedValue({ id: 'u1', email: 'owner@acme.com' });
     (subscriptionRepository.findByStripeSubscriptionId as any).mockResolvedValue(null);
+    vi.mocked(subscriptionRepository.findNonTerminalSubscriptionsByOwner).mockResolvedValue([]);
+    vi.mocked(subscriptionRepository.create).mockResolvedValue({ _id: 'row_new' } as never);
     vi.mocked(creditTransactionRepository.findByPaymentIntentId).mockResolvedValue(null);
   });
 
@@ -973,6 +1115,307 @@ describe('handleUserSubscriptionInvoice — plan lookup', () => {
         acquisition: { firstTouch: { source: 'widgets', medium: 'teaser' }, lastTouch: { source: 'email' } },
       })
     );
+  });
+
+  describe('backstop', () => {
+    const liveRow = (overrides: Record<string, unknown>) =>
+      ({
+        id: 'row_first',
+        source: SubscriptionSource.Stripe,
+        subscriptionId: 'sub_user_first',
+        priceId: 'price_test_professional',
+        status: 'active',
+        ownerType: SubscriptionOwnerType.User,
+        ownerId: 'u1',
+        ...overrides,
+      }) as unknown as Awaited<ReturnType<typeof subscriptionRepository.findNonTerminalSubscriptionsByOwner>>[number];
+
+    it('flags a second live subscription in the same plan family, and still records it and grants', async () => {
+      vi.mocked(subscriptionRepository.findNonTerminalSubscriptionsByOwner).mockResolvedValue([liveRow({})]);
+
+      await handleUserSubscriptionInvoice(
+        buildInvoice(),
+        buildUserSubscription('price_test_professional'),
+        metadata,
+        logger
+      );
+
+      expect(subscriptionRepository.findNonTerminalSubscriptionsByOwner).toHaveBeenCalledWith(
+        SubscriptionOwnerType.User,
+        'u1'
+      );
+      expect(subscriptionRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({ subscriptionId: 'sub_user_xyz', ownerId: 'u1' })
+      );
+      expect(creditService.addCredits).toHaveBeenCalledWith(
+        expect.objectContaining({ ownerId: 'u1', credits: 50000 }),
+        expect.anything()
+      );
+      expect(logger.error).toHaveBeenCalledWith(
+        expect.stringContaining('Second live Stripe subscription sub_user_xyz'),
+        expect.anything()
+      );
+      expect(emitMetric).toHaveBeenCalledWith(
+        'Lumina5/Billing',
+        'DuplicateLiveSubscription',
+        1,
+        { Stage: 'test' },
+        'Count'
+      );
+      expect(billingMismatchRepository.upsertOpen).toHaveBeenCalledWith(
+        {
+          stripeSubscriptionId: 'sub_user_xyz',
+          kind: 'duplicate_live',
+          subscriptionRowId: 'row_new',
+          ownerType: SubscriptionOwnerType.User,
+          ownerId: 'u1',
+          stripeCustomerId: 'cus_test',
+          fields: [{ field: 'duplicateOf', mongo: null, stripe: 'sub_user_first' }],
+          stripeStatus: 'active',
+        },
+        expect.any(Date)
+      );
+    });
+
+    it.each([
+      ['a row for this same subscription', { subscriptionId: 'sub_user_xyz' }],
+      ['a comped row', { source: SubscriptionSource.AdminGrant }],
+      ['a different product (a tier-less plan priced elsewhere)', { priceId: 'price_other_product' }],
+    ])('does not flag %s', async (_label, overrides) => {
+      vi.mocked(subscriptionRepository.findNonTerminalSubscriptionsByOwner).mockResolvedValue([liveRow(overrides)]);
+
+      await handleUserSubscriptionInvoice(
+        buildInvoice(),
+        buildUserSubscription('price_test_professional'),
+        metadata,
+        logger
+      );
+
+      expect(subscriptionRepository.create).toHaveBeenCalledTimes(1);
+      expect(billingMismatchRepository.upsertOpen).not.toHaveBeenCalled();
+      expect(emitMetric).not.toHaveBeenCalled();
+      expect(logger.error).not.toHaveBeenCalled();
+    });
+
+    it('flags a live Stripe duplicate whose own row was never written, oldest first', async () => {
+      mockStripeList.mockResolvedValue({
+        data: [
+          listedSubscription('sub_user_xyz', 'price_test_professional'),
+          listedSubscription('sub_user_newer', 'price_test_professional', { created: 1650000000 }),
+          listedSubscription('sub_user_rowless', 'price_test_professional'),
+        ],
+        has_more: false,
+      });
+
+      await handleUserSubscriptionInvoice(
+        buildInvoice(),
+        buildUserSubscription('price_test_professional'),
+        metadata,
+        logger
+      );
+
+      expect(subscriptionRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({ subscriptionId: 'sub_user_xyz', ownerId: 'u1' })
+      );
+      expect(creditService.addCredits).toHaveBeenCalledWith(
+        expect.objectContaining({ ownerId: 'u1', credits: 50000 }),
+        expect.anything()
+      );
+      expect(emitMetric).toHaveBeenCalledWith(
+        'Lumina5/Billing',
+        'DuplicateLiveSubscription',
+        1,
+        { Stage: 'test' },
+        'Count'
+      );
+      expect(billingMismatchRepository.upsertOpen).toHaveBeenCalledWith(
+        expect.objectContaining({
+          stripeSubscriptionId: 'sub_user_xyz',
+          kind: 'duplicate_live',
+          subscriptionRowId: 'row_new',
+          fields: [{ field: 'duplicateOf', mongo: null, stripe: 'sub_user_rowless' }],
+        }),
+        expect.any(Date)
+      );
+    });
+
+    it.each([
+      ['newer than this one (the cron flags that one)', { created: 1800000000 }],
+      ['canceled', { status: 'canceled' }],
+      ['incomplete (never paid)', { status: 'incomplete' }],
+      ['in another stage', { metadata: { stage: 'production' } }],
+      ['for another product', { items: { data: [{ price: { id: 'price_other', product: 'prod_other' } }] } }],
+    ])('does not flag a Stripe subscription that is %s', async (_label, overrides) => {
+      mockStripeList.mockResolvedValue({
+        data: [listedSubscription('sub_user_other', 'price_test_professional', overrides)],
+        has_more: false,
+      });
+
+      await handleUserSubscriptionInvoice(
+        buildInvoice(),
+        buildUserSubscription('price_test_professional'),
+        metadata,
+        logger
+      );
+
+      expect(subscriptionRepository.create).toHaveBeenCalledTimes(1);
+      expect(billingMismatchRepository.upsertOpen).not.toHaveBeenCalled();
+      expect(emitMetric).not.toHaveBeenCalled();
+    });
+
+    it('does not carry a duplicate over from a transaction attempt that was retried', async () => {
+      vi.mocked(subscriptionRepository.findNonTerminalSubscriptionsByOwner)
+        .mockResolvedValueOnce([liveRow({})])
+        .mockResolvedValueOnce([]);
+      vi.mocked(withTransaction).mockImplementationOnce(async fn => {
+        await fn().catch(() => undefined);
+        return fn();
+      });
+      // The first attempt flags the duplicate, then aborts at the grant; the retry sees no duplicate.
+      vi.mocked(creditService.addCredits).mockRejectedValueOnce(new Error('TransientTransactionError'));
+
+      await handleUserSubscriptionInvoice(
+        buildInvoice(),
+        buildUserSubscription('price_test_professional'),
+        metadata,
+        logger
+      );
+
+      expect(subscriptionRepository.create).toHaveBeenCalledTimes(2);
+      expect(billingMismatchRepository.upsertOpen).not.toHaveBeenCalled();
+      expect(emitMetric).not.toHaveBeenCalled();
+    });
+
+    it('still records and grants when Stripe cannot be listed, leaving the duplicate to the nightly run', async () => {
+      mockStripeList.mockRejectedValue(new Error('stripe down'));
+
+      await handleUserSubscriptionInvoice(
+        buildInvoice(),
+        buildUserSubscription('price_test_professional'),
+        metadata,
+        logger
+      );
+
+      expect(subscriptionRepository.create).toHaveBeenCalledTimes(1);
+      expect(creditService.addCredits).toHaveBeenCalled();
+      expect(billingMismatchRepository.upsertOpen).not.toHaveBeenCalled();
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('Could not list Stripe subscriptions'),
+        expect.anything()
+      );
+    });
+
+    it('still grants a renewal with no row, and records it as an orphan like the reconciliation does', async () => {
+      const sub = {
+        ...buildUserSubscription('price_test_professional'),
+        metadata: { userId: 'u1', stage: 'test', ownerType: 'User' },
+      } as unknown as Stripe.Subscription;
+
+      await handleUserSubscriptionInvoice(
+        { ...buildInvoice(), billing_reason: 'subscription_cycle' } as Stripe.Invoice,
+        sub,
+        metadata,
+        logger
+      );
+
+      expect(creditService.addCredits).toHaveBeenCalledWith(
+        expect.objectContaining({ ownerId: 'u1', credits: 50000 }),
+        expect.anything()
+      );
+      expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('has no Subscription row'));
+      expect(emitMetric).toHaveBeenCalledWith('Lumina5/Billing', 'RenewalWithoutRow', 1, { Stage: 'test' }, 'Count');
+      // Only a first payment can open a duplicate; a renewal does not read Stripe.
+      expect(mockStripeList).not.toHaveBeenCalled();
+      expect(billingMismatchRepository.upsertOpen).toHaveBeenCalledWith(
+        {
+          stripeSubscriptionId: 'sub_user_xyz',
+          kind: 'orphan_stripe',
+          subscriptionRowId: null,
+          ownerType: 'User',
+          ownerId: 'u1',
+          fields: [],
+          stripeStatus: 'active',
+        },
+        expect.any(Date)
+      );
+    });
+
+    it('does not flag a renewal whose row exists', async () => {
+      vi.mocked(subscriptionRepository.findByStripeSubscriptionId).mockResolvedValue({
+        id: 'row_user',
+      } as unknown as NonNullable<Awaited<ReturnType<typeof subscriptionRepository.findByStripeSubscriptionId>>>);
+
+      await handleUserSubscriptionInvoice(
+        { ...buildInvoice(), billing_reason: 'subscription_cycle' } as Stripe.Invoice,
+        buildUserSubscription('price_test_professional'),
+        metadata,
+        logger
+      );
+
+      expect(creditService.addCredits).toHaveBeenCalledTimes(1);
+      expect(billingMismatchRepository.upsertOpen).not.toHaveBeenCalled();
+      expect(emitMetric).not.toHaveBeenCalled();
+    });
+
+    it('throws on a first payment whose customer matches no user, before writing anything', async () => {
+      vi.mocked(userRepository.findByStripeCustomerId).mockResolvedValue(null);
+
+      await expect(
+        handleUserSubscriptionInvoice(
+          buildInvoice(),
+          buildUserSubscription('price_test_professional'),
+          metadata,
+          logger
+        )
+      ).rejects.toThrow('No user with Stripe customer cus_test');
+
+      expect(subscriptionRepository.create).not.toHaveBeenCalled();
+      expect(creditService.addCredits).not.toHaveBeenCalled();
+      expect(billingMismatchRepository.upsertOpen).not.toHaveBeenCalled();
+    });
+
+    it('errors without throwing on a renewal whose customer matches no user', async () => {
+      vi.mocked(userRepository.findByStripeCustomerId).mockResolvedValue(null);
+
+      await handleUserSubscriptionInvoice(
+        { ...buildInvoice(), billing_reason: 'subscription_cycle' } as Stripe.Invoice,
+        buildUserSubscription('price_test_professional'),
+        metadata,
+        logger
+      );
+
+      expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('No user with Stripe customer cus_test'));
+      expect(emitMetric).toHaveBeenCalledWith('Lumina5/Entitlements', 'EntitlementSkipped', 1, {
+        reason: 'user_not_found',
+      });
+      expect(creditService.addCredits).not.toHaveBeenCalled();
+    });
+
+    it('records the finding even when the finding write fails, without failing the committed invoice', async () => {
+      vi.mocked(subscriptionRepository.findNonTerminalSubscriptionsByOwner).mockResolvedValue([liveRow({})]);
+      vi.mocked(billingMismatchRepository.upsertOpen).mockRejectedValueOnce(new Error('mongo down'));
+
+      await expect(
+        handleUserSubscriptionInvoice(
+          buildInvoice(),
+          buildUserSubscription('price_test_professional'),
+          metadata,
+          logger
+        )
+      ).resolves.toBeUndefined();
+
+      expect(emitMetric).toHaveBeenCalledWith(
+        'Lumina5/Billing',
+        'DuplicateLiveSubscription',
+        1,
+        { Stage: 'test' },
+        'Count'
+      );
+      expect(logger.error).toHaveBeenCalledWith(
+        expect.stringContaining('Could not record the duplicate_live finding'),
+        expect.anything()
+      );
+    });
   });
 
   it('applies the plan storage limit to the user on the first payment', async () => {
