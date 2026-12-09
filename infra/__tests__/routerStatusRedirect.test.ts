@@ -230,6 +230,9 @@ describe('edge status redirect scope', () => {
     expect(() => assertStatusPathTargetSerializes(source.replace(/\bINCIDENT_ID_RE\b/g, 'INCIDENT_ID_RE2'))).toThrow(
       /serialized/
     );
+    expect(() => assertStatusPathTargetSerializes(source.replace(/\bPRODUCT_SLUG_RE\b/g, 'PRODUCT_SLUG_RE2'))).toThrow(
+      /serialized/
+    );
     expect(() => assertStatusPathTargetSerializes(source.replace('/^(?:', '/^(?:r1|'))).toThrow(/disagrees/);
   });
 
