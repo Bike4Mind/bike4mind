@@ -8,6 +8,7 @@ import {
   StudioCompositionResponseSchema,
   StudioCompositionSchema,
   StudioCompositionSummaryResponseSchema,
+  DirectorStepsSchema,
   defaultStudioTimeline,
   type IStudioComposition,
 } from '@bike4mind/common';
@@ -40,6 +41,7 @@ describe('StudioComposition model / Zod parity', () => {
   it.each([
     ['brief', StudioCompositionBriefSchema.shape],
     ['brandKit', StudioBrandKitSchema.shape],
+    ['directorSteps', DirectorStepsSchema.shape],
   ])('declares exactly the %s fields', (field, zodShape) => {
     const subdocument = StudioComposition.schema.path(field) as unknown as { schema: mongoose.Schema };
     expect(topLevelPaths(subdocument.schema)).toEqual(Object.keys(zodShape).sort());

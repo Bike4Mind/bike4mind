@@ -131,7 +131,15 @@ const dailyUserActivityReport = runsScheduledJobs
       // Expressions are in UTC+0. We want to run it every day at 00:00 CST.
       schedule: 'cron(0 5 * * ? *)',
       job: userActivityReportFunction.arn,
-      event: { reportType: 'daily' },
+      transform: {
+        target: args => {
+          args.input = undefined;
+          args.inputTransformer = {
+            inputPaths: { eventId: '$.id', scheduledAt: '$.time' },
+            inputTemplate: '{"reportType":"daily","eventId":<eventId>,"scheduledAt":<scheduledAt>}',
+          };
+        },
+      },
       enabled: $app.stage === 'production',
     })
   : undefined;
@@ -141,7 +149,15 @@ const weeklyUserActivityReport = runsScheduledJobs
   ? new sst.aws.Cron('weeklyUserActivityReport', {
       schedule: 'cron(0 5 ? * MON *)',
       job: userActivityReportFunction.arn,
-      event: { reportType: 'weekly' },
+      transform: {
+        target: args => {
+          args.input = undefined;
+          args.inputTransformer = {
+            inputPaths: { eventId: '$.id', scheduledAt: '$.time' },
+            inputTemplate: '{"reportType":"weekly","eventId":<eventId>,"scheduledAt":<scheduledAt>}',
+          };
+        },
+      },
       enabled: $app.stage === 'production',
     })
   : undefined;
@@ -930,8 +946,9 @@ const deepAgentWakeCron = runsScheduledJobs
   : undefined;
 
 // Data Lake Research Schedule - fires research configs whose cadence is due, skipping any lake whose
-// pending-proposal queue is at the config's review limit. 15 minutes is plenty for a daily-at-most
-// cadence; self-host drives the same tick from apps/workers/src/selfhost/main.ts.
+// pending-proposal queue is at the config's review limit. Runs every 15 minutes; cadences go down to
+// hourly, and a config blocked by a run in flight retries on the next tick. Self-host drives the
+// same tick from apps/workers/src/selfhost/main.ts.
 const dataLakeResearchScheduleCron = runsScheduledJobs
   ? new sst.aws.Cron('dataLakeResearchScheduleCron', {
       schedule: 'rate(15 minutes)',

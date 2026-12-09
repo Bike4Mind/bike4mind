@@ -5,10 +5,12 @@ import type {
   ResearchRunLevers,
   ResearchRunTrigger,
   ResearchScheduleCadence,
+  ResearchSource,
 } from '@bike4mind/common';
 import {
   canonicalItemRules,
   deriveLegacyAllowedDomains,
+  isCadenceAllowedForSource,
   isSameDomainSet,
   normalizeDomainEntry,
   normalizeDomainList,
@@ -114,6 +116,14 @@ const resolveCadence = (
     );
   }
   return resolved;
+};
+
+const assertCadenceAllowedForSource = (source: ResearchSource, cadence: ResearchScheduleCadence): void => {
+  if (isCadenceAllowedForSource(source, cadence)) return;
+  throw new BadRequestError(
+    'Web search research can run every 6 hours at most. Choose a longer schedule, or use a feed source to run hourly.',
+    { field: 'cadence' }
+  );
 };
 
 const PAUSED_WITHOUT_CADENCE_MESSAGE = 'A research schedule needs a cadence before it can be paused';
@@ -270,6 +280,7 @@ export async function createResearchConfig(
   const levers = normalizeResearchLevers(usesTierFields(input) ? withoutAllowedDomains(input) : input);
   assertSourcesReachable(levers);
   assertAutoAdmitEntriesSafe(levers);
+  assertCadenceAllowedForSource(levers.source, cadence);
   const created = await db.dataLakeResearchConfigs.createConfig({
     dataLakeId: lake.id,
     name,
@@ -377,6 +388,7 @@ export async function updateResearchConfig(
   const merged = normalizeResearchLevers(mergedDraft);
   assertSourcesReachable(merged);
   assertAutoAdmitEntriesSafe(merged);
+  assertCadenceAllowedForSource(merged.source, cadence);
   // Compared per lever via LEVER_EQUALITY, not a JSON.stringify of two object literals:
   // `normalizeResearchLevers` omits `model`/`recencyDays` when unset, so key order differs between
   // `merged` and a hand-built object and a byte-identical default-config resubmit would read as changed.

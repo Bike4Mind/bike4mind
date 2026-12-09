@@ -171,6 +171,28 @@ describe('sendDelegatedInvites', () => {
     expect(await invites.countPendingDelegated('inviter-1', ctx.pkgId, new Date())).toBe(0);
   });
 
+  it('counts only redeemed delegated invites of this inviter and package', async () => {
+    const ctx = await setup(5);
+    const other = await setup(5, { name: 'Other' });
+    await send(ctx, ['a@example.com', 'b@example.com']);
+    await send(other, ['c@example.com']);
+    await invites.create({
+      userId: 'inviter-1',
+      email: 'd@example.com',
+      code: 'REFERRAL1',
+      status: 'used',
+      source: 'referral',
+      grantPackageId: ctx.pkgId,
+      usedbyId: 'new-user',
+    } as never);
+    const redeem = (email: string) =>
+      RegistrationInvite.updateOne({ email }, { $set: { used: new Date(), status: 'used', usedbyId: 'new-user' } });
+    await redeem('a@example.com');
+    await redeem('c@example.com');
+    expect(await invites.countRedeemedDelegated('inviter-1', ctx.pkgId)).toBe(1);
+    expect(await invites.countRedeemedDelegated('inviter-1', other.pkgId)).toBe(1);
+  });
+
   it('cannot exceed the cap under parallel sends', async () => {
     const ctx = await setup(3);
     const batches = await Promise.all(

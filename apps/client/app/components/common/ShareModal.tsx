@@ -55,7 +55,7 @@ import ShareIcon from '@mui/icons-material/Share';
 import EmailIcon from '@mui/icons-material/Email';
 
 import UsernameText, { getUserDisplayLabel, type UserIdentityFields } from './UsernameText';
-import { FormEvent, useEffect, useRef, useState } from 'react';
+import { FormEvent, useEffect, useId, useRef, useState } from 'react';
 import cloneDeep from 'lodash/cloneDeep';
 import { toast } from 'sonner';
 import { brandAlpha } from '../../utils/themes/colors';
@@ -143,6 +143,7 @@ const ShareDocumentModal = ({ id, onClose, type, open, name, users, ownerId, fil
   const [recipients, setRecipients] = useState<{ value: string[]; error?: string | null }>({ value: [] });
   const [currentInputValue, setCurrentInputValue] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(false);
+  const titleId = useId();
   const [tabIndex, setTabIndex] = useState(1);
   const [sharingPolicy, setSharingPolicy] = useState<OrganizationSharingPolicy | null>(null);
   useEffect(() => {
@@ -636,6 +637,9 @@ const ShareDocumentModal = ({ id, onClose, type, open, name, users, ownerId, fil
     >
       <Sheet
         className="share-modal-content"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
         sx={{
           width: '660px',
           boxShadow: 'lg',
@@ -644,7 +648,7 @@ const ShareDocumentModal = ({ id, onClose, type, open, name, users, ownerId, fil
       >
         <ModalClose />
         <Box textAlign={'center'}>
-          <Typography mt={'30px'} mb={'20px'} component={'h2'} level="h4">
+          <Typography id={titleId} mt={'30px'} mb={'20px'} component={'h2'} level="h4">
             Share {type === InviteType.Session ? 'Notebook' : type} - {displayName}
           </Typography>
           {isBulkSharing && (

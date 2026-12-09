@@ -42,6 +42,7 @@ for (const [changedPath, extra] of [
   ['apps/client/e2e/admin-access-review.spec.ts', ['admin']],
   ['apps/client/e2e/launch-readiness-purchase.spec.ts', []],
   ['apps/client/e2e/referrals.spec.ts', []],
+  ['apps/client/e2e/delegated-invites.spec.ts', []],
 ]) {
   test(`maps ${changedPath}`, () => {
     const selection = select({ changedPaths: [changedPath] });

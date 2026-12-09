@@ -105,6 +105,7 @@ For agent execution, set `agentExecutor.enabled: true`, supply the matching sour
 - An upgrade to a release that requires `MEMORY_KEY_SECRET` fails with `CreateContainerConfigError` if the existing runtime Secret has no such key. Add one to the Secret (a new, persistent value; never a value changed on every deploy) before running the upgrade.
 - For a restart proof, record a signed-in user's ID, recreate Mongo and app pods, wait for PRIMARY/readiness and sign in again. Check unchanged PVC identities and the same user. This proves persistence for that case, not full restore or host-loss recovery; for that, see [Backup and restore](#backup-and-restore).
 - Inspect `kubectl logs -n bike4mind-eval pod/<mongo-pod> -c wait-member-dns` for DNS guard failures. Confirm the advertised member DNS resolves only to its current IP. An existing replica-set configuration mismatch fails closed; investigate it rather than deleting database storage or silently reconfiguring it.
+- The chart's MongoDB is pinned to 8.0. A release still on 7.0 must follow [Upgrading MongoDB](#upgrading-mongodb) and set `images.mongo` to the 7.0 image until then. `helm rollback` cannot undo a MongoDB major upgrade.
 - Roll back image/config-only releases with `helm history` and `helm rollback b4m <revision> -n bike4mind-eval --wait --timeout 15m`. Rollback does not reverse database migrations, bucket changes or Secret rotation. Keep compatible previous images and a [backup](#backup-and-restore) before upgrades that change persisted data.
 - `helm uninstall` leaves the three PVCs because of their retention annotations. Reinstallation requires explicit ownership/adoption of retained claims; do not assume a clean install will adopt them. Delete claims only after independently deciding their data can be discarded.
 
@@ -175,6 +176,32 @@ The run prints a JSON receipt: the revision you supplied, the uploaded size and 
 
 For a mutation proof, repeat the command with `SELFHOST_MUTATE_EXPECTED=true`. It flips one bit of the reference bytes, so that run must fail at all three reads. A mutation run also fails if sign-in or the upload breaks, so read its receipt: only `"mutationDetectedAtEveryRead": true` is the proof. Keep it next to the passing receipt. `--project=selftest` runs the comparison's own checks with no target.
 
+## Upgrading MongoDB
+
+The chart's bundled MongoDB is pinned to 8.0 (`mongo:8.0.38`); releases installed earlier run 7.0. A MongoDB major upgrade rewrites on-disk data, moves one major at a time, and MongoDB Community does not support a binary downgrade, so the only way back is a [backup](#backup-and-restore) taken before the upgrade. `backup.py` guards each step; the chart never upgrades data on its own. External MongoDB (`externalMongo.enabled`) is out of scope: follow your provider's upgrade.
+
+Check the nodes first: MongoDB 8.0 recommends transparent huge pages enabled (the reverse of 7.0), and nodes on Linux kernel 6.19 through 7.0.13 need MongoDB 8.0.37 or later, which the pinned 8.0.38 satisfies. Pods share the node's setting and kernel.
+
+1. **Stay on 7.0 while updating the chart:** upgrade with `--set images.mongo=mongo:7.0.48@sha256:41e8195b2791692695e1dc9bd21cd51d0a3af05fff8ace9304a5c1acf94f1ae1` (or the same value in your values file).
+2. **Back up** with `backup.py backup` (see [Backup and restore](#backup-and-restore)). The manifest records the MongoDB version and `featureCompatibilityVersion`.
+3. **Run the read-only preflight.** It verifies the backup's checksums and that it belongs to this release, then fails unless the running server is 7.0 with `featureCompatibilityVersion` "7.0" and the backup was taken on it less than 24 hours ago (`--max-backup-age-hours`).
+
+   ```sh
+   python3 selfhost/kubernetes/backup.py upgrade-preflight --namespace bike4mind-eval --release b4m --from ./b4m-backup-DIR
+   ```
+
+4. **Swap the image:** run the same `helm upgrade` without the `images.mongo` override. The StatefulSet restarts `mongod` on 8.0 against the same PVC, with data still at `featureCompatibilityVersion` "7.0". Sign in and check your data.
+5. **Burn in** for at least 24 hours; a few days of normal use is better. Until the next step, the backup from step 2 is your rollback.
+6. **Raise `featureCompatibilityVersion`.** This is the point of no return: afterwards a 7.0 binary cannot start on this data. It refuses until `mongod` has run for 24 hours (`--burn-in-hours`; the clock restarts with `mongod`) and needs `--yes`:
+
+   ```sh
+   python3 selfhost/kubernetes/backup.py set-fcv --namespace bike4mind-eval --release b4m --target 8.0 --yes
+   ```
+
+Take a new backup afterwards.
+
+**Rolling back** means restoring the step 2 backup into a fresh release installed with `images.mongo` set to the 7.0 image, using the restore steps in [Backup and restore](#backup-and-restore). Data written since that backup is lost; keep the old PVCs until the restored release checks out. `restore` refuses a backup from a newer MongoDB major than the target (`--allow-newer-backup` overrides it, unsupported); a 7.0 backup restores into 8.0 normally, and a backup from before version tracking is assumed to be 7.0 and restores with a warning.
+
 ## Backup and restore
 
 `backup.py` backs up the bundled MongoDB (`bike4mind` replica set) and the seven MinIO buckets from your machine through `kubectl`, and writes them off the cluster. Back up the runtime Secret first: it holds `SECRET_ENCRYPTION_KEY`, `SECRET_ENCRYPTION_KEY_PREVIOUS` (if set), `MEMORY_KEY_SECRET` and `MEMORY_KEY_SECRET_PREVIOUS` (if set). The script never writes or copies it (it reads only the bucket names and the S3 endpoint, `AWS_ENDPOINT_URL_S3`, from the helper pod's environment; by default both come from the chart's ConfigMap, and a runtime Secret key of the same name overrides it). Without the same values in the restored release, encrypted data cannot be read. Store the env file encrypted, apart from the backup.
@@ -187,7 +214,7 @@ python3 selfhost/kubernetes/backup.py backup --namespace bike4mind-eval --releas
 
 Add `--context` to pick a kube context. If the bucket-init Job has been pruned (GitOps) or deleted, pass `--mc-image` with the chart's mc image. The helper pod mounts an `emptyDir` at `/work`, so the node that runs it needs free disk roughly equal to the bucket data.
 
-The command pauses the app Deployments and waits for their pods to drain before copying either store; this requires a maintenance window for the full backup. It restores their original replica counts on success or failure. This writes `mongo.archive.gz` (`mongodump --oplog`), `objects.tar` (a `mc mirror` of the seven buckets, run in a short-lived helper pod cloned from the bucket-init Job, so it uses the same `mc` image and credentials) and `manifest.json` (times, image refs, per-bucket object counts, sha256 per file). Mongo is dumped first while application writers remain stopped, so application deletes cannot remove file bytes between the database dump and object copy. Pause external writers too; do not run concurrent backup, restore, upgrades or replica reconciliation. MinIO lifecycle expiration is independent and can still remove expiring objects during the copy.
+The command pauses the app Deployments and waits for their pods to drain before copying either store; this requires a maintenance window for the full backup. It restores their original replica counts on success or failure. This writes `mongo.archive.gz` (`mongodump --oplog`), `objects.tar` (a `mc mirror` of the seven buckets, run in a short-lived helper pod cloned from the bucket-init Job, so it uses the same `mc` image and credentials) and `manifest.json` (times, image refs, MongoDB version and `featureCompatibilityVersion`, per-bucket object counts, sha256 per file). Mongo is dumped first while application writers remain stopped, so application deletes cannot remove file bytes between the database dump and object copy. Pause external writers too; do not run concurrent backup, restore, upgrades or replica reconciliation. MinIO lifecycle expiration is independent and can still remove expiring objects during the copy.
 
 **Recovery point and retention.** The recovery point is the end of the last completed run. Mongo is consistent as of the end of its dump; the object copy finishes later while application writers are stopped. Objects subject to lifecycle expiration are not a transactional snapshot. Assumed retention (the script does not rotate): run it daily from a scheduler outside the cluster and keep 7 daily and 4 weekly copies, encrypted, off-cluster. A tighter recovery point needs managed MongoDB with point-in-time recovery.
 

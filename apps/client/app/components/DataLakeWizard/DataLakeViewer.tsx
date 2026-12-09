@@ -37,6 +37,7 @@ import {
 } from '@bike4mind/common';
 import DataLakeTreeView, { type DataLakeTreeChrome } from '@client/app/components/datalake/DataLakeTreeView';
 import { labelLakeRoot } from '@client/app/components/datalake/treeChrome';
+import { isMarkdownSource, lakeChipLabel } from '@client/app/components/datalake/lakeFileText';
 import MembershipArmBadge from '@client/app/components/datalake/MembershipArmBadge';
 
 // Utilities
@@ -168,6 +169,7 @@ export default function DataLakeViewer({
           onAskAbout={onAskAbout}
           dataLakeId={dataLakeId}
           lakeName={dataLakeName}
+          tagPrefix={tagPrefix}
           canManage={canManage}
           onRemoved={() => setSelectedFile(null)}
         />
@@ -354,6 +356,7 @@ function ArticlePanel({
   onAskAbout,
   dataLakeId,
   lakeName,
+  tagPrefix,
   canManage,
   onRemoved,
 }: {
@@ -361,6 +364,7 @@ function ArticlePanel({
   onAskAbout?: (prompt: string) => void;
   dataLakeId: string;
   lakeName: string;
+  tagPrefix: string;
   canManage?: boolean;
   onRemoved?: () => void;
 }) {
@@ -463,7 +467,7 @@ function ArticlePanel({
             <MembershipArmBadge arm={file.membershipArm} />
             {tags.map(tag => (
               <Chip key={tag} size="sm" variant="soft" color="neutral" sx={{ fontSize: '11px' }}>
-                {tag}
+                {lakeChipLabel(tag, { name: lakeName, fileTagPrefix: tagPrefix })}
               </Chip>
             ))}
           </Box>
@@ -479,7 +483,7 @@ function ArticlePanel({
             <Skeleton variant="text" level="body-md" sx={{ width: '70%' }} />
           </Box>
         ) : content ? (
-          <MarkdownViewer content={content} stripFrontmatter />
+          <MarkdownViewer content={content} stripFrontmatter preserveLineBreaks={!isMarkdownSource(file)} />
         ) : (
           <Typography level="body-sm" sx={{ color: 'text.tertiary' }}>
             Unable to load file content.

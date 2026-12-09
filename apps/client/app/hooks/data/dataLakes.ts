@@ -232,15 +232,19 @@ export function useLakeFeed(lakeId: string | null, opts?: { enabled?: boolean })
  * The lake list labelled with `retrievable` (contract: DataLakeRetrievabilityLabel). Pass the
  * current session id so the server counts that session's pre-authorizations; `null` for none.
  */
-export function useGetDataLakesWithRetrievability(sessionId: string | null | undefined, enabled = true) {
+export function useGetDataLakesWithRetrievability(
+  sessionId: string | null | undefined,
+  enabled = true,
+  scope?: DataLakeListScope
+) {
   const sid = sessionId || null;
   return useQuery({
-    queryKey: dataLakeKeys.listWithRetrievability(sid),
+    queryKey: dataLakeKeys.listWithRetrievability(sid, scope),
     enabled,
     retry: false,
     queryFn: async () => {
       const response = await api.get<{ data: RetrievabilityLabeledDataLake[] }>('/api/data-lakes', {
-        params: { includeRetrievability: 'true', ...(sid ? { sessionId: sid } : {}) },
+        params: { includeRetrievability: 'true', ...(sid ? { sessionId: sid } : {}), ...(scope ? { scope } : {}) },
       });
       return response.data.data;
     },
@@ -1051,6 +1055,7 @@ function useLakeFollowMutation(follow: boolean) {
     onSuccess: (_data, { name }) => {
       queryClient.invalidateQueries({ queryKey: dataLakeKeys.list });
       queryClient.invalidateQueries({ queryKey: dataLakeKeys.publicRoot });
+      queryClient.invalidateQueries({ queryKey: dataLakeKeys.tagCountsRoot });
       const lake = name ? `"${name}"` : 'lake';
       toast.success(follow ? `Following ${lake}` : `Unfollowed ${lake}`);
     },
@@ -2469,15 +2474,21 @@ export interface DataLakeTagCountsResponse {
 export type DataLakeBrowseSource = 'opti' | 'datalakes';
 const browseBase = (_source: DataLakeBrowseSource) => '/api/data-lakes';
 
+/** `panel` is the workspace panel's lake set: what the caller reaches as a member and follows, even for an admin. */
+export type DataLakeListScope = 'panel';
+
 /**
  * Fetches tag counts for the Data Lake Explorer tag tree via server-side aggregation.
  * Much lighter than fetching all articles - returns ~50 tag/count pairs instead of 2000 documents.
  */
-export function useGetDataLakeTagCounts(source: DataLakeBrowseSource = 'opti') {
+export function useGetDataLakeTagCounts(source: DataLakeBrowseSource = 'opti', scope?: DataLakeListScope) {
   return useQuery({
-    queryKey: dataLakeKeys.tagCounts(source),
+    queryKey: dataLakeKeys.tagCounts(source, scope),
     queryFn: async () => {
-      const response = await api.get<DataLakeTagCountsResponse>(`${browseBase(source)}/tag-counts`);
+      const response = await api.get<DataLakeTagCountsResponse>(
+        `${browseBase(source)}/tag-counts`,
+        scope ? { params: { scope } } : undefined
+      );
       return response.data;
     },
     refetchOnWindowFocus: false,
@@ -2519,16 +2530,27 @@ export function useGetScopedDataLakeTagCounts(source: DataLakeBrowseSource, lake
  * and that is mounted by the manager surfaces, not the picker. Rows stay on screen while it runs.
  * `cancelRefetch: false` lets a read already in flight finish instead of restarting it.
  */
-export function useRefreshLakePickerReads(sessionId: string | null | undefined, source: DataLakeBrowseSource) {
+export function useRefreshLakePickerReads(
+  sessionId: string | null | undefined,
+  source: DataLakeBrowseSource,
+  scope?: DataLakeListScope
+) {
   const queryClient = useQueryClient();
   const sid = sessionId || null;
   return useCallback(() => {
     void queryClient.invalidateQueries(
-      { queryKey: dataLakeKeys.listWithRetrievability(sid), exact: true },
+      { queryKey: dataLakeKeys.listWithRetrievability(sid, scope), exact: true },
       { cancelRefetch: false }
     );
-    void queryClient.invalidateQueries({ queryKey: dataLakeKeys.tagCounts(source) }, { cancelRefetch: false });
-  }, [queryClient, sid, source]);
+    void queryClient.invalidateQueries({ queryKey: dataLakeKeys.tagCounts(source, scope) }, { cancelRefetch: false });
+    // The panel key is a sibling of the scoped one, so it does not cover it.
+    if (scope) {
+      void queryClient.invalidateQueries(
+        { queryKey: dataLakeKeys.tagCountsScopedRoot(source) },
+        { cancelRefetch: false }
+      );
+    }
+  }, [queryClient, sid, source, scope]);
 }
 
 /**
@@ -2770,7 +2792,7 @@ export function useReviewDataLakeProposal(dataLakeId: string) {
 export type ResearchConfigInput = {
   name?: string;
   trigger?: ResearchRunTrigger;
-  /** off/daily/weekly/monthly. The server derives `trigger` from this - clients send cadence, not trigger. */
+  /** A research schedule cadence (off, hourly, every_4_hours ... monthly). The server derives `trigger` from this - clients send cadence, not trigger. */
   cadence?: ResearchScheduleCadence;
   /** Pending-proposal count at which a due scheduled run is skipped. See RESEARCH_REVIEW_BACKLOG_LIMIT_DEFAULT. */
   reviewBacklogLimit?: number;
@@ -3360,4 +3382,55 @@ export function useStartDataLakeResearchRun(dataLakeId: string) {
       toast.error(serverRefusalMessage(error) || 'Could not start that research run.');
     },
   });
+}
+
+export interface ResearchAssistLakeInput {
+  name: string;
+  description?: string;
+  query: string;
+}
+
+export interface ResearchAssistLists {
+  trusted: string[];
+  review: string[];
+  blocked: string[];
+}
+
+export interface ImproveQueryResult {
+  query: string | null;
+  reason: string | null;
+}
+
+export interface SuggestedSite {
+  host: string;
+  reason: string;
+}
+
+export function useImproveResearchQuery() {
+  return useMutation({
+    mutationFn: async (input: ResearchAssistLakeInput) => {
+      const response = await api.post<ImproveQueryResult>('/api/data-lakes/research-assist', {
+        op: 'improve-query',
+        ...input,
+      });
+      return response.data;
+    },
+  });
+}
+
+export function useSuggestResearchSites() {
+  return useMutation({
+    mutationFn: async (input: ResearchAssistLakeInput & { lists: ResearchAssistLists }) => {
+      const response = await api.post<{ sites: SuggestedSite[] }>('/api/data-lakes/research-assist', {
+        op: 'suggest-sites',
+        ...input,
+      });
+      return response.data.sites;
+    },
+  });
+}
+
+export function researchAssistErrorText(error: unknown): string {
+  if (isAxiosError(error) && error.response?.status === 429) return 'Too many requests. Try again in a while.';
+  return serverRefusalMessage(error) ?? 'Could not get a suggestion. Try again.';
 }

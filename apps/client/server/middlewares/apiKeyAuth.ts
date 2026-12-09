@@ -17,6 +17,7 @@ import { Request, Response, NextFunction } from 'express';
 import { ApiKeyUsageManager } from '@bike4mind/server-utils/managers/apiKeyUsageManager';
 import { getClientIp } from '@bike4mind/server-utils/utils/ip';
 import { flattenHeaders } from '@bike4mind/server-utils/utils/flattenHeaders';
+import { resolveRequestMcpClient } from '@bike4mind/server-utils/utils/resolveRequestUsageSource';
 import { exchangeAttribution, resolveApiKeyOwnerType } from '@server/utils/resolveApiKeyOwnerType';
 import { extractApiKeyFromHeaders } from '@bike4mind/server-utils/utils/apiKeyRateLimitCheck';
 import { createHash } from 'crypto';
@@ -125,6 +126,8 @@ export const apiKeyAuth = (
           userAgent: req.headers['user-agent'],
         });
         if (validation.reason === 'not_found') await refuseIfSuspendedOwner(apiKey, req.logger);
+        // The body stays generic; only the hosted MCP route words its refusal by reason (pages/api/mcp/index.ts).
+        req.apiKeyFailureReason = validation.reason;
         throw new UnauthorizedError('Invalid API key');
       }
 
@@ -154,7 +157,7 @@ export const apiKeyAuth = (
       const grandfathered = grandfatherLegacyKeys && isLegacyApiKey(validation.createdAt);
       const gate = decideScopeGate(requiredScopes, validation.scopes, staged, alsoRequiredScopes, {
         grandfathered,
-        exchangeKey: !!validation.oauthExchangeClientId,
+        explicitScopeOnly: !!validation.oauthExchangeClientId || !!validation.explicitScopeOnly,
       });
       if (gate.outcome !== 'allow') {
         // A scope 403 fires before req.apiKeyInfo is set, so log from `validation`
@@ -292,6 +295,8 @@ export const apiKeyAuth = (
         preauthorizedLakeIds: validation.preauthorizedLakeIds,
         createdAt: validation.createdAt,
         oauthExchangeClientId: validation.oauthExchangeClientId,
+        explicitScopeOnly: validation.explicitScopeOnly,
+        exposureCeiling: validation.exposureCeiling,
         payerStanding: validation.payerStanding,
       };
 
@@ -348,6 +353,7 @@ export const apiKeyAuth = (
         // billing owner. Some routes stamp UsageEvent.source differently, so the
         // credit sections can disagree with this view.
         source: resolveApiCompletionSource(flattenHeaders(req.headers)),
+        mcpClient: resolveRequestMcpClient(req),
         ownerType: resolveApiKeyOwnerType(validation),
         ...exchangeAttribution(validation),
       };
@@ -377,9 +383,12 @@ export const apiKeyAuth = (
           responseTime: finalResponseTime,
           statusCode,
           source: usageInfo.source,
+          mcpClient: usageInfo.mcpClient,
           ownerType: usageInfo.ownerType,
           oauthClientId: usageInfo.oauthClientId,
           payerStanding: usageInfo.payerStanding,
+          // Read at finish: the hosted MCP route sets it while handling.
+          mcpTool: req.mcpTool,
           logger: req.logger,
         }).catch(err => {
           req.logger?.warn('Failed to log detailed API key usage', err);

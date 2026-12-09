@@ -223,6 +223,7 @@ export default function LakePage({
               key={lake.id}
               lakeId={lake.id}
               lakeName={lake.name}
+              tagPrefix={lake.fileTagPrefix}
               canManage={canManage}
               canRebuild={!!viewer.canRebuild}
               onOpenDecisions={showDecisions ? () => onTabChange('decisions') : undefined}

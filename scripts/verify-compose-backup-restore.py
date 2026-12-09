@@ -5,6 +5,9 @@ Seeds a sentinel user and a sentinel file in the real mongo + minio services, ru
 scripts/selfhost_backup.py backup and restore, and checks the same user and the same
 file sha256 come back, while a writer keeps the oplog non-empty during the dump.
 --auth runs the same drill against a Mongo started with a root user and keyFile.
+--source-mongo-image runs the source project on an older MongoDB major, so the drill also
+proves the guarded upgrade (upgrade-preflight, in-place image swap, set-fcv) on the source
+and restoring the older backup into a target on the current image.
 Needs built minio/createbuckets images (see SELF_HOST.md) and .env.selfhost.
 Python stdlib only. Removes only the projects it creates.
 """
@@ -76,6 +79,7 @@ def oplog_entries(stderr, verb):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--auth', action='store_true', help='Run Mongo with a root user and keyFile')
+    parser.add_argument('--source-mongo-image', help='Older MongoDB image for the source project (upgrade drill)')
     args = parser.parse_args(argv)
     env_file = ROOT / '.env.selfhost'
     if not env_file.is_file():
@@ -96,7 +100,7 @@ def main(argv=None):
     key = f'drill/{tag}.bin'
     password = secrets.token_hex(16)
     netloc = f'root:{password}@mongo:27017' if args.auth else 'mongo:27017'
-    mongo_uri = f'mongodb://{netloc}/bike4mind?replicaSet=rs0' + ('&authSource=admin' if args.auth else '')
+    mongo_uri = f'mongodb://{netloc}/bike4mind?replicaSet=rs0' + ('&authSource=admin' if args.auth else '')  # gitleaks:allow: disposable drill credential
 
     print('UTC:', datetime.datetime.now(datetime.timezone.utc).isoformat())
     print('Revision:', sh(['git', 'rev-parse', 'HEAD'], stdout=subprocess.PIPE, text=True).stdout.strip())
@@ -114,10 +118,23 @@ def main(argv=None):
             + (MONGO_AUTH.format(password=password, key=secrets.token_hex(24)) if args.auth else '')
             + f'  app:\n    environment:\n      MONGODB_URI: {json.dumps(mongo_uri)}\n')
         backup_dir = Path(directory) / 'backup'
+        older = Path(directory) / 'older-mongo.yaml'
+        if args.source_mongo_image:
+            older.write_text(f'services:\n  mongo:\n    image: {json.dumps(args.source_mongo_image)}\n')
+        # The source starts on the older image while `older` is listed; dropping it is the image swap.
+        source_files = {'older': bool(args.source_mongo_image)}
 
         def compose(project):
+            extra = ['-f', str(older)] if project == projects['src'] and source_files['older'] else []
             return ['docker', 'compose', '-p', project, '-f', str(ROOT / 'compose.selfhost.yaml'),
-                    '-f', str(override), '--env-file', str(env_file)]
+                    '-f', str(override), *extra, '--env-file', str(env_file)]
+
+        def cli(project):
+            return [sys.executable, '-I', str(BACKUP), *compose(project)[4:], '-p', project]
+
+        def server(project):
+            return json.loads(mongosh(project, 'const f = db.adminCommand({getParameter: 1, featureCompatibilityVersion: 1})'
+                                               '.featureCompatibilityVersion; JSON.stringify({version: db.version(), fcv: f.version})'))
 
         def mc(project, script, **kwargs):
             return sh([*compose(project), 'run', '--rm', '--no-deps', '-T', '--pull', 'never',
@@ -132,6 +149,38 @@ def main(argv=None):
                      stdout=subprocess.PIPE, text=True).stdout
             return out.split()[0]
 
+        def expect_refusal(cmd, expect):
+            done = subprocess.run(cmd, cwd=ROOT, stderr=subprocess.PIPE, text=True)
+            print(done.stderr, end='', file=sys.stderr)
+            require(done.returncode != 0 and expect in done.stderr, f'Expected refusal mentioning {expect!r}')
+
+        def upgrade_in_place(project):
+            """The documented steps: preflight, swap the image on the same volume, burn-in, set-fcv."""
+            before = server(project)
+            require(before['fcv'] == before['version'].rsplit('.', 1)[0], f'Source is not at its own FCV: {before}')
+            expect_refusal([*cli(project), 'upgrade-preflight', '--from', str(backup_dir), '--max-backup-age-hours', '0'],
+                    'older than 0')
+            print('PASS preflight refuses a backup older than the allowed age')
+            expect_refusal([*cli(project), 'set-fcv', '--target', '8.0', '--yes', '--burn-in-hours', '0'], 'running major')
+            print('PASS set-fcv refuses to raise FCV before the image swap')
+            tool([*cli(project), 'upgrade-preflight', '--from', str(backup_dir)])
+            print('PASS preflight accepts', before)
+            source_files['older'] = False
+            sh([*compose(project), 'up', '-d', '--no-build', '--no-deps', '--wait', 'mongo'])
+            swapped = server(project)
+            require(swapped['version'].startswith('8.0.') and swapped['fcv'] == before['fcv'],
+                    f'Image swap did not keep the data at its FCV: {swapped}')
+            found = mongosh(project, f'db.getSiblingDB("bike4mind").users.countDocuments({{email: {json.dumps(email)}}})')
+            require(found == '1', f'Seeded user missing after the image swap: {found}')
+            print('PASS data survives the image swap', swapped)
+            expect_refusal([*cli(project), 'upgrade-preflight', '--from', str(backup_dir)], 'already running')
+            expect_refusal([*cli(project), 'set-fcv', '--target', '8.0', '--burn-in-hours', '0'], 'point of no return')
+            expect_refusal([*cli(project), 'set-fcv', '--target', '8.0', '--yes'], 'burn-in')
+            print('PASS set-fcv needs --yes and the burn-in')
+            tool([*cli(project), 'set-fcv', '--target', '8.0', '--yes', '--burn-in-hours', '0'])
+            require(server(project)['fcv'] == '8.0', 'FCV was not raised')
+            print('PASS featureCompatibilityVersion raised to 8.0')
+
         try:
             sh([*compose(projects['src']), 'up', '-d', '--no-build', '--wait', 'mongo', 'minio'])
             sh([*compose(projects['src']), 'run', '--rm', '--no-deps', '--pull', 'never', 'createbuckets'])
@@ -143,14 +192,12 @@ def main(argv=None):
                 if other != bucket:
                     mc(projects['src'], f'mc pipe local/{shlex.quote(other)}/{shlex.quote(key)}', input=b'seed-' + other.encode())
 
-            cli = [sys.executable, '-I', str(BACKUP), '--env-file', str(env_file),
-                   '-f', str(ROOT / 'compose.selfhost.yaml'), '-f', str(override)]
             noise = subprocess.Popen([*compose(projects['src']), 'exec', '-T', 'mongo', 'mongosh', mongo_uri, '--quiet', '--eval',
                                       'for (let i = 0; i < 200; i++) { db.getSiblingDB("bike4mind").noise.insertOne({i}); sleep(100) }'],
                                      cwd=ROOT, stdout=subprocess.DEVNULL)
             time.sleep(2)  # writes land in the oplog slice captured by --oplog
             try:
-                dumped = tool([*cli, '-p', projects['src'], 'backup', '--dest', str(backup_dir)])
+                dumped = tool([*cli(projects['src']), 'backup', '--dest', str(backup_dir)])
             finally:
                 noise.terminate()
                 noise.wait()
@@ -163,11 +210,15 @@ def main(argv=None):
             print('Manifest:', json.dumps(manifest))
             empty = [name for name, info in manifest['buckets'].items() if info['objects'] < 1]
             require(not empty, f'Manifest records no objects for: {empty}')
+            require(manifest['mongo_server'] == server(projects['src']),
+                    f'Manifest records the wrong server: {manifest.get("mongo_server")}')
+            if args.source_mongo_image:
+                upgrade_in_place(projects['src'])
 
             sh([*compose(projects['src']), 'down', '--volumes', '--remove-orphans'])
 
             def check_restored(label, restore_args):
-                restored = tool([*cli, '-p', projects['dst'], 'restore', '--from', str(backup_dir), *restore_args])
+                restored = tool([*cli(projects['dst']), 'restore', '--from', str(backup_dir), *restore_args])
                 require(oplog_entries(restored, 'applied') >= 1, f'{label}: no oplog entries were replayed')
                 found = mongosh(projects['dst'],
                                 f'JSON.stringify(db.getSiblingDB("bike4mind").users.find({{email: {json.dumps(email)}}}).toArray().map(u => u._id.toString()))')
@@ -177,6 +228,8 @@ def main(argv=None):
                 print(f'PASS file sha256 ({label}):', expected)
 
             check_restored('fresh restore', [])
+            target = server(projects['dst'])
+            print(f'PASS restored a MongoDB {manifest["mongo_server"]["version"]} backup into {target["version"]}')
             for name in buckets.values():
                 listing = mc(projects['dst'], f'mc ls --recursive local/{shlex.quote(name)}/', stdout=subprocess.PIPE, text=True).stdout
                 require(key.rsplit('/', 1)[1] in listing, f'Bucket {name} lost its seeded object')
@@ -188,7 +241,7 @@ def main(argv=None):
             mongosh(projects['dst'],
                     f'db.getSiblingDB("bike4mind").users.updateOne({{_id: ObjectId({json.dumps(user_id)})}}, {{$set: {{email: "changed@example.invalid"}}}})')
             mc(projects['dst'], f'mc pipe local/{shlex.quote(bucket)}/{shlex.quote(stray_key)}', input=b'stray')
-            refused = subprocess.run([*cli, '-p', projects['dst'], 'restore', '--from', str(backup_dir)],
+            refused = subprocess.run([*cli(projects['dst']), 'restore', '--from', str(backup_dir)],
                                      cwd=ROOT, stderr=subprocess.PIPE, text=True)
             print(refused.stderr, end='', file=sys.stderr)
             require(refused.returncode != 0, 'Restore without --yes overwrote a populated target')

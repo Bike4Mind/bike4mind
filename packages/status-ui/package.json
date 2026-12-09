@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/status-ui",
-  "version": "0.0.1",
+  "version": "0.0.3",
   "private": true,
   "type": "module",
   "description": "Renders the public status data. Source only: the status site and the in-app page both transpile it.",

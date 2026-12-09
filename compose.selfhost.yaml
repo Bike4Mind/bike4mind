@@ -29,7 +29,8 @@ name: bike4mind-selfhost
 
 services:
   mongo:
-    image: mongo:7
+    # MongoDB majors change on-disk formats; follow SELF_HOST.md#upgrading-mongodb before changing it.
+    image: ${MONGO_IMAGE:-mongo:8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4}
     command: ['mongod', '--replSet', 'rs0', '--bind_ip_all']
     volumes:
       - mongo-data:/data/db

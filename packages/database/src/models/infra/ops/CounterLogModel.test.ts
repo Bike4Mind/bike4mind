@@ -679,3 +679,33 @@ describe('findYoungAccountSpend', () => {
     });
   });
 });
+
+describe('activity report person provenance facet', () => {
+  it('filters services and the deleted placeholder and canonicalizes before its cardinality limit', async () => {
+    const person = 'a'.repeat(24); // Deliberately no User row: binding must still validate this person later.
+    await CounterLog.insertMany([
+      logFor(person, inWindow),
+      logFor(person.toUpperCase(), inWindow),
+      logFor('fleet-usage-export', inWindow),
+      logFor('SYSTEM', inWindow),
+      logFor('0'.repeat(24), inWindow),
+    ]);
+    const [unbounded] = await counterLogRepository.metricsByDate(REPORT_DATE);
+    const [bounded] = await counterLogRepository.metricsByDate(REPORT_DATE, undefined, 1);
+    expect(bounded.privacySubjectIds).toEqual([person]);
+    expect(bounded).toEqual({ ...unbounded, privacySubjectIds: [person] });
+    expect(bounded.thisWeek).toEqual([{ _id: 'Model Started', count: 5 }]);
+  });
+  it('retains a real comparison-only subject and rejects genuine person overflow', async () => {
+    const person = 'a'.repeat(24);
+    await CounterLog.insertMany([
+      logFor(person, new Date('2026-05-25T12:00:00.000Z')),
+      ...Array.from({ length: 4 }, (_, index) => logFor(`service-${index}`, inWindow)),
+    ]);
+    expect((await counterLogRepository.metricsByDate(REPORT_DATE, undefined, 1))[0].privacySubjectIds).toEqual([
+      person,
+    ]);
+    await CounterLog.create(logFor('b'.repeat(24), inWindow));
+    await expect(counterLogRepository.metricsByDate(REPORT_DATE, undefined, 1)).rejects.toThrow('exceeds its limit');
+  });
+});

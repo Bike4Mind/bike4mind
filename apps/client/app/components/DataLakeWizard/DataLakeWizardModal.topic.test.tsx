@@ -24,6 +24,9 @@ vi.mock('@client/app/hooks/data/useCreateLakeFromTopic', () => ({
   useCreateLakeFromTopic: () => ({ mutate: topicMutate, isPending: false }),
 }));
 vi.mock('@client/app/hooks/data/dataLakes', () => ({
+  useImproveResearchQuery: () => ({ mutate: vi.fn(), isPending: false }),
+  useSuggestResearchSites: () => ({ mutate: vi.fn(), isPending: false }),
+  researchAssistErrorText: () => 'error',
   useGetDataLakes: () => ({ data: [] }),
   useDuplicatePrefixLake: (_prefix: string, skip = false) => (skip ? undefined : prefixClash.current),
   activeOrgId: () => undefined,

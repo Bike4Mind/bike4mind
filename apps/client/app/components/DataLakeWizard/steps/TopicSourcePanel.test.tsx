@@ -1,16 +1,23 @@
 import type { ReactNode } from 'react';
-import { describe, it, expect, afterEach, beforeEach } from 'vitest';
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { getThemeConfig } from '@client/app/utils/themes';
 import { RESEARCH_CONFIG_QUERY_MAX_CHARS } from '@bike4mind/common';
 import { useDataLakeWizardStore } from '@client/app/stores/useDataLakeWizardStore';
 import { LAKE_TOPIC_TEMPLATES } from '@client/app/components/datalake/lakeTopicTemplates';
+const h = vi.hoisted(() => ({ post: vi.fn() }));
+vi.mock('@client/app/contexts/ApiContext', () => ({ api: { post: h.post, get: vi.fn() } }));
+
 import TopicSourcePanel from './TopicSourcePanel';
 
 const appTheme = extendTheme({ ...getThemeConfig() });
+const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
 const TestWrapper = ({ children }: { children: ReactNode }) => (
-  <CssVarsProvider theme={appTheme}>{children}</CssVarsProvider>
+  <QueryClientProvider client={queryClient}>
+    <CssVarsProvider theme={appTheme}>{children}</CssVarsProvider>
+  </QueryClientProvider>
 );
 
 const renderPanel = () =>
@@ -138,5 +145,49 @@ describe('TopicSourcePanel', () => {
     act(() => useDataLakeWizardStore.getState().setTopic({ source: 'feed', feedUrl: 'https://example.com/feed.xml' }));
     useDataLakeWizardStore.getState().resetWizard();
     expect(useDataLakeWizardStore.getState().topic).toMatchObject({ source: 'search', feedUrl: '' });
+  });
+
+  describe('AI assist', () => {
+    const startTopic = () => {
+      renderPanel();
+      const withResearch = LAKE_TOPIC_TEMPLATES.find(t => t.research)!;
+      fireEvent.click(screen.getByTestId(`topic-template-card-${withResearch.id}`));
+    };
+
+    it('replaces the query only after Use', async () => {
+      h.post.mockResolvedValue({ data: { query: 'a sharper query', reason: 'why' } });
+      startTopic();
+      const before = (screen.getByTestId('topic-query-input') as HTMLTextAreaElement).value;
+
+      fireEvent.click(screen.getByTestId('topic-query-improve-btn'));
+      await screen.findByTestId('topic-query-improve-result');
+      expect(screen.getByTestId('topic-query-input')).toHaveValue(before);
+
+      fireEvent.click(screen.getByTestId('topic-query-improve-use-btn'));
+      expect(screen.getByTestId('topic-query-input')).toHaveValue('a sharper query');
+    });
+
+    it('keeps the query when the suggestion is dismissed', async () => {
+      h.post.mockResolvedValue({ data: { query: 'a sharper query', reason: 'why' } });
+      startTopic();
+      const before = (screen.getByTestId('topic-query-input') as HTMLTextAreaElement).value;
+
+      fireEvent.click(screen.getByTestId('topic-query-improve-btn'));
+      await screen.findByTestId('topic-query-improve-result');
+      fireEvent.click(screen.getByTestId('topic-query-improve-dismiss-btn'));
+      expect(screen.getByTestId('topic-query-input')).toHaveValue(before);
+    });
+
+    it('offers Suggest sites', () => {
+      startTopic();
+      expect(screen.getByTestId('research-sites-suggest-btn')).toBeInTheDocument();
+    });
+
+    it('hides Improve and Suggest sites for a feed topic', () => {
+      startTopic();
+      act(() => useDataLakeWizardStore.getState().setTopic({ source: 'feed' }));
+      expect(screen.queryByTestId('topic-query-improve-btn')).toBeNull();
+      expect(screen.queryByTestId('research-sites-suggest-btn')).toBeNull();
+    });
   });
 });

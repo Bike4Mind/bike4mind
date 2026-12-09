@@ -30,6 +30,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -90,7 +93,11 @@ fun ApprovalCard(action: PendingAction, state: ApprovalCardState, onRespond: (Pe
                     status(state, lapsed),
                     style = MaterialTheme.typography.labelMedium,
                     color = if (state is ApprovalCardState.Failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f, fill = false).testTag("message-approval-status"),
+                    modifier = Modifier.weight(1f, fill = false)
+                        .semantics {
+                            liveRegion = if (state is ApprovalCardState.Failed) LiveRegionMode.Assertive else LiveRegionMode.Polite
+                        }
+                        .testTag("message-approval-status"),
                 )
                 if (state is ApprovalCardState.Submitting) CircularProgressIndicator(modifier = Modifier.size(Spacing.m))
             }

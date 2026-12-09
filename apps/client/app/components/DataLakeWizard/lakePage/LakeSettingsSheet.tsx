@@ -60,6 +60,8 @@ export default function LakeSettingsSheet({
     lakeId,
     canManage,
     lakeIsDraft: lake?.status === 'draft',
+    lakeName: lake?.name,
+    lakeDescription: lake?.description,
     research,
     onReviewProposals: onReviewProposals ? () => form.requestClose(onReviewProposals) : undefined,
   });

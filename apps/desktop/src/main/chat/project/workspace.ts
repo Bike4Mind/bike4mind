@@ -880,7 +880,7 @@ export async function resolveWorkspace(
   request: WorkspaceRequest
 ): Promise<WorkspaceResolution> {
   const { timer } = request;
-  const registered = await listWorktrees(projectDirectory);
+  let registered = await listWorktrees(projectDirectory);
   timer?.lap('worktreeList');
   const base = (request.base ?? '').trim();
 
@@ -903,7 +903,15 @@ export async function resolveWorkspace(
   // Keyed on the session's OWN branch, so this hits only for a worktree this session already
   // has - never for the user's checkout of the base.
   const existingForBranch = registered.find(entry => entry.branch === branch);
-  if (existingForBranch) return { workingDirectory: existingForBranch.path, branch, outcome: 'reused' };
+  if (existingForBranch) {
+    if (await directoryExists(existingForBranch.path)) {
+      return { workingDirectory: existingForBranch.path, branch, outcome: 'reused' };
+    }
+    // Its folder was deleted without `git worktree remove`. The stale registration still holds
+    // the branch, so `worktree add` below would refuse it until pruned.
+    await git(projectDirectory, ['worktree', 'prune']);
+    registered = await listWorktrees(projectDirectory);
+  }
 
   const container = await containerDirectory(projectDirectory);
   const path = join(appWorktreeRoot(container), worktreeFolderName(branch));

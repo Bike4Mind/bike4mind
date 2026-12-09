@@ -65,6 +65,33 @@ describe('TopicConfigStep', () => {
     expect(screen.queryByTestId('topic-draft-schedule-notice')).toBeNull();
   });
 
+  it('lists the sub-daily schedules and disables the ones under 6 hours for web search', () => {
+    renderStep();
+    fireEvent.click(screen.getByTestId('topic-cadence-select'));
+    expect(screen.getByTestId('topic-cadence-option-hourly').getAttribute('aria-disabled')).toBe('true');
+    expect(screen.getByTestId('topic-cadence-option-every_4_hours').getAttribute('aria-disabled')).toBe('true');
+    expect(screen.getByTestId('topic-cadence-option-every_6_hours').getAttribute('aria-disabled')).not.toBe('true');
+    expect(screen.getByTestId('topic-cadence-option-every_8_hours').textContent).toBe('Every 8 hours');
+  });
+
+  it('enables the sub-6-hour schedules when the topic source is a feed', () => {
+    act(() => useDataLakeWizardStore.getState().setTopic({ source: 'feed' }));
+    renderStep();
+    fireEvent.click(screen.getByTestId('topic-cadence-select'));
+    expect(screen.getByTestId('topic-cadence-option-hourly').getAttribute('aria-disabled')).not.toBe('true');
+    expect(screen.getByTestId('topic-cadence-option-every_4_hours').getAttribute('aria-disabled')).not.toBe('true');
+  });
+
+  it('lets the floor note receive hover and keeps the schedule when a disabled label is clicked', () => {
+    renderStep();
+    const before = screen.getByTestId('topic-cadence-select').textContent;
+    fireEvent.click(screen.getByTestId('topic-cadence-select'));
+    const label = screen.getByTestId('topic-cadence-option-hourly').querySelector('span') as HTMLElement;
+    expect(getComputedStyle(label).pointerEvents).toBe('auto');
+    fireEvent.click(label);
+    expect(screen.getByTestId('topic-cadence-select').textContent).toBe(before);
+  });
+
   it('keeps the tag prefix under More options', () => {
     renderStep();
     expect(screen.queryByTestId('config-tag-prefix-input')).toBeNull();

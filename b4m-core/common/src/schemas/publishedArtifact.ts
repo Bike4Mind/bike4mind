@@ -56,6 +56,24 @@ export const SCOPE_POLICY: Record<
   },
 };
 
+export const AgentUpdatePermissionSchema = z.object({
+  visibility: VisibilitySchema,
+  grantedBy: z.string(),
+  grantedAt: z.date(),
+});
+export type AgentUpdatePermission = z.infer<typeof AgentUpdatePermissionSchema>;
+
+/**
+ * True while the page sits at the visibility its standing agent permission was granted at. Not a lapse: the
+ * grant is honored again if the page returns to that visibility.
+ */
+export function isAgentUpdatePermissionLive(page: {
+  visibility?: string | null;
+  agentUpdatePermission?: { visibility: string } | null;
+}): boolean {
+  return !!page.agentUpdatePermission && page.agentUpdatePermission.visibility === page.visibility;
+}
+
 // ─── Source provenance (B4M-specific) ─────────────────────────────────────────
 
 export const PublishSourceKindSchema = z.enum(['bundle', 'reply', 'fabfile']);
@@ -200,9 +218,11 @@ export type PublishQuotaScope = keyof typeof PUBLISH_QUOTAS;
 /**
  * Per-user daily publish allowance: how many publish actions one user may take in any rolling
  * `windowMs`, counted across the publish write routes (upload-url, reply, fabfile, revise,
- * restore). finalize is not counted, since every draft it promotes came from a counted upload-url.
- * An action that fails or is refused after it was counted, before anything is published, is
- * handed back, except that a revise attempt that reaches the model keeps its count. Accounts younger than `newAccount.maxAgeMs` (by the user's `createdAt`) get the lower
+ * restore, an artifact PATCH that widens exposure, a share-link mint including rotate and
+ * additional). finalize is not counted, since every draft it promotes came from a counted
+ * upload-url. An action that fails or is refused after it was counted, before anything is
+ * published, is handed back, except that a revise attempt that reaches the model keeps its count.
+ * Accounts younger than `newAccount.maxAgeMs` (by the user's `createdAt`) get the lower
  * `newAccount.maxActions`. API-key callers count toward the key owner's allowance. Admins are
  * exempt. Enforced by apps/client/server/services/publish/publishRateLimit.ts.
  */
@@ -515,6 +535,14 @@ export const PublishedArtifactSchema = z.object({
    *  Independent of social unfurling - OG/Twitter cards still render either way, so a
    *  non-discoverable link previews correctly in chat without entering a search index. */
   discoverable: z.boolean().prefault(false),
+
+  /** The owner's standing permission for their own API keys to republish, restore and comment on this page
+   *  without a browser confirmation. Honored only while the page is at the visibility it was granted at
+   *  (see isAgentUpdatePermissionLive): a visibility change pauses it with no write, and returning to that
+   *  visibility resumes it. A grant made below public is cleared by the page's first live share link, at
+   *  whatever visibility the page then has (shareLinks.ts). Only the owner grants; any manager may revoke.
+   *  Set only through the session-only `/api/v1/published-pages/{public_id}/agent-permission` route. */
+  agentUpdatePermission: AgentUpdatePermissionSchema.nullish(),
 
   /** Exact external origins permitted to embed this artifact (frame-ancestors
    *  grants). Publication-level; empty/absent means app host only. Uses the same
