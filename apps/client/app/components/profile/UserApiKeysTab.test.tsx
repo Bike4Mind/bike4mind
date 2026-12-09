@@ -897,6 +897,9 @@ describe('UserApiKeysTab - MCP access level', () => {
   it('leaves the credit-spending datalake:query off an MCP key until it is ticked', () => {
     openModal();
     fireEvent.click(mcpChip());
+    expect(screen.getByTestId('api-key-mcp-summary').textContent).toContain(
+      'Searching notebooks with a query spends credits.'
+    );
     expect(submit().scopes).not.toContain(ApiKeyScope.DATALAKE_QUERY);
     fireEvent.click(screen.getByTestId('api-key-created-continue-btn'));
     h.createMutate.mockClear();

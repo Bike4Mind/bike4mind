@@ -495,6 +495,8 @@ function NewKeyModal({ open, onClose, onSuccess }: NewKeyModalProps) {
               <Typography level="body-sm" sx={{ color: 'text.secondary', mt: 0.5 }}>
                 Holds {formData.scopes.filter(scope => !MCP_OPT_IN_SCOPES.includes(scope)).join(', ')}. Works only on
                 endpoints that name one of its permissions, and expires.
+                {formData.scopes.includes(ApiKeyScope.READ_NOTEBOOKS) &&
+                  ' Searching notebooks with a query spends credits.'}
               </Typography>
               {functionsOffered &&
                 FUNCTIONS_SCOPES.map(scope => (
