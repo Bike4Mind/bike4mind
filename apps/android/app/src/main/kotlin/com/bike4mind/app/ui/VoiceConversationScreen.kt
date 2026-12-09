@@ -57,6 +57,7 @@ import com.bike4mind.kit.voice.VoicePhrases
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -76,6 +77,8 @@ class VoiceConversationViewModel(
 ) : ViewModel() {
     private val device = DeviceSpeechSpeaker(context)
     private val conversation = MutableStateFlow<VoiceConversation?>(null)
+    private var startJob: Job? = null
+    private var closed = false
 
     /** The session this conversation created, when it started from a new chat. */
     var startedSessionId: String? = null
@@ -87,12 +90,21 @@ class VoiceConversationViewModel(
 
     /** Starts, or after a failure starts again; the screen has the microphone permission by now. */
     fun start() {
-        viewModelScope.launch {
+        if (closed || startJob?.isActive == true) return
+        startJob = viewModelScope.launch {
             val current = conversation.value ?: graph.voiceConversation(sessionId, device, phrases, viewModelScope) {
                 startedSessionId = it
-            }.also { conversation.value = it }
+            }
+            // Building the conversation suspends; End may have come in meanwhile.
+            if (closed) return@launch
+            conversation.value = current
             current.start()
         }
+    }
+
+    /** Starts the first time only, so a rotation does not restart a conversation that failed or is running. */
+    fun open() {
+        if (conversation.value == null) start()
     }
 
     fun setMuted(muted: Boolean) {
@@ -108,7 +120,12 @@ class VoiceConversationViewModel(
     }
 
     fun end() {
-        viewModelScope.launch { conversation.value?.stop() }
+        closed = true
+        startJob?.cancel()
+        viewModelScope.launch {
+            conversation.value?.stop()
+            device.shutdown()
+        }
     }
 
     override fun onCleared() {
@@ -138,7 +155,7 @@ fun VoiceConversationRoute(graph: AppGraph, sessionId: String?, key: String, onC
     val context = LocalContext.current
     val model = viewModel(key = key) { VoiceConversationViewModel(graph, sessionId, voicePhrases(context), context.applicationContext) }
     val state by model.state.collectAsStateWithLifecycle()
-    LaunchedEffect(model) { model.start() }
+    LaunchedEffect(model) { model.open() }
     val close by rememberUpdatedState {
         model.end()
         onClose(model.startedSessionId)
