@@ -198,6 +198,45 @@ describe('signing consent a grant may clear', () => {
     expect(cleared).toBe(false);
   });
 
+  it('a grant does not clear another git call in the same part, run by a second find -exec', async () => {
+    git(['config', 'commit.gpgsign', 'false']);
+    git(['remote', 'add', 'origin', 'foo::https://example.com/repo']);
+    try {
+      const prompt = await approval(
+        'find . -maxdepth 0 -exec git pull origin main \\; -exec git commit -S --allow-empty -m test \\;'
+      );
+      expect(prompt.reasonCodes).toContain('git-signing');
+      const cleared =
+        prompt.signingConsent !== undefined && !prompt.signingConsent.stopCodes.auto.includes('git-unlisted');
+      expect(cleared).toBe(false);
+    } finally {
+      git(['remote', 'remove', 'origin']);
+      git(['config', 'commit.gpgsign', 'true']);
+    }
+  });
+
+  it('a second find -exec that signs past the grant keeps the call allowOnce', async () => {
+    const prompt = await approval(
+      'find . -maxdepth 0 -exec git commit --allow-empty -m a \\; -exec git --git-dir=/tmp/elsewhere/.git commit -S --allow-empty -m b \\;'
+    );
+    expect(prompt.reasonCodes).toContain('git-signing');
+    expect(prompt.signingConsent).toBeUndefined();
+    expect(prompt.allowOnce).toBe(true);
+  });
+
+  it('a loop that signs in two repositories is not granted for the first one alone', async () => {
+    const other = realpathSync(mkdtempSync(join(tmpdir(), 'b4m-signing-loop-')));
+    try {
+      execFileSync('git', ['-C', other, 'init', '-q']);
+      execFileSync('git', ['-C', other, 'config', 'commit.gpgsign', 'true']);
+      const prompt = await approval(`for d in . ${other}; do git -C "$d" commit --allow-empty -m test; done`);
+      expect(prompt.reasonCodes).toContain('git-signing');
+      expect(prompt.signingConsent?.folders ?? []).not.toEqual([root]);
+    } finally {
+      rmSync(other, { recursive: true, force: true });
+    }
+  });
+
   it('names the repository a -C call signs in, apart from the chat folder', async () => {
     const other = realpathSync(mkdtempSync(join(tmpdir(), 'b4m-signing-other-')));
     try {
