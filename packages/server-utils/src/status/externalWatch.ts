@@ -1,7 +1,9 @@
 import { PublicExternalSchema, STATUS_SCHEMA_VERSION, type PublicExternal } from '@bike4mind/common/status';
 import { SNAPSHOT_KEY_PREFIX } from './publish/s3Publisher';
+import { errorName, isMissing, lazyS3Client, type S3Like } from './s3Client';
 
 // Read back by the tick (environment.ts) and the public page (merge.ts); both treat it as stale after 180 s.
+// On the public page a fresh 'down' widens externallyMonitored rows to major_outage once the snapshot goes stale.
 export const EXTERNAL_KEY = `${SNAPSHOT_KEY_PREFIX}external.json`;
 export const EXTERNAL_HEALTH_PATH = '/api/health';
 // Worst case two attempts plus the delay is 18 s, leaving room for cold start and two S3 calls in the Lambda's
@@ -88,13 +90,6 @@ export async function runExternalWatch(options: ExternalWatchOptions): Promise<P
   return file;
 }
 
-interface S3Like {
-  send(command: unknown): Promise<unknown>;
-}
-
-const errorName = (error: unknown) => (error as { name?: string } | null)?.name;
-const isMissing = (error: unknown) => errorName(error) === 'NoSuchKey' || errorName(error) === 'NotFound';
-
 /**
  * Reads and writes only EXTERNAL_KEY; the watcher's IAM grant is scoped to that one key. Its s3:ListBucket is
  * conditioned on s3:prefix, which a GetObject does not carry, so S3 still answers a missing file with 403: a 403 is
@@ -105,13 +100,7 @@ export function createS3ExternalStore(
   options: { bucket: string; region: string; unlisted?: boolean },
   client?: S3Like
 ): ExternalWatchStore {
-  let clientPromise: Promise<S3Like> | undefined;
-  const s3 = () => {
-    clientPromise ??= client
-      ? Promise.resolve(client)
-      : import('@bike4mind/fab-pipeline').then(({ createS3Client }) => createS3Client({ region: options.region }));
-    return clientPromise;
-  };
+  const s3 = lazyS3Client(options.region, client);
 
   return {
     async read() {

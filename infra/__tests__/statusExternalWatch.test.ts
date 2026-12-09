@@ -15,7 +15,8 @@ const sst = vi.hoisted(() => ({
   provider: vi.fn(function (this: { region: string }, _name: string, args: { region: string }) {
     this.region = args.region;
   }),
-  regionCheck: [] as ((region: string) => void)[],
+  regionCheck: [] as ((region: string) => string)[],
+  checkedRegion: { output: 'checked-watch-region' },
 }));
 
 vi.mock('../constants', () => ({ DEFAULT_LAMBDA_ENVIRONMENT: { SEED_STAGE_NAME: 'production' } }));
@@ -40,7 +41,14 @@ async function load(stage: string, env: Record<string, string | undefined>) {
   vi.stubGlobal('aws', {
     Provider: sst.provider,
     getPartitionOutput: () => ({ partition: 'aws' }),
-    getRegionOutput: () => ({ name: { apply: (fn: (region: string) => void) => sst.regionCheck.push(fn) } }),
+    getRegionOutput: () => ({
+      name: {
+        apply: (fn: (region: string) => string) => {
+          sst.regionCheck.push(fn);
+          return sst.checkedRegion;
+        },
+      },
+    }),
   });
   vi.stubGlobal('$interpolate', (strings: TemplateStringsArray, ...values: unknown[]) =>
     String.raw({ raw: strings }, ...values)
@@ -89,7 +97,8 @@ describe('status external watch infra', () => {
 
   it('puts the cron, its function and its DLQ on a provider in the watch region', async () => {
     await load('production', { ...SITE_ENV, STATUS_PAGE_ENABLED: 'true' });
-    expect(sst.provider).toHaveBeenCalledWith('statusExternalWatch', { region: 'us-west-2' });
+    expect(sst.provider).toHaveBeenCalledWith('statusExternalWatch', { region: sst.checkedRegion });
+    expect(sst.regionCheck[0]('us-east-2')).toBe('us-west-2');
     const provider = sst.provider.mock.instances[0];
     expect(sst.cron.mock.calls[0][0]).toBe('statusExternalWatch');
     expect(sst.cron.mock.calls[0][2]).toEqual({ provider });
@@ -142,6 +151,8 @@ describe('status external watch infra', () => {
     expect(sst.regionCheck).toHaveLength(1);
     expect(() => sst.regionCheck[0]('us-west-2')).toThrow('must differ from the app region (us-west-2)');
     expect(() => sst.regionCheck[0]('us-east-2')).not.toThrow();
+    // The provider takes the checked Output, so a throw there fails the resources built on it.
+    expect(sst.provider).toHaveBeenCalledWith('statusExternalWatch', { region: sst.checkedRegion });
   });
 
   it('keeps the handler free of the database, secrets and the internal app address', () => {

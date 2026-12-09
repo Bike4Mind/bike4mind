@@ -13,11 +13,17 @@ export function assertExternalWatchRegion(watchRegion: string, appRegion: string
  * Off-app reachability check for the status page: no VPC, database or secrets, in its own region.
  * Its DLQ lives in that region too, so it is not in infra/dlqAlarms.ts (alarm actions need a
  * same-region topic); statusPageExternalCheckStale in infra/statusPageAlarms.ts covers failing runs instead: the
- * tick reports a stale age whenever the file is old, missing or unreadable.
+ * tick reports a stale age whenever the file is old, missing or unreadable. Only the function side has a DLQ: the
+ * rule-target DLQ helper (infra/eventBusDeadLetter.ts) makes app-region policies, and a cron event carries nothing
+ * to replay, so the stale alarm also covers an event EventBridge could not deliver.
  */
 function createStatusExternalWatch(bucket: string, snapshotRegion: string, watchRegion: string) {
-  const provider = new aws.Provider('statusExternalWatch', { region: watchRegion as aws.Region });
-  aws.getRegionOutput().name.apply(appRegion => assertExternalWatchRegion(watchRegion, appRegion));
+  // The provider consumes the checked region, so the assertion sits on the path to every resource below.
+  const checkedRegion = aws.getRegionOutput().name.apply(appRegion => {
+    assertExternalWatchRegion(watchRegion, appRegion);
+    return watchRegion as aws.Region;
+  });
+  const provider = new aws.Provider('statusExternalWatch', { region: checkedRegion });
 
   const queue = new sst.aws.Queue(
     'statusExternalWatchDLQ',

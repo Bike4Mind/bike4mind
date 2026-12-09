@@ -1,9 +1,6 @@
 import { BREAKGLASS_KEY, JOURNAL_PREFIX, SUMMARY_KEY } from './entryHash';
+import { errorName, isMissing, lazyS3Client, type S3Like } from '../s3Client';
 import type { BreakGlassSource } from './reconcile';
-
-interface S3Like {
-  send(command: unknown): Promise<unknown>;
-}
 
 export interface S3BreakGlassSourceOptions {
   snapshotBucket: string;
@@ -13,21 +10,13 @@ export interface S3BreakGlassSourceOptions {
   accountId?: string;
 }
 
-const errorName = (error: unknown) => (error as { name?: string } | null)?.name;
-const isMissing = (error: unknown) => errorName(error) === 'NoSuchKey' || errorName(error) === 'NotFound';
 // The tick holds no s3:ListBucket on the public snapshot bucket, so S3 answers a missing key there with
 // 403. Reading it as absent is safe: an unread breakglass.json still shows on the page, unreconciled.
 const isMissingUnlisted = (error: unknown) => isMissing(error) || errorName(error) === 'AccessDenied';
 
 /** Reads breakglass.json from the public snapshot bucket and the journal from the private one; lists the journal once. */
 export function createS3BreakGlassSource(options: S3BreakGlassSourceOptions, client?: S3Like): BreakGlassSource {
-  let clientPromise: Promise<S3Like> | undefined;
-  const s3 = () => {
-    clientPromise ??= client
-      ? Promise.resolve(client)
-      : import('@bike4mind/fab-pipeline').then(({ createS3Client }) => createS3Client({ region: options.region }));
-    return clientPromise;
-  };
+  const s3 = lazyS3Client(options.region, client);
 
   const getText = async (bucket: string, key: string, missing = isMissing): Promise<string | null> => {
     const { GetObjectCommand } = await import('@aws-sdk/client-s3');
