@@ -36,7 +36,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 
 ## Summary
 
-1419 routes: 185 contracted, 11 aliases of another route, 430 with no static caller in `apps/client/app`.
+1436 routes: 185 contracted, 11 aliases of another route, 433 with no static caller in `apps/client/app`.
 
 | Area | Routes | Contracted | jwt+key | jwt | optional | handler | No static caller |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -98,6 +98,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | keep | 1 | 0 | 0 | 1 | 0 | 0 | 1 |
 | lattice | 7 | 0 | 7 | 0 | 0 | 0 | 0 |
 | logout | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
+| loops | 17 | 0 | 0 | 17 | 0 | 0 | 5 |
 | mcp | 8 | 0 | 7 | 1 | 0 | 1 | 3 |
 | mcp-connections | 8 | 0 | 0 | 7 | 0 | 1 | 5 |
 | mcp-servers | 18 | 0 | 13 | 3 | 0 | 2 | 6 |
@@ -159,7 +160,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | webhooks | 12 | 0 | 6 | 1 | 0 | 5 | 5 |
 | websocket | 1 | 0 | 0 | 1 | 0 | 0 | 0 |
 | well-known | 2 | 0 | 0 | 0 | 0 | 2 | 2 |
-| work-items | 4 | 0 | 4 | 0 | 0 | 0 | 4 |
+| work-items | 4 | 0 | 4 | 0 | 0 | 0 | 2 |
 
 ## Routes
 
@@ -625,7 +626,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/api/agent-executions` | GET | jwt+key | - | - | no | - | 1: `hooks/data/agentExecutions.ts` |
-| `/api/agent-executions/[id]` | GET | jwt+key | `admin:*`, `ai:chat`, `ai:generate` | - | no | - | 2: `hooks/data/agentExecutions.ts`, `hooks/useAgentExecution.ts` |
+| `/api/agent-executions/[id]` | GET | jwt+key | `admin:*`, `ai:chat`, `ai:generate` | - | no | - | 3: `hooks/data/agentExecutions.ts`, `hooks/data/loops.ts`, `hooks/useAgentExecution.ts` |
 
 ### agent-quest
 
@@ -1221,6 +1222,28 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/api/logout` | GET | jwt+key | - | - | no | - | 1: `hooks/data/user.ts` |
+
+### loops
+
+| Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `/api/loops` | GET, POST | jwt | - | - | no | - | 1: `hooks/data/loops.ts` |
+| `/api/loops/[id]` | GET, PATCH, DELETE | jwt | - | - | no | - | 1: `hooks/data/loops.ts` |
+| `/api/loops/[id]/coach` | GET, POST | jwt | - | - | no | - | 1: `hooks/data/loops.ts` |
+| `/api/loops/[id]/events` | GET | jwt | - | - | no | - | 1: `hooks/data/loops.ts` |
+| `/api/loops/[id]/events/[eventId]/override` | POST | jwt | - | - | no | - | 1: `hooks/data/loops.ts` |
+| `/api/loops/[id]/events/[eventId]/resolve` | POST | jwt | - | - | no | - | 1: `hooks/data/loops.ts` |
+| `/api/loops/[id]/run` | POST | jwt | - | - | no | - | 1: `hooks/data/loops.ts` |
+| `/api/loops/[id]/stats` | GET | jwt | - | - | no | - | 1: `hooks/data/loops.ts` |
+| `/api/loops/[id]/tickets` | GET | jwt | - | - | no | - | 1: `hooks/data/loops.ts` |
+| `/api/loops/[id]/tickets/[ticketId]/rating` | PUT | jwt | - | - | no | - | 1: `hooks/data/loops.ts` |
+| `/api/loops/budget` | GET, PUT | jwt | - | - | no | - | 1: `hooks/data/loops.ts` |
+| `/api/loops/mirror` | GET | jwt | - | - | no | - | 1: `hooks/data/loops.ts` |
+| `/api/loops/mirror/[localLoopId]` | PUT, DELETE | jwt | - | - | no | - | 0 |
+| `/api/loops/runner/claim` | POST | jwt | - | - | no | - | 0 |
+| `/api/loops/runner/presence` | POST | jwt | - | - | no | - | 0 |
+| `/api/loops/runner/runs/[runId]/[action]` | POST | jwt | - | - | no | - | 0 |
+| `/api/loops/runner/tickets` | GET | jwt | - | - | no | - | 0 |
 
 ### mcp
 
@@ -2177,8 +2200,8 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `/api/work-items` | GET, POST | jwt+key | - | - | no | - | 0 |
-| `/api/work-items/[id]` | GET, PATCH, DELETE | jwt+key | - | - | no | - | 0 |
+| `/api/work-items` | GET, POST | jwt+key | - | - | no | - | 1: `hooks/data/loops.ts` |
+| `/api/work-items/[id]` | GET, PATCH, DELETE | jwt+key | - | - | no | - | 1: `hooks/data/loops.ts` |
 | `/api/work-items/graph` | GET | jwt+key | - | - | no | - | 0 |
 | `/api/work-items/ready` | GET | jwt+key | - | - | no | - | 0 |
 
