@@ -40,6 +40,7 @@ import type { MediaApiClient } from '../media/MediaApiClient';
 import type { MediaStore } from '../media/MediaStore';
 import type { VideoJobScheduler } from '../media/VideoJobScheduler';
 import type { ApprovalReasonCode } from '../permissions/approvalReasons';
+import type { Effect } from '../permissions/decide';
 import type { BackgroundProcessRegistry } from './BackgroundProcessRegistry';
 import type { ForegroundCommandRegistry } from './ForegroundCommandRegistry';
 import type { WebSearchTurn } from './webSearchLimits';
@@ -783,6 +784,8 @@ export interface SpawnSuggestionHost {
 export interface ApprovalPrompt {
   /** Shown to the user verbatim. */
   detail: string;
+  /** Effects that hold for the call as a whole, not for one sub-command. */
+  effects?: readonly Effect[];
   /** The shell scan verified a local read confined to skill folders in the session's catalog. */
   catalogSkillRead?: true;
   /**
@@ -898,6 +901,8 @@ export interface ApprovalPart {
    * "Allow in this chat". `codes` are the reasons to stop auto it carries, empty for a part that only writes locally.
    */
   needsRule?: { codes: readonly ApprovalReasonCode[] };
+  /** What this sub-command does beyond a plain read or write; see permissions/decide.ts. */
+  effects?: readonly Effect[];
 }
 
 /** What makes a part ask: an "Allow in this chat" covers it only when given over every one of these. */

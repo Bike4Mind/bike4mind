@@ -472,7 +472,7 @@ async function handleAbort(
   // cascading, background children would keep burning credits unattended after the
   // parent is aborted (Phase 3 will add per-child abort UI; until then, cascade
   // protects against orphan cost). Both `running` executors (poll the flag) and
-  // `awaiting_permission/paused/awaiting_subagent` (mark aborted directly) are
+  // `awaiting_permission/paused/awaiting_subagent` (mark aborted if still in that status) are
   // covered by mirroring the parent's status check.
   const backgroundChildren = await agentExecutionRepository.findBackgroundChildrenOf(cmd.executionId).catch(() => []);
   for (const child of backgroundChildren) {
@@ -483,7 +483,8 @@ async function handleAbort(
       });
     });
     if (child.status === 'awaiting_permission' || child.status === 'paused' || child.status === 'awaiting_subagent') {
-      await agentExecutionRepository.markAborted(child.id).catch(() => {});
+      // Conditional on the status read above so a child claimed since then is left to its executor.
+      await agentExecutionRepository.markAbortedIfStatus(child.id, [child.status]).catch(() => false);
     }
   }
 

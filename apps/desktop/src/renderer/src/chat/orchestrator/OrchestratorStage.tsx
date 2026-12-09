@@ -410,6 +410,7 @@ export function OrchestratorStage({
   const sceneInfo = useSceneStageInfo(view);
   const stageCopy = useSceneStageCopy(view);
   const parentScene = !split && sceneInfo?.host === true;
+  const hostTogglesConversation = parentScene && !focused && renderView !== undefined && onParentToggle !== undefined;
   const bannerInScene = parentScene && renderView !== undefined && agents.length > 0 && !focused;
   const banner = finale.shown && report && (
     <FinaleBanner
@@ -733,7 +734,7 @@ export function OrchestratorStage({
                 <ExpandIcon expanded={false} />
               </IconButton>
             ))}
-          {!filling && dockControl}
+          {!filling && !hostTogglesConversation && dockControl}
         </Box>
       )}
       {!settled && !presenting && !inSceneDecisions && (

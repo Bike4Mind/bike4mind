@@ -215,9 +215,10 @@ const FUNCTIONS_SCOPE_OPTION = findApiKeyScopeOption(ApiKeyScope.FUNCTIONS_INVOK
 const FUNCTIONS_SCOPES: readonly ApiKeyScopeValue[] =
   CONFINED_API_KEY_SCOPE_FAMILIES.find(family => family.includes(ApiKeyScope.FUNCTIONS_INVOKE)) ?? [];
 
-// An MCP key is a confined access level too: the ordinary MCP scopes, with the functions and AI scopes opt-in.
+// An MCP key is confined too: functions, lake search and AI scopes are opt-in.
+const MCP_OPT_IN_SCOPES: readonly ApiKeyScopeValue[] = [...FUNCTIONS_SCOPES, ApiKeyScope.DATALAKE_QUERY];
 const MCP_SCOPES: readonly ApiKeyScopeValue[] = MCP_API_KEY_SCOPES.filter(
-  scope => !FUNCTIONS_SCOPES.includes(scope) && !MCP_OPT_IN_API_KEY_SCOPES.includes(scope)
+  scope => !MCP_OPT_IN_SCOPES.includes(scope) && !MCP_OPT_IN_API_KEY_SCOPES.includes(scope)
 );
 const MCP_OPT_IN_LABELS: Record<string, string> = {
   [ApiKeyScope.AI_CHAT]: 'Also use AI chat (chat turns in your notebooks; uses credits)',
@@ -498,8 +499,10 @@ function NewKeyModal({ open, onClose, onSuccess }: NewKeyModalProps) {
             <Sheet variant="outlined" sx={{ borderRadius: 'md', px: 1.5, py: 1.25 }} data-testid="api-key-mcp-summary">
               <Typography level="title-sm">MCP</Typography>
               <Typography level="body-sm" sx={{ color: 'text.secondary', mt: 0.5 }}>
-                Holds {formData.scopes.filter(scope => !FUNCTIONS_SCOPES.includes(scope)).join(', ')}. Works only on
+                Holds {formData.scopes.filter(scope => !MCP_OPT_IN_SCOPES.includes(scope)).join(', ')}. Works only on
                 endpoints that name one of its permissions, and expires.
+                {formData.scopes.includes(ApiKeyScope.READ_NOTEBOOKS) &&
+                  ' Searching notebooks with a query spends credits.'}
               </Typography>
               {MCP_OPT_IN_API_KEY_SCOPES.filter(scope => scopeModel.scopeValues.includes(scope)).map(scope => (
                 <Checkbox
@@ -526,6 +529,16 @@ function NewKeyModal({ open, onClose, onSuccess }: NewKeyModalProps) {
                     data-testid={`api-key-mcp-${scope.replace(':', '-')}-checkbox`}
                   />
                 ))}
+              {scopeModel.scopeValues.includes(ApiKeyScope.DATALAKE_QUERY) && (
+                <Checkbox
+                  size="sm"
+                  sx={{ mt: 1, display: 'flex' }}
+                  label="Also search your data lakes (spends credits)"
+                  checked={formData.scopes.includes(ApiKeyScope.DATALAKE_QUERY)}
+                  onChange={() => toggleScope(ApiKeyScope.DATALAKE_QUERY)}
+                  data-testid="api-key-mcp-datalake-query-checkbox"
+                />
+              )}
               <FormControl sx={{ mt: 1.5 }}>
                 <FormLabel>Exposure ceiling</FormLabel>
                 <Select

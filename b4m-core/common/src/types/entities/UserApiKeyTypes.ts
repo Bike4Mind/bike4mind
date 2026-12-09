@@ -319,6 +319,8 @@ export const MCP_API_KEY_SCOPES: readonly ApiKeyScope[] = [
   ApiKeyScope.ME_READ,
   ApiKeyScope.READ_NOTEBOOKS,
   ApiKeyScope.READ_FILES,
+  ApiKeyScope.DATALAKE_READ,
+  ApiKeyScope.DATALAKE_QUERY,
   ApiKeyScope.ARTIFACTS_PUBLISH,
   ApiKeyScope.FUNCTIONS_INVOKE,
   ApiKeyScope.FUNCTIONS_AUTHOR,
