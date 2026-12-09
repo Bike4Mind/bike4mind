@@ -15,7 +15,7 @@ import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { launchCommand } from './commandLaunch';
 import { RUN_ROOT_ENV, RUN_ROOT_PREFIX, redirectTmpdir, sandboxedHome } from '../../../../vitest.tempRoot';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   buildProfile,
   buildProtectedOnlyProfile,
@@ -668,4 +668,35 @@ describe.skipIf(!sandboxAvailable())('launchCommand with the protected-locations
     },
     300_000
   );
+});
+
+describe('a relocated Claude config folder', () => {
+  const folder = join(tmpdir(), 'b4m-relocated-claude');
+  const deny = (filter: string, target: string) => `(deny file-write* (${filter} "${target}"))`;
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it.each([
+    ['buildProfile', () => buildProfile([], [])],
+    ['buildProtectedOnlyProfile', () => buildProtectedOnlyProfile([])],
+  ])('%s denies writes to its settings, hooks and plugins', (_name, build) => {
+    vi.stubEnv('CLAUDE_CONFIG_DIR', folder);
+    const profile = build();
+    expect(profile).toContain(deny('prefix', join(folder, 'settings')));
+    expect(profile).toContain(deny('subpath', join(folder, 'hooks')));
+    expect(profile).toContain(deny('subpath', join(folder, 'plugins')));
+  });
+
+  it.each([
+    ['unset', undefined],
+    ['the default folder', join(sandboxedHome(), '.claude')],
+  ])('adds nothing when CLAUDE_CONFIG_DIR is %s', (_name, value) => {
+    vi.stubEnv('CLAUDE_CONFIG_DIR', join(sandboxedHome(), '.claude'));
+    const baseline = [buildProfile([], []), buildProtectedOnlyProfile([])];
+    vi.stubEnv('CLAUDE_CONFIG_DIR', value as string);
+    expect([buildProfile([], []), buildProtectedOnlyProfile([])]).toEqual(baseline);
+    expect(baseline.join('')).not.toContain('b4m-relocated-claude');
+  });
 });

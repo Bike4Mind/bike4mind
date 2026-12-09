@@ -2,6 +2,7 @@ import { accessSync, constants } from 'node:fs';
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir, platform, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { claudeConfigDirectory } from '../skills/claudeConfigDirectory';
 import { guardForm, guardFormWithin, withDriveSpellings, withRealPath } from './paths';
 
 const SANDBOX_EXEC = '/usr/bin/sandbox-exec';
@@ -123,6 +124,21 @@ const GUARD_WRITE_DENIED: ReadonlySet<string> = new Set([
 
 export function guardedSettingsPaths(): readonly Guard[] {
   return guards().filter(guard => GUARD_WRITE_DENIED.has(unexpand(guard.path)));
+}
+
+/** Write-deny rules for the settings, hooks and plugins of a Claude config folder moved off `~/.claude` (CLAUDE_CONFIG_DIR). */
+function relocatedClaudeConfigRules(): string[] {
+  const home = homedir();
+  const folder = claudeConfigDirectory(process.env, home);
+  if (folder === join(home, '.claude')) return [];
+  const targets = [
+    ['prefix', join(folder, 'settings')],
+    ['subpath', join(folder, 'hooks')],
+    ['subpath', join(folder, 'plugins')],
+  ] as const;
+  return targets.flatMap(([filter, target]) =>
+    withRealPath(target).map(path => `(deny file-write* (${filter} "${escapeProfilePath(path)}"))`)
+  );
 }
 
 /** The secret stores, home-expanded: what no tool may read, let alone write. */
@@ -330,6 +346,7 @@ export function buildProfile(
       lines.push(`(deny ${operations} (${filter} "${escapeProfilePath(path)}"))`);
     }
   }
+  lines.push(...relocatedClaudeConfigRules());
   for (const denied of alwaysDenied.flatMap(withRealPath)) {
     lines.push(`(deny file-read* file-write* (subpath "${escapeProfilePath(denied)}"))`);
   }
@@ -361,6 +378,7 @@ export function buildProtectedOnlyProfile(alwaysDenied: readonly string[]): stri
     for (const path of withRealPath(guard.path))
       lines.push(`(deny file-write* (${filter} "${escapeProfilePath(path)}"))`);
   }
+  lines.push(...relocatedClaudeConfigRules());
   for (const denied of alwaysDenied.flatMap(withRealPath)) {
     lines.push(`(deny file-write* (subpath "${escapeProfilePath(denied)}"))`);
   }
