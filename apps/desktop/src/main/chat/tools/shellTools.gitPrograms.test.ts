@@ -1512,7 +1512,8 @@ describe('shell approval of git programs, sourced files and fresh folders', () =
             String.raw`find . -maxdepth 0 -exec git am x.patch \; -exec git commit -S -m x \;`
           );
           expect(onceOnly(prompt)).toBe(true);
-          expect(prompt.detail).toContain('(git commit with -S)');
+          expect(prompt.detail).toContain('git commit with -S');
+          expect(prompt.detail).toContain('git am');
         });
 
         it('honors a later --no-gpg-sign over configured signing without confusing opaque consent with signing', async () => {
