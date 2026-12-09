@@ -59,22 +59,33 @@ const handler = baseApi()
     const pendingInviteCount = await countPendingOrganizationInvites(organization.id);
     validateSeatChange(organization, seats, { type: 'stripe' }, pendingInviteCount, teamPlan);
 
-    const subscriptions = await stripe.subscriptions.list({
-      customer: organization.stripeCustomerId,
-      limit: 1,
-      status: 'active',
-    });
+    // Change only the subscription the org's own row points at; the Stripe customer can hold others.
+    const stripeSubs = activeSubs.filter(s => resolveSubscriptionSource(s) === SubscriptionSource.Stripe);
+    if (stripeSubs.length === 0) throw new BadRequestError('No active subscription found');
+    if (stripeSubs.length > 1) {
+      throw new BadRequestError(
+        'This organization has more than one active subscription. Contact support to change seats.'
+      );
+    }
+    const [orgSub] = stripeSubs;
 
-    const subscription = subscriptions.data[0];
-    if (!subscription) throw new BadRequestError('No active subscription found');
+    const subscription = await stripe.subscriptions.retrieve(orgSub.subscriptionId);
+    if (subscription.status !== 'active') throw new BadRequestError('No active subscription found');
+    const customerId = typeof subscription.customer === 'string' ? subscription.customer : subscription.customer.id;
+    if (customerId !== organization.stripeCustomerId) {
+      throw new BadRequestError('Subscription does not belong to this organization');
+    }
 
-    const currentSeats = subscription.items.data[0].quantity || 0;
+    const seatItem = subscription.items.data.find(item => item.price.id === orgSub.priceId);
+    if (!seatItem) throw new BadRequestError('Subscription seat item not found');
 
-    // Get proration preview
+    const currentSeats = seatItem.quantity || 0;
+
+    // Applies the seat change (not a preview); the response reports the resulting proration.
     const preview = await stripe.subscriptions.update(subscription.id, {
       items: [
         {
-          id: subscription.items.data[0].id,
+          id: seatItem.id,
           quantity: seats,
         },
       ],

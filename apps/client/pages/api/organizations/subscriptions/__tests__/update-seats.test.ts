@@ -38,11 +38,13 @@ vi.mock('@bike4mind/server-utils/services/teamPlanSettings', () => ({
 }));
 
 const mockSubscriptionsList = vi.fn();
+const mockSubscriptionsRetrieve = vi.fn();
 const mockSubscriptionsUpdate = vi.fn();
 vi.mock('@bike4mind/server-utils/integrations/stripe/stripe', () => ({
   stripe: {
     subscriptions: {
       list: (...args: unknown[]) => mockSubscriptionsList(...args),
+      retrieve: (...args: unknown[]) => mockSubscriptionsRetrieve(...args),
       update: (...args: unknown[]) => mockSubscriptionsUpdate(...args),
     },
   },
@@ -82,20 +84,34 @@ const org = {
   stripeCustomerId: 'cus_org',
 };
 
-describe('POST /api/organizations/subscriptions/update-seats - manageBilling gate', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    mockOrgFindById.mockImplementation(async (id: string) => (id === ORG_ID ? org : null));
-    mockFindActiveSubscriptions.mockResolvedValue([{ id: 'sub_1' }]);
-    mockResolveSource.mockReturnValue('stripe');
-    mockSubscriptionsList.mockResolvedValue({
-      data: [{ id: 'sub_1', items: { data: [{ id: 'si_1', quantity: 3 }] } }],
-    });
-    mockSubscriptionsUpdate.mockResolvedValue({
-      currency: 'usd',
-      items: { data: [{ quantity: 5, current_period_end: 1_800_000_000, price: { unit_amount: 1000 } }] },
-    });
+const stripeRow = (subscriptionId: string, priceId = 'price_team') => ({
+  id: `row_${subscriptionId}`,
+  source: 'stripe',
+  subscriptionId,
+  priceId,
+});
+const stripeSub = (id: string, overrides: Record<string, unknown> = {}) => ({
+  id,
+  status: 'active',
+  customer: 'cus_org',
+  items: { data: [{ id: 'si_1', quantity: 3, price: { id: 'price_team' } }] },
+  ...overrides,
+});
+
+const resetMocks = () => {
+  vi.clearAllMocks();
+  mockOrgFindById.mockImplementation(async (id: string) => (id === ORG_ID ? org : null));
+  mockFindActiveSubscriptions.mockResolvedValue([stripeRow('sub_1')]);
+  mockResolveSource.mockImplementation((s: { source?: string }) => s.source ?? 'stripe');
+  mockSubscriptionsRetrieve.mockImplementation(async (id: string) => stripeSub(id));
+  mockSubscriptionsUpdate.mockResolvedValue({
+    currency: 'usd',
+    items: { data: [{ quantity: 5, current_period_end: 1_800_000_000, price: { unit_amount: 1000 } }] },
   });
+};
+
+describe('POST /api/organizations/subscriptions/update-seats - manageBilling gate', () => {
+  beforeEach(resetMocks);
 
   it.each([
     ['the owner', { id: OWNER, isAdmin: false }],
@@ -123,7 +139,7 @@ describe('POST /api/organizations/subscriptions/update-seats - manageBilling gat
 
     expect(error).toMatchObject({ statusCode: 404, message: 'Organization not found' });
     expect(error).toEqual(missing);
-    expect(mockSubscriptionsList).not.toHaveBeenCalled();
+    expect(mockSubscriptionsRetrieve).not.toHaveBeenCalled();
     expect(mockSubscriptionsUpdate).not.toHaveBeenCalled();
   });
 
@@ -133,6 +149,100 @@ describe('POST /api/organizations/subscriptions/update-seats - manageBilling gat
     const { error } = await run({ id: OWNER, isAdmin: false });
 
     expect(error).toMatchObject({ message: 'Contact support to enable billing for this organization.' });
+    expect(mockSubscriptionsUpdate).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST /api/organizations/subscriptions/update-seats - target subscription', () => {
+  const owner = { id: OWNER, isAdmin: false };
+  beforeEach(resetMocks);
+
+  it("changes the subscription the org's row points at, not the customer's first active one", async () => {
+    mockFindActiveSubscriptions.mockResolvedValue([stripeRow('sub_2')]);
+    mockSubscriptionsList.mockResolvedValue({ data: [stripeSub('sub_1'), stripeSub('sub_2')] });
+
+    const { error } = await run(owner);
+
+    expect(error).toBeUndefined();
+    expect(mockSubscriptionsRetrieve).toHaveBeenCalledWith('sub_2');
+    expect(mockSubscriptionsUpdate).toHaveBeenCalledTimes(1);
+    expect(mockSubscriptionsUpdate).toHaveBeenCalledWith('sub_2', expect.anything());
+  });
+
+  it('accepts an expanded customer object', async () => {
+    mockSubscriptionsRetrieve.mockResolvedValue(stripeSub('sub_1', { customer: { id: 'cus_org' } }));
+
+    const { error } = await run(owner);
+
+    expect(error).toBeUndefined();
+    expect(mockSubscriptionsUpdate).toHaveBeenCalledWith('sub_1', expect.anything());
+  });
+
+  it.each([
+    ['is not active in Stripe', { status: 'past_due' }, 'No active subscription found'],
+    [
+      'belongs to another Stripe customer',
+      { customer: 'cus_other' },
+      'Subscription does not belong to this organization',
+    ],
+  ])('refuses when the subscription %s', async (_why, overrides, message) => {
+    mockSubscriptionsRetrieve.mockResolvedValue(stripeSub('sub_1', overrides));
+
+    const { error } = await run(owner);
+
+    expect(error).toMatchObject({ statusCode: 400, message });
+    expect(mockSubscriptionsUpdate).not.toHaveBeenCalled();
+  });
+
+  it('refuses when the org has no Stripe subscription row', async () => {
+    mockFindActiveSubscriptions.mockResolvedValue([]);
+
+    const { error } = await run(owner);
+
+    expect(error).toMatchObject({ statusCode: 400, message: 'No active subscription found' });
+    expect(mockSubscriptionsRetrieve).not.toHaveBeenCalled();
+    expect(mockSubscriptionsUpdate).not.toHaveBeenCalled();
+  });
+
+  it('refuses to guess when the org has more than one Stripe subscription row', async () => {
+    mockFindActiveSubscriptions.mockResolvedValue([stripeRow('sub_1'), stripeRow('sub_2')]);
+
+    const { error } = await run(owner);
+
+    expect(error).toMatchObject({ statusCode: 400, message: expect.stringContaining('more than one') });
+    expect(mockSubscriptionsRetrieve).not.toHaveBeenCalled();
+    expect(mockSubscriptionsUpdate).not.toHaveBeenCalled();
+  });
+
+  it("updates the item whose price matches the row's price", async () => {
+    mockSubscriptionsRetrieve.mockResolvedValue(
+      stripeSub('sub_1', {
+        items: {
+          data: [
+            { id: 'si_addon', quantity: 1, price: { id: 'price_addon' } },
+            { id: 'si_seats', quantity: 3, price: { id: 'price_team' } },
+          ],
+        },
+      })
+    );
+
+    const { error } = await run(owner);
+
+    expect(error).toBeUndefined();
+    expect(mockSubscriptionsUpdate).toHaveBeenCalledWith(
+      'sub_1',
+      expect.objectContaining({ items: [{ id: 'si_seats', quantity: 5 }] })
+    );
+  });
+
+  it("refuses when no item matches the row's price", async () => {
+    mockSubscriptionsRetrieve.mockResolvedValue(
+      stripeSub('sub_1', { items: { data: [{ id: 'si_addon', quantity: 1, price: { id: 'price_addon' } }] } })
+    );
+
+    const { error } = await run(owner);
+
+    expect(error).toMatchObject({ statusCode: 400, message: 'Subscription seat item not found' });
     expect(mockSubscriptionsUpdate).not.toHaveBeenCalled();
   });
 });
