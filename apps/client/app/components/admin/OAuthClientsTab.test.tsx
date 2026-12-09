@@ -534,6 +534,14 @@ describe('OAuthClientsTab usage columns', () => {
     expect(screen.getByTestId(`oauth-client-active-users-${client.clientId}`)).toHaveTextContent('3 / 9');
   });
 
+  it('disables the sign-ups link for a delegate who cannot open the Users tab', async () => {
+    signInAs({ isAdmin: false, adminPermissions: ['identity:manage'] });
+    renderTab();
+    const link = await screen.findByTestId(`oauth-client-signups-link-${client.clientId}`);
+    expect(link).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByTestId(`oauth-client-signups-blocked-${client.clientId}`)).toContainElement(link);
+  });
+
   it('shows dashes while the stats load', async () => {
     api.fetchOAuthClientStats.mockReturnValue(new Promise(() => undefined));
     renderTab();

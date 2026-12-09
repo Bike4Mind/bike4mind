@@ -908,20 +908,28 @@ export default function OAuthClientsTab() {
         const counts = usage?.[client.clientId];
         if (usageFailed || !counts) return <UsageDash />;
         return (
-          <Link
-            component="button"
-            type="button"
-            level="body-sm"
-            onClick={() =>
-              navigate({
-                to: '/admin',
-                search: usersTabLinkSearch({ signupClient: client.clientId, signedUp: 'month' }),
-              })
-            }
-            data-testid={`oauth-client-signups-link-${client.clientId}`}
-          >
-            {`${counts.signups7d} / ${counts.signups30d}`}
-          </Link>
+          <AdminTabAction tab={AdminTab.Users} testId={`oauth-client-signups-blocked-${client.clientId}`}>
+            {disabled => (
+              <Link
+                component="button"
+                type="button"
+                level="body-sm"
+                disabled={disabled}
+                aria-disabled={disabled}
+                onClick={() => {
+                  // Joy's Link only styles itself disabled, so keyboard activation still fires the click.
+                  if (disabled) return;
+                  void navigate({
+                    to: '/admin',
+                    search: usersTabLinkSearch({ signupClient: client.clientId, signedUp: 'month' }),
+                  });
+                }}
+                data-testid={`oauth-client-signups-link-${client.clientId}`}
+              >
+                {`${counts.signups7d} / ${counts.signups30d}`}
+              </Link>
+            )}
+          </AdminTabAction>
         );
       },
     },
