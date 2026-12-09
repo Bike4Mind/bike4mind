@@ -189,9 +189,15 @@ async function purgeArtifacts(
       .limit(BATCH_SIZE)
       .toArray();
     if (batch.length === 0) return;
-    // Before the rows go: other users' installs hold copies of the content, found by artifact id. A
+    // Before the rows go: other users' installs hold copies of the content, found by artifact id. The
+    // batch is marked deleted first, so an install still in progress rolls itself back (install.ts). A
     // failure aborts the purge with this batch intact, so the retried deletion retires it again.
     await assertLease();
+    // update-validators-off: Native-driver mark that only sets deletedAt on rows about to be deleted.
+    await artifacts.updateMany(
+      { _id: { $in: batch.map(artifact => artifact._id) }, ...personalFilter(userId, personalOrganizationIds) },
+      { $set: { deletedAt: new Date() } }
+    );
     await retireInstallsOfDeletedArtifacts(batch.map(artifact => z.string().min(1).parse(artifact.id)));
     for (const artifact of batch) {
       await assertLease();

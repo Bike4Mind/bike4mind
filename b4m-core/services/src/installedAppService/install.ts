@@ -49,7 +49,8 @@ export async function findReadableArtifact(
  * the setting for the install's scope, the machine-tier rule, the one-live-install rule and the
  * per-user install limit, builds (or reuses) the owner's bundle, then records the consent. Throws
  * the contract's 403/404/409/400/422. An install that fails after storing its record deletes it, and
- * a bundle built for a failed install is released. The returned record pins the bundle it stored.
+ * a bundle built for a failed install is released, as is an install whose artifact was deleted or
+ * became unreadable before it finished. The returned record pins the bundle it stored.
  */
 export async function install(
   userId: string,
@@ -110,7 +111,12 @@ export async function install(
     };
     if ((await adapters.db.installedApps.insert(record)) === 'duplicate') throw new ConflictError(ALREADY_INSTALLED);
     inserted = record;
-    return await revalidatePin(record, bundle, source, buildInput, adapters);
+    const pinned = await revalidatePin(record, bundle, source, buildInput, adapters);
+    // Deletion marks the artifact before retiring its installs (retireArtifactInstalls), so a re-read
+    // that still finds it readable means retirement will see every write above; otherwise roll back.
+    if (!(await findReadableArtifact(userId, artifactId, adapters)))
+      throw new NotFoundError('Artifact version not found');
+    return pinned;
   } catch (error) {
     try {
       // Without its record a retry is a fresh install, not a 409 against an install that cannot launch.

@@ -124,6 +124,50 @@ describe('retireArtifactInstalls', () => {
     expect(h.installedAppBundles.bundles.size).toBe(1);
     expect(ownerKeys(BOB)).not.toHaveLength(0);
   });
+
+  describe('with an install in progress when the artifact is deleted', () => {
+    async function expectNoCopyLeft(userId: string) {
+      expect(await h.installedApps.findLiveByOwnerAndArtifact(userId, ART)).toBeNull();
+      expect(ownerKeys(userId)).toEqual([]);
+      expect([...h.installedAppBundles.bundles.keys()].some(key => key.includes(userId))).toBe(false);
+    }
+
+    it('leaves no copy when the delete completes before the install stores its pin', async () => {
+      const insert = h.adapters.db.installedApps.insert;
+      h.adapters.db.installedApps.insert = async record => {
+        await deleteAsAuthor();
+        return insert(record);
+      };
+
+      await expect(installAs(BOB)).rejects.toThrow(NotFoundError);
+      await expectNoCopyLeft(BOB);
+    });
+
+    it('leaves no copy when the delete completes while the install rebuilds a released bundle', async () => {
+      await installAs(CAROL);
+      const findBySource = h.adapters.db.installedAppBundles.findBySource;
+      let pinStored = false;
+      const insert = h.adapters.db.installedApps.insert;
+      h.adapters.db.installedApps.insert = async record => {
+        const result = await insert(record);
+        pinStored = true;
+        return result;
+      };
+      h.adapters.db.installedAppBundles.findBySource = async source => {
+        if (pinStored && source.ownerId === BOB) {
+          pinStored = false;
+          await deleteAsAuthor();
+          // A release claimed the install's bundle, so the install takes its rebuild path.
+          h.installedAppBundles.bundles.clear();
+        }
+        return findBySource(source);
+      };
+
+      await expect(installAs(BOB)).rejects.toThrow(NotFoundError);
+      await expectNoCopyLeft(BOB);
+      await expectNoCopyLeft(CAROL);
+    });
+  });
 });
 
 function bobSource() {

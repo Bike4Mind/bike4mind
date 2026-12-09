@@ -131,7 +131,9 @@ async function holdsContent(sessionId: string, userId: string): Promise<boolean>
 async function deleteSessionArtifacts(sessionId: string) {
   const artifactIds = (await Artifact.find({ sessionId }, { id: 1 }).lean()).map(row => row.id);
   if (artifactIds.length === 0) return;
-  // Throws before any row goes, so the session stays and the next run retries it.
+  // Marked deleted first, so an install still in progress rolls itself back (install.ts). Throws
+  // before any row goes, so the session stays and the next run retries it.
+  await Artifact.updateMany({ id: { $in: artifactIds } }, { $set: { deletedAt: new Date() } }, { runValidators: true });
   await retireInstallsOfDeletedArtifacts(artifactIds);
   await ArtifactContent.deleteMany({ artifactId: { $in: artifactIds } });
   await ArtifactVersion.deleteMany({ artifactId: { $in: artifactIds } });

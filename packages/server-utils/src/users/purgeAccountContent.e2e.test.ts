@@ -375,7 +375,7 @@ describe('permanent personal-content purge', () => {
     });
 
     await expect(purgeAccountContent(ownerId, { logger, assertLease })).rejects.toThrow(AggregateError);
-    expect(await collection('Artifact').countDocuments({ id: artifactId })).toBe(1);
+    expect(await collection('Artifact').findOne({ id: artifactId })).toMatchObject({ deletedAt: expect.any(Date) });
     expect((await installedAppRepository.findByAppId(appId))?.status).toMatchObject({
       state: 'revoked',
       reason: 'artifact_deleted',

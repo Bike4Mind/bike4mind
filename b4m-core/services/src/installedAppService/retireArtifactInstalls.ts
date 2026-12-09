@@ -14,14 +14,16 @@ export type RetireArtifactInstallsAdapters = InstalledAppBundleAdapters & {
 /**
  * Retires every owner's installs of artifacts that are being deleted: revokes the live ones
  * (`artifact_deleted`) and releases every stored bundle of the artifacts, so no copy of their content
- * outlives them in another user's storage. Call it before the artifact rows go away, from every path
- * that deletes artifacts (artifactService.delete, account erasure, temporary-session cleanup).
+ * outlives them in another user's storage. Call it from every path that deletes artifacts
+ * (artifactService.delete, account erasure, temporary-session cleanup), after the artifacts are marked
+ * deleted and before their rows go away. The mark is what lets it cover installs in progress: install
+ * re-reads the artifact after its last write and rolls back once it sees the mark, so an install that
+ * missed the mark wrote everything before it, where this walk finds it.
  *
  * Safe to re-run: the bundle records are the retry handle, since a release deletes a record only after
  * its files, and a re-run walks whatever records are left. Every source is attempted even when one
- * fails; the failures are then thrown together, so the caller can fail its own step and retry. An
- * install that slips in between (it read the artifact before the delete) is revoked on its next list
- * or launch (list.ts, getBundle.ts).
+ * fails; the failures are then thrown together, so the caller can fail its own step and retry. List
+ * and launch apply artifact standing too (list.ts, getBundle.ts), as a backstop.
  */
 export async function retireArtifactInstalls(
   artifactIds: readonly string[],
