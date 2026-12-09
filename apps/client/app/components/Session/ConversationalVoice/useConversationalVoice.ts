@@ -11,6 +11,8 @@ import { playEndCue, playReadyCue, primeCallCues, releaseCallCues } from './call
 export interface ConversationalClientBootstrap {
   transport: 'elevenlabs-conversational';
   signedUrl: string;
+  /** Sent when the deployment connects calls over WebRTC; the call then connects with it. */
+  conversationToken?: string;
   agentId: string;
   /** Per-user TTS voice override applied via SDK `overrides.tts.voiceId`. */
   voiceOverrideId?: string;
@@ -403,7 +405,9 @@ async function establishConnection(
     }
   }
 
-  const { voiceOverrideId, systemPromptOverride } = bootstrap.clientBootstrap;
+  const { signedUrl, conversationToken, voiceOverrideId, systemPromptOverride } = bootstrap.clientBootstrap;
+  // The SDK rejects a signed URL on a WebRTC connection, so the token replaces it.
+  const connection = conversationToken ? { conversationToken, connectionType: 'webrtc' as const } : { signedUrl };
   const ttsOverride = voiceOverrideId ? { tts: { voiceId: voiceOverrideId } } : undefined;
   const agentOverride = systemPromptOverride ? { agent: { prompt: { prompt: systemPromptOverride } } } : undefined;
   const overrides = ttsOverride || agentOverride ? { ...ttsOverride, ...agentOverride } : undefined;
@@ -413,7 +417,7 @@ async function establishConnection(
   let interruptTimed = false;
   try {
     const conv = await Conversation.startSession({
-      signedUrl: bootstrap.clientBootstrap.signedUrl,
+      ...connection,
       customLlmExtraBody: { b4m_session: bootstrap.clientBootstrap.sessionToken },
       ...(overrides ? { overrides } : {}),
       // All callbacks bail when superseded so a torn-down session can't write

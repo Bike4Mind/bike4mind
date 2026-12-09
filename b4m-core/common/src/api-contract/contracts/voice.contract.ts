@@ -85,8 +85,9 @@ export const createVoiceSessionContract = defineEndpoint({
   description:
     'Opens a real-time voice conversation on the platform default voice agent, attached to an existing ' +
     'session (`sessionId`) or a new one, and returns the `clientBootstrap` to hand to the ElevenLabs ' +
-    'Conversational AI SDK client-side (`Conversation.startSession`): connect with `signedUrl`, apply ' +
-    'any overrides, and forward `sessionToken` as `custom_llm_extra_body.b4m_session`. Transcripts are ' +
+    'Conversational AI SDK client-side (`Conversation.startSession`): connect with `conversationToken` ' +
+    'when it is present (WebRTC) and with `signedUrl` otherwise, apply any overrides, and forward ' +
+    '`sessionToken` as `custom_llm_extra_body.b4m_session`. Transcripts are ' +
     'appended to the session as the call runs. When credits are enforced, the maximum call length is ' +
     'reserved up front and reconciled down by `POST /api/v1/voice/sessions/{id}/end`, so always end the ' +
     'call. Pass `isReconnect: true` to re-attach a dropped transport without a second reservation. ' +
@@ -101,7 +102,7 @@ export const createVoiceSessionContract = defineEndpoint({
     200: {
       description:
         'The call is provisioned. `clientBootstrap` is consumed by the ElevenLabs Conversational AI SDK ' +
-        'in the client; `signedUrl` is short-lived, so connect promptly.',
+        'in the client; `signedUrl` and `conversationToken` are short-lived, so connect promptly.',
       schema: CreateVoiceSessionResponseSchema,
       example: {
         session: { id: EXAMPLE_SESSION_ID, name: 'Voice \u2022 claude-sonnet-4-6' },

@@ -105,7 +105,7 @@ const handler = nextRouteForContract(createVoiceSessionContract).post(async (req
 
   const settings = await getSettingsMap(
     { adminSettings: adminSettingsRepository },
-    { names: ['voiceV2Enabled', 'enforceCredits', 'elevenLabsServerApiKey'], skipCache: true }
+    { names: ['voiceV2Enabled', 'voiceWebRtcEnabled', 'enforceCredits', 'elevenLabsServerApiKey'], skipCache: true }
   );
 
   if (!getSettingsValue('voiceV2Enabled', settings)) {
@@ -233,6 +233,12 @@ const handler = nextRouteForContract(createVoiceSessionContract).post(async (req
   const transport = createElevenLabsConversationalTransport({
     apiKey: elevenLabsApiKey,
     agentId: elevenLabsAgentId,
+    webRtc: getSettingsValue('voiceWebRtcEnabled', settings),
+    onWebRtcUnavailable: error => {
+      req.logger.warn('[voice-v2/sessions] no conversation token, connecting over WebSocket', {
+        err: error instanceof Error ? error.message : String(error),
+      });
+    },
   });
 
   const estimate = transport.estimateCost(MAX_SESSION_SECONDS);
@@ -306,6 +312,12 @@ const handler = nextRouteForContract(createVoiceSessionContract).post(async (req
       throw new ConflictError('Another voice call on this session started at the same time; retry');
     }
   }
+
+  req.logger.info('[voice-v2/sessions] provisioned', {
+    sessionId: session.id,
+    connection: clientBootstrap.conversationToken ? 'webrtc' : 'websocket',
+    isReconnect: Boolean(isReconnect),
+  });
 
   return res.status(200).json({
     session: { id: session.id, name: session.name },

@@ -76,7 +76,7 @@ vi.mock('@bike4mind/utils', async orig => ({
 vi.mock('@bike4mind/voice', async orig => ({
   ...(await orig<Record<string, unknown>>()),
   fetchElevenLabsVoices: (...a: unknown[]) => mocks.fetchVoices(...a),
-  createElevenLabsConversationalTransport: (config: { agentId: string }) => ({
+  createElevenLabsConversationalTransport: (config: { agentId: string; webRtc?: boolean }) => ({
     estimateCost: () => ({ voiceMinutesUpperBound: 5, creditsToReserve: RESERVED_CREDITS }),
     createSession: async (input: { sessionToken: string }) => {
       await mocks.createTransportSession(input);
@@ -84,6 +84,7 @@ vi.mock('@bike4mind/voice', async orig => ({
         clientBootstrap: {
           transport: 'elevenlabs-conversational',
           signedUrl: 'wss://example.test/convai?sig=1',
+          ...(config.webRtc ? { conversationToken: 'livekit-token' } : {}),
           agentId: config.agentId,
           sessionToken: input.sessionToken,
         },
@@ -397,7 +398,10 @@ describe('POST /api/v1/voice/sessions', () => {
     expect(directReads).toEqual([
       [
         { adminSettings: adminSettingsRepository },
-        { names: ['voiceV2Enabled', 'enforceCredits', 'elevenLabsServerApiKey'], skipCache: true },
+        {
+          names: ['voiceV2Enabled', 'voiceWebRtcEnabled', 'enforceCredits', 'elevenLabsServerApiKey'],
+          skipCache: true,
+        },
       ],
     ]);
   });
@@ -423,6 +427,26 @@ describe('POST /api/v1/voice/sessions', () => {
       clientBootstrap: { agentId: 'agent_123', sessionToken: 'signed-session-token' },
     });
     expect(mocks.incrementCredits).toHaveBeenCalledWith('user-1', -RESERVED_CREDITS);
+  });
+
+  it('hands out no conversation token while calls connect over a WebSocket', async () => {
+    const { res, run } = fireSessions();
+    await run();
+    expect(res._getStatusCode()).toBe(200);
+    expect(res._getJSONData().clientBootstrap).not.toHaveProperty('conversationToken');
+  });
+
+  it('adds a conversation token once the WebRTC switch is on', async () => {
+    settings({ voiceWebRtcEnabled: 'true' });
+    const { res, run } = fireSessions();
+    await run();
+    expect(res._getStatusCode()).toBe(200);
+    const body = res._getJSONData();
+    expect(CreateVoiceSessionResponseSchema.safeParse(body).success).toBe(true);
+    expect(body.clientBootstrap).toMatchObject({
+      signedUrl: 'wss://example.test/convai?sig=1',
+      conversationToken: 'livekit-token',
+    });
   });
 
   // The proxy forwards this claim to the turn's tools; without it a key-minted call reads as a session.

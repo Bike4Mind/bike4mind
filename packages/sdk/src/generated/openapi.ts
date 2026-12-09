@@ -2103,7 +2103,7 @@ export interface paths {
     put?: never;
     /**
      * Start a voice session
-     * @description Opens a real-time voice conversation on the platform default voice agent, attached to an existing session (`sessionId`) or a new one, and returns the `clientBootstrap` to hand to the ElevenLabs Conversational AI SDK client-side (`Conversation.startSession`): connect with `signedUrl`, apply any overrides, and forward `sessionToken` as `custom_llm_extra_body.b4m_session`. Transcripts are appended to the session as the call runs. When credits are enforced, the maximum call length is reserved up front and reconciled down by `POST /api/v1/voice/sessions/{id}/end`, so always end the call. Pass `isReconnect: true` to re-attach a dropped transport without a second reservation. `POST /api/voice/v2/sessions` is a legacy alias of this endpoint. Authenticate with an API key (`b4m_live_`) or a JWT.
+     * @description Opens a real-time voice conversation on the platform default voice agent, attached to an existing session (`sessionId`) or a new one, and returns the `clientBootstrap` to hand to the ElevenLabs Conversational AI SDK client-side (`Conversation.startSession`): connect with `conversationToken` when it is present (WebRTC) and with `signedUrl` otherwise, apply any overrides, and forward `sessionToken` as `custom_llm_extra_body.b4m_session`. Transcripts are appended to the session as the call runs. When credits are enforced, the maximum call length is reserved up front and reconciled down by `POST /api/v1/voice/sessions/{id}/end`, so always end the call. Pass `isReconnect: true` to re-attach a dropped transport without a second reservation. `POST /api/voice/v2/sessions` is a legacy alias of this endpoint. Authenticate with an API key (`b4m_live_`) or a JWT.
      */
     post: operations['createVoiceSession'];
     delete?: never;
@@ -13833,6 +13833,8 @@ export interface components {
         transport: 'elevenlabs-conversational';
         /** @description Short-lived ElevenLabs signed WebSocket URL for this conversation. */
         signedUrl: string;
+        /** @description Short-lived ElevenLabs conversation token. Present when the deployment connects calls over WebRTC: connect with it instead of `signedUrl`. Treat it as a credential. */
+        conversationToken?: string;
         /** @description ElevenLabs agent the conversation runs on. */
         agentId: string;
         /** @description Caller's TTS voice override, applied via the SDK `overrides.tts.voiceId`. */
@@ -13898,7 +13900,7 @@ export interface components {
     createVoiceSessionRequest: {
       /** @description Attach the call to this existing session (notebook). Omit to create a new one. */
       sessionId?: string;
-      /** @description Chat model that answers each spoken turn. Defaults to the platform voice default. */
+      /** @description Chat model that answers each spoken turn. Defaults to the caller's voice model setting, then the platform voice default. */
       reasoningModelId?: string;
       /** @description Set when re-establishing a dropped transport for the same `sessionId`: the live credit hold from the original connect is reused instead of reserving (and charging) a second time. */
       isReconnect?: boolean;
@@ -39750,7 +39752,7 @@ export interface operations {
       };
     };
     responses: {
-      /** @description The call is provisioned. `clientBootstrap` is consumed by the ElevenLabs Conversational AI SDK in the client; `signedUrl` is short-lived, so connect promptly. */
+      /** @description The call is provisioned. `clientBootstrap` is consumed by the ElevenLabs Conversational AI SDK in the client; `signedUrl` and `conversationToken` are short-lived, so connect promptly. */
       200: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */

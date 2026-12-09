@@ -741,6 +741,7 @@ export const SettingKeySchema = z.enum([
   // VOICE SESSION SETTINGS
   'enableVoiceSession',
   'voiceV2Enabled',
+  'voiceWebRtcEnabled',
   'elevenLabsServerApiKey',
   'elevenLabsMusicConcurrencyLimit',
   'elevenLabsSoundConcurrencyLimit',
@@ -2633,6 +2634,7 @@ export const API_SERVICE_GROUPS = {
       { key: 'elevenLabsPlanCycleStartDay', order: 10 },
       { key: 'elevenLabsPlanMonthlyCredits', order: 11 },
       { key: 'elevenLabsPlanAgentMinutes', order: 12 },
+      { key: 'voiceWebRtcEnabled', order: 13 },
     ],
   },
   XAI: {
@@ -8478,6 +8480,16 @@ export const settingsMap = {
     category: 'AI',
     group: API_SERVICE_GROUPS.VOICE_SESSION.id,
     order: 10,
+  }),
+  voiceWebRtcEnabled: makeBooleanSetting({
+    key: 'voiceWebRtcEnabled',
+    name: 'Connect Voice v2 Calls over WebRTC',
+    defaultValue: false,
+    description:
+      'Trial. When enabled, /api/voice/v2/sessions also returns an ElevenLabs conversation token and the app connects the call over WebRTC instead of a WebSocket. Applies to calls started after the change.',
+    category: 'AI',
+    group: API_SERVICE_GROUPS.VOICE_SESSION.id,
+    order: 17,
   }),
   elevenLabsServerApiKey: makeStringSetting({
     key: 'elevenLabsServerApiKey',

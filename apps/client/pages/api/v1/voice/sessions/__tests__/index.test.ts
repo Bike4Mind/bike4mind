@@ -88,7 +88,7 @@ const run = (
     validated: overrides.reasoningModelId ? { reasoningModelId: overrides.reasoningModelId } : {},
     user: { id: 'owner-1', isAdmin: true, organizationId: 'home-org', voiceModelId: overrides.voiceModelId ?? null },
     apiKeyInfo,
-    logger: { error: vi.fn() },
+    logger: { error: vi.fn(), info: vi.fn() },
   };
   return (handler as unknown as (req: unknown, res: unknown) => Promise<void>)(req, {
     status: () => ({ json }),

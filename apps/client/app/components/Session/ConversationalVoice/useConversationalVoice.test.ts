@@ -1066,3 +1066,65 @@ describe('useConversationalVoice - call cues', () => {
     expect(callCues.playEndCue).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('useConversationalVoice - connection', () => {
+  const bootstrapWith = (clientBootstrap: Record<string, unknown>) =>
+    apiPost.mockImplementation((url: string) =>
+      Promise.resolve({
+        data:
+          url === '/api/voice/v2/sessions'
+            ? { ...BOOTSTRAP, clientBootstrap: { ...BOOTSTRAP.clientBootstrap, ...clientBootstrap } }
+            : {},
+      })
+    );
+
+  beforeEach(() => {
+    capturedOptions = null;
+    startSessionMock.mockReset();
+    startSessionMock.mockImplementation(defaultStartSession);
+    getUserMedia.mockReset();
+    getUserMedia.mockResolvedValue(micStream());
+    apiPost.mockReset();
+    bootstrapWith({});
+  });
+
+  afterEach(async () => {
+    await useConversationalVoiceStore.getState().end();
+  });
+
+  it('connects over a WebSocket with the signed URL', async () => {
+    await useConversationalVoiceStore.getState().start({ sessionId: 's1' });
+
+    expect(capturedOptions).toMatchObject({ signedUrl: 'wss://example/signed' });
+    expect(capturedOptions).not.toHaveProperty('conversationToken');
+  });
+
+  // The SDK rejects a signed URL together with a WebRTC connection, so the token has to replace it.
+  it('connects over WebRTC with the conversation token when the server sends one', async () => {
+    bootstrapWith({ conversationToken: 'livekit-token' });
+
+    await useConversationalVoiceStore.getState().start({ sessionId: 's1' });
+
+    expect(capturedOptions).toMatchObject({ conversationToken: 'livekit-token', connectionType: 'webrtc' });
+    expect(capturedOptions).not.toHaveProperty('signedUrl');
+    expect(capturedOptions).toMatchObject({ customLlmExtraBody: { b4m_session: 'tok-1' } });
+  });
+
+  it('reconnects over WebRTC with the fresh token of the new bootstrap', async () => {
+    vi.useFakeTimers();
+    try {
+      bootstrapWith({ conversationToken: 'token-1' });
+      await useConversationalVoiceStore.getState().start({ sessionId: 's1' });
+      onConnect();
+
+      bootstrapWith({ conversationToken: 'token-2' });
+      onDisconnect({ reason: 'error', message: 'drop', context: new Event('close') });
+      await vi.advanceTimersByTimeAsync(1000);
+
+      expect(startSessionMock).toHaveBeenCalledTimes(2);
+      expect(capturedOptions).toMatchObject({ conversationToken: 'token-2', connectionType: 'webrtc' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

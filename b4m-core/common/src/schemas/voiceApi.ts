@@ -50,6 +50,13 @@ export type CreateVoiceSessionRequest = z.infer<typeof CreateVoiceSessionRequest
 export const VoiceClientBootstrapSchema = z.object({
   transport: z.literal('elevenlabs-conversational'),
   signedUrl: z.string().describe('Short-lived ElevenLabs signed WebSocket URL for this conversation.'),
+  conversationToken: z
+    .string()
+    .optional()
+    .describe(
+      'Short-lived ElevenLabs conversation token. Present when the deployment connects calls over WebRTC: ' +
+        'connect with it instead of `signedUrl`. Treat it as a credential.'
+    ),
   agentId: z.string().describe('ElevenLabs agent the conversation runs on.'),
   voiceOverrideId: z
     .string()

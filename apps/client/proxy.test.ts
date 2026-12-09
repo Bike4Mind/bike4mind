@@ -136,6 +136,15 @@ describe('proxy CSP header', () => {
     expect(values).toContain('https://*.elevenlabs.io');
   });
 
+  // A voice call opens a socket to api.elevenlabs.io, or to ElevenLabs' LiveKit host
+  // (livekit.rtc.elevenlabs.io) when it connects over WebRTC. An https: source does not cover wss:.
+  it('connect-src allows the ElevenLabs sockets a voice call opens', () => {
+    const response = proxy(makeRequest('https://app.bike4mind.com/dashboard'));
+    const csp = response.headers.get('Content-Security-Policy') ?? '';
+    const values = (csp.match(/connect-src ([^;]*)/)?.[1] ?? '').split(/\s+/);
+    expect(values).toContain('wss://*.elevenlabs.io');
+  });
+
   // Social post thumbnails load straight from each network's image CDN. connect-src as well, for
   // the same service-worker re-fetch as the map tiles above. video.cdn.bsky.app is where
   // video.bsky.app redirects every poster frame, and CSP checks each redirect hop.

@@ -4,6 +4,10 @@ import type { CostEstimate, CreateSessionInput, CreateSessionResult, EndSessionR
 export interface ElevenLabsTransportConfig {
   apiKey: string;
   agentId: string;
+  /** Also mint a conversation token, which the client connects with over WebRTC instead of the signed URL. */
+  webRtc?: boolean;
+  /** Told why no conversation token could be minted; the call then connects with the signed URL. */
+  onWebRtcUnavailable?: (error: unknown) => void;
   /** Pessimistic per-minute USD cost upper bound for voice + LLM. Default ELEVENLABS_CONVERSATIONAL_USD_PER_MINUTE. */
   usdPerMinuteUpperBound?: number;
   /** Override fetch for tests. */
@@ -30,10 +34,13 @@ export function estimateElevenLabsConversationalCost(
 }
 
 const SIGNED_URL_ENDPOINT = 'https://api.elevenlabs.io/v1/convai/conversation/get-signed-url';
+const CONVERSATION_TOKEN_ENDPOINT = 'https://api.elevenlabs.io/v1/convai/conversation/token';
 
 export interface ElevenLabsClientBootstrap {
   transport: 'elevenlabs-conversational';
   signedUrl: string;
+  /** Set when calls connect over WebRTC; the client then connects with it and ignores `signedUrl`. */
+  conversationToken?: string;
   agentId: string;
   /**
    * Per-user overrides the browser applies via the SDK `overrides` option at
@@ -56,29 +63,41 @@ export function createElevenLabsConversationalTransport(config: ElevenLabsTransp
   const usdPerMinute = config.usdPerMinuteUpperBound ?? ELEVENLABS_CONVERSATIONAL_USD_PER_MINUTE;
   const fetchImpl = config.fetchImpl ?? fetch;
 
+  /** Reads one short-lived connection credential for the agent from `field` of the endpoint's reply. */
+  async function fetchCredential(endpoint: string, label: string, field: string): Promise<string> {
+    const res = await fetchImpl(`${endpoint}?agent_id=${encodeURIComponent(config.agentId)}`, {
+      method: 'GET',
+      headers: { 'xi-api-key': config.apiKey },
+    });
+    if (!res.ok) {
+      const body = await res.text().catch(() => '');
+      throw new Error(`ElevenLabs ${label} fetch failed: ${res.status} ${body}`);
+    }
+    const value = ((await res.json()) as Record<string, unknown>)[field];
+    if (typeof value !== 'string' || !value) {
+      throw new Error(`ElevenLabs ${label} response missing ${field}`);
+    }
+    return value;
+  }
+
   return {
     id: 'elevenlabs-conversational',
 
     async createSession(input: CreateSessionInput): Promise<CreateSessionResult> {
-      const url = `${SIGNED_URL_ENDPOINT}?agent_id=${encodeURIComponent(config.agentId)}`;
-      const res = await fetchImpl(url, {
-        method: 'GET',
-        headers: { 'xi-api-key': config.apiKey },
-      });
-
-      if (!res.ok) {
-        const body = await res.text().catch(() => '');
-        throw new Error(`ElevenLabs signed-url fetch failed: ${res.status} ${body}`);
-      }
-
-      const json = (await res.json()) as { signed_url?: string };
-      if (!json.signed_url) {
-        throw new Error('ElevenLabs signed-url response missing signed_url');
-      }
+      const [signedUrl, conversationToken] = await Promise.all([
+        fetchCredential(SIGNED_URL_ENDPOINT, 'signed-url', 'signed_url'),
+        config.webRtc
+          ? fetchCredential(CONVERSATION_TOKEN_ENDPOINT, 'conversation token', 'token').catch((error: unknown) => {
+              config.onWebRtcUnavailable?.(error);
+              return undefined;
+            })
+          : undefined,
+      ]);
 
       const clientBootstrap: ElevenLabsClientBootstrap = {
         transport: 'elevenlabs-conversational',
-        signedUrl: json.signed_url,
+        signedUrl,
+        ...(conversationToken ? { conversationToken } : {}),
         agentId: config.agentId,
         ...(input.voiceOverrideId ? { voiceOverrideId: input.voiceOverrideId } : {}),
         ...(input.systemPromptOverride ? { systemPromptOverride: input.systemPromptOverride } : {}),
