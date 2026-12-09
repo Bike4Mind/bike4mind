@@ -24,11 +24,9 @@ export function statusPathTarget(uri: string, queryKeys: readonly string[]): Sta
   if (path === '/status/history') return { kind: 'status', path: '/history' };
   const parts = path.split('/');
   if (parts[1] === 'status') {
-    if (parts[2] === 'incidents' && parts.length === 4 && INCIDENT_ID_RE.test(parts[3])) {
-      return { kind: 'status', path: '/incidents/' + parts[3] };
-    }
-    if (parts[2] === 'products' && parts.length === 4 && PRODUCT_SLUG_RE.test(parts[3])) {
-      return { kind: 'status', path: '/products/' + parts[3] };
+    const pageRe = parts[2] === 'incidents' ? INCIDENT_ID_RE : parts[2] === 'products' ? PRODUCT_SLUG_RE : null;
+    if (pageRe && parts.length === 4 && pageRe.test(parts[3])) {
+      return { kind: 'status', path: '/' + parts[2] + '/' + parts[3] };
     }
     if (parts[2] === 'runs' || parts[2] === 'tests') {
       const segment = parts[3];
