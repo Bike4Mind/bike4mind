@@ -40,13 +40,20 @@ import {
 /** What a paid invoice could not match to exactly one row, reported once the transaction has committed. */
 type InvoiceBackstop = {
   duplicate: BillingMismatchFinding | null;
+  /** Entitlement skips raised inside the transaction, emitted once it commits so a retry cannot double-count. */
+  skipped: { reason: string; message: string }[];
   /** Organization path: a renewal got past its idempotency check, so the row lookup after the commit applies. */
   renewalProcessed: boolean;
   /** User path: a renewal granted with no row for its subscription. */
   renewalWithoutRow: boolean;
 };
 
-const emptyBackstop = (): InvoiceBackstop => ({ duplicate: null, renewalProcessed: false, renewalWithoutRow: false });
+const emptyBackstop = (): InvoiceBackstop => ({
+  duplicate: null,
+  skipped: [],
+  renewalProcessed: false,
+  renewalWithoutRow: false,
+});
 
 /** A paid invoice that grants nothing must never be a silent no-op. */
 const reportEntitlementSkipped = async (logger: Logger, reason: string, message: string) => {
@@ -218,11 +225,10 @@ export const handleOrganizationSubscriptionInvoice = async (
         if (metadata.organizationId) {
           organization = await organizationRepository.findById(metadata.organizationId);
           if (!organization) {
-            await reportEntitlementSkipped(
-              logger,
-              'organization_not_found',
-              `Unknown organization ${metadata.organizationId} on paid invoice ${invoice.id}: subscription ${subscription.id} and credits NOT applied`
-            );
+            backstop.skipped.push({
+              reason: 'organization_not_found',
+              message: `Unknown organization ${metadata.organizationId} on paid invoice ${invoice.id}: subscription ${subscription.id} and credits NOT applied`,
+            });
             return;
           }
 
@@ -265,11 +271,10 @@ export const handleOrganizationSubscriptionInvoice = async (
             // name a user who no longer owns (or exists after) an ownership transfer.
             const user = await userRepository.findById(metadata.userId);
             if (!user) {
-              await reportEntitlementSkipped(
-                logger,
-                'purchaser_not_found',
-                `No purchaser ${metadata.userId} for a new team on paid invoice ${invoice.id}: subscription ${subscription.id} and credits NOT applied`
-              );
+              backstop.skipped.push({
+                reason: 'purchaser_not_found',
+                message: `No purchaser ${metadata.userId} for a new team on paid invoice ${invoice.id}: subscription ${subscription.id} and credits NOT applied`,
+              });
               return;
             }
             organization = await organizationService.create(
@@ -297,11 +302,10 @@ export const handleOrganizationSubscriptionInvoice = async (
             logger.info(`Organization created: ${organization.name} (${organization.id})`);
           }
         } else {
-          await reportEntitlementSkipped(
-            logger,
-            'missing_organization_details',
-            `Paid invoice ${invoice.id} for subscription ${subscription.id} names no organization: subscription and credits NOT applied`
-          );
+          backstop.skipped.push({
+            reason: 'missing_organization_details',
+            message: `Paid invoice ${invoice.id} for subscription ${subscription.id} names no organization: subscription and credits NOT applied`,
+          });
           return;
         }
 
@@ -434,11 +438,10 @@ export const handleOrganizationSubscriptionInvoice = async (
         // For updates and renewals, always use existing organization by customer ID
         organization = await organizationRepository.findByStripeCustomerId(customerId);
         if (!organization) {
-          await reportEntitlementSkipped(
-            logger,
-            'organization_not_found',
-            `No organization for Stripe customer ${customerId} on paid invoice ${invoice.id}: credits NOT applied`
-          );
+          backstop.skipped.push({
+            reason: 'organization_not_found',
+            message: `No organization for Stripe customer ${customerId} on paid invoice ${invoice.id}: credits NOT applied`,
+          });
           return;
         }
 
@@ -520,11 +523,10 @@ export const handleOrganizationSubscriptionInvoice = async (
         // For updates and renewals, always use existing organization by customer ID
         organization = await organizationRepository.findByStripeCustomerId(customerId);
         if (!organization) {
-          await reportEntitlementSkipped(
-            logger,
-            'organization_not_found',
-            `No organization for Stripe customer ${customerId} on paid invoice ${invoice.id}: credits NOT applied`
-          );
+          backstop.skipped.push({
+            reason: 'organization_not_found',
+            message: `No organization for Stripe customer ${customerId} on paid invoice ${invoice.id}: credits NOT applied`,
+          });
           return;
         }
 
@@ -566,6 +568,7 @@ export const handleOrganizationSubscriptionInvoice = async (
   // would pick up the transaction session if called inside withTransaction.
   const org = organization as IOrganizationDocument | null;
   if (backstop.duplicate) await reportDuplicateLiveSubscription(backstop.duplicate, logger);
+  for (const { reason, message } of backstop.skipped) await reportEntitlementSkipped(logger, reason, message);
   // Only the persisted owner may receive storage, including after a duplicate checkout was refused.
   try {
     const storedSubscription = await subscriptionRepository.findByStripeSubscriptionId(subscription.id);
