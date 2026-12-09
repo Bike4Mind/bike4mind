@@ -106,6 +106,12 @@ describe('LoopsPage', () => {
     expect(screen.getByTestId('loop-form-modal')).toHaveAttribute('data-template', '');
   });
 
+  it('renders the list inside its own sideways-scrolling box', () => {
+    loopsState.data = [loop()];
+    renderPage();
+    expect(within(screen.getByTestId('loops-table-scroll')).getByTestId('loops-row-l1')).toBeInTheDocument();
+  });
+
   it('shows a draft loop with its schedule, runs, credits and set-live action only', () => {
     loopsState.data = [loop()];
     renderPage();

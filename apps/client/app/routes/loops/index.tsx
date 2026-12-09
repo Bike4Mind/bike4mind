@@ -97,72 +97,75 @@ export default function LoopsPage() {
             {newLoopButton}
           </Sheet>
         ) : (
-          <Table hoverRow sx={{ '& tbody tr': { cursor: 'pointer' } }}>
-            <thead>
-              <tr>
-                <th>Name</th>
-                <th>Status</th>
-                <th>Schedule</th>
-                <th>Last run</th>
-                <th>Next run</th>
-                <th>Runs</th>
-                <th title="Credits since 00:00 UTC, against the daily budget">Today</th>
-                <th title="Top-level runs kept for 90 days">Credits (90 days)</th>
-                <th style={{ width: 320 }} />
-              </tr>
-            </thead>
-            <tbody>
-              {loops.map(loop => (
-                <tr
-                  key={loop.id}
-                  tabIndex={0}
-                  onClick={() => navigate({ to: '/loops/$id', params: { id: loop.id } })}
-                  onKeyDown={e => {
-                    // Only the row itself: Enter on an action button inside it must not also open the loop.
-                    if (e.key === 'Enter' && e.target === e.currentTarget) {
-                      navigate({ to: '/loops/$id', params: { id: loop.id } });
-                    }
-                  }}
-                  data-testid={`loops-row-${loop.id}`}
-                >
-                  <td>
-                    <Typography level="title-sm">{loop.name}</Typography>
-                  </td>
-                  <td>
-                    <LoopStatusChip loop={loop} />
-                    {/* The status chip already reads "Needs you" for that status; only add what it doesn't say. */}
-                    {loopNeedsOwner(loop) && (loop.blockedTickets > 0 || loop.status !== 'needs_you') && (
-                      <Chip
-                        size="sm"
-                        variant="outlined"
-                        color="warning"
-                        sx={{ mt: 0.5 }}
-                        data-testid="loops-row-needs-you"
-                      >
-                        {loop.blockedTickets > 0 ? `${loop.blockedTickets} blocked` : 'Needs you'}
-                      </Chip>
-                    )}
-                  </td>
-                  <td>{formatInterval(loop.intervalMinutes)}</td>
-                  <td>{lastRunLabel(loop)}</td>
-                  <td data-testid="loops-row-next-run">
-                    {nextRunLabel(loop)}
-                    {holdLabel(loop) && (
-                      <Typography level="body-xs" color="neutral" data-testid="loops-row-backoff">
-                        <span data-testid="loop-hold-reason">{holdLabel(loop)}</span>
-                      </Typography>
-                    )}
-                  </td>
-                  <td>{loop.runCount}</td>
-                  <td data-testid="loops-row-spend-today">{formatSpendToday(loop)}</td>
-                  <td>{formatCredits(loop.creditsUsed)}</td>
-                  <td>
-                    <LoopActions loop={loop} />
-                  </td>
+          // The table scrolls sideways in its own box, so a phone-width page never does.
+          <Sheet sx={{ overflowX: 'auto', bgcolor: 'transparent' }} data-testid="loops-table-scroll">
+            <Table hoverRow sx={{ minWidth: 1100, '& tbody tr': { cursor: 'pointer' } }}>
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Status</th>
+                  <th>Schedule</th>
+                  <th>Last run</th>
+                  <th>Next run</th>
+                  <th>Runs</th>
+                  <th title="Credits since 00:00 UTC, against the daily budget">Today</th>
+                  <th title="Top-level runs kept for 90 days">Credits (90 days)</th>
+                  <th style={{ width: 320 }} />
                 </tr>
-              ))}
-            </tbody>
-          </Table>
+              </thead>
+              <tbody>
+                {loops.map(loop => (
+                  <tr
+                    key={loop.id}
+                    tabIndex={0}
+                    onClick={() => navigate({ to: '/loops/$id', params: { id: loop.id } })}
+                    onKeyDown={e => {
+                      // Only the row itself: Enter on an action button inside it must not also open the loop.
+                      if (e.key === 'Enter' && e.target === e.currentTarget) {
+                        navigate({ to: '/loops/$id', params: { id: loop.id } });
+                      }
+                    }}
+                    data-testid={`loops-row-${loop.id}`}
+                  >
+                    <td>
+                      <Typography level="title-sm">{loop.name}</Typography>
+                    </td>
+                    <td>
+                      <LoopStatusChip loop={loop} />
+                      {/* The status chip already reads "Needs you" for that status; only add what it doesn't say. */}
+                      {loopNeedsOwner(loop) && (loop.blockedTickets > 0 || loop.status !== 'needs_you') && (
+                        <Chip
+                          size="sm"
+                          variant="outlined"
+                          color="warning"
+                          sx={{ mt: 0.5 }}
+                          data-testid="loops-row-needs-you"
+                        >
+                          {loop.blockedTickets > 0 ? `${loop.blockedTickets} blocked` : 'Needs you'}
+                        </Chip>
+                      )}
+                    </td>
+                    <td>{formatInterval(loop.intervalMinutes)}</td>
+                    <td>{lastRunLabel(loop)}</td>
+                    <td data-testid="loops-row-next-run">
+                      {nextRunLabel(loop)}
+                      {holdLabel(loop) && (
+                        <Typography level="body-xs" color="neutral" data-testid="loops-row-backoff">
+                          <span data-testid="loop-hold-reason">{holdLabel(loop)}</span>
+                        </Typography>
+                      )}
+                    </td>
+                    <td>{loop.runCount}</td>
+                    <td data-testid="loops-row-spend-today">{formatSpendToday(loop)}</td>
+                    <td>{formatCredits(loop.creditsUsed)}</td>
+                    <td>
+                      <LoopActions loop={loop} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+          </Sheet>
         )}
         <DesktopLoopsMirror />
       </Box>
