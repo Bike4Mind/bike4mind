@@ -14,6 +14,28 @@ function shellPrompt(
 }
 
 describe('permissionSubject', () => {
+  it('lets an ask or deny rule match a part of a script the scan could not read, and no allow rule cover it', () => {
+    const script = 'cd x && git push origin main';
+    const subject = permissionSubject({ name: 'bash_execute', input: { command: script } }, undefined, place);
+    const compile = (list: 'ask' | 'allow', text: string) => {
+      const parsed = parseRule(text, { native: true });
+      if (!parsed.ok) throw new Error(parsed.reason);
+      const compiled = compileRule(
+        parsed.rule,
+        list,
+        { id: 'test', label: 'Test' },
+        { home: '/home/test', root: place.workingDirectory, cwd: place.workingDirectory }
+      );
+      if (!compiled) throw new Error(`Expected ${text} to compile`);
+      return compiled;
+    };
+    expect(new PermissionRuleSet([compile('ask', 'Bash(git push:*)')]).evaluate(subject).decision).toBe('ask');
+    expect(
+      new PermissionRuleSet([compile('allow', 'Bash(cd:*)'), compile('allow', 'Bash(git push:*)')]).evaluate(subject)
+        .decision
+    ).not.toBe('allow');
+  });
+
   it('resolves a file tool path against the working directory', () => {
     expect(permissionSubject({ name: 'file_read', input: { path: 'src/a.ts' } }, undefined, place).paths).toEqual([
       '/work/project/src/a.ts',
@@ -40,13 +62,16 @@ describe('permissionSubject', () => {
     expect(new PermissionRuleSet([compiled]).evaluate(subject).decision).toBe('deny');
   });
 
-  it('treats an unparsed script as one command only an exact rule can cover', () => {
+  it('treats an unparsed script as one command only an exact rule can cover, listing its text parts for ask rules', () => {
     const subject = permissionSubject(
       { name: 'bash_execute', input: { command: 'if (' } },
       { detail: '', key: 'k' },
       place
     );
-    expect(subject.shell?.commands).toEqual([{ text: 'if (', words: 'if (', coverable: false }]);
+    expect(subject.shell?.commands).toEqual([
+      { text: 'if (', words: 'if (', coverable: false },
+      { text: 'if', words: 'if', coverable: false },
+    ]);
   });
 
   it('reads the host of a fetch and the server of an MCP tool', () => {

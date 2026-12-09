@@ -9732,7 +9732,7 @@ export class ChatService {
       const decidedBy: ChatApprovalDecidedBy = { kind: 'floor', reason: floor.reason };
       return { ...refuseUnasked('denied', deniedMessage(decidedBy), decidedBy), reasonCodes: ['refused'] };
     }
-    const hardFloorStops = floor.kind === 'ask' ? floor.stops : [];
+    const floorStops = floor.kind === 'ask' ? floor.stops : [];
     // Interactive tools never reach the approval mode below, so no mode - "Approve for me" and
     // full access included - can answer a folder request on the user's behalf.
     if (tool.interactive && call.name === REQUEST_DIRECTORY_TOOL_NAME) {
@@ -9760,7 +9760,6 @@ export class ChatService {
     // either - only the options that actually run the call can have been remembered.
     const runnable = (prompt.choice?.options ?? []).filter(option => !option.redirect);
     const mode = await this.deps.store.approvalMode(sessionId);
-    const floorStops = hardFloorStops;
     const floorHeld = floorStops.length > 0;
     const patterns = prompt.always?.commands.map(command => command.pattern);
     const reasonCodes = prompt.reasonCodes ? [...prompt.reasonCodes] : undefined;
@@ -10502,13 +10501,12 @@ export class ChatService {
    * The mode is read from the store by the caller rather than from the session captured when
    * the turn started, so a user who lowers it mid-reply is obeyed by the very next tool call.
    *
-   * A hard-floor call (hardFloor.ts) never reaches here. Two exclusions still hold in every mode,
-   * 'full' included. An irreversible call is asked because there is nothing to undo it with, and an
-   * `askInFull` call is asked because Desktop cannot check it, or because its risk is someone
-   * else's - a signed-in site's. Deciding the agent may edit files and run the shell says nothing
-   * about whether the user wants a script run with their cookies on a site they happen to have open.
+   * A hard-floor call (hardFloor.ts) never reaches here. An irreversible call is asked in every mode
+   * because there is nothing to undo it with. An `askInFull` call is asked in Ask mode and Full access
+   * and settled in Approve for me by the checks in `awaitApproval` (floor, ask rule, repeat guard,
+   * sandbox escape): the tool could not check it, or its risk is someone else's, as with a signed-in site.
    *
-   * 'auto' runs a call unless the hard floor, an ask rule, the repeat-call guard, an irreversible step
+   * 'auto' (Approve for me) runs a call unless the hard floor, an ask rule, the repeat-call guard, an irreversible step
    * or a run outside the sandbox holds it; `awaitApproval` decides that after this returns false, since
    * a call a tool asks about by design (askInAuto) or whose folders are not yet allowed is not held here.
    */

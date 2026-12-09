@@ -1306,28 +1306,23 @@ renderer drop both workarounds above and cut roughly a megabyte.
 
 ## Standing permission rules
 
-"Approve for me" and "Full access" ask before a shell command Desktop cannot parse or fully follow.
-Known-safe Git forms retain their proved ref-change exception. Readable outbound calls and commands
-that follow web, MCP, browser or skill content run: Approve for me only stops for the specific reasons listed above
-(writes outside the shared folders, protected settings, `.env` reads, repeated calls), plus calls whose
-question is whether the user meant them: an MCP tool its server does not mark read-only and whose name
-does not only read (`get_`, `list_`, `search`...), an HTTP request with a body or a write method to a
-host other than this computer, a comment, review, close or reopen on an issue or pull request, a broad
-container prune, a package fetched and run (`pnpm dlx`, `npx pkg@version`), and discarding uncommitted
-changes (`git restore`, `git reset --hard`). Merging a pull request, deleting container volumes and an
-MCP tool whose name deletes ask in every mode, Full access included. Explicit user
-permission rules retain precedence. Unless the sandbox setting below is on, commands run as the user
-without an OS sandbox, so these checks are not filesystem confinement.
+"Approve for me" runs a call unasked unless one of these holds it, in this order: a deny rule (blocked);
+a hard-floor item, which asks every time and no rule or saved answer can cover (deleting outside the
+shared folders, `git clean`, publishing, a force-push to a shared branch, a remote delete, credentials
+sent off this computer, writing `.env`, printing the whole environment, merging a pull request, deleting
+container volumes, protected or unresolved settings and folders, WSL reaches, an irreversible action);
+a user ask rule; the same effectful call three times in a row; and a request to run outside the sandbox.
+Everything else runs, including a command Desktop cannot parse or fully follow, a `.env` read, signed git,
+outbound calls and a site you are signed in to. A command Desktop cannot parse still gets the floor and
+your ask and deny rules applied to the text of each part. No AI check is consulted. Explicit user
+permission rules retain precedence.
 
-On Canary builds an AI check (the approval judge) settles some of those stops in Approve for me: a
-call no rule, hard-floor item or loop holds, such as a `.env` read or a command Desktop cannot
-follow, runs unasked when the check allows it, and shows the card when the check is unsure, fails or
-times out. Stable builds keep it off. `B4M_DESKTOP_APPROVAL_JUDGE` (`off`, `shadow`
-or `on`) overrides the default. After 2 refusals or more than 20 allows in one turn, the check is
-skipped and every such call asks until the next user message. The check's model comes from the admin
-setting "Desktop Approval Judge Model" (default `auto`: Haiku 5.5 on Bedrock, then direct). A chosen
-model the server does not offer makes those calls ask. Desktop reads the setting once per environment,
-so a change takes effect after a restart.
+"Full access" is a separate mode: it still asks for a command Desktop cannot follow and for a site you are
+signed in to, besides the hard floor and ask rules. Unless the sandbox setting below is on, commands
+run as the user without an OS sandbox, so these checks are not filesystem confinement.
+
+(The approval judge module and its `B4M_DESKTOP_APPROVAL_JUDGE` and "Desktop Approval Judge Model" settings
+still exist until the module is removed; they do not settle any "Approve for me" stop.)
 
 On macOS, Settings -> Permissions -> "Run commands in a sandbox" (off by default) runs each shell
 command under `sandbox-exec`. The command can write only in the shared folders, their git folders and

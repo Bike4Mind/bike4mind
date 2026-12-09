@@ -334,6 +334,17 @@ describe('ChatService permission rules', () => {
     expect(execute).toHaveBeenCalledTimes(1);
   });
 
+  it('asks in Approve for me for a run outside the sandbox that no rule names, and runs the sandboxed one', async () => {
+    host.shellSandbox = true;
+    const execute = vi.spyOn(bashExecute, 'run').mockResolvedValue('test execution');
+    await run('auto', 'bash_execute', { command: 'wc -l notes.txt', cwd: root });
+    await awaitCall('bash_execute', 'running');
+
+    await run('auto', 'bash_execute', { command: 'wc -l notes.txt', cwd: root, unsandboxed: true });
+    await awaitCall('bash_execute', 'awaiting-approval');
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
+
   it('asks in Ask when only part of a compound command is allowed', async () => {
     rules = ruleSet({ allow: ['Bash(wc:*)'] });
     await run('ask', 'bash_execute', { command: 'wc -l notes.txt && touch x', cwd: root });

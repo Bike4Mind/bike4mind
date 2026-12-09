@@ -39,4 +39,22 @@ describe('settings-write floor on a command the scan cannot read', () => {
   it('leaves a command that names no settings file to the mode', async () => {
     expect((await floor('cat new.json > out.json')).kind).toBe('clear');
   });
+
+  it.each([
+    ['git push --force origin main', 'force-push'],
+    ['npm publish', 'publish'],
+    ['gh pr merge 12', 'pr-merge'],
+    ['git clean -fdx', 'git-clean'],
+    ['env', 'environment-dump'],
+  ])('holds %s behind an unreadable wrapper, however it is padded', async (part, code) => {
+    for (const command of [`${'true; '.repeat(4000)}${part}`, `cd x && ${part}`, `echo $(date) && ${part}`]) {
+      const verdict = await floor(command);
+      expect(verdict.kind).toBe('ask');
+      expect(verdict.kind === 'ask' && verdict.stops.map(([stopCode]) => stopCode)).toContain(code);
+    }
+  });
+
+  it('leaves an unreadable command with no floor part to the mode', async () => {
+    expect((await floor(`${'true; '.repeat(4000)}git status`)).kind).toBe('clear');
+  });
 });

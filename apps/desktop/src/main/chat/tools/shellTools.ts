@@ -37,6 +37,7 @@ import type { ApprovalReasonCode } from '../permissions/approvalReasons';
 import type { Effect } from '../permissions/decide';
 import { effectOfCode, guardBesideEffects } from '../permissions/decideInputs';
 import { refusedShellCommand, shellFloorReasons } from '../permissions/hardFloor';
+import { unreadShellParts, withoutQuotes } from '../permissions/shellText';
 import { shellEffectReasons } from '../permissions/shellEffects';
 import { commandShape, SHAPE_PLACEHOLDER } from './commandShape';
 import { impliedPushBranch } from './ownRepository';
@@ -573,9 +574,18 @@ export async function shellApproval(
     const settingsSentence = namesSettingsPlace(command)
       ? 'Names a permission or hook settings file in a command Desktop cannot read, so it may write there.'
       : null;
+    // The hard floor does not depend on the scan: a command padded past the scan's limit, or one that does not
+    // parse, still asks when a part of its text is a floor item (`git push --force origin main`, `npm publish`).
+    const floorSentences = shellFloorReasons({
+      commands: unreadShellParts(command).map(part => ({ words: withoutQuotes(part) })),
+      envFiles: [],
+      outbound: [],
+      writes: [],
+    });
     const lead: { sentence: string; code: ApprovalReasonCode }[] = [
       ...(escapeSentence ? [{ sentence: escapeSentence, code: 'sandbox-escape' as const }] : []),
       ...(settingsSentence ? [{ sentence: settingsSentence, code: 'settings-write-unfollowable' as const }] : []),
+      ...floorSentences.map(([code, sentence]) => ({ sentence, code })),
     ];
     return {
       ...unread,
@@ -1103,7 +1113,16 @@ function unreadApproval(
     unchecked: true,
     always: {
       namespace: tool,
-      commands: [{ text: command, pattern: command, coverable: false, words: command }],
+      // The parts of the text are listed so an ask or deny rule naming one still applies; none can be allowed.
+      commands: [
+        { text: command, pattern: command, coverable: false, words: command },
+        ...unreadShellParts(command).map(part => ({
+          text: part,
+          pattern: part,
+          coverable: false,
+          words: withoutQuotes(part),
+        })),
+      ],
       directories: [],
       paths: [],
       ungranted: [...ungranted, UNREAD_WSL_COMMAND],
