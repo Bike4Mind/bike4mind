@@ -7,6 +7,7 @@ import { ChatService } from '../ChatService';
 import { SessionStore } from '../SessionStore';
 import type { AccessStore } from '../tools/AccessStore';
 import { git, listWorktrees } from './git';
+import * as projectGit from './git';
 import { gitFixture } from './gitFixture.testHelper';
 import { appWorktreeRoot, inspectWorktreeRemoval, removeSessionWorktree } from './workspace';
 
@@ -54,6 +55,19 @@ async function fixture() {
 }
 
 describe('session worktree removal', () => {
+  it.each([false, true])('allows up to five minutes for checkout removal (force: %s)', async force => {
+    const project = await fixture();
+    if (force) await writeFile(join(project.workingDirectory, 'new.txt'), 'work\n');
+    const gitSpy = vi.spyOn(projectGit, 'git');
+    try {
+      await removeSessionWorktree(project, [], { allowDiscard: force });
+      const args = force ? ['worktree', 'remove', '--force'] : ['worktree', 'remove'];
+      expect(gitSpy).toHaveBeenCalledWith(project.directory, [...args, expect.any(String)], { timeoutMs: 300_000 });
+    } finally {
+      gitSpy.mockRestore();
+    }
+  });
+
   it('removes a clean merged checkout and its branch', async () => {
     const project = await fixture();
     expect(await inspectWorktreeRemoval(project, [])).toMatchObject({ safe: true, reason: null });
