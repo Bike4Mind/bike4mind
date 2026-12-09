@@ -75,14 +75,28 @@ describe('statusTick cron', () => {
     expect(web).toContain("import { statusProbeAccess } from './statusProbeAccess';");
     expect(web.split('...statusProbeAccess.environment,').length - 1).toBe(1);
     expect(web).toMatch(/import \{[^}]*\brunsScheduledJobs\b[^}]*\} from '\.\/constants';/);
-    expect(web.split('statusProbeAccess.permissions').length - 1).toBe(1);
-    expect(web).toContain('...(runsScheduledJobs ? [] : statusProbeAccess.permissions),');
-    expect(web).not.toMatch(/\.\.\.statusProbeAccess\.permissions/);
+    expect(web).not.toContain('statusProbeAccess.permissions');
+    expect(web.split('statusProbeAccess.probeReads').length - 1).toBe(1);
+    expect(web).toContain('...(runsScheduledJobs ? [] : statusProbeAccess.probeReads),');
+    expect(web).not.toMatch(/\.\.\.statusProbeAccess\.probeReads/);
+  });
+
+  it('attaches the product token reads to the web server role as a managed policy, only where the tick is manual', () => {
+    const web = read('web.ts');
+    expect(web.split('statusProbeAccess.productTokenReads').length - 1).toBe(1);
+    const guard = web.indexOf('if (web.nodes.server && !runsScheduledJobs) {');
+    expect(guard).toBeGreaterThan(-1);
+    const attach = web.slice(guard, web.indexOf('\n}\n', guard));
+    expect(attach).toMatch(/getPolicyDocumentOutput\(\{ statements: statusProbeAccess\.productTokenReads \}\)\.json/);
+    expect(attach).toMatch(
+      /role:\s*web\.nodes\.server\.nodes\.role\.name,\s*policyArn:\s*statusProductTokenPolicy\.arn/
+    );
   });
 
   it('grants the probes only reads, each scoped to its one resource', () => {
-    const grants = PROBE_ACCESS.slice(PROBE_ACCESS.indexOf('permissions: ['));
+    const grants = PROBE_ACCESS.slice(0, PROBE_ACCESS.indexOf('export const statusProbeAccess'));
     expect(grants.match(/actions:/g)).toHaveLength(5);
+    expect(PROBE_ACCESS).toMatch(/permissions:\s*\[\.\.\.probeReads, \.\.\.productTokenReads\]/);
     expect(grants).toMatch(/actions:\s*\['s3:ListBucket'\],\s*resources:\s*\[appFilesBucket\.arn\]/);
     expect(grants).toMatch(/variable:\s*'s3:prefix',\s*values:\s*\[FILES_PROBE_PREFIX\]/);
     expect(grants).toMatch(/actions:\s*\['sqs:GetQueueAttributes'\],\s*resources:\s*\[agentContinuationQueue\.arn\]/);

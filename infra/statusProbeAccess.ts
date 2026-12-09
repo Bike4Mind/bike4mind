@@ -16,6 +16,40 @@ const partition = aws.getPartitionOutput().partition;
 const accountId = aws.getCallerIdentityOutput().accountId;
 const region = aws.getRegionOutput().name;
 
+const probeReads = [
+  {
+    actions: ['s3:ListBucket'],
+    resources: [appFilesBucket.arn],
+    conditions: [{ test: 'StringEquals', variable: 's3:prefix', values: [FILES_PROBE_PREFIX] }],
+  },
+  {
+    actions: ['sqs:GetQueueAttributes'],
+    resources: [agentContinuationQueue.arn],
+  },
+  ...(alarms.length > 0 ? [{ actions: ['cloudwatch:DescribeAlarms'], resources: alarms.map(alarm => alarm.arn) }] : []),
+];
+
+// External product detail tokens: only secrets under the fixed prefix, decrypted only through Secrets Manager.
+const productTokenReads = [
+  {
+    actions: ['secretsmanager:GetSecretValue'],
+    resources: [
+      $interpolate`arn:${partition}:secretsmanager:${region}:${accountId}:secret:${STATUS_PRODUCT_SECRET_PREFIX}*`,
+    ],
+  },
+  {
+    actions: ['kms:Decrypt'],
+    resources: [$interpolate`arn:${partition}:kms:${region}:${accountId}:key/*`],
+    conditions: [
+      {
+        test: 'StringEquals',
+        variable: 'kms:ViaService',
+        values: [$interpolate`secretsmanager.${region}.amazonaws.com`],
+      },
+    ],
+  },
+];
+
 export const statusProbeAccess = {
   environment: {
     [STATUS_FILES_BUCKET_ENV]: appFilesBucket.name,
@@ -24,36 +58,9 @@ export const statusProbeAccess = {
       ? { [STATUS_REALTIME_ALARMS_ENV]: $util.all(alarms.map(alarm => alarm.name)).apply(names => names.join(',')) }
       : {}),
   },
-  permissions: [
-    {
-      actions: ['s3:ListBucket'],
-      resources: [appFilesBucket.arn],
-      conditions: [{ test: 'StringEquals', variable: 's3:prefix', values: [FILES_PROBE_PREFIX] }],
-    },
-    {
-      actions: ['sqs:GetQueueAttributes'],
-      resources: [agentContinuationQueue.arn],
-    },
-    ...(alarms.length > 0
-      ? [{ actions: ['cloudwatch:DescribeAlarms'], resources: alarms.map(alarm => alarm.arn) }]
-      : []),
-    // External product detail tokens: only secrets under the fixed prefix, decrypted only through Secrets Manager.
-    {
-      actions: ['secretsmanager:GetSecretValue'],
-      resources: [
-        $interpolate`arn:${partition}:secretsmanager:${region}:${accountId}:secret:${STATUS_PRODUCT_SECRET_PREFIX}*`,
-      ],
-    },
-    {
-      actions: ['kms:Decrypt'],
-      resources: [$interpolate`arn:${partition}:kms:${region}:${accountId}:key/*`],
-      conditions: [
-        {
-          test: 'StringEquals',
-          variable: 'kms:ViaService',
-          values: [$interpolate`secretsmanager.${region}.amazonaws.com`],
-        },
-      ],
-    },
-  ],
+  permissions: [...probeReads, ...productTokenReads],
+  // The web server role's inline policy is near the IAM size limit, so web.ts inlines probeReads and attaches
+  // productTokenReads as a managed policy.
+  probeReads,
+  productTokenReads,
 };
