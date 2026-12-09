@@ -1,6 +1,6 @@
 import type { ChatMessage } from '@shared/chat';
 import { isImportedMessageId } from '@shared/claudeImport';
-import { estimateTextTokens } from '@shared/contextLimit';
+import { effectiveContextLimit, estimateTextTokens } from '@shared/contextLimit';
 import type { CompletionMessage } from './completions';
 
 /**
@@ -12,21 +12,45 @@ import type { CompletionMessage } from './completions';
  */
 
 /**
- * Output ceiling for the summary. A handoff note is a page, not a transcript - and the whole
- * point of compacting is that what crosses the boundary is far smaller than what it replaces,
- * so a generous ceiling would defeat the feature it serves.
+ * Output ceiling for the summary. A handoff note is a few pages, not a transcript, but it stands
+ * in for up to ~360k tokens (90% of CONTEXT_CAP_TOKENS): a one-page ceiling cut real summaries
+ * short and squeezed out the paths, numbers and open items they exist to carry. This is under 2%
+ * of what it replaces, so the boundary still frees almost the whole window.
  */
-export const COMPACT_MAX_TOKENS = 1536;
+export const COMPACT_MAX_TOKENS = 6144;
 
 /** Per message, so one pasted file cannot crowd out the forty turns around it. */
 const MESSAGE_EXCERPT_CHARS = 4000;
 
 /**
- * The whole transcript the summariser is given. Past this the MIDDLE is dropped rather than
- * the tail: the oldest turns say what the work is and the newest say where it got to, and the
- * stretch between them is the most recoverable thing to lose.
+ * The whole transcript the summariser is given when its model's window is unknown. Past the
+ * budget the MIDDLE is dropped rather than the tail: the oldest turns say what the work is and
+ * the newest say where it got to, and the stretch between them is the most recoverable to lose.
  */
-const TRANSCRIPT_CHARS = 120_000;
+export const TRANSCRIPT_CHARS = 120_000;
+
+/**
+ * The most any summary request reads, whatever the window: bounds the cost and the wait of one
+ * compaction. Tool results are never rendered, so a long session's transcript rarely comes near.
+ */
+const MAX_TRANSCRIPT_CHARS = 600_000;
+
+/** Room for the instruction and the framing around the transcript, in tokens. */
+const SUMMARY_OVERHEAD_TOKENS = 2_048;
+
+/** Conservative for code and paths, which run fewer characters to a token than prose. */
+const CHARS_PER_TOKEN = 3;
+
+/**
+ * The transcript budget for a hosted model: what its window holds once the reply and the
+ * instruction are set aside, so the middle is dropped only when the conversation cannot fit.
+ * Measured against the same capped limit auto-compaction uses (effectiveContextLimit).
+ */
+export function transcriptCharsFor(contextWindow: number | null | undefined): number {
+  if (!contextWindow || contextWindow <= 0) return TRANSCRIPT_CHARS;
+  const tokens = effectiveContextLimit(contextWindow) - COMPACT_MAX_TOKENS - SUMMARY_OVERHEAD_TOKENS;
+  return Math.min(Math.max(tokens * CHARS_PER_TOKEN, TRANSCRIPT_CHARS), MAX_TRANSCRIPT_CHARS);
+}
 const HEAD_SHARE = 0.3;
 
 const ELISION = '\n\n[... earlier middle of this conversation omitted for length ...]\n\n';
@@ -39,7 +63,7 @@ const ELISION = '\n\n[... earlier middle of this conversation omitted for length
  * conversation need compacting in the first place.
  */
 export function renderForSummary(messages: readonly ChatMessage[], maxChars = TRANSCRIPT_CHARS): string {
-  const budget = Math.min(maxChars, TRANSCRIPT_CHARS);
+  const budget = Math.min(maxChars, MAX_TRANSCRIPT_CHARS);
   // A conversation that was compacted before starts at its marker (messagesSinceBoundary). That
   // summary is the only record of everything behind it, so it goes in whole and outside the
   // elision: cut at the per-message excerpt it would lose its last sections - the open items and
@@ -147,9 +171,12 @@ export function compactRequestMessages(transcript: string, focus: string, keepsT
  * nothing summary would drop the conversation's history and put nothing in its place, which is
  * the one outcome this feature must never have - see ChatService.compactContext.
  */
-export function sanitizeSummary(raw: string): string | null {
+export function sanitizeSummary(raw: string, stopReason?: string): string | null {
   const trimmed = raw.trim();
-  return trimmed.length > 0 ? trimmed : null;
+  if (trimmed.length === 0) return null;
+  // Kept rather than refused: a cut-off note still carries most of the work, and refusing would
+  // send the whole conversation instead. Said, so the next turn knows its tail is missing.
+  return stopReason === 'max_tokens' ? `${trimmed}\n\n${TRUNCATION_NOTE}` : trimmed;
 }
 
 /** Share of the context limit the verbatim tail may take after a compaction. */
@@ -274,3 +301,6 @@ export function frameUserMessages(messages: readonly string[] | undefined): stri
     ...messages.map((text, index) => `\n<user_message n="${index + 1}">\n${text}\n</user_message>`),
   ].join('\n');
 }
+
+export const TRUNCATION_NOTE =
+  '[This handoff note was cut off at its length limit, so whatever it was about to say next is missing. Check the current state of the work before relying on what it omits.]';

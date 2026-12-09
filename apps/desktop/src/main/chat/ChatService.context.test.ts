@@ -309,6 +309,20 @@ describe('ChatService context boundaries', () => {
     });
   });
 
+  it('keeps a summary cut off at its ceiling, marked as cut off', async () => {
+    const id = await started();
+
+    const compacting = service.compactContext(id, '');
+    await vi.waitUntil(() => streams.length === 2, { timeout: 3000, interval: 5 });
+    streams[1].write(frame({ type: 'content', text: 'The user asked about wid', stopReason: 'max_tokens' }));
+    streams[1].write(frame('[DONE]'));
+    expect(await compacting).toMatchObject({ ok: true });
+
+    const marker = (await store.get(id))?.messages.at(-1);
+    expect(marker?.boundary).toEqual({ kind: 'compact' });
+    expect(marker?.content).toMatch(/^The user asked about wid\n\n\[This handoff note was cut off/);
+  });
+
   describe('automatic compaction', () => {
     /** One exchange whose last request measured `measured` tokens of context. */
     async function grown(measured: number): Promise<string> {

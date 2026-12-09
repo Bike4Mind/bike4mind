@@ -5,6 +5,10 @@ import {
   carriedUserMessages,
   frameUserMessages,
   renderForSummary,
+  sanitizeSummary,
+  TRANSCRIPT_CHARS,
+  TRUNCATION_NOTE,
+  transcriptCharsFor,
   verbatimTailLength,
 } from './compaction';
 import { estimateTextTokens } from '@shared/contextLimit';
@@ -160,5 +164,43 @@ describe('frameUserMessages', () => {
     expect(text).toContain('still');
     expect(text).toContain('<user_message n="1">\ndo A\n</user_message>');
     expect(text).toContain('<user_message n="2">\nalso B\n</user_message>');
+  });
+});
+
+describe('transcriptCharsFor', () => {
+  it('falls back to the fixed budget when the window is unknown', () => {
+    expect(transcriptCharsFor(undefined)).toBe(TRANSCRIPT_CHARS);
+    expect(transcriptCharsFor(0)).toBe(TRANSCRIPT_CHARS);
+  });
+
+  it('never goes below the fixed budget for a small window', () => {
+    expect(transcriptCharsFor(16_000)).toBe(TRANSCRIPT_CHARS);
+  });
+
+  it('grows with the window, bounded by the ceiling', () => {
+    const mid = transcriptCharsFor(128_000);
+    expect(mid).toBeGreaterThan(TRANSCRIPT_CHARS);
+    expect(transcriptCharsFor(200_000)).toBeGreaterThan(mid);
+    expect(transcriptCharsFor(1_000_000)).toBe(transcriptCharsFor(2_000_000));
+  });
+
+  it('lets renderForSummary keep a long conversation whole past the fallback budget', () => {
+    const long = Array.from({ length: 60 }, (_, index) => message(`l${index}`, 'z'.repeat(3000)));
+    expect(renderForSummary(long, TRANSCRIPT_CHARS)).toContain('omitted for length');
+    expect(renderForSummary(long, transcriptCharsFor(400_000))).not.toContain('omitted for length');
+  });
+});
+
+describe('sanitizeSummary', () => {
+  it('refuses an empty summary', () => {
+    expect(sanitizeSummary('  \n')).toBeNull();
+  });
+
+  it('keeps a complete summary as written', () => {
+    expect(sanitizeSummary(' done. ', 'end_turn')).toBe('done.');
+  });
+
+  it('keeps a summary cut off at the ceiling, saying so', () => {
+    expect(sanitizeSummary('half a', 'max_tokens')).toBe(`half a\n\n${TRUNCATION_NOTE}`);
   });
 });

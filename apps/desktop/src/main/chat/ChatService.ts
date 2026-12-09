@@ -309,6 +309,8 @@ import {
   frameUserMessages,
   renderForSummary,
   sanitizeSummary,
+  TRANSCRIPT_CHARS,
+  transcriptCharsFor,
   verbatimTailLength,
 } from './compaction';
 import { pickTitleModel, sanitizeGeneratedTitle, TITLE_MAX_TOKENS, titleRequestMessages } from './sessionTitle';
@@ -675,9 +677,10 @@ const LOCAL_SUGGESTION_TIMEOUT_MS = 30_000;
  *
  * Generous where a title's is not: the user asked for this one and is watching it, the input is
  * a whole conversation rather than one sentence, and the alternative to waiting is the context
- * limit. Abandoning it changes nothing - see compactContext.
+ * limit. Abandoning it changes nothing - see compactContext. Sized for a full COMPACT_MAX_TOKENS
+ * reply from a large model, which can take two minutes on its own.
  */
-const COMPACT_TIMEOUT_MS = 120_000;
+const COMPACT_TIMEOUT_MS = 240_000;
 // A local summary reads most of the window, about 14k tokens on a 16k model: over two minutes of
 // CPU prefill. Stop cannot reach a compaction, so this stays the bound on the user's wait.
 const LOCAL_COMPACT_TIMEOUT_MS = 300_000;
@@ -5170,7 +5173,6 @@ export class ChatService {
     }
     const history = messagesSinceBoundary(session.messages);
     const window = await this.contextWindowOf(session.model);
-    const localWindow = isLocalModel(session.model) ? window : undefined;
     // The latest turns go across verbatim and the user's own words are carried by the app, so the
     // summary is the only part a model writes - see compaction.verbatimTailLength.
     const limit = effectiveContextLimit(window);
@@ -5183,12 +5185,18 @@ export class ChatService {
     };
     let transcript = renderForSummary(
       summarised,
-      localWindow === undefined ? undefined : localTranscriptChars(localWindow, COMPACT_MAX_TOKENS)
+      isLocalModel(session.model)
+        ? // CPU prefill: a local summary keeps the fixed budget even on a large num_ctx.
+          window === undefined
+          ? TRANSCRIPT_CHARS
+          : Math.min(localTranscriptChars(window, COMPACT_MAX_TOKENS), TRANSCRIPT_CHARS)
+        : transcriptCharsFor(window)
     );
 
     const controller = new AbortController();
     let timer: NodeJS.Timeout | undefined;
     let answer = '';
+    let stopReason: string | undefined;
     try {
       const attributed = await this.auxiliaryRun(session, session.model, 'compaction');
       timer = setTimeout(
@@ -5209,7 +5217,9 @@ export class ChatService {
               maxTokens: COMPACT_MAX_TOKENS,
             },
             event => {
-              if (event.type === 'content') answer += event.text ?? '';
+              if (event.type !== 'content') return;
+              answer += event.text ?? '';
+              if (event.stopReason) stopReason = event.stopReason;
             },
             controller.signal,
             attributed
@@ -5233,7 +5243,10 @@ export class ChatService {
       clearTimeout(timer);
     }
 
-    const summary = sanitizeSummary(answer);
+    if (stopReason === 'max_tokens') {
+      this.deps.logger.warn(`CHAT: compaction summary for ${sessionId} hit its ${COMPACT_MAX_TOKENS}-token ceiling`);
+    }
+    const summary = sanitizeSummary(answer, stopReason);
     if (!summary) {
       return { ok: false, error: 'The summary came back empty, so nothing was changed. Try again.' };
     }
