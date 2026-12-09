@@ -141,8 +141,10 @@ describe('useRealtimeVoiceStore', () => {
   });
 
   it('closes the screen when the agent ends the call and shows an error when the call drops', async () => {
+    vi.useFakeTimers();
     await store.getState().start('nb-1');
     callbacks().onConnect({ conversationId: 'conv-1' });
+    await vi.advanceTimersByTimeAsync(3000);
     callbacks().onDisconnect({ reason: 'agent' });
     await flush();
     expect(store.getState()).toMatchObject({ open: false, phase: 'idle' });
@@ -154,6 +156,18 @@ describe('useRealtimeVoiceStore', () => {
     await flush();
     expect(store.getState()).toMatchObject({ open: true, phase: 'error', errorMessage: 'The call was disconnected.' });
     expect(postsTo(endUrl('nb-1'))).toHaveLength(2);
+  });
+
+  it('shows an error when the call is dropped right after connecting', async () => {
+    vi.useFakeTimers();
+    await store.getState().start('nb-1');
+    callbacks().onConnect({ conversationId: 'conv-1' });
+    await vi.advanceTimersByTimeAsync(2999);
+    callbacks().onDisconnect({ reason: 'agent' });
+    await flush();
+
+    expect(store.getState()).toMatchObject({ open: true, phase: 'error', errorMessage: 'The call was disconnected.' });
+    expect(postsTo(endUrl('nb-1'))).toHaveLength(1);
   });
 
   it('ignores callbacks of a call that has been ended', async () => {

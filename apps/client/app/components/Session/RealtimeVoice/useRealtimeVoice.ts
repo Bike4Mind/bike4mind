@@ -33,6 +33,7 @@ type ConversationHandle = Awaited<ReturnType<typeof Conversation.startSession>>;
 // Connected-time billing reads these reports: the first marks the call connected and each one
 // advances its last activity, so a tab closed mid-call is billed up to its last beat.
 const VOICE_HEARTBEAT_MS = 30_000;
+const START_GRACE_MS = 3_000;
 
 // Module-level so the call outlives the toolbar button that started it.
 let conversation: ConversationHandle | null = null;
@@ -124,12 +125,14 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
     }
     liveSessionId = boot.sessionId;
 
+    let connectedAt = 0;
     try {
       const started = await Conversation.startSession({
         conversationToken: boot.conversationToken,
         connectionType: 'webrtc',
         onConnect: () => {
           if (stale()) return;
+          connectedAt = Date.now();
           set({ phase: 'connected' });
           reportActivity(boot.sessionId);
           heartbeatTimer = setInterval(() => reportActivity(boot.sessionId), VOICE_HEARTBEAT_MS);
@@ -139,7 +142,10 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
         onDisconnect: details => {
           if (stale()) return;
           hangUp();
-          if (details.reason === 'error') {
+          // The provider drops a call it cannot start right after connecting, and reports that as
+          // the agent hanging up.
+          const neverStarted = !connectedAt || Date.now() - connectedAt < START_GRACE_MS;
+          if (details.reason === 'error' || neverStarted) {
             set({ phase: 'error', mode: null, errorMessage: 'The call was disconnected.' });
           } else {
             set({ open: false, phase: 'idle', mode: null });
