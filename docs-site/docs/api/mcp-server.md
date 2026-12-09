@@ -20,11 +20,11 @@ You need an **MCP key**. It is a Bike4Mind API key made for MCP clients, and it 
 4. Pick an **Exposure ceiling**, described in [Exposure ceiling and confirmation](#exposure-ceiling-and-confirmation). It cannot be changed after you create the key.
 5. Copy the key when it is shown. You cannot read it again.
 
-A new MCP key holds `me:read`, `notebooks:read`, `files:read`, `datalake:read` and `artifacts:publish`, as far as your plan allows them. On the form you can also opt in to:
+A new MCP key holds `me:read`, `notebooks:read`, `files:read`, `datalake:read` and `artifacts:publish`. On the form you can also opt in to:
 
-- **Also search your data lakes** (`datalake:query`), for `search_lakes`.
-- **Also use AI chat** (`ai:chat`), for `send_message`.
-- **Also use AI generation** (`ai:generate`), for `generate_image`.
+- **Also search your data lakes (spends credits)** (`datalake:query`), for `search_lakes`.
+- **Also use AI chat (chat turns in your notebooks; uses credits)** (`ai:chat`), for `send_message`.
+- **Also use AI generation (images, video, music and audio; uses credits)** (`ai:generate`), for `generate_image`.
 - **Also call your functions** and **Also author your functions** (`functions:invoke`, `functions:author`), where callable functions are enabled for your organization.
 
 The key expires: the default lifetime is 180 days.
@@ -140,11 +140,11 @@ The client also gets the `b4m://notebook/{id}` resource, the most recent turns o
 
 These tools spend your credits, so a key lists them only when you opted in to `ai:generate` or `ai:chat` when you created it.
 
-`generate_image` generates one image from a prompt with an image model from `list_public_models` and saves it to your Files. It returns the file id and a download URL that expires after about 15 minutes. Credits are reserved when the image starts and not charged if it fails.
+`generate_image` generates one image from a prompt with an image model from `list_public_models` and saves it to your Files. It returns the file id and a download URL that expires after about 15 minutes. Credits are reserved when the image starts and not charged if it fails, unless the image was rendered and then blocked.
 
 `send_message` sends a message to a model and returns the reply. Without `notebook_id` it starts a new notebook; pass the returned `notebook_id` to continue it. You can continue only notebooks you own. `enable_tools` lets the model use its built-in tools; web and research tools stay off over MCP.
 
-Both wait up to `wait_seconds`, at most 25 seconds on the hosted endpoint. Work not finished by then comes back as a job: call `wait_for_job` to keep waiting or `stop_job` to stop it. An image can be cancelled only before it starts rendering.
+Both wait up to `wait_seconds`, at most 25 seconds on the hosted endpoint. Work not finished by then comes back as a job: call `wait_for_job` to keep waiting or `stop_job` to stop it. For most models, an image can be cancelled only before it starts rendering.
 
 ## Toolsets
 
@@ -165,7 +165,7 @@ https://app.bike4mind.com/mcp?toolsets=about,account,live_artifacts
 | `live_artifacts` | The five Live Artifact tools                                          |
 | `notebooks`      | `search_notebooks`, `read_notebook`, `list_artifacts`, `get_artifact` |
 
-Separate ids with commas or spaces. `default` enables the default set and `all` enables every toolset. The default set is all eight toolsets. `generate` and `chat` are in it, but their tools are listed only to a key that holds `ai:generate` or `ai:chat`. An unknown id answers `400` and names the valid ids.
+Separate ids with commas or spaces. `default` enables the default set and `all` enables every toolset. The default set is all eight toolsets. `generate` and `chat` are in it, but a key lists their tools only when it holds `ai:generate` or `ai:chat`. A request without a key lists every tool. An unknown id answers `400` and names the valid ids.
 
 ## Scopes
 
@@ -208,10 +208,10 @@ A tool never decides exposure itself. When a client asks for a page to be visibl
 
 ## Troubleshooting
 
-| You see                                         | What it means and what to do                                                                                                |
-| ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `401` with `WWW-Authenticate: Bearer`           | The key is missing, expired, revoked or not an MCP key. Create a new MCP key and send it as a bearer token.                 |
-| A tool error that asks for an MCP key           | You called a tool that needs a key without sending one. Add the server again with the `Authorization` header.               |
-| A tool you expect is missing from the list      | Your key lacks its scope, or the tool is outside the enabled toolsets. Call `whoami` to see the hidden tools and their scopes. `generate_image` and `send_message` need a key created with their opt-in. |
-| `needs_confirmation` with a `confirm_url`       | The action is wider than the key's exposure ceiling. Open the URL to approve or decline it.                                 |
-| `400` naming valid toolset ids                  | The `toolsets` parameter holds an unknown id. Use the ids in [Toolsets](#toolsets).                                         |
+| You see                                    | What it means and what to do                                                                                                                                                                             |
+| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `401` with `WWW-Authenticate: Bearer`      | The key is missing, expired, revoked or not an MCP key. Create a new MCP key and send it as a bearer token.                                                                                              |
+| A tool error that asks for an MCP key      | You called a tool that needs a key without sending one. Add the server again with the `Authorization` header.                                                                                            |
+| A tool you expect is missing from the list | Your key lacks its scope, or the tool is outside the enabled toolsets. Call `whoami` to see the hidden tools and their scopes. `generate_image` and `send_message` need a key created with their opt-in. |
+| `needs_confirmation` with a `confirm_url`  | The action is wider than the key's exposure ceiling. Open the URL to approve or decline it.                                                                                                              |
+| `400` naming valid toolset ids             | The `toolsets` parameter holds an unknown id. Use the ids in [Toolsets](#toolsets).                                                                                                                      |
