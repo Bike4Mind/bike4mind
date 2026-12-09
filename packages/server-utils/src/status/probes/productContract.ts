@@ -121,14 +121,21 @@ export async function checkProductContract(
   }
   if (text === null) return unknown('schema_mismatch', { ...timing, errorDetail: 'body over the size cap' });
 
+  // A 503 that is not a status-kit reply (e.g. a host's HTML error page while the app is down)
+  // fails like a 500, so it reads as down per CONTRACT.md; on a 200 it is a config problem.
+  const notStatusKit = (errorDetail: string): ProductProbeResult =>
+    statusCode === 503
+      ? { outcome: 'fail', errorClass: 'http_503', ...timing }
+      : unknown('schema_mismatch', { ...timing, errorDetail });
+
   let body: unknown;
   try {
     body = JSON.parse(text);
   } catch {
-    return unknown('schema_mismatch', { ...timing, errorDetail: 'body is not JSON' });
+    return notStatusKit('body is not JSON');
   }
   const parsed = parseStatusResponse(body);
-  if (!parsed.ok) return unknown('schema_mismatch', { ...timing, errorDetail: parsed.error });
+  if (!parsed.ok) return notStatusKit(parsed.error);
   const { tier, value } = parsed.status;
   if (value.schemaVersion !== SUPPORTED_SCHEMA_VERSION) {
     return unknown('schema_mismatch', { ...timing, errorDetail: `unsupported schemaVersion ${value.schemaVersion}` });

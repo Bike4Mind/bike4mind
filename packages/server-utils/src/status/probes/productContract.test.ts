@@ -73,6 +73,12 @@ describe('checkProductContract reply handling', () => {
     ['an empty checks list', json({ ...BODY, checks: [] }), { outcome: 'ok', checks: [] }],
     ['a 500', new Response('x', { status: 500 }), { outcome: 'fail', errorClass: 'http_500' }],
     [
+      'a 503 HTML error page',
+      new Response('<html>down</html>', { status: 503 }),
+      { outcome: 'fail', errorClass: 'http_503' },
+    ],
+    ['a 503 that is not a status-kit reply', json({ error: 'down' }, 503), { outcome: 'fail', errorClass: 'http_503' }],
+    [
       'an oversized body',
       new Response('x'.repeat(PRODUCT_BODY_MAX_BYTES + 1)),
       { unknown: true, errorClass: 'schema_mismatch', errorDetail: 'body over the size cap' },
