@@ -55,7 +55,7 @@ vi.mock('@client/app/components/common/VoiceRecordButton', () => {
   return { default: VoiceRecordButtonStub };
 });
 vi.mock('@client/app/components/Session/VoiceSessionModal/VoiceInlineIndicator', () => ({
-  default: () => null,
+  default: () => <div data-testid="voice-session-btn" />,
   VoiceControlsStrip: () => null,
   VOICE_DEBUG_STATE: false,
 }));
@@ -66,6 +66,7 @@ vi.mock('@client/app/components/Session/ConversationalVoice/ConversationalVoiceB
 import { SessionToolbar, appendTranscript } from './SessionToolbar';
 import { useConversationalVoiceStore } from '@client/app/components/Session/ConversationalVoice/useConversationalVoice';
 import { useChatInput } from '@client/app/hooks/useChatInput';
+import { useTemporaryChat } from '@client/app/stores/useTemporaryChat';
 import { act } from '@testing-library/react';
 
 const appTheme = extendTheme({ ...getThemeConfig() });
@@ -123,6 +124,7 @@ beforeEach(() => {
   mocks.rowCompact = false;
   baseProps.onVoiceSendBlocked.mockClear();
   useConversationalVoiceStore.setState({ phase: 'idle' });
+  useTemporaryChat.getState().reset();
 });
 
 describe('SessionToolbar - narrow pane layout', () => {
@@ -209,6 +211,22 @@ describe('SessionToolbar - voice call', () => {
     act(() => useConversationalVoiceStore.setState({ phase: 'connected' }));
     expect(screen.queryByTestId('voice-record-btn')).toBeNull();
     expect(screen.getByTestId('conversational-voice-btn')).toBeInTheDocument();
+  });
+
+  it('hides the Voice v2 call while Temporary chat is on, but not a call already live', () => {
+    act(() => useTemporaryChat.getState().setEnabled(true));
+    render(<SessionToolbar {...baseProps} />, { wrapper: Wrapper });
+    expect(screen.queryByTestId('conversational-voice-btn')).toBeNull();
+    act(() => useConversationalVoiceStore.setState({ phase: 'connected' }));
+    expect(screen.getByTestId('conversational-voice-btn')).toBeInTheDocument();
+  });
+
+  it('hides the admin voice session button while Temporary chat is on', () => {
+    const props = { ...baseProps, isVoiceSessionEnabled: true, voiceEngine: { isActive: false } };
+    render(<SessionToolbar {...props} />, { wrapper: Wrapper });
+    expect(screen.getByTestId('voice-session-btn')).toBeInTheDocument();
+    act(() => useTemporaryChat.getState().setEnabled(true));
+    expect(screen.queryByTestId('voice-session-btn')).toBeNull();
   });
 });
 
