@@ -151,7 +151,15 @@ export function useProduction(api: Pick<ProductionsApi, 'get' | 'rename' | 'reor
     [api, id, save]
   );
 
-  return { detail, error, saving, saveError, rename, reorder, reload: () => setRun(v => v + 1) };
+  /** Re-reads the production after an edit saved elsewhere; a failed read keeps what is shown. */
+  const refresh = useCallback(async () => {
+    const result = await call(() => api.get({ id }));
+    if (!result.ok) return null;
+    setDetail(result.value);
+    return result.value;
+  }, [api, id]);
+
+  return { detail, error, saving, saveError, rename, reorder, refresh, reload: () => setRun(v => v + 1) };
 }
 
 export type RenderMediaState =

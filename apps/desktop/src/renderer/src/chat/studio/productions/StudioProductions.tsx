@@ -500,7 +500,7 @@ function ProductionsList({
         !creating && (
           <CenteredState
             title="No productions yet"
-            body="Start one with New production, then add clips from your Library on the web. Order and export them here."
+            body="Start one with New production, add its shots, and let the AI make the takes. Cut and export it here."
             testId="studio-productions-empty"
           />
         )
@@ -836,7 +836,7 @@ function ProductionEditor({
   onCopyCreated: (copy: ProductionDetail) => void;
 }) {
   const production = useProduction(api, id);
-  const { detail, reload } = production;
+  const { detail, refresh } = production;
   const [editsUnsaved, setEditsUnsaved] = useState(false);
 
   const saved = (next: ProductionDetail | null) => {
@@ -901,9 +901,6 @@ function ProductionEditor({
       {header}
       <Typography level="body-xs" sx={{ color: studioColor('text-muted'), pl: 5 }}>
         {templateLabel(detail.template)} - {formatSeconds(detail.durationMs)}
-        {detail.otherClipCount > 0
-          ? ` - ${detail.otherClipCount} voice, music and caption clips (edit on the web)`
-          : ''}
       </Typography>
       {production.saveError && (
         <Typography level="body-sm" sx={{ color: studioColor('danger') }} data-testid="studio-production-save-error">
@@ -913,7 +910,7 @@ function ProductionEditor({
       <ProductionWorkspace
         api={api}
         id={detail.id}
-        onTimelineSaved={reload}
+        onTimelineSaved={() => void refresh().then(saved)}
         onDirtyChange={setEditsUnsaved}
         onCopyCreated={onCopyCreated}
       />
@@ -923,15 +920,10 @@ function ProductionEditor({
 }
 
 /**
- * The Studio place's Productions tab: the account's productions, then one opened to rename it,
- * reorder its clips and export it. Mirrors web Studio's list-then-editor flow at a smaller scope;
- * the brief, the brand kit and the multi-lane timeline stay on the web for now.
+ * The Studio place's Productions tab: the account's productions, then one opened to edit its shots
+ * and timeline and export it. Mirrors web Studio's list-then-editor flow.
  */
-export function StudioProductions({
-  api = window.b4m.productions,
-}: {
-  api?: ProductionsApi & ProductionsEditingApi;
-}) {
+export function StudioProductions({ api = window.b4m.productions }: { api?: ProductionsApi & ProductionsEditingApi }) {
   const auth = useAuthState();
   const accountKey = `${auth?.environment.url ?? ''}:${auth?.user?.id ?? ''}:${auth?.status ?? ''}`;
   const list = useProductionList(api, accountKey);
