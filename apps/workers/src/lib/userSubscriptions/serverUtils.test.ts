@@ -201,7 +201,10 @@ describe('organization invoice storage synchronization', () => {
   });
 
   it('does not retry a committed invoice when storage owner lookup fails', async () => {
-    vi.mocked(subscriptionRepository.findByStripeSubscriptionId).mockRejectedValueOnce(new Error('lookup failed'));
+    // The first lookup is the pre-transaction replay check; the failing one is the post-commit owner lookup.
+    vi.mocked(subscriptionRepository.findByStripeSubscriptionId)
+      .mockResolvedValueOnce(null)
+      .mockRejectedValueOnce(new Error('lookup failed'));
     await expect(
       handleOrganizationSubscriptionInvoice(
         buildInvoice(),
@@ -1383,6 +1386,22 @@ describe('handleUserSubscriptionInvoice — plan lookup', () => {
       expect(creditService.addCredits).toHaveBeenCalledTimes(1);
       expect(billingMismatchRepository.upsertOpen).not.toHaveBeenCalled();
       expect(emitMetric).not.toHaveBeenCalled();
+    });
+
+    it('does not list Stripe subscriptions for a replayed first payment whose row exists', async () => {
+      vi.mocked(subscriptionRepository.findByStripeSubscriptionId).mockResolvedValue({
+        id: 'row_user',
+      } as unknown as NonNullable<Awaited<ReturnType<typeof subscriptionRepository.findByStripeSubscriptionId>>>);
+
+      await handleUserSubscriptionInvoice(
+        buildInvoice(),
+        buildUserSubscription('price_test_professional'),
+        metadata,
+        logger
+      );
+
+      expect(mockStripeList).not.toHaveBeenCalled();
+      expect(subscriptionRepository.create).not.toHaveBeenCalled();
     });
 
     it('throws on a first payment whose customer matches no user, before writing anything', async () => {

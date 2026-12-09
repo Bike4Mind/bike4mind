@@ -204,7 +204,8 @@ export const handleOrganizationSubscriptionInvoice = async (
   const idempotencyKey = paymentIntentId || invoice.id;
   // Read before the transaction: a Stripe call has no place inside one.
   const stripeCheck =
-    invoice.billing_reason === 'subscription_create'
+    invoice.billing_reason === 'subscription_create' &&
+    !(await subscriptionRepository.findByStripeSubscriptionId(subscription.id))
       ? await findLiveStripeDuplicate(subscription, customerId, logger)
       : null;
   const stripeDuplicateOf = stripeCheck?.kind === 'checked' ? stripeCheck.duplicateOf : null;
@@ -694,7 +695,8 @@ export const handleUserSubscriptionInvoice = async (
   const idempotencyKey = paymentIntentId || invoice.id;
   // Read before the transaction: a Stripe call has no place inside one.
   const stripeCheck =
-    invoice.billing_reason === 'subscription_create'
+    invoice.billing_reason === 'subscription_create' &&
+    !(await subscriptionRepository.findByStripeSubscriptionId(subscription.id))
       ? await findLiveStripeDuplicate(subscription, customerId, logger)
       : null;
   let backstop = emptyBackstop();
