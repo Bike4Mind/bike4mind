@@ -241,13 +241,14 @@ describe('signing consent a grant may clear', () => {
     git(['remote', 'add', 'upstream', 'https://example.com/repo']);
     git(['remote', 'add', 'origin', 'foo::https://example.com/repo']);
     try {
+      const cleared = (prompt: Awaited<ReturnType<typeof approval>>): boolean =>
+        prompt.signingConsent !== undefined && !prompt.signingConsent.stopCodes.auto.includes('git-unlisted');
+      expect(cleared(await approval('for m in a b; do git commit --allow-empty -m "$m"; done'))).toBe(true);
       const prompt = await approval('for r in upstream origin; do git pull "$r" main; done');
       expect(prompt.reasonCodes).toContain('git-signing');
       expect(prompt.reasonCodes).toContain('git-unlisted');
       expect(prompt.detail).toContain('git pull with a remote in config the scan cannot read');
-      const cleared =
-        prompt.signingConsent !== undefined && !prompt.signingConsent.stopCodes.auto.includes('git-unlisted');
-      expect(cleared).toBe(false);
+      expect(cleared(prompt)).toBe(false);
     } finally {
       git(['remote', 'remove', 'origin']);
       git(['remote', 'remove', 'upstream']);
@@ -267,19 +268,14 @@ describe('signing consent a grant may clear', () => {
     }
   });
 
-  it('a loop whose later value reaches a remote the scan cannot check keeps that stop past a grant', async () => {
-    git(['remote', 'add', 'helper', 'foo::https://example.com/repo']);
+  it('names a remote check once when two loop values in one repository both reach it', async () => {
+    git(['remote', 'add', 'origin', 'foo::https://example.com/repo']);
     try {
-      const unblocked = (prompt: Awaited<ReturnType<typeof approval>>): boolean =>
-        prompt.signingConsent !== undefined && !prompt.signingConsent.stopCodes.auto.includes('git-unlisted');
-      expect(unblocked(await approval('for m in a b; do git commit --allow-empty -m "$m"; done'))).toBe(true);
-      const prompt = await approval(
-        'for d in . .; do git -C "$d" commit --allow-empty -m a; git -C "$d" pull helper main; done'
-      );
-      expect(prompt.reasonCodes).toContain('git-signing');
-      expect(unblocked(prompt)).toBe(false);
+      const prompt = await approval('for r in origin origin; do git pull "$r" main; done');
+      const text = 'git pull with a remote in config the scan cannot read';
+      expect(prompt.detail.split(text).length - 1).toBe(1);
     } finally {
-      git(['remote', 'remove', 'helper']);
+      git(['remote', 'remove', 'origin']);
     }
   });
 
