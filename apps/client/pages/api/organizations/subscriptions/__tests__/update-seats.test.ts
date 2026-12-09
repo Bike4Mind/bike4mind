@@ -281,4 +281,26 @@ describe('POST /api/organizations/subscriptions/update-seats - target subscripti
     expect(error).toMatchObject({ statusCode: 400, message: 'Subscription seat item not found' });
     expect(mockSubscriptionsUpdate).not.toHaveBeenCalled();
   });
+
+  it('passes through a Stripe error other than a missing subscription', async () => {
+    const outage = new Stripe.errors.StripeAPIError({ type: 'api_error', message: 'Stripe is down' });
+    mockSubscriptionsRetrieve.mockRejectedValue(outage);
+
+    const { error } = await run(owner);
+
+    expect(error).toBe(outage);
+    expect(mockSubscriptionsUpdate).not.toHaveBeenCalled();
+  });
+
+  it("fails when Stripe's response does not include the updated seat item", async () => {
+    mockSubscriptionsUpdate.mockResolvedValue({
+      currency: 'usd',
+      items: { data: [{ id: 'si_other', quantity: 1, current_period_end: 1_800_000_000, price: { unit_amount: 1 } }] },
+    });
+
+    const { res, error } = await run(owner);
+
+    expect(error).toMatchObject({ message: 'Updated seat item missing from Stripe response' });
+    expect(res._isEndCalled()).toBe(false);
+  });
 });
