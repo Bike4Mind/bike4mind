@@ -121,6 +121,8 @@ export interface ShellCommand {
    * settled: a signing grant may clear it.
    */
   gitSigningGrantable?: true;
+  /** A grantable signing part that is also unlisted for a reason of its own (a moved user config, a remote): kept. */
+  gitUnlistedBesidesSigning?: true;
   /** For a grantable signing part: the folder git runs in, so a grant covers only the repository it was given for. */
   gitSigningFolder?: string;
   /** This part deletes recursively or forcefully (`rm -r`/`-f`, `find -delete`, `find -exec rm {}`). */
@@ -3393,6 +3395,8 @@ interface GitReason {
   reason: string;
   /** For a signing reason a signing grant may clear (ShellCommand.gitSigningGrantable): the folder git runs in. */
   folder?: string;
+  /** For a grantable signing reason: a config or remote check that gives a reason of its own, which no grant clears. */
+  besides?: string;
 }
 
 /** Config keys whose value can turn signing or verifying on, change what log prints, or move an include. */
@@ -7527,6 +7531,25 @@ export async function scanShell(
       const place = finding?.grantable ? gitPlace(words) : null;
       return place && place.call.gitDir === null && place.call.workTree === null ? place.folder : null;
     };
+    // A grant clears only the signing: the config and remote checks a non-signing call runs still give their reason.
+    const grantableSigning = async (
+      node: Node,
+      tokens: readonly string[],
+      reason: string,
+      words: readonly GitWord[],
+      finding: SigningFinding | null,
+      form: string,
+      programs: readonly string[],
+      contacts: GitContacts | undefined
+    ): Promise<GitReason> => {
+      const folder = signingFolder(words, finding);
+      if (folder === null) return signingGitReason(reason, null);
+      const place = gitFolder(words);
+      const besides =
+        (await userConfigCheck(node, form, place, programs)) ??
+        (await remoteCheck(node, tokens, form, place, contacts));
+      return { ...signingGitReason(reason, folder), ...(besides !== null ? { besides } : {}) };
+    };
     const gitUnlistedReason = async (
       node: Node,
       tokens: readonly string[],
@@ -7571,7 +7594,16 @@ export async function scanShell(
             if (programs.length > 0) await checkPathPrograms(node, gitFolder(words) ?? state.cwd, programs);
             // Signing it asks for itself still runs the program config names, which the script may have changed.
             const config = await signingReason(named.form, signs(named.signs), words, node, output, true);
-            return signingGitReason(`${named.form} ${explicit}`, signingFolder(words, config));
+            return grantableSigning(
+              node,
+              tokens,
+              `${named.form} ${explicit}`,
+              words,
+              config,
+              plain.form,
+              programs,
+              plain.contacts
+            );
           }
           if (explicit !== undefined) return signingGitReason(`${named.form} ${explicit}`, null);
           const signing = await signingReason(named.form, signs(named.signs), words, node, output);
@@ -7584,30 +7616,70 @@ export async function scanShell(
         if (programs.length > 0) await checkPathPrograms(node, folder ?? state.cwd, programs);
         if (explicit !== undefined) {
           const config = await signingReason(listing.form, signs(listing.signs), words, node, output, true);
-          return signingGitReason(`${listing.form} ${explicit}`, signingFolder(words, config));
+          return grantableSigning(
+            node,
+            tokens,
+            `${listing.form} ${explicit}`,
+            words,
+            config,
+            listing.form,
+            programs,
+            listing.contacts
+          );
         }
         // Read before the user config checks, which give a reason that does not ask.
         const signing = await signingReason(listing.form, signs(listing.signs), words, node, output);
-        if (signing?.asks) return signingGitReason(`${listing.form} ${signing.text}`, signingFolder(words, signing));
-        const moved = movedUserConfig(node, folder);
-        if (moved === null) return ordinaryGitReason(`${listing.form} with a user config the scan cannot place`);
-        if (moved.length > 0) {
-          if (programs.length > 0) return ordinaryGitReason(`${listing.form} with HOME or XDG_CONFIG_HOME set`);
-          const reason = await userConfigReason(node, folder as string, moved);
-          if (reason !== null) return ordinaryGitReason(`${listing.form} ${reason}`);
+        if (signing?.asks) {
+          return grantableSigning(
+            node,
+            tokens,
+            `${listing.form} ${signing.text}`,
+            words,
+            signing,
+            listing.form,
+            programs,
+            listing.contacts
+          );
         }
+        const config = await userConfigCheck(node, listing.form, folder, programs);
+        if (config !== null) return ordinaryGitReason(config);
         if (signing !== null) return ordinaryGitReason(`${listing.form} ${signing.text}`);
-        if (listing.contacts === undefined) continue;
-        if (folder === null || sourced || aliasEnvironment || dropsGitConfig(tokens)) {
-          return ordinaryGitReason(`${listing.form} with a remote in config the scan cannot read`);
-        }
-        if (!(await configSettled(node, folder))) {
-          return ordinaryGitReason(`${listing.form} after a config change in the same script`);
-        }
-        if (!(await remotesPlain(folder, listing.contacts))) {
-          return ordinaryGitReason(`${listing.form} with a remote git reaches through a program of its own`);
-        }
+        const remote = await remoteCheck(node, tokens, listing.form, folder, listing.contacts);
+        if (remote !== null) return ordinaryGitReason(remote);
       }
+      return null;
+    };
+
+    /** Why a listed git call reads a user config the scan cannot check; null when there is none. */
+    const userConfigCheck = async (
+      node: Node,
+      form: string,
+      folder: string | null,
+      programs: readonly string[]
+    ): Promise<string | null> => {
+      const moved = movedUserConfig(node, folder);
+      if (moved === null) return `${form} with a user config the scan cannot place`;
+      if (moved.length === 0) return null;
+      if (programs.length > 0) return `${form} with HOME or XDG_CONFIG_HOME set`;
+      const reason = await userConfigReason(node, folder as string, moved);
+      return reason !== null ? `${form} ${reason}` : null;
+    };
+
+    /** Why a listed git call that contacts a remote reaches one the scan cannot check; null when it is plain. */
+    const remoteCheck = async (
+      node: Node,
+      tokens: readonly string[],
+      form: string,
+      folder: string | null,
+      contacts: GitContacts | undefined
+    ): Promise<string | null> => {
+      if (contacts === undefined) return null;
+      if (folder === null || sourced || aliasEnvironment || dropsGitConfig(tokens)) {
+        return `${form} with a remote in config the scan cannot read`;
+      }
+      if (!(await configSettled(node, folder))) return `${form} after a config change in the same script`;
+      if (!(await remotesPlain(folder, contacts)))
+        return `${form} with a remote git reaches through a program of its own`;
       return null;
     };
 
@@ -9657,8 +9729,9 @@ export async function scanShell(
         Object.assign(entry, {
           coverable: false,
           words: original,
-          gitUnlisted: reason.reason,
+          gitUnlisted: reason.besides !== undefined ? `${reason.reason}, ${reason.besides}` : reason.reason,
           ...(reason.kind === 'signing' ? { gitSigningRisk: true } : {}),
+          ...(reason.besides !== undefined ? { gitUnlistedBesidesSigning: true } : {}),
           ...(reason.kind === 'signing' && reason.folder !== undefined
             ? { gitSigningGrantable: true, gitSigningFolder: reason.folder }
             : {}),

@@ -459,6 +459,7 @@ function ApprovalPrompt({
                 size="sm"
                 variant="outlined"
                 color="neutral"
+                title="Covers signing in this chat only, in its project or working folder and every repository under it"
                 onClick={() => onRespond(approvalId, { decision: 'once', signing: 'chat' })}
                 data-testid="chat-tool-approve-signing-chat"
               >

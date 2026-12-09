@@ -5,7 +5,7 @@ import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
 import type { ChatStreamEvent, ChatToolCall } from '@shared/chat';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatService } from './ChatService';
-import { PermissionRuleSet } from './permissions/rules';
+import { PermissionRuleSet, compileRule, parseRule } from './permissions/rules';
 import { SessionStore } from './SessionStore';
 import type { AccessStore } from './tools/AccessStore';
 import { ApprovalGate } from './tools/ApprovalGate';
@@ -31,6 +31,7 @@ describe('ChatService signing grant', () => {
   let signingProjects: Set<string>;
   let saveFails: boolean;
   let grants: unknown[];
+  let rules: PermissionRuleSet;
   const signal = new AbortController().signal;
 
   beforeEach(async () => {
@@ -42,6 +43,7 @@ describe('ChatService signing grant', () => {
     signingProjects = new Set();
     saveFails = false;
     grants = [];
+    rules = new PermissionRuleSet([]);
     service = new ChatService({
       capabilities: {
         grant: async (grant: unknown) => {
@@ -52,7 +54,7 @@ describe('ChatService signing grant', () => {
       access: { list: async () => [] } as unknown as AccessStore,
       approvals,
       permissions: {
-        rulesFor: async () => new PermissionRuleSet([]),
+        rulesFor: async () => rules,
         rememberAllows: vi.fn(),
         invalidate: vi.fn(),
         projectRoot: async project => project,
@@ -203,6 +205,34 @@ describe('ChatService signing grant', () => {
     await answerCard(id, signing(), { decision: 'deny' });
     expect(cards()).toHaveLength(1);
     expect(cards()[0]?.approvalSigningGrant).toBeUndefined();
+  });
+
+  it('neither clears nor offers a grant past an ask rule', async () => {
+    const parsed = parseRule('Bash(git commit:*)', { native: true });
+    if (!parsed.ok) throw new Error(parsed.reason);
+    const rule = compileRule(
+      parsed.rule,
+      'ask',
+      { id: 'cc-user', label: 'Claude Code user', path: '/home/.claude/settings.json' },
+      { home: '/home', root: '/repo', cwd: '/repo' }
+    );
+    if (!rule) throw new Error('The test ask rule could not be compiled.');
+    rules = new PermissionRuleSet([rule]);
+    const id = await chat();
+    await answerCard(id, signing(), { decision: 'deny' });
+    expect(cards()).toHaveLength(1);
+    expect(cards()[0]?.approvalSigningGrant).toBeUndefined();
+  });
+
+  it('ignores a signing answer on a card whose grant already cleared the signing', async () => {
+    const id = await chat();
+    await grantIn(id);
+    const other = signing({
+      signingConsent: { folders: ['/repo'], askInAuto: true, stopCodes: { auto: ['env-file-read'], full: [] } },
+    });
+    await answerCard(id, other, { decision: 'once', signing: 'project' }, '/repo');
+    expect(cards()[1]?.approvalSigningGrant).toBeUndefined();
+    expect(signingProjects.has('/repo')).toBe(false);
   });
 
   it('ignores a signing answer on a card that did not offer it', async () => {

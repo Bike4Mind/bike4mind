@@ -850,7 +850,9 @@ export async function shellApproval(
     scan.gitSigningRisk !== true &&
     scan.commands.every(entry => !entry.gitSigningRisk || entry.gitSigningGrantable === true);
   // A grantable signing part is listed git whose only unlisted reason is the signing one; any other part keeps it.
-  const unlistedOnlySigns = scan.commands.every(entry => !entry.gitUnlisted || entry.gitSigningGrantable === true);
+  const unlistedOnlySigns = scan.commands.every(
+    entry => !entry.gitUnlisted || (entry.gitSigningGrantable === true && !entry.gitUnlistedBesidesSigning)
+  );
   const unsigned = reasonList.filter(
     reason => reason.code !== 'git-signing' && !(reason.code === 'git-unlisted' && unlistedOnlySigns)
   );

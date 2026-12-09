@@ -683,6 +683,7 @@ function CommandAsk({
             component="button"
             type="button"
             disabled={sending}
+            title="Covers signing in this chat only, in its project or working folder and every repository under it"
             onClick={() => void respond({ decision: 'once', signing: 'chat' })}
             data-testid="scene-dialogue-allow-signing-chat"
             sx={choiceSx(colors)}

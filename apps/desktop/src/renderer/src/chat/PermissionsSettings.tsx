@@ -525,7 +525,7 @@ export function PermissionsSettings({
                   <Typography level="title-sm">Signed git commits and tags</Typography>
                   <Typography level="body-xs" textColor="text.tertiary">
                     In Approve for me, these projects run signed commits and tags without asking about signing. Other
-                    reasons to ask still apply.
+                    reasons to ask still apply. Removing a project here does not remove a signing grant given in a chat.
                   </Typography>
                   {state.signingProjects.map(directory => (
                     <Stack

@@ -172,6 +172,32 @@ describe('signing consent a grant may clear', () => {
     expect(prompt.signingConsent?.askInFull).toBe(true);
   });
 
+  it('a grant clears signing only, not a remote that reaches through a helper', async () => {
+    git(['remote', 'add', 'origin', 'foo::https://example.com/repo']);
+    try {
+      const prompt = await approval('git pull origin main');
+      expect(prompt.signingConsent).toBeDefined();
+      expect(prompt.signingConsent?.stopCodes.auto).toContain('git-unlisted');
+      expect(prompt.signingConsent?.stopCodes.full).toContain('git-unlisted');
+      expect(prompt.signingConsent?.askInFull).toBe(true);
+    } finally {
+      git(['remote', 'remove', 'origin']);
+    }
+  });
+
+  it.each([
+    "git pull 'foo::https://example.com/repo' main",
+    'git config remote.origin.url foo::https://example.com/repo; git pull',
+    'git pull',
+  ])('no grant runs a signing pull past a remote the scan cannot check: %s', async command => {
+    const prompt = await approval(command);
+    expect(prompt.reasonCodes).toContain('git-signing');
+    expect(prompt.reasonCodes).toContain('git-unlisted');
+    const cleared =
+      prompt.signingConsent !== undefined && !prompt.signingConsent.stopCodes.auto.includes('git-unlisted');
+    expect(cleared).toBe(false);
+  });
+
   it('names the repository a -C call signs in, apart from the chat folder', async () => {
     const other = realpathSync(mkdtempSync(join(tmpdir(), 'b4m-signing-other-')));
     try {
