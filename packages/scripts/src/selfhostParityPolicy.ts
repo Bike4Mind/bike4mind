@@ -1422,6 +1422,11 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
     '8124f256db0e247b5a93a158d86c19cc60efc5a7dc57fd52f36b561d532ca82b',
     'Hosted Fargate twin of the render worker; self-host runs the same image through the chart renderWorker Deployment or the render-worker compose profile (both opt-in).'
   ),
+  gapBecause(
+    'service:infra/relay.ts:Relay',
+    '1a1c2538079cb43f677495fe4fb7f8ae4060eb3147ab91aca812cdd7397dde18',
+    'Hosted relay for remote access to machines; self-host does not run a relay yet. The apps/relay image runs anywhere with RELAY_ENV and RELAY_TICKET_PUBLIC_KEYS set.'
+  ),
   gap('service:infra/searxng.ts:Searxng', 'fef5f4ce5e094d32525bb4a13828a34b67ba75a38ab72c70e526ba908c31f049'),
   gap(
     'service:infra/subscriberFanout.ts:subscriberFanoutV2',
