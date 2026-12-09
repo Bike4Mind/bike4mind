@@ -67,6 +67,7 @@ import KnowledgeViewer, { setKnowledgeViewer } from './KnowledgeViewer';
 import useSessionLayout, { setSessionLayout, type ArtifactData } from '@client/app/hooks/useSessionLayout';
 
 const EMPTY_STATE_TESTID = 'knowledge-viewer-empty-state';
+const RESTORING_TESTID = 'knowledge-viewer-restoring';
 const FLYER_ID = 'artifact_html_plant-swap-flyer_1764633600000_0';
 
 const flyer: ArtifactData = {
@@ -195,6 +196,49 @@ describe('KnowledgeViewer pane restored on page load', () => {
     expect(useSessionLayout.getState().layoutRestoredOnLoad).toBe(true);
   });
 
+  it('shows a loading state, not the empty copy, while a restored pane waits for the session doc', async () => {
+    await reloadWithStoredLayout('vertical');
+    h.currentSession = null;
+
+    render(ui(settledClient('session-A')));
+    await act(async () => {});
+
+    expect(screen.getByTestId(RESTORING_TESTID)).toBeTruthy();
+    expect(screen.getByLabelText('Loading notebook')).toBeTruthy();
+    expect(screen.getByTestId('knowledge-viewer-empty-close')).toBeTruthy();
+    expect(screen.queryByTestId(EMPTY_STATE_TESTID)).toBeNull();
+    expect(screen.queryByText('No files or artifacts yet')).toBeNull();
+  });
+
+  it('shows the empty state for a restored pane that has no session id, where nothing will load', async () => {
+    await reloadWithStoredLayout('vertical');
+    h.currentSessionId = null;
+    h.currentSession = null;
+
+    render(ui(settledClient('session-A')));
+    await act(async () => {});
+
+    expect(screen.getByTestId(EMPTY_STATE_TESTID)).toBeTruthy();
+    expect(screen.getByText('No files or artifacts yet')).toBeTruthy();
+    expect(screen.queryByTestId(RESTORING_TESTID)).toBeNull();
+  });
+
+  it('closes the pane once the sources settle with nothing, after the loading state', async () => {
+    await reloadWithStoredLayout('vertical');
+    h.currentSession = null;
+    const client = settledClient('session-A');
+    const { rerender } = render(ui(client));
+    await act(async () => {});
+    expect(screen.getByTestId(RESTORING_TESTID)).toBeTruthy();
+
+    h.currentSession = { id: 'session-A', knowledgeIds: [] };
+    await act(async () => {
+      rerender(ui(client));
+    });
+
+    expect(useSessionLayout.getState().layout).toBe('hide');
+  });
+
   it('keeps a restored pane open while the session doc in hand belongs to another notebook', async () => {
     await reloadWithStoredLayout('vertical');
     h.currentSession = { id: 'session-old', knowledgeIds: [] };
@@ -286,6 +330,7 @@ describe('KnowledgeViewer pane restored on page load', () => {
 
     expect(useSessionLayout.getState().layout).toBe('vertical');
     expect(screen.getByTestId(EMPTY_STATE_TESTID)).toBeTruthy();
+    expect(screen.queryByTestId(RESTORING_TESTID)).toBeNull();
   });
 
   it('still shows the empty state when a restored pane is moved to another layout before the files settle', async () => {

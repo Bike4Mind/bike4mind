@@ -1513,10 +1513,14 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({ autoHideOnEmpty = tru
   // rather than a blank rectangle. The file Select is intentionally omitted - with no options
   // and value={selectedTabIndex} it would misbehave.
   if (knowledgeItems.length === 0) {
+    // A restored pane waits on the notebook's sources (the auto-hide effect above clears the flag once
+    // they settle), so show a spinner rather than claim the notebook is empty. Without a session id
+    // nothing loads and the flag never clears, so that case keeps the empty state.
+    const isRestoring = layoutRestoredOnLoad && autoHideOnEmpty && !!currentSessionId;
     return (
       <Stack
         className="knowledge-viewer-container"
-        data-testid="knowledge-viewer-empty-state"
+        data-testid={isRestoring ? 'knowledge-viewer-restoring' : 'knowledge-viewer-empty-state'}
         sx={(theme: Theme) => ({
           height: '100%',
           border: '1px solid',
@@ -1568,11 +1572,17 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({ autoHideOnEmpty = tru
             textAlign: 'center',
           }}
         >
-          <MenuBookIcon sx={{ fontSize: 40, opacity: 0.4 }} />
-          <Typography level="title-md">No files or artifacts yet</Typography>
-          <Typography level="body-sm" sx={{ color: 'text.tertiary', maxWidth: '36ch' }}>
-            Attach a file or generate an artifact and it will appear here.
-          </Typography>
+          {isRestoring ? (
+            <CircularProgress size="sm" aria-label="Loading notebook" />
+          ) : (
+            <>
+              <MenuBookIcon sx={{ fontSize: 40, opacity: 0.4 }} />
+              <Typography level="title-md">No files or artifacts yet</Typography>
+              <Typography level="body-sm" sx={{ color: 'text.tertiary', maxWidth: '36ch' }}>
+                Attach a file or generate an artifact and it will appear here.
+              </Typography>
+            </>
+          )}
         </Box>
       </Stack>
     );
