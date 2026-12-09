@@ -5,6 +5,17 @@ import {
   type StudioCompositionTemplate,
   type StudioOutputAspectRatio,
 } from '@bike4mind/common';
+import {
+  ProductionActionSchema,
+  STUDIO_COMPOSITION_LIMITS,
+  StudioCompositionCreateInputSchema,
+  StudioShotSchema,
+  StudioTimelineSchema,
+  type ProductionActionResponse,
+  type SpeechWordTiming,
+  type StudioCompositionResponse,
+  type StudioFileMediaKind,
+} from '@bike4mind/common';
 
 /**
  * The Studio place's Productions tab: the account's Studio compositions, read and edited over
@@ -157,3 +168,57 @@ export const RENDER_IN_FLIGHT_STATES: readonly GenerationJobState[] = ['pending'
 
 export const isRenderInFlight = (job: Pick<ProductionRenderJob, 'state'>): boolean =>
   RENDER_IN_FLIGHT_STATES.includes(job.state);
+
+/* --- Shots board and timeline editing --- */
+
+export const productionSaveTimelineSchema = z.object({ id: productionIdSchema, timeline: StudioTimelineSchema }).strict();
+export type ProductionSaveTimeline = z.infer<typeof productionSaveTimelineSchema>;
+
+export const productionSaveShotsSchema = z
+  .object({ id: productionIdSchema, shots: z.array(StudioShotSchema).max(STUDIO_COMPOSITION_LIMITS.shotsMax) })
+  .strict();
+export type ProductionSaveShots = z.infer<typeof productionSaveShotsSchema>;
+
+export const productionActionRequestSchema = z
+  .object({ id: productionIdSchema, action: ProductionActionSchema, runId: z.string().regex(/^[A-Za-z0-9-]{8,64}$/) })
+  .strict();
+export type ProductionActionCall = z.infer<typeof productionActionRequestSchema>;
+
+export const productionVariationSchema = z.object({ body: StudioCompositionCreateInputSchema }).strict();
+export type ProductionVariation = z.input<typeof productionVariationSchema>;
+
+/** The full production the editor works on; dates as ISO 8601 so it crosses IPC as plain data. */
+export type ProductionEditorState = Omit<StudioCompositionResponse, 'createdAt' | 'updatedAt'> & {
+  createdAt: string;
+  updatedAt: string;
+};
+
+export interface ProductionAsset {
+  id: string;
+  fileName: string;
+  mimeType: string;
+  mediaKind: StudioFileMediaKind;
+  /** A `b4m-media:` URL, or null while the file is still being scanned or is too large to preview. */
+  url: string | null;
+}
+
+export interface ProductionSpeechScript {
+  text: string;
+  truncated: boolean;
+  wordTimings?: SpeechWordTiming[];
+  durationMs?: number;
+}
+
+export interface ProductionsEditingApi {
+  editor(ref: ProductionRef): Promise<ProductionsResult<ProductionEditorState>>;
+  /** PATCH replaces the stored timeline whole with this one. */
+  saveTimeline(request: ProductionSaveTimeline): Promise<ProductionsResult<ProductionEditorState>>;
+  saveShots(request: ProductionSaveShots): Promise<ProductionsResult<ProductionEditorState>>;
+  /** One call of a one-click AI action; `pending` means call again with the same runId. */
+  action(request: ProductionActionCall): Promise<ProductionsResult<ProductionActionResponse>>;
+  /** Creates the hook-variation copy and answers with it. */
+  variation(request: ProductionVariation): Promise<ProductionsResult<ProductionDetail>>;
+  /** A Library file a clip or take uses, cached locally for preview (for the app run). */
+  asset(ref: ProductionFileRef): Promise<ProductionsResult<ProductionAsset>>;
+  speechScript(ref: ProductionFileRef): Promise<ProductionsResult<ProductionSpeechScript | null>>;
+}

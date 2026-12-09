@@ -3,7 +3,15 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider } from '@mui/joy/styles';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ProductionDetail, ProductionRenderJob, ProductionsApi, ProductionsResult } from '@shared/productions';
+import { defaultStudioTimeline } from '@bike4mind/common';
+import type {
+  ProductionDetail,
+  ProductionEditorState,
+  ProductionRenderJob,
+  ProductionsApi,
+  ProductionsEditingApi,
+  ProductionsResult,
+} from '@shared/productions';
 import { nextPollDelay, RENDER_POLL } from './renderPolling';
 import { StudioProductions } from './StudioProductions';
 
@@ -21,6 +29,7 @@ window.matchMedia ??= ((query: string) => ({
 
 const ID = 'c'.repeat(24);
 const FILE = 'f'.repeat(24);
+const TAKE2 = 'e'.repeat(24);
 const NOW = '2026-11-20T10:00:00.000Z';
 
 const ok = <T,>(value: T): ProductionsResult<T> => ({ ok: true, value });
@@ -62,7 +71,22 @@ const job = (overrides: Partial<ProductionRenderJob> = {}): ProductionRenderJob 
   ...overrides,
 });
 
-function fakeApi(overrides: Partial<{ [K in keyof ProductionsApi]: ReturnType<typeof vi.fn> }> = {}) {
+const editorState = (overrides: Partial<ProductionEditorState> = {}): ProductionEditorState => ({
+  id: ID,
+  title: 'Launch',
+  template: 'ad_campaign',
+  brief: {},
+  brandKit: { colors: [], productFileIds: [], characters: [] },
+  shots: [{ id: 's1', title: 'Hero shot', prompt: 'A can on ice', fileIds: [FILE, TAKE2], chosenFileId: FILE }],
+  timeline: defaultStudioTimeline('ad_campaign'),
+  createdAt: NOW,
+  updatedAt: NOW,
+  ...overrides,
+});
+
+type FullApi = ProductionsApi & ProductionsEditingApi;
+
+function fakeApi(overrides: Partial<{ [K in keyof FullApi]: ReturnType<typeof vi.fn> }> = {}) {
   return {
     list: vi.fn(async () =>
       ok({ items: [{ id: ID, title: 'Launch', template: 'ad_campaign' as const, updatedAt: NOW }], nextSkip: null })
@@ -78,6 +102,23 @@ function fakeApi(overrides: Partial<{ [K in keyof ProductionsApi]: ReturnType<ty
     renders: vi.fn(async () => ok<ProductionRenderJob[]>([])),
     render: vi.fn(async () => ok([job({ id: 'j2', groupId: 'g2', state: 'pending', progress: null })])),
     media: vi.fn(async () => ok({ url: 'b4m-media://productions-cache/x.mp4', mimeType: 'video/mp4' })),
+    editor: vi.fn(async () => ok(editorState())),
+    saveTimeline: vi.fn(async ({ timeline }: { timeline: ProductionEditorState['timeline'] }) =>
+      ok(editorState({ timeline }))
+    ),
+    saveShots: vi.fn(async ({ shots }: { shots: ProductionEditorState['shots'] }) => ok(editorState({ shots }))),
+    action: vi.fn(async () => ok({ status: 'done' as const })),
+    variation: vi.fn(async () => ok(detail({ id: 'd'.repeat(24), title: 'Launch (new hook)' }))),
+    asset: vi.fn(async ({ fileId }: { fileId: string }) =>
+      ok({
+        id: fileId,
+        fileName: `${fileId.slice(0, 4)}.png`,
+        mimeType: 'image/png',
+        mediaKind: 'image' as const,
+        url: `b4m-media://productions-cache/${fileId}.png`,
+      })
+    ),
+    speechScript: vi.fn(async () => ok(null)),
     ...overrides,
   };
 }
@@ -106,7 +147,7 @@ async function mount(api: ReturnType<typeof fakeApi>) {
   await act(async () =>
     root?.render(
       <CssVarsProvider>
-        <StudioProductions api={api as unknown as ProductionsApi} />
+        <StudioProductions api={api as unknown as FullApi} />
       </CssVarsProvider>
     )
   );
@@ -248,11 +289,50 @@ describe('StudioProductions', () => {
     expect(el(`studio-productions-row-${ID}`).textContent).toContain('Spring launch');
   });
 
-  it('moves a clip later by sending the whole new order for its track', async () => {
+  it('shows each shot with its chosen take only, and saves a take change after a pause', async () => {
+    vi.useFakeTimers();
     const api = fakeApi();
     await openProduction(api);
-    await act(async () => el('studio-production-clip-down-a').click());
-    expect(api.reorder).toHaveBeenCalledWith({ id: ID, trackId: 'v1', clipIds: ['b', 'a'] });
+    expect(api.editor).toHaveBeenCalledWith({ id: ID });
+    expect(el('production-shot-s1-take-label').textContent).toBe('Take 1 of 2');
+    expect(el('production-shot-s1-take').querySelector('img')?.getAttribute('src')).toBe(
+      `b4m-media://productions-cache/${FILE}.png`
+    );
+    expect(document.querySelectorAll('[data-testid="production-shot-s1-take"]')).toHaveLength(1);
+    await act(async () => el('production-shot-s1-next-take-btn').click());
+    expect(el('production-shot-s1-take-label').textContent).toBe('Take 2 of 2');
+    expect(api.saveShots).not.toHaveBeenCalled();
+    await act(async () => vi.advanceTimersByTimeAsync(1_000));
+    expect(api.saveShots).toHaveBeenCalledWith({
+      id: ID,
+      shots: [expect.objectContaining({ id: 's1', chosenFileId: TAKE2 })],
+    });
+  });
+
+  it('asks the AI for one more take and re-reads the production', async () => {
+    const api = fakeApi();
+    await openProduction(api);
+    await act(async () => el('production-shot-s1-add-take-btn').click());
+    await flush();
+    expect(api.action).toHaveBeenCalledWith({
+      id: ID,
+      action: { kind: 'regenerate_shot', shotId: 's1' },
+      runId: expect.stringMatching(/^[A-Za-z0-9-]{8,64}$/),
+    });
+    expect(api.editor).toHaveBeenCalledTimes(2);
+    expect(el('production-action-outcome').textContent).toContain('New take added');
+  });
+
+  it('adds a caption to the timeline and autosaves it', async () => {
+    vi.useFakeTimers();
+    const api = fakeApi();
+    await openProduction(api);
+    await act(async () => el('production-add-captions-btn').click());
+    expect(find('production-inspector')).not.toBeNull();
+    await act(async () => vi.advanceTimersByTimeAsync(1_000));
+    expect(api.saveTimeline).toHaveBeenCalledTimes(1);
+    const [[saved]] = api.saveTimeline.mock.calls as unknown as [[{ timeline: ProductionEditorState['timeline'] }]];
+    expect(saved.timeline.tracks.some(track => track.kind === 'captions' && track.clips.length === 1)).toBe(true);
   });
 
   it('exports the checked sizes and shows the new job', async () => {

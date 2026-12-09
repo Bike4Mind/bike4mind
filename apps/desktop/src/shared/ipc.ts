@@ -5,7 +5,7 @@ import type { HostResult } from './hostProtocol';
 import type { SkinSummary, SoundPackSummary } from './mods';
 import type { StudioApi } from './studioIpc';
 import type { LibraryApi } from './library';
-import type { ProductionsApi } from './productions';
+import type { ProductionsApi, ProductionsEditingApi } from './productions';
 import type { RolePolicy } from './orchestration';
 import type { AppWorktree, SessionWorktreeRemoval, WorktreeSweepItem } from './worktreeRemoval';
 import type { LoopResult, LoopState } from './loop';
@@ -221,6 +221,13 @@ export const IPC_CHANNELS = {
   productionsRenders: 'productions:renders',
   productionsRender: 'productions:render',
   productionsMedia: 'productions:media',
+  productionsEditor: 'productions:editor',
+  productionsSaveTimeline: 'productions:save-timeline',
+  productionsSaveShots: 'productions:save-shots',
+  productionsAction: 'productions:action',
+  productionsVariation: 'productions:variation',
+  productionsAsset: 'productions:asset',
+  productionsSpeechScript: 'productions:speech-script',
   getAppInfo: 'app:get-info',
   setTheme: 'app:set-theme',
   authGetState: 'auth:get-state',
@@ -865,7 +872,7 @@ export interface DesktopApi {
   studio: StudioApi;
   host: HostBridgeApi & HostConnectionsApi & HostInstallApi;
   library: LibraryApi;
-  productions: ProductionsApi;
+  productions: ProductionsApi & ProductionsEditingApi;
   getAppInfo(): Promise<AppInfo>;
   /** App-menu items (Cmd+N, Cmd+,) that act on the renderer's views. */
   appMenu: {

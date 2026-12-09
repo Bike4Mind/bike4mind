@@ -1,0 +1,220 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  randomUuid,
+  studioTimelineFileIds,
+  type ProductionAction,
+  type ProductionActionKind,
+  type StudioFileMediaKind,
+  type StudioTimeline,
+  type StudioTimelineReferenceContext,
+} from '@bike4mind/common';
+import type { ProductionAsset, ProductionEditorState, ProductionsEditingApi } from '@shared/productions';
+import { call, type ProductionsError } from './useProductions';
+
+const FILE_ID = /^[a-f0-9]{24}$/;
+
+/**
+ * The full production the editor works on. `refresh` re-reads it after an AI action; `version` moves only when the
+ * server copy changed, and the editor remounts on it so its drafts start from the new copy.
+ */
+export function useProductionEditorState(api: Pick<ProductionsEditingApi, 'editor'>, id: string) {
+  const [state, setState] = useState<ProductionEditorState | null>(null);
+  const [error, setError] = useState<ProductionsError | null>(null);
+  const [version, setVersion] = useState(0);
+  const [run, setRun] = useState(0);
+  const updatedAt = useRef<string | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    setError(null);
+    void call(() => api.editor({ id })).then(result => {
+      if (!live) return;
+      if (result.ok) {
+        updatedAt.current = result.value.updatedAt;
+        setState(result.value);
+      } else setError(result.error);
+    });
+    return () => {
+      live = false;
+    };
+  }, [api, id, run]);
+
+  const refresh = useCallback(async () => {
+    const result = await call(() => api.editor({ id }));
+    if (result.ok && result.value.updatedAt !== updatedAt.current) {
+      updatedAt.current = result.value.updatedAt;
+      setState(result.value);
+      setVersion(v => v + 1);
+    }
+  }, [api, id]);
+
+  return { state, error, version, refresh, retry: () => setRun(v => v + 1) };
+}
+
+/**
+ * Local copies of the Library files the editor shows, each asked for once. A file that failed (or is still being
+ * scanned) is asked for again the next time the set of ids changes.
+ */
+export function useProductionAssets(
+  api: Pick<ProductionsEditingApi, 'asset'>,
+  fileIds: readonly string[]
+): ReadonlyMap<string, ProductionAsset> {
+  const [assets, setAssets] = useState<ReadonlyMap<string, ProductionAsset>>(new Map());
+  const requested = useRef(new Set<string>());
+  const live = useRef(true);
+  useEffect(
+    () => () => {
+      live.current = false;
+    },
+    []
+  );
+  const key = fileIds.join(',');
+  useEffect(() => {
+    for (const fileId of key ? key.split(',') : []) {
+      if (!FILE_ID.test(fileId) || requested.current.has(fileId)) continue;
+      requested.current.add(fileId);
+      void call(() => api.asset({ fileId })).then(result => {
+        if (!result.ok) {
+          requested.current.delete(fileId);
+          return;
+        }
+        if (live.current) setAssets(current => new Map(current).set(fileId, result.value));
+      });
+    }
+  }, [api, key]);
+  return assets;
+}
+
+/** What the preview and tracks need of a Library file a clip references. */
+export type TimelineFile = {
+  id: string;
+  fileName: string;
+  mediaKind: StudioFileMediaKind;
+  /** Absent while the file is still loading, scanning, or cannot be previewed. */
+  url: string | undefined;
+};
+
+/**
+ * The timeline's files and the validator context. Source durations are learned from the media itself (FabFiles do
+ * not store one) and feed the shared validator's trim check.
+ */
+export function useTimelineFiles(timeline: StudioTimeline, assets: ReadonlyMap<string, ProductionAsset>) {
+  const [durationsMs, setDurationsMs] = useState<ReadonlyMap<string, number>>(new Map());
+  const fileIds = useMemo(() => studioTimelineFileIds(timeline).join(','), [timeline]);
+
+  const files = useMemo(() => {
+    const map = new Map<string, TimelineFile>();
+    for (const id of fileIds ? fileIds.split(',') : []) {
+      const asset = assets.get(id);
+      if (asset) map.set(id, { id, fileName: asset.fileName, mediaKind: asset.mediaKind, url: asset.url ?? undefined });
+    }
+    return map;
+  }, [fileIds, assets]);
+
+  const reportDuration = useCallback((fileId: string, durationMs: number) => {
+    if (!Number.isFinite(durationMs) || durationMs <= 0) return;
+    setDurationsMs(previous => {
+      if (previous.get(fileId) === Math.round(durationMs)) return previous;
+      return new Map(previous).set(fileId, Math.round(durationMs));
+    });
+  }, []);
+
+  const context = useMemo<StudioTimelineReferenceContext>(
+    () => ({
+      fileKinds: new Map([...files.values()].map(file => [file.id, file.mediaKind])),
+      sourceDurationsMs: durationsMs,
+    }),
+    [files, durationsMs]
+  );
+
+  return { files, context, reportDuration };
+}
+
+// Each call waits on the jobs server-side for a while, so this covers a clip that renders for several minutes.
+export const MAX_ACTION_CALLS = 20;
+export const ACTION_RESUME_DELAY_MS = 2_000;
+
+const DONE_MESSAGE: Record<ProductionActionKind, string> = {
+  regenerate_shot: 'New take added to the shot.',
+  animate_shot: 'Shot animated.',
+  regenerate_voiceover: 'Voiceover regenerated.',
+  change_music: 'Music changed.',
+  add_sound_effects: 'Sound effects added.',
+};
+
+export type ActionOutcome = { kind: 'done' | 'pending' | 'error'; message: string };
+
+export type ProductionActions = {
+  running: ProductionAction | null;
+  outcome: ActionOutcome | null;
+  run: (action: ProductionAction) => Promise<void>;
+};
+
+const actionKey = (action: ProductionAction): string =>
+  'shotId' in action ? `${action.kind}:${action.shotId}` : action.kind;
+
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+/**
+ * Runs one-click AI actions, calling again while the server answers `pending`, and re-reads the production after each
+ * call so new takes, clips and tracks land without a reload. An unfinished action keeps its run id, so running it
+ * again attaches to its jobs instead of paying again.
+ */
+export function useProductionActions(
+  api: Pick<ProductionsEditingApi, 'action'>,
+  id: string,
+  afterCall: () => Promise<unknown>
+): ProductionActions {
+  const [running, setRunning] = useState<ProductionAction | null>(null);
+  const [outcome, setOutcome] = useState<ActionOutcome | null>(null);
+  const busy = useRef(false);
+  const runs = useRef(new Map<string, string>());
+  const live = useRef(true);
+  const afterCallRef = useRef(afterCall);
+  useEffect(() => {
+    afterCallRef.current = afterCall;
+  });
+  useEffect(
+    () => () => {
+      live.current = false;
+    },
+    []
+  );
+
+  const run = useCallback(
+    async (action: ProductionAction) => {
+      if (busy.current) return;
+      busy.current = true;
+      setRunning(action);
+      setOutcome(null);
+      const key = actionKey(action);
+      const runId = runs.current.get(key) ?? randomUuid();
+      runs.current.set(key, runId);
+      try {
+        for (let attempt = 0; attempt < MAX_ACTION_CALLS; attempt++) {
+          if (attempt > 0) await sleep(ACTION_RESUME_DELAY_MS);
+          if (!live.current) return;
+          const result = await call(() => api.action({ id, action, runId }));
+          await afterCallRef.current();
+          if (!live.current) return;
+          if (!result.ok) {
+            setOutcome({ kind: 'error', message: `${result.error.message} Run it again to pick up where it left off.` });
+            return;
+          }
+          if (result.value.status === 'done') {
+            runs.current.delete(key);
+            setOutcome({ kind: 'done', message: result.value.message ?? DONE_MESSAGE[action.kind] });
+            return;
+          }
+        }
+        setOutcome({ kind: 'pending', message: 'Still generating. Run the action again in a minute to pick up the result.' });
+      } finally {
+        busy.current = false;
+        if (live.current) setRunning(null);
+      }
+    },
+    [api, id]
+  );
+
+  return useMemo(() => ({ running, outcome, run }), [running, outcome, run]);
+}

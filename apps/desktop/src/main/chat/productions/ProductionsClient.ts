@@ -12,6 +12,15 @@ import {
   type StudioRenderJob,
   type StudioTimeline,
 } from '@bike4mind/common';
+import {
+  ProductionActionResponseSchema,
+  SpeechWordTimingSchema,
+  type ProductionAction,
+  type ProductionActionResponse,
+  type StudioCompositionCreateBody,
+  type StudioShot,
+} from '@bike4mind/common';
+import type { ProductionSpeechScript } from '@shared/productions';
 import type { BillingPayer } from '@shared/account';
 import type { ProductionsErrorKind } from '@shared/productions';
 import { currentBillingPayer } from '../../account/billingPayer';
@@ -20,7 +29,7 @@ const ItemResponseSchema = z.object({ composition: StudioCompositionResponseSche
 const ListResponseSchema = z.object({ data: z.array(StudioCompositionSummaryResponseSchema) });
 
 /** ms. A render submit prices and holds credits per output before answering. */
-const TIMEOUT_MS = { read: 30_000, write: 60_000 } as const;
+const TIMEOUT_MS = { read: 30_000, write: 60_000, action: 90_000 } as const;
 
 const BASE = '/api/studio/compositions';
 const itemPath = (id: string) => `${BASE}/${encodeURIComponent(id)}`;
@@ -118,7 +127,7 @@ export class ProductionsClient {
   /** PATCH replaces each given field whole. AuthenticatedApiClient has no patch(); its axios instance carries the same auth. */
   async update(
     id: string,
-    patch: { title: string } | { timeline: StudioTimeline },
+    patch: { title: string } | { timeline: StudioTimeline } | { shots: StudioShot[] },
     action: string
   ): Promise<StudioCompositionResponse> {
     try {
@@ -154,4 +163,50 @@ export class ProductionsClient {
       throw toProductionsError(error, 'Starting the export', 'item');
     }
   }
+
+  /* --- Shots board and timeline editing --- */
+
+  /** A hook variation: a whole production body, as web Studio sends it. */
+  async createFromBody(body: StudioCompositionCreateBody): Promise<StudioCompositionResponse> {
+    try {
+      return ItemResponseSchema.parse(await this.api.post<unknown>(BASE, body, { timeout: TIMEOUT_MS.write }))
+        .composition;
+    } catch (error) {
+      throw toProductionsError(error, 'Creating the variation', 'list');
+    }
+  }
+
+  /** The server waits on the jobs for a while before answering `pending`; the caller calls again with the same runId. */
+  async action(id: string, body: { action: ProductionAction; runId: string }): Promise<ProductionActionResponse> {
+    try {
+      const response = await this.api.post<unknown>(`${itemPath(id)}/actions`, body, {
+        timeout: TIMEOUT_MS.action,
+      });
+      return ProductionActionResponseSchema.parse(response);
+    } catch (error) {
+      throw toProductionsError(error, 'Running the action', 'item');
+    }
+  }
+
+  async speechScript(fileId: string): Promise<ProductionSpeechScript | null> {
+    try {
+      const response = await this.api.get<unknown>(`/api/studio/files/${encodeURIComponent(fileId)}/speech-script`, {
+        timeout: TIMEOUT_MS.read,
+      });
+      return SpeechScriptResponseSchema.parse(response).script;
+    } catch (error) {
+      throw toProductionsError(error, 'Reading the voice script', 'item');
+    }
+  }
 }
+
+const SpeechScriptResponseSchema = z.object({
+  script: z
+    .object({
+      text: z.string(),
+      truncated: z.boolean(),
+      wordTimings: z.array(SpeechWordTimingSchema).optional(),
+      durationMs: z.number().optional(),
+    })
+    .nullable(),
+});

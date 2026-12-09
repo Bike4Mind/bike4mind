@@ -28,10 +28,10 @@ import {
   type ProductionRenderJob,
   type ProductionsApi,
   type ProductionSummary,
-  type ProductionVideoTrack,
 } from '@shared/productions';
+import type { ProductionsEditingApi } from '@shared/productions';
 import { useAuthState } from '../../../auth/useAuthState';
-import { ArrowLeftIcon, ArrowUpIcon, PlusIcon, TrashIcon, VideoIcon } from '../../icons';
+import { ArrowLeftIcon, PlusIcon, TrashIcon, VideoIcon } from '../../icons';
 import { studioColor, studioFocusSx, studioMicroLabelSx, studioPanelSx, studioRadius } from '../design/studioTokens';
 import {
   call,
@@ -42,6 +42,7 @@ import {
   type ProductionsError,
 } from './useProductions';
 import { useRenderJobs } from './useRenderJobs';
+import { ProductionWorkspace } from './ProductionWorkspace';
 
 const STATE_LABEL: Record<GenerationJobState, string> = {
   pending: 'Queued',
@@ -590,91 +591,6 @@ function TitleField({
   );
 }
 
-function ClipOrder({
-  tracks,
-  disabled,
-  onMove,
-}: {
-  tracks: ProductionVideoTrack[];
-  disabled: boolean;
-  onMove: (track: ProductionVideoTrack, from: number, to: number) => void;
-}) {
-  if (tracks.every(track => track.clips.length === 0)) {
-    return (
-      <Typography
-        level="body-sm"
-        sx={{ color: studioColor('text-secondary') }}
-        data-testid="studio-production-no-clips"
-      >
-        No video clips yet. Add clips to the timeline on the web, then come back to order and export them.
-      </Typography>
-    );
-  }
-  return (
-    <Stack spacing={1.5}>
-      {tracks.map((track, trackIndex) => (
-        <Stack key={track.id} spacing={0.5} data-testid={`studio-production-track-${track.id}`}>
-          {tracks.length > 1 && (
-            <Typography level="body-xs" sx={{ color: studioColor('text-muted') }}>
-              Video track {trackIndex + 1}
-              {track.enabled ? '' : ' (hidden)'}
-            </Typography>
-          )}
-          {track.clips.map((clip, index) => (
-            <Stack
-              key={clip.id}
-              direction="row"
-              alignItems="center"
-              spacing={1}
-              sx={{
-                px: 1.25,
-                py: 0.75,
-                borderRadius: studioRadius('md'),
-                border: `1px solid ${studioColor('hairline')}`,
-                bgcolor: studioColor('raised'),
-              }}
-              data-testid={`studio-production-clip-${clip.id}`}
-            >
-              <Typography level="body-xs" sx={{ color: studioColor('text-muted'), width: 20, textAlign: 'right' }}>
-                {index + 1}
-              </Typography>
-              <Typography level="body-sm" noWrap sx={{ flex: 1, minWidth: 0, color: studioColor('text-strong') }}>
-                {clip.label}
-              </Typography>
-              <Typography level="body-xs" sx={{ color: studioColor('text-muted') }}>
-                {formatSeconds(clip.durationMs)}
-              </Typography>
-              <IconButton
-                size="sm"
-                variant="plain"
-                color="neutral"
-                aria-label={`Move ${clip.label} earlier`}
-                disabled={disabled || index === 0}
-                onClick={() => onMove(track, index, index - 1)}
-                data-testid={`studio-production-clip-up-${clip.id}`}
-              >
-                <ArrowUpIcon />
-              </IconButton>
-              <IconButton
-                size="sm"
-                variant="plain"
-                color="neutral"
-                aria-label={`Move ${clip.label} later`}
-                disabled={disabled || index === track.clips.length - 1}
-                onClick={() => onMove(track, index, index + 1)}
-                sx={{ '& svg': { transform: 'rotate(180deg)' } }}
-                data-testid={`studio-production-clip-down-${clip.id}`}
-              >
-                <ArrowUpIcon />
-              </IconButton>
-            </Stack>
-          ))}
-        </Stack>
-      ))}
-    </Stack>
-  );
-}
-
 function StateChip({ state }: { state: GenerationJobState }) {
   const tone = STATE_TONE[state];
   return (
@@ -911,24 +827,20 @@ function ProductionEditor({
   id,
   onBack,
   onSaved,
+  onCopyCreated,
 }: {
-  api: ProductionsApi;
+  api: ProductionsApi & ProductionsEditingApi;
   id: string;
   onBack: () => void;
   onSaved: (summary: ProductionSummary) => void;
+  onCopyCreated: (copy: ProductionDetail) => void;
 }) {
   const production = useProduction(api, id);
-  const { detail } = production;
+  const { detail, reload } = production;
+  const [editsUnsaved, setEditsUnsaved] = useState(false);
 
   const saved = (next: ProductionDetail | null) => {
     if (next) onSaved(toSummary(next));
-  };
-
-  const move = async (track: ProductionVideoTrack, from: number, to: number) => {
-    const order = track.clips.map(clip => clip.id);
-    const [moved] = order.splice(from, 1);
-    order.splice(to, 0, moved);
-    saved(await production.reorder(track.id, order));
   };
 
   const header = (
@@ -998,27 +910,14 @@ function ProductionEditor({
           {production.saveError}
         </Typography>
       )}
-      <Box
-        sx={{
-          display: 'grid',
-          gap: 2,
-          gridTemplateColumns: { xs: '1fr', md: 'minmax(0, 1fr) minmax(0, 1fr)' },
-          alignItems: 'start',
-        }}
-      >
-        <Section label="Clip order" testId="studio-production-clips">
-          <Typography level="body-xs" sx={{ color: studioColor('text-muted') }}>
-            Moving a clip plays the track&apos;s clips back to back in the new order. Voice, music and captions stay
-            where they are.
-          </Typography>
-          <ClipOrder
-            tracks={detail.videoTracks}
-            disabled={production.saving}
-            onMove={(track, from, to) => void move(track, from, to)}
-          />
-        </Section>
-        <ExportPanel api={api} detail={detail} disabled={production.saving} />
-      </Box>
+      <ProductionWorkspace
+        api={api}
+        id={detail.id}
+        onTimelineSaved={reload}
+        onDirtyChange={setEditsUnsaved}
+        onCopyCreated={onCopyCreated}
+      />
+      <ExportPanel api={api} detail={detail} disabled={production.saving || editsUnsaved} />
     </Stack>
   );
 }
@@ -1028,7 +927,11 @@ function ProductionEditor({
  * reorder its clips and export it. Mirrors web Studio's list-then-editor flow at a smaller scope;
  * the brief, the brand kit and the multi-lane timeline stay on the web for now.
  */
-export function StudioProductions({ api = window.b4m.productions }: { api?: ProductionsApi }) {
+export function StudioProductions({
+  api = window.b4m.productions,
+}: {
+  api?: ProductionsApi & ProductionsEditingApi;
+}) {
   const auth = useAuthState();
   const accountKey = `${auth?.environment.url ?? ''}:${auth?.user?.id ?? ''}:${auth?.status ?? ''}`;
   const list = useProductionList(api, accountKey);
@@ -1038,7 +941,17 @@ export function StudioProductions({ api = window.b4m.productions }: { api?: Prod
   return (
     <Box sx={{ color: studioColor('text') }} data-testid="studio-productions">
       {openId ? (
-        <ProductionEditor key={openId} api={api} id={openId} onBack={() => setOpenId(null)} onSaved={list.update} />
+        <ProductionEditor
+          key={openId}
+          api={api}
+          id={openId}
+          onBack={() => setOpenId(null)}
+          onSaved={list.update}
+          onCopyCreated={copy => {
+            list.add(toSummary(copy));
+            setOpenId(copy.id);
+          }}
+        />
       ) : (
         <ProductionsList
           api={api}
