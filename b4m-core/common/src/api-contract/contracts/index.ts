@@ -1,6 +1,10 @@
 import type { EndpointContract } from '../types';
 import { chatContract } from './chat.contract';
-import { startAgentExecutionContract, getAgentExecutionContract } from './agentExecutions.contract';
+import {
+  startAgentExecutionContract,
+  getAgentExecutionContract,
+  cancelAgentExecutionContract,
+} from './agentExecutions.contract';
 import { sessionUpdateContract } from './sessionUpdate.contract';
 import { sessionGetContract } from './sessionGet.contract';
 import { sessionDeleteContract } from './sessionDelete.contract';
@@ -283,6 +287,7 @@ export const CONTRACTS: readonly EndpointContract[] = [
   chatContract,
   startAgentExecutionContract,
   getAgentExecutionContract,
+  cancelAgentExecutionContract,
   sessionGetContract,
   sessionUpdateContract,
   sessionDeleteContract,

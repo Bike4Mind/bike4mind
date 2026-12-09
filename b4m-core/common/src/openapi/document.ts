@@ -121,7 +121,8 @@ export function infoDescription(scopes: readonly string[] = PUBLIC_DOC_API_KEY_S
       'from its response via the `x-poll-result` extension. Chat also accepts `wait: true` to block until ' +
       'the reply is ready.',
     '- **Agent runs** (`POST /api/v1/agent-executions`) return `202`. Poll ' +
-      '`GET /api/v1/agent-executions/{id}` until `status` is `completed`, `failed` or `aborted`.',
+      '`GET /api/v1/agent-executions/{id}` until `status` is `completed`, `failed` or `aborted`. ' +
+      'Stop one with `POST /api/v1/agent-executions/{id}/cancel`.',
     '- **Image generation and editing** (`POST /api/v1/image-jobs`) returns `202` with one job per image. ' +
       'Poll `GET /api/v1/image-jobs/{id}` until `state` is `succeeded`, `failed`, `blocked` or `cancelled`.',
     '- **Video generation** (`POST /api/v1/video-generations`) returns `202`. Poll ' +
