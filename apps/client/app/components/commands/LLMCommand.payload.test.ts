@@ -168,6 +168,16 @@ describe('handleLLMCommand - workbench agentIds on a new-session turn (GH #2600)
     expect(llmRequestBody()).not.toHaveProperty('agentIds');
   });
 
+  it('sends a temporary retentionMode only on the turn that creates the session', async () => {
+    await handleLLMCommand({ ...baseArgs(), currentSession: null, retentionMode: 'temporary' });
+    expect(llmRequestBody().retentionMode).toBe('temporary');
+    expect(llmRequestBody().params).not.toHaveProperty('retentionMode');
+
+    post.mockClear();
+    await handleLLMCommand({ ...baseArgs(), currentSession: { id: 'session-1' }, retentionMode: 'temporary' });
+    expect(llmRequestBody()).not.toHaveProperty('retentionMode');
+  });
+
   it('omits an empty agentIds list rather than sending []', async () => {
     await handleLLMCommand({ ...baseArgs(), currentSession: null, agentIds: [] });
 

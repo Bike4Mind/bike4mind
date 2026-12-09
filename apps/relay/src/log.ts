@@ -5,13 +5,14 @@ import type { TicketFailureReason } from './ticket.ts';
  * byte and message counts. Payloads, tickets, tokens, claim values other than the ids below, and
  * peer addresses are never logged. The event types are closed so a new field is a reviewed change.
  */
-export type SocketRole = 'host' | 'client';
+export type SocketRole = 'host' | 'client' | 'pair';
 
 type Identity = {
   role: SocketRole;
   userId: string;
-  hostId: string;
-  /** Present on client sockets only. */
+  /** Absent on pairing sockets, and the rendezvous id is never logged. */
+  hostId?: string;
+  /** Present on client sockets, and on pairing sockets whose ticket carries one. */
   deviceId?: string;
 };
 

@@ -2,10 +2,14 @@ import { z } from 'zod';
 import { isAxiosError } from 'axios';
 import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
 import {
+  SearchFilesResponseSchema,
   StudioCompositionResponseSchema,
   StudioCompositionSummaryResponseSchema,
   StudioRenderCreateResponseSchema,
   StudioRenderJobListSchema,
+  type FileResponse,
+  type StudioBrandKit,
+  type StudioCompositionBrief,
   type StudioCompositionResponse,
   type StudioCompositionSummaryResponse,
   type StudioCompositionTemplate,
@@ -97,7 +101,12 @@ export class ProductionsClient {
     }
   }
 
-  async create(body: { title: string; template: StudioCompositionTemplate }): Promise<StudioCompositionResponse> {
+  async create(body: {
+    title: string;
+    template: StudioCompositionTemplate;
+    brief?: StudioCompositionBrief;
+    timeline?: StudioTimeline;
+  }): Promise<StudioCompositionResponse> {
     try {
       return ItemResponseSchema.parse(await this.api.post<unknown>(BASE, body, { timeout: TIMEOUT_MS.write }))
         .composition;
@@ -118,7 +127,11 @@ export class ProductionsClient {
   /** PATCH replaces each given field whole. AuthenticatedApiClient has no patch(); its axios instance carries the same auth. */
   async update(
     id: string,
-    patch: { title: string } | { timeline: StudioTimeline },
+    patch:
+      | { title: string }
+      | { timeline: StudioTimeline }
+      | { brief: StudioCompositionBrief }
+      | { brandKit: StudioBrandKit },
     action: string
   ): Promise<StudioCompositionResponse> {
     try {
@@ -152,6 +165,22 @@ export class ProductionsClient {
       return StudioRenderCreateResponseSchema.parse(response).jobs;
     } catch (error) {
       throw toProductionsError(error, 'Starting the export', 'item');
+    }
+  }
+
+  /** The caller's readable Library images; the search route is not paginated, so this is the best `limit`. */
+  async searchImages(query: string | undefined, limit: number): Promise<FileResponse[]> {
+    try {
+      const response = await this.api.get<unknown>('/api/v1/files/search', {
+        params: { type: 'image', limit, ...(query ? { q: query } : {}) },
+        timeout: TIMEOUT_MS.read,
+      });
+      return SearchFilesResponseSchema.parse(response).files;
+    } catch (error) {
+      // The item mapping would word a 404 as a missing production; here it means a server without this route.
+      if (isAxiosError(error) && error.response?.status === 404)
+        throw new ProductionsError('failed', 'Listing your Library images failed: this server does not offer it.');
+      throw toProductionsError(error, 'Listing your Library images', 'item');
     }
   }
 }

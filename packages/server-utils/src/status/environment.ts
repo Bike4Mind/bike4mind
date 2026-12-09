@@ -1,6 +1,6 @@
 import { Resource } from 'sst';
 import { buildLinkHosts } from '@bike4mind/common/status';
-import { isUnconfiguredSecret } from '@bike4mind/common';
+import { bedrockClientCredentials, isUnconfiguredSecret, type ModelBackend } from '@bike4mind/common';
 import {
   adminSettingsRepository,
   IntegrationHealthCheck,
@@ -21,7 +21,10 @@ import { listFilesProbePrefix } from './probes/filesStorage';
 import { readGenerationJobCounts } from './probes/generationJobs';
 import { createSmtpVerifier, readSesAccount } from './probes/mailTransport';
 import { STATUS_AGENT_QUEUE_URL_ENV, STATUS_FILES_BUCKET_ENV, STATUS_REALTIME_ALARMS_ENV } from './probes/probeTargets';
+import { PROVIDER_KEY_CHECKS } from './probes/providerKey';
 import { readAlarmStates } from './probes/realtimeAlarms';
+import { createBedrockControlPlane } from '../modelDiscovery/bedrockControlPlane';
+import { getEffectiveApiKeyByBackend } from '../services/operationsModelService';
 import { configuredSignInStrategies } from './derive';
 import { createMongoPublisher } from './publish/mongoPublisher';
 import { createS3Publisher } from './publish/s3Publisher';
@@ -37,6 +40,7 @@ import {
   type IntegrationHealthRow,
   type MailProbeTarget,
   type ProbeContext,
+  type ProviderKeyProbeTarget,
   type ServerStatusValue,
   type SiteKey,
   type SiteProbeTarget,
@@ -65,6 +69,7 @@ export interface ProbeEnvironment {
   realtimeAlarms: AlarmProbeTarget | null;
   sites: ProbeContext['sites'];
   oidcDiscoveryUrl: string | null;
+  providerKeys: ProviderKeyProbeTarget | null;
   latestIntegrationHealth(name: string): Promise<IntegrationHealthRow | null>;
 }
 
@@ -164,6 +169,29 @@ function mailTarget(): MailProbeTarget | null {
       port: Config.MAIL_PORT,
       ...(authenticated ? { username: Config.MAIL_USERNAME, password: Config.MAIL_PASSWORD } : {}),
     }),
+  };
+}
+
+/**
+ * Resolves the platform key (admin setting, else the self-host env) per check and returns only the
+ * status code; the key and the response body never leave this closure.
+ */
+export function providerKeyTarget(fetchImpl: typeof fetch = fetch): ProviderKeyProbeTarget {
+  return {
+    async check(backend, signal) {
+      if (backend === 'bedrock') {
+        if (bedrockClientCredentials() === null) return null;
+        await createBedrockControlPlane().listFoundationModels(signal ?? new AbortController().signal);
+        return { status: 200 };
+      }
+      const entry = PROVIDER_KEY_CHECKS[backend];
+      if (!entry) return null;
+      const key = await getEffectiveApiKeyByBackend('system', backend as ModelBackend);
+      if (!key || isUnconfiguredSecret(key)) return null;
+      const response = await fetchImpl(entry.url, { headers: entry.headers(key), redirect: 'manual', signal });
+      await response.body?.cancel().catch(() => undefined);
+      return { status: response.status };
+    },
   };
 }
 
@@ -341,6 +369,7 @@ export function createStatusEnvironment(options: { appUrl?: string } = {}): Stat
         realtimeAlarms: realtimeAlarmsTarget(),
         sites: { website: siteTarget('website'), docs: siteTarget('docs') },
         oidcDiscoveryUrl: oidcDiscoveryUrl(selfHost, options.appUrl),
+        providerKeys: providerKeyTarget(),
         async latestIntegrationHealth(name) {
           const row = await IntegrationHealthCheck.findOne({ integration: name }).sort({ checkedAt: -1 }).lean();
           return row
