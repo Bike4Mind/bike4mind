@@ -44,6 +44,7 @@ import { runMaintenanceMessages } from './maintenanceMessages';
 import { pinnedProductFetch } from './probes/productContract';
 import { createTokenResolver } from './productCredentials';
 import { runProductProbePhase, type ProductCheckers, type ProductFetch } from './productProbes';
+import { runStatusDomainChecks } from './statusDomains';
 import {
   EXTERNAL_CHECK_MISSING_AGE_SECONDS,
   externalCheckAgeMetric,
@@ -60,6 +61,7 @@ import { buildComponentRuntimes, overridesInForce, publishSnapshotInLease } from
 import { utcDayKey } from './uptime';
 
 export const PROBE_TIMEOUT_MS = 10_000;
+const STATUS_DOMAIN_TIMEOUT_MS = 5_000;
 export const DEFAULT_PROBE_BUDGET_MS = 35_000;
 const MAX_WARNINGS = 50;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -571,6 +573,14 @@ async function runProbePhase(args: {
     await emit(deps.metrics, [externalCheckAgeMetric(ageSeconds)]);
   }
   if (external.ingest) await ingestExternal(external.file, finishedAt, warnings);
+  warnings.push(
+    ...(await runStatusDomainChecks({
+      fetch: probeEnv.vendorFetch,
+      statusPage: environment.page().statusPageUrl,
+      timeoutMs: Math.min(STATUS_DOMAIN_TIMEOUT_MS, deadline - clock().getTime()),
+      now: clock,
+    }).catch(error => [`status_domains_failed:${errorClass(error)}`]))
+  );
 
   const now = finishedAt;
   const overrides = await overridesInForce(now);

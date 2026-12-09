@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { IpcMain } from 'electron';
 import { IPC_CHANNELS } from '@shared/ipc';
+import { StudioCompositionCreateInputSchema, defaultStudioTimeline } from '@bike4mind/common';
 import type { AuthService } from '../../auth/AuthService';
 import type { SessionStore } from '../SessionStore';
 import type { MediaStore } from '../media/MediaStore';
@@ -8,6 +9,8 @@ import { registerProductions } from './registerProductions';
 import { ProductionsService } from './ProductionsService';
 
 const ID = 'c'.repeat(24);
+const TIMELINE = defaultStudioTimeline('ad_campaign');
+const VARIATION_BODY = StudioCompositionCreateInputSchema.parse({ title: 'Copy', template: 'blank' });
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -53,6 +56,25 @@ function setup() {
       .mockResolvedValue({ ok: false, error: { kind: 'not-found', message: '' } }),
     libraryImages: vi.spyOn(ProductionsService.prototype, 'libraryImages').mockResolvedValue({ ok: true, value: [] }),
     image: vi.spyOn(ProductionsService.prototype, 'image').mockResolvedValue({ ok: true, value: null }),
+    editor: vi
+      .spyOn(ProductionsService.prototype, 'editor')
+      .mockResolvedValue({ ok: false, error: { kind: 'not-found', message: '' } }),
+    saveTimeline: vi
+      .spyOn(ProductionsService.prototype, 'saveTimeline')
+      .mockResolvedValue({ ok: false, error: { kind: 'not-found', message: '' } }),
+    saveShots: vi
+      .spyOn(ProductionsService.prototype, 'saveShots')
+      .mockResolvedValue({ ok: false, error: { kind: 'not-found', message: '' } }),
+    action: vi
+      .spyOn(ProductionsService.prototype, 'action')
+      .mockResolvedValue({ ok: false, error: { kind: 'not-found', message: '' } }),
+    variation: vi
+      .spyOn(ProductionsService.prototype, 'variation')
+      .mockResolvedValue({ ok: false, error: { kind: 'failed', message: '' } }),
+    asset: vi
+      .spyOn(ProductionsService.prototype, 'asset')
+      .mockResolvedValue({ ok: false, error: { kind: 'not-found', message: '' } }),
+    speechScript: vi.spyOn(ProductionsService.prototype, 'speechScript').mockResolvedValue({ ok: true, value: null }),
   };
   registerProductions({
     ipc: ipc as unknown as IpcMain,
@@ -100,6 +122,17 @@ const valid: Array<[keyof ReturnType<typeof setup>['spies'], string, unknown]> =
   ],
   ['libraryImages', IPC_CHANNELS.productionsLibraryImages, { query: 'logo' }],
   ['image', IPC_CHANNELS.productionsImage, { fileId: ID }],
+  ['editor', IPC_CHANNELS.productionsEditor, { id: ID }],
+  ['saveTimeline', IPC_CHANNELS.productionsSaveTimeline, { id: ID, timeline: TIMELINE }],
+  ['saveShots', IPC_CHANNELS.productionsSaveShots, { id: ID, shots: [{ id: 's1', title: 'Hook', fileIds: [] }] }],
+  [
+    'action',
+    IPC_CHANNELS.productionsAction,
+    { id: ID, action: { kind: 'regenerate_shot', shotId: 's1' }, runId: 'run-12345678' },
+  ],
+  ['variation', IPC_CHANNELS.productionsVariation, { body: VARIATION_BODY }],
+  ['asset', IPC_CHANNELS.productionsAsset, { fileId: ID }],
+  ['speechScript', IPC_CHANNELS.productionsSpeechScript, { fileId: ID }],
 ];
 
 describe('registerProductions', () => {
@@ -148,6 +181,11 @@ describe('registerProductions', () => {
     [IPC_CHANNELS.productionsUpdateBrandKit, { id: ID, brandKit: { colors: Array(9).fill('#000000') } }],
     [IPC_CHANNELS.productionsLibraryImages, { query: '   ' }],
     [IPC_CHANNELS.productionsImage, { fileId: 'not-an-id' }],
+    [IPC_CHANNELS.productionsSaveTimeline, { id: ID, timeline: { ...TIMELINE, durationMs: -1 } }],
+    [IPC_CHANNELS.productionsAction, { id: ID, action: { kind: 'regenerate_shot', shotId: 's1' }, runId: 'x' }],
+    [IPC_CHANNELS.productionsAction, { id: ID, action: { kind: 'delete_everything' }, runId: 'run-12345678' }],
+    [IPC_CHANNELS.productionsAsset, { fileId: '../etc' }],
+    [IPC_CHANNELS.productionsVariation, { body: { title: '', template: 'blank' } }],
   ])('rejects a malformed request on %s', async (channel, request) => {
     const { handlers } = setup();
     await expect(Promise.resolve().then(() => handlers.get(channel)!({}, request))).rejects.toThrow();

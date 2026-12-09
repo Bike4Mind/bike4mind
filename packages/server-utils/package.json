@@ -47,6 +47,7 @@
     "@bike4mind/resource": "workspace:*",
     "@bike4mind/services": "workspace:@bike4mind/services-core@*",
     "@bike4mind/slack": "workspace:*",
+    "@bike4mind/status-kit": "workspace:*",
     "@bike4mind/utils": "workspace:*",
     "@casl/ability": "^6.8.1",
     "@casl/mongoose": "^8.0.5",

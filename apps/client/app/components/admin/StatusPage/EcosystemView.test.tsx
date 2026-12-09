@@ -204,6 +204,67 @@ describe('EcosystemView', () => {
     expect(within(drawer).getByTestId('status-product-egress-card')).toBeInTheDocument();
   });
 
+  it('shows each status domain with its last check, and a removed one that still redirects', async () => {
+    rows = [
+      product({
+        statusDomains: [
+          {
+            host: 'status.acme.example',
+            addedAt: '2026-12-04T10:00:00.000Z',
+            lastCheck: {
+              at: '2026-12-04T10:03:00.000Z',
+              verified: false,
+              reason: 'not_redirect',
+              detail: 'answered 404',
+              redirectsHere: false,
+            },
+          },
+          {
+            host: 'old.acme.example',
+            addedAt: '2026-12-01T10:00:00.000Z',
+            removedAt: '2026-12-03T10:00:00.000Z',
+            lastCheck: {
+              at: '2026-12-04T10:03:00.000Z',
+              verified: false,
+              reason: 'missing_marker',
+              redirectsHere: true,
+            },
+          },
+        ],
+      }),
+    ];
+    renderView();
+    fireEvent.click(await screen.findByTestId(`status-product-row-${KEY}`));
+    const drawer = await screen.findByTestId('status-product-drawer');
+    expect(await within(drawer).findByTestId('status-product-status-domain-status.acme.example')).toHaveTextContent(
+      'Not a redirect'
+    );
+    expect(within(drawer).getByTestId('status-product-status-domains')).toHaveTextContent('answered 404');
+    expect(within(drawer).getByTestId('status-product-status-domain-old.acme.example')).toHaveTextContent(
+      'Removed, still redirects'
+    );
+  });
+
+  it('sends the live status domains on edit, so a cleared one is removed', async () => {
+    rows = [product({ statusDomains: [{ host: 'status.acme.example', addedAt: '2026-12-04T10:00:00.000Z' }] })];
+    patchMock.mockResolvedValueOnce({ data: { product: product({ version: 2 }) } });
+    renderView();
+    await openMenu();
+    fireEvent.click(await screen.findByTestId(`status-product-edit-${KEY}`));
+    const field = await screen.findByTestId('status-product-edit-dialog-statusDomains');
+    expect(field).toHaveValue('status.acme.example');
+    fireEvent.change(field, { target: { value: '' } });
+    fireEvent.click(screen.getByTestId('status-product-edit-dialog-reason-input-preset-0'));
+    fireEvent.click(screen.getByTestId('status-product-edit-dialog-confirm-btn'));
+    await waitFor(() =>
+      expect(patchMock).toHaveBeenCalledWith(
+        `${BASE}/products/${KEY}`,
+        expect.objectContaining({ version: 1, statusDomains: [] })
+      )
+    );
+    expect(patchMock.mock.calls[0][1]).not.toHaveProperty('name');
+  });
+
   it('sends only the changed fields on edit, and a removed site as retired', async () => {
     const blog = {
       key: 'blog',

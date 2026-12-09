@@ -371,6 +371,8 @@ export type ProductFields = {
   monitoring: ProductMonitoring;
   dependsOn?: string[];
   sites?: ProductSiteInput[];
+  /** The live status domains; a stored host left out is kept as removed until it stops redirecting. */
+  statusDomains?: string[];
   linkedClientId?: string;
   contactEmail?: string;
   internalNotes?: string;
