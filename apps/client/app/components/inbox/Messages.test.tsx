@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { describe, it, expect, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { getThemeConfig } from '@client/app/utils/themes';
@@ -137,8 +137,6 @@ describe('Messages - search with no matches', () => {
     fireEvent.change(screen.getByPlaceholderText('Search messages'), { target: { value: query } });
   };
   const summary = () => screen.getByTestId('inbox-messages-summary').textContent;
-  // Built at runtime: prettier rewrites a '\u00b7' escape into the literal character.
-  const DOT = String.fromCharCode(0xb7);
 
   it('says which query matched nothing and counts the filtered list in the header', () => {
     h.inbox = twoMessages;
@@ -147,7 +145,7 @@ describe('Messages - search with no matches', () => {
     search('  no-such-message-xyz  ');
 
     expect(screen.getByRole('status')).toHaveTextContent('No messages match "no-such-message-xyz"');
-    expect(summary()).toBe(`2 people ${DOT} 0 of 2 messages`);
+    expect(summary()).toBe(`2 people \u00b7 0 of 2 messages`);
     expect(screen.queryByText('Hello there')).toBeNull();
   });
 
@@ -157,7 +155,7 @@ describe('Messages - search with no matches', () => {
 
     search('hello');
 
-    expect(summary()).toBe(`2 people ${DOT} 1 of 2 messages`);
+    expect(summary()).toBe(`2 people \u00b7 1 of 2 messages`);
     expect(screen.queryByTestId('inbox-messages-no-matches')).toBeNull();
     expect(screen.getByText('Hello there')).toBeTruthy();
     expect(screen.queryByText('Lunch?')).toBeNull();
@@ -169,11 +167,11 @@ describe('Messages - search with no matches', () => {
 
     search('   ');
 
-    expect(summary()).toBe(`2 people ${DOT} 2 messages`);
+    expect(summary()).toBe(`2 people \u00b7 2 messages`);
     expect(screen.queryByTestId('inbox-messages-no-matches')).toBeNull();
   });
 
-  it('restores the full list and refocuses the field when the search is cleared', () => {
+  it('restores the full list and refocuses the field when the search is cleared', async () => {
     h.inbox = twoMessages;
     render(<Messages />, { wrapper: TestWrapper });
     search('no-such-message-xyz');
@@ -183,26 +181,63 @@ describe('Messages - search with no matches', () => {
     expect(screen.queryByTestId('inbox-messages-no-matches')).toBeNull();
     expect(screen.getByText('Hello there')).toBeTruthy();
     expect(screen.getByText('Lunch?')).toBeTruthy();
-    expect(summary()).toBe(`2 people ${DOT} 2 messages`);
+    expect(summary()).toBe(`2 people \u00b7 2 messages`);
     const input = screen.getByPlaceholderText('Search messages');
     expect(input).toHaveValue('');
-    expect(input).toHaveFocus();
+    await waitFor(() => expect(input).toHaveFocus());
+  });
+
+  it('shows the hidden search field again when Clear search is used', async () => {
+    h.inbox = twoMessages;
+    render(<Messages />, { wrapper: TestWrapper });
+    search('no-such-message-xyz');
+    // The open field shows the same icon as a decorator; the header toggle comes first.
+    fireEvent.click(screen.getAllByTestId('SearchRoundedIcon')[0].closest('button')!);
+    expect(screen.queryByPlaceholderText('Search messages')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('inbox-messages-clear-search-btn'));
+
+    const input = screen.getByPlaceholderText('Search messages');
+    await waitFor(() => expect(input).toHaveFocus());
+  });
+
+  it('matches the Notebook empty state for a one-message inbox', () => {
+    h.inbox = [twoMessages[0]];
+    render(<Messages />, { wrapper: TestWrapper });
+
+    search('zzz');
+
+    expect(summary()).toBe('1 person \u00b7 0 of 1 message');
+    expect(screen.getByTestId('inbox-messages-clear-search-btn')).toHaveClass(
+      'MuiButton-variantOutlined',
+      'MuiButton-colorNeutral'
+    );
+    expect(screen.getByText(/No messages match/)).toHaveStyle({ overflowWrap: 'anywhere' });
   });
 
   it('leaves messages with no populated sender out of the header count', () => {
     h.inbox = [...twoMessages, senderless];
     render(<Messages />, { wrapper: TestWrapper });
-    expect(summary()).toBe(`2 people ${DOT} 2 messages`);
+    expect(summary()).toBe(`2 people \u00b7 2 messages`);
 
     search('o');
-    expect(summary()).toBe(`2 people ${DOT} 2 of 2 messages`);
+    expect(summary()).toBe(`2 people \u00b7 2 of 2 messages`);
   });
 
-  it('shows no empty state when only hidden messages exist and nothing is searched', () => {
+  it('shows the empty-inbox placeholder when only unlisted messages exist', () => {
     h.inbox = [senderless];
     render(<Messages />, { wrapper: TestWrapper });
 
+    expect(screen.getByText('inbox.noMessages')).toBeTruthy();
     expect(screen.queryByTestId('inbox-messages-no-matches')).toBeNull();
+    expect(summary()).toBe('0 people \u00b7 0 messages');
+  });
+
+  it('counts a SYSTEM alert as a message but not a person', () => {
+    h.inbox = [{ id: 'a1', userId: 'SYSTEM', type: 'common', title: 'Alert', message: 'x' }];
+    render(<Messages />, { wrapper: TestWrapper });
+
+    expect(summary()).toBe('0 people \u00b7 1 message');
   });
 
   // Guard test: react-query reports no data while the first load is in flight.
@@ -228,6 +263,6 @@ describe('Messages - search with no matches', () => {
 
     expect(screen.getByText('inbox.noMessages')).toBeTruthy();
     expect(screen.queryByTestId('inbox-messages-no-matches')).toBeNull();
-    expect(summary()).toBe(`0 people ${DOT} 0 messages`);
+    expect(summary()).toBe(`0 people \u00b7 0 messages`);
   });
 });

@@ -215,9 +215,11 @@ const Messages: React.FC = () => {
   const isFiltering = !!trimmedQuery && totalCount > 0;
   const showNoMatches = !inboxLoading && isFiltering && filteredInbox.length === 0;
 
+  // The field may be hidden (toggled off with a query set), so show it and focus once it has rendered.
   const clearSearch = () => {
     setSearchQuery('');
-    searchInputRef.current?.focus();
+    setShowSearch(true);
+    requestAnimationFrame(() => searchInputRef.current?.focus());
   };
 
   const formatTime = (date: Date) => dayjs(date).format('HH:mm');
@@ -273,7 +275,7 @@ const Messages: React.FC = () => {
       {/* Removed item-level loading bar */}
 
       {/* No Messages Placeholder */}
-      {inbox?.length === 0 && (
+      {inbox && totalCount === 0 && (
         <Box
           mt={'20px'}
           width={'100%'}
@@ -340,10 +342,6 @@ const Messages: React.FC = () => {
               const senderName = getSenderName(item?.userId, sender);
               const avatarUrl = sender?.photoUrl ? getAppFileUrl({ key: sender?.photoUrl }) : '';
               const isUnread = !item.readAt;
-
-              if (item.userId !== 'SYSTEM' && !sender) {
-                return null;
-              }
 
               return (
                 <Box
