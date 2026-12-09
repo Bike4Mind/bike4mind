@@ -61,7 +61,7 @@ function legacyVerdict(call: ShadowCall, gathered: Gathered): ShadowResult['lega
   if (floor.kind === 'refuse') return { verdict: 'deny', by: 'floor' };
   const floorHeld = floor.kind === 'ask';
   const askedByRule = verdict.decision === 'ask';
-  if (!gatedPrompt && !askedByRule) return { verdict: 'allow', by: 'ungated' };
+  if ((!gatedPrompt || gatedPrompt.catalogSkillRead) && !askedByRule) return { verdict: 'allow', by: 'ungated' };
   const prompt: ApprovalPrompt = gatedPrompt ?? { detail: call.name, key: `rule-ask\x00${call.name}` };
   const stuck = call.looping === true && mode === 'auto' && !prompt.repeatSafe;
   const escapesSandbox = prompt.reasonCodes?.includes('sandbox-escape') === true;

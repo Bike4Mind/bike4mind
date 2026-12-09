@@ -85,7 +85,8 @@ const unique = <T>(values: readonly T[]): T[] => [...new Set(values)];
  */
 export function partsFromPrompt(prompt: ApprovalPrompt | undefined, facts: GateFacts, tool: string): DecisionPart[] {
   const wholeRule = facts.verdict ?? undefined;
-  if (!prompt) {
+  // A read the shell tool confined to the catalog's skill folders is not gated, like a call no tool gates.
+  if (!prompt || prompt.catalogSkillRead) {
     const call: DecisionPart = { id: tool, kind: 'call', effects: facts.refused ? ['refused'] : [] };
     return [wholeRule ? { ...call, rule: wholeRule } : call];
   }

@@ -2,7 +2,14 @@ import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
 import { BadRequestError, ForbiddenError } from '@bike4mind/server-utils/utils/errors';
 import { tagService } from '@bike4mind/services';
-import { dataLakeRepository, fabFileRepository, fileTagRepository, userRepository } from '@bike4mind/database';
+import {
+  dataLakeAccessGrantRepository,
+  dataLakeRepository,
+  fabFileRepository,
+  fileTagRepository,
+  userRepository,
+} from '@bike4mind/database';
+import { toAccessContext } from '@bike4mind/server-utils/dataLakes/toAccessContext';
 import { lakeConfigAuditDb } from '@bike4mind/server-utils/dataLakes/lakeConfigAuditDb';
 import { lakeMembershipAuditDb } from '@bike4mind/server-utils/dataLakes/lakeMembershipAuditDb';
 import { lakeConfigAuditPrincipal } from '@server/dataLakes/lakeConfigAuditPrincipal';
@@ -51,6 +58,7 @@ const handler = baseApi({ requiredScopes: FILES_WRITE_SCOPES })
             fabFiles: fabFileRepository,
             dataLakes: dataLakeRepository,
             users: requesterScopedUsers(req, userRepository),
+            dataLakeAccessGrants: dataLakeAccessGrantRepository,
             // A prefix-arm rename can flip a draft lake to active; without these that transition
             // would be the one status change the history does not contain.
             ...lakeConfigAuditDb,
@@ -67,6 +75,7 @@ const handler = baseApi({ requiredScopes: FILES_WRITE_SCOPES })
           // A rename can walk a file into or out of a lake via its `fileTagPrefix` content-tag arm
           // (see dataLakeScopes.ts) - only fired when tagService actually detects that match.
           assertWriteScope: () => assertDataLakeWriteScope(req),
+          administeredOrgIds: (await toAccessContext(req)).administeredOrgIds,
         }
       );
 

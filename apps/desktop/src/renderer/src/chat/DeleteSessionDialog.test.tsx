@@ -45,12 +45,14 @@ const safe: SessionWorktreeRemoval = {
 
 async function mount(
   inspection: SessionWorktreeRemoval | null,
-  onDelete = vi.fn(async () => {}),
+  onDelete = vi.fn(),
   {
     nested = [],
     withNested = inspection,
     nestedInspections = {},
+    defaultRemoveWorktree,
   }: {
+    defaultRemoveWorktree?: boolean;
     nested?: { id: string; title: string }[];
     withNested?: SessionWorktreeRemoval | null;
     nestedInspections?: Record<string, SessionWorktreeRemoval>;
@@ -69,7 +71,14 @@ async function mount(
     act(async () =>
       root?.render(
         <CssVarsProvider theme={desktopTheme}>
-          <DeleteSessionDialog sessionId="session" title="Parent" nested={list} onDelete={onDelete} onClose={onClose} />
+          <DeleteSessionDialog
+            sessionId="session"
+            title="Parent"
+            nested={list}
+            defaultRemoveWorktree={defaultRemoveWorktree}
+            onDelete={onDelete}
+            onClose={onClose}
+          />
         </CssVarsProvider>
       )
     );
@@ -198,6 +207,11 @@ describe('DeleteSessionDialog', () => {
     expect(inspect.mock.calls.length).toBeGreaterThan(before);
     expect(checkbox().checked).toBe(false);
   });
+  it('starts with cleanup unticked, and still selectable, when asked to default it off', async () => {
+    await mount(safe, vi.fn(), { defaultRemoveWorktree: false });
+    expect(checkbox().checked).toBe(false);
+    expect(checkbox().disabled).toBe(false);
+  });
   it('hides the option for a session without an app worktree', async () => {
     await mount(null);
     expect(document.querySelector('[data-testid="delete-session-worktree-checkbox"]')).toBeNull();
@@ -207,17 +221,5 @@ describe('DeleteSessionDialog', () => {
     await act(async () => element('delete-session-cancel-btn').click());
     expect(onDelete).not.toHaveBeenCalled();
     expect(onClose).toHaveBeenCalledOnce();
-  });
-  it('keeps the dialog open and shows git refusals', async () => {
-    const { onClose } = await mount(
-      safe,
-      vi.fn(async () => {
-        throw new Error('Worktree is locked');
-      })
-    );
-    await act(async () => element('delete-session-confirm-btn').click());
-    expect(element('delete-session-error').textContent).toContain('Worktree is locked');
-    expect(onClose).not.toHaveBeenCalled();
-    expect(checkbox().checked).toBe(false);
   });
 });

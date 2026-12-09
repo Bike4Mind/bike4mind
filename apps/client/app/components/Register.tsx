@@ -102,6 +102,8 @@ const Register: React.FC = () => {
   // account (the user forgot they registered, or a prior attempt created it), and that
   // login can demand MFA. Mirrors MultiStepLogin.
   const hasRedirectedRef = useRef(false);
+  const usernameInputRef = useRef<HTMLInputElement>(null);
+  const focusUsernameOnFormRef = useRef(false);
   const mfaChallenge = useMfaChallenge({
     // Navigate before setCurrentUser's root swap remounts this page and drops any local state.
     onComplete: ({ user }) => {
@@ -184,6 +186,14 @@ const Register: React.FC = () => {
     url.searchParams.delete('code');
     window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
   }, []);
+
+  // The form unmounts on the code step, so Back lands on a fresh form and focus would fall to BODY.
+  useEffect(() => {
+    if (currentStep === 'form' && focusUsernameOnFormRef.current) {
+      focusUsernameOnFormRef.current = false;
+      usernameInputRef.current?.focus();
+    }
+  }, [currentStep]);
 
   // Cleanup cooldown timer
   useEffect(() => {
@@ -607,6 +617,7 @@ const Register: React.FC = () => {
                           error={usernameShowError || !!serverUsernameError}
                           slotProps={{
                             input: {
+                              ref: usernameInputRef,
                               'aria-invalid': usernameShowError || !!serverUsernameError,
                               'aria-describedby': 'register-username-error',
                             },
@@ -978,6 +989,7 @@ const Register: React.FC = () => {
                   className="back-to-form-link"
                   data-testid="register-back-btn"
                   onClick={() => {
+                    focusUsernameOnFormRef.current = true;
                     setCurrentStep('form');
                     setOtcCode('');
                     setPendingToken(null);

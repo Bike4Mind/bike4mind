@@ -1181,12 +1181,11 @@ describe('orchestrate mode in the chat shell', () => {
     expect(el('orchestrator-table-sort-agent').getAttribute('aria-sort')).toBe('none');
   });
 
-  it('turning Orchestrate on exposes an empty agents scene while starting in conversation', async () => {
-    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+  it.each(['tavern', 'aquarium', 'office'])('offers the %s scene after turning Orchestrate on', async scene => {
     listed = [...SESSIONS, CODE];
     await openParent(CODE.title, 'code');
     expect(query('chat-surface-toggle')).toBeNull();
-    expect(query('orchestrate-example-quests')).toBeNull();
+    expect(query('orchestrate-scene-picker')).toBeNull();
 
     await act(async () => el('composer-orchestrate-toggle').click());
     await act(async () => el('orchestrate-budget-start-btn').click());
@@ -1195,27 +1194,24 @@ describe('orchestrate mode in the chat shell', () => {
     expect(query('chat-surface-toggle')).not.toBeNull();
     expect(query('orchestrator-stage')).toBeNull();
 
-    act(() => el('orchestrator-example-quest-1').click());
-    const composer = el('chat-composer-input') as HTMLTextAreaElement;
-    expect(composer.value).toMatch(/^Audit this repository using several agents in parallel/);
-    expect(document.activeElement).toBe(composer);
-
-    await enterOrchestrate();
-    expect(query('orchestrator-stage')).not.toBeNull();
-    expect(query('orchestrator-example-quest-1')).toBeNull();
+    act(() => el(`orchestrate-scene-picker-${scene}`).click());
+    expect(query(`orchestrator-${scene}`)).not.toBeNull();
+    expect(query('orchestrate-scene-picker')).toBeNull();
+    expect((el('chat-composer-input') as HTMLTextAreaElement).value).toBe('');
+    expect(window.localStorage.getItem(`b4m.orchestrator.view.${CODE.id}`)).toBe(scene);
     await act(async () => el('composer-orchestrate-toggle').click());
     expect(setSessionOrchestrate).toHaveBeenLastCalledWith(CODE.id, false);
-    expect(query('orchestrate-example-quests')).toBeNull();
+    expect(query('orchestrate-scene-picker')).toBeNull();
     expect(query('orchestrator-stage')).toBeNull();
     expect(query('chat-surface-toggle')).toBeNull();
   });
 
-  it('does not offer example quests on an orchestrating session that already has a transcript', async () => {
+  it('does not show the scene picker on an orchestrating session that already has a transcript', async () => {
     window.localStorage.setItem(INTRO_SEEN_KEY, '1');
     codeMessages = [{ id: 'm1', role: 'user', content: 'Earlier question', createdAt: '2026-10-01T00:00:00.000Z' }];
     listed = [...SESSIONS, { ...CODE, orchestrate: true } as ChatSessionSummary];
     await openParent(CODE.title, 'code');
-    expect(query('orchestrate-example-quests')).toBeNull();
+    expect(query('orchestrate-scene-picker')).toBeNull();
   });
 
   it("opens a new Code session on its project's last view", async () => {
@@ -1240,7 +1236,7 @@ describe('orchestrate mode in the chat shell', () => {
     const agent = { ...CHILD, id: 'code-child', mode: 'code', origin: { parentSessionId: CODE.id, seedPrompt: 'x' } };
     await relist([...SESSIONS, code, agent as ChatSessionSummary]);
     expect(el('chat-orchestrate-count').textContent).toBe('1');
-    expect(query('orchestrate-example-quests')).toBeNull();
+    expect(query('orchestrate-scene-picker')).toBeNull();
     await enterOrchestrate();
     expect(query('orchestrator-stage')).not.toBeNull();
   });
@@ -1285,7 +1281,7 @@ describe('orchestrate mode in the chat shell', () => {
     listed = [...SESSIONS, { ...CODE, orchestrate: true } as ChatSessionSummary];
     await openParent(CODE.title, 'code');
     expect(query('orchestrator-stage')).not.toBeNull();
-    expect(query('orchestrate-example-quests')).toBeNull();
+    expect(query('orchestrate-scene-picker')).toBeNull();
     expect(window.localStorage.getItem(`b4m.orchestrator.surface.${CODE.id}`)).toBe('orchestrate');
   });
 

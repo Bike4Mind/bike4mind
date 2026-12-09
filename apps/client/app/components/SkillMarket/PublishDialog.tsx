@@ -45,7 +45,7 @@ import {
   useSuggestListingTags,
   type SubmitResult,
 } from '@client/app/hooks/data/skillMarket';
-import { isEscapeFromOpenListbox } from './parts';
+import { isEscapeFromOpenListbox } from '@client/app/utils/escapeFromOpenPopup';
 import ScanResult from './ScanResult';
 
 const MY_LISTINGS = 'My listings';

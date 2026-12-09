@@ -421,7 +421,7 @@ fun MediaGalleryScreen(graph: AppGraph, onBack: () -> Unit) {
                     )
                     else -> PullToRefreshBox(
                         isRefreshing = state.refreshing,
-                        onRefresh = controller::refresh,
+                        onRefresh = rememberRefreshHaptic(state.refreshing, state.error != null, controller::refresh),
                         modifier = Modifier.fillMaxSize(),
                     ) {
                         Grid(state, gridState, graph.mediaImages, onOpen = model::open, onRetry = controller::refresh, onLoadMore = controller::loadMore, onNear = controller::loadMoreIfNeeded)

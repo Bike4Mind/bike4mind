@@ -80,6 +80,7 @@ describe('partsFromPrompt', () => {
     expect(effectsOf(undefined)).toEqual(['call']);
     const [part] = partsFromPrompt(undefined, { ...NO_FACTS, verdict: { list: 'deny', text: 'Read(x)' } }, 'file_read');
     expect(part).toMatchObject({ id: 'file_read', rule: { list: 'deny' } });
+    expect(effectsOf({ ...shellPrompt([command('cat SKILL.md')]), catalogSkillRead: true })).toEqual(['call']);
   });
 
   it('reads a plain script as writes, or as reads when the scan says it only observes', () => {

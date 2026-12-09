@@ -95,20 +95,20 @@ Attach knowledge files to your project for shared reference.
 
 **Upload New Files:**
 1. Go to the **Project Files** tab
-2. Drag and drop files, or click **Upload**
+2. Drag files onto the file list, or click **Upload Files**
 3. Files are processed and added to the project
 
 **Add Existing Files:**
-1. Click **Add Files**
+1. Click **File Browser**
 2. Browse your knowledge library
-3. Select files and confirm
+3. Select files, then click **Add N Files to Project** (the button shows how many you selected)
 
 ### File Actions
 
-- **Preview** - View file contents
-- **Remove** - Remove from project (doesn't delete the file)
-- **Search** - Find files by name
-- **Sort** - By name or upload date
+- **View** - Click the eye icon on a file to see its contents
+- **Remove from project** - Open the file's **More** menu (three dots) and choose **Remove from project** (doesn't delete the file)
+- **Search** - Type in the **Search files** box to find files by name
+- **Sort** - Use the sort buttons to order files by name or by date (most recently updated first, or oldest first)
 
 ---
 
@@ -119,17 +119,19 @@ Share projects with team members for collaborative work.
 ### Inviting Members
 
 1. Go to the **Members** tab
-2. Click **Invite Members**
-3. Enter email addresses
-4. Send invitations
+2. Click **Add Members**
+3. Enter your teammate's full email address
+4. Then either:
+   - Select the matching users and click **Add N member(s)** to send the invitations, or
+   - If no one on Bike4Mind matches, click the **Invite ... by email** option (it shows the address you typed). The invitation is sent right away; there is no separate Add step
 
 Invited users receive a notification and can accept to join the project.
 
 ### Managing Members
 
-- **View Members** - See all active project members
-- **Pending Invites** - Track outstanding invitations
-- **Remove Access** - Revoke a member's access
+- **Members list** - The tab lists active members. The project owner also sees pending invitations
+- **Revoke access** (project owner only) - Open a member's **More** menu (three dots) and choose **Revoke access**
+- **Remove invite** (project owner only) - For a pending invitation, open its **More** menu and choose **Remove invite**
 - **Leave Project** - Remove yourself from a shared project
 
 ### What Members Can Do
@@ -158,15 +160,16 @@ System prompts are instructions or context given to AI before your conversation.
 ### Adding System Prompts
 
 1. Go to the **System Prompts** tab
-2. Click **Add System Prompt**
-3. Select a knowledge file containing your prompt
-4. The prompt is added and enabled by default
+2. Add a file containing your prompt in one of these ways:
+   - Click **Upload Files** to upload a new file, or drag it onto the drop zone
+   - Click **File Browser**, select existing files, then click **Add N Files to Project**
+3. The prompt is added and enabled by default
 
 ### Managing System Prompts
 
-- **Enable/Disable** - Toggle prompts on or off without removing them
-- **View** - See the content of the prompt
-- **Remove** - Remove the prompt from the project
+- **Enable/Disable** - Use the toggle switch on a prompt to turn it on or off without removing it
+- **View** - Click the eye icon to see the content of the prompt
+- **Delete** - Open the prompt's menu (three dots) and choose **Delete**. This removes the prompt from the project; the file stays in your library
 
 ### Use Cases
 

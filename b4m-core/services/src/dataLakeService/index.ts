@@ -68,6 +68,7 @@ export { diffLakeConfig } from './diffLakeConfig';
 export * from './recordLakeMembershipChange';
 export * from './recordLakeUploadBatch';
 export * from './prefixArmMembership';
+export * from './prefixArmJoinGate';
 export * from './chunkPolicyConflict';
 export * from './admissionContract';
 export * from './lakeAdmissionGate';

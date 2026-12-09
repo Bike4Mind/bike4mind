@@ -109,12 +109,22 @@ interface UpdateFabFileAdapters extends LakeConfigAuditAdapters, LakeMembershipA
   auditPrincipal?: LakeAuditPrincipal;
   /** Forwarded to `reconcileLakeTags`; see its own adapter for what this is for. */
   assertWriteScope?: () => void;
+  /** Forwarded to `reconcileLakeTags`; see its own adapter for what this is for. */
+  dropRefusedPrefixArmJoins?: boolean;
 }
 
 export const updateFabFile = async (
   user: IUserDocument,
   parameters: UpdateFabFileParameters,
-  { db, logger, storage, administeredOrgIds, auditPrincipal, assertWriteScope }: UpdateFabFileAdapters
+  {
+    db,
+    logger,
+    storage,
+    administeredOrgIds,
+    auditPrincipal,
+    assertWriteScope,
+    dropRefusedPrefixArmJoins,
+  }: UpdateFabFileAdapters
 ) => {
   const { id, fileContent, ...params } = secureParameters(parameters, updateFabFileSchema);
 
@@ -159,6 +169,7 @@ export const updateFabFile = async (
             // WERE built with instead of re-fetching it or predicting from policy.
             fileChunkedPassageTokenTarget: fabFile.chunkedPassageTokenTarget,
             assertWriteScope,
+            dropRefusedPrefixArmJoins,
           }
         );
 
