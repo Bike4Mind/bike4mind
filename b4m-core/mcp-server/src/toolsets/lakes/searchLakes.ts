@@ -97,7 +97,8 @@ export const searchLakes = defineTool({
   description:
     `Semantic search over up to ${MAX_LAKES} data lakes (ids or slugs from list_lakes). Passages are grouped by ` +
     'lake in the order given, best first within each lake; scores are comparable only within one lake. Each ' +
-    'lake searched spends credits and counts toward a limit of 10 lake searches a minute, shared with the app. ' +
+    'lake searched spends credits and counts toward a limit of 10 lake searches a minute, shared with the app; ' +
+    'an id and a slug of the same lake are searched, and billed, twice, so name each lake once. ' +
     `${UNTRUSTED_NOTE}`,
   toolset: 'lakes',
   scope: 'datalake:query',
