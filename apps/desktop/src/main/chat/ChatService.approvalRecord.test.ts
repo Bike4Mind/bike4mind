@@ -571,7 +571,7 @@ describe('ChatService approval record', () => {
       expect(logged[0].reasonCodes).toEqual(['unreadable']);
     });
 
-    // The loop guard (a call made a third time in a row) no longer stops Approve for me, so it has no ask to code.
+    // The loop guard still stops Approve for me for a call made a third time in a row; ChatService.loop.test.ts covers it.
 
     it('logs an ask rule beside the reason codes', async () => {
       rules = ruleSet({ ask: ['Bash(touch:*)'] });

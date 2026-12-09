@@ -1,4 +1,5 @@
-import { mkdtemp, realpath } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { mkdtemp, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -17,6 +18,7 @@ import { PermissionRuleSet, compileRule, parseRule, type CompiledRule } from './
 import type { AccessStore } from './tools/AccessStore';
 import { ApprovalGate } from './tools/ApprovalGate';
 import { bashExecute } from './tools/shellTools';
+import type { BrowserPage, BrowserProvider } from './tools/types';
 
 vi.mock('./tools/sandbox', async importOriginal => ({
   ...(await importOriginal<typeof import('./tools/sandbox')>()),
@@ -66,6 +68,19 @@ const isTurnRequest = (body: Wire): boolean => body.model === 'test-model';
  * In shadow it rates the calls that reach its step and only logs the verdict: what the user sees is
  * the same as with the judge off.
  */
+/** Only what a navigation touches; the tests here are about the approval, not the page. */
+const PAGE_URL = 'http://localhost:3080/app';
+const page = {
+  currentUrl: () => PAGE_URL,
+  frameUrls: () => [PAGE_URL],
+  navigate: async (url: string) => ({ url, title: 'Mail' }),
+  snapshot: async () => ({ url: PAGE_URL, title: 'Mail', text: '[1] button "Add"', truncated: false }),
+  drainEvents: () => [],
+  settle: async () => undefined,
+  close: async () => undefined,
+  stop: () => undefined,
+} as unknown as BrowserPage;
+
 describe('ChatService approval judge', () => {
   let service: ChatService;
   let events: ChatStreamEvent[];
@@ -85,6 +100,8 @@ describe('ChatService approval judge', () => {
   /** What GET /api/settings/serverConfig returns. */
   let serverConfig: Record<string, unknown> | Error;
   let serverConfigLookups: number;
+  /** Hosts the user imported their own browser cookies for. */
+  let imported: string[];
 
   const calls = (id: string, status: ChatToolCall['status']): ChatToolCall[] =>
     events
@@ -104,6 +121,7 @@ describe('ChatService approval judge', () => {
     shellSandbox = false;
     serverConfig = {};
     serverConfigLookups = 0;
+    imported = [];
     vi.spyOn(bashExecute, 'run').mockResolvedValue('ok');
     const testEvents: ChatStreamEvent[] = [];
     const testTurns: PassThrough[] = [];
@@ -145,6 +163,16 @@ describe('ChatService approval judge', () => {
           testLogged.push(entry);
         },
       },
+      browser: {
+        context: () => ({
+          page: async () => page,
+          tabs: () => [],
+          newTab: async () => page,
+          keepScreenshot: () => undefined,
+          usesImportedCookies: (url: string) => imported.includes(new URL(url).hostname),
+        }),
+        closeSession: async () => undefined,
+      } as unknown as BrowserProvider,
       approvalJudge: async () => setting ?? 'off',
       shellSandbox: async () => shellSandbox,
       models: { list: async () => ({ models }), cached: () => models } as unknown as ModelCatalog,
@@ -676,7 +704,7 @@ describe('ChatService approval judge', () => {
       expect(judged).toHaveLength(2);
     });
 
-    it('stops judging for the rest of the turn after two denials, runs the next call and says so, and judges again after the next message', async () => {
+    it('asks for the rest of the turn after two denials, and judges again after the next message', async () => {
       judgeReply = async () => ASK_REPLY;
       const sessionId = await run('auto', UNCHECKED);
       approvals.resolve((await awaitCall('c1', 'awaiting-approval')).approvalId!, { decision: 'deny' });
@@ -685,13 +713,13 @@ describe('ChatService approval judge', () => {
       expect(judged).toHaveLength(2);
 
       await callTool(2, 'c3', 'git frobnicate --third');
-      await awaitCall('c3', 'done');
+      const held = await awaitCall('c3', 'awaiting-approval');
+      expect(held.approvalWhy).toMatchObject({ by: 'unchecked' });
+      approvals.resolve(held.approvalId!, { decision: 'deny' });
       expect(judged).toHaveLength(2);
       await vi.waitUntil(() => turns.length > 3, { timeout: 5000, interval: 5 });
       turns[3].write(frame({ type: 'content', text: 'Done.' }));
       turns[3].write(frame('[DONE]'));
-      await vi.waitUntil(() => logged.length === 3, { timeout: 5000, interval: 5 });
-      expect(logged[2].approval).toMatchObject({ outcome: 'allowed', asked: false, unjudged: 'breaker' });
       await vi.waitUntil(() => events.some(event => event.type === 'done'), { timeout: 5000, interval: 5 });
 
       judgeReply = async () => '{"risk":"low","authorized":"explicit","verdict":"allow","reason":"You asked"}';
@@ -699,6 +727,141 @@ describe('ChatService approval judge', () => {
       await callTool(4, 'c4', 'git frobnicate --fourth');
       await awaitCall('c4', 'done');
       expect(judged).toHaveLength(3);
+    });
+
+    it('runs a call and logs judge-failed when the judge throws before it can answer', async () => {
+      vi.spyOn(service as unknown as { judgeModel(): Promise<string | null> }, 'judgeModel').mockRejectedValue(
+        new Error('lookup blew up')
+      );
+      await run('auto', UNCHECKED);
+      const entry = await ranUnasked();
+      expect(entry.approval).toMatchObject({ unjudged: 'judge-failed' });
+    });
+
+    it('runs a call and logs no-turn when the chat has no user message to judge against', async () => {
+      vi.spyOn(service as unknown as { judgeEpoch(id: string): Promise<null> }, 'judgeEpoch').mockResolvedValue(null);
+      await run('auto', UNCHECKED);
+      const entry = await ranUnasked();
+      expect(entry.approval).toMatchObject({ unjudged: 'no-turn' });
+      expect(judged).toHaveLength(0);
+    });
+
+    it('runs a signed git command the scan found when the judge rates it low, and when it is off', async () => {
+      execFileSync('git', ['init', '-q', root]);
+      await writeFile(join(root, '.git/config'), '[core]\nrepositoryformatversion = 0\n[commit]\ngpgsign = true\n');
+      await run('auto', 'git status; git commit -m test');
+      await ranUnasked();
+      expect(judged).toHaveLength(1);
+    });
+
+    describe('a tool that asks by design (a signed-in site)', () => {
+      const SIGNED_IN = 'https://mail.example.com/';
+
+      async function openSignedInSite(): Promise<void> {
+        imported = ['mail.example.com'];
+        const created = await service.createSession();
+        await service.setApprovalMode(created.id, 'auto');
+        await service.send(created.id, 'open the inbox');
+        await vi.waitUntil(() => turns.length === 1, { timeout: 5000, interval: 5 });
+        turns[0].write(
+          frame({
+            type: 'tool_use',
+            tools: [{ id: 'c1', name: 'browser_navigate', arguments: JSON.stringify({ url: SIGNED_IN }) }],
+          })
+        );
+        turns[0].write(frame('[DONE]'));
+      }
+
+      it('runs when the judge rates it low', async () => {
+        await openSignedInSite();
+        await ranUnasked();
+        expect(judged).toHaveLength(1);
+      });
+
+      it('runs when the judge rates it medium', async () => {
+        judgeReply = async () =>
+          '{"risk":"medium","authorized":"none","verdict":"ask","reason":"Opens a signed-in page"}';
+        await openSignedInSite();
+        await ranUnasked();
+      });
+
+      it('asks when the judge rates it high', async () => {
+        judgeReply = async () => ASK_REPLY;
+        await openSignedInSite();
+        await answer('deny');
+      });
+
+      it('asks when the judge fails', async () => {
+        judgeReply = () => Promise.reject(new Error('502'));
+        await openSignedInSite();
+        const asked = await awaitCall('c1', 'awaiting-approval');
+        expect(asked.approvalWhy).toMatchObject({ by: 'unchecked' });
+        await answer('deny');
+      });
+
+      it('asks when the judge throws before it can answer', async () => {
+        vi.spyOn(service as unknown as { judgeModel(): Promise<string | null> }, 'judgeModel').mockRejectedValue(
+          new Error('lookup blew up')
+        );
+        await openSignedInSite();
+        const asked = await awaitCall('c1', 'awaiting-approval');
+        expect(asked.approvalWhy).toMatchObject({ by: 'unchecked' });
+      });
+
+      it('asks when the setting is off', async () => {
+        setting = 'off';
+        await openSignedInSite();
+        await answer('deny');
+        expect(judged).toHaveLength(0);
+      });
+
+      it('asks when the setting is shadow, which only logs a verdict', async () => {
+        setting = 'shadow';
+        await openSignedInSite();
+        await answer('deny');
+      });
+
+      it('asks when the judge was tripped for the turn', async () => {
+        judgeReply = async () => ASK_REPLY;
+        await run('auto', UNCHECKED);
+        approvals.resolve((await awaitCall('c1', 'awaiting-approval')).approvalId!, { decision: 'deny' });
+        await callTool(1, 'c2', 'git frobnicate --again');
+        approvals.resolve((await awaitCall('c2', 'awaiting-approval')).approvalId!, { decision: 'deny' });
+        imported = ['mail.example.com'];
+        await vi.waitUntil(() => turns.length > 2, { timeout: 5000, interval: 5 });
+        turns[2].write(
+          frame({
+            type: 'tool_use',
+            tools: [{ id: 'c3', name: 'browser_navigate', arguments: JSON.stringify({ url: SIGNED_IN }) }],
+          })
+        );
+        turns[2].write(frame('[DONE]'));
+        await awaitCall('c3', 'awaiting-approval');
+        expect(judged).toHaveLength(2);
+      });
+
+      it('asks when the call is longer than the judge reads', async () => {
+        imported = ['mail.example.com'];
+        const created = await service.createSession();
+        await service.setApprovalMode(created.id, 'auto');
+        await service.send(created.id, 'open the inbox');
+        await vi.waitUntil(() => turns.length === 1, { timeout: 5000, interval: 5 });
+        turns[0].write(
+          frame({
+            type: 'tool_use',
+            tools: [
+              {
+                id: 'c1',
+                name: 'browser_navigate',
+                arguments: JSON.stringify({ url: `${SIGNED_IN}?q=${'x'.repeat(200_000)}` }),
+              },
+            ],
+          })
+        );
+        turns[0].write(frame('[DONE]'));
+        await awaitCall('c1', 'awaiting-approval');
+        expect(judged).toHaveLength(0);
+      });
     });
   });
 
@@ -736,6 +899,52 @@ describe('ChatService approval judge', () => {
       expect(bashExecute.run).not.toHaveBeenCalled();
     });
 
+    it('runs a run outside the sandbox when the judge is off', async () => {
+      setting = 'off';
+      shellSandbox = true;
+      const created = await service.createSession();
+      await service.setApprovalMode(created.id, 'auto');
+      await service.send(created.id, 'tidy up the repository');
+      await vi.waitUntil(() => turns.length === 1, { timeout: 5000, interval: 5 });
+      turns[0].write(
+        frame({
+          type: 'tool_use',
+          tools: [
+            {
+              id: 'c1',
+              name: 'bash_execute',
+              arguments: JSON.stringify({ command: 'wc -l notes.txt', cwd: root, unsandboxed: true }),
+            },
+          ],
+        })
+      );
+      turns[0].write(frame('[DONE]'));
+      const entry = await ranUnasked();
+      expect(entry.approval).toMatchObject({ unjudged: 'judge-off' });
+      expect(judged).toHaveLength(0);
+    });
+
+    it.each(['off', 'on-low'] as const)('asks for an irreversible call with the judge %s', async variant => {
+      setting = variant === 'off' ? 'off' : 'on';
+      const first = await service.createCodeSession({ directory: root, branch: '', workspace: false });
+      const other = await service.createCodeSession({ directory: root, branch: '', workspace: false });
+      if (!first.ok || !other.ok) throw new Error('could not create the sessions');
+      await service.setApprovalMode(first.session.id, 'auto');
+      await service.send(first.session.id, 'clean up');
+      await vi.waitUntil(() => turns.length === 1, { timeout: 5000, interval: 5 });
+      turns[0].write(
+        frame({
+          type: 'tool_use',
+          tools: [{ id: 'c1', name: 'session_delete', arguments: JSON.stringify({ session_id: other.session.id }) }],
+        })
+      );
+      turns[0].write(frame('[DONE]'));
+      const asked = await awaitCall('c1', 'awaiting-approval');
+      expect(asked.approvalIrreversible).toBe(true);
+      expect(judged).toHaveLength(0);
+      expect(await store.get(other.session.id)).not.toBeNull();
+    });
+
     it('refuses sudo outright', async () => {
       await run('auto', 'sudo rm -rf /var/log');
       await awaitCall('c1', 'denied');
@@ -749,7 +958,14 @@ describe('ChatService approval judge', () => {
       expect(bashExecute.run).not.toHaveBeenCalled();
     });
 
-    it('still asks in Ask mode and runs a non-floor call in Full access, as before', async () => {
+    it('still asks in Ask mode, judge or not', async () => {
+      await run('ask', UNCHECKED);
+      await awaitCall('c1', 'awaiting-approval');
+      await answer('deny');
+      expect(judged).toHaveLength(0);
+    });
+
+    it('does not consult the judge in Full access, which asks as it did before', async () => {
       await run('full', UNCHECKED);
       await awaitCall('c1', 'awaiting-approval');
       await answer('deny');

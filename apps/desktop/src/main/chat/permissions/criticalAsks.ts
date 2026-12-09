@@ -59,7 +59,7 @@ export const CRITICALITY: Readonly<Record<ApprovalReasonCode, Criticality>> = {
   'environment-dump': 'critical',
   'pr-merge': 'critical',
   'volume-delete': 'critical',
-  // Effects that stop Approve for me today and that the judge weighs.
+  // Effects a shell command reports that the judge weighs.
   'outbound-write': 'non-critical',
   'broad-cleanup': 'non-critical',
   'remote-package': 'non-critical',

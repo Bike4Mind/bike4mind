@@ -9852,10 +9852,10 @@ export class ChatService {
 
     // Approve for me runs everything but the critical list (permissions/criticalAsks.ts): what is left
     // here is a call the scan could not prove safe, which is not by itself a reason to ask. A floor stop
-    // (hardFloor.ts), an ask rule, the loop guard or a judge rating of high risk holds it. The judge,
-    // when on, spots the clearly dangerous; with it off, failing, tripped or unable to see the whole call,
-    // the call runs, and the log says so (`unjudged`). In shadow the judge runs beside the call and only
-    // its verdict is logged.
+    // (hardFloor.ts), an ask rule, the loop guard or a judge rating of high risk holds it, and so does a
+    // judge the user's own denials tripped for the turn. When the judge is off, failing or unable to see the
+    // whole call, `runsUnjudged` says whether the call still runs (the log says so: `unjudged`) or needs a
+    // rating first. In shadow the judge runs beside the call and only its verdict is logged.
     const autoRuns = mode === 'auto' && !askedByRule && !floorHeld && !stuck;
     const judgeMode = autoRuns ? await this.judgeSetting() : 'off';
     const judgeShadow = judgeMode === 'shadow' ? this.judgeCall(sessionId, call, context, prompt, signal) : undefined;
@@ -9867,13 +9867,20 @@ export class ChatService {
       const epoch = await this.judgeEpoch(sessionId);
       if (epoch === null) unjudged = 'no-turn';
       else if (!judgeSeesWholeCall(call.input)) unjudged = 'too-long';
-      else if (this.judgeBreaker.tripped(sessionId, epoch)) unjudged = 'breaker';
-      else {
+      else if (this.judgeBreaker.tripped(sessionId, epoch)) {
+        unjudged = 'breaker';
+        judgeHolds = true;
+        approvalWhy = { by: 'unchecked', reason: JUDGE_BREAKER_REASON };
+      } else {
         judge = await this.judgeCall(sessionId, call, context, prompt, signal);
         judgeHolds = judgeHoldsCall(judge);
         if (judgeHolds) approvalWhy = { by: 'judge', reason: judge?.reason ?? '' };
         else if (!judge || judge.failure) unjudged = 'judge-failed';
       }
+    }
+    if (autoRuns && !judgeHolds && unjudged && !runsUnjudged(prompt)) {
+      judgeHolds = true;
+      approvalWhy = { by: 'unchecked', reason: JUDGE_UNCHECKED_REASON };
     }
     if (autoRuns && !judgeHolds && !signal.aborted) {
       const judgeAllowed = judge
@@ -12015,6 +12022,31 @@ async function spawnBaseFor(project: ChatProject): Promise<string> {
   if (checkedOut) return checkedOut;
   if (project.branch.trim()) return project.branch.trim();
   return resolveBaseRef(project.directory);
+}
+
+const JUDGE_BREAKER_REASON = 'Asking for the rest of this turn.';
+const JUDGE_UNCHECKED_REASON = "Couldn't check this automatically.";
+
+/** Codes of a stop the tool set by design, as opposed to one the command scan found. */
+const ASK_BY_DESIGN_CODES: ReadonlySet<ApprovalReasonCode> = new Set([
+  'unknown',
+  'interactive',
+  'tool-asks-in-auto',
+  'tool-asks-in-full',
+  'mcp-unmarked',
+  'mcp-changes',
+  'mcp-destructive',
+]);
+
+/**
+ * Whether a call Approve for me would run runs when the judge gave no rating (off, failed, too long, no turn).
+ * A call the tool itself asks about by design (signed-in site, screen capture, loop start, MCP enable, app
+ * tools) needs an actual low or medium rating; a scan-derived stop (unread command, signed git, a sandbox
+ * escape) still runs. To make a class ask without a rating, drop its code from the `true` side here.
+ */
+function runsUnjudged(prompt: ApprovalPrompt): boolean {
+  if (!prompt.askInAuto && !prompt.askInFull) return true;
+  return stoppingCodes(prompt, 'auto').some(code => !ASK_BY_DESIGN_CODES.has(code));
 }
 
 /**

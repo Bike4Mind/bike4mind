@@ -613,7 +613,7 @@ describe('images', () => {
       expect(JSON.stringify(messages.at(-1))).toContain('Image from the screen_capture call above.');
     });
 
-    it('captures the whole screen in auto mode without asking', async () => {
+    it('asks before capturing the whole screen in auto mode while the judge is off', async () => {
       const id = await codeSession('auto');
       await service.send(id, 'look at it');
       await vi.waitUntil(() => streams.length === 1, { timeout: 3000, interval: 5 });
@@ -621,10 +621,11 @@ describe('images', () => {
         frame({ type: 'tool_use', tools: [{ id: 'cap_1', name: 'screen_capture', arguments: '{"target":"screen"}' }] })
       );
       streams[0].write(frame('[DONE]'));
-      await vi.waitUntil(() => capture.mock.calls.length > 0, { timeout: 3000, interval: 5 });
-      expect(events.some(event => event.type === 'tool-start' && event.call.status === 'awaiting-approval')).toBe(
-        false
+      await vi.waitUntil(
+        () => events.some(event => event.type === 'tool-start' && event.call.status === 'awaiting-approval'),
+        { timeout: 3000, interval: 5 }
       );
+      expect(capture).not.toHaveBeenCalled();
     });
   });
 });
