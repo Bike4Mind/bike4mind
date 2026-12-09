@@ -17,8 +17,9 @@ export const CREDENTIAL_MESSAGES = {
   invalid: `This MCP key is not valid: it may be revoked, disabled or mistyped. ${MCP_KEY_HELP}`,
   refused: `This MCP key was refused. Check that the key and the account that owns it are active. ${MCP_KEY_HELP}`,
   keylessToolCall: (baseUrl: string) =>
-    'This tool needs a Bike4Mind MCP key. Create one under Profile > API Keys, then add the server with it, ' +
-    `e.g. for Claude Code: claude mcp add --transport http bike4mind ${baseUrl}/mcp --header "Authorization: Bearer <your key>".`,
+    'This tool needs a Bike4Mind MCP key. Create one under Profile > API Keys, set it as B4M_API_KEY, then add the ' +
+    `server, e.g. for Claude Code: claude mcp add --transport http bike4mind ${baseUrl}/mcp --scope user ` +
+    "--header 'Authorization: Bearer ${B4M_API_KEY}'.",
 } as const;
 
 // Query names a client might put a key under. Refused rather than ignored, so a key in a URL is never accepted.
