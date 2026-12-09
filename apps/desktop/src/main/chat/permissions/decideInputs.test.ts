@@ -101,7 +101,7 @@ describe('partsFromPrompt', () => {
 
   it('lets only a part the tool vouches for ride on the mode beside a part with an effect', () => {
     const post = command('curl -X POST https://example.com/hook -d ok');
-    const reasons = [['outbound-write', 'auto']] as const;
+    const reasons: [ApprovalReasonCode, 'auto'][] = [['outbound-write', 'auto']];
     // Decided whole today: every other part takes a rule or the same answer as the effect.
     expect(effectsOf(shellPrompt([command('tar czf a.tgz src'), post], reasons))).toEqual([
       'command write guarded',
