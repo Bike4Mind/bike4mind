@@ -5,6 +5,7 @@ import { User } from '@bike4mind/database/models/auth/UserModel';
 import {
   ApiKeyScope,
   ApiKeyScopeValue,
+  API_KEY_EXPIRED_ERROR_CODE,
   resolveApiCompletionSource,
   type ScopeForbiddenErrorSchema,
 } from '@bike4mind/common';
@@ -35,6 +36,7 @@ import { API_KEY_ACCESS_DENIED_MESSAGE, isApiKeyAccessAllowed } from '@bike4mind
 import { resolveRouteTemplate } from '@bike4mind/server-utils/utils/resolveRouteTemplate';
 import { recordSideAppRefusal } from '@bike4mind/server-utils/auth/sideAppRefusal';
 import { refuseIfSuspendedOwner } from '@bike4mind/server-utils/auth/suspendedApiKeyRefusal';
+import { refuseIfExpiredMcpKey } from '@bike4mind/server-utils/auth/expiredApiKeyRefusal';
 import { apiKeyGrantsAdmin, withholdAdminRole } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
 import { resolveRoleAdminPermissions } from '@bike4mind/server-utils/auth/adminRoles';
 import { resolveUntrustedKeyLimits } from '@bike4mind/server-utils/utils/apiKeyTrust';
@@ -128,6 +130,7 @@ export const apiKeyAuth = (
         if (validation.reason === 'not_found') await refuseIfSuspendedOwner(apiKey, req.logger);
         // The body stays generic; only the hosted MCP route words its refusal by reason (pages/api/mcp/index.ts).
         req.apiKeyFailureReason = validation.reason;
+        if (validation.reason === 'not_found') await refuseIfExpiredMcpKey(apiKey, req.logger);
         throw new UnauthorizedError('Invalid API key');
       }
 
@@ -404,6 +407,10 @@ export const apiKeyAuth = (
       next();
     } catch (error) {
       if (error instanceof UnauthorizedError || error instanceof ForbiddenError) {
+        // Prefix validation misses expired keys; the full-secret fallback supplies the typed verdict.
+        if (error instanceof UnauthorizedError && error.additionalInfo?.errorCode === API_KEY_EXPIRED_ERROR_CODE) {
+          req.apiKeyFailureReason = 'expired';
+        }
         throw error;
       }
 

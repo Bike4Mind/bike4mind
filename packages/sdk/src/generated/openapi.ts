@@ -1651,7 +1651,7 @@ export interface paths {
     put?: never;
     /**
      * Create a session
-     * @description Creates a session (called a "notebook" in the product UI). Pass the returned `id` as `sessionId` to `POST /api/chat`, then poll `GET /api/v1/quests/{id}` for the reply. An API key needs `notebooks:write` for this call, so a chat round trip needs that scope as well as `ai:chat`. A key holding `ai:generate` without `notebooks:write` may create a bare session only (`name`, `lastUsedModel`, `temperature`, `autoNamePlaceholder`); any other field is a 403. Unknown body fields are ignored. Naming a data lake with `dataLakeId` (ids come from `GET /api/v1/data-lakes`) seeds the session with that lake's retrieval defaults and turns on forced retrieval. Set `organizationId` to create in an organization you belong to; this binding cannot be changed later.
+     * @description Creates a session (called a "notebook" in the product UI). Pass the returned `id` as `sessionId` to `POST /api/chat`, then poll `GET /api/v1/quests/{id}` for the reply. An API key needs `notebooks:write` for this call, so a chat round trip needs that scope as well as `ai:chat`. A key holding `ai:generate` without `notebooks:write` may create a bare session only (`name`, `lastUsedModel`, `temperature`, `autoNamePlaceholder`, `retentionMode`); any other field is a 403. Unknown body fields are ignored. Naming a data lake with `dataLakeId` (ids come from `GET /api/v1/data-lakes`) seeds the session with that lake's retrieval defaults and turns on forced retrieval. Set `organizationId` to create in an organization you belong to; this binding cannot be changed later. Set `retentionMode` to `temporary` for a temporary chat, which stays out of lists and search and is deleted 30 days after creation.
      */
     post: operations['createSession'];
     delete?: never;
@@ -4633,6 +4633,11 @@ export interface components {
        */
       promptCacheTtl?: '5m' | '1h';
       lastUsedModel?: string | null;
+      /**
+       * @description `temporary` for a temporary chat. Absent on an ordinary notebook.
+       * @enum {string}
+       */
+      retentionMode?: 'standard' | 'temporary';
       /** Format: date-time */
       firstCreated: string;
       /** Format: date-time */
@@ -4672,6 +4677,11 @@ export interface components {
        */
       promptCacheTtl?: '5m' | '1h';
       lastUsedModel?: string | null;
+      /**
+       * @description `temporary` for a temporary chat. Absent on an ordinary notebook.
+       * @enum {string}
+       */
+      retentionMode?: 'standard' | 'temporary';
       /** Format: date-time */
       firstCreated: string;
       /** Format: date-time */
@@ -4746,6 +4756,11 @@ export interface components {
        */
       promptCacheTtl?: '5m' | '1h';
       lastUsedModel?: string | null;
+      /**
+       * @description `temporary` for a temporary chat. Absent on an ordinary notebook.
+       * @enum {string}
+       */
+      retentionMode?: 'standard' | 'temporary';
       /** Format: date-time */
       firstCreated: string;
       /** Format: date-time */
@@ -11919,6 +11934,11 @@ export interface components {
        */
       promptCacheTtl?: '5m' | '1h';
       lastUsedModel?: string | null;
+      /**
+       * @description `temporary` for a temporary chat. Absent on an ordinary notebook.
+       * @enum {string}
+       */
+      retentionMode?: 'standard' | 'temporary';
       /** Format: date-time */
       firstCreated: string;
       /** Format: date-time */
@@ -11980,6 +12000,11 @@ export interface components {
         strength: number;
       }[];
       lastUsedModel?: string | null;
+      /**
+       * @description Send `temporary` for a temporary chat: kept out of notebook lists and search, never shared, exported or used for memory, and deleted 30 days after it is created. `standard` or absent creates an ordinary notebook. A temporary chat never joins a project, so `projectId` is ignored.
+       * @enum {string}
+       */
+      retentionMode?: 'standard' | 'temporary';
     };
     listSessionsResponse200: {
       data: {
@@ -12006,6 +12031,11 @@ export interface components {
          */
         promptCacheTtl?: '5m' | '1h';
         lastUsedModel?: string | null;
+        /**
+         * @description `temporary` for a temporary chat. Absent on an ordinary notebook.
+         * @enum {string}
+         */
+        retentionMode?: 'standard' | 'temporary';
         /** Format: date-time */
         firstCreated: string;
         /** Format: date-time */
@@ -12047,6 +12077,11 @@ export interface components {
        */
       promptCacheTtl?: '5m' | '1h';
       lastUsedModel?: string | null;
+      /**
+       * @description `temporary` for a temporary chat. Absent on an ordinary notebook.
+       * @enum {string}
+       */
+      retentionMode?: 'standard' | 'temporary';
       /** Format: date-time */
       firstCreated: string;
       /** Format: date-time */
@@ -17486,6 +17521,11 @@ export interface components {
          */
         promptCacheTtl?: '5m' | '1h';
         lastUsedModel?: string | null;
+        /**
+         * @description `temporary` for a temporary chat. Absent on an ordinary notebook.
+         * @enum {string}
+         */
+        retentionMode?: 'standard' | 'temporary';
         /** Format: date-time */
         firstCreated: string;
         /** Format: date-time */

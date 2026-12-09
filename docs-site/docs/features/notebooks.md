@@ -26,6 +26,18 @@ Your notebook is automatically saved and will appear in your sidebar for easy ac
 - **Search** - Find notebooks by name or content
 - **Projects** - Organize related notebooks into projects
 
+### Temporary Chat
+
+Turn on **Temporary chat** next to the message box on a new notebook, before you send the first message. The chat then:
+
+- Works as usual while it is open, and uses credits as usual
+- Does not appear in your notebook list or in search
+- Cannot be shared, exported, published, moved, or added to a project
+- Is not used for memory
+- Is deleted 30 days after it was started
+
+The switch is not shown inside a project or in Data Lake mode.
+
 ---
 
 ## Input Options

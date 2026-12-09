@@ -110,6 +110,7 @@ The table below remains the literal-update inventory, not proof that all databas
 | AgentExecution | `status` | enum | `billing/AgentExecutionModel.ts#AgentExecutionRepository.markComplete` | repository-check | `literal` | writes "completed" |
 | AgentExecution | `status` | enum | `billing/AgentExecutionModel.ts#AgentExecutionRepository.markFailed` | repository-check | `literal` | writes "failed" |
 | AgentExecution | `status` | enum | `billing/AgentExecutionModel.ts#AgentExecutionRepository.markFailedIfActive` | schema | `runValidators` | update call passes runValidators |
+| AgentExecution | `status` | enum | `billing/AgentExecutionModel.ts#AgentExecutionRepository.markAbortedIfStatus` | schema | `runValidators` | writes "aborted" |
 | DlqFixLink | `check.status` | enum | `infra/webhooks/DlqFixLinkModel.ts#recordCheck` | schema | `runValidators` | update call passes runValidators |
 | AgentExecution | `status` | enum | `billing/AgentExecutionModel.ts#AgentExecutionRepository.setPendingGate` | repository-check | `literal` | writes "paused" |
 | AgentExecution | `status` | enum | `billing/AgentExecutionModel.ts#AgentExecutionRepository.setWaitingOnChild` | repository-check | `literal` | writes "awaiting_subagent" |
