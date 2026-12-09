@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { definePrompt } from '../../prompt';
-import { PUBLISH_SCOPE } from './shared';
+import { pageInput, PUBLISH_SCOPE } from './shared';
 
 export const triageCommentsPrompt = definePrompt({
   name: 'triage-comments',
@@ -9,7 +9,7 @@ export const triageCommentsPrompt = definePrompt({
   toolset: 'live_artifacts',
   scope: PUBLISH_SCOPE,
   argsSchema: {
-    page: z.string().optional().describe('One page (its /p/ URL or public id). Omit for the inbox across all pages.'),
+    page: pageInput.optional().describe('One page (its /p/ URL or public id). Omit for the inbox across all pages.'),
     since: z
       .string()
       .datetime({ offset: true })

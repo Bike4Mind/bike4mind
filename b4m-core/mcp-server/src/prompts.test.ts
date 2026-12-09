@@ -120,6 +120,9 @@ describe('registerBike4MindPrompts', () => {
     await expect(client.getPrompt({ name: 'triage-comments', arguments: { since: '2026-12-01' } })).rejects.toThrow(
       /Invalid arguments for triage-comments/
     );
+    await expect(client.getPrompt({ name: 'triage-comments', arguments: { page: 'not a page!' } })).rejects.toThrow(
+      /Invalid arguments for triage-comments/
+    );
     const prompt = (await client.listPrompts()).prompts.find(p => p.name === 'triage-comments')!;
     expect(prompt.arguments?.find(a => a.name === 'since')?.description).toMatch(/at or after/);
   });
