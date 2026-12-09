@@ -157,3 +157,32 @@ export const RENDER_IN_FLIGHT_STATES: readonly GenerationJobState[] = ['pending'
 
 export const isRenderInFlight = (job: Pick<ProductionRenderJob, 'state'>): boolean =>
   RENDER_IN_FLIGHT_STATES.includes(job.state);
+
+// Direct (the AI director); see DirectButton.tsx and main/chat/productions/registerDirect.ts.
+export const productionDirectRequestSchema = z
+  .object({ id: productionIdSchema, brief: z.string().trim().min(1).max(1000) })
+  .strict();
+export type ProductionDirectRequest = z.infer<typeof productionDirectRequestSchema>;
+
+export interface DirectedSessionRef {
+  sessionId: string;
+  title: string;
+}
+
+export interface ProductionDirectState {
+  /** The newest unarchived session already directing this production, to offer to continue. */
+  session: DirectedSessionRef | null;
+  /** The saved brief, to start the dialog from. */
+  brief: string;
+}
+
+export interface ProductionDirectStart {
+  sessionId: string;
+  /** The first turn to send, built as the web Direct launch builds it. */
+  prompt: string;
+}
+
+export interface ProductionDirectApi {
+  state(ref: ProductionRef): Promise<ProductionsResult<ProductionDirectState>>;
+  start(request: ProductionDirectRequest): Promise<ProductionsResult<ProductionDirectStart>>;
+}

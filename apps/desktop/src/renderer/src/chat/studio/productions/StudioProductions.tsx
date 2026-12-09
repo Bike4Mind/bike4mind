@@ -42,6 +42,7 @@ import {
   type ProductionsError,
 } from './useProductions';
 import { useRenderJobs } from './useRenderJobs';
+import { DirectButton, type OnDirected } from './DirectButton';
 
 const STATE_LABEL: Record<GenerationJobState, string> = {
   pending: 'Queued',
@@ -911,11 +912,13 @@ function ProductionEditor({
   id,
   onBack,
   onSaved,
+  onDirected,
 }: {
   api: ProductionsApi;
   id: string;
   onBack: () => void;
   onSaved: (summary: ProductionSummary) => void;
+  onDirected?: OnDirected;
 }) {
   const production = useProduction(api, id);
   const { detail } = production;
@@ -962,6 +965,9 @@ function ProductionEditor({
         >
           {production.saving ? 'Saving...' : production.saveError ? 'Not saved' : 'Saved'}
         </Typography>
+      )}
+      {detail && onDirected && (
+        <DirectButton productionId={detail.id} disabled={production.saving} onDirected={onDirected} />
       )}
     </Stack>
   );
@@ -1028,7 +1034,14 @@ function ProductionEditor({
  * reorder its clips and export it. Mirrors web Studio's list-then-editor flow at a smaller scope;
  * the brief, the brand kit and the multi-lane timeline stay on the web for now.
  */
-export function StudioProductions({ api = window.b4m.productions }: { api?: ProductionsApi }) {
+export function StudioProductions({
+  api = window.b4m.productions,
+  onDirected,
+}: {
+  api?: ProductionsApi;
+  /** Opens a directed session in the chat view; without it the editor shows no Direct button. */
+  onDirected?: OnDirected;
+}) {
   const auth = useAuthState();
   const accountKey = `${auth?.environment.url ?? ''}:${auth?.user?.id ?? ''}:${auth?.status ?? ''}`;
   const list = useProductionList(api, accountKey);
@@ -1038,7 +1051,14 @@ export function StudioProductions({ api = window.b4m.productions }: { api?: Prod
   return (
     <Box sx={{ color: studioColor('text') }} data-testid="studio-productions">
       {openId ? (
-        <ProductionEditor key={openId} api={api} id={openId} onBack={() => setOpenId(null)} onSaved={list.update} />
+        <ProductionEditor
+          key={openId}
+          api={api}
+          id={openId}
+          onBack={() => setOpenId(null)}
+          onSaved={list.update}
+          onDirected={onDirected}
+        />
       ) : (
         <ProductionsList
           api={api}

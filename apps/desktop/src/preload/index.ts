@@ -147,6 +147,10 @@ const api: DesktopApi = {
     render: request => ipcRenderer.invoke(IPC_CHANNELS.productionsRender, request),
     media: ref => ipcRenderer.invoke(IPC_CHANNELS.productionsMedia, ref),
   },
+  productionDirect: {
+    state: ref => ipcRenderer.invoke(IPC_CHANNELS.productionsDirectState, ref),
+    start: request => ipcRenderer.invoke(IPC_CHANNELS.productionsDirectStart, request),
+  },
   studio: {
     get: sessionId => ipcRenderer.invoke(IPC_CHANNELS.studioGet, sessionId),
     page: request => ipcRenderer.invoke(IPC_CHANNELS.studioPage, request),

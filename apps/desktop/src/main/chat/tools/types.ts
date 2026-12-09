@@ -43,6 +43,7 @@ import type { ApprovalReasonCode } from '../permissions/approvalReasons';
 import type { BackgroundProcessRegistry } from './BackgroundProcessRegistry';
 import type { ForegroundCommandRegistry } from './ForegroundCommandRegistry';
 import type { WebSearchTurn } from './webSearchLimits';
+import type { ProductionToolContext } from './productionTools';
 
 /**
  * What the server-backed generation tools need, and nothing else.
@@ -449,6 +450,8 @@ export interface ToolContext {
   foreground?: ForegroundCommandRegistry;
   /** Absent when signed out, and in tests; the generation tools then refuse rather than run. */
   media?: MediaContext;
+  /** Set only in a directed session (ChatSession.productionId); the production tools refuse without it. */
+  production?: ProductionToolContext;
   /** Absent outside a Code session; the host-control tools are then not declared at all. */
   host?: HostContext;
   /** Absent in tests and when signed out; `explore` then refuses rather than runs. */

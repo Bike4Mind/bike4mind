@@ -1706,6 +1706,11 @@ interface ChatSessionMeta {
   archived?: boolean;
   /** Explicit consent to copy this session and its pages into the rebuildable local index. */
   historyEnabled?: boolean;
+  /**
+   * The Studio production this session directs (the Direct button). Every turn offers the production tools and
+   * carries the director context, as a web notebook with productionCompositionId does. Write-once, at creation.
+   */
+  productionId?: string;
 }
 
 /** A session without its messages - what the sidebar needs, so a long thread is not loaded to list it. */

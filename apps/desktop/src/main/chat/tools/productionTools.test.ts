@@ -1,0 +1,166 @@
+import { describe, expect, it, vi } from 'vitest';
+import { DIRECTOR_TOOLS, type StudioShot } from '@bike4mind/common';
+import {
+  PRODUCTION_TOOLS,
+  actionRunId,
+  productionAddAudioTool,
+  productionAssembleTool,
+  productionGenerateShotTool,
+  productionStoryboardTool,
+  type ProductionComposition,
+  type ProductionToolContext,
+} from './productionTools';
+import { findTool, toolsForRequest } from './registry';
+import type { ToolContext } from './types';
+
+const ID = 'a'.repeat(24);
+const TAKE = 'b'.repeat(24);
+const CLIP = 'c'.repeat(24);
+
+function composition(overrides: Partial<ProductionComposition> = {}): ProductionComposition {
+  return {
+    id: ID,
+    title: 'Launch',
+    template: 'ad_campaign',
+    brief: { summary: 'A shoe ad' },
+    brandKit: { colors: [], productFileIds: [], characters: [] },
+    shots: [],
+    timeline: { durationMs: 15_000, outputs: [], tracks: [] },
+    ...overrides,
+  } as unknown as ProductionComposition;
+}
+
+function harness(initial: ProductionComposition, actions: Array<'done' | 'pending'> = []) {
+  let current = initial;
+  const queue = [...actions];
+  const client = {
+    get: vi.fn(async () => current),
+    updateContent: vi.fn(async (_id: string, patch: Partial<ProductionComposition>) => {
+      current = { ...current, ...patch } as ProductionComposition;
+      return current;
+    }),
+    runAction: vi.fn(async () => ({ status: queue.shift() ?? ('done' as const) })),
+  };
+  const production: ProductionToolContext = { compositionId: ID, client, waitMs: 0, pollMs: 0 };
+  const context = {
+    roots: [],
+    signal: new AbortController().signal,
+    sessionId: 's1',
+    production,
+  } as ToolContext;
+  return { client, context, current: () => current };
+}
+
+const shot = (overrides: Partial<StudioShot> = {}): StudioShot => ({
+  id: 'shot-1',
+  title: 'Hook',
+  prompt: 'a runner at dawn',
+  durationMs: 4000,
+  fileIds: [],
+  ...overrides,
+});
+
+describe('production tools', () => {
+  it('mirrors the web director tools by name and order', () => {
+    expect(PRODUCTION_TOOLS.map(tool => tool.schema.name)).toEqual([...DIRECTOR_TOOLS]);
+    for (const name of DIRECTOR_TOOLS) expect(findTool(name)).toBeDefined();
+  });
+
+  it('gates only the two credit-spending tools', () => {
+    expect(productionGenerateShotTool.approval).toBeTypeOf('function');
+    expect(productionAddAudioTool.approval).toBeTypeOf('function');
+    expect(productionStoryboardTool.approval).toBeUndefined();
+    expect(productionAssembleTool.approval).toBeUndefined();
+  });
+
+  it('is offered only to a directed session', () => {
+    const names = (production: boolean) =>
+      toolsForRequest({ roots: [], media: true, host: false, production }).map(tool => tool.toolSchema.name);
+    expect(names(false).filter(name => name.startsWith('production_'))).toEqual([]);
+    expect(names(true).filter(name => name.startsWith('production_'))).toEqual([...DIRECTOR_TOOLS]);
+  });
+
+  it('refuses outside a directed session and for another production', async () => {
+    const { context } = harness(composition());
+    const undirected = { ...context, production: undefined };
+    await expect(productionAssembleTool.run({ compositionId: ID }, undirected)).resolves.toMatch(/only available/);
+    await expect(productionAssembleTool.run({ compositionId: 'd'.repeat(24) }, context)).resolves.toMatch(
+      /use that id/
+    );
+  });
+
+  it('writes a storyboard and keeps the takes of a kept shot', async () => {
+    const { client, context, current } = harness(
+      composition({ shots: [shot({ fileIds: [TAKE], chosenFileId: TAKE, voiceLine: 'Run free' })] })
+    );
+    const result = JSON.parse(
+      await productionStoryboardTool.run(
+        {
+          compositionId: ID,
+          shots: [{ keep: 'shot-1' }, { title: 'Reveal', prompt: 'the shoe on a rock', durationSeconds: 3 }],
+        },
+        context
+      )
+    );
+    expect(client.updateContent).toHaveBeenCalledTimes(1);
+    expect(current().shots.map(entry => entry.id)).toEqual(['shot-1', 'shot-2']);
+    expect(current().shots[0]).toMatchObject({ chosenFileId: TAKE, voiceLine: 'Run free' });
+    expect(result.shots[0].takesKept).toBe(true);
+    expect(result.totalSeconds).toBe(7);
+  });
+
+  it('refuses to drop a voice line without rewriteLines', async () => {
+    const { client, context } = harness(composition({ shots: [shot({ voiceLine: 'Run free' })] }));
+    const result = await productionStoryboardTool.run(
+      { compositionId: ID, shots: [{ title: 'New', prompt: 'a new frame here', durationSeconds: 4 }] },
+      context
+    );
+    expect(result).toMatch(/^Error: .*rewriteLines/);
+    expect(client.updateContent).not.toHaveBeenCalled();
+  });
+
+  it('makes takes and clips through the actions route and reports pending work', async () => {
+    const { client, context } = harness(composition({ shots: [shot()] }), ['pending']);
+    const result = JSON.parse(await productionGenerateShotTool.run({ compositionId: ID }, context));
+    expect(client.runAction).toHaveBeenCalledWith(ID, {
+      action: { kind: 'regenerate_shot', shotId: 'shot-1' },
+      runId: expect.any(String),
+    });
+    expect(result.pending).toBe(true);
+  });
+
+  it('keys a re-call to the same run id so nothing is paid twice', () => {
+    const action = { kind: 'animate_shot', shotId: 'shot-1' } as const;
+    expect(actionRunId('s', ID, action, 'x')).toBe(actionRunId('s', ID, action, 'x'));
+    expect(actionRunId('s', ID, action, 'x')).not.toBe(actionRunId('s', ID, action, 'y'));
+    expect(actionRunId('s', ID, action)).toMatch(/^[a-f0-9]{40}$/);
+  });
+
+  it('describes the spend on its approval card', async () => {
+    const { context } = harness(composition({ shots: [shot()] }));
+    const prompt = await productionGenerateShotTool.approval?.({ compositionId: ID }, context);
+    expect(prompt?.detail).toMatch(/spends credits/);
+  });
+
+  it('asks for voiceover and music through the actions route', async () => {
+    const { client, context } = harness(composition({ shots: [shot({ voiceLine: 'Run free' })] }));
+    const result = JSON.parse(
+      await productionAddAudioTool.run({ compositionId: ID, music: { prompt: 'upbeat synth' } }, context)
+    );
+    expect(client.runAction.mock.calls.map(([, request]) => request.action.kind)).toEqual([
+      'regenerate_voiceover',
+      'change_music',
+    ]);
+    expect(result.added).toEqual({ voiceover: true, music: true });
+  });
+
+  it('lays out the cut from each shot picture with captions', async () => {
+    const { current, context } = harness(
+      composition({ shots: [shot({ fileIds: [TAKE, CLIP], chosenFileId: TAKE, clipFileId: CLIP, voiceLine: 'Go' })] })
+    );
+    const result = JSON.parse(await productionAssembleTool.run({ compositionId: ID }, context));
+    expect(result).toMatchObject({ clips: 1, captions: 1, stills: [] });
+    const video = current().timeline.tracks.find(track => track.id === 'director-video');
+    expect(video?.clips[0]).toMatchObject({ fileId: CLIP, startMs: 0, durationMs: 4000 });
+  });
+});

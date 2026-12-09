@@ -4,6 +4,8 @@ import { registerStudio } from './studio/registerStudio';
 import { homedir } from 'node:os';
 import { registerLibrary } from './library/registerLibrary';
 import { registerProductions } from './productions/registerProductions';
+import { registerDirect } from './productions/registerDirect';
+import { ProductionsClient, ProductionsError } from './productions/ProductionsClient';
 import { copyFile, readFile, stat, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 import { PERMISSION_LISTS, type PermissionRuleLists, type PermissionScope } from '@shared/permissions';
@@ -682,6 +684,15 @@ export function registerChat(
   });
   registerLibrary({ ipc: ipcMain, directory: userData, sessions: store, media, auth });
   registerProductions({ ipc: ipcMain, sessions: store, media, auth });
+  registerDirect(ipcMain, {
+    getProduction: id => {
+      const api = auth.getSessionBoundApiClient();
+      if (!api) return Promise.reject(new ProductionsError('signed-out', 'Sign in to direct a production.'));
+      return new ProductionsClient(api).get(id);
+    },
+    listSessions: () => store.list(),
+    createDirectedSession: (productionId, title) => service.createDirectedSession(productionId, title),
+  });
   service.studioDisposed = studioIntegration.dispose;
   service.studioWithSessionDeletion = studioIntegration.withSessionDeletion;
 

@@ -12,6 +12,12 @@ import {
   type StudioRenderJob,
   type StudioTimeline,
 } from '@bike4mind/common';
+import {
+  ProductionActionResponseSchema,
+  type ProductionActionRequest,
+  type ProductionActionResponse,
+  type StudioCompositionUpdateInput,
+} from '@bike4mind/common';
 import type { BillingPayer } from '@shared/account';
 import type { ProductionsErrorKind } from '@shared/productions';
 import { currentBillingPayer } from '../../account/billingPayer';
@@ -154,4 +160,35 @@ export class ProductionsClient {
       throw toProductionsError(error, 'Starting the export', 'item');
     }
   }
+
+  /** PATCH of any content fields, each replaced whole; used by the director tools. */
+  async updateContent(
+    id: string,
+    patch: Partial<StudioCompositionUpdateInput>,
+    action: string
+  ): Promise<StudioCompositionResponse> {
+    try {
+      const response = await this.api
+        .getAxiosInstance()
+        .patch<unknown>(itemPath(id), patch, { timeout: TIMEOUT_MS.write });
+      return ItemResponseSchema.parse(response.data).composition;
+    } catch (error) {
+      throw toProductionsError(error, action, 'item');
+    }
+  }
+
+  /** One server-run generation action; `pending` means call again with the same runId. */
+  async runAction(id: string, request: ProductionActionRequest): Promise<ProductionActionResponse> {
+    try {
+      const response = await this.api.post<unknown>(`${itemPath(id)}/actions`, request, {
+        timeout: ACTION_TIMEOUT_MS,
+      });
+      return ProductionActionResponseSchema.parse(response);
+    } catch (error) {
+      throw toProductionsError(error, 'Running the production step', 'item');
+    }
+  }
 }
+
+/** ms. The actions route waits on its jobs for up to about 150 s before answering pending. */
+const ACTION_TIMEOUT_MS = 200_000;
