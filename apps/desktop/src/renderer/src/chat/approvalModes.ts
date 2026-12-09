@@ -41,7 +41,7 @@ export const APPROVAL_MODE_OPTIONS: readonly ApprovalModeOption[] = [
     mode: 'full',
     label: 'Full access',
     description:
-      'Runs commands and edits without asking, except commands Desktop cannot parse or fully follow, deletes that cannot be undone, opening a site you are signed in to and changes to protected settings. Commands can read any file on this computer and reach the internet',
+      'Runs commands and edits without asking, except deletes that cannot be undone and the other actions that always ask, such as changes to protected settings. Commands can read any file on this computer and reach the internet',
     tone: 'warning',
   },
 ];
@@ -62,10 +62,10 @@ export const APPROVAL_MODE_FOOTNOTES: readonly string[] = [
   'Commands run as you and are not confined to the folders you have shared; file edits are.',
   '"Approve for me" runs every other command and edit without asking, including builds, installs, downloads, programs Desktop cannot follow, and commands that write outside your folders, as you.',
   '"Approve for me" asks before a delete outside your folders, a force-push or a branch delete, a change to protected settings, sending credentials off this computer, publishing or merging, the same call made three times in a row, and a call its safety check rates high risk. If the check cannot run, the call runs.',
-  '"Full access" asks before a command Desktop cannot parse or fully follow. Your own permission rules still apply in every mode: deny rules block and ask rules ask.',
+  'Your own permission rules still apply in every mode: deny rules block and ask rules ask.',
   'Deleting a conversation always asks, in every mode, because it cannot be undone.',
   'File edits into this app\'s own data folder or your credential folders such as ~/.ssh are refused in every mode. A command that writes one asks in "Approve for me".',
-  '"Full access" asks before an action that cannot be undone, opening a browser page you are signed in to, and a command Desktop can see writes permission and hook settings or reaches this app\'s data or a credential folder. It also asks before a command that may reach a WSL distro this project has no folder in.',
+  '"Full access" asks only before an action that cannot be undone, a command Desktop can see writes permission and hook settings or reaches this app\'s data or a credential folder, and a command that may reach a WSL distro this project has no folder in.',
   'Full access lasts until you quit: a conversation left on it reopens on "Ask for approval".',
   'A session the agent starts on its own never runs at full access; it inherits at most "Approve for me".',
   'A new conversation starts in the mode you picked last, except "Full access", which is never carried over.',

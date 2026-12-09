@@ -965,10 +965,9 @@ describe('ChatService approval judge', () => {
       expect(judged).toHaveLength(0);
     });
 
-    it('does not consult the judge in Full access, which asks as it did before', async () => {
+    it('runs a non-floor call in Full access without consulting the judge', async () => {
       await run('full', UNCHECKED);
-      await awaitCall('c1', 'awaiting-approval');
-      await answer('deny');
+      await ranUnasked();
       expect(judged).toHaveLength(0);
     });
 

@@ -10514,11 +10514,10 @@ export class ChatService {
    * The mode is read from the store by the caller rather than from the session captured when
    * the turn started, so a user who lowers it mid-reply is obeyed by the very next tool call.
    *
-   * A hard-floor call (hardFloor.ts) never reaches here. Two exclusions still hold in every mode,
-   * 'full' included. An irreversible call is asked because there is nothing to undo it with, and an
-   * `askInFull` call is asked because Desktop cannot check it, or because its risk is someone
-   * else's - a signed-in site's. Deciding the agent may edit files and run the shell says nothing
-   * about whether the user wants a script run with their cookies on a site they happen to have open.
+   * A hard-floor call (hardFloor.ts) never reaches here, and an irreversible call is asked in every
+   * mode: there is nothing to undo it with. 'full' runs everything else, so it never asks where
+   * Approve for me does not: a command Desktop cannot follow, signing git, a run outside the sandbox
+   * and a tool that acts on a signed-in site all run.
    *
    * 'auto' follows opencode: everything runs except a call that names a reason to stop - a
    * repeat of the last two calls, a read of a `.env` file, a write the scan sees, or a command's
@@ -10533,10 +10532,10 @@ export class ChatService {
     prompt: ApprovalPrompt,
     stuck: boolean
   ): boolean {
-    if (prompt.irreversible || prompt.askInFull) return false;
+    if (prompt.irreversible) return false;
     if (mode === 'ask') return false;
     if (mode === 'full') return true;
-    if (stuck || prompt.askInAuto) return false;
+    if (stuck || prompt.askInAuto || prompt.askInFull) return false;
     const directories = prompt.always ? askedDirectories(prompt.always, mode) : [];
     return (this.deps.approvals?.uncoveredDirectories(sessionId, directories) ?? directories).length === 0;
   }

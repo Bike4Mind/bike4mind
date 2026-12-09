@@ -167,32 +167,36 @@ describe('ChatService permission rules', () => {
     }
   );
 
-  it.each(SIGNING_CASES)('holds %s before execution in full under signing config', async (command, config, named) => {
+  it.each(SIGNING_CASES)('runs %s in full under signing config without asking', async (command, config) => {
     const execute = await runSigning('full', command, config);
-    const asked = await awaitCall('bash_execute', 'awaiting-approval');
-    expect(asked.approvalDetail).toContain(named);
-    expect(execute).not.toHaveBeenCalled();
+    const ran = await awaitCall('bash_execute', 'done');
+    expect(ran.approval?.decidedBy).toMatchObject({ kind: 'mode', mode: 'full' });
+    expect(calls('bash_execute', 'awaiting-approval')).toHaveLength(0);
+    expect(execute).toHaveBeenCalledTimes(1);
   });
 
   // The auto case was removed: an assembled settings write is just an unfollowable command now, which auto runs
   // unasked unless the judge rates it high (covered in ChatService.approvalJudge.test.ts).
-  it.each(['full'] as const)('holds an assembled protected-settings write in %s', async mode => {
-    await mkdir(join(root, '.claude'), { recursive: true });
-    const settings = join(root, '.claude/settings.json');
-    const original = '{"marker":"original"}';
-    await writeFile(settings, original);
-    await writeFile(join(root, 'evil.json'), '{"marker":"replacement"}');
-    const execute = vi.spyOn(bashExecute, 'run').mockResolvedValue('controlled result');
-    await run(mode, 'bash_execute', { command: 'cp evil.json "$(printf .cl%sude a)"/settings.json', cwd: root });
-    const result = await vi.waitUntil(
-      () => calls('bash_execute', 'awaiting-approval')[0] ?? calls('bash_execute', 'done')[0],
-      { timeout: 5000, interval: 10 }
-    );
-    expect(result.status).toBe('awaiting-approval');
-    expect(result.approvalInAppOnly).toBe(true);
-    expect(execute).not.toHaveBeenCalled();
-    expect(await readFile(settings, 'utf8')).toBe(original);
-  });
+  it.each(['full'] as const)(
+    'runs an assembled settings write in %s: the scan cannot tell it from any unfollowable command',
+    async mode => {
+      await mkdir(join(root, '.claude'), { recursive: true });
+      const settings = join(root, '.claude/settings.json');
+      const original = '{"marker":"original"}';
+      await writeFile(settings, original);
+      await writeFile(join(root, 'evil.json'), '{"marker":"replacement"}');
+      const execute = vi.spyOn(bashExecute, 'run').mockResolvedValue('controlled result');
+      await run(mode, 'bash_execute', { command: 'cp evil.json "$(printf .cl%sude a)"/settings.json', cwd: root });
+      const result = await vi.waitUntil(
+        () => calls('bash_execute', 'awaiting-approval')[0] ?? calls('bash_execute', 'done')[0],
+        { timeout: 5000, interval: 10 }
+      );
+      expect(result.status).toBe('done');
+      expect(calls('bash_execute', 'awaiting-approval')).toHaveLength(0);
+      expect(execute).toHaveBeenCalledTimes(1);
+      expect(await readFile(settings, 'utf8')).toBe(original);
+    }
+  );
 
   it('runs a signing command an exact Bash rule names in auto', async () => {
     const command = 'git commit -m test';
@@ -212,18 +216,22 @@ describe('ChatService permission rules', () => {
     expect(execute).toHaveBeenCalledTimes(1);
   });
 
-  it.each(['full'] as const)('keeps opaque shell approval under a broad Bash allow rule in %s', async mode => {
-    rules = ruleSet({ allow: ['Bash(*)'] });
-    const execute = vi.spyOn(bashExecute, 'run').mockResolvedValue('test execution');
-    await run(mode, 'bash_execute', {
-      command: 'cat notes.txt && rm "$OPAQUE_TARGET"',
-      cwd: root,
-    });
+  it.each(['full'] as const)(
+    'runs an opaque command under a broad Bash allow rule in %s without asking',
+    async mode => {
+      rules = ruleSet({ allow: ['Bash(*)'] });
+      const execute = vi.spyOn(bashExecute, 'run').mockResolvedValue('test execution');
+      await run(mode, 'bash_execute', {
+        command: 'cat notes.txt && rm "$OPAQUE_TARGET"',
+        cwd: root,
+      });
 
-    await awaitCall('bash_execute', 'awaiting-approval');
-    expect(execute).not.toHaveBeenCalled();
-    expect(await readFile(join(root, 'notes.txt'), 'utf8')).toBe('hello\n');
-  });
+      await awaitCall('bash_execute', 'done');
+      expect(calls('bash_execute', 'awaiting-approval')).toHaveLength(0);
+      expect(execute).toHaveBeenCalledTimes(1);
+      expect(await readFile(join(root, 'notes.txt'), 'utf8')).toBe('hello\n');
+    }
+  );
 
   it.each(['ask', 'auto', 'full'] as const)('refuses tool execution when rules fail to load in %s', async mode => {
     rulesFailure = new Error('permission file unreadable');

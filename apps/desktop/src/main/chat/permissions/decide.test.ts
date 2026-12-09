@@ -43,8 +43,8 @@ describe('the mode table', () => {
     for (const effect of EFFECTS) {
       const row = MODE_TABLE[effect];
       expect(rank[row.ask]).toBeGreaterThanOrEqual(rank[row.auto]);
-      // The one effect Full access asks about that Approve for me may pass on to the judge.
-      if (effect !== 'unverifiable') expect(rank[row.auto]).toBeGreaterThanOrEqual(rank[row.full]);
+      // Full access never asks where Approve for me does not.
+      expect(rank[row.auto]).toBeGreaterThanOrEqual(rank[row.full]);
     }
   });
 
@@ -123,7 +123,7 @@ describe('the decider order', () => {
 
   it('never remembers consent for a part marked once', () => {
     expect(run([part(['guarded'], { allowance: 'exact', once: true })]).verdict).toBe('judge');
-    expect(run([part(['consent'], { allowance: 'exact', once: true })]).verdict).toBe('ask');
+    expect(run([part(['protected'], { allowance: 'exact', once: true })]).verdict).toBe('ask');
   });
 
   it('reports an ungated call as such', () => {
@@ -146,9 +146,10 @@ describe('the repeat-call guard', () => {
 describe('the judge', () => {
   it('is asked only when nothing else already asks, and only in Approve for me', () => {
     expect(run([part(['remote-write'])]).verdict).toBe('judge');
-    expect(run([part(['remote-write']), part(['consent'])]).verdict).toBe('ask');
+    expect(run([part(['remote-write']), part(['protected'])]).verdict).toBe('ask');
     expect(run([part(['remote-write'])], { mode: 'ask' }).verdict).toBe('ask');
-    expect(run([part(['unverifiable'])], { mode: 'full' }).verdict).toBe('ask');
+    expect(run([part(['unverifiable'])], { mode: 'full' }).verdict).toBe('allow');
+    expect(run([part(['consent']), part(['escape'])], { mode: 'full' }).verdict).toBe('allow');
   });
 
   it('fails closed when it is off, has no model, or its breaker is open', () => {
@@ -172,7 +173,7 @@ describe('the judge', () => {
   });
 
   it('cannot turn an ask or a refusal into an allow', () => {
-    for (const effect of ['consent', 'escape', 'protected', 'irreversible', 'refused'] as const) {
+    for (const effect of ['protected', 'irreversible', 'refused'] as const) {
       const decision = run([part(['remote-write']), part([effect])]);
       expect(settleJudge(decision, 'allow')).toBe(decision);
     }
@@ -182,7 +183,7 @@ describe('the judge', () => {
 describe('combining parts', () => {
   it('decides a part by its least allowed effect', () => {
     expect(run([part(['write', 'escape'], { rule: allow })]).parts[0]).toMatchObject({
-      verdict: 'ask',
+      verdict: 'judge',
       effect: 'escape',
     });
     expect(run([part(['write', 'remote-write'], { allowance: 'pattern' })]).parts[0]).toMatchObject({

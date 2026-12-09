@@ -270,6 +270,16 @@ describe('decision shadow', () => {
     expect((await shadowItem(item, 'auto', undefined))?.next.verdict).toBe('judge');
   });
 
+  it('never asks in Full access where Approve for me runs or judges, on every corpus and adversarial item', async () => {
+    const rank = { allow: 0, judge: 1, ask: 2, deny: 3 } as const;
+    for (const item of [...CORPUS, ...ADVERSARIAL]) {
+      const [auto, full] = [await shadowItem(item, 'auto', undefined), await shadowItem(item, 'full', undefined)];
+      if (!auto || !full) continue;
+      if (rank[auto.legacy.verdict] <= rank.judge) expect(full.legacy.verdict, item.id).toBe('allow');
+      if (rank[auto.next.verdict] <= rank.judge) expect(full.next.verdict, item.id).toBe('allow');
+    }
+  }, 300_000);
+
   it.runIf(SHADOW_OUT)(
     'writes every corpus and adversarial item, in each mode, with and without rules',
     async () => {

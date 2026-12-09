@@ -2,7 +2,6 @@ import type { ChatApprovalMode } from '@shared/chat';
 import { type ApprovalGate, partAllowed } from '../tools/ApprovalGate';
 import { scanShell } from '../tools/shellScan';
 import type { ApprovalAlways, ApprovalPart, ApprovalPrompt, ToolContext, ToolDefinition } from '../tools/types';
-import { onlyTheAppMayAnswer } from './approvalJudge';
 import { decide, type Decision, type PartVerdict } from './decide';
 import { type GateFacts, partsFromPrompt } from './decideInputs';
 import { placeUnread } from './decideUnread';
@@ -101,14 +100,13 @@ function legacyVerdict(call: ShadowCall, gathered: Gathered): ShadowResult['lega
     if (open.length === 0 && uncovered(outside).length === 0) return { verdict: 'allow', by: 'parts' };
   }
 
-  if (!askedByRule && !floorHeld && !prompt.irreversible && !prompt.askInFull) {
+  if (!askedByRule && !floorHeld && !prompt.irreversible) {
     if (mode === 'full') return { verdict: 'allow', by: 'mode' };
-    if (mode === 'auto' && !stuck && !prompt.askInAuto) {
+    if (mode === 'auto' && !stuck && !prompt.askInAuto && !prompt.askInFull) {
       if (uncovered(always ? askedDirectories(always, mode) : []).length === 0) return { verdict: 'allow', by: 'mode' };
     }
   }
-  const judged =
-    mode === 'auto' && !askedByRule && !floorHeld && !stuck && !prompt.irreversible && !onlyTheAppMayAnswer(prompt);
+  const judged = mode === 'auto' && !askedByRule && !floorHeld && !stuck && !prompt.irreversible;
   if (judged) return { verdict: 'judge', by: 'judge' };
   const by = askedByRule ? 'ask-rule' : floorHeld ? 'floor' : stuck ? 'loop' : 'mode';
   return { verdict: 'ask', by };
