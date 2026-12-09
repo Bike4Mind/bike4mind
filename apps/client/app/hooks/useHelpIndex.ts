@@ -120,10 +120,15 @@ function sanitizeQuery(raw: string): string {
     .trim();
 }
 
+/** Words that carry no search signal, dropped before the all-words match ("how do I upload a file"). */
+const SEARCH_STOP_WORDS = new Set(['how', 'do', 'i', 'a', 'an', 'the', 'to', 'is', 'of', 'in', 'on', 'for', 'my']);
+
 /**
  * Get entries matching a search query.
- * Checks the exact (lowercased) query first, then falls back to a
- * punctuation-stripped version so queries like "github?" still match "github".
+ * Entries containing the whole query as a phrase come first (also trying a
+ * punctuation-stripped version so "github?" still matches "github"), then
+ * entries where every non-stop word of the query appears in the title,
+ * description, headings or tags.
  */
 export const searchEntries = (entries: HelpIndexEntry[], query: string): HelpIndexEntry[] => {
   const normalizedQuery = query.toLowerCase().trim();
@@ -133,18 +138,30 @@ export const searchEntries = (entries: HelpIndexEntry[], query: string): HelpInd
 
   const cleanedQuery = sanitizeQuery(normalizedQuery);
 
-  const matchesField = (field: string): boolean => {
-    const lower = field.toLowerCase();
-    return lower.includes(normalizedQuery) || (cleanedQuery !== normalizedQuery && lower.includes(cleanedQuery));
-  };
+  const searchableText = (entry: HelpIndexEntry): string[] =>
+    [entry.title, entry.description, ...entry.headings.map(h => h.text), ...entry.tags].map(f => f.toLowerCase());
 
-  return entries.filter(entry => {
-    if (matchesField(entry.title)) return true;
-    if (matchesField(entry.description)) return true;
-    if (entry.headings.some(h => matchesField(h.text))) return true;
-    if (entry.tags.some(t => matchesField(t))) return true;
-    return false;
-  });
+  const matchesPhrase = (fields: string[]): boolean =>
+    fields.some(lower => lower.includes(normalizedQuery) || (cleanedQuery !== normalizedQuery && lower.includes(cleanedQuery)));
+
+  const words = cleanedQuery
+    .split(' ')
+    .filter(word => word && !SEARCH_STOP_WORDS.has(word));
+
+  const matchesAllWords = (fields: string[]): boolean =>
+    words.length > 0 && words.every(word => fields.some(lower => lower.includes(word)));
+
+  const phraseMatches: HelpIndexEntry[] = [];
+  const wordMatches: HelpIndexEntry[] = [];
+  for (const entry of entries) {
+    const fields = searchableText(entry);
+    if (matchesPhrase(fields)) {
+      phraseMatches.push(entry);
+    } else if (matchesAllWords(fields)) {
+      wordMatches.push(entry);
+    }
+  }
+  return [...phraseMatches, ...wordMatches];
 };
 
 /**
