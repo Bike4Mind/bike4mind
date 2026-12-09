@@ -35,7 +35,7 @@ import { createMongoPublisher } from './publish/mongoPublisher';
 import { createS3Publisher } from './publish/s3Publisher';
 import { createMongoSyncState } from './publish/s3SyncState';
 import {
-  isFeedKind,
+  isS3OnlyKind,
   PublishDeadlineError,
   type PublishBatch,
   type PublishContext,
@@ -364,7 +364,7 @@ describe('publishing', () => {
       vi.spyOn(StatusSnapshot, 'find').mockReturnValueOnce({ select: () => ({ lean: async () => [] }) } as never);
     const storedSeqs = async () => (await StatusSnapshot.find().select('seq').lean()).map(doc => doc.seq);
     // The Mongo store leaves the feeds out: the app route builds them from the stored files.
-    const storedFiles = (batch: PublishBatch) => batch.files.filter(file => !isFeedKind(file.kind));
+    const storedFiles = (batch: PublishBatch) => batch.files.filter(file => !isS3OnlyKind(file.kind));
 
     it('keeps the higher sequence when the lower one inserted first', async () => {
       const batch = await firstBatch();
@@ -2150,6 +2150,22 @@ describe('ecosystem rows', () => {
     expect((await openInterval())?.state).toBe('major_outage');
   });
 
+  it('stamps the hub summary staleness thresholds on the published product file and index', async () => {
+    await createProduct();
+
+    await run();
+
+    const summary = (await storedFile('summary.json')) as unknown as Record<string, unknown>;
+    const thresholds = {
+      staleAfterSeconds: summary.staleAfterSeconds,
+      hardStaleAfterSeconds: summary.hardStaleAfterSeconds,
+    };
+    expect(thresholds.staleAfterSeconds).toEqual(expect.any(Number));
+    expect(thresholds.hardStaleAfterSeconds).toEqual(expect.any(Number));
+    expect(await storedFile('ecosystem/products/example-app.json')).toMatchObject(thresholds);
+    expect(await storedFile('ecosystem/index.json')).toMatchObject(thresholds);
+  });
+
   it('shows a pin on a dependency but keeps history operational', async () => {
     await createProduct();
     await StatusOverride.create({
@@ -2288,6 +2304,19 @@ describe('ecosystem rows', () => {
         expect((await runState())?.pendingEcosystemDeleteKeys ?? []).toEqual([]);
       }
     );
+
+    it('writes product feeds to the bucket only, and deletes them with the product', async () => {
+      const feedKeys = ['data/v1/ecosystem/products/example-app.atom', 'data/v1/ecosystem/products/example-app.rss'];
+      const store = await publishedFixture();
+      expect(putKeys()).toEqual(expect.arrayContaining(feedKeys));
+      expect(store.objects.get(feedKeys[0])).toContain('<title>Example App status</title>');
+      expect(await storedFile('ecosystem/products/example-app.atom')).toBeNull();
+
+      await unpublish();
+      await run({}, { publishers: publishers() });
+      expect(deletedKeys()).toEqual(expect.arrayContaining([objectKey, ...feedKeys]));
+      for (const key of feedKeys) expect(store.objects.has(key)).toBe(false);
+    });
 
     it('cancels old deletion intent when the same slug is published again', async () => {
       const store = await pendingFixture();

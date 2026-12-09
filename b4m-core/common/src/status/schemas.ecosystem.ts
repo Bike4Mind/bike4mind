@@ -27,6 +27,8 @@ function buildEcosystemSchemas(mode: PublicSchemaMode) {
   const count = z.number().int().nonnegative();
   const state = z.enum(DISPLAY_STATES);
   const order = z.number().int();
+  // Optional in lenient so a file published before these fields existed still parses until the next tick.
+  const threshold = mode === 'strict' ? z.number().int().positive() : z.number().int().positive().optional();
 
   const site = obj({ slug, name, url: httpsUrl, order, state });
   const checks = z.array(obj({ name: z.string().regex(PRODUCT_CHECK_NAME_PATTERN), state })).max(MAX_PRODUCT_CHECKS);
@@ -48,6 +50,8 @@ function buildEcosystemSchemas(mode: PublicSchemaMode) {
     schemaVersion: z.literal(STATUS_SCHEMA_VERSION),
     seq: count,
     generatedAt: timestamp,
+    staleAfterSeconds: threshold,
+    hardStaleAfterSeconds: threshold,
     products: z.array(obj({ slug, name, order, state, url: httpsUrl.nullable(), siteCount: count })),
   });
 
@@ -55,6 +59,8 @@ function buildEcosystemSchemas(mode: PublicSchemaMode) {
     schemaVersion: z.literal(STATUS_SCHEMA_VERSION),
     seq: count,
     generatedAt: timestamp,
+    staleAfterSeconds: threshold,
+    hardStaleAfterSeconds: threshold,
     product,
   });
 
@@ -84,6 +90,7 @@ export const STRICT_ECOSYSTEM_SCHEMAS = {
  */
 export const ECOSYSTEM_KEY_PATHS: readonly string[] = [
   'index.generatedAt',
+  'index.hardStaleAfterSeconds',
   'index.products',
   'index.products[].name',
   'index.products[].order',
@@ -93,7 +100,9 @@ export const ECOSYSTEM_KEY_PATHS: readonly string[] = [
   'index.products[].url',
   'index.schemaVersion',
   'index.seq',
+  'index.staleAfterSeconds',
   'product.generatedAt',
+  'product.hardStaleAfterSeconds',
   'product.product',
   'product.product.checks',
   'product.product.checks[].name',
@@ -113,4 +122,5 @@ export const ECOSYSTEM_KEY_PATHS: readonly string[] = [
   'product.product.url',
   'product.schemaVersion',
   'product.seq',
+  'product.staleAfterSeconds',
 ];

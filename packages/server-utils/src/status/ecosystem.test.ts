@@ -156,6 +156,22 @@ describe('buildEcosystemFiles', () => {
     });
     expect(JSON.parse(serializePublicFile(files[0]).body).product.dependsOn).toEqual(['chat']);
   });
+
+  it('stamps the hub thresholds it is given on every product file and the index', () => {
+    const { files } = buildEcosystemFiles({
+      now: NOW,
+      seq: 3,
+      products: [product()],
+      components: [runtimeOf('chat')],
+      staleness: { staleAfterSeconds: 120, hardStaleAfterSeconds: 600 },
+    });
+    for (const file of files) {
+      expect(JSON.parse(serializePublicFile(file).body)).toMatchObject({
+        staleAfterSeconds: 120,
+        hardStaleAfterSeconds: 600,
+      });
+    }
+  });
 });
 
 describe('planEcosystemDeletes', () => {
@@ -179,6 +195,27 @@ describe('planEcosystemDeletes', () => {
     expect(staleKeys).toEqual([key('renamed-app'), key('old-app')]);
   });
 
+  it('plans feed deletes beside product deletes and cancels them for a product still written', () => {
+    const feed = (slug: string, extension: string) => `ecosystem/products/${slug}.${extension}`;
+    const pendingKeys = [feed('old-app', 'atom'), feed('active-app', 'atom'), feed('active-app', 'rss')];
+    expect(planEcosystemDeletes({ pendingKeys, staleKeys: [feed('old-app', 'rss')], files: activeFiles() })).toEqual([
+      feed('old-app', 'atom'),
+      feed('old-app', 'rss'),
+    ]);
+  });
+
+  it('plans badge deletes and cancels them for a product still written', () => {
+    const badge = (slug: string) => `ecosystem/badges/${slug}.svg`;
+    const pendingKeys = [badge('old-app'), badge('active-app')];
+    expect(planEcosystemDeletes({ pendingKeys, staleKeys: [], files: activeFiles() })).toEqual([badge('old-app')]);
+  });
+
+  it('plans unfurl stub deletes and cancels them for a product still written', () => {
+    const stub = (slug: string) => `ecosystem/unfurl/${slug}.html`;
+    const pendingKeys = [stub('old-app'), stub('active-app')];
+    expect(planEcosystemDeletes({ pendingKeys, staleKeys: [], files: activeFiles() })).toEqual([stub('old-app')]);
+  });
+
   it('accepts empty legacy intent and an empty valid active set', () => {
     expect(planEcosystemDeletes({ pendingKeys: [], staleKeys: [], files: [] })).toEqual([]);
     expect(planEcosystemDeletes({ pendingKeys: [key('old-app')], staleKeys: [], files: [] })).toEqual([key('old-app')]);
@@ -190,6 +227,13 @@ describe('planEcosystemDeletes', () => {
     'ecosystem/index.json',
     'ecosystem/products/../old-app.json',
     'ecosystem/products/old-app.json?query=1',
+    'ecosystem/products/old-app.xml',
+    'ecosystem/products/../old-app.atom',
+    'ecosystem/badges/_unknown.svg',
+    'ecosystem/badges/../old-app.svg',
+    'ecosystem/products/old-app.svg',
+    'ecosystem/unfurl/../old-app.html',
+    'ecosystem/unfurl/old-app.svg',
     '',
   ])('refuses out-of-contract pending or stale key %j', invalid => {
     expect(() => planEcosystemDeletes({ pendingKeys: [invalid], staleKeys: [], files: activeFiles() })).toThrow();

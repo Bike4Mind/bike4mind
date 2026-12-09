@@ -237,12 +237,131 @@ describe('GET /api/status/ecosystem/<path>', () => {
     [['index.json', 'extra']],
     [['products', 'x.json']],
     [['products', 'Example-App.json']],
+    [['products', 'Example-App.atom']],
+    [['products', 'example-app.xml']],
     [['products', '..', 'summary.json']],
     [[]],
   ])('answers 404 for %j without reading the database', async path => {
     const reply = await callEcosystem(path);
     expect(reply.status).toBe(404);
     expect(mocks.findOne).not.toHaveBeenCalled();
+  });
+
+  const callFeed = async (file: string, options: { method?: 'GET' | 'HEAD'; etag?: string } = {}) => {
+    const { createMocks } = await import('node-mocks-http');
+    const { req, res } = createMocks<NextApiRequest, NextApiResponse>({
+      method: options.method ?? 'GET',
+      query: { path: ['products', file] },
+      headers: options.etag ? { 'if-none-match': options.etag } : {},
+    });
+    const ecosystem = (await import('../ecosystem/[...path]')).default;
+    await ecosystem(req, res);
+    return { status: res._getStatusCode(), text: res._getData() as string, headers: res.getHeaders() };
+  };
+
+  it.each([
+    ['example-app.atom', 'application/atom+xml; charset=utf-8', '<entry>'],
+    ['example-app.rss', 'application/rss+xml; charset=utf-8', '<item>'],
+  ])('serves the product feed %s with incidents on its dependencies', async (file, type, entryTag) => {
+    const reply = await callFeed(file);
+    expect(reply.status).toBe(200);
+    expect(reply.headers['content-type']).toBe(type);
+    expect(reply.headers['cache-control']).toBe('public, max-age=60');
+    expect(reply.text).toContain('<title>Example App status</title>');
+    expect(reply.text).toContain(`https://app.example.com/status/incidents/${INCIDENT_ID}`);
+    expect(reply.text).toContain(`https://app.example.com/api/status/ecosystem/products/${file}`);
+    expect(reply.text).toContain(entryTag);
+  });
+
+  it('leaves out incidents on components the product does not depend on', async () => {
+    mocks.docs.set(
+      'ecosystem/products/example-app.json',
+      snapshotDoc('ecosystem/products/example-app.json', {
+        ...productBody,
+        product: { ...productBody.product, dependsOn: ['sign-in'] },
+      })
+    );
+    const reply = await callFeed('example-app.atom');
+    expect(reply.status).toBe(200);
+    expect(reply.text).toContain('<title>Example App status</title>');
+    expect(reply.text).not.toContain('<entry>');
+  });
+
+  it('answers 404 for a feed of a product that is not published', async () => {
+    expect((await callFeed('other-app.atom')).status).toBe(404);
+    expect((await callFeed('other-app.rss')).status).toBe(404);
+  });
+
+  it('answers 404 for a product feed when a status site serves the files', async () => {
+    vi.stubEnv('STATUS_PAGE_URL', 'https://status.example.com');
+    expect((await callFeed('example-app.atom')).status).toBe(404);
+  });
+
+  it('answers HEAD without a body and 304 on a matching etag', async () => {
+    const head = await callFeed('example-app.rss', { method: 'HEAD' });
+    expect(head.status).toBe(200);
+    expect(head.text).toBe('');
+    const first = await callFeed('example-app.rss');
+    const second = await callFeed('example-app.rss', { etag: String(first.headers.etag) });
+    expect(second.status).toBe(304);
+  });
+
+  const callBadge = (file: string, options: { method?: 'GET' | 'HEAD'; etag?: string } = {}) =>
+    (async () => {
+      const { createMocks } = await import('node-mocks-http');
+      const { req, res } = createMocks<NextApiRequest, NextApiResponse>({
+        method: options.method ?? 'GET',
+        query: { path: ['badges', file] },
+        headers: options.etag ? { 'if-none-match': options.etag } : {},
+      });
+      const ecosystem = (await import('../ecosystem/[...path]')).default;
+      await ecosystem(req, res);
+      return { status: res._getStatusCode(), text: res._getData() as string, headers: res.getHeaders() };
+    })();
+
+  it('serves a product badge as locked-down SVG with the product state', async () => {
+    const reply = await callBadge('example-app.svg');
+    expect(reply.status).toBe(200);
+    expect(reply.headers['content-type']).toBe('image/svg+xml');
+    expect(reply.headers['cache-control']).toBe('public, max-age=60');
+    expect(reply.headers['content-security-policy']).toBe("default-src 'none'; style-src 'unsafe-inline'");
+    expect(reply.headers['x-content-type-options']).toBe('nosniff');
+    expect(reply.text).toContain('<title>Example App: operational</title>');
+  });
+
+  it('reads unknown once the product file is past its hard-stale threshold', async () => {
+    vi.setSystemTime(Date.parse(GENERATED) + 900_000);
+    expect((await callBadge('example-app.svg')).text).toContain('Example App: operational');
+    vi.setSystemTime(Date.parse(GENERATED) + 901_000 + 11_000);
+    expect((await callBadge('example-app.svg')).text).toContain('Example App: unknown');
+  });
+
+  it('serves the unknown badge uncached when the product cannot be read', async () => {
+    mocks.findOne.mockRejectedValueOnce(new Error('down'));
+    const reply = await callBadge('example-app.svg');
+    expect(reply.status).toBe(200);
+    expect(reply.headers['cache-control']).toBe('no-store');
+    expect(reply.text).toContain('<title>status: unknown</title>');
+  });
+
+  it.each(['other-app.svg', 'Example-App.svg', '_unknown.svg', 'example-app.png'])(
+    'answers 404 for badge %s',
+    async file => {
+      expect((await callBadge(file)).status).toBe(404);
+    }
+  );
+
+  it('answers 404 for a badge when a status site serves the files', async () => {
+    vi.stubEnv('STATUS_PAGE_URL', 'https://status.example.com');
+    expect((await callBadge('example-app.svg')).status).toBe(404);
+  });
+
+  it('answers a badge HEAD without a body and 304 on a matching etag', async () => {
+    const head = await callBadge('example-app.svg', { method: 'HEAD' });
+    expect(head.status).toBe(200);
+    expect(head.text).toBe('');
+    const first = await callBadge('example-app.svg');
+    expect((await callBadge('example-app.svg', { etag: String(first.headers.etag) })).status).toBe(304);
   });
 
   it('answers 404 before anything is published', async () => {
