@@ -205,16 +205,6 @@ export const installedAppBundleRepository = {
     return result.modifiedCount === 1;
   },
 
-  /** releasing -> ready, only for this generation. */
-  async unclaim(source: AppBundleSource, generation: string): Promise<boolean> {
-    const result = await InstalledAppBundleModel.updateOne(
-      expectationFilter(source, { generation, state: 'releasing' }),
-      { $set: { state: 'ready' } },
-      { runValidators: true }
-    );
-    return result.modifiedCount === 1;
-  },
-
   /** Deletes the record only while it is this generation and releasing. */
   async deleteClaimed(source: AppBundleSource, generation: string): Promise<boolean> {
     const result = await InstalledAppBundleModel.deleteOne(

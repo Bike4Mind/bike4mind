@@ -295,7 +295,7 @@ describe('install', () => {
       await expectLaunchable(second);
     });
 
-    it('checks for pins after claiming, so a pin that landed first keeps the bundle and its files', async () => {
+    it('checks for pins after claiming, so a pin that landed first keeps the files until a launch rebuilds', async () => {
       const first = await installAs(ALICE, ART);
       await revokeHoldingRelease(first.app_id);
       const old = (await h.installedAppBundles.findBySource(source))!;
@@ -309,9 +309,60 @@ describe('install', () => {
 
       if (!second) throw new Error('The reinstall did not run');
       expect(await h.installedAppBundles.findBySource(source)).toMatchObject({
-        state: 'ready',
+        state: 'releasing',
         generation: old.generation,
       });
+      expect(
+        [...h.storage.objects.keys()].some(key => key.startsWith(generationFilesPrefix(ALICE, old.generation)))
+      ).toBe(true);
+      await getBundle(ALICE, second.app_id, h.adapters);
+      expect((await h.installedAppBundles.findBySource(source))?.generation).not.toBe(old.generation);
+      await expectLaunchable(second);
+    });
+
+    it('never makes a claimed generation ready again while an earlier release may still delete it', async () => {
+      const first = await installAs(ALICE, ART);
+      await revokeHoldingRelease(first.app_id);
+      const old = (await h.installedAppBundles.findBySource(source))!;
+      const oldPrefix = generationFilesPrefix(ALICE, old.generation);
+
+      // The first release claims, finds no pin, and is held at its delete.
+      const held = deferred();
+      const resume = deferred();
+      let heldOnce = false;
+      h.storage.beforeDeletePrefix = async prefix => {
+        if (prefix !== oldPrefix || heldOnce) return;
+        heldOnce = true;
+        held.resolve();
+        await resume.promise;
+      };
+      const firstRelease = releaseAppBundle(source, h.adapters);
+      await held.promise;
+
+      let handedBack = false;
+      const watch = async () => {
+        const current = h.installedAppBundles.bundles.get(sourceKey(source));
+        if (current?.state === 'ready' && current.generation === old.generation) handedBack = true;
+      };
+      for (const op of [
+        'findBySource',
+        'insertIfAbsent',
+        'supersedeOutdated',
+        'replace',
+        'claim',
+        'deleteClaimed',
+      ] as const) {
+        h.installedAppBundles.before[op] = watch;
+      }
+
+      // A second release overlaps it, and a reinstall lands while the first delete is still pending.
+      await releaseAppBundle(source, h.adapters);
+      const second = await installAs(ALICE, ART);
+      resume.resolve();
+      await firstRelease;
+
+      expect(handedBack).toBe(false);
+      expect((await h.installedAppBundles.findBySource(source))?.generation).not.toBe(old.generation);
       await expectLaunchable(second);
     });
 

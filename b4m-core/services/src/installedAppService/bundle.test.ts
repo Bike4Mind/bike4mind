@@ -315,7 +315,7 @@ describe('releaseAppBundle', () => {
     expect(a.db.installedAppBundles.bundles.size).toBe(1);
   });
 
-  it('hands the record back, files intact, when a pin lands between its first check and its claim', async () => {
+  it('keeps the files but never hands the record back when a pin lands between its first check and its claim', async () => {
     const a = adapters();
     const bundle = await buildAppBundle(first, html, a);
     a.db.installedAppBundles.before.claim = async () => {
@@ -323,11 +323,21 @@ describe('releaseAppBundle', () => {
     };
     await releaseAppBundle(first, a);
 
-    expect(await a.db.installedAppBundles.findBySource(first)).toEqual({ ...bundle, state: 'ready' });
+    expect(await a.db.installedAppBundles.findBySource(first)).toEqual({ ...bundle, state: 'releasing' });
     expect(a.storage.objects.has(ownerFileKey(ALICE, bundle.generation, bundle.content.files[0]!.hash))).toBe(true);
   });
 
-  it('keeps the files of a leftover releasing record that a pin hands back to ready after the lookup', async () => {
+  it('takes over a leftover releasing record and deletes it once nothing pins it', async () => {
+    const a = adapters();
+    const bundle = await buildAppBundle(first, html, a);
+    await a.db.installedAppBundles.claim(first, bundle.generation);
+    await releaseAppBundle(first, a);
+
+    expect(a.db.installedAppBundles.bundles.size).toBe(0);
+    expect([...a.storage.objects.keys()].some(key => key.includes(`/bundles/${bundle.generation}/`))).toBe(false);
+  });
+
+  it('leaves a leftover releasing record and its files alone while a live install pins it', async () => {
     const a = adapters();
     const bundle = await buildAppBundle(first, html, a);
     const store = a.db.installedAppBundles;
@@ -336,12 +346,11 @@ describe('releaseAppBundle', () => {
     store.findBySource = async source => {
       const found = await findBySource(source);
       await pin(a, bundle.hash);
-      await store.unclaim(first, bundle.generation);
       return found;
     };
     await releaseAppBundle(first, a);
 
-    expect(await findBySource(first)).toEqual({ ...bundle, state: 'ready' });
+    expect(await findBySource(first)).toEqual({ ...bundle, state: 'releasing' });
     expect(a.storage.objects.has(ownerFileKey(ALICE, bundle.generation, bundle.content.files[0]!.hash))).toBe(true);
   });
 
@@ -349,11 +358,12 @@ describe('releaseAppBundle', () => {
     const a = adapters();
     const claimed = await buildAppBundle(first, html, a);
     const race: { fresh?: StoredAppBundle } = {};
-    a.db.installedAppBundles.before.unclaim = async () => {
+    const claimedPrefix = `/bundles/${claimed.generation}/`;
+    let raced = false;
+    a.storage.beforeDeletePrefix = async prefix => {
+      if (raced || !prefix.includes(claimedPrefix)) return;
+      raced = true;
       race.fresh = await buildAppBundle(first, html, a);
-    };
-    a.db.installedAppBundles.before.claim = async () => {
-      await pin(a, claimed.hash);
     };
     await releaseAppBundle(first, a);
 

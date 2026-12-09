@@ -91,10 +91,8 @@ export type InstalledAppBundleStore = {
   ): Promise<{ supersededGeneration: string | null } | null>;
   /** Replaces the source's record with `bundle` (ready) only while it still matches `expected`. */
   replace(source: AppBundleSource, expected: AppBundleExpectation, bundle: StoredAppBundle, at: Date): Promise<boolean>;
-  /** ready -> releasing, only for this generation. */
+  /** ready -> releasing, only for this generation. There is no way back: see releaseAppBundle. */
   claim(source: AppBundleSource, generation: string): Promise<boolean>;
-  /** releasing -> ready, only for this generation. */
-  unclaim(source: AppBundleSource, generation: string): Promise<boolean>;
   /** Deletes the record only while it is this generation and releasing. */
   deleteClaimed(source: AppBundleSource, generation: string): Promise<boolean>;
 };

@@ -320,20 +320,16 @@ describe('installedAppBundleRepository', () => {
     expect((await installedAppBundleRepository.findBySource(source))?.content.manifest.name).toBe('App');
   });
 
-  it('claims, hands back and deletes a record only in the expected generation and state', async () => {
+  it('claims and deletes a record only in the expected generation and state', async () => {
     await installedAppBundleRepository.insertIfAbsent(source, await stored('gen1'), AT);
 
     expect(await installedAppBundleRepository.claim(source, 'gen2')).toBe(false);
     expect(await installedAppBundleRepository.deleteClaimed(source, 'gen1')).toBe(false);
-    expect(await installedAppBundleRepository.unclaim(source, 'gen1')).toBe(false);
 
     expect(await installedAppBundleRepository.claim(source, 'gen1')).toBe(true);
     expect(await installedAppBundleRepository.claim(source, 'gen1')).toBe(false);
     expect((await installedAppBundleRepository.findBySource(source))?.state).toBe('releasing');
-    expect(await installedAppBundleRepository.unclaim(source, 'gen1')).toBe(true);
-    expect((await installedAppBundleRepository.findBySource(source))?.state).toBe('ready');
 
-    expect(await installedAppBundleRepository.claim(source, 'gen1')).toBe(true);
     expect(await installedAppBundleRepository.deleteClaimed(source, 'gen2')).toBe(false);
     expect(await installedAppBundleRepository.deleteClaimed(source, 'gen1')).toBe(true);
     expect(await installedAppBundleRepository.findBySource(source)).toBeNull();
@@ -385,8 +381,7 @@ describe('installedAppBundleRepository', () => {
     ).toBe(true);
     expect(await installedAppBundleRepository.findBySource(source)).toEqual({ ...fresh, state: 'ready' });
 
-    // The release that held the claim on gen1 can no longer hand it back or delete the new record.
-    expect(await installedAppBundleRepository.unclaim(source, 'gen1')).toBe(false);
+    // The release that held the claim on gen1 can no longer delete the new record.
     expect(await installedAppBundleRepository.deleteClaimed(source, 'gen1')).toBe(false);
     expect(
       await installedAppBundleRepository.replace(

@@ -286,13 +286,15 @@ export type ReleaseAppBundleAdapters = InstalledAppBundleAdapters & {
  * the owner pins it. Called when an install stops being live (revoked) and when an install attempt
  * fails. Shared runtime scripts are never deleted here.
  *
- * Why a racing reinstall can never end up pinning deleted files: this claims the record (ready ->
- * releasing) BEFORE it checks for a live pin, and install inserts its pin BEFORE it re-validates that
- * the record it built is still ready in the same generation (install.ts). So either this pin check
- * sees the new install and hands the record back, or the install's re-validation sees the claim and
- * builds a fresh generation, whose file keys this release never touches. Files are only deleted
- * under a claim, taken here or inherited by re-claiming a leftover releasing record, and only within
- * the claimed generation's prefix.
+ * A claimed generation is never made ready again: any release may still be deleting its files, so
+ * only a build moves the record on, and always to a fresh generation (buildAppBundle replaces a
+ * releasing record). That is why a racing reinstall can never end up pinning deleted files: it
+ * reuses only a ready record, and install inserts its pin BEFORE it re-validates that the record is
+ * still ready in the same generation (install.ts). A release that finds a pin after claiming keeps
+ * the files and leaves the record releasing; the pinned install's next launch rebuilds it
+ * (getBundle.ts). A leftover releasing record (an earlier release failed, or is still running) is
+ * taken over as it stands. Files are only deleted within the prefix of a generation this release saw
+ * claimed.
  */
 export async function releaseAppBundle(source: AppBundleSource, adapters: ReleaseAppBundleAdapters): Promise<void> {
   const store = adapters.db.installedAppBundles;
@@ -300,12 +302,10 @@ export async function releaseAppBundle(source: AppBundleSource, adapters: Releas
   if (await pinned()) return;
   const record = await store.findBySource(source);
   if (!record) return;
-  // A leftover claim means an earlier release failed; take it over by re-claiming, never delete under it.
-  if (record.state === 'releasing' && !(await store.unclaim(source, record.generation))) return;
-  if (!(await store.claim(source, record.generation))) return;
-  // A false unclaim means a build replaced the claimed record; its generation is then unreferenced.
-  if ((await pinned()) && (await store.unclaim(source, record.generation))) return;
+  if (record.state === 'ready' && !(await store.claim(source, record.generation))) return;
+  if (await pinned()) return;
   await adapters.storage.deletePrefix(generationFilesPrefix(source.ownerId, record.generation));
+  // False when a build replaced the claimed record meanwhile; the deleted generation was unreferenced.
   await store.deleteClaimed(source, record.generation);
 }
 

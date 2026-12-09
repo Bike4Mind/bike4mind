@@ -153,8 +153,7 @@ export const sourceKey = (source: AppBundleSource) =>
   `${source.ownerId}|${source.artifactId}|${source.artifactVersion}`;
 
 type Hook = () => Promise<void>;
-type BundleStoreOp =
-  'findBySource' | 'insertIfAbsent' | 'supersedeOutdated' | 'replace' | 'claim' | 'unclaim' | 'deleteClaimed';
+type BundleStoreOp = 'findBySource' | 'insertIfAbsent' | 'supersedeOutdated' | 'replace' | 'claim' | 'deleteClaimed';
 
 /** A promise the test resolves by hand, to hold one flow at a hook while another runs. */
 export function deferred() {
@@ -230,13 +229,6 @@ export function createBundleStore() {
       const key = sourceKey(source);
       if (!matches(key, { generation, state: 'ready' })) return false;
       bundles.get(key)!.state = 'releasing';
-      return true;
-    },
-    async unclaim(source, generation) {
-      await hook('unclaim');
-      const key = sourceKey(source);
-      if (!matches(key, { generation, state: 'releasing' })) return false;
-      bundles.get(key)!.state = 'ready';
       return true;
     },
     async deleteClaimed(source, generation) {
