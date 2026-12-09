@@ -4359,7 +4359,7 @@ export function trimByPattern(value: string, op: '#' | '##' | '%' | '%%', patter
 /** A loop word bash neither globs, splits, nor expands, so a name derived from it holds one known value. */
 const PLAIN_LOOP_WORD = /^[\w./:@+=,-]{1,256}$/;
 
-/** A derived name's pattern: at most 64 characters with at most one `*`, which keeps trimByPattern's match linear. */
+/** A derived name's pattern: at most one `*`, so each regex test in trimByPattern is linear; that and the 256/64-character caps bound its quadratic scan. */
 const DERIVED_PATTERN = /^[\w./:@+=,?-]*\*?[\w./:@+=,?-]*$/;
 
 interface DerivedName {
