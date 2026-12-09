@@ -212,6 +212,7 @@ import { callableFunctionSourceFetchForWeb } from './callableFunctionSourceFetch
 import { callableFunctionRuntimeForCallers } from './callableFunctionRuntime';
 import { openNextBuildCommand } from '../scripts/opennext-build-command.mjs';
 import { LOAD_SERVER_BUNDLE_IN_INIT } from './nextServerInit';
+import { packageServerAsImage, WEB_SERVER_IMAGE } from './nextServerImage';
 
 // Every queue this stage creates, by SST's physical-name prefix. SST keeps `${app}-${stage}-`
 // in front of a queue name only while app + stage + logical name + 2 fit in 71 characters (SQS's
@@ -822,6 +823,8 @@ export const web = new sst.aws.Nextjs(
             });
           },
         };
+        // Reads the plain injection list, so it must run before the wrap below.
+        if (!$dev && WEB_SERVER_IMAGE) packageServerAsImage(args);
         // Loads the OpenNext bundle during Lambda init, ahead of the warmer's early return. Skipped in
         // `sst dev`, where this transform also shapes SST's placeholder dev server, which has no index.mjs.
         if (!$dev) {

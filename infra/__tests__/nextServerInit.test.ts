@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { LOAD_SERVER_BUNDLE_IN_INIT } from '../nextServerInit';
+import { serverHandlerWrapper } from '../nextServerImageWrapper';
 import { balanced, stripComments } from './helpers/infraSource';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -29,6 +30,14 @@ const WRAPPER_TEMPLATE = [
   '`  const { ${oldHandlerFunction}: rawHandler} = await import("./${oldHandlerFileName}${newHandlerFileExt}");`,',
   '`  return rawHandler(event, context);`,',
   '`};`,',
+];
+const STREAMING_WRAPPER_TEMPLATE = [
+  '...split.outer,',
+  '`export const ${newHandlerFunction} = awslambda.streamifyResponse(async (event, responseStream, context) => {`,',
+  '...split.inner,',
+  '`  const { ${oldHandlerFunction}: rawHandler} = await import("./${oldHandlerFileName}${newHandlerFileExt}");`,',
+  '`  return rawHandler(event, responseStream, context);`,',
+  '`});`,',
 ];
 
 /** server-index.mjs for handler `index.handler`, as buildHandlerWrapper writes it. */
@@ -129,6 +138,28 @@ describe('Next server bundle load during Lambda init', () => {
     );
   });
 
+  it('is reproduced by the container-image wrapper (infra/nextServerImageWrapper.ts)', () => {
+    const injections = [warmer, RESOURCE_DATA, LOAD_SERVER_BUNDLE_IN_INIT];
+    expect(
+      serverHandlerWrapper({ handler: 'index.handler', handlerFileExtension: '.mjs', injections, streaming: false })
+        .content
+    ).toBe(serverIndex(injections));
+    expect(
+      serverHandlerWrapper({ handler: 'index.handler', handlerFileExtension: '.mjs', injections, streaming: true })
+        .content
+    ).toBe(
+      [
+        'globalThis.__trace.push("resource data");',
+        'await import("./index.mjs");',
+        'export const handler = awslambda.streamifyResponse(async (event, responseStream, context) => {',
+        warmer,
+        '  const { handler: rawHandler} = await import("./index.mjs");',
+        '  return rawHandler(event, responseStream, context);',
+        '});',
+      ].join('\n')
+    );
+  });
+
   it('matches the wrapper and warmer the pinned SST platform generates', ({ skip }) => {
     const platform = (file: string) => new URL(`../../.sst/platform/src/components/aws/${file}`, import.meta.url);
     const normalize = (text: string) => text.replace(/\s+/g, ' ');
@@ -148,6 +179,7 @@ describe('Next server bundle load during Lambda init', () => {
       throw error;
     }
     expect(fn).toContain(normalize(`: [ ${WRAPPER_TEMPLATE.join(' ')} ].join("\\n")`));
+    expect(fn).toContain(normalize(`? [ ${STREAMING_WRAPPER_TEMPLATE.join(' ')} ].join("\\n")`));
     expect(fn).toContain('if (item.startsWith("outer:")) { acc.outer.push(item.substring("outer:".length));');
     expect(fn).toContain('const newHandlerFileName = "server-index";');
     for (const line of WARMER_LINES) expect(ssrSite).toContain(normalize(`\`${line}\``));
