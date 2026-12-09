@@ -36,7 +36,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 
 ## Summary
 
-1419 routes: 185 contracted, 11 aliases of another route, 430 with no static caller in `apps/client/app`.
+1420 routes: 186 contracted, 11 aliases of another route, 431 with no static caller in `apps/client/app`.
 
 | Area | Routes | Contracted | jwt+key | jwt | optional | handler | No static caller |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -154,7 +154,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | user | 2 | 0 | 1 | 1 | 0 | 0 | 0 |
 | user-api-keys | 8 | 0 | 7 | 1 | 0 | 0 | 1 |
 | users | 36 | 0 | 27 | 9 | 0 | 0 | 5 |
-| v1 | 183 | 179 | 151 | 25 | 0 | 7 | 166 |
+| v1 | 184 | 180 | 152 | 25 | 0 | 7 | 167 |
 | voice | 6 | 0 | 5 | 0 | 0 | 1 | 2 |
 | webhooks | 12 | 0 | 6 | 1 | 0 | 5 | 5 |
 | websocket | 1 | 0 | 0 | 1 | 0 | 0 | 0 |
@@ -1951,6 +1951,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | `/api/v1/[...unmatchedV1Path]` | any | handler | - | - | no | `/api/[...unmatchedApiPath]` | 0 |
 | `/api/v1/agent-executions` | POST | jwt+key | `ai:chat`, `ai:generate` | - | yes | - | 0 |
 | `/api/v1/agent-executions/[id]` | GET | jwt+key | `ai:chat`, `ai:generate` | - | yes | - | 0 |
+| `/api/v1/agent-executions/[id]/cancel` | POST | jwt+key | `ai:chat`, `ai:generate` | - | yes | - | 0 |
 | `/api/v1/agents` | GET, POST | jwt+key | GET: `agents:read`, `agents:write`; POST: `agents:write` | - | yes | - | 0 |
 | `/api/v1/agents/[id]` | GET, PATCH, DELETE | jwt+key | GET: `agents:read`, `agents:write`; PATCH, DELETE: `agents:write` | - | yes | - | 0 |
 | `/api/v1/agents/[id]/enhance-field` | POST | jwt+key | `agents:write` | - | yes | - | 0 |
