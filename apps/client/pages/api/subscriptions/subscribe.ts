@@ -95,30 +95,29 @@ const handler = baseApi()
       req.user.stripeCustomerId = customer.id;
       await userRepository.update({ id: req.user.id, stripeCustomerId: customer.id });
     } else {
-      // Recreate the customer if missing from Stripe (we recently switched Stripe accounts).
+      // Recreate the customer if Stripe no longer has it (missing or deleted).
+      let existing: Stripe.Customer | Stripe.DeletedCustomer | null = null;
       try {
-        const existing = await stripe.customers.retrieve(req.user.stripeCustomerId);
-        await backfillCustomerSignupMetadata(
-          {
-            customerId: req.user.stripeCustomerId,
-            user: req.user,
-            existingMetadata: existing.deleted ? null : existing.metadata,
-          },
-          req.logger
-        );
+        existing = await stripe.customers.retrieve(req.user.stripeCustomerId);
       } catch (error) {
-        if (error instanceof Stripe.errors.StripeError && error.code === 'resource_missing') {
-          const customer = await createCustomer({
-            email: req.user.email!,
-            name: req.user.name!,
-            type: CustomerType.User,
-            metadata: signupNetworkMetadata(req.user),
-          });
-          req.user.stripeCustomerId = customer.id;
-          await userRepository.update({ id: req.user.id, stripeCustomerId: customer.id });
-        } else {
+        if (!(error instanceof Stripe.errors.StripeError && error.code === 'resource_missing')) {
           throw error;
         }
+      }
+      if (!existing || existing.deleted) {
+        const customer = await createCustomer({
+          email: req.user.email!,
+          name: req.user.name!,
+          type: CustomerType.User,
+          metadata: signupNetworkMetadata(req.user),
+        });
+        req.user.stripeCustomerId = customer.id;
+        await userRepository.update({ id: req.user.id, stripeCustomerId: customer.id });
+      } else {
+        await backfillCustomerSignupMetadata(
+          { customerId: req.user.stripeCustomerId, user: req.user, existingMetadata: existing.metadata },
+          req.logger
+        );
       }
     }
 

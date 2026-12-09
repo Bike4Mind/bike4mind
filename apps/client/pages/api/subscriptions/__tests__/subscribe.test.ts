@@ -367,6 +367,19 @@ describe('POST /api/subscriptions/subscribe - Stripe customer writes', () => {
     expect(res.statusCode).toBe(200);
   });
 
+  it('recreates the customer when Stripe returns the stored one as deleted', async () => {
+    mockCustomersRetrieve.mockResolvedValue({ id: 'cus_existing', deleted: true });
+    const { req, res } = makeReq('price_open');
+
+    await (handler as HandlerFn)(req, res);
+
+    expect(mockCreateCustomer).toHaveBeenCalledTimes(1);
+    expect(mockUserUpdate).toHaveBeenCalledWith({ id: 'user_1', stripeCustomerId: 'cus_new' });
+    expect(mockCustomersUpdate).not.toHaveBeenCalled();
+    expect(mockSessionsCreate).toHaveBeenCalledWith(expect.objectContaining({ customer: 'cus_new' }));
+    expect(res.statusCode).toBe(200);
+  });
+
   describe('signup network on the customer, for Radar rules on renewal charges', () => {
     const signupMeta = {
       ip: '203.0.113.7',
