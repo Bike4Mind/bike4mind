@@ -9,8 +9,9 @@
  * ("it is") reads as comment text rather than opening a string. None of the scanned infra files
  * (infra/mcp.ts, infra/cron.ts) contains a regex literal, which is the one construct this cannot
  * tell from a division operator; the scanner's own behaviour is pinned in contentHashCoverage.test.ts.
+ * `keepLines` keeps a block comment's newlines so line numbers still match the original source.
  */
-export function stripComments(source: string): string {
+export function stripComments(source: string, { keepLines = false } = {}): string {
   let out = '';
   let i = 0;
   while (i < source.length) {
@@ -21,7 +22,9 @@ export function stripComments(source: string): string {
     }
     if (two === '/*') {
       const end = source.indexOf('*/', i + 2);
-      i = end === -1 ? source.length : end + 2;
+      const next = end === -1 ? source.length : end + 2;
+      if (keepLines) out += source.slice(i, next).replace(/[^\n]/g, '');
+      i = next;
       continue;
     }
     const quote = source[i];
