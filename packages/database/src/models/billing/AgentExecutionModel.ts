@@ -1988,9 +1988,16 @@ class AgentExecutionRepository extends BaseRepository<IAgentExecution> {
    * `awaiting_subagent`, and records what the parent is waiting on - all in one update
    * so a Lambda kill cannot leave the doc in an inconsistent state (e.g., status updated
    * but checkpoint stale).
+   *
+   * Skips the write and returns false when `abortedAt` is set, so an abort that lands
+   * before the handoff is never overwritten by a waiting status.
    */
-  async setWaitingOnChild(id: string, waitingOnChild: IWaitingOnChild, checkpoint: unknown): Promise<void> {
-    await this.model.updateOne({ _id: id }, { $set: { waitingOnChild, status: 'awaiting_subagent', checkpoint } });
+  async setWaitingOnChild(id: string, waitingOnChild: IWaitingOnChild, checkpoint: unknown): Promise<boolean> {
+    const result = await this.model.updateOne(
+      { _id: id, abortedAt: { $exists: false } },
+      { $set: { waitingOnChild, status: 'awaiting_subagent', checkpoint } }
+    );
+    return result.matchedCount > 0;
   }
 
   /**
@@ -2193,12 +2200,13 @@ class AgentExecutionRepository extends BaseRepository<IAgentExecution> {
    * Mark the parent as `awaiting_dag_children` and record what it's waiting on.
    * Mirrors `setWaitingOnChild` shape - the resume Lambda uses this to know
    * which child nodes are still in flight without re-scanning all siblings.
+   * Same `abortedAt` guard and boolean return as `setWaitingOnChild`.
    */
   async setWaitingOnDagChildren(
     id: string,
     waitingOnDagChildren: IWaitingOnDagChildren,
     checkpoint?: unknown
-  ): Promise<void> {
+  ): Promise<boolean> {
     const setOps: Record<string, unknown> = {
       waitingOnDagChildren,
       status: 'awaiting_dag_children',
@@ -2206,7 +2214,8 @@ class AgentExecutionRepository extends BaseRepository<IAgentExecution> {
     if (checkpoint !== undefined) {
       setOps.checkpoint = checkpoint;
     }
-    await this.model.updateOne({ _id: id }, { $set: setOps });
+    const result = await this.model.updateOne({ _id: id, abortedAt: { $exists: false } }, { $set: setOps });
+    return result.matchedCount > 0;
   }
 
   /**

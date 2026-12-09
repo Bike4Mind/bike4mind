@@ -614,6 +614,45 @@ describe('AgentExecutionRepository', () => {
       expect((updated?.checkpoint as { iteration: number }).iteration).toBe(3);
     });
 
+    it('returns true when the write lands', async () => {
+      const exec = await agentExecutionRepository.create(makeBaseExecution({ status: 'running' }));
+
+      const written = await agentExecutionRepository.setWaitingOnChild(
+        exec.id,
+        {
+          childExecutionId: new mongoose.Types.ObjectId().toString(),
+          agentName: 'researcher',
+          toolUse: { id: 'toolu_ok', name: 'delegate_to_agent', arguments: '{}' },
+          dispatchedAt: new Date(),
+        },
+        {}
+      );
+
+      expect(written).toBe(true);
+    });
+
+    it('returns false and writes nothing when abortedAt is already set', async () => {
+      const exec = await agentExecutionRepository.create(makeBaseExecution({ status: 'running' }));
+      await agentExecutionRepository.setAbortFlag(exec.id);
+
+      const written = await agentExecutionRepository.setWaitingOnChild(
+        exec.id,
+        {
+          childExecutionId: new mongoose.Types.ObjectId().toString(),
+          agentName: 'researcher',
+          toolUse: { id: 'toolu_aborted', name: 'delegate_to_agent', arguments: '{}' },
+          dispatchedAt: new Date(),
+        },
+        { iteration: 4 }
+      );
+
+      expect(written).toBe(false);
+      const updated = await agentExecutionRepository.findById(exec.id);
+      expect(updated?.status).toBe('running');
+      expect(updated?.waitingOnChild).toBeUndefined();
+      expect(updated?.checkpoint).toBeUndefined();
+    });
+
     it('clears waitingOnChild and resets status to running', async () => {
       const exec = await agentExecutionRepository.create(makeBaseExecution({ status: 'running' }));
 
@@ -963,6 +1002,35 @@ describe('AgentExecutionRepository', () => {
       expect(updated?.status).toBe('awaiting_dag_children');
       expect(updated?.waitingOnDagChildren?.pendingNodeIds).toEqual(['explore', 'plan']);
       expect(updated?.waitingOnDagChildren?.toolUseId).toBe('tool_use_xyz');
+    });
+
+    it('returns true when the write lands', async () => {
+      const parent = await agentExecutionRepository.create(makeBaseExecution({ status: 'running' }));
+
+      const written = await agentExecutionRepository.setWaitingOnDagChildren(parent.id, {
+        pendingNodeIds: ['n1'],
+        toolUseId: 'tu_ok',
+        dispatchedAt: new Date(),
+      });
+
+      expect(written).toBe(true);
+    });
+
+    it('returns false and writes nothing when abortedAt is already set', async () => {
+      const parent = await agentExecutionRepository.create(makeBaseExecution({ status: 'running' }));
+      await agentExecutionRepository.setAbortFlag(parent.id);
+
+      const written = await agentExecutionRepository.setWaitingOnDagChildren(
+        parent.id,
+        { pendingNodeIds: ['n1'], toolUseId: 'tu_aborted', dispatchedAt: new Date() },
+        { iteration: 2 }
+      );
+
+      expect(written).toBe(false);
+      const updated = await agentExecutionRepository.findById(parent.id);
+      expect(updated?.status).toBe('running');
+      expect(updated?.waitingOnDagChildren).toBeUndefined();
+      expect(updated?.checkpoint).toBeUndefined();
     });
 
     it('clearWaitingOnDagChildren transitions back to running and unsets the marker', async () => {
