@@ -530,7 +530,7 @@ describePosix('the built b4m-host program', () => {
       driver.request('session/compact', { sessionId, focus: 'the greeting' })
     );
     expect(compacted).toMatchObject({ ok: true });
-    expect(compacted.session?.messages.at(-1)?.boundary).toEqual({ kind: 'compact' });
+    expect(compacted.session?.messages.at(-1)?.boundary).toEqual({ kind: 'compact', userMessages: ['Second'] });
     const afterCompact = await agree('equal transcripts after the compact');
     expect(afterCompact.at(-1)?.content).toBe('Hello there.');
     expect(view.resyncs()).toBe(0);
