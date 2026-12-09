@@ -150,6 +150,13 @@ const api: DesktopApi = {
     updateBrandKit: request => ipcRenderer.invoke(IPC_CHANNELS.productionsUpdateBrandKit, request),
     libraryImages: request => ipcRenderer.invoke(IPC_CHANNELS.productionsLibraryImages, request),
     image: ref => ipcRenderer.invoke(IPC_CHANNELS.productionsImage, ref),
+    editor: ref => ipcRenderer.invoke(IPC_CHANNELS.productionsEditor, ref),
+    saveTimeline: request => ipcRenderer.invoke(IPC_CHANNELS.productionsSaveTimeline, request),
+    saveShots: request => ipcRenderer.invoke(IPC_CHANNELS.productionsSaveShots, request),
+    action: request => ipcRenderer.invoke(IPC_CHANNELS.productionsAction, request),
+    variation: request => ipcRenderer.invoke(IPC_CHANNELS.productionsVariation, request),
+    asset: ref => ipcRenderer.invoke(IPC_CHANNELS.productionsAsset, ref),
+    speechScript: ref => ipcRenderer.invoke(IPC_CHANNELS.productionsSpeechScript, ref),
   },
   productionDirect: {
     state: ref => ipcRenderer.invoke(IPC_CHANNELS.productionsDirectState, ref),
