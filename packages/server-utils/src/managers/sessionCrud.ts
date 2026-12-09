@@ -25,6 +25,8 @@ import {
   IUserDocument,
   isSessionPinnableAttachment,
   SessionListFilters,
+  type SessionRetentionMode,
+  isTemporarySession,
 } from '@bike4mind/common';
 import { escapeRegex } from '@bike4mind/utils/escapeRegex';
 import { MongoQuery } from '@casl/ability';
@@ -100,6 +102,8 @@ export interface GetOrCreateSessionParams {
   agentIds?: string[];
   /** Stamped on a newly created session only (see resolveSessionOrigin); ignored for an existing one. */
   origin?: ISessionOrigin;
+  /** Requested retention for a newly created session only; ignored for an existing one. */
+  retentionMode?: SessionRetentionMode;
 }
 
 export interface GetOrCreateSessionResult {
@@ -225,6 +229,7 @@ export async function getOrCreateSession(params: GetOrCreateSessionParams): Prom
     messageOnlyFileIds,
     agentIds,
     origin,
+    retentionMode,
   } = params;
   const userId = user.id;
 
@@ -280,6 +285,7 @@ export async function getOrCreateSession(params: GetOrCreateSessionParams): Prom
         knowledgeIds: [...(fabFileIds ?? []), ...messageKnowledgeIds],
         agentIds: agentIds ?? [],
         projectId,
+        ...(retentionMode ? { retentionMode } : {}),
       },
       {
         db: {
@@ -305,11 +311,12 @@ export async function getOrCreateSession(params: GetOrCreateSessionParams): Prom
     // Side effect: analytics event for session creation
     asyncPromises.push(logSessionCreatedEvent(userId, createdSession, ability));
 
-    // If created within a project, also log the ADD_SESSION event and activity
-    if (projectId) {
+    // createSession never attaches a temporary session to the requested project.
+    const createdProjectId = isTemporarySession(createdSession) ? undefined : projectId;
+    if (createdProjectId) {
       const project = await projectService.get(
         userId,
-        { id: projectId },
+        { id: createdProjectId },
         {
           db: {
             projects: projectRepository,
@@ -318,8 +325,10 @@ export async function getOrCreateSession(params: GetOrCreateSessionParams): Prom
         }
       );
 
-      asyncPromises.push(logProjectSessionAddedEvent(userId, projectId, project.name, createdSession.id, ability));
-      asyncPromises.push(recordNotebookAddedToProjectActivity(projectId, userId));
+      asyncPromises.push(
+        logProjectSessionAddedEvent(userId, createdProjectId, project.name, createdSession.id, ability)
+      );
+      asyncPromises.push(recordNotebookAddedToProjectActivity(createdProjectId, userId));
     }
 
     asyncPromises.push(userRepository.update({ id: userId, lastNotebookId: createdSession.id }));

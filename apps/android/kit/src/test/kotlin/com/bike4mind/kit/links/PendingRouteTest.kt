@@ -68,4 +68,15 @@ class PendingRouteTest {
 
         assertEquals(first, pending.route.value)
     }
+
+    @Test
+    fun theWidgetScreensSurviveRecreation() {
+        for (route in listOf(Route.LatestBrief, Route.Studio, Route.Settings)) {
+            val original = PendingRoute()
+            original.accept(route)
+            val recreated = PendingRoute()
+            recreated.restore(original.snapshot())
+            assertEquals(route, recreated.route.value)
+        }
+    }
 }

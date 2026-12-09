@@ -21,6 +21,7 @@ import {
   type ChatImageJobsBody,
   type ChatImageJobsResponse,
   type CreateFabFileRequestInputType,
+  type SessionRetentionMode,
 } from '@bike4mind/common';
 import { ISessionDocument } from '@bike4mind/common';
 import { QueryClient } from '@tanstack/react-query';
@@ -54,6 +55,8 @@ export type ChatImageSendArgs = {
    * the optimistic placeholder so the session.created cache migration finds it. */
   optimisticSessionId?: string;
   projectId?: string;
+  /** Asks for a temporary chat; sent only when this send creates the session. */
+  retentionMode?: SessionRetentionMode;
 } & GenerateImageToolCall;
 
 export type ChatImageEditArgs = {
@@ -153,6 +156,7 @@ export async function sendChatImageGeneration(args: ChatImageSendArgs): Promise<
     imageConfig,
     optimisticSessionId,
     projectId,
+    retentionMode,
     n,
     ...settings
   } = args as ChatImageSendArgs & { imageConfig?: GenerateImageToolCall };
@@ -182,6 +186,7 @@ export async function sendChatImageGeneration(args: ChatImageSendArgs): Promise<
     sessionId: currentSession?.id,
     questId,
     projectId,
+    ...(retentionMode === 'temporary' && !currentSession?.id ? { retentionMode } : {}),
     selection: buildSelection(settings, imageConfig, effectiveModel),
     count: n,
     promptEnhancement: isPromptEnhancementEnabled,
@@ -364,6 +369,7 @@ export async function sendChatImageEdit(args: ChatImageEditArgs): Promise<void> 
     imageConfig,
     optimisticSessionId,
     projectId,
+    retentionMode: _editRetentionMode,
     n,
     ...settings
   } = args as ChatImageEditArgs & { imageConfig?: GenerateImageToolCall };

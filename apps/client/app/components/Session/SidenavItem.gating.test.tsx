@@ -85,10 +85,10 @@ const session = {
   users: [],
 } as unknown as ISessionDocument;
 
-function renderAndOpenMenu(location?: 'header') {
+function renderAndOpenMenu(location?: 'header', target: ISessionDocument = session) {
   render(
     <TestWrapper>
-      <SidenavItem session={session} location={location} />
+      <SidenavItem session={target} location={location} />
     </TestWrapper>
   );
   fireEvent.click(screen.getByTestId('sidenav-item-menu-btn'));
@@ -224,5 +224,33 @@ describe('SidenavItem selected frame', () => {
       </TestWrapper>
     );
     expect(barRules(container.firstElementChild!)).toHaveLength(0);
+  });
+});
+
+describe.each([
+  ['default sidenav menu', undefined],
+  ['header dropdown menu', 'header'],
+] as const)('SidenavItem %s - temporary chat', (_label, location) => {
+  beforeEach(() => {
+    isFeatureEnabled.mockReset();
+    isFeatureEnabled.mockReturnValue(true);
+  });
+
+  it('hides every way to carry a temporary chat out of itself', () => {
+    renderAndOpenMenu(location, { ...session, retentionMode: 'temporary' } as ISessionDocument);
+
+    expect(screen.queryByTestId('sidenav-item-menuitem-export-trigger')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('sidenav-item-menuitem-send-datalake')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('sidenav-item-menuitem-clone')).not.toBeInTheDocument();
+    expect(document.querySelector('.sidenav-item-menuitem-addproject')).toBeNull();
+    expect(document.querySelector('.sidenav-item-menuitem-share')).toBeNull();
+  });
+
+  it('keeps them for a standard chat', () => {
+    renderAndOpenMenu(location);
+
+    expect(screen.getByTestId('sidenav-item-menuitem-export-trigger')).toBeInTheDocument();
+    expect(document.querySelector('.sidenav-item-menuitem-addproject')).not.toBeNull();
+    expect(document.querySelector('.sidenav-item-menuitem-share')).not.toBeNull();
   });
 });

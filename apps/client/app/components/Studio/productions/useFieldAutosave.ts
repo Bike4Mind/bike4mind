@@ -15,10 +15,20 @@ export const FIELD_AUTOSAVE_DELAY_MS = 600;
 export type FieldSaveStatus =
   { kind: 'saved' } | { kind: 'pending' } | { kind: 'saving' } | { kind: 'error'; message: string };
 
-/** Lets the editor know which fields hold unsaved edits, so closing the tab can ask first. */
-export const FieldDirtyReporterContext = createContext<((field: AutosavedField, isDirty: boolean) => void) | null>(
-  null
-);
+/**
+ * Lets the editor know which fields hold unsaved edits, so closing the tab can ask first and the AI actions wait. Keyed
+ * by an AutosavedField, or by any other unique string for a field that saves on blur (ShotsBoard text, the title).
+ */
+export const FieldDirtyReporterContext = createContext<((key: string, isDirty: boolean) => void) | null>(null);
+
+/** Reports a field's unsaved state to FieldDirtyReporterContext, and clears it when the field unmounts. */
+export const useReportDirty = (key: string, isDirty: boolean) => {
+  const reportDirty = useContext(FieldDirtyReporterContext);
+  useEffect(() => {
+    reportDirty?.(key, isDirty);
+  }, [reportDirty, key, isDirty]);
+  useEffect(() => () => reportDirty?.(key, false), [reportDirty, key]);
+};
 
 /** True while a Direct run is editing the production: the field drafts send nothing, not even on unmount. */
 export const AutosavePausedContext = createContext(false);
@@ -96,11 +106,7 @@ export function useFieldAutosave<Field extends AutosavedField>(
   });
   useEffect(() => () => exitSaveRef.current?.(), []);
 
-  const reportDirty = useContext(FieldDirtyReporterContext);
-  useEffect(() => {
-    reportDirty?.(field, isDirty);
-  }, [reportDirty, field, isDirty]);
-  useEffect(() => () => reportDirty?.(field, false), [reportDirty, field]);
+  useReportDirty(field, isDirty);
 
   const status = ((): FieldSaveStatus => {
     if (isFailedDraft && failure) return { kind: 'error', message: failure.message };
