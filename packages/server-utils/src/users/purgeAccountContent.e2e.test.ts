@@ -331,7 +331,7 @@ describe('permanent personal-content purge', () => {
   it("retires another user's install of a purged artifact before the artifact goes, retrying after a failure", async () => {
     const artifactId = 'shared-artifact';
     await collection('Artifact').insertOne({ id: artifactId, userId: ownerId, visibility: 'public' });
-    const content: AppBundleContent = {
+    const content = {
       manifest: {
         manifest_version: 1,
         api_version: APP_BRIDGE_API_VERSION,
@@ -342,7 +342,7 @@ describe('permanent personal-content purge', () => {
       files: [
         { path: 'index.html', size: 1, hash: `sha256:${'c'.repeat(64)}`, content_type: 'text/html; charset=utf-8' },
       ],
-    };
+    } satisfies AppBundleContent;
     const hash = await computeAppBundleHash(content);
     const AT = new Date('2026-12-01T00:00:00.000Z');
     const source = { ownerId: otherOwnerId, artifactId, artifactVersion: 1 };
