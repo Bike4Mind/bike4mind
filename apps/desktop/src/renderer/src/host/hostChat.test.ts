@@ -38,6 +38,27 @@ describe('hostChat', () => {
     await expect(chat.stopReply('s1')).rejects.toMatchObject({ code: HOST_ERROR_CODES.methodNotFound });
   });
 
+  describe('loops', () => {
+    const state = { sessionId: 's1', prompt: '/review', intervalMs: 300_000, phase: 'scheduled', nextRunAt: null };
+
+    it("sends the command and returns the host's result", async () => {
+      const { chat, request } = setup({ 'loop/command': () => ({ ok: true, state, notice: 'Loop started.' }) });
+      expect(await chat.loopCommand('s1', '5m /review')).toEqual({ ok: true, state, notice: 'Loop started.' });
+      expect(request).toHaveBeenCalledWith(LOCAL_HOST_ID, 'loop/command', { sessionId: 's1', command: '5m /review' });
+    });
+
+    it('turns a lost host into a refusal instead of rejecting', async () => {
+      const { chat } = setup();
+      expect(await chat.loopCommand('s1', 'stop')).toEqual({ ok: false, error: 'loop/command' });
+    });
+
+    it('reads the loop, and rejects when the host cannot be read so a caller can keep what it shows', async () => {
+      const { chat } = setup({ 'loop/get': () => ({ state }) });
+      expect(await chat.getLoop('s1')).toEqual(state);
+      await expect(setup().chat.getLoop('s1')).rejects.toMatchObject({ code: HOST_ERROR_CODES.methodNotFound });
+    });
+  });
+
   describe('setSessionArchived', () => {
     it('archives at once when the host asks nothing', async () => {
       const { chat, request, local } = setup({ 'session/setArchived': () => ({ summary: summary('s1') }) });

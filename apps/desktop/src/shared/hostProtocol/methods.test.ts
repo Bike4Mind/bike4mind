@@ -19,6 +19,13 @@ const info = {
   account,
 };
 const queued = { id: 'q1', sessionId: 's1', text: 'hi' };
+const loopState = {
+  sessionId: 's1',
+  prompt: '/review',
+  intervalMs: 300_000,
+  phase: 'scheduled',
+  nextRunAt: 1_700_000_000_000,
+};
 const sessionStatus = { sessionId: 's1', status: 'processing' };
 const turnResult = { ok: true, queued: false, messageId: 'm1' };
 const attachment = {
@@ -198,6 +205,16 @@ const methodSamples: Record<HostMethod, { params: unknown; badParams: unknown; r
     badParams: { sessionId: 's1', callId: '' },
     result: { ok: false, message: 'That command is no longer running.' },
   },
+  'loop/command': {
+    params: { sessionId: 's1', command: '5m /review' },
+    badParams: { sessionId: 's1' },
+    result: { ok: true, state: loopState, notice: 'Loop started.' },
+  },
+  'loop/get': {
+    params: { sessionId: 's1' },
+    badParams: { sessionId: '' },
+    result: { state: null },
+  },
   'skills/list': {
     params: { scope: { sessionId: 's1' } },
     badParams: { scope: { sessionId: 's1', draftDirectory: '/repo' } },
@@ -285,6 +302,10 @@ const notificationSamples: Record<HostNotificationName, { params: unknown; badPa
     badParams: { sessionId: 's1', processes: 'none' },
   },
   'history/changed': { params: { state: { entries: 2 } }, badParams: { state: { entries: -1 } } },
+  'session/loopChanged': {
+    params: { sessionId: 's1', state: loopState },
+    badParams: { sessionId: 's1', state: { ...loopState, phase: 'sleeping' } },
+  },
   'session/summaryChanged': { params: { summary }, badParams: { summary: null } },
   'session/statusChanged': { params: { event: sessionStatus }, badParams: { event: {} } },
   'session/queueChanged': {

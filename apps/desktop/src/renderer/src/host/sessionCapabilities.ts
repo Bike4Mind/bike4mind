@@ -24,7 +24,7 @@ export type SessionCapabilities = {
   browser: boolean;
   /** The model picker and local model engine (`window.b4m.models`). */
   models: boolean;
-  /** Loops: `/loop`, the loop pill and its stop button. */
+  /** Loops: `/loop`, the loop pill and its stop button (`loop/command|get`), from a host that advertises `loops`. */
   loops: boolean;
   /** The queued-message list and its actions (`queue/*`), offered by a host that advertises `queue`. */
   queue: boolean;
@@ -88,7 +88,7 @@ function capabilitiesOn(hostId: string, advertised: readonly string[], agreedMin
     terminal: false,
     browser: false,
     models: false,
-    loops: false,
+    loops: hostServesMethod('loop/command', host),
     queue: hasHostCapability(advertised, 'queue'),
     attachments: hostServesMethod('attachment/uploadBegin', host),
     sessionSettings: hostServesMethod('session/configure', host),
