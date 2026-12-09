@@ -413,6 +413,7 @@ async function runProbePhase(args: {
     realtimeAlarms: probeEnv.realtimeAlarms,
     sites: probeEnv.sites,
     oidcDiscoveryUrl: probeEnv.oidcDiscoveryUrl,
+    providerKeys: null,
   };
 
   const timeoutMs = Math.min(PROBE_TIMEOUT_MS, deadline - clock().getTime());
