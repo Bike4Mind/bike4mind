@@ -82,7 +82,8 @@ describe('buildHostedMcpClaudeCodeSnippet', () => {
     const snippet = buildHostedMcpClaudeCodeSnippet(ORIGIN);
 
     expect(snippet).toContain(`claude mcp add --transport http bike4mind ${ORIGIN}/mcp --scope user`);
-    expect(snippet).toContain('--header "Authorization: Bearer $B4M_API_KEY"');
+    expect(snippet).toContain("--header 'Authorization: Bearer ${B4M_API_KEY}'");
+    expect(snippet).not.toContain('"Authorization: Bearer $B4M_API_KEY"');
     expect(snippet).not.toContain(LIVE_KEY_PREFIX);
   });
 });

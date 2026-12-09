@@ -74,12 +74,20 @@ export const buildCursorInstallLink = (origin: string): string => {
   return `cursor://anysphere.cursor-deeplink/mcp/install?${params.toString()}`;
 };
 
-// One paste that points Claude Code at the hosted MCP endpoint (/mcp, rewritten to /api/mcp). Double
-// quotes are deliberate: Claude Code stores an HTTP header as given, so the shell expands the key once
-// at add time. Keep in sync with the keyless-tool-call hint in apps/client/server/mcp/hosted/credential.ts.
+// One paste that points Claude Code at the hosted MCP endpoint (/mcp, rewritten to /api/mcp). As in the
+// stdio snippet above, single quotes keep the key out of the config: Claude Code expands ${B4M_API_KEY}
+// in the stored header each time it connects, so a rotation only needs a new env value.
+// Keep in sync with the keyless-tool-call hint in apps/client/server/mcp/hosted/credential.ts.
 export const buildHostedMcpClaudeCodeSnippet = (origin: string): string =>
   [
     `export ${API_KEY_ENV_VAR}="<paste your API key>"`,
     `claude mcp add --transport http ${MCP_SERVER_NAME} ${origin}/mcp --scope user \\`,
-    `  --header "Authorization: Bearer $${API_KEY_ENV_VAR}"`,
+    `  --header 'Authorization: Bearer \${${API_KEY_ENV_VAR}}'`,
   ].join('\n');
+
+// `claude mcp add` refuses a name already in that scope, so the rotate path (and anyone who used the
+// stdio snippet) needs this instead of a silent `claude mcp remove`, which could drop a server set up on purpose.
+export const HOSTED_MCP_CLAUDE_CODE_HINT =
+  `Claude Code reads ${API_KEY_ENV_VAR} each time it connects, so set it in your shell profile. ` +
+  `Already added ${MCP_SERVER_NAME}? After a rotation, update ${API_KEY_ENV_VAR} and restart Claude Code; ` +
+  `to replace a different ${MCP_SERVER_NAME} server, run "claude mcp remove ${MCP_SERVER_NAME} --scope user" first.`;

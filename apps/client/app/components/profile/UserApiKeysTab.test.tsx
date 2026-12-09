@@ -991,9 +991,32 @@ describe('UserApiKeysTab - MCP access level', () => {
 
       const code = snippet()!.textContent!;
       expect(code).toContain(`claude mcp add --transport http bike4mind ${window.location.origin}/mcp`);
-      expect(code).toContain('--header "Authorization: Bearer $B4M_API_KEY"');
+      expect(code).toContain("--header 'Authorization: Bearer ${B4M_API_KEY}'");
       expect(code).not.toContain('b4m_live_newkey123');
       expect(screen.getByTestId('api-key-created-snippet')).toBeInTheDocument();
+    });
+
+    it('tells a user who already added bike4mind what to do instead of re-adding', () => {
+      h.createResult = { key: 'b4m_live_newkey123', scopes: [ApiKeyScope.ME_READ], explicitScopeOnly: true };
+      openModal();
+      submit();
+
+      const hint = screen.getByTestId('api-key-created-mcp-snippet-hint').textContent!;
+      expect(hint).toContain('Already added bike4mind?');
+      expect(hint).toContain('claude mcp remove bike4mind --scope user');
+    });
+
+    it('does not carry the MCP flag from a created key into a later ordinary rotation', () => {
+      h.createResult = { key: 'b4m_live_newkey123', scopes: [ApiKeyScope.ME_READ], explicitScopeOnly: true };
+      openModal();
+      submit();
+      expect(snippet()).not.toBeNull();
+
+      fireEvent.click(screen.getByRole('button', { name: /Copied My Key/ }));
+      fireEvent.click(screen.getByRole('button', { name: 'Rotate key' }));
+
+      expect(screen.getByTestId('api-key-created-dialog')).toBeInTheDocument();
+      expect(snippet()).toBeNull();
     });
 
     it('omits it for a key that is not an MCP key', () => {

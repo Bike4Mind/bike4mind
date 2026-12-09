@@ -45,7 +45,10 @@ import {
 } from '@mui/joy';
 import CheckIcon from '@mui/icons-material/Check';
 import RefreshIcon from '@mui/icons-material/Refresh';
-import { buildHostedMcpClaudeCodeSnippet } from '@client/app/components/ProfileModal/agentConnectPrompts';
+import {
+  buildHostedMcpClaudeCodeSnippet,
+  HOSTED_MCP_CLAUDE_CODE_HINT,
+} from '@client/app/components/ProfileModal/agentConnectPrompts';
 import { cardSurfaceSx, hairlineBorderColor, tableHeaderSx } from '@client/app/components/ProfileModal/settingsStyles';
 import { ScopeEndpointList } from '@client/app/components/profile/ScopeEndpointList';
 import AddIcon from '@mui/icons-material/Add';
@@ -806,7 +809,7 @@ interface KeyCreatedModalProps {
   explicitScopeOnly: boolean;
 }
 
-function SnippetBlock({ title, code, testId }: { title: string; code: string; testId: string }) {
+function SnippetBlock({ title, code, testId, hint }: { title: string; code: string; testId: string; hint?: string }) {
   const theme = useTheme();
   const isDarkMode = theme.palette.mode === 'dark';
   return (
@@ -835,6 +838,11 @@ function SnippetBlock({ title, code, testId }: { title: string; code: string; te
         >
           {code}
         </Box>
+        {hint && (
+          <Typography level="body-xs" data-testid={`${testId}-hint`}>
+            {hint}
+          </Typography>
+        )}
       </Stack>
     </Alert>
   );
@@ -903,6 +911,7 @@ curl -H "Authorization: Bearer $B4M_API_KEY" \\
             title="Connect Claude Code:"
             code={buildHostedMcpClaudeCodeSnippet(window.location.origin)}
             testId="api-key-created-mcp-snippet"
+            hint={HOSTED_MCP_CLAUDE_CODE_HINT}
           />
         )}
 
