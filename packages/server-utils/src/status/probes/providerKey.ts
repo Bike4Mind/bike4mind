@@ -62,6 +62,7 @@ export function createProviderKeyProbe(backend: string): StatusProbe {
     intervalSec: 240,
     hysteresis: { fail: 2, recover: 2 },
     failImpact: 'partial',
+    skipMeansUnconfigured: true,
     async run(ctx) {
       if (!ctx.providerKeys) return { outcome: 'skipped', errorClass: 'not_configured' };
       const start = ctx.nowMs();
@@ -75,7 +76,8 @@ export function createProviderKeyProbe(backend: string): StatusProbe {
           outcome: 'degraded',
           latencyMs: ctx.nowMs() - start,
           errorClass,
-          errorDetail: errorClass === 'timeout' ? 'The provider did not answer in time' : 'The provider could not be reached',
+          errorDetail:
+            errorClass === 'timeout' ? 'The provider did not answer in time' : 'The provider could not be reached',
         };
       }
       if (!response) return { outcome: 'skipped', errorClass: 'not_configured' };

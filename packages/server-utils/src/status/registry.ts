@@ -142,6 +142,8 @@ export interface StatusProbe<R extends ProbeResult = ProbeResult> {
   intervalSec: number;
   hysteresis: ProbeHysteresis;
   failImpact: ProbeFailImpact;
+  /** A skip means the target is not set up, so the stored state resets to unknown instead of holding. */
+  skipMeansUnconfigured?: boolean;
   run: (ctx: ProbeContext) => Promise<R>;
 }
 

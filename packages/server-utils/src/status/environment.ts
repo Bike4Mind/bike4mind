@@ -1,6 +1,6 @@
 import { Resource } from 'sst';
 import { buildLinkHosts } from '@bike4mind/common/status';
-import { isUnconfiguredSecret, type ModelBackend } from '@bike4mind/common';
+import { bedrockClientCredentials, isUnconfiguredSecret, type ModelBackend } from '@bike4mind/common';
 import {
   adminSettingsRepository,
   IntegrationHealthCheck,
@@ -180,6 +180,7 @@ export function providerKeyTarget(fetchImpl: typeof fetch = fetch): ProviderKeyP
   return {
     async check(backend, signal) {
       if (backend === 'bedrock') {
+        if (bedrockClientCredentials() === null) return null;
         await createBedrockControlPlane().listFoundationModels(signal ?? new AbortController().signal);
         return { status: 200 };
       }

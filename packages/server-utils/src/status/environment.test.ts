@@ -369,6 +369,18 @@ describe('provider key target', () => {
     expect(providerKeys.resolve).not.toHaveBeenCalled();
   });
 
+  it('returns null for bedrock without a request on a self-host install without Bedrock credentials', async () => {
+    vi.stubEnv('B4M_SELF_HOST', 'true');
+    vi.stubEnv('BEDROCK_AWS_ACCESS_KEY_ID', '');
+    vi.stubEnv('BEDROCK_AWS_SECRET_ACCESS_KEY', '');
+    try {
+      expect(await providerKeyTarget().check('bedrock')).toBeNull();
+      expect(providerKeys.listFoundationModels).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('reaches the probes from the environment', () => {
     expect(Object.keys(createStatusEnvironment().probes().providerKeys ?? {})).toEqual(['check']);
   });

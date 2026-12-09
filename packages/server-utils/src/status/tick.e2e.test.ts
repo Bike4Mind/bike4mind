@@ -2646,7 +2646,7 @@ describe('provider key probes', () => {
   it('turns the derived provider row red for admins after two rejected key checks, leaving the public files alone', async () => {
     const catalog = { components: deriveCoreComponents(ctx), probes: deriveCoreProbes(ctx), rejected: [] };
     let status = 200;
-    const check = vi.fn(async () => ({ status }));
+    const check = vi.fn(async (): Promise<{ status: number } | null> => ({ status }));
     const env = environment({ probes: () => ({ ...probeEnvironment(), providerKeys: { check } }) });
     const tick = () => run({}, { catalog, environment: env });
 
@@ -2669,5 +2669,51 @@ describe('provider key probes', () => {
       lastErrorClass: 'key_rejected',
     });
     expect((await storedFile('summary.json'))?.components).toEqual(healthy?.components);
+
+    check.mockResolvedValue(null);
+    advance(240_000);
+    await tick();
+    expect(await StatusProbeState.findOne({ probeKey: 'provider.openai' }).lean()).toMatchObject({
+      state: 'unknown',
+      fails: 0,
+      lastErrorClass: 'not_configured',
+    });
+    expect((await storedFile('summary.json'))?.components).toEqual(healthy?.components);
+  });
+
+  it('stores a never-configured provider as unknown and not configured', async () => {
+    const catalog = { components: deriveCoreComponents(ctx), probes: deriveCoreProbes(ctx), rejected: [] };
+    const env = environment({ probes: () => ({ ...probeEnvironment(), providerKeys: { check: async () => null } }) });
+    await run({}, { catalog, environment: env });
+    expect(await StatusProbeState.findOne({ probeKey: 'provider.openai' }).lean()).toMatchObject({
+      state: 'unknown',
+      lastErrorClass: 'not_configured',
+    });
+  });
+
+  it('drops the stored error class when a later degraded result carries none', async () => {
+    let result: ProbeResult = { outcome: 'fail', errorClass: 'key_rejected' };
+    const probe: StatusProbe = {
+      key: 'custom.classless',
+      componentKey: 'provider-openai',
+      tier: 'admin',
+      intervalSec: 240,
+      hysteresis: { fail: 1, recover: 1 },
+      failImpact: 'partial',
+      run: async () => result,
+    };
+    const catalog = { components: deriveCoreComponents(ctx), probes: [probe], rejected: [] };
+    const tick = () => run({}, { catalog, environment: environment() });
+
+    await tick();
+    expect(await StatusProbeState.findOne({ probeKey: probe.key }).lean()).toMatchObject({
+      lastErrorClass: 'key_rejected',
+    });
+    result = { outcome: 'degraded', latencyMs: 5_000 };
+    advance(240_000);
+    await tick();
+    const stored = await StatusProbeState.findOne({ probeKey: probe.key }).lean();
+    expect(stored?.state).toBe('degraded');
+    expect(stored?.lastErrorClass).toBeUndefined();
   });
 });

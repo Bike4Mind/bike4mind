@@ -444,6 +444,7 @@ async function runProbePhase(args: {
         });
     const record: StoredProbeState = stepProbeState(states.get(probe.key) ?? null, result, {
       ...(isVendorProbe(probe) ? { kind: 'vendorFeed' as const } : {}),
+      ...(probe.skipMeansUnconfigured ? { skipMeansUnconfigured: true } : {}),
       probeKey: probe.key,
       componentKey: probe.componentKey,
       failImpact: probe.failImpact,
@@ -481,7 +482,14 @@ async function runProbePhase(args: {
               update: {
                 $set: fields,
                 $max: { lastRunScheduledAt },
-                ...(updatesNotice && !pageNotice ? { $unset: { pageNotice: '' } } : {}),
+                ...(lastErrorClass === undefined || (updatesNotice && !pageNotice)
+                  ? {
+                      $unset: {
+                        ...(lastErrorClass === undefined ? { lastErrorClass: '' } : {}),
+                        ...(updatesNotice && !pageNotice ? { pageNotice: '' } : {}),
+                      },
+                    }
+                  : {}),
               },
             },
           }
