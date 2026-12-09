@@ -75,6 +75,12 @@ export async function customerExists(customerId: string) {
     return true;
   }
 
+  // One Stripe account serves many stages, so only the stage that created a customer may report it
+  // as unowned. Customers from another stage, or legacy ones with no stage, are always kept.
+  if (customer.metadata.stage !== Config.STAGE) {
+    return true;
+  }
+
   // If no `type` is set, this is a legacy user customer. So we check if the customer is associated with a user.
   if (!customer.metadata.type || customer.metadata.type === CustomerType.User) {
     const user = await userRepository.findByStripeCustomerId(customerId);

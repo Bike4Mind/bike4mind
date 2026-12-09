@@ -476,9 +476,9 @@ const handler = baseApi({ auth: false }).post(async (req, res) => {
         break;
       }
 
-      // No user/org associated with this customer - delete it from Stripe to avoid an orphan
+      // Created by this stage and not linked to any user/org - delete it from Stripe to avoid an orphan
       await stripe.customers.del(customerId);
-      req.logger.info(`Deleted customer ${customerId} because it is not associated with any users or organizations`);
+      req.logger.info(`Deleted customer ${customerId} because this stage created it and it is not associated with any users or organizations`);
 
       break;
     }
