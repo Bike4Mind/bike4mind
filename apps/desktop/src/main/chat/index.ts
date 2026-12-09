@@ -7,6 +7,7 @@ import { registerProductions } from './productions/registerProductions';
 import { registerDirect } from './productions/registerDirect';
 import { ProductionsClient, ProductionsError } from './productions/ProductionsClient';
 import { readDirectPricing } from './productions/directPricing';
+import { changedProductionId, isProductionTool } from './productions/productionChanged';
 import { copyFile, readFile, stat, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 import { PERMISSION_LISTS, type PermissionRuleLists, type PermissionScope } from '@shared/permissions';
@@ -458,6 +459,15 @@ export function registerChat(
     logDownstream('session/event', event);
     if (event.type === 'tool-start') pullRequests.observeToolStart(event.sessionId, event.call);
     if (event.type === 'tool-end') pullRequests.observeToolEnd(event.sessionId, event.call);
+    if (event.type === 'tool-end' && isProductionTool(event.call.name)) {
+      void changedProductionId(event.sessionId, store)
+        .then(id => {
+          if (!id) return;
+          productions.forgetPoster(id);
+          send(IPC_CHANNELS.productionsChanged, { id });
+        })
+        .catch(error => logger.warn(`PRODUCTIONS: could not report a director change: ${String(error)}`));
+    }
     if (event.type === 'tool-end' && event.call.media?.length) {
       void studioIntegration
         .indexChatSession(event.sessionId)
@@ -682,7 +692,7 @@ export function registerChat(
     changed: event => send(IPC_CHANNELS.studioChanged, event),
   });
   registerLibrary({ ipc: ipcMain, directory: userData, sessions: store, media, auth });
-  registerProductions({ ipc: ipcMain, sessions: store, media, auth });
+  const productions = registerProductions({ ipc: ipcMain, sessions: store, media, auth });
   const directClient = () => {
     const api = auth.getSessionBoundApiClient();
     if (!api) throw new ProductionsError('signed-out', 'Sign in to direct a production.');

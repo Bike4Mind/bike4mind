@@ -909,6 +909,19 @@ function ProductionEditor({
     wasDirecting.current = directing;
     if (was && !directing) productionChanged();
   }, [directing, productionChanged]);
+  // Each director tool call re-reads the editor in place; the full reload above waits for the turn to end.
+  const [syncSignal, setSyncSignal] = useState(0);
+  const toolChanged = useCallback(() => {
+    setSyncSignal(value => value + 1);
+    void refresh();
+  }, [refresh]);
+  useEffect(
+    () =>
+      api.onChanged?.(event => {
+        if (event.id === id) toolChanged();
+      }),
+    [api, id, toolChanged]
+  );
   const planningPaused = directing || syncing;
   const direct: OnDirected | undefined = onDirected
     ? async (sessionId, prompt) => {
@@ -1003,6 +1016,7 @@ function ProductionEditor({
         api={api}
         id={detail.id}
         lockedByDirector={planningPaused}
+        syncSignal={syncSignal}
         onTimelineSaved={() => void refresh().then(saved)}
         onDirtyChange={setEditsUnsaved}
         onUnsaveableChange={setUnsaveable}
@@ -1053,7 +1067,7 @@ function ProductionEditor({
         key={directSessionId}
         sessionId={directSessionId}
         onRunningChange={setPanelRunning}
-        onProductionChanged={productionChanged}
+        onProductionChanged={toolChanged}
         onClose={() => {
           setDirectSessionId(null);
           setPanelRunning(false);

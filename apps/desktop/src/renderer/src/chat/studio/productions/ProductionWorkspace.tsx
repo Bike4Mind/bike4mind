@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type SetStateAction } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from 'react';
 import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
 import CircularProgress from '@mui/joy/CircularProgress';
@@ -134,6 +134,7 @@ type BodyProps = {
   api: ProductionsEditingApi;
   id: string;
   state: ProductionEditorState;
+  syncs: number;
   actions: ProductionActions;
   onTimelineSaved: () => void;
   onDirtyChange: (dirty: boolean) => void;
@@ -147,6 +148,7 @@ function WorkspaceBody({
   api,
   id,
   state,
+  syncs,
   actions,
   onTimelineSaved,
   onDirtyChange,
@@ -175,7 +177,7 @@ function WorkspaceBody({
     }
     return [...ids];
   }, [timeline, shots]);
-  const assets = useProductionAssets(api, assetIds);
+  const assets = useProductionAssets(api, assetIds, syncs);
   const { files, context, reportDuration } = useTimelineFiles(timeline, assets);
 
   const paused = actions.running !== null || lockedByDirector;
@@ -194,6 +196,15 @@ function WorkspaceBody({
     paused,
     onExitError,
   });
+  // A re-read copy replaces only a draft with no edits; the autosaves move their baseline in the same commit, so the
+  // merged copy is never sent back.
+  const merged = useRef(state);
+  useEffect(() => {
+    if (merged.current === state) return;
+    merged.current = state;
+    if (!shotsSave.isDirty) setShots(state.shots);
+    if (!timelineSave.isDirty) setTimelineState(state.timeline);
+  }, [state, shotsSave.isDirty, timelineSave.isDirty]);
   const dirty = timelineSave.isDirty || shotsSave.isDirty;
   useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange]);
   useEffect(() => () => onDirtyChange(false), [onDirtyChange]);
@@ -382,7 +393,7 @@ function WorkspaceBody({
 /**
  * A production's shots, preview, timeline and clip inspector. Shots and timeline are local drafts that autosave on
  * their own. While an AI action runs nothing can be edited or saved; each call re-reads the production and, when the
- * server copy changed, the drafts start over from it.
+ * server copy changed, the drafts start over from it. A new `syncSignal` (a director tool call) re-reads it in place.
  */
 export function ProductionWorkspace({
   api,
@@ -393,6 +404,7 @@ export function ProductionWorkspace({
   onCopyCreated,
   onExitError,
   lockedByDirector = false,
+  syncSignal = 0,
 }: {
   api: ProductionsEditingApi;
   id: string;
@@ -405,9 +417,17 @@ export function ProductionWorkspace({
   onExitError: (message: string) => void;
   /** The director is changing the production, so nothing here may be edited or saved. */
   lockedByDirector?: boolean;
+  syncSignal?: number;
 }) {
   const editor = useProductionEditorState(api, id);
   const actions = useProductionActions(api, id, editor.refresh);
+  const { sync } = editor;
+  const lastSignal = useRef(syncSignal);
+  useEffect(() => {
+    if (lastSignal.current === syncSignal) return;
+    lastSignal.current = syncSignal;
+    void sync();
+  }, [syncSignal, sync]);
 
   if (editor.error) {
     return (
@@ -434,6 +454,7 @@ export function ProductionWorkspace({
       api={api}
       id={id}
       state={editor.state}
+      syncs={editor.syncs}
       actions={actions}
       onTimelineSaved={onTimelineSaved}
       onDirtyChange={onDirtyChange}

@@ -13,6 +13,7 @@ import type {
   ProductionsResult,
 } from '@shared/productions';
 import { nextPollDelay, RENDER_POLL } from './renderPolling';
+import { addCaptionClip } from './timelineEdits';
 import { FIELD_AUTOSAVE_DELAY_MS } from './useFieldAutosave';
 import { StudioProductions } from './StudioProductions';
 
@@ -312,6 +313,102 @@ describe('Direct on the production page', () => {
     await flush();
     expect(api.get.mock.calls.length).toBeGreaterThan(loads);
     expect(el('production-brief-audience-input').matches(':disabled')).toBe(false);
+  });
+
+  async function mountWatching(api: ReturnType<typeof fakeApi>) {
+    let listener: ((event: { id: string }) => void) | null = null;
+    const watched = {
+      ...api,
+      onChanged: vi.fn((next: (event: { id: string }) => void) => {
+        listener = next;
+        return () => {
+          listener = null;
+        };
+      }),
+    };
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () =>
+      root?.render(
+        <CssVarsProvider>
+          <StudioProductions api={watched as unknown as FullApi} directingProductionIds={new Set([ID])} />
+        </CssVarsProvider>
+      )
+    );
+    await act(async () => el(`studio-productions-row-${ID}`).click());
+    await flush();
+    return async (id = ID) => {
+      await act(async () => listener?.({ id }));
+      await flush();
+      await flush();
+    };
+  }
+
+  it('refreshes the shots board and timeline after a director tool call, without leaving the page', async () => {
+    const NEW_TAKE = 'a'.repeat(24);
+    const api = fakeApi();
+    const toolEnded = await mountWatching(api);
+    expect(find('production-shot-s2')).toBeNull();
+    const workspace = el('production-workspace');
+    const added = addCaptionClip(defaultStudioTimeline('ad_campaign'), 'From the director');
+    api.editor.mockImplementation(async () =>
+      ok(
+        editorState({
+          shots: [
+            ...editorState().shots,
+            { id: 's2', title: 'Close up', prompt: 'A label', fileIds: [NEW_TAKE], chosenFileId: NEW_TAKE },
+          ],
+          timeline: added.timeline,
+          updatedAt: '2026-11-20T10:05:00.000Z',
+        })
+      )
+    );
+    await toolEnded('d'.repeat(24));
+    expect(find('production-shot-s2')).toBeNull();
+    await toolEnded();
+    expect(el('production-workspace')).toBe(workspace);
+    expect(el('production-shot-s2-take').querySelector('img')?.getAttribute('src')).toBe(
+      `b4m-media://productions-cache/${NEW_TAKE}.png`
+    );
+    expect(find(`production-clip-${added.clipId}`)).not.toBeNull();
+    expect(api.saveShots).not.toHaveBeenCalled();
+    expect(api.saveTimeline).not.toHaveBeenCalled();
+  });
+
+  it('loads the preview of a file that was still being saved at the previous tool call', async () => {
+    const NEW_TAKE = 'b'.repeat(24);
+    const api = fakeApi();
+    const toolEnded = await mountWatching(api);
+    let ready = false;
+    api.asset.mockImplementation(async ({ fileId }: { fileId: string }) =>
+      fileId === NEW_TAKE && !ready
+        ? { ok: false, error: { kind: 'not-ready', message: 'The file is still being saved.' } }
+        : ok({
+            id: fileId,
+            fileName: `${fileId.slice(0, 4)}.png`,
+            mimeType: 'image/png',
+            mediaKind: 'image' as const,
+            url: `b4m-media://productions-cache/${fileId}.png`,
+          })
+    );
+    api.editor.mockImplementation(async () =>
+      ok(
+        editorState({
+          shots: [
+            { id: 's1', title: 'Hero shot', prompt: 'A can on ice', fileIds: [NEW_TAKE], chosenFileId: NEW_TAKE },
+          ],
+          updatedAt: '2026-11-20T10:05:00.000Z',
+        })
+      )
+    );
+    await toolEnded();
+    expect(find('production-shot-s1-take-placeholder')).not.toBeNull();
+    ready = true;
+    await toolEnded();
+    expect(el('production-shot-s1-take').querySelector('img')?.getAttribute('src')).toBe(
+      `b4m-media://productions-cache/${NEW_TAKE}.png`
+    );
   });
 
   it('locks the brief and brand kit inputs while the director runs, so nothing typed is lost', async () => {

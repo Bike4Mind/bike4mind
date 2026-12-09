@@ -157,6 +157,11 @@ const api: DesktopApi = {
     variation: request => ipcRenderer.invoke(IPC_CHANNELS.productionsVariation, request),
     asset: ref => ipcRenderer.invoke(IPC_CHANNELS.productionsAsset, ref),
     speechScript: ref => ipcRenderer.invoke(IPC_CHANNELS.productionsSpeechScript, ref),
+    onChanged: listener => {
+      const handler = (_event: unknown, event: Parameters<typeof listener>[0]) => listener(event);
+      ipcRenderer.on(IPC_CHANNELS.productionsChanged, handler);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.productionsChanged, handler);
+    },
   },
   productionDirect: {
     state: ref => ipcRenderer.invoke(IPC_CHANNELS.productionsDirectState, ref),

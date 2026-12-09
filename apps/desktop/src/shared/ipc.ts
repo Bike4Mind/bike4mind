@@ -233,6 +233,7 @@ export const IPC_CHANNELS = {
   productionsVariation: 'productions:variation',
   productionsAsset: 'productions:asset',
   productionsSpeechScript: 'productions:speech-script',
+  productionsChanged: 'productions:changed',
   getAppInfo: 'app:get-info',
   setTheme: 'app:set-theme',
   authGetState: 'auth:get-state',

@@ -329,4 +329,10 @@ export interface ProductionsEditingApi {
   /** A Library file a clip or take uses, cached locally for preview (for the app run). */
   asset(ref: ProductionFileRef): Promise<ProductionsResult<ProductionAsset>>;
   speechScript(ref: ProductionFileRef): Promise<ProductionsResult<ProductionSpeechScript | null>>;
+  /** A director tool call changed a production outside the editor; returns the unsubscribe. */
+  onChanged?(listener: (event: ProductionChangedEvent) => void): () => void;
+}
+
+export interface ProductionChangedEvent {
+  id: string;
 }
