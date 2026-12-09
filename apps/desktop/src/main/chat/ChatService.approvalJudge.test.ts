@@ -12,6 +12,7 @@ import type { ModelCatalog } from './ModelCatalog';
 import { SessionStore } from './SessionStore';
 import type { ApprovalLogEntry } from './permissions/ApprovalLog';
 import { JUDGE_INSTRUCTION, type ApprovalJudgeSetting } from './permissions/approvalJudge';
+import type { JudgeConnection } from './permissions/judgeConnection';
 import { PermissionRuleSet, compileRule, parseRule, type CompiledRule } from './permissions/rules';
 import type { AccessStore } from './tools/AccessStore';
 import { ApprovalGate } from './tools/ApprovalGate';
@@ -155,11 +156,15 @@ describe('ChatService approval judge', () => {
             if (serverConfig instanceof Error) throw serverConfig;
             return serverConfig;
           }),
-          getAxiosInstance: () => ({ post }),
+          getAxiosInstance: () => ({ post, defaults: { baseURL: 'http://localhost:3000' } }),
         }) as unknown as AuthenticatedApiClient,
       getEnvironmentUrl: () => 'http://localhost:3000',
       emit: event => testEvents.push(event),
     });
+    // No test opens a real connection.
+    vi.spyOn((service as unknown as { judgeConnection: JudgeConnection }).judgeConnection, 'warm').mockImplementation(
+      () => undefined
+    );
   });
 
   afterEach(() => {
@@ -361,6 +366,19 @@ describe('ChatService approval judge', () => {
       );
       turns[index].write(frame('[DONE]'));
     }
+
+    it('decides the same when warming the connection fails', async () => {
+      const connection = (service as unknown as { judgeConnection: JudgeConnection }).judgeConnection;
+      const warm = vi.spyOn(connection, 'warm').mockImplementation(() => {
+        throw new Error('warm-up failed');
+      });
+      await run('auto', UNCHECKED);
+      await awaitCall('c1', 'done');
+      await vi.waitUntil(() => logged.length === 1, { timeout: 5000, interval: 5 });
+      expect(warm).toHaveBeenCalled();
+      expect(calls('c1', 'awaiting-approval')).toHaveLength(0);
+      expect(logged[0].judge).toMatchObject({ decision: 'allow' });
+    });
 
     it('runs a call the judge allows without a card, and logs the judge as the decider', async () => {
       await run('auto', UNCHECKED);
