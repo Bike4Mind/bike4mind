@@ -142,6 +142,59 @@ describe('production tools', () => {
     const { context } = harness(composition({ shots: [shot()] }));
     const prompt = await productionGenerateShotTool.approval?.({ compositionId: ID }, context);
     expect(prompt?.detail).toMatch(/spends credits/);
+    expect(prompt?.askInAuto).toBe(true);
+    const audio = await productionAddAudioTool.approval?.({ compositionId: ID }, context);
+    expect(audio?.askInAuto).toBe(true);
+  });
+
+  it('waits on a re-call without making a finished clip again', async () => {
+    const fresh = 'e'.repeat(24);
+    const { client, context, current } = harness(
+      composition({
+        shots: [
+          shot({ fileIds: [TAKE], chosenFileId: TAKE, clipFileId: CLIP }),
+          shot({ id: 'shot-2', fileIds: [TAKE], chosenFileId: TAKE, clipFileId: CLIP }),
+        ],
+      })
+    );
+    client.runAction.mockImplementation(async (_id, { action }) => {
+      if (action.kind === 'animate_shot' && action.shotId === 'shot-1') {
+        await client.updateContent(ID, {
+          shots: current().shots.map(entry => (entry.id === 'shot-1' ? { ...entry, clipFileId: fresh } : entry)),
+        });
+        return { status: 'done' as const };
+      }
+      return { status: 'pending' as const };
+    });
+    const input = { compositionId: ID, reanimate: true };
+    expect(JSON.parse(await productionGenerateShotTool.run(input, context)).pending).toBe(true);
+    const first = client.runAction.mock.calls.map(([, request]) => request);
+    client.runAction.mockClear();
+    await productionGenerateShotTool.run({ reanimate: true, compositionId: ID }, context);
+    const second = client.runAction.mock.calls.map(([, request]) => request);
+    expect(second.map(request => request.action)).toEqual([{ kind: 'animate_shot', shotId: 'shot-2' }]);
+    expect(second[0]?.runId).toBe(first[1]?.runId);
+  });
+
+  it('waits on an add_audio re-call without making a finished part again', async () => {
+    const { client, context } = harness(composition({ shots: [shot()] }));
+    client.runAction.mockImplementation(async (_id, { action }) => ({
+      status: action.kind === 'change_music' ? ('done' as const) : ('pending' as const),
+    }));
+    const input = {
+      compositionId: ID,
+      voiceover: false,
+      music: { prompt: 'synth' },
+      soundEffects: [{ shotId: 'shot-1', prompt: 'whoosh' }],
+      replace: ['music', 'soundEffects'],
+    };
+    await productionAddAudioTool.run(input, context);
+    const first = client.runAction.mock.calls.map(([, request]) => request);
+    client.runAction.mockClear();
+    await productionAddAudioTool.run(input, context);
+    const second = client.runAction.mock.calls.map(([, request]) => request);
+    expect(second.map(request => request.action.kind)).toEqual(['add_sound_effects']);
+    expect(second[0]?.runId).toBe(first.find(request => request.action.kind === 'add_sound_effects')?.runId);
   });
 
   it('asks for voiceover and music through the actions route', async () => {

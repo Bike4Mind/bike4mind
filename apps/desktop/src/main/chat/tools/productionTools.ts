@@ -430,6 +430,51 @@ export function actionRunId(sessionId: string, compositionId: string, action: Pr
 
 type ActionOutcome = { status: 'done' | 'pending' | 'failed'; message?: string };
 
+type StepRun = { runId: string; done: boolean };
+
+// A finished job changes the files a fresh run id is built from, so a "keep waiting" re-call must reuse the
+// run ids its earlier call started and skip what finished, or a retake/reanimate/replace pays twice.
+const MAX_REMEMBERED_CALLS = 200;
+const rememberedCalls = new Map<string, Map<string, StepRun>>();
+
+const canonical = (value: unknown): string =>
+  JSON.stringify(value, (_key, entry: unknown) =>
+    entry && typeof entry === 'object' && !Array.isArray(entry)
+      ? Object.fromEntries(Object.entries(entry).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+      : entry
+  );
+
+function callMemo(tool: string, sessionId: string, compositionId: string, input: Record<string, unknown>) {
+  const key = [tool, sessionId, compositionId, canonical(input)].join('\0');
+  const steps = rememberedCalls.get(key) ?? new Map<string, StepRun>();
+  rememberedCalls.delete(key);
+  rememberedCalls.set(key, steps);
+  while (rememberedCalls.size > MAX_REMEMBERED_CALLS) {
+    const oldest = rememberedCalls.keys().next().value;
+    if (oldest === undefined) break;
+    rememberedCalls.delete(oldest);
+  }
+  return { steps, forget: () => rememberedCalls.delete(key) };
+}
+
+async function runStep(
+  production: ProductionToolContext,
+  steps: Map<string, StepRun>,
+  step: string,
+  action: ProductionAction,
+  freshRunId: () => string,
+  signal: AbortSignal,
+  deadline: number
+): Promise<ActionOutcome> {
+  const prior = steps.get(step);
+  if (prior?.done) return { status: 'done' };
+  const runId = prior?.runId ?? freshRunId();
+  const outcome = await runToDone(production, action, runId, signal, deadline);
+  if (outcome.status === 'failed') steps.delete(step);
+  else steps.set(step, { runId, done: outcome.status === 'done' });
+  return outcome;
+}
+
 async function runToDone(
   production: ProductionToolContext,
   action: ProductionAction,
@@ -501,7 +546,8 @@ export const productionGenerateShotTool: ToolDefinition = {
       'Make the takes and clips for the shots of a Studio production. For each shot without a chosen take it ' +
       'makes image takes from the shot prompt with the product and characters as references, picks the first ' +
       'finished take, then animates it into a video clip. Waits for the jobs; if some are still running when it ' +
-      'returns, call it again with the same arguments to keep waiting (nothing is started twice). Then call ' +
+      'returns, call it again with the same arguments to keep waiting (nothing is started twice, and what ' +
+      'already finished is not made again). Then call ' +
       'production_add_audio.',
     parameters: {
       type: 'object',
@@ -539,6 +585,7 @@ export const productionGenerateShotTool: ToolDefinition = {
         `Make takes for ${takes} shot(s)${clips > 0 ? ` and animate up to ${clips} clip(s)` : ''} for this production.\n` +
         'This spends credits on your Bike4Mind account.',
       key: `production_generate_shot:${production.compositionId}:${JSON.stringify(input)}`,
+      askInAuto: true,
     } satisfies ApprovalPrompt;
   },
 
@@ -549,6 +596,7 @@ export const productionGenerateShotTool: ToolDefinition = {
       const plan = await planShots(input, production);
       const deadline = Date.now() + (production.waitMs ?? DEFAULT_WAIT_MS);
       const sessionId = context.sessionId ?? '';
+      const memo = callMemo('production_generate_shot', sessionId, compositionId, input);
       const reports = new Map<string, { pending?: string[]; problem?: string }>();
       const note = (id: string, patch: { pending?: string; problem?: string }) => {
         const entry = reports.get(id) ?? {};
@@ -559,7 +607,7 @@ export const productionGenerateShotTool: ToolDefinition = {
         });
       };
 
-      if (plan.chosen.length > 0) {
+      if (plan.chosen.length > 0 && !memo.steps.get('choose')?.done) {
         const shots = plan.composition.shots.map(shot => {
           const pick = plan.chosen.find(entry => entry.shotId === shot.id);
           if (!pick) return shot;
@@ -570,6 +618,7 @@ export const productionGenerateShotTool: ToolDefinition = {
           return { ...rest, chosenFileId: pick.fileId };
         });
         await client.updateContent(compositionId, { shots }, 'Choosing the takes');
+        memo.steps.set('choose', { runId: '', done: true });
       }
 
       for (const shot of plan.selected) {
@@ -578,15 +627,18 @@ export const productionGenerateShotTool: ToolDefinition = {
         if (!needsTakes(shot, plan)) continue;
         context.report?.progress(`Making takes for ${shot.id}...`);
         const action: ProductionAction = { kind: 'regenerate_shot', shotId: shot.id };
-        const outcome = await runToDone(
+        const outcome = await runStep(
           production,
+          memo.steps,
+          `takes:${shot.id}`,
           action,
-          actionRunId(
-            sessionId,
-            compositionId,
-            action,
-            `${shot.prompt ?? ''}:${shot.chosenFileId ?? ''}:${shot.fileIds.join(',')}`
-          ),
+          () =>
+            actionRunId(
+              sessionId,
+              compositionId,
+              action,
+              `${shot.prompt ?? ''}:${shot.chosenFileId ?? ''}:${shot.fileIds.join(',')}`
+            ),
           context.signal,
           deadline
         );
@@ -611,10 +663,12 @@ export const productionGenerateShotTool: ToolDefinition = {
         for (const shot of toAnimate) {
           context.report?.progress(`Animating ${shot.id}...`);
           const action: ProductionAction = { kind: 'animate_shot', shotId: shot.id };
-          const outcome = await runToDone(
+          const outcome = await runStep(
             production,
+            memo.steps,
+            `clip:${shot.id}`,
             action,
-            actionRunId(sessionId, compositionId, action, `${shot.chosenFileId ?? ''}:${shot.clipFileId ?? ''}`),
+            () => actionRunId(sessionId, compositionId, action, `${shot.chosenFileId ?? ''}:${shot.clipFileId ?? ''}`),
             context.signal,
             deadline
           );
@@ -635,6 +689,7 @@ export const productionGenerateShotTool: ToolDefinition = {
           ...reports.get(shot.id),
         }));
       const stillRunning = summary.some(shot => (shot.pending?.length ?? 0) > 0);
+      if (!stillRunning) memo.forget();
       return JSON.stringify({
         shots: summary,
         ...(videoNote ? { note: videoNote } : {}),
@@ -745,6 +800,7 @@ export const productionAddAudioTool: ToolDefinition = {
         `Make ${plan.parts.map(({ part }) => part).join(', ') || 'no new audio'} for this production.\n` +
         'This spends credits on your Bike4Mind account.',
       key: `production_add_audio:${production.compositionId}:${JSON.stringify(input)}`,
+      askInAuto: true,
     } satisfies ApprovalPrompt;
   },
 
@@ -753,6 +809,7 @@ export const productionAddAudioTool: ToolDefinition = {
       const production = requireProduction(input, context);
       const plan = await planAudio(input, production);
       const deadline = Date.now() + (production.waitMs ?? DEFAULT_WAIT_MS);
+      const memo = callMemo('production_add_audio', context.sessionId ?? '', production.compositionId, input);
       const added: Partial<Record<AudioPart, boolean>> = {};
       const notes = [...plan.notes];
       let pending = false;
@@ -763,10 +820,12 @@ export const productionAddAudioTool: ToolDefinition = {
         const laid = directorClips(plan.composition.timeline, AUDIO_TRACK[part])
           .map(clip => ('fileId' in clip ? clip.fileId : clip.id))
           .join(',');
-        const outcome = await runToDone(
+        const outcome = await runStep(
           production,
+          memo.steps,
+          `audio:${part}`,
           action,
-          actionRunId(context.sessionId ?? '', production.compositionId, action, `${lines}:${laid}`),
+          () => actionRunId(context.sessionId ?? '', production.compositionId, action, `${lines}:${laid}`),
           context.signal,
           deadline
         );
@@ -777,6 +836,7 @@ export const productionAddAudioTool: ToolDefinition = {
           if (outcome.message) notes.push(outcome.message);
         }
       }
+      if (!pending) memo.forget();
       return JSON.stringify({
         added,
         ...(notes.length > 0 ? { notes } : {}),
