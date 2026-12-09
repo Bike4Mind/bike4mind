@@ -506,6 +506,21 @@ describe('POST /api/files/generate-presigned-urls-batch - data-lake tags', () =>
     expect(h.createFabFile).toHaveBeenCalled();
   });
 
+  it('refuses a prefix-arm join into a lake the uploader created but no longer manages', async () => {
+    const { dataLakeAccessGrantRepository } = await import('@bike4mind/database');
+    vi.mocked(dataLakeAccessGrantRepository.listActiveByLakes).mockResolvedValueOnce([
+      { dataLakeId: LAKE.id, principalType: 'user', principalId: 'new-owner', role: 'owner' },
+    ] as never);
+    h.lakeFind.mockResolvedValue([LAKE]);
+    const { res } = makeRes();
+    await expect(
+      run({ files: [file(), file({ tags: [{ name: 'acme:legal', strength: 1 }] })] }, res, {
+        apiKeyInfo: { scopes: ['datalake:write'] },
+      })
+    ).rejects.toThrow('via tag "acme:legal"');
+    expect(h.createFabFile).not.toHaveBeenCalled();
+  });
+
   it('leaves a file that already carries a lake content tag alone', async () => {
     const { res } = makeRes();
     await run(

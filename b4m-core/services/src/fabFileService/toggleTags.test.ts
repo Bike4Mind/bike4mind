@@ -1,6 +1,7 @@
 import { beforeEach, describe, it, expect, vi } from 'vitest';
 import {
   ConflictError,
+  DATA_LAKES,
   SettingScopeLevel,
   type IDataLakeDocument,
   type IScopedSetting,
@@ -723,25 +724,79 @@ describe('toggleTags - prefix-arm-only membership (no meta-tag on the file)', ()
     expect(assertWriteScope).not.toHaveBeenCalled();
   });
 
-  // MEMBERSHIP needs no gate (the read-side predicate grants it purely on the tag), but the
-  // stats recompute's activation side effect also flips a draft lake to active - a one-way
-  // publication change a mere file-share recipient must not be able to force onto a lake they do
-  // not manage. Stats still get corrected (so they don't drift forever), just never the
-  // activation.
-  it('corrects stats but never activates on a prefix-arm join by an actor who cannot manage the lake', async () => {
-    const adapters = makeAdapters([{ id: 'f1', userId: 'owner', tags: [] }], lake({ status: 'draft' }));
-    adapters.db.dataLakes.find = vi.fn().mockResolvedValue([lake({ createdByUserId: 'owner', status: 'draft' })]);
+  // A prefix-arm join is membership, so an actor who cannot manage the lake is refused before any write.
+  it('refuses a prefix-arm join by an actor who cannot manage the lake', async () => {
+    const adapters = makeAdapters([{ id: 'f1', userId: 'owner', tags: [] }]);
+    adapters.db.dataLakes.find = vi.fn().mockResolvedValue([lake({ createdByUserId: 'owner' })]);
     adapters.db.users.findById = vi.fn().mockResolvedValue({ id: 'editor', isAdmin: false });
 
-    const runAs = (userId: string, params: unknown) => toggleTags(userId, params, adapters as any);
-    await runAs('editor', { ids: ['f1'], tags: ['lk:invoices'] });
+    await expect(toggleTags('editor', { ids: ['f1'], tags: ['lk:invoices'] }, adapters as never)).rejects.toThrow(
+      'You do not have permission to add files to this data lake via tag "lk:invoices"'
+    );
+    expect(adapters.db.fabFiles.pushTagsByFabFileId).not.toHaveBeenCalled();
+    expect(adapters.db.dataLakes.setStats).not.toHaveBeenCalled();
+  });
 
-    expect(adapters.db.dataLakes.setStats).toHaveBeenCalledWith('lake1', {
-      fileCount: 3,
-      totalSizeBytes: 99,
-      totalChunkedChars: 0,
-    });
-    expect(adapters.db.dataLakes.activateIfDraft).not.toHaveBeenCalled();
+  it('refuses a prefix-arm join into a read-only lake even for a manager', async () => {
+    const adapters = makeAdapters([{ id: 'f1', userId: 'owner', tags: [] }]);
+    adapters.db.dataLakes.find = vi.fn().mockResolvedValue([lake({ id: DATA_LAKES[0].id, createdByUserId: 'owner' })]);
+
+    await expect(toggleTags('owner', { ids: ['f1'], tags: ['lk:invoices'] }, adapters as never)).rejects.toThrow(
+      'read-only'
+    );
+    expect(adapters.db.fabFiles.pushTagsByFabFileId).not.toHaveBeenCalled();
+  });
+
+  it('refuses a prefix-arm join by the creator once ownership has moved to someone else', async () => {
+    const adapters = makeAdapters([{ id: 'f1', userId: 'owner', tags: [] }]);
+    adapters.db.dataLakes.find = vi.fn().mockResolvedValue([lake({ createdByUserId: 'owner' })]);
+    (adapters.db as Record<string, unknown>).dataLakeAccessGrants = {
+      listActiveByLakes: vi
+        .fn()
+        .mockResolvedValue([{ dataLakeId: 'lake1', principalType: 'user', principalId: 'new-owner', role: 'owner' }]),
+    };
+
+    await expect(toggleTags('owner', { ids: ['f1'], tags: ['lk:invoices'] }, adapters as never)).rejects.toThrow(
+      'You do not have permission to add files to this data lake'
+    );
+  });
+
+  it("refuses a curator's prefix-arm join of the lake owner's file", async () => {
+    const adapters = makeAdapters([{ id: 'f1', userId: 'owner', tags: [] }]);
+    adapters.db.dataLakes.find = vi.fn().mockResolvedValue([lake({ createdByUserId: 'owner' })]);
+    adapters.db.users.findById = vi.fn().mockResolvedValue({ id: 'curator', isAdmin: false });
+    (adapters.db as Record<string, unknown>).dataLakeAccessGrants = {
+      listActiveByLakes: vi
+        .fn()
+        .mockResolvedValue([{ dataLakeId: 'lake1', principalType: 'user', principalId: 'curator', role: 'curator' }]),
+    };
+
+    await expect(toggleTags('curator', { ids: ['f1'], tags: ['lk:invoices'] }, adapters as never)).rejects.toThrow(
+      'You do not have permission to add files to this data lake'
+    );
+    expect(adapters.db.fabFiles.pushTagsByFabFileId).not.toHaveBeenCalled();
+  });
+
+  it('rejects the whole bulk call, writing no file, when only one file is refused a prefix-arm join', async () => {
+    const adapters = makeAdapters([
+      { id: 'f1', userId: 'owner', tags: [] },
+      { id: 'f2', userId: 'other', tags: [] },
+    ]);
+    adapters.db.dataLakes.find = vi
+      .fn()
+      .mockResolvedValue([
+        lake({ createdByUserId: 'owner' }),
+        lake({ id: 'lake2', datalakeTag: 'datalake:lake2', createdByUserId: 'other' }),
+      ]);
+
+    await expect(toggleTags('owner', { ids: ['f1', 'f2'], tags: ['lk:invoices'] }, adapters as never)).rejects.toThrow(
+      'You do not have permission to add files to this data lake via tag "lk:invoices"'
+    );
+    expect(adapters.db.fabFiles.pushTagsByFabFileId).not.toHaveBeenCalled();
+    expect(adapters.db.fabFiles.pullTagsByFabFileId).not.toHaveBeenCalled();
+    expect(adapters.db.dataLakes.setStats).not.toHaveBeenCalled();
+    expect(adapters.store.get('f1')?.tags).toEqual([]);
+    expect(adapters.store.get('f2')?.tags).toEqual([]);
   });
 
   it('recomputes a shared lake once for a batch where every file leaves it', async () => {
