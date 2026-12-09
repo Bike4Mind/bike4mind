@@ -1,5 +1,12 @@
 package com.bike4mind.app.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -130,6 +137,27 @@ fun ChatScreen(
         if (rows > 0) list.animateScrollToItem(rows - 1)
     }
 
+    // Counts openings, so each gets a fresh conversation (VoiceConversationRoute's view model key).
+    var voiceOpenings by rememberSaveable { mutableIntStateOf(0) }
+    var voiceOpen by rememberSaveable { mutableStateOf(false) }
+    val context = LocalContext.current
+    val voicePermissionDenied = stringResource(R.string.voice_failed_permission)
+    val voiceMicrophone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            voiceOpenings += 1
+            voiceOpen = true
+        } else {
+            problem = voicePermissionDenied
+        }
+    }
+    if (voiceOpen) {
+        VoiceConversationRoute(graph, sessionId = state.sessionId, key = "voice-$voiceOpenings") { startedSessionId ->
+            voiceOpen = false
+            model.controller.reload(startedSessionId)
+        }
+        return
+    }
+
     DictationDialog(
         state = dictation,
         onDone = { model.dictation.finish { text -> draft = caretAtEnd(if (draft.text.isBlank()) text else "${draft.text} $text") } },
@@ -143,6 +171,25 @@ fun ChatScreen(
                 title = { TopBarTitle(stringResource(if (sessionId == null && state.sessionId == null) R.string.chat_title_new else R.string.chat_title)) },
                 navigationIcon = {
                     if (showBack) TopBarBackButton(onClick = onBack, modifier = Modifier.testTag("chat-back-btn"))
+                },
+                actions = {
+                    TopBarIconButton(
+                        R.drawable.ic_graphic_eq,
+                        stringResource(R.string.voice_open),
+                        onClick = {
+                            problem = null
+                            val allowed = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                                PackageManager.PERMISSION_GRANTED
+                            if (allowed) {
+                                voiceOpenings += 1
+                                voiceOpen = true
+                            } else {
+                                voiceMicrophone.launch(Manifest.permission.RECORD_AUDIO)
+                            }
+                        },
+                        modifier = Modifier.testTag("chat-voice-btn"),
+                        enabled = !state.sending,
+                    )
                 },
             )
         },

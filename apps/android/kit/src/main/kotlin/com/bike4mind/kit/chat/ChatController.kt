@@ -127,6 +127,17 @@ class ChatController(
         socket = null
     }
 
+    /**
+     * Reloads the transcript after turns were sent elsewhere (the voice screen). [startedSessionId] is the session
+     * such a turn created when this chat had none yet; a chat that already has one keeps it.
+     */
+    fun reload(startedSessionId: String? = null) {
+        if (mutableState.value.sessionId == null && startedSessionId != null) {
+            mutableState.update { it.copy(sessionId = startedSessionId) }
+        }
+        mutableState.value.sessionId?.let { scope.launch { loadTranscript(it) } }
+    }
+
     /** An agent run needs an existing session (`session_id` is required), as on iOS. */
     fun canStartAgentRun(state: ChatState): Boolean = agentRuns != null && state.sessionId != null
 

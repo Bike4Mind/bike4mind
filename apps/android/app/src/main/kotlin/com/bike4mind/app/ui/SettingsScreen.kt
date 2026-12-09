@@ -1,5 +1,10 @@
 package com.bike4mind.app.ui
 
+import com.bike4mind.kit.voice.VoiceCatalog
+import androidx.compose.runtime.saveable.rememberSaveable
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -67,6 +72,13 @@ class SettingsViewModel(graph: AppGraph) : ViewModel() {
     val controller = graph.settings(viewModelScope).also { it.load() }
     val credits = graph.credits(viewModelScope).also { it.load() }
     val busyBlocks = graph.busyBlockBrief(viewModelScope).also { it.load() }
+    val voiceCatalog = graph.voiceCatalog
+    val voices = graph.voicePicker().also { picker -> viewModelScope.launch { picker.load() } }
+
+    override fun onCleared() {
+        // viewModelScope is already cancelled, and a sample may still be playing.
+        CoroutineScope(Dispatchers.Main.immediate).launch(NonCancellable) { voices.stopSample() }
+    }
 }
 
 /** The profile header, a switch per push category, sign out and the way to account deletion. Twin of apps/ios SettingsView. */
@@ -92,6 +104,30 @@ fun SettingsScreen(graph: AppGraph, onBack: () -> Unit, onDeleteAccount: () -> U
             graph.busyBlockPermissions.markRequested()
             calendarPermission.launch(Manifest.permission.READ_CALENDAR)
         }
+    }
+
+    // Collected so the voice row appears once the catalog says premium voices are on.
+    val voiceCatalogState by model.voiceCatalog.state.collectAsStateWithLifecycle()
+    val voiceSelection by model.voiceCatalog.selection.collectAsStateWithLifecycle()
+    val playingSampleId by model.voices.playingSampleId.collectAsStateWithLifecycle()
+    var pickingVoice by rememberSaveable { mutableStateOf(false) }
+    if (pickingVoice) {
+        val catalog = voiceCatalogState
+        VoicePickerDialog(
+            state = VoicePickerUiState(
+                voices = (catalog as? VoiceCatalog.State.Loaded)?.voices.orEmpty(),
+                selectedId = voiceSelection?.id,
+                playingSampleId = playingSampleId,
+                loading = catalog == VoiceCatalog.State.Idle || catalog == VoiceCatalog.State.Loading,
+                empty = catalog is VoiceCatalog.State.Failed || (catalog is VoiceCatalog.State.Loaded && catalog.voices.isEmpty()),
+            ),
+            onSelect = { voice -> scope.launch { model.voices.select(voice) } },
+            onToggleSample = { voice -> scope.launch { model.voices.toggleSample(voice) } },
+            onDismiss = {
+                pickingVoice = false
+                scope.launch { model.voices.stopSample() }
+            },
+        )
     }
 
     Scaffold(
@@ -185,6 +221,17 @@ fun SettingsScreen(graph: AppGraph, onBack: () -> Unit, onDeleteAccount: () -> U
                         )
                     },
                 )
+            }
+
+            if (model.voiceCatalog.offersVoices) {
+                item(key = "voice") {
+                    SettingsActionRow(
+                        headline = { Text(stringResource(R.string.voice_picker_title)) },
+                        supporting = { Text(voiceSelection?.name ?: stringResource(R.string.voice_picker_device)) },
+                        actionLabel = stringResource(R.string.voice_picker_change),
+                        tag = "settings-voice-btn",
+                    ) { pickingVoice = true }
+                }
             }
 
             item { SectionHeader(stringResource(R.string.settings_account)) }

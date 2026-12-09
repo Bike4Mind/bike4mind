@@ -1,5 +1,17 @@
 package com.bike4mind.app
 
+import com.bike4mind.app.voice.AndroidSpeechListener
+import com.bike4mind.app.voice.AudioFocusSession
+import com.bike4mind.app.voice.DeviceSpeechSpeaker
+import com.bike4mind.app.voice.MediaClipPlayer
+import com.bike4mind.app.voice.PreferencesVoiceSelectionStore
+import com.bike4mind.kit.voice.ServerSpeechSpeaker
+import com.bike4mind.kit.voice.VoiceAccount
+import com.bike4mind.kit.voice.VoiceCatalog
+import com.bike4mind.kit.voice.VoiceConversation
+import com.bike4mind.kit.voice.VoicePhrases
+import com.bike4mind.kit.voice.VoicePicker
+import com.bike4mind.kit.voice.VoiceWire
 import android.content.Context
 import android.os.Build
 import android.util.Log
@@ -202,6 +214,42 @@ class AppGraph(context: Context, val environment: ServerEnvironment) {
 
     fun composerAttachments(scope: CoroutineScope) = ComposerAttachments(captureWire, scope)
 
+    private val voiceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val voiceWire = VoiceWire(environment, http)
+
+    /** The premium voice catalog and this device's pick, shared by the voice screen and Settings. */
+    val voiceCatalog = VoiceCatalog(voiceWire, PreferencesVoiceSelectionStore(appContext), voiceScope, {
+        session.accessToken()?.let(AccountProfile::userId)?.let { VoiceAccount.of(it, environment.baseUrl) }
+    })
+
+    fun voicePicker() = VoicePicker(voiceCatalog, MediaClipPlayer(appContext.cacheDir))
+
+    /**
+     * A hands-free conversation in [sessionId] (null starts a new chat). Replies use the picked premium voice when
+     * it answers in time, else [device]; every call must come from the main thread.
+     */
+    suspend fun voiceConversation(
+        sessionId: String?,
+        device: DeviceSpeechSpeaker,
+        phrases: VoicePhrases,
+        scope: CoroutineScope,
+        onSessionStarted: (String) -> Unit,
+    ): VoiceConversation {
+        val speaker = voiceCatalog.premiumVoice()?.let { voiceId ->
+            ServerSpeechSpeaker(voiceWire, voiceId, device, MediaClipPlayer(appContext.cacheDir), scope)
+        } ?: device
+        return VoiceConversation(
+            sessionId = sessionId,
+            backend = chatBackend,
+            listener = AndroidSpeechListener(appContext),
+            speaker = speaker,
+            audioSession = AudioFocusSession(appContext),
+            phrases = phrases,
+            scope = scope,
+            onSessionStarted = onSessionStarted,
+        )
+    }
+
     fun dictation(scope: CoroutineScope) =
         VoiceDictation(MediaAudioRecorder(appContext), transcription, scope) { message, failure -> Log.w("B4MCapture", message, failure) }
 
@@ -262,6 +310,7 @@ class AppGraph(context: Context, val environment: ServerEnvironment) {
         capture.discardAll()
         mediaFirstPages.invalidate()
         studioModels.invalidate()
+        voiceCatalog.reset()
         generationReset.await()
         mediaImages.clear()
         withContext(Dispatchers.IO) { mediaExports.deleteRecursively() }
@@ -367,6 +416,7 @@ class AppGraph(context: Context, val environment: ServerEnvironment) {
         agentRunMonitor.stopAll()
         agentRunScope.cancel()
         studioScope.cancel()
+        voiceScope.cancel()
         authHttp.close()
         http.close()
         storageHttp.close()

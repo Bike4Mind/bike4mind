@@ -94,6 +94,25 @@ class ChatControllerTest {
     }
 
     @Test
+    fun reloadingAdoptsTheSessionAVoiceTurnStartedOnlyForANewChat() = runTest {
+        val backend = FakeBackend()
+        backend.transcript = listOf(quest(QuestStatus.DONE, "Spoken reply", session = "s-voice"))
+        val chat = controller(backend)
+        runCurrent()
+        assertEquals(0, backend.transcriptLoads)
+
+        chat.reload(startedSessionId = "s-voice")
+        runCurrent()
+        assertEquals("s-voice", chat.state.value.sessionId)
+        assertEquals("Spoken reply", chat.state.value.turns.single().reply)
+
+        chat.reload(startedSessionId = "s-other")
+        runCurrent()
+        assertEquals("s-voice", chat.state.value.sessionId)
+        assertEquals(2, backend.transcriptLoads)
+    }
+
+    @Test
     fun framesForOtherSessionsAreIgnored() = runTest {
         val backend = FakeBackend()
         val chat = controller(backend, sessionId = "s1")

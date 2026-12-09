@@ -485,6 +485,46 @@
     <string name="dictation_failed_offline">No connection. Try again when you\'re online.</string>
     <string name="dictation_failed_other">Dictation failed. Try a shorter note.</string>
 
+    <!-- Voice conversation (kit VoiceConversation, apps/ios Features/Voice) -->
+    <string name="voice_open">Talk hands-free</string>
+    <string name="voice_title">Voice</string>
+    <string name="voice_end">End</string>
+    <string name="voice_mute">Mute</string>
+    <string name="voice_unmute">Unmute</string>
+    <string name="voice_stop_reply">Stop reply</string>
+    <string name="voice_resume">Resume</string>
+    <string name="voice_try_again">Try again</string>
+    <string name="voice_you">You</string>
+    <string name="voice_assistant">Bike4Mind</string>
+    <string name="voice_interrupted">(interrupted)</string>
+    <string name="voice_phase_idle">Starting\u2026</string>
+    <string name="voice_phase_listening">Listening</string>
+    <string name="voice_phase_muted">Muted</string>
+    <string name="voice_phase_sending">Sending</string>
+    <string name="voice_phase_streaming">Thinking</string>
+    <string name="voice_phase_speaking">Speaking</string>
+    <string name="voice_paused_interrupted">Paused while another app uses audio</string>
+    <string name="voice_paused_output_lost">Paused: your headphones disconnected</string>
+    <string name="voice_failed_permission">Bike4Mind needs microphone access to talk. Allow it in Settings.</string>
+    <string name="voice_failed_recognizer">Speech recognition isn\'t available right now.</string>
+    <string name="voice_failed_audio">Audio could not start. Another app may be using it.</string>
+    <string name="voice_failed_signed_out">Sign in again to keep talking.</string>
+    <string name="voice_notice_send_failed">I couldn\'t send that. Please try again.</string>
+    <string name="voice_notice_needs_approval">That needs your approval on screen.</string>
+    <string name="voice_notice_too_slow">That took too long. Please try again.</string>
+    <string name="voice_notice_out_of_credits">You\'re out of credits.</string>
+    <string name="voice_notice_spend_cap">You\'ve reached your spending limit.</string>
+    <string name="voice_notice_something_wrong">Something went wrong with that one.</string>
+    <!-- Voice picker in Settings (kit VoicePicker) -->
+    <string name="voice_picker_title">Reply voice</string>
+    <string name="voice_picker_device">On-device voice</string>
+    <string name="voice_picker_device_detail">Free, works offline</string>
+    <string name="voice_picker_loading">Loading voices\u2026</string>
+    <string name="voice_picker_empty">Voices couldn\'t be loaded. On-device speech is used meanwhile.</string>
+    <string name="voice_picker_play_sample">Play sample of %1$s</string>
+    <string name="voice_picker_stop_sample">Stop sample of %1$s</string>
+    <string name="voice_picker_done">Done</string>
+    <string name="voice_picker_change">Change</string>
     <!-- Share to Bike4Mind -->
     <string name="share_target_label">Bike4Mind</string>
     <string name="share_title">Share to Bike4Mind</string>
