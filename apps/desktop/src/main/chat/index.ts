@@ -6,6 +6,7 @@ import { registerLibrary } from './library/registerLibrary';
 import { registerProductions } from './productions/registerProductions';
 import { registerDirect } from './productions/registerDirect';
 import { ProductionsClient, ProductionsError } from './productions/ProductionsClient';
+import { readDirectPricing } from './productions/directPricing';
 import { copyFile, readFile, stat, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 import { PERMISSION_LISTS, type PermissionRuleLists, type PermissionScope } from '@shared/permissions';
@@ -682,14 +683,26 @@ export function registerChat(
   });
   registerLibrary({ ipc: ipcMain, directory: userData, sessions: store, media, auth });
   registerProductions({ ipc: ipcMain, sessions: store, media, auth });
+  const directClient = () => {
+    const api = auth.getSessionBoundApiClient();
+    if (!api) throw new ProductionsError('signed-out', 'Sign in to direct a production.');
+    return new ProductionsClient(api);
+  };
   registerDirect(ipcMain, {
-    getProduction: id => {
-      const api = auth.getSessionBoundApiClient();
-      if (!api) return Promise.reject(new ProductionsError('signed-out', 'Sign in to direct a production.'));
-      return new ProductionsClient(api).get(id);
-    },
+    getProduction: async id => directClient().get(id),
     listSessions: () => store.list(),
     createDirectedSession: (productionId, title) => service.createDirectedSession(productionId, title),
+    saveSteps: async (id, directorSteps) =>
+      directClient().updateContent(id, { directorSteps }, 'Saving the Direct steps'),
+    pricing: () =>
+      readDirectPricing({
+        imageModels: () => models.listImageModels(),
+        videoModels: () => models.listVideoModels(),
+        musicModels: async () => {
+          const api = auth.getApiClient();
+          return api ? new MediaApiClient(api).listMusicModels() : [];
+        },
+      }),
   });
   service.studioDisposed = studioIntegration.dispose;
   service.studioWithSessionDeletion = studioIntegration.withSessionDeletion;

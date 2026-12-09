@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import Alert from '@mui/joy/Alert';
 import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
@@ -45,6 +45,7 @@ import {
 } from './useProductions';
 import { useRenderJobs } from './useRenderJobs';
 import { DirectButton, type OnDirected } from './DirectButton';
+import { DirectPanel } from './DirectPanel';
 import { BrandKitPanel } from './BrandKitPanel';
 import { BriefPanel } from './BriefPanel';
 import { initialShortFilmBrief, ShortFilmBriefFields, shortFilmCreateFields } from './ShortFilmBriefFields';
@@ -946,15 +947,32 @@ function ProductionEditor({
   onBack,
   onSaved,
   onDirected,
+  onOpenInChat,
 }: {
   api: ProductionsApi;
   id: string;
   onBack: () => void;
   onSaved: (summary: ProductionSummary) => void;
   onDirected?: OnDirected;
+  onOpenInChat?: (sessionId: string) => void;
 }) {
   const production = useProduction(api, id);
   const { detail } = production;
+  const [directSessionId, setDirectSessionId] = useState<string | null>(null);
+  const [directing, setDirecting] = useState(false);
+  // Bumped when the director changes the production, so the planning drafts start again from what it saved.
+  const [revision, setRevision] = useState(0);
+  const reload = production.reload;
+  const productionChanged = useCallback(() => {
+    reload();
+    setRevision(value => value + 1);
+  }, [reload]);
+  const direct: OnDirected | undefined = onDirected
+    ? async (sessionId, prompt) => {
+        setDirectSessionId(sessionId);
+        await onDirected(sessionId, prompt);
+      }
+    : undefined;
 
   const saved = (next: ProductionDetail | null) => {
     if (next) onSaved(toSummary(next));
@@ -1004,8 +1022,8 @@ function ProductionEditor({
           {production.saving ? 'Saving...' : production.saveError ? 'Not saved' : 'Saved'}
         </Typography>
       )}
-      {detail && onDirected && (
-        <DirectButton productionId={detail.id} disabled={production.saving} onDirected={onDirected} />
+      {detail && direct && (
+        <DirectButton productionId={detail.id} disabled={production.saving || directing} onDirected={direct} />
       )}
     </Stack>
   );
@@ -1028,9 +1046,14 @@ function ProductionEditor({
       </Stack>
     );
   }
-  return (
-    <Stack spacing={2} sx={{ maxWidth: 960, mx: 'auto' }} data-testid="studio-production-editor">
+  const editor = (
+    <Stack spacing={2} sx={{ maxWidth: 960, mx: 'auto', flex: 1, minWidth: 0 }} data-testid="studio-production-editor">
       {header}
+      {directing && (
+        <Typography level="body-xs" sx={{ color: studioColor('text-muted') }} data-testid="studio-production-locked">
+          The director is changing this production; editing resumes when it finishes.
+        </Typography>
+      )}
       <Typography level="body-xs" sx={{ color: studioColor('text-muted'), pl: 5 }}>
         {templateLabel(detail.template)} - {formatSeconds(detail.durationMs)}
         {detail.otherClipCount > 0
@@ -1057,15 +1080,35 @@ function ProductionEditor({
           </Typography>
           <ClipOrder
             tracks={detail.videoTracks}
-            disabled={production.saving}
+            disabled={production.saving || directing}
             onMove={(track, from, to) => void move(track, from, to)}
           />
         </Section>
         <ExportPanel api={api} detail={detail} disabled={production.saving} />
-        <BriefPanel api={api} detail={detail} onSaved={plannedSave} />
-        <BrandKitPanel api={api} detail={detail} onSaved={plannedSave} />
+        <BriefPanel key={`brief-${revision}`} api={api} detail={detail} onSaved={plannedSave} paused={directing} />
+        <BrandKitPanel key={`kit-${revision}`} api={api} detail={detail} onSaved={plannedSave} paused={directing} />
       </Box>
     </Stack>
+  );
+  if (!directSessionId) return editor;
+  return (
+    <Box
+      sx={{ display: 'flex', flexDirection: { xs: 'column', lg: 'row' }, alignItems: { lg: 'flex-start' }, gap: 2 }}
+      data-testid="studio-production-direct-layout"
+    >
+      {editor}
+      <DirectPanel
+        key={directSessionId}
+        sessionId={directSessionId}
+        onRunningChange={setDirecting}
+        onProductionChanged={productionChanged}
+        onClose={() => {
+          setDirectSessionId(null);
+          setDirecting(false);
+        }}
+        onOpenInChat={onOpenInChat}
+      />
+    </Box>
   );
 }
 
@@ -1076,10 +1119,12 @@ function ProductionEditor({
 export function StudioProductions({
   api = window.b4m.productions,
   onDirected,
+  onOpenInChat,
 }: {
   api?: ProductionsApi;
-  /** Opens a directed session in the chat view; without it the editor shows no Direct button. */
+  /** Sends a directed session's first turn; the editor shows its chat beside it. Without it there is no Direct. */
   onDirected?: OnDirected;
+  onOpenInChat?: (sessionId: string) => void;
 }) {
   const auth = useAuthState();
   const accountKey = `${auth?.environment.url ?? ''}:${auth?.user?.id ?? ''}:${auth?.status ?? ''}`;
@@ -1097,6 +1142,7 @@ export function StudioProductions({
           onBack={() => setOpenId(null)}
           onSaved={list.update}
           onDirected={onDirected}
+          onOpenInChat={onOpenInChat}
         />
       ) : (
         <ProductionsList

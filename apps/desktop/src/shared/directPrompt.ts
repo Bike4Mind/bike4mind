@@ -19,8 +19,9 @@ const sameBrief = (a: string, b: string): boolean => a.trim().toLowerCase() === 
 const isAuthoredShot = (shot: DirectedShot): boolean =>
   Boolean(shot.prompt?.trim() || shot.voiceLine?.trim() || (shot.fileIds?.length ?? 0) > 0);
 
-function productLines(composition: DirectComposition): string[] {
+function productLines(composition: DirectComposition, picked: string | undefined): string[] {
   if (composition.template === 'short_film') return [];
+  if (picked) return [`Product photo (Files id): ${picked}`];
   const [onFile] = composition.brandKit.productFileIds;
   return onFile ? [`Product photo: already in the brand kit (${onFile}); every shot uses it.`] : [];
 }
@@ -48,13 +49,13 @@ function redirectLines(composition: DirectComposition, brief: string): string[] 
     : [];
 }
 
-export function buildDirectPrompt(composition: DirectComposition, brief: string): string {
+export function buildDirectPrompt(composition: DirectComposition, brief: string, productFileId?: string): string {
   const trimmed = brief.trim();
   return [
     `Direct this production: ${trimmed}`,
     `Production id: ${composition.id}`,
     'On every turn, change it only through the production tools, and report only what their results show.',
-    ...productLines(composition),
+    ...productLines(composition, productFileId),
     ...characterLines(composition),
     ...redirectLines(composition, trimmed),
   ].join('\n');

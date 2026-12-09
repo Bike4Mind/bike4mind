@@ -1895,19 +1895,24 @@ export function ChatShell({
     },
     [sessions, selectSession, markSessionStart, sessionDraft.start, setMode]
   );
-  /** Direct in the Productions editor: open the directed session in Chat, then send its first turn. */
-  const openDirectedSession = useCallback(
+  /** Direct in the Productions editor: the editor shows the directed chat beside it; this sends its first turn. */
+  const sendDirectedTurn = useCallback(
     async (sessionId: string, prompt?: string) => {
       await reload();
-      setScreen('conversation');
-      setMode('chat');
-      setActiveId(sessionId);
-      markSessionViewed(sessionId);
       if (!prompt) return;
       const sent = await hostChat.sendMessage({ sessionId, text: prompt });
       if (!sent.ok) throw new Error(sent.error);
     },
-    [reload, setMode]
+    [reload]
+  );
+  const openDirectedInChat = useCallback(
+    (sessionId: string) => {
+      setScreen('conversation');
+      setMode('chat');
+      setActiveId(sessionId);
+      markSessionViewed(sessionId);
+    },
+    [setMode]
   );
   useEffect(() => {
     if (!pendingArtifactAttachment || pendingArtifactAttachment.sessionId !== activeId) return;
@@ -2543,7 +2548,7 @@ export function ChatShell({
           controller={studio && studio.sessionId === studioSession.sessionId ? studio : undefined}
           ready={!!studioSession.sessionId}
           unavailableReason={studioPlaceReason}
-          productions={<StudioProductions onDirected={openDirectedSession} />}
+          productions={<StudioProductions onDirected={sendDirectedTurn} onOpenInChat={openDirectedInChat} />}
           library={
             <LibraryMain
               filter="all"

@@ -12,7 +12,11 @@ const composition = {
   brief: { summary: 'Old brief' },
   brandKit: { colors: [], productFileIds: [], characters: [{ id: 'c1', name: 'Ava', fileId: 'f'.repeat(24) }] },
   shots: [{ id: 'shot-1', title: 'Hook', prompt: 'a runner', fileIds: [] }],
+  timeline: { durationMs: 15_000, outputs: [], tracks: [] },
 } as unknown as StudioCompositionResponse;
+
+const PRICING = { imageCredits: 10, videoModelIds: [], musicModelIds: null };
+const extras = () => ({ saveSteps: vi.fn(async () => undefined), pricing: async () => PRICING });
 
 const summary = (overrides: Partial<ChatSessionSummary>): ChatSessionSummary =>
   ({ id: 's', title: 't', updatedAt: '2026-01-01T00:00:00Z', ...overrides }) as ChatSessionSummary;
@@ -34,6 +38,7 @@ describe('Direct main half', () => {
       getProduction: async () => composition,
       listSessions: async () => [],
       createDirectedSession,
+      ...extras(),
     });
     const result = await direct.start({ id: ID, brief: 'A new shoe ad' });
     expect(createDirectedSession).toHaveBeenCalledWith(ID, 'Direct: A new shoe ad');
@@ -50,11 +55,54 @@ describe('Direct main half', () => {
       getProduction: async () => composition,
       listSessions: async () => [summary({ id: 'live', title: 'Direct: shoe', productionId: ID })],
       createDirectedSession: vi.fn(),
+      ...extras(),
     });
     await expect(direct.state({ id: ID })).resolves.toEqual({
       ok: true,
-      value: { session: { sessionId: 'live', title: 'Direct: shoe' }, brief: 'Old brief' },
+      value: {
+        session: { sessionId: 'live', title: 'Direct: shoe' },
+        brief: 'Old brief',
+        template: 'ad_campaign',
+        durationMs: 15_000,
+        steps: {},
+        pricing: PRICING,
+      },
     });
+  });
+
+  it('saves changed steps before the run and names a picked product photo', async () => {
+    const deps = {
+      getProduction: async () => composition,
+      listSessions: async () => [],
+      createDirectedSession: vi.fn(async () => summary({ id: 'fresh' })),
+      ...extras(),
+    };
+    const photo = 'e'.repeat(24);
+    const result = await createDirect(deps).start({
+      id: ID,
+      brief: 'A shoe ad',
+      steps: { music: false },
+      productFileId: photo,
+    });
+    expect(deps.saveSteps).toHaveBeenCalledWith(ID, {
+      clips: true,
+      voiceover: true,
+      music: false,
+      soundEffects: true,
+      captions: true,
+    });
+    expect(result.ok && result.value.prompt).toContain(`Product photo (Files id): ${photo}`);
+  });
+
+  it('leaves unchanged steps alone', async () => {
+    const deps = {
+      getProduction: async () => composition,
+      listSessions: async () => [],
+      createDirectedSession: vi.fn(async () => summary({ id: 'fresh' })),
+      ...extras(),
+    };
+    await createDirect(deps).start({ id: ID, brief: 'A shoe ad', steps: {} });
+    expect(deps.saveSteps).not.toHaveBeenCalled();
   });
 
   it('reports a production failure with its kind', async () => {
@@ -62,6 +110,7 @@ describe('Direct main half', () => {
       getProduction: async () => Promise.reject(new ProductionsError('signed-out', 'Sign in.')),
       listSessions: async () => [],
       createDirectedSession: vi.fn(),
+      ...extras(),
     });
     await expect(direct.start({ id: ID, brief: 'x' })).resolves.toEqual({
       ok: false,

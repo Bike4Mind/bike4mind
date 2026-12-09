@@ -233,6 +233,21 @@ describe('production tools', () => {
     expect(await runIdFor(TAKE)).not.toBe(await runIdFor(CLIP));
   });
 
+  it('skips the steps turned off in the Direct dialog', async () => {
+    const steps = { clips: false, music: false, captions: false };
+    const { client, context } = harness(
+      composition({ directorSteps: steps, shots: [shot({ voiceLine: 'Run free' })] } as never)
+    );
+    await productionGenerateShotTool.run({ compositionId: ID }, context);
+    expect(client.runAction.mock.calls.map(([, request]) => request.action.kind)).toEqual(['regenerate_shot']);
+    client.runAction.mockClear();
+    const audio = JSON.parse(
+      await productionAddAudioTool.run({ compositionId: ID, music: { prompt: 'synth' } }, context)
+    );
+    expect(client.runAction.mock.calls.map(([, request]) => request.action.kind)).toEqual(['regenerate_voiceover']);
+    expect(audio.notes.join(' ')).toMatch(/music is turned off/);
+  });
+
   it('lays out the cut from each shot picture with captions', async () => {
     const { current, context } = harness(
       composition({ shots: [shot({ fileIds: [TAKE, CLIP], chosenFileId: TAKE, clipFileId: CLIP, voiceLine: 'Go' })] })

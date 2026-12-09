@@ -122,9 +122,10 @@ export function useSessionMessages(
   refreshKey: string,
   viewed = false,
   enabled = true
-): { messages: ChatMessage[]; loadError: string | null } {
+): { messages: ChatMessage[]; loadError: string | null; inFlight: boolean } {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [inFlight, setInFlight] = useState(false);
   useEffect(() => {
     if (!enabled) return;
     let stale = false;
@@ -143,6 +144,7 @@ export function useSessionMessages(
         if (!stale) {
           setLoadError(null);
           setMessages(session ? session.messages : []);
+          setInFlight(Boolean(session?.replyInFlight));
         }
       } catch (error: unknown) {
         if (!stale) setLoadError(errorText(error));
@@ -182,7 +184,7 @@ export function useSessionMessages(
       document.removeEventListener('visibilitychange', acknowledge);
     };
   }, [agentId, viewed, messages, refreshKey]);
-  return { messages, loadError };
+  return { messages, loadError, inFlight };
 }
 
 /**
@@ -243,7 +245,7 @@ export function PendingRequests({
   );
 }
 
-function ReplyBox({
+export function ReplyBox({
   agentId,
   hostId,
   canAttach,

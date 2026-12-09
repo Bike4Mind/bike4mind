@@ -3,14 +3,17 @@ import {
   STUDIO_COMPOSITION_TEMPLATES,
   STUDIO_OUTPUT_ASPECT_RATIOS,
   STUDIO_SHORT_FILM_LENGTHS_MS,
+  DirectorStepsSchema,
   StudioBrandKitSchema,
   StudioCompositionBriefSchema,
+  type DirectorSteps,
   type GenerationJobState,
   type StudioBrandKit,
   type StudioCompositionBrief,
   type StudioCompositionTemplate,
   type StudioOutputAspectRatio,
 } from '@bike4mind/common';
+import type { DirectPricing } from './directSteps';
 
 /**
  * The Studio place's Productions tab: the account's Studio compositions, read and edited over
@@ -189,7 +192,12 @@ export const isRenderInFlight = (job: Pick<ProductionRenderJob, 'state'>): boole
 
 // Direct (the AI director); see DirectButton.tsx and main/chat/productions/registerDirect.ts.
 export const productionDirectRequestSchema = z
-  .object({ id: productionIdSchema, brief: z.string().trim().min(1).max(1000) })
+  .object({
+    id: productionIdSchema,
+    brief: z.string().trim().min(1).max(1000),
+    steps: DirectorStepsSchema.optional(),
+    productFileId: productionIdSchema.optional(),
+  })
   .strict();
 export type ProductionDirectRequest = z.infer<typeof productionDirectRequestSchema>;
 
@@ -203,6 +211,11 @@ export interface ProductionDirectState {
   session: DirectedSessionRef | null;
   /** The saved brief, to start the dialog from. */
   brief: string;
+  template: StudioCompositionTemplate;
+  durationMs?: number;
+  /** The saved step choices; an unset step is on. */
+  steps: DirectorSteps;
+  pricing: DirectPricing;
 }
 
 export interface ProductionDirectStart {
