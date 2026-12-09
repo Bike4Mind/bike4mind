@@ -114,6 +114,7 @@ export function useProductionActions(
   const needsProductLook =
     !!composition && productReferenceFileIds(composition).length === 0 && !!composition.brief.summary?.trim();
   const imageCredits = imageModels ? actionImageCredits(imageModels) : null;
+  const aspectRatio = composition?.timeline.outputs[0]?.aspectRatio;
   const creditsFor = useCallback(
     (action: ProductionAction) =>
       estimateActionCredits(action, shots ?? [], {
@@ -121,8 +122,9 @@ export function useProductionActions(
         needsProductLook,
         videoModelIds: videoModels?.map(model => model.id),
         musicModelIds: musicModels?.map(model => model.id),
+        aspectRatio,
       }),
-    [shots, imageCredits, needsProductLook, videoModels, musicModels]
+    [shots, imageCredits, needsProductLook, videoModels, musicModels, aspectRatio]
   );
 
   return useMemo(() => ({ running, run, creditsFor }), [running, run, creditsFor]);

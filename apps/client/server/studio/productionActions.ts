@@ -95,6 +95,10 @@ export function toolCallFor(action: ProductionAction, composition: Composition):
 }
 
 const TOOL_ERROR_PREFIX = 'Error: ';
+// describeProductionError's text for a fault it did not expect (production/shared.ts): it carries the internal error
+// and an instruction for the model, neither of which belongs in front of the user.
+const UNEXPECTED_FAULT_PREFIX = 'this step failed unexpectedly';
+export const UNEXPECTED_FAULT_MESSAGE = 'This action failed unexpectedly. Try it again in a moment.';
 
 type ToolResult = {
   pending?: boolean;
@@ -105,7 +109,10 @@ type ToolResult = {
 
 /** The route's answer for a tool result; a tool error string comes back as a refusal. */
 export function readToolResult(raw: string): ProductionActionResponse {
-  if (raw.startsWith(TOOL_ERROR_PREFIX)) throw new ProductionActionRefusal(raw.slice(TOOL_ERROR_PREFIX.length));
+  if (raw.startsWith(TOOL_ERROR_PREFIX)) {
+    const message = raw.slice(TOOL_ERROR_PREFIX.length);
+    throw new ProductionActionRefusal(message.startsWith(UNEXPECTED_FAULT_PREFIX) ? UNEXPECTED_FAULT_MESSAGE : message);
+  }
   const result = JSON.parse(raw) as ToolResult;
   if (result.pending) return { status: 'pending' };
   const problems = [

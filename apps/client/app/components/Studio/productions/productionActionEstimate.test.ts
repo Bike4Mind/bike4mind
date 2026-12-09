@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   MUSIC_MODEL_IDS,
   PRODUCTION_ACTION_TAKES,
+  VIDEO_MODEL_CATALOG,
   VIDEO_MODEL_IDS,
   estimateSoundCreditCost,
   type StudioShot,
@@ -67,13 +68,31 @@ describe('estimateActionCredits', () => {
       imageCredits: null,
       ...allModels,
     });
-    if (pickActionVideoModel(VIDEO_MODEL_IDS)) expect(priced).not.toBeUndefined();
+    expect(pickActionVideoModel(VIDEO_MODEL_IDS)).toBeDefined();
+    expect(priced).toBeGreaterThan(0);
     expect(
       estimateActionCredits({ kind: 'animate_shot', shotId: 'shot-1' }, [shot()], {
         imageCredits: null,
         videoModelIds: [],
       })
     ).toBeNull();
+  });
+
+  it("prices a clip at the production's aspect ratio when the model offers it, as the server frames it", () => {
+    const model = pickActionVideoModel(VIDEO_MODEL_IDS);
+    if (!model) throw new Error('no usable video model in the catalog');
+    const caps = VIDEO_MODEL_CATALOG[model];
+    const price = (aspectRatio?: string) =>
+      estimateActionCredits({ kind: 'animate_shot', shotId: 'shot-1' }, [shot()], {
+        imageCredits: null,
+        ...allModels,
+        aspectRatio,
+      });
+    const offered = price(caps.defaults.aspectRatio);
+    expect(offered).not.toBeNull();
+    // A ratio the model does not offer is framed, and priced, at the model default.
+    expect(price('not-a-ratio')).toBe(offered);
+    for (const ratio of caps.aspectRatios) expect(price(ratio)).not.toBeNull();
   });
 
   it('prices a voiceover only when a shot has a line', () => {
@@ -90,7 +109,9 @@ describe('estimateActionCredits', () => {
       imageCredits: null,
       ...allModels,
     });
-    if (pickActionMusicModel(MUSIC_MODEL_IDS, 6)) expect(priced).toBeGreaterThanOrEqual(0);
+    expect(pickActionMusicModel(MUSIC_MODEL_IDS, 6)).toBeDefined();
+    expect(priced).toBeGreaterThanOrEqual(0);
+    expect(priced).not.toBeNull();
     expect(estimateActionCredits({ kind: 'change_music' }, [shot()], { imageCredits: null })).toBeNull();
   });
 

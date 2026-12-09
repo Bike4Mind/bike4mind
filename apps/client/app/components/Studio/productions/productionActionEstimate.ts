@@ -35,6 +35,8 @@ export type ActionPrices = {
   needsProductLook?: boolean;
   videoModelIds?: readonly string[];
   musicModelIds?: readonly string[];
+  /** The production's first output aspect ratio, which clips are framed for (primaryAspectRatio in production/shared.ts). */
+  aspectRatio?: string;
 };
 
 const parseIds = <T>(ids: readonly string[], parse: (id: string) => T | undefined): T[] =>
@@ -87,15 +89,17 @@ const clipSeconds = (caps: VideoModelCapabilities, ms: number): number => {
   return Math.min(Math.max(stepped, duration.min), duration.max);
 };
 
-const clipCredits = (model: VideoModelId, ms: number): number | null => {
+// As submitShotClip in production/jobs.ts: the production's ratio when the model offers it, else the model default.
+const clipCredits = (model: VideoModelId, ms: number, wantedRatio: string | undefined): number | null => {
   const caps = VIDEO_MODEL_CATALOG[model];
+  const aspectRatio = caps.aspectRatios.find(ratio => ratio === wantedRatio) ?? caps.defaults.aspectRatio;
   try {
     return estimateVideoCostCredits(caps, {
       model,
       mode: 'image_to_video',
       prompt: 'shot',
       durationSeconds: clipSeconds(caps, ms),
-      aspectRatio: caps.defaults.aspectRatio,
+      aspectRatio,
       resolution: caps.defaults.resolution,
     });
   } catch {
@@ -117,7 +121,7 @@ export function estimateActionCredits(
     case 'animate_shot': {
       const shot = shots.find(candidate => candidate.id === action.shotId);
       const model = prices.videoModelIds && pickActionVideoModel(prices.videoModelIds);
-      return shot && model ? clipCredits(model, shotMs(shot)) : null;
+      return shot && model ? clipCredits(model, shotMs(shot), prices.aspectRatio ?? '16:9') : null;
     }
     case 'regenerate_voiceover': {
       const chars = shots.reduce((sum, shot) => sum + (shot.voiceLine?.length ?? 0), 0);

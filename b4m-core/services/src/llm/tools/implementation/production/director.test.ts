@@ -1303,6 +1303,35 @@ describe('production director tools', () => {
     expect(voiceFiles()).toEqual(before);
   });
 
+  it('keeps the previous line of a shot whose replacement failed, replacing the others', async () => {
+    await run(productionStoryboardTool, harness, STORYBOARD);
+    await run(productionGenerateShotTool, harness, { compositionId: COMPOSITION_ID });
+    const args = { compositionId: COMPOSITION_ID, voiceover: true };
+    await run(productionAddAudioTool, harness, args);
+    const voiceFiles = () =>
+      harness
+        .composition()
+        .timeline.tracks.find(track => track.kind === 'voice')
+        ?.clips.map(clip => (clip as { fileId?: string }).fileId);
+    const before = voiceFiles();
+    expect(before).toHaveLength(3);
+
+    const adapter = vi.mocked(createProductionAudio)(harness.config.audio!);
+    let calls = 0;
+    vi.mocked(createProductionAudio).mockReturnValue({
+      ...adapter,
+      speech: async request =>
+        calls++ === 1 ? { ok: false, code: 'content_blocked', message: 'Nope' } : adapter.speech(request),
+    });
+    const result = JSON.parse(await run(productionAddAudioTool, harness, { ...args, replace: ['voiceover'] }));
+    expect(result.notes.join(' ')).toMatch(/failed \(content_blocked\): Nope; its previous line is kept/);
+    const after = voiceFiles();
+    expect(after).toHaveLength(3);
+    expect(after?.[1]).toBe(before?.[1]);
+    expect(after?.[0]).not.toBe(before?.[0]);
+    expect(after?.[2]).not.toBe(before?.[2]);
+  });
+
   describe('reanimate', () => {
     const reanimate = { compositionId: COMPOSITION_ID, shotIds: ['shot-1'], animate: true, reanimate: true };
     const shot1 = () => harness.composition().shots.find(shot => shot.id === 'shot-1');

@@ -1,6 +1,13 @@
 import { z } from 'zod';
 import { isTerminalToolError } from '@bike4mind/llm-adapters';
-import { directorStepOn, type StudioAudioClip, type StudioShot } from '@bike4mind/common';
+import {
+  PRODUCTION_ACTION_SFX_MAX,
+  PRODUCTION_ACTION_SFX_MAX_SECONDS,
+  directorStepOn,
+  type StudioAudioClip,
+  type StudioShot,
+  type StudioTimelineTrack,
+} from '@bike4mind/common';
 import type { ToolContext, ToolDefinition } from '../../base/types';
 import { buildUnavailableTool, toToolParameters } from '../generationJobTool';
 import { createProductionAudio } from './audio';
@@ -28,7 +35,6 @@ type Context = Omit<ToolContext, 'config'>;
 
 const AUDIO_PARTS = ['music', 'voiceover', 'soundEffects'] as const;
 type AudioPart = (typeof AUDIO_PARTS)[number];
-const SFX_MAX_SECONDS = 5;
 
 const schema = z.object({
   compositionId: CompositionIdArg,
@@ -39,7 +45,7 @@ const schema = z.object({
   voiceover: z.boolean().optional().describe("Speak each shot's voiceLine over that shot. Default true."),
   soundEffects: z
     .array(z.object({ shotId: z.string().min(1), prompt: z.string().trim().min(1).max(500) }))
-    .max(12)
+    .max(PRODUCTION_ACTION_SFX_MAX)
     .optional()
     .describe('At most one short effect per shot, played as the shot starts, e.g. "soft whoosh".'),
   replace: z
@@ -59,6 +65,17 @@ type Outcome<T> = { clips: T; notes: string[]; pending?: boolean };
 
 const PENDING_CODE = 'pending';
 
+/** The clip this lane already has for a shot, kept when that shot's remake fails so a replace never drops it. */
+const previousClip = (
+  existing: StudioTimelineTrack['clips'],
+  id: string
+): { fileId: string; durationMs: number } | undefined => {
+  const clip = existing.find(candidate => candidate.id === id);
+  return clip && 'fileId' in clip && typeof clip.fileId === 'string'
+    ? { fileId: clip.fileId, durationMs: clip.durationMs }
+    : undefined;
+};
+
 // A clip sets its shot's length, and production_storyboard refuses to lengthen a shot past its clip.
 const fitAdvice = (shot: StudioShot): string =>
   shot.clipFileId
@@ -71,7 +88,8 @@ const fitAdvice = (shot: StudioShot): string =>
 async function makeVoiceover(
   audio: ProductionAudioAdapter | null,
   slots: readonly ShotSlot[],
-  totalMs: number
+  totalMs: number,
+  existing: StudioTimelineTrack['clips']
 ): Promise<Outcome<StudioAudioClip[]> & { cutLines: string[] }> {
   if (!audio) return { clips: [], notes: ['Voiceover is not available for this run.'], cutLines: [] };
   const lines: (PlacedAudio & { slot: ShotSlot })[] = [];
@@ -84,7 +102,15 @@ async function makeVoiceover(
     else if (result.code === PENDING_CODE) {
       pending = true;
       notes.push(`voiceover for ${slot.shot.id} is ${result.message}`);
-    } else notes.push(`voiceover for ${slot.shot.id} failed (${result.code}): ${result.message}`);
+    } else {
+      const id = `${slot.shot.id}-voice`;
+      const previous = previousClip(existing, id);
+      if (previous) lines.push({ id, ...previous, slot });
+      notes.push(
+        `voiceover for ${slot.shot.id} failed (${result.code}): ${result.message}` +
+          (previous ? '; its previous line is kept' : '')
+      );
+    }
   }
   if (lines.length === 0 && notes.length === 0) notes.push('No shot has a voice line, so there is no voiceover.');
   const clips = buildVoiceClips(lines, totalMs);
@@ -105,7 +131,8 @@ async function makeVoiceover(
 async function makeSoundEffects(
   audio: ProductionAudioAdapter | null,
   slots: readonly ShotSlot[],
-  requests: NonNullable<AddAudioArgs['soundEffects']>
+  requests: NonNullable<AddAudioArgs['soundEffects']>,
+  existing: StudioTimelineTrack['clips']
 ): Promise<Outcome<StudioAudioClip[]>> {
   if (!audio) return { clips: [], notes: ['Sound effects are not available for this run.'] };
   const effects: (PlacedAudio & { slot: ShotSlot })[] = [];
@@ -117,13 +144,21 @@ async function makeSoundEffects(
     if (!slot) throw new ProductionToolError(`no shot with id ${shotId}.`);
     if (seen.has(shotId)) continue;
     seen.add(shotId);
-    const durationSeconds = Math.min(SFX_MAX_SECONDS, slot.durationMs / 1000);
+    const durationSeconds = Math.min(PRODUCTION_ACTION_SFX_MAX_SECONDS, slot.durationMs / 1000);
     const result = await audio.soundEffect({ prompt, durationSeconds });
     if (result.ok) effects.push({ id: `${shotId}-sfx`, fileId: result.fileId, durationMs: result.durationMs, slot });
     else if (result.code === PENDING_CODE) {
       pending = true;
       notes.push(`sound effect for ${shotId} is ${result.message}`);
-    } else notes.push(`sound effect for ${shotId} failed (${result.code}): ${result.message}`);
+    } else {
+      const id = `${shotId}-sfx`;
+      const previous = previousClip(existing, id);
+      if (previous) effects.push({ id, ...previous, slot });
+      notes.push(
+        `sound effect for ${shotId} failed (${result.code}): ${result.message}` +
+          (previous ? '; its previous effect is kept' : '')
+      );
+    }
   }
   return { clips: buildSfxClips(effects), notes, pending };
 }
@@ -175,7 +210,8 @@ async function addAudio(context: Context, config: ProductionToolConfig, args: Ad
   };
 
   // Each part is paid for as it is made, so one part failing must not lose the others before they are saved. A part
-  // with lines still rendering is not written: its finished subset would replace the whole lane.
+  // with lines still rendering is not written: its finished subset would replace the whole lane. A line that failed
+  // keeps the lane's previous clip for its shot for the same reason.
   const attempt = async (part: AudioPart, make: () => Promise<void>): Promise<void> => {
     try {
       await make();
@@ -187,7 +223,7 @@ async function addAudio(context: Context, config: ProductionToolConfig, args: Ad
   };
   if (args.voiceover !== false && wants('voiceover', args, directorClips(timeline, 'voice')) && stepOn('voiceover')) {
     await attempt('voiceover', async () => {
-      const voice = await makeVoiceover(audio, slots, totalMs);
+      const voice = await makeVoiceover(audio, slots, totalMs, directorClips(timeline, 'voice'));
       notes.push(...voice.notes);
       if (voice.pending) {
         audioPending = true;
@@ -204,7 +240,7 @@ async function addAudio(context: Context, config: ProductionToolConfig, args: Ad
   ) {
     const requests = args.soundEffects;
     await attempt('soundEffects', async () => {
-      const sfx = await makeSoundEffects(audio, slots, requests);
+      const sfx = await makeSoundEffects(audio, slots, requests, directorClips(timeline, 'sfx'));
       notes.push(...sfx.notes);
       if (sfx.pending) {
         audioPending = true;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { PRODUCTION_ACTION_SFX_MAX, PRODUCTION_ACTION_TAKES, type StudioShot } from '@bike4mind/common';
-import { ProductionActionRefusal, readToolResult, toolCallFor } from './productionActions';
+import { ProductionActionRefusal, UNEXPECTED_FAULT_MESSAGE, readToolResult, toolCallFor } from './productionActions';
 
 const ID = 'c'.repeat(24);
 const TAKE = 'a'.repeat(24);
@@ -94,5 +94,12 @@ describe('readToolResult', () => {
 
   it('turns a tool error string into a refusal', () => {
     expect(() => readToolResult('Error: the production has no shots')).toThrow('the production has no shots');
+  });
+
+  it('hides the internal detail and model instruction of an unexpected fault', () => {
+    const raw =
+      'Error: this step failed unexpectedly (connection reset by db-7). Tell the user what this step was and that it failed.';
+    expect(() => readToolResult(raw)).toThrow(UNEXPECTED_FAULT_MESSAGE);
+    expect(() => readToolResult(raw)).not.toThrow(/db-7|Tell the user/);
   });
 });
