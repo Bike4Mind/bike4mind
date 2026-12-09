@@ -47,9 +47,9 @@ vi.mock('./CodeBlockHeader', () => ({
 }));
 
 const appTheme = extendTheme({ ...getThemeConfig() });
-const ui = (prompt: string, onEdit = vi.fn(), onSendMessage = vi.fn()) => (
+const ui = (prompt: string, onEdit = vi.fn(), onSendMessage = vi.fn(), search?: string) => (
   <CssVarsProvider theme={appTheme}>
-    <UserPrompt prompt={prompt} messageFiles={[]} onEdit={onEdit} onSendMessage={onSendMessage} />
+    <UserPrompt prompt={prompt} messageFiles={[]} search={search} onEdit={onEdit} onSendMessage={onSendMessage} />
   </CssVarsProvider>
 );
 
@@ -79,6 +79,26 @@ it('sends through the latest onSendMessage after a re-render', () => {
   fireEvent.click(screen.getByTestId('loaded-image'));
   expect(latest).toHaveBeenCalledWith('hi');
   expect(first).not.toHaveBeenCalled();
+});
+
+it('highlights the search term in the prompt text', () => {
+  const { container } = render(ui('a Rainbow over a rainbow', vi.fn(), vi.fn(), 'rainbow'));
+  const marks = Array.from(container.querySelectorAll('mark')).map(mark => mark.textContent);
+  expect(marks).toEqual(['Rainbow', 'rainbow']);
+});
+
+it('marks nothing without a search term', () => {
+  const { container } = render(ui('a rainbow'));
+  expect(container.querySelector('mark')).toBeNull();
+});
+
+it('keeps an approved image mounted when the search term changes', () => {
+  const { rerender, container } = render(ui(IMAGE_PROMPT));
+  fireEvent.click(screen.getByTestId('reply-image-load-btn'));
+  const img = screen.getByTestId('loaded-image');
+  rerender(ui(IMAGE_PROMPT, vi.fn(), vi.fn(), 'look'));
+  expect(screen.getByTestId('loaded-image')).toBe(img);
+  expect(container.querySelector('mark')).toHaveTextContent('look');
 });
 
 it('still renders text and fenced code', () => {
