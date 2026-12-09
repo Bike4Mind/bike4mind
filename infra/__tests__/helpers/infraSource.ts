@@ -9,8 +9,9 @@
  * prose ("it is") reads as comment text rather than opening a string, and a quote inside a regex
  * (infra/routerFunctionCode.ts) does not flip string parity. A `/` opens a regex only after an
  * operator, an opening bracket or a keyword, never after an operand or a postfix `++`/`--`, which
- * is how it tells one from division. Pinned in contentHashCoverage.test.ts. `keepLines` keeps a block comment's
- * newlines so line numbers still match the original source.
+ * is how it tells one from division. `keepLines` keeps a block comment's newlines so line numbers
+ * still match the original source. Comment and URL cases are pinned in contentHashCoverage.test.ts,
+ * regex, division and `keepLines` cases in wildcardIamAction.test.ts.
  */
 export function stripComments(source: string, { keepLines = false } = {}): string {
   let out = '';

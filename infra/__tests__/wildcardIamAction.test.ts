@@ -103,29 +103,36 @@ function resolveExpression(expression: string, own: string, corpus: string[], de
   if (IDENTIFIER.test(text)) {
     const bound = declarationOf(text, own, corpus);
     return bound === null
-      ? { unresolved: `${text} is not a const in the corpus` }
+      ? { unresolved: `${text} has no single const binding in the corpus` }
       : resolveExpression(bound, own, corpus, depth + 1);
   }
   return { unresolved: `${text.split('\n')[0]} is not a literal` };
 }
 
+const PARAMETER_LIST = /\bfunction\b[^(]*\(([^()]*)\)|\(([^()]*)\)\s*(?::[^=;{}]*)?=>|([A-Za-z_$][\w$]*)\s*=>/g;
+
+/** How many parameters across `source` are named `name`; scope is ignored, so any one counts. */
+function parameterCount(name: string, source: string): number {
+  const id = new RegExp(`(?<![\\w$.])${name.replace(/\$/g, '\\$')}(?![\\w$])`);
+  return [...source.matchAll(PARAMETER_LIST)].filter(match => id.test(match[1] ?? match[2] ?? match[3])).length;
+}
+
 /**
- * The initializer a `const|let <name> =` binds in `own`, else an `export const|let <name> =` in the
- * corpus; a non-exported binding in another file is not one `own` can reference.
+ * The initializer of the one `const|let <name> =` in `own`, else of the one `export const|let <name> =`
+ * across the corpus. Matching is text-only and scope-blind, so a name with more than one binding (a
+ * parameter, a shadowing const, two exporters) is ambiguous and returns null rather than a guess.
  */
 function declarationOf(name: string, own: string, corpus: string[]): string | null {
-  const binding = `(?:const|let)\\s+${name.replace(/\$/g, '\\$')}\\b\\s*(?::[^=]*)?=\\s*`;
-  const local = new RegExp(`\\b${binding}`);
-  const exported = new RegExp(`\\bexport\\s+${binding}`);
-  const candidates: Array<[string, RegExp]> = [
-    [own, local],
-    ...corpus.map((source): [string, RegExp] => [source, exported]),
-  ];
-  for (const [source, declaration] of candidates) {
-    const match = declaration.exec(source);
-    if (match) return expressionAt(source, match.index + match[0].length);
-  }
-  return null;
+  const binding = `(?:const|let|var)\\s+${name.replace(/\$/g, '\\$')}\\b\\s*(?::[^=]*)?=\\s*`;
+  const local = [...own.matchAll(new RegExp(`\\b${binding}`, 'g'))];
+  const params = parameterCount(name, own);
+  if (params > 0 || local.length > 1) return null;
+  if (local.length === 1) return expressionAt(own, local[0].index + local[0][0].length);
+  const exported = new RegExp(`\\bexport\\s+${binding}`, 'g');
+  const exporters = corpus.flatMap(source => [...source.matchAll(exported)].map(match => ({ source, match })));
+  if (exporters.length !== 1) return null;
+  const [{ source, match }] = exporters;
+  return expressionAt(source, match.index + match[0].length);
 }
 
 const lineOf = (source: string, index: number) => source.slice(0, index).split('\n').length;
@@ -279,6 +286,25 @@ describe('scanSource', () => {
     expect(
       flagged('export const p = { actions: SHARED_ACTIONS, resources: [] };', ["export const SHARED_ACTIONS = ['*'];"])
     ).toEqual([1]);
+  });
+
+  it.each([
+    ["const list = ['s3:GetObject'];\nfunction grant(list) { return { actions: list, resources: [] }; }"],
+    ["const list = ['s3:GetObject'];\nconst grant = (list) => ({ actions: list, resources: [] });"],
+    ["const list = ['s3:GetObject'];\nconst grant = list => ({ actions: list, resources: [] });"],
+    [
+      "function a() { const ACTIONS = ['s3:GetObject']; }\nfunction b() { const ACTIONS = ['*']; return { actions: ACTIONS }; }",
+    ],
+  ])('fails closed on a name with more than one binding in the file: %s', source => {
+    expect(scanSource(source, 'fixture.ts').map(hit => hit.reason)).toEqual([expect.stringMatching(/unresolvable/)]);
+  });
+
+  it('fails closed on a name exported by more than one corpus file', () => {
+    const source = 'export const p = { actions: SHARED_ACTIONS, resources: [] };';
+    const corpus = ["export const SHARED_ACTIONS = ['s3:GetObject'];", "export const SHARED_ACTIONS = ['*'];"];
+    expect(scanSource(source, 'fixture.ts', corpus).map(hit => hit.reason)).toEqual([
+      expect.stringMatching(/unresolvable/),
+    ]);
   });
 
   it('does not resolve a name through a non-exported binding in another corpus file', () => {
