@@ -36,6 +36,9 @@ export function checkToolDesign(tool: Tool): string[] {
   const at = (msg: string) => v.push(`${tool.name}: ${msg}`);
 
   if (!NAME_RE.test(tool.name) && !NAME_EXCEPTIONS.has(tool.name)) at('name must be snake_case verb_noun');
+  for (const alias of tool.stdioAliases ?? []) {
+    if (!NAME_RE.test(alias)) at(`stdio alias ${alias} must be snake_case verb_noun`);
+  }
   if (!tool.title?.trim()) at('title is required');
   for (const hint of ['readOnlyHint', 'destructiveHint', 'idempotentHint', 'openWorldHint'] as const) {
     if (typeof tool.annotations?.[hint] !== 'boolean') at(`annotations.${hint} must be an explicit boolean`);

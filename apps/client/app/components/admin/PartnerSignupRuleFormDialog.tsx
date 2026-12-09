@@ -16,7 +16,7 @@ import {
 import WarningRoundedIcon from '@mui/icons-material/WarningRounded';
 import { useMutation } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import type { IPartnerSignupRuleDocument } from '@bike4mind/common';
+import { partnerRuleFullAdminReason, type IPartnerSignupRuleDocument } from '@bike4mind/common';
 import { KNOWN_ENTITLEMENT_KEYS } from '@bike4mind/server-utils/lib/entitlements/registry';
 import { SUBSCRIPTION_PLANS } from '@bike4mind/server-utils/lib/userSubscriptions/constants';
 import type { SubscriptionPlanDetail } from '@bike4mind/server-utils/lib/userSubscriptions/types';
@@ -24,12 +24,17 @@ import { createPartnerSignupRule, updatePartnerSignupRule } from '@client/app/ut
 import { getErrorMessage } from '@client/app/utils/error';
 import GrantPackageSelect, { useSelectedGrantPackage } from './InviteCenter/shared/GrantPackageSelect';
 import { AdminDialog } from './shared';
+import { useFullAdminOnlyReason } from './shared/MissingPermission';
 import {
   PartnerRuleDomainField,
   PartnerRuleEnabledField,
   PartnerRuleOrganizationField,
   type PartnerRuleOrganizationValue,
 } from './PartnerSignupRuleFields';
+
+// Why a delegate cannot set the grant fields; the server checks the saved rule (assertPartnerRuleWritable).
+const GRANT_FIELDS_LOCKED_REASON =
+  'Only full administrators can set signup credits, a subscription, a grant package or an organization.';
 
 // Options for the entitlements picker; spread to a mutable array for Joy Autocomplete.
 const ENTITLEMENT_OPTIONS = [...KNOWN_ENTITLEMENT_KEYS];
@@ -102,6 +107,16 @@ export default function PartnerSignupRuleFormDialog({ editing, onClose, onSaved 
     planOptions.push({ priceId: form.subscriptionPriceId, label: `${form.subscriptionPriceId} (unavailable)` });
   }
   const selectedPackage = useSelectedGrantPackage(form.grantPackageId);
+  // A delegate (identity:manage) may save a rule only when it grants nothing, so those fields are locked for them.
+  const grantFieldsLocked = useFullAdminOnlyReason() !== null;
+  const saveBlockedReason = grantFieldsLocked
+    ? partnerRuleFullAdminReason({
+        signupCredits: Number(form.signupCredits),
+        subscription: form.subscriptionPriceId,
+        grantPackageId: form.grantPackageId,
+        organizationId: form.organizationId,
+      })
+    : null;
 
   const saveMutation = useMutation({
     mutationFn: async () => {
@@ -211,6 +226,7 @@ export default function PartnerSignupRuleFormDialog({ editing, onClose, onSaved 
           <Select
             placeholder="None"
             value={form.subscriptionPriceId}
+            disabled={grantFieldsLocked}
             onChange={(_event, value) => setForm(f => ({ ...f, subscriptionPriceId: value }))}
             slotProps={{ button: { 'data-testid': 'partner-rule-subscription-select' } }}
           >
@@ -235,6 +251,7 @@ export default function PartnerSignupRuleFormDialog({ editing, onClose, onSaved 
               slotProps={{ input: { min: 1, max: 12, step: 1 } }}
               endDecorator={<Typography level="body-xs">months</Typography>}
               value={form.subscriptionMonths}
+              disabled={grantFieldsLocked}
               onChange={e => setForm(f => ({ ...f, subscriptionMonths: e.target.value }))}
               data-testid="partner-rule-subscription-months-input"
             />
@@ -249,7 +266,7 @@ export default function PartnerSignupRuleFormDialog({ editing, onClose, onSaved 
             endDecorator={<Typography level="body-xs">credits</Typography>}
             value={selectedPackage ? String(selectedPackage.credits) : form.signupCredits}
             onChange={e => setForm(f => ({ ...f, signupCredits: e.target.value }))}
-            disabled={form.grantPackageId !== null}
+            disabled={grantFieldsLocked || form.grantPackageId !== null}
             data-testid="partner-rule-credits-input"
           />
           <FormHelperText>One-time bonus granted at email verification. 0 = access only, no bonus.</FormHelperText>
@@ -259,6 +276,7 @@ export default function PartnerSignupRuleFormDialog({ editing, onClose, onSaved 
           value={form.grantPackageId}
           onChange={id => setForm(f => ({ ...f, grantPackageId: id }))}
           testId="partner-rule-grant-package-select"
+          disabled={grantFieldsLocked}
           helperText="A package replaces the credits above and caps them; at the cap, signups still join the org and plan without credits."
         />
 
@@ -266,6 +284,7 @@ export default function PartnerSignupRuleFormDialog({ editing, onClose, onSaved 
           value={form.organization}
           onChange={update => setForm(f => ({ ...f, ...update(f) }))}
           seedOrganizationId={editing?.organizationId ?? null}
+          disabled={grantFieldsLocked}
         />
 
         <FormControl>
@@ -281,6 +300,16 @@ export default function PartnerSignupRuleFormDialog({ editing, onClose, onSaved 
 
         <PartnerRuleEnabledField value={form.enabled} onChange={enabled => setForm(f => ({ ...f, enabled }))} />
 
+        {grantFieldsLocked && (
+          <Typography level="body-xs" sx={{ color: 'admin.inkMuted' }} data-testid="partner-rule-grant-fields-locked">
+            {GRANT_FIELDS_LOCKED_REASON}
+          </Typography>
+        )}
+        {saveBlockedReason && (
+          <Alert color="warning" variant="soft" data-testid="partner-rule-save-blocked">
+            {saveBlockedReason}
+          </Alert>
+        )}
         {formError && (
           <Alert
             color="danger"
@@ -301,6 +330,7 @@ export default function PartnerSignupRuleFormDialog({ editing, onClose, onSaved 
               saveMutation.mutate();
             }}
             loading={saveMutation.isPending}
+            disabled={saveBlockedReason !== null}
             data-testid="partner-rule-save-btn"
           >
             {editing ? 'Save changes' : 'Create rule'}

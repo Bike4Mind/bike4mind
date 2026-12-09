@@ -60,6 +60,8 @@ describe('apiKeyScopes catalog', () => {
       ApiKeyScope.ARTIFACTS_PUBLISH,
       ApiKeyScope.FUNCTIONS_INVOKE,
       ApiKeyScope.FUNCTIONS_AUTHOR,
+      ApiKeyScope.DATALAKE_READ,
+      ApiKeyScope.DATALAKE_QUERY,
       ApiKeyScope.AI_CHAT,
       ApiKeyScope.AI_GENERATE,
     ];

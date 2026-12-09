@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { buildAgentPrompt, buildCursorInstallLink, buildMcpSetupSnippets } from './agentConnectPrompts';
+import {
+  buildAgentPrompt,
+  buildCursorInstallLink,
+  buildHostedMcpClaudeCodeSnippet,
+  buildMcpSetupSnippets,
+} from './agentConnectPrompts';
 
 const ORIGIN = 'https://b4m.example.test';
 const LIVE_KEY_PREFIX = 'b4m_live_';
@@ -69,5 +74,16 @@ describe('buildCursorInstallLink', () => {
       args: ['-y', '@bike4mind/cli@latest', 'mcp', 'serve'],
       env: { B4M_API_KEY: '${env:B4M_API_KEY}', B4M_API_URL: ORIGIN },
     });
+  });
+});
+
+describe('buildHostedMcpClaudeCodeSnippet', () => {
+  it("adds this origin's hosted /mcp endpoint over HTTP, reading the key from B4M_API_KEY", () => {
+    const snippet = buildHostedMcpClaudeCodeSnippet(ORIGIN);
+
+    expect(snippet).toContain(`claude mcp add --transport http bike4mind ${ORIGIN}/mcp --scope user`);
+    expect(snippet).toContain("--header 'Authorization: Bearer ${B4M_API_KEY}'");
+    expect(snippet).not.toContain('"Authorization: Bearer $B4M_API_KEY"');
+    expect(snippet).not.toContain(LIVE_KEY_PREFIX);
   });
 });

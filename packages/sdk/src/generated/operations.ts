@@ -29,6 +29,10 @@ export const operations = {
     method: 'POST',
     path: '/api/v1/files/bulk-delete',
   },
+  cancelAgentExecution: {
+    method: 'POST',
+    path: '/api/v1/agent-executions/{id}/cancel',
+  },
   cancelFunctionCall: {
     method: 'POST',
     path: '/api/v1/functions/calls/{call_id}/cancel',
