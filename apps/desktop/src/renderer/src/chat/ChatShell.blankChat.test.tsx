@@ -92,12 +92,15 @@ let root: Root | null = null;
 let host: HTMLElement | null = null;
 const sendMessage = vi.fn(async () => ({ ok: true }));
 const listCreationTools = vi.fn();
+const cancelQueuedMessage = vi.fn(async () => undefined);
+const sendQueuedMessageNow = vi.fn(async () => undefined);
 
 function stubBridge({
   tools,
   mode = 'chat',
   messages = [],
   queued = [],
+  processing = false,
   model = HOSTED,
   loadedState,
   web,
@@ -106,6 +109,8 @@ function stubBridge({
   mode?: 'chat' | 'code';
   messages?: ChatMessage[];
   queued?: ChatQueuedMessage[];
+  /** Report the session's turn as running, so the queue offers Send now. */
+  processing?: boolean;
   model?: string;
   loadedState?: LoadedModelState;
   /** Web sync for a signed-in account, and the models the server offers a synced chat. */
@@ -120,7 +125,9 @@ function stubBridge({
         listSessions: async () => [session],
         getSession: async () => ({ ...session, messageCount: messages.length, messages }) as ChatSession,
         getQueuedMessages: async () => queued,
-        getSessionStatuses: async () => [],
+        getSessionStatuses: async () => (processing ? [{ sessionId: session.id, status: 'processing' }] : []),
+        cancelQueuedMessage,
+        sendQueuedMessageNow,
         listModels: async () => ({ models: [] }),
         listCreationTools,
         listArtifacts: async () => ({ artifacts: [], total: 0 }),
@@ -171,6 +178,8 @@ beforeEach(() => {
   );
   resetCreationToolsCache();
   sendMessage.mockClear();
+  cancelQueuedMessage.mockClear();
+  sendQueuedMessageNow.mockClear();
   listCreationTools.mockReset();
 });
 
@@ -223,10 +232,38 @@ describe('queued messages in the chat history', () => {
     await openBlankSession();
 
     const thread = document.querySelector('[data-testid="chat-thread"]');
-    expect(thread?.querySelector('[data-testid="composer-queued-list"]')?.textContent).toContain('Queued prompt');
+    expect(thread?.querySelector('[data-testid="thread-queued-list"]')?.textContent).toContain('Queued prompt');
     expect(
-      document.querySelector('[data-testid="chat-composer-region"] [data-testid="composer-queued-list"]')
+      document.querySelector('[data-testid="chat-composer-region"] [data-testid="thread-queued-list"]')
     ).toBeNull();
+  });
+
+  it('cancels a queued message from the thread, and offers Send now only while a turn runs', async () => {
+    const queuedAt = '2026-10-01T00:00:01.000Z';
+    stubBridge({ tools: [], queued: [{ id: 'q1', sessionId: 'blank-1', text: 'Queued prompt', queuedAt }] });
+    await openBlankSession();
+
+    const row = () => document.querySelector('[data-testid="chat-thread"] [data-testid="thread-queued-message"]');
+    expect(row()?.querySelector('[data-testid="thread-queued-send-now-btn"]')).toBeNull();
+    await act(async () => row()?.querySelector<HTMLElement>('[data-testid="thread-queued-cancel-btn"]')?.click());
+    expect(cancelQueuedMessage).toHaveBeenCalledWith('blank-1', 'q1');
+  });
+
+  it('sends a queued message now from the thread while a turn runs', async () => {
+    const queuedAt = '2026-10-01T00:00:01.000Z';
+    stubBridge({
+      tools: [],
+      processing: true,
+      queued: [{ id: 'q1', sessionId: 'blank-1', text: 'Queued prompt', queuedAt }],
+    });
+    await openBlankSession();
+
+    const sendNow = document.querySelector<HTMLElement>(
+      '[data-testid="chat-thread"] [data-testid="thread-queued-send-now-btn"]'
+    );
+    expect(sendNow).not.toBeNull();
+    await act(async () => sendNow?.click());
+    expect(sendQueuedMessageNow).toHaveBeenCalledWith('blank-1', 'q1');
   });
 });
 

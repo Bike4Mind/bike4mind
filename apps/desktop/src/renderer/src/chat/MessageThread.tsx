@@ -1219,6 +1219,7 @@ export function MessageThread({
    * what this conversation set going, so it reads as the last thing that happened in it.
    */
   footer?: ReactNode;
+  /** Waiting to be sent; drawn after the footer, and keeps a queue-only session out of the empty state. */
   queuedMessages?: ReactNode;
   /** Quote text the user highlighted in one message into the composer. Both or neither. */
   onReplyToSelection?: (text: string) => void;
@@ -1364,8 +1365,8 @@ export function MessageThread({
     bottom.current?.scrollIntoView({ block: 'end' });
   }, [awaiting]);
 
-  // Content that grows or a viewport that shrinks with no new text (a plan panel, a queued
-  // banner, a taller composer) would otherwise leave the foot of the reply behind the composer.
+  // Content that grows or a viewport that shrinks with no new text (a plan panel, a taller
+  // composer) would otherwise leave the foot of the reply behind the composer.
   useEffect(() => {
     const el = host.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
