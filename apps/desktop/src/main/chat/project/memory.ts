@@ -63,7 +63,8 @@ async function migrateLegacyStore(projects: string, container: string): Promise<
     await rename(legacy, current);
     return current;
   } catch {
-    return legacy;
+    // Two projects in one repo share this store, so a parallel caller may have moved it already.
+    return (await exists(current)) ? current : legacy;
   }
 }
 

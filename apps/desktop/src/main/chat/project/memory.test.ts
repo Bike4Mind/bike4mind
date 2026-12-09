@@ -134,6 +134,12 @@ describe('resolveMemoryStore', () => {
       expect(await readFile(join(current, MEMORY_INDEX_FILE), 'utf8')).toBe('- [New](new.md)\n');
       expect(await readFile(join(legacy, MEMORY_INDEX_FILE), 'utf8')).toBe('- [Old](old.md)\n');
     });
+
+    it('gives the current slug to both of two callers that move it at once', async () => {
+      const both = await Promise.all([resolveMemoryStore(dotted, userRoot), resolveMemoryStore(dotted, userRoot)]);
+      expect(both.map(resolved => resolved.directory)).toEqual([current, current]);
+      expect(await readFile(join(current, MEMORY_INDEX_FILE), 'utf8')).toBe('- [Old](old.md)\n');
+    });
   });
 });
 
