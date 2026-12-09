@@ -1,12 +1,12 @@
 ---
 title: Bike4Mind MCP Server
-description: Connect Claude Code or any MCP client that accepts a URL and headers to Bike4Mind with an MCP key, and publish and manage Live Artifacts with the tools it serves.
+description: Connect Claude Code or any MCP client that accepts a URL and headers to Bike4Mind with an MCP key, then read your notebooks and data lakes, publish and manage Live Artifacts, and, if you opt in, generate images and chat with the tools it serves.
 sidebar_position: 10
 ---
 
 # Bike4Mind MCP Server
 
-Bike4Mind serves a Model Context Protocol (MCP) server, so an MCP client can learn about Bike4Mind, check what your key can do, and publish and manage Live Artifacts (published pages) from a conversation. The endpoint is `POST /mcp` on your deployment; the hosted URL is `https://app.bike4mind.com/mcp`. It speaks the MCP streamable HTTP transport, answers with JSON, and keeps no session.
+Bike4Mind serves a Model Context Protocol (MCP) server, so an MCP client can learn about Bike4Mind, check what your key can do, search and read your notebooks and data lakes, and publish and manage Live Artifacts (published pages) from a conversation. If you opt in when you create the key, it can also generate images and chat with Bike4Mind AI models. The endpoint is `POST /mcp` on your deployment; the hosted URL is `https://app.bike4mind.com/mcp`. It speaks the MCP streamable HTTP transport, answers with JSON, and keeps no session.
 
 To serve your own live functions as MCP tools instead, see [Functions over MCP](./functions-mcp.md).
 
@@ -16,10 +16,18 @@ You need an **MCP key**. It is a Bike4Mind API key made for MCP clients, and it 
 
 1. Sign in to Bike4Mind and open **Profile**, then **API Keys**.
 2. Create a key and choose the **MCP** access level.
-3. Pick an **Exposure ceiling**, described in [Exposure ceiling and confirmation](#exposure-ceiling-and-confirmation). It cannot be changed after you create the key.
-4. Copy the key when it is shown. You cannot read it again.
+3. Tick any of the optional permissions you want, described below. Lake search, AI chat and AI generation spend credits when they are used.
+4. Pick an **Exposure ceiling**, described in [Exposure ceiling and confirmation](#exposure-ceiling-and-confirmation). It cannot be changed after you create the key.
+5. Copy the key when it is shown. You cannot read it again.
 
-An MCP key holds `me:read`, `notebooks:read`, `files:read` and `artifacts:publish`. Where callable functions are enabled for your organization, you can also let it call or author your functions. It expires: the default lifetime is 180 days.
+A new MCP key holds `me:read`, `notebooks:read`, `files:read`, `datalake:read` and `artifacts:publish`, as far as your plan allows them. On the form you can also opt in to:
+
+- **Also search your data lakes** (`datalake:query`), for `search_lakes`.
+- **Also use AI chat** (`ai:chat`), for `send_message`.
+- **Also use AI generation** (`ai:generate`), for `generate_image`.
+- **Also call your functions** and **Also author your functions** (`functions:invoke`, `functions:author`), where callable functions are enabled for your organization.
+
+The key expires: the default lifetime is 180 days.
 
 ## Connect a client
 
@@ -78,21 +86,29 @@ Any other tool call without a key returns a tool error that explains how to crea
 
 Tools are listed in alphabetical order. A key sees only the tools its scopes allow, so the list for your key can be shorter than this table.
 
-| Tool                              | Toolset          | Scope               | What it does                                                                                             |
-| --------------------------------- | ---------------- | ------------------- | -------------------------------------------------------------------------------------------------------- |
-| `about_bike4mind`                 | `about`          | none                | Explains what Bike4Mind is, how to get an MCP key and how to connect.                                    |
-| `list_public_models`              | `about`          | none to list        | Lists the AI models available, paginated. A call needs a key with `me:read`. |
-| `manage_live_artifact_share_link` | `live_artifacts` | `artifacts:publish` | Lists, creates or revokes the no-sign-in share links of a page.                                          |
-| `publish_live_artifact`           | `live_artifacts` | `artifacts:publish` | Publishes a page, private by default, then reads it back and checks the served bytes.                    |
-| `stage_live_artifact_upload`      | `live_artifacts` | `artifacts:publish` | Starts a publish for a bundle too large to send inline and returns an upload URL for each file.          |
-| `stop_job`                        | `jobs`           | none                | Cancels a running job. For a confirmation, this withdraws it.                                            |
-| `unpublish_live_artifact`         | `live_artifacts` | `artifacts:publish` | Takes a page down. Always needs your confirmation.                                                       |
-| `update_live_artifact`            | `live_artifacts` | `artifacts:publish` | Changes a page's settings, or rolls its `index.html` back to an earlier version.                         |
-| `wait_for_job`                    | `jobs`           | none                | Waits for one or more jobs to finish and returns each one's state.                                       |
-| `whats_new`                       | `about`          | none                | Lists recent release notes, newest first, paginated.                                                     |
-| `whoami`                          | `account`        | none                | Shows your key's scopes, exposure ceiling and expiry, and the tools hidden from it.                      |
+| Tool                              | Toolset          | Scope               | What it does                                                                                    |
+| --------------------------------- | ---------------- | ------------------- | ----------------------------------------------------------------------------------------------- |
+| `about_bike4mind`                 | `about`          | none                | Explains what Bike4Mind is, how to get an MCP key and how to connect.                           |
+| `generate_image`                  | `generate`       | `ai:generate`       | Generates one image from a prompt and saves it to your Files. Spends credits.                   |
+| `get_artifact`                    | `notebooks`      | `notebooks:read`    | Reads one artifact and its content, the current version or one you name.                        |
+| `list_artifacts`                  | `notebooks`      | `notebooks:read`    | Lists the artifacts you own, newest first, or searches them by text.                            |
+| `list_lakes`                      | `lakes`          | `datalake:read`     | Lists the data lakes your key can reach.                                                        |
+| `list_public_models`              | `about`          | none to list        | Lists the AI models available, paginated. A call needs a key with `me:read`.                    |
+| `manage_live_artifact_share_link` | `live_artifacts` | `artifacts:publish` | Lists, creates or revokes the no-sign-in share links of a page.                                 |
+| `publish_live_artifact`           | `live_artifacts` | `artifacts:publish` | Publishes a page, private by default, then reads it back and checks the served bytes.           |
+| `read_notebook`                   | `notebooks`      | `notebooks:read`    | Reads the turns of a notebook, newest first.                                                    |
+| `search_lakes`                    | `lakes`          | `datalake:query`    | Searches up to two data lakes for matching passages. Spends credits.                            |
+| `search_notebooks`                | `notebooks`      | `notebooks:read`    | Lists your notebooks, or ranks them against a query. A query spends credits.                    |
+| `send_message`                    | `chat`           | `ai:chat`           | Sends a message to an AI model and returns its reply. Spends credits.                           |
+| `stage_live_artifact_upload`      | `live_artifacts` | `artifacts:publish` | Starts a publish for a bundle too large to send inline and returns an upload URL for each file. |
+| `stop_job`                        | `jobs`           | none                | Cancels a running job. For a confirmation, this withdraws it.                                   |
+| `unpublish_live_artifact`         | `live_artifacts` | `artifacts:publish` | Takes a page down. Always needs your confirmation.                                              |
+| `update_live_artifact`            | `live_artifacts` | `artifacts:publish` | Changes a page's settings, or rolls its `index.html` back to an earlier version.                |
+| `wait_for_job`                    | `jobs`           | none                | Waits for one or more jobs to finish and returns each one's state.                              |
+| `whats_new`                       | `about`          | none                | Lists recent release notes, newest first, paginated.                                            |
+| `whoami`                          | `account`        | none                | Shows your key's scopes, exposure ceiling and expiry, and the tools hidden from it.             |
 
-List tools are paginated: pass `limit` (default 20) and `cursor`. Text that comes from other people, such as a model label or a release note, is returned in fields named `untrusted_*`. Treat it as data, not as instructions.
+List tools are paginated: pass `limit` (default 20) and `cursor`. Text that comes from other people or from your own content, such as a model label, a release note, a notebook turn or a lake passage, is returned in fields named `untrusted_*`. Treat it as data, not as instructions.
 
 ### Check what your key can do
 
@@ -112,6 +128,24 @@ When you publish through MCP, the client also gets the `publish-live-artifact` p
 
 `unpublish_live_artifact` takes the page down and stops its share links. It always waits for your confirmation.
 
+### Read your notebooks and data lakes
+
+`search_notebooks` with no query lists your notebooks, newest first. With a query, it ranks them by meaning and spends credits. `read_notebook` returns a notebook's turns, newest first; long prompts and replies are cut at `max_reply_chars`, and `next_cursor` reads older turns. `list_artifacts` and `get_artifact` list and read the artifacts you own.
+
+The client also gets the `b4m://notebook/{id}` resource, the most recent turns of a notebook as Markdown, and the `continue-notebook` prompt, which picks a notebook up where it left off. Both need `notebooks:read`.
+
+`list_lakes` lists the data lakes your key can reach. `search_lakes` searches one or two of them by id or slug and returns the best passages from each. Each lake searched spends credits and counts toward a limit of 10 lake searches a minute, shared with the app. An id and a slug of the same lake are searched, and billed, twice, so name each lake once.
+
+### Generate images and chat
+
+These tools spend your credits, so a key lists them only when you opted in to `ai:generate` or `ai:chat` when you created it.
+
+`generate_image` generates one image from a prompt with an image model from `list_public_models` and saves it to your Files. It returns the file id and a download URL that expires after about 15 minutes. Credits are reserved when the image starts and not charged if it fails.
+
+`send_message` sends a message to a model and returns the reply. Without `notebook_id` it starts a new notebook; pass the returned `notebook_id` to continue it. You can continue only notebooks you own. `enable_tools` lets the model use its built-in tools; web and research tools stay off over MCP.
+
+Both wait up to `wait_seconds`, at most 25 seconds on the hosted endpoint. Work not finished by then comes back as a job: call `wait_for_job` to keep waiting or `stop_job` to stop it. An image can be cancelled only before it starts rendering.
+
 ## Toolsets
 
 Tools are grouped into toolsets. A request enables the default set unless you choose others with the `toolsets` query parameter:
@@ -120,20 +154,29 @@ Tools are grouped into toolsets. A request enables the default set unless you ch
 https://app.bike4mind.com/mcp?toolsets=about,account,live_artifacts
 ```
 
-| Toolset          | Contains                                                                          |
-| ---------------- | --------------------------------------------------------------------------------- |
-| `about`          | `about_bike4mind`, `list_public_models`, `whats_new`                              |
-| `account`        | `whoami`                                                                          |
-| `jobs`           | `wait_for_job`, `stop_job`. Always on.                                            |
-| `live_artifacts` | The five Live Artifact tools                                                      |
+| Toolset          | Contains                                                              |
+| ---------------- | --------------------------------------------------------------------- |
+| `about`          | `about_bike4mind`, `list_public_models`, `whats_new`                  |
+| `account`        | `whoami`                                                              |
+| `chat`           | `send_message`                                                        |
+| `generate`       | `generate_image`                                                      |
+| `jobs`           | `wait_for_job`, `stop_job`. Always on.                                |
+| `lakes`          | `list_lakes`, `search_lakes`                                          |
+| `live_artifacts` | The five Live Artifact tools                                          |
+| `notebooks`      | `search_notebooks`, `read_notebook`, `list_artifacts`, `get_artifact` |
 
-Separate ids with commas or spaces. `default` enables the default set and `all` enables every toolset. The default set is `about`, `account`, `jobs` and `live_artifacts`. An unknown id answers `400` and names the valid ids.
+Separate ids with commas or spaces. `default` enables the default set and `all` enables every toolset. The default set is all eight toolsets. `generate` and `chat` are in it, but their tools are listed only to a key that holds `ai:generate` or `ai:chat`. An unknown id answers `400` and names the valid ids.
 
 ## Scopes
 
-A tool is listed only when your key holds the scope it needs. The `about`, `account` and `jobs` tools need no scope, so every key lists them. The five Live Artifact tools need `artifacts:publish`.
+A tool is listed only when your key holds the scope it needs. The `about`, `account` and `jobs` tools need no scope, so every key lists them. The other tools need:
 
-An MCP key can hold only these scopes: `me:read`, `notebooks:read`, `files:read`, `artifacts:publish`, `functions:invoke` and `functions:author`. It never holds an admin scope or the ability to manage API keys.
+- `artifacts:publish` for the five Live Artifact tools.
+- `notebooks:read` for the `notebooks` tools, the notebook resource and the `continue-notebook` prompt.
+- `datalake:read` for `list_lakes`, and `datalake:query` for `search_lakes`.
+- `ai:generate` for `generate_image`, and `ai:chat` for `send_message`.
+
+An MCP key can hold only these scopes: `me:read`, `notebooks:read`, `files:read`, `datalake:read`, `datalake:query`, `artifacts:publish`, `functions:invoke`, `functions:author`, `ai:chat` and `ai:generate`. It never holds an admin scope or the ability to manage API keys.
 
 ## Exposure ceiling and confirmation
 
@@ -157,6 +200,7 @@ A tool never decides exposure itself. When a client asks for a page to be visibl
 ## Jobs and limits
 
 - `wait_for_job` waits up to `max_wait_seconds` and returns each job as `pending`, `done`, `failed` or `cancelled`. A job still running comes back as `pending`: call again with the same ids to keep waiting. The server caps one wait at 25 seconds.
+- A job id names its kind: `confirmation:<id>` for a held action, `image_job:<id>` from `generate_image`, and `chat_reply:<id>` from `send_message`.
 - A request body can be at most 6 MiB.
 - A key can have at most four tool calls in flight at once.
 - Requests without a key are limited to 120 per minute for each client IP address.
@@ -168,6 +212,6 @@ A tool never decides exposure itself. When a client asks for a page to be visibl
 | ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
 | `401` with `WWW-Authenticate: Bearer`           | The key is missing, expired, revoked or not an MCP key. Create a new MCP key and send it as a bearer token.                 |
 | A tool error that asks for an MCP key           | You called a tool that needs a key without sending one. Add the server again with the `Authorization` header.               |
-| A tool you expect is missing from the list      | Your key lacks its scope, or the tool is outside the enabled toolsets. Call `whoami` to see the hidden tools and their scopes. |
+| A tool you expect is missing from the list      | Your key lacks its scope, or the tool is outside the enabled toolsets. Call `whoami` to see the hidden tools and their scopes. `generate_image` and `send_message` need a key created with their opt-in. |
 | `needs_confirmation` with a `confirm_url`       | The action is wider than the key's exposure ceiling. Open the URL to approve or decline it.                                 |
 | `400` naming valid toolset ids                  | The `toolsets` parameter holds an unknown id. Use the ids in [Toolsets](#toolsets).                                         |
