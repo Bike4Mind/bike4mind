@@ -38,7 +38,7 @@ The toolbar is kept in the page URL (`range`, `start`, `end`, `compare`, `signup
 | **New signups**        | Signups in the range (real only, or all, per the Signups toggle), with the number of suspected signups underneath                                                                                                                               |
 | **Activation rate**    | The share of judged signups that came back, per the [activation funnel](#activation-funnel), with a points comparison against the previous period. Shows a dash when the range is longer than 93 days or every signup in it is too new to judge |
 
-A user is active on a day when they make at least one successful AI request that UTC day, from the web app, the CLI, Desktop or an agent run. Requests made through the public API and internal system traffic do not make a user active, so a user active only through the API is not counted in daily, weekly or monthly active users.
+A user is active on a day when they make at least one successful AI request that UTC day, from the web app, the CLI, Desktop, an MCP host or an agent run. Requests from an MCP host count wherever they come in. Third-party API requests (source `api`) and internal system traffic do not make a user active, so a user active only through a third-party API integration is not counted in daily, weekly or monthly active users.
 
 The tiles cover complete days only. When the range ends today, today is still counting, so it is left out of the tiles and comparisons. With **Compare** on, each tile compares against the same number of days right before the range.
 
@@ -88,7 +88,7 @@ Three cards show what people use. Rankings and totals cover the complete days in
 
 - **Usage by feature**: AI requests per day, stacked by feature. The six busiest features in the range get their own color, and everything else is grouped as **Other**.
 - **Requests by model**: the ten models with the most requests, with each model's share of all requests. **Open in Models** goes to **AI > Models** for latency, tokens and errors.
-- **Credits consumed**: credits charged per day. **Open in Credits** goes to the Credits page for spend by account and model. Analytics never shows a currency amount.
+- **Credits consumed**: credits charged per day. **Open in Credits** goes to the Credits page for spend by account and model. The Credits page is for full administrators only, so a delegated admin sees the button disabled, with the reason on hover. Analytics never shows a currency amount.
 
 ## Top organizations and users
 

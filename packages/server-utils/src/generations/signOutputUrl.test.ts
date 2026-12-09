@@ -8,7 +8,7 @@ const h = vi.hoisted(() => ({
   generatedDownload: vi.fn(),
 }));
 
-vi.mock('@bike4mind/database', () => ({ fabFileRepository: { findById: h.findById } }));
+vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({ fabFileRepository: { findById: h.findById } }));
 vi.mock('../utils/storage/index', () => ({
   getFilesStorage: () => ({ getSignedUrl: h.filesSign, download: h.filesDownload }),
   getGeneratedImageStorage: () => ({ getSignedUrl: h.generatedSign, download: h.generatedDownload }),

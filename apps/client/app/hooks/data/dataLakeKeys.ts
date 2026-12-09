@@ -14,17 +14,30 @@
  *   one surface.
  */
 // Type-only: keeps this module runtime-free (no cycle with dataLakes.ts, which value-imports us).
-import type { DataLakeArticlesParams, DataLakeBrowseSource } from '@client/app/hooks/data/dataLakes';
+import type { DataLakeArticlesParams, DataLakeBrowseSource, DataLakeListScope } from '@client/app/hooks/data/dataLakes';
 
 export const dataLakeKeys = {
   /** The lake list (GET /api/data-lakes). */
   list: ['data-lakes'] as const,
   /**
+   * One lake with the caller's rights on it (GET /api/data-lakes/:id), read by the lake page. Under
+   * the `data-lakes` prefix so a follow, update or proposal review refreshes the page header too.
+   */
+  one: (dataLakeId: string) => ['data-lakes', 'one', dataLakeId] as const,
+  /**
+   * One lake's What is new feed (GET /api/data-lakes/:id/feed). Under the `data-lakes` prefix so
+   * whatever refreshes the lake list (a review, a file added) refreshes the feed too.
+   */
+  feed: (dataLakeId: string) => ['data-lakes', 'feed', dataLakeId] as const,
+  /**
    * The lake list with the opt-in `retrievable` label, optionally for one session (GET
    * /api/data-lakes?includeRetrievability=true&sessionId=). Distinct from `list` so an unlabeled
    * response never answers a labeled read; under the `data-lakes` prefix so list invalidations reach it.
    */
-  listWithRetrievability: (sessionId: string | null) => ['data-lakes', 'retrievability', sessionId] as const,
+  listWithRetrievability: (sessionId: string | null, scope?: DataLakeListScope) =>
+    scope
+      ? (['data-lakes', 'retrievability', sessionId, scope] as const)
+      : (['data-lakes', 'retrievability', sessionId] as const),
   /**
    * The lake list as it applies to ANOTHER user - same rows, but `canPreauthorize` resolved
    * against `userId` rather than the caller (GET /api/data-lakes?preauthorizableFor=, #2945).
@@ -56,8 +69,14 @@ export const dataLakeKeys = {
    * together, and an accept/decline invalidates this key explicitly.
    */
   ownershipOffers: ['data-lakes', 'ownership-offers'] as const,
+  /** The caller's own pending access offers and grant notices (GET /api/data-lakes/grant-offers). */
+  grantOffers: ['data-lakes', 'grant-offers'] as const,
+  /** One lake's access offers awaiting recipients (GET /api/data-lakes/:id/grant-offers). */
+  lakeGrantOffers: (dataLakeId: string) => ['data-lakes', 'lake-grant-offers', dataLakeId] as const,
   /** One page-set of the public-lake discovery catalog, per search term. */
   public: (search: string) => ['data-lakes', 'public', { search }] as const,
+  /** Every search's Discover catalog: what a follow or unfollow invalidates. */
+  publicRoot: ['data-lakes', 'public'] as const,
   archived: ['data-lakes', 'archived'] as const,
   deleted: ['data-lakes', 'deleted'] as const,
   /** Lakes stranded mid-lifecycle (GET /api/data-lakes/transitional) - the needs-attention list. */
@@ -105,11 +124,15 @@ export const dataLakeKeys = {
   /** One lake's memory-profile state (GET /api/data-lakes/:id/lake-memory) - polled while
    *  a build is running. */
   lakeMemory: (dataLakeId: string) => ['dataLakeMemory', dataLakeId] as const,
-  tagCounts: (source: DataLakeBrowseSource) => ['dataLakeTagCounts', source] as const,
+  /** With a `scope` the key is a sibling of the unscoped one, so the manager's and the panel's trees never share a cache entry. */
+  tagCounts: (source: DataLakeBrowseSource, scope?: DataLakeListScope) =>
+    scope ? (['dataLakeTagCounts', source, scope] as const) : (['dataLakeTagCounts', source] as const),
   /** The tree for the selected lakes only (`?lakeId=`). Under `tagCountsRoot`, so every tag-count
    *  invalidation reaches it; ids sorted so selection order does not split the cache. */
   tagCountsScoped: (source: DataLakeBrowseSource, lakeIds: readonly string[]) =>
     ['dataLakeTagCounts', source, 'scoped', ...[...lakeIds].sort()] as const,
+  /** Prefix of every `tagCountsScoped` key for `source`. */
+  tagCountsScopedRoot: (source: DataLakeBrowseSource) => ['dataLakeTagCounts', source, 'scoped'] as const,
   tagCountsRoot: ['dataLakeTagCounts'] as const,
   articles: (source: DataLakeBrowseSource, params?: DataLakeArticlesParams) =>
     ['dataLakeArticles', source, params] as const,

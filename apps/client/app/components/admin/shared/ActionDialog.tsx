@@ -11,11 +11,13 @@ import {
 import { ReasonPicker } from './ReasonPicker';
 import { Kbd } from './Kbd';
 
-type TypedConfirm = {
+export type TypedConfirm = {
   /** The exact text the admin must type, e.g. the account email. */
   expected: string;
   /** What `expected` is, for the label: "Type the email address to confirm". */
   noun: string;
+  /** The sentence before "Type ... to confirm."; defaults to "This cannot be undone." */
+  lead?: string;
 };
 
 export type ActionDialogProps = {
@@ -59,6 +61,8 @@ export type ActionDialogProps = {
     onConfirm: (reason: string) => void | Promise<void>;
     /** For a commit that does not use the caller's inputs, so `blockedReason` must not disable it. */
     ignoreBlockedReason?: boolean;
+    /** For a commit the typed confirmation does not cover, e.g. a smaller grant beside a large one. */
+    skipTypedConfirm?: boolean;
   };
   /**
    * Keeps Cancel enabled while the write is in flight, for a caller whose `onConfirm` stops at
@@ -69,6 +73,10 @@ export type ActionDialogProps = {
   initialReason?: AdminReasonDraft;
   /** Changing it remounts the form, re-seeding `initialReason` and clearing typed input in an open dialog. */
   formKey?: string | number;
+  /** Called when the admin edits the reason, so a caller re-seeding it later can leave typed text alone. */
+  onReasonEdit?: () => void;
+  /** Rows the reason note grows to before it scrolls (ReasonPicker default 4). */
+  reasonMaxRows?: number;
   /** Derived ids: `<id>-reason-input`, `<id>-confirm-btn`, `<id>-cancel-btn`, `<id>-hint`, `<id>-typed-input`. */
   'data-testid': string;
   /** Overrides individual derived ids where an existing test or page object depends on them. */
@@ -104,6 +112,8 @@ const ActionDialogForm: React.FC<ActionDialogProps> = ({
   secondaryAction,
   cancelStopsWrite = false,
   initialReason = EMPTY_ADMIN_REASON,
+  onReasonEdit,
+  reasonMaxRows,
   'data-testid': testId,
   testIds = {},
 }) => {
@@ -115,11 +125,13 @@ const ActionDialogForm: React.FC<ActionDialogProps> = ({
   const submittingRef = useRef(false);
 
   const typedMatches = !typedConfirm || collapseWhitespace(typedValue) === collapseWhitespace(typedConfirm.expected);
+  const reasonHint =
+    reasonRequired && !isAdminReasonComplete(reason, reasonMinLength) ? adminReasonHint(reasonMinLength) : null;
   const baseHint =
-    (reasonRequired && !isAdminReasonComplete(reason, reasonMinLength) ? adminReasonHint(reasonMinLength) : null) ??
-    (!typedMatches && typedConfirm ? `Type the ${typedConfirm.noun} exactly to confirm.` : null);
+    reasonHint ?? (!typedMatches && typedConfirm ? `Type the ${typedConfirm.noun} exactly to confirm.` : null);
   const hint = blockedReason ?? baseHint;
-  const secondaryHint = secondaryAction?.ignoreBlockedReason ? baseHint : hint;
+  const secondaryBase = secondaryAction?.skipTypedConfirm ? reasonHint : baseHint;
+  const secondaryHint = secondaryAction?.ignoreBlockedReason ? secondaryBase : (blockedReason ?? secondaryBase);
   const busy = pending || submitting;
 
   const handleConfirm = async (
@@ -184,10 +196,14 @@ const ActionDialogForm: React.FC<ActionDialogProps> = ({
             <ReasonPicker
               presets={reasonPresets}
               value={reason}
-              onChange={setReason}
+              onChange={draft => {
+                setReason(draft);
+                onReasonEdit?.();
+              }}
               disabled={busy}
               audited={reasonAudited}
               minLength={reasonMinLength}
+              maxRows={reasonMaxRows}
               data-testid={testIds.reason ?? `${testId}-reason-input`}
             />
           )}
@@ -198,7 +214,7 @@ const ActionDialogForm: React.FC<ActionDialogProps> = ({
                 block, so the code is forced inline, and the star is drawn here on a non-breaking space. */}
               <FormLabel htmlFor={typedInputId} slotProps={{ asterisk: { sx: { display: 'none' } } }}>
                 <span>
-                  This cannot be undone. Type{' '}
+                  {typedConfirm.lead ?? 'This cannot be undone.'} Type{' '}
                   <Typography
                     component="code"
                     fontFamily="code"

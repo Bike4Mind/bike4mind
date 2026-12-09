@@ -95,6 +95,7 @@ The four handlers declared in `infra/queues.ts` whose source is generated outsid
 | `apps/workers/src/cron/agentProactiveMessaging.checkAndScheduleProactiveMessages` | `infra/cron.ts` | MongoDB; linked: `allSecrets`, `agentProactiveMessageQueue` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/analyticsRollup.handler` | `infra/analyticsRollup.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/apiKeyBaselineCalculation.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
+| `apps/workers/src/cron/apiKeyExpiryReminder.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets`, `eventBus` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/apiProbeDetector.handler` | `infra/apiProbeDetector.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/businessMetricAlerts.handler` | `infra/businessMetricAlerts.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/completionSequenceSweep.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
@@ -105,6 +106,7 @@ The four handlers declared in `infra/queues.ts` whose source is generated outsid
 | `apps/workers/src/cron/dataLakeResearchSchedule.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets`, `dataLakeResearchQueue` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/dataLakeVectorIndexKeepWarm.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/deepAgentWake.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets`, `deepAgentWakeQueue` | Yes | Connects to MongoDB. |
+| `apps/workers/src/cron/detectionClearCaseDigest.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/disposableDomainRefresh.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/driveLakeResyncPoll.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets`, `driveLakeIngestQueue` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/emailCampaignScheduler.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets`, `emailJobQueue` | Yes | Connects to MongoDB. |
@@ -116,17 +118,18 @@ The four handlers declared in `infra/queues.ts` whose source is generated outsid
 | `apps/workers/src/cron/lakeConnectorOrphanReap.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets`, `githubLakeRevokeQueue` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/lakeHealthSweep.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/lakeInconsistencySweep.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
+| `apps/workers/src/cron/lakePlaceholderSweep.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/modelDiscovery.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/modelDiscoveryStaleness.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/oauthAbuseAutoBlock.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/organizationRetention.handler` | `infra/organizationRetention.ts` | MongoDB; linked: `allSecrets`, `fabFileBucket`, `generatedImagesBucket`, `routerDistributionId` | Yes | Connects to MongoDB. |
+| `apps/workers/src/cron/dataRetentionEnforcement.handler` | `infra/dataRetentionEnforcement.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/providerUsagePoll.handler` | `infra/cron.ts` | linked: `allSecrets` | No | Already outside the VPC. Provider usage APIs, CloudWatch and Secrets Manager only. |
 | `apps/workers/src/cron/questTimeoutSweep.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets`, `generationCallbackQueue` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/realtimeConnectionSweep.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets`, `websocketApi` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/referralRewardRelease.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/revenueSnapshot.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/scheduler.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets`, `researchEngineQueue`, `fabFileBucket`, `generatedImagesBucket` | Yes | Connects to MongoDB. |
-| `apps/workers/src/cron/secopsTriageWorker.handler` | `infra/queues.ts` | MongoDB; linked: `allSecrets`, `websocketApi` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/secretRotationNotifier.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. Retires the expired JWT previous key and posts the quarterly access-review reminder. |
 | `apps/workers/src/cron/securityScanScheduler.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/sideAppHealthAlerts.handler` | `infra/sideAppHealthAlerts.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
@@ -140,6 +143,8 @@ The four handlers declared in `infra/queues.ts` whose source is generated outsid
 | `apps/workers/src/cron/spendMonitor.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/spendReconciliation.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/sreStaleDispatch.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
+| `apps/workers/src/cron/statusExternalWatch.handler` | `infra/statusExternalWatch.ts` | none | No | Outside the VPC by design: it checks the public app address from another region and writes one S3 key. |
+| `apps/workers/src/cron/statusTick.handler` | `infra/statusPage.ts` | MongoDB; linked: `allSecrets`, `chatCompletion` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/storageReconciliation.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/subscriptionReconciliation.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/telemetryCleanup.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
@@ -182,6 +187,7 @@ The four handlers declared in `infra/queues.ts` whose source is generated outsid
 | `apps/workers/src/mcp/remoteMcpCall.handler` | `infra/remoteMcp.ts` | none | No | Already outside the VPC by design: calls user-supplied hosts, so it must hold no private route. |
 | `apps/workers/src/media/imageProcessor.handler` | `infra/imageProcessor.ts` | linked: `allSecrets`, `generatedImagesBucket`, `appFilesBucket`, `fabFileBucket` | No | Removed in this change. Pure compute: image arrives in the invoke payload and is returned in the response; no database, no network call. |
 | `apps/workers/src/media/publishThumbnailRenderer.handler` | `infra/queues.ts` | none | No | Already outside the VPC by design: renders untrusted documents with no credentials and no private route. |
+| `apps/workers/src/publish/reactArtifactTranspiler.handler` | `infra/reactArtifactTranspiler.ts` | none | No | Outside the VPC by design: pure compute over the invoke payload, no database, no network call. |
 | `apps/workers/src/queueHandlers/accountDataExport.dispatch` | `infra/queues.ts` | MongoDB; linked: `allSecrets`, `fabFileBucket`, `generatedImagesBucket`, `eventBus` | Yes | Connects to MongoDB. |
 | `apps/workers/src/queueHandlers/accountErasure.dispatch` | `infra/queues.ts` | MongoDB; linked: `allSecrets`, `eventBus`, `fabFileBucket`, `generatedImagesBucket`, `appFilesBucket`, `historyImportBucket`, `publishedArtifactsBucket`, `routerDistributionId` | Yes | Connects to MongoDB. |
 | `apps/workers/src/queueHandlers/agentExecutor.handler` | `infra/agentExecutor.ts` | MongoDB; SearXNG (in-VPC, where deployed); linked: `allSecrets`, `fabFileBucket`, `generatedImagesBucket`, `appFilesBucket`, `websocketApi`, `mcpHandler`, `remoteMcpHandler`, `eventBus`, `imageProcessor`, `agentContinuationQueue`, `generationJobQueue` | Yes | Connects to MongoDB and calls the in-VPC SearXNG service. |
@@ -224,3 +230,4 @@ The four handlers declared in `infra/queues.ts` whose source is generated outsid
 | `apps/workers/src/security/alertProcessor.handler` | `infra/securityAlerts.ts` | MongoDB; linked: `eventBus`, `allSecrets` | Yes | Connects to MongoDB. |
 | `apps/workers/src/security/attackSimulation/runner.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
 | `apps/workers/src/security/cloudScan.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
+| `apps/workers/src/security/secretsAtRestUnwrapProbe.handler` | `infra/secretsAtRestKeyAccess.ts` | KMS `Decrypt` through the NAT; linked: `SECRET_DATA_KEY_WRAPPED` | Yes | Proves a VPC-attached function reaches KMS and records `Decrypt` latency; kept in the VPC because that is the path under test. Manual invoke only. |

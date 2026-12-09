@@ -103,24 +103,48 @@ describe('HostServer client requests: routing', () => {
     expect(answered).toEqual([]);
   });
 
-  it('leaves a tool out of the turn, with a notice, when no connected client offers its capability', async () => {
+  it('leaves a tool out of the turn without a notice when no client ever offered its capability', async () => {
     const { router, client } = setUp();
-    expect(router.availability(['screenCapture'])).toEqual({
-      offered: [],
-      missing: ['screenCapture'],
-      notice: expect.stringContaining('screen capture'),
-    });
+    expect(router.availability(['screenCapture'])).toEqual({ offered: [], missing: ['screenCapture'], notice: null });
 
-    const transport = await client({ capabilities: ['screenCapture'], handler: async () => PNG });
+    await client({ capabilities: ['screenCapture'], handler: async () => PNG });
     const availability = router.availability(['screenCapture', 'browserPane']);
     expect(availability.offered).toEqual(['screenCapture']);
     expect(availability.missing).toEqual(['browserPane']);
-    expect(availability.notice).toContain('the browser pane');
-    expect(availability.notice).not.toContain('screen capture');
+    expect(availability.notice).toBeNull();
+  });
+
+  it('gives a notice once the only client that offered a capability is gone', async () => {
+    const { router, client } = setUp();
+    const transport = await client({ capabilities: ['screenCapture'], handler: async () => PNG });
     expect(router.availability(['screenCapture']).notice).toBeNull();
 
     transport.close();
-    expect(router.availability(['screenCapture']).offered).toEqual([]);
+    const availability = router.availability(['screenCapture', 'browserPane']);
+    expect(availability.offered).toEqual([]);
+    expect(availability.missing).toEqual(['screenCapture', 'browserPane']);
+    expect(availability.notice).toMatch(/screen capture are off for this turn/);
+    expect(availability.notice).not.toContain('the browser pane');
+
+    await client({ capabilities: ['screenCapture'], handler: async () => PNG });
+    expect(router.availability(['screenCapture']).notice).toBeNull();
+  });
+
+  it('gives a notice once the only client that offered a capability re-declares without it', async () => {
+    const { router, client } = setUp();
+    const transport = await client({ capabilities: ['screenCapture'], handler: async () => PNG });
+    expect(router.availability(['screenCapture']).notice).toBeNull();
+
+    await transport.request('host/initialize', {
+      clientId: 'client-1',
+      clientName: 'Test',
+      clientVersion: '0.0.1',
+      protocol: { major: 1, minor: 6 },
+      clientCapabilities: [],
+    });
+    const availability = router.availability(['screenCapture']);
+    expect(availability.offered).toEqual([]);
+    expect(availability.notice).toMatch(/screen capture are off for this turn/);
   });
 
   it('drops capability names the host does not know', async () => {
@@ -230,5 +254,30 @@ describe('HostServer client requests: answers and failures', () => {
     await expect(transport.request('client/focus', {})).resolves.toEqual({});
     release(PNG);
     await expect(hostAsked).resolves.toEqual(PNG);
+  });
+});
+
+describe('HostServer client requests: who is offered the screen', () => {
+  it('offers screen capture to a client that lists it', async () => {
+    const { router, client } = setUp();
+    await client({ capabilities: ['screenCapture'] });
+    expect(router.offers('screenCapture')).toBe(true);
+  });
+
+  it('sends nothing to a client that does not list it, and says nothing when none ever did', async () => {
+    const { router, client } = setUp();
+    const handler = vi.fn(async () => PNG);
+    await client({ capabilities: ['browserPane'], handler });
+    expect(router.offers('screenCapture')).toBe(false);
+    await expect(router.request('client/screen.list', {})).rejects.toMatchObject({ kind: 'unavailable' });
+    expect(handler).not.toHaveBeenCalled();
+    expect(router.availability(['screenCapture']).notice).toBeNull();
+  });
+
+  it('never offers it over a connection that lists no client capabilities, as a remote host sees the app', async () => {
+    const { router, client } = setUp();
+    await client();
+    expect(router.offers('screenCapture')).toBe(false);
+    expect(router.availability(['screenCapture'])).toEqual({ offered: [], missing: ['screenCapture'], notice: null });
   });
 });

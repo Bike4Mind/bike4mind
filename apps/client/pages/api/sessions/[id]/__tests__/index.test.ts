@@ -86,32 +86,34 @@ vi.mock('@bike4mind/server-utils/utils/storage/index', () => ({
   getFilesStorage: () => ({ upload: vi.fn(), getSignedUrl: vi.fn(), getMetadata: vi.fn() }),
 }));
 
-vi.mock('@bike4mind/services', async orig => {
-  const actual = await orig<Record<string, unknown>>();
-  return {
-    ...actual,
-    userApiKeyService: {
-      ...(actual.userApiKeyService as object),
-      validateUserApiKey: (...a: unknown[]) => mockValidate(...a),
-    },
-    sessionService: {
-      ...(actual.sessionService as object),
-      getSession: (...a: unknown[]) => mockGetSession(...a),
-      updateSession: (...a: unknown[]) => mockUpdateSession(...a),
-      deleteSession: (...a: unknown[]) => mockDeleteSession(...a),
-    },
-  };
-});
+vi.mock('@bike4mind/services/sessionService', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  getSession: (...a: unknown[]) => mockGetSession(...a),
+  updateSession: (...a: unknown[]) => mockUpdateSession(...a),
+  deleteSession: (...a: unknown[]) => mockDeleteSession(...a),
+}));
+vi.mock('@bike4mind/services/sessionService/get', () => ({
+  getSession: (...a: unknown[]) => mockGetSession(...a),
+}));
+vi.mock('@bike4mind/services/userApiKeyService/validate', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  validateUserApiKey: (...a: unknown[]) => mockValidate(...a),
+}));
 
-vi.mock('@bike4mind/database', async orig => {
+// The DELETE route wraps deleteSession's grant cascade in a transaction; the real one opens a
+// mongo session this suite has no server for, so run the callback inline.
+vi.mock('@bike4mind/db-core', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  withTransaction: (...a: unknown[]) => mockWithTransaction(...a),
+}));
+vi.mock('@bike4mind/database/connect', () => ({
+  connectDB: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => {
   const actual = await orig<Record<string, unknown>>();
   const RealUser = actual.User as Record<string, unknown>;
   return {
     ...actual,
-    connectDB: vi.fn().mockResolvedValue(undefined),
-    // The DELETE route wraps deleteSession's grant cascade in a transaction; the real one opens a
-    // mongo session this suite has no server for, so run the callback inline.
-    withTransaction: (...a: unknown[]) => mockWithTransaction(...a),
     User: Object.assign(Object.create(RealUser), { findById: (...a: unknown[]) => mockFindById(...a) }),
   };
 });

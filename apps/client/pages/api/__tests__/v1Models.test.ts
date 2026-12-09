@@ -10,6 +10,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMocks } from 'node-mocks-http';
 import {
   ApiKeyScope,
+  ForbiddenError,
   ChatModels,
   CREDITS_PER_USD_COST,
   ImageModels,
@@ -19,9 +20,10 @@ import {
   type ModelInfo,
 } from '@bike4mind/common';
 
-const { baseApiOptions, getCallerModelList } = vi.hoisted(() => ({
+const { baseApiOptions, getCallerModelList, resolveRequestBillingOrgId } = vi.hoisted(() => ({
   baseApiOptions: [] as unknown[],
   getCallerModelList: vi.fn(),
+  resolveRequestBillingOrgId: vi.fn(),
 }));
 
 vi.mock('@server/middlewares/baseApi', () => ({
@@ -46,6 +48,7 @@ vi.mock('@server/middlewares/baseApi', () => ({
 }));
 
 vi.mock('@server/utils/callerModelList', () => ({ getCallerModelList }));
+vi.mock('@server/billing/apiKeyBillingOrg', () => ({ resolveRequestBillingOrgId }));
 
 const { default: handler } = await import('@pages/api/v1/models');
 
@@ -110,6 +113,34 @@ describe('GET /api/v1/models', () => {
     expect(body.data.map((model: { id: string }) => model.id)).toEqual(['gpt-image-1', 'model-a', 'model-c']);
     expect(body.next_cursor).toBeNull();
     expect(getCallerModelList).toHaveBeenCalledWith({ id: 'u1' }, logger, { organizationId: undefined });
+  });
+
+  it('applies the policy of a named organization once the caller is checked against it', async () => {
+    const orgId = 'a'.repeat(24);
+    resolveRequestBillingOrgId.mockResolvedValue(orgId);
+    const { req, res } = get({ organization_id: orgId });
+
+    await run(req, res);
+
+    expect(res._getStatusCode()).toBe(200);
+    expect(resolveRequestBillingOrgId).toHaveBeenCalledWith(req, orgId);
+    expect(getCallerModelList).toHaveBeenCalledWith({ id: 'u1' }, logger, { organizationId: orgId });
+  });
+
+  it('refuses an organization the caller cannot bill', async () => {
+    resolveRequestBillingOrgId.mockRejectedValue(new ForbiddenError('Not a member'));
+    const { req, res } = get({ organization_id: 'b'.repeat(24) });
+
+    await expect(run(req, res)).rejects.toBeInstanceOf(ForbiddenError);
+    expect(getCallerModelList).not.toHaveBeenCalled();
+  });
+
+  // The stubbed baseApi has no error middleware, so validation surfaces as the ZodError it maps to a 422.
+  it('rejects a malformed organization_id before any lookup', async () => {
+    const { req, res } = get({ organization_id: 'not-an-id' });
+
+    await expect(run(req, res)).rejects.toMatchObject({ name: 'ZodError' });
+    expect(resolveRequestBillingOrgId).not.toHaveBeenCalled();
   });
 
   it('omits speech-to-text models, which no public endpoint can serve', async () => {
@@ -353,10 +384,10 @@ describe('GET /api/v1/models', () => {
     expect(res.getHeader('Cache-Control')).toBe('private, no-store');
   });
 
-  it('admits ai:chat and ai:generate keys, and exempts reads from the daily limit', () => {
+  it('admits me:read, ai:chat and ai:generate keys, and exempts reads from the daily limit', () => {
     expect(baseApiOptions[0]).toMatchObject({
       auth: true,
-      requiredScopes: [ApiKeyScope.AI_CHAT, ApiKeyScope.AI_GENERATE],
+      requiredScopes: [ApiKeyScope.ME_READ, ApiKeyScope.AI_CHAT, ApiKeyScope.AI_GENERATE],
       exemptReadsFromDailyRateLimit: true,
     });
   });

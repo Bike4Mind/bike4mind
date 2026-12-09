@@ -2,11 +2,8 @@ import { ipcMain } from 'electron';
 import { IPC_CHANNELS } from '@shared/ipc';
 import type { UsageWindowId } from '@shared/usage';
 import type { AuthService } from '../auth';
-import { sessionScopeForChat, sessionScopeKey } from '../chat/sessionScope';
-import type { SessionStore } from '../chat/SessionStore';
+import type { LocalUsageReader } from '../localHost';
 import { createMainLogger } from '../logger';
-import type { ModelServerRegistry } from '../modelServers/ModelServerRegistry';
-import { LocalUsageService } from './LocalUsageService';
 import { UsageService } from './UsageService';
 
 const VERBOSE = process.env.B4M_DESKTOP_VERBOSE === '1';
@@ -31,27 +28,17 @@ export function registerUsage(auth: AuthService): UsageService {
   return service;
 }
 
-/** Self-hosted model usage, read from the session store in whichever scope chat is in. */
-export function registerLocalUsage(
-  auth: AuthService,
-  store: Pick<SessionStore, 'localUsage'>,
-  servers: Pick<ModelServerRegistry, 'views'>
-): LocalUsageService {
-  const service = new LocalUsageService({
-    logger: createMainLogger(VERBOSE),
-    scan: force => store.localUsage(force),
-    scopeKey: () => {
-      const scope = sessionScopeForChat(auth.getState());
-      return scope ? sessionScopeKey(scope) : null;
-    },
-    serverNames: async () => new Map((await servers.views()).map(server => [server.id, server.name])),
+/** The renderer names the window, so it is checked before it reaches the host. */
+function isUsageWindow(value: unknown): value is UsageWindowId {
+  return value === 'last-24-hours' || value === 'last-30-days';
+}
+
+/** Self-hosted model usage as the local host counts it from the conversations it stores. */
+export function registerLocalUsage(reader: Pick<LocalUsageReader, 'usage'>): void {
+  ipcMain.handle(IPC_CHANNELS.usageGetLocal, async (_event, window: unknown, force?: unknown) => {
+    if (!isUsageWindow(window)) return { ok: false, error: 'Unknown usage window.' };
+    return reader.usage(window, force === true);
   });
-
-  ipcMain.handle(IPC_CHANNELS.usageGetLocal, (_event, window: UsageWindowId, force?: boolean) =>
-    service.usage(window, force ?? false)
-  );
-
-  return service;
 }
 
 export { UsageService } from './UsageService';

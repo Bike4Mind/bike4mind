@@ -1,5 +1,16 @@
 import { z } from 'zod';
-import type { GenerationJobState, StudioCompositionTemplate, StudioOutputAspectRatio } from '@bike4mind/common';
+import {
+  STUDIO_COMPOSITION_TEMPLATES,
+  STUDIO_OUTPUT_ASPECT_RATIOS,
+  STUDIO_SHORT_FILM_LENGTHS_MS,
+  StudioBrandKitSchema,
+  StudioCompositionBriefSchema,
+  type GenerationJobState,
+  type StudioBrandKit,
+  type StudioCompositionBrief,
+  type StudioCompositionTemplate,
+  type StudioOutputAspectRatio,
+} from '@bike4mind/common';
 
 /**
  * The Studio place's Productions tab: the account's Studio compositions, read and edited over
@@ -23,6 +34,32 @@ export type ProductionsListRequest = z.infer<typeof productionsListRequestSchema
 
 export const productionRefSchema = z.object({ id: productionIdSchema }).strict();
 export type ProductionRef = z.infer<typeof productionRefSchema>;
+
+/** A short film's chosen length and output sizes; main builds its starting timeline from them. */
+export const productionSizingSchema = z
+  .object({
+    durationMs: z
+      .number()
+      .int()
+      .refine(ms => (STUDIO_SHORT_FILM_LENGTHS_MS as readonly number[]).includes(ms)),
+    aspects: z
+      .array(z.enum(STUDIO_OUTPUT_ASPECT_RATIOS))
+      .min(1)
+      .max(STUDIO_OUTPUT_ASPECT_RATIOS.length)
+      .refine(aspects => new Set(aspects).size === aspects.length),
+  })
+  .strict();
+export type ProductionSizing = z.infer<typeof productionSizingSchema>;
+
+export const productionCreateSchema = z
+  .object({
+    title: z.string().trim().min(1).max(200),
+    template: z.enum(STUDIO_COMPOSITION_TEMPLATES),
+    brief: StudioCompositionBriefSchema.optional(),
+    sizing: productionSizingSchema.optional(),
+  })
+  .strict();
+export type ProductionCreate = z.infer<typeof productionCreateSchema>;
 
 export const productionRenameSchema = z
   .object({ id: productionIdSchema, title: z.string().trim().min(1).max(200) })
@@ -63,7 +100,7 @@ export interface ProductionsPage {
 
 export interface ProductionClip {
   id: string;
-  /** The shot this clip was cut from, else "Clip N" by position. */
+  /** The shot this clip was cut from, else "Clip N" numbered by clip id, so it stays with the clip when moved. */
   label: string;
   startMs: number;
   durationMs: number;
@@ -89,6 +126,8 @@ export interface ProductionDetail extends ProductionSummary {
   videoTracks: ProductionVideoTrack[];
   /** Voice, music, sfx and caption clips, which this tab shows only as a count. */
   otherClipCount: number;
+  brief: StudioCompositionBrief;
+  brandKit: StudioBrandKit;
 }
 
 export interface ProductionRenderJob {
@@ -123,15 +162,21 @@ export type ProductionsErrorKind = 'signed-out' | 'not-enabled' | 'not-found' | 
 export type ProductionsResult<T> =
   { ok: true; value: T } | { ok: false; error: { kind: ProductionsErrorKind; message: string } };
 
-export interface ProductionsApi {
+export interface ProductionsApi extends ProductionsPlanningApi {
   list(request: ProductionsListRequest): Promise<ProductionsResult<ProductionsPage>>;
   get(ref: ProductionRef): Promise<ProductionsResult<ProductionDetail>>;
+  /** Starts a production from the template's defaults. */
+  create(request: ProductionCreate): Promise<ProductionsResult<ProductionDetail>>;
+  /** Deletes the production; the Library files it uses are kept. */
+  remove(ref: ProductionRef): Promise<ProductionsResult<ProductionRef>>;
+  /** A still image for the list row, or null when the production has none. Cached for the app run. */
+  poster(ref: ProductionRef): Promise<ProductionsResult<ProductionMedia | null>>;
   rename(request: ProductionRename): Promise<ProductionsResult<ProductionDetail>>;
   /** Re-reads the production, puts the track's clips in this order back to back, and saves the timeline. */
   reorder(request: ProductionReorder): Promise<ProductionsResult<ProductionDetail>>;
   /** The production's recent render jobs, newest first. */
   renders(ref: ProductionRef): Promise<ProductionsResult<ProductionRenderJob[]>>;
-  /** Start one render job per output. Billed to the account's active organization, as on the web. */
+  /** Start one render job per output, billed to the payer picked in the account switcher. */
   render(request: ProductionRenderRequest): Promise<ProductionsResult<ProductionRenderJob[]>>;
   /** Download a finished render into the media folder (cached for the app run). */
   media(ref: ProductionFileRef): Promise<ProductionsResult<ProductionMedia>>;
@@ -141,3 +186,38 @@ export const RENDER_IN_FLIGHT_STATES: readonly GenerationJobState[] = ['pending'
 
 export const isRenderInFlight = (job: Pick<ProductionRenderJob, 'state'>): boolean =>
   RENDER_IN_FLIGHT_STATES.includes(job.state);
+
+// Brief, brand kit and the Library image picker.
+
+export const productionBriefUpdateSchema = z
+  .object({ id: productionIdSchema, brief: StudioCompositionBriefSchema })
+  .strict();
+export type ProductionBriefUpdate = z.infer<typeof productionBriefUpdateSchema>;
+
+export const productionBrandKitUpdateSchema = z
+  .object({ id: productionIdSchema, brandKit: StudioBrandKitSchema })
+  .strict();
+export type ProductionBrandKitUpdate = z.infer<typeof productionBrandKitUpdateSchema>;
+
+export const productionLibraryImagesRequestSchema = z
+  .object({ query: z.string().trim().min(1).max(200).optional() })
+  .strict();
+export type ProductionLibraryImagesRequest = z.infer<typeof productionLibraryImagesRequestSchema>;
+
+export interface ProductionLibraryImage {
+  id: string;
+  fileName: string;
+  /** ISO 8601. */
+  createdAt: string;
+}
+
+export interface ProductionsPlanningApi {
+  /** Saves the whole brief (PATCH replaces it). */
+  updateBrief(request: ProductionBriefUpdate): Promise<ProductionsResult<ProductionDetail>>;
+  /** Saves the whole brand kit (PATCH replaces it). */
+  updateBrandKit(request: ProductionBrandKitUpdate): Promise<ProductionsResult<ProductionDetail>>;
+  /** The account's Library images, best matches first when `query` is set. */
+  libraryImages(request: ProductionLibraryImagesRequest): Promise<ProductionsResult<ProductionLibraryImage[]>>;
+  /** A Library image's local copy, or null while it is not downloadable. Cached for the app run. */
+  image(ref: ProductionFileRef): Promise<ProductionsResult<ProductionMedia | null>>;
+}

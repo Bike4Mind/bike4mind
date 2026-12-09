@@ -47,6 +47,7 @@ vi.mock('@bike4mind/database', () => ({
   dataLakeRepository: { findById: vi.fn().mockResolvedValue({ id: 'lake-oid-1', name: 'Lake One' }) },
   dataLakeAccessGrantRepository: {},
   dataLakeOwnershipOfferRepository: {},
+  dataLakeGrantOfferRepository: {},
   // Keyed by id: the accept route mails the offerer AND each demoted owner, and every one of them
   // resolves through this same `findById`. A single canned address makes "who was mailed" unassertable.
   userRepository: { findById: vi.fn(async (id: string) => ({ id, email: `${id}@example.com` })) },
@@ -54,6 +55,19 @@ vi.mock('@bike4mind/database', () => ({
   lakeConfigChangeEventRepository: { record: vi.fn().mockResolvedValue({}) },
   adminSettingsRepository: {},
 }));
+// Modules that import these from the subpath have to see the same mocks as the root importers.
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async () => {
+  const root = await import('@bike4mind/database');
+  return {
+    adminSettingsRepository: root.adminSettingsRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/ai/LakeConfigChangeEventModel', async () => {
+  const root = await import('@bike4mind/database');
+  return {
+    lakeConfigChangeEventRepository: root.lakeConfigChangeEventRepository,
+  };
+});
 vi.mock('@bike4mind/server-utils/utils/mailer/queuedMailer', () => ({ queuedMailer: { sendEmail: h.sendEmail } }));
 vi.mock('@bike4mind/server-utils/dataLakes/toAccessContext', () => ({ toAccessContext: h.toAccessContext }));
 

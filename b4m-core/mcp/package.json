@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/mcp",
-  "version": "2.2.16",
+  "version": "2.3.4",
   "publishConfig": {
     "access": "restricted"
   },
@@ -58,6 +58,16 @@
         "types": "./dist/notion/constants.d.cts",
         "default": "./dist/notion/constants.cjs"
       }
+    },
+    "./childEnv": {
+      "import": {
+        "types": "./dist/childEnv.d.mts",
+        "default": "./dist/childEnv.mjs"
+      },
+      "require": {
+        "types": "./dist/childEnv.d.cts",
+        "default": "./dist/childEnv.cjs"
+      }
     }
   },
   "files": [
@@ -74,7 +84,7 @@
   },
   "devDependencies": {
     "tsdown": "^0.22.3",
-    "typescript": "^5.9.3",
+    "typescript": "^6.0.3",
     "vitest": "^4.1.12"
   },
   "dependencies": {

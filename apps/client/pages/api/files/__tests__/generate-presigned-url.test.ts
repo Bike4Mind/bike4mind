@@ -48,7 +48,10 @@ vi.mock('@bike4mind/database', () => ({
   scopedSettingsRepository: { findOverrides: h.findOverrides },
   dataLakeRepository: { findByDatalakeTag: h.findByDatalakeTag, find: h.lakeFind },
   dataLakeBatchRepository: { findById: h.batchFindById },
-  dataLakeAccessGrantRepository: { listByLake: vi.fn().mockResolvedValue([]) },
+  dataLakeAccessGrantRepository: {
+    listByLake: vi.fn().mockResolvedValue([]),
+    listActiveByLakes: vi.fn().mockResolvedValue([]),
+  },
   // The personal quota check re-reads the uploader; `run` serves the request's own user.
   userRepository: { findById: h.userFindById },
 }));

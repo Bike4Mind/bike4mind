@@ -3,6 +3,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import { remarkGfmNoSingleTilde, promoteInlineLatexDollars, unescapedDelimiter } from '@client/app/utils/remarkPlugins';
 import remarkMath from 'remark-math';
+import remarkBreaks from 'remark-breaks';
 import rehypeKatex from 'rehype-katex';
 import { Box, Typography, IconButton, Tooltip } from '@mui/joy';
 import ContentCopy from '@mui/icons-material/ContentCopy';
@@ -10,6 +11,7 @@ import Check from '@mui/icons-material/Check';
 import MermaidChart from '../Charts/MermaidChart';
 import { locateCitedPassage, blockIntersectsPassage, type PassageRange } from './citedPassage';
 import { extractMermaidFence } from '@client/app/utils/mermaidFence';
+import { useCopyToClipboard } from '@client/app/hooks/useCopyToClipboard';
 import { stripFrontmatter } from '@bike4mind/scripts/help/utils';
 
 interface Props {
@@ -31,6 +33,11 @@ interface Props {
    * and a loose key rule would delete that middle paragraph.
    */
   stripFrontmatter?: boolean;
+  /**
+   * Render a single newline as a line break. For text extracted from a PDF, DOCX or HTML file,
+   * where the source's line breaks carry meaning that markdown would otherwise collapse.
+   */
+  preserveLineBreaks?: boolean;
 }
 
 /** Marks a block the citation covers. The scroll target is simply the first one in DOM order. */
@@ -49,17 +56,7 @@ function citedBlockProps(node: MarkdownNode | undefined, range: PassageRange | n
 }
 
 const CopyButton = ({ text }: { text: string }) => {
-  const [copied, setCopied] = useState(false);
-
-  const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch (err) {
-      console.error('Failed to copy text: ', err);
-    }
-  };
+  const { copied, handleCopyToClipboard } = useCopyToClipboard();
 
   return (
     <Tooltip title={copied ? 'Copied!' : 'Copy code'} variant="solid" size="sm">
@@ -68,7 +65,7 @@ const CopyButton = ({ text }: { text: string }) => {
         size="sm"
         variant="plain"
         color="neutral"
-        onClick={handleCopy}
+        onClick={() => handleCopyToClipboard(text)}
         sx={{
           position: 'absolute',
           top: '8px',
@@ -146,6 +143,7 @@ const MarkdownViewer: React.FC<Props> = ({
   citedPassage,
   // Aliased because the prop name would otherwise shadow the imported `stripFrontmatter` function.
   stripFrontmatter: shouldStripFrontmatter = false,
+  preserveLineBreaks = false,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -274,7 +272,11 @@ const MarkdownViewer: React.FC<Props> = ({
         />
       )}
       <ReactMarkdown
-        remarkPlugins={[remarkGfmNoSingleTilde, [remarkMath, { singleDollarTextMath: false }]]}
+        remarkPlugins={
+          preserveLineBreaks
+            ? [remarkGfmNoSingleTilde, [remarkMath, { singleDollarTextMath: false }], remarkBreaks]
+            : [remarkGfmNoSingleTilde, [remarkMath, { singleDollarTextMath: false }]]
+        }
         rehypePlugins={[rehypeKatex]}
         components={{
           code({ node, className, children, ref, ...props }) {

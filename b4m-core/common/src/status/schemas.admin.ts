@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { ALL_INCIDENT_STATUSES, INCIDENT_KINDS } from './isActive';
+import { PRODUCT_HOSTING, PRODUCT_LIFECYCLES, PRODUCT_MONITORING, type StatusProductDoc } from './registry';
 import { COMPONENT_IMPACTS, OVERALL_IMPACTS } from './stateOrder';
 import {
   COMPONENT_MONITORING,
@@ -59,6 +60,7 @@ export const StatusComponentAdminSchema = describes<StatusComponentDoc>()(
     hysteresis: z.object({ fail: z.number(), recover: z.number() }).optional(),
     retiredAt: date.optional(),
     parentKey: z.string().optional(),
+    version: z.number().optional(),
     createdAt: date,
     updatedAt: date,
   })
@@ -121,6 +123,46 @@ export const StatusIncidentAdminSchema = describes<StatusIncidentDoc>()(
       .optional(),
     retracted: z.object({ at: date, by: z.string(), reason: z.string() }).optional(),
     version: z.number(),
+    createdBy: z.string(),
+    createdAt: date,
+    updatedAt: date,
+  })
+);
+
+/** Admin-tier shape of statusProducts documents. Only the allowlisted copy in projectEcosystem.ts is public. */
+export const StatusProductAdminSchema = describes<StatusProductDoc>()(
+  z.object({
+    key: z.string(),
+    publicSlug: z.string(),
+    name: z.string(),
+    description: z.string().optional(),
+    homepageUrl: z.string().optional(),
+    order: z.number(),
+    lifecycle: z.enum(PRODUCT_LIFECYCLES),
+    hosting: z.enum(PRODUCT_HOSTING),
+    monitoring: z.enum(PRODUCT_MONITORING),
+    dependsOn: z.array(z.string()),
+    sites: z.array(
+      z.object({
+        key: z.string(),
+        publicSlug: z.string(),
+        name: z.string(),
+        url: z.string(),
+        order: z.number(),
+        probeKeys: z.array(z.string()),
+        retiredAt: date.optional(),
+      })
+    ),
+    egress: z
+      .object({ checkUrl: z.string(), allowedHosts: z.array(z.string()), credentialRef: z.string().optional() })
+      .optional(),
+    ownerIds: z.array(z.string()),
+    linkedClientId: z.string().optional(),
+    contactEmail: z.string().optional(),
+    internalNotes: z.string().optional(),
+    publishedAt: date.optional(),
+    retiredAt: date.optional(),
+    version: z.number().optional(),
     createdBy: z.string(),
     createdAt: date,
     updatedAt: date,

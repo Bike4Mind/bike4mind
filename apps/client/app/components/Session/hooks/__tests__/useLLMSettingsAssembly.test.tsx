@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook } from '@testing-library/react';
-import type { B4MLLMTools } from '@bike4mind/common';
+import { getWorkspaceSurface, OPTI_SURFACE, type B4MLLMTools } from '@bike4mind/common';
 
 // Controllable LLM-store state. The hook reads it via `useLLM(useShallow(...))`;
 // the mock applies the (shallow-wrapped) selector to this object.
@@ -41,6 +41,7 @@ vi.mock('@client/app/utils/toolRecommender', () => ({
 }));
 
 import { useLLMSettingsAssembly } from '../useLLMSettingsAssembly';
+import { useSmartToolMemory } from '../smartToolMemory';
 
 const render = () => renderHook(() => useLLMSettingsAssembly()).result;
 
@@ -53,6 +54,7 @@ beforeEach(() => {
   llmState.tools = [];
   configState.toolAvailability = undefined;
   userState.currentUser.preferences.hiddenSurfaces = [];
+  useSmartToolMemory.setState({ bySession: {} });
 });
 
 describe('useLLMSettingsAssembly › assembleSettings', () => {
@@ -282,7 +284,9 @@ describe('useLLMSettingsAssembly › resolveTools', () => {
 });
 
 describe('useLLMSettingsAssembly - resolveTools with a hidden workspace', () => {
-  const OPTI_TOOL = 'optihashi_schedule' as B4MLLMTools;
+  const toolNamePrefix = getWorkspaceSurface(OPTI_SURFACE)?.toolNamePrefix;
+  if (!toolNamePrefix) throw new Error('OPTI_SURFACE has no registered toolNamePrefix');
+  const OPTI_TOOL = `${toolNamePrefix}schedule` as B4MLLMTools;
 
   beforeEach(() => {
     userState.currentUser.preferences.hiddenSurfaces = ['opti'];
@@ -352,5 +356,84 @@ describe('useLLMSettingsAssembly - resolveTools with a hidden workspace', () => 
     const result = render().current.resolveTools({ prompt: 'x', supportsTools: true });
 
     expect(result.effectiveTools).toEqual([OPTI_TOOL]);
+  });
+});
+
+describe('useLLMSettingsAssembly - Smart mode remembers recommendations per session', () => {
+  const send = (prompt: string, sessionId?: string, deniedTools?: string[]) =>
+    render().current.resolveTools({ prompt, supportsTools: true, sessionId, deniedTools });
+  const lastManualTools = () => mergeToolsMock.mock.calls.at(-1)?.[1];
+
+  beforeEach(() => {
+    mergeToolsMock.mockReturnValue([]);
+  });
+
+  it('keeps offering a tool recommended on an earlier turn of the same session', () => {
+    recommendToolsMock.mockReturnValueOnce([{ tool: 'wolfram_alpha', reason: 'Wolfram Alpha' }]);
+    send('what is the derivative of x^2', 'session-1');
+
+    recommendToolsMock.mockReturnValueOnce([]);
+    send('thanks, and why?', 'session-1');
+
+    expect(lastManualTools()).toEqual(['wolfram_alpha', 'web_search', 'web_fetch']);
+  });
+
+  it('does not carry a tool into another session', () => {
+    recommendToolsMock.mockReturnValueOnce([{ tool: 'wolfram_alpha', reason: 'Wolfram Alpha' }]);
+    send('what is the derivative of x^2', 'session-1');
+
+    recommendToolsMock.mockReturnValueOnce([]);
+    send('hello', 'session-2');
+
+    expect(lastManualTools()).toEqual(['web_search', 'web_fetch']);
+  });
+
+  it('only toasts the tools this prompt recommended, not the remembered ones', () => {
+    recommendToolsMock.mockReturnValueOnce([{ tool: 'wolfram_alpha', reason: 'Wolfram Alpha' }]);
+    send('what is the derivative of x^2', 'session-1');
+    toastInfo.mockClear();
+
+    recommendToolsMock.mockReturnValueOnce([]);
+    send('thanks', 'session-1');
+
+    expect(toastInfo).not.toHaveBeenCalled();
+  });
+
+  it('never remembers a tool that forces complex classification', () => {
+    recommendToolsMock.mockReturnValueOnce([{ tool: 'image_generation', reason: 'Image Gen' }]);
+    send('generate a cat image', 'session-1');
+
+    recommendToolsMock.mockReturnValueOnce([]);
+    send('thanks', 'session-1');
+
+    expect(lastManualTools()).toEqual(['web_search', 'web_fetch']);
+  });
+
+  it('drops a remembered tool the session has since denied', () => {
+    recommendToolsMock.mockReturnValueOnce([{ tool: 'wolfram_alpha', reason: 'Wolfram Alpha' }]);
+    send('what is the derivative of x^2', 'session-1');
+
+    recommendToolsMock.mockReturnValueOnce([]);
+    send('thanks', 'session-1', ['wolfram_alpha']);
+
+    expect(lastManualTools()).toEqual(['web_search', 'web_fetch']);
+  });
+
+  it('does not recommend or remember a tool whose key is missing', () => {
+    configState.toolAvailability = { wolfram_alpha: false };
+    recommendToolsMock.mockReturnValue([{ tool: 'wolfram_alpha', reason: 'Wolfram Alpha' }]);
+
+    send('what is the derivative of x^2', 'session-1');
+
+    expect(mergeToolsMock).toHaveBeenLastCalledWith([], ['web_search', 'web_fetch']);
+    expect(toastInfo).not.toHaveBeenCalled();
+    expect(useSmartToolMemory.getState().bySession['session-1']).toBeUndefined();
+  });
+
+  it('remembers nothing without a session id', () => {
+    recommendToolsMock.mockReturnValueOnce([{ tool: 'wolfram_alpha', reason: 'Wolfram Alpha' }]);
+    send('what is the derivative of x^2');
+
+    expect(useSmartToolMemory.getState().bySession).toEqual({});
   });
 });

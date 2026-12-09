@@ -4,6 +4,7 @@ import {
   adminSettingsRepository,
   scopedSettingsRepository,
   dataLakeRepository,
+  dataLakeAccessGrantRepository,
   fabFileRepository,
   Quest,
   Session,
@@ -26,6 +27,7 @@ import { BadRequestError, isStoppedBeforeReply } from '@bike4mind/utils';
 import { stripToolOutputMarker } from '@bike4mind/utils/artifactParser';
 import { dataLakeService, fabFilesService } from '@bike4mind/services';
 import { getFilesStorage } from '@bike4mind/server-utils/utils/storage/index';
+import { lakeMembershipAuditDb } from '@bike4mind/server-utils/dataLakes/lakeMembershipAuditDb';
 import { logEvent } from '@bike4mind/server-utils/utils/analyticsLog';
 import type { CompletionInfo } from '@bike4mind/llm-adapters';
 import { recordSessionOperationalUsage } from '@workers/events/recordSessionOperationalUsage';
@@ -139,16 +141,18 @@ export const handler = withEventContext(async (event, logger) => {
     return;
   }
 
-  // Ask the LLM to summarize (or extend the previous summary with) these quests
-  logger.info(
-    `Summarizing session ${session.id} based on quests ${quests.map(q => q._id).join(', ')} ${session.summary ? '(updating)' : '(new)'}`
-  );
-
+  // Also covers a notebook with no quests at all whose summary id is missing or stale (e.g. an empty
+  // notebook attached to a project): zero turns would send the model a blank user message.
   const replayableQuests = quests.filter(quest => !isStoppedBeforeReply(quest));
-  if (quests.length > 0 && !replayableQuests.length) {
+  if (!replayableQuests.length) {
     logger.debug(`No replayable quests to summarize for session ${sessionId}`);
     return;
   }
+
+  // Ask the LLM to summarize (or extend the previous summary with) these quests
+  logger.info(
+    `Summarizing session ${session.id} based on quests ${replayableQuests.map(q => q._id).join(', ')} ${session.summary ? '(updating)' : '(new)'}`
+  );
 
   // After the nothing-to-summarize exits, so an idle notebook costs no billing reads.
   if (!(await payerCanFundSessionOperation({ payerId: payer.id, operation: 'session summarization', logger }))) return;
@@ -292,10 +296,12 @@ export const handler = withEventContext(async (event, logger) => {
       // the summarizing user gets its content and tags overwritten with this summary. A miss
       // falls through to createFabFile - a duplicate beats clobbering someone else's file.
       const fabfile = await fabFileRepository.findOne({ sessionId: session.id, userId: session.userId });
+      const administeredOrgIds = await organizationRepository.findIdsWithAdminRights(user.id);
       if (fabfile) {
         // Re-summarizing sends only the session's own tags - reconcileLakeTags preserves any
         // `datalake:` meta-tag or prefix-arm content tag this file already holds regardless, so
-        // there is nothing to carry through by hand here.
+        // there is nothing to carry through by hand here. A session tag that would newly join a
+        // prefix lake the user cannot manage is dropped rather than refused, as on create below.
         await fabFilesService.updateFabFile(
           user,
           {
@@ -313,6 +319,7 @@ export const handler = withEventContext(async (event, logger) => {
               users: userRepository,
               organizations: organizationRepository,
               dataLakes: dataLakeRepository,
+              dataLakeAccessGrants: dataLakeAccessGrantRepository,
               adminSettings: adminSettingsRepository,
               scopedSettings: scopedSettingsRepository,
             },
@@ -325,6 +332,9 @@ export const handler = withEventContext(async (event, logger) => {
               generateSignedUrl: (path: string, expireInSeconds: number) =>
                 getFilesStorage().getSignedUrl(path, undefined, { expiresIn: expireInSeconds }),
             },
+            administeredOrgIds,
+            dropRefusedPrefixArmJoins: true,
+            logger,
           }
         );
       } else {
@@ -401,7 +411,12 @@ export const handler = withEventContext(async (event, logger) => {
             users: userRepository,
             organizations: organizationRepository,
             dataLakes: dataLakeRepository,
+            ...lakeMembershipAuditDb,
+            dataLakeAccessGrants: dataLakeAccessGrantRepository,
           },
+          ...(user.id === session.userId && { administeredOrgIds }),
+          dropRefusedPrefixArmJoins: true,
+          logger,
           storage: {
             upload: (filepath, content, option) => {
               const payload = content ?? '';

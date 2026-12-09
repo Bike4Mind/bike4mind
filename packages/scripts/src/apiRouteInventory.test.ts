@@ -7,6 +7,7 @@ import {
   formatCallerPath,
   isFallbackRoute,
   isInsideRepo,
+  isOverlayCallerPath,
   matchCallerPath,
   reexportedDefault,
   renderInventoryMarkdown,
@@ -21,6 +22,12 @@ const scopeTable = buildScopeTable({
   'projectScopes.ts': `
     export const PROJECTS_READ_SCOPES: ApiKeyScope[] = [ApiKeyScope.READ_PROJECTS];
     export const PROJECTS_READ_OR_WRITE_SCOPES = [...PROJECTS_READ_SCOPES, ApiKeyScope.WRITE_PROJECTS] as const;
+  `,
+});
+const permissionTable = buildScopeTable({
+  'adminPermissions.ts': `
+    export const CREDITS_PAGE_READ = ['support:read', 'credits:adjust'] as const satisfies readonly AdminPermissionId[];
+    export const CREDITS_ANALYTICS_READ = [...CREDITS_PAGE_READ, 'analytics:read'] as const;
   `,
 });
 const noContracts: ContractIndex = new Map();
@@ -94,6 +101,18 @@ describe('analyzeRouteSource', () => {
     ]);
     expect(analyze(`adminApi({ adminPermissions: { GET: SETTINGS_PAGE_READ } }).get(a)`).permissions).toEqual([
       { method: 'GET', requirement: '?' },
+    ]);
+    expect(
+      analyzeRouteSource(
+        'route.ts',
+        `adminApi({ adminPermissions: { GET: CREDITS_ANALYTICS_READ, POST: [...CREDITS_PAGE_READ, UNKNOWN] } }).get(a)`,
+        '/api/thing',
+        permissionTable,
+        noContracts
+      ).permissions
+    ).toEqual([
+      { method: 'GET', requirement: 'support:read | credits:adjust | analytics:read' },
+      { method: 'POST', requirement: 'support:read | credits:adjust | ?' },
     ]);
     expect(analyze(`adminApi({ adminPermissions }).get(a)`).permissions).toEqual([{ method: '*', requirement: '?' }]);
     expect(analyze(`baseApi({ requiredScopes: [ApiKeyScope.ADMIN] }).get(a)`).permissions).toBeUndefined();
@@ -274,6 +293,15 @@ describe('matchCallerPath', () => {
 
   it('does not let a parameter stand in for a static segment', () => {
     expect(match(`\`/api/\${kind}\``)).toEqual(['/api/[...unmatched]']);
+  });
+
+  it('recognises a call to an overlay route by its premium- prefix', () => {
+    const overlay = (text: string) => isOverlayCallerPath(extractApiPaths('c.ts', text)[0]);
+    expect(overlay(`'/api/premium-example/status'`)).toBe(true);
+    expect(overlay(`\`/api/premium-example/\${id}\``)).toBe(true);
+    expect(overlay(`'/api/premium'`)).toBe(false);
+    expect(overlay(`'/api/admin/premium-example'`)).toBe(false);
+    expect(overlay(`\`/api/\${kind}/status\``)).toBe(false);
   });
 });
 

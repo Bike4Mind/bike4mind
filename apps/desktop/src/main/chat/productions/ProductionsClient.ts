@@ -2,16 +2,23 @@ import { z } from 'zod';
 import { isAxiosError } from 'axios';
 import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
 import {
+  SearchFilesResponseSchema,
   StudioCompositionResponseSchema,
   StudioCompositionSummaryResponseSchema,
   StudioRenderCreateResponseSchema,
   StudioRenderJobListSchema,
+  type FileResponse,
+  type StudioBrandKit,
+  type StudioCompositionBrief,
   type StudioCompositionResponse,
   type StudioCompositionSummaryResponse,
+  type StudioCompositionTemplate,
   type StudioRenderJob,
   type StudioTimeline,
 } from '@bike4mind/common';
+import type { BillingPayer } from '@shared/account';
 import type { ProductionsErrorKind } from '@shared/productions';
+import { currentBillingPayer } from '../../account/billingPayer';
 
 const ItemResponseSchema = z.object({ composition: StudioCompositionResponseSchema });
 const ListResponseSchema = z.object({ data: z.array(StudioCompositionSummaryResponseSchema) });
@@ -70,7 +77,11 @@ export function toProductionsError(error: unknown, action: string, route: 'list'
 
 /** The compositions and renders routes, each response checked against the shared schema. */
 export class ProductionsClient {
-  constructor(private readonly api: AuthenticatedApiClient) {}
+  /** `getPayer` is read per render, so a payer switch applies to the very next export. */
+  constructor(
+    private readonly api: AuthenticatedApiClient,
+    private readonly getPayer: () => BillingPayer | Promise<BillingPayer> = currentBillingPayer
+  ) {}
 
   async list(query: { limit: number; skip: number }): Promise<StudioCompositionSummaryResponse[]> {
     try {
@@ -90,10 +101,37 @@ export class ProductionsClient {
     }
   }
 
+  async create(body: {
+    title: string;
+    template: StudioCompositionTemplate;
+    brief?: StudioCompositionBrief;
+    timeline?: StudioTimeline;
+  }): Promise<StudioCompositionResponse> {
+    try {
+      return ItemResponseSchema.parse(await this.api.post<unknown>(BASE, body, { timeout: TIMEOUT_MS.write }))
+        .composition;
+    } catch (error) {
+      throw toProductionsError(error, 'Creating the production', 'list');
+    }
+  }
+
+  /** 204 with no body; the Library files the production used are kept. */
+  async remove(id: string): Promise<void> {
+    try {
+      await this.api.delete<unknown>(itemPath(id), { timeout: TIMEOUT_MS.write });
+    } catch (error) {
+      throw toProductionsError(error, 'Deleting the production', 'item');
+    }
+  }
+
   /** PATCH replaces each given field whole. AuthenticatedApiClient has no patch(); its axios instance carries the same auth. */
   async update(
     id: string,
-    patch: { title: string } | { timeline: StudioTimeline },
+    patch:
+      | { title: string }
+      | { timeline: StudioTimeline }
+      | { brief: StudioCompositionBrief }
+      | { brandKit: StudioBrandKit },
     action: string
   ): Promise<StudioCompositionResponse> {
     try {
@@ -117,14 +155,32 @@ export class ProductionsClient {
 
   async render(id: string, outputIds: string[]): Promise<StudioRenderJob[]> {
     try {
+      // Null is stated, never omitted: an omitted payer bills the active organization, not the Personal pick.
+      const { organization_id } = await this.getPayer();
       const response = await this.api.post<unknown>(
         `${itemPath(id)}/renders`,
-        { outputIds },
+        { outputIds, organization_id },
         { timeout: TIMEOUT_MS.write }
       );
       return StudioRenderCreateResponseSchema.parse(response).jobs;
     } catch (error) {
       throw toProductionsError(error, 'Starting the export', 'item');
+    }
+  }
+
+  /** The caller's readable Library images; the search route is not paginated, so this is the best `limit`. */
+  async searchImages(query: string | undefined, limit: number): Promise<FileResponse[]> {
+    try {
+      const response = await this.api.get<unknown>('/api/v1/files/search', {
+        params: { type: 'image', limit, ...(query ? { q: query } : {}) },
+        timeout: TIMEOUT_MS.read,
+      });
+      return SearchFilesResponseSchema.parse(response).files;
+    } catch (error) {
+      // The item mapping would word a 404 as a missing production; here it means a server without this route.
+      if (isAxiosError(error) && error.response?.status === 404)
+        throw new ProductionsError('failed', 'Listing your Library images failed: this server does not offer it.');
+      throw toProductionsError(error, 'Listing your Library images', 'item');
     }
   }
 }

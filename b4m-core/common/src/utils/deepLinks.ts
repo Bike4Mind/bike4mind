@@ -13,6 +13,7 @@
  */
 
 import { AuditLogFiltersSchema, type AuditLogFilters } from '../types/entities/adminAuditQuery';
+import { resolveSettingDefinition, SETTING_TABS } from '../schemas/settings';
 
 /** Search-param names. Shared so a builder and its reader cannot drift onto different spellings. */
 export const ADMIN_TAB_PARAM = 'tab';
@@ -57,6 +58,8 @@ export function adminAuditLogPath(filters: AuditLogFilters = {}, entryId?: strin
 export const ADMIN_USERS_TAB_SLUG = 'users';
 /** Admin console image moderation incident review tab slug; same stability rule as ADMIN_FEEDBACK_TAB_SLUG. */
 export const ADMIN_MODERATION_INCIDENTS_TAB_SLUG = 'moderation-incidents';
+/** Admin console status page tab slug; same stability rule as ADMIN_FEEDBACK_TAB_SLUG. */
+export const ADMIN_STATUS_PAGE_TAB_SLUG = 'status-page';
 export const MODERATION_INCIDENT_ID_PARAM = 'incidentId';
 
 /** Deep link to the review page for one image moderation incident. */
@@ -74,6 +77,18 @@ export const ADMIN_TEXT_MODERATION_REVIEW_TAB_SLUG = 'text-moderation-review';
 /** Deep link to the text-prompt moderation review list. */
 export function adminTextModerationReviewPath(): string {
   const params = new URLSearchParams({ [ADMIN_TAB_PARAM]: ADMIN_TEXT_MODERATION_REVIEW_TAB_SLUG });
+  return `/admin?${params.toString()}`;
+}
+
+/** Admin console Detections tab slug; same stability rule as ADMIN_FEEDBACK_TAB_SLUG. */
+export const ADMIN_SHADOW_DETECTIONS_TAB_SLUG = 'shadow-detections';
+/** Narrows the Detections tab to one detector (apps/client/app/components/admin/shadowDetectionSearch.ts). */
+export const SHADOW_DETECTION_DETECTOR_PARAM = 'detectionDetector';
+
+/** Deep link to the Detections tab, which opens on ungraded detections, optionally narrowed to one detector. */
+export function adminShadowDetectionsPath(detector?: string): string {
+  const params = new URLSearchParams({ [ADMIN_TAB_PARAM]: ADMIN_SHADOW_DETECTIONS_TAB_SLUG });
+  if (detector) params.set(SHADOW_DETECTION_DETECTOR_PARAM, detector);
   return `/admin?${params.toString()}`;
 }
 
@@ -95,6 +110,27 @@ export function adminDlqReplayPath(queueLabel?: string): string {
  */
 export function adminUserProfilePath(userId: string): string {
   const params = new URLSearchParams({ [ADMIN_TAB_PARAM]: ADMIN_USERS_TAB_SLUG, [USER_ID_PARAM]: userId });
+  return `/admin?${params.toString()}`;
+}
+
+/** Admin console Settings tab slug; same stability rule as ADMIN_FEEDBACK_TAB_SLUG. */
+export const ADMIN_SETTINGS_TAB_SLUG = 'admin-settings';
+/** Which Settings section (a SETTING_TABS `id`) the tab opens on. */
+export const ADMIN_SETTINGS_SECTION_PARAM = 'section';
+/** The setting key the Settings tab scrolls to and highlights. */
+export const ADMIN_SETTING_KEY_PARAM = 'setting';
+
+/**
+ * Deep link to one setting in the admin Settings tab: opens the section that holds it, scrolls to
+ * it and highlights it. Shared by the command palette and the admin assistant so both emit the
+ * same link. An unknown key still yields a link to the tab, just without a section.
+ */
+export function adminSettingPath(settingKey: string): string {
+  const params = new URLSearchParams({ [ADMIN_TAB_PARAM]: ADMIN_SETTINGS_TAB_SLUG });
+  const category = resolveSettingDefinition(settingKey)?.category;
+  const section = category && Object.values(SETTING_TABS).find(tab => tab.categories.includes(category));
+  if (section) params.set(ADMIN_SETTINGS_SECTION_PARAM, section.id);
+  params.set(ADMIN_SETTING_KEY_PARAM, settingKey);
   return `/admin?${params.toString()}`;
 }
 

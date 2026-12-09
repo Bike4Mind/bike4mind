@@ -56,6 +56,7 @@ vi.mock('@bike4mind/utils', () => ({
   getSettingsMap: vi.fn(() => Promise.resolve({})),
   getSettingsValue: (key: string) => settingsValues[key],
 }));
+vi.mock('@bike4mind/utils/settings', () => import('@bike4mind/utils'));
 
 const mockJwtVerify = vi.fn();
 const mockJwtSign = vi.fn((..._args: any[]) => 'mfa-pending-token');
@@ -72,6 +73,49 @@ vi.mock('@bike4mind/server-utils/entitlements/partnerRules', () => ({
 const mockFindByEmail = vi.fn();
 const mockValidateNonce = vi.fn();
 const mockConsumeOtherCodes = vi.fn();
+vi.mock('@bike4mind/database/models/auth/UserModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    User: root.User,
+    userRepository: root.userRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/AuthSessionModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    authSessionRepository: root.authSessionRepository,
+  };
+});
+vi.mock('@bike4mind/services/authSessionService', async importOriginal => {
+  const root = await import('@bike4mind/services');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    issueSession: root.authSessionService.issueSession,
+  };
+});
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    adminSettingsRepository: root.adminSettingsRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/PasskeyCredentialModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    passkeyCredentialRepository: root.passkeyCredentialRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/billing/CreditTransactionModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    creditTransactionRepository: root.creditTransactionRepository,
+  };
+});
 vi.mock('@bike4mind/database', () => ({
   cacheRepository: {
     tryIncrementWithinLimitFixedWindow: vi.fn(async () => ({ success: true, count: 1, expiresAt: new Date() })),
@@ -104,6 +148,7 @@ vi.mock('@bike4mind/services', () => ({
     issueSession: vi.fn().mockResolvedValue({ accessToken: 'full-access', refreshToken: 'full-refresh', sid: 'sid' }),
   },
 }));
+vi.mock('@bike4mind/auth/mfaService/utils', async () => (await import('@bike4mind/services')).mfaService);
 
 import handler from '@pages/api/otc/verify';
 

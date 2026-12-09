@@ -2,20 +2,27 @@ import type {
   ActiveContextNotice,
   AddAttachmentsResult,
   ChatApprovalAnswer,
+  BackgroundProcessInfo,
   ChatImageRef,
   ChatModelCatalog,
+  ChatMoveToBackgroundResult,
   ChatQueuedMessage,
   ChatSession,
   ChatSessionSummary,
+  ContextBoundaryResult,
   ProjectInspection,
   RecentFolder,
   SendMessageRequest,
   SendMessageResult,
 } from '@shared/chat';
 import type { PlacedCodeSessionRequest, PlacedCodeSessionResult } from '@shared/ipc';
-import type { TaskDecisionAnswer } from '@shared/orchestration';
+import type { TaskDecisionAnswer, UserTaskAction } from '@shared/orchestration';
+import type { LocalHistoryResult, LocalHistoryState } from '@shared/history';
+import type { LoopResult, LoopState } from '@shared/loop';
+import { LOCAL_HOST_ID } from '@shared/hostBridge';
 import type { NewSessionDefaults } from '@shared/sessionDefaults';
 import type { SessionTreeDeletion } from '@shared/worktreeRemoval';
+import type { SkillsScope, SkillsState } from '@shared/skills';
 import { HOST_ERROR_CODES, HostRequestError, type HostParams, type HostResult } from '@shared/hostProtocol';
 import { hostClient, type HostClient } from './HostClient';
 import { hostForSession } from './sessionHost';
@@ -52,6 +59,24 @@ async function asTurnResult(call: Promise<SendMessageResult>): Promise<SendMessa
   }
 }
 
+/** A context command's refusal as the host reports one, so a lost host reads like a busy one. */
+async function asBoundaryResult(call: Promise<ContextBoundaryResult>): Promise<ContextBoundaryResult> {
+  try {
+    return await call;
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/** A loop command's refusal as the host reports one, so a lost host reads like a refused command. */
+async function asLoopResult(call: Promise<LoopResult>): Promise<LoopResult> {
+  try {
+    return await call;
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
 /**
  * The renderer's chat calls over the host protocol. A call about a session goes to the host that
  * session lives on (see hostForSession); a call with no session yet (a new session, a project
@@ -59,6 +84,9 @@ async function asTurnResult(call: Promise<SendMessageResult>): Promise<SendMessa
  * Failures reject with HostRequestError, whose message is the host's. pickProjectDirectory is not
  * here: it is a native picker, valid only for the local host (see HostFolderPicker for the rest).
  */
+/** Mirrors the host's `session/compact` limit; a longer focus hint is cut rather than refused. */
+const COMPACT_FOCUS_MAX_LENGTH = 8000;
+
 export function createHostChat(client: HostClient, local: () => LocalDesktop) {
   return {
     /** Null when the session is gone (deleted elsewhere, or a stale id). */
@@ -161,6 +189,38 @@ export function createHostChat(client: HostClient, local: () => LocalDesktop) {
       return asTurnResult(client.request(hostForSession(sessionId), 'turn/regenerate', { sessionId }));
     },
 
+    /** `/clear`: a boundary after which the model sees nothing earlier. Never rejects. */
+    clearContext(sessionId: string): Promise<ContextBoundaryResult> {
+      return asBoundaryResult(client.request(hostForSession(sessionId), 'session/clearContext', { sessionId }));
+    },
+
+    /** `/compact`: summarises the conversation and carries only the summary across. Never rejects. */
+    compactContext(sessionId: string, focus?: string): Promise<ContextBoundaryResult> {
+      return asBoundaryResult(
+        client.request(hostForSession(sessionId), 'session/compact', {
+          sessionId,
+          ...(focus ? { focus: focus.slice(0, COMPACT_FOCUS_MAX_LENGTH) } : {}),
+        })
+      );
+    },
+
+    /** Null when the session is gone. */
+    async setSessionPinned(sessionId: string, pinned: boolean): Promise<ChatSessionSummary | null> {
+      try {
+        const { summary } = await client.request(hostForSession(sessionId), 'session/setPinned', { sessionId, pinned });
+        return summary;
+      } catch (error) {
+        if (error instanceof HostRequestError && error.code === HOST_ERROR_CODES.sessionNotFound) return null;
+        throw error;
+      }
+    },
+
+    /** The user's decision about the task the worker session `sessionId` runs; rejects with the host's reason. */
+    async taskAction(sessionId: string, action: UserTaskAction): Promise<ChatSessionSummary> {
+      const { summary } = await client.request(hostForSession(sessionId), 'task/action', { sessionId, action });
+      return summary;
+    },
+
     /** Applies every setting in `patch` or none; the summary as it then stands. */
     async configureSession(sessionId: string, patch: SessionSettingsChange): Promise<ChatSessionSummary> {
       try {
@@ -219,6 +279,40 @@ export function createHostChat(client: HostClient, local: () => LocalDesktop) {
       return client.request(hostForSession(sessionId), 'attachment/fromPath', { sessionId, path });
     },
 
+    /**
+     * Background commands of a session, running and recently finished, on the host it lives on. A
+     * window reload loses the live tail but not the processes, so the panel asks on mount.
+     */
+    async listBackgroundProcesses(sessionId: string): Promise<BackgroundProcessInfo[]> {
+      const { processes } = await client.request(hostForSession(sessionId), 'background/list', { sessionId });
+      return processes;
+    },
+
+    /** The newest output of one background process, for the panel after a reload. */
+    async readBackgroundOutput(sessionId: string, processId: string): Promise<string> {
+      const { text } = await client.request(hostForSession(sessionId), 'background/read', { sessionId, processId });
+      return text;
+    },
+
+    /**
+     * Moves a command still running in the foreground to the background, by the tool call waiting
+     * on it. A refusal is a result rather than a rejection; see ChatMoveToBackgroundResult.
+     */
+    moveCommandToBackground(sessionId: string, callId: string): Promise<ChatMoveToBackgroundResult> {
+      return client.request(hostForSession(sessionId), 'background/moveToBackground', { sessionId, callId });
+    },
+
+    /** `/loop` with what followed it: a start, `stop`, `list` or `help`. Never rejects: a failure is `{ ok: false }`. */
+    loopCommand(sessionId: string, command: string): Promise<LoopResult> {
+      return asLoopResult(client.request(hostForSession(sessionId), 'loop/command', { sessionId, command }));
+    },
+
+    /** The session's loop on the host it lives on; null when none is running. */
+    async getLoop(sessionId: string): Promise<LoopState | null> {
+      const { state } = await client.request(hostForSession(sessionId), 'loop/get', { sessionId });
+      return state;
+    },
+
     async stopBackgroundProcess(sessionId: string, processId: string): Promise<void> {
       await client.request(hostForSession(sessionId), 'background/stop', { sessionId, processId });
     },
@@ -260,6 +354,12 @@ export function createHostChat(client: HostClient, local: () => LocalDesktop) {
       return models;
     },
 
+    /** What a chat synced with the web can send on; see ModelCatalog.listWebChat. */
+    async listWebChatModels(force = false): Promise<ChatModelCatalog> {
+      const { models } = await client.request(hostForSession(), 'model/list', { scope: 'webChat', force });
+      return models;
+    },
+
     async defaultsForNewSession(hostId: string): Promise<NewSessionDefaults> {
       const { defaults } = await client.request(hostId, 'draft/defaults');
       return defaults;
@@ -279,6 +379,55 @@ export function createHostChat(client: HostClient, local: () => LocalDesktop) {
     async inspectProject(hostId: string, directory: string): Promise<ProjectInspection> {
       const { inspection } = await client.request(hostId, 'project/inspect', { directory });
       return inspection;
+    },
+
+    /** The skills a session or draft on `hostId` can run, read from that host (`skills/list`). */
+    async listSkills(hostId: string, scope: SkillsScope): Promise<SkillsState> {
+      const { state } = await client.request(hostId, 'skills/list', { scope });
+      return state;
+    },
+
+    async setProjectSkillsTrusted(
+      hostId: string,
+      scope: SkillsScope,
+      trusted: boolean,
+      expectedProjectDirectory: string
+    ): Promise<SkillsState> {
+      const { state } = await client.request(hostId, 'skills/setProjectTrusted', {
+        scope,
+        trusted,
+        expectedProjectDirectory,
+      });
+      return state;
+    },
+
+    /** Makes the folder `name` inside `parent` on the host; resolves to its path. See fs/createDirectory. */
+    createFolder(hostId: string, parent: string, name: string): Promise<{ path: string }> {
+      return client.request(hostId, 'fs/createDirectory', { parent, name });
+    },
+
+    /**
+     * Opts a session in or out of local search history, on the host it lives on. Null when nothing
+     * was applied: the session is gone, or a newer change to it superseded this one.
+     */
+    async setSessionHistory(sessionId: string, enabled: boolean): Promise<ChatSessionSummary | null> {
+      const { summary } = await client.request(hostForSession(sessionId), 'history/setForSession', {
+        sessionId,
+        enabled,
+      });
+      return summary;
+    },
+
+    /** The sidebar's search of what this computer kept searchable; see `history/search`. */
+    async searchHistory(query: string): Promise<LocalHistoryResult[]> {
+      const { results } = await client.request(LOCAL_HOST_ID, 'history/search', { query });
+      return results;
+    },
+
+    /** Forgets this computer's search history; the sessions themselves are untouched. */
+    async clearHistory(): Promise<LocalHistoryState> {
+      const { state } = await client.request(LOCAL_HOST_ID, 'history/clear');
+      return state;
     },
 
     /** The folders inside `path` on the host (its home directory when absent); see fs/browse. */

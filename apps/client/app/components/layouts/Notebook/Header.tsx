@@ -43,7 +43,7 @@ const NotebookHeader = () => {
   const router = useRouter();
   const navigate = useNavigate();
   const isNotebookPage = router.state.location.pathname.startsWith('/notebooks/');
-  const { setSearch } = useNotebookSearch();
+  const { search, setSearch } = useNotebookSearch();
   const { t } = useTranslation();
   const { data: favoriteSessions = [] } = useGetFavoriteSessions();
   const pageTitle = useMobileHeaderStore(s => s.title);
@@ -138,7 +138,7 @@ const NotebookHeader = () => {
             className="notebook-header-buttons-container"
             sx={{ display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0 }}
           >
-            <SearchBarWithToggle handleChange={setSearch} placeHolder={t('search')} />
+            <SearchBarWithToggle handleChange={setSearch} value={search} placeHolder={t('search')} />
             <SessionHandoffButton compact key={headerSession.id} sessionId={headerSession.id} />
 
             {/* New Note Button */}

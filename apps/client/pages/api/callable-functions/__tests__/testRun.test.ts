@@ -42,20 +42,15 @@ vi.mock('@bike4mind/server-utils/utils/apiKeyRateLimitCheck', async orig => ({
   checkApiKeyRateLimit: vi.fn().mockResolvedValue({ allowed: true, headers: {} }),
 }));
 vi.mock('@bike4mind/server-utils/utils/analyticsLog', () => ({ logEvent: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('@bike4mind/services', async orig => {
-  const actual = await orig<Record<string, unknown>>();
-  return {
-    ...actual,
-    userApiKeyService: {
-      ...(actual.userApiKeyService as object),
-      validateUserApiKey: (...args: unknown[]) => h.validateApiKey(...args),
-    },
-  };
-});
+vi.mock('@bike4mind/services/userApiKeyService/validate', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  validateUserApiKey: (...args: unknown[]) => h.validateApiKey(...args),
+}));
 vi.mock('@bike4mind/database', async orig => ({
   ...(await orig<Record<string, unknown>>()),
   connectDB: vi.fn().mockResolvedValue(undefined),
 }));
+vi.mock('@bike4mind/database/connect', () => ({ connectDB: vi.fn().mockResolvedValue(undefined) }));
 
 const JWT_USER = { id: 'jwt-user', _id: 'jwt-user', isBanned: false, disputePending: false };
 vi.mock('@server/auth/auth', async orig => {

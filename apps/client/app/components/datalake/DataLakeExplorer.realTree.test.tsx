@@ -9,6 +9,9 @@ const { fetchCalls, tagCountsState } = vi.hoisted(() => ({
   tagCountsState: { tagCounts: [] as { tag: string; count: number; fileCount?: number }[] },
 }));
 
+vi.mock('@client/app/hooks/useAdminSettingsCache', () => ({
+  useFeatureFlags: (features: string[]) => Object.fromEntries(features.map(f => [f, false])),
+}));
 // The attach writer needs a QueryClient; these tests never attach.
 vi.mock('@client/app/hooks/useNotebookContextFiles', () => ({
   useNotebookContextFiles: () => ({ addToNotebookContext: vi.fn() }),

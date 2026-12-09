@@ -9,9 +9,17 @@ import { IPC_CHANNELS } from '@shared/ipc';
 import { accountOf } from '../../host/auth/hostAccount';
 import { createInProcessTransport, type HostServer, type HostServerLogger } from '../../host/server';
 import type { ShrinkImage } from '../chat/attachments';
+import { desktopScreen } from '../chat/screen/desktopScreen';
 import { appWindows } from '../windows';
 import { AttachmentUploader } from './AttachmentUploader';
-import { ConnectionManager, LOCAL_HOST_ID, type HostClientEndpoint, type SystemSignals } from './ConnectionManager';
+import { screenCaptureHandlers } from './screenCaptureHandlers';
+import {
+  ConnectionManager,
+  LOCAL_HOST_ID,
+  type HostClientEndpoint,
+  type HostConnector,
+  type SystemSignals,
+} from './ConnectionManager';
 
 export type LocalHost = {
   /** This machine's host as composeHost built it, control included. */
@@ -30,6 +38,11 @@ export type HostConnectionsOptions = {
     /** The native file picker, parented to the asking window; the paths it chose, or none. */
     pickFiles(sender: WebContents): Promise<string[]>;
   };
+  /**
+   * Serves the local host from the local daemon (main/host/local) instead of the in-process
+   * server; omitted while the local daemon flag is off.
+   */
+  localConnector?: HostConnector;
 };
 
 const LOCAL_HOST_LABEL = 'This computer';
@@ -75,9 +88,14 @@ export function registerHostConnections(local: LocalHost, options: HostConnectio
     log: message => logger.warn(message),
   });
   manager.onStateChanged(broadcast);
+  // Registered before any connection opens: a connection lists what is registered then.
+  manager.clientRequests.register(
+    'screenCapture',
+    screenCaptureHandlers(desktopScreen(), undefined, message => logger.warn(message))
+  );
   manager.register(
     LOCAL_HOST_ID,
-    {
+    options.localConnector ?? {
       connect: async () =>
         createInProcessTransport(server, error =>
           logger.warn(

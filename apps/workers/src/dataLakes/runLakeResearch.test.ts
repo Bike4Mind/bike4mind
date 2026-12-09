@@ -55,6 +55,19 @@ vi.mock('@bike4mind/database', () => ({
     recordProgress: h.recordProgress,
   },
 }));
+// Modules that import these from the subpath have to see the same mocks as the root importers.
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async () => {
+  const root = await import('@bike4mind/database');
+  return {
+    adminSettingsRepository: root.adminSettingsRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/ai/LakeConfigChangeEventModel', async () => {
+  const root = await import('@bike4mind/database');
+  return {
+    lakeConfigChangeEventRepository: root.lakeConfigChangeEventRepository,
+  };
+});
 vi.mock('@bike4mind/services', async importOriginal => {
   const actual = await importOriginal<typeof import('@bike4mind/services')>();
   const real = actual.dataLakeResearchService;
@@ -67,6 +80,8 @@ vi.mock('@bike4mind/services', async importOriginal => {
       autoApproveDataLakeProposal: h.autoApprove,
       loadActiveLakeGrants: h.loadActiveLakeGrants,
       resolveEffectiveOwnerIds: h.resolveEffectiveOwnerIds,
+      // Real: the author check is the manage rule itself.
+      canManageLake: actual.dataLakeService.canManageLake,
     },
     dataLakeResearchService: {
       executeResearchRun: h.executeResearchRun,
@@ -113,6 +128,7 @@ vi.mock('@bike4mind/utils', async importOriginal => ({
 vi.mock('@bike4mind/server-utils/dataLakes/proposalAdmissionDeps', () => ({ admitProposedSource: vi.fn() }));
 vi.mock('@bike4mind/server-utils/dataLakes/serializeLakeClaim', () => ({ serializeLakeClaim: vi.fn() }));
 
+import { getSettingsByNames } from '@bike4mind/utils';
 import { runLakeResearch } from './runLakeResearch';
 
 const logger = {
@@ -150,11 +166,13 @@ const liveConfig = (overrides: Record<string, unknown> = {}) => ({
   query: 'coastal erosion',
   autoAdmitTrusted: true,
   trustedDomains: ['example.com'],
+  createdByUserId: 'owner-1',
   ...overrides,
 });
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(getSettingsByNames).mockResolvedValue({});
   h.claimForExecution.mockResolvedValue(claimedRun());
   h.recordProgress.mockResolvedValue(undefined);
   h.findLakeById.mockResolvedValue({ id: 'lake-1', createdByUserId: 'owner-1' });
@@ -1319,6 +1337,21 @@ describe('runLakeResearch', () => {
       expect((await judgeWith(undefined))?.model).toBe('default-judge-model');
     });
 
+    it("uses the admin's default judge when the config names no model", async () => {
+      vi.mocked(getSettingsByNames).mockResolvedValue({ ResearchJudgeDefaultModel: 'gpt-4.1-mini' });
+      expect((await judgeWith(undefined))?.model).toBe('gpt-4.1-mini');
+    });
+
+    it("falls back to the admin's default judge when the configured model is gone", async () => {
+      vi.mocked(getSettingsByNames).mockResolvedValue({ ResearchJudgeDefaultModel: 'gpt-4.1-mini' });
+      expect((await judgeWith('a-retired-model'))?.model).toBe('gpt-4.1-mini');
+    });
+
+    it("keeps the code default when the admin's default judge is not offered here", async () => {
+      vi.mocked(getSettingsByNames).mockResolvedValue({ ResearchJudgeDefaultModel: 'claude-haiku-5-5' });
+      expect((await judgeWith(undefined))?.model).toBe('default-judge-model');
+    });
+
     // The run spends against the LAKE, and a scheduled v2 run has no human behind it at all.
     it('attributes the spend to the lake owner, not to whoever pressed Run', async () => {
       expect((await judgeWith('gpt-4.1-mini'))?.endUserId).toBe('owner-1');
@@ -1489,6 +1522,113 @@ describe('runLakeResearch', () => {
         expect.stringMatching(/stopped by the live config/),
         expect.objectContaining({ reason: 'auto_admit_off' })
       );
+    });
+
+    describe('config author', () => {
+      const expectStoppedForAuthor = (result: string | undefined) => {
+        expect(result).toBe('left_pending');
+        expect(h.autoApprove).not.toHaveBeenCalled();
+        expect(logger.info).toHaveBeenCalledWith(
+          expect.stringMatching(/stopped by the live config/),
+          expect.objectContaining({ reason: 'author_cannot_manage' })
+        );
+      };
+
+      it('leaves the proposal pending when the author no longer manages the lake', async () => {
+        h.findConfig.mockResolvedValue(liveConfig({ createdByUserId: 'former-curator' }));
+        h.findUserById.mockImplementation(async (id: string) => ({ id, organizationId: null }));
+        h.findIdsWithAdminRights.mockResolvedValue([]);
+
+        expectStoppedForAuthor((await runWithPort()).result);
+      });
+
+      it('judges the last editor rather than the creator', async () => {
+        h.findConfig.mockResolvedValue(liveConfig({ lastUpdatedByUserId: 'former-curator' }));
+        h.findUserById.mockImplementation(async (id: string) => ({ id, organizationId: null }));
+        h.findIdsWithAdminRights.mockResolvedValue([]);
+
+        expectStoppedForAuthor((await runWithPort()).result);
+      });
+
+      it('leaves the proposal pending when the author account is gone', async () => {
+        h.findConfig.mockResolvedValue(liveConfig({ createdByUserId: 'deleted-user' }));
+        h.findUserById.mockImplementation(async (id: string) => (id === 'deleted-user' ? null : { id }));
+
+        expectStoppedForAuthor((await runWithPort()).result);
+      });
+
+      it('leaves the proposal pending when the author account is blocked', async () => {
+        h.findConfig.mockResolvedValue(liveConfig({ createdByUserId: 'curator-1' }));
+        h.findUserById.mockImplementation(async (id: string) =>
+          id === 'curator-1' ? { id, organizationId: null, isBanned: true } : { id }
+        );
+        h.loadActiveLakeGrants.mockResolvedValue([
+          { principalType: 'user', principalId: 'curator-1', role: 'curator' },
+        ]);
+
+        expectStoppedForAuthor((await runWithPort()).result);
+      });
+
+      const runTwoAdmits = async () => {
+        h.claimForExecution.mockResolvedValue(claimedRun({ levers: levers({ autoAdmitTrusted: true }) }));
+        const results: (string | undefined)[] = [];
+        h.executeResearchRun.mockImplementation(async (_l: unknown, _r: string, ports: AutoPorts) => {
+          for (const id of ['prop-1', 'prop-2']) {
+            results.push(await ports.autoAdmit?.({ id, sourceUrl: 'https://example.com/a' }, rule));
+          }
+          return { totals: emptyResearchRunTotals(), spentMicroUsd: 0, stopReason: 'exhausted' };
+        });
+        await runLakeResearch('run-1', logger);
+        return results;
+      };
+
+      it('reuses the owner lookups when the owner is the author', async () => {
+        h.findUserById.mockImplementation(async (id: string) => ({ id, organizationId: null }));
+        h.findUserById.mockClear();
+        h.findIdsWithAdminRights.mockClear();
+
+        expect(await runTwoAdmits()).toEqual(['admitted', 'admitted']);
+        expect(h.findIdsWithAdminRights).toHaveBeenCalledTimes(2);
+      });
+
+      it('resolves a non-owner author once per run while still checking live grants per admit', async () => {
+        h.findConfig.mockResolvedValue(liveConfig({ createdByUserId: 'curator-1' }));
+        h.findUserById.mockImplementation(async (id: string) => ({ id, organizationId: null }));
+        h.loadActiveLakeGrants
+          .mockResolvedValueOnce([{ principalType: 'user', principalId: 'curator-1', role: 'curator' }])
+          .mockResolvedValueOnce([]);
+        h.findUserById.mockClear();
+
+        expect(await runTwoAdmits()).toEqual(['admitted', 'left_pending']);
+        expect(h.findUserById.mock.calls.filter(([id]) => id === 'curator-1')).toHaveLength(1);
+      });
+
+      it('retries a non-owner author lookup that failed earlier in the run', async () => {
+        h.findConfig.mockResolvedValue(liveConfig({ createdByUserId: 'curator-1' }));
+        h.loadActiveLakeGrants.mockResolvedValue([
+          { principalType: 'user', principalId: 'curator-1', role: 'curator' },
+        ]);
+        let failed = false;
+        h.findUserById.mockImplementation(async (id: string) => {
+          if (id === 'curator-1' && !failed) {
+            failed = true;
+            throw new Error('mongo blip');
+          }
+          return { id, organizationId: null };
+        });
+
+        expect(await runTwoAdmits()).toEqual(['left_pending', 'admitted']);
+      });
+
+      it('admits while the author still holds a curator grant', async () => {
+        h.findConfig.mockResolvedValue(liveConfig({ createdByUserId: 'curator-1' }));
+        h.findUserById.mockImplementation(async (id: string) => ({ id, organizationId: null }));
+        h.loadActiveLakeGrants.mockResolvedValue([
+          { principalType: 'user', principalId: 'curator-1', role: 'curator' },
+        ]);
+
+        expect((await runWithPort()).result).toBe('admitted');
+      });
     });
 
     it('leaves the proposal pending when the config was deleted mid-run', async () => {

@@ -4,7 +4,12 @@ import { useUser } from '@client/app/contexts/UserContext';
 import { useGetSettingsValue } from '@client/app/hooks/data/settings';
 import { useSignupGrantSchedule } from '@client/app/hooks/useSignupGrantSchedule';
 import { advertisedDripCredits, unlockPathsCopy } from '@client/app/components/Session/newUserWelcomeModel';
-import { isSignupGrantHeldForReview } from '@client/app/utils/onboarding';
+import {
+  isSignupGrantBudgetPaused,
+  signupReviewHold,
+  signupReviewSubject,
+  SIGNUP_GRANT_BUDGET_PAUSE_COPY,
+} from '@client/app/utils/onboarding';
 
 const formatUnlockDate = (date: Date | string) =>
   new Date(date).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
@@ -15,22 +20,19 @@ export default function SignupGrantStatus() {
   const minActiveSeconds = useGetSettingsValue('signupGrantActivityMinActiveSeconds');
   const paymentHoldHours = useGetSettingsValue('signupUnlockPaymentHoldHours');
   const grant = currentUser?.signupGrant;
-  if (currentUser?.signupGrantHeldReason === 'budget_exhausted' && (!grant || grant.stage === 'pending_email')) {
+  if (isSignupGrantBudgetPaused(currentUser)) {
     return (
       <Typography level="body-sm" data-testid="signup-grant-status">
-        Your free credits are being prepared.
+        {SIGNUP_GRANT_BUDGET_PAUSE_COPY}
       </Typography>
     );
   }
-  if (isSignupGrantHeldForReview(currentUser)) {
-    // A risk review judges this account alone, so blaming its email domain would be untrue. Domain holds carry
-    // no held reason of their own.
-    const subject =
-      currentUser?.signupGrantHeldReason === 'risk_review' ? 'your signup' : 'new signups from your email domain';
+  const reviewHold = signupReviewHold(currentUser);
+  if (reviewHold) {
     return (
       <Typography level="body-sm" data-testid="signup-grant-under-review">
-        Your free credits are on hold while we review {subject}, which we do to keep free credits fair. You can keep
-        using Bike4Mind in the meantime.
+        Your free credits are on hold while we review {signupReviewSubject(reviewHold)}, which we do to keep free
+        credits fair. You can keep using Bike4Mind in the meantime.
       </Typography>
     );
   }

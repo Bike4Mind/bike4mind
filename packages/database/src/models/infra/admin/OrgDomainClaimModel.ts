@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import mongoose, { Model, model, Schema } from 'mongoose';
 import {
   IOrgDomainClaimDocument,
@@ -10,6 +11,7 @@ import {
   orgDomainPathIdSchema,
 } from '@bike4mind/common';
 import BaseRepository from '@bike4mind/db-core';
+import { assertUniqueIndexes } from '../../../utils/uniqueIndexes';
 
 export interface IOrgDomainClaimModel extends Model<IOrgDomainClaimDocument> {}
 
@@ -93,8 +95,8 @@ export class OrgDomainClaimRepository
 
   async markVerified(id: string, owner: OrgDomainClaimOwner): Promise<MarkOrgDomainClaimVerifiedResult> {
     if (!mongoose.isValidObjectId(id)) return null;
-    // autoIndex builds lazily; the partial unique index must exist before two verifies can race.
-    await this.model.init();
+    // The partial unique index is what makes the second of two racing verifies lose.
+    await assertUniqueIndexes(this.model, [{ domain: 1 }]);
     try {
       // Ordinary conditional updates work on DocumentDB 5 and preserve the first verification time.
       const first = await this.model.findOneAndUpdate(

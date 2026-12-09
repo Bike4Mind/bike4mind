@@ -1,38 +1,34 @@
 import '../lib/settings/registerContributedSettings';
-import { InvokeCommand, LambdaClient } from '@aws-sdk/client-lambda';
-import {
-  adminSettingsRepository,
-  agentRepository,
-  apiKeyRepository,
-  cacheRepository,
-  Connection,
-  creditTransactionRepository,
-  defineAbilitiesFor,
-  fabFileChunkRepository,
-  fabFileRepository,
-  lakeAccessEventRepository,
-  latticeModelRepository,
-  mcpServerRepository,
-  mementoRepository,
-  mongoose,
-  organizationRepository,
-  spendFreezeRepository,
-  projectRepository,
-  promptRepository,
-  questRepository,
-  rapidReplyMappingRepository,
-  rapidReplyResultRepository,
-  Session,
-  scopedSettingsRepository,
-  sessionRepository,
-  skillRepository,
-  usageEventRepository,
-  userRepository,
-  dataLakeAccessGrantRepository,
-  dataLakeRepository,
-  fallbackLakeSettingsRepository,
-} from '@bike4mind/database';
-import { userApiKeyRepository } from '@bike4mind/database/auth';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
+import { agentRepository } from '@bike4mind/database/models/ai/AgentModel';
+import { apiKeyRepository } from '@bike4mind/database/models/auth/ApiKeyModel';
+import { cacheRepository } from '@bike4mind/database/models/infra/ops/CacheModel';
+import { Connection } from '@bike4mind/database/models/social/ConnectionModel';
+import { creditTransactionRepository } from '@bike4mind/database/models/billing/CreditTransactionModel';
+import { defineAbilitiesFor } from '@bike4mind/database/ability';
+import { fabFileChunkRepository, fabFileRepository } from '@bike4mind/database/models/content/FabFileModel';
+import { lakeAccessEventRepository } from '@bike4mind/database/models/ai/LakeAccessEventModel';
+import { lakeFollowRepository } from '@bike4mind/database/models/ai/LakeFollowModel';
+import { latticeModelRepository } from '@bike4mind/database/models/ai/LatticeModel';
+import { mcpServerRepository } from '@bike4mind/database/models/ai/McpServerModel';
+import { mementoRepository } from '@bike4mind/database/models/content/MementoModel';
+import { mongoose } from '@bike4mind/database/mongoose';
+import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
+import { spendFreezeRepository } from '@bike4mind/database/models/billing/SpendFreezeModel';
+import { projectRepository } from '@bike4mind/database/models/content/ProjectModel';
+import { promptRepository } from '@bike4mind/database/models/content/PromptModel';
+import { questRepository } from '@bike4mind/database/models/content/QuestModel';
+import { rapidReplyMappingRepository } from '@bike4mind/database/models/ai/RapidReplyMappingModel';
+import { rapidReplyResultRepository } from '@bike4mind/database/models/ai/RapidReplyResultModel';
+import { Session, sessionRepository } from '@bike4mind/database/models/auth/SessionModel';
+import { scopedSettingsRepository } from '@bike4mind/database/models/infra/ops/ScopedSettingModel';
+import { skillRepository } from '@bike4mind/database/models/ai/SkillModel';
+import { usageEventRepository } from '@bike4mind/database/models/billing/UsageEventModel';
+import { userRepository } from '@bike4mind/database/models/auth/UserModel';
+import { dataLakeAccessGrantRepository } from '@bike4mind/database/models/ai/DataLakeAccessGrantModel';
+import { dataLakeRepository } from '@bike4mind/database/models/ai/DataLakeModel';
+import { fallbackLakeSettingsRepository } from '@bike4mind/database/models/infra/ops/FallbackLakeSettingModel';
+import { userApiKeyRepository } from '@bike4mind/database/models/auth/UserApiKeyModel';
 import { newAccountSpendCapAdaptersWithAlert } from '../billing/newAccountSpendCapWithAlert';
 import { recordUserLimitEvent } from '../billing/userLimitEvents';
 import { lakeWriteToolDb } from '../dataLakes/lakeWriteToolDb';
@@ -47,14 +43,14 @@ import {
   Permission,
   type ModelInfo,
 } from '@bike4mind/common';
-import { MCPClient, assertMcpServerStartable } from '@bike4mind/mcp';
-import { apiKeyService } from '@bike4mind/services';
+import type { MCPClient } from '@bike4mind/mcp';
+import { getEffectiveLLMApiKeys } from '@bike4mind/auth/apiKeyService';
 import type { IChatCompletionServiceOptions } from '@bike4mind/services/llm';
 import { ApiKeyTable, getAvailableModels, getLlmByModel } from '@bike4mind/llm-adapters';
-import { getSettingsByNames, ITokenizer, TiktokenTokenizer } from '@bike4mind/utils';
+import { getSettingsByNames } from '@bike4mind/utils/settings';
+import { type ITokenizer, TiktokenTokenizer } from '@bike4mind/utils/tokenCounting';
 import { ILogger, Logger } from '@bike4mind/observability';
 import { accessibleBy } from '@casl/mongoose';
-import { runDecisionTool } from '../decisions/runDecisionTool';
 import { operationalBillingAdapters } from '../billing/operationalBilling';
 import { logEvent } from './analyticsLog';
 import { signingKey } from '../security/signingKeys';
@@ -206,6 +202,7 @@ export const getDefaultChatCompletionOptions = (): DefaultChatCompletionOptions 
       // in the tool) - this only wires the incident record, not the block.
       imageModerationIncidents,
       lakeAccessEvents: lakeAccessEventRepository,
+      lakeFollows: lakeFollowRepository,
       scopedSettings: scopedSettingsRepository,
       ...lakeWriteToolDb,
     },
@@ -243,6 +240,14 @@ export const getDefaultChatCompletionOptions = (): DefaultChatCompletionOptions 
       });
     },
     recallMementosV2,
+    // Loaded on first use: the budget module reaches the database and decision-provider barrels, which must
+    // stay off the static import graph of the chat routes (baseApi.importGraph.repo.test.ts).
+    adminAssistantBudget: {
+      open: async input => {
+        const { createAdminAssistantBudget } = await import('../admin/ai/adminAssistantBudget');
+        return createAdminAssistantBudget(adminAssistantBudgetLogger).open(input);
+      },
+    },
     recallLakeMemory: recallLakeMemoryForSession,
     // Shared with the queue processors - see sessionSystemPromptResolver for why this must not be
     // an inline lambda per factory.
@@ -259,6 +264,8 @@ export const getDefaultChatCompletionOptions = (): DefaultChatCompletionOptions 
       return {
         serverName: mcpServer.name,
         getTools: async () => {
+          const { InvokeCommand, LambdaClient } = await import('@aws-sdk/client-lambda');
+          const { assertMcpServerStartable } = await import('@bike4mind/mcp');
           // Create fresh LambdaClient per-call to prevent credential expiration in warm containers
           const client = new LambdaClient({});
 
@@ -280,6 +287,8 @@ export const getDefaultChatCompletionOptions = (): DefaultChatCompletionOptions 
           return result as MCPClient['tools'];
         },
         callTool: async (toolName: string, toolArgs: any) => {
+          const { InvokeCommand, LambdaClient } = await import('@aws-sdk/client-lambda');
+          const { assertMcpServerStartable } = await import('@bike4mind/mcp');
           // Create fresh LambdaClient per-call to prevent credential expiration in warm containers
           const client = new LambdaClient({});
 
@@ -307,7 +316,10 @@ export const getDefaultChatCompletionOptions = (): DefaultChatCompletionOptions 
     },
     // The `decide` tool's host seam: the same runner, credit hold and retry the public decisions
     // route uses, so a tool answer and an API answer are one code path.
-    decide: params => runDecisionTool({ ...params, source: params.authOrigin === 'apiKey' ? 'api' : 'web' }),
+    decide: async params => {
+      const { runDecisionTool } = await import('../decisions/runDecisionTool');
+      return runDecisionTool({ ...params, source: params.authOrigin === 'apiKey' ? 'api' : 'web' });
+    },
     logEvent: logEvent,
     cacheRepository: cacheRepository,
     publishTelemetryAlert: publishTelemetryAlertCallback,
@@ -321,6 +333,7 @@ export const getDefaultChatCompletionOptions = (): DefaultChatCompletionOptions 
 // The WASM tiktoken encoder cache is reused across requests, avoiding repeated encoder creation
 // and preventing WASM memory leaks from un-freed encoders.
 const tokenizerLogger = new Logger({ metadata: { component: 'tokenizer' } });
+const adminAssistantBudgetLogger = new Logger({ metadata: { component: 'adminAssistantBudget' } });
 let sharedTokenizer: TiktokenTokenizer | null = null;
 
 /**
@@ -416,7 +429,7 @@ export async function resolveDefaultChatModel(params: {
   const configuredDefault = (!keepExplicitBedrock && DIRECT_TWIN_OF_BEDROCK_DEFAULT[cloudDefault]) || cloudDefault;
 
   const logger = params.logger ?? new Logger();
-  const apiKeys = (await apiKeyService.getEffectiveLLMApiKeys(
+  const apiKeys = (await getEffectiveLLMApiKeys(
     params.userId,
     { db: { apiKeys: apiKeyRepository, adminSettings: adminSettingsRepository }, getSettingsByNames },
     { logger }

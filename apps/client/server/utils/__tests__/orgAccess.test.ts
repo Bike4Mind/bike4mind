@@ -12,7 +12,7 @@ import type { IUserDocument, OrganizationMemberRole } from '@bike4mind/common';
 
 const mockFindById = vi.fn();
 const mockFindAccessibleById = vi.fn();
-vi.mock('@bike4mind/database/infra', () => ({
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
   organizationRepository: {
     findById: (...a: unknown[]) => mockFindById(...a),
     shareable: { findAccessibleById: (...a: unknown[]) => mockFindAccessibleById(...a) },
@@ -315,6 +315,11 @@ describe('verifyOrgMemberOrManager', () => {
   it('404s a non-member non-manager, including an appointed admin without a membership row', async () => {
     await expect(verifyOrgMemberOrManager(asCaller(STRANGER), ORG)).rejects.toBeInstanceOf(NotFoundError);
     await expect(verifyOrgMemberOrManager(asCaller(APPOINTED_ADMIN), ORG)).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it('404s an orgs:manage delegate who is not a member, so it gets no member-level read', async () => {
+    const delegate = asUser({ id: STRANGER, groups: [], isAdmin: false, adminPermissions: ['orgs:manage'] } as never);
+    await expect(verifyOrgMemberOrManager(delegate, ORG)).rejects.toBeInstanceOf(NotFoundError);
   });
 
   it('404s a missing org identically to an inaccessible one', async () => {

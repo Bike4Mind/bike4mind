@@ -517,6 +517,17 @@ describe('updateSessionsQueryData', () => {
     expect(dataOf(queryClient, imagesOnlyKey)).toHaveLength(0);
   });
 
+  it('never creates a temporary session into a list cache, while a standard one still lands', () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const ownKey = ['sessions', 'own', '', ''];
+    seedEmptyPage(queryClient, ownKey);
+
+    updateSessionsQueryData(queryClient, 'write', { ...apiOriginSession, id: 'temp', retentionMode: 'temporary' });
+    updateSessionsQueryData(queryClient, 'write', { ...apiOriginSession, id: 'standard' });
+
+    expect(dataOf(queryClient, ownKey).map(s => s.id)).toEqual(['standard']);
+  });
+
   it('still updates an item already present in a filtered cache in place, independent of the filter gate', () => {
     // The create-path gate assumes origin/imageCount only ever move further INTO a match
     // (see sessionMatchesListFilters' doc comment); an update to an item already cached is
@@ -545,6 +556,38 @@ describe('updateSessionsQueryData', () => {
 
     expect(dataOf(queryClient, mainKey).map(s => s.id)).toEqual(['main']);
     expect(dataOf(queryClient, optiKey).map(s => s.id)).toEqual(['surfaced']);
+  });
+
+  it('does NOT create into a searched own or shared list, but still creates into the unsearched ones', () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const ownSearchKey = ['sessions', 'own', 'zzqq-no-such-notebook', ''];
+    const sharedSearchKey = ['sessions', 'shared', 'zzqq-no-such-notebook'];
+    const ownKey = ['sessions', 'own', '', ''];
+    const sharedKey = ['sessions', 'shared', ''];
+    for (const key of [ownSearchKey, sharedSearchKey, ownKey, sharedKey]) seedEmptyPage(queryClient, key);
+
+    updateSessionsQueryData(queryClient, 'write', { ...apiOriginSession, id: 'open-notebook' }, [
+      ['sessions', 'own'],
+      ['sessions', 'shared'],
+    ]);
+
+    expect(dataOf(queryClient, ownSearchKey)).toHaveLength(0);
+    expect(dataOf(queryClient, sharedSearchKey)).toHaveLength(0);
+    expect(dataOf(queryClient, ownKey).map(s => s.id)).toEqual(['open-notebook']);
+    expect(dataOf(queryClient, sharedKey).map(s => s.id)).toEqual(['open-notebook']);
+  });
+
+  it('still updates a session in place inside a searched list whose results already hold it', () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const ownSearchKey = ['sessions', 'own', 'from', ''];
+    queryClient.setQueryData<InfiniteData<SessionsPage>>(ownSearchKey, {
+      pages: [{ data: [{ ...apiOriginSession, name: 'From old name' }], hasMore: false }],
+      pageParams: [{ page: 1 }],
+    });
+
+    updateSessionsQueryData(queryClient, 'write', apiOriginSession);
+
+    expect(dataOf(queryClient, ownSearchKey)).toEqual([expect.objectContaining({ name: 'From API key' })]);
   });
 });
 
@@ -703,5 +746,33 @@ describe('useSubscribeToSession', () => {
     const id = 'a'.repeat(24);
     renderSubscribe(id);
     expect(useSubscribeCollection).toHaveBeenCalledWith('sessionmodels', { _id: id }, expect.any(Function));
+  });
+
+  // The open notebook's realtime update used to land in the sidebar's cached search results, so a
+  // no-match search listed it and hid the "No results" empty state.
+  it('keeps an update to the open notebook out of a no-match sidebar search, and lists it with no search', () => {
+    const id = 'b'.repeat(24);
+    const queryClient = new QueryClient();
+    const searchKey = ['sessions', 'own', 'zzqq-no-such-notebook', ''];
+    const listKey = ['sessions', 'own', '', ''];
+    for (const key of [searchKey, listKey]) {
+      queryClient.setQueryData<InfiniteData<SessionsPage>>(key, {
+        pages: [{ data: [], hasMore: false }],
+        pageParams: [{ page: 1 }],
+      });
+    }
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+    renderHook(() => useSubscribeToSession(id), { wrapper });
+    const onSessionEvent = vi.mocked(useSubscribeCollection).mock.lastCall?.[2];
+
+    onSessionEvent?.('update', { id, name: 'Bike chains', lastUpdated: new Date() } as ISessionDocument);
+
+    const idsAt = (key: unknown[]) =>
+      queryClient.getQueryData<InfiniteData<SessionsPage>>(key)?.pages[0]?.data.map(s => s.id);
+    expect(onSessionEvent).toBeTypeOf('function');
+    expect(idsAt(searchKey)).toEqual([]);
+    expect(idsAt(listKey)).toEqual([id]);
   });
 });

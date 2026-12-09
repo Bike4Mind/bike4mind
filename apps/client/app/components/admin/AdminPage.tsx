@@ -12,9 +12,11 @@ import { lazy, useCallback } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import SessionContainer from '@client/app/components/Session/SessionContainer';
 import { NotebookFilepondProvider } from '@client/app/components/Session/NotebookFilepondProvider';
+import { ArtifactViewerAvailableProvider } from '@client/app/components/Session/ArtifactViewerContext';
 import { useGetSession } from '@client/app/hooks/data/sessions';
 import { useAdminChatLayout } from './useAdminChatLayout';
 import { useAdminAssistantSession } from './useAdminAssistantSession';
+import { AdminAssistantNewConversationButton } from './AdminAssistantNewConversationButton';
 import { useAdminAssistantChatContext } from './useAdminAssistantChatContext';
 import ModalsAdminTab from './AdminModalTab';
 import EmbedKeysTab from './EmbedKeysTab';
@@ -95,6 +97,7 @@ const DlqReplayTab = dynamic(() => import('./DlqReplayTab'), { ssr: false });
 const ApiKeyScopePreflightTab = dynamic(() => import('./ApiKeyScopePreflightTab'), { ssr: false });
 const LegacyApiKeysTab = dynamic(() => import('./LegacyApiKeysTab'), { ssr: false });
 const SpendMonitorTab = dynamic(() => import('./SpendMonitorTab'), { ssr: false });
+const StatusPageTab = dynamic(() => import('./StatusPageTab'), { ssr: false });
 const TutorialsTab = dynamic(() => import('./TutorialsTab'), { ssr: false });
 const IntegrationHealthTab = dynamic(() => import('./IntegrationHealth'), { ssr: false });
 const IntegrationDemandTab = dynamic(() => import('./IntegrationDemandTab'), { ssr: false });
@@ -137,7 +140,11 @@ const AdminPage = ({ enableUserMigration }: AdminPageProps) => {
   useRecordAdminTabVisit(activeTab);
 
   // Admin Floating Chat (docked-session floating chat pattern)
-  const adminSessionId = useAdminAssistantSession(!!currentUser?.isAdmin);
+  const {
+    sessionId: adminSessionId,
+    startNewConversation,
+    isStartingNewConversation,
+  } = useAdminAssistantSession(!!currentUser?.isAdmin);
   useAdminAssistantChatContext(activeTab);
   const adminSession = useGetSession(adminSessionId);
 
@@ -338,6 +345,7 @@ const AdminPage = ({ enableUserMigration }: AdminPageProps) => {
             {activeTab === AdminTab.IntegrationDemand && <IntegrationDemandTab />}
           </TabPanel>
           <TabPanel value={AdminTab.SreAgent}>{activeTab === AdminTab.SreAgent && <SreAgentTab />}</TabPanel>
+          <TabPanel value={AdminTab.StatusPage}>{activeTab === AdminTab.StatusPage && <StatusPageTab />}</TabPanel>
           <TabPanel value={AdminTab.PublishedPages}>
             {activeTab === AdminTab.PublishedPages && <PublishedArtifactsTab />}
           </TabPanel>
@@ -346,17 +354,28 @@ const AdminPage = ({ enableUserMigration }: AdminPageProps) => {
         <KnowledgeModal />
 
         {/* Admin Floating Chat - docked-session floating chat pattern */}
-        <NotebookFilepondProvider>
-          <Box sx={{ position: 'absolute', top: 0, left: 0, width: 0, height: 0, overflow: 'hidden' }}>
-            <SessionContainer
-              currentSessionId={adminSessionId ?? undefined}
-              isLoading={!adminSessionId || adminSession.isPending}
-              autoHideOnEmpty={false}
-              floatingChatCloseToPill
-              floatingChatDockable={false}
-            />
-          </Box>
-        </NotebookFilepondProvider>
+        {/* This page renders no side-panel artifact viewer, so artifact cards offer none. */}
+        <ArtifactViewerAvailableProvider available={false}>
+          <NotebookFilepondProvider>
+            <Box sx={{ position: 'absolute', top: 0, left: 0, width: 0, height: 0, overflow: 'hidden' }}>
+              <SessionContainer
+                currentSessionId={adminSessionId ?? undefined}
+                isLoading={!adminSessionId || adminSession.isPending}
+                autoHideOnEmpty={false}
+                floatingChatCloseToPill
+                floatingChatDockable={false}
+                floatingChatHeaderActions={
+                  <AdminAssistantNewConversationButton
+                    onClick={startNewConversation}
+                    disabled={!adminSessionId || isStartingNewConversation}
+                  />
+                }
+                // The conversation is temporary: nothing in it may be shared, published or saved out.
+                disableExportActions
+              />
+            </Box>
+          </NotebookFilepondProvider>
+        </ArtifactViewerAvailableProvider>
       </Box>
     </UndoToastProvider>
   );

@@ -116,11 +116,7 @@ const ProfilePage = () => {
   const { t } = useTranslation();
   const { data: friendRequests } = useGetFriendRequests(currentUser?.id);
   const { currentSession } = useSessions();
-  const {
-    data: publishedArtifacts,
-    isPending: publishedPending,
-    isError: publishedError,
-  } = useQuery({
+  const { data: publishedArtifacts } = useQuery({
     // This screen only needs "does the caller have any", so it asks for a single row and reads
     // the total rather than pulling the whole library. Distinct key from the tab's paged query,
     // but under the same prefix so the tab's invalidation still refreshes it.
@@ -129,6 +125,9 @@ const ProfilePage = () => {
     enabled: !!currentUser,
   });
   const hasPublishedArtifacts = (publishedArtifacts?.total ?? 0) > 0;
+  // The side nav links straight to this tab, so it stays reachable (and shows its empty state)
+  // when asked for by URL; otherwise it only appears once the user has published something.
+  const showPublishedTab = hasPublishedArtifacts || activeTab === ProfileTab.Published;
 
   // Redirect legacy tab values to their new homes (see LEGACY_SETTINGS_REDIRECTS).
   useEffect(() => {
@@ -152,16 +151,8 @@ const ProfilePage = () => {
     const subtab = LEGACY_SETTINGS_REDIRECTS[rawTab];
     if (subtab) {
       navigate({ to: '/profile', search: { tab: ProfileTab.Settings, subtab }, replace: true });
-      return;
     }
-    // Redirect to Profile if user navigates to a hidden tab. Wait for currentUser to hydrate
-    // and for the published query to settle, to avoid bouncing users who are still loading.
-    if (!currentUser) return;
-    if (rawTab === ProfileTab.Published && !publishedPending && !publishedError && !hasPublishedArtifacts) {
-      navigate({ to: '/profile', search: { tab: ProfileTab.Profile }, replace: true });
-      return;
-    }
-  }, [rawTab, rawSubtab, rawSection, navigate, currentUser, publishedPending, publishedError, hasPublishedArtifacts]);
+  }, [rawTab, rawSubtab, rawSection, navigate]);
 
   const profileName = currentUser?.name || currentUser?.username;
   useDocumentTitle(profileName ? `${profileName}'s Profile` : 'Profile');
@@ -172,7 +163,7 @@ const ProfilePage = () => {
     tabListRef.current
       ?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
       ?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
-  }, [activeTab, hasPublishedArtifacts]);
+  }, [activeTab, showPublishedTab]);
 
   const handleClose = () => {
     if (currentSession?.id) {
@@ -303,7 +294,7 @@ const ProfilePage = () => {
             </Tooltip>
           </PageTab>
 
-          {hasPublishedArtifacts && (
+          {showPublishedTab && (
             <PageTab data-testid="published-tab" value={ProfileTab.Published} aria-label="Live Artifacts">
               <Tooltip title="Manage your Live Artifacts (published & shared)">
                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
@@ -345,7 +336,7 @@ const ProfilePage = () => {
           {activeTab === ProfileTab.Security && <SecurityTabContent />}
         </StyledTabPanel>
 
-        {hasPublishedArtifacts && (
+        {showPublishedTab && (
           <StyledTabPanel value={ProfileTab.Published}>
             {activeTab === ProfileTab.Published && <PublishedArtifactsTabContent />}
           </StyledTabPanel>

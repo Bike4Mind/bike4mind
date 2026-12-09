@@ -89,7 +89,7 @@ const AUDITED_ROOT_READERS = {
   'b4m-core/infra/src/__tests__/changelogGithubRetry.test.ts':
     'e71168a74ce0b031e6ab5f4959bd26f904d6dde4d1bc0f3e07fcf5765675e1ac',
   'b4m-core/resource/src/index.test.ts': '9c39bb47b367afedcc09d29b232392f9da5581e99058c20b9592bd779e2f99a1',
-  'b4m-core/resource/src/selfHostAppUrl.test.ts': '2ce51bb6b3f7990e92bc95adc15db1619dac25456f11182d2a18562b53a15890',
+  'b4m-core/resource/src/selfHostAppUrl.test.ts': '19074d8a31fa1704eb97b435582321ffd6aff9d08e1e71f428cf1c8fe0ccad70',
   'b4m-core/resource/src/selfHostQueueParity.test.ts':
     'e3cf442449fad5938b53d5d5dd225d6a11b48d1ca59f569582ad81536e1fc027',
   'packages/server-utils/src/utils/ip.wiring.test.ts':

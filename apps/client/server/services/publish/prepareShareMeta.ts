@@ -18,6 +18,11 @@ const MAX_EXCERPT_LEN = 1500;
 const INLINE_TAG_RE =
   /<\/?(?:a|abbr|b|bdi|bdo|cite|code|data|del|dfn|em|i|ins|kbd|mark|q|s|samp|small|span|strong|sub|sup|time|u|var)\b[^>]*>/gi;
 
+// Inline tags render with no gap of their own, so they are removed outright;
+// every other tag becomes a space so adjacent blocks don't run together.
+const INLINE_TAG_RE =
+  /<\/?(?:a|abbr|b|bdi|bdo|cite|code|data|del|dfn|em|i|ins|kbd|mark|q|s|samp|small|span|strong|sub|sup|time|u|var)(?=[\s/>])[^>]*>/gi;
+
 /** Strip HTML tags, drop script/style/comment contents, decode common entities, collapse whitespace. */
 export function stripToText(input: string, max: number): string {
   if (!input) return '';

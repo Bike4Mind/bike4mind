@@ -152,6 +152,36 @@ describe('POST /api/image-jobs', () => {
     mocks.canCreateFile.mockReturnValue(true);
   });
 
+  it('threads a fresh server intent and the actor without changing the image payer', async () => {
+    await call(generateBody({ organizationId: 'org-1' }));
+    const first = mocks.resolveImagePrompt.mock.calls[0][0];
+    await call(generateBody({ organizationId: 'org-1' }));
+    const second = mocks.resolveImagePrompt.mock.calls[1][0];
+    expect(first).toMatchObject({
+      endUserId: USER.id,
+      execution: { id: expect.any(String), stage: expect.any(String) },
+    });
+    expect(first.execution.id).not.toBe(second.execution.id);
+    expect(createInput().user).toMatchObject({ id: USER.id, organizationId: 'org-1' });
+  });
+
+  it.each(['settlement_failed', 'unresolved_persistence_failed', 'recovery_pending'])(
+    'does not submit or bill an image after %s',
+    async reason => {
+      const failure = Object.assign(new Error('Image prompt accounting failed'), { reason });
+      mocks.resolveImagePrompt.mockRejectedValueOnce(failure);
+      await expect(call(generateBody())).rejects.toBe(failure);
+      expect(mocks.createImageJobs).not.toHaveBeenCalled();
+      expect(mocks.quests.create).not.toHaveBeenCalled();
+      expect(mocks.quests.update).not.toHaveBeenCalled();
+    }
+  );
+
+  it('passes a requested temporary chat to the session it creates', async () => {
+    await call(generateBody({ sessionId: undefined, retentionMode: 'temporary' }));
+    expect(mocks.getOrCreateSession).toHaveBeenCalledWith(expect.objectContaining({ retentionMode: 'temporary' }));
+  });
+
   it('creates a chat-made image job on a new quest and settles the quest with the job refs', async () => {
     const { status, body } = await call(generateBody({ count: 2, organizationId: 'org-1' }));
 

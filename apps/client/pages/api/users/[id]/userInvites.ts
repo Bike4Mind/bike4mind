@@ -1,9 +1,11 @@
 // GET /api/users/:id/invites - Retrieves all pending invitations
 
 import { baseApi } from '@server/middlewares/baseApi';
-import { inviteRepository, cacheRepository } from '@bike4mind/database';
+import { inviteRepository } from '@bike4mind/database/models/social/InviteModel';
+import { cacheRepository } from '@bike4mind/database/models/infra/ops/CacheModel';
 import { UnauthorizedError } from '@bike4mind/server-utils/utils/errors';
-import { sharingService, cacheService } from '@bike4mind/services';
+import * as sharingService from '@bike4mind/services/sharingService';
+import { getCachedData } from '@bike4mind/services/cacheService/getCachedData';
 import { filterInviteRecipientsToSelf, withoutDisabledSpaceInvites } from '@server/managers/inviteManager';
 import { z } from 'zod';
 import { CacheKeys } from '@server/utils/cacheKeys';
@@ -29,7 +31,7 @@ const handler = baseApi().get(async (req, res) => {
   // target then read them back for the next 60s.
   const cacheKey = CacheKeys.userInvites(currentUser.id, limit, page);
 
-  const result = await cacheService.getCachedData(
+  const result = await getCachedData(
     cacheKey,
     async () =>
       await sharingService.listOwnPendingInvites(

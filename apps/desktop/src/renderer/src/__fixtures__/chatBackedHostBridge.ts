@@ -6,6 +6,7 @@ import type {
   ContextNoticeKind,
 } from '@shared/chat';
 import { HELD_CONTEXT_NOTICE_KINDS } from '@shared/chat';
+import type { LoopState } from '@shared/loop';
 import type { PendingTaskDecision } from '@shared/orchestration';
 import {
   LOCAL_HOST_ID,
@@ -21,9 +22,14 @@ import type {
   HostInstallApi,
   HostInstallProgressEvent,
   HostInstallResult,
+  HostUninstallResult,
+  HostKeyOffer,
+  ManualHostAddState,
   SshAliasDescription,
   SshAliasEntry,
+  SshHostRouteEntry,
 } from '@shared/hostConnection';
+import { parseSshTargetInput } from '@shared/sshTarget';
 import { HOST_ERROR_CODES, HOST_PROTOCOL_VERSION, hostNotification } from '@shared/hostProtocol';
 import { pageSessions, sessionPageRequestSchema } from '@shared/sessionPage';
 
@@ -37,6 +43,8 @@ type ChatStubs = Partial<{
   onStreamEvent(listener: (event: ChatStreamEvent) => void): unknown;
   onQueueChanged(listener: (event: ChatQueueEvent) => void): unknown;
   onTaskDecisions(listener: (decisions: PendingTaskDecision[]) => void): unknown;
+  onHistoryChanged(listener: () => void): unknown;
+  onLoopChanged(listener: (event: { sessionId: string; state: LoopState | null }) => void): unknown;
   listTaskDecisions(): Promise<PendingTaskDecision[]>;
 }>;
 
@@ -141,6 +149,13 @@ const routeFor = (
     case 'queue/sendNow':
       return route('sendQueuedMessageNow', p => [p.sessionId, p.queuedId]);
     case 'model/list':
+      if (params.scope === 'webChat') {
+        return route(
+          'listWebChatModels',
+          p => [p.force === true],
+          r => ({ models: r })
+        );
+      }
       return route(
         'listModels',
         p => (p.force === undefined ? [] : [p.force]),
@@ -182,6 +197,54 @@ const routeFor = (
         p => [{ sessionId: p.sessionId, messageId: p.messageId, text: p.text }],
         r => r
       );
+    case 'session/clearContext':
+      return route(
+        'clearContext',
+        p => [p.sessionId],
+        r => r
+      );
+    case 'session/compact':
+      return route(
+        'compactContext',
+        p => [p.sessionId, p.focus ?? ''],
+        r => r
+      );
+    case 'session/setPinned':
+      return route(
+        'setSessionPinned',
+        p => [p.sessionId, p.pinned],
+        r => ({ summary: r ?? null })
+      );
+    case 'task/action':
+      return route(
+        'taskAction',
+        p => [p.sessionId, p.action],
+        r => ({ summary: r })
+      );
+    case 'history/setForSession':
+      return route(
+        'setSessionHistory',
+        p => [p.sessionId, p.enabled],
+        r => ({ summary: r ?? null })
+      );
+    case 'history/search':
+      return route(
+        'searchHistory',
+        p => [p.query],
+        r => ({ results: r })
+      );
+    case 'history/clear':
+      return route(
+        'clearHistory',
+        () => [],
+        r => ({ state: r })
+      );
+    case 'history/state':
+      return route(
+        'historyState',
+        () => [],
+        r => ({ state: r })
+      );
     case 'turn/regenerate':
       return route(
         'regenerateReply',
@@ -211,6 +274,41 @@ const routeFor = (
         'attachFilePath',
         p => [p.sessionId, p.path],
         r => r
+      );
+    case 'background/list':
+      return route(
+        'listBackgroundProcesses',
+        p => [p.sessionId],
+        r => ({ processes: Array.isArray(r) ? r : [] })
+      );
+    case 'background/read':
+      return route(
+        'readBackgroundOutput',
+        p => [p.sessionId, p.processId],
+        (r, p) => ({
+          process: { id: p.processId, sessionId: p.sessionId, status: 'running' },
+          text: typeof r === 'string' ? r : '',
+          cursor: 0,
+          missed: 0,
+        })
+      );
+    case 'background/moveToBackground':
+      return route(
+        'moveCommandToBackground',
+        p => [p.sessionId, p.callId],
+        r => r
+      );
+    case 'loop/command':
+      return route(
+        'loopCommand',
+        p => [p.sessionId, p.command],
+        r => r
+      );
+    case 'loop/get':
+      return route(
+        'getLoop',
+        p => [p.sessionId],
+        r => ({ state: r ?? null })
       );
     case 'background/stop':
       return route(
@@ -290,6 +388,24 @@ export const localHostConnections = (): HostConnectionsApi => ({
   addSshHost: async alias => {
     throw new Error(`No SSH alias ${alias} in this test`);
   },
+  sshHostRoutes: async () => [],
+  addManualSshHost: async input => {
+    throw new Error(`No machine ${input} can be added in this test`);
+  },
+  cancelManualSshHost: async () => undefined,
+  onManualSshHostAdd: listener => {
+    listener({ revision: 0, status: 'idle' });
+    return () => undefined;
+  },
+  confirmManualSshHostKey: async () => {
+    throw new Error('No host key is waiting in this test');
+  },
+  reviewSshHostKey: async hostId => {
+    throw new Error(`No host key to review for ${hostId} in this test`);
+  },
+  trustSshHostKey: async hostId => {
+    throw new Error(`No host key to trust for ${hostId} in this test`);
+  },
 });
 
 /** A second host served by the bridge from plain data, for tests of sessions on another machine. */
@@ -343,11 +459,32 @@ export type FakeHostManagement = {
   installResult: HostInstallResult;
   /** What each update resolves with, in order; the last one repeats. */
   updateResults: HostInstallResult[];
+  uninstalls: { hostId: string; force: boolean }[];
+  /** What each uninstall resolves with, in order; the last one repeats. */
+  uninstallResults: HostUninstallResult[];
   emitProgress(event: HostInstallProgressEvent): void;
+  /** Every text handed to addManualSshHost, and how many times the add was cancelled. */
+  manualAdds: string[];
+  manualCancels: number;
+  /** Main's typed-host add; addManualSshHost moves it to testing, a test moves it on from there. */
+  manualAdd(): ManualHostAddState;
+  setManualAdd(next: DistributiveOmit<ManualHostAddState, 'revision'>): void;
+  /** Fingerprints the add's host key question was answered with. */
+  hostKeyConfirms: string[];
+  /** What reviewSshHostKey resolves with for a saved host; null rejects as main does when it cannot read one. */
+  hostKeyOffer: HostKeyOffer | null;
+  hostKeyReviews: string[];
+  hostKeyTrusts: { hostId: string; fingerprint: string }[];
+  /** What trustSshHostKey rejects with, as main does when the machine then presents another key. */
+  hostKeyTrustError: string | null;
 };
+
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 
 export type BridgeHostOptions = {
   remote?: FakeRemoteHostOptions;
+  /** The local host's state, for a test of its daemon; connected and never changing by default. */
+  local?: HostConnectionState;
   /** The Host aliases `~/.ssh/config` lists. */
   aliases?: readonly SshAliasEntry[];
   descriptions?: Readonly<Record<string, SshAliasDescription>>;
@@ -423,6 +560,12 @@ export function chatBackedHostBridge(options: BridgeHostOptions = {}): ChatBacke
     const offDecisions = asUnsubscribe(
       chat.onTaskDecisions?.(decisions => notifyLocal(hostNotification('session/taskDecisionsChanged', { decisions })))
     );
+    const offHistory = asUnsubscribe(
+      chat.onHistoryChanged?.(() => notifyLocal(hostNotification('history/changed', { state: { entries: 0 } })))
+    );
+    const offLoop = asUnsubscribe(
+      chat.onLoopChanged?.(event => notifyLocal(hostNotification('session/loopChanged', event)))
+    );
     const offSummary = asUnsubscribe(
       chat.onSessionSummary?.(summary =>
         deliver({ hostId: LOCAL_HOST_ID, notification: hostNotification('session/summaryChanged', { summary }) })
@@ -437,6 +580,8 @@ export function chatBackedHostBridge(options: BridgeHostOptions = {}): ChatBacke
       offStream();
       offQueue();
       offDecisions();
+      offHistory();
+      offLoop();
       offSummary();
       offStatus();
     };
@@ -444,8 +589,15 @@ export function chatBackedHostBridge(options: BridgeHostOptions = {}): ChatBacke
   const hostListeners = new Set<(hosts: HostEntry[]) => void>();
   const announce = () => hostListeners.forEach(listener => listener(entries()));
   const remote = options.remote ? createFakeRemote(options.remote, deliver, announce) : null;
-  const entries = (): HostEntry[] => (remote ? [LOCAL_ENTRY, remote.entry()] : [LOCAL_ENTRY]);
+  const local: HostEntry = options.local ? { ...LOCAL_ENTRY, state: options.local } : LOCAL_ENTRY;
+  const entries = (): HostEntry[] => (remote ? [local, remote.entry()] : [local]);
   const progressListeners = new Set<(event: HostInstallProgressEvent) => void>();
+  const unfinished = new Map<string, HostInstallProgressEvent>();
+  const manualListeners = new Set<(state: ManualHostAddState) => void>();
+  let manualAdd: ManualHostAddState = { revision: 0, status: 'idle' };
+  const routes: SshHostRouteEntry[] = (options.aliases ?? []).flatMap(entry =>
+    entry.hostId === null ? [] : [{ hostId: entry.hostId, route: { source: 'sshConfigAlias', alias: entry.alias } }]
+  );
   const management: FakeHostManagement = {
     connects: [],
     disconnects: [],
@@ -455,7 +607,27 @@ export function chatBackedHostBridge(options: BridgeHostOptions = {}): ChatBacke
     updates: [],
     installResult: { status: 'installed', version: 'test', restarted: false },
     updateResults: [{ status: 'installed', version: 'test', restarted: true }],
-    emitProgress: event => progressListeners.forEach(listener => listener(event)),
+    uninstalls: [],
+    uninstallResults: [{ status: 'uninstalled' }],
+    emitProgress: event => {
+      // Kept as main keeps it (registerSshHosts broadcastInstallProgress), for the snapshot.
+      const { phase } = event.progress;
+      if (phase === 'done' || phase === 'confirmationRequired' || phase === 'removed') unfinished.delete(event.hostId);
+      else unfinished.set(event.hostId, event);
+      progressListeners.forEach(listener => listener(event));
+    },
+    manualAdds: [],
+    manualCancels: 0,
+    hostKeyConfirms: [],
+    hostKeyOffer: null,
+    hostKeyReviews: [],
+    hostKeyTrusts: [],
+    hostKeyTrustError: null,
+    manualAdd: () => manualAdd,
+    setManualAdd: next => {
+      manualAdd = { ...next, revision: manualAdd.revision + 1 };
+      manualListeners.forEach(listener => listener(manualAdd));
+    },
   };
   return {
     remote: remote?.controls ?? null,
@@ -482,6 +654,43 @@ export function chatBackedHostBridge(options: BridgeHostOptions = {}): ChatBacke
       management.added.push(alias);
       return `host-${alias}`;
     },
+    sshHostRoutes: async () => [...routes],
+    // As main's ManualHostAdder: refuses bad text and a second add, else starts testing.
+    async addManualSshHost(input) {
+      management.manualAdds.push(input);
+      if (manualAdd.status === 'testing') throw new Error('Another machine is being added. Wait for it or cancel it.');
+      const parsed = parseSshTargetInput(input);
+      if (!parsed.ok) throw new Error(`Not a machine Desktop can add: ${parsed.error}`);
+      management.setManualAdd({ status: 'testing', input, route: { source: 'manual', target: parsed.target } });
+    },
+    async cancelManualSshHost() {
+      management.manualCancels += 1;
+      if (manualAdd.status === 'testing' || manualAdd.status === 'hostKeyConfirmation') {
+        management.setManualAdd({ status: 'idle' });
+      }
+    },
+    // As main's ManualHostAdder.confirmHostKey: only the key on show, then the add tests on.
+    async confirmManualSshHostKey(fingerprint) {
+      management.hostKeyConfirms.push(fingerprint);
+      if (manualAdd.status !== 'hostKeyConfirmation' || manualAdd.hostKey.fingerprint !== fingerprint) {
+        throw new Error('That host key is no longer the one waiting to be trusted.');
+      }
+      management.setManualAdd({ status: 'testing', input: manualAdd.input, route: manualAdd.route });
+    },
+    async reviewSshHostKey(hostId) {
+      management.hostKeyReviews.push(hostId);
+      if (!management.hostKeyOffer) throw new Error('Desktop could not read the host key to show it.');
+      return management.hostKeyOffer;
+    },
+    async trustSshHostKey(hostId, fingerprint) {
+      management.hostKeyTrusts.push({ hostId, fingerprint });
+      if (management.hostKeyTrustError) throw new Error(management.hostKeyTrustError);
+    },
+    onManualSshHostAdd(listener) {
+      manualListeners.add(listener);
+      listener(manualAdd);
+      return () => manualListeners.delete(listener);
+    },
     async install(hostId) {
       management.installs.push(hostId);
       // Installing records the consent in main, which shows on the host's entry.
@@ -493,8 +702,14 @@ export function chatBackedHostBridge(options: BridgeHostOptions = {}): ChatBacke
       const index = Math.min(management.updates.length - 1, management.updateResults.length - 1);
       return management.updateResults[index] ?? management.installResult;
     },
-    onInstallProgress(listener) {
+    async uninstall(hostId, { force }) {
+      management.uninstalls.push({ hostId, force });
+      const index = Math.min(management.uninstalls.length - 1, management.uninstallResults.length - 1);
+      return management.uninstallResults[index] ?? { status: 'uninstalled' };
+    },
+    onInstallProgress(listener, onSnapshot) {
       progressListeners.add(listener);
+      onSnapshot([...unfinished.values()]);
       return () => progressListeners.delete(listener);
     },
     async request(hostId, method, params): Promise<HostBridgeResponse> {

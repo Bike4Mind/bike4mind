@@ -18,7 +18,7 @@ import { useEffect, useRef, useState } from 'react';
 import ProjectAddSessionsModal from './AddSessionsModal';
 import ProjectAddFilesModal from './AddFilesModal';
 import { useForm } from 'react-hook-form';
-import { IProjectDocument } from '@bike4mind/common';
+import { IProjectDocument, ProjectNameSchema } from '@bike4mind/common';
 import { useNavigate } from '@tanstack/react-router';
 import { z } from 'zod';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -36,7 +36,7 @@ const ProjectCreateModal = ({ label, testId = 'new-project-btn' }: { label?: str
     defaultValues: defaultValues,
     resolver: zodResolver(
       z.object({
-        name: z.string().min(1, 'Project name is required.'),
+        name: ProjectNameSchema,
         description: z.string(),
       }) as any
     ),
@@ -117,7 +117,12 @@ const ProjectCreateModal = ({ label, testId = 'new-project-btn' }: { label?: str
         disableRestoreFocus
       >
         <ModalDialog data-testid="create-project-modal-dialog">
-          <form noValidate onSubmit={handleSubmit(handleCreate)}>
+          {/* minHeight 0 down the chain so only the fields box scrolls and the buttons stay in view. */}
+          <form
+            noValidate
+            onSubmit={handleSubmit(handleCreate)}
+            style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}
+          >
             <ModalClose className="create-project-modal-close" />
             <Box
               data-testid="create-project-form-container"
@@ -126,6 +131,7 @@ const ProjectCreateModal = ({ label, testId = 'new-project-btn' }: { label?: str
               gap="30px"
               sx={{
                 minWidth: { xs: '100%', sm: '400px' },
+                minHeight: 0,
               }}
             >
               <DialogTitle
@@ -135,7 +141,15 @@ const ProjectCreateModal = ({ label, testId = 'new-project-btn' }: { label?: str
               >
                 Create Project
               </DialogTitle>
-              <Box className="create-project-form-fields" display="flex" flexDirection="column" gap="30px">
+              <Box
+                className="create-project-form-fields"
+                data-testid="create-project-form-fields"
+                display="flex"
+                flexDirection="column"
+                gap="30px"
+                // Padding offset by a negative margin keeps the add buttons' outset focus ring inside the scroll clip.
+                sx={{ minHeight: 0, overflowY: 'auto', p: '4px', m: '-4px' }}
+              >
                 <FormControl required className="create-project-name-control">
                   <FormLabel className="create-project-name-label">Project Name</FormLabel>
                   <Input
@@ -181,9 +195,18 @@ const ProjectCreateModal = ({ label, testId = 'new-project-btn' }: { label?: str
                 <Stack className="create-project-add-section" gap={2}>
                   <Box className="create-project-add-container">
                     <FormLabel className="create-project-add-label" sx={{ mb: 1, display: 'block' }}>
-                      Add Files and Sessions
+                      Add Files and Notebooks
                     </FormLabel>
-                    <Stack className="create-project-add-buttons" direction="row" gap={2}>
+                    {/* Each trigger keeps its 160px minimum, so the pair stacks full-width on a phone
+                        instead of overflowing the dialog, and shares the row when both fit. */}
+                    <Stack
+                      className="create-project-add-buttons"
+                      direction="row"
+                      gap={2}
+                      flexWrap="wrap"
+                      useFlexGap
+                      sx={{ '& > .generic-add-items-modal-trigger': { flex: '1 1 160px' } }}
+                    >
                       <ProjectAddFilesModal
                         projectId=""
                         onAdd={fileIds => setSelectedFiles(fileIds)}

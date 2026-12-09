@@ -6,9 +6,7 @@ import {
   ForbiddenError,
   assertCanActOnAdminTarget,
   assertCanGrantAdminAccess,
-  EXPLICIT_ONLY_ADMIN_PERMISSIONS,
-  assertCanChangeExplicitOnlyPermissions,
-  isExplicitOnlyAdminPermission,
+  assertCanChangeHolderGrantedPermissions,
   isFullAdmin,
   sortAdminPermissions,
   sortAdminRoleIds,
@@ -45,17 +43,17 @@ const describeChange = (changes: {
     .join('; ');
 
 /**
- * A full admin can gain only the permissions their flag does not imply, granted directly: never other
- * permissions or roles, which the flag already covers. Other ids already stored may stay as they are.
+ * A full admin already holds every permission, so they gain no direct permission or role. Ids already stored
+ * may stay as they are or be cleared.
  */
-const onlyExplicitOnlyChange = (
+const noNewGrantsForFullAdmin = (
   before: readonly string[],
   after: readonly string[],
   rolesRequested: boolean,
   beforeRoleIds: readonly string[],
   afterRoleIds: readonly string[]
 ) =>
-  after.every(id => isExplicitOnlyAdminPermission(id) || before.includes(id)) &&
+  after.every(id => before.includes(id)) &&
   (!rolesRequested || (beforeRoleIds.length === 0 && afterRoleIds.length === 0));
 
 /**
@@ -90,10 +88,8 @@ const handler = adminApi({ auth: 'jwtOnly', adminPermissions: { PUT: 'settings:m
 
     const result = await withTransaction(async () => {
       const { userId, user } = await noteSubject(req, 'settings:manage');
-      if (isFullAdmin(user) && !onlyExplicitOnlyChange(before, after, rolesRequested, beforeRoleIds, afterRoleIds)) {
-        throw new BadRequestError(
-          `Full admins hold every permission except ${EXPLICIT_ONLY_ADMIN_PERMISSIONS.join(', ')}. Change their role to limit their access.`
-        );
+      if (isFullAdmin(user) && !noNewGrantsForFullAdmin(before, after, rolesRequested, beforeRoleIds, afterRoleIds)) {
+        throw new BadRequestError('Full admins hold every permission. Change their role to limit their access.');
       }
       assertCanActOnAdminTarget(req.user, user, 'change admin permissions of');
       const storedRoleIdsRaw = user.adminRoleIds ?? [];
@@ -107,7 +103,7 @@ const handler = adminApi({ auth: 'jwtOnly', adminPermissions: { PUT: 'settings:m
         adminPermissions: sortAdminPermissions([...after, ...nextRoles.flatMap(role => role.permissions)]),
       });
       const rolesBefore = rolesRequested ? await adminRoleRepository.findByIds(storedRoleIds) : nextRoles;
-      assertCanChangeExplicitOnlyPermissions(
+      assertCanChangeHolderGrantedPermissions(
         req.user,
         [...before, ...rolesBefore.flatMap(role => role.permissions)],
         [...after, ...nextRoles.flatMap(role => role.permissions)]

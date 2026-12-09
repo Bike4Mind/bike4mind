@@ -39,6 +39,7 @@ import { dispatchWithLogger } from '@bike4mind/server-utils/queueHandlers/utils'
 import { sendToQueue } from '@bike4mind/server-utils/utils/sqs';
 import { systemAuditActor } from '@bike4mind/server-utils/utils/adminAudit';
 import { getFilesStorage, getGeneratedImageStorage } from '@bike4mind/server-utils/utils/storage/index';
+import { listContributedStorageKeys } from '@bike4mind/server-utils/dataSubject/storagePrefixes';
 import {
   ACCOUNT_DATA_EXPORT_TTL_MS,
   accountDataExportKey,
@@ -49,6 +50,8 @@ import {
   SubjectRecordExport,
   assertEveryModelClassified,
 } from '@bike4mind/server-utils/dataSubject/subjectRecordExport';
+import type { AccountDataSubject } from '@bike4mind/server-utils/dataSubject/dataSubject';
+import { resolveAccountDataSubject } from '@bike4mind/server-utils/dataSubject/accountSubject';
 import { createKeyProvider } from '@bike4mind/server-utils/memory/factCipher';
 import { createLedgerMemoryStore } from '@bike4mind/server-utils/memory/ledgerMemoryStore';
 import { EmailEvents } from '@bike4mind/server-utils/utils/eventBus';
@@ -598,6 +601,9 @@ files/             The original bytes of every file you uploaded. files/index.js
                    an "omitted" value says why a file's bytes are not included (a moderation
                    hold, including files still being scanned,
                    the ${Math.round(MAX_FILE_BYTES / 1024 ** 3)} GB export limit, time limit, or missing from storage).
+overlay-files/     Only when there are any: overlay-files/index.json lists other files stored in
+                   your own folders (each key, size and last change). Their bytes are not copied.
+                   { "omitted": "unavailable" } means the list could not be read.
 memories.json      Memories saved about you, from both memory systems.
 artifacts/         One JSON file per artifact you own, with its latest content. artifacts/index.json
                    lists every artifact; an "omitted" value of time_limit means the export ran out
@@ -655,7 +661,7 @@ async function writeModelRecords(
 async function writeRegistryRecords(
   archive: Archiver,
   scratchDir: string,
-  subject: { userId: string; email: string | null },
+  subject: AccountDataSubject,
   remainingMs: () => number,
   logger: Logger
 ) {
@@ -699,7 +705,7 @@ async function writeRegistryRecords(
 
 async function buildArchive(
   zipPath: string,
-  subject: { userId: string; email: string | null },
+  subject: AccountDataSubject,
   includeRecords: boolean,
   storage: Storage,
   remainingMs: () => number,
@@ -730,6 +736,13 @@ async function buildArchive(
     const { planned, fileIdByPath } = await planFiles(names, userId);
     const notebooks = await writeNotebooks(archive, names, userId, fileIdByPath, budget, remainingMs, logger);
     const files = await writeFiles(archive, planned, storage, budget, remainingMs, logger);
+    const overlayFiles = await listContributedStorageKeys(userId, logger).catch(error => {
+      logger.error('Could not list overlay files for the account export', { error });
+      return { omitted: 'unavailable' as const };
+    });
+    if (!Array.isArray(overlayFiles) || overlayFiles.length > 0) {
+      await appendEntry(archive, json(overlayFiles), 'overlay-files/index.json');
+    }
     const memories = await writeMemories(archive, userId);
     const artifacts = await writeArtifacts(archive, names, userId, remainingMs);
     const { agents, projects } = await writeAgentsAndProjects(archive, userId);
@@ -903,7 +916,7 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
         const zipPath = path.join(dir, 'account-data.zip');
         await buildArchive(
           zipPath,
-          { userId, email: user.email ?? null },
+          await resolveAccountDataSubject({ id: userId, email: user.email, previousEmails: user.previousEmails }),
           forAdmin,
           storage,
           () => context.getRemainingTimeInMillis(),

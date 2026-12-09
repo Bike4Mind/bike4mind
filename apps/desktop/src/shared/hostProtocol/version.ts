@@ -40,6 +40,8 @@ export const KNOWN_HOST_CAPABILITIES = [
   'terminals',
   'localModels',
   'browserTools',
+  // Since 1.6: loop/command and loop/get, and the session/loopChanged notification; gated by the
+  // capability alone. No host advertised `loops` before they were served.
   'loops',
   'videoJobs',
   // Since 1.4: session/configure.
@@ -49,6 +51,24 @@ export const KNOWN_HOST_CAPABILITIES = [
   // Since 1.6: the host sends client/* requests to a client that lists clientCapabilities, and
   // serves client/focus.
   'clientRequests',
+  // Since 1.6, gated by the capability alone (a 1.6 host without it never serves the method):
+  // usage/local and session/turnCursor.
+  'localUsage',
+  'turnCursor',
+  // The session/clearContext, session/compact, session/setPinned and task/action methods. A surface
+  // is gated by this capability alone, so it adds no minor; the next one is the first cutover's.
+  'sessionActions',
+  // skills/list and skills/setProjectTrusted, gated by the capability alone like sessionActions.
+  'skills',
+  // fs/createDirectory, gated by the capability alone like sessionActions.
+  'folderCreate',
+  // history/state, history/setForSession, history/search and history/clear, and the history/changed
+  // notification; gated by the capability alone. Withdrawn by a host whose index could not open.
+  'history',
+  // background/list, background/read and background/moveToBackground, and the background/changed
+  // notification; gated by the capability alone. Not `backgroundProcesses`: every host has
+  // advertised that since 1.0 for background/stop alone, so it cannot say these are served.
+  'backgroundControl',
 ] as const;
 export type HostCapability = (typeof KNOWN_HOST_CAPABILITIES)[number];
 

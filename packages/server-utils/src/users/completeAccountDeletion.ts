@@ -11,20 +11,27 @@ import {
 import type { Logger } from '@bike4mind/observability';
 import { adminAuditService, authSessionService } from '@bike4mind/services';
 import { redactAccountStripeCustomer } from '../billing/redactAccountStripeCustomer';
+import { resolveAccountDataSubject } from '../dataSubject/accountSubject';
+import type { AccountDataSubject, DataSubject } from '../dataSubject/dataSubject';
 import { erasureIdHash } from '../privacy/erasureHash';
 import { hardDeleteUser } from '../services/hardDeleteUser';
 import { systemAuditActor } from '../utils/adminAudit';
 import { sendPendingDeletionNotice } from './accountDeletionNotice';
 import { classifyOwnedOrganizations, deleteSoleOwnedOrganizations } from './ownedOrganizations';
 import { purgeAccountContent } from './purgeAccountContent';
+import { AccountPurgeAwaitingModerationError } from './accountPurgeAwaitingModeration';
 import { purgeAccountFiles } from './purgeAccountFiles';
 
 type DeletionLogger = Pick<Logger, 'info' | 'warn' | 'error'>;
-/** `busy`: due, but another purge or a data export holds the account's lease; retry later. */
-export type AccountDeletionSkipReason = 'not_due' | 'not_found' | 'busy';
+/**
+ * `busy`: due, but another purge or a data export holds the account's lease; retry later.
+ * `awaiting_moderation`: the account still owns a file whose moderation verdict is due; a later run
+ * retries, and the overdue-request alarm (infra/alarms.ts accountDeletionDeadline) catches one stuck too long.
+ */
+export type AccountDeletionSkipReason = 'not_due' | 'not_found' | 'busy' | 'awaiting_moderation';
 export type AccountDeletionCompletion = { deleted: true } | { deleted: false; reason: AccountDeletionSkipReason };
 
-export type ErasureSubject = { userId: string; email: string | null };
+export type ErasureSubject = DataSubject;
 /** `beforeDelete` holds back the references `hardDeleteUser` still reads (an organization's owner); `afterDelete` writes only those. */
 export type ErasureStage = 'beforeDelete' | 'afterDelete';
 
@@ -55,6 +62,7 @@ export type ErasureRegistry = {
 const PURGE_LEASE_MS = 15 * 60 * 1000;
 type ClaimedUser = {
   email?: string | null;
+  previousEmails?: string[];
   deletion?: Pick<IUserDeletion, 'source' | 'requestedBy' | 'erasureScope'>;
 };
 
@@ -79,6 +87,7 @@ async function claimPurge(userId: string, now: Date, leaseId: string) {
   };
   const projection = {
     email: 1,
+    previousEmails: 1,
     'deletion.source': 1,
     'deletion.requestedBy': 1,
     'deletion.erasureScope': 1,
@@ -139,7 +148,11 @@ export async function completeAccountDeletion(
   };
 
   const erasure = user.deletion?.source === 'admin' ? { requestedBy: user.deletion.requestedBy ?? null } : null;
-  const subject = { userId, email: user.email ?? null };
+  const subject = await resolveAccountDataSubject({
+    id: userId,
+    email: user.email,
+    previousEmails: user.previousEmails,
+  });
 
   let deleteCommitted = false;
   try {
@@ -225,6 +238,10 @@ export async function completeAccountDeletion(
     } catch (releaseError) {
       logger.error(`Failed to release account deletion lease for user ${userId}: ${String(releaseError)}`);
     }
+    if (error instanceof AccountPurgeAwaitingModerationError) {
+      logger.warn(`[AccountDeletion] Deferred user ${userId}: ${error.message}`);
+      return { deleted: false, reason: 'awaiting_moderation' };
+    }
     throw error;
   }
 
@@ -246,7 +263,7 @@ export async function completeAccountDeletion(
  * the scope.
  */
 async function recordErasureCompleted(
-  subject: ErasureSubject,
+  subject: AccountDataSubject,
   requestedBy: string | null,
   erasureRegistry: ErasureRegistry,
   logger: DeletionLogger

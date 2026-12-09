@@ -1,5 +1,63 @@
 # @bike4mind/sdk
 
+## 7.3.0
+
+### Minor Changes
+
+- [#9760](https://github.com/Bike4Mind/bike4mind/pull/9760) [`7874a0d`](https://github.com/Bike4Mind/bike4mind/commit/7874a0d0444b267602c8cf68c4a197fa8215c282) Thanks [@jjmarfa](https://github.com/jjmarfa)! - Live Artifact write tools, publish prompt and rules resource
+
+## 7.2.0
+
+### Minor Changes
+
+- [#8874](https://github.com/Bike4Mind/bike4mind/pull/8874) [`a926b54`](https://github.com/Bike4Mind/bike4mind/commit/a926b54bf38ce083d18e224c10b57c7cb0003504) Thanks [@jjmarfa](https://github.com/jjmarfa)! - hosted MCP server for Live Artifacts and Bike4Mind context
+
+## 7.1.0
+
+### Minor Changes
+
+- [#9229](https://github.com/Bike4Mind/bike4mind/pull/9229) [`1b2377d`](https://github.com/Bike4Mind/bike4mind/commit/1b2377d18dc715c5e78679046e2d3432b5a1537d) Thanks [@onoya](https://github.com/onoya)! - platform pays for admin assistant turns within budget caps
+
+- [#9663](https://github.com/Bike4Mind/bike4mind/pull/9663) [`44a7393`](https://github.com/Bike4Mind/bike4mind/commit/44a73930a0f6d09c44cff70ced74261863c6ce88) Thanks [@onoya](https://github.com/onoya)! - remote host registry, relay tickets and device revoke
+
+- [#9675](https://github.com/Bike4Mind/bike4mind/pull/9675) [`499c974`](https://github.com/Bike4Mind/bike4mind/commit/499c974dab79f5c7350203324d200b523525e6ef) Thanks [@maconard](https://github.com/maconard)! - call tools on MCP servers the user has connected
+
+- [#9694](https://github.com/Bike4Mind/bike4mind/pull/9694) [`dd4ad79`](https://github.com/Bike4Mind/bike4mind/commit/dd4ad7910e056f5ffe6b115c5a745e0375ea4935) Thanks [@ken-b4m](https://github.com/ken-b4m)! - add sub-daily research schedules with a web search floor and split run caps
+
+### Patch Changes
+
+- [#9714](https://github.com/Bike4Mind/bike4mind/pull/9714) [`ade1a8c`](https://github.com/Bike4Mind/bike4mind/commit/ade1a8ce379787d37c7a99e9b9197fb64c81f582) Thanks [@dea0030](https://github.com/dea0030)! - treat a whitespace-only sidebar search as an empty box
+
+## 7.0.0
+
+### Major Changes
+
+- [#9322](https://github.com/Bike4Mind/bike4mind/pull/9322) [`9e79088`](https://github.com/Bike4Mind/bike4mind/commit/9e79088703355f0a59adb34085a8b443254999ae) Thanks [@dea0030](https://github.com/dea0030)! - remove the deprecated name field from the error envelope
+
+### Minor Changes
+
+- [#9246](https://github.com/Bike4Mind/bike4mind/pull/9246) [`efcc31d`](https://github.com/Bike4Mind/bike4mind/commit/efcc31d3391b7ac0c5f9d1a8a31731bd7366d850) Thanks [@ken-b4m](https://github.com/ken-b4m)! - follow, discover and site moves on the public API and MCP
+
+- [#9408](https://github.com/Bike4Mind/bike4mind/pull/9408) [`fc25dd5`](https://github.com/Bike4Mind/bike4mind/commit/fc25dd5d4d733e35a5b3491926fdf810fcbe8c34) Thanks [@ken-b4m](https://github.com/ken-b4m)! - public_lakes option keeps API callers on every public lake
+
+## 6.5.0
+
+### Minor Changes
+
+- [#8986](https://github.com/Bike4Mind/bike4mind/pull/8986) [`d7b7ec8`](https://github.com/Bike4Mind/bike4mind/commit/d7b7ec811c2defd95ed4c138a23a74bb71897d72) Thanks [@onoya](https://github.com/onoya)! - expose publish state and published URL on the artifact resource
+
+- [#9007](https://github.com/Bike4Mind/bike4mind/pull/9007) [`65625ea`](https://github.com/Bike4Mind/bike4mind/commit/65625ea8e673024a09afeffc9a9e6e9a720afb51) Thanks [@maconard](https://github.com/maconard)! - bill DeepSeek at its off-peak rates outside peak hours
+
+- [#9048](https://github.com/Bike4Mind/bike4mind/pull/9048) [`c29c68f`](https://github.com/Bike4Mind/bike4mind/commit/c29c68f6b838cc67b4e453c1c0e9551bd704a7ee) Thanks [@onoya](https://github.com/onoya)! - server model list in synced web chats
+
+- [#9096](https://github.com/Bike4Mind/bike4mind/pull/9096) [`b8d7602`](https://github.com/Bike4Mind/bike4mind/commit/b8d76025d00b80321bd20c620e6e7ae3605006c4) Thanks [@michaeljymsgutierrez](https://github.com/michaeljymsgutierrez)! - add order=desc to the session quests listing
+
+- [#9198](https://github.com/Bike4Mind/bike4mind/pull/9198) [`1c484ef`](https://github.com/Bike4Mind/bike4mind/commit/1c484ef3277297456117eb95fe8779423bc10974) Thanks [@onoya](https://github.com/onoya)! - run an approval judge in shadow mode
+
+### Patch Changes
+
+- [#9031](https://github.com/Bike4Mind/bike4mind/pull/9031) [`3d1cc42`](https://github.com/Bike4Mind/bike4mind/commit/3d1cc424dec94dafb680abd578914bdf7ca29013) Thanks [@onoya](https://github.com/onoya)! - answer an unreachable scraping provider with a 502 logged at warn
+
 ## 6.4.0
 
 ### Minor Changes

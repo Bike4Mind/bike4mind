@@ -1,6 +1,8 @@
 import {
   LIFECYCLE_SUNSET_STATUSES,
+  ModelCatalogRowInput,
   ModelRecordWrite,
+  isFieldGroup,
   normalizeAggregatorKey,
   type FieldGroup,
   type ICatalogContributor,
@@ -10,11 +12,14 @@ import {
 } from '@bike4mind/common';
 import type { ResolvedCatalogRecord } from '@bike4mind/llm-adapters';
 import omit from 'lodash/omit.js';
+import type { AbsenceRecovery } from './absenceRecovery';
 import {
+  ABSENCE_SOURCE,
   DISCOVERY_CONTRIBUTOR,
   claimedGroups,
   describeSchemaIssues,
   relativeGap,
+  reportsSunset,
   snapshotAliasOf,
   type CatalogWritePlan,
 } from './catalogWrite';
@@ -50,11 +55,11 @@ export const MIN_LISTING_FOR_SHRINK_CHECK = 5;
 /** Note prefix on the row the absence protocol appends; mirrors catalogWrite's shape. */
 export const ABSENCE_NOTE_PREFIX = 'discovery:absence@';
 
+/** Note prefix on a row that undoes a graduation for a model sighted again (absenceRecovery.ts). */
+export const ABSENCE_RECOVERY_NOTE_PREFIX = 'discovery:absence-recovery@';
+
 /** Suggestion `source` when a typed sunset's successor came from our own family heuristic. */
 export const HEURISTIC_SOURCE = 'heuristic';
-
-/** Suggestion `source` for everything the K-miss protocol raised, successor included. */
-export const ABSENCE_SOURCE = 'absence';
 
 /** Suggestion `source` for a catalog alias listed next to its own dated snapshot. */
 export const SNAPSHOT_ALIAS_SOURCE = 'snapshot-alias';
@@ -377,6 +382,8 @@ export interface LifecyclePlanInput {
   operatorOwnedModelIds: ReadonlySet<string>;
   /** Every id the static adapter tables ship; an alias among them is curated, never a duplicate. */
   staticModelIds?: ReadonlySet<string>;
+  /** Graduations this run undoes; `base` and the prior maps must already hold their recovered rows. */
+  absenceRecoveries?: readonly AbsenceRecovery[];
   runStartedAt: Date;
   runId?: string;
 }
@@ -524,6 +531,50 @@ export function planLifecycle(plannerInput: LifecyclePlanInput): LifecyclePlan {
   // graduation folds into the planned row instead of racing it.
   const plannedRowFor = new Map(rows.map((row, index) => [row.modelId, index] as const));
 
+  const recoveryNote = `${ABSENCE_RECOVERY_NOTE_PREFIX}${input.runStartedAt.toISOString()}`;
+  for (const recovery of input.absenceRecoveries ?? []) {
+    const planned = plannedRowFor.get(recovery.modelId);
+    const row = planned === undefined ? undefined : rows[planned];
+    // Planned against the recovered row, so it already carries the restored lifecycle.
+    if (planned !== undefined && row?.source === 'discovery') {
+      rows[planned] = { ...row, note: `${row.note}+${recoveryNote}` };
+      diff[planned] = {
+        ...diff[planned],
+        changedKeys: [...new Set([...diff[planned].changedKeys, 'lifecycle'])].sort(),
+      };
+      continue;
+    }
+    const parsed = ModelCatalogRowInput.safeParse({
+      modelId: recovery.modelId,
+      source: 'discovery',
+      patch: recovery.row.patch,
+      ownedGroups: recovery.row.ownedGroups.filter(isFieldGroup),
+      effectiveFrom: input.runStartedAt,
+      contributors: recovery.row.contributors?.filter(credit => isFieldGroup(credit.group)),
+      note: recoveryNote,
+      runId: input.runId,
+    });
+    if (!parsed.success) {
+      dropped.push({
+        source: ABSENCE_SOURCE,
+        modelId: recovery.modelId,
+        reason: `absence recovery failed the append schema: ${describeSchemaIssues(parsed.error)}`,
+      });
+      continue;
+    }
+    rows.push(parsed.data);
+    diff.push({
+      modelId: recovery.modelId,
+      kind: 'updated',
+      ownedGroups: parsed.data.ownedGroups,
+      changedKeys: ['lifecycle'],
+      lifecycleStatus: statusOf(input.base.get(recovery.modelId)) ?? 'discovered',
+      promoted: false,
+      blockedBy: [],
+      operatorOwned: input.operatorOwnedModelIds.has(recovery.modelId),
+    });
+  }
+
   for (const entry of graduated) {
     if (!entry.record) continue;
     const replacedBy = applied.get(entry.modelId);
@@ -534,15 +585,21 @@ export function planLifecycle(plannerInput: LifecyclePlanInput): LifecyclePlan {
 
     const row = planned === undefined ? undefined : rows[planned];
     if (planned !== undefined && row?.source === 'discovery') {
+      const sourceSunset = reportsSunset(row.patch.lifecycle, input.runStartedAt.toISOString().slice(0, 10));
       const merged = { ...row.patch, lifecycle };
       const claimed = claimedGroups(merged, new Set<FieldGroup>([...row.ownedGroups, 'lifecycle']), undefined);
       rows[planned] = {
         ...row,
         patch: merged,
         ownedGroups: claimed,
-        contributors: claimed.map(
-          group => row.contributors?.find(entry => entry.group === group) ?? { group, source: DISCOVERY_CONTRIBUTOR }
-        ),
+        contributors: claimed.map(group => {
+          const held = row.contributors?.find(entry => entry.group === group);
+          if (group === 'lifecycle') {
+            // A sunset the folded row already reports keeps its source's credit, so recovery leaves it alone.
+            return sourceSunset && held ? held : { group, source: ABSENCE_SOURCE };
+          }
+          return held ?? { group, source: DISCOVERY_CONTRIBUTOR };
+        }),
         note: `${row.note}+${ABSENCE_NOTE_PREFIX}${input.runStartedAt.toISOString()}`,
       };
       diff[planned] = {
@@ -561,13 +618,14 @@ export function planLifecycle(plannerInput: LifecyclePlanInput): LifecyclePlan {
       ownedGroups,
       effectiveFrom: input.runStartedAt,
       // The same rule the folded branch applies: a group the superseded row already carried keeps
-      // the source credited for it.
-      contributors: ownedGroups.map(
-        group =>
-          input.priorContributors?.get(entry.modelId)?.find(credit => credit.group === group) ?? {
-            group,
-            source: DISCOVERY_CONTRIBUTOR,
-          }
+      // the source credited for it, and the lifecycle this row moves is credited to absence.
+      contributors: ownedGroups.map(group =>
+        group === 'lifecycle'
+          ? { group, source: ABSENCE_SOURCE }
+          : (input.priorContributors?.get(entry.modelId)?.find(credit => credit.group === group) ?? {
+              group,
+              source: DISCOVERY_CONTRIBUTOR,
+            })
       ),
       note: `${ABSENCE_NOTE_PREFIX}${input.runStartedAt.toISOString()}`,
       runId: input.runId,
@@ -859,6 +917,9 @@ function heuristicSuccessor(modelId: string, input: PlanContext, sunsetting: Rea
   const target = input.resolvedInForce.get(modelId);
   if (!target) return undefined;
   const segments = familySegments(modelId);
+  // The vendor word alone ('gpt', 'grok', 'gemini') is not a family: matching on it alone named gpt-4.1 as the
+  // successor of every Codex model. A one-word family ('gpt-5' -> 'gpt') still matches on that word.
+  const minimumShared = Math.min(2, segments.length);
   const backend = backendOf(target);
   const type = target.record.type;
   const rank = numberOf(target.record.rank);
@@ -870,7 +931,7 @@ function heuristicSuccessor(modelId: string, input: PlanContext, sunsetting: Rea
     if (backendOf(candidate) !== backend || candidate.record.type !== type) continue;
 
     const shared = sharedSegments(segments, familySegments(candidateId));
-    if (shared === 0) continue;
+    if (shared === 0 || shared < minimumShared) continue;
     const candidateRank = numberOf(candidate.record.rank);
     const distance =
       rank !== undefined && candidateRank !== undefined ? Math.abs(candidateRank - rank) : Number.POSITIVE_INFINITY;

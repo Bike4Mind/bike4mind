@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/server-utils",
-  "version": "0.0.29",
+  "version": "0.0.34",
   "private": true,
   "type": "module",
   "exports": {
@@ -30,6 +30,7 @@
     "@aws-sdk/client-sqs": "^3.1150.0",
     "@aws-sdk/client-sts": "^3.1150.0",
     "@aws-sdk/client-wafv2": "^3.1150.0",
+    "@babel/standalone": "^8.0.4",
     "@bike4mind/agents": "workspace:*",
     "@bike4mind/auth": "workspace:*",
     "@bike4mind/common": "workspace:*",
@@ -59,7 +60,8 @@
     "file-type": "^22.1.0",
     "jsonrepair": "^3.15.0",
     "jsonwebtoken": "^9.0.3",
-    "mongoose": "^8.24.7",
+    "mongoose": "^8.24.10",
+    "mongoose-lean-virtuals": "^2.1.0",
     "nodemailer": "^10.2.1",
     "openai": "^6.46.0",
     "sst": "4.17.1",
@@ -69,6 +71,7 @@
   "devDependencies": {
     "@bike4mind/typescript-config": "workspace:*",
     "@types/aws-lambda": "^8.10.162",
+    "@types/babel__standalone": "^7.1.9",
     "@types/express": "^4.17.17",
     "@types/jsonwebtoken": "^9.0.4",
     "@types/node": "^24.0.0",
@@ -77,7 +80,7 @@
     "mongodb-memory-server": "^11.3.0",
     "next-connect": "^0.13.0",
     "node-mocks-http": "^1.18.1",
-    "typescript": "^5.9.3",
+    "typescript": "^6.0.3",
     "vitest": "^4.1.12"
   }
 }

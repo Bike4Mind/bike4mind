@@ -1,4 +1,4 @@
-import { userRepository } from '@bike4mind/database';
+import { userRepository } from '@bike4mind/database/models/auth/UserModel';
 
 const OBJECT_ID_RE = /^[a-f0-9]{24}$/i;
 

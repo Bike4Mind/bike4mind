@@ -1,9 +1,5 @@
 package com.bike4mind.app.ui
 
-import android.content.ActivityNotFoundException
-import android.content.Context
-import android.net.Uri
-import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -15,7 +11,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -28,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.text.font.FontFamily
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bike4mind.app.AppGraph
@@ -57,14 +53,17 @@ fun ArtifactDetailScreen(graph: AppGraph, id: String, onBack: () -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(loaded?.summary?.title ?: stringResource(R.string.artifacts_title), maxLines = 1) },
-                navigationIcon = { TextButton(onClick = onBack, modifier = Modifier.testTag("artifact-detail-back-btn")) { Text(stringResource(R.string.action_back)) } },
+                title = { TopBarTitle(loaded?.summary?.title ?: stringResource(R.string.artifacts_title)) },
+                navigationIcon = { TopBarBackButton(onClick = onBack, modifier = Modifier.testTag("artifact-detail-back-btn")) },
                 actions = {
                     // The fallback screen carries its own button; every other type still offers the web app.
                     if (loaded != null && loaded.summary.type.presentation != ArtifactPresentation.FULL_VERSION_ONLY) {
-                        TextButton(onClick = openFullVersion, modifier = Modifier.testTag("artifact-detail-open-web-btn")) {
-                            Text(stringResource(R.string.artifacts_open_full_version))
-                        }
+                        TopBarIconButton(
+                            icon = R.drawable.ic_open_in_new,
+                            label = stringResource(R.string.artifacts_open_full_version),
+                            onClick = openFullVersion,
+                            modifier = Modifier.testTag("artifact-detail-open-web-btn"),
+                        )
                     }
                 },
             )
@@ -77,6 +76,7 @@ fun ArtifactDetailScreen(graph: AppGraph, id: String, onBack: () -> Unit) {
                     title = stringResource(R.string.artifacts_open_failed),
                     body = errorMessage(current.error),
                     tag = "artifact-detail-error",
+                    liveRegion = LiveRegionMode.Assertive,
                     action = if (current.error.isRetryable) stringResource(R.string.action_try_again) to controller::retry else null,
                     actionTag = "artifact-detail-retry-btn",
                 )
@@ -125,20 +125,9 @@ internal fun ArtifactBody(detail: ArtifactDetail, openFullVersion: () -> Unit, o
             Text(
                 text = content,
                 style = if (presentation == ArtifactPresentation.TEXT) MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace) else MaterialTheme.typography.bodyLarge,
-                modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Spacing.m).testTag("artifact-detail-text"),
+                modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).readableWidth().padding(Spacing.m).testTag("artifact-detail-text"),
             )
         }
         ArtifactPresentation.FULL_VERSION_ONLY -> Unit
-    }
-}
-
-private fun openInCustomTab(context: Context, url: String) {
-    try {
-        val tab = CustomTabsIntent.Builder().build()
-        // By package, as MainActivity does: a link the manifest claims would otherwise resolve back into this app.
-        tab.intent.setPackage(context.browserPackage() ?: return)
-        tab.launchUrl(context, Uri.parse(url))
-    } catch (noBrowser: ActivityNotFoundException) {
-        // A device with no browser has nowhere to send the link; the artifact itself stays on screen.
     }
 }

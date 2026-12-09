@@ -14,8 +14,18 @@ import {
   OrganizationGeneratedObject,
   OrganizationRetentionEstimate,
   User,
+  CounterLog,
+  counterLogRepository,
 } from '@bike4mind/database';
 import { erasureIdHash } from '../privacy/erasureHash';
+import { readAccountSubscriptionCustomerIds } from '../billing/cancelAccountSubscriptions';
+import { logEvent } from '../utils/analyticsLog';
+import { UserApiKeyEvents } from '@bike4mind/common';
+import { withTransaction, UserActivityCounter } from '@bike4mind/database';
+import { Logger } from '@bike4mind/observability';
+import { deletePersonaAccount } from '../personas/personaAccounts';
+import { admitActivityReportSubjects } from './activityInsightsReportAdmission';
+import { DELETED_USER_ID, DELETED_USER_EMAIL, DELETED_USER_NAME } from '../dataSubject/placeholder';
 import {
   createMongoReplSet,
   settleAutoIndexBuilds,
@@ -24,6 +34,8 @@ import {
 
 vi.mock('../utils/config', () => ({ Config: { JWT_SECRET: 'test-jwt-secret' } }));
 vi.mock('../analytics/signupEvents', () => ({ emitBillingEvent: vi.fn() }));
+vi.mock('../utils/adminAudit', () => ({ recordAdminActionFromRequest: vi.fn() }));
+vi.mock('@bike4mind/services/userService/revokeSessions', () => ({ revokeUserSessions: vi.fn() }));
 vi.mock('../billing/cancelAccountSubscriptions', () => ({
   cancelAccountSubscriptions: vi.fn(async () => ({ canceled: [], failed: [] })),
   readAccountSubscriptionCustomerIds: vi.fn(async () => []),
@@ -56,6 +68,8 @@ afterAll(async () => {
 });
 beforeEach(async () => {
   await User.collection.deleteMany({});
+  await CounterLog.collection.deleteMany({});
+  await UserActivityCounter.collection.deleteMany({});
   await OrgAdminNotificationPrefModel.collection.deleteMany({});
   await OrgAlertNotificationModel.collection.deleteMany({});
   await Inbox.collection.deleteMany({});
@@ -120,6 +134,174 @@ const erase = (recordInTransaction?: () => Promise<void>) =>
   hardDeleteUser(id, { deletedBy: id, initiatedBy: 'self', logger, recordInTransaction }, users => users.delete(id));
 
 describe('hardDeleteUser erasure record transaction', () => {
+  const analyticsEvent = () =>
+    ({ userId: id, type: UserApiKeyEvents.REVOKED, metadata: { keyId: 'test-key', name: 'Test key' } }) as const;
+
+  it('joins the ambient transaction so counter writes and the private fence roll back together', async () => {
+    await expect(
+      withTransaction(async () => {
+        await logEvent(analyticsEvent());
+        throw new Error('outer operation rolled back');
+      })
+    ).rejects.toThrow('outer operation rolled back');
+    expect(await CounterLog.countDocuments()).toBe(0);
+    expect(await UserActivityCounter.countDocuments()).toBe(0);
+    expect(await User.collection.findOne({ _id: userId })).not.toHaveProperty('activityCounterWriteFence');
+  });
+
+  it('serializes concurrent analytics and preserves every successful event', async () => {
+    await Promise.all(Array.from({ length: 6 }, () => logEvent(analyticsEvent())));
+    expect(await CounterLog.countDocuments({ userId: id })).toBe(6);
+    expect(await UserActivityCounter.findOne({ userId: id }).lean()).toMatchObject({ count: 6 });
+    expect(await User.collection.findOne({ _id: userId })).toMatchObject({ activityCounterWriteFence: 6 });
+    expect(await User.findById(userId).lean()).not.toHaveProperty('activityCounterWriteFence');
+    await erase();
+    expect(await CounterLog.countDocuments({ userId: DELETED_USER_ID })).toBe(6);
+  });
+
+  it('makes deletion retry behind a held real counter writer, then anonymizes the committed counter', async () => {
+    let release = () => {};
+    const held = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    let inserted = false;
+    let deleteConflicted = false;
+    const insertOne = CounterLog.collection.insertOne.bind(CounterLog.collection);
+    const insert = vi.spyOn(CounterLog.collection, 'insertOne').mockImplementationOnce(async (...args) => {
+      const result = await insertOne(...args);
+      inserted = true;
+      await held;
+      return result;
+    });
+    const deleteOne = User.collection.deleteOne.bind(User.collection);
+    const deletion = vi.spyOn(User.collection, 'deleteOne').mockImplementation(async (...args) => {
+      try {
+        return await deleteOne(...args);
+      } catch (error) {
+        if (typeof error === 'object' && error !== null && 'code' in error && error.code === 112)
+          deleteConflicted = true;
+        throw error;
+      }
+    });
+    const writer = (async () => {
+      try {
+        await logEvent(analyticsEvent());
+        return { ok: true };
+      } catch (error) {
+        return { ok: false, error };
+      }
+    })();
+    let removing: ReturnType<typeof erase> | undefined;
+    try {
+      await vi.waitFor(() => expect(inserted).toBe(true), { timeout: 5000 });
+      removing = erase();
+      await vi.waitFor(() => expect(deleteConflicted).toBe(true), { timeout: 5000 });
+      release();
+      expect(await writer).toEqual({ ok: true });
+      await removing;
+      expect(await User.exists({ _id: userId })).toBeNull();
+      expect(await CounterLog.countDocuments({ userId: id })).toBe(0);
+      expect(await CounterLog.countDocuments({ userId: DELETED_USER_ID })).toBe(1);
+    } finally {
+      release();
+      await Promise.allSettled([writer, ...(removing ? [removing] : [])]);
+      insert.mockRestore();
+      deletion.mockRestore();
+    }
+  });
+
+  it('deletes a real persona while retaining anonymous counters that real reports can admit', async () => {
+    const personaName = 'persona-counter-1234567890';
+    const personaEmail = 'persona-counter@example.test';
+    await User.collection.updateOne(
+      { _id: userId },
+      { $set: { username: personaName, email: personaEmail, isPersona: true, isAdmin: false } }
+    );
+    const otherId = new mongoose.Types.ObjectId();
+    await User.collection.insertOne({ _id: otherId, username: 'remaining-person', email: 'remaining@example.test' });
+    await CounterLog.collection.insertMany([
+      {
+        userId: id,
+        userName: personaName,
+        counterName: 'Model Started',
+        counterValue: 1,
+        datetime: new Date('2026-12-02T12:00:00Z'),
+        metadata: { userId: id, email: personaEmail },
+      },
+      {
+        userId: String(otherId),
+        userName: 'remaining-person',
+        counterName: 'Model Started',
+        counterValue: 1,
+        datetime: new Date('2026-12-02T12:00:00Z'),
+      },
+    ]);
+    const request = {
+      logger: new Logger(),
+      user: { id: String(otherId), username: 'admin', name: 'Admin', isAdmin: true },
+      headers: {},
+      url: '/api/v1/personas/' + id,
+    } as unknown as Parameters<typeof deletePersonaAccount>[0];
+    await deletePersonaAccount(request, { id, username: personaName, email: personaEmail }, 'Remove test persona');
+
+    expect(await User.exists({ _id: userId })).toBeNull();
+    const retained = await CounterLog.findOne({ userId: DELETED_USER_ID }).lean();
+    expect(retained).toMatchObject({
+      counterName: 'Model Started',
+      counterValue: 1,
+      metadata: { userId: DELETED_USER_ID, email: DELETED_USER_EMAIL },
+    });
+    expect(retained?.userName).toBe(DELETED_USER_NAME);
+    expect(await CounterLog.countDocuments()).toBe(2);
+    const [metrics] = await counterLogRepository.metricsByDate('2026-12-02', undefined, 3);
+    expect(metrics.privacySubjectIds).toEqual([String(otherId)]);
+    await expect(
+      admitActivityReportSubjects(String(new mongoose.Types.ObjectId()), metrics.privacySubjectIds ?? [])
+    ).resolves.toBeUndefined();
+    expect(await User.exists({ _id: otherId })).not.toBeNull();
+  });
+
+  it('erases the current counter email when it changed after the billing snapshot', async () => {
+    const currentEmail = 'changed-before-delete@example.test';
+    await CounterLog.collection.insertOne({
+      userId: id,
+      userName: 'erase-me',
+      counterName: 'Model Started',
+      counterValue: 1,
+      datetime: new Date(),
+      metadata: { email: currentEmail },
+    });
+    vi.mocked(readAccountSubscriptionCustomerIds).mockImplementationOnce(async () => {
+      await User.collection.updateOne({ _id: userId }, { $set: { email: currentEmail } });
+      return [];
+    });
+    await erase();
+    expect(await CounterLog.findOne().lean()).toMatchObject({
+      userId: DELETED_USER_ID,
+      metadata: { email: DELETED_USER_EMAIL },
+    });
+  });
+
+  it('rolls counter anonymization back with a failed User deletion and safely retries', async () => {
+    await CounterLog.collection.insertOne({
+      userId: id,
+      userName: 'erase-me',
+      counterName: 'Model Started',
+      counterValue: 1,
+      datetime: new Date(),
+    });
+    await expect(
+      erase(async () => {
+        throw new Error('audit failed after counter erasure');
+      })
+    ).rejects.toThrow('audit failed after counter erasure');
+    expect(await User.exists({ _id: userId })).not.toBeNull();
+    expect(await CounterLog.findOne().lean()).toMatchObject({ userId: id, userName: 'erase-me', counterValue: 1 });
+    await erase();
+    expect(await User.exists({ _id: userId })).toBeNull();
+    expect(await CounterLog.findOne().lean()).toMatchObject({ userId: DELETED_USER_ID, counterValue: 1 });
+  });
+
   it('commits the stored confirmation with the actual user deletion transaction', async () => {
     const idHash = erasureIdHash(id);
     await erase(() =>

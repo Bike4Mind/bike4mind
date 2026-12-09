@@ -12,7 +12,7 @@ import { chatBackedHostBridge, chatStubs } from '../__fixtures__/chatBackedHostB
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-vi.mock('@tanstack/react-router', () => ({ useNavigate: () => vi.fn() }));
+vi.mock('@tanstack/react-router', () => ({ useNavigate: () => vi.fn(), useRouterState: () => false }));
 vi.mock('../chat/CustomizePanel', () => ({ CustomizeScreen: () => null, useCustomizeAttention: () => undefined }));
 vi.mock('../chat/Composer', () => ({ Composer: () => null }));
 
@@ -117,7 +117,7 @@ function stubLoopSession() {
   };
   window.b4m.chat.listSessions = vi.fn(async () => [session]);
   chatStubs().getSession = vi.fn(async () => ({ ...session, messages: [] }));
-  window.b4m.chat.getLoop = vi.fn(async () => ({
+  chatStubs().getLoop = vi.fn(async () => ({
     sessionId: session.id,
     prompt: 'Check',
     intervalMs: 30000,

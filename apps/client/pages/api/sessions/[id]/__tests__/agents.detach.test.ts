@@ -41,15 +41,22 @@ vi.mock('@server/middlewares/asyncHandler', () => ({
 
 vi.mock('@server/utils/refreshAgentAvatarUrls', () => ({ refreshAgentAvatarUrls: vi.fn() }));
 
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({
   sessionRepository: {
     findById: (...args: unknown[]) => mockRefs.sessionFindById(...args),
     detachAgent: (...args: unknown[]) => mockRefs.detachAgent(...args),
   },
+}));
+vi.mock('@bike4mind/database/models/ai/AgentModel', () => ({
   agentRepository: { shareable: { findAccessibleById: vi.fn() } },
+}));
+vi.mock('@bike4mind/database/models/ai/SessionAgentConfigModel', () => ({
   sessionAgentConfigRepository: {
     deleteBySessionAndAgent: (...args: unknown[]) => mockRefs.deleteBySessionAndAgent(...args),
   },
+}));
+vi.mock('@bike4mind/db-core', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/db-core')>()),
   // A real transaction needs a replica-set connection this unit test doesn't have; run the
   // callback directly so the detach + cleanup ordering under test is unaffected. Rollback itself
   // is mongoose's transaction primitive (tested at that layer, see db-core/mongo.test.ts) - what

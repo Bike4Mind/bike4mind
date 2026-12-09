@@ -712,6 +712,7 @@ describe('production director tools', () => {
     harness.config.inputReadyTimeoutMs = 0;
 
     const first = JSON.parse(await run(productionGenerateShotTool, harness, { compositionId: COMPOSITION_ID }));
+    expect(first.pending).toBe(true);
     expect(first.next).toContain('call production_generate_shot again');
     expect(first.shots.every((shot: { problem?: string; pending?: string[] }) => !shot.problem && shot.pending)).toBe(
       true
@@ -720,6 +721,61 @@ describe('production director tools', () => {
     harness.config.video!.createJob = createJob;
     await run(productionGenerateShotTool, harness, { compositionId: COMPOSITION_ID });
     expect(harness.composition().shots.every(shot => shot.clipFileId)).toBe(true);
+  });
+
+  it('makes new takes for a shot that already has a pick with retake, keeping the pick and its clip', async () => {
+    await run(productionStoryboardTool, harness, STORYBOARD);
+    await run(productionGenerateShotTool, harness, { compositionId: COMPOSITION_ID });
+    const before = harness.composition().shots[0]!;
+    const images = harness.counts.image;
+
+    const result = JSON.parse(
+      await run(productionGenerateShotTool, harness, {
+        compositionId: COMPOSITION_ID,
+        shotIds: ['shot-1'],
+        retake: true,
+        takesPerShot: 2,
+        animate: false,
+      })
+    );
+
+    expect(result.pending).toBeUndefined();
+    expect(harness.counts.image).toBe(images + 2);
+    const after = harness.composition().shots[0]!;
+    expect(after.fileIds).toHaveLength(before.fileIds.length + 2);
+    expect(after.chosenFileId).toBe(before.chosenFileId);
+    expect(after.clipFileId).toBe(before.clipFileId);
+  });
+
+  it('starts new jobs for the same retake under a new job scope, and replays them under the same one', async () => {
+    await run(productionStoryboardTool, harness, STORYBOARD);
+    await run(productionGenerateShotTool, harness, { compositionId: COMPOSITION_ID, animate: false });
+    const retake = { compositionId: COMPOSITION_ID, shotIds: ['shot-1'], retake: true, animate: false };
+
+    harness.config.jobScope = 'action:run-1';
+    await run(productionGenerateShotTool, harness, retake);
+    const afterFirst = harness.counts.image;
+    await run(productionGenerateShotTool, harness, retake);
+    expect(harness.counts.image).toBe(afterFirst);
+
+    harness.config.jobScope = 'action:run-2';
+    await run(productionGenerateShotTool, harness, retake);
+    expect(harness.counts.image).toBe(afterFirst + 1);
+  });
+
+  it('stops waiting for takes at the call deadline and reports them pending', async () => {
+    await run(productionStoryboardTool, harness, STORYBOARD);
+    harness.imageState.next = () => 'running';
+    harness.config.waitTimeoutMs = 60_000;
+    harness.config.deadlineAt = Date.now() + 50;
+
+    const started = Date.now();
+    const result = JSON.parse(
+      await run(productionGenerateShotTool, harness, { compositionId: COMPOSITION_ID, animate: false })
+    );
+
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(result.pending).toBe(true);
   });
 
   it('refuses to change a shot that has takes unless replace is true', async () => {
@@ -1221,6 +1277,91 @@ describe('production director tools', () => {
     expect(harness.counts.speech).toBe(6);
   });
 
+  it('keeps the whole voice lane while a replacement line is still rendering', async () => {
+    await run(productionStoryboardTool, harness, STORYBOARD);
+    await run(productionGenerateShotTool, harness, { compositionId: COMPOSITION_ID });
+    const args = { compositionId: COMPOSITION_ID, voiceover: true };
+    await run(productionAddAudioTool, harness, args);
+    const voiceFiles = () =>
+      harness
+        .composition()
+        .timeline.tracks.find(track => track.kind === 'voice')
+        ?.clips.map(clip => (clip as { fileId?: string }).fileId);
+    const before = voiceFiles();
+    expect(before).toHaveLength(3);
+
+    const adapter = vi.mocked(createProductionAudio)(harness.config.audio!);
+    let calls = 0;
+    vi.mocked(createProductionAudio).mockReturnValue({
+      ...adapter,
+      speech: async request =>
+        calls++ === 1 ? { ok: false, code: 'pending', message: 'still rendering' } : adapter.speech(request),
+    });
+    const result = JSON.parse(await run(productionAddAudioTool, harness, { ...args, replace: ['voiceover'] }));
+    expect(result.pending).toBe(true);
+    expect(result.added).toEqual({});
+    expect(voiceFiles()).toEqual(before);
+  });
+
+  it('keeps the previous line of a shot whose replacement failed, replacing the others', async () => {
+    await run(productionStoryboardTool, harness, STORYBOARD);
+    await run(productionGenerateShotTool, harness, { compositionId: COMPOSITION_ID });
+    const args = { compositionId: COMPOSITION_ID, voiceover: true };
+    await run(productionAddAudioTool, harness, args);
+    const voiceFiles = () =>
+      harness
+        .composition()
+        .timeline.tracks.find(track => track.kind === 'voice')
+        ?.clips.map(clip => (clip as { fileId?: string }).fileId);
+    const before = voiceFiles();
+    expect(before).toHaveLength(3);
+
+    const adapter = vi.mocked(createProductionAudio)(harness.config.audio!);
+    let calls = 0;
+    vi.mocked(createProductionAudio).mockReturnValue({
+      ...adapter,
+      speech: async request =>
+        calls++ === 1 ? { ok: false, code: 'content_blocked', message: 'Nope' } : adapter.speech(request),
+    });
+    const result = JSON.parse(await run(productionAddAudioTool, harness, { ...args, replace: ['voiceover'] }));
+    expect(result.notes.join(' ')).toMatch(/failed \(content_blocked\): Nope; its previous line is kept/);
+    const after = voiceFiles();
+    expect(after).toHaveLength(3);
+    expect(after?.[1]).toBe(before?.[1]);
+    expect(after?.[0]).not.toBe(before?.[0]);
+    expect(after?.[2]).not.toBe(before?.[2]);
+  });
+
+  describe('reanimate', () => {
+    const reanimate = { compositionId: COMPOSITION_ID, shotIds: ['shot-1'], animate: true, reanimate: true };
+    const shot1 = () => harness.composition().shots.find(shot => shot.id === 'shot-1');
+
+    it('replaces the clip only once the new one is made, keeping the pick', async () => {
+      await run(productionStoryboardTool, harness, STORYBOARD);
+      await run(productionGenerateShotTool, harness, { compositionId: COMPOSITION_ID });
+      const { chosenFileId, clipFileId } = shot1()!;
+      expect(clipFileId).toBeDefined();
+
+      const result = JSON.parse(await run(productionGenerateShotTool, harness, reanimate));
+      expect(result.pending).toBeUndefined();
+      expect(harness.counts.video).toBe(4);
+      expect(shot1()?.chosenFileId).toBe(chosenFileId);
+      expect(shot1()?.clipFileId).toBeDefined();
+      expect(shot1()?.clipFileId).not.toBe(clipFileId);
+    });
+
+    it('refuses without touching the clip when no video model is usable', async () => {
+      await run(productionStoryboardTool, harness, STORYBOARD);
+      await run(productionGenerateShotTool, harness, { compositionId: COMPOSITION_ID });
+      const before = shot1();
+      harness.config.video = null;
+
+      const result = await run(productionGenerateShotTool, harness, reanimate);
+      expect(result).toMatch(/^Error: video generation is not available/);
+      expect(shot1()).toEqual(before);
+    });
+  });
+
   describe('failures come back as an Error string, not a throw', () => {
     const unknownComposition = 'f'.repeat(24);
 
@@ -1289,5 +1430,73 @@ describe('production director tools', () => {
   it('is unavailable without a production tool config', async () => {
     const { toolFn } = productionStoryboardTool.implementation(harness.context, undefined);
     await expect(toolFn(STORYBOARD)).resolves.toEqual(expect.stringContaining('not available'));
+  });
+
+  describe('steps turned off for the production', () => {
+    const FULL_AUDIO = {
+      compositionId: COMPOSITION_ID,
+      music: { prompt: 'Warm acoustic' },
+      voiceover: true,
+      soundEffects: [{ shotId: 'shot-1', prompt: 'soft whoosh' }],
+    };
+
+    it('skips every off step even when the director asks for it', async () => {
+      Object.assign(harness.composition(), {
+        directorSteps: { clips: false, voiceover: false, music: false, soundEffects: false, captions: false },
+      });
+      await run(productionStoryboardTool, harness, STORYBOARD);
+
+      const generated = JSON.parse(
+        await run(productionGenerateShotTool, harness, { compositionId: COMPOSITION_ID, animate: true })
+      );
+      expect(harness.counts.video).toBe(0);
+      expect(generated.note).toContain('turned off');
+      expect(harness.composition().shots.every(shot => shot.chosenFileId && !shot.clipFileId)).toBe(true);
+
+      const audio = JSON.parse(await run(productionAddAudioTool, harness, FULL_AUDIO));
+      expect(audio.added).toEqual({});
+      expect(harness.counts).toMatchObject({ speech: 0, sfx: 0, music: 0 });
+      expect(audio.notes).toEqual(expect.arrayContaining([expect.stringContaining('voiceover is turned off')]));
+
+      const assembled = JSON.parse(
+        await run(productionAssembleTool, harness, { compositionId: COMPOSITION_ID, captions: true })
+      );
+      expect(assembled.captions).toBe(0);
+      expect(assembled.clips).toBe(3);
+    });
+
+    it('leaves clips and audio from an earlier run out of the cut once their steps are off', async () => {
+      await run(productionStoryboardTool, harness, STORYBOARD);
+      await run(productionGenerateShotTool, harness, { compositionId: COMPOSITION_ID });
+      await run(productionAddAudioTool, harness, FULL_AUDIO);
+      expect(harness.composition().shots.every(shot => shot.clipFileId)).toBe(true);
+      const bed = harness.composition().timeline.tracks.find(track => track.id === 'director-music')?.clips[0];
+      expect(bed).toBeDefined();
+      Object.assign(bed as object, { durationMs: 1000 });
+
+      Object.assign(harness.composition(), {
+        directorSteps: { clips: false, voiceover: false, music: false, soundEffects: false },
+      });
+      const assembled = JSON.parse(await run(productionAssembleTool, harness, { compositionId: COMPOSITION_ID }));
+      expect(assembled.audio).toEqual({ music: 0, voice: 0, sfx: 0 });
+      expect(assembled.musicEndsBeforeCutMs).toBeUndefined();
+      expect(assembled.stills).toHaveLength(3);
+      const { shots, timeline } = harness.composition();
+      const videoTrack = timeline.tracks.find(track => track.id === 'director-video');
+      expect(videoTrack?.clips.map(clip => ('fileId' in clip ? clip.fileId : undefined))).toEqual(
+        shots.map(shot => shot.chosenFileId)
+      );
+    });
+
+    it('runs the steps left on', async () => {
+      Object.assign(harness.composition(), { directorSteps: { music: false } });
+      await run(productionStoryboardTool, harness, STORYBOARD);
+      await run(productionGenerateShotTool, harness, { compositionId: COMPOSITION_ID });
+      expect(harness.counts.video).toBe(3);
+
+      const audio = JSON.parse(await run(productionAddAudioTool, harness, FULL_AUDIO));
+      expect(audio.added).toEqual({ voice: 3, sfx: 1 });
+      expect(harness.counts.music).toBe(0);
+    });
   });
 });

@@ -6,6 +6,7 @@ import { FC, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react
 import SessionBottom from './SessionBottom';
 import SessionMiddle from './SessionMiddle';
 import SessionTop from './SessionTop';
+import TemporaryChatMarker from './TemporaryChatMarker';
 import NotebookSplash from './NotebookSplash';
 import useSessionLayout, { type DefaultLayoutType } from '@client/app/hooks/useSessionLayout';
 import { useNotebookFilepond } from '@client/app/components/Session/NotebookFilepondProvider';
@@ -19,13 +20,17 @@ import ResizableSplitter from './ResizableSplitter';
 import { useIsMobile } from '@client/app/hooks/useIsMobile';
 import { useSearch, useNavigate } from '@tanstack/react-router';
 import { useSessions } from '@client/app/contexts/SessionsContext';
+import { isTemporarySession } from '@bike4mind/common';
 import { useSubscribeToSession, useSubscribeToSessionQuests } from '@client/app/hooks/data/sessions';
 import { useWebsocket } from '@client/app/contexts/WebsocketContext';
 import { recordSessionActivity } from '@client/app/utils/sessionActivityCleanup';
 import { useStreamingState } from '@client/app/hooks/useStreamingState';
 import { useQueryClient } from '@tanstack/react-query';
 import { useFileDropZone } from './hooks/useFileDropZone';
+import { SessionExportActionsDisabledProvider, useSessionExportActionsDisabled } from './SessionExportActionsContext';
 import { SessionReadOnlyProvider, useSessionReadOnly } from './SessionReadOnlyContext';
+import { ViewOnlyComposer } from './ViewOnlyComposer';
+import { useSessionViewOnly } from '@client/app/hooks/useSessionViewOnly';
 import { applySessionCreated } from './hooks/applySessionCreated';
 import { useSessionCacheMigration } from './hooks/useSessionCacheMigration';
 import { ChatCompletionProvider } from '@client/app/contexts/ChatCompletionContext';
@@ -105,6 +110,8 @@ interface SessionLayoutProps {
   onSessionCreated?: (sessionId: string) => void;
   /** Show the conversation for reading only: no composer, no drop zone, no writing message actions. See SessionReadOnlyContext. */
   readOnly?: boolean;
+  /** Hide the actions that move the conversation out of the chat (share, publish, fork, save as file). See SessionExportActionsContext. */
+  disableExportActions?: boolean;
 }
 
 /**
@@ -218,7 +225,12 @@ const DropFilesOverlay: FC = () => (
   </Box>
 );
 
-const SessionContainerBody: FC<Omit<SessionLayoutProps, 'readOnly'>> = ({
+type SessionContainerBodyProps = Omit<SessionLayoutProps, 'readOnly' | 'disableExportActions'> & {
+  showViewOnlyComposer: boolean;
+};
+
+const SessionContainerBody: FC<SessionContainerBodyProps> = ({
+  showViewOnlyComposer,
   listClosed,
   currentSessionId,
   isLoading,
@@ -233,7 +245,13 @@ const SessionContainerBody: FC<Omit<SessionLayoutProps, 'readOnly'>> = ({
 }) => {
   const readOnly = useSessionReadOnly();
   const containerRef = useRef<HTMLDivElement>(null);
-  const { changeSession, currentSessionId: contextSessionId, setCurrentSessionId, setCurrentSession } = useSessions();
+  const {
+    changeSession,
+    currentSessionId: contextSessionId,
+    setCurrentSessionId,
+    setCurrentSession,
+    currentSession,
+  } = useSessions();
   const queryClient = useQueryClient();
   const { migrateQuests, migrateSession, cleanupOptimistic } = useSessionCacheMigration();
   const pendingFirstMessage = useSessionLayout(s => s.pendingFirstMessage);
@@ -453,6 +471,12 @@ const SessionContainerBody: FC<Omit<SessionLayoutProps, 'readOnly'>> = ({
   const chatPanePadding = isVerticalSplit ? { paddingRight: '8px' } : {};
   const knowledgePanePadding = isVerticalSplit ? { paddingLeft: '8px' } : {};
 
+  const composer = !readOnly ? (
+    <SessionBottom ref={sessionBottomRef} openingSessionId={currentSessionId} />
+  ) : showViewOnlyComposer && currentSession ? (
+    <ViewOnlyComposer ownerId={String(currentSession.userId)} />
+  ) : null;
+
   return (
     <ChatCompletionProvider sessionId={currentSessionId ?? null}>
       <Box
@@ -539,6 +563,10 @@ const SessionContainerBody: FC<Omit<SessionLayoutProps, 'readOnly'>> = ({
                   <SessionTop listClosed={listClosed} onChatWidthToggle={setIsFullWidth} />
                 </Box>
               )}
+              {/* Outside the SessionTop wrapper: that wrapper is display:none below 600px. */}
+              {layout !== 'floatingChat' && layout !== 'dockRight' && layout !== 'dockBottom' && (
+                <TemporaryChatMarker />
+              )}
               {/* Skip rendering chat content when floatingChat/dock is active — FloatingChatWindow
                 or DockedChatPanel renders its own SessionMiddle + SessionBottom. Rendering duplicates
                 here causes the hidden editor's SyncValuePlugin to call selectEnd() on every keystroke,
@@ -587,7 +615,7 @@ const SessionContainerBody: FC<Omit<SessionLayoutProps, 'readOnly'>> = ({
                       zIndex: 10,
                     }}
                   >
-                    {!readOnly && <SessionBottom ref={sessionBottomRef} />}
+                    {composer}
                   </Box>
                 </>
               )}
@@ -638,6 +666,7 @@ const SessionContainerBody: FC<Omit<SessionLayoutProps, 'readOnly'>> = ({
                   off the input divider since the input has no top padding. */}
               {/* px aligns the message/status content with the input row (SessionBottom
                   pads 16px) so nothing hugs the narrow docked/floating panel edges. */}
+              <TemporaryChatMarker />
               <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', px: '16px', pb: '24px' }}>
                 {!currentSessionId ? (
                   customSplash || <NotebookSplash />
@@ -684,7 +713,7 @@ const SessionContainerBody: FC<Omit<SessionLayoutProps, 'readOnly'>> = ({
                   backgroundColor: 'background.body',
                 }}
               >
-                {!readOnly && <SessionBottom ref={sessionBottomRef} />}
+                {composer}
               </Box>
             </Box>
           </FloatingChatWindow>
@@ -710,6 +739,7 @@ const SessionContainerBody: FC<Omit<SessionLayoutProps, 'readOnly'>> = ({
                   pads 16px) so nothing hugs the narrow docked/floating panel edges. minHeight,
                   not overflow hidden: the scroll-to-bottom button (SessionMiddle) hangs below
                   this pane into the status line and must stay visible. */}
+              <TemporaryChatMarker />
               <Box
                 sx={{
                   flex: 1,
@@ -739,7 +769,7 @@ const SessionContainerBody: FC<Omit<SessionLayoutProps, 'readOnly'>> = ({
                   backgroundColor: 'background.body',
                 }}
               >
-                {!readOnly && <SessionBottom ref={sessionBottomRef} />}
+                {composer}
               </Box>
             </Box>
           </DockedChatPanel>
@@ -750,11 +780,22 @@ const SessionContainerBody: FC<Omit<SessionLayoutProps, 'readOnly'>> = ({
 };
 
 // An enclosing SessionReadOnlyProvider also counts, so a host can set read-only once for a whole subtree.
-const SessionContainer: FC<SessionLayoutProps> = ({ readOnly = false, ...props }) => {
+// A notebook shared to the viewer without edit is read-only too; a host that set read-only itself
+// shows its own notice, so the view-only composer appears only when that is the sole reason.
+const SessionContainer: FC<SessionLayoutProps> = ({ readOnly = false, disableExportActions = false, ...props }) => {
   const inheritedReadOnly = useSessionReadOnly();
+  const inheritedExportActionsDisabled = useSessionExportActionsDisabled();
+  const viewOnly = useSessionViewOnly(props.currentSessionId);
+  const hostReadOnly = inheritedReadOnly || readOnly;
+  // The server refuses these for a temporary chat too; hiding them keeps the user from hitting that.
+  const temporary = isTemporarySession(useSessions().currentSession);
   return (
-    <SessionReadOnlyProvider readOnly={inheritedReadOnly || readOnly}>
-      <SessionContainerBody {...props} />
+    <SessionReadOnlyProvider readOnly={hostReadOnly || viewOnly}>
+      <SessionExportActionsDisabledProvider
+        disabled={inheritedExportActionsDisabled || disableExportActions || temporary}
+      >
+        <SessionContainerBody {...props} showViewOnlyComposer={viewOnly && !hostReadOnly} />
+      </SessionExportActionsDisabledProvider>
     </SessionReadOnlyProvider>
   );
 };

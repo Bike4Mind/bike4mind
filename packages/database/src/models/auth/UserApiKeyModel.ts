@@ -1,6 +1,8 @@
+import '../../registerMongoosePlugins';
 import mongoose from 'mongoose';
 import { softDeletePlugin } from '../../utils/mongo';
 import {
+  API_KEY_EXPOSURE_CEILINGS,
   ApiKeyCapPool,
   type ApiKeyScopeValue,
   ApiKeyStoredSecret,
@@ -92,6 +94,7 @@ class UserApiKeyRepository extends BaseRepository<IUserApiKeyDocument> implement
       ...(createdBefore ? { createdAt: { $lt: createdBefore } } : {}),
       scopes: { $nin: [...excludeScopes] },
       'metadata.createdFrom': { $ne: 'oauth-exchange' },
+      explicitScopeOnly: { $ne: true },
       $or: [{ expiresAt: { $gt: now } }, { expiresAt: null }],
     };
     const [keys, total, owners] = await Promise.all([
@@ -104,17 +107,6 @@ class UserApiKeyRepository extends BaseRepository<IUserApiKeyDocument> implement
       ]),
     ]);
     return { keys, total, ownerCount: owners[0]?.count ?? 0 };
-  }
-
-  /** When each user created their first key, deleted keys included; users with no key are absent. */
-  async findFirstCreatedAtByUserIds(userIds: string[]): Promise<Record<string, Date>> {
-    if (userIds.length === 0) return {};
-    // aggregate skips the soft-delete filter, so a deleted first key still counts.
-    const rows = await this.model.aggregate<{ _id: string; firstCreatedAt: Date }>([
-      { $match: { userId: { $in: userIds } } },
-      { $group: { _id: '$userId', firstCreatedAt: { $min: '$createdAt' } } },
-    ]);
-    return Object.fromEntries(rows.map(row => [String(row._id), row.firstCreatedAt]));
   }
 
   findByUserIdAndId(userId: string, id: string) {
@@ -236,6 +228,60 @@ class UserApiKeyRepository extends BaseRepository<IUserApiKeyDocument> implement
       .exec();
   }
 
+  findExpiringExplicitScopeOnly(now: Date, until: Date) {
+    return this.model
+      .find({
+        explicitScopeOnly: true,
+        status: ApiKeyStatus.ACTIVE,
+        expiresAt: { $gt: now, $lte: until },
+        expiryReminderSentAt: null,
+      })
+      .exec();
+  }
+
+  async claimExpiryReminder(
+    id: string,
+    claimedAt: Date,
+    expectedExpiresAt: Date,
+    expectedUserId: string
+  ): Promise<boolean> {
+    const result = await this.model.updateOne(
+      {
+        _id: id,
+        userId: expectedUserId,
+        explicitScopeOnly: true,
+        status: ApiKeyStatus.ACTIVE,
+        // Keep the selected window and recipient valid across renewal, revocation or holder rotation.
+        expiresAt: { $eq: expectedExpiresAt, $gt: claimedAt },
+        expiryReminderSentAt: null,
+      },
+      { $set: { expiryReminderSentAt: claimedAt } },
+      { runValidators: true }
+    );
+    return result.modifiedCount === 1;
+  }
+
+  async releaseExpiryReminder(id: string, claimedAt: Date): Promise<void> {
+    await this.model.updateOne(
+      { _id: id, expiryReminderSentAt: claimedAt },
+      { $unset: { expiryReminderSentAt: 1 } },
+      { runValidators: true }
+    );
+  }
+
+  // Capped like findDisabledByKeyPrefix: this runs only after auth has already failed.
+  findExpiredExplicitScopeOnlyByKeyPrefix(keyPrefix: string) {
+    return this.model
+      .find({
+        keyPrefix,
+        explicitScopeOnly: true,
+        status: ApiKeyStatus.ACTIVE,
+        expiresAt: { $lte: new Date() },
+      })
+      .limit(5)
+      .exec();
+  }
+
   // Only keys disabled in bulk. Capped because this runs after auth fails and prefix collisions are rare.
   findDisabledByKeyPrefix(keyPrefix: string) {
     return this.model
@@ -350,6 +396,34 @@ class UserApiKeyRepository extends BaseRepository<IUserApiKeyDocument> implement
       { $set: { status: ApiKeyStatus.DISABLED, revokedAt: new Date(), revokedBy, revokedReason } }
     );
     return ids.map(String);
+  }
+
+  // No batch id: a client deactivation is not undone key by key, and the spoke re-mints after reactivation.
+  // Keys a bulk suspend already disabled lose their batch id so that suspend's undo cannot revive them.
+  async revokeLiveExchangeKeysByOAuthClientId(
+    oauthClientId: string,
+    { revokedBy, revokedReason }: { revokedBy: string; revokedReason: string }
+  ): Promise<{ revokedCount: number; keyIds: string[] }> {
+    const scope = { 'metadata.createdFrom': 'oauth-exchange', 'metadata.oauthClientId': oauthClientId };
+    const revokedAt = new Date();
+    const result = await this.model.updateMany(
+      { ...scope, status: { $ne: ApiKeyStatus.DISABLED } },
+      { $set: { status: ApiKeyStatus.DISABLED, revokedAt, revokedBy, revokedReason } },
+      { runValidators: true }
+    );
+    const revoked =
+      result.modifiedCount === 0
+        ? []
+        : await this.model
+            .find({ ...scope, status: ApiKeyStatus.DISABLED, revokedAt })
+            .select('_id')
+            .lean<{ _id: unknown }[]>();
+    await this.model.updateMany(
+      { ...scope, status: ApiKeyStatus.DISABLED, revokedBatchId: { $exists: true } },
+      { $unset: { revokedBatchId: 1 } },
+      { runValidators: true }
+    );
+    return { revokedCount: result.modifiedCount, keyIds: revoked.map(key => String(key._id)) };
   }
 
   /**
@@ -561,6 +635,10 @@ const UserApiKeySchema = new mongoose.Schema<IUserApiKeyDocument, IUserApiKeyMod
       default: CreditHolderType.User,
     },
     organizationId: { type: String },
+    // MCP key (see IUserApiKey.explicitScopeOnly): a security property read on every request, so top-level.
+    explicitScopeOnly: { type: Boolean },
+    exposureCeiling: { type: String, enum: API_KEY_EXPOSURE_CEILINGS },
+    expiryReminderSentAt: { type: Date },
     // Embed key (epic #41): agent this key is bound to (required when scopes includes EMBED_CHAT),
     // its https origin allow-list, and optional white-label branding. See IUserApiKey / IEmbedBranding.
     // `default: undefined` on both so a non-embed key does not materialize an empty
@@ -670,6 +748,7 @@ const UserApiKeySchema = new mongoose.Schema<IUserApiKeyDocument, IUserApiKeyMod
         delete ret.keyDigest;
         delete ret.callbackSigningSecret;
         delete ret.moderationException;
+        delete ret.expiryReminderSentAt;
         return ret;
       },
     },
@@ -686,6 +765,11 @@ UserApiKeySchema.index({ createdAt: 1 });
 UserApiKeySchema.index({ productId: 1, status: 1 }, { sparse: true });
 UserApiKeySchema.index({ organizationId: 1, status: 1 }, { sparse: true });
 UserApiKeySchema.index({ agentId: 1, status: 1 }, { sparse: true });
+// Partial, not sparse: a sparse compound index would also cover every non-MCP key with an expiresAt.
+UserApiKeySchema.index(
+  { explicitScopeOnly: 1, expiresAt: 1 },
+  { partialFilterExpression: { explicitScopeOnly: true } }
+);
 
 UserApiKeySchema.plugin(softDeletePlugin);
 

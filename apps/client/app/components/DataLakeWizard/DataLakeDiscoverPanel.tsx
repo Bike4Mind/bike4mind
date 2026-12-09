@@ -4,23 +4,41 @@ import SearchIcon from '@mui/icons-material/Search';
 import CloseIcon from '@mui/icons-material/Close';
 import PersonOutlineIcon from '@mui/icons-material/PersonOutline';
 import DescriptionOutlinedIcon from '@mui/icons-material/DescriptionOutlined';
-import { isGeneratedLakeTagPrefix, type DataLakeOrigin } from '@bike4mind/common';
+import PeopleOutlineIcon from '@mui/icons-material/PeopleOutline';
+import UpdateIcon from '@mui/icons-material/Update';
+import VerifiedOutlinedIcon from '@mui/icons-material/VerifiedOutlined';
+import type { DataLakeOrigin, PublicDataLakeSummary } from '@bike4mind/common';
 import { useBrowsePublicDataLakes } from '@client/app/hooks/data/dataLakes';
 import { useDebounceValue } from '@client/app/hooks/useDebouncedValue';
-import { formatBytes } from '@client/app/utils/folderTreeParser';
+import { useFeatureFlags } from '@client/app/hooks/useAdminSettingsCache';
+import OpenLakePageLink from './lakePage/OpenLakePageLink';
 import DataLakeViewer from './DataLakeViewer';
 import { DataLakeIcon } from '@client/app/components/datalake/dataLakeBranding';
 import DataLakeEmptyState from '@client/app/components/datalake/DataLakeEmptyState';
+import LakeFollowButton from '@client/app/components/datalake/LakeFollowButton';
+
+/** Below this the count is mostly migration-seeded read history, so it says little about interest. */
+export const MIN_SHOWN_FOLLOWER_COUNT = 3;
+
+const META_CHIP_SX = { fontSize: '10px' } as const;
+
+function formatUpdated(value: PublicDataLakeSummary['lastUpdatedAt']): string | null {
+  if (!value) return null;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  return `Updated ${date.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })}`;
+}
 
 /**
- * Discover surface: browse public data lakes shared by anyone across the app. Read-only -
- * a public lake's knowledge is already retrievable, so there is no subscribe
- * step; opening a card just previews the lake's files via the shared read-only DataLakeViewer.
+ * Discover surface: browse public data lakes shared by anyone across the app. Opening a card
+ * previews the lake's files via the shared read-only DataLakeViewer. While EnableLakeFollow is on,
+ * each card can be followed, which adds the lake to the caller's list and unscoped retrieval.
  * Search matches name/description; "Load more" pages by fixed-size offset (accumulated by the
  * hook), so it never grows the request past the route's max-limit cap.
  */
 export default function DataLakeDiscoverPanel() {
   const { value: search, debouncedValue: debouncedSearch, setValue: setSearch } = useDebounceValue('', 300);
+  const { EnableLakeFollow: followEnabled } = useFeatureFlags(['EnableLakeFollow']);
   const [viewingLake, setViewingLake] = useState<{
     id: string;
     name: string;
@@ -41,8 +59,10 @@ export default function DataLakeDiscoverPanel() {
         <Typography level="title-sm" data-testid="datalake-discover-title">
           Discover public data lakes
         </Typography>
-        <Typography level="body-xs" color="neutral" sx={{ mt: 0.5 }}>
-          Public lakes are readable by everyone and can ground your answers.
+        <Typography level="body-xs" color="neutral" sx={{ mt: 0.5 }} data-testid="datalake-discover-subtitle">
+          {followEnabled
+            ? 'Find public lakes to follow. Following adds a lake to your list and lets the assistant use it.'
+            : 'Public lakes are readable by everyone and can ground your answers.'}
         </Typography>
       </Box>
 
@@ -109,79 +129,14 @@ export default function DataLakeDiscoverPanel() {
           </Typography>
           <Stack gap={1}>
             {lakes.map(lake => (
-              <Card
+              <DiscoverCard
                 key={lake.id}
-                variant="outlined"
-                data-testid={`datalake-discover-card-${lake.id}`}
-                sx={{ p: 1.5, cursor: 'pointer', '&:hover': { borderColor: 'primary.300' } }}
-                onClick={() =>
+                lake={lake}
+                followEnabled={followEnabled}
+                onOpen={() =>
                   setViewingLake({ id: lake.id, name: lake.name, tagPrefix: lake.fileTagPrefix, origin: lake.origin })
                 }
-              >
-                <Stack direction="row" alignItems="flex-start" gap={1.5}>
-                  <DataLakeIcon sx={{ fontSize: 20, color: 'primary.400', mt: 0.25 }} />
-                  <Box sx={{ flex: 1, minWidth: 0 }}>
-                    <Stack direction="row" alignItems="center" gap={0.75}>
-                      <Typography level="title-sm" noWrap>
-                        {lake.name}
-                      </Typography>
-                      {lake.isOwn && (
-                        <Chip size="sm" variant="soft" color="success" sx={{ fontSize: '10px' }}>
-                          Owned by you
-                        </Chip>
-                      )}
-                    </Stack>
-                    {lake.description && (
-                      <Typography
-                        level="body-xs"
-                        color="neutral"
-                        sx={{
-                          mt: 0.25,
-                          display: '-webkit-box',
-                          WebkitLineClamp: 2,
-                          WebkitBoxOrient: 'vertical',
-                          overflow: 'hidden',
-                        }}
-                      >
-                        {lake.description}
-                      </Typography>
-                    )}
-                    <Stack direction="row" gap={0.5} flexWrap="wrap" sx={{ mt: 0.5 }}>
-                      {!isGeneratedLakeTagPrefix(lake) && (
-                        <Chip
-                          size="sm"
-                          variant="soft"
-                          color="neutral"
-                          sx={{ fontSize: '10px' }}
-                          data-testid={`datalake-discover-prefix-${lake.id}`}
-                        >
-                          {lake.fileTagPrefix}
-                        </Chip>
-                      )}
-                      {lake.ownerDisplayName && !lake.isOwn && (
-                        <Chip
-                          size="sm"
-                          variant="plain"
-                          color="neutral"
-                          startDecorator={<PersonOutlineIcon sx={{ fontSize: 12 }} />}
-                          sx={{ fontSize: '10px' }}
-                        >
-                          {lake.ownerDisplayName}
-                        </Chip>
-                      )}
-                      <Chip
-                        size="sm"
-                        variant="plain"
-                        color="neutral"
-                        startDecorator={<DescriptionOutlinedIcon sx={{ fontSize: 12 }} />}
-                        sx={{ fontSize: '10px' }}
-                      >
-                        {lake.fileCount} {lake.fileCount === 1 ? 'file' : 'files'} - {formatBytes(lake.totalSizeBytes)}
-                      </Chip>
-                    </Stack>
-                  </Box>
-                </Stack>
-              </Card>
+              />
             ))}
           </Stack>
 
@@ -226,5 +181,124 @@ export default function DataLakeDiscoverPanel() {
         </ModalDialog>
       </Modal>
     </Box>
+  );
+}
+
+export function DiscoverCard({
+  lake,
+  followEnabled,
+  onOpen,
+}: {
+  lake: PublicDataLakeSummary;
+  followEnabled: boolean;
+  onOpen: () => void;
+}) {
+  const updated = formatUpdated(lake.lastUpdatedAt);
+  const followerCount = lake.followerCount ?? 0;
+  const showFollow = followEnabled && !lake.isOwn && typeof lake.isFollowed === 'boolean';
+  const trustedSites = lake.trustedSites ?? [];
+
+  return (
+    <Card
+      variant="outlined"
+      data-testid={`datalake-discover-card-${lake.id}`}
+      sx={{ p: 1.5, cursor: 'pointer', '&:hover': { borderColor: 'primary.300' } }}
+      onClick={onOpen}
+    >
+      <Stack direction="row" alignItems="flex-start" gap={1.5}>
+        <DataLakeIcon sx={{ fontSize: 20, color: 'primary.400', mt: 0.25, flexShrink: 0 }} />
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          {/* Wraps so the Follow button drops under the name at phone width instead of crushing it. */}
+          <Stack direction="row" alignItems="center" gap={0.75} flexWrap="wrap" rowGap={0.5}>
+            <Stack direction="row" alignItems="center" gap={0.75} sx={{ flex: '1 1 160px', minWidth: 0 }}>
+              <Typography level="title-sm" noWrap data-testid={`datalake-discover-name-${lake.id}`}>
+                {lake.name}
+              </Typography>
+              {lake.isOwn && (
+                <Chip size="sm" variant="soft" color="success" sx={META_CHIP_SX}>
+                  Owned by you
+                </Chip>
+              )}
+            </Stack>
+            {showFollow && <LakeFollowButton lakeId={lake.id} lakeName={lake.name} isFollowed={!!lake.isFollowed} />}
+            <OpenLakePageLink lakeId={lake.id} testId={`datalake-discover-open-page-${lake.id}`} />
+          </Stack>
+          <Typography
+            level="body-xs"
+            color="neutral"
+            data-testid={`datalake-discover-description-${lake.id}`}
+            sx={{
+              mt: 0.25,
+              display: '-webkit-box',
+              WebkitLineClamp: 2,
+              WebkitBoxOrient: 'vertical',
+              overflow: 'hidden',
+              ...(lake.description ? {} : { fontStyle: 'italic' }),
+            }}
+          >
+            {lake.description || 'No description yet.'}
+          </Typography>
+          {trustedSites.length > 0 && (
+            <Typography
+              level="body-xs"
+              color="neutral"
+              startDecorator={<VerifiedOutlinedIcon sx={{ fontSize: 12 }} />}
+              data-testid={`datalake-discover-trusted-${lake.id}`}
+              sx={{ mt: 0.5, overflowWrap: 'anywhere' }}
+            >
+              Trusted sites: {trustedSites.join(', ')}
+            </Typography>
+          )}
+          <Stack direction="row" gap={0.5} flexWrap="wrap" sx={{ mt: 0.5 }}>
+            {lake.ownerDisplayName && !lake.isOwn && (
+              <Chip
+                size="sm"
+                variant="plain"
+                color="neutral"
+                startDecorator={<PersonOutlineIcon sx={{ fontSize: 12 }} />}
+                sx={META_CHIP_SX}
+                data-testid={`datalake-discover-owner-${lake.id}`}
+              >
+                {lake.ownerDisplayName}
+              </Chip>
+            )}
+            {updated && (
+              <Chip
+                size="sm"
+                variant="plain"
+                color="neutral"
+                startDecorator={<UpdateIcon sx={{ fontSize: 12 }} />}
+                sx={META_CHIP_SX}
+                data-testid={`datalake-discover-updated-${lake.id}`}
+              >
+                {updated}
+              </Chip>
+            )}
+            <Chip
+              size="sm"
+              variant="plain"
+              color="neutral"
+              startDecorator={<DescriptionOutlinedIcon sx={{ fontSize: 12 }} />}
+              sx={META_CHIP_SX}
+              data-testid={`datalake-discover-files-${lake.id}`}
+            >
+              {lake.fileCount} {lake.fileCount === 1 ? 'file' : 'files'}
+            </Chip>
+            {followEnabled && followerCount >= MIN_SHOWN_FOLLOWER_COUNT && (
+              <Chip
+                size="sm"
+                variant="plain"
+                color="neutral"
+                startDecorator={<PeopleOutlineIcon sx={{ fontSize: 12 }} />}
+                sx={META_CHIP_SX}
+                data-testid={`datalake-discover-followers-${lake.id}`}
+              >
+                {followerCount} followers
+              </Chip>
+            )}
+          </Stack>
+        </Box>
+      </Stack>
+    </Card>
   );
 }

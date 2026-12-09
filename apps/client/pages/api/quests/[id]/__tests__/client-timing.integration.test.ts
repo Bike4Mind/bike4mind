@@ -16,23 +16,35 @@ const { mockQuestFindById, mockQuestUpdate, mockSetClientFirstTokenTime, mockSes
 
 vi.mock('@bike4mind/server-utils/utils/analyticsLog', () => ({ logEvent: vi.fn().mockResolvedValue(undefined) }));
 
-vi.mock('@bike4mind/database', async orig => {
+vi.mock('@bike4mind/database', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  connectDB: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock('@bike4mind/database/models/content/QuestModel', async orig => {
   const actual = await orig<Record<string, unknown>>();
   return {
     ...actual,
-    connectDB: vi.fn().mockResolvedValue(undefined),
     questRepository: {
       ...(actual.questRepository as object),
       findById: (...a: unknown[]) => mockQuestFindById(...a),
       update: (...a: unknown[]) => mockQuestUpdate(...a),
       setClientFirstTokenTime: (...a: unknown[]) => mockSetClientFirstTokenTime(...a),
     },
+  };
+});
+vi.mock('@bike4mind/database/models/auth/SessionModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
     sessionRepository: {
       ...(actual.sessionRepository as object),
       findById: (...a: unknown[]) => mockSessionFindById(...a),
     },
   };
 });
+vi.mock('@bike4mind/database/connect', () => ({
+  connectDB: vi.fn().mockResolvedValue(undefined),
+}));
 
 vi.mock('@server/auth/auth', async orig => {
   const actual = await orig<Record<string, unknown>>();

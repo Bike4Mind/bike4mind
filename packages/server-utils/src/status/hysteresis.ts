@@ -63,6 +63,8 @@ export function resolveThresholds(input: ThresholdInput): ProbeHysteresis {
 export interface StepInput {
   /** Set from the probe definition: a feed probe stores the vendor's indicator, not counters. */
   kind?: 'vendorFeed';
+  /** Set from the probe definition; see StatusProbe.skipMeansUnconfigured. */
+  skipMeansUnconfigured?: boolean;
   probeKey: string;
   componentKey: string;
   failImpact: ProbeFailImpact;
@@ -104,7 +106,22 @@ export function stepProbeState(
     lastChangeAt: input.resultAt,
   };
 
-  if (result.outcome === 'skipped') return { ...prev, lastRunScheduledAt: input.scheduledAt };
+  if (result.outcome === 'skipped') {
+    // A budget skip comes from the tick, not the probe, and says nothing about the target.
+    if (!input.skipMeansUnconfigured || result.errorClass === 'budget') {
+      return { ...prev, lastRunScheduledAt: input.scheduledAt };
+    }
+    return {
+      ...prev,
+      state: 'unknown',
+      fails: 0,
+      degradeds: 0,
+      passes: 0,
+      lastRunScheduledAt: input.scheduledAt,
+      lastChangeAt: prev.state === 'unknown' ? prev.lastChangeAt : input.resultAt,
+      lastErrorClass: result.errorClass ?? 'not_configured',
+    };
+  }
 
   if (input.kind === 'vendorFeed') {
     const indicator = (result as Partial<VendorProbeResult>).indicator;
@@ -123,12 +140,10 @@ export function stepProbeState(
     return next;
   }
 
-  const next: ProbeStateRecord = {
-    ...prev,
-    lastResultAt: input.resultAt,
-    lastRunScheduledAt: input.scheduledAt,
-    ...(result.errorClass === undefined ? {} : { lastErrorClass: result.errorClass }),
-  };
+  const next: ProbeStateRecord = { ...prev, lastResultAt: input.resultAt, lastRunScheduledAt: input.scheduledAt };
+  // A classless degraded or failed result is a new cause; an ok one keeps the class while the probe recovers.
+  if (result.errorClass !== undefined) next.lastErrorClass = result.errorClass;
+  else if (result.outcome !== 'ok') delete next.lastErrorClass;
 
   applyCounters(next, phaseOf(prev.state), result.outcome, input);
 

@@ -7,7 +7,7 @@ import { z } from 'zod';
 const ENDPOINT_TTL_DAYS = 90;
 
 const QuerySchema = z.object({
-  // Only api/cli/desktop traffic is logged, so no other source can match. Omit to span all
+  // Only api/cli/desktop/mcp traffic is logged, so no other source can match. Omit to span all
   // plus rows logged before source stamping existed (a source filter cannot match those).
   source: z.enum(API_KEY_COMPLETION_SOURCES).optional(),
 });
@@ -19,7 +19,7 @@ const QuerySchema = z.object({
  * Admin-only; requiredScopes gates the API-key path as on the sibling route.
  */
 const handler = adminApi({
-  adminPermissions: { GET: 'support:read' },
+  adminPermissions: { GET: 'analytics:read' },
   requiredScopes: [ApiKeyScope.ADMIN],
 }).get(async (req, res) => {
   const { source } = QuerySchema.parse(req.query);

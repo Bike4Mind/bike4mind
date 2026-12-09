@@ -85,10 +85,10 @@ const session = {
   users: [],
 } as unknown as ISessionDocument;
 
-function renderAndOpenMenu(location?: 'header') {
+function renderAndOpenMenu(location?: 'header', target: ISessionDocument = session) {
   render(
     <TestWrapper>
-      <SidenavItem session={session} location={location} />
+      <SidenavItem session={target} location={location} />
     </TestWrapper>
   );
   fireEvent.click(screen.getByTestId('sidenav-item-menu-btn'));
@@ -121,6 +121,7 @@ describe.each([
     isFeatureEnabled.mockImplementation((key: string) => key !== 'EnableDataLakes');
 
     renderAndOpenMenu(location);
+    fireEvent.click(screen.getByTestId('sidenav-item-menuitem-export-trigger'));
 
     expect(screen.getByTestId('sidenav-item-menuitem-export-excel')).toBeInTheDocument();
     expect(screen.getByTestId('sidenav-item-menuitem-export-word')).toBeInTheDocument();
@@ -130,15 +131,36 @@ describe.each([
   // is no longer a slimmed-down variant - the former `disableExportOps` flag,
   // which the Favorites list set to hide Download/Copy/Export/Send, was removed
   // so all rows expose the full export action set.
-  it('shows the full export action set (download, copy-markdown, excel, word, html)', () => {
+  // The file formats sit in the Export submenu; Copy as Markdown and Send to Data Lake stay top-level.
+  it('shows the full export action set (txt, copy-markdown, excel, word, html)', () => {
     renderAndOpenMenu(location);
 
-    expect(screen.getByText('notebooks.download')).toBeInTheDocument();
     expect(screen.getByText('Copy as Markdown')).toBeInTheDocument();
+    expect(screen.queryByTestId('sidenav-item-menuitem-export-excel')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('sidenav-item-menuitem-export-trigger'));
+
+    expect(screen.getByTestId('sidenav-item-menuitem-download')).toBeInTheDocument();
     expect(screen.getByTestId('sidenav-item-menuitem-export-excel')).toBeInTheDocument();
     expect(screen.getByTestId('sidenav-item-menuitem-export-word')).toBeInTheDocument();
     expect(screen.getByTestId('sidenav-item-menuitem-export-html')).toBeInTheDocument();
     expect(screen.getByTestId('sidenav-item-menuitem-send-datalake')).toBeInTheDocument();
+  });
+
+  it('keeps the rename and AI actions in their own submenus', () => {
+    renderAndOpenMenu(location);
+
+    expect(screen.queryByTestId('sidenav-item-menuitem-autorename')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('sidenav-item-menuitem-summarize')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('sidenav-item-menuitem-rename-trigger'));
+    expect(screen.getByTestId('sidenav-item-menuitem-rename')).toBeInTheDocument();
+    expect(screen.getByTestId('sidenav-item-menuitem-autorename')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('sidenav-item-menuitem-ai-tools-trigger'));
+    expect(screen.getByTestId('sidenav-item-menuitem-summarize')).toBeInTheDocument();
+    expect(screen.getByTestId('sidenav-item-menuitem-tags')).toBeInTheDocument();
+    expect(screen.getByTestId('sidenav-item-menuitem-curate')).toBeInTheDocument();
   });
 });
 
@@ -202,5 +224,33 @@ describe('SidenavItem selected frame', () => {
       </TestWrapper>
     );
     expect(barRules(container.firstElementChild!)).toHaveLength(0);
+  });
+});
+
+describe.each([
+  ['default sidenav menu', undefined],
+  ['header dropdown menu', 'header'],
+] as const)('SidenavItem %s - temporary chat', (_label, location) => {
+  beforeEach(() => {
+    isFeatureEnabled.mockReset();
+    isFeatureEnabled.mockReturnValue(true);
+  });
+
+  it('hides every way to carry a temporary chat out of itself', () => {
+    renderAndOpenMenu(location, { ...session, retentionMode: 'temporary' } as ISessionDocument);
+
+    expect(screen.queryByTestId('sidenav-item-menuitem-export-trigger')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('sidenav-item-menuitem-send-datalake')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('sidenav-item-menuitem-clone')).not.toBeInTheDocument();
+    expect(document.querySelector('.sidenav-item-menuitem-addproject')).toBeNull();
+    expect(document.querySelector('.sidenav-item-menuitem-share')).toBeNull();
+  });
+
+  it('keeps them for a standard chat', () => {
+    renderAndOpenMenu(location);
+
+    expect(screen.getByTestId('sidenav-item-menuitem-export-trigger')).toBeInTheDocument();
+    expect(document.querySelector('.sidenav-item-menuitem-addproject')).not.toBeNull();
+    expect(document.querySelector('.sidenav-item-menuitem-share')).not.toBeNull();
   });
 });

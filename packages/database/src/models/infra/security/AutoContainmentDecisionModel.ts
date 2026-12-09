@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import mongoose, { Document, Model, model, Schema, Types } from 'mongoose';
 import { withTransaction } from '@bike4mind/db-core';
 import {

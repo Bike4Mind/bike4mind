@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import mongoose, { model, Schema, type Model } from 'mongoose';
 
 type BusinessMetricStateRecord = {

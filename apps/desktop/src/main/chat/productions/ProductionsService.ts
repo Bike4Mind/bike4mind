@@ -1,10 +1,16 @@
 import {
   MAX_VIDEO_OUTPUT_BYTES,
+  defaultStudioTimeline,
   type StudioCompositionResponse,
   type StudioCompositionSummaryResponse,
   type StudioRenderJob,
 } from '@bike4mind/common';
 import type {
+  ProductionBrandKitUpdate,
+  ProductionBriefUpdate,
+  ProductionLibraryImage,
+  ProductionLibraryImagesRequest,
+  ProductionCreate,
   ProductionDetail,
   ProductionFileRef,
   ProductionMedia,
@@ -27,6 +33,43 @@ import { ReorderError, reorderTrackClips } from './reorderClips';
 export const PRODUCTIONS_BUCKET = 'productions-cache';
 
 export const PRODUCTIONS_PAGE_SIZE = 50;
+
+/** The picker's one page of Library images; the search route caps it at 100. */
+export const LIBRARY_IMAGES_LIMIT = 60;
+
+/** Poster downloads at once: a page of rows asks for every visible poster together. */
+const MAX_CONCURRENT_POSTERS = 4;
+
+/** Bytes. A take or product photo; anything larger is not worth a list thumbnail. */
+const MAX_POSTER_BYTES = 20 * 1024 * 1024;
+
+/**
+ * The image a list row shows: the chosen take of the shot behind the first video clip, else the first
+ * shot with a chosen take, else the brief's product photo. Takes are images; a shot's clip is a video.
+ */
+export function posterFileId(composition: StudioCompositionResponse): string | null {
+  const takeByFile = new Map<string, string>();
+  for (const shot of composition.shots) {
+    if (!shot.chosenFileId) continue;
+    for (const fileId of [shot.clipFileId, shot.chosenFileId]) {
+      if (fileId && !takeByFile.has(fileId)) takeByFile.set(fileId, shot.chosenFileId);
+    }
+  }
+  const firstClips = composition.timeline.tracks
+    .filter(track => track.kind === 'video')
+    .flatMap(track => track.clips)
+    .sort((a, b) => a.startMs - b.startMs);
+  for (const clip of firstClips) {
+    const take = takeByFile.get(clip.fileId);
+    if (take) return take;
+  }
+  return (
+    composition.shots.find(shot => shot.chosenFileId)?.chosenFileId ??
+    composition.brief.productFileId ??
+    composition.brandKit.productFileIds[0] ??
+    null
+  );
+}
 
 export interface ProductionsDeps {
   /** The bearer-bound clients and the account scope they belong to, or null when signed out. */
@@ -60,7 +103,11 @@ export function toDetail(composition: StudioCompositionResponse): ProductionDeta
     }
     const sorted = [...track.clips].sort((a, b) => a.startMs - b.startMs);
     // Numbered by id, not position, so a fallback label stays with its clip when the order changes.
-    const ordinal = new Map([...track.clips].sort((a, b) => (a.id < b.id ? -1 : 1)).map((clip, i) => [clip.id, i + 1]));
+    const ordinal = new Map(
+      [...track.clips]
+        .sort((a, b) => a.id.localeCompare(b.id, 'en', { numeric: true }))
+        .map((clip, i) => [clip.id, i + 1])
+    );
     videoTracks.push({
       id: track.id,
       enabled: track.enabled,
@@ -78,6 +125,8 @@ export function toDetail(composition: StudioCompositionResponse): ProductionDeta
     outputs: timeline.outputs.map(({ id, aspectRatio, width, height }) => ({ id, aspectRatio, width, height })),
     videoTracks,
     otherClipCount,
+    brief: composition.brief,
+    brandKit: composition.brandKit,
   };
 }
 
@@ -112,6 +161,10 @@ async function settle<T>(work: () => Promise<T>): Promise<ProductionsResult<T>> 
 export class ProductionsService {
   private scope: string | null = null;
   private readonly stored = new Map<string, Promise<ProductionMedia>>();
+  private readonly posters = new Map<string, Promise<ProductionMedia | null>>();
+  private readonly images = new Map<string, Promise<ProductionMedia | null>>();
+  private posterSlots = MAX_CONCURRENT_POSTERS;
+  private readonly posterQueue: Array<() => void> = [];
   private clearing: Promise<void>;
 
   constructor(private readonly deps: ProductionsDeps) {
@@ -138,6 +191,38 @@ export class ProductionsService {
     return settle(async () => toDetail(await this.connect().productions.get(ref.id)));
   }
 
+  create(request: ProductionCreate): Promise<ProductionsResult<ProductionDetail>> {
+    return settle(async () => {
+      const { sizing, ...body } = request;
+      const timeline = sizing ? defaultStudioTimeline(request.template, sizing) : undefined;
+      return toDetail(await this.connect().productions.create({ ...body, ...(timeline && { timeline }) }));
+    });
+  }
+
+  remove(ref: ProductionRef): Promise<ProductionsResult<ProductionRef>> {
+    return settle(async () => {
+      await this.connect().productions.remove(ref.id);
+      this.posters.delete(ref.id);
+      return { id: ref.id };
+    });
+  }
+
+  /** Read once per production per app run; a failure is not cached, so the row can ask again. */
+  poster(ref: ProductionRef): Promise<ProductionsResult<ProductionMedia | null>> {
+    return settle(async () => {
+      const connection = this.connect();
+      const cached = this.posters.get(ref.id);
+      if (cached) return cached;
+      const scope = this.scope;
+      const load = this.withPosterSlot(() => this.loadPoster(ref.id, connection)).catch((error: unknown) => {
+        if (this.scope === scope) this.posters.delete(ref.id);
+        throw error;
+      });
+      this.posters.set(ref.id, load);
+      return load;
+    });
+  }
+
   rename(request: ProductionRename): Promise<ProductionsResult<ProductionDetail>> {
     return settle(async () =>
       toDetail(await this.connect().productions.update(request.id, { title: request.title }, 'Renaming the production'))
@@ -150,7 +235,10 @@ export class ProductionsService {
       // Re-read first: PATCH replaces the whole timeline, so it must be built from the newest one.
       const current = await productions.get(request.id);
       const timeline = reorderTrackClips(current.timeline, request.trackId, request.clipIds);
-      return toDetail(await productions.update(request.id, { timeline }, 'Saving the clip order'));
+      const saved = toDetail(await productions.update(request.id, { timeline }, 'Saving the clip order'));
+      // The poster follows the first clip, which the new order may have changed.
+      this.posters.delete(request.id);
+      return saved;
     });
   }
 
@@ -180,6 +268,69 @@ export class ProductionsService {
     });
   }
 
+  updateBrief(request: ProductionBriefUpdate): Promise<ProductionsResult<ProductionDetail>> {
+    return settle(async () => {
+      const saved = toDetail(
+        await this.connect().productions.update(request.id, { brief: request.brief }, 'Saving the brief')
+      );
+      // The brief's product photo can be the list poster.
+      this.posters.delete(request.id);
+      return saved;
+    });
+  }
+
+  updateBrandKit(request: ProductionBrandKitUpdate): Promise<ProductionsResult<ProductionDetail>> {
+    return settle(async () => {
+      const saved = toDetail(
+        await this.connect().productions.update(request.id, { brandKit: request.brandKit }, 'Saving the brand kit')
+      );
+      this.posters.delete(request.id);
+      return saved;
+    });
+  }
+
+  libraryImages(request: ProductionLibraryImagesRequest): Promise<ProductionsResult<ProductionLibraryImage[]>> {
+    return settle(async () => {
+      const files = await this.connect().productions.searchImages(request.query, LIBRARY_IMAGES_LIMIT);
+      return files
+        .filter(file => file.mime_type.startsWith('image/') && file.moderation_status !== 'blocked')
+        .map(file => ({ id: file.id, fileName: file.file_name, createdAt: file.created_at }));
+    });
+  }
+
+  /** Read once per file per app run; a failure or a not-yet-downloadable file is not cached. */
+  image(ref: ProductionFileRef): Promise<ProductionsResult<ProductionMedia | null>> {
+    return settle(async () => {
+      const { files } = this.connect();
+      const cached = this.images.get(ref.fileId);
+      if (cached) return cached;
+      const scope = this.scope;
+      const load = this.withPosterSlot(() => this.loadImage(ref.fileId, files)).then(
+        media => {
+          if (!media && this.scope === scope) this.images.delete(ref.fileId);
+          return media;
+        },
+        (error: unknown) => {
+          if (this.scope === scope) this.images.delete(ref.fileId);
+          throw error;
+        }
+      );
+      this.images.set(ref.fileId, load);
+      return load;
+    });
+  }
+
+  private async loadImage(fileId: string, files: MediaApiClient): Promise<ProductionMedia | null> {
+    await this.clearing;
+    const file = await files.getFile(fileId).catch(() => null);
+    if (!file?.download_url || !file.mime_type.startsWith('image/')) return null;
+    const opened = await files.openVideoDownload(file.download_url, new AbortController().signal);
+    const type = isSupportedMediaType(opened.contentType) ? opened.contentType : file.mime_type;
+    if (!isSupportedMediaType(type)) return null;
+    const saved = await this.deps.media.saveStream(PRODUCTIONS_BUCKET, opened.stream, type, MAX_POSTER_BYTES);
+    return { url: saved.url, mimeType: saved.mimeType };
+  }
+
   /** The current connection; an account change drops the downloads tied to the previous one. */
   private connect() {
     const connection = this.deps.connection();
@@ -188,8 +339,39 @@ export class ProductionsService {
       if (this.scope !== null) this.clearing = this.clearing.then(() => this.clearBucket());
       this.scope = connection.scope;
       this.stored.clear();
+      this.posters.clear();
+      this.images.clear();
     }
     return connection;
+  }
+
+  private async withPosterSlot<T>(work: () => Promise<T>): Promise<T> {
+    if (this.posterSlots > 0) this.posterSlots--;
+    else await new Promise<void>(resolve => this.posterQueue.push(resolve));
+    try {
+      return await work();
+    } finally {
+      const next = this.posterQueue.shift();
+      if (next) next();
+      else this.posterSlots++;
+    }
+  }
+
+  private async loadPoster(
+    id: string,
+    { productions, files }: { productions: ProductionsClient; files: MediaApiClient }
+  ): Promise<ProductionMedia | null> {
+    const fileId = posterFileId(await productions.get(id));
+    if (!fileId) return null;
+    await this.clearing;
+    const file = await files.getFile(fileId).catch(() => null);
+    // A missing, blocked or still-scanning take just leaves the row on its placeholder.
+    if (!file?.download_url || !file.mime_type.startsWith('image/')) return null;
+    const opened = await files.openVideoDownload(file.download_url, new AbortController().signal);
+    const type = isSupportedMediaType(opened.contentType) ? opened.contentType : file.mime_type;
+    if (!isSupportedMediaType(type)) return null;
+    const saved = await this.deps.media.saveStream(PRODUCTIONS_BUCKET, opened.stream, type, MAX_POSTER_BYTES);
+    return { url: saved.url, mimeType: saved.mimeType };
   }
 
   private async download(fileId: string, files: MediaApiClient): Promise<ProductionMedia> {

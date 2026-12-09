@@ -1,5 +1,11 @@
-import { IInviteDocument, IInviteRepository, IUserDocument } from '@bike4mind/common';
-import { NotFoundError, secureParameters, UnprocessableEntityError } from '@bike4mind/utils';
+import {
+  IInviteDocument,
+  IInviteRepository,
+  IUserDocument,
+  NotFoundError,
+  secureParameters,
+  UnprocessableEntityError,
+} from '@bike4mind/common';
 import { z } from 'zod';
 import { authorizeByInviteType, InviteTypeAuthAdapters } from './authorizeByInviteType';
 import { resolveAddressedInvite } from './resolveRedeemableInvite';

@@ -7,6 +7,9 @@
  * legacy /api/ai/generate-image and /api/ai/edit-image routes stay for API callers. Validation, billing and the job
  * lifecycle live in createImageJobs; a request the model cannot honour answers 422 with every why-not reason.
  */
+import { randomUUID } from 'node:crypto';
+import { Config } from '@bike4mind/server-utils/utils/config';
+import { recordRequestFeatureAttempt } from '@server/analytics/featureOperationAttempt';
 import { z } from 'zod';
 import {
   ChatImageJobsBodySchema,
@@ -68,6 +71,7 @@ async function resolvePrompt(
     sessionId: string;
     contextSummary?: string | null;
     userId: string;
+    executionId: string;
     logger: Parameters<typeof resolveImagePrompt>[0]['logger'];
   }
 ): Promise<ResolvedPrompt> {
@@ -79,6 +83,7 @@ async function resolvePrompt(
     sessionSummary: context.contextSummary ?? null,
     logger: context.logger,
     endUserId: context.userId,
+    execution: { id: context.executionId, stage: Config.STAGE },
   });
   const useRewrite = resolution.intent === 'continuation' || body.promptEnhancement === true;
   const effectivePrompt = useRewrite ? resolution.rewrittenPrompt : body.prompt;
@@ -145,6 +150,7 @@ const handler = baseApi({ auth: 'jwtOnly' }).post(
       const { sessionId, asyncPromises, session } = await getOrCreateSession({
         sessionId: body.sessionId,
         projectId: body.projectId,
+        retentionMode: body.retentionMode,
         user: req.user,
         ability: req.ability,
         logger: req.logger,
@@ -162,6 +168,7 @@ const handler = baseApi({ auth: 'jwtOnly' }).post(
         sessionId,
         contextSummary: session?.contextSummary || session?.summary,
         userId: req.user.id,
+        executionId: randomUUID(),
         logger: req.logger,
       });
       const jobPrompt = effectivePrompt.slice(0, IMAGE_JOB_PROMPT_MAX_CHARS);
@@ -230,6 +237,12 @@ const handler = baseApi({ auth: 'jwtOnly' }).post(
       }
 
       inputsHandedToJobs = true;
+      await recordRequestFeatureAttempt(req, {
+        feature: body.mode === 'edit' ? 'image_edit' : 'image_generation',
+        operationId: quest.id,
+        outcomeSource: 'jobs',
+        jobIds: result.jobs.map(job => job.id),
+      });
       const generationJobs: GenerationJobRef[] = result.jobs.map(job => ({ id: job.id, kind: 'image' }));
       // Settled at once: the job cards carry the progress, so the turn itself shows no spinner. A retry replaces the
       // previous run's jobs and output rather than adding to them.

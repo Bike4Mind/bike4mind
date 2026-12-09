@@ -26,7 +26,56 @@ import { organizationService, creditService } from '@bike4mind/services';
 import { getTeamPlanSettings } from '@bike4mind/server-utils/services/teamPlanSettings';
 import { CreditHolderType, IOrganizationDocument, dayjs } from '@bike4mind/common';
 import { Resource } from 'sst';
+import type { BillingMismatchFinding } from '@bike4mind/database';
 import { applyPlanStorageLimit } from './applyPlanStorageLimit';
+import { subscriptionInvoiceBalanceCap } from './invoiceBalanceCap';
+import {
+  duplicateLiveFinding,
+  findLiveStripeDuplicate,
+  isSamePlanFamily,
+  reportDuplicateLiveSubscription,
+  reportRenewalWithoutRow,
+} from './billingBackstop';
+
+/** What a paid invoice could not match to exactly one row, reported once the transaction has committed. */
+type InvoiceBackstop = {
+  duplicate: BillingMismatchFinding | null;
+  /** Entitlement skips raised inside the transaction, emitted once it commits so a retry cannot double-count. */
+  skipped: { reason: string; message: string }[];
+  /** Organization path: a renewal got past its idempotency check, so the row lookup after the commit applies. */
+  renewalProcessed: boolean;
+  /** User path: a renewal granted with no row for its subscription. */
+  renewalWithoutRow: boolean;
+};
+
+const emptyBackstop = (): InvoiceBackstop => ({
+  duplicate: null,
+  skipped: [],
+  renewalProcessed: false,
+  renewalWithoutRow: false,
+});
+
+/** A paid invoice that grants nothing must never be a silent no-op. */
+const reportEntitlementSkipped = async (logger: Logger, reason: string, message: string) => {
+  logger.error(message);
+  await emitMetric('Lumina5/Entitlements', 'EntitlementSkipped', 1, { reason });
+};
+
+/**
+ * The user's other live Stripe row in the same plan family. Only for when Stripe cannot be read: a row carries no
+ * subscription creation time, so it cannot tell the older of a pair from the newer.
+ */
+const findLiveDuplicateRow = async (userId: string, subscriptionId: string, priceId: string) => {
+  const liveRows = await subscriptionRepository.findNonTerminalSubscriptionsByOwner(SubscriptionOwnerType.User, userId);
+  const duplicated = liveRows.find(
+    row =>
+      resolveSubscriptionSource(row) === SubscriptionSource.Stripe &&
+      row.subscriptionId &&
+      row.subscriptionId !== subscriptionId &&
+      isSamePlanFamily(row.priceId, priceId)
+  );
+  return duplicated?.subscriptionId ?? null;
+};
 
 /**
  * Add credits to an organization and record a credit transaction.
@@ -36,14 +85,14 @@ const addOrganizationCredits = async ({
   creditsToAdd,
   userId,
   paymentIntentId,
-  invoiceId,
+  invoice,
   metadata,
 }: {
   organization: Awaited<ReturnType<typeof organizationRepository.findById>>;
   creditsToAdd: number;
   userId: string;
   paymentIntentId: string;
-  invoiceId: string;
+  invoice: Stripe.Invoice;
   metadata: {
     type: 'subscription_initial_seats' | 'subscription_seat_increase' | 'subscription_renewal';
     [key: string]: any;
@@ -60,7 +109,7 @@ const addOrganizationCredits = async ({
         credits: creditsToAdd,
         type: 'subscription',
         metadata,
-        stripePaymentIntentId: paymentIntentId || invoiceId || undefined,
+        stripePaymentIntentId: paymentIntentId || invoice.id || undefined,
       },
       {
         db: {
@@ -68,6 +117,8 @@ const addOrganizationCredits = async ({
           creditLots: creditLotRepository,
         },
         creditHolderMethods: organizationRepository,
+        // Paid seats and renewals are exempt; a comped ($0) invoice is not.
+        balanceCap: subscriptionInvoiceBalanceCap(invoice),
       }
     );
   } catch (err: unknown) {
@@ -151,11 +202,21 @@ export const handleOrganizationSubscriptionInvoice = async (
   // An empty paymentIntentId bypasses BOTH the application pre-check and the DB sparse unique
   // index, allowing unlimited credit duplication on Stripe retries (up to ~15 over 3 days).
   const idempotencyKey = paymentIntentId || invoice.id;
+  // Read before the transaction: a Stripe call has no place inside one.
+  const stripeCheck =
+    invoice.billing_reason === 'subscription_create' &&
+    !(await subscriptionRepository.findByStripeSubscriptionId(subscription.id))
+      ? await findLiveStripeDuplicate(subscription, customerId, logger)
+      : null;
+  const stripeDuplicateOf = stripeCheck?.kind === 'checked' ? stripeCheck.duplicateOf : null;
 
   let organization: IOrganizationDocument | null = null;
   const promises: Promise<void>[] = [];
+  let backstop = emptyBackstop();
 
   await withTransaction(async () => {
+    // A retried transaction starts over, so it must not inherit the aborted attempt's findings.
+    backstop = emptyBackstop();
     // Handle different billing scenarios
     switch (invoice.billing_reason) {
       case 'subscription_create': {
@@ -165,7 +226,10 @@ export const handleOrganizationSubscriptionInvoice = async (
         if (metadata.organizationId) {
           organization = await organizationRepository.findById(metadata.organizationId);
           if (!organization) {
-            logger.debug(`Ignoring unknown organization: ${metadata.organizationId}`);
+            backstop.skipped.push({
+              reason: 'organization_not_found',
+              message: `Unknown organization ${metadata.organizationId} on paid invoice ${invoice.id}: subscription ${subscription.id} and credits NOT applied`,
+            });
             return;
           }
 
@@ -208,7 +272,10 @@ export const handleOrganizationSubscriptionInvoice = async (
             // name a user who no longer owns (or exists after) an ownership transfer.
             const user = await userRepository.findById(metadata.userId);
             if (!user) {
-              logger.debug(`No user found for ID: ${metadata.userId}`);
+              backstop.skipped.push({
+                reason: 'purchaser_not_found',
+                message: `No purchaser ${metadata.userId} for a new team on paid invoice ${invoice.id}: subscription ${subscription.id} and credits NOT applied`,
+              });
               return;
             }
             organization = await organizationService.create(
@@ -236,7 +303,10 @@ export const handleOrganizationSubscriptionInvoice = async (
             logger.info(`Organization created: ${organization.name} (${organization.id})`);
           }
         } else {
-          logger.debug(`Ignoring subscription creation without organization details: ${subscription.id}`);
+          backstop.skipped.push({
+            reason: 'missing_organization_details',
+            message: `Paid invoice ${invoice.id} for subscription ${subscription.id} names no organization: subscription and credits NOT applied`,
+          });
           return;
         }
 
@@ -265,6 +335,7 @@ export const handleOrganizationSubscriptionInvoice = async (
           );
         }
         const adminGrant = liveSubs.find(s => resolveSubscriptionSource(s) === SubscriptionSource.AdminGrant);
+        let subscriptionRowId: string | null = null;
 
         if (adminGrant) {
           // Atomic flip: findOneAndUpdate with `source: 'admin_grant'` in the
@@ -289,23 +360,29 @@ export const handleOrganizationSubscriptionInvoice = async (
             break;
           }
           logger.info(`Flipped admin_grant subscription ${adminGrant.id} → stripe for org ${org.id}`);
+          subscriptionRowId = adminGrant.id;
         } else {
           // Defense against double-Convert-to-paid races: if another live
           // (non-terminal) Stripe subscription already exists for this org, do NOT
           // create a second one - that would result in the customer being billed
           // twice. Non-terminal, not active-only: a past_due row is exactly the
-          // subscription this must not duplicate.
-          // The admin should reconcile in Stripe Dashboard.
+          // subscription this must not duplicate. Stripe already bills both, so it is
+          // reported as a duplicate after the commit; the admin reconciles it in Stripe.
           const existingStripeSub = liveSubs.find(s => resolveSubscriptionSource(s) === SubscriptionSource.Stripe);
           if (existingStripeSub) {
-            logger.warn(
-              `Org ${org.id} already has a live (non-terminal) Stripe subscription ${existingStripeSub.subscriptionId ?? '(no stripe id)'} \u2014 refusing to create duplicate from ${subscription.id}. Manual reconciliation required.`
-            );
+            backstop.duplicate = duplicateLiveFinding({
+              subscription,
+              customerId,
+              ownerType: SubscriptionOwnerType.Organization,
+              ownerId: org.id,
+              subscriptionRowId: null,
+              duplicateOf: existingStripeSub.subscriptionId ?? stripeDuplicateOf ?? `row ${existingStripeSub.id}`,
+            });
             break;
           }
 
           const acquisition = acquisitionFromStripeMetadata(subscription.metadata);
-          await subscriptionRepository.create({
+          const created = await subscriptionRepository.create({
             ownerType: SubscriptionOwnerType.Organization,
             ownerId: org.id,
             subscriptionId: subscription.id,
@@ -320,6 +397,20 @@ export const handleOrganizationSubscriptionInvoice = async (
             // Recorded at checkout (pages/api/organizations/subscriptions/subscribe.ts).
             ...(acquisition && { acquisition }),
           });
+          subscriptionRowId = created ? String(created._id) : null;
+        }
+
+        // A second live Stripe subscription with no row of its own got past the row check above. This one
+        // keeps its row and credits (it is paid for); the admin decides which subscription to cancel.
+        if (stripeDuplicateOf) {
+          backstop.duplicate = duplicateLiveFinding({
+            subscription,
+            customerId,
+            ownerType: SubscriptionOwnerType.Organization,
+            ownerId: org.id,
+            subscriptionRowId,
+            duplicateOf: stripeDuplicateOf,
+          });
         }
 
         // Add initial credits based on number of seats
@@ -329,7 +420,7 @@ export const handleOrganizationSubscriptionInvoice = async (
           creditsToAdd,
           userId: metadata.userId,
           paymentIntentId,
-          invoiceId: invoice.id,
+          invoice,
           metadata: {
             type: 'subscription_initial_seats',
             seats: subscriptionQuantity,
@@ -348,7 +439,10 @@ export const handleOrganizationSubscriptionInvoice = async (
         // For updates and renewals, always use existing organization by customer ID
         organization = await organizationRepository.findByStripeCustomerId(customerId);
         if (!organization) {
-          logger.debug(`No organization found for customer ID: ${customerId}`);
+          backstop.skipped.push({
+            reason: 'organization_not_found',
+            message: `No organization for Stripe customer ${customerId} on paid invoice ${invoice.id}: credits NOT applied`,
+          });
           return;
         }
 
@@ -359,6 +453,7 @@ export const handleOrganizationSubscriptionInvoice = async (
           logger.info(`subscription_update already processed for idempotencyKey ${idempotencyKey}, skipping`);
           break;
         }
+        backstop.renewalProcessed = true;
 
         const { previousQuantity, currentQuantity } = resolveSeatChangeFromInvoice(invoice, subscriptionQuantity);
         const seatIncrease = currentQuantity - previousQuantity;
@@ -402,7 +497,7 @@ export const handleOrganizationSubscriptionInvoice = async (
             creditsToAdd,
             userId: metadata.userId,
             paymentIntentId,
-            invoiceId: invoice.id,
+            invoice,
             metadata: {
               type: 'subscription_seat_increase',
               seatIncrease,
@@ -429,7 +524,10 @@ export const handleOrganizationSubscriptionInvoice = async (
         // For updates and renewals, always use existing organization by customer ID
         organization = await organizationRepository.findByStripeCustomerId(customerId);
         if (!organization) {
-          logger.debug(`No organization found for customer ID: ${customerId}`);
+          backstop.skipped.push({
+            reason: 'organization_not_found',
+            message: `No organization for Stripe customer ${customerId} on paid invoice ${invoice.id}: credits NOT applied`,
+          });
           return;
         }
 
@@ -439,6 +537,7 @@ export const handleOrganizationSubscriptionInvoice = async (
           logger.info(`subscription_cycle already processed for idempotencyKey ${idempotencyKey}, skipping`);
           break;
         }
+        backstop.renewalProcessed = true;
 
         const creditsToAdd = subscriptionQuantity * (await getTeamPlanSettings()).creditsPerSeat;
         const addedCredits = await addOrganizationCredits({
@@ -446,7 +545,7 @@ export const handleOrganizationSubscriptionInvoice = async (
           creditsToAdd,
           userId: metadata.userId,
           paymentIntentId,
-          invoiceId: invoice.id,
+          invoice,
           metadata: {
             type: 'subscription_renewal',
             seats: subscriptionQuantity,
@@ -469,9 +568,14 @@ export const handleOrganizationSubscriptionInvoice = async (
   // sendToClient calls Connection.find() which, with transactionAsyncLocalStorage enabled,
   // would pick up the transaction session if called inside withTransaction.
   const org = organization as IOrganizationDocument | null;
+  if (backstop.duplicate) await reportDuplicateLiveSubscription(backstop.duplicate, logger);
+  for (const { reason, message } of backstop.skipped) await reportEntitlementSkipped(logger, reason, message);
   // Only the persisted owner may receive storage, including after a duplicate checkout was refused.
   try {
     const storedSubscription = await subscriptionRepository.findByStripeSubscriptionId(subscription.id);
+    if (backstop.renewalProcessed && !storedSubscription) {
+      await reportRenewalWithoutRow(subscription, invoice.id, logger);
+    }
     if (storedSubscription?.ownerType === SubscriptionOwnerType.Organization) {
       await applyPlanStorageLimit(subscription, storedSubscription.ownerId, logger, SubscriptionOwnerType.Organization);
     }
@@ -545,7 +649,18 @@ export const handleUserSubscriptionInvoice = async (
   const user = await userRepository.findByStripeCustomerId(customerId);
 
   if (!user) {
-    logger.debug(`No user found with stripe customer ID: ${customerId}`);
+    // A first payment throws so the event retries and, if the user never resolves, lands in the alarmed
+    // billingEventsDLQ. Safe to retry: nothing has been written yet, here or in invoicePaymentSucceeded.
+    if (invoice.billing_reason === 'subscription_create') {
+      throw new Error(
+        `No user with Stripe customer ${customerId} for paid invoice ${invoice.id}: subscription ${subscription.id} not recorded`
+      );
+    }
+    await reportEntitlementSkipped(
+      logger,
+      'user_not_found',
+      `No user with Stripe customer ${customerId} for paid invoice ${invoice.id} (${invoice.billing_reason}): credits NOT applied`
+    );
     return;
   }
 
@@ -578,8 +693,17 @@ export const handleUserSubscriptionInvoice = async (
   // An empty paymentIntentId bypasses BOTH the application pre-check and the DB sparse unique
   // index, allowing unlimited credit duplication on Stripe retries (up to ~15 over 3 days).
   const idempotencyKey = paymentIntentId || invoice.id;
+  // Read before the transaction: a Stripe call has no place inside one.
+  const stripeCheck =
+    invoice.billing_reason === 'subscription_create' &&
+    !(await subscriptionRepository.findByStripeSubscriptionId(subscription.id))
+      ? await findLiveStripeDuplicate(subscription, customerId, logger)
+      : null;
+  let backstop = emptyBackstop();
 
   await withTransaction(async () => {
+    // A retried transaction starts over, so it must not inherit the aborted attempt's findings.
+    backstop = emptyBackstop();
     switch (invoice.billing_reason) {
       case 'subscription_create': {
         const acquisition = acquisitionFromStripeMetadata(subscription.metadata);
@@ -590,7 +714,15 @@ export const handleUserSubscriptionInvoice = async (
           break;
         }
 
-        await subscriptionRepository.create({
+        // A duplicate still gets its row and credits below: the customer paid, and the row keeps the
+        // duplicate visible and cancelable from admin. Stripe's answer wins when it has one: it alone knows
+        // which subscription is older, so a late first payment for the older one does not flag the keeper.
+        const duplicateOf =
+          stripeCheck?.kind === 'checked'
+            ? stripeCheck.duplicateOf
+            : await findLiveDuplicateRow(user.id, subscription.id, item.price.id);
+
+        const created = await subscriptionRepository.create({
           ownerType: SubscriptionOwnerType.User,
           ownerId: user.id,
           subscriptionId: subscription.id,
@@ -606,6 +738,16 @@ export const handleUserSubscriptionInvoice = async (
           // carried no campaign touch.
           ...(acquisition && { acquisition }),
         });
+        if (duplicateOf) {
+          backstop.duplicate = duplicateLiveFinding({
+            subscription,
+            customerId,
+            ownerType: SubscriptionOwnerType.User,
+            ownerId: user.id,
+            subscriptionRowId: created ? String(created._id) : null,
+            duplicateOf,
+          });
+        }
 
         // Cooldown: prevent credit farming via cancel + re-subscribe within 72h
         const COOLDOWN_HOURS = 72;
@@ -634,6 +776,8 @@ export const handleUserSubscriptionInvoice = async (
                 creditLots: creditLotRepository,
               },
               creditHolderMethods: userRepository,
+              // Paid plan credits are exempt; a comped ($0) invoice is not.
+              balanceCap: subscriptionInvoiceBalanceCap(invoice),
             }
           );
         } catch (err: unknown) {
@@ -686,6 +830,8 @@ export const handleUserSubscriptionInvoice = async (
                 creditLots: creditLotRepository,
               },
               creditHolderMethods: userRepository,
+              // Paid plan credits are exempt; a comped ($0) invoice is not.
+              balanceCap: subscriptionInvoiceBalanceCap(invoice),
             }
           );
         } catch (err: unknown) {
@@ -699,11 +845,16 @@ export const handleUserSubscriptionInvoice = async (
           throw err;
         }
 
+        // Set only once this invoice granted, so a replay that hit the idempotency key does not report twice.
+        backstop.renewalWithoutRow = !persistedSubscription;
         logger.info(`Added ${credits} credits to user ${user.email}`);
         break;
       }
     }
   });
+
+  if (backstop.duplicate) await reportDuplicateLiveSubscription(backstop.duplicate, logger);
+  if (backstop.renewalWithoutRow) await reportRenewalWithoutRow(subscription, invoice.id, logger);
 
   // The row created above is what customerSubscriptionUpdated checks ownership against, so its
   // checkout-time update event can arrive first and skip the limit.

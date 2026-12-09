@@ -15,7 +15,7 @@ import { defaultWriteRateLimit } from '@server/middlewares/defaultWriteRateLimit
 import { analyticsMiddleware } from '@server/analytics/analyticsMiddleware';
 import { clientUsageMiddleware } from '@server/middlewares/clientUsage';
 import { userActivityMiddleware } from '@server/middlewares/userActivity';
-import { connectDB } from '@bike4mind/database';
+import { connectDB } from '@bike4mind/database/connect';
 import { ApiKeyScopeValue, MethodNotAllowedError } from '@bike4mind/common';
 import { Request, Response } from 'express';
 import nc from 'next-connect';
@@ -321,7 +321,7 @@ export function baseApi<Req extends Request = Request, Res extends Response = Re
     // Gates on human JWT only; no-op when B4M_ANALYTICS_ENABLED is false or secrets unset.
     router.use(analyticsMiddleware());
 
-    // Per-user record of which clients (web, desktop, CLI, API) they use; at most one write a day.
+    // Per-user record of which clients (web, desktop, CLI, MCP host, API) they use; at most one write a day.
     router.use(clientUsageMiddleware());
 
     // An admin's `all` IP block refuses every write an authenticated caller makes from that network:

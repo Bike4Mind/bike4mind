@@ -17,6 +17,10 @@ export const operations = {
     method: 'POST',
     path: '/api/v1/projects/{id}/system-prompts',
   },
+  approveMcpConfirmation: {
+    method: 'POST',
+    path: '/api/v1/mcp-confirmations/{id}/approve',
+  },
   approvePendingAction: {
     method: 'POST',
     path: '/api/v1/pending-actions/{questId}/approve',
@@ -117,6 +121,10 @@ export const operations = {
     method: 'POST',
     path: '/api/v1/image-jobs',
   },
+  createMediumDescription: {
+    method: 'POST',
+    path: '/api/v1/medium-descriptions',
+  },
   createMusicGeneration: {
     method: 'POST',
     path: '/api/v1/music-generations',
@@ -128,6 +136,22 @@ export const operations = {
   createProjectInvite: {
     method: 'POST',
     path: '/api/v1/projects/{id}/invites',
+  },
+  createPublishedPageComment: {
+    method: 'POST',
+    path: '/api/v1/published-pages/{public_id}/comments',
+  },
+  createPublishedPageShareLink: {
+    method: 'POST',
+    path: '/api/v1/published-pages/{public_id}/share-links',
+  },
+  createPublishedPageUpload: {
+    method: 'POST',
+    path: '/api/v1/published-pages/uploads',
+  },
+  createRelayTicket: {
+    method: 'POST',
+    path: '/api/v1/remote-hosts/relay-ticket',
   },
   createSceneComposition: {
     method: 'POST',
@@ -201,6 +225,18 @@ export const operations = {
     method: 'DELETE',
     path: '/api/v1/projects/{id}',
   },
+  deletePublishedPage: {
+    method: 'DELETE',
+    path: '/api/v1/published-pages/{public_id}',
+  },
+  deletePublishedPageComment: {
+    method: 'DELETE',
+    path: '/api/v1/published-pages/{public_id}/comments/{comment_id}',
+  },
+  deleteRemoteHost: {
+    method: 'DELETE',
+    path: '/api/v1/remote-hosts/{hostId}',
+  },
   deleteSession: {
     method: 'DELETE',
     path: '/api/sessions/{id}',
@@ -209,9 +245,17 @@ export const operations = {
     method: 'DELETE',
     path: '/api/v1/sessions/{id}/messages/{messageId}',
   },
+  denyMcpConfirmation: {
+    method: 'POST',
+    path: '/api/v1/mcp-confirmations/{id}/deny',
+  },
   denyPendingAction: {
     method: 'POST',
     path: '/api/v1/pending-actions/{questId}/deny',
+  },
+  downloadPublishedPageFile: {
+    method: 'GET',
+    path: '/api/v1/published-pages/{public_id}/files/download',
   },
   editBriefDecision: {
     method: 'PATCH',
@@ -237,9 +281,17 @@ export const operations = {
     method: 'POST',
     path: '/api/v1/tools/web-fetch',
   },
+  finalizePublishedPage: {
+    method: 'POST',
+    path: '/api/v1/published-pages/uploads/{draft_id}/finalize',
+  },
   findFunctionRecipient: {
     method: 'GET',
     path: '/api/v1/functions/{id}/recipient',
+  },
+  followDataLake: {
+    method: 'POST',
+    path: '/api/v1/data-lakes/{id}/follow',
   },
   generateAgentAvatar: {
     method: 'POST',
@@ -389,6 +441,10 @@ export const operations = {
     method: 'GET',
     path: '/api/v1/assistant/interruptions',
   },
+  getMcpConfirmation: {
+    method: 'GET',
+    path: '/api/v1/mcp-confirmations/{id}',
+  },
   getMe: {
     method: 'GET',
     path: '/api/v1/me',
@@ -412,6 +468,10 @@ export const operations = {
   getPublicClientConfig: {
     method: 'GET',
     path: '/api/v1/client-config/public',
+  },
+  getPublishedPage: {
+    method: 'GET',
+    path: '/api/v1/published-pages/{public_id}',
   },
   getQuest: {
     method: 'GET',
@@ -577,9 +637,37 @@ export const operations = {
     method: 'GET',
     path: '/api/v1/projects',
   },
+  listPublicDataLakes: {
+    method: 'GET',
+    path: '/api/v1/public-data-lakes',
+  },
+  listPublishedPageCommentInbox: {
+    method: 'GET',
+    path: '/api/v1/published-pages/comments',
+  },
+  listPublishedPageComments: {
+    method: 'GET',
+    path: '/api/v1/published-pages/{public_id}/comments',
+  },
+  listPublishedPageShareLinks: {
+    method: 'GET',
+    path: '/api/v1/published-pages/{public_id}/share-links',
+  },
+  listPublishedPages: {
+    method: 'GET',
+    path: '/api/v1/published-pages',
+  },
   listQuestFiles: {
     method: 'GET',
     path: '/api/v1/quests/{id}/files',
+  },
+  listRemoteHosts: {
+    method: 'GET',
+    path: '/api/v1/remote-hosts',
+  },
+  listRevokedRemoteDevices: {
+    method: 'GET',
+    path: '/api/v1/remote-hosts/devices',
   },
   listSceneCompositions: {
     method: 'GET',
@@ -625,6 +713,10 @@ export const operations = {
     method: 'POST',
     path: '/api/v1/personas',
   },
+  moveDataLakeResearchSite: {
+    method: 'POST',
+    path: '/api/v1/data-lakes/{id}/research/configs/{config_id}/sites',
+  },
   pinFunctionData: {
     method: 'POST',
     path: '/api/v1/functions/{id}/data',
@@ -660,6 +752,10 @@ export const operations = {
   registerPushToken: {
     method: 'POST',
     path: '/api/v1/push-tokens',
+  },
+  registerRemoteHost: {
+    method: 'PUT',
+    path: '/api/v1/remote-hosts/{hostId}',
   },
   removeDataLakeFile: {
     method: 'DELETE',
@@ -697,6 +793,10 @@ export const operations = {
     method: 'POST',
     path: '/api/v1/briefs/{id}/decisions/{decisionId}/resolve',
   },
+  restorePublishedPageVersion: {
+    method: 'POST',
+    path: '/api/v1/published-pages/{public_id}/restore',
+  },
   reviewFunction: {
     method: 'POST',
     path: '/api/v1/functions/{id}/review',
@@ -704,6 +804,18 @@ export const operations = {
   reviewSkillMarketVersion: {
     method: 'POST',
     path: '/api/v1/skills/market/versions/{vid}/review',
+  },
+  revokePublishedPageAgentPermission: {
+    method: 'DELETE',
+    path: '/api/v1/published-pages/{public_id}/agent-permission',
+  },
+  revokePublishedPageShareLink: {
+    method: 'DELETE',
+    path: '/api/v1/published-pages/{public_id}/share-links/{link_id}',
+  },
+  revokeRemoteDevice: {
+    method: 'POST',
+    path: '/api/v1/remote-hosts/devices/{deviceId}/revoke',
   },
   runFunctionTests: {
     method: 'POST',
@@ -753,6 +865,10 @@ export const operations = {
     method: 'PUT',
     path: '/api/v1/assistant/interruptions',
   },
+  setPublishedPageAgentPermission: {
+    method: 'PUT',
+    path: '/api/v1/published-pages/{public_id}/agent-permission',
+  },
   shareFunction: {
     method: 'PUT',
     path: '/api/v1/functions/{id}/share',
@@ -764,6 +880,10 @@ export const operations = {
   startDataLakeResearchRun: {
     method: 'POST',
     path: '/api/v1/data-lakes/{id}/research/runs',
+  },
+  stopQuest: {
+    method: 'POST',
+    path: '/api/v1/quests/{id}/stop',
   },
   submitSkillMarketListingVersion: {
     method: 'POST',
@@ -780,6 +900,10 @@ export const operations = {
   undoDataLakeConfigChange: {
     method: 'POST',
     path: '/api/v1/data-lakes/{id}/config-history/{event_id}/undo',
+  },
+  unfollowDataLake: {
+    method: 'DELETE',
+    path: '/api/v1/data-lakes/{id}/follow',
   },
   unpinFunctionData: {
     method: 'DELETE',
@@ -829,6 +953,14 @@ export const operations = {
     method: 'PATCH',
     path: '/api/v1/projects/{id}/system-prompts/{file_id}',
   },
+  updatePublishedPage: {
+    method: 'PATCH',
+    path: '/api/v1/published-pages/{public_id}',
+  },
+  updatePublishedPageComment: {
+    method: 'PATCH',
+    path: '/api/v1/published-pages/{public_id}/comments/{comment_id}',
+  },
   updateSession: {
     method: 'PUT',
     path: '/api/sessions/{id}',
@@ -840,6 +972,10 @@ export const operations = {
   updateSkill: {
     method: 'PUT',
     path: '/api/v1/skills/{id}',
+  },
+  withdrawMcpConfirmation: {
+    method: 'DELETE',
+    path: '/api/v1/mcp-confirmations/{id}',
   },
   withdrawSkillMarketListing: {
     method: 'DELETE',

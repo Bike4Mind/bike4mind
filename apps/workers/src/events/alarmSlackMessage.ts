@@ -370,7 +370,7 @@ export const ALARM_CATALOG: Record<string, AlarmCatalogEntry> = {
     meaning:
       'The key count reached the configured threshold. Owners were under 24 hours old when keys were created. This is a volume signal, not confirmed harmful use. Shared campaign evidence may suggest coordination; review behavior before deciding on enforcement.',
     coverage:
-      'The census counts persisted keys in a complete UTC hour, not distinct accounts or requests. CloudWatch evaluation times shown above are not the census creation interval. Deleted keys/accounts can be absent. AI-flagged accounts is a live queue of unreviewed detections from the last 24h, excluding suspended accounts; it is not matched to this metric. Check assessment timestamps and truncation in the evidence view. Empty results do not establish safety. Model scores are uncalibrated.',
+      'The census counts persisted keys in a complete UTC hour, not distinct accounts or requests. Short-lived keys minted by the federated-app AI-token exchange are not counted here; they still count toward the global ApiKeyCreations burst alarm. CloudWatch evaluation times shown above are not the census creation interval. Deleted keys/accounts can be absent. AI-flagged accounts is a live queue of unreviewed detections from the last 24h, excluding suspended accounts; it is not matched to this metric. Check assessment timestamps and truncation in the evidence view. Empty results do not establish safety. Model scores are uncalibrated.',
     action:
       'Read-only review: start with AI-flagged accounts and Campaign evidence, then open individual profiles. Use Accounts with API keys as a broader discovery view. Read key creation times, sign-ins, available request outcomes, credits and ledger activity for the relevant UTC interval. Record coverage gaps; missing events or zero displayed spend do not establish inactivity. Do not revoke keys or block accounts on this threshold or an AI score alone.',
     handoff:
@@ -524,8 +524,9 @@ export const ALARM_CATALOG: Record<string, AlarmCatalogEntry> = {
     category: 'jobs',
     unit: 'failed runs',
     meaning:
-      'The hourly job that reads Anthropic and OpenAI usage reports failed, so the provider-side spend alarms are blind until it recovers.',
-    action: 'Check the poller Lambda log for the error. A missing or rotated admin key is the usual cause.',
+      'The hourly job that reads Anthropic and OpenAI usage reports failed on 2 runs in a row, after retrying each read, so the provider-side spend alarms are blind until it recovers. A Resolved line follows once a run succeeds.',
+    action:
+      'Check the poller Lambda log for the error and the "provider request" lines, which give each retry and its reason. A 401 or 403 means a missing or rotated admin key; repeated timeouts mean the provider usage API is slow.',
   },
   'spend-reconciliation-drift': {
     title: 'Provider billing and our credit costs disagree',

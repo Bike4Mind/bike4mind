@@ -40,6 +40,17 @@ vi.mock('@bike4mind/database', async () => ({
     personalSpendSince: async () => [],
   },
 }));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/database/models/infra/ops/AdminSettingsModel')>()),
+  adminSettingsRepository: { findOne: m.findBySettingName },
+}));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/database/models/infra/admin/OrganizationModel')>()),
+  organizationRepository: { findById: m.orgFindById, incrementCredits: m.orgIncrement },
+}));
+vi.mock('@bike4mind/database/models/billing/UserLimitEventModel', () => ({
+  userLimitEventRepository: { record: vi.fn() },
+}));
 vi.mock('@bike4mind/services/llm/shadowTier', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/services/llm/shadowTier')>()),
   loadShadowTierSettings: vi.fn(async () => ({ allowlist: [], dailyTokenCap: 20000 })),
@@ -58,6 +69,11 @@ vi.mock('@bike4mind/services', async () => {
 });
 vi.mock('@bike4mind/utils', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/utils')>()),
+  getSettingsMap: (...args: unknown[]) => m.getSettingsMap(...args),
+  getSettingsValue: () => m.enforceCredits,
+}));
+vi.mock('@bike4mind/utils/settings', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/utils/settings')>()),
   getSettingsMap: (...args: unknown[]) => m.getSettingsMap(...args),
   getSettingsValue: () => m.enforceCredits,
 }));
@@ -360,6 +376,49 @@ describe('meterPlatformCompletion credits', () => {
       );
     }
   );
+
+  describe('operation label', () => {
+    const usage = { inputTokens: 1000, outputTokens: 500 };
+
+    const settleOnce = async (operation?: 'lake_inconsistency_detection') => {
+      m.findBySettingName.mockResolvedValue(null);
+      m.deductCredits.mockClear();
+      m.recordUsageEvent.mockClear();
+      balance = 1000;
+      const metered = await createRequestCompletionMeter(req(), 'data lake inconsistency detection', {
+        systemModel: true,
+        ...(operation ? { operation } : {}),
+      })(model, [], 1000, [model]);
+      const charged = await metered.settle(usage);
+      return { charged, deduct: m.deductCredits.mock.calls[0][0], event: m.recordUsageEvent.mock.calls[0][0] };
+    };
+
+    it('stamps the label on the usage event requestMeta', async () => {
+      const { event } = await settleOnce('lake_inconsistency_detection');
+      expect(event.requestMeta).toEqual({ operation: 'lake_inconsistency_detection' });
+    });
+
+    it('leaves requestMeta off an unlabelled settlement', async () => {
+      const { event } = await settleOnce();
+      expect(event).not.toHaveProperty('requestMeta');
+    });
+
+    it('leaves tokens, credits and cost identical to an unlabelled settlement', async () => {
+      const plain = await settleOnce();
+      const labelled = await settleOnce('lake_inconsistency_detection');
+
+      expect(labelled.charged).toBeGreaterThan(0);
+      expect(labelled.event).toMatchObject({ inputTokens: 1000, outputTokens: 500, feature: 'completion_api' });
+      expect(labelled.deduct).toMatchObject({ inputTokens: 1000, outputTokens: 500 });
+      const { requestMeta: _meta, creditsCharged: labelledCredits, requestId: _a, ...labelledRest } = labelled.event;
+      const { creditsCharged: plainCredits, requestId: _b, ...plainRest } = plain.event;
+      expect(labelledRest).toEqual(plainRest);
+      // Credits round stochastically, so only the two adjacent integers are acceptable for the same usd.
+      const raw = completionUsd(model, usage) * CREDITS_PER_USD_COST;
+      expect([Math.floor(raw), Math.ceil(raw)]).toContain(labelledCredits);
+      expect([Math.floor(raw), Math.ceil(raw)]).toContain(plainCredits);
+    });
+  });
 
   it("stamps a queued turn's API key on the ledger row and usage event without changing the billing owner", async () => {
     m.findBySettingName.mockResolvedValue(null);

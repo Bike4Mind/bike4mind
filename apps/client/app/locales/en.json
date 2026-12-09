@@ -4,8 +4,8 @@
     "ai_settings": "AI Settings",
     "session": "Notebook",
     "session_plural": "Notebooks",
-    "favorite": "Add to Favorites",
-    "unfavorite": "Remove from Favorites",
+    "favorite": "Favorite",
+    "unfavorite": "Unfavorite",
     "favorites": "Favorites",
     "favorites_count_one": "{{count}} Favorite",
     "favorites_count_other": "{{count}} Favorites",
@@ -19,8 +19,8 @@
   "guide": {
     "title": "Guide"
   },
-  "intro": {
-    "title": "Introduction"
+  "about": {
+    "title": "About Us"
   },
   "developers": {
     "title": "Developers",
@@ -36,6 +36,7 @@
   "terms_policies": "Terms & Policies",
   "cookie_settings": "Cookie settings",
   "api_docs": "API Docs",
+  "system_status": "System status",
   "login": "Login",
   "file": "Knowledge",
   "signup": "Sign Up",
@@ -60,7 +61,7 @@
       },
       "new": "New Chat",
       "item": {
-        "genTags": "Generate Tags"
+        "genTags": "Generate tags"
       }
     }
   },
@@ -87,7 +88,46 @@
     "milestone_next_other": "<strong>{{count}} more active friends</strong> to earn a <strong>{{credits}} credit</strong> bonus.",
     "milestone_all_reached": "You have reached every referral milestone.",
     "milestone_chip_one": "{{count}} friend: {{credits}}",
-    "milestone_chip_other": "{{count}} friends: {{credits}}"
+    "milestone_chip_other": "{{count}} friends: {{credits}}",
+    "delegated_type_label": "Invite type",
+    "delegated_type_standard": "Standard referral",
+    "delegated_pending": "{{pending}} of {{cap}} pending",
+    "delegated_limit_hint": "Slots free up when someone signs up, an invite expires, or you cancel one.",
+    "delegated_emails_label": "Email addresses *",
+    "delegated_emails_hint": "Up to {{max}} addresses, separated by commas, spaces or semicolons.",
+    "delegated_message_label": "Message (optional)",
+    "delegated_send": "Send invites",
+    "delegated_too_many_emails": "You can send up to {{max}} invites at a time.",
+    "delegated_send_failed": "The invites could not be sent. Please try again.",
+    "delegated_results_title": "Results",
+    "delegated_send_more": "Send more",
+    "delegated_outcome_sent": "Invite sent",
+    "delegated_outcome_resent": "Invite sent again",
+    "delegated_outcome_has_account": "Already has an account",
+    "delegated_outcome_pending_elsewhere": "Already has a pending invite",
+    "delegated_outcome_cap_reached": "Not sent: no free slots",
+    "delegated_outcome_package_full": "Not sent: this package is full",
+    "delegated_outcome_rate_limited": "Not sent: sending limit reached, try again later",
+    "delegated_code_label": "Code",
+    "delegated_code_once": "Copy each code now. It is shown only once.",
+    "delegated_code_copy": "Copy code",
+    "delegated_code_copied": "Copied",
+    "mine_title": "Your invites",
+    "mine_loading": "Loading your invites...",
+    "mine_error": "Your invites could not be loaded.",
+    "mine_empty": "You have not sent any invites yet.",
+    "mine_by_admin": "Sent by an admin on your behalf",
+    "mine_cancel": "Cancel",
+    "mine_resend": "Resend",
+    "mine_cancelled": "Invite cancelled",
+    "mine_resent": "Invite sent again",
+    "mine_action_failed": "That did not work. Please try again.",
+    "state_open": "Open",
+    "state_joined": "Joined",
+    "state_redeemed": "Redeemed",
+    "state_cancelled": "Cancelled",
+    "state_closed": "Closed",
+    "state_expired": "Expired"
   },
   "activateVoice": "Activate this voice",
   "liveVoice": "Live voice",
@@ -268,14 +308,19 @@
     "projects": "Projects",
     "joined_projects": "Joined Projects",
     "no_joined_projects": "No joined projects yet",
-    "add_to_project": "Add to Project",
+    "card": {
+      "actions_menu": "Project actions"
+    },
+    "add_to_project": "Add to project",
     "modals": {
       "files": {
         "title": "Add Files to Project",
         "subtitle": "Select files to add. Everyone in the project will be able to view them.",
         "button_label": "Add Files",
         "search_placeholder": "Search files",
-        "no_files": "No files found."
+        "no_files": "No files found.",
+        "no_files_upload_hint": "You have no files yet. Upload one here to add it to this project.",
+        "uploading": "Uploading..."
       },
       "members": {
         "title": "Add Members to Project",
@@ -442,6 +487,7 @@
   "a11y": {
     "advanced_search": "Advanced search and actions",
     "collapse_sidebar": "Collapse sidebar",
+    "expand_sidebar": "Expand sidebar",
     "close_files": "Close files",
     "change_profile_photo": "Change profile photo",
     "clear_type_filter": "Clear type filter",
@@ -699,13 +745,19 @@
     "pending": "Pending"
   },
   "notebooks": {
-    "view_info": "View Info",
+    "view_info": "Info",
     "clone": "Clone",
-    "download": "Download",
+    "edit_name": "Edit name",
+    "export": "Export",
+    "export_plain_text": "Plain text (.txt)",
+    "clone_to": "Clone to",
+    "move_to": "Move to",
+    "ai_tools": "AI tools",
     "summarize": "Summarize",
     "delete": "Delete",
     "delete_confirm": "Are you sure you want to permanently delete \"{{ name }}\"? This action cannot be undone.",
-    "auto_rename": "Rename with AI"
+    "auto_rename": "Rename with AI",
+    "search_no_results": "No results for \"{{query}}\""
   },
   "add_friend": {
     "title": "Add a Friend",
@@ -718,6 +770,7 @@
   },
   "file_browser": {
     "my_files": "My Files",
+    "file_actions_menu": "Actions for {{name}}",
     "shared_with_me": "Shared with Me",
     "total_files": "Total Knowledge Items",
     "search_placeholder": "Search by name or tag...",

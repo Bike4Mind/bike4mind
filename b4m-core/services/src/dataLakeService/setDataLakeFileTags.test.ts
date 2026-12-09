@@ -552,17 +552,19 @@ describe('setDataLakeFileTags', () => {
       ],
     };
 
-    it("corrects lake B's stats even when the actor does not manage lake B", async () => {
-      const { db, logger, dataLakes } = makeAdapters({
+    it('refuses the join into lake B, writing nothing, when the actor does not manage lake B', async () => {
+      const { db, logger, dataLakes, fabFiles } = makeAdapters({
         file: fileFixture,
         lakes: [lake, lakeB],
         grants: { lake1: [{ principalType: 'user', principalId: 'curator', role: 'curator' }] },
       });
 
-      const result = await setDataLakeFileTags(curator, 'lake1', 'f1', ['lk:fresh:doc'], { db, logger });
-
-      expect(result.success).toBe(true);
-      expect(dataLakes.setStats).toHaveBeenCalledWith('lakeB', expect.anything());
+      await expect(setDataLakeFileTags(curator, 'lake1', 'f1', ['lk:fresh:doc'], { db, logger })).rejects.toThrow(
+        'You do not have permission to add files to this data lake via tag "lk:fresh:doc"'
+      );
+      expect(fabFiles.pushTagsByFabFileId).not.toHaveBeenCalled();
+      expect(fabFiles.pullTagsByFabFileId).not.toHaveBeenCalled();
+      expect(dataLakes.setStats).not.toHaveBeenCalled();
     });
 
     // Positive control on step 11's admission block. Without a lake DECLARING a passage policy,

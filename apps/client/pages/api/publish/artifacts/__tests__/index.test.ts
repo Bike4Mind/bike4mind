@@ -15,6 +15,7 @@ const {
   buildListQuery,
   excludeNonLiveOwners,
   projectFind,
+  orgFind,
   signOwnerThumbnailUrl,
 } = vi.hoisted(() => ({
   aggregate: vi.fn(),
@@ -29,6 +30,7 @@ const {
   // can assert WHERE its output lands in the pipeline without restating its logic.
   buildListQuery: vi.fn(() => ({ match: {}, sort: { publishedAt: -1, publicId: 1 } })),
   projectFind: vi.fn(() => ({ select: () => ({ lean: () => Promise.resolve([]) }) })),
+  orgFind: vi.fn(() => ({ select: () => ({ lean: () => Promise.resolve([{ _id: 'org-1' }]) }) })),
 }));
 
 // baseApi mock: callable chain routed by req.method; last fn per verb is the handler.
@@ -46,11 +48,16 @@ vi.mock('@server/middlewares/baseApi', () => ({
   },
 }));
 
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/content/PublishedArtifactModel', () => ({
   PublishedArtifact: { aggregate: (...a: unknown[]) => aggregate(...a) },
-  // Project.find(...).select(...).lean() -> caller's accessible project ids (empty here).
-  // Only the default visibility branch needs them; the owner-scoped branches must skip it.
+}));
+// Project.find(...).select(...).lean() -> caller's accessible project ids (empty here).
+// Only the default visibility branch needs them; the owner-scoped branches must skip it.
+vi.mock('@bike4mind/database/models/content/ProjectModel', () => ({
   Project: { find: (...a: unknown[]) => projectFind(...a) },
+}));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  Organization: { find: (...a: unknown[]) => orgFind(...a) },
 }));
 
 vi.mock('@server/services/publish', () => ({
@@ -59,6 +66,16 @@ vi.mock('@server/services/publish', () => ({
   excludeNonLiveOwners: (...a: unknown[]) => excludeNonLiveOwners(...a),
 }));
 
+// listPublishedPages imports these per file rather than through the barrel above.
+vi.mock('@server/services/publish/buildListFilter', () => ({
+  buildListVisibilityFilter: (...a: unknown[]) => buildListVisibilityFilter(...a),
+}));
+vi.mock('@server/services/publish/buildListQuery', () => ({
+  buildListQuery: (...a: unknown[]) => buildListQuery(...a),
+}));
+vi.mock('@server/services/publish/loadLiveOwner', () => ({
+  excludeNonLiveOwners: (...a: unknown[]) => excludeNonLiveOwners(...a),
+}));
 vi.mock('@server/services/publish/thumbnailUrl', () => ({
   signOwnerThumbnailUrl: (publicId: string, key: string) => signOwnerThumbnailUrl(publicId, key),
 }));
@@ -66,6 +83,12 @@ vi.mock('@server/services/publish/thumbnailUrl', () => ({
 import handler from '../index';
 
 const USER = 'user-1';
+// ?mine keeps org-tier pages only for orgs the caller is still in (the orgFind mock returns org-1).
+const MINE_SCOPE = {
+  deletedAt: null,
+  ownerId: USER,
+  $or: [{ tier: { $ne: 'organization' } }, { scopeId: { $in: ['org-1'] } }],
+};
 type TestUser = { id: string; isAdmin?: boolean; organizationId?: string } | null;
 
 /** A sentinel the visibility mock returns so we can assert it lands in `$and`. */
@@ -179,6 +202,24 @@ describe('GET /api/publish/artifacts — ?sourceArtifactId gating', () => {
     });
     expect(match.$and).toBeUndefined();
     expect(buildListVisibilityFilter).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['?sourceArtifactId', { sourceArtifactId: 'artifact_x' }],
+    ['?sourceMessageId', { sourceMessageId: 'msg_x' }],
+  ])('%s keeps org-tier pages only for orgs the caller is still in', async (_label, query) => {
+    await run(query);
+    expect(orgFind).toHaveBeenCalledWith({ $or: [{ userId: USER }, { 'users.userId': USER }] });
+    expect(matchStage().$or).toEqual(MINE_SCOPE.$or);
+  });
+
+  it.each([
+    ['?sourceArtifactId', { sourceArtifactId: 'artifact_x' }],
+    ['?sourceMessageId', { sourceMessageId: 'msg_x' }],
+  ])('%s drops every org-tier page for a member who left the org', async (_label, query) => {
+    orgFind.mockReturnValueOnce({ select: () => ({ lean: () => Promise.resolve([]) }) });
+    await run(query);
+    expect(matchStage().$or).toEqual([{ tier: { $ne: 'organization' } }, { scopeId: { $in: [] } }]);
   });
 
   it('ignores a non-string sourceMessageId (NoSQL-injection guard)', async () => {
@@ -341,13 +382,13 @@ describe('GET /api/publish/artifacts - paging', () => {
     buildListQuery.mockReturnValue({ match: { tags: 'northwind' }, sort: { publishedAt: -1 } });
     await run({ mine: 'true', tag: 'northwind' });
 
-    expect(mergedFilter()).toEqual([{ deletedAt: null, ownerId: USER }, { tags: 'northwind' }]);
+    expect(mergedFilter()).toEqual([MINE_SCOPE, { tags: 'northwind' }]);
   });
 
   it('passes the scope through unwrapped when the caller is not narrowing', async () => {
     // No empty `$and: [scope, {}]` for the common case.
     await run({ mine: 'true' });
-    expect(matchStage()).toEqual({ deletedAt: null, ownerId: USER });
+    expect(matchStage()).toEqual(MINE_SCOPE);
   });
 
   it('computes facet counts WITHOUT the caller selection, so a chip keeps its count once clicked', async () => {
@@ -357,7 +398,7 @@ describe('GET /api/publish/artifacts - paging', () => {
     // A SECOND aggregation, over the scope alone - the property is now literal rather than a side
     // effect of $facet isolating its branches from the pipeline ahead of them.
     const scopeMatch = (aggregate.mock.calls[1][0] as Array<Record<string, unknown>>)[0];
-    expect(scopeMatch).toEqual({ $match: { deletedAt: null, ownerId: USER } });
+    expect(scopeMatch).toEqual({ $match: MINE_SCOPE });
     expect(facetPipeline().byKind).toEqual([{ $group: { _id: '$source.kind', n: { $sum: 1 } } }]);
   });
 });
@@ -506,6 +547,39 @@ describe('GET /api/publish/artifacts - non-owner row trimming', () => {
     expect('source' in theirs).toBe(false);
   });
 
+  it('gives the owner their top searched places and keeps event counts off another user row', async () => {
+    const terms = Array.from({ length: 7 }, (_, i) => ({ term: `t${i}`, count: i }));
+    withRows([
+      { ...OWN, saveImageCount: 2, searchCount: 21, searchTerms: terms },
+      { ...THEIRS, saveImageCount: 3, searchCount: 4, searchTerms: terms },
+    ]);
+    const [mine, theirs] = artifacts(await run({ mine: 'true' }));
+    expect(mine.searchTerms).toBeUndefined();
+    expect(mine.topSearchTerms).toEqual([
+      { term: 't6', count: 6 },
+      { term: 't5', count: 5 },
+      { term: 't4', count: 4 },
+      { term: 't3', count: 3 },
+      { term: 't2', count: 2 },
+    ]);
+    expect(mine.saveImageCount).toBe(2);
+    for (const field of ['saveImageCount', 'searchCount', 'searchTerms', 'topSearchTerms']) {
+      expect(field in theirs).toBe(false);
+    }
+  });
+
+  it('reads search terms only for the owner listing and admins', async () => {
+    withRows([]);
+    await run({});
+    expect('searchTerms' in projectStage()).toBe(false);
+    aggregate.mockClear();
+    await run({ mine: 'true' });
+    expect(projectStage().searchTerms).toBe(1);
+    aggregate.mockClear();
+    await run({}, { id: USER, isAdmin: true });
+    expect(projectStage().searchTerms).toBe(1);
+  });
+
   it('does not trim for an admin, whose surface is the reason the projection is wide', async () => {
     withRows([THEIRS]);
     const [row] = artifacts(await run({}, { id: USER, isAdmin: true }));
@@ -527,7 +601,7 @@ describe('GET /api/publish/artifacts - reply titles', () => {
         {
           $and: [
             { $eq: ['$source.kind', 'reply'] },
-            { $regexMatch: { input: { $ifNull: ['$title', ''] }, regex: '[*_~`\\[]' } },
+            { $regexMatch: { input: { $ifNull: ['$title', ''] }, regex: '[*_~`|\\[]' } },
           ],
         },
         '$renderedBody',

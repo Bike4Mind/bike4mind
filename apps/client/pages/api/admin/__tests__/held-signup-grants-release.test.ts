@@ -42,6 +42,7 @@ vi.mock('@bike4mind/server-utils/credits/heldSignupGrantAdapters', () => ({
 }));
 const audit = vi.hoisted(() => ({
   record: vi.fn(),
+  refusal: vi.fn(),
   deny: vi.fn(),
   policy: vi.fn(),
 }));
@@ -56,6 +57,7 @@ vi.mock('@bike4mind/server-utils/utils/adminAudit', () => ({
     return value.trim();
   },
   recordAdminActionFromRequest: audit.record,
+  auditBalanceCapRefusal: audit.refusal,
 }));
 const ai = vi.hoisted(() => ({ suggestion: vi.fn(), override: vi.fn() }));
 vi.mock('@server/admin/ai/audit', () => ({
@@ -89,6 +91,7 @@ beforeEach(() => {
   findAdminTargetsByIds.mockReset().mockResolvedValue([]);
   preview.mockReset().mockResolvedValue({ dryRun: true, results: [], undoUserIds: [] });
   audit.record.mockReset();
+  audit.refusal.mockReset().mockResolvedValue(undefined);
   audit.policy.mockReset().mockReturnValue({ singleGrantCredits: 10 });
   audit.deny.mockReset().mockRejectedValue(Object.assign(new Error('own account'), { statusCode: 403 }));
   ai.suggestion.mockReset().mockResolvedValue({ id: SUGGESTION_ID });
@@ -97,6 +100,39 @@ beforeEach(() => {
 
 const ASSESSMENT_ID = 'a'.repeat(24);
 const SUGGESTION_ID = 'c'.repeat(24);
+
+describe('a release the balance cap refuses', () => {
+  it('answers the refused row with its message, audits it per user, and audits only the released credits', async () => {
+    const message = "This user's balance is 1,666,662. The maximum is 1,666,667, so you can grant up to 5.";
+    release.mockResolvedValue({
+      batchId: 'b1',
+      results: [
+        { userId: id(1), outcome: 'refused', credits: 0, message },
+        { userId: id(2), outcome: 'released', credits: 12 },
+      ],
+    });
+
+    const res = await run({ userIds: [id(1), id(2)] });
+
+    expect(res.statusCode).toBe(200);
+    expect(res._getJSONData().results[0]).toEqual({ userId: id(1), outcome: 'refused', credits: 0, message });
+    expect(audit.record).toHaveBeenCalledTimes(1);
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ target: expect.objectContaining({ id: id(2) }) }),
+      expect.anything()
+    );
+    // The service records each refusal through this hook as it happens.
+    const { onCapRefused } = release.mock.calls[0][1] as {
+      onCapRefused: (userId: string, error: Error) => Promise<void>;
+    };
+    const refusal = new Error(message);
+    await onCapRefused(id(1), refusal);
+    expect(audit.refusal).toHaveBeenCalledExactlyOnceWith(expect.anything(), refusal, 'user.credits.adjusted', {
+      targetUserId: id(1),
+    });
+  });
+});
 
 describe('releasing from a confirm dialog', () => {
   it('records the admin reason on each release audit entry', async () => {

@@ -23,7 +23,7 @@ import {
   TurnstileError,
   turnstileFailureMessage,
 } from '@client/app/utils/turnstile';
-import type { ServerConfigPublic } from '@pages/api/settings/serverConfigPublic';
+import { publicConfigQuery } from './clientConfig';
 import type { TurnstileClientFailure } from '@pages/api/turnstile/client-failure';
 
 interface LoginError {
@@ -38,6 +38,8 @@ interface LoginError {
   pendingToken?: string;
   /** Set when sign-in was refused because an admin suspended the account; the stored reason category. */
   suspensionCategory?: string;
+  /** The form field a 400 refers to, from the body's `field` (e.g. 'inviteCode' on a refused invite). */
+  field?: string;
 }
 
 // OTC login response: successful login, MFA required, MFA setup required, or, for an
@@ -155,11 +157,7 @@ export async function solveTurnstileIfRequired(
   queryClient: QueryClient,
   action: TurnstileAction
 ): Promise<string | undefined> {
-  const config = await queryClient.fetchQuery({
-    queryKey: ['server-config-public'],
-    queryFn: async () => (await api.get<ServerConfigPublic>('/api/settings/serverConfigPublic')).data,
-    staleTime: 1000 * 60 * 5,
-  });
+  const config = await queryClient.fetchQuery(publicConfigQuery);
   if (!config?.turnstileSiteKey) return undefined;
   return solveTurnstile(config.turnstileSiteKey, action);
 }
@@ -279,6 +277,7 @@ export function useVerifyOTC() {
             // with it; dropping it here strands the user on a valid code (see LoginError).
             pendingToken: error.response.data.pendingToken,
             retryAfterSeconds: parseRetryAfter(error.response.headers?.['retry-after']),
+            ...(typeof error.response.data.field === 'string' && { field: error.response.data.field }),
             ...(error.response.data.errorCode === ACCOUNT_SUSPENDED_ERROR_CODE && {
               suspensionCategory: error.response.data.suspension?.reason_category ?? '',
             }),

@@ -20,7 +20,6 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -33,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.ViewModel
@@ -75,8 +75,8 @@ fun ArtifactListScreen(graph: AppGraph, onBack: () -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.artifacts_title)) },
-                navigationIcon = { TextButton(onClick = onBack, modifier = Modifier.testTag("artifacts-back-btn")) { Text(stringResource(R.string.action_back)) } },
+                title = { TopBarTitle(stringResource(R.string.artifacts_title)) },
+                navigationIcon = { TopBarBackButton(onClick = onBack, modifier = Modifier.testTag("artifacts-back-btn")) },
             )
         },
     ) { padding ->
@@ -117,6 +117,7 @@ internal fun ArtifactListContent(
                 title = stringResource(R.string.artifacts_load_failed),
                 body = errorMessage(error),
                 tag = "artifacts-error",
+                liveRegion = LiveRegionMode.Assertive,
                 action = if (error.isRetryable) stringResource(R.string.action_try_again) to onRefresh else null,
                 actionTag = "artifacts-retry-btn",
             )
@@ -125,8 +126,12 @@ internal fun ArtifactListContent(
                 body = stringResource(R.string.artifacts_empty_body),
                 tag = "artifacts-empty",
             )
-            else -> PullToRefreshBox(isRefreshing = state.loading, onRefresh = onRefresh, modifier = Modifier.fillMaxSize()) {
-                LazyColumn(state = listState, modifier = Modifier.fillMaxSize().testTag("artifacts-list")) {
+            else -> PullToRefreshBox(
+                isRefreshing = state.loading,
+                onRefresh = rememberRefreshHaptic(state.loading, state.error != null, onRefresh),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                LazyColumn(state = listState, modifier = Modifier.fillMaxSize().readableWidth().testTag("artifacts-list")) {
                     items(state.items, key = { it.id }) { artifact ->
                         ArtifactRow(artifact, onClick = { onOpen(artifact.id) })
                         HorizontalDivider()

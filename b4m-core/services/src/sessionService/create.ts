@@ -1,9 +1,5 @@
-import { secureParameters } from '@bike4mind/utils';
 import {
-  RETRIEVAL_EXCLUDE_MARKER_MAX_LENGTH,
-  RETRIEVAL_EXCLUDE_MARKERS_MAX,
-} from '@bike4mind/utils/retrievalExclusion';
-import {
+  secureParameters,
   DATA_LAKE_GROUNDING_MODES,
   PERSISTED_SESSION_SUMMARY_TRIGGERS,
   IAgentRepository,
@@ -14,9 +10,15 @@ import {
   ISessionRepository,
   IUserDocument,
   MAX_TOOL_CALLS_CEILING,
+  resolveSessionRetentionMode,
+  SESSION_RETENTION_MODES,
   userSetSessionFields,
   type WorkspaceSessionSettingsTable,
 } from '@bike4mind/common';
+import {
+  RETRIEVAL_EXCLUDE_MARKER_MAX_LENGTH,
+  RETRIEVAL_EXCLUDE_MARKERS_MAX,
+} from '@bike4mind/utils/retrievalExclusion';
 import { z } from 'zod';
 import { Logger } from '@bike4mind/observability';
 import { usableSessionIds } from '../utils/objectIds';
@@ -86,6 +88,9 @@ const createSessionParametersSchema = z.object({
   forkedSourceId: z.string().optional().nullable(),
   projectId: z.string().optional(),
   lastUsedModel: z.string().optional().nullable(),
+  // A request may ask for 'temporary'; 'standard' never opts a forced surface out (see
+  // resolveSessionRetentionMode), and it is destructured out below so it never spreads in.
+  retentionMode: z.enum(SESSION_RETENTION_MODES).optional(),
 });
 
 type CreateSessionParameters = z.infer<typeof createSessionParametersSchema>;
@@ -158,6 +163,7 @@ export const createSession = async (
     artifactIds = [],
     agentIds: rawAgentIds = [],
     projectId,
+    retentionMode: requestedRetentionMode,
     ...rest
   } = secureParameters(parameters, createSessionParametersSchema);
 
@@ -200,7 +206,12 @@ export const createSession = async (
 
   const userSetFields = userSetSessionFields(rest, adapters.workspaceSessionSettings, options.userSetFields);
 
-  const parentProject = projectId ? await db.projects.shareable.findAccessibleById(user, projectId) : null;
+  // A caller may ask for temporary but never opt out of it: see resolveSessionRetentionMode.
+  const retentionMode = resolveSessionRetentionMode(rest.surface, requestedRetentionMode);
+  // A project shares its notebooks with every member, so a temporary session never joins one.
+  const attachProjectId = retentionMode === 'temporary' ? undefined : projectId;
+
+  const parentProject = attachProjectId ? await db.projects.shareable.findAccessibleById(user, attachProjectId) : null;
   const organizationId = parentProject?.organizationId ?? rest.organizationId;
 
   const buildData: Omit<ISessionDocument, 'id'> = {
@@ -222,6 +233,7 @@ export const createSession = async (
     taggedAt: rest.tags?.length ? rest.taggedAt : undefined,
     ...(options.origin ? { origin: options.origin } : {}),
     ...(userSetFields.length ? { userSetFields } : {}),
+    ...(retentionMode ? { retentionMode } : {}),
     userId: user.id,
     retentionOrganizationId: await adapters.resolveRetentionOrganization?.(user, organizationId),
     knowledgeIds,
@@ -235,8 +247,8 @@ export const createSession = async (
 
   const notebook = await db.sessions.create(buildData);
 
-  if (projectId) {
-    const project = await db.projects.shareable.findAccessibleById(user, projectId);
+  if (attachProjectId) {
+    const project = await db.projects.shareable.findAccessibleById(user, attachProjectId);
     if (project) {
       await projectService.addSessions(user, { projectId: project.id, sessionIds: [notebook.id] }, adapters);
     }

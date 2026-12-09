@@ -5,6 +5,7 @@ import type { ITutorialModuleProgress } from '../models';
 
 const state = vi.hoisted(() => ({
   switchOn: true,
+  surfaceOn: true,
   progress: new Map<string, Record<string, unknown>>(),
   quests: [] as { id: string; sessionId: string; prompt: string }[],
   switchReads: 0,
@@ -14,7 +15,8 @@ const state = vi.hoisted(() => ({
 }));
 
 vi.mock('../../middlewares/featureFlag', () => ({
-  isFeatureEnabled: async () => {
+  isFeatureEnabled: async (key: string) => {
+    if (key === 'EnableDeepResearch') return state.surfaceOn;
     state.switchReads++;
     return state.switchOn;
   },
@@ -24,7 +26,7 @@ vi.mock('../../entitlements/index', () => ({
 }));
 vi.mock('../registry', async () => {
   const { FIXTURE_REGISTRY } = await import('./fixture');
-  const CORE_TUTORIALS = [FIXTURE_REGISTRY];
+  const CORE_TUTORIALS = [{ ...FIXTURE_REGISTRY, requires: ['EnableDeepResearch'] }];
   return { CORE_TUTORIALS, resolveCoreTutorial: (id: string) => CORE_TUTORIALS.find(t => t.id === id) ?? null };
 });
 vi.mock('../content', async () => {
@@ -44,12 +46,15 @@ vi.mock('../coreDrafts', () => ({
   coreDraftStore: { servableById: async (id: string) => (state.draft?.id === id ? state.draft.served : null) },
 }));
 vi.mock('../coreDeps', () => ({ coreTutorialDepsFor: () => ({}) }));
-vi.mock('@bike4mind/database', async importOriginal => ({
-  ...(await importOriginal<Record<string, unknown>>()),
+vi.mock('@bike4mind/database/models/auth/SessionModel', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/database/models/auth/SessionModel')>()),
   sessionRepository: {
     findByIdAndUserId: async (id: string) => ({ id }),
     update: async (u: Record<string, unknown>) => state.updates.push(u),
   },
+}));
+vi.mock('@bike4mind/database/models/content/QuestModel', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/database/models/content/QuestModel')>()),
   questRepository: {
     create: async (q: Record<string, unknown>) => state.quests.push({ ...q, id: `q${state.quests.length}` } as never),
     findAllBySessionId: async (s: string) => state.quests.filter(q => q.sessionId === s),
@@ -103,6 +108,7 @@ const respond = (user: unknown, session: typeof MARKED | { id: string }, prompt:
 
 beforeEach(() => {
   state.switchOn = true;
+  state.surfaceOn = true;
   state.progress.clear();
   state.quests = [];
   state.switchReads = 0;
@@ -134,6 +140,19 @@ describe('core scripted turns on a marked session', () => {
   it('leaves the turn to the model once the entitlement is revoked', async () => {
     expect(await respond({ ...USER, entitlements: [] }, MARKED, 'Hello fixture')).toBeNull();
     expect(state.progressReads).toBe(0);
+  });
+
+  it('leaves the turn to the model once a required surface is switched off', async () => {
+    state.surfaceOn = false;
+    expect(await respond(USER, MARKED, 'Hello fixture')).toBeNull();
+    expect(await coreTutorialAnswersTurns({ user: USER, session: MARKED }, coreTutorialTurns)).toBe(false);
+  });
+
+  it('leaves the turn to the model for an admin too while a required surface is switched off', async () => {
+    state.surfaceOn = false;
+    const admin = { ...USER, isAdmin: true, tags: ['admin'] };
+    expect(await respond(admin, MARKED, 'Hello fixture')).toBeNull();
+    expect(await coreTutorialAnswersTurns({ user: admin, session: MARKED }, coreTutorialTurns)).toBe(false);
   });
 
   it('leaves the turn to the model when the switch goes off mid-walk', async () => {

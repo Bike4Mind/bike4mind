@@ -6,6 +6,7 @@ export const INVITE_CENTER_SECTION_IDS = [
   'waitlist',
   'invites',
   'packages',
+  'inviters',
   'partners',
   'schedule',
   'pending',

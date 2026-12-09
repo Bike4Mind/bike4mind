@@ -63,7 +63,7 @@ export type ScopeTable = {
 };
 
 const ROUTE_FILE_PATTERN = /\.(ts|tsx)$/;
-const OPTIONAL_AUTH_PATTERN = /\b(optionalAuth|optionalJwtAuth)\b/;
+const OPTIONAL_AUTH_PATTERN = /\b(optionalAuth|optionalJwtAuth|createOptionalAuth)\b/;
 
 function parse(fileName: string, text: string): ts.SourceFile {
   return ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -257,7 +257,9 @@ function readBaseApiOptions(call: ts.CallExpression, { table, objects, optionalA
     } else if (ts.isPropertyAssignment(property) && ts.isIdentifier(property.name)) {
       if (property.name.text === 'auth') auth = readAuthOption(unwrap(property.initializer), optionalAuth);
       if (property.name.text === 'requiredScopes') scopes = resolveScopes(property.initializer, table);
-      if (property.name.text === 'adminPermissions') permissions = readAdminPermissions(property.initializer, objects);
+      if (property.name.text === 'adminPermissions') {
+        permissions = readAdminPermissions(property.initializer, objects, table);
+      }
     }
   }
   return { auth, scopes, permissions };
@@ -265,7 +267,8 @@ function readBaseApiOptions(call: ts.CallExpression, { table, objects, optionalA
 
 function readAdminPermissions(
   value: ts.Expression,
-  objects: ReadonlyMap<string, ts.ObjectLiteralExpression>
+  objects: ReadonlyMap<string, ts.ObjectLiteralExpression>,
+  table: ScopeTable
 ): MethodPermission[] {
   const unwrapped = unwrap(value);
   const declared = ts.isIdentifier(unwrapped) ? objects.get(unwrapped.text) : unwrapped;
@@ -273,17 +276,21 @@ function readAdminPermissions(
   return declared.properties.map(property => {
     if (!ts.isPropertyAssignment(property)) return { method: '?', requirement: '?' };
     if (!ts.isIdentifier(property.name) && !ts.isStringLiteral(property.name)) return { method: '?', requirement: '?' };
-    return { method: property.name.text, requirement: readRequirement(property.initializer) };
+    return { method: property.name.text, requirement: readRequirement(property.initializer, table) };
   });
 }
 
-/** A literal permission, or a literal list any one of which admits; anything else is `?`. */
-function readRequirement(value: ts.Expression): string {
+/**
+ * A literal permission, or a list (literal or a named constant such as ANALYTICS_PAGE_READ) any one of
+ * which admits. Anything that does not resolve to permission strings is `?`.
+ */
+function readRequirement(value: ts.Expression, table: ScopeTable): string {
   const unwrapped = unwrap(value);
   if (ts.isStringLiteralLike(unwrapped)) return unwrapped.text;
-  if (!ts.isArrayLiteralExpression(unwrapped) || unwrapped.elements.length === 0) return '?';
-  const names = unwrapped.elements.map(element => (ts.isStringLiteralLike(element) ? element.text : '?'));
-  return names.join(' | ');
+  if (!ts.isArrayLiteralExpression(unwrapped) && !ts.isIdentifier(unwrapped)) return '?';
+  const names = resolveScopes(unwrapped, table);
+  if (names.length === 0) return '?';
+  return names.map(name => (name.startsWith('?') ? '?' : name)).join(' | ');
 }
 
 function readAuthOption(value: ts.Expression, optionalAuth: boolean): AuthMode {
@@ -669,6 +676,9 @@ export function isFallbackRoute(route: string): boolean {
   if (!isCatchAll(segments[segments.length - 1] ?? '')) return false;
   return segments.length === 2 || (segments.length === 3 && /^v\d+$/.test(segments[1]));
 }
+
+/** A call to an overlay route (`/api/premium-<name>/...`), served by gitignored stubs that the inventory leaves out. */
+export const isOverlayCallerPath = (caller: CallerPath) => caller[1]?.startsWith('premium-') === true;
 
 /** `['api', 'sessions', null]` -> `/api/sessions/:param`. */
 export const formatCallerPath = (caller: CallerPath) =>

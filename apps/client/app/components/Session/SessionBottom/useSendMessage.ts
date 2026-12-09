@@ -5,6 +5,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useLocation, useSearch } from '@tanstack/react-router';
 import { createOptimisticPromptBubble, createOptimisticSessionId } from '@client/app/utils/llm';
+import { useSmartToolMemory } from '@client/app/components/Session/hooks/smartToolMemory';
 import { thinkingForSend } from '@client/app/utils/thinkingPayload';
 import { useSessionRouter } from '@client/app/hooks/useSessionRouter';
 import { withSubmitMutex } from './withSubmitMutex';
@@ -22,7 +23,8 @@ import {
   requiresImageInput,
 } from '@bike4mind/common';
 import { useAudioGenSettings } from '@client/app/stores/useAudioGenSettings';
-import type { IAgent } from '@bike4mind/common';
+import type { IAgent, SessionRetentionMode } from '@bike4mind/common';
+import { useTemporaryChat } from '@client/app/stores/useTemporaryChat';
 import { useLLM } from '@client/app/contexts/LLMContext';
 import { useUser } from '@client/app/contexts/UserContext';
 import { useUserSettings } from '@client/app/contexts/UserSettingsContext';
@@ -99,6 +101,7 @@ import { consumeQuestLaunchIntent } from '../../../utils/questLaunchIntent';
 import { LexicalChatInputRef } from '../LexicalChatInput';
 import { shouldBlurComposerAfterSend } from './composerFocus';
 import { isRecordedTutorialTurn } from '../../tutorial/core/walkActive';
+import { isOwnCreditGateWaived, useAdminAssistantPlatformPays } from '../AISettings/modelLock';
 
 interface UseSendMessageParams {
   lexicalInputRef: React.RefObject<LexicalChatInputRef | null>;
@@ -188,7 +191,10 @@ export function useSendMessage({
   const { projectId: routerProjectId } = useSearch({ strict: false }) as { projectId?: string };
   const { data: modelInfo } = useModelInfo();
   const { accessibleModels, userTags } = useAccessibleModels();
-  const enforceCredits = !!useGetSettingsValue('enforceCredits');
+  const adminAssistantPlatformPays = useAdminAssistantPlatformPays();
+  // A platform-paid admin assistant turn never spends this user's credits; the server still refuses one it won't fund.
+  const enforceCredits =
+    !!useGetSettingsValue('enforceCredits') && !isOwnCreditGateWaived(currentSession, adminAssistantPlatformPays);
   // Layer-1 admin gate via `useFeatureEnabled('agentMode')`. Mirrors the check in
   // `SessionToolbar`, and must go through the same gate so the EnableAgentMode
   // org-wide kill switch and EnableAgentModeDefault admin default actually reach
@@ -198,6 +204,9 @@ export function useSendMessage({
   const { settings: userSettings } = useUserSettings();
   const { isFeatureEnabled, isAdminFeatureEnabled } = useFeatureEnabled();
   const agentModeFeatureEnabled = isFeatureEnabled('agentMode');
+  // Studio Direct needs only the org-wide switch, not the personal toggle: its launch and follow-ups carry their own
+  // intent to run on the agent executor.
+  const agentModeAdminEnabled = isAdminFeatureEnabled('EnableAgentMode');
   // Only the admin flags: the server already checked the full Productions access (audience, plan) before it
   // marked the session, and the executor re-checks Productions access for the user on every run.
   const productionsFlagOn = studioFeatureSettingKeys('productions').every(isAdminFeatureEnabled);
@@ -403,11 +412,13 @@ export function useSendMessage({
 
     // For editor-driven sends (newPrompt === undefined) serialize the composer to
     // markdown so inline formatting (Ctrl+B / Ctrl+I) round-trips into the rendered
-    // user bubble. getSerializedValue() emits plain text unchanged when no
-    // formatting was applied, so slash-commands, the char counter, drafts, and
-    // literal-markdown senders are unaffected. Falls back to the plain chatInputValue
-    // when the editor ref isn't mounted. Programmatic sends pass newPrompt explicitly
-    // and bypass the editor (mirrors the getMentions() guard below).
+    // user bubble. getSerializedValue() emits plain text when no formatting was
+    // applied (only code blocks gain their fences), so slash-commands and
+    // literal-markdown senders are unaffected; the char counter and drafts read the
+    // unfenced onChange text, so a code block adds a few chars here. Falls back to
+    // the plain chatInputValue when the editor ref isn't mounted. Programmatic sends
+    // pass newPrompt explicitly and bypass the editor (mirrors the getMentions()
+    // guard below).
     const typedPrompt = newPrompt ?? lexicalInputRef.current?.getSerializedValue() ?? chatInputValue;
     // A typed bare key ("2") picks that option of the newest reply's open choices, sending exactly
     // what its button would. Editor sends only: a programmatic prompt is already what it means.
@@ -461,7 +472,7 @@ export function useSendMessage({
       });
     }
 
-    // Host-managed first-message creation (e.g. /opti's TREATED OptiHashi session).
+    // Host-managed first-message creation (e.g. /opti's treated workspace session).
     // When there is no active session and a host route has registered a session factory
     // (useSessionRouter.hostCreateSession), delegate creation to it instead of falling
     // through to the server's generic getOrCreateSession path - which would mint a
@@ -621,9 +632,9 @@ export function useSendMessage({
     const agentToggleActive = agentModeFeatureEnabled && agentMode.enabled && !isRealSlashCommand;
     // A notebook the Studio Direct button started stays in agent mode with the production tools on every turn:
     // the director's tools exist only in the agent executor, and a plain chat turn would claim work it cannot do.
-    // Without agent mode the turn stays plain chat with its own tools: the chat path cannot run the director's.
+    // With Agent Mode off org-wide the turn stays plain chat with its own tools: the chat path cannot run the director's.
     const directedSession =
-      agentModeFeatureEnabled &&
+      agentModeAdminEnabled &&
       productionsFlagOn &&
       !isRealSlashCommand &&
       Boolean(sessionToSend?.productionCompositionId);
@@ -684,8 +695,8 @@ export function useSendMessage({
       agentToggleActive ||
       agentDefaultOn ||
       classifierUpgraded ||
-      (agentModeFeatureEnabled && options?.forceAgent === true) ||
-      (agentModeFeatureEnabled && directedSession)
+      (agentModeAdminEnabled && options?.forceAgent === true) ||
+      directedSession
         ? 'force_agent'
         : undefined;
     // Heuristic auto-routing (`routingComplexity === 'complex'` ->
@@ -779,6 +790,14 @@ export function useSendMessage({
 
     const currentModelInfo = modelInfo?.find(m => m.id === model);
     const sentThinking = thinkingForSend(thinking, currentModelInfo);
+    // Minted before tool resolution so the first turn's Smart-mode tools are remembered under the
+    // session this send creates, not a stale currentSession; useSessionCacheMigration carries
+    // them to the real id. Used by the optimistic pre-navigation below.
+    const newSessionTmpId = location.pathname === '/new' && !dataLakeCreated ? createOptimisticSessionId() : null;
+    // Read once here: only the send that creates the session carries it. The switch resets once the
+    // send goes ahead, so the next /new starts as an ordinary notebook.
+    const retentionMode: SessionRetentionMode | undefined =
+      newSessionTmpId && useTemporaryChat.getState().enabled ? 'temporary' : undefined;
     // Tool-resolution ladder (model-capability gate -> Smart recommendations -> Fast ->
     // briefcase per-message override) extracted to useLLMSettingsAssembly.
     // A briefcase override requiring tools the model can't run REFUSES the send rather
@@ -790,12 +809,14 @@ export function useSendMessage({
       skipAutoOffers,
       activeSurface: sessionToSend?.surface,
       deniedTools: effectiveDisabledTools(currentSession),
+      sessionId: newSessionTmpId ?? sessionToSend?.id,
     });
     if (refused) {
       setSubmitting(false);
       options?.onRefused?.();
       return;
     }
+    if (newSessionTmpId) useTemporaryChat.getState().reset();
     // Tool-directed or context-carrying send: see LLMCommandArgs.skipRapidReply. The ack
     // model sees neither the tools nor the hidden system context, so with either present an
     // instant ack could contradict what the real reply is told to do.
@@ -856,6 +877,7 @@ export function useSendMessage({
           model: model as any,
           workBenchFiles,
           agentIds: workBenchAgents.map(a => a.id),
+          retentionMode,
           sendJsonMessage,
           promptFileIds: messageLevelFileIds,
           messageOnlyFileIds: sentMessageOnlyFileIds,
@@ -907,6 +929,7 @@ export function useSendMessage({
           model: model as ModelName,
           workBenchFiles,
           agentIds: workBenchAgents.map(a => a.id),
+          retentionMode,
           sendJsonMessage,
           promptFileIds: messageLevelFileIds,
           messageOnlyFileIds: sentMessageOnlyFileIds,
@@ -945,9 +968,9 @@ export function useSendMessage({
     // Optimistic pre-navigation: on /new, always create a fresh session immediately,
     // even if currentSession is stale from the previous route (useEffect cleanup runs
     // after render, so context may not be cleared yet when the user sends quickly).
-    if (location.pathname === '/new' && !dataLakeCreated) {
+    if (newSessionTmpId) {
       isNewSession = true;
-      const tmpId = createOptimisticSessionId();
+      const tmpId = newSessionTmpId;
       optimisticTmpId = tmpId;
       const now = new Date();
 
@@ -965,6 +988,8 @@ export function useSendMessage({
         isGlobalWrite: false,
         users: [],
         groups: [],
+        // Keeps the optimistic session out of the sidebar list, as the real one will be.
+        ...(retentionMode ? { retentionMode } : {}),
       };
 
       // Store the message text and the tmpId so SessionContainer can (a) render
@@ -1016,12 +1041,15 @@ export function useSendMessage({
             workBenchFiles.map(f => f.id),
             workBenchAgents.map(a => a.id),
             projectId,
-            dispatchModel
+            dispatchModel,
+            undefined,
+            { retentionMode }
           );
           dispatchSessionId = realSession.id;
           // Adopted here, so a later session.created (possibly another tab's) must not be read
           // as this tab's own mint - only a set pendingOptimisticId makes a tab switch to it.
           setSessionLayout({ pendingOptimisticId: null, pendingRealSessionId: realSession.id });
+          if (optimisticTmpId) useSmartToolMemory.getState().migrate(optimisticTmpId, realSession.id);
           setCurrentSession(realSession);
           setCurrentSessionId(realSession.id);
           // Insert into the sessions list cache so the new notebook appears
@@ -1160,6 +1188,13 @@ export function useSendMessage({
           ...systemContextField,
           ...(options?.productionCompositionId ? { productionCompositionId: options.productionCompositionId } : {}),
         });
+        // A Direct launch's session is not marked yet, so its first send carries the id in the options instead.
+        const directedRunCompositionId =
+          options?.productionCompositionId ?? (directedSession ? sessionToSend?.productionCompositionId : undefined);
+        if (directedRunCompositionId) {
+          // Lets the production editor lock while this run edits it (useDirectedProductionRun).
+          useAgentExecutionStore.getState().markDirectedSession(dispatchSessionId, directedRunCompositionId);
+        }
         const directedCompositionId = options?.productionCompositionId;
         if (directedCompositionId) {
           // Mirrors the marker the server writes on start, so the next turn in this notebook already routes as
@@ -1195,6 +1230,7 @@ export function useSendMessage({
           setCurrentSession(null);
           setCurrentSessionId(null);
           navigate({ to: '/new', search: projectId ? { projectId } : {}, replace: true });
+          if (retentionMode) useTemporaryChat.getState().restore();
         }
         setWorkBenchAgents([]);
         setSubmitting(false);

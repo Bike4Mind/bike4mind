@@ -54,6 +54,7 @@ import {
   useSubmitNewVersion,
   type ListingDetail as ListingDetailData,
 } from '@client/app/hooks/data/skillMarket';
+import { useDocumentTitle } from '@client/app/hooks/useDocumentTitle';
 import MarketCard from './MarketCard';
 import {
   BodyBlock,
@@ -65,8 +66,8 @@ import {
   TierChip,
   VisibilityChip,
   formatCount,
-  isEscapeFromOpenListbox,
 } from './parts';
+import { isEscapeFromOpenListbox } from '@client/app/utils/escapeFromOpenPopup';
 import { SELF_APPROVED_LABEL } from './ScanResult';
 
 const REPORT_REASONS: Array<{ value: SkillListingReportReason; label: string }> = [
@@ -615,6 +616,7 @@ const NOT_LIVE: Record<string, string> = {
 const ListingDetail: FC<{ listingId?: string; token?: string }> = ({ listingId, token }) => {
   const navigate = useNavigate();
   const { data, isLoading, isError } = useListingDetail({ id: listingId, token });
+  useDocumentTitle(data ? `${data.listing.name} | Skill Market` : 'Skill Market');
   const [reportOpen, setReportOpen] = useState(false);
   const [delistOpen, setDelistOpen] = useState(false);
   const [claudeCodeOpen, setClaudeCodeOpen] = useState(false);
@@ -733,7 +735,7 @@ const ListingDetail: FC<{ listingId?: string; token?: string }> = ({ listingId, 
                 </Typography>
               </Stack>
               <Typography level="body-sm" textColor="text.tertiary" startDecorator={<DownloadIcon fontSize="small" />}>
-                {formatCount(listing.importCount)} imports
+                {formatCount(listing.importCount)} {listing.importCount === 1 ? 'import' : 'imports'}
               </Typography>
             </Stack>
           </Box>

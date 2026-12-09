@@ -25,6 +25,16 @@ export { getMeContract } from './contracts/me.contract';
 export { getClientConfigContract, getPublicClientConfigContract } from './contracts/clientConfig.contract';
 export { approvePendingActionContract, denyPendingActionContract } from './contracts/pendingActions.contract';
 export {
+  revokePublishedPageAgentPermissionContract,
+  setPublishedPageAgentPermissionContract,
+} from './contracts/publishedPageAgentPermission.contract';
+export {
+  approveMcpConfirmationContract,
+  denyMcpConfirmationContract,
+  getMcpConfirmationContract,
+  withdrawMcpConfirmationContract,
+} from './contracts/mcpConfirmations.contract';
+export {
   composeBriefContract,
   composeFollowUpBriefContract,
   listBriefsContract,
@@ -46,6 +56,14 @@ export {
   updateObligationContract,
 } from './contracts/obligations.contract';
 export { registerPushTokenContract, unregisterPushTokenContract } from './contracts/pushTokens.contract';
+export {
+  registerRemoteHostContract,
+  listRemoteHostsContract,
+  deleteRemoteHostContract,
+  createRelayTicketContract,
+  revokeRemoteDeviceContract,
+  listRevokedRemoteDevicesContract,
+} from './contracts/remoteHosts.contract';
 export { listHandoffDevicesContract, sendSessionHandoffContract } from './contracts/sessionHandoff.contract';
 export {
   listAssistantInstructionsContract,
@@ -82,8 +100,9 @@ export {
 export { createEmbeddingsContract, listEmbeddingModelsContract } from './contracts/embeddings.contract';
 export { postSlackMessageContract } from './contracts/slackMessages.contract';
 export { createTextRefinementContract } from './contracts/textRefinement.contract';
+export { createMediumDescriptionContract } from './contracts/mediumDescription.contract';
 export { createDecisionContract, listDecisionModelsContract } from './contracts/decisions.contract';
-export { getQuestContract, listQuestFilesContract } from './contracts/quest.contract';
+export { getQuestContract, listQuestFilesContract, stopQuestContract } from './contracts/quest.contract';
 export {
   listArtifactsContract,
   createArtifactContract,
@@ -99,6 +118,24 @@ export {
   republishArtifactContract,
   unpublishArtifactContract,
 } from './contracts/artifacts.contract';
+export {
+  createPublishedPageUploadContract,
+  finalizePublishedPageContract,
+  listPublishedPagesContract,
+  getPublishedPageContract,
+  updatePublishedPageContract,
+  deletePublishedPageContract,
+  listPublishedPageShareLinksContract,
+  createPublishedPageShareLinkContract,
+  revokePublishedPageShareLinkContract,
+  restorePublishedPageVersionContract,
+  listPublishedPageCommentsContract,
+  listPublishedPageCommentInboxContract,
+  createPublishedPageCommentContract,
+  updatePublishedPageCommentContract,
+  deletePublishedPageCommentContract,
+  downloadPublishedPageFileContract,
+} from './contracts/publishedPages.contract';
 export { createTranscriptionUploadContract, createTranscriptionContract } from './contracts/transcription.contract';
 export { createSessionContract } from './contracts/sessionCreate.contract';
 export { listSessionsContract } from './contracts/sessionList.contract';
@@ -120,12 +157,16 @@ export {
   addDataLakeFileContract,
   removeDataLakeFileContract,
   searchDataLakeContract,
+  followDataLakeContract,
+  unfollowDataLakeContract,
+  listPublicDataLakesContract,
 } from './contracts/dataLakes.contract';
 export {
   listDataLakeResearchConfigsContract,
   createDataLakeResearchConfigContract,
   getDataLakeResearchConfigContract,
   updateDataLakeResearchConfigContract,
+  moveDataLakeResearchSiteContract,
   deleteDataLakeResearchConfigContract,
   startDataLakeResearchRunContract,
   listDataLakeResearchRunsContract,
@@ -245,4 +286,11 @@ export {
   findFunctionRecipientContract,
   getFunctionCallSummaryContract,
 } from './contracts/functionsAuthoring.contract';
+export {
+  installAppContract,
+  listInstalledAppsContract,
+  revokeInstalledAppContract,
+  getInstalledAppBundleContract,
+  INSTALLED_APP_CONTRACTS,
+} from './contracts/installedApps.contract';
 export { CONTRACTS } from './contracts';

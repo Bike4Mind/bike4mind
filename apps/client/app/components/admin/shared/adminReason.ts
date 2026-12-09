@@ -58,6 +58,8 @@ export const ADMIN_REASON_PRESETS = {
   productAccess: ['Pilot or partner access', 'Plan change', 'Support request'],
   systemMessage: ['Account notice', 'Support follow-up', 'Policy warning'],
   rolePermissionsChange: ['Role scope updated for new duties', 'Role change on the team', 'Least-privilege cleanup'],
+  featureReleaseRecord: ['Feature launched', 'Rollout or eligibility changed', 'Backfilling history'],
+  featureReleaseRemove: ['Recorded in error', 'Duplicate entry', 'Wrong date or eligibility'],
   permissionsChange: ['Joined the support rotation', 'Role change on the team', 'Access no longer needed'],
   roleChange: ['Joined the admin team', 'Left the admin team', 'Temporary on-call access'],
   subscriptionGrant: ['Pilot or partner access', 'Billing correction', 'Goodwill grant', 'Internal testing'],
@@ -169,12 +171,17 @@ export const ADMIN_REASON_PRESETS = {
     'Provider announced the deprecation',
     'Experimental or early-access model',
     'Confirmed with the provider',
+    'Already shut down by the provider',
+    'Successor corrected by hand',
+    "Gone from the provider's model list",
   ],
   modelLifecycleDismiss: [
     'Provider signal is wrong',
     'Model is still supported',
     'Experimental or early-access model',
     'Duplicate of another suggestion',
+    'Third-party feed disagrees with the vendor page',
+    'Still in use; migration not ready',
   ],
   dlqDiscard: ['Account refused', 'Job obsolete', 'Fixed with no replay needed', 'Bad payload', 'Other'],
   // Moderation review reasons name the review step, never what the image shows.
@@ -189,6 +196,14 @@ export const ADMIN_REASON_PRESETS = {
   modalDelete: ['Outdated announcement', 'Created in error', 'Replaced by a newer modal'],
   spaceMemberRemoval: ['Abuse or policy violation', 'Owner or member request', 'Added in error'],
   spaceDeletion: ['Abuse or policy violation', 'Owner request', 'Created in error'],
+  statusPin: ['Confirmed outage the probes miss', 'Probe reports a false failure', 'Planned work'],
+  statusSuppress: ['Probe is flapping', 'Known false alarm', 'Planned work'],
+  statusOverrideClear: ['Issue resolved', 'Probe fixed', 'Set in error'],
+  statusRetract: ['Posted in error', 'Not a real incident', 'Duplicate incident'],
+  statusProductEdit: ['Correct the product details', 'The product changed', 'Owner request'],
+  statusProductEgress: ['Reviewed the probe target', 'The probe target moved', 'Owner request'],
+  statusProductEgressClear: ['The probe target moved', 'Set in error', 'No longer probed'],
+  statusProductRetire: ['The product was shut down', 'Created in error', 'Replaced by another product'],
 } as const satisfies Record<string, readonly string[]>;
 
 export type AdminReasonPresetKey = keyof typeof ADMIN_REASON_PRESETS;

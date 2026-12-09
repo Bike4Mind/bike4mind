@@ -1,10 +1,13 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Model, Schema } from 'mongoose';
 import type {
   ResearchKeysetPage,
+  LakeEventPageBefore,
   IDataLakeResearchRun,
   IDataLakeResearchRunDocument,
   IDataLakeResearchRunRepository,
   ResearchRunTotals,
+  ResearchRunTrigger,
   SettleResearchRunInput,
 } from '@bike4mind/common';
 import {
@@ -137,6 +140,14 @@ class DataLakeResearchRunRepository
     return docs.map(d => d.toJSON() as IDataLakeResearchRunDocument);
   }
 
+  async listFinishedBefore(dataLakeId: string, page: LakeEventPageBefore): Promise<IDataLakeResearchRunDocument[]> {
+    const docs = await this.runModel
+      .find({ dataLakeId, status: { $in: ['completed', 'failed'] }, ...keysetFilter(page.before) })
+      .sort({ createdAt: -1, _id: -1 })
+      .limit(page.limit);
+    return docs.map(d => d.toJSON() as IDataLakeResearchRunDocument);
+  }
+
   async findByIdInLake(id: string, dataLakeId: string): Promise<IDataLakeResearchRunDocument | null> {
     const doc = await this.runModel.findOne({ _id: id, dataLakeId }).catch(() => null);
     return (doc?.toJSON() as IDataLakeResearchRunDocument) ?? null;
@@ -222,8 +233,12 @@ class DataLakeResearchRunRepository
     );
   }
 
-  async countStartedSince(dataLakeId: string, since: Date): Promise<number> {
-    return this.runModel.countDocuments({ dataLakeId, createdAt: { $gte: since } });
+  async countStartedSince(dataLakeId: string, since: Date, triggers?: readonly ResearchRunTrigger[]): Promise<number> {
+    return this.runModel.countDocuments({
+      dataLakeId,
+      createdAt: { $gte: since },
+      ...(triggers ? { trigger: { $in: triggers } } : {}),
+    });
   }
 
   /**
@@ -240,14 +255,23 @@ class DataLakeResearchRunRepository
    * the UI locks out a lake this count would let start a run.
    */
   async countActiveByLake(dataLakeId: string): Promise<number> {
+    return this.runModel.countDocuments(this.activeFilter(dataLakeId));
+  }
+
+  async findActiveRunTrigger(dataLakeId: string): Promise<ResearchRunTrigger | null> {
+    const run = await this.runModel.findOne(this.activeFilter(dataLakeId)).select('trigger').lean();
+    return run?.trigger ?? null;
+  }
+
+  private activeFilter(dataLakeId: string) {
     const activeSince = new Date(Date.now() - RESEARCH_RUN_STALE_AFTER_MS);
-    return this.runModel.countDocuments({
+    return {
       dataLakeId,
       $or: [
         { status: 'running', startedAt: { $gte: activeSince } },
         { status: 'queued', createdAt: { $gte: activeSince } },
       ],
-    });
+    };
   }
 
   async deleteForLake(dataLakeId: string): Promise<number> {

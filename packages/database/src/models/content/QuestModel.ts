@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import { randomBytes } from 'crypto';
 import mongoose, { Model, Schema } from 'mongoose';
 import {

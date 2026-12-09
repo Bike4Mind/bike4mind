@@ -33,16 +33,10 @@ vi.mock('@bike4mind/server-utils/utils/apiKeyRateLimitCheck', async orig => ({
 vi.mock('@bike4mind/server-utils/middlewares/rateLimit', () => ({
   rateLimit: () => (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
-vi.mock('@bike4mind/services', async orig => {
-  const actual = await orig<Record<string, unknown>>();
-  return {
-    ...actual,
-    userApiKeyService: {
-      ...(actual.userApiKeyService as object),
-      validateUserApiKey: (...a: unknown[]) => h.validate(...a),
-    },
-  };
-});
+vi.mock('@bike4mind/services/userApiKeyService/validate', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  validateUserApiKey: (...a: unknown[]) => h.validate(...a),
+}));
 vi.mock('@bike4mind/database', async orig => {
   const actual = await orig<Record<string, unknown>>();
   const RealUser = actual.User as Record<string, unknown>;
@@ -60,6 +54,30 @@ vi.mock('@bike4mind/database', async orig => {
       updateIfNonGlobal: (...a: unknown[]) => h.update(...a),
       searchAccessible: (...a: unknown[]) => h.search(...a),
     },
+  };
+});
+vi.mock('@bike4mind/database/connect', () => ({
+  connectDB: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock('@bike4mind/database/models/ai/SkillModel', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  skillRepository: {
+    findById: (...a: unknown[]) => h.findById(...a),
+    create: (...a: unknown[]) => h.create(...a),
+    updateIfNonGlobal: (...a: unknown[]) => h.update(...a),
+    searchAccessible: (...a: unknown[]) => h.search(...a),
+  },
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  const RealUser = actual.User as Record<string, unknown>;
+  return {
+    ...actual,
+    User: Object.assign(Object.create(RealUser), {
+      findById: (...a: unknown[]) => h.findUser(...a),
+      updateMany: vi.fn().mockResolvedValue(undefined),
+    }),
+    userRepository: { findById: (...a: unknown[]) => h.findUser(...a) },
   };
 });
 // A JWT caller is the one with `Authorization: Bearer jwt`; anyone else without a key is a 401.

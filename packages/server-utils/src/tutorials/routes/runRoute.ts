@@ -1,3 +1,4 @@
+import type { TutorialRunAction } from '@bike4mind/common';
 import { z } from 'zod';
 import { rateLimit } from '../../middlewares/rateLimit';
 import { resolveUserRateLimitPerMin } from '../../utils/userRateTier';
@@ -42,9 +43,10 @@ export interface RunRouteOptions {
   bucket: string;
   /**
    * The service over the modules this caller may run. A module left out answers like an unknown id, so
-   * the access rule lives in what this returns and no action can forget it.
+   * the access rule lives in what this returns and no action can forget it. `action` lets an owner skip a
+   * costly check on the in-walk actions.
    */
-  serviceFor: (req: TutorialRequest) => Promise<TutorialService>;
+  serviceFor: (req: TutorialRequest, action: TutorialRunAction) => Promise<TutorialService>;
 }
 
 /**
@@ -72,8 +74,8 @@ export function runRoute({ api, gates, bucket, serviceFor }: RunRouteOptions) {
       if (!parsed.success) return res.status(400).json({ error: 'Invalid request' });
 
       const userId = req.user!.id;
-      const service = await serviceFor(req);
       const body = parsed.data;
+      const service = await serviceFor(req, body.action);
       if (body.action === 'progress') return res.json(await service.progress(userId));
       if (body.action === 'modules') return res.json({ modules: service.modules() });
 

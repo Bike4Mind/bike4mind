@@ -1,3 +1,10 @@
+import { Config } from '@bike4mind/server-utils/utils/config';
+import { randomUUID } from 'node:crypto';
+import {
+  createTelemetryAccounting,
+  recoverTelemetryAccounting,
+  isFatalTelemetryAccountingError,
+} from '@bike4mind/server-utils/utils/telemetryAccounting';
 import { adminApi } from '@server/middlewares/adminApi';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { Quest, adminSettingsRepository } from '@bike4mind/database';
@@ -123,6 +130,8 @@ const handler = adminApi({
     const llmModelId = config?.modelId;
     const shouldUseLlm = llmModelId && telemetry.anomalies.anomalyScore >= llmThreshold;
     if (shouldUseLlm) {
+      const accounting = createTelemetryAccounting('manual-analyze', randomUUID(), Config.STAGE);
+      await recoverTelemetryAccounting(accounting);
       try {
         logger.info(`[ContextTelemetry] Using LLM analysis with model: ${llmModelId}`);
         analysis = await generateLLMAnalysis(
@@ -135,7 +144,8 @@ const handler = adminApi({
           },
           logger,
           slos,
-          baselines
+          baselines,
+          accounting
         );
         analysisSource = 'llm';
         // Force system-calculated severity and recommended action (never LLM-determined)
@@ -145,6 +155,7 @@ const handler = adminApi({
           recommendedAction: getRecommendedAction(telemetry.anomalies.anomalyScore),
         };
       } catch (error) {
+        if (isFatalTelemetryAccountingError(error)) throw error;
         // Log error and fall back to rule-based analysis
         const errorMessage = error instanceof Error ? error.message : String(error);
         logger.warn(`[ContextTelemetry] LLM analysis failed, falling back to rule-based: ${errorMessage}`);

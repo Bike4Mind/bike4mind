@@ -1,5 +1,8 @@
-import { AdminSettings, Cache, cacheRepository, withTransaction } from '@bike4mind/database';
-import { invalidateSettingsCache } from '@bike4mind/utils';
+import { AdminSettings } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
+import { assertUniqueIndexes } from '@bike4mind/database/uniqueIndexes';
+import { Cache, cacheRepository } from '@bike4mind/database/models/infra/ops/CacheModel';
+import { withTransaction } from '@bike4mind/db-core';
+import { invalidateSettingsCache } from '@bike4mind/utils/settings';
 import { recordAdminSettingChange } from '@bike4mind/server-utils/utils/adminSettingsAudit';
 import {
   ACCESS_SETTING_NAME,
@@ -28,8 +31,8 @@ const isDuplicateKey = (error: unknown): boolean =>
 
 /** Marks a dry-run token spent; true for the one caller that claims it. The row outlives the token it covers. */
 export async function claimDryRun(jti: string, actor: string, ttlMs: number): Promise<boolean> {
-  // autoIndex builds lazily; the unique key index must exist before two claims can race.
-  await Cache.init();
+  // The unique key index is what makes the second of two racing claims lose.
+  await assertUniqueIndexes(Cache, [{ key: 1 }]);
   try {
     const { claimed } = await cacheRepository.claimDedup(`model-access-dry-run:${jti}`, { actor }, ttlMs);
     return claimed;
@@ -104,7 +107,7 @@ export async function commitAccessEntries(
 ): Promise<'written' | 'stale'> {
   if (commits.length === 0) return 'written';
   // Racing first creates rely on the unique settingName index.
-  if (commits.some(commit => commit.expected === null)) await AdminSettings.init();
+  if (commits.some(commit => commit.expected === null)) await assertUniqueIndexes(AdminSettings, [{ settingName: 1 }]);
   try {
     await withTransaction(async () => {
       for (const commit of commits) await writeAndAuditEntry(req, commit);

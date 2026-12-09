@@ -85,7 +85,7 @@ const auth = {
 } as unknown as HostAuth;
 
 const simulator = { driver: {}, view: {} } as unknown as NonNullable<HostMachineTools['simulator']>;
-const fakeHistory = {} as unknown as LocalHistory;
+const fakeHistory = { close: vi.fn() } as unknown as LocalHistory;
 
 async function compose(overrides: Partial<ComposeHostOptions> & { platform?: NodeJS.Platform } = {}) {
   const directory = await root();
@@ -139,12 +139,23 @@ describe('composeHost with headless dependencies', () => {
       'attachments',
       'sessionSettings',
       'turnRevision',
+      'sessionActions',
       'clientRequests',
+      'localUsage',
+      'turnCursor',
+      'skills',
+      'folderCreate',
+      'history',
+      'backgroundControl',
+      'loops',
     ]);
     const options = lastRuntimeOptions();
-    expect(options.machine).toBeUndefined();
+    // Only the screen, which is reached through a connected app window.
+    expect(keys(options.machine)).toEqual(['clientTools', 'screen']);
+    expect(options.machine?.clientTools).toBe(host.server.clientRequests);
     expect(keys(options.collaborators)).toEqual([
       'attachments',
+      'history',
       'models',
       'permissions',
       'shareableUnderProtected',
@@ -203,11 +214,30 @@ describe('composeHost feature detection', () => {
     expect(host.history).toBeUndefined();
     expect(keys(lastRuntimeOptions().collaborators)).not.toContain('history');
     expect(logger.warn).toHaveBeenCalledWith('CHAT: local history is unavailable: disk I/O error');
+    expect((await info(host.server)).capabilities).toEqual(
+      KNOWN_HOST_CAPABILITIES.filter(name => name !== 'history' && name !== 'terminals')
+    );
+  });
+
+  it("hands the index's change signal to the shell's own sink as well as to the clients", async () => {
+    const historyChanged = vi.fn();
+    let signal: (() => void) | undefined;
+    await compose({
+      events: { ...silentSink, historyChanged },
+      optional: {
+        history: changed => {
+          signal = changed;
+          return fakeHistory;
+        },
+      },
+    });
+    signal?.();
+    expect(historyChanged).toHaveBeenCalledOnce();
   });
 
   it('off a Mac, starts without the simulator tools and changes nothing else', async () => {
     const { host } = await compose({ platform: 'linux' });
-    expect(lastRuntimeOptions().machine).toBeUndefined();
+    expect(keys(lastRuntimeOptions().machine)).toEqual(['clientTools', 'screen']);
     expect(host.history).toBe(fakeHistory);
     expect((await info(host.server)).capabilities).toEqual([...KNOWN_HOST_CAPABILITIES]);
   });
@@ -217,9 +247,9 @@ describe('composeHost wiring', () => {
   it('hands the runtime and the shared collaborators exactly what the shell passed in', async () => {
     const shrinkImage = vi.fn(() => null);
     const changed = vi.fn();
-    const machine = { browser: {}, screen: {} } as unknown as ComposeHostOptions['machine'];
+    const machine = { browser: {} } as unknown as ComposeHostOptions['machine'];
     const collaborators = { media: {}, mcp: {} } as unknown as ComposeHostOptions['collaborators'];
-    const hooks = { sessionClosed: vi.fn(), observeStream: vi.fn() };
+    const hooks = { sessionClosed: vi.fn() };
     const { host } = await compose({
       shrinkImage,
       models: { local: { models: async () => [] }, changed },
@@ -232,7 +262,6 @@ describe('composeHost wiring', () => {
       collaborators: Record<string, unknown>;
     };
     expect(options.machine.browser).toBe(machine?.browser);
-    expect(options.machine.screen).toBe(machine?.screen);
     expect(options.collaborators.media).toBe(collaborators?.media);
     expect(options.collaborators.mcp).toBe(collaborators?.mcp);
     expect(options.collaborators.attachments).toBe(host.attachments);

@@ -7,6 +7,7 @@ import { AuthStrategy, toSuspensionReasonCategory } from '@bike4mind/common';
 import { authFailLogRepository } from '@bike4mind/database';
 import type { OAuthUser } from '@server/utils/auth/verifyCallback';
 import { issueBrowserSession } from '@server/auth/issueSession';
+import { consumeFirstLandingPath } from '@server/auth/firstLandingPath';
 import { blockedSignInErrorCode } from '@server/auth/blockedSignIn';
 import { verifyStateToken, BaseStatePayload } from '@bike4mind/server-utils/auth/jwtStateStore';
 import { authSuccessRedirectQuery, mfaHandoffFragment } from '@server/auth/authSuccessRedirect';
@@ -18,7 +19,7 @@ import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
 import { BadRequestError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { isPassportStrategyRegistered } from '@server/auth/passportStrategyRegistry';
 import { Request } from 'express';
-import passport from 'passport';
+import passport from '@server/auth/passportProviders';
 import { z } from 'zod';
 import { logEvent } from '@bike4mind/server-utils/utils/analyticsLog';
 import { logAuthAudit } from '@server/utils/authAudit';
@@ -317,7 +318,9 @@ const handler = baseApi({ auth: false })
           }
         }
 
-        const successQuery = authSuccessRedirectQuery(redirectTo);
+        // Built per branch below: an MFA handoff keeps the one-time landing for the client to take
+        // when the second factor completes, so only the session branch consumes it.
+        const handoffQuery = authSuccessRedirectQuery(redirectTo);
 
         // isNewUser/signupMethod ride the redirect fragment: /auth/success reads and
         // clears it exactly once, firing the signup ad conversion for new accounts.
@@ -341,7 +344,7 @@ const handler = baseApi({ auth: false })
             mode: secondFactor.kind === 'challenge' ? 'verify' : 'setup',
             passkeyAvailable: secondFactor.kind === 'challenge' && secondFactor.passkeyAvailable,
           });
-          return res.redirect(`/auth/success${successQuery}${handoff}${signupFragment}`);
+          return res.redirect(`/auth/success${handoffQuery}${handoff}${signupFragment}`);
         }
 
         const { accessToken } = await issueBrowserSession(req, res, user.id, {
@@ -349,6 +352,9 @@ const handler = baseApi({ auth: false })
           tokenVersion: user.tokenVersion ?? 0,
         });
         const tokens = { accessToken };
+        // The landing is spent whether or not an explicit redirectTo wins.
+        const landingPath = await consumeFirstLandingPath(user.id);
+        const successQuery = authSuccessRedirectQuery(redirectTo || landingPath);
 
         try {
           await logEvent({

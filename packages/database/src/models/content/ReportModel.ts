@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose from 'mongoose';
 import {
   DAILY_ACTIVITY_REPORT_VERSION,

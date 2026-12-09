@@ -138,7 +138,7 @@ test.describe('Admin - User Search & Sort', () => {
     await adminPage.navigateToUsersTab();
 
     // First click sorts by name ascending, the second flips it
-    const header = adminPage.page.getByRole('columnheader', { name: 'User' });
+    const header = adminPage.sortHeader('user');
     await adminPage.sortByColumn('user');
     await expect(header).toHaveAttribute('aria-sort', 'ascending');
     await adminPage.sortByColumn('user');

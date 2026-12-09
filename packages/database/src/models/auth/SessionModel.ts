@@ -1,5 +1,7 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Model, model, Schema } from 'mongoose';
 import { organizationContentPolicyPlugin } from '../../utils/organizationSharingPolicy';
+import { temporarySessionPlugin } from '../../utils/temporarySessionPlugin';
 import BaseRepository, { convertId } from '@bike4mind/db-core';
 import {
   ShareableDocumentRepository,
@@ -27,10 +29,12 @@ import {
   SessionOriginChannel,
   tagAttemptDueFilter,
   SessionResponseSchema,
+  SESSION_RETENTION_MODES,
+  INCLUDE_TEMPORARY_SESSIONS_OPTION,
 } from '@bike4mind/common';
 import { softDeletePlugin, usableObjectIds } from '../../utils/mongo';
 import User from './UserModel';
-import { NotFoundError } from '@bike4mind/utils';
+import { NotFoundError } from '@bike4mind/common';
 import { escapeRegex } from '@bike4mind/utils/escapeRegex';
 import { Quest as QuestModel } from '../content/QuestModel';
 
@@ -107,9 +111,11 @@ function ownSessionListQuery(
 
   Object.assign(q, sessionListFilterQuery(filters));
 
-  if (search) {
+  // Trimmed so a padded or whitespace-only term (e.g. a typed space) can't regex-match stray spacing.
+  const term = search?.trim();
+  if (term) {
     // Search name, summary, and tags via $or for better discovery.
-    const escapedSearch = escapeRegex(search);
+    const escapedSearch = escapeRegex(term);
     q['$or'] = [
       { name: { $regex: escapedSearch, $options: 'si' } },
       { summary: { $regex: escapedSearch, $options: 'si' } },
@@ -164,6 +170,8 @@ const SessionSchema = new Schema<ISession, ISessionModel, {}>(
     systemPromptText: { type: String, required: false },
     systemPromptId: { type: String, required: false },
     surface: { type: String, required: false },
+    // Immutable so no update can promote a temporary chat into a notebook; see temporarySessionPlugin.
+    retentionMode: { type: String, enum: [...SESSION_RETENTION_MODES], required: false, immutable: true },
     enabledTools: [{ type: String, required: false }],
     productionCompositionId: { type: String, required: false },
     disabledTools: [{ type: String, required: false }],
@@ -530,6 +538,22 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
     }
     return query;
   }
+  /** Sessions created before `createdAfter` are skipped, so a caller can stop reusing one close to its expiry. */
+  async findLatestTemporaryByUserAndSurface(userId: string, surface: string, createdAfter: Date) {
+    return this.sessionModel
+      .findOne({ userId, surface, retentionMode: 'temporary', createdAt: { $gt: createdAfter } })
+      .sort({ createdAt: -1, _id: -1 })
+      .limit(1);
+  }
+  async findExpiredTemporarySessionIds(createdBefore: Date, limit: number) {
+    const rows = await this.sessionModel
+      .find({ retentionMode: 'temporary', createdAt: { $lt: createdBefore }, legalHold: { $ne: true } }, { _id: 1 })
+      .setOptions({ includeDeleted: true, [INCLUDE_TEMPORARY_SESSIONS_OPTION]: true })
+      .sort({ createdAt: 1 })
+      .limit(limit)
+      .lean();
+    return rows.map(row => String(row._id));
+  }
   async searchByUserId(
     search: string | undefined,
     userId: string,
@@ -626,9 +650,11 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
     return result.modifiedCount;
   }
   /** Ids come from `project.sessionIds`, declared `[{ type: String }]` - see usableObjectIds. */
-  async findAllByIds(ids: string[], options?: { includeDeleted?: boolean }) {
+  async findAllByIds(ids: string[], options?: { includeDeleted?: boolean; includeTemporary?: boolean }) {
     const query = this.sessionModel.find({ _id: { $in: usableObjectIds(ids, 'SessionModel.findAllByIds') } });
-    return options?.includeDeleted ? query.setOptions({ includeDeleted: true }) : query;
+    if (options?.includeDeleted) query.setOptions({ includeDeleted: true });
+    if (options?.includeTemporary) query.setOptions({ [INCLUDE_TEMPORARY_SESSIONS_OPTION]: true });
+    return query;
   }
 
   /**
@@ -1041,6 +1067,7 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
 }
 SessionSchema.plugin(softDeletePlugin);
 SessionSchema.plugin(organizationContentPolicyPlugin);
+SessionSchema.plugin(temporarySessionPlugin);
 
 // Optimize session listing - used on homepage and many screens
 SessionSchema.index(
@@ -1112,6 +1139,20 @@ SessionSchema.index(
       'conversationContext.lastUpdated': { $exists: true },
     },
   }
+);
+
+// Temporary sessions only: the cleanup sweep (findExpiredTemporarySessionIds) and the admin panel's
+// current-conversation lookup (findLatestTemporaryByUserAndSurface). Ensured by migration
+// ensure-temporary-session-indexes, since autoIndex is not relied on in production.
+export const SESSION_TEMPORARY_EXPIRY_INDEX_NAME = 'retentionMode_1_createdAt_1_temporary';
+SessionSchema.index(
+  { retentionMode: 1, createdAt: 1 },
+  { name: SESSION_TEMPORARY_EXPIRY_INDEX_NAME, partialFilterExpression: { retentionMode: 'temporary' } }
+);
+export const SESSION_TEMPORARY_BY_USER_INDEX_NAME = 'userId_1_surface_1_createdAt_-1_temporary';
+SessionSchema.index(
+  { userId: 1, surface: 1, createdAt: -1 },
+  { name: SESSION_TEMPORARY_BY_USER_INDEX_NAME, partialFilterExpression: { retentionMode: 'temporary' } }
 );
 
 // Index for countActiveVoiceSessionsByUserId - runs on every voice session creation

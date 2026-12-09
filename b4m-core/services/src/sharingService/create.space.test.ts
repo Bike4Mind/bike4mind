@@ -23,7 +23,7 @@ describe('sharingService - createInvite (Space arm)', () => {
     db = {
       invites: { create: vi.fn(async (build: unknown) => ({ id: 'invite-1', ...(build as object) })) },
       users: {
-        findAllByEmailsOrUsernames: vi.fn(async () => [{ id: 'u9', email: 'x@y.com', username: 'x' }]),
+        findAllByEmailsOrUsernames: vi.fn(async () => [{ id: 'u9', email: 'X@y.com', username: 'x' }]),
         findByIds: vi.fn(async () => []),
       },
       fabFiles: { shareable: { findShareAccessById: vi.fn() } },
@@ -32,6 +32,7 @@ describe('sharingService - createInvite (Space arm)', () => {
       organizations: { findById: vi.fn() },
       groups: { findById: vi.fn() },
       spaces: { findLiveById: vi.fn(async () => space) },
+      spaceAudit: { record: vi.fn(async () => undefined) },
     };
   });
 
@@ -56,6 +57,33 @@ describe('sharingService - createInvite (Space arm)', () => {
     expect(built.allowedDomains).toEqual(['example.com']);
     expect(built.isLinkOnly).toBe(true);
     expect(built.permissions).not.toContain(Permission.update);
+  });
+
+  it('audits a minted link and a named invite, and nothing when the mint is refused', async () => {
+    await link(asUser('admin'));
+    expect(db.spaceAudit.record).toHaveBeenLastCalledWith({
+      spaceId: SPACE_ID,
+      actorUserId: 'admin',
+      action: 'invite_link.created',
+      targetLinkId: 'invite-1',
+      metadata: { available: 5 },
+    });
+    db.invites.findAllByDocumentId = vi.fn(async () => []);
+    await createInvite(
+      asUser('owner'),
+      { id: SPACE_ID, type: InviteType.Space, permissions: [Permission.read], recipients: ['x@y.com'] } as never,
+      { db }
+    );
+    expect(db.spaceAudit.record).toHaveBeenLastCalledWith({
+      spaceId: SPACE_ID,
+      actorUserId: 'owner',
+      action: 'member.invited',
+      targetLinkId: 'invite-1',
+      metadata: { recipientCount: 1 },
+    });
+    db.spaceAudit.record.mockClear();
+    await expect(link(asUser('stranger'))).rejects.toBeInstanceOf(NotFoundError);
+    expect(db.spaceAudit.record).not.toHaveBeenCalled();
   });
 
   it('lets an admin mint a link', async () => {
@@ -87,5 +115,56 @@ describe('sharingService - createInvite (Space arm)', () => {
     await expect(link(asUser('stranger'))).rejects.toBeInstanceOf(NotFoundError);
     space = null;
     await expect(link(asUser('owner'))).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  const named = (user: IUserDocument, recipient: string) =>
+    createInvite(
+      user,
+      { id: SPACE_ID, type: InviteType.Space, permissions: [Permission.read], recipients: [recipient] } as never,
+      { db }
+    );
+
+  it('refuses a second pending invite to the same address, ignoring case', async () => {
+    db.invites.findAllByDocumentId = vi.fn(async () => [
+      {
+        type: InviteType.Space,
+        remaining: 1,
+        expiresAt: new Date(Date.now() + 60000),
+        recipients: { pending: ['X@Y.com'] },
+      },
+    ]);
+    await expect(named(asUser('owner'), ' x@y.COM ')).rejects.toThrow(
+      new BadRequestError('A recipient already has a pending invitation to this Space')
+    );
+    expect(db.invites.create).not.toHaveBeenCalled();
+  });
+
+  it('ignores revoked and expired invites when checking for duplicates', async () => {
+    db.invites.findAllByDocumentId = vi.fn(async () => [
+      { type: InviteType.Space, remaining: 1, revokedAt: new Date(), recipients: { pending: ['x@y.com'] } },
+      { type: InviteType.Space, remaining: 1, expiresAt: new Date(0), recipients: { pending: ['x@y.com'] } },
+    ]);
+    await expect(named(asUser('owner'), 'x@y.com')).resolves.toBeTruthy();
+  });
+
+  it('refuses an invite to someone who is already a member or the owner', async () => {
+    db.invites.findAllByDocumentId = vi.fn(async () => []);
+    db.users.findAllByEmailsOrUsernames = vi.fn(async () => [{ id: 'plain', email: 'plain@y.com', username: 'plain' }]);
+    await expect(named(asUser('owner'), 'plain@y.com')).rejects.toThrow(
+      new BadRequestError('A recipient is already a member of this Space')
+    );
+    db.users.findAllByEmailsOrUsernames = vi.fn(async () => [{ id: 'owner', email: 'o@y.com', username: 'o' }]);
+    await expect(named(asUser('admin'), 'o@y.com')).rejects.toThrow(BadRequestError);
+    expect(db.invites.create).not.toHaveBeenCalled();
+  });
+
+  it('trims padded recipients before the member lookup', async () => {
+    db.invites.findAllByDocumentId = vi.fn(async () => []);
+    db.users.findAllByEmailsOrUsernames = vi.fn(async (list: string[]) =>
+      list.includes('member@x.com') ? [{ id: 'plain', email: 'member@x.com', username: 'm' }] : []
+    );
+    await expect(named(asUser('owner'), ' member@x.com ')).rejects.toThrow(
+      new BadRequestError('A recipient is already a member of this Space')
+    );
   });
 });

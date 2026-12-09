@@ -8,9 +8,10 @@ import type {
 import { DATALAKE_TAG_PREFIX, MAX_LAKE_FILE_TAG_NAME_LENGTH, prefixArmTagNames } from '@bike4mind/common';
 import { BadRequestError, NotFoundError } from '@bike4mind/utils';
 import { assertLakeWritable } from './assertLakeAccess';
+import { prefixArmJoinRefusal } from './prefixArmJoinGate';
 import { assertCanWriteStaticRegistryTags } from './authorizeLakeWrite';
-import { canManageLake } from './manageRule';
-import { loadActiveLakeGrants } from './authorizeLakeManage';
+import { canColdAddFileToLake, canManageLake } from './manageRule';
+import { loadActiveLakeGrants, makeLakeGrantResolver } from './authorizeLakeManage';
 import {
   lakeMembershipSignals,
   satisfiesMembershipScope,
@@ -175,13 +176,9 @@ const validateRequestedTags = (requestedTags: readonly string[], prefix: string)
  * 5's overlap refusal cannot see every such lake: `findCollidingPrefixLakes` scopes its candidates
  * to THIS lake's own `createdByUserId`/`organizationId` (`tagPrefixCollision.ts`), so a lake owned
  * by a different user outside this lake's org is invisible to it, while `findPrefixArmChanges` -
- * anchored on the FILE's owner - finds it. Such a join is graded by `assertLakeAdmission` alone,
- * which is a chunk-policy gate and not authorization (`prefixArmMembership.ts` says so outright:
- * "The MEMBERSHIP itself needs no gate"). The outcome is bounded - candidates are restricted to
- * lakes the FILE'S OWN OWNER created, so the file can only ever join its owner's lake - and lakes
- * co-prefixed across an org boundary are not a configuration seen in practice. If they become
- * one, this is the line to revisit: refuse a join into a lake outside this lake's own collision
- * scope rather than grade it on passage size.
+ * anchored on the FILE's owner - finds it. Such a join is gated like `toggleTags`/`reconcileLakeTags`
+ * gate theirs (`canManageLake` + `canColdAddFileToLake` + `assertLakeWritable` on the joined lake),
+ * then graded by `assertLakeAdmission`.
  *
  * No new audit action (`LAKE_CONFIG_CHANGE_ACTIONS` has no membership action, and neither sibling
  * door writes a `LakeConfigChangeEvent`) - the step-17 log line is the only trail. It is
@@ -362,6 +359,18 @@ export const setDataLakeFileTags = async (
     chunkedPassageTokenTarget: file.chunkedPassageTokenTarget,
   };
   if (joins.length > 0) {
+    const joinGrants = makeLakeGrantResolver({ db });
+    await joinGrants.prime(joins.map(j => j.lake));
+    for (const { lake: joinLake, signalTags } of joins) {
+      const grantsForJoin = joinGrants.get(joinLake.id);
+      if (
+        !canManageLake(joinLake, actor, grantsForJoin) ||
+        !canColdAddFileToLake(joinLake, actor, grantsForJoin, file.userId)
+      ) {
+        throw prefixArmJoinRefusal(signalTags[0]);
+      }
+      assertLakeWritable(joinLake);
+    }
     // The admission contract runs on JOINS only, over EVERY lake this write joins by prefix arm -
     // managed and unmanaged alike, same as `reconcileLakeTags`/`toggleTags`. Under step 12's
     // precondition THIS lake's own membership cannot flip, so there is nothing to admit for the

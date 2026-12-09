@@ -5,6 +5,7 @@ import type { TutorialProgressEntry, TutorialRunModule } from '@bike4mind/common
 
 const post = vi.hoisted(() => vi.fn());
 const enabled = vi.hoisted(() => ({ current: false }));
+const off = vi.hoisted(() => ({ current: false }));
 const runData = vi.hoisted(() => ({
   modules: [] as TutorialRunModule[],
   progress: {} as Record<string, TutorialProgressEntry>,
@@ -13,11 +14,14 @@ const runData = vi.hoisted(() => ({
   path: '/notebooks/s1',
 }));
 const launcher = vi.hoisted(() => ({ start: vi.fn(), resume: vi.fn() }));
-const toast = vi.hoisted(() => vi.fn());
+const toast = vi.hoisted(() => Object.assign(vi.fn(), { info: vi.fn() }));
 const questsFor = vi.hoisted(() => vi.fn());
 
 vi.mock('@client/app/contexts/ApiContext', () => ({ api: { post, get: vi.fn(), put: vi.fn() } }));
-vi.mock('@client/app/hooks/data/tutorials', () => ({ useTutorialsEnabled: () => enabled.current }));
+vi.mock('@client/app/hooks/data/tutorials', () => ({
+  useTutorialsEnabled: () => enabled.current,
+  useCoreTutorialsOff: () => off.current,
+}));
 vi.mock('@client/app/contexts/SessionsContext', () => ({ useSessions: () => ({ currentSessionId: runData.session }) }));
 vi.mock('@client/app/hooks/data/sessions', () => ({
   useGetSessionQuests: (sessionId: string | null) => {
@@ -40,9 +44,11 @@ vi.mock('@tanstack/react-router', () => ({
     select({ pathname: runData.path }),
 }));
 vi.mock('../agentMode', () => ({ useTutorialAutoRouteOff: () => undefined }));
-vi.mock('../TutorialRunner', () => ({
+// The toast options are the runner's own, so a placement change there reaches these assertions.
+vi.mock('../TutorialRunner', async importOriginal => ({
   OFF_NOTICE: 'off',
   LANDED_EARLIER_NOTICE: 'landed earlier',
+  LANDED_EARLIER_TOAST: (await importOriginal<typeof import('../TutorialRunner')>()).LANDED_EARLIER_TOAST,
   TutorialRunner: () => <div data-testid="runner-stub" />,
 }));
 vi.mock('sonner', () => ({ toast }));
@@ -101,7 +107,14 @@ afterEach(() => {
   runData.path = '/notebooks/s1';
   sessionStorage.clear();
   vi.clearAllMocks();
-  useTutorialPicker.setState({ open: false, requestedTrack: null, walkOnScreen: false, walkPrompt: null });
+  off.current = false;
+  useTutorialPicker.setState({
+    open: false,
+    requestedTrack: null,
+    walkOnScreen: false,
+    walkPrompt: null,
+    walkResuming: false,
+  });
 });
 
 describe('CoreTutorialHost', () => {
@@ -127,6 +140,14 @@ describe('CoreTutorialHost', () => {
     runData.progress = { 'first-steps': { ...inProgressOnS1, stepId: undefined } };
     renderHost();
     expect(tutorialStoreFor(CORE_TUTORIALS_API_BASE).getState().active?.stepId).toBe('a');
+  });
+
+  it('carries the quests the last resume settled into the walk it picks up', () => {
+    enabled.current = true;
+    runData.modules = [firstSteps];
+    runData.progress = { 'first-steps': { ...inProgressOnS1, settledQuestIds: ['refused'] } };
+    renderHost();
+    expect(tutorialStoreFor(CORE_TUTORIALS_API_BASE).getState().active?.settledQuestIds).toEqual(['refused']);
   });
 
   it('does not restart a walk the user just left on the same notebook', () => {
@@ -190,7 +211,7 @@ describe('CoreTutorialHost', () => {
     );
 
     expect(tutorialStoreFor(CORE_TUTORIALS_API_BASE).getState().active).toBeNull();
-    expect(toast).toHaveBeenCalledWith('off');
+    expect(toast.info).toHaveBeenCalledWith('off', { position: 'bottom-left' });
   });
 
   it("picks up this notebook's saved walk once a walk on another notebook ends", () => {
@@ -270,8 +291,16 @@ describe('CoreTutorialHost', () => {
         stepId: shown,
       });
       expect(useTutorialPicker.getState().walkOnScreen).toBe(true);
-      if (shown === saved) expect(toast).not.toHaveBeenCalled();
-      else expect(toast).toHaveBeenCalledWith('landed earlier');
+      if (shown === saved) expect(toast.info).not.toHaveBeenCalled();
+      else expect(toast.info).toHaveBeenCalledWith('landed earlier', { position: 'top-center' });
+    });
+
+    // On a phone the card docks along the bottom edge, so a notice at the Toaster's bottom default covers its buttons.
+    it('raises the step-back notice at the top, off the buttons of a card docked along the bottom', () => {
+      reloadAt('projects-name', '/projects');
+      expect(tutorialStoreFor(CORE_TUTORIALS_API_BASE).getState().active?.stepId).toBe('projects-create');
+      const [, options] = toast.info.mock.calls.find(([message]) => message === 'landed earlier') ?? [];
+      expect(options?.position).toMatch(/^top-/);
     });
 
     it('does not pick a walk up in a fresh tab, which showed none', () => {
@@ -387,5 +416,67 @@ describe('CoreTutorialHost', () => {
       act(() => tutorialStoreFor(CORE_TUTORIALS_API_BASE).getState().end());
       expect(readTabWalk()).toBeNull();
     });
+  });
+});
+
+describe('the hold on first-run surfaces while a reloaded walk is awaited', () => {
+  const resuming = () => useTutorialPicker.getState().walkResuming;
+  const holdFor = (path: string) => {
+    useTutorialPicker.setState({ walkResuming: true });
+    enabled.current = true;
+    runData.session = null;
+    runData.path = path;
+  };
+
+  it('ends once core tutorials are known to be off', () => {
+    useTutorialPicker.setState({ walkResuming: true });
+    enabled.current = false;
+    off.current = true;
+    renderHost();
+    expect(resuming()).toBe(false);
+  });
+
+  it('stays while the settings that say whether tutorials are on still load', () => {
+    useTutorialPicker.setState({ walkResuming: true });
+    enabled.current = false;
+    off.current = false;
+    renderHost();
+    expect(resuming()).toBe(true);
+  });
+
+  it('ends when there is nothing to pick up off a notebook', () => {
+    holdFor('/projects');
+    writeTabWalk({ moduleId: 'projects', sessionId: 's1' });
+    renderHost();
+    expect(resuming()).toBe(false);
+  });
+
+  it('ends when the tutorial lists fail to load', () => {
+    holdFor('/projects');
+    runData.failed = true;
+    renderHost();
+    expect(resuming()).toBe(false);
+  });
+
+  it('ends once the walk is picked up and shown', () => {
+    useTutorialPicker.setState({ walkResuming: true });
+    enabled.current = true;
+    runData.modules = [firstSteps];
+    runData.progress = { 'first-steps': inProgressOnS1 };
+    renderHost();
+    expect(useTutorialPicker.getState().walkOnScreen).toBe(true);
+    expect(resuming()).toBe(false);
+  });
+
+  it('ends when the host unmounts', () => {
+    holdFor('/projects');
+    runData.failed = false;
+    runData.modules = [firstSteps];
+    writeTabWalk({ moduleId: 'first-steps', sessionId: 's1' });
+    runData.progress = {};
+    const { unmount } = renderHost();
+    useTutorialPicker.setState({ walkResuming: true });
+    unmount();
+    expect(resuming()).toBe(false);
   });
 });

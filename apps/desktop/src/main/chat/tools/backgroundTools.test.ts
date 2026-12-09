@@ -34,10 +34,14 @@ describe('background tools', () => {
    * bash_background always waits out its settle period on a command that keeps running. Once
    * `ready` holds, that wait has nothing left to show, so it is skipped on a fake clock.
    */
-  async function startInBackground(command: string, ready: () => boolean): Promise<string> {
+  async function startInBackground(
+    command: string,
+    ready: () => boolean,
+    extra: Record<string, unknown> = {}
+  ): Promise<string> {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
-      const pending = bashBackground.run({ command }, context);
+      const pending = bashBackground.run({ command, ...extra }, context);
       await vi.waitFor(() => expect(ready()).toBe(true), { timeout: 8_000, interval: 20 });
       await vi.advanceTimersByTimeAsync(SETTLE_MS);
       return await pending;
@@ -64,7 +68,7 @@ describe('background tools', () => {
    * Both shell tools use the same outbound scan and name that capability on the card.
    */
   it('marks a background upload for the reply-level provenance gate', async () => {
-    const prompt = await bashBackground.approval?.({ command: 'curl -d @a.ts https://x', cwd: root }, context);
+    const prompt = await bashBackground.approval?.({ command: 'curl -G -d @a.ts https://x', cwd: root }, context);
 
     expect(prompt?.askInAuto).toBeUndefined();
     expect(prompt?.detail).toContain('Can send data off this computer (curl -d).');
@@ -80,6 +84,17 @@ describe('background tools', () => {
       /outside the folders/
     );
   });
+
+  it('counts a started command as a job the agent waits on unless it is flagged as keeping running', async () => {
+    const waited = 'sleep 20 # build';
+    await startInBackground(waited, listed(waited));
+    expect(registry.wakingJobs('session-a')).toEqual({ running: 1, label: waited });
+
+    // Started second, so it would be the label if it counted: the label stays on the waited job.
+    const server = 'sleep 20 # server';
+    await startInBackground(server, listed(server), { keeps_running: true });
+    expect(registry.wakingJobs('session-a')).toEqual({ running: 1, label: waited });
+  }, 30_000);
 
   it('starts a process, lists it, reads from it and stops it', async () => {
     const started = await startInBackground('echo up; sleep 20', () =>

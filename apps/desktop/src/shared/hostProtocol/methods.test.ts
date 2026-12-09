@@ -19,6 +19,13 @@ const info = {
   account,
 };
 const queued = { id: 'q1', sessionId: 's1', text: 'hi' };
+const loopState = {
+  sessionId: 's1',
+  prompt: '/review',
+  intervalMs: 300_000,
+  phase: 'scheduled',
+  nextRunAt: 1_700_000_000_000,
+};
 const sessionStatus = { sessionId: 's1', status: 'processing' };
 const turnResult = { ok: true, queued: false, messageId: 'm1' };
 const attachment = {
@@ -130,12 +137,106 @@ const methodSamples: Record<HostMethod, { params: unknown; badParams: unknown; r
     badParams: { sessionId: 's1', patch: { model: 'm', colour: 'red' } },
     result: { summary },
   },
+  'session/clearContext': {
+    params: { sessionId: 's1' },
+    badParams: { sessionId: 's1', extra: 1 },
+    result: { ok: true, session: { id: 's1' } },
+  },
+  'session/compact': {
+    params: { sessionId: 's1', focus: 'the auth work' },
+    badParams: { sessionId: 's1', focus: 3 },
+    result: { ok: false, error: 'Still replying', localCopy: 'context' },
+  },
+  'session/setPinned': {
+    params: { sessionId: 's1', pinned: true },
+    badParams: { sessionId: 's1' },
+    result: { summary },
+  },
+  'task/action': {
+    params: { sessionId: 's1', action: { kind: 'cancel', reason: 'Stopped' } },
+    badParams: { sessionId: 's1', action: { kind: 'wipe' } },
+    result: { summary },
+  },
   'client/focus': { params: {}, badParams: { extra: 1 }, result: {} },
   'turn/continue': { params: { sessionId: 's1' }, badParams: { sessionId: 's1', extra: 1 }, result: turnResult },
   'turn/edit': {
     params: { sessionId: 's1', messageId: 'm1', text: 'again' },
     badParams: { sessionId: 's1', messageId: 'm1', text: '' },
     result: turnResult,
+  },
+  'session/turnCursor': {
+    params: { sessionId: 's1' },
+    badParams: { sessionId: 's1', extra: 1 },
+    result: { turn: { phase: 'replying', turnStart: { epoch: 'e1', seq: 4 }, startedAt: 1_760_000_000_000 } },
+  },
+  'usage/local': {
+    params: { window: 'last-30-days', force: true },
+    badParams: { window: 'last-year' },
+    result: { ok: false, error: 'Could not read local model usage.' },
+  },
+  'history/state': { params: undefined, badParams: { extra: 1 }, result: { state: { entries: 3 } } },
+  'history/setForSession': {
+    params: { sessionId: 's1', enabled: true },
+    badParams: { sessionId: 's1', enabled: 'true' },
+    result: { summary: null },
+  },
+  'history/search': {
+    params: { query: 'moon', limit: 10 },
+    badParams: { query: 'moon', limit: 101 },
+    result: {
+      results: [
+        { id: 'h1', kind: 'page', sessionId: 's1', title: 'T', url: 'https://x.test/', snippet: 's', capturedAt: 't' },
+      ],
+    },
+  },
+  'history/clear': { params: undefined, badParams: { extra: 1 }, result: { state: { entries: 0 } } },
+  'background/list': {
+    params: { sessionId: 's1' },
+    badParams: { sessionId: '' },
+    result: { processes: [{ id: 'p1', sessionId: 's1', status: 'running' }] },
+  },
+  'background/read': {
+    params: { sessionId: 's1', processId: 'p1', cursor: 4 },
+    badParams: { sessionId: 's1', processId: 'p1', cursor: -1 },
+    result: { process: { id: 'p1', sessionId: 's1', status: 'running' }, text: 'x', cursor: 5, missed: 0 },
+  },
+  'background/moveToBackground': {
+    params: { sessionId: 's1', callId: 'c1' },
+    badParams: { sessionId: 's1', callId: '' },
+    result: { ok: false, message: 'That command is no longer running.' },
+  },
+  'loop/command': {
+    params: { sessionId: 's1', command: '5m /review' },
+    badParams: { sessionId: 's1' },
+    result: { ok: true, state: loopState, notice: 'Loop started.' },
+  },
+  'loop/get': {
+    params: { sessionId: 's1' },
+    badParams: { sessionId: '' },
+    result: { state: null },
+  },
+  'skills/list': {
+    params: { scope: { sessionId: 's1' } },
+    badParams: { scope: { sessionId: 's1', draftDirectory: '/repo' } },
+    result: { state: { skills: [], projectDirectory: null, untrustedProject: null } },
+  },
+  'fs/createDirectory': {
+    params: { parent: '/home/dev', name: 'app' },
+    badParams: { parent: '/home/dev', name: 'app', recursive: true },
+    result: { path: '/home/dev/app' },
+  },
+  'skills/setProjectTrusted': {
+    params: { scope: { draftDirectory: '/repo' }, trusted: true, expectedProjectDirectory: '/repo' },
+    badParams: { scope: { draftDirectory: '/repo' }, trusted: 'yes', expectedProjectDirectory: '/repo' },
+    result: {
+      state: {
+        skills: [
+          { name: 'lint', description: 'Lint.', source: 'global', filePath: '/home/.claude/skills/lint/SKILL.md' },
+        ],
+        projectDirectory: '/repo',
+        untrustedProject: null,
+      },
+    },
   },
   'turn/regenerate': { params: { sessionId: 's1' }, badParams: { messageId: 'm1' }, result: turnResult },
   'attachment/uploadBegin': {
@@ -195,6 +296,15 @@ const notificationSamples: Record<HostNotificationName, { params: unknown; badPa
   'session/contextNotice': {
     params: { event: { type: 'context-notice', sessionId: 's1', message: 'Budget at 80%', kind: 'run-budget' } },
     badParams: { event: { type: 'context-notice-cleared', sessionId: 's1' } },
+  },
+  'background/changed': {
+    params: { sessionId: 's1', processes: [{ id: 'p1', sessionId: 's1', status: 'running' }] },
+    badParams: { sessionId: 's1', processes: 'none' },
+  },
+  'history/changed': { params: { state: { entries: 2 } }, badParams: { state: { entries: -1 } } },
+  'session/loopChanged': {
+    params: { sessionId: 's1', state: loopState },
+    badParams: { sessionId: 's1', state: { ...loopState, phase: 'sleeping' } },
   },
   'session/summaryChanged': { params: { summary }, badParams: { summary: null } },
   'session/statusChanged': { params: { event: sessionStatus }, badParams: { event: {} } },
@@ -351,6 +461,20 @@ describe('the methods added in 1.4', () => {
     expect(params.safeParse({ sessionId: 's1', patch: { promptCacheTtl: '3d' } }).success).toBe(false);
     expect(params.safeParse({ sessionId: 's1', patch: { reasoningEffort: 'extreme' } }).success).toBe(false);
     expect(params.safeParse({ sessionId: 's1', patch: { generation: { temperature: 'hot' } } }).success).toBe(false);
+  });
+
+  it('keep the worker report out of task/action and refuse unknown result shapes', () => {
+    const { params, result } = hostMethods['task/action'];
+    const report = { status: 'blocked', reason: 'Forged', evidence: ['Model text'] };
+    expect(params.safeParse({ sessionId: 's1', action: { kind: 'report', report } }).success).toBe(false);
+    expect(
+      params.safeParse({ sessionId: 's1', action: { kind: 'cancel', reason: 'Stopped' }, taskId: 't' }).success
+    ).toBe(false);
+    expect(result.safeParse({ summary, extra: 1 }).success).toBe(false);
+    expect(hostMethods['session/compact'].result.safeParse({ ok: false, error: 'x', localCopy: 'nope' }).success).toBe(
+      false
+    );
+    expect(hostMethods['session/clearContext'].result.safeParse({ ok: true, summary }).success).toBe(false);
   });
 
   it('take an empty generation set, which clears the overrides', () => {

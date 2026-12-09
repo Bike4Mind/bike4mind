@@ -10,9 +10,10 @@ import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
 import type { HostEntry, HostRunningWork } from '@shared/hostConnection';
 import { hostCommands, useHostCommandError } from '../host/hostCommands';
-import { hostActions, type HostAction } from '../host/hostPresentation';
-import { hostOperations, useHostOperation } from '../host/hostOperations';
+import { hostActions, primaryHostAction, type HostAction } from '../host/hostPresentation';
+import { hostOperations, installsStartedByApp, useHostOperation } from '../host/hostOperations';
 import { useDesktopVersion } from '../host/useDesktopVersion';
+import { SavedHostKeyReview } from './HostKeyDialog';
 import { HostSignInSheet } from './HostSignInSheet';
 
 const ACTION_LABEL: Record<HostAction, string> = {
@@ -21,20 +22,43 @@ const ACTION_LABEL: Record<HostAction, string> = {
   disconnect: 'Disconnect',
   install: 'Install',
   update: 'Update',
+  installDesktopBuild: "Install this Desktop's version",
   signIn: 'Sign in',
   signInApp: 'Sign in',
+  reviewHostKey: 'Review host key',
+  uninstall: 'Uninstall...',
   remove: 'Remove',
 };
 
-/** Actions that stop something are never the highlighted one. */
-const QUIET: ReadonlySet<HostAction> = new Set(['disconnect', 'remove']);
+type ReplaceAction = 'update' | 'installDesktopBuild';
 
-function describeWork(work: HostRunningWork): string {
-  if (work.kind === 'unknown') {
-    return 'This host runs an older version, so what it is doing cannot be listed. Updating may interrupt work in progress.';
-  }
+const REPLACE_WORDS: Record<ReplaceAction, { title: string; confirm: string; unlisted: string; stops: string }> = {
+  update: {
+    title: 'Update',
+    confirm: 'Update and interrupt',
+    unlisted:
+      'This host runs an older version, so what it is doing cannot be listed. Updating may interrupt work in progress.',
+    stops: 'Updating stops them.',
+  },
+  installDesktopBuild: {
+    title: "Install this Desktop's version on",
+    confirm: 'Install and interrupt',
+    unlisted: 'What this host is doing cannot be listed. Installing may interrupt work in progress.',
+    stops: 'Installing stops them.',
+  },
+};
+
+const UNINSTALL_WORDS = {
+  unlisted:
+    'This host runs an older version, so what it is doing cannot be listed. Uninstalling may interrupt work in progress.',
+  stops: 'Uninstalling stops them.',
+};
+
+function describeWork(work: HostRunningWork, action: ReplaceAction | 'uninstall'): string {
+  const words = action === 'uninstall' ? UNINSTALL_WORDS : REPLACE_WORDS[action];
+  if (work.kind === 'unknown') return words.unlisted;
   const count = work.sessions.length;
-  return `${count} ${count === 1 ? 'session is' : 'sessions are'} running on it. Updating stops them.`;
+  return `${count} ${count === 1 ? 'session is' : 'sessions are'} running on it. ${words.stops}`;
 }
 
 /** The one place Desktop asks before writing to a machine: what is written, and where. */
@@ -53,8 +77,9 @@ function InstallConsentDialog({
         <DialogTitle>Install the Bike4Mind host on {label}?</DialogTitle>
         <DialogContent>
           <Typography level="body-sm">
-            Desktop copies the host program to <code>~/.b4m/host</code> on {label} over your SSH connection. Nothing
-            else on that machine is changed, and Node.js is not installed for you.
+            Desktop copies the host program, and the Node runtime it runs on, to <code>~/.b4m/host</code> on {label}{' '}
+            over your SSH connection. Nothing outside that folder is changed, and the machine needs no Node.js of its
+            own.
           </Typography>
           <Typography level="body-sm" sx={{ mt: 1 }}>
             You are asked once. Later updates that interrupt nothing run without asking.
@@ -76,26 +101,30 @@ function InstallConsentDialog({
 function UpdateConfirmDialog({
   label,
   work,
+  action,
   onConfirm,
   onCancel,
 }: {
   label: string;
   work: HostRunningWork;
+  action: ReplaceAction;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
   return (
     <Modal open onClose={onCancel} data-testid="host-update-confirm">
       <ModalDialog size="md" sx={{ width: 440, maxWidth: 'calc(100vw - 32px)' }} color="warning" variant="outlined">
-        <DialogTitle>Update {label} while it is working?</DialogTitle>
+        <DialogTitle>
+          {REPLACE_WORDS[action].title} {label} while it is working?
+        </DialogTitle>
         <DialogContent>
           <Typography level="body-sm" data-testid="host-update-confirm-work">
-            {describeWork(work)}
+            {describeWork(work, action)}
           </Typography>
         </DialogContent>
         <DialogActions>
           <Button color="warning" onClick={onConfirm} data-testid="host-update-confirm-btn">
-            Update and interrupt
+            {REPLACE_WORDS[action].confirm}
           </Button>
           <Button variant="plain" color="neutral" onClick={onCancel} data-testid="host-update-cancel-btn">
             Not now
@@ -121,7 +150,8 @@ function RemoveConfirmDialog({
         <DialogTitle>Remove {label}?</DialogTitle>
         <DialogContent>
           <Typography level="body-sm">
-            Its projects leave the sidebar. Nothing on that machine is changed; add it again any time.
+            Its projects leave the sidebar, and any host key you trusted for it in Desktop is forgotten, so adding it
+            again asks you to check the key again. Nothing on that machine is changed.
           </Typography>
         </DialogContent>
         <DialogActions>
@@ -137,14 +167,74 @@ function RemoveConfirmDialog({
   );
 }
 
+/** Asks before an uninstall, and again with the work it would stop when the daemon has some running. */
+function UninstallConfirmDialog({
+  label,
+  work,
+  busy,
+  blocked,
+  onConfirm,
+  onCancel,
+}: {
+  label: string;
+  work: HostRunningWork | null;
+  /** This dialog's own uninstall is running. */
+  busy: boolean;
+  /** Another operation on the host is running, so a confirm would do nothing. */
+  blocked: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    // Main cannot stop an uninstall once it has started, so the dialog stays until it ends.
+    <Modal open onClose={busy ? undefined : onCancel} data-testid="host-uninstall-confirm">
+      <ModalDialog size="md" sx={{ width: 440, maxWidth: 'calc(100vw - 32px)' }} color="danger" variant="outlined">
+        <DialogTitle>Uninstall from {label}?</DialogTitle>
+        <DialogContent>
+          <Typography level="body-sm">
+            Desktop stops the host program on {label} and deletes <code>~/.b4m/host</code> there, including the
+            host&apos;s sign-in. Then {label} is removed from Desktop.
+          </Typography>
+          {work && (
+            <Typography level="body-sm" sx={{ mt: 1 }} data-testid="host-uninstall-confirm-work">
+              {describeWork(work, 'uninstall')}
+            </Typography>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button
+            color="danger"
+            loading={busy}
+            disabled={blocked}
+            onClick={onConfirm}
+            data-testid="host-uninstall-confirm-btn"
+          >
+            {work ? 'Uninstall and interrupt' : 'Uninstall'}
+          </Button>
+          <Button
+            variant="plain"
+            color="neutral"
+            disabled={busy}
+            onClick={onCancel}
+            data-testid="host-uninstall-cancel-btn"
+          >
+            Cancel
+          </Button>
+        </DialogActions>
+      </ModalDialog>
+    </Modal>
+  );
+}
+
 const unreachable = (action: never): never => {
   throw new Error(`Unhandled host action ${String(action)}`);
 };
 
-type Dialog = 'consent' | 'signIn' | 'remove' | 'update' | null;
+type Dialog = 'consent' | 'signIn' | 'remove' | ReplaceAction | 'uninstall' | 'hostKey' | null;
 
 export type HostActionsController = {
   actions: readonly HostAction[];
+  primary: HostAction | null;
   busy: boolean;
   error: string | null;
   run: (action: HostAction) => void;
@@ -163,17 +253,27 @@ export function useHostActions(entry: HostEntry, allowed?: readonly HostAction[]
   const [dialog, setDialog] = useState<Dialog>(null);
   const error = useHostCommandError(entry.hostId);
   // Consent is main's record, so a second install on this host does not ask and another host does.
-  const consented = entry.installConsent === true;
+  // A host main installs on its own needs none; an update still asks before interrupting work.
+  const consented = entry.installConsent === true || installsStartedByApp(entry);
 
   const install = useCallback(() => {
     setDialog(null);
     void hostOperations.install(entry.hostId);
   }, [entry.hostId]);
 
-  const update = useCallback(
+  // Both run main's update path, so a different build is replaced under the same work check as an update.
+  const replace = useCallback(
+    async (action: ReplaceAction, force: boolean) => {
+      setDialog(action);
+      await hostOperations.update(entry.hostId, force, action === 'update' ? 'update' : 'install');
+      if (hostOperations.get(entry.hostId).status !== 'needsConfirmation') setDialog(null);
+    },
+    [entry.hostId]
+  );
+
+  const uninstall = useCallback(
     async (force: boolean) => {
-      setDialog('update');
-      await hostOperations.update(entry.hostId, force);
+      await hostOperations.uninstall(entry.hostId, force);
       if (hostOperations.get(entry.hostId).status !== 'needsConfirmation') setDialog(null);
     },
     [entry.hostId]
@@ -191,11 +291,16 @@ export function useHostActions(entry: HostEntry, allowed?: readonly HostAction[]
       case 'install':
         return consented ? install() : setDialog('consent');
       case 'update':
-        return void update(false);
+      case 'installDesktopBuild':
+        return void replace(action, false);
       case 'signIn':
         return setDialog('signIn');
       case 'signInApp':
         return void hostCommands.signInApp(hostId);
+      case 'reviewHostKey':
+        return setDialog('hostKey');
+      case 'uninstall':
+        return setDialog('uninstall');
       case 'remove':
         return setDialog('remove');
       default:
@@ -204,6 +309,8 @@ export function useHostActions(entry: HostEntry, allowed?: readonly HostAction[]
   };
 
   const actions = hostActions(entry, desktopVersion).filter(action => !allowed || allowed.includes(action));
+  // Only this dialog's own refusal: an update parked from another surface must not be forced here.
+  const uninstallPending = operation.status === 'needsConfirmation' && operation.kind === 'uninstall';
   const dialogs = (
     <>
       {dialog === 'consent' && (
@@ -219,21 +326,45 @@ export function useHostActions(entry: HostEntry, allowed?: readonly HostAction[]
           onCancel={() => setDialog(null)}
         />
       )}
-      {dialog === 'signIn' && <HostSignInSheet entry={entry} onClose={() => setDialog(null)} />}
-      {dialog === 'update' && operation.status === 'needsConfirmation' && (
-        <UpdateConfirmDialog
+      {dialog === 'uninstall' && (
+        <UninstallConfirmDialog
           label={entry.label}
-          work={operation.work}
-          onConfirm={() => void update(true)}
+          work={uninstallPending ? operation.work : null}
+          busy={operation.status === 'running' && operation.kind === 'uninstall'}
+          blocked={operation.status === 'running' && operation.kind !== 'uninstall'}
+          onConfirm={() => void uninstall(uninstallPending)}
           onCancel={() => {
-            hostOperations.dismiss(entry.hostId);
+            if (uninstallPending) hostOperations.dismiss(entry.hostId);
             setDialog(null);
           }}
         />
       )}
+      {dialog === 'signIn' && <HostSignInSheet entry={entry} onClose={() => setDialog(null)} />}
+      {dialog === 'hostKey' && <SavedHostKeyReview hostId={entry.hostId} onClose={() => setDialog(null)} />}
+      {(dialog === 'update' || dialog === 'installDesktopBuild') &&
+        operation.status === 'needsConfirmation' &&
+        operation.kind !== 'uninstall' && (
+          <UpdateConfirmDialog
+            label={entry.label}
+            work={operation.work}
+            action={dialog}
+            onConfirm={() => void replace(dialog, true)}
+            onCancel={() => {
+              hostOperations.dismiss(entry.hostId);
+              setDialog(null);
+            }}
+          />
+        )}
     </>
   );
-  return { actions, busy: operation.status === 'running', error, run, dialogs };
+  return {
+    actions,
+    primary: primaryHostAction(entry.state, actions),
+    busy: operation.status === 'running',
+    error,
+    run,
+    dialogs,
+  };
 }
 
 export function HostActionButtons({
@@ -245,24 +376,27 @@ export function HostActionButtons({
   size?: 'sm' | 'md';
   testIdPrefix?: string;
 }) {
-  const { actions, busy, error, run } = controller;
+  const { actions, primary, busy, error, run } = controller;
   return (
     <>
-      <Stack direction="row" spacing={0.75} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center' }}>
-        {actions.map((action, index) => (
-          <Button
-            key={action}
-            size={size}
-            variant={index === 0 && !QUIET.has(action) ? 'solid' : 'outlined'}
-            color={action === 'remove' ? 'danger' : 'primary'}
-            disabled={busy}
-            onClick={() => run(action)}
-            data-testid={`${testIdPrefix}-${action}-btn`}
-          >
-            {ACTION_LABEL[action]}
-          </Button>
-        ))}
-      </Stack>
+      {/* The running install or update shows its own progress beside these, so none of them is offered meanwhile. */}
+      {!busy && (
+        <Stack direction="row" spacing={0.75} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center' }}>
+          {actions.map(action => (
+            <Button
+              key={action}
+              size={size}
+              variant={action === primary ? 'solid' : 'outlined'}
+              color={action === 'remove' || action === 'uninstall' ? 'danger' : 'primary'}
+              onClick={() => run(action)}
+              data-primary={action === primary || undefined}
+              data-testid={`${testIdPrefix}-${action}-btn`}
+            >
+              {ACTION_LABEL[action]}
+            </Button>
+          ))}
+        </Stack>
+      )}
       {error && (
         <Alert color="danger" size="sm" sx={{ mt: 0.75 }} data-testid={`${testIdPrefix}-error`}>
           {error}

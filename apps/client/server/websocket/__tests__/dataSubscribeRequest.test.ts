@@ -81,6 +81,15 @@ vi.mock('@bike4mind/database', () => ({
   User: { findById: vi.fn(), collection: { collectionName: 'users' } },
   adminRoleRepository: { findByIds: (...args: unknown[]) => mockFindRoles(...args) },
 }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  Organization: { collection: { collectionName: 'organizations' }, findById: vi.fn() },
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
+  User: { findById: vi.fn(), collection: { collectionName: 'users' } },
+}));
+vi.mock('@bike4mind/database/models/infra/admin/AdminRoleModel', () => ({
+  adminRoleRepository: { findByIds: (...args: unknown[]) => mockFindRoles(...args) },
+}));
 
 const mockSessionFind = vi.fn();
 vi.mock('@bike4mind/database/auth', () => ({
@@ -120,7 +129,7 @@ vi.mock('@bike4mind/server-utils/auth/ability', () => ({
 }));
 
 const mockFindByKeyName = vi.fn();
-vi.mock('@bike4mind/database/infra', () => ({
+vi.mock('@bike4mind/database/models/infra/security/SecretRotationModel', () => ({
   secretRotationRepository: { findByKeyNameWithSecret: (...args: unknown[]) => mockFindByKeyName(...args) },
 }));
 
@@ -225,6 +234,24 @@ describe('catalog signal initial delivery ordering', () => {
     mockRemoveConnectionSubscribers.mockResolvedValue(undefined);
     mockCloseConnection.mockResolvedValue(undefined);
   });
+
+  it.each([false, true])(
+    'does not expose an internal activity report collection through registration (admin=%s)',
+    async isAdmin => {
+      vi.mocked(User.findById).mockResolvedValue({
+        _id: 'caller-1',
+        id: 'caller-1',
+        isAdmin,
+        tokenVersion: undefined,
+      } as never);
+      await expect(
+        invoke({ collectionName: 'activityinsightsreports', query: {}, initialDataAfterSubscribe: false })
+      ).rejects.toThrow('Invalid collectionName: activityinsightsreports');
+      expect(mockFindModelByCollectionName).not.toHaveBeenCalled();
+      expect(mockUpsertSubscriber).not.toHaveBeenCalled();
+      expect(find).not.toHaveBeenCalled();
+    }
+  );
 
   it.each([false, true])('preserves generic order and opts signal delivery in explicitly (flag=%s)', async flag => {
     await invoke({ initialDataAfterSubscribe: flag });

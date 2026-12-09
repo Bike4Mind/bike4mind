@@ -40,6 +40,24 @@ export const FUNCTION_CONTRACT_LIMITS = {
   maxTests: 20,
 } as const;
 
+/**
+ * Tool calls through `b4m_tools.call_tool`: declared servers and tools in a contract, then per function call the
+ * calls, one call's time (ms), its arguments as JSON, and its answer as JSON.
+ */
+export const FUNCTION_MCP_LIMITS = {
+  maxServers: 4,
+  maxToolsPerServer: 16,
+  callsPerCall: 8,
+  callTimeoutMs: 10_000,
+  argumentsBytes: 64 * 1024,
+  answerBytes: 256 * 1024,
+} as const;
+
+/** A connection's `urlHost`: lowercase DNS labels, at least two, no scheme, port, or path. */
+export const FUNCTION_MCP_SERVER_PATTERN =
+  /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
+export const FUNCTION_MCP_TOOL_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/;
+
 interface FunctionFieldBase {
   description?: string;
 }
@@ -92,6 +110,12 @@ export interface FunctionTestCase {
   tolerance?: FunctionTestTolerance;
 }
 
+/** An MCP server, by the host of the caller's connection, and the tools a function may call on it. */
+export interface FunctionMcpServer {
+  server: string;
+  tools: string[];
+}
+
 export interface FunctionContract {
   name: string;
   description: string;
@@ -99,6 +123,8 @@ export interface FunctionContract {
   outputs: FunctionObjectField;
   /** Present only when FUNCTION declares it. Outside the projections and the review hash. */
   tests?: FunctionTestCase[];
+  /** Present only when FUNCTION declares it. Inside the review hash, outside the projections. */
+  mcp?: FunctionMcpServer[];
 }
 
 export interface FunctionContractProblem {
@@ -121,8 +147,9 @@ const ALLOWED_KEYS: Record<(typeof FIELD_TYPES)[number], readonly string[]> = {
   object: ['properties', 'required', 'additionalProperties'],
 };
 const COMMON_KEYS = ['type', 'description'];
-const CONTRACT_KEYS = ['name', 'description', 'inputs', 'outputs', 'tests'];
+const CONTRACT_KEYS = ['name', 'description', 'inputs', 'outputs', 'tests', 'mcp'];
 const TEST_CASE_KEYS = ['name', 'input', 'expected', 'tolerance'];
+const MCP_SERVER_KEYS = ['server', 'tools'];
 const TOLERANCE_KEYS = ['abs', 'rel'] as const;
 
 /** Every keyword a contract field may use, across all field types. */
@@ -420,6 +447,41 @@ function checkField(raw: unknown, path: string, depth: number, problems: Functio
   }
 }
 
+/** Nesting cap for the raw contract value; fixed here so the verdict does not depend on the host's stack size. */
+export const MAX_CONTRACT_DEPTH = 64;
+
+const TOO_DEEP_MESSAGE = 'FUNCTION is nested too deeply to read';
+
+/**
+ * Iterative so a hostile value cannot overflow the stack. A cycle is skipped and left to JSON.stringify to refuse.
+ * A node shared by several paths is re-walked only when reached deeper than before, so work is bounded by nodes x limit.
+ */
+function exceedsContractDepth(root: unknown, limit: number): boolean {
+  const ancestors = new Set<object>();
+  const deepest = new Map<object, number>();
+  const stack: { node: object; children: unknown[]; next: number }[] = [];
+  const enter = (value: unknown): boolean => {
+    if (typeof value !== 'object' || value === null || ancestors.has(value)) return false;
+    const depth = stack.length + 1;
+    if ((deepest.get(value) ?? 0) >= depth) return false;
+    deepest.set(value, depth);
+    ancestors.add(value);
+    stack.push({ node: value, children: Object.values(value), next: 0 });
+    return depth > limit;
+  };
+  if (enter(root)) return true;
+  while (stack.length > 0) {
+    const top = stack[stack.length - 1];
+    if (top.next >= top.children.length) {
+      ancestors.delete(top.node);
+      stack.pop();
+    } else if (enter(top.children[top.next++])) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Validate a contract read from guest code, collecting up to `maxProblems` problems; a contract is returned only
  * when there are none. A keyword outside the subset, such as `$ref` or `pattern`, is refused by name.
@@ -428,13 +490,15 @@ export function parseFunctionContract(raw: unknown): FunctionContractParse {
   if (!isPlainObject(raw)) {
     return { ok: false, problems: [{ path: '', message: 'FUNCTION must be a dict' }] };
   }
+  if (exceedsContractDepth(raw, MAX_CONTRACT_DEPTH)) {
+    return { ok: false, problems: [{ path: '', message: TOO_DEEP_MESSAGE }] };
+  }
   let size: number;
   try {
     size = functionJsonBytes(JSON.stringify(raw));
   } catch (error) {
     // Deep nesting overflows the stack in JSON.stringify; a cycle or a BigInt is a TypeError.
-    const message =
-      error instanceof RangeError ? 'FUNCTION is nested too deeply to read' : 'FUNCTION is not valid JSON';
+    const message = error instanceof RangeError ? TOO_DEEP_MESSAGE : 'FUNCTION is not valid JSON';
     return { ok: false, problems: [{ path: '', message }] };
   }
   if (size > FUNCTION_CONTRACT_LIMITS.maxContractBytes) {
@@ -486,6 +550,8 @@ export function parseFunctionContract(raw: unknown): FunctionContractParse {
   }
   const tests = own(raw, 'tests');
   if (tests !== undefined) checkTests(tests, sides.inputs, sides.outputs, problems);
+  const mcp = own(raw, 'mcp');
+  if (mcp !== undefined) checkMcp(mcp, problems);
 
   if (problems.length > 0 || !sides.inputs || !sides.outputs) {
     return { ok: false, problems: capFunctionProblems(problems) };
@@ -498,8 +564,51 @@ export function parseFunctionContract(raw: unknown): FunctionContractParse {
       inputs: sides.inputs,
       outputs: sides.outputs,
       ...(tests === undefined ? {} : { tests: tests as FunctionTestCase[] }),
+      ...(mcp === undefined ? {} : { mcp: mcp as FunctionMcpServer[] }),
     },
   };
+}
+
+function checkMcp(raw: unknown, problems: FunctionContractProblem[]): void {
+  const { maxServers, maxToolsPerServer } = FUNCTION_MCP_LIMITS;
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > maxServers) {
+    return report(problems, 'mcp', `must be a list of 1 to ${maxServers} servers, each with server and tools`);
+  }
+  const servers = new Set<string>();
+  for (let index = 0; index < raw.length && !isFull(problems); index++) {
+    const entry: unknown = raw[index];
+    const path = join('mcp', index);
+    if (!isPlainObject(entry)) {
+      report(problems, path, 'must be an object with server and tools');
+      continue;
+    }
+    refuseUnknownKeys(entry, MCP_SERVER_KEYS, path, problems);
+    const server = own(entry, 'server');
+    if (typeof server !== 'string' || !FUNCTION_MCP_SERVER_PATTERN.test(server)) {
+      report(problems, join(path, 'server'), 'must be a lowercase host name such as mcp.example.org');
+    } else if (servers.has(server)) {
+      report(problems, join(path, 'server'), 'repeats a server; list each server once');
+    } else {
+      servers.add(server);
+    }
+    const tools = own(entry, 'tools');
+    if (!Array.isArray(tools) || tools.length === 0 || tools.length > maxToolsPerServer) {
+      report(problems, join(path, 'tools'), `must list 1 to ${maxToolsPerServer} tool names`);
+      continue;
+    }
+    const names = new Set<string>();
+    for (let toolIndex = 0; toolIndex < tools.length; toolIndex++) {
+      const tool: unknown = tools[toolIndex];
+      const toolPath = join(join(path, 'tools'), toolIndex);
+      if (typeof tool !== 'string' || !FUNCTION_MCP_TOOL_PATTERN.test(tool)) {
+        report(problems, toolPath, 'must be a tool name of letters, digits, underscores, dots, and hyphens');
+      } else if (names.has(tool)) {
+        report(problems, toolPath, 'repeats a tool; list each tool once');
+      } else {
+        names.add(tool);
+      }
+    }
+  }
 }
 
 /** Inputs are checked as a whole call; `expected` may name any of the outputs, each checked against its field. */
@@ -715,7 +824,9 @@ export type FunctionContractChangeKind =
   | 'no_longer_required'
   | 'bounds_narrowed'
   | 'bounds_widened'
-  | 'default_changed';
+  | 'default_changed'
+  | 'mcp_tool_added'
+  | 'mcp_tool_removed';
 
 export interface FunctionContractChange {
   /** Readable path such as `inputs.load.unit`; list items read `points[]`. */
@@ -1009,7 +1120,33 @@ export function diffFunctionContracts(rawPrevious: unknown, rawNext: unknown): F
   for (const side of ['inputs', 'outputs'] as const) {
     diffField({ side, diff }, previous[side], next[side], '');
   }
+  diffMcpTools(previous.mcp, next.mcp, diff);
   return diff;
+}
+
+const mcpToolPairs = (mcp: FunctionMcpServer[] | undefined): Set<string> =>
+  new Set((mcp ?? []).flatMap(({ server, tools }) => tools.map(tool => `${server}/${tool}`)));
+
+/**
+ * Each `server/tool` pair added or removed. Callers' code cannot break on these, so they are compatible; the review
+ * hash still covers them, so a recipient reviews again and reads them in the changes list.
+ */
+function diffMcpTools(
+  previous: FunctionMcpServer[] | undefined,
+  next: FunctionMcpServer[] | undefined,
+  diff: FunctionContractDiff
+): void {
+  const [before, after] = [mcpToolPairs(previous), mcpToolPairs(next)];
+  for (const pair of [...before].sort()) {
+    if (!after.has(pair)) {
+      diff.compatible.push({ path: `mcp.${pair}`, side: null, field: '', kind: 'mcp_tool_removed', before: pair });
+    }
+  }
+  for (const pair of [...after].sort()) {
+    if (!before.has(pair)) {
+      diff.compatible.push({ path: `mcp.${pair}`, side: null, field: '', kind: 'mcp_tool_added', after: pair });
+    }
+  }
 }
 
 function changeWords(change: FunctionContractChange): string {
@@ -1050,6 +1187,10 @@ function changeWords(change: FunctionContractChange): string {
       if (before === undefined) return `now defaults to ${after}`;
       if (after === undefined) return 'no longer has a default';
       return `changed its default from ${before} to ${after}`;
+    case 'mcp_tool_added':
+      return `may now call the MCP tool ${after}`;
+    case 'mcp_tool_removed':
+      return `no longer calls the MCP tool ${before}`;
   }
 }
 

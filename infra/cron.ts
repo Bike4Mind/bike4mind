@@ -20,7 +20,8 @@ import {
   generationCallbackQueue,
   generationJobQueue,
   riskEvidenceQueue,
-  secopsTriageQueue,
+  contributedQueues,
+  overwatchAnalyticsEmitDLQ,
 } from './queues';
 import { lambdaVpc } from './vpc';
 import { callableFunctionDataForEraser } from './callableFunctionData';
@@ -40,12 +41,17 @@ import { signupGrantHeldReleaseDeadLetter } from './signupGrantHeldReleaseDeadLe
 import { revenueSnapshotDeadLetter } from './revenueSnapshotDeadLetter';
 import { subscriptionReconciliationDeadLetter } from './subscriptionReconciliationDeadLetter';
 import { accountDeletionSweepDeadLetter } from './accountDeletionSweepDeadLetter';
+import { detectionClearCaseDigestDeadLetter } from './detectionClearCaseDigestDeadLetter';
 import './businessMetricAlerts';
 import './sideAppHealthAlerts';
+import './statusPage';
+import './statusBreakGlassOperators';
 import './imageModerationReviewSweep';
 import './adminMorningBrief';
 import './organizationRetention';
+import './dataRetentionEnforcement';
 import { secrets } from './secrets';
+import { integrationHealthCheckDeadLetter } from './integrationHealthCheckDeadLetter';
 import { dlqTriageSweepDeadLetter } from './dlqTriageSweepDeadLetter';
 import { dlqTriageEvidencePermissions, dlqTriagePermissions, dlqTriageRoleNames } from './dlqTriagePermissions';
 import { cloudSecurityScanDeadLetter } from './cloudScanDeadLetter';
@@ -125,7 +131,15 @@ const dailyUserActivityReport = runsScheduledJobs
       // Expressions are in UTC+0. We want to run it every day at 00:00 CST.
       schedule: 'cron(0 5 * * ? *)',
       job: userActivityReportFunction.arn,
-      event: { reportType: 'daily' },
+      transform: {
+        target: args => {
+          args.input = undefined;
+          args.inputTransformer = {
+            inputPaths: { eventId: '$.id', scheduledAt: '$.time' },
+            inputTemplate: '{"reportType":"daily","eventId":<eventId>,"scheduledAt":<scheduledAt>}',
+          };
+        },
+      },
       enabled: $app.stage === 'production',
     })
   : undefined;
@@ -135,7 +149,15 @@ const weeklyUserActivityReport = runsScheduledJobs
   ? new sst.aws.Cron('weeklyUserActivityReport', {
       schedule: 'cron(0 5 ? * MON *)',
       job: userActivityReportFunction.arn,
-      event: { reportType: 'weekly' },
+      transform: {
+        target: args => {
+          args.input = undefined;
+          args.inputTransformer = {
+            inputPaths: { eventId: '$.id', scheduledAt: '$.time' },
+            inputTemplate: '{"reportType":"weekly","eventId":<eventId>,"scheduledAt":<scheduledAt>}',
+          };
+        },
+      },
       enabled: $app.stage === 'production',
     })
   : undefined;
@@ -270,6 +292,7 @@ const accountDeletionSweep =
             historyImportBucket,
             publishedArtifactsBucket,
             routerDistributionId,
+            overwatchAnalyticsEmitDLQ,
           ],
           environment: {
             ...DEFAULT_LAMBDA_ENVIRONMENT,
@@ -657,6 +680,44 @@ const adminAuditAlertsCron = runsScheduledJobs
     })
   : undefined;
 
+// Detection Clear-Case Digest - posts ungraded detections whose case brief concludes likely abuse to the
+// security Slack webhook (AdminSettings SlackSecurityAlertsWebhookUrl; unset = off) once a day. A failed
+// post or a degraded brief build throws into the DLQ; the next run does not re-cover that day, so its
+// cases are reviewed on the Detections page. APP_URL builds the Detections links.
+const detectionClearCaseDigest =
+  runsScheduledJobs && detectionClearCaseDigestDeadLetter
+    ? new sst.aws.Cron('detectionClearCaseDigest', {
+        schedule: 'cron(0 15 * * ? *)',
+        function: {
+          vpc: lambdaVpc,
+          handler: 'apps/workers/src/cron/detectionClearCaseDigest.handler',
+          runtime: 'nodejs24.x',
+          timeout: '2 minutes',
+          retries: 0,
+          link: [...allSecrets],
+          environment: {
+            ...DEFAULT_LAMBDA_ENVIRONMENT,
+            APP_URL: $dev ? 'http://localhost:3000' : appUrlForLambdaEnv(),
+          },
+          permissions: [detectionClearCaseDigestDeadLetter.sendPermission],
+          transform: detectionClearCaseDigestDeadLetter.functionTarget,
+          logging: {
+            retention: '1 month',
+          },
+        },
+        transform: {
+          target: {
+            ...detectionClearCaseDigestDeadLetter.ruleTarget.target,
+            input: undefined,
+          },
+        },
+      })
+    : undefined;
+
+if (detectionClearCaseDigest && detectionClearCaseDigestDeadLetter) {
+  detectionClearCaseDigestDeadLetter.allowRules([$util.output(detectionClearCaseDigest)]);
+}
+
 // OAuth Abuse Auto-Block - blocks IPs whose failed OAuth sign-ins reach the admin-set threshold, with
 // escalating durations. The admin evaluate endpoint runs the same code on demand.
 // Self-host twin: apps/workers/src/selfhost/oauthAbuseAutoBlock.ts; keep the schedules in step.
@@ -757,27 +818,37 @@ const referralRewardReleaseCron = runsScheduledJobs
 
 // Integration Health Check - runs every 5 minutes to probe external APIs
 // Probes: Slack, GitHub, Jira, Confluence
-const integrationHealthCheckCron = runsScheduledJobs
-  ? new sst.aws.Cron('integrationHealthCheck', {
-      schedule: 'rate(5 minutes)',
-      function: {
-        vpc: lambdaVpc,
-        handler: 'apps/workers/src/cron/integrationHealthCheck.handler',
-        runtime: 'nodejs24.x',
-        timeout: '2 minutes',
-        link: [...allSecrets],
-        environment: {
-          ...DEFAULT_LAMBDA_ENVIRONMENT,
-        },
-        permissions: [
-          {
-            actions: ['cloudwatch:PutMetricData'],
-            resources: ['*'],
+const integrationHealthCheckCron =
+  runsScheduledJobs && integrationHealthCheckDeadLetter
+    ? new sst.aws.Cron('integrationHealthCheck', {
+        schedule: 'rate(5 minutes)',
+        function: {
+          vpc: lambdaVpc,
+          handler: 'apps/workers/src/cron/integrationHealthCheck.handler',
+          runtime: 'nodejs24.x',
+          timeout: '2 minutes',
+          link: [...allSecrets],
+          environment: {
+            ...DEFAULT_LAMBDA_ENVIRONMENT,
           },
-        ],
-      },
-    })
-  : undefined;
+          permissions: [
+            integrationHealthCheckDeadLetter.sendPermission,
+            {
+              actions: ['cloudwatch:PutMetricData'],
+              resources: ['*'],
+            },
+          ],
+          transform: integrationHealthCheckDeadLetter.functionTarget,
+        },
+        transform: { target: { ...integrationHealthCheckDeadLetter.ruleTarget.target, input: undefined } },
+      })
+    : undefined;
+if (integrationHealthCheckCron && integrationHealthCheckDeadLetter) {
+  integrationHealthCheckDeadLetter.allowRules([$util.output(integrationHealthCheckCron)]);
+}
+
+// Present only when a package contributes the pair; the worker skips the publish without it.
+const scanFindingsQueue = contributedQueues['secopsTriageQueue']?.queue;
 
 // Manual invokes also need this worker in stages without scheduled jobs.
 const cloudSecurityScanFunction = new sst.aws.Function('cloudSecurityScanFunction', {
@@ -785,7 +856,7 @@ const cloudSecurityScanFunction = new sst.aws.Function('cloudSecurityScanFunctio
   handler: 'apps/workers/src/security/cloudScan.handler',
   runtime: 'nodejs24.x',
   timeout: '5 minutes',
-  link: [...allSecrets, secopsTriageQueue],
+  link: [...allSecrets, ...(scanFindingsQueue ? [scanFindingsQueue] : [])],
   environment: {
     ...DEFAULT_LAMBDA_ENVIRONMENT,
   },
@@ -875,8 +946,9 @@ const deepAgentWakeCron = runsScheduledJobs
   : undefined;
 
 // Data Lake Research Schedule - fires research configs whose cadence is due, skipping any lake whose
-// pending-proposal queue is at the config's review limit. 15 minutes is plenty for a daily-at-most
-// cadence; self-host drives the same tick from apps/workers/src/selfhost/main.ts.
+// pending-proposal queue is at the config's review limit. Runs every 15 minutes; cadences go down to
+// hourly, and a config blocked by a run in flight retries on the next tick. Self-host drives the
+// same tick from apps/workers/src/selfhost/main.ts.
 const dataLakeResearchScheduleCron = runsScheduledJobs
   ? new sst.aws.Cron('dataLakeResearchScheduleCron', {
       schedule: 'rate(15 minutes)',
@@ -1112,6 +1184,27 @@ const dataLakeBatchReconcileCron = runsScheduledJobs
             resources: ['*'],
           },
         ],
+      },
+    })
+  : undefined;
+
+// MCP key expiry reminder - daily at 14:00 UTC; emails owners of MCP keys expiring within 7 days, once per key.
+const apiKeyExpiryReminder = runsScheduledJobs
+  ? new sst.aws.Cron('apiKeyExpiryReminder', {
+      schedule: 'cron(0 14 * * ? *)',
+      function: {
+        vpc: lambdaVpc,
+        handler: 'apps/workers/src/cron/apiKeyExpiryReminder.handler',
+        runtime: 'nodejs24.x',
+        timeout: '5 minutes',
+        // eventBus: the reminder is queued as an email.send event.
+        link: [...allSecrets, eventBus],
+        environment: {
+          ...mailBodyEnvironment(appFilesBucket),
+          ...DEFAULT_LAMBDA_ENVIRONMENT,
+          APP_URL: $dev ? 'http://localhost:3000' : appUrlForLambdaEnv(),
+        },
+        permissions: [mailBodyPutPermission(appFilesBucket)],
       },
     })
   : undefined;
@@ -1550,6 +1643,30 @@ const lakeConnectorOrphanReapCron = runsScheduledJobs
   : undefined;
 
 /**
+ * Data-Lake Placeholder Sweep
+ * Archives connector placeholder lakes (draft, placeholder name, no files, no binding or claim) that a
+ * connect started and nobody finished, once they have sat untouched for a week.
+ *
+ * Schedule: daily (a bounded batch; see MAX_ARCHIVES_PER_RUN in the handler)
+ * Enabled: production + dev
+ */
+const lakePlaceholderSweepCron = runsScheduledJobs
+  ? new sst.aws.Cron('lakePlaceholderSweep', {
+      schedule: 'rate(1 day)',
+      function: {
+        vpc: lambdaVpc,
+        handler: 'apps/workers/src/cron/lakePlaceholderSweep.handler',
+        runtime: 'nodejs24.x',
+        timeout: '5 minutes',
+        link: [...allSecrets],
+        environment: {
+          ...DEFAULT_LAMBDA_ENVIRONMENT,
+        },
+      },
+    })
+  : undefined;
+
+/**
  * system-help data-lake re-sync
  * Mirrors the public help corpus into the `system-help` lake - the corpus behind in-chat
  * `search_knowledge_base`. Previously this only ever ran when someone remembered to invoke
@@ -1715,6 +1832,7 @@ export {
   secretRotationNotifierCron,
   scheduleTaskCron,
   apiKeyBaselineCalculation,
+  apiKeyExpiryReminder,
   usagePatternSignals,
   abuseAssessmentSweep,
   agentProactiveMessageCron,
@@ -1758,6 +1876,7 @@ export {
   driveLakeResyncPollCron,
   githubLakeReconcileCron,
   lakeConnectorOrphanReapCron,
+  lakePlaceholderSweepCron,
   helpDatalakeIngestCron,
   lakeHealthSweepCron,
   lakeInconsistencySweepCron,

@@ -28,7 +28,11 @@ vi.mock('../../premium-generated/premiumDataSubjectRegistry.generated', async ()
   const { Schema: S } = await import('mongoose');
   db.model('FixtureOverlayNote', new S({ ownerId: S.Types.ObjectId, text: String }));
   db.model('FixtureOverlayLog', new S({ actorId: S.Types.ObjectId, actorName: String, text: String }));
-  return { premiumDataSubjectRegistries: [h.contributed] };
+  return {
+    premiumDataSubjectRegistries: [h.contributed],
+    premiumDeclaredModelNames: [],
+    premiumDataSubjectStoragePrefixes: [],
+  };
 });
 vi.mock('../../services/publish/purgeUserPublishedArtifacts', () => ({
   purgeUserPublishedArtifacts: vi.fn(async () => undefined),
@@ -39,7 +43,7 @@ vi.mock('../../auth/signupNetworkLimits', () => ({
 
 import { erasureRegistry } from '../erasureRegistry';
 import { DATA_HOLDER_REGISTRY } from './index';
-import { SubjectRecordExport } from '../subjectRecordExport';
+import { SubjectRecordExport, type DataSubject } from '../subjectRecordExport';
 import { DELETED_USER_OBJECT_ID } from '../placeholder';
 
 const Note = mongoose.model('FixtureOverlayNote');
@@ -59,7 +63,7 @@ afterAll(async () => {
 });
 
 const assertLease = async () => {};
-const collect = async (subject: { userId: string; email: string | null }, model: string) => {
+const collect = async (subject: DataSubject, model: string) => {
   const rows: Record<string, unknown>[] = [];
   for await (const record of new SubjectRecordExport(subject).records(model)) rows.push(record);
   return rows;
@@ -78,7 +82,7 @@ describe('a contributed registry over a real database', () => {
       { ownerId: userId, text: 'mine' },
       { ownerId: other, text: 'theirs' },
     ]);
-    const subject = { userId: userId.toString(), email: null };
+    const subject = { userId: userId.toString(), emails: [] };
     expect(await new SubjectRecordExport(subject).walkOrder()).toContain('FixtureOverlayNote');
     const rows = await collect(subject, 'FixtureOverlayNote');
     expect(rows.map(row => row.text)).toEqual(['mine']);
@@ -95,7 +99,7 @@ describe('a contributed registry over a real database', () => {
       { actorId: userId, actorName: 'Person', text: 'did a thing' },
       { actorId: other, actorName: 'Other', text: 'did another' },
     ]);
-    const subject = { userId: userId.toString(), email: null };
+    const subject = { userId: userId.toString(), emails: [] };
 
     const scoped = await erasureRegistry.scope(subject, assertLease);
     expect(scoped.map(collection => collection.model)).toEqual(

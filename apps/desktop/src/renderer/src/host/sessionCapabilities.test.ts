@@ -34,6 +34,9 @@ describe('sessionCapabilities', () => {
       attachments: true,
       sessionSettings: true,
       turnRevision: true,
+      sessionActions: true,
+      skills: true,
+      background: true,
     };
     expect(sessionCapabilities({}, [])).toEqual(all);
     expect(sessionCapabilities({ hostId: LOCAL_HOST_ID }, [])).toEqual(all);
@@ -42,7 +45,7 @@ describe('sessionCapabilities', () => {
 
   it('turns off every control without a protocol path for a remote session', () => {
     const capabilities = sessionCapabilities({ hostId: 'devbox' }, [
-      remote(['terminals', 'browserTools', 'localModels', 'loops']),
+      remote(['terminals', 'browserTools', 'localModels']),
     ]);
     expect(capabilities).toEqual({
       desktopChat: false,
@@ -54,6 +57,9 @@ describe('sessionCapabilities', () => {
       attachments: false,
       sessionSettings: false,
       turnRevision: false,
+      sessionActions: false,
+      skills: false,
+      background: false,
     });
   });
 
@@ -82,6 +88,39 @@ describe('sessionCapabilities', () => {
       sessionSettings: false,
       turnRevision: false,
     });
+  });
+
+  it('offers the session actions on a remote host only with the capability at 1.6 or later', () => {
+    const offered = (entry: HostEntry) => sessionCapabilities({ hostId: 'devbox' }, [entry]).sessionActions;
+    expect(offered(remote(['sessionActions']))).toBe(true);
+    expect(offered(remote([]))).toBe(false);
+    expect(offered(remote(['sessionActions'], true, 5))).toBe(false);
+    expect(offered(remote(['sessionActions'], false))).toBe(false);
+  });
+
+  it('offers the background task controls on a remote host only with the capability at 1.6 or later', () => {
+    const offered = (entry: HostEntry) => sessionCapabilities({ hostId: 'devbox' }, [entry]).background;
+    expect(offered(remote(['backgroundControl']))).toBe(true);
+    // `backgroundProcesses` is advertised by every host and only means background/stop.
+    expect(offered(remote(['backgroundProcesses']))).toBe(false);
+    expect(offered(remote(['backgroundControl'], true, 5))).toBe(false);
+    expect(offered(remote(['backgroundControl'], false))).toBe(false);
+  });
+
+  it('offers loops on a remote host only with the capability at 1.6 or later', () => {
+    const offered = (entry: HostEntry) => sessionCapabilities({ hostId: 'devbox' }, [entry]).loops;
+    expect(offered(remote(['loops']))).toBe(true);
+    expect(offered(remote(['loops'], true, 5))).toBe(false);
+    expect(offered(remote(['loops'], false))).toBe(false);
+    expect(offered(remote(['queue']))).toBe(false);
+  });
+
+  it('offers the skill picker on a remote host only with the capability at 1.6 or later', () => {
+    const offered = (entry: HostEntry) => sessionCapabilities({ hostId: 'devbox' }, [entry]).skills;
+    expect(offered(remote(['skills']))).toBe(true);
+    expect(offered(remote([]))).toBe(false);
+    expect(offered(remote(['skills'], true, 5))).toBe(false);
+    expect(offered(remote(['skills'], false))).toBe(false);
   });
 
   it('offers the queue only when the remote host advertises it and is connected', () => {

@@ -29,7 +29,8 @@ name: bike4mind-selfhost
 
 services:
   mongo:
-    image: mongo:7
+    # MongoDB majors change on-disk formats; follow SELF_HOST.md#upgrading-mongodb before changing it.
+    image: ${MONGO_IMAGE:-mongo:8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4}
     command: ['mongod', '--replSet', 'rs0', '--bind_ip_all']
     volumes:
       - mongo-data:/data/db
@@ -367,6 +368,7 @@ services:
       # Pinned here, not left to the env file, so an env file from before the gateway
       # split still reaches the management port.
       WEBSOCKET_MANAGEMENT_ENDPOINT: http://ws:3002
+      APP_INTERNAL_URL: http://app:3000
     # Runs from apps/workers with tsconfig.selfhost.json: its @workers/* paths plus the interim
     # bridge into apps/client, and an include wide enough that the bridged client files also
     # transpile in strict mode. The sst alias hook still lives in apps/client.

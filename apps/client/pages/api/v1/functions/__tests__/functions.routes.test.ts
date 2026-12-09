@@ -220,6 +220,29 @@ vi.mock('@bike4mind/database', async () => ({
     },
   },
 }));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
+  adminSettingsRepository: {},
+}));
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', () => ({
+  cacheRepository: {
+    tryIncrementWithinLimitFixedWindow: async (key: string, limit: number, windowMs: number) => {
+      const count = (h.buckets.get(key) ?? 0) + 1;
+      const expiresAt = new Date(Date.now() + windowMs);
+      if (count > limit) return { success: false, expiresAt };
+      h.buckets.set(key, count);
+      return { success: true, expiresAt };
+    },
+  },
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
+  userRepository: {
+    find: async (filter: { _id: { $in: string[] } }) =>
+      filter._id.$in.filter(id => id === 'u2').map(id => ({ _id: id, name: 'Owner Two', email: OWNER_EMAIL })),
+  },
+}));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  organizationRepository: { findMembershipOrgIds: async () => [] },
+}));
 
 const { default: listRoute } = await import('@pages/api/v1/functions/index');
 const { default: getRoute } = await import('@pages/api/v1/functions/[id]/index');
@@ -608,6 +631,23 @@ describe('a function shared with the caller', () => {
     body: { error: FUNCTION_REVIEW_REQUIRED_MESSAGE, errorCode: 'review_required' },
   };
 
+  it('names the MCP tools a function declares before review, and an empty list for one that declares none', async () => {
+    shareWithRecipient();
+    const none = await call(getRoute, { query: { id: OTHERS_ID }, user: RECIPIENT });
+    expect(none.status).toBe(200);
+    expect(none.body.data).toMatchObject({ review_status: 'needs_review', mcp_tools: [] });
+
+    const mcp = [
+      { server: 'mcp.example.org', tools: ['describe_tool', 'run_tool'] },
+      { server: 'tools.example.com', tools: ['lookup'] },
+    ];
+    const declared: FunctionContract = { ...CONTRACT, mcp };
+    h.functions[2] = { ...h.functions[2]!, contract: declared };
+    const read = await call(getRoute, { query: { id: OTHERS_ID }, user: RECIPIENT });
+    expect(read.status).toBe(200);
+    expect(read.body.data).toMatchObject({ mcp_tools: mcp, review_hash: await reviewHash(declared) });
+  });
+
   it('is listed and read before review, refused with review_required, run after it, and gone once revoked', async () => {
     shareWithRecipient();
     expect((await call(listRoute, { user: RECIPIENT })).body.data).toEqual([
@@ -779,7 +819,15 @@ describe('a function shared with the caller', () => {
       'trust_label',
       'updated_at',
     ];
-    const detailKeys = [...listKeys, 'input_schema', 'output_schema', 'review_hash', 'shared_by', 'shared_via'].sort();
+    const detailKeys = [
+      ...listKeys,
+      'input_schema',
+      'mcp_tools',
+      'output_schema',
+      'review_hash',
+      'shared_by',
+      'shared_via',
+    ].sort();
     for (const [list, read] of [before, after]) {
       expect(Object.keys((list!.body.data as Record<string, unknown>[])[0]!).sort()).toEqual(listKeys);
       expect(Object.keys(read!.body.data as Record<string, unknown>).sort()).toEqual(detailKeys);

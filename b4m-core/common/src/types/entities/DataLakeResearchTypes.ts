@@ -1,5 +1,6 @@
 import { IBaseRepository } from './BaseTypes';
 import { IMongoDocument } from './common';
+import type { LakeEventPageBefore } from './LakeMembershipChangeEventTypes';
 import { ChatModels } from '../../models';
 
 // -- Data Lake Research Runs -------------------------------------------------------------------
@@ -99,10 +100,12 @@ export const RESEARCH_FEED_MAX_RETRIES = 3;
 export const RESEARCH_FEED_SNIPPET_MAX_CHARS = 600;
 
 /**
- * The relevance judge used when a config names no model, or names one this deployment no longer
- * offers. Lives here rather than in the service so the config form can name it.
+ * Code default of the `ResearchJudgeDefaultModel` admin setting, and the last fallback when neither a
+ * config nor that setting names a model this deployment offers. Bedrock, because it needs only AWS IAM
+ * and so works on previews and fresh deploys; self-host has no IAM and uses the Anthropic-hosted twin.
  */
-export const RESEARCH_RELEVANCE_MODEL_DEFAULT: string = ChatModels.GPT4_1_MINI;
+export const RESEARCH_RELEVANCE_MODEL_DEFAULT: string =
+  process.env.B4M_SELF_HOST === 'true' ? ChatModels.CLAUDE_5_5_HAIKU : ChatModels.CLAUDE_5_5_HAIKU_BEDROCK;
 
 /** How many search hits a run may ask its provider for. */
 export const RESEARCH_MAX_RESULTS_DEFAULT = 10;
@@ -235,7 +238,7 @@ export const RESEARCH_PRESETS: Record<ResearchPresetId, ResearchPreset> = {
   },
   standard: { maxResults: 25, maxProposals: 10, costCeilingMicroUsd: 250_000 },
   deep: {
-    model: ChatModels.GPT4_1,
+    model: process.env.B4M_SELF_HOST === 'true' ? ChatModels.CLAUDE_5_5_SONNET : ChatModels.CLAUDE_5_5_SONNET_BEDROCK,
     maxResults: RESEARCH_MAX_RESULTS_LIMIT,
     maxProposals: RESEARCH_MAX_PROPOSALS_LIMIT,
     costCeilingMicroUsd: 1_000_000,
@@ -364,8 +367,23 @@ export interface ResearchFeedStatus {
 // schedule is NOT a lever: levers are snapshotted onto the run, the schedule only decides whether
 // a run starts at all.
 
-export const RESEARCH_SCHEDULE_CADENCES = ['off', 'daily', 'weekly', 'monthly'] as const;
+export const RESEARCH_SCHEDULE_CADENCES = [
+  'off',
+  'hourly',
+  'every_4_hours',
+  'every_6_hours',
+  'every_8_hours',
+  'daily',
+  'weekly',
+  'monthly',
+] as const;
 export type ResearchScheduleCadence = (typeof RESEARCH_SCHEDULE_CADENCES)[number];
+
+/** Search cadences shorter than 6 hours are refused: each run pays for web search and judging. */
+const SEARCH_BLOCKED_CADENCES: readonly ResearchScheduleCadence[] = ['hourly', 'every_4_hours'];
+
+export const isCadenceAllowedForSource = (source: ResearchSource, cadence: ResearchScheduleCadence): boolean =>
+  source !== 'search' || !SEARCH_BLOCKED_CADENCES.includes(cadence);
 
 /**
  * A due scheduled run is skipped while the lake holds this many pending proposals or more. Gathering
@@ -734,6 +752,11 @@ export interface IDataLakeResearchConfigRepository extends IBaseRepository<IData
   deleteConfig(id: string, dataLakeId: string): Promise<boolean>;
   /** Drop a deleted lake's configs. */
   deleteForLake(dataLakeId: string): Promise<number>;
+  /**
+   * Up to `perLake` distinct trusted sites per lake across its configs, newest config first, in one
+   * query. Lakes with no config or no trusted site are absent or map to an empty list.
+   */
+  listTrustedDomainsByLakes(lakeIds: string[], perLake: number): Promise<Record<string, string[]>>;
 }
 
 export interface IDataLakeResearchRunRepository extends IBaseRepository<IDataLakeResearchRunDocument> {
@@ -742,6 +765,8 @@ export interface IDataLakeResearchRunRepository extends IBaseRepository<IDataLak
   ): Promise<IDataLakeResearchRunDocument>;
   /** One lake's run history, newest first. */
   listByLake(dataLakeId: string, options?: ResearchKeysetPage): Promise<IDataLakeResearchRunDocument[]>;
+  /** Completed and failed runs strictly older than `before`, newest first by `createdAt`. */
+  listFinishedBefore(dataLakeId: string, page: LakeEventPageBefore): Promise<IDataLakeResearchRunDocument[]>;
   findByIdInLake(id: string, dataLakeId: string): Promise<IDataLakeResearchRunDocument | null>;
   /**
    * Atomically move a QUEUED run to `running`, returning null when it was not queued. The whole
@@ -769,7 +794,7 @@ export interface IDataLakeResearchRunRepository extends IBaseRepository<IDataLak
    */
   recordProgress(id: string, spentMicroUsd: number, totals: ResearchRunTotals, judgeModel?: string): Promise<void>;
   /** How many runs a lake started since `since`. Backs the per-lake daily spend cap. */
-  countStartedSince(dataLakeId: string, since: Date): Promise<number>;
+  countStartedSince(dataLakeId: string, since: Date, triggers?: readonly ResearchRunTrigger[]): Promise<number>;
   /**
    * Runs for this lake that are `queued` or `running`. Backs the one-at-a-time guard, which is the
    * spend control that matters most: a double-clicked Run button is two ceilings, and two runs of
@@ -777,6 +802,8 @@ export interface IDataLakeResearchRunRepository extends IBaseRepository<IDataLak
    * both find.
    */
   countActiveByLake(dataLakeId: string): Promise<number>;
+  /** The trigger of an active run (same age bound as `countActiveByLake`), or null when none is. */
+  findActiveRunTrigger(dataLakeId: string): Promise<ResearchRunTrigger | null>;
   deleteForLake(dataLakeId: string): Promise<number>;
 }
 

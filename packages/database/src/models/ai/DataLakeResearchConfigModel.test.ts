@@ -175,6 +175,24 @@ describe('DataLakeResearchConfigRepository', () => {
     expect(await repo.listByLake('lake-2')).toHaveLength(1);
   });
 
+  it('lists distinct trusted sites per lake, newest config first, capped per lake', async () => {
+    await repo.createConfig(input({ trustedDomains: ['shared.org', 'old.org'] }));
+    await tick();
+    await repo.createConfig(input({ trustedDomains: ['new.org', 'shared.org'] }));
+    await repo.createConfig(input({ dataLakeId: 'lake-2', trustedDomains: ['other.org'] }));
+    await repo.createConfig(input({ dataLakeId: 'lake-3', trustedDomains: [] }));
+    // A config stored before the site tiers existed has no trustedDomains field at all.
+    await DataLakeResearchConfigModel.collection.insertOne({ dataLakeId: 'lake-4', name: 'legacy', query: 'q' });
+
+    expect(await repo.listTrustedDomainsByLakes([LAKE, 'lake-2', 'lake-3', 'lake-4', 'lake-5'], 3)).toEqual({
+      [LAKE]: ['new.org', 'shared.org', 'old.org'],
+      'lake-2': ['other.org'],
+      'lake-3': [],
+      'lake-4': [],
+    });
+    expect(await repo.listTrustedDomainsByLakes([], 3)).toEqual({});
+  });
+
   describe('scheduling', () => {
     const NOW = new Date('2026-03-10T09:05:00.000Z');
     const LEASE = new Date('2026-03-10T09:20:00.000Z');
@@ -201,6 +219,16 @@ describe('DataLakeResearchConfigRepository', () => {
       expect(claimed[0].nextRunAt).toEqual(new Date('2026-03-10T09:00:00.000Z'));
       expect((await repo.findByIdInLake(due.id, LAKE))?.nextRunAt).toEqual(LEASE);
     });
+
+    it.each(['hourly', 'every_4_hours', 'every_6_hours', 'every_8_hours'] as const)(
+      'saves and claims a %s feed config when due',
+      async cadence => {
+        const due = await scheduled(new Date('2026-03-10T09:00:00.000Z'), { cadence, source: 'feed' });
+
+        expect((await repo.findByIdInLake(due.id, LAKE))?.cadence).toBe(cadence);
+        expect((await repo.claimDueConfigs(NOW, LEASE, 10)).map(c => c.id)).toEqual([due.id]);
+      }
+    );
 
     it('does not claim a paused config, and still records an outcome for one paused mid-tick', async () => {
       const paused = await scheduled(new Date('2026-03-10T09:00:00.000Z'), { schedulePaused: true });

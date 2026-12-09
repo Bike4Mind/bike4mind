@@ -52,6 +52,11 @@ export interface TutorialStep {
   placement?: TutorialCardSide;
   /** A CSS selector for what the card keeps clear of, such as the composer below a chat answer it explains. */
   avoid?: string;
+  /**
+   * The card stays where the previous step left it, so a run of steps does not hop around the screen, unless that
+   * spot would cover the step's target or what it avoids. `placement` then decides as usual.
+   */
+  keepPosition?: boolean;
   /** The recorded turn a `prompt` step waits for the user to send. Turn 0 is the opening message. */
   turn?: number;
   /** What a `prompt` step pastes into the composer: the turn's recorded prompt, word for word. */
@@ -70,6 +75,8 @@ export interface TutorialProgressEntry {
   moduleVersion: number;
   /** Absent on walks begun before revisions existed, which counts as 0. */
   moduleRevision?: number;
+  /** Quests the last resume found to be the module's own unanswered prompts, for the page to pass over. */
+  settledQuestIds?: string[];
 }
 
 /** Whether a saved walk was started on the module as it stands now: same repo version, same live revision. */

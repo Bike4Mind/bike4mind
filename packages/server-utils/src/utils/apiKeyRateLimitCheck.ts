@@ -1,5 +1,5 @@
-import { cacheRepository } from '@bike4mind/database';
-import { userApiKeyRepository } from '@bike4mind/database/auth';
+import { cacheRepository } from '@bike4mind/database/models/infra/ops/CacheModel';
+import { userApiKeyRepository } from '@bike4mind/database/models/auth/UserApiKeyModel';
 import { createHash } from 'node:crypto';
 import {
   API_KEY_DAILY_LIMIT_EXCEEDED_ERROR_CODE,

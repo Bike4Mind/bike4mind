@@ -16,6 +16,7 @@ import {
   ACQUISITION_TOUCHES,
   type AcquisitionQuery,
 } from '@client/app/utils/acquisitionConversion';
+import { ANALYTICS_COUNTRY_MEASURES, type AnalyticsCountryMeasure } from '@client/app/utils/analyticsByCountry';
 
 // Query and saved view are unused: only the toolbar's filters are written to the URL. The custom
 // bounds are `start`/`end` because the Audit log tab already owns `from`/`to` (see adminTabParams.ts).
@@ -33,8 +34,12 @@ export const ANALYTICS_SEARCH_KEYS = {
     touch: 'acquisitionTouch',
     window: 'conversionWindow',
     followUp: 'followUp',
+    countryMeasure: 'countryMeasure',
   },
 } as const;
+/** URL hash that scrolls the Analytics tab to its By country section (linked from the Dashboard card). */
+export const ANALYTICS_BY_COUNTRY_ANCHOR = 'by-country';
+
 export const ANALYTICS_TAB_PARAMS = Object.values(ANALYTICS_SEARCH_KEYS.filters);
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -85,3 +90,13 @@ export function writeAcquisitionControls(controls: AcquisitionControls): Record<
     followUp: controls.followUp === ACQUISITION_DEFAULTS.followUp ? '' : controls.followUp,
   };
 }
+
+const COUNTRY_MEASURE_DEFAULT: AnalyticsCountryMeasure = 'active';
+
+/** The By country section's measure in the URL; an unknown value falls back to active users. */
+export const readCountryMeasure = (filters: Record<string, string>): AnalyticsCountryMeasure =>
+  pick(ANALYTICS_COUNTRY_MEASURES, filters.countryMeasure, COUNTRY_MEASURE_DEFAULT);
+
+export const writeCountryMeasure = (measure: AnalyticsCountryMeasure): Record<string, string> => ({
+  countryMeasure: measure === COUNTRY_MEASURE_DEFAULT ? '' : measure,
+});

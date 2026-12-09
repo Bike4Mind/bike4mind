@@ -3,10 +3,19 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider } from '@mui/joy/styles';
 import type { AuthState } from '@shared/auth';
-import type { ChatMessage, ChatSession, ChatSessionSummary, CreationTool } from '@shared/chat';
+import type {
+  ChatMessage,
+  ChatQueuedMessage,
+  ChatQueueEvent,
+  ChatSession,
+  ChatSessionSummary,
+  CreationTool,
+  SendMessageResult,
+} from '@shared/chat';
 import type { LoadedModelState } from '@shared/models';
 import { EMPTY_SIDEBAR_SECTIONS } from '@shared/sidebarSections';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { EMPTY_STATE_ATTRIBUTE, useAmbientGlowPreference } from '../ambientGlow';
 import { desktopTheme } from '../theme';
 import { ChatShell } from './ChatShell';
 import { resetCreationToolsCache } from './useCreationTools';
@@ -89,37 +98,71 @@ function quietBridge(overrides: Record<string, unknown>) {
 
 let root: Root | null = null;
 let host: HTMLElement | null = null;
-const sendMessage = vi.fn(async () => ({ ok: true }));
+const sendMessage = vi.fn(async (): Promise<SendMessageResult> => ({ ok: true, messageId: 'sent' }));
 const listCreationTools = vi.fn();
+const cancelQueuedMessage = vi.fn(async () => undefined);
+const sendQueuedMessageNow = vi.fn(async () => undefined);
 
 function stubBridge({
   tools,
   mode = 'chat',
   messages = [],
+  queued = [],
+  processing = false,
+  onQueueChanged,
   model = HOSTED,
   loadedState,
+  web,
 }: {
   tools: CreationTool[];
   mode?: 'chat' | 'code';
   messages?: ChatMessage[];
+  queued?: ChatQueuedMessage[];
+  /** Report the session's turn as running, so the queue offers Send now. */
+  processing?: boolean;
+  onQueueChanged?: (listener: (event: ChatQueueEvent) => void) => () => void;
   model?: string;
   loadedState?: LoadedModelState;
+  /** Web sync for a signed-in account, and the models the server offers a synced chat. */
+  web?: { enabled: boolean; offered: string[] };
 }) {
   const session = summary(mode, model);
+  const last = messages.at(-1);
+  const replyInFlight =
+    processing && last?.role === 'assistant' ? { messageId: last.id, startedAt: Date.now() } : undefined;
   listCreationTools.mockImplementation(async () => tools);
   (window as unknown as { b4m: unknown }).b4m = new Proxy(
     {
       host: chatBackedHostBridge(),
       chat: quietBridge({
         listSessions: async () => [session],
-        getSession: async () => ({ ...session, messageCount: messages.length, messages }) as ChatSession,
-        getQueuedMessages: async () => [],
-        getSessionStatuses: async () => [],
+        getSession: async () => ({ ...session, messageCount: messages.length, messages, replyInFlight }) as ChatSession,
+        getQueuedMessages: async () => queued,
+        ...(onQueueChanged && { onQueueChanged }),
+        getSessionStatuses: async () => (processing ? [{ sessionId: session.id, status: 'processing' }] : []),
+        cancelQueuedMessage,
+        sendQueuedMessageNow,
         listModels: async () => ({ models: [] }),
         listCreationTools,
         listArtifacts: async () => ({ artifacts: [], total: 0 }),
         sendMessage,
+        defaultsForNewSession: async () => ({ model, approvalMode: 'auto', reasoningEffort: 'default' }),
+        listWebChatModels: async () => ({
+          models: (web?.offered ?? []).map(id => ({ id, name: id, backend: 'anthropic' })),
+        }),
       }),
+      ...(web
+        ? {
+            claudeImport: quietBridge({
+              getState: async () => ({
+                signedIn: true,
+                hints: { dismissed: [], codeSessions: null, webNotebooks: null },
+                code: { settings: { enabled: false } },
+                web: { settings: { enabled: web.enabled } },
+              }),
+            }),
+          }
+        : {}),
       ...(loadedState ? { models: quietBridge({ getLoadedState: async () => loadedState }) } : {}),
       sidebar: quietBridge({ getSections: async () => EMPTY_SIDEBAR_SECTIONS }),
       // A Code session's chips shorten paths against the home directory.
@@ -149,6 +192,8 @@ beforeEach(() => {
   );
   resetCreationToolsCache();
   sendMessage.mockClear();
+  cancelQueuedMessage.mockClear();
+  sendQueuedMessageNow.mockClear();
   listCreationTools.mockReset();
 });
 
@@ -180,8 +225,119 @@ async function openBlankSession(auth?: AuthState) {
   await act(async () => undefined);
 }
 
+/** The CSS emotion inserted for an element's classes: jsdom cannot compute a gradient background itself. */
+function emotionCssFor(selector: string): string {
+  const classes = [...(document.querySelector(selector)?.classList ?? [])];
+  const css = [...document.querySelectorAll('style')].map(style => style.textContent ?? '').join('\n');
+  return classes.flatMap(name => css.split('}').filter(rule => rule.includes(`.${name}`))).join('}');
+}
+
 const cards = () => [...document.querySelectorAll<HTMLButtonElement>('[data-testid="chat-empty-suggestion-btn"]')];
 const composer = () => document.querySelector<HTMLTextAreaElement>('[data-testid="chat-composer-input"]');
+
+describe('queued messages in the chat history', () => {
+  it('scrolls to a follow-up queued from the composer while external arrivals leave the reader in place', async () => {
+    const queuedAt = '2026-10-01T00:00:01.000Z';
+    let emitQueue: ((event: ChatQueueEvent) => void) | undefined;
+    stubBridge({
+      tools: [],
+      processing: true,
+      messages: [{ id: 'a1', role: 'assistant', content: 'Working on it', createdAt: queuedAt }],
+      onQueueChanged: listener => {
+        emitQueue = listener;
+        return () => {
+          emitQueue = undefined;
+        };
+      },
+    });
+    await openBlankSession();
+
+    const thread = document.querySelector<HTMLElement>('[data-testid="chat-thread"]')!;
+    Object.defineProperties(thread, {
+      scrollHeight: { value: 900 },
+      clientHeight: { value: 300 },
+    });
+    act(() => thread.dispatchEvent(new Event('scroll')));
+    const scrollIntoView = vi.spyOn(Element.prototype, 'scrollIntoView');
+    const relay = {
+      id: 'relay',
+      sessionId: 'blank-1',
+      text: 'Message from another session',
+      queuedAt,
+      relay: { fromSessionId: 'other', fromTitle: 'Other session', hops: 1 },
+    };
+    const automatic: ChatQueuedMessage = {
+      id: 'automatic',
+      sessionId: 'blank-1',
+      text: 'Background command finished',
+      queuedAt,
+      automatic: { kind: 'background-exit', processIds: ['p1'], summary: 'Background command finished' },
+    };
+    await act(async () => emitQueue?.({ sessionId: 'blank-1', queued: [relay, automatic] }));
+    expect(thread.querySelector('[data-testid="thread-queued-list"]')?.textContent).toContain(automatic.text);
+    expect(scrollIntoView).not.toHaveBeenCalled();
+
+    const typed = { id: 'typed', sessionId: 'blank-1', text: 'Follow-up', queuedAt };
+    sendMessage.mockImplementationOnce(async () => {
+      emitQueue?.({ sessionId: 'blank-1', queued: [relay, automatic, typed] });
+      return { ok: true, queued: true, message: typed };
+    });
+    const input = composer();
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+    act(() => {
+      setter?.call(input, typed.text);
+      input?.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="chat-send-btn"]')?.click());
+
+    expect(thread.querySelector('[data-testid="thread-queued-list"]')?.textContent).toContain(typed.text);
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'end' });
+  });
+
+  it.each([false, true])('places the queue inside the scroller with sent history: %s', async hasHistory => {
+    const createdAt = '2026-10-01T00:00:01.000Z';
+    stubBridge({
+      tools: [],
+      messages: hasHistory ? [{ id: 'm1', role: 'user', content: 'First prompt', createdAt }] : [],
+      queued: [{ id: 'q1', sessionId: 'blank-1', text: 'Queued prompt', queuedAt: createdAt }],
+    });
+    await openBlankSession();
+
+    const thread = document.querySelector('[data-testid="chat-thread"]');
+    expect(thread?.querySelector('[data-testid="thread-queued-list"]')?.textContent).toContain('Queued prompt');
+    expect(
+      document.querySelector('[data-testid="chat-composer-region"] [data-testid="thread-queued-list"]')
+    ).toBeNull();
+  });
+
+  it('cancels a queued message from the thread, and offers Send now only while a turn runs', async () => {
+    const queuedAt = '2026-10-01T00:00:01.000Z';
+    stubBridge({ tools: [], queued: [{ id: 'q1', sessionId: 'blank-1', text: 'Queued prompt', queuedAt }] });
+    await openBlankSession();
+
+    const row = () => document.querySelector('[data-testid="chat-thread"] [data-testid="thread-queued-message"]');
+    expect(row()?.querySelector('[data-testid="thread-queued-send-now-btn"]')).toBeNull();
+    await act(async () => row()?.querySelector<HTMLElement>('[data-testid="thread-queued-cancel-btn"]')?.click());
+    expect(cancelQueuedMessage).toHaveBeenCalledWith('blank-1', 'q1');
+  });
+
+  it('sends a queued message now from the thread while a turn runs', async () => {
+    const queuedAt = '2026-10-01T00:00:01.000Z';
+    stubBridge({
+      tools: [],
+      processing: true,
+      queued: [{ id: 'q1', sessionId: 'blank-1', text: 'Queued prompt', queuedAt }],
+    });
+    await openBlankSession();
+
+    const sendNow = document.querySelector<HTMLElement>(
+      '[data-testid="chat-thread"] [data-testid="thread-queued-send-now-btn"]'
+    );
+    expect(sendNow).not.toBeNull();
+    await act(async () => sendNow?.click());
+    expect(sendQueuedMessageNow).toHaveBeenCalledWith('blank-1', 'q1');
+  });
+});
 
 describe('the blank chat', () => {
   it('shows the text cards with a diagnostic when loading creation tools fails', async () => {
@@ -280,9 +436,10 @@ describe('the blank chat', () => {
       input?.dispatchEvent(new Event('input', { bubbles: true }));
     });
 
-    // The Artifacts screen replaces the conversation, composer included.
-    await act(async () => document.querySelector<HTMLElement>('[data-testid="chat-artifacts-btn"]')?.click());
-    await act(async () => document.querySelector<HTMLElement>('[data-testid="artifact-library-close-btn"]')?.click());
+    // The Artifacts place replaces the conversation, composer included.
+    await act(async () => document.querySelector<HTMLElement>('[data-testid="place-rail-artifacts-btn"]')?.click());
+    expect(composer()).toBeNull();
+    await act(async () => document.querySelector<HTMLElement>('[data-testid="place-rail-chat-btn"]')?.click());
     await act(async () => undefined);
 
     expect(composer()).not.toBeNull();
@@ -308,6 +465,32 @@ describe('the blank chat', () => {
     expect(document.querySelector('[data-testid="chat-empty-greeting"]')).toBeNull();
     expect(cards()).toHaveLength(0);
     expect(listCreationTools).not.toHaveBeenCalled();
+    expect(document.querySelector(`[${EMPTY_STATE_ATTRIBUTE}]`)).toBeNull();
+  });
+
+  // The thread region lights the full ambient glow while it holds an empty state (a CSS :has rule
+  // jsdom cannot match), so the marker is what has to come and go with the blank chat.
+  it('marks the blank chat as an empty state inside the thread region', async () => {
+    stubBridge({ tools: ALL_TOOLS });
+    await openBlankSession();
+
+    const region = document.querySelector('[data-testid="chat-thread-region"]');
+    expect(region?.querySelector(`[${EMPTY_STATE_ATTRIBUTE}]`)).not.toBeNull();
+  });
+
+  it('drops the shell wash and the empty-state glow when the ambient glow setting is off', async () => {
+    stubBridge({ tools: ALL_TOOLS });
+    await openBlankSession();
+    expect(emotionCssFor('[data-testid="chat-shell"]')).toContain('radial-gradient');
+    expect(emotionCssFor('[data-testid="chat-thread-region"]')).toContain('radial-gradient');
+
+    await act(async () => useAmbientGlowPreference.getState().setEnabled(false));
+    try {
+      expect(emotionCssFor('[data-testid="chat-shell"]')).not.toContain('radial-gradient');
+      expect(emotionCssFor('[data-testid="chat-thread-region"]')).not.toContain('radial-gradient');
+    } finally {
+      useAmbientGlowPreference.setState({ enabled: true });
+    }
   });
 
   it('leaves the Code blank state as it was', async () => {
@@ -319,7 +502,47 @@ describe('the blank chat', () => {
     expect(document.querySelector('[data-testid="chat-code-workspace-setup"]')?.textContent).toContain(
       'Set up this workspace'
     );
+    expect(
+      document.querySelector('[data-testid="chat-code-workspace-setup"]')?.hasAttribute(EMPTY_STATE_ATTRIBUTE)
+    ).toBe(true);
     expect(listCreationTools).not.toHaveBeenCalled();
+  });
+});
+
+// The rule matches main's own check (ClaudeImportService.createWebChat); this keeps the note honest.
+describe('the web sync note on a new chat', () => {
+  const signedIn: AuthState = {
+    status: 'signed-in',
+    environment: { preset: 'hosted', url: 'https://example.com', label: 'Production' },
+    hostedAvailable: true,
+    storage: 'available',
+    busy: 'idle',
+    user: { id: 'account-1' },
+  };
+  const note = () => document.querySelector('[data-testid="chat-empty-web-sync-note"]');
+
+  async function openDraft(web: { enabled: boolean; offered: string[] }) {
+    stubBridge({ tools: [], web });
+    await openBlankSession(signedIn);
+    await act(async () => document.querySelector<HTMLElement>('[data-testid="chat-new-session-btn"]')?.click());
+    await act(async () => undefined);
+  }
+
+  it('shows when web sync is on and the server offers the draft model', async () => {
+    await openDraft({ enabled: true, offered: [HOSTED] });
+    expect(note()?.textContent).toContain('Syncs with Bike4Mind web');
+  });
+
+  it('does not show when web sync is off', async () => {
+    await openDraft({ enabled: false, offered: [HOSTED] });
+    expect(document.querySelector('[data-testid="chat-empty-greeting"]')).not.toBeNull();
+    expect(note()).toBeNull();
+  });
+
+  it('does not show when the server does not offer the draft model', async () => {
+    await openDraft({ enabled: true, offered: ['some-other-model'] });
+    expect(document.querySelector('[data-testid="chat-empty-greeting"]')).not.toBeNull();
+    expect(note()).toBeNull();
   });
 });
 

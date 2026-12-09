@@ -34,9 +34,15 @@ No Node.js, pnpm, or source checkout is required.
    `gh repo set-default` marked, else `upstream`, else `origin`), so it needs no git on Windows.
    The rest of the local tool layer (file access, sandboxing) is not yet verified on Windows.
 
+On every platform, a Code project needs git 2.26 or newer: app-run git calls that reach a remote
+read the repository's config with `--show-scope` to tell the user's own settings from the
+repository's, and refuse to contact the remote when they cannot. Disabling a repository's
+config-defined hooks needs git 2.54 or newer, which is when git began running them.
+
 New distribution releases require Developer ID signing and notarization. Legacy unsigned
 builds in the source repository do not gain an updater retroactively: install the first signed
-feed-enabled build manually. `SHA256SUMS.txt` accompanies each release for checksum verification.
+feed-enabled build manually. `SHA256SUMS.txt` accompanies each release for checksum verification,
+with a detached signature and build provenance; see Release integrity below.
 
 ## Running it
 
@@ -427,6 +433,44 @@ update. All assets are uploaded to a draft and downloaded for byte comparison be
 publication promotes the complete release to Latest. A failed upload never exposes a
 partial manifest. Published assets are not overwritten on retry.
 
+#### Release integrity
+
+Every published release carries three checks:
+
+- **Build provenance.** The `attest` job publishes a GitHub artifact attestation for every file
+  listed in `SHA256SUMS.txt`, signed with this workflow's own OIDC identity. `publish` waits for it.
+  Anyone can check a download with
+  `gh attestation verify <file> --repo Bike4Mind/bike4mind --signer-workflow Bike4Mind/bike4mind/.github/workflows/desktop-release.yml`.
+- **Signed checksum list.** With the repository variable `DESKTOP_RELEASE_PUBLIC_KEY` set, the `sign`
+  job signs `SHA256SUMS.txt` with `DESKTOP_RELEASE_SIGNING_KEY` (ECDSA P-256, held only in the
+  `desktop-update-signing` environment) into `SHA256SUMS.txt.sig`, and `publish` refuses to release
+  without it. `validate` bakes the public key into the published `install.sh`, which then refuses a
+  release whose checksum list does not verify before it downloads any installer. The install command
+  fetches `install.sh` from the same release, so this check covers the installer `install.sh`
+  downloads, not `install.sh` itself. Serving `install.sh` from outside the release,
+  with the public key committed in source, is planned. ECDSA P-256 through
+  `openssl dgst` is used because macOS ships LibreSSL, which verifies neither Ed25519 nor
+  Sigstore bundles, and install.sh must not depend on `gh` being installed.
+- **Pinned macOS signer.** `validate` also bakes a codesign requirement into `install.sh`: on the
+  Developer ID path, Apple-anchored with the Team ID from the variable `DESKTOP_APPLE_TEAM_ID`
+  (the signing step checks the built app carries that Team ID); on the self-signed path, the
+  certificate leaf from `DESKTOP_MAC_SELFSIGNED_CERT_SHA1`. Ad-hoc builds name no signer, so they
+  get the plain integrity check.
+
+In-app updates on every platform take only manifests signed with the update key (see Signed
+update manifests); a build without update keys does not update itself.
+
+To enable the signed checksum list:
+
+```bash
+(umask 077 && openssl ecparam -name prime256v1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt > desktop-release-signing.pem)
+openssl pkey -in desktop-release-signing.pem -pubout -outform DER | base64 | tr -d '\n'
+```
+
+Add the PEM as the `desktop-update-signing` environment secret `DESKTOP_RELEASE_SIGNING_KEY`, then
+set the printed key as the repository variable `DESKTOP_RELEASE_PUBLIC_KEY`. Each `install.sh`
+trusts the key it was published with, so a rotation takes effect from the next release.
+
 #### Distribution setup checklist
 
 1. Create a public, distribution-only repository with an initial `main` commit. Do not
@@ -765,6 +809,15 @@ Cases it handles rather than failing:
   `--no-track`, so a later `git push` does not aim at the base. A repository without an
   `origin` remote uses its local `main`.
 
+**The repository's own git config cannot name a program the app runs.** The fetch replays the
+user's system or global `credential.helper`, `core.sshCommand`, `core.askPass` and
+`core.alternateRefsCommand`, but drops the same settings and a `remote-<name>` alias when only
+the repository sets them; config-defined hooks are disabled on the fetch and on the branch,
+switch and worktree calls that would fire them. A repository that relies on one of those behaves
+differently here than in a terminal, by design. If the app cannot read those settings, or a hook
+or alias is named so that it cannot be overridden, the fetch is refused rather than run
+unprotected, and the session says so.
+
 **An occupied path is refused, never adopted or cleared.** If the target folder is already a
 git worktree holding something else, or exists but is not a worktree, the session fails to
 prepare with a message naming the path. Move it with `git worktree move` (a plain `mv` leaves
@@ -858,7 +911,8 @@ groups with per-group actions (new session, search, settings) and a leading stat
   global subscription to main's stream events, not the open conversation, so a session replying in
   the background shows as running.
 
-**Artifacts** opens a searchable grid of the artifacts created by this app across your machines.
+**Artifacts** on the app rail (Cmd+4, or Ctrl+4 on Windows and Linux) opens a searchable grid of
+the artifacts created by this app across your machines.
 Thumbnails load as cards approach the viewport; select a card to view it or share its live link.
 Use Back or Escape to return to the grid. **Refresh** reloads the list and thumbnail bodies after
 an edit in the web app. Search, filters and counts cover the newest 100 artifacts at most.
@@ -882,6 +936,36 @@ In Code conversations, how the session panel opens depends on the width of the c
 
 In the orchestrator view there is no free margin beside the stage, so a wide pane reserves space
 instead. Layout transitions respect the system's reduced-motion preference.
+
+## Remote machines and their Node runtime
+
+A remote machine added over SSH needs no Node.js of its own. Installing the host program on it
+first puts the pinned Node runtime (`node-runtime.json`, the same pin as the local host's) at
+`~/.b4m/host/runtime/<node version>`: Desktop downloads the official archive, checks its SHA-256
+and caches it on this computer, streams the raw bytes over ssh, and the machine checks the hash
+again (with `sha256sum`, `shasum` or `openssl`), unpacks it with `tar` and `gzip` and requires
+`bin/node --version` to match before the rename that activates it. The launcher
+(`~/.b4m/host/bin/b4m-host`) and every install script run on that runtime and never on the
+machine's own Node.js. Linux machines need glibc (Debian, Ubuntu, Fedora and the like; not Alpine)
+and about 400 MB free in the home directory while the runtime is installed.
+
+- **Hosts an older Desktop installed** have a launcher on the machine's own Node.js. It keeps
+  working. When no daemon runs and the user agreed to installs on that host, the next connection
+  moves it to the pinned runtime quietly; without that consent the host connects as it is and
+  Install or Update moves it. A running daemon is never stopped for this: it keeps running where
+  it is, and the launcher moves with the next install after it has ended. If that machine's Node.js
+  is gone the launcher fails and the update is required. A failed quiet move (this computer cannot
+  download the runtime, say) connects to the working launcher and tries again on the next run.
+  A machine that cannot take an install, such as an Alpine one, keeps its launcher and is not
+  offered an update.
+- **Pruning.** Cleaning up after an update removes every runtime directory except the pinned one
+  and the one a still-running daemon runs on (or keeps all of them when that cannot be told); a
+  daemon on the machine's own Node.js keeps none of them. Another install's temporary files in
+  `runtime/` are never touched. A new release with a new pin installs the new runtime with its
+  host update and the old one goes under the same rule.
+- The scripts are in `src/main/host/remote/install/` (`remoteScripts.ts`, `runtimeInstallScript.ts`);
+  `HostInstaller.repo.test.ts` runs them for real in a temporary `HOME` whose `PATH` has no
+  `node` (`pnpm --filter @bike4mind/desktop test:repo`).
 
 ## Orchestration worker models and task evidence
 
@@ -927,8 +1011,8 @@ message cannot authorize a permission, model, or spending increase.
 
 Automatic upgrades are unavailable until shared root-budget admission is connected. This
 release does not enforce a root spending cap or reconcile total orchestration cost. Contract,
-selection, pending decision, evidence and attempt lineage survive restart; as before,
-Orchestrate itself requires re-enabling after relaunch.
+selection, pending decision, evidence and attempt lineage survive restart, and
+Orchestrate stays on until the user turns it off.
 
 If a configured model disappears, becomes unavailable or lacks required capabilities, explicit
 role-routed work blocks before starting; no more expensive or hosted replacement is selected.
@@ -959,6 +1043,18 @@ token.
   `ready` event, so `registerAuth()` must be called from inside `whenReady()`. Where encryption
   is unavailable (Linux with no keyring) the vault degrades to memory-only and the UI says so -
   it never falls back to writing plaintext.
+- **Headless host storage.** `b4m-host` keeps its vault in `<data-dir>/auth-vault.json`. On Linux,
+  when an unlocked Secret Service is already running on the session bus, the vault is sealed
+  (AES-256-GCM) under a key stored there as the item `Bike4Mind host key`, and
+  `<data-dir>/secret-key.json` records which key. Otherwise, and on macOS, the vault is an
+  owner-only (0600) file; Windows keeps tokens in memory only. The host never prompts or unlocks,
+  and never starts a keyring daemon. Once a key is recorded, a locked or unreachable store refuses
+  sign-in with the reason (unlock it, then sign in or restart the host) rather than writing weaker
+  files. Each sealed blob names its key, so a deleted or unreadable `secret-key.json` is rebuilt
+  from the blobs when the store still holds the key. A key is replaced, at the next sign-in, only
+  when the store answers that it no longer has it; the tokens it sealed are then dropped, and the
+  sign-in result and the log say the stored sign-ins were reset. The code is in
+  `src/host/auth/` (`hostSecretCipher.ts`, and the D-Bus client in `secretService/`).
 - **Secret key per build type.** Windows, Linux, unpackaged runs and macOS builds signed with a
   Developer ID use Electron `safeStorage`. A packaged macOS build whose signature has no team
   identifier (ad-hoc or self-signed) instead encrypts with AES-256-GCM under its own key, kept in
@@ -1037,7 +1133,7 @@ packaging config once it lands.
 ### Signed update manifests
 
 `B4M_UPDATE_PUBLIC_KEYS` is baked in exactly like `B4M_UPDATE_FEED_URL`: a comma-separated list
-of base64 Ed25519 public keys (SPKI DER). Unset, the app reads the feed's manifests as before.
+of base64 Ed25519 public keys (SPKI DER). Unset, the build does not check for updates at all.
 Set, it fetches `<manifest>.sig` beside `latest.yml`, `latest-mac.yml` or `latest-linux.yml` and
 offers an update only if that signature verifies under one of the listed keys; a missing or bad
 signature is a failed check, logged and not shown. A downloaded payload must also match the
@@ -1154,6 +1250,20 @@ electron-vite 6 goes stable.
 Emotion arrives transitively via `@mui/system` -> `@mui/styled-engine`; per `CLAUDE.md` it is
 not installed directly.
 
+## Host protocol schema
+
+`protocol/host-protocol.schema.json` is the host protocol (every method, notification, capability gate and error code in `src/shared/hostProtocol`, plus the subset the phone apps use) as JSON Schema. The iOS and Android apps generate their types from it, so it is checked in and never edited by hand.
+
+A change to anything in `src/shared/hostProtocol` (a new protocol file, a new method, a changed shape or a minor bump) regenerates it in the same PR:
+
+```bash
+pnpm --filter @bike4mind/desktop protocol:schema
+```
+
+`protocol:schema:check` reports drift without writing, and the `hostProtocolSchema` test fails the build until the file matches. The iOS job also regenerates its types from this file, so run `make -C apps/ios generate-host-protocol` and commit its output in the same PR, or that job fails. The chat payloads (sessions, summaries, stream events, `turn/send` and the like) are hand-written TypeScript types that the protocol checks with structural guards, not Zod models. The schema marks each one `x-structuralGuard` and lists only the fields the host checks, so a client generating types from it must still model the rest by hand until those payloads move into Zod.
+
+A new method a phone should use is also added to `PHONE_HOST_METHODS` or `PHONE_HOST_NOTIFICATIONS` in `src/shared/hostProtocol/schemaExport.ts`.
+
 ## Importing `@bike4mind/common` into the renderer
 
 The renderer no longer imports it (auth needs only main-process code), but the two
@@ -1199,9 +1309,33 @@ renderer drop both workarounds above and cut roughly a megabyte.
 "Approve for me" and "Full access" ask before a shell command Desktop cannot parse or fully follow.
 Known-safe Git forms retain their proved ref-change exception. Readable outbound calls and commands
 that follow web, MCP, browser or skill content run: Approve for me only stops for the specific reasons listed above
-(writes outside the shared folders, protected settings, `.env` reads, repeated calls). Explicit user
-permission rules retain precedence. Commands run as the user without an OS sandbox, so these checks
-are not filesystem confinement.
+(writes outside the shared folders, protected settings, `.env` reads, repeated calls), plus calls whose
+question is whether the user meant them: an MCP tool its server does not mark read-only and whose name
+does not only read (`get_`, `list_`, `search`...), an HTTP request with a body or a write method to a
+host other than this computer, a comment, review, close or reopen on an issue or pull request, a broad
+container prune, a package fetched and run (`pnpm dlx`, `npx pkg@version`), and discarding uncommitted
+changes (`git restore`, `git reset --hard`). Merging a pull request, deleting container volumes and an
+MCP tool whose name deletes ask in every mode, Full access included. Explicit user
+permission rules retain precedence. Unless the sandbox setting below is on, commands run as the user
+without an OS sandbox, so these checks are not filesystem confinement.
+
+On Canary builds an AI check (the approval judge) settles some of those stops in Approve for me: a
+call no rule, hard-floor item or loop holds, such as a `.env` read or a command Desktop cannot
+follow, runs unasked when the check allows it, and shows the card when the check is unsure, fails or
+times out. Stable builds keep it off. `B4M_DESKTOP_APPROVAL_JUDGE` (`off`, `shadow`
+or `on`) overrides the default. After 2 refusals or more than 20 allows in one turn, the check is
+skipped and every such call asks until the next user message. The check's model comes from the admin
+setting "Desktop Approval Judge Model" (default `auto`: Haiku 5.5 on Bedrock, then direct). A chosen
+model the server does not offer makes those calls ask. Desktop reads the setting once per environment,
+so a change takes effect after a restart.
+
+On macOS, Settings -> Permissions -> "Run commands in a sandbox" (off by default) runs each shell
+command under `sandbox-exec`. The command can write only in the shared folders, their git folders and
+temp, git hooks and config stay read-only, and it reaches no other computer (loopback stays open).
+With the setting on, Approve for me no longer asks about commands Desktop cannot follow, except git it
+cannot read. A command that needs the network runs outside the sandbox under the rules above. The
+model can ask to run a command outside with `unsandboxed: true`; that always asks, in every mode and
+whatever allow rules match, and is never remembered.
 
 Credit-spending tools follow the selected mode rather than a separate confirmation gate; spawn depth and concurrency
 limits remain. Protected paths and irreversible actions keep their own checks. Imported-cookie page content needs consent

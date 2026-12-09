@@ -14,13 +14,24 @@ import { accountLine, hostAcceptsWork, hostBadgeText, hostStatusView } from '../
 import { useHostRunningWork, type HostRunningCount } from '../host/useHostRunningWork';
 import { useNow } from '../host/useNow';
 import { useDesktopVersion } from '../host/useDesktopVersion';
-import { useHostAlias } from '../host/useSshAliases';
-import { useHostOperation } from '../host/hostOperations';
+import { useHostRoute } from '../host/useSshAliases';
+import { CONTROL_HEIGHT } from '../themeComponents';
+import { hostOperations, useHostOperation } from '../host/hostOperations';
 import { HostActionButtons, useHostActions } from './HostActions';
 import { HostErrorDetail, HostOperationNotice, HostStatusDot } from './HostStatus';
 
 /** Everything the panel does not offer: Add and Remove belong to Settings > Connections. */
-const PANEL_ACTIONS = ['connect', 'reconnect', 'disconnect', 'update', 'signIn', 'signInApp', 'install'] as const;
+const PANEL_ACTIONS = [
+  'connect',
+  'reconnect',
+  'disconnect',
+  'update',
+  'installDesktopBuild',
+  'signIn',
+  'signInApp',
+  'install',
+  'reviewHostKey',
+] as const;
 
 function PanelRow({ label, value, testId }: { label: string; value: string; testId: string }) {
   return (
@@ -43,10 +54,10 @@ function HostPanel({ entry, controller }: { entry: HostEntry; controller: Return
   const desktopVersion = useDesktopVersion();
   const now = useNow();
   const operation = useHostOperation(entry.hostId);
-  const alias = useHostAlias(entry);
+  const route = useHostRoute(entry);
   // The panel only exists while open, so this asks the host once per opening.
   const running = useHostRunningWork(entry.hostId, entry.state.status === 'connected');
-  const view = hostStatusView(entry.state, desktopVersion, now);
+  const view = hostStatusView(entry.state, desktopVersion, now, entry.kind);
   const { state } = entry;
   return (
     <Stack spacing={1} sx={{ width: 280 }} data-testid="host-panel">
@@ -65,16 +76,22 @@ function HostPanel({ entry, controller }: { entry: HostEntry; controller: Return
           <PanelRow label="Running sessions" value={runningLabel(running)} testId="host-panel-running" />
         </>
       )}
-      {view.detail && state.status !== 'failed' && (
+      {view.detail && operation.status !== 'running' && state.status !== 'failed' && (
         <Typography level="body-xs" textColor="text.secondary" data-testid="host-panel-detail">
           {view.detail}
         </Typography>
       )}
       {state.status === 'failed' && (
-        <HostErrorDetail failure={state.failure} alias={alias} testId="host-panel-failure" />
+        <HostErrorDetail failure={state.failure} hostKind={entry.kind} route={route} testId="host-panel-failure" />
       )}
-      <HostOperationNotice operation={operation} alias={alias} testId="host-panel-operation" />
-      <Divider />
+      <HostOperationNotice
+        operation={operation}
+        route={route}
+        hostLabel={entry.label}
+        testId="host-panel-operation"
+        onDismiss={() => hostOperations.dismiss(entry.hostId)}
+      />
+      {((!controller.busy && controller.actions.length > 0) || Boolean(controller.error)) && <Divider />}
       <HostActionButtons controller={controller} testIdPrefix="host-panel-action" />
     </Stack>
   );
@@ -96,7 +113,7 @@ function HostBadgeFor({ entry }: { entry: HostEntry }) {
   const [open, setOpen] = useState(false);
   const controller = useHostActions(entry, PANEL_ACTIONS);
   const now = useNow();
-  const view = hostStatusView(entry.state, desktopVersion, now);
+  const view = hostStatusView(entry.state, desktopVersion, now, entry.kind);
   const text = hostBadgeText(entry.state, desktopVersion, now);
   return (
     <>
@@ -119,7 +136,15 @@ function HostBadgeFor({ entry }: { entry: HostEntry }) {
             )}
           </Box>
         </MenuButton>
-        <Menu size="sm" placement="bottom-end" sx={{ p: 1.25 }} data-testid="host-panel-menu">
+        {/* data-agent-no-drive on the portaled Menu itself: connect and install run ssh and a remote
+            shell as the user with no card. */}
+        <Menu
+          size="sm"
+          placement="bottom-end"
+          sx={{ p: 1.25 }}
+          data-testid="host-panel-menu"
+          data-agent-no-drive="the remote host panel"
+        >
           <HostPanel entry={entry} controller={controller} />
         </Menu>
       </Dropdown>
@@ -177,12 +202,19 @@ export function HostComposerChip({ hostId }: { hostId: string }) {
   const desktopVersion = useDesktopVersion();
   const now = useNow();
   if (hostId === LOCAL_HOST_ID || !entry) return null;
-  const view = hostStatusView(entry.state, desktopVersion, now);
+  const view = hostStatusView(entry.state, desktopVersion, now, entry.kind);
   return (
     <Stack
       direction="row"
       spacing={0.75}
-      sx={{ alignItems: 'center', px: 1, py: 0.25, borderRadius: 'sm', bgcolor: 'background.level1' }}
+      // The composer's control height, so it shares the row's centre line with the buttons beside it.
+      sx={{
+        alignItems: 'center',
+        minHeight: CONTROL_HEIGHT.sm,
+        px: 1,
+        borderRadius: 'sm',
+        bgcolor: 'background.level1',
+      }}
       data-testid="composer-host-chip"
       data-host-id={hostId}
     >

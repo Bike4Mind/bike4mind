@@ -12,6 +12,7 @@ import { StudioJobCompletionSchema } from './studioJobCompleted';
 import { SessionHandoffAction } from './sessionHandoff';
 import { LOW_CONFIDENCE_COMPLETION_MODES } from './settings';
 import { supportedChatModels } from '../models';
+import { SESSION_RETENTION_MODES } from '../sessionRetention';
 import { shareableDocumentSchema, QUEST_OUTCOME_ERROR_CODES, CHAT_HISTORY_ITEM_TYPES } from '../types';
 import { AGENT_EXECUTION_STATUSES, type AgentExecutionStatus } from '../constants/agentExecutionStatus';
 import { PERSISTED_SESSION_SUMMARY_TRIGGERS } from '../constants/sessionSummary';
@@ -421,6 +422,7 @@ export const StreamedChatCompletionAction = z.object({
           sources: z.array(
             z.object({
               url: z.string(),
+              type: z.string(),
               title: z.string(),
               description: z.string(),
               status: z.enum(['found', 'analyzing', 'complete', 'error']),
@@ -1176,6 +1178,7 @@ export const SessionCreatedAction = shareableDocumentSchema.extend({
   isAutoNamed: z.boolean().optional(),
   lastUsedModel: z.string().nullable().optional(),
   summaryModelId: supportedChatModels.optional(),
+  retentionMode: z.enum(SESSION_RETENTION_MODES).optional(),
   curatedNotebookFileId: z.string().optional(),
   curatedAt: z.date().optional(),
   curationContentHash: z.string().optional(),
@@ -1584,7 +1587,21 @@ export const OptiHashiRunUpdatedAction = z.object({
 });
 export type IOptiHashiRunUpdatedAction = z.infer<typeof OptiHashiRunUpdatedAction>;
 
+/**
+ * Server -> Client: a short-lived message from another person in a shared session, such as where
+ * they are pointing. Relayed, never stored; `payload` is the sending feature's own shape.
+ */
+export const SessionSignalAction = z.object({
+  action: z.literal('session_signal'),
+  sessionId: z.string(),
+  /** The user id of the person it came from. */
+  from: z.string(),
+  payload: z.record(z.string(), z.unknown()),
+});
+export type ISessionSignalAction = z.infer<typeof SessionSignalAction>;
+
 export const MessageDataToClient = z.discriminatedUnion('action', [
+  SessionSignalAction,
   SessionHandoffAction,
   GenerationJobUpdatedAction,
   StudioJobCompletedAction,

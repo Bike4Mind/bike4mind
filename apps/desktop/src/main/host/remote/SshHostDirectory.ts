@@ -1,23 +1,47 @@
 import { randomUUID } from 'node:crypto';
-import type { HostConnectionStatus, HostEntry, SshAliasEntry } from '@shared/hostConnection';
+import type { HostConnectionStatus, HostEntry, SshAliasEntry, SshHostRouteEntry } from '@shared/hostConnection';
 import { HostConnectError, hostMethods, type HostConnectFailure, type HostTransport } from '@shared/hostProtocol';
+import {
+  sameSshRoute,
+  sshRouteDestination,
+  sshRouteLabel,
+  type ManualSshTarget,
+  type SshHostRoute,
+} from '@shared/sshTarget';
 import type { ConnectionManager, HostConnector, HostUserAction } from '../ConnectionManager';
 import type { SshConfigListing } from './sshConfig';
-import type { SshHostRecord, SshHostStore } from './sshHostsFile';
+import { SSH_HOSTS_FILE_VERSION, type SshHostRecord, type SshHostStore } from './sshHostsFile';
+
+/**
+ * Runs with the id a host is about to be saved under, before it is saved or starts connecting
+ * (or with the id of the host that already has the route); a throw leaves nothing saved.
+ */
+export type PrepareHost = (hostId: string) => Promise<void>;
 
 export type SshHostDirectoryOptions = {
   manager: Pick<ConnectionManager, 'register' | 'unregister' | 'connect' | 'relabel' | 'refresh' | 'onStateChanged'>;
   store: SshHostStore;
-  /** Opens a protocol connection through one alias: in Desktop, ssh running `b4m-host connect`. */
-  openTransport(alias: string): Promise<HostTransport>;
-  /** The aliases of `~/.ssh/config`; only these can be added. */
+  /**
+   * Opens a protocol connection through one route's ssh destination (sshRouteDestination): in
+   * Desktop, ssh running `b4m-host connect`.
+   */
+  openTransport(destination: string): Promise<HostTransport>;
+  /**
+   * The aliases of `~/.ssh/config`: an alias route can only be added for one of these (a typed
+   * target goes through addManual).
+   */
   listConfigHosts(): Promise<SshConfigListing>;
   /**
-   * Runs before each connection through `alias` and may refuse it by rejecting, as the connector
+   * Runs before each connection through `destination` and may refuse it by rejecting, as the connector
    * would (in Desktop, HostProvisioner.beforeConnect). It is the connector's `prepare` step, so
    * the time it takes is not charged to the connect timeout.
    */
-  prepareConnection?(id: string, alias: string): Promise<void>;
+  prepareConnection?(id: string, destination: string): Promise<void>;
+  /**
+   * A host left the list: removed by the user (`mergedInto` null), or found to be the same
+   * machine as `mergedInto`. What Desktop keeps per host (its trusted host keys) follows it.
+   */
+  onForget?(id: string, mergedInto: string | null): Promise<void>;
   now?: () => number;
   newId?: () => string;
   log?: (message: string) => void;
@@ -30,7 +54,9 @@ const LAST_SEEN_WRITE_INTERVAL_MS = 10 * 60 * 1000;
 
 const lostWith = (detail: string): HostConnectFailure => ({ kind: 'lost', detail, stderrTail: '' });
 
-const labelOf = (record: SshHostRecord): string => record.aliases[0] ?? record.id;
+const labelOf = (record: SshHostRecord): string => (record.routes[0] ? sshRouteLabel(record.routes[0]) : record.id);
+
+const copyRecord = (record: SshHostRecord): SshHostRecord => ({ ...record, routes: [...record.routes] });
 
 /** The host's own id from a `host/initialize` result, or null for a result out of shape (the handshake reports that). */
 function reportedHostIdOf(result: unknown): string | null {
@@ -43,14 +69,15 @@ function reportedHostIdOf(result: unknown): string | null {
  * registration with the ConnectionManager, and the connector each one connects through.
  *
  * Each connection's `host/initialize` answer is checked against the record before the link may
- * use it. The first answer records the host's own id; an alias whose host turns out to be one
- * already known joins that host as a second route; and an alias that now reaches another machine
- * than before is moved to that machine's record. Either way the connection that found out is
- * refused, so a host's sessions are never served under another host's key.
+ * use it. The first answer records the host's own id; a route whose host turns out to be one
+ * already known joins that host as a second route; and a route that now reaches another machine
+ * than before is moved to that machine's record. Alias routes and typed routes are treated
+ * alike. Either way the connection that found out is refused, so a host's sessions are never
+ * served under another host's key.
  */
 export class SshHostDirectory {
   private records: SshHostRecord[] = [];
-  /** Per host: which of its aliases the next attempt starts from. */
+  /** Per host: which of its routes the next attempt starts from. */
   private readonly nextRoute = new Map<string, number>();
   private readonly now: () => number;
   private readonly newId: () => string;
@@ -75,7 +102,17 @@ export class SshHostDirectory {
   }
 
   list(): SshHostRecord[] {
-    return this.records.map(record => ({ ...record, aliases: [...record.aliases] }));
+    return this.records.map(copyRecord);
+  }
+
+  /** Each host's first route, the one it is named by. */
+  routeEntries(): SshHostRouteEntry[] {
+    return this.records.flatMap(record => (record.routes[0] ? [{ hostId: record.id, route: record.routes[0] }] : []));
+  }
+
+  /** The host `route` is saved as a route of; null when none is. */
+  hostWithRoute(route: SshHostRoute): string | null {
+    return this.records.find(record => record.routes.some(candidate => sameSshRoute(candidate, route)))?.id ?? null;
   }
 
   /** The aliases of `~/.ssh/config`, each with the host it is a route to, if any. */
@@ -84,7 +121,7 @@ export class SshHostDirectory {
     for (const problem of problems) this.log(`HOST: ~/.ssh/config: ${problem}`);
     return aliases.map(alias => ({
       alias,
-      hostId: this.records.find(record => record.aliases.includes(alias))?.id ?? null,
+      hostId: this.hostWithRoute({ source: 'sshConfigAlias', alias }),
     }));
   }
 
@@ -92,38 +129,68 @@ export class SshHostDirectory {
    * Adds the host an alias from `~/.ssh/config` reaches, enabled, and starts connecting to it.
    * Returns the existing record when the alias is already a route of a known host.
    */
-  async add(alias: string): Promise<SshHostRecord> {
+  async add(alias: string, prepare?: PrepareHost): Promise<SshHostRecord> {
     const { aliases } = await this.options.listConfigHosts();
     if (!aliases.includes(alias)) throw new Error(`${alias} is not a host in ~/.ssh/config`);
-    const known = this.records.find(record => record.aliases.includes(alias));
+    return this.addRoute({ source: 'sshConfigAlias', alias }, prepare);
+  }
+
+  /**
+   * Adds a host the user typed, enabled, and starts connecting to it, as `add` does for an alias.
+   * The caller has parsed the target and tested the connection (ManualHostAdder); a target that is
+   * already a route of a known host returns that host.
+   */
+  async addManual(target: ManualSshTarget, prepare?: PrepareHost): Promise<SshHostRecord> {
+    return this.addRoute({ source: 'manual', target }, prepare);
+  }
+
+  private async addRoute(route: SshHostRoute, prepare?: PrepareHost): Promise<SshHostRecord> {
+    const holder = () => this.records.find(record => record.routes.some(candidate => sameSshRoute(candidate, route)));
+    const known = holder();
     if (known) {
+      await prepare?.(known.id);
       if (!known.enabled) this.options.manager.connect(known.id);
-      return { ...known };
+      return copyRecord(known);
+    }
+    const id = this.newId();
+    if (prepare) {
+      await prepare(id);
+      // Another add of the route won while this one prepared: what was prepared moves to that host.
+      const raced = holder();
+      if (raced) {
+        this.forgotten(id, raced.id);
+        if (!raced.enabled) this.options.manager.connect(raced.id);
+        return copyRecord(raced);
+      }
     }
     const record: SshHostRecord = {
-      id: this.newId(),
+      id,
       reportedHostId: null,
-      aliases: [alias],
+      routes: [route],
       enabled: true,
       lastSeenAt: null,
       installConsent: false,
     };
-    // Registered before the save is awaited, so a second add of the alias meanwhile finds a live host.
+    // Registered before the save is awaited, so a second add of the route meanwhile finds a live host.
     this.records.push(record);
     this.register(record);
     await this.save();
-    return { ...record };
+    return copyRecord(record);
   }
 
   /**
-   * The alias the host's next connection goes through, and whether the user agreed to installs
-   * on it; null for a host that is not saved or has no alias left.
+   * The ssh destination the host's next connection goes through, and whether the user agreed to
+   * installs on it; null for a host that is not saved or has no route left.
    */
-  installTarget(id: string): { alias: string; installConsent: boolean } | null {
+  installTarget(id: string): { alias: string; installConsent: boolean; enabled: boolean } | null {
     const record = this.records.find(candidate => candidate.id === id);
-    if (!record || record.aliases.length === 0) return null;
-    const index = (this.nextRoute.get(id) ?? 0) % record.aliases.length;
-    return { alias: record.aliases[index], installConsent: record.installConsent };
+    if (!record || record.routes.length === 0) return null;
+    const index = (this.nextRoute.get(id) ?? 0) % record.routes.length;
+    return {
+      alias: sshRouteDestination(record.routes[index]),
+      installConsent: record.installConsent,
+      enabled: record.enabled,
+    };
   }
 
   /** Records whether the user agreed to install and update the host program on this host. */
@@ -145,14 +212,14 @@ export class SshHostDirectory {
   }
 
   private connectorFor(id: string): HostConnector {
-    // prepare and connect pick the same alias: only a failure moves the host on to its next one.
+    // prepare and connect pick the same route: only a failure moves the host on to its next one.
     const route = () => {
       const record = this.records.find(candidate => candidate.id === id);
-      if (!record || record.aliases.length === 0) {
-        throw new HostConnectError(lostWith('No SSH alias in ~/.ssh/config reaches this host any more'));
+      if (!record || record.routes.length === 0) {
+        throw new HostConnectError(lostWith('No saved SSH route reaches this host any more'));
       }
-      const index = (this.nextRoute.get(id) ?? 0) % record.aliases.length;
-      return { alias: record.aliases[index], advance: () => this.nextRoute.set(id, index + 1) };
+      const index = (this.nextRoute.get(id) ?? 0) % record.routes.length;
+      return { alias: sshRouteDestination(record.routes[index]), advance: () => this.nextRoute.set(id, index + 1) };
     };
     return {
       prepare: async () => {
@@ -182,7 +249,7 @@ export class SshHostDirectory {
   /**
    * The transport as the link sees it: unchanged, except that the `host/initialize` answer must
    * come from the host this record names. A connection that ends before that answer moves the
-   * next attempt on to the host's next alias.
+   * next attempt on to the host's next route.
    */
   private checkedTransport(id: string, alias: string, transport: HostTransport, advance: () => void): HostTransport {
     let initialized = false;
@@ -235,16 +302,19 @@ export class SshHostDirectory {
     }
 
     this.log(`HOST ${id}: ${alias} now reaches another machine (${reportedHostId}); moving it there`);
-    record.aliases = record.aliases.filter(candidate => candidate !== alias);
+    const moved = record.routes.filter(candidate => sshRouteDestination(candidate) === alias);
+    record.routes = record.routes.filter(candidate => sshRouteDestination(candidate) !== alias);
     this.nextRoute.delete(id);
     let target = owner;
     if (target) {
-      if (!target.aliases.includes(alias)) target.aliases.push(alias);
+      const into = target;
+      for (const route of moved)
+        if (!into.routes.some(candidate => sameSshRoute(candidate, route))) into.routes.push(route);
     } else {
       target = {
         id: this.newId(),
         reportedHostId,
-        aliases: [alias],
+        routes: moved,
         enabled: record.enabled,
         lastSeenAt: null,
         installConsent: false,
@@ -252,12 +322,14 @@ export class SshHostDirectory {
       this.records.push(target);
       this.register(target);
     }
-    // A host with no alias left cannot be reached at all; most often its machine was reinstalled
+    // A host with no route left cannot be reached at all; most often its machine was reinstalled
     // and now reports a new id, so what the user chose for it carries over to that machine.
-    if (record.aliases.length === 0) {
+    if (record.routes.length === 0) {
       target.enabled = target.enabled || record.enabled;
       target.installConsent = target.installConsent || record.installConsent;
       this.forget(record.id);
+      // Its keys were the old machine's, so they go with it rather than over to `target`.
+      this.forgotten(record.id, null);
     } else {
       this.relabel(record);
     }
@@ -269,11 +341,14 @@ export class SshHostDirectory {
 
   /** Folds `merged` into `owner` as more routes, and forgets `merged`. */
   private mergeInto(owner: SshHostRecord, merged: SshHostRecord): void {
-    for (const alias of merged.aliases) if (!owner.aliases.includes(alias)) owner.aliases.push(alias);
+    for (const route of merged.routes) {
+      if (!owner.routes.some(candidate => sameSshRoute(candidate, route))) owner.routes.push(route);
+    }
     owner.enabled = owner.enabled || merged.enabled;
     owner.installConsent = owner.installConsent || merged.installConsent;
     owner.lastSeenAt = Math.max(owner.lastSeenAt ?? 0, merged.lastSeenAt ?? 0) || null;
     this.forget(merged.id);
+    this.forgotten(merged.id, owner.id);
     this.relabel(owner);
     if (owner.enabled) this.options.manager.connect(owner.id);
   }
@@ -285,6 +360,14 @@ export class SshHostDirectory {
     this.options.manager.unregister(id);
   }
 
+  private forgotten(id: string, mergedInto: string | null): void {
+    void this.options.onForget?.(id, mergedInto).catch((error: unknown) => {
+      this.log(
+        `HOST: could not forget what was kept for ${id}: ${error instanceof Error ? error.message : String(error)}`
+      );
+    });
+  }
+
   private relabel(record: SshHostRecord): void {
     this.options.manager.relabel(record.id, labelOf(record));
   }
@@ -293,6 +376,7 @@ export class SshHostDirectory {
     if (action === 'remove') {
       this.records = this.records.filter(record => record.id !== id);
       this.nextRoute.delete(id);
+      this.forgotten(id, null);
     } else {
       const record = this.records.find(candidate => candidate.id === id);
       if (!record) return;
@@ -321,6 +405,6 @@ export class SshHostDirectory {
   }
 
   private async save(): Promise<void> {
-    await this.options.store.update({ version: 1, hosts: this.list() });
+    await this.options.store.update({ version: SSH_HOSTS_FILE_VERSION, hosts: this.list() });
   }
 }

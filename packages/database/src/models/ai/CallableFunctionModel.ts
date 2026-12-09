@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import {
   CALLABLE_FUNCTION_CREATE_REFUSED_FIELDS,
   CALLABLE_FUNCTION_DATA_LIMITS,

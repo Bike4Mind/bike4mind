@@ -46,6 +46,7 @@ vi.mock('@bike4mind/common', () => ({
     FUNCTIONS_AUTHOR: 'functions:author',
   },
   EXCHANGE_KEY_COMBINABLE_CONFINED_SCOPES: ['functions:invoke', 'functions:author'],
+  API_KEY_USER_CAP_ERROR_CODE: 'api_key_user_cap',
   ApiKeyStatus: { ACTIVE: 'active', RATE_LIMITED: 'rate_limited', DISABLED: 'disabled', EXPIRED: 'expired' },
   BadRequestError: class BadRequestError extends Error {
     constructor(
@@ -77,7 +78,10 @@ const mockUserFindById = vi.fn();
 const mockAuditCreate = vi.fn();
 const mockFindGrant = vi.fn();
 vi.mock('@bike4mind/database/auth', () => ({
-  oauthClientRepository: { verifyClientSecret: (...a: any[]) => mockVerifyClientSecret(...a) },
+  oauthClientRepository: {
+    verifyClientSecret: (...a: any[]) => mockVerifyClientSecret(...a),
+    findByClientId: async () => ({ clientId: 'client-1' }),
+  },
   oauthGrantRepository: { findGrant: (...a: any[]) => mockFindGrant(...a) },
   userApiKeyRepository: { findByUserId: (...a: any[]) => mockFindByUserId(...a) },
   userRepository: { findById: (...a: any[]) => mockUserFindById(...a) },
@@ -88,13 +92,10 @@ const mockCreateUserApiKey = vi.fn();
 const mockRevokeUserApiKey = vi.fn();
 // The service barrel is mocked to avoid its full dependency graph, so the TTL is
 // mirrored here rather than imported; the services suite pins MAX_EXCHANGE_KEY_TTL_MS.
-vi.mock('@bike4mind/services', () => ({
-  API_KEY_USER_CAP_ERROR_CODE: 'api_key_user_cap',
-  userApiKeyService: {
-    MAX_EXCHANGE_KEY_TTL_MS: 15 * 60 * 1000,
-    createExchangeUserApiKey: (...a: any[]) => mockCreateUserApiKey(...a),
-    revokeUserApiKey: (...a: any[]) => mockRevokeUserApiKey(...a),
-  },
+vi.mock('@bike4mind/services/userApiKeyService', () => ({
+  MAX_EXCHANGE_KEY_TTL_MS: 15 * 60 * 1000,
+  createExchangeUserApiKey: (...a: any[]) => mockCreateUserApiKey(...a),
+  revokeUserApiKey: (...a: any[]) => mockRevokeUserApiKey(...a),
 }));
 
 // The real resolver pulls in @bike4mind/fab-pipeline, which needs far more of @bike4mind/common.
@@ -120,8 +121,7 @@ vi.mock('@server/auth/verifyFederatedIdToken', () => ({
 import handler from '../../../pages/api/oauth/ai-token';
 import { realtimeConnectionRepository } from '@bike4mind/database';
 import { FederatedIdTokenError } from '@server/auth/verifyFederatedIdToken';
-import { BadRequestError } from '@bike4mind/common';
-import { API_KEY_USER_CAP_ERROR_CODE } from '@bike4mind/services';
+import { API_KEY_USER_CAP_ERROR_CODE, BadRequestError } from '@bike4mind/common';
 
 const FEDERATED_CLIENT = {
   name: 'VibesWire',
@@ -683,7 +683,7 @@ describe('POST /api/oauth/ai-token — federated AI-token exchange', () => {
     it('me:read with a grant that covers it -> mints normally', async () => {
       process.env.OAUTH_AI_TOKEN_ENFORCE_GRANT = 'true';
       mockFindGrant.mockResolvedValue({ userId: 'b4m-user-1', clientId: 'client-1', scopes: ['openid', 'me:read'] });
-      mockCreateUserApiKey.mockResolvedValue({ id: 'key-3', key: 'b4m_live_abc123', scopes: ['me:read'] });
+      mockCreateUserApiKey.mockResolvedValue({ id: 'key-3', key: 'b4m_live_deadbeef', scopes: ['me:read'] });
       const { req, res } = makeReq({ ...VALID_BODY, scope: 'me:read' });
       await handler(req as any, res as any);
 

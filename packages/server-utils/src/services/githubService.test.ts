@@ -49,6 +49,7 @@ const { mockOctokit, mockRepository, mockConfig, mockDecryptToken, mockEncryptSe
       findByOrganizationIdWithCredentials: vi.fn(),
       findSystemDefaultWithCredentials: vi.fn(),
       findById: vi.fn(),
+      findPlatformConnectionByIdWithCredentials: vi.fn(),
       updateRateLimitInfo: vi.fn(),
       updateHealthInfo: vi.fn(),
       updateCachedToken: vi.fn(),
@@ -1581,6 +1582,57 @@ describe('GitHubService', () => {
       expect(mockRepository.updateHealthInfo).toHaveBeenCalled();
     });
   });
+  describe('forPlatformConnection', () => {
+    const platformRow = { ...mockAppConnection, organizationId: null, isSystemDefault: false, name: 'Platform app' };
+
+    beforeEach(() => {
+      mockRepository.findById.mockReset();
+      mockRepository.findPlatformConnectionByIdWithCredentials.mockReset();
+    });
+
+    it('reports missing when no row has the id', async () => {
+      mockRepository.findById.mockResolvedValueOnce(null);
+      expect(await GitHubService.forPlatformConnection('id-1', logger)).toEqual({ ok: false, reason: 'missing' });
+    });
+
+    it('refuses the system default and organization rows as not_platform', async () => {
+      mockRepository.findById.mockResolvedValueOnce({ ...platformRow, isSystemDefault: true });
+      expect(await GitHubService.forPlatformConnection('id-1', logger)).toEqual({ ok: false, reason: 'not_platform' });
+
+      mockRepository.findById.mockResolvedValueOnce({ ...platformRow, organizationId: 'org-1' });
+      expect(await GitHubService.forPlatformConnection('id-1', logger)).toEqual({ ok: false, reason: 'not_platform' });
+      expect(mockRepository.findPlatformConnectionByIdWithCredentials).not.toHaveBeenCalled();
+    });
+
+    it('reports disabled and suspended rows', async () => {
+      mockRepository.findById.mockResolvedValue(platformRow);
+      mockRepository.findPlatformConnectionByIdWithCredentials.mockResolvedValueOnce({
+        ...platformRow,
+        enabled: false,
+      });
+      expect(await GitHubService.forPlatformConnection('id-1', logger)).toEqual({ ok: false, reason: 'disabled' });
+
+      mockRepository.findPlatformConnectionByIdWithCredentials.mockResolvedValueOnce({
+        ...platformRow,
+        suspendedAt: new Date(),
+      });
+      expect(await GitHubService.forPlatformConnection('id-1', logger)).toEqual({ ok: false, reason: 'suspended' });
+    });
+
+    it('reports error when the lookup throws', async () => {
+      mockRepository.findById.mockRejectedValueOnce(new Error('db down'));
+      expect(await GitHubService.forPlatformConnection('id-1', logger)).toEqual({ ok: false, reason: 'error' });
+    });
+
+    it('returns a service for a named platform connection', async () => {
+      mockRepository.findById.mockResolvedValueOnce(platformRow);
+      mockRepository.findPlatformConnectionByIdWithCredentials.mockResolvedValueOnce(platformRow);
+      const result = await GitHubService.forPlatformConnection('id-1', logger);
+      expect(result).toMatchObject({ ok: true, connectionType: 'github_app' });
+      expect(result.ok && result.service).toBeInstanceOf(GitHubService);
+    });
+  });
+
   describe('forOrganizationResult', () => {
     it('reports missing, disabled and suspended connections', async () => {
       mockRepository.findByOrganizationIdWithCredentials.mockResolvedValueOnce(null);

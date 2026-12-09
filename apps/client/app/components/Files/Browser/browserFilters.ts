@@ -42,10 +42,10 @@ export const withLockedFilters = (
   return { ...params, filters: { ...params.filters, ...sourceOverride, ...lockedFilters } };
 };
 
-/** True when the user's own (unlocked) filters narrow the list. */
+/** True when the user's own (unlocked) filters narrow the list. A spaces-only search narrows nothing. */
 export const hasUserFilters = (params: ISearchFabFilesParams): boolean =>
   Boolean(
-    params.search ||
+    params.search?.trim() ||
     params.filters?.tags?.length ||
     params.filters?.type ||
     params.filters?.generated ||
@@ -53,6 +53,10 @@ export const hasUserFilters = (params: ISearchFabFilesParams): boolean =>
     params.filters?.model ||
     params.filters?.starred
   );
+
+/** True when the locked filters narrow the list. Same truthiness as `toSearchFilters`, so a lock that filters nothing does not count. */
+export const hasLockedFilters = (locked: FileBrowserFilters | undefined): boolean =>
+  Object.keys(toSearchFilters(locked)).length > 0;
 
 /** Truthy, matching `toSearchFilters`: a lock that filters nothing (`false`, `''`) does not hide the control. */
 export const isFilterLocked = (locked: FileBrowserFilters | undefined, key: FileBrowserFilterKey): boolean =>

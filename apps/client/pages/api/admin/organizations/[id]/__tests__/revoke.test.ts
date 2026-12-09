@@ -9,6 +9,10 @@ vi.mock('@server/middlewares/asyncHandler', () => ({ asyncHandler: (fn: unknown)
 
 const mockOrgFindById = vi.fn();
 const mockWithTransaction = vi.fn();
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  organizationRepository: (await import('@bike4mind/database')).organizationRepository,
+}));
 vi.mock('@bike4mind/database', () => ({
   organizationRepository: { findById: (...args: unknown[]) => mockOrgFindById(...args) },
   withTransaction: (fn: () => Promise<unknown>) => mockWithTransaction(fn),

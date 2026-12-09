@@ -13,6 +13,7 @@ import {
   DEFAULT_LAMBDA_ENVIRONMENT,
   isPreviewStage,
   PRODUCTION_STAGES,
+  runsScheduledJobs,
   TEST_DECISION_PROVIDER_ENVIRONMENT,
   TEST_GENERATION_PROVIDER_ENVIRONMENT,
 } from './constants';
@@ -51,6 +52,7 @@ import {
 } from './eventBus';
 import { youngAccountSpendAlertDeadLetter } from './youngAccountSpendAlertDeadLetter';
 import { apiProbeDetectorDeadLetter } from './apiProbeDetectorDeadLetter';
+import { detectionClearCaseDigestDeadLetter } from './detectionClearCaseDigestDeadLetter';
 import { imageModerationReviewSweepDeadLetter } from './imageModerationReviewSweepDeadLetter';
 import { spendMonitorDeadLetter } from './spendMonitorDeadLetter';
 import { signupGrantHeldReleaseDeadLetter } from './signupGrantHeldReleaseDeadLetter';
@@ -59,13 +61,19 @@ import { subscriptionReconciliationDeadLetter } from './subscriptionReconciliati
 import { accountDeletionSweepDeadLetter } from './accountDeletionSweepDeadLetter';
 import { dlqTriageSweepDeadLetter } from './dlqTriageSweepDeadLetter';
 import { organizationRetentionDeadLetter } from './organizationRetention';
+import { dataRetentionEnforcementDeadLetter } from './dataRetentionEnforcement';
 import { businessMetricAlertsDLQ } from './businessMetricAlerts';
 import { sideAppHealthAlertsDLQ } from './sideAppHealthAlerts';
+import { statusTickDLQ } from './statusPage';
+import { statusSiteWebEnvironment } from './statusSnapshotAccess';
+import { integrationHealthCheckDeadLetter } from './integrationHealthCheckDeadLetter';
 import { dlqAlarmHandlerDlq } from './dlqAlarmHandlerDeadLetter';
 import { mcpHandler } from './mcp';
 import { remoteMcpHandler } from './remoteMcp';
+import { reactArtifactTranspiler } from './reactArtifactTranspiler';
 import { providerFederation } from './providerFederation';
 import { mailStatusEnvironment } from './mailTransport';
+import { statusProbeAccess } from './statusProbeAccess';
 import {
   fabFileChunkQueue,
   fabFileVectorizeQueue,
@@ -137,10 +145,9 @@ import {
   sreJobQueue,
   sreFixQueueDLQ,
   sreJobQueueDLQ,
-  secopsTriageQueue,
-  secopsTriageQueueDLQ,
   overwatchAnalyticsQueue,
   overwatchAnalyticsQueueDLQ,
+  overwatchAnalyticsEmitDLQ,
   agentContinuationQueue,
   agentContinuationQueueDLQ,
   optihashiRunCompletionQueue,
@@ -181,7 +188,6 @@ import {
   deepAgentWakeQueueSubscription,
   sreFixQueueSubscription,
   sreJobQueueSubscription,
-  secopsTriageQueueSubscription,
   overwatchAnalyticsQueueSubscription,
   optihashiRunCompletionQueueSubscription,
   bobRunQueueSubscription,
@@ -199,7 +205,9 @@ import { lambdaVpc } from './vpc';
 import { wafLabelForwarding, wafQueryWebAclArn, wafReadPermissions, wafWebAclArn } from './waf';
 import { mailBodyEnvironment, mailBodyPutPermission } from './mailBodyOffload';
 import { callableFunctionDataForWeb } from './callableFunctionData';
-import { previewSleepForWeb } from './previewSleep';
+import { previewSleepForWeb, previewSleepTargetsLink } from './previewSleep';
+import { statusEcsServicesLink, statusOpsSignalsForWeb } from './statusOpsSignals';
+import { checkLambdaEnvironmentSize, withoutEmptyValues } from './lambdaEnvironmentSize';
 import { callableFunctionSourceFetchForWeb } from './callableFunctionSourceFetch';
 import { callableFunctionRuntimeForCallers } from './callableFunctionRuntime';
 import { openNextBuildCommand } from '../scripts/opennext-build-command.mjs';
@@ -264,8 +272,8 @@ const dlqUrls = new sst.Linkable('dlqUrls', {
       'deep-agent-wake': deepAgentWakeQueueDLQ.url,
       'sre-fix': sreFixQueueDLQ.url,
       'sre-job': sreJobQueueDLQ.url,
-      'secops-triage': secopsTriageQueueDLQ.url,
       'overwatch-analytics': overwatchAnalyticsQueueDLQ.url,
+      'overwatch-analytics-emit': overwatchAnalyticsEmitDLQ.url,
       'agent-continuation': agentContinuationQueueDLQ.url,
       'optihashi-run-completion': optihashiRunCompletionQueueDLQ.url,
       'bob-run': bobRunQueueDLQ.url,
@@ -295,6 +303,9 @@ const dlqUrls = new sst.Linkable('dlqUrls', {
         'young-account-spend-alert': youngAccountSpendAlertDeadLetter.queue.url,
       }),
       ...(apiProbeDetectorDeadLetter && { 'api-probe-detector': apiProbeDetectorDeadLetter.queue.url }),
+      ...(detectionClearCaseDigestDeadLetter && {
+        'detection-clear-case-digest': detectionClearCaseDigestDeadLetter.queue.url,
+      }),
       ...(imageModerationReviewSweepDeadLetter && {
         'image-moderation-review-sweep': imageModerationReviewSweepDeadLetter.queue.url,
       }),
@@ -309,8 +320,15 @@ const dlqUrls = new sst.Linkable('dlqUrls', {
       ...(accountDeletionSweepDeadLetter && { 'account-deletion-sweep': accountDeletionSweepDeadLetter.queue.url }),
       ...(dlqTriageSweepDeadLetter && { 'dlq-triage-sweep': dlqTriageSweepDeadLetter.queue.url }),
       ...(organizationRetentionDeadLetter && { 'organization-retention': organizationRetentionDeadLetter.queue.url }),
+      ...(dataRetentionEnforcementDeadLetter && {
+        'data-retention-enforcement': dataRetentionEnforcementDeadLetter.queue.url,
+      }),
       ...(businessMetricAlertsDLQ && { 'business-metric-alerts': businessMetricAlertsDLQ.url }),
       ...(sideAppHealthAlertsDLQ && { 'side-app-health-alerts': sideAppHealthAlertsDLQ.url }),
+      ...(statusTickDLQ && { 'status-tick': statusTickDLQ.url }),
+      ...(integrationHealthCheckDeadLetter && {
+        'integration-health-check': integrationHealthCheckDeadLetter.queue.url,
+      }),
     }),
     // This raw AWS queue retains its existing provider-assigned physical name.
     ...(dlqAlarmHandlerDlq && { 'alarm-handler': dlqAlarmHandlerDlq.url }),
@@ -334,6 +352,8 @@ const lambdaFunctionNames = new sst.Linkable('lambdaFunctionNames', {
     // Admin "Send test email" asks the worker that delivers mail to run the test
     // (packages/server-utils/src/utils/mailer/testEmail.ts).
     emailSend: emailSendSubscription.nodes.function.apply(fn => fn.name),
+    // Publish-time React transpilation (server-utils services/publish/reactBundleRunner.ts).
+    reactArtifactTranspiler: reactArtifactTranspiler.name,
   },
 });
 
@@ -366,7 +386,6 @@ const sourceQueueUrls = new sst.Linkable('sourceQueueUrls', {
     deepAgentWakeQueue: deepAgentWakeQueue.url,
     sreFixQueue: sreFixQueue.url,
     sreJobQueue: sreJobQueue.url,
-    secopsTriageQueue: secopsTriageQueue.url,
     overwatchAnalyticsQueue: overwatchAnalyticsQueue.url,
     agentContinuationQueue: agentContinuationQueue.url,
     optihashiRunCompletionQueue: optihashiRunCompletionQueue.url,
@@ -419,6 +438,9 @@ export const web = new sst.aws.Nextjs(
       ...allSecrets,
       websocketApi,
       historyImportBucket,
+      // JSON lists kept out of the 4 KB-capped environment (infra/lambdaEnvironmentSize.ts).
+      previewSleepTargetsLink,
+      statusEcsServicesLink,
       // Linked so the frontend can resolve Resource.ChatCompletion.url to POST quests.
       chatCompletion,
       imageProcessor,
@@ -507,9 +529,10 @@ export const web = new sst.aws.Nextjs(
       },
       {
         // Invoked by name through the lambdaFunctionNames Linkable: admin "Run now" for the attack
-        // simulation and model discovery, QuestMaster node dispatch, and the admin test email. The other functions this
-        // Lambda invokes (mcpHandler, remoteMcpHandler, the two import-complete functions) are
-        // linked above and carry their own invoke grant.
+        // simulation and model discovery, QuestMaster node dispatch, the admin test email, and
+        // React artifact transpilation. The other functions this Lambda invokes (mcpHandler,
+        // remoteMcpHandler, the two import-complete functions) are linked above and carry their
+        // own invoke grant.
         actions: ['lambda:InvokeFunction'],
         resources: [
           attackSimulationFunction.arn,
@@ -517,6 +540,7 @@ export const web = new sst.aws.Nextjs(
           cloudSecurityScanFunction.arn,
           agentExecutor.arn,
           emailSendSubscription.nodes.function.apply(fn => fn.arn),
+          reactArtifactTranspiler.arn,
         ],
       },
       {
@@ -619,8 +643,12 @@ export const web = new sst.aws.Nextjs(
       // policy refuses these to every other principal (infra/callableFunctionDataPolicy.ts).
       ...callableFunctionDataForWeb.permissions,
       ...previewSleepForWeb.permissions,
+      // Status page ops signals view: reads this stage's ECS service task counts.
+      ...statusOpsSignalsForWeb.permissions,
       ...callableFunctionSourceFetchForWeb.permissions,
       ...callableFunctionRuntimeForCallers.permissions,
+      // Manual-tick stages run the status probes in this Lambda (admin run-checks), so they need the cron's reads.
+      ...(runsScheduledJobs ? [] : statusProbeAccess.permissions),
     ],
     environment: {
       ...mailBodyEnvironment(appFilesBucket),
@@ -633,6 +661,9 @@ export const web = new sst.aws.Nextjs(
       B4M_BUILD_FINGERPRINT: process.env.B4M_BUILD_FINGERPRINT || '',
       IMPERSONATION_TTL_MINUTES: process.env.IMPERSONATION_TTL_MINUTES || '60',
       ...mailStatusEnvironment,
+      // Admin preview and publish derive the same probed rows as the status tick; the read grant is
+      // added only where the tick is manual (see permissions).
+      ...statusProbeAccess.environment,
       ...TEST_GENERATION_PROVIDER_ENVIRONMENT,
       ...TEST_DECISION_PROVIDER_ENVIRONMENT,
       BEDROCK_COHERE_EMBED_MODEL_ID: process.env.BEDROCK_COHERE_EMBED_MODEL_ID?.trim() || '',
@@ -688,6 +719,7 @@ export const web = new sst.aws.Nextjs(
       // fallback (issue #9310). Empty == client renders without a product name / external links.
       NEXT_PUBLIC_APP_NAME: process.env.APP_NAME || '',
       NEXT_PUBLIC_WEBSITE_URL: process.env.WEBSITE_URL || '',
+      ...statusSiteWebEnvironment,
       // The origin THIS app is served at, read at build time by app/robots.ts and
       // app/sitemap.ts. Distinct from WEBSITE_URL (the marketing site) and from APP_URL
       // above, which resolves at deploy time and so cannot reach a force-static build.
@@ -773,6 +805,23 @@ export const web = new sst.aws.Nextjs(
         }
         // SST defaults the server log group to 1 month; bound it explicitly to limit retained request logs.
         args.logging = { retention: '1 week' };
+        // The `environment` above also feeds `next build`, which inlines NEXT_PUBLIC_* values, so only the
+        // Lambda drops the empty ones: every runtime reader treats an empty variable and an unset one alike,
+        // and each dropped key is bytes back under the 4 KB environment limit.
+        args.environment = $output(args.environment ?? {}).apply(withoutEmptyValues);
+        // Sizes the Lambda's input environment, SST's own variables included, so an oversized one fails here
+        // with the largest variables named, before AWS rejects the update with a bare byte count.
+        args.transform = {
+          ...args.transform,
+          function: fnArgs => {
+            fnArgs.environment = $output(fnArgs.environment ?? {}).apply(environment => {
+              const verdict = checkLambdaEnvironmentSize('frontend server', environment.variables ?? {});
+              if (verdict.status === 'over-limit') throw new Error(verdict.message);
+              if (verdict.status === 'near-limit') console.warn(`::warning::${verdict.message}`);
+              return environment;
+            });
+          },
+        };
         // Loads the OpenNext bundle during Lambda init, ahead of the warmer's early return. Skipped in
         // `sst dev`, where this transform also shapes SST's placeholder dev server, which has no index.mjs.
         if (!$dev) {
@@ -828,7 +877,6 @@ export const dlqConsumerFunctionArns = [
   deepAgentWakeQueueSubscription,
   sreFixQueueSubscription,
   sreJobQueueSubscription,
-  secopsTriageQueueSubscription,
   overwatchAnalyticsQueueSubscription,
   optihashiRunCompletionQueueSubscription,
   bobRunQueueSubscription,

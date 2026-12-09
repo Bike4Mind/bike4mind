@@ -2,11 +2,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMocks } from 'node-mocks-http';
 
-const { baseApiOptions, logError, send, stage } = vi.hoisted(() => ({
+const { baseApiOptions, logError, send, stage, targets } = vi.hoisted(() => ({
   baseApiOptions: [] as unknown[],
   logError: vi.fn(),
   send: vi.fn(),
   stage: { value: 'pr123' },
+  targets: { list: '' as string | undefined },
 }));
 
 vi.mock('sst', () => ({
@@ -16,6 +17,7 @@ vi.mock('sst', () => ({
         return stage.value;
       },
     },
+    previewSleepTargets: targets,
   },
 }));
 vi.mock('@aws-sdk/client-application-auto-scaling', () => ({
@@ -92,7 +94,7 @@ beforeEach(() => {
   logError.mockReset();
   stage.value = 'pr123';
   process.env.PREVIEW_SLEEP_ENABLED = 'true';
-  process.env.PREVIEW_SLEEP_TARGETS = JSON.stringify(TARGETS);
+  targets.list = JSON.stringify(TARGETS);
 });
 
 describe('/api/preview-sleep', () => {
@@ -126,7 +128,7 @@ describe('/api/preview-sleep', () => {
   });
 
   it('treats malformed targets as none rather than failing', async () => {
-    process.env.PREVIEW_SLEEP_TARGETS = '{not json';
+    targets.list = '{not json';
     const res = await call('GET');
     expect(res.statusCode).toBe(200);
     expect(res._getJSONData()).toEqual({ asleep: false, waking: false, services: [] });
@@ -256,7 +258,7 @@ describe('/api/preview-sleep', () => {
   it('GET treats a missing service or target as asleep, and no targets as awake', async () => {
     send.mockResolvedValue({});
     expect((await call('GET'))._getJSONData()).toMatchObject({ asleep: true });
-    process.env.PREVIEW_SLEEP_TARGETS = '';
+    targets.list = '';
     send.mockClear();
     expect((await call('GET'))._getJSONData()).toEqual({ asleep: false, waking: false, services: [] });
     expect(send).not.toHaveBeenCalled();

@@ -3,6 +3,7 @@ import { act, useLayoutEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
+  ChatAttachment,
   ChatSession,
   ChatSessionSummary,
   ChatStreamEvent,
@@ -157,7 +158,7 @@ describe('opening a chat', () => {
       expect(reads).toBe(2);
       expect(conversation.session?.title).toBe('Done');
       expect(conversation.sendError).toBeNull();
-      expect(conversation.openFailedFor).toBeNull();
+      expect(conversation.openFailure).toBeNull();
     });
 
     it('reads the chat again rather than putting back a transcript read before it', async () => {
@@ -212,7 +213,7 @@ describe('opening a chat', () => {
       await act(async () => rejectFirstRead(new Error('superseded read failed')));
       expect(getSession).toHaveBeenCalledTimes(2);
       expect(conversation.session?.title).toBe('Updated');
-      expect(conversation.openFailedFor).toBeNull();
+      expect(conversation.openFailure).toBeNull();
       expect(conversation.sendError).toBeNull();
     });
 
@@ -225,7 +226,7 @@ describe('opening a chat', () => {
       expect(conversation.streaming).toBe(true);
       expect(conversation.turn).not.toBeNull();
       await act(async () => root.render(<Harness id="s2" />));
-      expect(conversation.openFailedFor).toBe('s2');
+      expect(conversation.openFailure?.sessionId).toBe('s2');
       expect(conversation.streaming).toBe(false);
       expect(conversation.turn).toBeNull();
     });
@@ -235,22 +236,23 @@ describe('opening a chat', () => {
         new Error("Error invoking remote method 'chat:get-session': Error: database locked")
       );
       await act(async () => root.render(<Harness id="s1" />));
-      expect(conversation.sendError).toBe('Could not open this conversation. database locked');
+      expect(conversation.openFailure?.detail).toBe('database locked');
     });
 
     it('shows the reason and ends the opening state when the first read fails', async () => {
       getSession.mockRejectedValue(new Error('database locked'));
       await act(async () => root.render(<Harness id="s1" />));
-      expect(conversation.sendError).toContain('database locked');
-      expect(conversation.openFailedFor).toBe('s1');
+      expect(conversation.openFailure?.detail).toBe('database locked');
+      expect(conversation.sendError).toBeNull();
+      expect(conversation.openFailure?.sessionId).toBe('s1');
       expect(conversation.session).toBeNull();
     });
 
     it('does the same for a non-Error rejection', async () => {
       getSession.mockRejectedValue('gone');
       await act(async () => root.render(<Harness id="s1" />));
-      expect(conversation.sendError).toContain('gone');
-      expect(conversation.openFailedFor).toBe('s1');
+      expect(conversation.openFailure?.detail).toBe('gone');
+      expect(conversation.openFailure?.sessionId).toBe('s1');
     });
 
     it('shows the reason and ends the opening state when the re-read fails', async () => {
@@ -266,8 +268,8 @@ describe('opening a chat', () => {
       await act(async () => conversation.setApprovalMode('auto'));
       await act(async () => answerFirst(sessionFor('s1')));
       expect(reads).toBe(2);
-      expect(conversation.sendError).toContain('read timed out');
-      expect(conversation.openFailedFor).toBe('s1');
+      expect(conversation.openFailure?.detail).toBe('read timed out');
+      expect(conversation.openFailure?.sessionId).toBe('s1');
     });
 
     it('ignores a failure that lands after a switch to another chat', async () => {
@@ -280,15 +282,15 @@ describe('opening a chat', () => {
       await act(async () => failFirst(new Error('late failure')));
       expect(conversation.session?.id).toBe('s2');
       expect(conversation.sendError).toBeNull();
-      expect(conversation.openFailedFor).toBeNull();
+      expect(conversation.openFailure).toBeNull();
     });
 
     it('opens normally again after a failed read when the chat is selected once more', async () => {
       getSession.mockRejectedValueOnce(new Error('database locked'));
       await act(async () => root.render(<Harness id="s1" />));
-      expect(conversation.openFailedFor).toBe('s1');
+      expect(conversation.openFailure?.sessionId).toBe('s1');
       await act(async () => root.render(<Harness id="s2" />));
-      expect(conversation.openFailedFor).toBeNull();
+      expect(conversation.openFailure).toBeNull();
       expect(conversation.sendError).toBeNull();
       expect(conversation.session?.id).toBe('s2');
     });
@@ -2025,6 +2027,25 @@ describe('refused send', () => {
       expect(conversation.returned?.messages.map(message => message.text)).toEqual(['keep this draft']);
     });
 
+    it('keeps the files of a local-copy question left open by switching chats', async () => {
+      function Switchable({ id }: { id: string }) {
+        conversation = useConversation(id, () => {});
+        return null;
+      }
+      const file = { id: 'att-1', kind: 'text', name: 'a.txt', mediaType: 'text/plain', byteSize: 1 } as ChatAttachment;
+      sendMessage.mockResolvedValue({ ok: false, error: 'Too large.', localCopy: 'attachment' });
+      await act(async () => root.render(<Switchable id="s1" />));
+      await act(async () => {
+        await conversation.send('read this', [file]);
+      });
+      expect(conversation.localCopy?.attachments).toEqual([file]);
+
+      await act(async () => root.render(<Switchable id="s2" />));
+      await act(async () => root.render(<Switchable id="s1" />));
+      expect(conversation.returned?.attachments).toEqual([file]);
+      expect(conversation.returned?.messages.map(message => message.text)).toEqual(['read this']);
+    });
+
     it('reports true when main accepts the turn', async () => {
       sendMessage.mockResolvedValue({ ok: true, messageId: 'm1' });
       await act(async () => root.render(<Harness />));
@@ -2603,5 +2624,137 @@ describe('session placement', () => {
       expect(failed).not.toHaveBeenCalled();
       expect(seen.at(-1)).toBe('absent');
     });
+  });
+});
+
+describe('an automatic compaction', () => {
+  const at = '2026-12-01T00:00:00.000Z';
+  const sessionNamed = (id: string): ChatSession => ({
+    id,
+    title: id,
+    model: 'local:',
+    mode: 'chat',
+    approvalMode: 'ask',
+    reasoningEffort: 'default',
+    createdAt: at,
+    updatedAt: at,
+    messages: [{ id: `${id}-prompt`, role: 'user', content: 'A long question', createdAt: at }],
+  });
+  let root: Root;
+  let host: HTMLElement;
+  let conversation: ConversationController;
+  let listeners: ((event: ChatStreamEvent) => void)[] = [];
+  const emit = (event: ChatStreamEvent) => act(async () => listeners.forEach(listener => listener(event)));
+
+  function Harness({ id }: { id: string }) {
+    conversation = useConversation(id, () => {});
+    return null;
+  }
+
+  beforeEach(() => {
+    listeners = [];
+    Object.assign(window, {
+      b4m: {
+        host: chatBackedHostBridge(),
+        chat: {
+          getSession: async (id: string) => sessionNamed(id),
+          getQueuedMessages: async () => [],
+          onSessionSummary: () => () => {},
+          onQueueChanged: () => () => {},
+          onStreamEvent: (listener: (event: ChatStreamEvent) => void) => {
+            listeners.push(listener);
+            return () => {
+              listeners = listeners.filter(item => item !== listener);
+            };
+          },
+        },
+        claudeImport: { onSessionsChanged: () => () => {} },
+      },
+    });
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+  });
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    host.remove();
+  });
+
+  const open = async (id: string) => {
+    await act(async () => root.render(<Harness id={id} />));
+    await vi.waitFor(() => expect(conversation.messages).toHaveLength(1), { interval: 5 });
+  };
+
+  it('is held as compaction state while it runs, not as command progress, and cleared when it ends', async () => {
+    await open('s1');
+    await emit({ type: 'auto-compact', sessionId: 's1', running: true });
+    expect(conversation.autoCompaction?.status).toBe('running');
+    expect(conversation.commandProgress).toBeNull();
+
+    await emit({ type: 'auto-compact', sessionId: 's1', running: false });
+    expect(conversation.autoCompaction).toBeNull();
+    expect(conversation.notice).toBeNull();
+  });
+
+  it('hands over to the turn line when the reply starts', async () => {
+    await open('s1');
+    await emit({ type: 'auto-compact', sessionId: 's1', running: true });
+    await emit({ type: 'start', sessionId: 's1', messageId: 'r1' } as ChatStreamEvent);
+    expect(conversation.autoCompaction).toBeNull();
+    expect(conversation.streaming).toBe(true);
+  });
+
+  it('keeps a failure under the prompt it ran for, through the reply, and raises no notice', async () => {
+    await open('s1');
+    await emit({ type: 'auto-compact', sessionId: 's1', running: true });
+    await emit({ type: 'auto-compact', sessionId: 's1', running: false, error: 'the summary failed' });
+    expect(conversation.autoCompaction).toEqual({
+      status: 'failed',
+      error: 'the summary failed',
+      afterMessageId: 's1-prompt',
+    });
+    expect(conversation.notice).toBeNull();
+
+    await emit({ type: 'start', sessionId: 's1', messageId: 'r1' } as ChatStreamEvent);
+    expect(conversation.autoCompaction?.status).toBe('failed');
+  });
+
+  it('drops a failure once the next message is sent', async () => {
+    await open('s1');
+    Object.assign(window.b4m.chat, { sendMessage: async () => ({ ok: true, messageId: 'm1' }) });
+    await emit({ type: 'auto-compact', sessionId: 's1', running: false, error: 'the summary failed' });
+    expect(conversation.autoCompaction?.status).toBe('failed');
+    await act(async () => {
+      await conversation.send('carry on');
+    });
+    expect(conversation.autoCompaction).toBeNull();
+  });
+
+  it('keeps a running compaction when a message is sent behind it', async () => {
+    await open('s1');
+    Object.assign(window.b4m.chat, { sendMessage: async () => ({ ok: true, messageId: 'm1' }) });
+    await emit({ type: 'auto-compact', sessionId: 's1', running: true });
+    await act(async () => {
+      await conversation.send('carry on');
+    });
+    expect(conversation.autoCompaction?.status).toBe('running');
+  });
+
+  it('belongs to the session it was emitted for', async () => {
+    await open('s1');
+    await emit({ type: 'auto-compact', sessionId: 'other', running: true });
+    expect(conversation.autoCompaction).toBeNull();
+
+    await emit({ type: 'auto-compact', sessionId: 's1', running: true });
+    await open('s2');
+    expect(conversation.autoCompaction).toBeNull();
+  });
+
+  it('does not carry a failure into another session', async () => {
+    await open('s1');
+    await emit({ type: 'auto-compact', sessionId: 's1', running: false, error: 'the summary failed' });
+    expect(conversation.autoCompaction?.status).toBe('failed');
+    await open('s2');
+    expect(conversation.autoCompaction).toBeNull();
   });
 });

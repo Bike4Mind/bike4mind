@@ -45,11 +45,14 @@ vi.mock('sst', () => ({
   },
 }));
 
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/infra/ops/RateLimitSnapshotModel', () => ({
   rateLimitSnapshotRepository: {
     getLatestByIntegration: vi.fn().mockResolvedValue(null),
     create: vi.fn(),
   },
+}));
+
+vi.mock('@bike4mind/database/models/infra/integrations/IntegrationAuditLogModel', () => ({
   // invokeMcpHandler builds AUDITABLE_INTEGRATIONS from this at module load.
   INTEGRATION_AUDIT_INTEGRATION_NAMES: ['github', 'atlassian', 'slack', 'linear', 'notion', 'optihashi'],
 }));

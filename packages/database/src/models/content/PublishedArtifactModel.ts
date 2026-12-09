@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Schema, model, Document, Model, Types } from 'mongoose';
 import type { PublishedArtifact as PublishedArtifactData } from '@bike4mind/common';
 import BaseRepository from '@bike4mind/db-core';
@@ -135,6 +136,16 @@ const ShareTokenSubSchema = new Schema({
   lastViewedAt: { type: Date, default: null },
 });
 
+/** See `agentUpdatePermission` on PublishedArtifactSchema in @bike4mind/common. */
+const AgentUpdatePermissionSubSchema = new Schema(
+  {
+    visibility: { type: String, required: true, enum: ['private', 'project', 'organization', 'public'] },
+    grantedBy: { type: String, required: true },
+    grantedAt: { type: Date, required: true },
+  },
+  { _id: false }
+);
+
 const SourceSubSchema = new Schema(
   {
     kind: { type: String, required: true, enum: ['bundle', 'reply', 'fabfile'] },
@@ -142,6 +153,8 @@ const SourceSubSchema = new Schema(
     sessionId: { type: String },
     messageId: { type: String },
     fabFileId: { type: String },
+    // The chat artifact's type when finalize rendered index.html from it; the single-page GET reports it.
+    artifactType: { type: String },
     // Multi-file React publishes only; see PublishSourceSchema in @bike4mind/common.
     reactSiblings: { type: [String], default: undefined },
   },
@@ -215,6 +228,9 @@ const PublishedArtifactSchema = new Schema(
      *  rather than staying silently exposed. */
     discoverable: { type: Boolean, default: false },
 
+    /** Owner's standing permission for agent updates; written only by the session-only agent-permission route. */
+    agentUpdatePermission: { type: AgentUpdatePermissionSubSchema, default: null },
+
     ownerId: { type: String, required: true },
     lastPublishedBy: { type: String },
 
@@ -248,6 +264,20 @@ const PublishedArtifactSchema = new Schema(
     externalViewCount: { type: Number, default: 0, min: 0 },
     /** Verified non-owner views recorded after page admission; used for gear rewards. */
     verifiedExternalViewCount: { type: Number, default: 0, min: 0 },
+    /** Visitor events reported by the artifact (apps/client/server/services/publish/recordArtifactEvent.ts). */
+    saveImageCount: { type: Number, default: 0, min: 0 },
+    searchCount: { type: Number, default: 0, min: 0 },
+    /** Visitor-typed place text, normalized and aggregated; never on the hot serve read. */
+    searchTerms: {
+      type: [
+        new Schema(
+          { term: { type: String, required: true }, count: { type: Number, default: 0, min: 0 } },
+          { _id: false }
+        ),
+      ],
+      default: undefined,
+      select: false,
+    },
 
     /** Concurrency lock for AI revise - set while a revision is in flight,
      *  cleared when it finishes (or expires). Prevents two concurrent revisions
@@ -326,6 +356,10 @@ PublishedArtifactSchema.index(
   { unique: true, partialFilterExpression: { v1ArtifactId: { $type: 'string' }, deletedAt: null } }
 );
 PublishedArtifactSchema.index({ publishedAt: -1 }); // recency
+PublishedArtifactSchema.index(
+  { publishedAt: -1, publicId: 1 },
+  { partialFilterExpression: { visibility: 'public', discoverable: true, deletedAt: null } }
+); // search sitemap
 PublishedArtifactSchema.index({ moderationStatus: 1, reportCount: -1 }); // admin moderation queue
 PublishedArtifactSchema.index({ tier: 1, scopeId: 1, deletedAt: 1 }); // org-scope quota aggregation
 // Multikey over tags[] for the management tab's tag filter, which is owner-scoped - hence the

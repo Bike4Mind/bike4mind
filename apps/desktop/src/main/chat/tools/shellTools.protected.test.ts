@@ -831,14 +831,19 @@ describe('shell commands that reach a protected location', () => {
       ['git rebase', 'repo2'],
       ['git rebase', 'repo'],
       ['git merge', 'repo'],
-      ['git reset --hard clean2', 'repo2'],
       ['git checkout clean', 'repo'],
-      ['git reset --hard clean', 'repo'],
-      ['git clean -fd', 'repo'],
     ])('leaves %s in %s to the mode', async (command, repo) => {
       const verdict = await judge(command, 'P', join(proj, repo));
       expect(verdict).toMatchObject({ full: true, allowed: true });
       expect(verdict.auto).toBe((await judge('git status', 'P', join(proj, repo))).auto);
+    });
+
+    it.each([
+      ['git reset --hard clean2', 'repo2'],
+      ['git reset --hard clean', 'repo'],
+    ])('holds %s in %s only for discarding changes, which auto leaves to the judge', async (command, repo) => {
+      const verdict = await judge(command, 'P', join(proj, repo));
+      expect(verdict).toMatchObject({ full: true, allowed: true, auto: false });
     });
   });
 
@@ -930,6 +935,12 @@ describe('shell commands that reach a protected location', () => {
       ['find . -type f -delete', 'P'],
       ['find . -name "*.tmp" -o -name x -delete', 'P'],
       ['find . -iname "SETTINGS*" -delete', 'P'],
+      ['find . -iname "Settings.JSON" -delete', 'P'],
+      ['find . -not -name "*.ts" -delete', 'P'],
+      ['find . ! -path "./src/*" -delete', 'P'],
+      ['find . -name "*.json" -not -path "./node_modules/*" -delete', 'P'],
+      ['find . -name "*.orig" -not -path "./node_modules/*" -o -name x -delete', 'P'],
+      ['find . -name "*.orig" ! \\( -path a -o -path b \\) -delete', 'P'],
     ] as const)('asks in every mode before %s', async (command, scenario) => {
       expect(await judge(command, scenario)).toEqual(refusedEverywhere);
     });
@@ -941,6 +952,9 @@ describe('shell commands that reach a protected location', () => {
       'find build -name "*.o" -delete',
       'find . -name "*.tmp" -delete',
       'find . -name "*.tmp" -type f -delete',
+      'find . -name "*.orig" -not -path "./node_modules/*" -delete',
+      'find . -name "*.orig" ! -path "*/node_modules/*" -type f -delete',
+      'find . -name "*.orig" -not -name keep.orig -exec rm {} +',
     ])('leaves %s to the mode', async command => {
       expect(await judge(command, 'P')).toMatchObject({ full: true, allowed: true });
     });

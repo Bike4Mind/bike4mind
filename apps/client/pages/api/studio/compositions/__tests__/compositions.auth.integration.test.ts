@@ -50,6 +50,32 @@ vi.mock('@bike4mind/database', async orig => {
     },
   };
 });
+vi.mock('@bike4mind/database/connect', () => ({
+  connectDB: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  const RealUser = actual.User as Record<string, unknown>;
+  return {
+    ...actual,
+    User: Object.assign(Object.create(RealUser), { findById: (...a: unknown[]) => mocks.findUserById(...a) }),
+  };
+});
+vi.mock('@bike4mind/database/models/auth/AuthSessionModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
+    authSessionRepository: {
+      ...(actual.authSessionRepository as object),
+      findBySid: async (sid: string) => ({
+        sid,
+        userId: sid.replace(/^sid-/, ''),
+        expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+        revokedAt: null,
+      }),
+    },
+  };
+});
 vi.mock('@bike4mind/database/infra', async orig => {
   const actual = await orig<Record<string, unknown>>();
   return {
@@ -60,16 +86,20 @@ vi.mock('@bike4mind/database/infra', async orig => {
     },
   };
 });
-vi.mock('@bike4mind/services', async orig => {
+vi.mock('@bike4mind/database/models/infra/security/SecretRotationModel', async orig => {
   const actual = await orig<Record<string, unknown>>();
   return {
     ...actual,
-    userApiKeyService: {
-      ...(actual.userApiKeyService as object),
-      validateUserApiKey: (...a: unknown[]) => mocks.validateApiKey(...a),
+    secretRotationRepository: {
+      ...(actual.secretRotationRepository as object),
+      findByKeyNameWithSecret: (...a: unknown[]) => mocks.findRotation(...a),
     },
   };
 });
+vi.mock('@bike4mind/services/userApiKeyService/validate', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  validateUserApiKey: (...a: unknown[]) => mocks.validateApiKey(...a),
+}));
 vi.mock('@bike4mind/server-utils/utils/apiKeyRateLimitCheck', async orig => ({
   ...(await orig<Record<string, unknown>>()),
   checkApiKeyRateLimit: vi.fn().mockResolvedValue({ allowed: true, headers: {} }),
@@ -115,6 +145,7 @@ vi.mock('@server/studio/studioCompositionAdapters', () => {
             return next;
           },
           deleteOwned: async (id: string, userId: string) => (owned(id, userId) ? mocks.store.delete(id) : false),
+          setDirectSession: async () => undefined,
         },
         fabFiles: { findAccessibleInIds: async () => [] },
         projects: { findByIdAndUserId: async () => null },

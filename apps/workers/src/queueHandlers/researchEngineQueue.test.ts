@@ -22,6 +22,7 @@ const h = vi.hoisted(() => ({
   questSettle: vi.fn(),
   questRepositoryMock: {} as Record<string, unknown>,
   deepResearchIntoQuest: vi.fn(),
+  resolveFollowedLakeIds: vi.fn(),
   userRepository: { findById: vi.fn(), incrementCurrentStorage: vi.fn() },
   fabFileRepository: { commitContentRewrite: vi.fn(), findChargeState: vi.fn() },
 }));
@@ -49,6 +50,7 @@ vi.mock('@bike4mind/database', () => ({
   taskScheduleRepository: {},
   fileTagRepository: {},
   questRepository: h.questRepositoryMock,
+  lakeFollowRepository: {},
 }));
 vi.mock('@bike4mind/services', async () => ({
   meterCompletionBackend: (await vi.importActual<typeof import('@bike4mind/services')>('@bike4mind/services'))
@@ -60,6 +62,7 @@ vi.mock('@bike4mind/services', async () => ({
     deepResearchIntoQuest: h.deepResearchIntoQuest,
     DEEP_RESEARCH_FAILED_REPLY: 'research failed',
   },
+  dataLakeService: { resolveFollowedLakeIds: h.resolveFollowedLakeIds },
 }));
 vi.mock('@bike4mind/server-utils/billing/meterPlatformCompletion', () => ({
   createCompletionMeter: () => h.meter,
@@ -269,6 +272,16 @@ describe('deepResearchIntoQuest action', () => {
     });
     expect(adapters.llm.complete).toEqual(expect.any(Function));
     expect(adapters.llm.complete).not.toBe(h.complete);
+  });
+
+  it("hands the research tools the owner's follow set, resolved for the job's user", async () => {
+    h.resolveFollowedLakeIds.mockResolvedValue(['lake-1']);
+    await dispatch(researchEvent(job), {} as never, logger as never);
+    expect(h.deepResearchIntoQuest.mock.calls[0][1].toolContext.followedLakeIds).toEqual(['lake-1']);
+    expect(h.resolveFollowedLakeIds).toHaveBeenCalledWith(
+      expect.objectContaining({ adminSettings: expect.anything(), lakeFollows: expect.anything() }),
+      'u1'
+    );
   });
 
   it('gives the service no status push adapter', async () => {

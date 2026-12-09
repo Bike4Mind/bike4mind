@@ -22,6 +22,16 @@ import { getMeContract } from './me.contract';
 import { getClientConfigContract, getPublicClientConfigContract } from './clientConfig.contract';
 import { approvePendingActionContract, denyPendingActionContract } from './pendingActions.contract';
 import {
+  revokePublishedPageAgentPermissionContract,
+  setPublishedPageAgentPermissionContract,
+} from './publishedPageAgentPermission.contract';
+import {
+  approveMcpConfirmationContract,
+  denyMcpConfirmationContract,
+  getMcpConfirmationContract,
+  withdrawMcpConfirmationContract,
+} from './mcpConfirmations.contract';
+import {
   composeBriefContract,
   composeFollowUpBriefContract,
   listBriefsContract,
@@ -43,6 +53,14 @@ import {
   updateObligationContract,
 } from './obligations.contract';
 import { registerPushTokenContract, unregisterPushTokenContract } from './pushTokens.contract';
+import {
+  registerRemoteHostContract,
+  listRemoteHostsContract,
+  deleteRemoteHostContract,
+  createRelayTicketContract,
+  revokeRemoteDeviceContract,
+  listRevokedRemoteDevicesContract,
+} from './remoteHosts.contract';
 import { listHandoffDevicesContract, sendSessionHandoffContract } from './sessionHandoff.contract';
 import {
   listAssistantInstructionsContract,
@@ -103,8 +121,9 @@ import {
   updateFunctionContract,
 } from './functionsAuthoring.contract';
 import { createTextRefinementContract } from './textRefinement.contract';
+import { createMediumDescriptionContract } from './mediumDescription.contract';
 import { createDecisionContract, listDecisionModelsContract } from './decisions.contract';
-import { getQuestContract, listQuestFilesContract } from './quest.contract';
+import { getQuestContract, listQuestFilesContract, stopQuestContract } from './quest.contract';
 import {
   listArtifactsContract,
   createArtifactContract,
@@ -120,6 +139,24 @@ import {
   republishArtifactContract,
   unpublishArtifactContract,
 } from './artifacts.contract';
+import {
+  createPublishedPageUploadContract,
+  finalizePublishedPageContract,
+  listPublishedPagesContract,
+  getPublishedPageContract,
+  updatePublishedPageContract,
+  deletePublishedPageContract,
+  listPublishedPageShareLinksContract,
+  createPublishedPageShareLinkContract,
+  revokePublishedPageShareLinkContract,
+  restorePublishedPageVersionContract,
+  listPublishedPageCommentsContract,
+  listPublishedPageCommentInboxContract,
+  createPublishedPageCommentContract,
+  updatePublishedPageCommentContract,
+  deletePublishedPageCommentContract,
+  downloadPublishedPageFileContract,
+} from './publishedPages.contract';
 import { createTranscriptionUploadContract, createTranscriptionContract } from './transcription.contract';
 import { createSessionContract } from './sessionCreate.contract';
 import { listSessionsContract } from './sessionList.contract';
@@ -141,12 +178,16 @@ import {
   addDataLakeFileContract,
   removeDataLakeFileContract,
   searchDataLakeContract,
+  followDataLakeContract,
+  unfollowDataLakeContract,
+  listPublicDataLakesContract,
 } from './dataLakes.contract';
 import {
   listDataLakeResearchConfigsContract,
   createDataLakeResearchConfigContract,
   getDataLakeResearchConfigContract,
   updateDataLakeResearchConfigContract,
+  moveDataLakeResearchSiteContract,
   deleteDataLakeResearchConfigContract,
   startDataLakeResearchRunContract,
   listDataLakeResearchRunsContract,
@@ -264,6 +305,12 @@ export const CONTRACTS: readonly EndpointContract[] = [
   getPublicClientConfigContract,
   approvePendingActionContract,
   denyPendingActionContract,
+  getMcpConfirmationContract,
+  withdrawMcpConfirmationContract,
+  approveMcpConfirmationContract,
+  denyMcpConfirmationContract,
+  setPublishedPageAgentPermissionContract,
+  revokePublishedPageAgentPermissionContract,
   composeBriefContract,
   composeFollowUpBriefContract,
   listBriefsContract,
@@ -289,6 +336,12 @@ export const CONTRACTS: readonly EndpointContract[] = [
   updateObligationContract,
   registerPushTokenContract,
   unregisterPushTokenContract,
+  registerRemoteHostContract,
+  listRemoteHostsContract,
+  deleteRemoteHostContract,
+  createRelayTicketContract,
+  revokeRemoteDeviceContract,
+  listRevokedRemoteDevicesContract,
   listHandoffDevicesContract,
   sendSessionHandoffContract,
   getCreditBalanceContract,
@@ -312,10 +365,12 @@ export const CONTRACTS: readonly EndpointContract[] = [
   createEmbeddingsContract,
   listEmbeddingModelsContract,
   createTextRefinementContract,
+  createMediumDescriptionContract,
   createDecisionContract,
   listDecisionModelsContract,
   getQuestContract,
   listQuestFilesContract,
+  stopQuestContract,
   createSessionContract,
   listSessionsContract,
   getSessionByIdContract,
@@ -332,10 +387,14 @@ export const CONTRACTS: readonly EndpointContract[] = [
   addDataLakeFileContract,
   removeDataLakeFileContract,
   searchDataLakeContract,
+  followDataLakeContract,
+  unfollowDataLakeContract,
+  listPublicDataLakesContract,
   listDataLakeResearchConfigsContract,
   createDataLakeResearchConfigContract,
   getDataLakeResearchConfigContract,
   updateDataLakeResearchConfigContract,
+  moveDataLakeResearchSiteContract,
   deleteDataLakeResearchConfigContract,
   startDataLakeResearchRunContract,
   listDataLakeResearchRunsContract,
@@ -380,6 +439,22 @@ export const CONTRACTS: readonly EndpointContract[] = [
   publishArtifactContract,
   republishArtifactContract,
   unpublishArtifactContract,
+  createPublishedPageUploadContract,
+  finalizePublishedPageContract,
+  listPublishedPagesContract,
+  getPublishedPageContract,
+  updatePublishedPageContract,
+  deletePublishedPageContract,
+  listPublishedPageShareLinksContract,
+  createPublishedPageShareLinkContract,
+  revokePublishedPageShareLinkContract,
+  restorePublishedPageVersionContract,
+  listPublishedPageCommentsContract,
+  listPublishedPageCommentInboxContract,
+  createPublishedPageCommentContract,
+  updatePublishedPageCommentContract,
+  deletePublishedPageCommentContract,
+  downloadPublishedPageFileContract,
   createTranscriptionUploadContract,
   createTranscriptionContract,
   updateProjectContract,

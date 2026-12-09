@@ -79,6 +79,10 @@ const findByIdMock = vi.fn();
 const findDagChildrenLeanMock = vi.fn();
 const markFailedMock = vi.fn().mockResolvedValue(undefined);
 const createMock = vi.fn().mockImplementation(async () => ({ id: 'child-1' }));
+const checkAbortFlagMock = vi.fn().mockResolvedValue(false);
+const setAbortFlagMock = vi.fn().mockResolvedValue(undefined);
+const markAbortedMock = vi.fn().mockResolvedValue(undefined);
+const markAbortedIfStatusMock = vi.fn().mockResolvedValue(true);
 
 vi.mock('@bike4mind/database', () => ({
   agentExecutionRepository: {
@@ -86,6 +90,10 @@ vi.mock('@bike4mind/database', () => ({
     findDagChildrenLean: (...args: unknown[]) => findDagChildrenLeanMock(...args),
     markFailed: (...args: unknown[]) => markFailedMock(...args),
     create: (...args: unknown[]) => createMock(...args),
+    checkAbortFlag: (...args: unknown[]) => checkAbortFlagMock(...args),
+    setAbortFlag: (...args: unknown[]) => setAbortFlagMock(...args),
+    markAborted: (...args: unknown[]) => markAbortedMock(...args),
+    markAbortedIfStatus: (...args: unknown[]) => markAbortedIfStatusMock(...args),
   },
 }));
 
@@ -97,6 +105,7 @@ const {
   isDagAggregationWake,
   makeDagDispatcher,
   onDagNodeTerminal,
+  abortDagChildren,
 } = await import('./agentExecutorDag');
 
 const spec: IDagSpec = {
@@ -519,6 +528,7 @@ describe('makeDagDispatcher artifact opt-out inheritance', () => {
     createMock.mockClear();
     const dispatcher = makeDagDispatcher({
       connectionId: 'c1',
+      parentExecutionId: 'p1',
       nodeDefaults: { ...nodeDefaultsBase, ...(enableArtifacts !== undefined && { enableArtifacts }) },
       logger: silentLogger,
     });
@@ -536,6 +546,7 @@ describe('makeDagDispatcher artifact opt-out inheritance', () => {
     createMock.mockClear();
     const dispatcher = makeDagDispatcher({
       connectionId: 'c1',
+      parentExecutionId: 'p1',
       nodeDefaults: nodeDefaultsBase,
       logger: silentLogger,
     });
@@ -578,6 +589,7 @@ describe('makeDagDispatcher artifact opt-out inheritance', () => {
     const make = (scopeDeniedTools?: string[]) =>
       makeDagDispatcher({
         connectionId: 'c1',
+        parentExecutionId: 'p1',
         nodeDefaults: { ...nodeDefaultsBase, scopeDeniedTools },
         logger: silentLogger,
       });
@@ -602,6 +614,7 @@ describe('makeDagDispatcher artifact opt-out inheritance', () => {
     const make = (adminRoleWithheld?: boolean) =>
       makeDagDispatcher({
         connectionId: 'c1',
+        parentExecutionId: 'p1',
         nodeDefaults: { ...nodeDefaultsBase, adminRoleWithheld },
         logger: silentLogger,
       });
@@ -624,6 +637,7 @@ describe('makeDagDispatcher artifact opt-out inheritance', () => {
     const make = (oauthClientId?: string) =>
       makeDagDispatcher({
         connectionId: 'c1',
+        parentExecutionId: 'p1',
         nodeDefaults: { ...nodeDefaultsBase, oauthClientId },
         logger: silentLogger,
       });
@@ -641,6 +655,29 @@ describe('makeDagDispatcher artifact opt-out inheritance', () => {
     expect(Object.keys(createMock.mock.calls[1][0] as Record<string, unknown>)).not.toContain('oauthClientId');
   });
 
+  it('carries the public lake scope onto the node row, and omits the key otherwise', async () => {
+    createMock.mockClear();
+    const make = (publicLakeScope?: 'all' | 'followed') =>
+      makeDagDispatcher({
+        connectionId: 'c1',
+        parentExecutionId: 'p1',
+        nodeDefaults: { ...nodeDefaultsBase, publicLakeScope },
+        logger: silentLogger,
+      });
+    const args = {
+      parentExecutionId: 'p1',
+      node,
+      thoroughness: 'quick' as const,
+      agentName: 'worker',
+      model: 'm1',
+      maxIterations: 3,
+    };
+    await make('all').createNode(args);
+    expect(createMock).toHaveBeenLastCalledWith(expect.objectContaining({ publicLakeScope: 'all' }));
+    await make(undefined).createNode(args);
+    expect(Object.keys(createMock.mock.calls[1][0] as Record<string, unknown>)).not.toContain('publicLakeScope');
+  });
+
   it('copies the parent permission lists onto the node row', async () => {
     // A node cannot pause for approval, so its row is the only source its tool gate reads
     // (processSubagentDispatch). The row gets its own copy, never an alias of the parent's array.
@@ -649,6 +686,7 @@ describe('makeDagDispatcher artifact opt-out inheritance', () => {
     const deniedTools = ['web_search'];
     const dispatcher = makeDagDispatcher({
       connectionId: 'c1',
+      parentExecutionId: 'p1',
       nodeDefaults: { ...nodeDefaultsBase, approvedTools, deniedTools },
       logger: silentLogger,
     });
@@ -749,5 +787,93 @@ describe('subagent permission-list producer hops in agentExecutor', () => {
     const orch = dispatchPart.match(/new ServerSubagentOrchestrator\(\{[\s\S]*?\n {4}\}\);/);
     expect(orch, 'ServerSubagentOrchestrator literal not found in agentExecutor.ts').not.toBeNull();
     expect(orch![0]).toContain('toolPermissions: childToolPermissions,');
+  });
+});
+
+describe('abort before a DAG node starts', () => {
+  const nodeDefaults = {
+    userId: 'u1',
+    sessionId: 's1',
+    questId: 'q1',
+    authOrigin: 'session' as const,
+    approvedTools: [] as string[],
+    deniedTools: [] as string[],
+  };
+
+  beforeEach(() => {
+    sqsSendMock.mockClear();
+    checkAbortFlagMock.mockReset().mockResolvedValue(false);
+    setAbortFlagMock.mockClear();
+    markAbortedMock.mockClear();
+    markAbortedIfStatusMock.mockReset().mockResolvedValue(true);
+  });
+
+  it('dispatchNode sends the node when the parent is not aborted', async () => {
+    const dispatcher = makeDagDispatcher({
+      connectionId: 'c1',
+      parentExecutionId: 'p1',
+      nodeDefaults,
+      logger: silentLogger,
+    });
+    await dispatcher.dispatchNode({ childExecutionId: 'child-1', dagNodeId: 'n1' });
+
+    expect(checkAbortFlagMock).toHaveBeenCalledWith('p1');
+    expect(sqsSendMock).toHaveBeenCalledTimes(1);
+    expect(markAbortedMock).not.toHaveBeenCalled();
+  });
+
+  it('dispatchNode aborts the node instead of sending it once the parent is aborted', async () => {
+    checkAbortFlagMock.mockResolvedValue(true);
+    const dispatcher = makeDagDispatcher({
+      connectionId: 'c1',
+      parentExecutionId: 'p1',
+      nodeDefaults,
+      logger: silentLogger,
+    });
+    await dispatcher.dispatchNode({ childExecutionId: 'child-1', dagNodeId: 'n1' });
+
+    expect(sqsSendMock).not.toHaveBeenCalled();
+    expect(markAbortedMock).toHaveBeenCalledWith('child-1');
+  });
+
+  it('abortDagChildren flags every non-terminal child and leaves terminal ones alone', async () => {
+    findDagChildrenLeanMock.mockResolvedValueOnce([
+      { _id: 'pending-1', status: 'pending', dagNodeId: 'a' },
+      { _id: 'running-1', status: 'running', dagNodeId: 'b' },
+      { _id: 'done-1', status: 'completed', dagNodeId: 'c' },
+      { _id: 'failed-1', status: 'failed', dagNodeId: 'd' },
+      { _id: 'parked-1', status: 'awaiting_permission', dagNodeId: 'e' },
+    ]);
+
+    await abortDagChildren('p1', silentLogger);
+
+    // A running child's own executor records the abort; parked ones are marked here.
+    expect(setAbortFlagMock.mock.calls.map(c => c[0])).toEqual(['running-1']);
+    expect(markAbortedIfStatusMock.mock.calls).toEqual([
+      ['pending-1', ['pending']],
+      ['parked-1', ['awaiting_permission']],
+    ]);
+  });
+
+  it('abortDagChildren only flags a parked child that was claimed or finished since the read', async () => {
+    findDagChildrenLeanMock.mockResolvedValueOnce([{ _id: 'pending-1', status: 'pending', dagNodeId: 'a' }]);
+    markAbortedIfStatusMock.mockResolvedValueOnce(false);
+
+    await abortDagChildren('p1', silentLogger);
+
+    expect(markAbortedMock).not.toHaveBeenCalled();
+    expect(setAbortFlagMock.mock.calls.map(c => c[0])).toEqual(['pending-1']);
+  });
+
+  it('abortDagChildren keeps going when one child write fails', async () => {
+    findDagChildrenLeanMock.mockResolvedValueOnce([
+      { _id: 'pending-1', status: 'pending', dagNodeId: 'a' },
+      { _id: 'pending-2', status: 'pending', dagNodeId: 'b' },
+    ]);
+    markAbortedIfStatusMock.mockRejectedValueOnce(new Error('write failed'));
+
+    await abortDagChildren('p1', silentLogger);
+
+    expect(markAbortedIfStatusMock.mock.calls.map(c => c[0])).toEqual(['pending-1', 'pending-2']);
   });
 });

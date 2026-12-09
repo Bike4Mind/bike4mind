@@ -21,6 +21,7 @@ import {
  */
 
 import '@bike4mind/server-utils/lib/settings/registerContributedSettings';
+import '@bike4mind/server-utils/lib/toolSideEffects/registerContributedToolSideEffects';
 import {
   connectDB,
   sessionRepository,
@@ -47,6 +48,7 @@ import {
   skillRepository,
   usageEventRepository,
   lakeAccessEventRepository,
+  lakeFollowRepository,
   mcpServerRepository,
   scopedSettingsRepository,
   cacheRepository,
@@ -92,7 +94,7 @@ import { lakeWriteToolDb } from '@bike4mind/server-utils/dataLakes/lakeWriteTool
 import { getUserEntitlements } from '@bike4mind/server-utils/entitlements/index';
 import { resolveThinkingVisibility } from '@bike4mind/server-utils/utils/thinkingVisibility';
 import { runDecisionTool } from '@bike4mind/server-utils/decisions/runDecisionTool';
-import { executionTurnAuth } from '@bike4mind/server-utils/auth/turnAuth';
+import { executionPublicLakeScope, executionTurnAuth } from '@bike4mind/server-utils/auth/turnAuth';
 import { resolveRoleAdminPermissions } from '@bike4mind/server-utils/auth/adminRoles';
 import { ownerWithheldUsers, withholdAdminRole } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
 import defineAbilitiesFor from '@bike4mind/server-utils/auth/ability';
@@ -137,7 +139,13 @@ import {
   recordToolUsageEvent,
   type SubagentUsageMeta,
 } from '@bike4mind/services/llm';
-import { creditService, apiKeyService, estimateGeneratedMediaUsd, sessionService } from '@bike4mind/services';
+import {
+  creditService,
+  apiKeyService,
+  dataLakeService,
+  estimateGeneratedMediaUsd,
+  sessionService,
+} from '@bike4mind/services';
 import { mergeRetrievalSummary, type RetrievalSummary } from '@bike4mind/services/llm';
 import { createAttachmentLakeAccess } from '@bike4mind/server-utils/dataLakes/attachmentLakeAccess';
 // Lattice launch-gate. `resolveLatticeTools` owns the `enableLattice` flag
@@ -177,6 +185,8 @@ import {
   clampMaxIterationsForOverCapAggregationWake,
   clampMaxIterationsForUnrunnableAggregationWake,
   isDagAggregationWake,
+  abortChildExecution,
+  abortDagChildren,
   makeDagDispatcher,
   onDagNodeTerminal,
 } from './agentExecutorDag';
@@ -388,6 +398,22 @@ const CONFIDENCE_GATE_FALLBACK = OrchestrationDefaultsSchema.parse({});
 // write contract - both code paths produce identical Quest docs.
 
 /**
+ * The run owner's followed lakes for ToolContext.followedLakeIds; undefined while EnableLakeFollow is
+ * off or when the run's public lake scope is `all` (executionPublicLakeScope).
+ */
+export function resolveRunFollowedLakeIds(
+  run: Parameters<typeof executionPublicLakeScope>[0] & { userId: string },
+  logger: Logger
+): Promise<string[] | undefined> {
+  if (executionPublicLakeScope(run) === 'all') return Promise.resolve(undefined);
+  return dataLakeService.resolveFollowedLakeIds(
+    { adminSettings: adminSettingsRepository, lakeFollows: lakeFollowRepository },
+    run.userId,
+    logger
+  );
+}
+
+/**
  * Convert a stored unified `IAgent` to the runtime `ServerAgentDefinition`
  * shape consumed by `ServerAgentStore` and `ServerSubagentOrchestrator`.
  *
@@ -560,7 +586,8 @@ async function resumeAfterSubagentHandoff(args: {
     // Parent abort while waiting - cascade to child and fail.
     const aborted = await agentExecutionRepository.checkAbortFlag(executionId);
     if (aborted) {
-      await agentExecutionRepository.setAbortFlag(waitingOnChild.childExecutionId).catch(() => {});
+      const child = await agentExecutionRepository.getPollableStatus(waitingOnChild.childExecutionId).catch(() => null);
+      await abortChildExecution(waitingOnChild.childExecutionId, child?.status ?? 'running', logger);
       await agentExecutionRepository.markAborted(executionId);
       await sendWs('failed', { executionId, reason: 'aborted' });
       return false;
@@ -1887,6 +1914,7 @@ async function runExecution(
           ...(execution.scopeDeniedTools?.length && { scopeDeniedTools: execution.scopeDeniedTools }),
           ...(execution.adminRoleWithheld && { adminRoleWithheld: true }),
           ...(execution.oauthClientId && { oauthClientId: execution.oauthClientId }),
+          ...(execution.publicLakeScope && { publicLakeScope: execution.publicLakeScope }),
           query: info.task,
           model: visibleModelId(info.model),
           // Snapshot of the parent's lists: a Lambda-dispatched child rebuilds its tool gate
@@ -2145,7 +2173,8 @@ async function runExecution(
         return childStatus;
       },
       abortChild: async childExecutionId => {
-        await agentExecutionRepository.setAbortFlag(childExecutionId);
+        const child = await agentExecutionRepository.getPollableStatus(childExecutionId).catch(() => null);
+        await abortChildExecution(childExecutionId, child?.status ?? 'running', logger);
       },
     };
 
@@ -2160,6 +2189,7 @@ async function runExecution(
     const dagHandoffSignal: DagHandoffSignal = {};
     const dagDispatcher = makeDagDispatcher({
       connectionId,
+      parentExecutionId: executionId,
       nodeDefaults: {
         userId: execution.userId,
         organizationId: execution.organizationId,
@@ -2171,6 +2201,7 @@ async function runExecution(
         scopeDeniedTools: execution.scopeDeniedTools,
         adminRoleWithheld: execution.adminRoleWithheld,
         oauthClientId: execution.oauthClientId,
+        publicLakeScope: execution.publicLakeScope,
         approvedTools: approvedToolsForDispatch,
         deniedTools,
         spawnedByExecutionId: executionId,
@@ -2253,6 +2284,7 @@ async function runExecution(
       // Manage-but-not-member admission, threaded unvetted: the ownership gate above already
       // confirmed the session belongs to this run before this ToolBuilderDeps is built.
       sessionPreauthorizedLakeIds: session.preauthorizedLakeIds,
+      followedLakeIds: await resolveRunFollowedLakeIds(execution, logger),
       // `suppressLakeArms` is deliberately NOT threaded, and the reason is worth stating because the
       // obvious one is wrong: it is not a session field. `personalCorpusOnly` is computed per TURN by
       // ChatCompletionProcess from an attachment read plus a lake-reachability probe, neither of which
@@ -2666,20 +2698,12 @@ async function runExecution(
       sessionDeniedTools(session)
     );
 
-    // Durable opti plan ledger (#680): ONE state object, rehydrated from the persisted execution so
-    // the opti-loop guards survive a continuation Lambda -- a repeat decompose or a re-solve of a
-    // finished step cannot slip through after the boundary. Seeded only from the persisted ledger
-    // (see rehydrateOptiPlanState); ridden on the checkpoint writes below for continuation durability.
+    // Durable plan ledger: ONE state object, rehydrated from the persisted execution so contributed
+    // tool-map guards keep their run state across a continuation Lambda. Seeded only from the persisted
+    // ledger (see rehydrateOptiPlanState); ridden on the checkpoint writes below for continuation durability.
     const optiPlanState = rehydrateOptiPlanState(execution.optiPlanState);
-    // Three complementary opti-loop guards, all reading/writing the one ledger above:
-    // - #666 decompose-once: stops re-PLANNING (decompose at most once, now durable across a resume).
-    // - plan-completion: stops re-SOLVING (once every planned step has a result, formulate/solve
-    //   redirect to "write the final summary"); without it the agent -- which has no reliable memory
-    //   of which steps it finished -- re-does solved families until the iteration ceiling.
-    // - inject brief (outermost, #57): gives the loop the real active brief in-context so it passes
-    //   the exact problem to solve/edit instead of reconstructing it. Wraps last, so it augments real
-    //   tool observations and leaves guard redirects (non-envelope strings) untouched.
-    // Registered in agentExecutor.agentExtensions.ts in that order; a contributed guard wraps inside them.
+    // Tool-map guards come only from contributions registered in agentExecutor.agentExtensions.ts;
+    // they receive the one ledger above as runState.
     const guardedPremiumTools = executorAgentExtensions.applyToolMapGuards(premiumLlmTools, {
       executionId,
       logger,
@@ -3358,8 +3382,8 @@ async function runExecution(
       // Atomic write: persisting checkpoint + status separately could leave the
       // doc in `running` with a fresh checkpoint if Lambda is killed between
       // calls, which would fail the continuation Lambda's CAS and orphan the
-      // execution. The opti plan ledger (#680) rides the SAME write so the continuation Lambda
-      // rehydrates the latest plan state (decompose-once + solved steps), not a stale one.
+      // execution. The plan ledger rides the SAME write so the continuation Lambda
+      // rehydrates the latest plan state, not a stale one.
       await agentExecutionRepository.updateCheckpointAndStatus(
         executionId,
         checkpoint,
@@ -3383,34 +3407,63 @@ async function runExecution(
       await sendWs('resumed', { executionId, reason: 'timeout_handoff' });
     };
 
+    // Records a user abort: the partial result, the 'failed' WS event, and the chat-history Quest.
+    const finalizeAbort = async (): Promise<void> => {
+      const checkpoint = agent.toCheckpoint();
+      const partialAnswer = extractFinalAnswer(checkpoint.steps);
+      await agentExecutionRepository.markAborted(executionId, {
+        steps: checkpoint.steps,
+        partialAnswer,
+      });
+      await sendWs('failed', {
+        executionId,
+        reason: 'aborted',
+        partialResult: checkpoint.steps,
+      });
+      // Persist the user-initiated abort in chat history so the user still
+      // sees the conversation after refresh. Include the partial answer if
+      // the agent had started forming one before the abort landed.
+      await persistRunAsQuest(
+        executionId,
+        partialAnswer ? `Stopped by user. Partial response:\n\n${partialAnswer}` : 'Stopped by user.',
+        logger,
+        generatedImages,
+        undefined,
+        allSideEffects,
+        retrievalSummary
+      );
+    };
+
+    // A child created by this iteration's delegate_to_agent / coordinate_task may already be
+    // running or queued; abort it too, since the parent will never wait on it.
+    const cascadeHandoffAbort = async (): Promise<void> => {
+      const childExecutionId = handoffSignal.awaitingSubagent?.childExecutionId;
+      if (childExecutionId) {
+        const child = await agentExecutionRepository.getPollableStatus(childExecutionId).catch(err => {
+          logger.warn('[Abort] Failed to read handed-off subagent child', {
+            childExecutionId,
+            error: err instanceof Error ? err.message : String(err),
+          });
+          return null;
+        });
+        // An unreadable child still gets the flag, so a running one stops at its next check.
+        await abortChildExecution(childExecutionId, child?.status ?? 'running', logger);
+      }
+      if (dagHandoffSignal.awaitingDagChildren) {
+        await abortDagChildren(executionId, logger).catch(err => {
+          logger.warn('[Abort] Failed to cascade abort to DAG children', {
+            error: err instanceof Error ? err.message : String(err),
+          });
+        });
+      }
+    };
+
     while (iterationIndex < maxIterations) {
       // Check abort flag
       const isAborted = await agentExecutionRepository.checkAbortFlag(executionId);
       if (isAborted) {
         logger.info('[Abort] Abort flag detected during iteration loop');
-        const checkpoint = agent.toCheckpoint();
-        const partialAnswer = extractFinalAnswer(checkpoint.steps);
-        await agentExecutionRepository.markAborted(executionId, {
-          steps: checkpoint.steps,
-          partialAnswer,
-        });
-        await sendWs('failed', {
-          executionId,
-          reason: 'aborted',
-          partialResult: checkpoint.steps,
-        });
-        // Persist the user-initiated abort in chat history so the user still
-        // sees the conversation after refresh. Include the partial answer if
-        // the agent had started forming one before the abort landed.
-        await persistRunAsQuest(
-          executionId,
-          partialAnswer ? `Stopped by user. Partial response:\n\n${partialAnswer}` : 'Stopped by user.',
-          logger,
-          generatedImages,
-          undefined,
-          allSideEffects,
-          retrievalSummary
-        );
+        await finalizeAbort();
         return;
       }
 
@@ -3833,6 +3886,14 @@ async function runExecution(
       // instead of silently discarding it.
       const withheldCalls = iterationResult.gatedToolCalls ?? [];
       const hasHandoffSignal = Boolean(handoffSignal.awaitingSubagent || dagHandoffSignal.awaitingDagChildren);
+      // An abort that landed during this iteration wins over the handoff (and over the
+      // withheld-call failure below): the parent must not go on to wait for its children.
+      if (hasHandoffSignal && (await agentExecutionRepository.checkAbortFlag(executionId))) {
+        logger.info('[Abort] Abort flag detected before subagent/DAG handoff');
+        await cascadeHandoffAbort();
+        await finalizeAbort();
+        return;
+      }
       const withheldOutcome = await handleWithheldToolCalls(
         { executionId, withheldCalls, approvedTools, deniedTools, hasHandoffSignal },
         {
@@ -3873,7 +3934,7 @@ async function runExecution(
         }
 
         const checkpoint = agent.toCheckpoint();
-        await agentExecutionRepository.setWaitingOnChild(
+        const waiting = await agentExecutionRepository.setWaitingOnChild(
           executionId,
           {
             childExecutionId: handoffSignal.awaitingSubagent.childExecutionId,
@@ -3887,6 +3948,12 @@ async function runExecution(
           },
           checkpoint
         );
+        if (!waiting) {
+          logger.info('[Abort] Abort landed before awaiting_subagent was written');
+          await cascadeHandoffAbort();
+          await finalizeAbort();
+          return;
+        }
 
         // Self-dispatch via continuation queue. The continuation Lambda will see
         // status `awaiting_subagent` and route into the resume-after-handoff path.
@@ -3941,7 +4008,7 @@ async function runExecution(
             onFailure: t.onFailure,
           })),
         });
-        await agentExecutionRepository.setWaitingOnDagChildren(
+        const waiting = await agentExecutionRepository.setWaitingOnDagChildren(
           executionId,
           {
             pendingNodeIds,
@@ -3950,6 +4017,12 @@ async function runExecution(
           },
           checkpoint
         );
+        if (!waiting) {
+          logger.info('[Abort] Abort landed before awaiting_dag_children was written');
+          await cascadeHandoffAbort();
+          await finalizeAbort();
+          return;
+        }
         await sendWs('resumed', { executionId, reason: 'dag_handoff', pendingNodeCount: pendingNodeIds.length });
         logger.info('[DAG] Parent transitioned to awaiting_dag_children', {
           executionId,
@@ -4984,6 +5057,7 @@ async function processSubagentDispatch(
       // Manage-but-not-member admission, threaded unvetted: the ownership gate above already
       // confirmed the session belongs to this run before this ToolBuilderDeps is built.
       sessionPreauthorizedLakeIds: session.preauthorizedLakeIds,
+      followedLakeIds: await resolveRunFollowedLakeIds(child, logger),
       // `suppressLakeArms` is deliberately NOT threaded, and the reason is worth stating because the
       // obvious one is wrong: it is not a session field. `personalCorpusOnly` is computed per TURN by
       // ChatCompletionProcess from an attachment read plus a lake-reachability probe, neither of which

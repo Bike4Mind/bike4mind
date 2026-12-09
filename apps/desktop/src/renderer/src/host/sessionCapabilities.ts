@@ -14,8 +14,8 @@ import { useSessionHost } from './sessionHost';
 export type SessionCapabilities = {
   /**
    * Calls Desktop's own main process serves over IPC (`window.b4m.chat.*`): side chats, slash commands,
-   * pinning, export, held relays, spawn suggestions, background processes, workspace changes,
-   * skills and prompt suggestions. They act on the local machine, so they serve local sessions only.
+   * pinning, export, held relays, spawn suggestions, workspace changes
+   * and prompt suggestions. They act on the local machine, so they serve local sessions only.
    */
   desktopChat: boolean;
   /** The terminal pane (`window.b4m.terminal`). */
@@ -24,7 +24,7 @@ export type SessionCapabilities = {
   browser: boolean;
   /** The model picker and local model engine (`window.b4m.models`). */
   models: boolean;
-  /** Loops: `/loop`, the loop pill and its stop button. */
+  /** Loops: `/loop`, the loop pill and its stop button (`loop/command|get`), from a host that advertises `loops`. */
   loops: boolean;
   /** The queued-message list and its actions (`queue/*`), offered by a host that advertises `queue`. */
   queue: boolean;
@@ -34,6 +34,21 @@ export type SessionCapabilities = {
   sessionSettings: boolean;
   /** Continue, edit and regenerate (`turn/continue|edit|regenerate`), from a 1.4 host with `turnRevision`. */
   turnRevision: boolean;
+  /**
+   * Clear and compact the context, pin, and decide a worker's task (`session/clearContext|compact|setPinned`,
+   * `task/action`), from a host that advertises `sessionActions`.
+   */
+  sessionActions: boolean;
+  /**
+   * The `/` skill picker listing the session's own host's skills (`skills/list`). A local session
+   * reads them over IPC; a remote one from a host that advertises `skills`.
+   */
+  skills: boolean;
+  /**
+   * The Background tasks list, its output and Move to background (`background/list|read|moveToBackground`),
+   * from a host that advertises `backgroundControl`.
+   */
+  background: boolean;
 };
 
 const LOCAL_CAPABILITIES: SessionCapabilities = {
@@ -46,6 +61,9 @@ const LOCAL_CAPABILITIES: SessionCapabilities = {
   attachments: true,
   sessionSettings: true,
   turnRevision: true,
+  sessionActions: true,
+  skills: true,
+  background: true,
 };
 
 /**
@@ -70,11 +88,14 @@ function capabilitiesOn(hostId: string, advertised: readonly string[], agreedMin
     terminal: false,
     browser: false,
     models: false,
-    loops: false,
+    loops: hostServesMethod('loop/command', host),
     queue: hasHostCapability(advertised, 'queue'),
     attachments: hostServesMethod('attachment/uploadBegin', host),
     sessionSettings: hostServesMethod('session/configure', host),
     turnRevision: hostServesMethod('turn/regenerate', host),
+    skills: hostServesMethod('skills/list', host),
+    sessionActions: hostServesMethod('session/clearContext', host),
+    background: hostServesMethod('background/list', host),
   };
 }
 

@@ -74,7 +74,7 @@ import PromptCacheTtlChip from './PromptCacheTtlChip';
 import PromptCacheExpiryHint from './PromptCacheExpiryHint';
 import { useFileBrowser } from '@client/app/components/Files/Browser';
 import { useMcpServerSync } from './useMcpServerSync';
-import { useMessageDraft } from './useMessageDraft';
+import { composerDraftSessionId, useMessageDraft } from './useMessageDraft';
 import { useSessionFiles } from './useSessionFiles';
 import { useSendMessage } from './useSendMessage';
 import {
@@ -83,6 +83,7 @@ import {
   getSendBlockedReason,
   type SendBlockedReason,
 } from './sendBlockedReason';
+import { useOthersRunningTurn } from './othersRunningTurn';
 import { sendPromptViaComposer } from './sendPromptViaComposer';
 import { useModerationScanFallback } from './useModerationScanFallback';
 import { useRollDice } from './useRollDice';
@@ -97,6 +98,7 @@ import { SlashCommandSuggestions } from '@client/app/components/common/CommandSu
 import { useContentTransformDetector } from '@client/app/hooks/useContentTransformDetector';
 import { AffordableModelOffer } from '../AffordableModelOffer';
 import { useAffordableModelOffer } from '../useAffordableModelOffer';
+import { isModelLocked, isOwnCreditGateWaived, useAdminAssistantPlatformPays } from '../AISettings/modelLock';
 import { estimateNextInputTokens } from '@client/app/utils/creditEstimate';
 import { FirstRunEvents } from '@bike4mind/common';
 import { useLogEvent } from '@client/app/hooks/data/analytics';
@@ -108,12 +110,16 @@ type Props = {
    * @default true
    */
   enableFileAttachments?: boolean;
+  /** The session the host shows (SessionContainer's currentSessionId); see composerDraftSessionId. */
+  openingSessionId?: string;
 };
 
-const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments = true }, ref) => {
+const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments = true, openingSessionId }, ref) => {
   const { t } = useTranslation();
   const { mutate: logEvent } = useLogEvent();
   const { currentSession, currentSessionId, setCurrentSession, workBenchAgents } = useSessions();
+  const draftSessionId = composerDraftSessionId(currentSessionId, openingSessionId);
+  const isSessionOpening = draftSessionId !== currentSessionId;
   // While a new session is being confirmed by the server (optimistic pre-navigation),
   // pass null to all hooks that make real API calls so they don't fire against the
   // fake client-generated tmpId that doesn't exist in the database yet.
@@ -224,7 +230,10 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments
   // `|| 30` alone only catches the empty-string case. Fallback matches the server default of
   // 30MB (`MaxFileSize`'s schema default), not the old unrelated 100MB.
   const maxFileSize = Number(useGetSettingsValue('MaxFileSize')) || 30;
-  const enforceCredits = !!useGetSettingsValue('enforceCredits');
+  const adminAssistantPlatformPays = useAdminAssistantPlatformPays();
+  // A platform-paid admin assistant turn never spends this user's credits.
+  const enforceCredits =
+    !!useGetSettingsValue('enforceCredits') && !isOwnCreditGateWaived(currentSession, adminAssistantPlatformPays);
   const affordableOffer = useAffordableModelOffer({
     enforceCredits: enforceCredits,
     modelsLoaded: !!modelInfo,
@@ -314,6 +323,7 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments
   // Get chat history for the current session
   const { data: questsData } = useGetSessionQuests(effectiveSessionId);
   const chatHistory = useMemo(() => (questsData?.pages || []).map(page => page.data).flat(), [questsData?.pages]);
+  const othersTurnBy = useOthersRunningTurn(chatHistory, currentUserId);
 
   // Combine session agents and workBench agents for display
   const displayAgents = pickerAttachedAgents(currentSessionId, sessionAgents, workBenchAgents);
@@ -341,14 +351,14 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments
       // Save draft as user types. A new notebook has no id yet, so
       // draft under the stable new-notebook key - it survives a
       // full-page reload and is restored by useMessageDraft.
-      setDraft(currentSessionId ?? NEW_NOTEBOOK_DRAFT_KEY, newValue);
+      setDraft(draftSessionId ?? NEW_NOTEBOOK_DRAFT_KEY, newValue);
 
       const shouldShowSlashSuggestions =
         typeof newValue === 'string' && newValue.startsWith('/') && !newValue.includes(' '); // Hide when user has completed the command and added a space
 
       setShowSlashSuggestions(shouldShowSlashSuggestions);
     },
-    [setChatInputValue, setDraft, currentSessionId]
+    [setChatInputValue, setDraft, draftSessionId]
   );
 
   const { rollRandomDice } = useRollDice();
@@ -365,7 +375,9 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments
 
   const sendBlockedReason = getSendBlockedReason({
     isGenerating: shouldShowStopButton,
+    isOthersTurnRunning: othersTurnBy !== null,
     submitting,
+    isSessionOpening,
     // Until LLMProvider resolves the default there is no model to send with; hold the send rather
     // than let it run on whatever the store held before the account's own default arrived.
     isModelsLoading: isModelsLoading || (hasModels && !model),
@@ -443,7 +455,7 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments
   useAutoFocus(lexicalInputRef as any, { enabled: true, focusTrigger: focusRequestId });
 
   // Persists draft per session and restores it on session switch
-  useMessageDraft(currentSessionId, setChatInputValue, setDraft, getDraft, clearDraft);
+  useMessageDraft(currentSessionId, setChatInputValue, setDraft, getDraft, clearDraft, openingSessionId);
 
   const canAttachFiles = enableFileAttachments;
 
@@ -592,6 +604,7 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments
     <Box
       ref={ref}
       className="session-bottom"
+      data-testid="session-bottom"
       sx={{
         pb: isCompactLayout || isMobile || isDockedLayout || isFloatingLayout || isDataLakeSurface ? '0' : '8px',
         // The status line above the box (its own padding) replaces the top padding.
@@ -607,9 +620,10 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments
           appears. Their height is reported for SessionMiddle's scroll-to-bottom button. */}
       <Box
         ref={notesRef}
+        data-testid="session-composer-notes"
         sx={[aboveBoxSx, { display: 'flex', flexDirection: 'column', gap: '8px', '&:not(:empty)': { mb: '8px' } }]}
       >
-        {affordableOffer.show && (
+        {affordableOffer.show && !isModelLocked(currentSession, adminAssistantPlatformPays) && (
           <AffordableModelOffer
             enabled={!researchModeEnabled && !agentModeEnabled && displayAgents.length === 0}
             models={modelInfo ?? []}

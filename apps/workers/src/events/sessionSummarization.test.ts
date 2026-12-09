@@ -49,7 +49,7 @@ vi.mock('@bike4mind/server-utils/utils/eventBus', () => ({
 }));
 
 vi.mock('@bike4mind/database', () => ({
-  organizationRepository: {},
+  organizationRepository: { findIdsWithAdminRights: vi.fn(async () => ['org-1']) },
   Session: { findById: vi.fn(async () => h.session) },
   User: { findById: h.userFindById },
   Quest: {
@@ -67,6 +67,7 @@ vi.mock('@bike4mind/database', () => ({
   },
   fabFileRepository: { findOne: h.findOne },
   dataLakeRepository: { find: vi.fn(), findByDatalakeTag: h.findByDatalakeTag },
+  dataLakeAccessGrantRepository: {},
   adminSettingsRepository: {},
   // Scoped-override store the admission contract's lever (#1680) resolves through.
   scopedSettingsRepository: { findOverrides: vi.fn().mockResolvedValue([]) },
@@ -210,6 +211,28 @@ describe('sessionSummarization summary-file lookup', () => {
       expect.anything(),
       expect.objectContaining({ id: 'summary-1', fileName: '[Automatic summary] Notebook.txt' }),
       expect.anything()
+    );
+  });
+
+  it('drops unjoinable prefix-arm tags when creating a new summary file', async () => {
+    await run();
+
+    expect(h.createFabFile).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ dropRefusedPrefixArmJoins: true })
+    );
+  });
+
+  it("drops unjoinable prefix-arm tags on refresh and passes the user's admin orgs", async () => {
+    h.fabFileStore.push({ id: 'summary-1', userId: OWNER, sessionId: SESSION_ID, fileName: 'Notebook Summary.txt' });
+
+    await run();
+
+    expect(h.updateFabFile).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ dropRefusedPrefixArmJoins: true, administeredOrgIds: ['org-1'] })
     );
   });
 
@@ -843,5 +866,36 @@ describe('sessionSummarization when the model returns no text', () => {
     await run();
 
     expect(h.recordSessionOperationalUsage).toHaveBeenCalledTimes(1);
+  });
+});
+
+// A notebook with no quests (e.g. a brand-new one attached to a project) has no summary id yet, so
+// the "nothing new" exit does not fire. Building a request from zero turns sends the model a blank
+// user message, which every backend refuses with EmptyConversationError.
+describe('sessionSummarization with no quests at all', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    h.quests = [];
+    h.session = { id: SESSION_ID, userId: OWNER, name: 'Notebook', tags: [] };
+  });
+
+  it('skips the model call for a never-summarized empty notebook', async () => {
+    await expect(run({ trigger: 'project', callTagging: true })).resolves.toBeUndefined();
+
+    expect(h.modelMessages).not.toHaveBeenCalled();
+    expect(h.payerCanFund).not.toHaveBeenCalled();
+    expect(h.recordSessionOperationalUsage).not.toHaveBeenCalled();
+    expect(h.createFabFile).not.toHaveBeenCalled();
+    expect(h.publishTag).not.toHaveBeenCalled();
+  });
+
+  it('keeps the previous summary when the operations model changed but no quests remain', async () => {
+    h.session = { ...h.session, summary: 'Earlier summary.', summaryModelId: 'older-model', summaryAt: new Date() };
+
+    await expect(run()).resolves.toBeUndefined();
+
+    expect(h.modelMessages).not.toHaveBeenCalled();
+    expect(h.session.summary).toBe('Earlier summary.');
+    expect(h.sessionUpdateWithUpdateAccess).not.toHaveBeenCalled();
   });
 });

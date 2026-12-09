@@ -27,6 +27,15 @@ async function start(handler: RequestHandler = echo, limits: Partial<ServerLimit
   return { server, manage, admin, dir };
 }
 
+// A gid chown must refuse. Not one of ours, and not the directory's: macOS gives a new file its directory's group
+// (so under TMPDIR=/tmp a socket is already gid 0, and chown to 0 is a no-op that succeeds).
+async function foreignGid(dir: string): Promise<number> {
+  const owned = new Set([...(process.getgroups?.() ?? []), process.getegid?.(), (await stat(dir)).gid]);
+  let gid = 0;
+  while (owned.has(gid)) gid++;
+  return gid;
+}
+
 const body = (text: string) => JSON.parse(text.slice(text.indexOf('\r\n\r\n') + 4));
 
 describe('HostServer', () => {
@@ -119,17 +128,15 @@ describe('HostServer', () => {
     await expect(stat(manage)).rejects.toThrow(/ENOENT/);
   });
 
-  it.skipIf(isRoot || process.getgroups?.().includes(0))(
-    'closes and removes a socket whose group cannot be set',
-    async () => {
-      const { server, dir } = await start();
-      const path = join(dir, 'extra.sock');
-      await expect(server.listen({ role: 'chat', path, mode: 0o660, gid: 0 })).rejects.toThrow(/EPERM/);
-      await expect(stat(path)).rejects.toThrow(/ENOENT/);
-      await server.listen({ role: 'chat', path, mode: 0o600, gid: null });
-      expect(server.listeners.map(listener => listener.path)).toContain(path);
-    }
-  );
+  it.skipIf(isRoot)('closes and removes a socket whose group cannot be set', async () => {
+    const { server, dir } = await start();
+    const path = join(dir, 'extra.sock');
+    const gid = await foreignGid(dir);
+    await expect(server.listen({ role: 'chat', path, mode: 0o660, gid })).rejects.toThrow(/EPERM/);
+    await expect(stat(path)).rejects.toThrow(/ENOENT/);
+    await server.listen({ role: 'chat', path, mode: 0o600, gid: null });
+    expect(server.listeners.map(listener => listener.path)).toContain(path);
+  });
 });
 
 describe('parsePreamble', () => {

@@ -5,6 +5,7 @@ import { CssVarsProvider } from '@mui/joy/styles';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProductionDetail, ProductionRenderJob, ProductionsApi, ProductionsResult } from '@shared/productions';
 import { nextPollDelay, RENDER_POLL } from './renderPolling';
+import { FIELD_AUTOSAVE_DELAY_MS } from './useFieldAutosave';
 import { StudioProductions } from './StudioProductions';
 
 // jsdom ships no matchMedia, and Joy's colour-scheme provider asks for one on mount.
@@ -46,6 +47,8 @@ const detail = (overrides: Partial<ProductionDetail> = {}): ProductionDetail => 
     },
   ],
   otherClipCount: 0,
+  brief: {},
+  brandKit: { colors: [], productFileIds: [], characters: [] },
   ...overrides,
 });
 
@@ -68,11 +71,20 @@ function fakeApi(overrides: Partial<{ [K in keyof ProductionsApi]: ReturnType<ty
       ok({ items: [{ id: ID, title: 'Launch', template: 'ad_campaign' as const, updatedAt: NOW }], nextSkip: null })
     ),
     get: vi.fn(async () => ok(detail())),
+    create: vi.fn(async ({ title, template }: { title: string; template: ProductionDetail['template'] }) =>
+      ok(detail({ id: 'd'.repeat(24), title, template }))
+    ),
+    remove: vi.fn(async ({ id }: { id: string }) => ok({ id })),
+    poster: vi.fn(async () => ok<{ url: string; mimeType: string } | null>(null)),
     rename: vi.fn(async ({ title }: { title: string }) => ok(detail({ title }))),
     reorder: vi.fn(async () => ok(detail())),
     renders: vi.fn(async () => ok<ProductionRenderJob[]>([])),
     render: vi.fn(async () => ok([job({ id: 'j2', groupId: 'g2', state: 'pending', progress: null })])),
     media: vi.fn(async () => ok({ url: 'b4m-media://productions-cache/x.mp4', mimeType: 'video/mp4' })),
+    updateBrief: vi.fn(async ({ brief }: { brief: ProductionDetail['brief'] }) => ok(detail({ brief }))),
+    updateBrandKit: vi.fn(async ({ brandKit }: { brandKit: ProductionDetail['brandKit'] }) => ok(detail({ brandKit }))),
+    libraryImages: vi.fn(async () => ok([{ id: FILE, fileName: 'logo.png', createdAt: NOW }])),
+    image: vi.fn(async () => ok({ url: 'b4m-media://productions-cache/i.png', mimeType: 'image/png' })),
     ...overrides,
   };
 }
@@ -115,6 +127,14 @@ const el = (testId: string) => {
 };
 const flush = () => act(async () => {});
 
+async function typeInto(input: HTMLInputElement, value: string) {
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    setter?.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
 async function openProduction(api: ReturnType<typeof fakeApi>) {
   await mount(api);
   await act(async () => el(`studio-productions-row-${ID}`).click());
@@ -141,6 +161,77 @@ describe('StudioProductions', () => {
   it('shows the empty state for an account with no productions', async () => {
     await mount(fakeApi({ list: vi.fn(async () => ok({ items: [], nextSkip: null })) }));
     expect(find('studio-productions-empty')).not.toBeNull();
+  });
+
+  it('creates a production from the list and opens it', async () => {
+    const api = fakeApi();
+    await mount(api);
+    await act(async () => el('studio-productions-new-btn').click());
+    const input = el('studio-productions-create-title-input').querySelector('input');
+    if (!input) throw new Error('no input');
+    await typeInto(input, '  Summer ad ');
+    await act(async () => el('studio-productions-create-submit-btn').click());
+    await flush();
+    expect(api.create).toHaveBeenCalledWith({ title: 'Summer ad', template: 'ad_campaign' });
+    expect(find('studio-production-editor')).not.toBeNull();
+    await act(async () => el('studio-production-back-btn').click());
+    expect(find(`studio-productions-row-${'d'.repeat(24)}`)).not.toBeNull();
+  });
+
+  it('shows a refused create with the server message', async () => {
+    const api = fakeApi({
+      create: vi.fn(async () => ({ ok: false, error: { kind: 'failed', message: 'Creating failed: nope' } })),
+    });
+    await mount(api);
+    await act(async () => el('studio-productions-new-btn').click());
+    const input = el('studio-productions-create-title-input').querySelector('input');
+    if (!input) throw new Error('no input');
+    await typeInto(input, 'X');
+    await act(async () => el('studio-productions-create-submit-btn').click());
+    expect(el('studio-productions-create-error').textContent).toContain('nope');
+  });
+
+  it('deletes a production only after confirming', async () => {
+    const api = fakeApi();
+    await mount(api);
+    await act(async () => el(`studio-productions-delete-btn-${ID}`).click());
+    expect(el('studio-productions-delete-dialog').textContent).toContain('"Launch" will be deleted');
+    await act(async () => el('studio-productions-delete-cancel-btn').click());
+    expect(api.remove).not.toHaveBeenCalled();
+    expect(find(`studio-productions-row-${ID}`)).not.toBeNull();
+    await act(async () => el(`studio-productions-delete-btn-${ID}`).click());
+    await act(async () => el('studio-productions-delete-confirm-btn').click());
+    await flush();
+    expect(api.remove).toHaveBeenCalledWith({ id: ID });
+    expect(find(`studio-productions-row-${ID}`)).toBeNull();
+    expect(find('studio-productions-delete-dialog')).toBeNull();
+  });
+
+  it('keeps the row and shows the error when a delete fails', async () => {
+    const api = fakeApi({
+      remove: vi.fn(async () => ({ ok: false, error: { kind: 'failed', message: 'Deleting failed: busy' } })),
+    });
+    await mount(api);
+    await act(async () => el(`studio-productions-delete-btn-${ID}`).click());
+    await act(async () => el('studio-productions-delete-confirm-btn').click());
+    expect(el('studio-productions-delete-error').textContent).toContain('busy');
+    expect(find(`studio-productions-row-${ID}`)).not.toBeNull();
+  });
+
+  it('shows a poster frame, or a placeholder when there is none', async () => {
+    const api = fakeApi({
+      poster: vi.fn(async () => ok({ url: 'b4m-media://productions-cache/p.png', mimeType: 'image/png' })),
+    });
+    await mount(api);
+    await flush();
+    expect(api.poster).toHaveBeenCalledWith({ id: ID });
+    expect(el(`studio-productions-poster-img-${ID}`).getAttribute('src')).toBe('b4m-media://productions-cache/p.png');
+    act(() => root?.unmount());
+    root = null;
+    await mount(fakeApi());
+    await flush();
+    expect(find(`studio-productions-poster-placeholder-${ID}`)).not.toBeNull();
+    expect(find(`studio-productions-poster-img-${ID}`)).toBeNull();
   });
 
   it('opens a production and renames it on Enter', async () => {
@@ -244,6 +335,97 @@ describe('StudioProductions', () => {
     await act(async () => el('studio-production-back-btn').click());
     await act(async () => vi.advanceTimersByTimeAsync(RENDER_POLL.maxMs * 10));
     expect(renders).toHaveBeenCalledTimes(1);
+  });
+
+  it('creates a short film with its brief and chosen sizing', async () => {
+    const api = fakeApi();
+    await mount(api);
+    await act(async () => el('studio-productions-new-btn').click());
+    await act(async () => el('studio-productions-create-template-select').querySelector('button')?.click());
+    const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+      node => node.textContent === 'Short film'
+    );
+    if (!option) throw new Error('no short film option');
+    await act(async () => option.click());
+    const title = el('studio-productions-create-title-input').querySelector('input');
+    const premise = el('studio-productions-short-film-premise-input') as HTMLInputElement;
+    if (!title) throw new Error('no input');
+    await typeInto(title, 'Lighthouse');
+    await typeInto(premise, ' A keeper ');
+    await act(async () => el('studio-productions-short-film-length-90s').click());
+    await act(async () => el('studio-productions-short-film-aspect-9x16-checkbox').querySelector('input')?.click());
+    await act(async () => el('studio-productions-create-submit-btn').click());
+    await flush();
+    expect(api.create).toHaveBeenCalledWith({
+      title: 'Lighthouse',
+      template: 'short_film',
+      brief: { summary: 'A keeper' },
+      sizing: { durationMs: 90_000, aspects: ['16:9', '9:16'] },
+    });
+  });
+
+  it('sends an optional brief with a non-film production', async () => {
+    const api = fakeApi();
+    await mount(api);
+    await act(async () => el('studio-productions-new-btn').click());
+    const title = el('studio-productions-create-title-input').querySelector('input');
+    if (!title) throw new Error('no input');
+    await typeInto(title, 'Ad');
+    await act(async () => {
+      const area = el('studio-productions-create-brief-input') as HTMLTextAreaElement;
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(area, 'Cold brew');
+      area.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => el('studio-productions-create-submit-btn').click());
+    await flush();
+    expect(api.create).toHaveBeenCalledWith({ title: 'Ad', template: 'ad_campaign', brief: { summary: 'Cold brew' } });
+  });
+
+  it('autosaves the brief after the debounce and shows the save status', async () => {
+    vi.useFakeTimers();
+    const api = fakeApi();
+    await openProduction(api);
+    await typeInto(el('production-brief-audience-input') as HTMLInputElement, 'Commuters');
+    expect(el('production-brief-panel-save-status').dataset.status).toBe('pending');
+    expect(api.updateBrief).not.toHaveBeenCalled();
+    await act(async () => vi.advanceTimersByTimeAsync(FIELD_AUTOSAVE_DELAY_MS));
+    expect(api.updateBrief).toHaveBeenCalledWith({ id: ID, brief: { audience: 'Commuters' } });
+    expect(el('production-brief-panel-save-status').dataset.status).toBe('saved');
+  });
+
+  it('shows a refused brief save as not saved', async () => {
+    vi.useFakeTimers();
+    const api = fakeApi({
+      updateBrief: vi.fn(async () => ({
+        ok: false,
+        error: { kind: 'failed', message: 'Saving the brief failed: no' },
+      })),
+    });
+    await openProduction(api);
+    await typeInto(el('production-brief-audience-input') as HTMLInputElement, 'X');
+    await act(async () => vi.advanceTimersByTimeAsync(FIELD_AUTOSAVE_DELAY_MS));
+    const status = el('production-brief-panel-save-status');
+    expect(status.dataset.status).toBe('error');
+    expect(status.textContent).toContain('no');
+  });
+
+  it('picks a brand kit logo from the Library and saves the kit', async () => {
+    vi.useFakeTimers();
+    const api = fakeApi();
+    await openProduction(api);
+    await act(async () => el('production-brand-kit-logo-btn').click());
+    await act(async () => vi.advanceTimersByTimeAsync(400));
+    expect(api.libraryImages).toHaveBeenCalledWith({});
+    await act(async () => el(`production-library-picker-item-${FILE}`).click());
+    await act(async () => el('production-library-picker-add-btn').click());
+    expect(find('production-library-picker')).toBeNull();
+    expect(find('production-brand-kit-logo')).not.toBeNull();
+    await act(async () => el('production-brand-kit-add-color-btn').click());
+    await act(async () => vi.advanceTimersByTimeAsync(FIELD_AUTOSAVE_DELAY_MS));
+    expect(api.updateBrandKit).toHaveBeenCalledWith({
+      id: ID,
+      brandKit: { colors: ['#3366FF'], productFileIds: [], characters: [], logoFileId: FILE },
+    });
   });
 
   it('plays a finished export from its local copy', async () => {

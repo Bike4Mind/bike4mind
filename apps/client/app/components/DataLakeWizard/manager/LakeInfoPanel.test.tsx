@@ -1,5 +1,9 @@
 import type { ReactNode } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+// The link needs a router context these tests do not mount; lakePage/OpenLakePageLink.test.tsx covers it.
+vi.mock('@client/app/components/DataLakeWizard/lakePage/OpenLakePageLink', () => ({
+  default: ({ testId }: { testId: string }) => <a data-testid={testId}>Open page</a>,
+}));
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
@@ -61,6 +65,7 @@ vi.mock('@client/app/hooks/useStartChatWithLake', () => ({
 const promoteMutate = vi.fn();
 const promoteMutateAsync = vi.fn();
 const promotePending = vi.fn(() => false);
+const rechunkPending = vi.fn(() => false);
 const demoteMutate = vi.fn();
 const deleteMutate = vi.fn();
 const buildMutate = vi.fn();
@@ -103,6 +108,7 @@ type RebuildStatusMock =
   | undefined;
 const useUnderChunkedCount = vi.fn<() => { data: RebuildStatusMock }>(() => ({ data: undefined }));
 
+const unfollowMutate = vi.hoisted(() => vi.fn());
 vi.mock('@client/app/hooks/data/dataLakes', () => {
   const mutation = () => ({ mutate: vi.fn(), isPending: false });
   return {
@@ -111,7 +117,7 @@ vi.mock('@client/app/hooks/data/dataLakes', () => {
     usePromoteDataLake: () => ({ mutate: promoteMutate, mutateAsync: promoteMutateAsync, isPending: promotePending() }),
     useDemoteDataLake: () => ({ mutate: demoteMutate, isPending: false }),
     useUnderChunkedCount: (...args: unknown[]) => useUnderChunkedCount(...(args as [])),
-    useRechunkDataLake: () => ({ mutate: rechunkMutate, isPending: false }),
+    useRechunkDataLake: () => ({ mutate: rechunkMutate, isPending: rechunkPending() }),
     useLakeConvergencePlan: () => ({ data: undefined }),
     useConvergeDataLake: mutation,
     useGetDataLakeHealth: () => ({ data: undefined, isLoading: false }),
@@ -128,6 +134,8 @@ vi.mock('@client/app/hooks/data/dataLakes', () => {
       buildHookSpy(id);
       return { mutate: buildMutate, isPending: buildPending() };
     },
+    useFollowDataLake: () => ({ mutate: vi.fn(), isPending: false }),
+    useUnfollowDataLake: () => ({ mutate: unfollowMutate, isPending: false }),
     usePurgeLakeMemory: (id: string | null) => {
       purgeHookSpy(id);
       return { mutate: purgeMutate, isPending: purgePending() };
@@ -176,6 +184,11 @@ const renderPanel = (lake: ManagerLake = baseLake) =>
     </Wrapper>
   );
 
+// Lifecycle and maintenance actions live in the More menu, which mounts its items only while open.
+const openMore = async (user: ReturnType<typeof userEvent.setup>, id = 'lake-1') => {
+  await user.click(screen.getByTestId(`datalake-more-btn-${id}`));
+};
+
 afterEach(() => {
   vi.restoreAllMocks();
 });
@@ -192,6 +205,8 @@ beforeEach(() => {
   promoteMutate.mockClear();
   promoteMutateAsync.mockReset();
   promotePending.mockReset();
+  rechunkPending.mockReset();
+  rechunkPending.mockReturnValue(false);
   promotePending.mockReturnValue(false);
   promoteMutateAsync.mockResolvedValue(undefined);
   startChat.mockReset();
@@ -294,6 +309,13 @@ describe('LakeInfoPanel - source card', () => {
     expect(screen.getByTestId('datalake-selected-lake-source')).toContainElement(
       screen.getByTestId('lake-source-connect-actions-stub')
     );
+  });
+
+  it("places the source card below the lake's own actions", () => {
+    renderPanel({ ...baseLake, organizationId: 'org-1', canManage: true } as ManagerLake);
+    const actions = screen.getByTestId(`datalake-lakeinfo-actions-${baseLake.id}`);
+    const source = screen.getByTestId('datalake-selected-lake-source');
+    expect(actions.compareDocumentPosition(source) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('mounts the source card for the creator of a personal lake', () => {
@@ -524,6 +546,7 @@ describe('LakeInfoPanel - re-embed for search', () => {
     });
     const user = userEvent.setup();
     renderPanel();
+    await openMore(user);
 
     expect(screen.getByTestId(REEMBED)).toHaveTextContent('Re-embed for search (4)');
 
@@ -533,15 +556,16 @@ describe('LakeInfoPanel - re-embed for search', () => {
     expect(rechunkMutate).toHaveBeenCalledWith({ select: 'stale-embedding-space' });
   });
 
-  it('stays hidden when every member is already in the current space', () => {
+  it('stays hidden when every member is already in the current space', async () => {
     useUnderChunkedCount.mockReturnValue({
       data: { underChunkedCount: 2, failedCount: 1, staleEmbeddingSpaceCount: 0 },
     });
     renderPanel();
+    await openMore(userEvent.setup());
     expect(screen.queryByTestId(REEMBED)).not.toBeInTheDocument();
   });
 
-  it('stays hidden when the server could not resolve an embedding space', () => {
+  it('stays hidden when the server could not resolve an embedding space', async () => {
     // null is not a backlog. It covers a deployment with no usable embedding model AND a rolling
     // deploy against a server predating the field, and offering a re-embed in either case would
     // point owners at a wave with no space to land in.
@@ -549,19 +573,22 @@ describe('LakeInfoPanel - re-embed for search', () => {
       data: { underChunkedCount: 0, failedCount: 0, staleEmbeddingSpaceCount: null },
     });
     renderPanel();
+    await openMore(userEvent.setup());
     expect(screen.queryByTestId(REEMBED)).not.toBeInTheDocument();
   });
 
-  it('stays hidden before the status has loaded', () => {
+  it('stays hidden before the status has loaded', async () => {
     renderPanel();
+    await openMore(userEvent.setup());
     expect(screen.queryByTestId(REEMBED)).not.toBeInTheDocument();
   });
 
-  it('stays hidden for a member who cannot rebuild the lake', () => {
+  it('stays hidden for a member who cannot rebuild the lake', async () => {
     useUnderChunkedCount.mockReturnValue({
       data: { underChunkedCount: 0, failedCount: 0, staleEmbeddingSpaceCount: 4 },
     });
     renderPanel({ ...baseLake, canRebuild: false });
+    await openMore(userEvent.setup());
     expect(screen.queryByTestId(REEMBED)).not.toBeInTheDocument();
   });
 });
@@ -663,6 +690,7 @@ describe('LakeInfoPanel - publish/draft', () => {
   it('offers Publish for a draft lake, and calls the promote mutation on click', async () => {
     const user = userEvent.setup();
     renderPanel({ ...baseLake, status: 'draft' } as ManagerLake);
+    await openMore(user);
 
     expect(screen.queryByTestId('datalake-demote-btn-lake-1')).not.toBeInTheDocument();
     const btn = screen.getByTestId('datalake-promote-btn-lake-1');
@@ -673,6 +701,7 @@ describe('LakeInfoPanel - publish/draft', () => {
   it('offers Move to draft for an active lake, and demotes only from the confirm dialog', async () => {
     const user = userEvent.setup();
     renderPanel({ ...baseLake, status: 'active' } as ManagerLake);
+    await openMore(user);
 
     expect(screen.queryByTestId('datalake-promote-btn-lake-1')).not.toBeInTheDocument();
     await user.click(screen.getByTestId('datalake-demote-btn-lake-1'));
@@ -686,6 +715,7 @@ describe('LakeInfoPanel - publish/draft', () => {
   it('can dismiss the Move to draft dialog without demoting', async () => {
     const user = userEvent.setup();
     renderPanel({ ...baseLake, status: 'active' } as ManagerLake);
+    await openMore(user);
 
     await user.click(screen.getByTestId('datalake-demote-btn-lake-1'));
     await user.keyboard('{Escape}');
@@ -700,14 +730,16 @@ describe('LakeInfoPanel - publish/draft', () => {
   it('offers Publish for a legacy lake that carries no status', async () => {
     const user = userEvent.setup();
     renderPanel({ ...baseLake, status: undefined } as ManagerLake);
+    await openMore(user);
 
     expect(screen.queryByTestId('datalake-demote-btn-lake-1')).not.toBeInTheDocument();
     await user.click(screen.getByTestId('datalake-promote-btn-lake-1'));
     expect(promoteMutate).toHaveBeenCalledWith('lake-1');
   });
 
-  it('offers neither button for a lake in a lifecycle state other than draft/active', () => {
+  it('offers neither button for a lake in a lifecycle state other than draft/active', async () => {
     renderPanel({ ...baseLake, status: 'archived' } as ManagerLake);
+    await openMore(userEvent.setup());
 
     expect(screen.queryByTestId('datalake-promote-btn-lake-1')).not.toBeInTheDocument();
     expect(screen.queryByTestId('datalake-demote-btn-lake-1')).not.toBeInTheDocument();
@@ -896,6 +928,7 @@ describe('LakeInfoPanel research entry points', () => {
       </Wrapper>
     );
 
+    await openMore(user);
     await user.click(screen.getByTestId('datalake-research-btn-lake-1'));
 
     expect(onOpenResearch).toHaveBeenCalledTimes(1);
@@ -937,7 +970,127 @@ describe('LakeInfoPanel research entry points', () => {
       </Wrapper>
     );
 
+    // With nothing to rebuild either, a non-manager gets no More menu to hold Research at all.
+    expect(screen.queryByTestId('datalake-more-btn-lake-1')).toBeNull();
     expect(screen.queryByTestId('datalake-research-btn-lake-1')).toBeNull();
     expect(screen.queryByTestId('datalake-review-proposals-btn-lake-1')).toBeNull();
+  });
+});
+
+describe('LakeInfoPanel - followed lake', () => {
+  const followedLake = {
+    ...baseLake,
+    isOwn: false,
+    canManage: false,
+    canRebuild: false,
+    canManageMemory: false,
+    isPublic: true,
+    accessReason: 'followed',
+  } as ManagerLake;
+
+  it('shows Following with Unfollow and explains what following gives the reader', async () => {
+    const user = userEvent.setup();
+    unfollowMutate.mockClear();
+    renderPanel(followedLake);
+
+    expect(screen.getByTestId('datalake-lakeinfo-follow-note-lake-1')).toHaveTextContent(
+      'You can read and ask about this lake. The owner adds files and pays for its research.'
+    );
+    const following = screen.getByTestId('lake-following-btn-lake-1');
+    expect(following).toHaveTextContent('Following');
+
+    await user.hover(following);
+    expect(following).toHaveTextContent('Unfollow');
+    await user.click(following);
+    expect(unfollowMutate).toHaveBeenCalledWith({ id: 'lake-1', name: 'Test Lake' });
+  });
+
+  it('shows neither for a lake reached any other way', () => {
+    renderPanel({ ...baseLake, isOwn: false, canManage: false, accessReason: 'organization' } as ManagerLake);
+    expect(screen.queryByTestId('datalake-lakeinfo-follow-note-lake-1')).toBeNull();
+    expect(screen.queryByTestId('lake-following-btn-lake-1')).toBeNull();
+  });
+});
+
+describe('LakeInfoPanel - action density', () => {
+  const PRIMARY = ['datalake-addfiles-btn-lake-1', 'datalake-open-page-btn-lake-1', 'datalake-settings-btn-lake-1'];
+  const MOVED = [
+    'datalake-addexisting-btn-lake-1',
+    'datalake-research-btn-lake-1',
+    'datalake-access-btn-lake-1',
+    'datalake-demote-btn-lake-1',
+    'datalake-archive-btn-lake-1',
+    'datalake-rebuild-passages-btn-lake-1',
+    'datalake-reembed-space-btn-lake-1',
+  ];
+  const actionRowIds = () =>
+    Array.from(
+      screen
+        .getByTestId('datalake-lakeinfo-actions-lake-1')
+        .querySelectorAll<HTMLElement>('button[data-testid], a[data-testid]')
+    )
+      .map(el => el.dataset.testid!)
+      .filter(id => !id.startsWith('datalake-startchat-') && !id.startsWith('lake-follow'));
+
+  it('shows a manager only the three primary actions plus More', () => {
+    useUnderChunkedCount.mockReturnValue({
+      data: { underChunkedCount: 2, failedCount: 0, staleEmbeddingSpaceCount: 3 },
+    });
+    renderPanel({ ...baseLake, status: 'active' } as ManagerLake);
+
+    for (const id of PRIMARY) expect(screen.getByTestId(id)).toBeInTheDocument();
+    for (const id of MOVED) expect(screen.queryByTestId(id)).toBeNull();
+    expect(actionRowIds().sort()).toEqual([...PRIMARY, 'datalake-more-btn-lake-1'].sort());
+    expect(screen.getByTestId('datalake-more-btn-lake-1')).toHaveAttribute('aria-label', 'More actions for Test Lake');
+  });
+
+  it('shows the More button as loading while a menu action is in flight', () => {
+    const { unmount } = renderPanel({ ...baseLake, status: 'active' } as ManagerLake);
+    expect(screen.getByTestId('datalake-more-btn-lake-1')).not.toBeDisabled();
+    unmount();
+    rechunkPending.mockReturnValue(true);
+    renderPanel({ ...baseLake, status: 'active' } as ManagerLake);
+    expect(screen.getByTestId('datalake-more-btn-lake-1')).toBeDisabled();
+  });
+
+  it('keeps Review proposals beside the primary actions only while proposals are pending', () => {
+    const { unmount } = renderPanel();
+    expect(screen.queryByTestId('datalake-review-proposals-btn-lake-1')).toBeNull();
+    unmount();
+    renderPanel({ ...baseLake, pendingProposalCount: 2 } as ManagerLake);
+    expect(screen.getByTestId('datalake-review-proposals-btn-lake-1')).toBeInTheDocument();
+  });
+
+  it('reaches every moved action from the More menu', async () => {
+    useUnderChunkedCount.mockReturnValue({
+      data: { underChunkedCount: 2, failedCount: 0, staleEmbeddingSpaceCount: 3 },
+    });
+    const user = userEvent.setup();
+    renderPanel({ ...baseLake, status: 'active' } as ManagerLake);
+    await openMore(user);
+    for (const id of MOVED) expect(screen.getByTestId(id)).toBeInTheDocument();
+
+    await user.click(screen.getByTestId('datalake-rebuild-passages-btn-lake-1'));
+    expect(rechunkMutate).toHaveBeenCalledWith(undefined);
+  });
+
+  it('opens the Access view from the More menu', async () => {
+    const onOpenAccess = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <Wrapper>
+        <LakeInfoPanel lake={baseLake} {...noopProps} onOpenAccess={onOpenAccess} />
+      </Wrapper>
+    );
+    await openMore(user);
+    await user.click(screen.getByTestId('datalake-access-btn-lake-1'));
+    expect(onOpenAccess).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives a reader no More menu', () => {
+    renderPanel({ ...baseLake, isOwn: false, canManage: false, canRebuild: false } as ManagerLake);
+    expect(screen.queryByTestId('datalake-more-btn-lake-1')).toBeNull();
+    expect(screen.queryByTestId('datalake-addfiles-btn-lake-1')).toBeNull();
+    expect(screen.queryByTestId('datalake-settings-btn-lake-1')).toBeNull();
   });
 });

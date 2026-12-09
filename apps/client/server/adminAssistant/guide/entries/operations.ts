@@ -101,6 +101,36 @@ export const OPERATIONS_GUIDE: readonly AdminGuideEntry[] = [
     keywords: ['uptime', 'outage', 'third-party status', 'circuit breaker', 'probes', 'latency', 'integration down'],
   },
   {
+    id: 'status-page',
+    title: 'Status page',
+    summary:
+      'Runs the public status page: draft, publish, update and resolve incidents, add internal notes, and pin or suppress the state a component shows. Open to admins with status:manage; support readers see it read-only.',
+    views: ['admin.status_page'],
+    settings: [],
+    howTo: [
+      'Click New incident to save a draft with a title, the first public update, an impact and the affected components. Nothing is public until you publish it.',
+      'Open an incident row, or its "..." menu, to Publish, Post update, Resolve, Reopen or Add internal note. Public writes ask you to verify your identity once an hour.',
+      'The update text is the public record of why an incident changed; there is no separate reason field for incident updates.',
+      'In Components, Pin state holds a component at a chosen state for up to 7 days; Suppress automatic state stops probe failures changing it for up to 24 hours; Clear override ends either.',
+      'Retracting an incident removes it from every public file and is for full admins only. Publish now republishes the page without probing.',
+      'Open the Ecosystem segment and click Onboard product to add a product. It starts Pending and shows on no public page until you choose Publish product from its row menu.',
+      'A product whose monitoring calls it needs egress first. Only full admins can choose Set egress; Retire product asks you to type the product key.',
+    ],
+    keywords: [
+      'status page',
+      'incident',
+      'outage',
+      'maintenance',
+      'public status',
+      'pin component',
+      'post update',
+      'ecosystem',
+      'product',
+      'onboard product',
+      'egress',
+    ],
+  },
+  {
     id: 'dead-letters',
     title: 'Dead letters',
     summary:

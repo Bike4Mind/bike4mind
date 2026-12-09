@@ -9,7 +9,7 @@ import { EMPTY_SIDEBAR_SECTIONS, type SidebarSectionsState } from '@shared/sideb
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { desktopTheme } from '../theme';
 import { SessionList } from './SessionList';
-import { localHostConnections } from '../__fixtures__/chatBackedHostBridge';
+import { chatBackedHostBridge } from '../__fixtures__/chatBackedHostBridge';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -88,7 +88,6 @@ function render({
           onToggleCollapsed={() => {}}
           onSelect={onSelect}
           onCreate={() => {}}
-          onOpenArtifacts={() => {}}
           onCreateInProject={() => {}}
           onCreateInSection={() => {}}
           onDelete={() => {}}
@@ -130,7 +129,7 @@ function typeSearch(text: string) {
 }
 
 beforeEach(() => {
-  Object.assign(window, { b4m: { host: localHostConnections() } });
+  Object.assign(window, { b4m: { host: chatBackedHostBridge() } });
   directory = `/work/project-${++projectSeq}`;
   host = document.createElement('div');
   document.body.appendChild(host);
@@ -319,7 +318,7 @@ describe('SessionList local history', () => {
     unsubscribe.mockReset();
     Object.assign(window, {
       b4m: {
-        host: localHostConnections(),
+        host: chatBackedHostBridge(),
         chat: {
           searchHistory,
           onHistoryChanged: (listener: () => void) => {
@@ -411,5 +410,19 @@ describe('SessionList local history', () => {
     act(() => root?.unmount());
     root = null;
     expect(unsubscribe).toHaveBeenCalledOnce();
+  });
+
+  it("does not search again for another host's index change", async () => {
+    const bridge = chatBackedHostBridge({ remote: { hostId: 'devbox' } });
+    Object.assign(window, { b4m: { host: bridge, chat: { searchHistory } } });
+    searchHistory.mockResolvedValue([]);
+    render({ sessions: projectSessions(1) });
+    await search('needle');
+    expect(searchHistory).toHaveBeenCalledTimes(1);
+    act(() => bridge.remote?.notify('history/changed', { state: { entries: 3 } }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(120);
+    });
+    expect(searchHistory).toHaveBeenCalledTimes(1);
   });
 });

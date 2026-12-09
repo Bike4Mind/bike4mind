@@ -8,7 +8,6 @@ import {
   githubWebhookQueueSubscription,
   webhookDeliveryQueueSubscription,
   generationCallbackQueueSubscription,
-  secopsTriageQueueSubscription,
   notebookCurationQueueSubscription,
   agentProactiveMessageQueueSubscription,
   whatsNewGenerationQueueSubscription,
@@ -49,6 +48,7 @@ import { allSecrets } from './secrets';
 import { web } from './web';
 import { mcpHandler } from './mcp';
 import { remoteMcpHandler } from './remoteMcp';
+import { reactArtifactTranspiler } from './reactArtifactTranspiler';
 import { DEFAULT_LAMBDA_ENVIRONMENT } from './constants';
 import { lambdaVpc } from './vpc';
 import { imageProcessor } from './functions';
@@ -183,6 +183,7 @@ const individualLogGroups = $util.all([
   imageProcessor.nodes.logGroup.apply(lg => lg?.name),
   mcpHandler.nodes.logGroup.apply(lg => lg?.name),
   remoteMcpHandler.nodes.logGroup.apply(lg => lg?.name),
+  reactArtifactTranspiler.nodes.logGroup.apply(lg => lg?.name),
   briefComposeSubscription.nodes.function.nodes.logGroup.apply(lg => lg?.name),
   delegationProcessSubscription.nodes.function.nodes.logGroup.apply(lg => lg?.name),
   sessionAutoNamingSubscription.nodes.function.nodes.logGroup.apply(lg => lg?.name),
@@ -194,7 +195,6 @@ const individualLogGroups = $util.all([
   githubWebhookQueueSubscription?.nodes.function.nodes.logGroup.apply(lg => lg?.name),
   webhookDeliveryQueueSubscription.nodes.function.nodes.logGroup.apply(lg => lg?.name),
   generationCallbackQueueSubscription.nodes.function.nodes.logGroup.apply(lg => lg?.name),
-  secopsTriageQueueSubscription?.nodes.function.nodes.logGroup.apply(lg => lg?.name),
   notebookCurationQueueSubscription.nodes.function.nodes.logGroup.apply(lg => lg?.name),
   agentProactiveMessageQueueSubscription.nodes.function.nodes.logGroup.apply(lg => lg?.name),
   whatsNewGenerationQueueSubscription?.nodes.function.nodes.logGroup.apply(lg => lg?.name),

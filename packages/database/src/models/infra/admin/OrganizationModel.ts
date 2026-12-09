@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import {
   ACCOUNT_SEGMENTS,
   type AccountSegment,
@@ -15,6 +16,7 @@ import {
 } from '@bike4mind/common';
 import mongoose, { type ClientSession, HydratedDocument, Model, Schema } from 'mongoose';
 import { softDeletePlugin } from '../../../utils/mongo';
+import { incrementCreditsCapped } from '../../../utils/cappedCreditIncrement';
 import BaseRepository from '@bike4mind/db-core';
 import { escapeRegex } from '@bike4mind/utils/escapeRegex';
 import { ShareableDocumentRepository, ShareableDocumentSchema } from '../../content/SharableDocumentModel';
@@ -439,6 +441,16 @@ export class OrganizationRepository extends BaseRepository<IOrganizationDocument
       { $inc: { currentCredits: amount } },
       { new: true }
     );
+  }
+
+  /** See ICreditHolderCappedIncrement. */
+  async incrementCreditsCapped(
+    organizationId: string,
+    credits: number,
+    cap: number,
+    options: Parameters<IOrganizationRepository['incrementCreditsCapped']>[3]
+  ) {
+    return incrementCreditsCapped(this.organizationModel, organizationId, credits, cap, options);
   }
 
   /** Same contract as UserRepository.decrementCreditsFloored, against the org pool. */

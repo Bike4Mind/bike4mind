@@ -10,9 +10,12 @@ import {
   type LLMModelConfig,
   type ModelInfo,
   type ModelBackend,
+  BadRequestError,
+  ForbiddenError,
+  isModelAccessible,
 } from '@bike4mind/common';
-import { BadRequestError, ForbiddenError, getSettingsMap, getSettingsValue, isModelAccessible } from '@bike4mind/utils';
-import { resolveSuccessorChain } from '@bike4mind/llm-adapters';
+import { getSettingsMap, getSettingsValue } from '@bike4mind/utils/settings';
+import { resolveSuccessorChain } from '@bike4mind/llm-adapters/resolveDeprecatedModel';
 import { Logger } from '@bike4mind/observability';
 import { aiAccessDeniedMessage, type AiAccessStateFields } from '../userService/accountState';
 import { holdsPaidPlan } from './paidFeatureAdmission';

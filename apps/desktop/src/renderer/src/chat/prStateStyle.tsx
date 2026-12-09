@@ -3,7 +3,14 @@ import { useTheme } from '@mui/joy/styles';
 import { keyframes } from '@mui/system';
 import type { PrAttention, PrIconStatus } from '@shared/prAttention';
 import type { PrDisplayState } from '@shared/pullRequest';
-import { MergedIcon, PrCornerGlyph, PullRequestClosedIcon, PullRequestIcon, type PrCornerGlyphKind } from './icons';
+import {
+  MergedIcon,
+  PrCornerGlyph,
+  PullRequestClosedIcon,
+  PullRequestIcon,
+  ReviewPullRequestIcon,
+  type PrCornerGlyphKind,
+} from './icons';
 
 /**
  * How a PR's state is drawn, for both PrStatusBar and the sidebar's session rows. Neither picks
@@ -101,7 +108,7 @@ export function prIconLabel(number: number, status: PrIconStatus): string {
     status.state === 'open' && status.autoMerge ? 'auto-merge on' : null,
     status.stale ? 'last known' : null,
   ].filter((detail): detail is string => detail !== null);
-  const base = `PR #${number} - ${PR_STATE_LABEL[status.state]}`;
+  const base = `${status.reviewing ? 'Reviewing ' : ''}PR #${number} - ${PR_STATE_LABEL[status.state]}`;
   return details.length > 0 ? `${base}: ${details.join(', ')}` : base;
 }
 
@@ -187,7 +194,8 @@ export function PrStateIcon({
   const mode = theme.palette.mode === 'dark' ? 'dark' : 'light';
   const status: PrIconStatus = typeof given === 'string' ? { state: given } : given;
   const color = typeof given === 'string' ? prStateColor(given, mode) : prIconColor(given, mode);
-  const Icon = ICONS[status.state];
+  // Every state of a reviewed PR keeps the eye; its colour and marks still say open, merged or closed.
+  const Icon = status.reviewing ? ReviewPullRequestIcon : ICONS[status.state];
   const open = status.state === 'open';
   const glyph = open && status.attention ? ATTENTION_GLYPH[status.attention] : undefined;
   const corner = Math.max(6, Math.round(size * 0.55));
@@ -202,6 +210,7 @@ export function PrStateIcon({
       data-pr-behind={open && status.behind ? 'true' : undefined}
       data-pr-auto-merge={open && status.autoMerge ? 'true' : undefined}
       data-pr-stale={status.stale ? 'true' : undefined}
+      data-pr-reviewing={status.reviewing ? 'true' : undefined}
       {...(label ? { title: label, 'aria-label': label, role: 'img' } : {})}
     >
       <Icon size={size} />

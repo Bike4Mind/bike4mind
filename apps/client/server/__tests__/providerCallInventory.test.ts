@@ -19,43 +19,155 @@ const debt = (source = raw): ProviderEntry[] =>
   }));
 
 const SRE_INDEX = 'b4m-core/services/src/sreAgentService/index.ts';
-const SRE_METER = 'b4m-core/services/src/sreAgentService/accounting.ts';
+const PLATFORM_METER = 'b4m-core/services/src/billing/platformCompletionMeter.ts';
 const repositoryRoot = new URL('../../../../', import.meta.url);
-const sreSources = () =>
-  Object.fromEntries([SRE_INDEX, SRE_METER].map(file => [file, readFileSync(new URL(file, repositoryRoot), 'utf8')]));
-const sreEntries = () =>
+const platformFiles = [SRE_INDEX, PLATFORM_METER];
+const platformSources = () =>
+  Object.fromEntries(platformFiles.map(file => [file, readFileSync(new URL(file, repositoryRoot), 'utf8')]));
+const platformEntries = () =>
   parseProviderCatalog(
     readFileSync(new URL('scripts/unmetered-provider-call-allowlist.txt', repositoryRoot), 'utf8')
-  ).filter(entry => [SRE_INDEX, SRE_METER].some(file => entry.id.startsWith(`${file}#`)));
+  ).filter(entry => platformFiles.some(file => entry.id.startsWith(`${file}#`)));
 
-describe('reviewed SRE provider boundaries', () => {
-  it('recognizes the actual constructor and local settlement boundary without retaining SRE debt', () => {
-    const sources = sreSources();
-    const entries = sreEntries();
-    const scan = scanProviderSources(sources);
+describe('release-note provider accounting boundary', () => {
+  const paths = [
+    'apps/workers/src/queueHandlers/releaseNotes/generate.ts',
+    'apps/workers/src/queueHandlers/releaseNotes/accounting.ts',
+  ];
+  const sources = () =>
+    Object.fromEntries(paths.map(path => [path, readFileSync(new URL(path, repositoryRoot), 'utf8')]));
+  const entries = () =>
+    parseProviderCatalog(
+      readFileSync(new URL('scripts/unmetered-provider-call-allowlist.txt', repositoryRoot), 'utf8')
+    ).filter(entry => paths.some(path => entry.id.startsWith(path + '#')));
+  it('certifies both the factory handoff and the owned raw completion wrapper', () => {
+    expect(entries()).toHaveLength(2);
+    expect(validateProviderCatalog(scanProviderSources(sources()), entries(), [])).toEqual([]);
+  });
+  it.each([
+    [paths[0], 'run.completeCall', 'run.unmetered'],
+    [paths[1], 'new PlatformCompletionMeter', 'undefined'],
+    [paths[1], 'await meter.complete(', 'await backend.complete('],
+  ])('rejects a removed release-note boundary %s %s', (path, before, after) => {
+    const changed = sources();
+    changed[path] = changed[path].replace(before, after);
+    expect(validateProviderCatalog(scanProviderSources(changed), entries(), [])).not.toEqual([]);
+  });
+});
+
+describe('reviewed platform provider boundaries', () => {
+  it.each([
+    ['removing the highlights meter', 'new PlatformCompletionMeter', 'undefined', 'Missing boundary call'],
+    ['bypassing the highlights meter', 'await meter.complete(', 'await llm.complete(', 'Unclassified provider site'],
+  ])('rejects %s', (_name, before, after, error) => {
+    const path = 'apps/workers/src/queueHandlers/whatsNewHighlights.ts';
+    const source = readFileSync(new URL(path, repositoryRoot), 'utf8');
+    const entries = parseProviderCatalog(
+      readFileSync(new URL('scripts/unmetered-provider-call-allowlist.txt', repositoryRoot), 'utf8')
+    ).filter(entry => entry.id.startsWith(`${path}#`));
+    expect(entries).toHaveLength(2);
+    expect(validateProviderCatalog(scanProviderSources({ [path]: source }), entries, [])).toEqual([]);
+    expect(
+      validateProviderCatalog(scanProviderSources({ [path]: source.replace(before, after) }), entries, [])
+    ).toEqual(expect.arrayContaining([expect.stringContaining(error)]));
+  });
+
+  it('requires the owned activity insights meter around every native SDK branch', () => {
+    const path = 'b4m-core/services/src/countersService/activityInsightsCompletion.ts';
+    const source = readFileSync(new URL(path, repositoryRoot), 'utf8');
+    const entries = parseProviderCatalog(
+      readFileSync(new URL('scripts/unmetered-provider-call-allowlist.txt', repositoryRoot), 'utf8')
+    ).filter(entry => entry.id.startsWith(`${path}#`));
+    expect(entries).toHaveLength(8);
+    expect(validateProviderCatalog(scanProviderSources({ [path]: source }), entries, entries)).toEqual([]);
+    expect(
+      validateProviderCatalog(
+        scanProviderSources({ [path]: source.replace('new ActivityInsightsMeter', 'undefined') }),
+        entries,
+        entries
+      )
+    ).toEqual(expect.arrayContaining([expect.stringContaining('Missing boundary call')]));
+  });
+
+  it('requires the image resolver platform meter instead of trusting a factory witness', () => {
+    const path = 'apps/client/server/utils/resolveImagePrompt.ts';
+    const source = readFileSync(new URL(path, repositoryRoot), 'utf8');
+    const entries = parseProviderCatalog(
+      readFileSync(new URL('scripts/unmetered-provider-call-allowlist.txt', repositoryRoot), 'utf8')
+    ).filter(entry => entry.id.startsWith(`${path}#`));
+    expect(entries).toHaveLength(3);
+    expect(validateProviderCatalog(scanProviderSources({ [path]: source }), entries, [])).toEqual([]);
+    expect(
+      validateProviderCatalog(
+        scanProviderSources({ [path]: source.replace('new PlatformCompletionMeter', 'undefined') }),
+        entries,
+        []
+      )
+    ).toEqual(expect.arrayContaining([expect.stringContaining('Missing boundary call')]));
+  });
+
+  it('rejects bypassing the image platform meter even if its constructor remains', () => {
+    const path = 'apps/client/server/utils/resolveImagePrompt.ts';
+    const source = readFileSync(new URL(path, repositoryRoot), 'utf8');
+    const entries = parseProviderCatalog(
+      readFileSync(new URL('scripts/unmetered-provider-call-allowlist.txt', repositoryRoot), 'utf8')
+    ).filter(entry => entry.id.startsWith(`${path}#`));
+    expect(
+      validateProviderCatalog(
+        scanProviderSources({ [path]: source.replace('await meter.complete(', 'await llmBackend.complete(') }),
+        entries,
+        []
+      )
+    ).toEqual(expect.arrayContaining([expect.stringContaining('Unclassified provider site')]));
+  });
+
+  it('does not authorize a different owner through the image error-usage wrapper', () => {
+    const path = 'apps/client/server/utils/resolveImagePrompt.ts';
+    const source = readFileSync(new URL(path, repositoryRoot), 'utf8');
+    const entries = parseProviderCatalog(
+      readFileSync(new URL('scripts/unmetered-provider-call-allowlist.txt', repositoryRoot), 'utf8')
+    ).filter(entry => entry.id.startsWith(`${path}#`));
+    const changed = entries.map(entry => ({
+      ...entry,
+      id: entry.id.replace('completeWithErrorUsage', 'otherCompletion'),
+    }));
+    expect(
+      validateProviderCatalog(
+        scanProviderSources({ [path]: source.replaceAll('completeWithErrorUsage', 'otherCompletion') }),
+        changed,
+        []
+      )
+    ).toEqual(expect.arrayContaining([expect.stringContaining('Meter is outside call owner')]));
+  });
+
+  it('recognizes the shared settlement and owned SRE wrapper without retaining their debt', () => {
+    const entries = platformEntries();
+    const scan = scanProviderSources(platformSources());
     expect(scan.sites.map(site => site.kind).sort()).toEqual(['completion', 'factory']);
     expect(entries).toHaveLength(2);
-    expect(entries.every(entry => entry.classification === 'metered')).toBe(true);
+    expect(entries.filter(entry => entry.classification === 'metered')).toHaveLength(2);
+    expect(entries.filter(entry => entry.classification === 'forwarded')).toHaveLength(0);
+    expect(entries.some(entry => entry.classification === 'debt')).toBe(false);
     expect(validateProviderCatalog(scan, entries, [])).toEqual([]);
   });
 
   it.each([
     {
-      name: 'removing the constructor',
+      name: 'removing the SRE constructor',
       file: SRE_INDEX,
       before: 'new SreCompletionMeter(this.accounting)',
       after: 'undefined',
       error: 'Missing boundary call',
     },
     {
-      name: 'calling the constructor as an ordinary function',
+      name: 'calling the SRE constructor as an ordinary function',
       file: SRE_INDEX,
       before: 'new SreCompletionMeter',
       after: 'SreCompletionMeter',
       error: 'Missing boundary call',
     },
     {
-      name: 'bypassing the wrapper',
+      name: 'bypassing the SRE wrapper',
       file: SRE_INDEX,
       before: 'await meter.complete(',
       after: 'await llm.complete(',
@@ -63,27 +175,27 @@ describe('reviewed SRE provider boundaries', () => {
     },
     {
       name: 'disconnecting settlement',
-      file: SRE_METER,
+      file: PLATFORM_METER,
       before: 'context.accounting.settle',
       after: 'context.other.settle',
       error: 'Missing boundary call',
     },
   ])('rejects $name', ({ file, before, after, error }) => {
-    const sources = sreSources();
+    const sources = platformSources();
     expect(sources[file]).toContain(before);
     sources[file] = sources[file].replaceAll(before, after);
-    expect(validateProviderCatalog(scanProviderSources(sources), sreEntries(), [])).toEqual(
+    expect(validateProviderCatalog(scanProviderSources(sources), platformEntries(), [])).toEqual(
       expect.arrayContaining([expect.stringContaining(error)])
     );
   });
 
   it.each([
     { file: SRE_INDEX, before: 'SreAgentService', after: 'OtherService' },
-    { file: SRE_METER, before: 'SreCompletionMeter', after: 'OtherMeter' },
+    { file: PLATFORM_METER, before: 'PlatformCompletionMeter', after: 'OtherMeter' },
   ])('does not authorize another owner through the $before witness', ({ file, before, after }) => {
-    const sources = sreSources();
+    const sources = platformSources();
     sources[file] = sources[file].replaceAll(before, after);
-    const entries = sreEntries().map(entry => ({
+    const entries = platformEntries().map(entry => ({
       ...entry,
       id: entry.id.replaceAll(`${before}/`, `${after}/`),
       witness: entry.witness?.replaceAll(`${before}/`, `${after}/`),
@@ -93,10 +205,10 @@ describe('reviewed SRE provider boundaries', () => {
     );
   });
 
-  it('does not treat another context settlement method as the SRE accounting boundary', () => {
-    const sources = sreSources();
-    sources[SRE_METER] = sources[SRE_METER].replaceAll('context.accounting.settle', 'context.other.settle');
-    const entries = sreEntries().map(entry => ({
+  it('does not treat another context settlement method as the platform accounting boundary', () => {
+    const sources = platformSources();
+    sources[PLATFORM_METER] = sources[PLATFORM_METER].replaceAll('context.accounting.settle', 'context.other.settle');
+    const entries = platformEntries().map(entry => ({
       ...entry,
       witness: entry.witness?.replace('this.context.accounting.settle', 'this.context.other.settle'),
     }));
@@ -342,5 +454,19 @@ describe('static SDK receiver regressions', () => {
       expect.stringContaining('Forwarded paid-site inventory grew'),
     ]);
     expect(validateProviderCatalog(result, entries, entries)).toEqual([]);
+  });
+});
+
+describe('telemetry platform boundary', () => {
+  const file = 'packages/server-utils/src/utils/telemetryAnalysis.ts';
+  const sources = () => ({ [file]: readFileSync(new URL(file, repositoryRoot), 'utf8') });
+  const entries = () =>
+    parseProviderCatalog(
+      readFileSync(new URL('scripts/unmetered-provider-call-allowlist.txt', repositoryRoot), 'utf8')
+    ).filter(entry => entry.id.startsWith(`${file}#`));
+  it('recognizes only the owned telemetry meter construction', () => {
+    expect(validateProviderCatalog(scanProviderSources(sources()), entries(), [])).toEqual([]);
+    const removed = { [file]: sources()[file].replace('new PlatformCompletionMeter', 'new OtherMeter') };
+    expect(validateProviderCatalog(scanProviderSources(removed), entries(), [])).not.toEqual([]);
   });
 });

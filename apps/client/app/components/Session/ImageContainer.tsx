@@ -30,6 +30,7 @@ import ImageMaskerFlux from './ImageMaskerFlux';
 import { ImageModerationPlaceholder } from './ImageModerationPlaceholder';
 import { EditMaskRejectedError, uploadEditMask } from './uploadEditMask';
 import { SendMessageOptions } from '@client/app/utils/llm';
+import { useSessionExportActionsDisabled } from './SessionExportActionsContext';
 import { useSessionReadOnly } from './SessionReadOnlyContext';
 import { useStudioFeature } from '@client/app/components/Studio/useStudioFeature';
 import { useOpenStudioImageEdit } from '@client/app/components/ImageStudio/useOpenStudioImageEdit';
@@ -56,6 +57,8 @@ type ImageContainerProps = {
   images: string[];
   /** Author-supplied description of `src`; falls back to the generated label when blank. */
   alt?: string;
+  /** Per-image descriptions aligned with `images`, so the lightbox can label images other than `src`. */
+  imageAlts?: string[];
   onSendMessage: (message: Partial<IChatHistoryItemDocument>, options: SendMessageOptions) => Promise<void>;
   onNavigate?: (newIndex: number) => void;
   /**
@@ -103,6 +106,7 @@ const ImageContainer: FC<ImageContainerProps> = ({
   totalImages,
   images,
   alt,
+  imageAlts,
   onNavigate,
   onSendMessage,
   variant = 'thumbnail',
@@ -120,6 +124,7 @@ const ImageContainer: FC<ImageContainerProps> = ({
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   // Read-only hides Edit: the masker uploads a mask file before the (no-op) send.
   const readOnly = useSessionReadOnly();
+  const exportActionsDisabled = useSessionExportActionsDisabled();
 
   useEffect(() => {
     setCurrentIndex(index);
@@ -364,19 +369,21 @@ const ImageContainer: FC<ImageContainerProps> = ({
   // Prepare image action buttons
   const imageActions = (
     <>
-      <Tooltip title="Save Image">
-        <IconButton
-          onClick={handleSaveImage}
-          disabled={saving}
-          size="sm"
-          variant="outlined"
-          color="neutral"
-          sx={{ borderRadius: '50%' }}
-          data-testid="image-save-btn"
-        >
-          {saving ? <CircularProgress size="sm" /> : <SaveIcon sx={{ fontSize: 18 }} />}
-        </IconButton>
-      </Tooltip>
+      {!exportActionsDisabled && (
+        <Tooltip title="Save Image">
+          <IconButton
+            onClick={handleSaveImage}
+            disabled={saving}
+            size="sm"
+            variant="outlined"
+            color="neutral"
+            sx={{ borderRadius: '50%' }}
+            data-testid="image-save-btn"
+          >
+            {saving ? <CircularProgress size="sm" /> : <SaveIcon sx={{ fontSize: 18 }} />}
+          </IconButton>
+        </Tooltip>
+      )}
       <Tooltip title="Copy Image">
         <IconButton
           onClick={handleCopyImage}
@@ -626,7 +633,11 @@ const ImageContainer: FC<ImageContainerProps> = ({
             <img
               src={images[currentIndex]}
               height={'700em'}
-              alt={(currentIndex === index && alt?.trim()) || `Generated image ${currentIndex + 1} of ${totalImages}`}
+              alt={
+                imageAlts?.[currentIndex]?.trim() ||
+                (currentIndex === index && alt?.trim()) ||
+                `Generated image ${currentIndex + 1} of ${totalImages}`
+              }
               onError={handleImageError}
               sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
               style={{ objectFit: 'scale-down' }}

@@ -5,6 +5,9 @@ import { ensurePrivateDirectory } from '../auth/privateDirectory';
 import type { HostEnvironment, HostEventSink } from '../ports';
 import type { HostServer } from '../server';
 import type { HostRuntime } from '../HostRuntime';
+import { join } from 'node:path';
+import { LocalHistory } from '../../main/chat/LocalHistory';
+import { sessionScopeKeyForChat } from '../../main/chat/sessionScope';
 import { composeHost } from '../composeHost';
 import { loadHostId } from '../hostIdentity';
 import type { HostLogger } from './logging';
@@ -19,7 +22,15 @@ export const HEADLESS_HOST_CAPABILITIES = [
   'attachments',
   'sessionSettings',
   'turnRevision',
+  'sessionActions',
   'clientRequests',
+  'localUsage',
+  'turnCursor',
+  'skills',
+  'folderCreate',
+  'history',
+  'backgroundControl',
+  'loops',
 ] as const satisfies readonly HostCapability[];
 
 export type HeadlessHostOptions = {
@@ -49,15 +60,15 @@ const noWindowSink: HostEventSink = {
   sessionStatus: () => undefined,
   queueChanged: () => undefined,
   taskDecisions: () => undefined,
-  loopChanged: () => undefined,
 };
 
 /**
  * Builds the host runtime with no Electron and serves it over the host protocol. Composed:
  * chat, stop, approvals and questions (the permission stack), the queue, background processes,
- * attachments (stored as sent, without image shrinking), the hosted model catalog and skills.
- * Left out: browser, screen, simulator, 3D model, media and video, MCP, local model servers,
- * pull request monitoring and Studio.
+ * attachments (stored as sent, without image shrinking), the hosted model catalog, skills and
+ * the local search history (sessions only: no browser pages are captured here).
+ * Left out: browser, simulator, 3D model, media and video, MCP, local model servers,
+ * pull request monitoring and Studio. Screen capture is reached through a connected app window.
  */
 export async function composeHeadlessHost(options: HeadlessHostOptions): Promise<HeadlessHost> {
   const { dataDirectory, homeDirectory, version, logger } = options;
@@ -92,7 +103,18 @@ export async function composeHeadlessHost(options: HeadlessHostOptions): Promise
       homeDirectory,
       capabilities: HEADLESS_HOST_CAPABILITIES,
       account: () => auth.status().account,
-      startSignIn: () => auth.startSignIn(),
+      // Only the wire fields: `credentialsReset` stays in-process until the protocol carries it.
+      startSignIn: async () => {
+        const { verificationUrl, userCode, expiresAt } = await auth.startSignIn();
+        return { verificationUrl, userCode, expiresAt };
+      },
+      // A failed switch leaves the host on its old server, which the client shows as a mismatch.
+      useEnvironment: apiUrl =>
+        auth.useEnvironment(apiUrl).catch((error: unknown) => {
+          logger.warn(
+            `AUTH: could not switch the host to ${apiUrl}: ${error instanceof Error ? error.message : String(error)}`
+          );
+        }),
       onAuthStateChanged: listener => {
         authListeners.add(listener);
         return () => authListeners.delete(listener);
@@ -101,6 +123,14 @@ export async function composeHeadlessHost(options: HeadlessHostOptions): Promise
     // No local model servers on this host: the hosted list is the whole catalog.
     models: { local: { models: async () => [] } },
     events: noWindowSink,
+    optional: {
+      history: changed =>
+        new LocalHistory(
+          join(dataDirectory, 'local-history.sqlite'),
+          () => sessionScopeKeyForChat(auth.getState()),
+          changed
+        ),
+    },
   });
 
   return {

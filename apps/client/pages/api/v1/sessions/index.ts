@@ -1,22 +1,22 @@
-import { sessionService, dataLakeService } from '@bike4mind/services';
+import { createSession } from '@bike4mind/services/sessionService/create';
+import { resolveLakeSessionDefaults } from '@bike4mind/services/sessionService/resolveLakeSessionDefaults';
+import { assertLakeAccess } from '@bike4mind/services/dataLakeService/assertLakeAccess';
+import { resolveCanManageLake } from '@bike4mind/services/dataLakeService/authorizeLakeManage';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { dispatchByMethod } from '@server/middlewares/dispatchByMethod';
 import { decodeCursor, decodeTimeIdCursor, encodeCursor, encodeTimeIdCursor } from '@server/utils/cursorPagination';
 import { UnprocessableEntityError } from '@bike4mind/server-utils/utils/errors';
-import {
-  adminSettingsRepository,
-  agentRepository,
-  dataLakeAccessGrantRepository,
-  dataLakeRepository,
-  fabFileRepository,
-  fallbackLakeSettingsRepository,
-  organizationRepository,
-  projectRepository,
-  sessionRepository,
-  userRepository,
-  User,
-  activityRepository,
-} from '@bike4mind/database';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
+import { agentRepository } from '@bike4mind/database/models/ai/AgentModel';
+import { dataLakeAccessGrantRepository } from '@bike4mind/database/models/ai/DataLakeAccessGrantModel';
+import { dataLakeRepository } from '@bike4mind/database/models/ai/DataLakeModel';
+import { fabFileRepository } from '@bike4mind/database/models/content/FabFileModel';
+import { fallbackLakeSettingsRepository } from '@bike4mind/database/models/infra/ops/FallbackLakeSettingModel';
+import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
+import { projectRepository } from '@bike4mind/database/models/content/ProjectModel';
+import { sessionRepository } from '@bike4mind/database/models/auth/SessionModel';
+import { userRepository, User } from '@bike4mind/database/models/auth/UserModel';
+import { activityRepository } from '@bike4mind/database/models/content/ActivityModel';
 import { logEvent } from '@bike4mind/server-utils/utils/analyticsLog';
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 import { resolveSessionOrigin } from '@server/managers/sessionOrigin';
@@ -32,9 +32,12 @@ import {
   NotFoundError,
   canUseSurface,
   getWorkspaceSurface,
+  ADMIN_ASSISTANT_SURFACE,
+  isAdminAssistantGateOpen,
+  isTemporarySession,
 } from '@bike4mind/common';
 import { surfaceAccessForRequest } from '@server/entitlements/surfaceAccess';
-import { projectService } from '@bike4mind/services';
+import * as projectService from '@bike4mind/services/projectService';
 import { toAccessContext } from '@bike4mind/server-utils/dataLakes/toAccessContext';
 import { ActivityType } from '@bike4mind/server-utils/config/activityType';
 import { holdsApiKeyScope } from '@bike4mind/server-utils/middlewares/apiKeyScopeGate';
@@ -54,6 +57,8 @@ const BARE_SESSION_FIELDS: ReadonlySet<string> = new Set([
   'lastUsedModel',
   'temperature',
   'autoNamePlaceholder',
+  // Only narrows where the session can travel, so it attaches it to nothing shared.
+  'retentionMode',
 ]);
 
 /** See the cap check in the handler - bounds a sequential, two-reads-per-id authorization loop. */
@@ -95,6 +100,12 @@ export const createSessionRouter = nextRouteForContract(createSessionContract).p
     body.surface &&
     getWorkspaceSurface(body.surface) &&
     !canUseSurface(await surfaceAccessForRequest(req)(), body.surface)
+  ) {
+    throw new ForbiddenError('You do not have access to that workspace');
+  }
+  if (
+    body.surface === ADMIN_ASSISTANT_SURFACE &&
+    !isAdminAssistantGateOpen({ surface: body.surface, userId }, req.user)
   ) {
     throw new ForbiddenError('You do not have access to that workspace');
   }
@@ -157,7 +168,7 @@ export const createSessionRouter = nextRouteForContract(createSessionContract).p
       if (!lake || lake.status !== 'active') {
         throw new NotFoundError(`Data lake ${lakeId} not found`);
       }
-      const canManage = await dataLakeService.resolveCanManageLake(lake, manageActor, {
+      const canManage = await resolveCanManageLake(lake, manageActor, {
         db: { dataLakeAccessGrants: dataLakeAccessGrantRepository },
       });
       if (!canManage) {
@@ -177,7 +188,7 @@ export const createSessionRouter = nextRouteForContract(createSessionContract).p
   let createParams = body as CreateSessionRequestBody;
   if (body.dataLakeId) {
     const ctx = await toAccessContext(req);
-    const lake = await dataLakeService.assertLakeAccess(String(body.dataLakeId), ctx, {
+    const lake = await assertLakeAccess(String(body.dataLakeId), ctx, {
       db: {
         dataLakes: dataLakeRepository,
         dataLakeAccessGrants: dataLakeAccessGrantRepository,
@@ -188,11 +199,11 @@ export const createSessionRouter = nextRouteForContract(createSessionContract).p
       },
       logger: req.logger,
     });
-    const lakeDefaults = sessionService.resolveLakeSessionDefaults(lake);
+    const lakeDefaults = resolveLakeSessionDefaults(lake);
     createParams = { ...lakeDefaults, ...body } as CreateSessionRequestBody;
   }
 
-  const newSession = await sessionService.createSession(
+  const newSession = await createSession(
     req.user,
     createParams,
     {
@@ -244,7 +255,8 @@ export const createSessionRouter = nextRouteForContract(createSessionContract).p
         type: SessionEvents.CREATE_SESSION,
         metadata: {
           sessionId: newSession.id,
-          sessionName: newSession.name,
+          // A temporary chat's name is its first prompt; the analytics log outlives the chat's deletion.
+          sessionName: isTemporarySession(newSession) ? '' : newSession.name,
           knowledgeIds: newSession.knowledgeIds ?? [],
           agentIds: newSession.agentIds ?? [],
         },
@@ -253,10 +265,12 @@ export const createSessionRouter = nextRouteForContract(createSessionContract).p
     )
   );
 
-  if (projectId) {
+  // createSession never attaches a temporary session to the requested project.
+  const createdProjectId = isTemporarySession(newSession) ? undefined : projectId;
+  if (createdProjectId) {
     const project = await projectService.get(
       userId,
-      { id: projectId },
+      { id: createdProjectId },
       {
         db: {
           projects: projectRepository,
@@ -271,7 +285,7 @@ export const createSessionRouter = nextRouteForContract(createSessionContract).p
           userId,
           type: ProjectEvents.ADD_SESSION,
           metadata: {
-            projectId,
+            projectId: createdProjectId,
             projectName: project.name,
             contentId: newSession.id,
             contentType: 'session',
@@ -284,7 +298,7 @@ export const createSessionRouter = nextRouteForContract(createSessionContract).p
     asyncPromises.push(
       activityRepository.createActivity(
         ActivityType.NOTEBOOK_ADDED_TO_PROJECT,
-        { type: 'Project', id: projectId },
+        { type: 'Project', id: createdProjectId },
         { type: 'User', id: userId }
       )
     );

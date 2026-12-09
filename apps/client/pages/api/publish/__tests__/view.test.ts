@@ -42,24 +42,34 @@ vi.mock('@server/middlewares/optionalJwtAuth', () => ({
   optionalJwtAuth: () => (_r: unknown, _s: unknown, n: () => void) => n(),
 }));
 
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
   User: {
     exists: (...a: unknown[]) => mocks.userExists(...a),
     find: (...a: unknown[]) => ({ lean: () => mocks.userFind(...a) }),
   },
-  PublishedArtifact: {
-    findOne: (...a: unknown[]) => {
-      mocks.findOne(...a);
-      return { select: () => ({ lean: () => Promise.resolve(mocks.lean()) }) };
-    },
-    updateOne: (...a: unknown[]) => mocks.updateOne(...a),
-  },
-  shareTokenFilter: (token: string) => ({ __shareFilterFor: token }),
 }));
+const { databaseMock } = vi.hoisted(() => ({
+  databaseMock: () => ({
+    PublishedArtifact: {
+      findOne: (...a: unknown[]) => {
+        mocks.findOne(...a);
+        return { select: () => ({ lean: () => Promise.resolve(mocks.lean()) }) };
+      },
+      updateOne: (...a: unknown[]) => mocks.updateOne(...a),
+    },
+    shareTokenFilter: (token: string) => ({ __shareFilterFor: token }),
+  }),
+}));
+vi.mock('@bike4mind/database', databaseMock);
+vi.mock('@bike4mind/database/models/content/PublishedArtifactModel', databaseMock);
 vi.mock('@server/services/publish', () => ({
-  checkVisibility: (...a: unknown[]) => mocks.checkVisibility(...a),
-  checkShareGrant: (...a: unknown[]) => mocks.checkShareGrant(...a),
   toPublishUser: (u?: { id?: string }) => (u?.id ? { id: u.id } : undefined),
+}));
+vi.mock('@server/services/publish/checkVisibility', () => ({
+  checkVisibility: (...a: unknown[]) => mocks.checkVisibility(...a),
+}));
+vi.mock('@server/services/publish/checkShareGrant', () => ({
+  checkShareGrant: (...a: unknown[]) => mocks.checkShareGrant(...a),
 }));
 vi.mock('@server/services/publish/parsePublishPath', () => ({
   segmentsFromViewerPathname: (p: string) => (p === '/bad' ? null : ['u', 'scope', 'slug']),
@@ -172,6 +182,7 @@ describe('POST /api/publish/view - whose view counts', () => {
       const { res, promise } = run({ path: '/p/u/scope/slug' }, { id: VIEWER });
       await promise;
       expect(res._getStatusCode()).toBe(204);
+      expect(mocks.userFind).toHaveBeenCalledTimes(1);
       expect(mocks.updateOne).not.toHaveBeenCalled();
     });
   });

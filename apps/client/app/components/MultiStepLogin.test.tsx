@@ -34,6 +34,7 @@ const mocks = vi.hoisted(() => ({
   trackSignupConversion: vi.fn(),
   applyRedirect: vi.fn(),
   navigate: vi.fn(),
+  routerState: { pathname: '/login' },
   // Mutable so the "already logged in" tests can vary the session state. Not reset by
   // vi.clearAllMocks() (it only touches mock fns) - each describe's beforeEach resets these.
   userState: { currentUser: null as unknown },
@@ -62,10 +63,27 @@ vi.mock('@client/app/hooks/data/auth', async () => {
       };
     },
     useSendOTC: () => ({ mutateAsync: mocks.sendOTC, isPending: false }),
-    useVerifyOTC: () => ({ mutateAsync: mocks.verifyOTC, isPending: false }),
+    // Mirrors the real mutation: isPending is true while the call is in flight, so the code input is disabled then.
+    useVerifyOTC: () => {
+      const [isPending, setIsPending] = useState(false);
+      const mutateAsync = async (...args: unknown[]) => {
+        setIsPending(true);
+        try {
+          return await mocks.verifyOTC(...args);
+        } finally {
+          setIsPending(false);
+        }
+      };
+      return { mutateAsync, isPending };
+    },
     useStartOAuthSignIn: () => mocks.startOAuthSignIn,
   };
 });
+vi.mock('./AccountSuspendedNotice', () => ({
+  AccountSuspendedNotice: ({ category }: { category: string }) => (
+    <div data-testid="account-suspended-notice">{category}</div>
+  ),
+}));
 vi.mock('@client/app/contexts/UserContext', () => ({
   useUser: () => ({ setCurrentUser: mocks.setCurrentUser, currentUser: mocks.userState.currentUser }),
 }));
@@ -97,7 +115,7 @@ vi.mock('@client/app/hooks/data/passkeys', () => ({
 }));
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => mocks.navigate,
-  useRouter: () => ({ history: {} }),
+  useRouter: () => ({ history: { location: { pathname: mocks.routerState.pathname } } }),
 }));
 // finishLogin calls applyRedirect(router.history, ...); stub it so the empty history is inert.
 vi.mock('@client/app/utils/authRedirect', async importOriginal => ({
@@ -570,6 +588,150 @@ describe('MultiStepLogin \u2014 inline registration (new-user branch)', () => {
 
 // /login passes `allowOpenRegistration ?? false` before the public config loads, so on an open
 // instance the invite/waitlist line flashed before "Register now" on a cold load.
+describe('MultiStepLogin - code input focus after a failed verify', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    vi.clearAllMocks();
+    mocks.userState.currentUser = null;
+    mocks.accessTokenState.accessToken = null;
+    mocks.sendOTC.mockResolvedValue({ pendingToken: 'ptok-1' });
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ requiresRedirect: false }),
+    }) as unknown as typeof fetch;
+  });
+
+  // A failing assertion must not leave queued rejections for the tests that follow.
+  afterEach(() => {
+    mocks.verifyOTC.mockReset();
+  });
+
+  const WRONG_CODE = '12345678';
+
+  const reachCodeStep = async (user: User) => {
+    await enterText(user, textboxIn('login-email-input'), 'person@test.com');
+    await user.click(screen.getByTestId('login-continue-btn'));
+    const input = within(await screen.findByTestId('login-otc-input')).getByRole('textbox') as HTMLInputElement;
+    await enterText(user, input, WRONG_CODE);
+    return input;
+  };
+
+  const expectCodeSelectedAndFocused = async (input: HTMLInputElement) => {
+    await waitFor(() => expect(input).toHaveFocus());
+    expect(input).toBeEnabled();
+    expect(input.selectionStart).toBe(0);
+    expect(input.selectionEnd).toBe(WRONG_CODE.length);
+  };
+
+  it('puts focus back on the code and selects it after a wrong code submitted with the button', async () => {
+    const user = userEvent.setup();
+    mocks.verifyOTC.mockRejectedValueOnce({ message: 'Invalid code. 2 attempts remaining.', pendingToken: 'ptok-2' });
+    renderLogin();
+    const input = await reachCodeStep(user);
+
+    await user.click(screen.getByTestId('login-verify-btn'));
+
+    await waitFor(() => expect(mocks.toast.error).toHaveBeenCalledWith('Invalid code. 2 attempts remaining.'));
+    await expectCodeSelectedAndFocused(input);
+    expect(screen.getByTestId('login-otc-input')).toBeInTheDocument();
+  });
+
+  it('puts focus back on the code and selects it after a wrong code submitted with Enter', async () => {
+    const user = userEvent.setup();
+    mocks.verifyOTC.mockRejectedValueOnce({ message: 'Invalid code. 1 attempt remaining.', pendingToken: 'ptok-2' });
+    renderLogin();
+    const input = await reachCodeStep(user);
+
+    await user.keyboard('{Enter}');
+
+    await waitFor(() => expect(mocks.toast.error).toHaveBeenCalledWith('Invalid code. 1 attempt remaining.'));
+    await expectCodeSelectedAndFocused(input);
+  });
+
+  it('waits for the code input to be enabled again before refocusing it', async () => {
+    const user = userEvent.setup();
+    let rejectVerify: (reason: unknown) => void = () => {};
+    mocks.verifyOTC.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectVerify = reject;
+        })
+    );
+    renderLogin();
+    const input = await reachCodeStep(user);
+
+    await user.click(screen.getByTestId('login-verify-btn'));
+    await waitFor(() => expect(input).toBeDisabled());
+    expect(input).not.toHaveFocus();
+
+    await act(async () => {
+      rejectVerify({ message: 'Invalid code. 2 attempts remaining.' });
+    });
+
+    await expectCodeSelectedAndFocused(input);
+  });
+
+  it('refocuses the code again on every wrong attempt', async () => {
+    const user = userEvent.setup();
+    mocks.verifyOTC
+      .mockRejectedValueOnce({ message: 'Invalid code. 2 attempts remaining.', pendingToken: 'ptok-2' })
+      .mockRejectedValueOnce({ message: 'Invalid code. 1 attempt remaining.', pendingToken: 'ptok-3' });
+    renderLogin();
+    const input = await reachCodeStep(user);
+
+    await user.click(screen.getByTestId('login-verify-btn'));
+    await expectCodeSelectedAndFocused(input);
+    await user.keyboard('87654321');
+    await user.click(screen.getByTestId('login-verify-btn'));
+
+    await waitFor(() => expect(mocks.verifyOTC).toHaveBeenCalledTimes(2));
+    await expectCodeSelectedAndFocused(input);
+  });
+
+  it('keeps the code focused when the sign-in is refused for a suspension', async () => {
+    const user = userEvent.setup();
+    mocks.verifyOTC.mockRejectedValueOnce({ message: 'Account suspended', suspensionCategory: 'abuse' });
+    renderLogin();
+    const input = await reachCodeStep(user);
+
+    await user.click(screen.getByTestId('login-verify-btn'));
+
+    expect(await screen.findByTestId('account-suspended-notice')).toBeInTheDocument();
+    await expectCodeSelectedAndFocused(input);
+  });
+
+  it('does not move focus to the code after a successful verify', async () => {
+    const user = userEvent.setup();
+    mocks.verifyOTC.mockResolvedValueOnce({
+      id: 'u1',
+      email: 'person@test.com',
+      accessToken: 'atk',
+      refreshToken: 'rtk',
+    });
+    renderLogin();
+    const input = await reachCodeStep(user);
+
+    await user.click(screen.getByTestId('login-verify-btn'));
+
+    await waitFor(() => expect(mocks.setCurrentUser).toHaveBeenCalled());
+    await waitFor(() => expect(input).toBeEnabled());
+    expect(input).not.toHaveFocus();
+    expect(mocks.toast.error).not.toHaveBeenCalled();
+  });
+
+  it('moves on to the username step without touching the unmounted code input', async () => {
+    const user = userEvent.setup();
+    mocks.verifyOTC.mockResolvedValueOnce({ registrationRequired: true, email: 'person@test.com', pendingToken: 'p2' });
+    renderLogin();
+    await reachCodeStep(user);
+
+    await user.click(screen.getByTestId('login-verify-btn'));
+
+    expect(await screen.findByTestId('login-register-username-input')).toBeInTheDocument();
+    expect(screen.queryByTestId('login-otc-input')).not.toBeInTheDocument();
+  });
+});
+
 describe('MultiStepLogin - sign-up line while the public config loads', () => {
   const loadedConfig = { allowTrustedDevices: true };
   // A pending query has no data yet; a settled one has the config (or none, on a failed request).
@@ -735,6 +897,7 @@ describe('MultiStepLogin \u2014 already-logged-in redirect guard', () => {
     vi.clearAllMocks();
     mocks.userState.currentUser = null;
     mocks.accessTokenState.accessToken = null;
+    mocks.routerState.pathname = '/login';
   });
 
   it('renders the login form and does NOT redirect when currentUser is a stale stub with no access token', () => {
@@ -757,7 +920,17 @@ describe('MultiStepLogin \u2014 already-logged-in redirect guard', () => {
 
     // isLoggedIn short-circuits the render to null and the effect bounces to the app shell.
     expect(screen.queryByTestId('login-email-input')).not.toBeInTheDocument();
-    expect(mocks.applyRedirect).toHaveBeenCalledWith(expect.anything(), null, '/new', true);
+    expect(mocks.applyRedirect).toHaveBeenCalledWith(expect.anything(), undefined, '/new', true);
+  });
+
+  it('redirects from /Login too, since route matching is case-insensitive', () => {
+    mocks.routerState.pathname = '/Login';
+    mocks.userState.currentUser = { id: 'real-user' };
+    mocks.accessTokenState.accessToken = 'live-token';
+
+    renderLogin();
+
+    expect(mocks.applyRedirect).toHaveBeenCalledWith(expect.anything(), undefined, '/new', true);
   });
 });
 
@@ -941,6 +1114,30 @@ describe('MultiStepLogin - email step guidance and code-request errors', () => {
     }
   });
 
+  it('renders Back to email and Resend code as keyboard-operable buttons on the code step', async () => {
+    const user = userEvent.setup();
+    mocks.sendOTC.mockResolvedValueOnce({ pendingToken: 'ptok-1' });
+    renderLogin();
+
+    await enterText(user, textboxIn('login-email-input'), 'someone@test.com');
+    await user.click(screen.getByTestId('login-continue-btn'));
+
+    const back = await screen.findByTestId('login-back-btn');
+    const resend = screen.getByTestId('login-resend-btn');
+    expect(back.tagName).toBe('BUTTON');
+    expect(back).toHaveAttribute('type', 'button');
+    expect(resend.tagName).toBe('BUTTON');
+    expect(resend).toHaveAttribute('type', 'button');
+    expect(resend).toHaveAttribute('aria-disabled', 'true');
+
+    await user.click(resend);
+    expect(mocks.sendOTC).toHaveBeenCalledTimes(1);
+
+    back.focus();
+    await user.keyboard('{Enter}');
+    expect(await screen.findByTestId('login-email-input')).toBeInTheDocument();
+  });
+
   it('ignores a second Resend click while a resend is still in flight', async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -993,6 +1190,31 @@ describe('MultiStepLogin - second-factor handoff', () => {
     await enterText(user, otcInput, '12345678');
     await user.click(screen.getByTestId('login-verify-btn'));
   };
+
+  describe('first landing', () => {
+    afterEach(() => window.history.replaceState({}, '', '/'));
+
+    it('lands on the one-time first landing when the URL carries no redirectTo', async () => {
+      mocks.verifyOTC.mockResolvedValueOnce({ id: 'u1', accessToken: 'atk', firstLandingPath: '/some/route' });
+      renderLogin();
+
+      await submitCode(userEvent.setup());
+
+      await waitFor(() => expect(mocks.applyRedirect).toHaveBeenCalled());
+      expect(mocks.applyRedirect).toHaveBeenCalledWith(expect.anything(), '/some/route');
+    });
+
+    it('keeps an explicit redirectTo ahead of the first landing', async () => {
+      window.history.replaceState({}, '', '/login?redirectTo=%2Fprojects%2Fp1');
+      mocks.verifyOTC.mockResolvedValueOnce({ id: 'u1', accessToken: 'atk', firstLandingPath: '/some/route' });
+      renderLogin();
+
+      await submitCode(userEvent.setup());
+
+      await waitFor(() => expect(mocks.applyRedirect).toHaveBeenCalled());
+      expect(mocks.applyRedirect).toHaveBeenCalledWith(expect.anything(), '/projects/p1');
+    });
+  });
 
   it('begins a verify challenge when the code step answers mfaRequired', async () => {
     mocks.verifyOTC.mockResolvedValueOnce({
@@ -1053,6 +1275,24 @@ describe('MultiStepLogin - second-factor handoff', () => {
     mocks.mfa.options!.onComplete({ accessToken: 'full', user: { id: 'u1' } });
 
     expect(mocks.setCurrentUser).toHaveBeenCalledWith({ id: 'u1' });
+  });
+
+  it('navigates to the first landing from the completed challenge', () => {
+    renderLogin();
+
+    mocks.mfa.options!.onComplete({ accessToken: 'full', user: { id: 'u1', firstLandingPath: '/some/route' } });
+
+    expect(mocks.applyRedirect).toHaveBeenCalledWith(expect.anything(), '/some/route');
+  });
+
+  it('lets an explicit redirectTo win over the first landing after the challenge', () => {
+    window.history.replaceState({}, '', '/login?redirectTo=%2Fprojects%2Fp1');
+    renderLogin();
+
+    mocks.mfa.options!.onComplete({ accessToken: 'full', user: { id: 'u1', firstLandingPath: '/some/route' } });
+
+    expect(mocks.applyRedirect).toHaveBeenCalledWith(expect.anything(), '/projects/p1');
+    window.history.replaceState({}, '', '/');
   });
 
   it.each([

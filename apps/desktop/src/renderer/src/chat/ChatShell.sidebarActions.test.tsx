@@ -97,11 +97,15 @@ let host: HTMLElement | null = null;
 let resolveRename: (value: ChatSessionSummary | null) => void = () => {};
 let createSession = vi.fn<(request?: unknown) => Promise<unknown>>();
 const deleteSession = vi.fn<(sessionId: string, removeWorktree: boolean) => Promise<void>>();
+const deleteSessionTree = vi.fn<(...args: unknown[]) => Promise<{ deleted: string[]; error?: string }>>();
+let nestedSessions: ChatSessionSummary[] = [];
 const inspectWorktreeRemoval = vi.fn<(sessionId: string) => Promise<SessionWorktreeRemoval | null>>();
 
 beforeEach(() => {
   deleteSession.mockReset();
   deleteSession.mockResolvedValue(undefined);
+  deleteSessionTree.mockReset();
+  nestedSessions = [];
   inspectWorktreeRemoval.mockReset();
   inspectWorktreeRemoval.mockResolvedValue(safe);
   createSession = vi.fn(() => Promise.resolve({ session: FRESH, sidebarSections: placed }));
@@ -123,7 +127,7 @@ beforeEach(() => {
       host: chatBackedHostBridge(),
       chat: quietBridge({
         defaultsForNewSession: async () => ({ model: 'test-model', approvalMode: 'auto', reasoningEffort: 'default' }),
-        listSessions: async () => (createSession.mock.calls.length ? [FRESH, OPEN] : [OPEN]),
+        listSessions: async () => (createSession.mock.calls.length ? [FRESH, OPEN] : [OPEN, ...nestedSessions]),
         getSession: async (id: string) =>
           ({ ...(id === FRESH.id ? FRESH : OPEN), messages: [] }) as unknown as ChatSession,
         getQueuedMessages: async () => [],
@@ -135,6 +139,7 @@ beforeEach(() => {
           new Promise<ChatSessionSummary | null>(resolve => (resolveRename = resolve)),
         inspectWorktreeRemoval,
         deleteSession,
+        deleteSessionTree,
       }),
       sidebar: quietBridge({ getSections: async () => work }),
     },
@@ -232,6 +237,18 @@ describe('renaming the open session from the sidebar', () => {
 // The dialog's own choices (default, unchecked, cancel, unsafe) are DeleteSessionDialog.test.tsx's;
 // here only the wiring through the real sessions owner.
 describe('deleting the open session from the sidebar', () => {
+  function holdDeletion() {
+    let resolve!: () => void;
+    let reject!: (error: Error) => void;
+    deleteSession.mockReturnValueOnce(
+      new Promise<void>((done, fail) => {
+        resolve = done;
+        reject = fail;
+      })
+    );
+    return { resolve, reject };
+  }
+
   async function openDeleteDialog() {
     await openSession();
     await act(async () => el('chat-session-menu-btn').click());
@@ -254,18 +271,84 @@ describe('deleting the open session from the sidebar', () => {
     expectSessionDeleted();
   });
 
-  it('preserves the row and open conversation on refusal, then retries without cleanup', async () => {
-    deleteSession.mockRejectedValueOnce(new Error('Worktree is locked'));
+  it('closes the modal while cleanup runs and preserves navigation to another conversation', async () => {
+    const { resolve } = holdDeletion();
     await openDeleteDialog();
     await act(async () => el('delete-session-confirm-btn').click());
-    expect(deleteSession).toHaveBeenNthCalledWith(1, OPEN.id, true);
+    expect(query('delete-session-dialog')).toBeNull();
+    expect(el('delete-session-progress').textContent).toContain('Deleting conversation');
+    expect(el('chat-session-title').textContent).toBe(OPEN.title);
+    await act(async () => el('chat-session-menu-btn').click());
+    await act(async () => el('chat-delete-session-btn').click());
+    expect(query('delete-session-dialog')).toBeNull();
+    expect(deleteSession).toHaveBeenCalledOnce();
+    await act(async () => el('sidebar-section-new-btn').click());
+    await act(async () => el('test-send').click());
+    expect(el('chat-session-title').textContent).toBe(FRESH.title);
+    await act(async () => resolve());
+    expect(el('chat-session-title').textContent).toBe(FRESH.title);
+    expect(query('delete-session-progress')).toBeNull();
+  });
+
+  it('reports a background refusal and lets the user review deletion without cleanup', async () => {
+    const { reject } = holdDeletion();
+    await openDeleteDialog();
+    await act(async () => el('delete-session-confirm-btn').click());
+    expect(query('delete-session-dialog')).toBeNull();
+    await act(async () => reject(new Error('Worktree is locked')));
     expect(el('chat-session-title-text').textContent).toBe(OPEN.title);
     expect(el('chat-session-title').textContent).toBe(OPEN.title);
-    expect(el('delete-session-error').textContent).toContain('Worktree is locked');
+    expect(el('delete-session-failure').textContent).toContain('Worktree is locked');
+    await act(async () => el('delete-session-retry-btn').click());
+    expect(el('delete-session-worktree-checkbox').querySelector('input')?.checked).toBe(false);
     await act(async () => el('delete-session-confirm-btn').click());
     expect(deleteSession).toHaveBeenCalledTimes(2);
     expect(deleteSession).toHaveBeenNthCalledWith(2, OPEN.id, false);
     expectSessionDeleted();
+  });
+
+  describe('with a nested conversation', () => {
+    const CHILD: ChatSessionSummary = {
+      ...OPEN,
+      id: 'child-1',
+      title: 'Child thread',
+      origin: { parentSessionId: OPEN.id, depth: 1, seedPrompt: 'child task' },
+    };
+
+    async function openRowMenu(row: number) {
+      nestedSessions = [CHILD];
+      await mount();
+      await act(async () =>
+        document.querySelectorAll<HTMLElement>('[data-testid="chat-session-menu-btn"]')[row].click()
+      );
+      await act(async () => el('chat-delete-session-btn').click());
+    }
+
+    it('refuses to delete a parent while one of its children is already being deleted', async () => {
+      let resolve!: () => void;
+      deleteSession.mockReturnValueOnce(new Promise<void>(done => (resolve = done)));
+      await openRowMenu(1);
+      await act(async () => el('delete-session-confirm-btn').click());
+      expect(deleteSession).toHaveBeenCalledExactlyOnceWith(CHILD.id, true);
+      await act(async () => document.querySelectorAll<HTMLElement>('[data-testid="chat-session-menu-btn"]')[0].click());
+      await act(async () => el('chat-delete-session-btn').click());
+      await act(async () => el('delete-session-with-nested-btn').click());
+      expect(el('delete-session-failure').textContent).toContain('already being deleted');
+      expect(deleteSessionTree).not.toHaveBeenCalled();
+      await act(async () => resolve());
+    });
+
+    it('drops only the deleted children when a tree deletion partly fails, and offers a retry', async () => {
+      deleteSessionTree.mockResolvedValueOnce({ deleted: [CHILD.id], error: 'Parent worktree is locked' });
+      await openRowMenu(0);
+      expect(document.querySelectorAll('[data-testid="chat-session-item"]')).toHaveLength(2);
+      await act(async () => el('delete-session-with-nested-btn').click());
+      expect(deleteSessionTree).toHaveBeenCalledOnce();
+      expect(el('delete-session-failure').textContent).toContain('Parent worktree is locked');
+      expect(el('delete-session-retry-btn')).toBeTruthy();
+      expect(document.querySelectorAll('[data-testid="chat-session-item"]')).toHaveLength(1);
+      expect(el('chat-session-item').textContent).toContain(OPEN.title);
+    });
   });
 });
 
@@ -279,7 +362,10 @@ describe("starting a new session from a section's header", () => {
     expect(createSession).not.toHaveBeenCalled();
     expect(document.querySelector('[data-testid="chat-session-title-text"]')?.textContent).not.toBe('Fresh thread');
     await act(async () => el('test-send').click());
-    expect(createSession).toHaveBeenCalledWith({ sectionId: 'work' });
+    expect(createSession).toHaveBeenCalledWith({
+      sectionId: 'work',
+      web: expect.objectContaining({ prompt: expect.any(String), attachments: 0 }),
+    });
     expect(el('chat-session-title').textContent).toBe('Fresh thread');
     expect(inSection('work', 'chat-session-title-text').textContent).toBe('Fresh thread');
   });

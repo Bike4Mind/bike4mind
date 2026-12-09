@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { useDataLakeWizardStore, type OptionalSteps } from '@client/app/stores/useDataLakeWizardStore';
 import type { WizardStep } from '@client/app/stores/useDataLakeWizardStore';
 import { useBatchUpload, useCreateLakeFromDrive, OFFLINE_MESSAGE } from '@client/app/hooks/data/dataLakeWizard';
+import { useCreateLakeFromTopic } from '@client/app/hooks/data/useCreateLakeFromTopic';
 import { plannedUploadBytes } from '@client/app/hooks/data/dataLakeUploadPipeline';
 import { useUser } from '@client/app/contexts/UserContext';
 import { getStorageQuota } from '@client/app/utils/storageQuota';
@@ -23,10 +24,18 @@ import SourceSelectionStep from './steps/SourceSelectionStep';
 import PreviewStep from './steps/PreviewStep';
 import ConfigStep from './steps/ConfigStep';
 import UploadStep from './steps/UploadStep';
+import TopicConfigStep from './steps/TopicConfigStep';
 import { DATA_LAKE } from '@client/app/components/datalake/dataLakeBranding';
 import { useDuplicatePrefixLake } from '@client/app/hooks/data/dataLakes';
+import { isEscapeFromOpenListbox } from '@client/app/utils/escapeFromOpenPopup';
 import { useWizardIdentityPreview } from '@client/app/hooks/data/useWizardIdentityPreview';
 import { driveCommitGate, useDriveFolderEstimate } from '@client/app/hooks/data/useDriveFolderEstimate';
+import {
+  getLakeTopicTemplate,
+  topicFeedUrlIssue,
+  topicQueryIssue,
+  topicUnlistedIssue,
+} from '@client/app/components/datalake/lakeTopicTemplates';
 
 /**
  * The wizard's step order. Preview is opt-in (default off), so the minimal create path is
@@ -38,7 +47,9 @@ import { driveCommitGate, useDriveFolderEstimate } from '@client/app/hooks/data/
  * while the user is standing on `source` - the current step can't be spliced out from under
  * them, and `indexOf(step)` stays >= 0.
  */
-function stepOrderFor(state: { optionalSteps: OptionalSteps }): WizardStep[] {
+function stepOrderFor(state: { optionalSteps: OptionalSteps; isTopic: boolean }): WizardStep[] {
+  // A topic create has nothing to preview or upload: Configure is where it commits.
+  if (state.isTopic) return ['source', 'config'];
   return ['source', ...(state.optionalSteps.preview ? (['preview'] as const) : []), 'config', 'upload'];
 }
 
@@ -57,15 +68,28 @@ export default function DataLakeWizardModal() {
   const createSource = useDataLakeWizardStore(s => s.createSource);
   const pendingDriveFolder = useDataLakeWizardStore(s => s.pendingDriveFolder);
   const uploadStatus = useDataLakeWizardStore(s => s.uploadProgress.status);
-  const hideFooter = step === 'upload' && uploadStatus === 'complete';
+  const topic = useDataLakeWizardStore(s => s.topic);
+  const topicProgress = useDataLakeWizardStore(s => s.topicProgress);
+  const isTopic = !targetLake && createSource === 'topic';
+  const hideFooter =
+    (step === 'upload' && uploadStatus === 'complete') || (isTopic && topicProgress.status === 'complete');
 
   const batchUpload = useBatchUpload();
   const createLakeFromDrive = useCreateLakeFromDrive();
+  const createLakeFromTopic = useCreateLakeFromTopic();
 
   // A Drive folder picked during create is a source in its own right, so it satisfies every gate
   // that used to demand local files - that gate is what made a Drive-only lake impossible (#1916).
   const hasIncludedFiles = allFiles.some(f => !f.excluded);
-  const hasSource = hasIncludedFiles || !!pendingDriveFolder;
+  // A topic needs no files: its source is a template plus, unless it starts empty, a usable query.
+  const topicTemplate = getLakeTopicTemplate(topic.templateId);
+  const topicReady =
+    !!topicTemplate &&
+    (!topicTemplate.research ||
+      (!topicQueryIssue(topic.query) &&
+        !topicUnlistedIssue(topic) &&
+        (topic.source !== 'feed' || (!!topic.feedUrl.trim() && !topicFeedUrlIssue(topic.feedUrl)))));
+  const hasSource = isTopic ? topicReady : hasIncludedFiles || !!pendingDriveFolder;
   // Nothing to upload, so the commit is the create + Drive connect, not the upload pipeline.
   const isDriveOnlyCommit = !hasIncludedFiles && !!pendingDriveFolder;
   const commit = isDriveOnlyCommit ? createLakeFromDrive : batchUpload;
@@ -89,17 +113,23 @@ export default function DataLakeWizardModal() {
     if (isOpen && exceedsStorage) void useUser.getState().refreshUser();
   }, [isOpen, exceedsStorage]);
 
-  const STEP_ORDER = stepOrderFor({ optionalSteps });
+  const STEP_ORDER = stepOrderFor({ optionalSteps, isTopic });
   // What the create request will carry, which is what every rule below judges - see
   // submittedTagPrefix. The overlap lookup gets it too, or a colon-less entry silently
   // matches no lake (normalizeTagPrefix drops it) and the collision goes unreported.
   const effectivePrefix = submittedTagPrefix(config.tagPrefix);
-  const duplicatePrefixLake = useDuplicatePrefixLake(effectivePrefix, !!targetLake);
+  // A topic lake that already exists holds its own prefix, so these checks would flag it against itself.
+  const topicLakeExists = isTopic && !!topicProgress.lakeId;
+  const duplicatePrefixLake = useDuplicatePrefixLake(effectivePrefix, !!targetLake || topicLakeExists);
   // Only on Configure: the name changes per keystroke on the source step.
-  const { heldTypedPrefix } = useWizardIdentityPreview(step === 'config');
+  const { heldTypedPrefix } = useWizardIdentityPreview(step === 'config' && !topicLakeExists);
   const currentIndex = STEP_ORDER.indexOf(step);
 
-  const canGoBack = currentIndex > 0 && step !== 'upload';
+  // Once a topic create has made its lake, going back could only edit fields that lake no longer reads.
+  const canGoBack =
+    currentIndex > 0 &&
+    step !== 'upload' &&
+    !(isTopic && (!!topicProgress.lakeId || topicProgress.status === 'running'));
 
   // The GitHub card is a hand-off (Continue leaves the page), not a step: no stepper, no Next.
   // Mirrors SourceSelectionStep's GitHubCreatePanel branch minus its availability check: if
@@ -140,9 +170,8 @@ export default function DataLakeWizardModal() {
         // bare "a" is the legal "a:" (accepted). Sizing the field got both of those wrong.
         return (
           hasSource &&
-          !exceedsStorage &&
-          !driveOverCandidateCap &&
-          !driveEstimateLoading &&
+          (isTopic || (!exceedsStorage && !driveOverCandidateCap && !driveEstimateLoading)) &&
+          !(isTopic && (topicProgress.status === 'running' || topicProgress.status === 'complete')) &&
           (!!targetLake || isValidDataLakeSlug(config.name)) &&
           effectivePrefix.length >= MIN_TAG_PREFIX_LENGTH &&
           !isReservedTagPrefix(effectivePrefix) &&
@@ -179,6 +208,13 @@ export default function DataLakeWizardModal() {
   };
 
   const handleClose = () => {
+    if (isTopic) {
+      if (topicProgress.status === 'running') {
+        if (!window.confirm('A lake is still being created. Close anyway? It will finish in the background.')) return;
+      } else if (topicProgress.lakeId && topicProgress.status !== 'complete') {
+        if (!window.confirm('The lake was created as a draft and stays in your list. Close anyway?')) return;
+      }
+    }
     // Files can now be gathered without leaving the source step, so having a source - not being
     // past source - is what marks unsaved progress worth confirming away. A picked Drive folder
     // counts: nothing has been created yet, so closing really does discard it (#1916).
@@ -198,6 +234,11 @@ export default function DataLakeWizardModal() {
   };
 
   const handleCommit = () => {
+    // The topic create reports every failure, offline included, inline on its own step.
+    if (isTopic) {
+      createLakeFromTopic.mutate();
+      return;
+    }
     // Belt-and-suspenders with the same check inside each commit mutation's mutationFn:
     // checking here means the button never even flips into its loading state for
     // the common "already offline" case, instead of depending on the mutation
@@ -226,14 +267,20 @@ export default function DataLakeWizardModal() {
       case 'preview':
         return <PreviewStep />;
       case 'config':
-        return <ConfigStep />;
+        return isTopic ? <TopicConfigStep onRetry={handleCommit} onDone={resetWizard} /> : <ConfigStep />;
       case 'upload':
         return <UploadStep />;
     }
   };
 
   return (
-    <Modal open={isOpen} onClose={handleClose}>
+    <Modal
+      open={isOpen}
+      onClose={(event, reason) => {
+        if (reason === 'escapeKeyDown' && isEscapeFromOpenListbox(event)) return;
+        handleClose();
+      }}
+    >
       <ModalDialog
         data-testid="data-lake-wizard-modal"
         sx={{
@@ -301,12 +348,12 @@ export default function DataLakeWizardModal() {
                   data-testid="wizard-start-upload-btn"
                   variant="solid"
                   color="success"
-                  disabled={!canGoNext || commit.isPending}
-                  loading={commit.isPending}
+                  disabled={!canGoNext || commit.isPending || createLakeFromTopic.isPending}
+                  loading={commit.isPending || createLakeFromTopic.isPending}
                   onClick={handleCommit}
                 >
-                  {/* Nothing is uploaded on the Drive-only path, so don't call it an upload. */}
-                  {isDriveOnlyCommit ? 'Create and sync' : 'Start Upload'}
+                  {/* Nothing is uploaded on the Drive-only or topic path, so don't call it an upload. */}
+                  {isTopic ? 'Create lake' : isDriveOnlyCommit ? 'Create and sync' : 'Start Upload'}
                 </Button>
               ) : step !== 'upload' && !onGitHubCard ? (
                 <Button

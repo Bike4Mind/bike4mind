@@ -186,68 +186,33 @@ jobs:
           fetch-depth: 0
           token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Check for API files missing baseApi()
-        run: bash scripts/check-no-baseapi.sh
-
-      - name: Check v1 endpoints use the contract abstraction, non-v1 handlers are jwtOnly, and Function URL handlers are contract-routed
-        run: bash scripts/check-contract-gate.sh
-
-      - name: Check provider exception inventory does not grow
-        run: node scripts/check-provider-call-inventory.mjs
-
-      - name: Check user $lookup field projections
-        run: node scripts/check-user-lookup-projection.mjs
-
-      - name: Check tracked files against the overlay-literal allowlist
-        run: bash scripts/check-no-overlay-literals.sh
-
-      # Resolve what "added" means for the two ASCII checks below. Shared with the gitleaks range
-      # scan in `secret-scan`; the rationale (why not `pull_request.base.sha`, why empty means
-      # over-scan) lives in the script. Values arrive as env, never interpolated into the body.
-      - name: Resolve base for the ASCII checks
-        id: ascii-base
+      # Resolve what "added" means for the changed-lines checks below. Shared with the gitleaks
+      # range scan in `secret-scan`; the rationale (why not `pull_request.base.sha`, why empty
+      # means over-scan) lives in the script. Values arrive as env, never interpolated into the body.
+      - name: Resolve base for the changed-lines checks
+        id: guard-base
         env:
           EVENT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
         run: echo "base=$(bash scripts/resolve-guard-base.sh)" >> "$GITHUB_OUTPUT"
 
-      # Mirrors the husky pre-commit guard so a `--no-verify` bypass is still caught.
-      - name: Check for raw control bytes in source files
-        run: bash scripts/check-no-control-bytes.sh --changed "$CONTROL_BYTES_BASE"
+      # The same script `pnpm verify` and the pre-push hook run. GUARD_HEAD is empty outside
+      # pull_request, which skips the migration-id check: on push the squash commit would make a
+      # long-lived PR's id look stale after it already passed. packages/scripts checks uniqueness.
+      - name: Run repo guards
+        run: bash scripts/repo-guards.sh --base "$GUARD_BASE" --head "$GUARD_HEAD"
         env:
-          CONTROL_BYTES_BASE: ${{ steps.ascii-base.outputs.base }}
-
-      # The other half of the ASCII-only rule. Scans ADDED lines only, so the pre-existing
-      # em-dashes in ~645 tracked files do not gate anything; same base resolution as above.
-      - name: Check for smart punctuation in added lines
-        run: bash scripts/check-no-smart-punctuation.sh --changed "$SMART_PUNCTUATION_BASE"
-        env:
-          SMART_PUNCTUATION_BASE: ${{ steps.ascii-base.outputs.base }}
-
-      # Linux runners cannot see a casing collision themselves, so check the tracked paths directly.
-      - name: Check tracked paths do not differ only in casing
-        run: bash scripts/check-no-case-collisions.sh
-
-      # Added core migrations must carry a generator-made id (fresh UTC timestamp), so two PRs
-      # cannot pick the same one. PR-only: the PR head gives the real fork point, and on push the
-      # squash commit would make a long-lived PR's id look stale after it already passed here.
-      # The whole-directory uniqueness test in packages/scripts still runs on push.
-      - name: Check added core migration ids are generated
-        if: github.event_name == 'pull_request'
-        run: node scripts/check-migration-ids.mjs --base "$MIGRATION_IDS_BASE" --head "$MIGRATION_IDS_HEAD"
-        env:
-          MIGRATION_IDS_BASE: ${{ steps.ascii-base.outputs.base }}
-          MIGRATION_IDS_HEAD: ${{ github.event.pull_request.head.sha }}
-
-      - name: Check deploy contract matches infra
-        run: python3 scripts/check-deploy-contract.py
-
-      - name: Check workflows pass values through env, not run-body interpolation
-        run: python3 scripts/check-no-run-interpolation.py
+          GUARD_BASE: ${{ steps.guard-base.outputs.base }}
+          GUARD_HEAD: ${{ github.event.pull_request.head.sha }}
+          # Real account IDs + brand domain live in CI config, not in the shipped
+          # script. Unset on a public fork, those two checks are skipped.
+          DENY_ACCOUNT_IDS: ${{ vars.DENY_ACCOUNT_IDS }}
+          DENY_BRAND_DOMAINS: ${{ vars.DENY_BRAND_DOMAINS }}
 
       # shellcheck and pyflakes stay off: the existing run bodies predate them. Bump the
       # version and checksum together (from the release's checksums.txt).
       - name: Lint workflows with actionlint
+        if: ${{ !cancelled() }}
         env:
           ACTIONLINT_VERSION: 1.7.7
           ACTIONLINT_SHA256: 023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757
@@ -259,41 +224,6 @@ jobs:
           echo "${ACTIONLINT_SHA256}  $RUNNER_TEMP/$tarball" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP" actionlint
           "$RUNNER_TEMP/actionlint" -shellcheck= -pyflakes= -color
-
-      # ComposeIntegrationTests self-skips with a visible reason when docker is
-      # unavailable; the rest of the suite needs nothing but the stdlib.
-      - name: Run self-host production preflight tests
-        run: python3 -m unittest discover -s scripts -p 'test_selfhost_production_preflight.py' -v
-        env:
-          B4M_PREFLIGHT_COMPOSE_TESTS: '1'
-
-      - name: Test self-host backup and restore tool
-        run: python3 -m unittest discover -s scripts -p 'test_selfhost_backup.py' -v
-
-      - name: Run self-host chunk pipeline verifier tests
-        run: python3 -m unittest discover -s scripts -p 'test_verify_selfhost_chunk_pipeline.py' -v
-
-      - name: Test native OpenAPI drift check
-        run: python3 -m unittest discover -s scripts -p 'test_check_native_openapi_drift.py' -v
-
-      - name: Test Playwright install recovery
-        run: python3 -m unittest discover -s scripts -p 'test_install_playwright_chromium.py' -v
-
-      - name: Check for account-tied IDs in shippable code (open-core)
-        run: bash scripts/check-no-account-ids.sh
-        env:
-          # Real account IDs + brand domain live in CI config, not in the shipped
-          # script. Unset on a public fork → those two checks are skipped.
-          DENY_ACCOUNT_IDS: ${{ vars.DENY_ACCOUNT_IDS }}
-          DENY_BRAND_DOMAINS: ${{ vars.DENY_BRAND_DOMAINS }}
-
-      - name: Verify open-core snapshot export-ignore exclusions
-        run: |
-          if [ -f scripts/check-export-ignore.sh ]; then
-            bash scripts/check-export-ignore.sh
-          else
-            echo "check-export-ignore.sh absent (post-cut snapshot) — skipping"
-          fi
 
   # Blocking secret scan of the commits a change adds, so a `--no-verify` commit is still caught
   # before merge.
@@ -524,13 +454,14 @@ jobs:
   #     packages/server-utils therefore each appear in two lanes; they are disjoint by
   #     construction (the unit lane excludes exactly the glob the integration lane
   #     includes), so nothing runs twice and nothing is dropped. The packages/server-utils
-  #     lane rides on its unit leg instead of a runner of its own, because each runner pays
-  #     ~1-3 min of fixed setup and runner slots are the queue's bottleneck.
-  #   - services, server-utils, scripts: one heavy unit suite each (services-core,
-  #     server-utils, scripts). A leg runs its packages one at a time (see the
+  #     lane rides on its unit legs instead of runners of its own, because each runner pays
+  #     ~1-3 min of fixed setup.
+  #   - scripts: one heavy unit suite. A leg runs its packages one at a time (see the
   #     workspace-concurrency note on the test step), each with the whole runner's pool, so
   #     its runtime is the sum of its suites and two heavy suites never share a leg.
-  #     server-utils also carries its own integration lane.
+  #   - services 1/2, 2/2: b4m-core/services (services-core), split by `--shard=i/2`.
+  #   - server-utils 1/2, 2/2: packages/server-utils, its unit lane and its integration lane
+  #     each split by `--shard=i/2` across the same two legs.
   #   - workers-integration: the apps/workers integration lane. It rode on the scripts leg,
   #     which then ran both in series and set the matrix's floor; misc has no room either,
   #     since its own unit run is uncached on exactly the core changes that select this lane.
@@ -538,7 +469,8 @@ jobs:
   #     `--shard=i/2` the same way as the client legs.
   #   - client-integration 1/2, 2/2: the apps/client integration lane split by `--shard=i/2`,
   #     with db-core on one leg's unit filter and core on the other's.
-  #   - desktop: apps/desktop alone, the largest suite outside apps/client.
+  #   - desktop 1/2, 2/2: apps/desktop alone, the largest suite outside apps/client, split by
+  #     `--shard=i/2`.
   #   - cli-workers: a hand-grouped bucket of mid-sized packages, also carrying the
   #     workspace typecheck.
   #   - misc: a NEGATION catch-all (every non-client package minus the ones
@@ -645,25 +577,48 @@ jobs:
           #
           # One heavy suite per leg below: a leg's packages run in series, so two heavy suites in
           # one leg make it the matrix's longest.
-          - name: services
+          # 820 files whose time is nearly all module loading, 7-10 min as one leg.
+          - name: services 1/2
             tier: medium
             filter: '--filter @bike4mind/services-core'
             workers: ''
-          - name: server-utils
+            args: '--shard=1/2'
+          - name: services 2/2
+            tier: medium
+            filter: '--filter @bike4mind/services-core'
+            workers: ''
+            args: '--shard=2/2'
+          # Both of its lanes ran in series on one leg, 8-10 min. Each leg now runs half of each.
+          - name: server-utils 1/2
             tier: medium
             filter: '--filter @bike4mind/server-utils'
             workers: ''
+            args: '--shard=1/2'
             integration-filter: '--filter @bike4mind/server-utils'
+            integration-args: '--shard=1/2'
+          - name: server-utils 2/2
+            tier: medium
+            filter: '--filter @bike4mind/server-utils'
+            workers: ''
+            args: '--shard=2/2'
+            integration-filter: '--filter @bike4mind/server-utils'
+            integration-args: '--shard=2/2'
           - name: scripts
             tier: medium
             filter: '--filter @bike4mind/scripts'
             workers: ''
-          # apps/desktop has a leg of its own: 730+ files, 5-9 min on this runner, which made a
-          # shared leg with cli and workers run 13-17 min with everything in series.
-          - name: desktop
+          # apps/desktop: 750 files that fill every core, 5.5-9.5 min as one leg on this runner
+          # and the matrix's longest. Split by `--shard=i/2` like the client legs.
+          - name: desktop 1/2
             tier: medium
             filter: '--filter @bike4mind/desktop'
             workers: ''
+            args: '--shard=1/2'
+          - name: desktop 2/2
+            tier: medium
+            filter: '--filter @bike4mind/desktop'
+            workers: ''
+            args: '--shard=2/2'
           # The buckets below hold several packages, but the step runs them one at a time, so
           # each still owns the runner and needs no per-package cap.
           # apps/workers (~90s) rides here rather than in `misc`, which otherwise ran ~10 minutes
@@ -868,11 +823,13 @@ jobs:
         run: echo "SHARD_START_SECONDS=$(date +%s)" >> "$GITHUB_ENV"
 
       # The unit `test` script; the real-Mongo `test:integration` lanes run in their own step
-      # below. `matrix.shard.args` is set only on the client and data unit legs, where it carries
-      # `--shard=i/N`. It reaches vitest through turbo's own `--` (turbo then runs
-      # `pnpm run test --shard=i/N`, with no separator), never through a pnpm `--`: see the
-      # matrix entries above for why that is load-bearing. Turbo hashes the args, so each shard
-      # index has its own cache entry, and the file set it covers is a function of the hashed inputs.
+      # below. `matrix.shard.args` is set only on the sharded legs (client, data, services,
+      # server-utils, desktop), where it carries `--shard=i/N`; the server-utils legs also set
+      # `integration-args` for the step below. It reaches vitest through turbo's own `--`
+      # (turbo then runs `pnpm run test --shard=i/N`, with no separator), never through a
+      # pnpm `--`: see the matrix entries above for why that is load-bearing. Turbo hashes the
+      # args, so each shard index has its own cache entry, and the file set it covers is a
+      # function of the hashed inputs.
       #
       # `--only`: the full graph would also run every dependency's `build`, which core-build's
       # artifact already covers; the context file carries the dependency hashes --only drops.
@@ -987,6 +944,42 @@ jobs:
         run: |
           pnpm --filter @bike4mind/workers test:integration src/cron/telemetryCleanup.retention.e2e.test.ts
           pnpm --filter @bike4mind/workers test src/selfhost/selfHostWorker.dst.test.ts
+
+      # The MinIO image below compiles from source; cache it by Dockerfile hash so only a pin change rebuilds.
+      - name: Cache the status e2e MinIO image
+        id: minio-image
+        if: ${{ !cancelled() && matrix.shard.name == 'scripts' && steps.select.outputs.setup == 'true' && steps.codegen.outcome == 'success' }}
+        uses: actions/cache@v5
+        with:
+          path: /tmp/status-e2e-minio.tar
+          key: ${{ runner.os }}-status-e2e-minio-${{ hashFiles('selfhost/minio/Dockerfile.minio') }}
+
+      # Break-glass CLI, reconcile and merge against real object storage. Upstream MinIO publishes no
+      # maintained image, so this builds the same pinned, commit-verified source as the self-host stack.
+      # The step starts MinIO and sets the endpoint itself, so the suite runs here and cannot skip.
+      - name: Verify the status break-glass flow against MinIO
+        if: ${{ !cancelled() && matrix.shard.name == 'scripts' && steps.select.outputs.setup == 'true' && steps.codegen.outcome == 'success' }}
+        env:
+          VITEST_MAX_WORKERS: '2'
+          TMPDIR: /dev/shm
+        run: |
+          if [ -f /tmp/status-e2e-minio.tar ]; then
+            docker load --quiet -i /tmp/status-e2e-minio.tar
+          else
+            docker build --quiet -t status-e2e-minio -f selfhost/minio/Dockerfile.minio selfhost/minio
+            docker save -o /tmp/status-e2e-minio.tar status-e2e-minio
+          fi
+          secret=$(openssl rand -hex 24)
+          docker run -d --rm --name status-e2e-minio -p 127.0.0.1:19000:9000 \
+            -e MINIO_ROOT_USER=status-e2e -e MINIO_ROOT_PASSWORD="$secret" status-e2e-minio server /data
+          for _ in $(seq 1 60); do
+            curl -sf http://127.0.0.1:19000/minio/health/ready && break
+            sleep 1
+          done
+          curl -sf http://127.0.0.1:19000/minio/health/ready || { echo "::error::MinIO did not become ready"; exit 1; }
+          STATUS_E2E_S3_ENDPOINT=http://127.0.0.1:19000 STATUS_E2E_S3_ACCESS_KEY_ID=status-e2e \
+            STATUS_E2E_S3_SECRET_ACCESS_KEY="$secret" \
+            pnpm --filter @bike4mind/scripts exec vitest run src/statusBreakglass/breakglass.integration.test.ts
 
       # Tests that live outside every pnpm workspace, which the sharded run above cannot reach:
       # infra/ has no package.json, and scripts/codemods and scripts/__tests__ are not in

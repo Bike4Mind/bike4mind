@@ -28,6 +28,7 @@ vi.mock('node:dns/promises', () => ({ lookup: (...args: unknown[]) => dnsLookup(
 import { FirecrawlError } from '@mendable/firecrawl-js';
 import {
   firecrawlFetch,
+  ScrapeProviderUnreachableError,
   truncationMarker,
   UnreachableScrapeTargetError,
   UnsupportedContentTypeError,
@@ -449,6 +450,48 @@ describe('firecrawlFetch page no engine could reach', () => {
       failure
     );
     expect(context.logger.error).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('firecrawlFetch provider that gave no response', () => {
+  // firecrawl-js handleError wording and status when the request got no response at all.
+  const noResponse = () =>
+    new FirecrawlError(
+      'No response received while trying to scrape URL. This may be a network error or the server is unreachable.',
+      0
+    );
+
+  it('rethrows it as a 502 ScrapeProviderUnreachableError that is expected and names no provider', async () => {
+    const failure = noResponse();
+    scrapeUrl.mockRejectedValueOnce(failure);
+
+    const error = await firecrawlFetch(adapters, 'https://example.com/page').catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(ScrapeProviderUnreachableError);
+    expect(error).toMatchObject({ statusCode: 502, expected: true, cause: failure });
+    expect((error as Error).message).not.toMatch(/firecrawl|scrape URL|network error/i);
+  });
+
+  it('leaves a provider error that carries a real status unchanged', async () => {
+    const failure = new FirecrawlError('Failed to scrape URL. Status code: 500. Error: boom', 500);
+    scrapeUrl.mockRejectedValueOnce(failure);
+
+    const error = await firecrawlFetch(adapters, 'https://example.com/page').catch((e: unknown) => e);
+
+    expect(error).toBe(failure);
+  });
+
+  it('gives the web_fetch tool the unreachable hint and logs once at warn, not error', async () => {
+    scrapeUrl.mockRejectedValueOnce(noResponse());
+    const context = makeContext(vi.fn(async () => {}));
+
+    const result = (await webFetchTool
+      .implementation(context, {})
+      .toolFn({ url: 'https://example.com/page' })) as string;
+
+    expect(result).toContain('The page could not be reached');
+    expect(context.logger.warn).toHaveBeenCalledTimes(1);
+    expect(context.logger.error).not.toHaveBeenCalled();
   });
 });
 

@@ -45,7 +45,8 @@ import { useVirtuosoPagination } from './hooks/useVirtuosoPagination';
 import { useStreamingMessageMerge } from './hooks/useStreamingMessageMerge';
 import { shouldShowEmptySessionSplash } from './emptySessionSplashGate';
 import { useSessionReadOnly } from './SessionReadOnlyContext';
-import { buildChatHistory } from './buildChatHistory';
+import { buildChatHistory, normalizeNotebookSearch } from './buildChatHistory';
+import NotebookSearchEmptyState, { shouldShowSearchEmptyState } from './NotebookSearchEmptyState';
 import { useReplyChoices, type NewestTurn } from '@client/app/hooks/useReplyChoices';
 import { useSessionReconnectProbe } from './AgentExecution/useSessionReconnectProbe';
 import { useLatestReplySideEffectReplay } from './hooks/useLatestReplySideEffectReplay';
@@ -154,7 +155,8 @@ const SessionMiddle: React.FC<IProps> = ({ isFullWidth = false, sessionId, empty
   const mode = theme.palette.mode;
   const { settings } = useUserSettings();
   const { chatCompletion, setChatCompletion } = useChatCompletionContext();
-  const { search, showPinnedOnly } = useNotebookSearch();
+  const { search, setSearch, showPinnedOnly } = useNotebookSearch();
+  const searchTerm = normalizeNotebookSearch(search);
   const isMobile = useIsMobile();
   const { currentUser } = useUser();
   const canRead = userCanReadDoc(currentUser, currentSession as ISessionDocument);
@@ -299,7 +301,7 @@ const SessionMiddle: React.FC<IProps> = ({ isFullWidth = false, sessionId, empty
       const { isRetry, isImageEdit, isVariation, correctsQuestId } = options;
       if (readOnly) return;
       if (!sessionId) return;
-      if (!messageData.prompt) return;
+      if (!messageData.prompt?.trim()) return;
       if (isRetry && !messageData.id) return;
 
       const llmSettings: LLMSettings = {
@@ -405,8 +407,14 @@ const SessionMiddle: React.FC<IProps> = ({ isFullWidth = false, sessionId, empty
   // so the same MessageContent instance persists across the streaming -> completed
   // transition - no DOM remount, no flicker.
   const filteredChatHistory = useMemo(
-    () => buildChatHistory(flattenQuests, { search, showPinnedOnly, activeStreamingQuestId, streamingMessageData }),
-    [flattenQuests, search, showPinnedOnly, activeStreamingQuestId, streamingMessageData]
+    () =>
+      buildChatHistory(flattenQuests, {
+        search: searchTerm,
+        showPinnedOnly,
+        activeStreamingQuestId,
+        streamingMessageData,
+      }),
+    [flattenQuests, searchTerm, showPinnedOnly, activeStreamingQuestId, streamingMessageData]
   );
 
   // Clear the pending-first-message overlay once real data is available.
@@ -512,7 +520,7 @@ const SessionMiddle: React.FC<IProps> = ({ isFullWidth = false, sessionId, empty
               onDelete={onDelete}
               onPinToggle={handlePinToggle}
               onSendMessage={sendMessage}
-              search={search}
+              search={searchTerm}
               model={model}
               canUseAdminTools={canUseAdminTools}
               virtuosoRef={virtuosoRef}
@@ -622,6 +630,11 @@ const SessionMiddle: React.FC<IProps> = ({ isFullWidth = false, sessionId, empty
                       </Typography>
                     </Box>
                   )}
+                  {shouldShowSearchEmptyState({
+                    searchTerm,
+                    filteredCount: filteredChatHistory.length,
+                    isFetching,
+                  }) && <NotebookSearchEmptyState term={searchTerm} onClear={() => setSearch('')} />}
                   {/* Loading spinner */}
                   {filteredChatHistory.length === 0 && isFetching && !streamingMessageData && (
                     <Box className="loading-indicator" sx={{ display: 'flex', justifyContent: 'center', py: 4 }}>

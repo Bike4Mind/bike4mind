@@ -1,25 +1,16 @@
-import {
-  ChatCompletionFeature,
-  ChatCompletionInvoke,
-  ChatCompletionProcess,
-  featureNames,
-} from '@bike4mind/services/llm';
-import {
-  BadRequestError,
-  getSettingsMap,
-  getSettingsValue,
-  NotFoundError,
-  SQSService,
-  UnprocessableEntityError,
-} from '@bike4mind/utils';
-import { sessionService } from '@bike4mind/services';
-import { PipelineTimer } from '@bike4mind/llm-adapters';
+import { recordRequestFeatureAttempt } from '@server/analytics/featureOperationAttempt';
+import { settleFeatureOperationFromQuest } from '@bike4mind/server-utils/analytics/featureOperations';
+import type { ChatCompletionFeature, featureNames } from '@bike4mind/services/llm';
+import { ChatCompletionInvoke } from '@bike4mind/services/llm/ChatCompletionInvoke';
+import { getSettingsMap, getSettingsValue } from '@bike4mind/utils/settings';
+import { SQSService } from '@bike4mind/utils/queue';
+import { createSession } from '@bike4mind/services/sessionService';
+import { PipelineTimer } from '@bike4mind/llm-adapters/PipelineTimer';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
 import { fileInputsAllowedFor } from '@bike4mind/server-utils/files/fileScopes';
 import { adminRoleWithheldFor, requesterScopedUsers } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
 import { resolveUserRateLimitPerMin } from '@bike4mind/server-utils/utils/userRateTier';
 import { resolveCallableFunctionsEnabled } from '@bike4mind/server-utils/callableFunctions/access';
-import { buildAudioToolJobs } from '@bike4mind/server-utils/generationJobs/audioJobWiring';
 import { resolveCallerDefaultModel } from '@server/utils/callerModelList';
 import {
   getDefaultChatCompletionOptions,
@@ -27,26 +18,33 @@ import {
   isChatModelUsable,
   resolveDefaultChatModel,
 } from '@bike4mind/server-utils/utils/chatCompletionDefaults';
-import {
-  adminSettingsRepository,
-  agentRepository,
-  fabFileRepository,
-  projectRepository,
-  questRepository,
-  sessionRepository,
-  spendFreezeRepository,
-  usageEventRepository,
-  User,
-  Session,
-} from '@bike4mind/database';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
+import { agentRepository } from '@bike4mind/database/models/ai/AgentModel';
+import { fabFileRepository } from '@bike4mind/database/models/content/FabFileModel';
+import { projectRepository } from '@bike4mind/database/models/content/ProjectModel';
+import { questRepository } from '@bike4mind/database/models/content/QuestModel';
+import { Session, sessionRepository } from '@bike4mind/database/models/auth/SessionModel';
+import { spendFreezeRepository } from '@bike4mind/database/models/billing/SpendFreezeModel';
+import { usageEventRepository } from '@bike4mind/database/models/billing/UsageEventModel';
+import { User } from '@bike4mind/database/models/auth/UserModel';
 import {
   B4MLLMTools,
+  B4MLLMToolsList,
   BadGatewayError,
+  BadRequestError,
+  ForbiddenError,
+  ApiKeyScope,
+  HOSTED_MCP_DENIED_TOOL_NAMES,
+  MEDIA_GENERATION_TOOL_NAMES,
+  NOTEBOOK_NOT_OWNED_ERROR_CODE,
+  NotFoundError,
+  UnprocessableEntityError,
   chatContract,
   filterKnownTools,
   GatewayTimeoutError,
   OUTPUT_BUDGET_EXHAUSTED_ERROR_CODE,
   REQUEST_TIMEOUT_ERROR_CODE,
+  requestPublicLakeScope,
   questReplyText,
   toToolPayloads,
   type ChatToolMode,
@@ -56,6 +54,9 @@ import {
 } from '@bike4mind/common';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { isApiKeyAuth } from '@server/middlewares/apiKeyAuth';
+import { isInProcessDispatch } from '@server/mcp/hosted/dispatchMarker';
+import { isMcpKey } from '@server/mcp/hosted/credential';
+import { holdsApiKeyScope } from '@bike4mind/server-utils/middlewares/apiKeyScopeGate';
 import { resolveSessionOrigin } from '@server/managers/sessionOrigin';
 import type { Request, Response } from 'express';
 import { dispatchQuest } from '@server/utils/dispatchQuest';
@@ -68,7 +69,6 @@ import { apiKeyBillingOrgId, resolveRequestBillingOrgId } from '@server/billing/
 import { apiKeyToolsDeniedFor } from '@bike4mind/server-utils/dataLakes/dataLakeScopes';
 import { requestTurnAuth } from '@bike4mind/server-utils/auth/turnAuth';
 import { readVisitId } from '@server/analytics/visitSession';
-import { functionAndConnectorToolHost } from '@bike4mind/server-utils/callableFunctions/functionToolHost';
 import { admitApiKeyCompletion, NO_COMPLETION_QUOTA } from '@bike4mind/server-utils/utils/untrustedCompletionQuota';
 import { checkFreeTierDailySpendCap } from '@bike4mind/server-utils/billing/freeTierDailyCapGate';
 import { assertAiAccessAllowed } from '@bike4mind/server-utils/auth/assertAiAccessAllowed';
@@ -232,23 +232,41 @@ async function handleChat(
   });
   setFreeTierDailyCreditHeaders(res, dailyAllowance);
 
+  // Before any write, so a failed load leaves no notebook, quest or feature attempt behind.
+  const inline = simplifiedRequest.wait ? await loadInlinePipeline() : undefined;
+
   // Resolve the notebook only AFTER the org check: an API-key/newConversation caller gets a
   // freshly created notebook, and a request that resolveActiveOrg rejects (403/404) must not have
   // already minted one. `createdNotebook` marks a session this request opened, so a later reject
   // from invoke (an unknown/disabled model) can remove it - see the invoke try/catch below.
   apiTimer.phase('session');
+  // An MCP key acts for its owner from outside the app, hosted or over stdio, so it may write only to their own notebook.
+  const mcpKey = isInProcessDispatch(req) || isMcpKey(req.apiKeyInfo);
+  if (mcpKey && simplifiedRequest.sessionId) {
+    const target = await sessionRepository.findById(simplifiedRequest.sessionId);
+    if (target?.userId !== req.user.id) {
+      throw new ForbiddenError('This notebook is not yours. Omit the notebook to start a new one.', {
+        errorCode: NOTEBOOK_NOT_OWNED_ERROR_CODE,
+      });
+    }
+  }
   const { sessionId, createdNotebook } = await resolveChatSessionId(req, simplifiedRequest);
 
   // Transform to internal format. The resolved organizationId (already a validated hex string,
   // or undefined for personal) also scopes team-wide system prompts downstream.
-  const internalRequest = transformToInternalFormat(
-    { ...simplifiedRequest, model, sessionId },
-    req.user.id,
-    organizationId,
-    recommendations,
-    requestedTools,
-    apiKeyToolsDeniedFor(req)
-  );
+  const internalRequest = {
+    ...transformToInternalFormat(
+      { ...simplifiedRequest, model, sessionId },
+      req.user.id,
+      organizationId,
+      recommendations,
+      requestedTools,
+      mcpKey ? mcpKeyDeniedTools(req, simplifiedRequest.toolMode === 'fast') : apiKeyToolsDeniedFor(req)
+    ),
+    // Both ride the quest body, so they hold on the queued (wait=false) path as well as inline. No auto-offered
+    // tools, and no user MCP servers, connectors or agent delegation.
+    ...(mcpKey ? { skipAutoOffers: true, disableUserIntegrations: true } : {}),
+  };
 
   // Read off internalRequest.tools rather than recomputing, so what is reported cannot drift
   // from what was actually sent to the service layer.
@@ -262,12 +280,6 @@ async function handleChat(
   // Shared options for ChatCompletionInvoke and ChatCompletionProcess
   const chatCompletionOptions = {
     ...getDefaultChatCompletionOptions(),
-    // Not on the shared defaults (surfaces without a confirm card must not offer custom tools);
-    // the queued path registers it in questProcessor, so the inline wait=true path must too.
-    customMcp: functionAndConnectorToolHost('chat'),
-    ...(simplifiedRequest.wait ? { customMcpDeadline: requestStartedAt + WAIT_TURN_BUDGET_MS } : {}),
-    // As questProcessor: the inline wait=true path runs audio_generation itself.
-    audioToolJobs: buildAudioToolJobs(),
     queue: new SQSService(), // Create per-request to ensure fresh credentials
     tokenizer: getSharedTokenizer(req.logger),
     user: req.user,
@@ -296,6 +308,7 @@ async function handleChat(
   apiTimer.phase('invoke');
   const invokeService = new ChatCompletionInvoke(chatCompletionOptions);
   const turnAuth = requestTurnAuth(req);
+  const publicLakeScope = requestPublicLakeScope(isApiKeyAuth(req), simplifiedRequest.public_lakes);
   let quest: Awaited<ReturnType<ChatCompletionInvoke['invoke']>>;
   try {
     quest = await invokeService.invoke({
@@ -307,6 +320,7 @@ async function handleChat(
       oauthClientId: req.apiKeyInfo?.oauthExchangeClientId,
       adminRoleWithheld: adminRoleWithheldFor(req.apiKeyInfo),
       fileInputsAllowed: fileInputsAllowedFor(req),
+      publicLakeScope,
       contributedToolNames: premiumLlmToolNames,
       // The visit the question was asked in, so the queued turn's first_value names it. A key turn names none.
       visitId: turnAuth.authOrigin === 'session' ? readVisitId(req.headers.cookie) : undefined,
@@ -330,13 +344,23 @@ async function handleChat(
   }
 
   if (!quest) throw new NotFoundError('Failed to create quest');
+  await recordRequestFeatureAttempt(req, { feature: 'chat', operationId: quest.id, outcomeSource: 'quest' });
 
-  if (simplifiedRequest.wait) {
+  if (inline) {
+    const { ChatCompletionProcess, functionAndConnectorToolHost, buildAudioToolJobs } = inline;
     // Reuse the cached settings map from above - avoids a second uncached DB call.
     const currentEmbeddingModel = getSettingsValue('defaultEmbeddingModel', settings);
 
     apiTimer.phase('process');
-    const processService = new ChatCompletionProcess(chatCompletionOptions);
+    const processService = new ChatCompletionProcess({
+      ...chatCompletionOptions,
+      // Not on the shared defaults (surfaces without a confirm card must not offer custom tools);
+      // the queued path registers it in questProcessor, so the inline wait=true path must too.
+      customMcp: functionAndConnectorToolHost('chat'),
+      customMcpDeadline: requestStartedAt + WAIT_TURN_BUDGET_MS,
+      // As questProcessor: the inline wait=true path runs audio_generation itself.
+      audioToolJobs: buildAudioToolJobs(),
+    });
     const turn = await runWithDeadline(
       abortSignal =>
         runCompletion(() =>
@@ -350,6 +374,7 @@ async function handleChat(
               ...turnAuth,
               apiKeyBillingOwnerType: req.apiKeyInfo?.billingOwnerType,
               fileInputsAllowed: fileInputsAllowedFor(req),
+              ...(publicLakeScope ? { publicLakeScope } : {}),
               embeddingModel: currentEmbeddingModel,
               queryComplexity: 'simple',
               // Optional schema fields - declared for QuestStartBodySchema type conformance
@@ -374,7 +399,11 @@ async function handleChat(
           })
         ),
       { budgetMs: WAIT_TURN_BUDGET_MS - (Date.now() - requestStartedAt), windDownMs: WAIT_TURN_WIND_DOWN_MS }
-    );
+    ).catch(async (error: unknown) => {
+      // process() marks the quest failed before most rethrows, and nothing below runs on a throw.
+      await settleFeatureOperationFromQuest(quest.id, req.logger);
+      throw error;
+    });
 
     // successStatus() yields 'stopped' once the turn is aborted, so an in-memory 'done' means the
     // full answer was produced before the abort landed (the fenced final save may have dropped it).
@@ -396,7 +425,9 @@ async function handleChat(
       // After the abort, process() no longer writes the quest (its saves are fenced), so the
       // terminal state is settled here from what streamed. An aborted turn already refunded or
       // reconciled its own reservation; a stuck one never reached that code, so it is refunded here.
-      if (turn.outcome === 'stuck') await processService.releaseReservedCredits(quest.id, req.logger);
+      if (turn.outcome === 'stuck') {
+        await processService.releaseReservedCredits(quest.id, req.logger, processService.holdReleaseReason());
+      }
       // Judge emptiness from the persisted row, not the in-memory quest: once aborted, saves are
       // fenced, so content a tool added to memory after the last save is never written - judging from
       // memory would skip the timeout error and leave a `done` row with nothing to render. Falls back
@@ -424,6 +455,7 @@ async function handleChat(
           .sendStatusUpdate(quest, null, { skipPayloadOptimization: true })
           .catch(err => req.logger.warn(`Failed to push settled timeout state for quest ${quest.id}`, { err }));
       }
+      await settleFeatureOperationFromQuest(quest.id, req.logger);
       const timeoutError = new GatewayTimeoutError(
         'This turn ran past the wait=true deadline and was ended. Send long turns without wait and poll the quest.',
         { errorCode: REQUEST_TIMEOUT_ERROR_CODE, quest_id: quest.id, sessionId }
@@ -432,6 +464,8 @@ async function handleChat(
       timeoutError.expected = true;
       throw timeoutError;
     }
+
+    await settleFeatureOperationFromQuest(quest.id, req.logger);
 
     // A reasoning model spent its whole output budget: process() settled the quest as an error
     // without rethrowing. Who chose the budget decides the status - the caller (422) or us (502).
@@ -563,6 +597,16 @@ function buildToolMeta({
   return undefined;
 }
 
+/** The wait=true pipeline and its tools, loaded only on that path so the wait=false hand-off never pays for them. */
+async function loadInlinePipeline() {
+  const [{ ChatCompletionProcess }, { functionAndConnectorToolHost }, { buildAudioToolJobs }] = await Promise.all([
+    import('@bike4mind/services/llm'),
+    import('@bike4mind/server-utils/callableFunctions/functionToolHost'),
+    import('@bike4mind/server-utils/generationJobs/audioJobWiring'),
+  ]);
+  return { ChatCompletionProcess, functionAndConnectorToolHost, buildAudioToolJobs };
+}
+
 /**
  * Resolve the notebook/session this turn is recorded in.
  *
@@ -591,7 +635,7 @@ async function resolveChatSessionId(
     // The generated name is also the auto-name placeholder: the auto-naming worker skips a session
     // renamed in the last 10s unless its name is a placeholder, and a fast async turn lands inside that window.
     const name = newNotebookName(req);
-    const session = await sessionService.createSession(
+    const session = await createSession(
       req.user,
       { name, autoNamePlaceholder: name },
       {
@@ -624,6 +668,20 @@ async function resolveChatSessionId(
   }
 
   throw new NotFoundError('No notebook found. Please create a notebook first using POST /api/v1/sessions');
+}
+
+/**
+ * The tools a turn made with an MCP key is denied: the key's own scope gaps, the open-world set, and media generation
+ * unless the key also holds ai:generate.
+ */
+function mcpKeyDeniedTools(req: Request, toolsOff: boolean): string[] {
+  return [
+    ...apiKeyToolsDeniedFor(req),
+    // Fast MCP turns also veto notebook-forced tools, including contributed tools.
+    ...(toolsOff ? [...B4MLLMToolsList, ...premiumLlmToolNames] : []),
+    ...HOSTED_MCP_DENIED_TOOL_NAMES,
+    ...(holdsApiKeyScope(req, [ApiKeyScope.AI_GENERATE]) ? [] : MEDIA_GENERATION_TOOL_NAMES),
+  ];
 }
 
 /**

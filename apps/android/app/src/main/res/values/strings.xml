@@ -31,8 +31,18 @@
     <string name="sessions_studio">Studio</string>
     <string name="sessions_artifacts">Artifacts</string>
     <string name="sessions_new_chat">New chat</string>
+    <string name="sessions_open_action">open chat</string>
     <string name="sessions_default_model">Default model: %1$s</string>
-    <string name="sessions_load_failed">Could not load chats</string>
+    <string name="sessions_load_failed">Couldn\'t load your chats</string>
+    <string name="sessions_load_failed_body">Check your connection and try again.</string>
+    <string name="sessions_load_failed_later_body">Something went wrong on our side. Try again in a moment.</string>
+    <string name="sessions_load_failed_rate_limited_body">Too many requests. Try again in a moment.</string>
+    <string name="sessions_search_hint">Search chats</string>
+    <string name="sessions_search_clear">Clear</string>
+    <string name="sessions_loading">Loading chats</string>
+    <string name="sessions_empty_title">No chats yet</string>
+    <string name="sessions_empty_body">Tap New chat to start a conversation.</string>
+    <string name="sessions_no_matches">No chats match \"%1$s\"</string>
 
     <!-- Chat -->
     <!-- Launcher shortcuts (xml/shortcuts.xml): the Pixel launcher menu shows the short label. -->
@@ -44,6 +54,7 @@
     <string name="shortcut_quest_long">Start quest</string>
     <string name="chat_title">Chat</string>
     <string name="chat_title_new">New chat</string>
+    <string name="chat_pane_empty">Pick a chat, or start a new one.</string>
     <string name="chat_message_placeholder">Message</string>
     <string name="chat_send">Send</string>
     <string name="chat_refused">The message was refused (%1$s)</string>
@@ -52,7 +63,7 @@
     <string name="chat_send_failed_reason">Not sent. %1$s</string>
     <string name="chat_reply_failed">The reply failed.</string>
     <string name="chat_reply_failed_code">The reply failed (%1$s).</string>
-    <string name="chat_reply_pending" translatable="false">...</string>
+    <string name="chat_reply_pending_label">Generating a reply</string>
     <string name="chat_agent_toggle">Agent</string>
     <string name="chat_agent_placeholder">Describe a task for the agent</string>
     <string name="chat_agent_no_attachments">An agent run cannot take attachments. Remove them, or turn off Agent.</string>
@@ -81,6 +92,19 @@
     <string name="approval_failed_server">Bike4Mind had a problem. Try again in a moment.</string>
     <string name="approval_failed_signed_out">Your session ended. Sign in to Bike4Mind and try again.</string>
     <string name="approval_failed_upgrade">Update Bike4Mind to answer approvals.</string>
+    <string name="notification_approve_failed">Couldn\'t approve</string>
+    <string name="notification_deny_failed">Couldn\'t deny</string>
+    <string name="notification_approved_body">The agent is continuing.</string>
+    <string name="notification_approved_tool_failed_body">The tool reported a problem.</string>
+    <string name="notification_denied_body">The agent will not run that action.</string>
+    <string name="notification_open_brief_title">Open the brief to answer</string>
+    <string name="notification_open_brief_body">This brief changed since the notification was sent.</string>
+    <string name="notification_approving">Approving&#8230;</string>
+    <string name="notification_denying">Denying&#8230;</string>
+    <string name="notification_approve_sent">Approval sent</string>
+    <string name="notification_deny_sent">Denial sent</string>
+    <string name="notification_sent_body">This is taking a while. Open Bike4Mind to see how it went.</string>
+    <string name="notification_locked_body">Unlock your phone, then approve in Bike4Mind.</string>
 
     <!-- Brief -->
     <!-- Studio gallery (apps/ios Features/Media) -->
@@ -110,6 +134,163 @@
     <string name="media_error_unreadable">This needs a newer version of Bike4Mind.</string>
     <string name="media_error_unplayable">The link to this file expired.</string>
     <string name="media_error_server">The server could not load your media (HTTP %1$d).</string>
+    <!-- Media detail: Share / Save (kit MediaExportController) -->
+    <string name="media_export_share">Share</string>
+    <string name="media_export_save">Save</string>
+    <string name="media_export_save_gallery">Save to gallery</string>
+    <string name="media_export_save_folder">Save to folder</string>
+    <string name="media_export_preparing">Preparing the file&#8230;</string>
+    <string name="media_export_saved_gallery">Saved to your gallery.</string>
+    <string name="media_export_saved_folder">Saved.</string>
+    <string name="media_export_not_available">This file is still being processed. Try again in a moment.</string>
+    <string name="media_export_no_space">Your device is out of space. Free some up and try again.</string>
+    <string name="media_export_write_failed">Couldn\'t save the file there. Try again or pick another place.</string>
+    <string name="media_export_dismiss">Dismiss</string>
+
+    <!-- Studio scenes -->
+    <string name="scene_add_music">Add music</string>
+    <string name="scene_put_on_video">Put on a video</string>
+    <string name="scene_title">New Scene</string>
+    <string name="scene_cancel">Cancel</string>
+    <string name="scene_compose">Compose</string>
+    <string name="scene_picture">Picture</string>
+    <string name="scene_soundtrack">Soundtrack</string>
+    <string name="scene_videos_failed">Couldn\'t load your videos</string>
+    <string name="scene_music_failed">Couldn\'t load your music</string>
+    <string name="scene_no_videos">No videos yet. Create one first.</string>
+    <string name="scene_no_music">No music yet. Create a song first.</string>
+    <string name="scene_music">Music</string>
+    <string name="scene_fit_trim">Trim to fit</string>
+    <string name="scene_fit_loop">Loop to fit</string>
+    <string name="scene_fit_trim_hint">The music is cut where the video ends.</string>
+    <string name="scene_fit_loop_hint">The music repeats until the video ends.</string>
+    <string name="scene_fade">Fade out at the end</string>
+    <string name="scene_cover">Cover art (optional)</string>
+    <string name="scene_cover_none">None</string>
+    <string name="scene_cover_item">Cover, %1$s</string>
+    <string name="scene_title_field">Title (optional)</string>
+    <string name="scene_footer">The Scene runs as long as the video. Composing is free.</string>
+    <string name="scene_needs_video">Pick a video for the picture.</string>
+    <string name="scene_needs_audio">Pick a music track for the soundtrack.</string>
+    <string name="scene_title_too_long">Keep the title to at most %1$d characters.</string>
+
+    <!-- Studio region edit -->
+    <string name="region_edit_title">Edit regions</string>
+    <string name="region_edit_cancel">Cancel</string>
+    <string name="region_edit_submit">Edit</string>
+    <string name="region_edit_hint">Drag on the image to mark an area to change. Drag a box to move it.</string>
+    <string name="region_edit_limit">You can mark up to %1$d areas.</string>
+    <string name="region_edit_prompt">What should change here?</string>
+    <string name="region_edit_region">Region %1$d</string>
+    <string name="region_edit_remove">Remove region %1$d</string>
+    <string name="region_edit_canvas">Image. Drag to mark an area to change.</string>
+    <string name="region_edit_load_failed">Couldn\'t load this image</string>
+
+    <!-- Studio create bar, settings and generation tiles -->
+    <string name="studio_kind_image">Image</string>
+    <string name="studio_kind_video">Video</string>
+    <string name="studio_kind_music">Music</string>
+    <string name="studio_kind_scene">Scene</string>
+    <string name="studio_prompt_image">Describe an image</string>
+    <string name="studio_prompt_video">Describe a video</string>
+    <string name="studio_prompt_music">Describe a song</string>
+    <string name="studio_generate">Generate</string>
+    <string name="studio_photo">Start from a photo</string>
+    <string name="studio_photo_choose">Choose photo</string>
+    <string name="studio_photo_blocked">This photo was blocked by the safety scan and can\'t be used.</string>
+    <string name="studio_photo_not_ready">The photo is still being checked. Try again in a moment.</string>
+    <string name="studio_photo_failed">The photo couldn\'t be uploaded. Try again.</string>
+    <string name="studio_photo_read_failed">That photo couldn\'t be opened. Try another.</string>
+    <string name="studio_role_start">Start</string>
+    <string name="studio_role_end">End</string>
+    <string name="studio_role_reference">Reference</string>
+    <string name="studio_role_style">Style</string>
+    <string name="studio_input_remove">Remove %1$s image</string>
+    <string name="studio_input_needs_start">Add a start frame: the video needs an image to begin from.</string>
+    <string name="studio_input_no_model">No video model takes these images. Remove one to continue.</string>
+    <string name="studio_turn_into">Turn into</string>
+    <string name="studio_turn_into_animate">Animate</string>
+    <string name="studio_turn_into_arrive">Arrive at this</string>
+    <string name="studio_turn_into_morph">Morph into another image</string>
+    <string name="studio_morph_title">Morph into</string>
+    <string name="studio_morph_none">There are no other images in your gallery yet.</string>
+    <string name="studio_morph_cancel">Cancel</string>
+    <string name="studio_model">Model, %1$s</string>
+    <string name="studio_no_models">No models available</string>
+    <string name="studio_model_defaults">Model defaults</string>
+    <string name="studio_settings">Settings, %1$s</string>
+    <string name="studio_credits">%1$d credits</string>
+    <string name="studio_estimated_cost">Estimated cost</string>
+    <string name="studio_settings_reset">Reset</string>
+    <string name="studio_settings_done">Done</string>
+    <string name="studio_param_default">Default</string>
+    <string name="studio_param_size">Size</string>
+    <string name="studio_param_quality">Quality</string>
+    <string name="studio_param_count">Images</string>
+    <string name="studio_param_seed">Seed</string>
+    <string name="studio_param_transparent_background">Transparent background</string>
+    <string name="studio_param_aspect_ratio">Aspect ratio</string>
+    <string name="studio_param_duration">Duration</string>
+    <string name="studio_param_resolution">Resolution</string>
+    <string name="studio_param_audio">Audio</string>
+    <string name="studio_param_instrumental">Instrumental</string>
+    <string name="studio_param_lyrics">Lyrics</string>
+    <string name="studio_value_seconds">%1$ss</string>
+    <string name="studio_value_seed">seed %1$s</string>
+    <string name="studio_value_with_audio">With audio</string>
+    <string name="studio_value_silent">Silent</string>
+    <string name="studio_value_transparent">transparent</string>
+    <string name="studio_value_instrumental">instrumental</string>
+    <string name="studio_value_lyrics">lyrics</string>
+    <string name="studio_value_on">%1$s on</string>
+    <string name="studio_value_off">%1$s off</string>
+    <string name="studio_value_separator">" &#183; "</string>
+    <string name="studio_seed_random">Random</string>
+    <string name="studio_seed_hint">The same seed and prompt give a similar result. Leave it empty for a new one each time.</string>
+    <string name="studio_lyrics_limit">Up to %1$d characters.</string>
+    <string name="studio_list_or">%1$s or %2$s</string>
+    <string name="studio_note_reset">%1$s doesn\'t take %2$s, so it was reset.</string>
+    <string name="studio_note_model_missing">The original model isn\'t available, so this uses %1$s.</string>
+    <string name="studio_note_some_dropped">Some settings aren\'t available on %1$s.</string>
+    <string name="studio_failure_credits">You\'re out of credits. Add credits to keep creating.</string>
+    <string name="studio_failure_spend_cap">This would go over your spending limit.</string>
+    <string name="studio_failure_blocked">This request was blocked by the content policy. Try a different prompt.</string>
+    <string name="studio_failure_model">That model isn\'t available right now. Pick another one.</string>
+    <string name="studio_prompt_length">%1$d of %2$d characters</string>
+    <string name="studio_failure_other">Something went wrong while creating this. Try again.</string>
+    <string name="studio_tile_description">%1$s: %2$s, %3$s</string>
+    <string name="studio_tile_queued">Queued</string>
+    <string name="studio_tile_running">In progress</string>
+    <string name="studio_tile_done">Done</string>
+    <string name="studio_tile_failed">Failed</string>
+    <string name="studio_tile_cancelled">Cancelled</string>
+    <string name="studio_tile_actions">Actions</string>
+    <string name="studio_tile_open">Open</string>
+    <string name="studio_tile_use_settings">Use these settings</string>
+    <string name="studio_tile_cancel">Cancel</string>
+    <string name="studio_tile_dismiss">Dismiss</string>
+    <string name="studio_tile_cancel_failed">Couldn\'t cancel this one.</string>
+    <plurals name="studio_value_images">
+        <item quantity="one">%1$d image</item>
+        <item quantity="other">%1$d images</item>
+    </plurals>
+    <!-- Media detail: lineage chips (kit Lineage.kt) -->
+    <string name="lineage_made_from">Made from</string>
+    <string name="lineage_made_into">Made into</string>
+    <string name="lineage_private_file">Private file</string>
+    <string name="lineage_role_other_file">File</string>
+    <string name="lineage_chip">%1$s &#183; %2$s</string>
+    <string name="lineage_role_first_frame">Start frame</string>
+    <string name="lineage_role_last_frame">End frame</string>
+    <string name="lineage_role_reference">Reference</string>
+    <string name="lineage_role_style">Style</string>
+    <string name="lineage_role_extend_of">Extended from</string>
+    <string name="lineage_role_variation_of">Variation of</string>
+    <string name="lineage_role_edit_source">Edited from</string>
+    <string name="lineage_role_mask">Mask</string>
+    <string name="lineage_role_scene_video">Picture</string>
+    <string name="lineage_role_scene_audio">Soundtrack</string>
+    <string name="lineage_role_scene_cover">Cover art</string>
 
     <string name="brief_title">Brief</string>
     <string name="brief_load_failed">Couldn\'t load the brief</string>
@@ -161,6 +342,7 @@
     <string name="settings_notifications_intro">Choose what Bike4Mind tells you about. This applies to every device you\'re signed in on.</string>
     <string name="settings_notifications_off">Notifications are off for Bike4Mind on this device.</string>
     <string name="settings_notifications_open_system">Open notification settings</string>
+    <string name="settings_notifications_open_system_action">open notification settings</string>
     <string name="settings_busy_block_title">Brief after busy blocks</string>
     <string name="settings_busy_block_detail">Hold run updates while a calendar event marks you busy, then get one brief of what happened when it ends. Only event start and end times leave this device.</string>
     <string name="settings_busy_block_denied">Bike4Mind needs calendar access for this. Allow calendar access in system settings, then turn it on again.</string>
@@ -173,6 +355,8 @@
     <string name="settings_server">Server: %1$s</string>
     <string name="settings_sign_out">Sign out</string>
     <string name="settings_delete_account">Delete account</string>
+    <string name="settings_sign_out_action">sign out</string>
+    <string name="settings_delete_account_action">delete account</string>
     <string name="settings_delete_account_detail">Permanently deletes your account after a %1$d-day grace period.</string>
 
     <string name="category_agent_completed_title">Agent finished</string>
@@ -367,4 +551,30 @@
     <string name="artifacts_error_rate_limited">Too many requests. Try again in a moment.</string>
     <string name="artifacts_error_unreadable">This needs a newer version of Bike4Mind.</string>
     <string name="artifacts_error_server">The server could not load your artifacts (HTTP %1$d).</string>
+    <string name="studio_tile_tracking_stopped">Status tracking stopped; the job may still be running</string>
+
+    <!-- Home-screen widgets (widgets/HomeWidgets.kt) -->
+    <string name="widget_latest_title">Latest creation</string>
+    <string name="widget_latest_description">The newest image you made in Studio.</string>
+    <string name="widget_latest_placeholder">Open Bike4Mind to see your newest image.</string>
+    <string name="widget_latest_image">Latest creation, %1$s</string>
+    <string name="widget_credits_title">Credits</string>
+    <string name="widget_credits_description">Your credit balance.</string>
+    <string name="widget_credits_placeholder">Open Bike4Mind to see your balance.</string>
+    <string name="widget_as_of">As of %1$s</string>
+    <string name="widget_agents_title">Agents</string>
+    <string name="widget_agents_description">Agents running from this phone.</string>
+    <string name="widget_agents_placeholder">Open Bike4Mind to follow your agents.</string>
+    <string name="widget_agents_idle">Nothing running</string>
+    <string name="widget_agents_stale">Open Bike4Mind to check on your agents.</string>
+    <string name="widget_agents_untitled">Untitled</string>
+    <string name="widget_agents_needs_you">Needs you</string>
+    <plurals name="widget_agents_running">
+        <item quantity="one">%1$d running</item>
+        <item quantity="other">%1$d running</item>
+    </plurals>
+    <string name="widget_decisions_title">Decisions</string>
+    <string name="widget_decisions_description">Approvals and brief decisions waiting on you.</string>
+    <string name="widget_decisions_placeholder">Open Bike4Mind to see what needs you.</string>
+    <string name="widget_decisions_waiting">waiting on you</string>
 </resources>

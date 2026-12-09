@@ -6,6 +6,7 @@ import {
   createMongoServer,
   MONGO_TEST_TIMEOUT_MS,
 } from '../../../../../../packages/database/src/__test__/createMongoServer';
+import { INCLUDE_TEMPORARY_SESSIONS_OPTION } from '@bike4mind/common';
 import { Session, User } from '@bike4mind/database';
 import type { IUserDocument } from '@bike4mind/database';
 import defineAbilitiesFor from '@bike4mind/server-utils/auth/ability';
@@ -42,9 +43,13 @@ vi.mock('@bike4mind/services/llm/ChatCompletionInvoke', async orig => ({
     invoke = (...a: unknown[]) => mockInvoke(...a);
   },
 }));
-vi.mock('@bike4mind/utils', async orig => ({
-  ...(await orig<Record<string, unknown>>()),
-  SQSService: class {},
+vi.mock('@bike4mind/utils/queue', () => ({ SQSService: class {} }));
+// Creating a session pushes session.created over the deployed websocket (no Resource in a test) and
+// writes its analytics event in a transaction, which this standalone mongod cannot run.
+vi.mock('../../../../../../packages/server-utils/src/managers/sessionSideEffects', async orig => ({
+  ...(await orig<object>()),
+  notifySessionCreated: vi.fn().mockResolvedValue(undefined),
+  logSessionCreatedEvent: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock('@bike4mind/server-utils/utils/chatCompletionDefaults', () => ({
   getDefaultChatCompletionOptions: () => ({}),
@@ -95,14 +100,21 @@ const createSession = (fields: Record<string, unknown> = {}) =>
   Session.create({ firstCreated: new Date(), lastUpdated: new Date(), userId: owner.id, name: 'nb', ...fields });
 
 /** Calls the route and returns the JSON body as it would cross the wire. */
-const post = async (sessionId: string): Promise<JsonResponse> => {
+const post = async (sessionId: string | undefined, extraBody: Record<string, unknown> = {}): Promise<JsonResponse> => {
   const json = vi.fn((payload: unknown) => payload);
   const status = vi.fn(() => ({ json }));
   const req = {
     user: owner,
     ability: defineAbilitiesFor(owner),
     headers: {},
-    body: { sessionId, message: 'Hello there', historyCount: 10, fabFileIds: [], params: { model: 'gpt-4o' } },
+    body: {
+      sessionId,
+      message: 'Hello there',
+      historyCount: 10,
+      fabFileIds: [],
+      params: { model: 'gpt-4o' },
+      ...extraBody,
+    },
     logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
   };
   await (handler as unknown as (req: unknown, res: unknown) => Promise<unknown>)(req, {
@@ -190,5 +202,28 @@ describe('POST /api/ai/llm with a real session (Mongo)', () => {
     expect(response.session).not.toHaveProperty('systemPromptText');
     expect(response.session).not.toHaveProperty('preauthorizedLakeIds');
     expect(response.session.origin).not.toHaveProperty('apiKeyId');
+  });
+
+  it('creates a requested temporary session and keeps it out of an ordinary list read', async () => {
+    const response = await post(undefined, { retentionMode: 'temporary' });
+
+    const id = response.session.id as string;
+    expect(response.session).toMatchObject({ retentionMode: 'temporary' });
+    const stored = await Session.findById(id)
+      .setOptions({ [INCLUDE_TEMPORARY_SESSIONS_OPTION]: true })
+      .lean();
+    expect(stored?.retentionMode).toBe('temporary');
+    // A read pinning one _id opens the chat on purpose; a listing is what must not see it.
+    const listed = await Session.find({ userId: owner.id }).lean();
+    expect(listed.map(doc => String(doc._id))).not.toContain(id);
+  });
+
+  it('ignores retentionMode when the request names an existing session', async () => {
+    const session = await createSession();
+
+    await post(session.id, { retentionMode: 'temporary' });
+
+    const stored = await Session.findById(session.id).lean();
+    expect(stored?.retentionMode).toBeUndefined();
   });
 });

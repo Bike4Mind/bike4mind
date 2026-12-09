@@ -7,7 +7,9 @@ import { promisify } from 'node:util';
 import {
   CALLABLE_FUNCTION_CALL_OUTCOMES,
   FUNCTION_CONTRACT_LIMITS,
+  FUNCTION_MCP_LIMITS,
   FUNCTION_RESULT_TOO_LARGE_PREFIX,
+  FUNCTION_TOOL_CALL_OUTSIDE_RUN_MESSAGE,
   PYODIDE_VERSION,
   canonicalJson,
   functionCallGluePy,
@@ -78,8 +80,33 @@ export const CALLABLE_FUNCTION_REASONS = [
   'start_timeout',
   'data_unavailable',
   'data_hash_mismatch',
+  'tool_call_pending',
+  'tool_call_outside_run',
 ] as const;
 export type CallableFunctionReason = (typeof CALLABLE_FUNCTION_REASONS)[number];
+
+/**
+ * One answered tool request: the request's JSON text as the glue wrote it, and the answer `call_tool` returns, as
+ * JSON.
+ */
+export interface CallableFunctionToolJournalEntry {
+  request: string;
+  answer: string;
+}
+
+/** A call's tool budget and the answers so far, in call order. Tool answers only: never a header or a key. */
+export interface CallableFunctionToolRun {
+  limit: number;
+  journal: CallableFunctionToolJournalEntry[];
+}
+
+/** The request a run stopped on, as the glue wrote it and as parsed here. */
+export interface CallableFunctionToolRequest {
+  request: string;
+  server: string;
+  tool: string;
+  arguments: Record<string, unknown>;
+}
 
 export type CallableFunctionRunPayload =
   | { op: 'read_contract'; code: string; limits?: CallableFunctionCallLimits }
@@ -91,6 +118,8 @@ export type CallableFunctionRunPayload =
       limits?: CallableFunctionCallLimits;
       /** Links signed for this call, never the bytes. */
       data?: CallableFunctionRunData[];
+      /** Present only when the contract declares MCP tools. */
+      tools?: CallableFunctionToolRun;
     };
 
 export interface CallableFunctionRunResult {
@@ -111,6 +140,8 @@ export interface CallableFunctionRunResult {
   startMs?: number;
   /** What the run loaded, for the stamp; set once the child replied. */
   runtime?: CallableFunctionRuntimeReport;
+  /** With reason `tool_call_pending`: the tool request the run stopped on. */
+  toolCall?: CallableFunctionToolRequest;
 }
 
 export interface CallableFunctionRuntimeReport {
@@ -129,6 +160,8 @@ export interface CallableFunctionChildRequest {
   pyodideVersion: string;
   /** The call's read-only data directory, mounted at `/data`; null when it has no data files. */
   dataDir: string | null;
+  /** The tool journal as JSON, read by the glue as `_fn_tool_journal_json`; null when there is none. */
+  toolJournalJson: string | null;
 }
 
 /** One reply line on the child's stdout. Its strings come from guest code and are checked here. */
@@ -145,6 +178,8 @@ export type CallableFunctionChildReply =
       errorClass?: string;
       /** Pyodide's loaded package names, read before guest code ran. */
       packages?: string[];
+      /** The tool request the run stopped on, as the glue wrote it. */
+      toolCallJson?: string;
     }
   | { ok: false; failure: 'request' | 'load' | 'version' };
 
@@ -403,7 +438,40 @@ function parseReply(raw: unknown): CallableFunctionChildReply | null {
           .filter((name): name is string => typeof name === 'string' && PACKAGE_NAME.test(name))
           .slice(0, MAX_PACKAGES)
       : [],
+    toolCallJson: optionalString(raw.toolCallJson),
   };
+}
+
+const TOOL_REQUEST_KEYS = ['arguments', 'server', 'tool'];
+
+/** A tool request from guest code (or a remote runtime's reply): exactly server, tool and arguments, within the cap. */
+export function parseToolRequest(request: unknown): CallableFunctionToolRequest | null {
+  if (typeof request !== 'string' || functionJsonBytes(request) > FUNCTION_MCP_LIMITS.argumentsBytes) return null;
+  let raw: unknown;
+  try {
+    raw = JSON.parse(request);
+  } catch {
+    return null;
+  }
+  if (!isObject(raw) || Object.keys(raw).sort().join() !== TOOL_REQUEST_KEYS.join()) return null;
+  if (typeof raw.server !== 'string' || typeof raw.tool !== 'string' || !isObject(raw.arguments)) return null;
+  return { request, server: raw.server, tool: raw.tool, arguments: raw.arguments };
+}
+
+/** The journal's bound: one entry per call made, each within the request and answer caps. */
+function validToolRun(tools: unknown): tools is CallableFunctionToolRun {
+  if (!isObject(tools) || !Number.isSafeInteger(tools.limit) || !Array.isArray(tools.journal)) return false;
+  const limit = tools.limit as number;
+  if (limit < 0 || limit > FUNCTION_MCP_LIMITS.callsPerCall || tools.journal.length > limit) return false;
+  return tools.journal.every(
+    entry =>
+      isObject(entry) &&
+      Object.keys(entry).length === 2 &&
+      typeof entry.request === 'string' &&
+      typeof entry.answer === 'string' &&
+      functionJsonBytes(entry.request) <= FUNCTION_MCP_LIMITS.argumentsBytes &&
+      functionJsonBytes(entry.answer) <= FUNCTION_MCP_LIMITS.answerBytes
+  );
 }
 
 const PACKAGE_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;
@@ -465,6 +533,7 @@ const GLUE_REFUSALS: ReadonlyArray<[string, CallableFunctionReason]> = [
   ['run must return a dict', 'result_not_dict'],
   ['run returned a value that is not valid JSON', 'result_not_json'],
   [FUNCTION_RESULT_TOO_LARGE_PREFIX, 'result_too_large'],
+  [FUNCTION_TOOL_CALL_OUTSIDE_RUN_MESSAGE, 'tool_call_outside_run'],
 ];
 
 /** The call log's `errorClass` pattern (`CallableFunctionCallModel`); a remote reply is held to it too. */
@@ -516,7 +585,7 @@ const safePaths = (problems: FunctionContractProblem[]): FunctionContractProblem
 
 const PAYLOAD_KEYS = {
   read_contract: ['op', 'code', 'limits'],
-  call: ['op', 'code', 'contract', 'params', 'limits', 'data'],
+  call: ['op', 'code', 'contract', 'params', 'limits', 'data', 'tools'],
 } as const;
 
 // Only the known keys, so the caps on each one bound the whole request (Lambda takes at most 6 MB).
@@ -526,6 +595,7 @@ function validPayload(payload: unknown): payload is CallableFunctionRunPayload {
   const keys: readonly string[] = PAYLOAD_KEYS[payload.op];
   if (!Object.keys(payload).every(key => keys.includes(key))) return false;
   if (payload.data !== undefined && !validRunData(payload.data)) return false;
+  if (payload.tools !== undefined && !validToolRun(payload.tools)) return false;
   return payload.op === 'read_contract' || (isObject(payload.params) && payload.contract !== undefined);
 }
 
@@ -602,16 +672,19 @@ export async function runCallableFunctionInChild(
     await data.release();
     return finish({ outcome: 'timeout' });
   }
+  const tools = payload.op === 'call' ? payload.tools : undefined;
   let run: ChildRun;
   try {
     run = await runChild(
       {
         op: payload.op,
-        glue: functionCallGluePy(limits.outputBytes),
+        // Every server run defines b4m_tools; with no declared tools each call answers `undeclared_tool`.
+        glue: functionCallGluePy(limits.outputBytes, { toolLimit: tools?.limit ?? 0 }),
         code: payload.code,
         paramsJson,
         pyodideVersion: PYODIDE_VERSION,
         dataDir: data.dir,
+        toolJournalJson: tools ? JSON.stringify(tools.journal) : null,
       },
       options,
       { ...limits, timeoutMs }
@@ -663,6 +736,14 @@ export async function runCallableFunctionInChild(
   // Key-sorted JSON: key order does not count, and -0 reads as 0, as the browser saves it.
   if (!pinned || !read.ok || canonicalJson(read.contract) !== canonicalJson(pinned)) {
     return refused('contract_changed');
+  }
+  if (reply.toolCallJson !== undefined) {
+    // Only a run that still has budget may stop on a request; anything else is not a reply this runtime gives.
+    const toolCall = parseToolRequest(reply.toolCallJson);
+    if (!toolCall || !tools || tools.journal.length >= tools.limit) {
+      return finish({ ...after, outcome: 'error', reason: 'no_reply' });
+    }
+    return finish({ ...after, outcome: 'refused', reason: 'tool_call_pending', toolCall });
   }
 
   const outputsJson = reply.outputsJson ?? '';

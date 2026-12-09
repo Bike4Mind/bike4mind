@@ -260,22 +260,6 @@ declare module "sst" {
       "type": "sst.sst.Secret"
       "value": string
     }
-    "OPTIHASHI_API_TOKEN": {
-      "type": "sst.sst.Secret"
-      "value": string
-    }
-    "OPTIHASHI_API_URL": {
-      "type": "sst.sst.Secret"
-      "value": string
-    }
-    "OPTIHASHI_WEBHOOK_SECRET": {
-      "type": "sst.sst.Secret"
-      "value": string
-    }
-    "OPTIHASHI_WEBHOOK_SECRET_PREVIOUS": {
-      "type": "sst.sst.Secret"
-      "value": string
-    }
     "ChatCompletion": {
       "type": "sst.aws.Service"
       "url": string
@@ -292,6 +276,22 @@ declare module "sst" {
       "type": "sst.sst.Secret"
       "value": string
     }
+    "RELAY_TICKET_SIGNING_KEY": {
+      "type": "sst.sst.Secret"
+      "value": string
+    }
+    "STATUS_ATLAS_CLIENT_ID": {
+      "type": "sst.sst.Secret"
+      "value": string
+    }
+    "STATUS_ATLAS_CLIENT_SECRET": {
+      "type": "sst.sst.Secret"
+      "value": string
+    }
+    "STATUS_ATLAS_PROJECT_ID": {
+      "type": "sst.sst.Secret"
+      "value": string
+    }
     "Router": {
       "type": "sst.aws.Router"
       "url": string
@@ -305,10 +305,6 @@ declare module "sst" {
       "value": string
     }
     "SECOPS_PROWLER_INGEST_TOKEN": {
-      "type": "sst.sst.Secret"
-      "value": string
-    }
-    "SECOPS_PROWLER_WORKFLOW_TOKEN": {
       "type": "sst.sst.Secret"
       "value": string
     }
@@ -333,6 +329,10 @@ declare module "sst" {
       "value": string
     }
     "SECRET_ENCRYPTION_KEY_PREVIOUS": {
+      "type": "sst.sst.Secret"
+      "value": string
+    }
+    "SECRET_DATA_KEY_WRAPPED": {
       "type": "sst.sst.Secret"
       "value": string
     }
@@ -516,7 +516,6 @@ declare module "sst" {
       "quest-export": string
       "qwork-run-completion": string
       "research-engine": string
-      "secops-triage": string
       "slack-export": string
       "sre-fix": string
       "sre-job": string
@@ -685,6 +684,10 @@ declare module "sst" {
       "type": "sst.aws.Queue"
       "url": string
     }
+    "previewSleepTargets": {
+      "list": string
+      "type": "sst.sst.Linkable"
+    }
     "publishedArtifactsBucket": {
       "name": string
       "type": "sst.aws.Bucket"
@@ -714,14 +717,6 @@ declare module "sst" {
       "url": string
     }
     "researchEngineQueueDLQ": {
-      "type": "sst.aws.Queue"
-      "url": string
-    }
-    "secopsTriageQueue": {
-      "type": "sst.aws.Queue"
-      "url": string
-    }
-    "secopsTriageQueueDLQ": {
       "type": "sst.aws.Queue"
       "url": string
     }
@@ -761,7 +756,6 @@ declare module "sst" {
       "questExportQueue": string
       "qworkRunCompletionQueue": string
       "researchEngineQueue": string
-      "secopsTriageQueue": string
       "slackExportQueue": string
       "sreFixQueue": string
       "sreJobQueue": string
@@ -785,6 +779,10 @@ declare module "sst" {
     "sreJobQueueDLQ": {
       "type": "sst.aws.Queue"
       "url": string
+    }
+    "statusEcsServices": {
+      "list": string
+      "type": "sst.sst.Linkable"
     }
     "subscriberFanoutV2": {
       "type": "sst.aws.Service"

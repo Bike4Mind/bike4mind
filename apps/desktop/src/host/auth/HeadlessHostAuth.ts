@@ -1,21 +1,37 @@
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { HOST_DEVICE_CLIENT_ID } from '@bike4mind/common';
 import type { AuthenticatedApiClient, AuthLogger } from '@bike4mind/client-auth';
 import type { AuthState, EnvironmentSelection, PendingApproval } from '@shared/auth';
 import type { HostResult } from '@shared/hostProtocol';
 import { AuthService, type AuthServiceDeps } from '../../main/auth/AuthService';
-import { normalizeSelection, validateSelection } from '../../main/auth/environment';
+import { normalizeSelection, resolveEnvironment, validateSelection } from '../../main/auth/environment';
 import { TokenVault, type VaultFile } from '../../main/auth/tokenVault';
 import { createVaultFile } from '../../main/auth/vaultFile';
 import { accountOf } from './hostAccount';
-import { createPermissionProtectedCipher } from './permissionProtectedCipher';
+import {
+  type CredentialReset,
+  describeCredentialReset,
+  describeSecretProtection,
+  HostSecretCipher,
+  type SecretProtection,
+} from './hostSecretCipher';
 import { ensurePrivateDirectory, restrictMode } from './privateDirectory';
+import { readSealedKeyIds } from './sealedKeyIds';
+import { createSecretServiceKeyStore } from './secretService/secretServiceKeyStore';
+import type { WrappingKeyStore } from './wrappingKeyStore';
 
-const VAULT_FILE_NAME = 'auth-vault.json';
+/** The stored sign-in, under the data directory. */
+export const VAULT_FILE_NAME = 'auth-vault.json';
 const OWNER_ONLY_FILE = 0o600;
 
 export type HostSignInStart = HostResult<'host/auth/start'>;
 export type HostAuthStatus = HostResult<'host/auth/status'>;
+/**
+ * The wire result plus what stays in-process until the host protocol carries it:
+ * `credentialsReset` is set on the start that replaced a lost host key and so dropped the
+ * sign-ins stored on this host.
+ */
+export type HeadlessSignInStart = HostSignInStart & { credentialsReset?: CredentialReset };
 
 export type HeadlessHostAuthOptions = {
   /** Holds the vault; created 0700, and tightened to it if it exists looser. */
@@ -27,6 +43,11 @@ export type HeadlessHostAuthOptions = {
   defaultApiUrl?: string;
   createDeviceFlowClient?: AuthServiceDeps['createDeviceFlowClient'];
   createApiClient?: AuthServiceDeps['createApiClient'];
+  /**
+   * Where the key that seals stored secrets lives. Omitted: the Secret Service on Linux, none
+   * elsewhere (owner-only files). Null: none.
+   */
+  secretKeyStore?: WrappingKeyStore | null;
 };
 
 export type HeadlessHostAuth = Pick<AuthService, 'getApiClient' | 'getState'> & {
@@ -36,8 +57,15 @@ export type HeadlessHostAuth = Pick<AuthService, 'getApiClient' | 'getState'> & 
    * Start the device flow and resolve once the code is ready, without waiting for approval.
    * Concurrent and repeated calls share the pending flow. The outcome arrives through state.
    */
-  startSignIn(): Promise<HostSignInStart>;
+  startSignIn(): Promise<HeadlessSignInStart>;
+  /**
+   * Sign in against `apiUrl` from now on, keeping the sessions stored for other servers. A no-op
+   * when the host already uses it; otherwise the host is signed in only if it holds a session there.
+   */
+  useEnvironment(apiUrl: string): Promise<void>;
   status(): HostAuthStatus;
+  /** How stored secrets are protected, including why an OS store is not in use. */
+  secretProtection(): SecretProtection;
   cancelSignIn(): Promise<void>;
   signOut(): Promise<void>;
   dispose(): void;
@@ -53,13 +81,22 @@ export function createHeadlessHostAuth(options: HeadlessHostAuthOptions): Headle
 }
 
 class HeadlessHostAuthService implements HeadlessHostAuth {
+  private readonly cipher: HostSecretCipher;
   private readonly vault: TokenVault;
   private readonly service: AuthService;
   private readonly listeners = new Set<(state: AuthState) => void>();
-  private starting: Promise<HostSignInStart> | null = null;
+  private starting: Promise<HeadlessSignInStart> | null = null;
 
   constructor(private readonly options: HeadlessHostAuthOptions) {
-    this.vault = new TokenVault(createPermissionProtectedCipher(), this.privateVaultFile(), options.logger);
+    const vaultFile = this.privateVaultFile();
+    this.cipher = new HostSecretCipher({
+      platform: process.platform,
+      dataDirectory: options.dataDirectory,
+      keyStore:
+        options.secretKeyStore === undefined ? defaultSecretKeyStore(options.dataDirectory) : options.secretKeyStore,
+      sealedKeyIds: () => readSealedKeyIds(() => vaultFile.read()),
+    });
+    this.vault = new TokenVault(this.cipher, vaultFile, options.logger);
     this.service = new AuthService({
       vault: this.vault,
       logger: options.logger,
@@ -86,11 +123,12 @@ class HeadlessHostAuthService implements HeadlessHostAuth {
   async initialize(): Promise<void> {
     await ensurePrivateDirectory(this.options.dataDirectory);
     await restrictMode(this.vaultPath(), OWNER_ONLY_FILE);
+    this.reportProtection(await this.cipher.open());
     if (this.options.defaultApiUrl !== undefined) await this.pinEnvironment(this.options.defaultApiUrl);
     await this.service.initialize();
   }
 
-  startSignIn(): Promise<HostSignInStart> {
+  startSignIn(): Promise<HeadlessSignInStart> {
     if (this.starting) return this.starting;
 
     const state = this.service.getState();
@@ -106,14 +144,34 @@ class HeadlessHostAuthService implements HeadlessHostAuth {
       return Promise.reject(new Error(`Cannot start sign-in while authentication is ${state.busy}.`));
     }
 
-    this.starting = this.beginSignIn().finally(() => {
-      this.starting = null;
-    });
+    this.starting = this.prepareSecretsForSignIn()
+      .then(async credentialsReset => {
+        const start = await this.beginSignIn();
+        return credentialsReset ? { ...start, credentialsReset } : start;
+      })
+      .finally(() => {
+        this.starting = null;
+      });
     return this.starting;
+  }
+
+  async useEnvironment(apiUrl: string): Promise<void> {
+    const selection = hostSelection(apiUrl);
+    const resolved = resolveEnvironment(selection, false);
+    if (resolved.status === 'configured' && resolved.environment.url === this.service.getState().environment.url) {
+      return;
+    }
+    this.options.logger.warn(`AUTH: the client uses ${apiUrl}; switching the host's server to it`);
+    const result = await this.service.setEnvironment(selection);
+    if (!result.ok) throw new Error(`Invalid API URL for the host: ${result.error}`);
   }
 
   status(): HostAuthStatus {
     return { account: accountOf(this.service.getState()) };
+  }
+
+  secretProtection(): SecretProtection {
+    return this.cipher.protection;
   }
 
   cancelSignIn(): Promise<void> {
@@ -126,6 +184,7 @@ class HeadlessHostAuthService implements HeadlessHostAuth {
 
   dispose(): void {
     this.service.dispose();
+    this.cipher.dispose();
     this.listeners.clear();
   }
 
@@ -169,6 +228,53 @@ class HeadlessHostAuthService implements HeadlessHostAuth {
     });
   }
 
+  /**
+   * Runs before every device flow, so new tokens are never kept where stored ones cannot follow:
+   * - A store that came up since start-up is adopted, and the session it holds is restored.
+   * - A key the store definitively lacks is replaced; the secrets it sealed are dropped, and the
+   *   returned {@link CredentialReset} says so. See {@link HostSecretCipher.replaceLostKey}.
+   * - A key that is locked, unreachable or not conclusively looked up refuses the sign-in with the
+   *   reason, rather than starting a memory-only session that the stored one would replace on the
+   *   next start. Nothing stored is replaced or dropped.
+   * `unprotectable` (Windows) still signs in, memory-only, as before.
+   */
+  private async prepareSecretsForSignIn(): Promise<CredentialReset | undefined> {
+    const before = this.cipher.protection;
+    let after = before;
+    let reset: CredentialReset | undefined;
+    if (before.kind !== 'os-key') {
+      try {
+        after = await this.cipher.open();
+        if (after.kind === 'unavailable') ({ protection: after, reset } = await this.cipher.replaceLostKey());
+      } catch (err) {
+        this.options.logger.warn(
+          `SECRETS: re-checking secret protection failed (${err instanceof Error ? err.name : 'unknown'})`
+        );
+        after = this.cipher.protection;
+      }
+    }
+    if (reset) {
+      this.options.logger.warn(
+        `SECRETS: ${describeCredentialReset(reset)} (previous key ${reset.previousKeyIds.join(', ')})`
+      );
+    }
+    if (!sameProtection(before, after)) {
+      this.reportProtection(after);
+      await this.service.initialize();
+      if (this.service.getState().status === 'signed-in') throw new Error(alreadySignedInMessage());
+    }
+    if (after.kind === 'unavailable' && after.reason !== 'unprotectable') {
+      throw new Error(`Cannot sign in: ${describeSecretProtection(after)}.`);
+    }
+    return reset;
+  }
+
+  private reportProtection(protection: SecretProtection): void {
+    const line = `SECRETS: secret storage: ${describeSecretProtection(protection)}`;
+    if (protection.kind === 'unavailable') this.options.logger.warn(line);
+    else this.options.logger.debug(line);
+  }
+
   /** Why AuthService.signIn returned without publishing a code. */
   private signInNotStartedMessage(): string {
     const state = this.service.getState();
@@ -178,11 +284,7 @@ class HeadlessHostAuthService implements HeadlessHostAuth {
 
   /** Store the given endpoint as the selection, so AuthService resolves it instead of the baked default. */
   private async pinEnvironment(apiUrl: string): Promise<void> {
-    const selection: EnvironmentSelection = { preset: 'custom', customUrl: apiUrl };
-    const validation = validateSelection(selection);
-    if (!validation.ok) throw new Error(`Invalid API URL for the host: ${validation.error}`);
-
-    const normalized = normalizeSelection(selection);
+    const normalized = hostSelection(apiUrl);
     const stored = await this.vault.getEnvironment();
     if (stored?.preset === normalized.preset && stored.customUrl === normalized.customUrl) return;
     await this.vault.setEnvironment(normalized);
@@ -208,6 +310,28 @@ class HeadlessHostAuthService implements HeadlessHostAuth {
       },
     };
   }
+}
+
+/** DBUS_SESSION_BUS_ADDRESS is the only environment variable read; see secretService/busAddress.ts. */
+function defaultSecretKeyStore(dataDirectory: string): WrappingKeyStore | null {
+  if (process.platform !== 'linux' || typeof process.getuid !== 'function') return null;
+  return createSecretServiceKeyStore({
+    dataDirectory: resolve(dataDirectory),
+    sessionBusAddress: process.env.DBUS_SESSION_BUS_ADDRESS,
+    uid: process.getuid(),
+  });
+}
+
+function hostSelection(apiUrl: string): EnvironmentSelection {
+  const selection: EnvironmentSelection = { preset: 'custom', customUrl: apiUrl };
+  const validation = validateSelection(selection);
+  if (!validation.ok) throw new Error(`Invalid API URL for the host: ${validation.error}`);
+  return normalizeSelection(selection);
+}
+
+function sameProtection(a: SecretProtection, b: SecretProtection): boolean {
+  if (a.kind !== b.kind) return false;
+  return a.kind !== 'unavailable' || b.kind !== 'unavailable' || a.reason === b.reason;
 }
 
 function alreadySignedInMessage(): string {

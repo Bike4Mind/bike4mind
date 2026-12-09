@@ -97,10 +97,6 @@ vi.mock('@bike4mind/services', async orig => {
   const actual = await orig<Record<string, unknown>>();
   return {
     ...actual,
-    userApiKeyService: {
-      ...(actual.userApiKeyService as object),
-      validateUserApiKey: (...a: unknown[]) => mocks.validate(...a),
-    },
     sessionService: {
       ...(actual.sessionService as object),
       getSession: (...a: unknown[]) => mocks.getSession(...a),
@@ -108,6 +104,10 @@ vi.mock('@bike4mind/services', async orig => {
     },
   };
 });
+vi.mock('@bike4mind/services/userApiKeyService/validate', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  validateUserApiKey: (...a: unknown[]) => mocks.validate(...a),
+}));
 
 vi.mock('@bike4mind/database', async orig => {
   const actual = await orig<Record<string, unknown>>();
@@ -144,6 +144,34 @@ vi.mock('@bike4mind/database', async orig => {
     newAccountSpendCapAdapters: {
       adminSettings: { findAll: async () => [], findBySettingNames: async () => [] },
       personalSpendSince: async () => [],
+    },
+  };
+});
+// Modules that import these from the subpath have to see the same mocks as the root importers.
+vi.mock('@bike4mind/database/models/billing/newAccountSpendCapAdapters', async importOriginal => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return {
+    ...actual,
+    newAccountSpendCapAdapters: {
+      adminSettings: { findAll: async () => [], findBySettingNames: async () => [] },
+      personalSpendSince: async () => [],
+    },
+  };
+});
+vi.mock('@bike4mind/database/connect', () => ({
+  connectDB: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  const RealUser = actual.User as Record<string, unknown>;
+  return {
+    ...actual,
+    User: Object.assign(Object.create(RealUser), { findById: (...a: unknown[]) => mocks.userFindById(...a) }),
+    userRepository: {
+      ...(actual.userRepository as object),
+      incrementCredits: (...a: unknown[]) => mocks.incrementCredits(...a),
+      // reserveVoiceHold's new-account spend cap reads the user; this one has no createdAt, so it is never capped.
+      findById: async (id: string) => ({ id }),
     },
   };
 });

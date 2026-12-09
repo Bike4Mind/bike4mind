@@ -1,5 +1,6 @@
 import { useBatchShare, useCancelInvite, useShareDocument } from '@client/app/hooks/data/invites';
-import { useUserRevokeSharing } from '@client/app/hooks/data/user';
+import { userQueryKey, useSetSessionMemberPermissions, useUserRevokeSharing } from '@client/app/hooks/data/user';
+import { useQueryClient } from '@tanstack/react-query';
 import { useCopyToClipboard } from '@client/app/hooks/useCopyToClipboard';
 import { useConfirmation } from '@client/app/hooks/useConfirmation';
 import { useUser } from '@client/app/contexts/UserContext';
@@ -37,6 +38,8 @@ import {
   IconButton,
   Modal,
   ModalClose,
+  Option,
+  Select,
   Sheet,
   Tab,
   TabList,
@@ -51,12 +54,13 @@ import GroupIcon from '@mui/icons-material/Group';
 import ShareIcon from '@mui/icons-material/Share';
 import EmailIcon from '@mui/icons-material/Email';
 
-import UsernameText from './UsernameText';
-import { FormEvent, useEffect, useState } from 'react';
+import UsernameText, { getUserDisplayLabel, type UserIdentityFields } from './UsernameText';
+import { FormEvent, useEffect, useId, useRef, useState } from 'react';
 import cloneDeep from 'lodash/cloneDeep';
 import { toast } from 'sonner';
 import { brandAlpha } from '../../utils/themes/colors';
 import { api } from '@client/app/contexts/ApiContext';
+import { getSessionByIdFromServer } from '@client/app/utils/sessionsAPICalls';
 import { getErrorMessage } from '@client/app/utils/error';
 import { isAxiosError } from 'axios';
 
@@ -139,6 +143,7 @@ const ShareDocumentModal = ({ id, onClose, type, open, name, users, ownerId, fil
   const [recipients, setRecipients] = useState<{ value: string[]; error?: string | null }>({ value: [] });
   const [currentInputValue, setCurrentInputValue] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(false);
+  const titleId = useId();
   const [tabIndex, setTabIndex] = useState(1);
   const [sharingPolicy, setSharingPolicy] = useState<OrganizationSharingPolicy | null>(null);
   useEffect(() => {
@@ -168,10 +173,12 @@ const ShareDocumentModal = ({ id, onClose, type, open, name, users, ownerId, fil
   const [generatedLink, setGeneratedLink] = useState('');
   const [completedShares, setCompletedShares] = useState<number>(0);
   const [sharedUsers, setSharedUsers] = useState<IUserShare[]>(users || []);
+  const sharedUsersVersion = useRef(0);
   const [emailMessage, setEmailMessage] = useState<string>('');
   const { copied, handleCopyToClipboard } = useCopyToClipboard();
   const { currentUser } = useUser();
   const confirm = useConfirmation();
+  const queryClient = useQueryClient();
 
   // Determine if this is bulk sharing
   const isBulkSharingFiles = Boolean(files && files.length > 0);
@@ -200,6 +207,54 @@ const ShareDocumentModal = ({ id, onClose, type, open, name, users, ownerId, fil
   // Shared by the notebook and file notes below so the two cannot drift apart.
   const linkExpiryNote = canTurnOffLinks ? 'Links keep working until you turn them off.' : "Links don't expire.";
   const [revokedLink, setRevokedLink] = useState('');
+  // The owner sets each member of a notebook to view or edit; a link join starts at view.
+  const canSetMemberRole = !isBulkSharing && !!id && type === InviteType.Session && ownerId === currentUser?.id;
+  const setMemberPermissions = useSetSessionMemberPermissions();
+  const revokeUserSharing = useUserRevokeSharing({
+    onSuccess: () => toast.success("Successfully revoked user's sharing permission"),
+    onError: () => toast.error('Failed to revoke user sharing permission'),
+  });
+  const memberMutationPending = setMemberPermissions.isPending || revokeUserSharing.isPending;
+  // The users prop comes from the cached notebook list, which misses anyone who joined by link
+  // since it loaded; re-read the members so the owner can see and set them.
+  useEffect(() => {
+    const version = ++sharedUsersVersion.current;
+    // A response belongs to this resource and this open lifetime, even for non-owner sharing.
+    const invalidate = () => {
+      sharedUsersVersion.current++;
+    };
+    if (!open || !canSetMemberRole) return invalidate;
+    let active = true;
+    getSessionByIdFromServer(id!)
+      .then(session => {
+        if (active && sharedUsersVersion.current === version) setSharedUsers(session.users ?? []);
+      })
+      .catch(() => {
+        /* Keep the list the notebook arrived with. */
+      });
+    return () => {
+      active = false;
+      invalidate();
+    };
+  }, [open, canSetMemberRole, id, type]);
+  const handleMemberRoleChange = (member: IUserShare, canEdit: boolean) => {
+    if (!canSetMemberRole || memberMutationPending) return;
+    // The open-time read predates this write and must never replace its result.
+    const version = ++sharedUsersVersion.current;
+    const held = member.permissions ?? [];
+    const permissions = canEdit
+      ? [...new Set([...held, Permission.update])]
+      : held.filter(permission => permission !== Permission.update);
+    setMemberPermissions.mutate(
+      { sessionId: id!, userId: String(member.userId), permissions },
+      {
+        onSuccess: session => {
+          if (sharedUsersVersion.current === version) setSharedUsers(session.users ?? []);
+        },
+        onError: error => toast.error(getErrorMessage(error)),
+      }
+    );
+  };
   const cancelInvites = useCancelInvite({
     onSuccess: () => {
       setRevokedLink(generatedLink);
@@ -226,11 +281,6 @@ const ShareDocumentModal = ({ id, onClose, type, open, name, users, ownerId, fil
       onCancel: () => {},
     });
   };
-
-  const revokeUserSharing = useUserRevokeSharing({
-    onSuccess: () => toast.success("Successfully revoked user's sharing permission"),
-    onError: () => toast.error('Failed to revoke user sharing permission'),
-  }).mutate;
 
   // Keep this in-case we revisit permission updating on sharing
   const [permissions] = useState<{ value: Permission[]; error?: string | null }>({
@@ -530,16 +580,35 @@ const ShareDocumentModal = ({ id, onClose, type, open, name, users, ownerId, fil
   });
 
   const handleUserDelete = async (userId: string) => {
+    if (memberMutationPending) return;
+    const confirmationVersion = sharedUsersVersion.current;
+    // The chip's UsernameText has already fetched this user into the cache.
+    const recipientLabel = getUserDisplayLabel(
+      queryClient.getQueryData<UserIdentityFields>(userQueryKey(userId)),
+      true
+    );
     confirm({
       title: `Revoke sharing for user`,
-      description: 'Are you sure you want to revoke sharing for this user?',
-      onOk: async () => {
-        await revokeUserSharing({
-          type: type as InviteType.FabFile | InviteType.Session,
-          id: id!,
-          userId,
-        });
-        setSharedUsers((prevUsers: IUserShare[]) => prevUsers.filter((u: IUserShare) => u.userId !== userId));
+      description: recipientLabel
+        ? `Are you sure you want to revoke sharing for ${recipientLabel}?`
+        : 'Are you sure you want to revoke sharing for this user?',
+      onOk: () => {
+        // Only notebook-owner writes compete with the open-time membership read.
+        // Ignore responses after a resource switch.
+        const version =
+          canSetMemberRole && sharedUsersVersion.current === confirmationVersion
+            ? ++sharedUsersVersion.current
+            : confirmationVersion;
+        revokeUserSharing.mutate(
+          { type: type as InviteType.FabFile | InviteType.Session, id: id!, userId },
+          {
+            onSuccess: () => {
+              if (sharedUsersVersion.current === version) {
+                setSharedUsers(previous => previous.filter(user => String(user.userId) !== userId));
+              }
+            },
+          }
+        );
       },
       onCancel: () => {},
     });
@@ -568,6 +637,9 @@ const ShareDocumentModal = ({ id, onClose, type, open, name, users, ownerId, fil
     >
       <Sheet
         className="share-modal-content"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
         sx={{
           width: '660px',
           boxShadow: 'lg',
@@ -576,7 +648,7 @@ const ShareDocumentModal = ({ id, onClose, type, open, name, users, ownerId, fil
       >
         <ModalClose />
         <Box textAlign={'center'}>
-          <Typography mt={'30px'} mb={'20px'} component={'h2'} level="h4">
+          <Typography id={titleId} mt={'30px'} mb={'20px'} component={'h2'} level="h4">
             Share {type === InviteType.Session ? 'Notebook' : type} - {displayName}
           </Typography>
           {isBulkSharing && (
@@ -866,7 +938,7 @@ const ShareDocumentModal = ({ id, onClose, type, open, name, users, ownerId, fil
             </form>
           </Box>
         </Tabs>
-        {sharedUsers && sharedUsers.length > 0 && tabIndex === 0 && !isBulkSharing && (
+        {sharedUsers && sharedUsers.length > 0 && (tabIndex === 0 || canSetMemberRole) && !isBulkSharing && (
           <Box>
             <Divider>
               <Chip
@@ -890,26 +962,63 @@ const ShareDocumentModal = ({ id, onClose, type, open, name, users, ownerId, fil
                 borderRadius: '10px',
               })}
             >
-              {sharedUsers.map((user, index) => (
-                <UsernameText
-                  key={index}
-                  id={user.userId as string}
-                  parent={props => (
-                    <Chip
-                      variant="soft"
-                      size="md"
-                      color="primary"
-                      sx={theme => ({
-                        backgroundColor: theme.palette.notebooklist.focusedBackground,
-                        width: '500px',
-                      })}
-                      endDecorator={<ChipDelete onClick={() => handleUserDelete(user.userId as string)} />}
-                      {...props}
-                    />
-                  )}
-                  useEmail
-                />
-              ))}
+              {sharedUsers.map(user => {
+                const chip = (
+                  <UsernameText
+                    key={user.userId}
+                    id={user.userId as string}
+                    parent={props => (
+                      <Chip
+                        variant="soft"
+                        size="md"
+                        color="primary"
+                        sx={theme => ({
+                          backgroundColor: theme.palette.notebooklist.focusedBackground,
+                          width: canSetMemberRole ? '100%' : '500px',
+                        })}
+                        endDecorator={
+                          <ChipDelete
+                            data-testid="share-modal-recipient-revoke-btn"
+                            disabled={memberMutationPending}
+                            onClick={() => handleUserDelete(user.userId as string)}
+                          />
+                        }
+                        data-testid="share-modal-recipient-chip"
+                        {...props}
+                      />
+                    )}
+                    useEmail
+                    fallbackLabel="Unknown user"
+                  />
+                );
+                if (!canSetMemberRole) return chip;
+                // Outside the Chip: Joy turns off pointer events on a non-clickable chip's content.
+                return (
+                  <Box key={user.userId} sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 0.5 }}>
+                    <Box sx={{ flex: 1, minWidth: 0 }}>{chip}</Box>
+                    {!user.projectId && !user.sessionId && (
+                      <Select
+                        size="sm"
+                        variant="outlined"
+                        data-testid="share-modal-member-role-select"
+                        value={user.permissions?.includes(Permission.update) ? 'edit' : 'view'}
+                        disabled={memberMutationPending}
+                        onChange={(_, value) => value && handleMemberRoleChange(user, value === 'edit')}
+                        sx={{ minWidth: 112 }}
+                        // Joy's default popup layer sits under the modal.
+                        slotProps={{ listbox: { sx: { zIndex: 1500 } } }}
+                      >
+                        <Option value="view" data-testid="share-modal-member-role-view">
+                          Can view
+                        </Option>
+                        <Option value="edit" data-testid="share-modal-member-role-edit">
+                          Can edit
+                        </Option>
+                      </Select>
+                    )}
+                  </Box>
+                );
+              })}
             </Box>
           </Box>
         )}

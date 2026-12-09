@@ -1,8 +1,6 @@
 import {
   BedrockEmbeddingModel,
   countCodePoints,
-  getEmbeddingModelCapabilities,
-  isSupportedEmbeddingModel,
   DEFAULT_PASSAGE_TOKEN_TARGET,
   DocumentDateSource,
   type ExtractionRefusalReason,
@@ -34,6 +32,7 @@ import { getDocumentProxy } from 'unpdf';
 import { z } from 'zod';
 import { Logger } from '@bike4mind/observability';
 import { S3Storage } from './storage';
+import { effectiveChunkTokenLimit, embeddingModelContextWindow, embeddingWindowBuffer } from './chunkTokenLimit';
 
 /**
  * Bounds on PPTX zip extraction. A .pptx is a zip; a crafted one can pack far more slide
@@ -226,6 +225,152 @@ const extractSlideRunTexts = (xml: string): string[] => {
   return texts;
 };
 
+const PPTX_SLIDE_PATH_RE = /^ppt\/slides\/slide\d+\.xml$/;
+const PPTX_PRESENTATION_PATH = 'ppt/presentation.xml';
+const PPTX_PRESENTATION_RELS_PATH = 'ppt/_rels/presentation.xml.rels';
+const MAX_PPTX_INDEX_XML_BYTES = 1024 * 1024;
+
+// The attribute text of each `<tag ...>` in `xml`, found with indexOf so a tag that never closes
+// costs one pass rather than a rescan per occurrence. Also matches longer tag names sharing the prefix.
+function openTagBodies(xml: string, tag: string): string[] {
+  const bodies: string[] = [];
+  let i = xml.indexOf(tag);
+  while (i !== -1) {
+    const end = xml.indexOf('>', i);
+    if (end === -1) break;
+    bodies.push(xml.slice(i + tag.length, end));
+    i = xml.indexOf(tag, end);
+  }
+  return bodies;
+}
+
+// A double-quoted attribute's value from a tag body, matched on the whole name (`id` never matches `r:id`).
+function xmlAttr(tagBody: string, name: string): string | undefined {
+  const parts = tagBody.split('"');
+  for (let i = 0; i + 1 < parts.length; i += 2) {
+    const before = parts[i];
+    if (before.endsWith(`${name}=`) && /\s/.test(before.charAt(before.length - name.length - 2))) {
+      return parts[i + 1];
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Slide part paths in the order ppt/presentation.xml lists them, or [] when that list is missing or
+ * unreadable. Best-effort, like readOoxmlDocumentDate: a bad index part only loses the order.
+ */
+async function readPresentationSlideOrder(zip: JSZip, logger: Pick<Logger, 'warn'>): Promise<string[]> {
+  const presEntry = zip.files[PPTX_PRESENTATION_PATH];
+  const relsEntry = zip.files[PPTX_PRESENTATION_RELS_PATH];
+  if (!presEntry || !relsEntry) return [];
+  try {
+    const pres = await readZipEntryBounded(presEntry as unknown as BoundedZipEntry, MAX_PPTX_INDEX_XML_BYTES);
+    const rels = await readZipEntryBounded(relsEntry as unknown as BoundedZipEntry, MAX_PPTX_INDEX_XML_BYTES);
+    if (!pres.ok || !rels.ok) {
+      logger.warn(`PPTX slide list exceeded ${MAX_PPTX_INDEX_XML_BYTES} bytes; slides ordered by file name`);
+      return [];
+    }
+    const targets = new Map<string, string>();
+    for (const body of openTagBodies(rels.text, '<Relationship')) {
+      const id = xmlAttr(body, 'Id');
+      const target = xmlAttr(body, 'Target');
+      if (id && target) targets.set(id, target.startsWith('/') ? target.slice(1) : `ppt/${target}`);
+    }
+    const order: string[] = [];
+    const seen = new Set<string>();
+    for (const body of openTagBodies(pres.text, '<p:sldId')) {
+      const rId = xmlAttr(body, 'r:id');
+      const path = rId ? targets.get(rId) : undefined;
+      if (path && PPTX_SLIDE_PATH_RE.test(path) && zip.files[path] && !seen.has(path)) {
+        seen.add(path);
+        order.push(path);
+      }
+    }
+    return order;
+  } catch (error) {
+    logger.warn(`Could not read the PPTX slide list; slides ordered by file name: ${(error as Error).message}`);
+    return [];
+  }
+}
+
+/**
+ * Text of each slide in a .pptx, in slide order, as `Slide N: <text>`. Slides with no text are
+ * omitted. Shared by the chunker and the attach-time reader so both number slides the same way.
+ */
+export async function extractPptxSlideTexts(zip: JSZip, logger: Pick<Logger, 'warn'>): Promise<string[]> {
+  const byFileName = Object.keys(zip.files)
+    .filter(p => PPTX_SLIDE_PATH_RE.test(p))
+    .sort((a, b) => {
+      const na = parseInt(a.match(/slide(\d+)\.xml$/)?.[1] ?? '0', 10);
+      const nb = parseInt(b.match(/slide(\d+)\.xml$/)?.[1] ?? '0', 10);
+      return na - nb;
+    });
+  // File names keep their original numbers when slides are reordered; the deck's order is the
+  // presentation's slide list. Slides it does not list go last rather than being dropped.
+  const listed = await readPresentationSlideOrder(zip, logger);
+  const listedSet = new Set(listed);
+  const allSlidePaths = [...listed, ...byFileName.filter(p => !listedSet.has(p))];
+  const slidePaths = allSlidePaths.slice(0, MAX_PPTX_SLIDES);
+  if (allSlidePaths.length > slidePaths.length) {
+    logger.warn(`PPTX declares ${allSlidePaths.length} slides; only the first ${MAX_PPTX_SLIDES} are chunked`);
+  }
+
+  const decodeXmlEntities = (s: string): string =>
+    s
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&apos;/g, "'")
+      .replace(/&amp;/g, '&');
+
+  const slideTexts: string[] = [];
+  let totalXmlBytes = 0;
+  let totalTextChars = 0;
+  for (let i = 0; i < slidePaths.length; i++) {
+    const entry = zip.files[slidePaths[i]];
+    // Bound the decompressed XML as it inflates rather than trusting the entry's self-declared
+    // uncompressed size, which comes from the zip's own headers. Cap this read at whatever is
+    // left of the aggregate budget too, so an exhausted budget stops the walk rather than
+    // inflating one more full-sized slide first.
+    const entryCap = Math.min(MAX_SLIDE_XML_BYTES, MAX_PPTX_TOTAL_XML_BYTES - totalXmlBytes);
+    // `internalStream` is documented ZipObject API but is missing from the `jszip` types.
+    const read = await readZipEntryBounded(entry as unknown as BoundedZipEntry, entryCap);
+    if (!read.ok) {
+      if (entryCap < MAX_SLIDE_XML_BYTES) {
+        logger.warn(
+          `PPTX slide XML exhausted the ${MAX_PPTX_TOTAL_XML_BYTES}-byte total budget at slide ${i + 1}; remaining slides are not chunked`
+        );
+        break;
+      }
+      logger.warn(`Skipping oversized PPTX slide ${i + 1} (over ${MAX_SLIDE_XML_BYTES} bytes decompressed)`);
+      continue;
+    }
+    totalXmlBytes += read.byteLength;
+    const text = extractSlideRunTexts(read.text)
+      .map(r => decodeXmlEntities(r))
+      .join(' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      // Slide text of the marker's own shape would read as a slide boundary downstream (see
+      // SLIDE_MARKER_RE in the retrieve_knowledge_content tool), so it loses the colon's adjacency.
+      .replace(/Slide (\d+):/g, 'Slide $1 :');
+    if (text) {
+      // Truncate rather than push whole, so one text-heavy slide cannot overshoot the cap.
+      const kept = text.slice(0, MAX_EXTRACTED_TEXT_CHARS - totalTextChars);
+      slideTexts.push(`Slide ${i + 1}: ${kept}`);
+      totalTextChars += kept.length;
+      if (totalTextChars >= MAX_EXTRACTED_TEXT_CHARS) {
+        logger.warn(
+          `PPTX extracted text reached the ${MAX_EXTRACTED_TEXT_CHARS}-character cap at slide ${i + 1}; remaining slides are not chunked`
+        );
+        break;
+      }
+    }
+  }
+  return slideTexts;
+}
+
 export const ChunkSchema = z.object({
   text: z.string(),
   tokenCount: z.number(),
@@ -257,50 +402,7 @@ const isEmbeddingModel = <T extends SupportedEmbeddingModel>(
   return Object.values(modelEnum).includes(model as T);
 };
 
-/**
- * The embedding model's context window in tokens - the HARD ceiling an embedding call accepts.
- * Extracted from SmartChunker so a caller (the chunk queue handler, #1662) can compute the same
- * effective passage limit for owner-altitude policy resolution and cross-lake conflict reporting
- * without constructing a chunker. Throws on an unsupported model, exactly as the chunker does.
- */
-export function embeddingModelContextWindow(model: string): number {
-  if (!isSupportedEmbeddingModel(model)) throw new Error(`Unsupported embedding model: ${model}`);
-  return getEmbeddingModelCapabilities(model).maxInputTokens;
-}
-
-/**
- * The buffer subtracted from the model window to absorb cross-provider tokenizer differences
- * (char/4 approximations can undercount by ~8-10% vs tiktoken). A value < 1 is a percent of the
- * window (floored to >= 32 tokens); a value >= 1 is an absolute token count.
- */
-export function embeddingWindowBuffer(maxTokens: number, bufferPercentOrValue = 0.2): number {
-  return bufferPercentOrValue < 1
-    ? Math.max(Math.floor(maxTokens * bufferPercentOrValue), 32)
-    : Math.floor(bufferPercentOrValue);
-}
-
-/**
- * The effective per-chunk token limit the chunker will actually use: the SOFT passage target
- * (retrieval granularity) hard-capped to the buffered model window (an oversized chunk fails the
- * embedding call). THE single source of truth for that clamp - SmartChunker's constructor and the
- * chunk handler's conflict/observability logic (#1662) both derive from it, so a resolved policy
- * value can never drift from the granularity it actually produces. An omitted/invalid target falls
- * back to DEFAULT_PASSAGE_TOKEN_TARGET; a supplied one is floored to MIN_PASSAGE_TOKEN_TARGET.
- */
-export function effectiveChunkTokenLimit(opts: {
-  model: string;
-  passageTokenTarget?: number;
-  bufferPercentOrValue?: number;
-}): number {
-  const maxTokens = embeddingModelContextWindow(opts.model);
-  const hardLimit = maxTokens - embeddingWindowBuffer(maxTokens, opts.bufferPercentOrValue ?? 0.2);
-  const { passageTokenTarget } = opts;
-  const target =
-    passageTokenTarget !== undefined && Number.isFinite(passageTokenTarget) && passageTokenTarget > 0
-      ? Math.max(Math.floor(passageTokenTarget), MIN_PASSAGE_TOKEN_TARGET)
-      : DEFAULT_PASSAGE_TOKEN_TARGET;
-  return Math.min(hardLimit, target);
-}
+export { effectiveChunkTokenLimit, embeddingModelContextWindow, embeddingWindowBuffer };
 
 /**
  * Why chunkFile declined to read a file, reported by SmartChunker.getExtractionRefusal(). `reason`
@@ -1090,67 +1192,7 @@ export class SmartChunker {
   private async chunkPPTX(content: Buffer): Promise<Chunk[]> {
     const zip = await JSZip.loadAsync(content);
     this.lastDocumentDate = await this.readOoxmlDocumentDate(zip);
-    const allSlidePaths = Object.keys(zip.files)
-      .filter(p => /^ppt\/slides\/slide\d+\.xml$/.test(p))
-      .sort((a, b) => {
-        const na = parseInt(a.match(/slide(\d+)\.xml$/)?.[1] ?? '0', 10);
-        const nb = parseInt(b.match(/slide(\d+)\.xml$/)?.[1] ?? '0', 10);
-        return na - nb;
-      });
-    const slidePaths = allSlidePaths.slice(0, MAX_PPTX_SLIDES);
-    if (allSlidePaths.length > slidePaths.length) {
-      this.logger.warn(`PPTX declares ${allSlidePaths.length} slides; only the first ${MAX_PPTX_SLIDES} are chunked`);
-    }
-
-    const decodeXmlEntities = (s: string): string =>
-      s
-        .replace(/&lt;/g, '<')
-        .replace(/&gt;/g, '>')
-        .replace(/&quot;/g, '"')
-        .replace(/&apos;/g, "'")
-        .replace(/&amp;/g, '&');
-
-    const slideTexts: string[] = [];
-    let totalXmlBytes = 0;
-    let totalTextChars = 0;
-    for (let i = 0; i < slidePaths.length; i++) {
-      const entry = zip.files[slidePaths[i]];
-      // Bound the decompressed XML as it inflates rather than trusting the entry's self-declared
-      // uncompressed size, which comes from the zip's own headers. Cap this read at whatever is
-      // left of the aggregate budget too, so an exhausted budget stops the walk rather than
-      // inflating one more full-sized slide first.
-      const entryCap = Math.min(MAX_SLIDE_XML_BYTES, MAX_PPTX_TOTAL_XML_BYTES - totalXmlBytes);
-      // `internalStream` is documented ZipObject API but is missing from the `jszip` types.
-      const read = await readZipEntryBounded(entry as unknown as BoundedZipEntry, entryCap);
-      if (!read.ok) {
-        if (entryCap < MAX_SLIDE_XML_BYTES) {
-          this.logger.warn(
-            `PPTX slide XML exhausted the ${MAX_PPTX_TOTAL_XML_BYTES}-byte total budget at slide ${i + 1}; remaining slides are not chunked`
-          );
-          break;
-        }
-        this.logger.warn(`Skipping oversized PPTX slide ${i + 1} (over ${MAX_SLIDE_XML_BYTES} bytes decompressed)`);
-        continue;
-      }
-      totalXmlBytes += read.byteLength;
-      const text = extractSlideRunTexts(read.text)
-        .map(r => decodeXmlEntities(r))
-        .join(' ')
-        .replace(/\s+/g, ' ')
-        .trim();
-      if (text) {
-        // Truncate rather than push whole, so one text-heavy slide cannot overshoot the cap.
-        const kept = text.slice(0, MAX_EXTRACTED_TEXT_CHARS - totalTextChars);
-        slideTexts.push(`Slide ${i + 1}: ${kept}`);
-        totalTextChars += kept.length;
-        if (totalTextChars >= MAX_EXTRACTED_TEXT_CHARS) {
-          this.logger.warn(
-            `PPTX extracted text reached the ${MAX_EXTRACTED_TEXT_CHARS}-character cap at slide ${i + 1}; remaining slides are not chunked`
-          );
-          break;
-        }
-      }
-    }
+    const slideTexts = await extractPptxSlideTexts(zip, this.logger);
 
     const fullText = slideTexts.join('\n\n');
     if (!fullText.trim()) {

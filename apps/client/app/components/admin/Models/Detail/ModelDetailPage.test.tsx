@@ -499,7 +499,7 @@ describe('ModelDetailPage', () => {
   });
 });
 
-describe('links from a model page into full-admin tabs', () => {
+describe('links from a model page into other admin tabs', () => {
   const keyRow = modelRow({
     id: BEDROCK_ID,
     status: 'hidden',
@@ -531,14 +531,21 @@ describe('links from a model page into full-admin tabs', () => {
     await waitFor(() => expect(router.state.location.search).toMatchObject({ tab: ADMIN_MODEL_LOGS_TAB_SLUG }));
   });
 
-  it('disables them, with the reason, for a delegate whose permissions do not open those tabs', async () => {
+  it('disables the ones a support reader cannot open, with the reason, and keeps Usage since Model metrics opens to them', async () => {
     user.current = { isAdmin: false, adminPermissions: ['support:read'] };
     const fix = await open();
 
     expect(fix).toBeDisabled();
-    expect(screen.getByTestId('model-detail-usage-link')).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByTestId('model-detail-usage-link')).toHaveAttribute('aria-disabled', 'false');
     expect(screen.getByTestId('model-detail-logs-link')).toHaveAttribute('aria-disabled', 'true');
-    expect(screen.getAllByTestId('models-tab-blocked-action')).toHaveLength(3);
+    expect(screen.getAllByTestId('models-tab-blocked-action')).toHaveLength(2);
+  });
+
+  it('enables Logs for a support reader who can also read restricted logs', async () => {
+    user.current = { isAdmin: false, adminPermissions: ['support:read', 'logs:read_restricted'] };
+    await open();
+
+    expect(screen.getByTestId('model-detail-logs-link')).toHaveAttribute('aria-disabled', 'false');
   });
 
   it('keeps Open key settings working for a settings manager, since General settings opens to them', async () => {
@@ -546,9 +553,9 @@ describe('links from a model page into full-admin tabs', () => {
     const fix = await open();
 
     expect(fix).not.toBeDisabled();
-    expect(screen.getByTestId('model-detail-usage-link')).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByTestId('model-detail-usage-link')).toHaveAttribute('aria-disabled', 'false');
     expect(screen.getByTestId('model-detail-logs-link')).toHaveAttribute('aria-disabled', 'true');
-    expect(screen.getAllByTestId('models-tab-blocked-action')).toHaveLength(2);
+    expect(screen.getAllByTestId('models-tab-blocked-action')).toHaveLength(1);
   });
 });
 

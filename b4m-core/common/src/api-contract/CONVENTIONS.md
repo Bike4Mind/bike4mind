@@ -85,56 +85,34 @@ response - a greppable escape hatch with a written reason, not a way to skip the
 quietly. The only current use is `executeTool`'s 500, where a tool that ran but failed
 returns the full `ToolExecutionResponse` (`success: false`).
 
-**On the `name` field.** `apps/client/server/middlewares/errorHandler.ts` adds `name` -
-the thrower's error *class* (`NotFoundError`, `UnprocessableEntityError`) - to every error
-body it serves, which is every route, not just the contracted ones. That is an internal
-implementation detail on a public wire, and it is going away.
+**Bespoke error schemas extend the envelope.** `errorHandler` serves every *thrown* error
+body regardless of which schema the contract declared for that status, so a bespoke error
+schema (`InsufficientCreditsErrorSchema`, `ttsErrorResponseSchema`) that re-declared
+`error` from scratch would omit a field the wire carries. Those derive from
+`ApiErrorSchema` via `.extend()` instead, so a change to the envelope is a single edit.
 
-It is **deprecated, sunset 2026-12-01**, and documented in the envelope until then.
-Neither of the two obvious moves is right on its own:
-
-- Removing it outright today would be a silent removal, which section 7 forbids -
-  "undocumented legacy routes still count as published if they are reachable", and the
-  same reasoning covers a reachable field. An audit found no consumer in `apps/client`,
-  `packages/cli` (`extractServerMessage` reads `error` then `message`), the premium
-  overlays, or the generated client - which was never going to carry it, since
-  `ErrorResponse` never declared it. External callers cannot be audited from here, so the
-  window exists for them.
-- Documenting it *permanently* would be worse than either: it promotes a class name we
-  rename at will into public API we then owe compatibility on. So it carries
-  `deprecated: true` and a sunset in its description, not a plain field entry.
-
-Deprecate-then-remove is the combination that works: the envelope is honest **now**, and
-the field still leaves. Branch on the HTTP status, not on `name`. On the sunset date drop
-it from `errorHandler.ts`, `ApiErrorSchema`, and `ErrorResponse` together.
-
-Note that this reaches past contracts that name `ApiErrorSchema` directly. `errorHandler`
-serves every *thrown* error body regardless of which schema the contract declared for that
-status, so a bespoke error schema (`InsufficientCreditsErrorSchema`,
-`ttsErrorResponseSchema`) would omit a field the wire carries. Those derive from
-`ApiErrorSchema` via `.extend()` rather than re-declaring `error`/`request_id`, which is
-also what makes the sunset a single edit.
+*History:* `errorHandler` used to add `name` - the thrower's error class - to every body.
+That leaked an internal class name onto a public wire, so it was documented as deprecated
+and removed on its 2026-12-01 sunset. Do not reintroduce it; branch on the HTTP status and
+`errorCode`.
 
 **The predicate is per body, not per status.** Write a bespoke error schema from scratch
 only when *no* body for that status is thrown; a status reachable both ways keeps the
-envelope, because the fields errorHandler adds (`request_id`, and `name` until its
-sunset) are then genuinely optional rather than absent. Directly written
-bodies are ordinary, not exceptional: `/api/ai/tts` writes a body for every error status
-it declares - and, through its upstream-4xx passthrough, for several it does not - while
-only three of them (`401`, `422`, `429`) can also be reached by a throw.
-`ttsResponseTooLargeSchema` is the current example of a status no throw can reach, and
-says so; `ttsErrorResponseSchema` documents the mixed case.
+envelope, because the field errorHandler adds (`request_id`) is then genuinely optional
+rather than absent. Directly written bodies are ordinary, not exceptional: `/api/ai/tts`
+writes a body for every error status it declares - and, through its upstream-4xx
+passthrough, for several it does not - while only three of them (`401`, `422`, `429`) can
+also be reached by a throw. `ttsResponseTooLargeSchema` is the current example of a status
+no throw can reach, and says so; `ttsErrorResponseSchema` documents the mixed case.
 
 **[gated]** Now that the runtime and the spec agree, the middleware is pinned to the
 envelope: `errorHandler.test.ts` asserts every key `errorHandler` adds is one
 `ApiErrorSchema` declares - across all three of its branches, including the `HTTPError`
 one that spreads `additionalInfo` (the endpoint's own typed members are excluded by key,
-since those are its contract's concern). So a new undocumented field fails CI, and it
-fails again if `name` is dropped from only some of the three places above. `ApiErrorSchema`
+since those are its contract's concern). So a new undocumented field fails CI. `ApiErrorSchema`
 is the plain twin of `ErrorResponse` (the OpenAPI layer is generate-time only, so
 `apps/client` cannot import the component); `openapi/errorEnvelopeParity.test.ts` keeps the
-two copies from drifting, and pins `name`'s published `deprecated: true` and sunset date so
-the deprecation cannot quietly decay into a plain documented field.
+two copies from drifting.
 
 ### Status codes for shared conditions
 
@@ -148,6 +126,7 @@ re-deciding per endpoint:
 | Missing or invalid credential | `401` | - |
 | Valid key, missing scope | `403` | - (the body carries `required_scopes`, and `also_required_scopes` when set) |
 | Valid credential, but an admin suspended the owner's account | `403` | `account_suspended` (the body carries `suspension`: `reason_category`, and `terms_url` / `appeal_url` when the deployment has a website; never the signals behind the decision; not retryable) |
+| A real secret of an expired MCP key | `401` | `api_key_expired` (the body carries `renewal.renew_url` when the deployment has an app URL; remediation is minting a replacement key) |
 | Method the contract does not declare | `405` | - (`Allow` header; answered before auth, auto-documented on every operation) |
 | Provider rejected *our* credentials | `401` | `provider_rejected` |
 | Provider failed to generate (upstream error) | `502` | - |
@@ -192,7 +171,8 @@ re-deciding per endpoint:
 | Org-billed API key names a billing organization other than its own | `403` | `billing_organization_mismatch` |
 | The caller's organization policy does not allow the requested model | `403` | `org_model_not_allowed` (choose a model from `GET /api/v1/models`, which lists only allowed ones) |
 | The request names a built-in tool the caller's organization policy does not allow | `403` | `org_tool_not_allowed` (drop the tool from the request) |
-| Org-billed API key's organization is gone, or its holder has left it | `400` | - (re-mint the key) |
+| An organization sharing policy refuses a public page or share link (publish routes) | `403` | `public_sharing_blocked` or `external_sharing_blocked` |
+| Org-billed API key's organization is gone, or its holder has left it | `400` | - (re-mint the key); the publish routes classify a gone organization as `billing_organization_unavailable` |
 | Cancel of a job the provider is already rendering and billing | `409` | `not_cancellable` (do not retry; the job runs to its end and is charged if it produces output) |
 | Declared client build (`X-Client-Name` + `X-Client-Version`) is below the minimum served for that client | `426` | `upgrade_required` (the body carries `client_name` and `minimum_version`; answered by every transport, auto-documented on every operation, see [section 9](#9-client-versions)) |
 

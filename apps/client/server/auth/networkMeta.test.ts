@@ -14,6 +14,20 @@ const updateOne = vi.fn();
 const record = vi.fn();
 const alertSignupNetworkBurst = vi.fn();
 
+vi.mock('@bike4mind/database/models/auth/AuthEventModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    authEventRepository: root.authEventRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/UserModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    User: root.User,
+  };
+});
 vi.mock('@bike4mind/database', () => ({
   User: { updateOne: (...args: unknown[]) => updateOne(...args) },
   authEventRepository: { record: (...args: unknown[]) => record(...args) },

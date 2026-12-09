@@ -2,7 +2,8 @@
 export const ADMIN_AUDIT_DEFAULT_CRITICAL_GRANT_CREDITS = 50_000;
 export const ADMIN_AUDIT_DEFAULT_DAILY_GRANT_CREDITS = 200_000;
 
-export type AdminAuditCategory = 'credits' | 'access' | 'identity' | 'account' | 'org' | 'settings' | 'support';
+export type AdminAuditCategory =
+  'credits' | 'access' | 'identity' | 'account' | 'org' | 'settings' | 'support' | 'status';
 export type AdminAuditSeverity = 'info' | 'notice' | 'critical';
 
 export type AdminAuditCatalogueEntry = {
@@ -108,6 +109,9 @@ export const ADMIN_AUDIT_CATALOGUE = {
   'user.erasure.previewed': { category: 'account', severity: 'notice', write: 'strict' },
   'user.erasure.requested': { category: 'account', severity: 'critical', write: 'strict' },
   'user.erasure.completed': { category: 'account', severity: 'critical', write: 'strict' },
+  // The same for a person without an account (packages/scripts/src/email-data-subject.ts), named by a
+  // keyed hash of their addresses only.
+  'data_subject.email_erasure.completed': { category: 'account', severity: 'critical', write: 'strict' },
   'user.deletion.denied': { category: 'account', severity: 'critical', write: 'bestEffort' },
   // notice, not critical like user.deleted: the sweep carrying out a user's own scheduled deletion.
   'user.deletion.completed': { category: 'account', severity: 'notice', write: 'strict' },
@@ -144,6 +148,7 @@ export const ADMIN_AUDIT_CATALOGUE = {
   'org.custom_mcp_policy.updated': { category: 'org', severity: 'notice', write: 'bestEffort' },
   'org.model_policy.updated': { category: 'org', severity: 'notice', write: 'bestEffort' },
   'org.slack_channel_api_posting.updated': { category: 'org', severity: 'notice', write: 'strict' },
+  'org.slack_channel_app_read.updated': { category: 'org', severity: 'notice', write: 'strict' },
   // Target the member, not the org, so the entry reaches the user's Admin log; organizationId names the org.
   'org.member.added': { category: 'org', severity: 'notice', write: 'strict' },
   'org.member.removed': { category: 'org', severity: 'notice', write: 'strict' },
@@ -343,6 +348,7 @@ export const ADMIN_AUDIT_CATALOGUE = {
   'ops.dlq.discarded': { category: 'support', severity: 'notice', write: 'bestEffort' },
   'ops.dlq.triage.dismissed': { category: 'support', severity: 'notice', write: 'strict' },
   'ops.dlq.triage.accepted': { category: 'support', severity: 'notice', write: 'strict' },
+  'ops.dlq.fix.attached': { category: 'support', severity: 'notice', write: 'strict' },
   'ops.agent_executions.cleaned_up': { category: 'support', severity: 'notice', write: 'bestEffort' },
   // Handler coverage: billing and model config
   'settings.model_price.repriced': { category: 'settings', severity: 'notice', write: 'strict' },
@@ -377,6 +383,8 @@ export const ADMIN_AUDIT_CATALOGUE = {
   'settings.modal.deleted': { category: 'settings', severity: 'notice', write: 'bestEffort' },
   'settings.release_note.updated': { category: 'settings', severity: 'notice', write: 'bestEffort' },
   'settings.release_note.status_changed': { category: 'settings', severity: 'notice', write: 'bestEffort' },
+  'settings.feature_release.created': { category: 'settings', severity: 'info', write: 'bestEffort' },
+  'settings.feature_release.deleted': { category: 'settings', severity: 'notice', write: 'bestEffort' },
   'settings.business_link.created': { category: 'settings', severity: 'info', write: 'bestEffort' },
   'settings.business_link.updated': { category: 'settings', severity: 'info', write: 'bestEffort' },
   'settings.business_link.deleted': { category: 'settings', severity: 'notice', write: 'bestEffort' },
@@ -406,6 +414,19 @@ export const ADMIN_AUDIT_CATALOGUE = {
   'user.accounts.migrated': { category: 'account', severity: 'notice', write: 'bestEffort' },
   'user.reg_invite.updated': { category: 'access', severity: 'notice', write: 'strict' },
   'user.reg_invite.created': { category: 'access', severity: 'notice', write: 'strict' },
+  // Delegated invites: a user sends package invites within an admin-granted cap. `sent` is written for a
+  // non-admin actor; the entry records no invitee address, so erasure has nothing to scan.
+  'user.delegated_invite.sent': { category: 'access', severity: 'info', write: 'strict' },
+  'user.delegated_invite.admin_sent': { category: 'access', severity: 'notice', write: 'strict' },
+  'user.delegated_invite.assignment_created': { category: 'access', severity: 'notice', write: 'strict' },
+  'user.delegated_invite.assignment_updated': { category: 'access', severity: 'notice', write: 'strict' },
+  'user.delegated_invite.assignment_revoked': { category: 'access', severity: 'notice', write: 'strict' },
+  'user.grant_package.applied': {
+    category: 'credits',
+    severity: 'notice',
+    write: 'strict',
+    escalatesAboveGrantThreshold: true,
+  },
   'user.waitlist_subscriber.deleted': { category: 'support', severity: 'info', write: 'bestEffort' },
   'org.created': { category: 'org', severity: 'notice', write: 'bestEffort' },
   // Handler coverage: telemetry, backfills and health
@@ -492,6 +513,33 @@ export const ADMIN_AUDIT_CATALOGUE = {
   'admin.role.created': { category: 'access', severity: 'notice', write: 'strict' },
   'admin.role.updated': { category: 'access', severity: 'critical', write: 'strict' },
   'admin.role.deleted': { category: 'access', severity: 'notice', write: 'strict' },
+  // Status page (pages/api/admin/status-page). strict: each changes public output; notes stay bestEffort.
+  'status.incident.created': { category: 'status', severity: 'info', write: 'strict' },
+  'status.incident.published': { category: 'status', severity: 'notice', write: 'strict' },
+  'status.incident.updated': { category: 'status', severity: 'notice', write: 'strict' },
+  'status.incident.corrected': { category: 'status', severity: 'notice', write: 'strict' },
+  'status.incident.resolved': { category: 'status', severity: 'notice', write: 'strict' },
+  'status.incident.reopened': { category: 'status', severity: 'notice', write: 'strict' },
+  'status.incident.retracted': { category: 'status', severity: 'critical', write: 'strict' },
+  'status.incident.classification_raised': { category: 'status', severity: 'notice', write: 'strict' },
+  'status.incident.classification_lowered': { category: 'status', severity: 'critical', write: 'strict' },
+  'status.incident.note_added': { category: 'status', severity: 'info', write: 'bestEffort' },
+  'status.incident.postmortem_attached': { category: 'status', severity: 'notice', write: 'strict' },
+  'status.component.pinned': { category: 'status', severity: 'notice', write: 'strict' },
+  'status.component.unpinned': { category: 'status', severity: 'notice', write: 'strict' },
+  'status.component.suppressed': { category: 'status', severity: 'notice', write: 'strict' },
+  'status.component.edited': { category: 'status', severity: 'notice', write: 'strict' },
+  'status.component.published': { category: 'status', severity: 'notice', write: 'strict' },
+  'status.component.history_corrected': { category: 'status', severity: 'critical', write: 'strict' },
+  'status.snapshot.force_published': { category: 'status', severity: 'notice', write: 'strict' },
+  'status.probes.manual_run': { category: 'status', severity: 'notice', write: 'strict' },
+  // Product registry. Egress decides where probe traffic may go, so setting it is critical.
+  'status.product.created': { category: 'status', severity: 'info', write: 'strict' },
+  'status.product.edited': { category: 'status', severity: 'notice', write: 'strict' },
+  'status.product.egress_set': { category: 'status', severity: 'critical', write: 'strict' },
+  'status.product.egress_cleared': { category: 'status', severity: 'notice', write: 'strict' },
+  'status.product.published': { category: 'status', severity: 'notice', write: 'strict' },
+  'status.product.retired': { category: 'status', severity: 'notice', write: 'strict' },
 } as const satisfies Record<string, AdminAuditCatalogueEntry>;
 
 export type AdminAuditAction = keyof typeof ADMIN_AUDIT_CATALOGUE;

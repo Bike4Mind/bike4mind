@@ -1,10 +1,18 @@
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { HostArtifactError, hostArtifactProvider, isHostVersion, readHostArtifact } from './hostArtifact';
+import { acquireInstallLock } from '../../local/installLock';
+import {
+  HostArtifactError,
+  HostArtifactRuntimeMissingError,
+  hostArtifactProvider,
+  isHostVersion,
+  readHostArtifact,
+  scriptArtifactBuilder,
+} from './hostArtifact';
 
 let root: string;
 
@@ -163,6 +171,39 @@ describe('hostArtifactProvider', () => {
     expect(build).toHaveBeenCalledTimes(2);
   });
 
+  it('runs one build for two providers on the same source, as the SSH and local hosts are', async () => {
+    let concurrent = 0;
+    let most = 0;
+    const build = vi.fn(async (version: string) => {
+      concurrent += 1;
+      most = Math.max(most, concurrent);
+      await new Promise(resolve => setTimeout(resolve, 20));
+      writeArtifact(join(root, 'out', 'host-artifact'), version);
+      concurrent -= 1;
+    });
+    const source = { packaged: false as const, appPath: root, build };
+    const ssh = hostArtifactProvider(source, '1.2.3');
+    const local = hostArtifactProvider(source, '1.2.3');
+
+    const [fromSsh, fromLocal] = await Promise.all([ssh(), local()]);
+    expect(fromSsh).toBe(fromLocal);
+    expect(build).toHaveBeenCalledTimes(1);
+    expect(most).toBe(1);
+    expect(readdirSync(join(root, 'out')).sort()).toEqual(['host-artifact']);
+  });
+
+  it('waits for a build another process holds the lock for', async () => {
+    mkdirSync(join(root, 'out'));
+    const lock = await acquireInstallLock(join(root, 'out', 'host-artifact.lock'), { token: 'other', waitMs: 0 });
+    const build = vi.fn(async (version: string) => writeArtifact(join(root, 'out', 'host-artifact'), version));
+    const provided = hostArtifactProvider({ packaged: false, appPath: root, build }, '1.2.3')();
+    await new Promise(resolve => setTimeout(resolve, 150));
+    expect(build).not.toHaveBeenCalled();
+    await lock.release();
+    await expect(provided).resolves.toMatchObject({ version: '1.2.3' });
+    expect(build).toHaveBeenCalledTimes(1);
+  });
+
   it('fails clearly when the source run build fails', async () => {
     const build = vi.fn(async () => {
       throw new HostArtifactError('Building the host program failed (exit 1): boom');
@@ -172,4 +213,50 @@ describe('hostArtifactProvider', () => {
     await expect(provide()).rejects.toThrow('boom');
     expect(build).toHaveBeenCalledTimes(2);
   });
+});
+
+describe('scriptArtifactBuilder', () => {
+  let directory: string;
+  beforeEach(() => {
+    directory = mkdtempSync(join(tmpdir(), 'b4m-builder-'));
+  });
+  afterEach(() => {
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  /** Stands in for Electron-as-Node: records its arguments and exits with `code`. */
+  function fakeNode(code: number): string {
+    const path = join(directory, 'node');
+    writeFileSync(path, `#!/bin/sh\nprintf '%s\\n' "$@" > "${join(directory, 'args')}"\nexit ${code}\n`, {
+      mode: 0o755,
+    });
+    return path;
+  }
+  const args = () => readFileSync(join(directory, 'args'), 'utf8').trim().split('\n');
+
+  it.skipIf(process.platform === 'win32')('builds as before unless asked for the runtime', async () => {
+    await scriptArtifactBuilder(directory, fakeNode(0))('1.2.3');
+    expect(args()).toEqual([join(directory, 'scripts', 'host-artifact.cjs'), 'build', '--version', '1.2.3']);
+    await scriptArtifactBuilder(directory, fakeNode(0), { nodeRuntime: true })('1.2.3');
+    expect(args()).toEqual([
+      join(directory, 'scripts', 'host-artifact.cjs'),
+      'build',
+      '--version',
+      '1.2.3',
+      '--node-runtime',
+    ]);
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'reports a runtime it could not prepare apart from other failures',
+    async () => {
+      const missing = await scriptArtifactBuilder(directory, fakeNode(3), { nodeRuntime: true })('1.2.3').catch(
+        (error: unknown) => error
+      );
+      expect(missing).toBeInstanceOf(HostArtifactRuntimeMissingError);
+      const failed = await scriptArtifactBuilder(directory, fakeNode(1))('1.2.3').catch((error: unknown) => error);
+      expect(failed).toBeInstanceOf(HostArtifactError);
+      expect(failed).not.toBeInstanceOf(HostArtifactRuntimeMissingError);
+    }
+  );
 });

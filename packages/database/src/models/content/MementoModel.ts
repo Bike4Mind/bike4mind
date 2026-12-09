@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Schema, Model, model, FilterQuery } from 'mongoose';
 import { IMementoDocument, IMementoRepository, MementoTier, MementoType } from '@bike4mind/common';
 import BaseRepository from '@bike4mind/db-core';

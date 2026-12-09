@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose from 'mongoose';
 import BaseRepository from '@bike4mind/db-core';
 
@@ -16,6 +17,8 @@ import {
   type PromptMeta,
   CONFIDENCE_GATE_MODES,
   type ConfidenceGateMode,
+  PUBLIC_LAKE_SCOPES,
+  type PublicLakeScope,
 } from '@bike4mind/common';
 export { AGENT_EXECUTION_STATUSES, ACTIVE_AGENT_EXECUTION_STATUSES, type AgentExecutionStatus };
 
@@ -164,7 +167,7 @@ export interface IOptiPlanStep {
  */
 export interface IOptiPlanState {
   /**
-   * True once optihashi_decompose has run (recorded for the ledger's active check). The re-plan
+   * True once the decompose tool has run (recorded for the ledger's active check). The re-plan
    * block itself keys on a LOADED plan (`steps.length > 0`), not this flag alone -- a failed or
    * unparseable first decompose sets this with no captured steps and must stay re-runnable.
    */
@@ -411,6 +414,12 @@ export interface IAgentExecution {
    * Absent means not withheld, matching QuestStartBodySchema.adminRoleWithheld.
    */
   adminRoleWithheld?: boolean;
+  /**
+   * Resolved at creation from the credential and `public_lakes` (requestPublicLakeScope): `all` turns
+   * off the follow filter on unscoped lake reach. Inherited by child and DAG-node runs; absent on a
+   * web-app run, which keeps the follow filter.
+   */
+  publicLakeScope?: PublicLakeScope;
   /** IDs of mementos injected into the first-iteration prompt. Written once at iteration 0;
    * read by persistRunAsQuest so all terminal paths (continuation, gate-stop, abort) get the badge. */
   usedMementoIds?: string[];
@@ -508,8 +517,8 @@ export interface IAgentExecution {
   confidenceOverrides?: number[];
 
   /**
-   * Durable optimizer plan ledger (#680). Present only on opti agent runs; rehydrated each
-   * invocation so the decompose-once / plan-completion guards survive continuation Lambdas.
+   * Durable plan ledger. Present only on runs that capture a plan; rehydrated each invocation
+   * so contributed tool-map guards keep their state across continuation Lambdas.
    */
   optiPlanState?: IOptiPlanState;
 
@@ -818,6 +827,7 @@ const AgentExecutionSchema = new mongoose.Schema(
     enableMementos: { type: Boolean },
     enableLattice: { type: Boolean },
     enableArtifacts: { type: Boolean },
+    publicLakeScope: { type: String, enum: PUBLIC_LAKE_SCOPES },
     // `default: undefined` so an absent field stays absent (a bare [String] would
     // materialize [] on every doc, indistinguishable from "profile denies nothing").
     profileDeniedTools: { type: [String], default: undefined },
@@ -1932,6 +1942,17 @@ class AgentExecutionRepository extends BaseRepository<IAgentExecution> {
     await this.model.updateOne({ _id: id }, { $set: update });
   }
 
+  /** `markAborted` only while the status is still one of `fromStatuses`; false when it moved on. */
+  async markAbortedIfStatus(id: string, fromStatuses: AgentExecutionStatus[]): Promise<boolean> {
+    const now = new Date();
+    const result = await this.model.updateOne(
+      { _id: id, status: { $in: fromStatuses } },
+      { $set: { status: 'aborted', abortedAt: now, completedAt: now } },
+      { runValidators: true }
+    );
+    return result.modifiedCount > 0;
+  }
+
   async setAbortFlag(id: string): Promise<void> {
     await this.model.updateOne({ _id: id }, { $set: { abortedAt: new Date() } });
   }
@@ -1978,9 +1999,16 @@ class AgentExecutionRepository extends BaseRepository<IAgentExecution> {
    * `awaiting_subagent`, and records what the parent is waiting on - all in one update
    * so a Lambda kill cannot leave the doc in an inconsistent state (e.g., status updated
    * but checkpoint stale).
+   *
+   * Skips the write and returns false when `abortedAt` is set, so an abort that lands
+   * before the handoff is never overwritten by a waiting status.
    */
-  async setWaitingOnChild(id: string, waitingOnChild: IWaitingOnChild, checkpoint: unknown): Promise<void> {
-    await this.model.updateOne({ _id: id }, { $set: { waitingOnChild, status: 'awaiting_subagent', checkpoint } });
+  async setWaitingOnChild(id: string, waitingOnChild: IWaitingOnChild, checkpoint: unknown): Promise<boolean> {
+    const result = await this.model.updateOne(
+      { _id: id, abortedAt: { $exists: false } },
+      { $set: { waitingOnChild, status: 'awaiting_subagent', checkpoint } }
+    );
+    return result.matchedCount > 0;
   }
 
   /**
@@ -2183,12 +2211,13 @@ class AgentExecutionRepository extends BaseRepository<IAgentExecution> {
    * Mark the parent as `awaiting_dag_children` and record what it's waiting on.
    * Mirrors `setWaitingOnChild` shape - the resume Lambda uses this to know
    * which child nodes are still in flight without re-scanning all siblings.
+   * Same `abortedAt` guard and boolean return as `setWaitingOnChild`.
    */
   async setWaitingOnDagChildren(
     id: string,
     waitingOnDagChildren: IWaitingOnDagChildren,
     checkpoint?: unknown
-  ): Promise<void> {
+  ): Promise<boolean> {
     const setOps: Record<string, unknown> = {
       waitingOnDagChildren,
       status: 'awaiting_dag_children',
@@ -2196,7 +2225,8 @@ class AgentExecutionRepository extends BaseRepository<IAgentExecution> {
     if (checkpoint !== undefined) {
       setOps.checkpoint = checkpoint;
     }
-    await this.model.updateOne({ _id: id }, { $set: setOps });
+    const result = await this.model.updateOne({ _id: id, abortedAt: { $exists: false } }, { $set: setOps });
+    return result.matchedCount > 0;
   }
 
   /**

@@ -1,5 +1,6 @@
 import '@bike4mind/server-utils/lib/settings/registerContributedSettings';
 import '@bike4mind/server-utils/navigation/registerContributedViews';
+import { settleFeatureOperationFromQuest } from '@bike4mind/server-utils/analytics/featureOperations';
 import {
   connectDB,
   questRepository,
@@ -31,6 +32,7 @@ import {
   fallbackLakeSettingsRepository,
   latticeModelRepository,
   lakeAccessEventRepository,
+  lakeFollowRepository,
   Quest,
   scopedSettingsRepository,
   usageEventRepository,
@@ -38,6 +40,7 @@ import {
 import { userApiKeyRepository } from '@bike4mind/database/auth';
 import { newAccountSpendCapAdaptersWithAlert } from '@bike4mind/server-utils/billing/newAccountSpendCapWithAlert';
 import { recordUserLimitEvent } from '@bike4mind/server-utils/billing/userLimitEvents';
+import { createAdminAssistantBudget } from '@bike4mind/server-utils/admin/ai/adminAssistantBudget';
 import { lakeWriteToolDb } from '@bike4mind/server-utils/dataLakes/lakeWriteToolDb';
 import { NotFoundError } from '@bike4mind/utils';
 import { Logger } from '@bike4mind/observability';
@@ -184,6 +187,7 @@ export const getStaticOptions = () => {
       // in the tool) - this only wires the incident record, not the block.
       imageModerationIncidents,
       lakeAccessEvents: lakeAccessEventRepository,
+      lakeFollows: lakeFollowRepository,
       scopedSettings: scopedSettingsRepository,
       ...lakeWriteToolDb,
     },
@@ -194,6 +198,8 @@ export const getStaticOptions = () => {
     slackWebhookUrl: Config.SLACK_WEBHOOK_URL,
     abilityGetter: defineAbilitiesFor,
     workspaceDeniedTools: premiumWorkspaceDeniedTools,
+    // Shared with getDefaultChatCompletionOptions: the admin panel's chat can reach either path.
+    adminAssistantBudget: createAdminAssistantBudget(new Logger({ metadata: { component: 'adminAssistantBudget' } })),
     workspaceSessionSettings: premiumWorkspaceSessionSettings,
     coreTutorialTurns,
     getScopeFilter: (user: IUserDocument, permission: Permission, modelName: string) =>
@@ -398,6 +404,7 @@ export async function processQuest(
         ...(frozen ? { errorCode: SPEND_FROZEN_ERROR_CODE } : {}),
       });
       await liveActivity.end('failed');
+      await settleFeatureOperationFromQuest(params.questId, logger);
       return;
     }
 
@@ -494,6 +501,7 @@ export async function processQuest(
     throw error;
   }
   await liveActivity.end();
+  await settleFeatureOperationFromQuest(params.questId, logger);
 
   await recordFirstChatValue({
     user,

@@ -15,6 +15,7 @@ import type {
   AnalyticsRange,
   TopAccountRow,
 } from '@client/app/utils/analyticsOverview';
+import type { AnalyticsCountryMeasure } from '@client/app/utils/analyticsByCountry';
 import {
   AdminPageHeader,
   SegmentedControl,
@@ -33,16 +34,22 @@ import { ActiveUsersSection } from './ActiveUsersSection';
 import { AcquisitionSection } from './AcquisitionSection';
 import { ActivationFunnelSection } from './ActivationFunnelSection';
 import { CohortsSection } from './CohortsSection';
+import { ByCountrySection } from './ByCountry/ByCountrySection';
+import { useAnalyticsByCountry } from './useAnalyticsByCountry';
+import { useScrollToHash } from './useScrollToHash';
 import { SignupsSection, type SignupWindowSelection } from './SignupsSection';
 import { CreditsSection, FeatureUsageSection, ModelUsageSection } from './UsageSections';
 import { TopAccountsSection } from './TopAccountsSection';
 import { downloadAnalyticsExport } from './analyticsExport';
 import { useAnalyticsTopAccounts } from './useAnalyticsTopAccounts';
 import {
+  ANALYTICS_BY_COUNTRY_ANCHOR,
   ANALYTICS_SEARCH_KEYS,
   readAcquisitionControls,
+  readCountryMeasure,
   readAnalyticsFilters,
   writeAcquisitionControls,
+  writeCountryMeasure,
   writeAnalyticsFilters,
   type AcquisitionControls,
 } from './analyticsTabSearch';
@@ -75,7 +82,7 @@ const ACCOUNTS_OPTIONS = [
 ] as const;
 const FOOTERS: Record<AnalyticsAccounts, string> = {
   external:
-    'Active users: an AI request that UTC day from the web app, CLI, Desktop or an agent run; internal, Developer-tagged, test, banned and AI-held accounts are not counted. A signup is real when the email is verified, the account is not banned or held, and it made an AI request within 7 days; every other signup, banned or held ones included, is suspected. External API users are shown separately regardless of Accounts and not counted. Days are UTC.',
+    'Active users: an AI request that UTC day from the web app, CLI, Desktop, an MCP host or an agent run; internal, Developer-tagged, test, banned and AI-held accounts are not counted. A signup is real when the email is verified, the account is not banned or held, and it made an AI request within 7 days; every other signup, banned or held ones included, is suspected. External API users are shown separately regardless of Accounts and not counted. Days are UTC.',
   internal:
     'Active users count only admin, system, flagged test, staff-domain, Developer-tagged and test-persona accounts; signups, usage and top accounts always exclude them. The separate API series always counts external accounts. Days are UTC.',
   all: 'Active users include admin, system, flagged test, staff-domain, Developer-tagged and test-persona accounts; signups, usage and top accounts always exclude them. The separate API series always counts external accounts. Days are UTC.',
@@ -190,6 +197,7 @@ const AnalyticsTab = () => {
   const [urlState, updateUrl] = useAdminListUrlState(ANALYTICS_SEARCH_KEYS);
   const query = readAnalyticsFilters(urlState.filters);
   const acquisitionControls = readAcquisitionControls(urlState.filters);
+  const countryMeasure = readCountryMeasure(urlState.filters);
   const [showMissing, setShowMissing] = useState(false);
 
   const customIncomplete = query.range === 'custom' && (!query.from || !query.to);
@@ -208,16 +216,43 @@ const AnalyticsTab = () => {
   const acquisitionQuery = useAcquisitionConversion(query, acquisitionControls, queryReady);
   const acquisitionStatus = isAxiosError(acquisitionQuery.error) ? acquisitionQuery.error.response?.status : undefined;
   const acquisitionRefused = acquisitionStatus === 422 ? getErrorMessage(acquisitionQuery.error) : undefined;
+  const byCountryQuery = useAnalyticsByCountry(
+    {
+      range: query.range,
+      from: query.from,
+      to: query.to,
+      compare: query.compare,
+      signups: query.signups,
+      measure: countryMeasure,
+    },
+    queryReady
+  );
+  const sectionsAboveSettled =
+    !isPending && !topAccounts.isPending && !funnelQuery.isPending && !acquisitionQuery.isPending;
+  useScrollToHash(ANALYTICS_BY_COUNTRY_ANCHOR, sectionsAboveSettled && !byCountryQuery.isPending);
 
   const setQuery = (patch: Partial<AnalyticsOverviewQuery>) =>
     updateUrl({
-      filters: { ...writeAnalyticsFilters({ ...query, ...patch }), ...writeAcquisitionControls(acquisitionControls) },
+      filters: {
+        ...writeAnalyticsFilters({ ...query, ...patch }),
+        ...writeAcquisitionControls(acquisitionControls),
+        ...writeCountryMeasure(countryMeasure),
+      },
     });
   const setAcquisitionControls = (patch: Partial<AcquisitionControls>) =>
     updateUrl({
       filters: {
         ...writeAnalyticsFilters(query),
         ...writeAcquisitionControls({ ...acquisitionControls, ...patch }),
+        ...writeCountryMeasure(countryMeasure),
+      },
+    });
+  const setCountryMeasure = (measure: AnalyticsCountryMeasure) =>
+    updateUrl({
+      filters: {
+        ...writeAnalyticsFilters(query),
+        ...writeAcquisitionControls(acquisitionControls),
+        ...writeCountryMeasure(measure),
       },
     });
   const setRange = (range: AnalyticsRange) => {
@@ -533,6 +568,19 @@ const AnalyticsTab = () => {
         onShowDefaultRange={showDefaultRange}
         onSelectRow={openAcquisitionRow}
       />
+
+      <Box id={ANALYTICS_BY_COUNTRY_ANCHOR} sx={{ scrollMarginTop: 16 }}>
+        <ByCountrySection
+          data={byCountryQuery.data}
+          loading={byCountryQuery.isPending && !byCountryQuery.isError}
+          error={byCountryQuery.isError}
+          updating={byCountryQuery.isPlaceholderData}
+          measure={countryMeasure}
+          onMeasureChange={setCountryMeasure}
+          onRetry={() => void byCountryQuery.refetch()}
+          onShowDefaultRange={showDefaultRange}
+        />
+      </Box>
 
       <CohortsSection signups={query.signups} />
 

@@ -29,14 +29,32 @@ const USAGE_BOUNDARIES = new Set([
   'recordToolUsageEvent',
   'settleCompletion',
 ]);
-const SRE_BOUNDARIES: Record<string, string> = {
+const PLATFORM_BOUNDARIES: Record<string, string> = {
+  'b4m-core/services/src/countersService/activityInsightsCompletion.ts#completeActivityInsights':
+    'new ActivityInsightsMeter',
+  'packages/server-utils/src/utils/telemetryAnalysis.ts#generateLLMAnalysis': 'new PlatformCompletionMeter',
+  'apps/workers/src/queueHandlers/releaseNotes/accounting.ts#ReleaseNotesRun/completeCall':
+    'new PlatformCompletionMeter',
+  'apps/client/server/utils/resolveImagePrompt.ts#resolveImagePrompt': 'new PlatformCompletionMeter',
+  'apps/workers/src/queueHandlers/whatsNewHighlights.ts#processHighlightsGeneration': 'new PlatformCompletionMeter',
   'b4m-core/services/src/sreAgentService/index.ts#SreAgentService/diagnose': 'new SreCompletionMeter',
-  'b4m-core/services/src/sreAgentService/accounting.ts#SreCompletionMeter/complete': 'this.context.accounting.settle',
+  'b4m-core/services/src/billing/platformCompletionMeter.ts#PlatformCompletionMeter/complete':
+    'this.context.accounting.settle',
+};
+const OWNED_METER_WRAPPERS: Record<string, string> = {
+  'b4m-core/services/src/countersService/activityInsightsCompletion.ts#completeActivityInsights/complete':
+    'b4m-core/services/src/countersService/activityInsightsCompletion.ts#completeActivityInsights::new ActivityInsightsMeter',
+  'apps/workers/src/queueHandlers/releaseNotes/accounting.ts#ReleaseNotesRun/completeCall/complete':
+    'apps/workers/src/queueHandlers/releaseNotes/accounting.ts#ReleaseNotesRun/completeCall::new PlatformCompletionMeter',
+  'apps/workers/src/queueHandlers/whatsNewHighlights.ts#processHighlightsGeneration/completeForAccounting':
+    'apps/workers/src/queueHandlers/whatsNewHighlights.ts#processHighlightsGeneration::new PlatformCompletionMeter',
+  'apps/client/server/utils/resolveImagePrompt.ts#resolveImagePrompt/completeWithErrorUsage':
+    'apps/client/server/utils/resolveImagePrompt.ts#resolveImagePrompt::new PlatformCompletionMeter',
 };
 const isUsageBoundary = (call: string, owner: string) =>
   USAGE_BOUNDARIES.has(call.split('.').at(-1) ?? '') ||
   /\.usageEvents\.record$/.test(call) ||
-  SRE_BOUNDARIES[owner] === call;
+  PLATFORM_BOUNDARIES[owner] === call;
 
 function ownerOf(node: ts.Node): string {
   const names: string[] = [];
@@ -103,7 +121,7 @@ export function scanProviderSources(sources: Record<string, string>): ProviderSc
           if (
             FACTORIES.has(name) ||
             USAGE_BOUNDARIES.has(name) ||
-            name === 'SreCompletionMeter' ||
+            ['SreCompletionMeter', 'PlatformCompletionMeter'].includes(name) ||
             PROVIDERS[moduleName]?.includes(name)
           )
             imported.set(binding.name.text, name);
@@ -204,7 +222,12 @@ export function scanProviderSources(sources: Record<string, string>): ProviderSc
       const tail = callee.split('.').at(-1) ?? '';
       const ownerKey = `${file}#${owner}`;
       const ownerCalls = calls.get(ownerKey) ?? [];
-      ownerCalls.push(ts.isNewExpression(node) && callee === 'SreCompletionMeter' ? `new ${callee}` : callee);
+      ownerCalls.push(
+        ts.isNewExpression(node) &&
+          ['SreCompletionMeter', 'PlatformCompletionMeter', 'ActivityInsightsMeter'].includes(callee)
+          ? `new ${callee}`
+          : callee
+      );
       calls.set(ownerKey, ownerCalls);
       let kind: string | undefined;
       if (ts.isNewExpression(node) && Object.values(PROVIDERS).flat().includes(callee)) kind = 'sdk-constructor';
@@ -288,7 +311,11 @@ export function validateProviderCatalog(scan: ProviderScan, entries: ProviderEnt
       const scope = entry.witness.slice(0, separator);
       const call = entry.witness.slice(separator + 2);
       if (separator < 0 || !scan.calls.get(scope)?.includes(call)) errors.push(`Missing boundary call: ${entry.id}`);
-      if (entry.classification === 'metered' && scope !== `${site.file}#${site.owner}`)
+      if (
+        entry.classification === 'metered' &&
+        scope !== `${site.file}#${site.owner}` &&
+        OWNED_METER_WRAPPERS[`${site.file}#${site.owner}`] !== entry.witness
+      )
         errors.push(`Meter is outside call owner: ${entry.id}`);
       if (entry.classification === 'metered' && !isUsageBoundary(call, scope))
         errors.push(`Unknown metering boundary: ${entry.id}`);

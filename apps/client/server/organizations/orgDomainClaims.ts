@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import { Resolver } from 'dns/promises';
 import {
   BadRequestError,
-  hasOrgPermission,
+  hasTeamOrgPermission,
   ConflictError,
   ForbiddenError,
   DISALLOWED_SIGNUP_RULE_DOMAINS,
@@ -23,18 +23,17 @@ import {
   type UpdateOrgDomainPolicyInput,
   type UpdateSpaceDomainPolicyInput,
 } from '@bike4mind/common';
-import {
-  disposableDomainRepository,
-  inboxRepository,
-  organizationRepository,
-  orgDomainClaimRepository,
-  partnerSignupRuleRepository,
-  spaceRepository,
-  userRepository,
-  withTransaction,
-} from '@bike4mind/database';
+import { disposableDomainRepository } from '@bike4mind/database/models/auth/DisposableDomainModel';
+import { inboxRepository } from '@bike4mind/database/models/social/InboxModel';
+import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
+import { orgDomainClaimRepository } from '@bike4mind/database/models/infra/admin/OrgDomainClaimModel';
+import { partnerSignupRuleRepository } from '@bike4mind/database/models/auth/PartnerSignupRuleModel';
+import { spaceRepository } from '@bike4mind/database/models/infra/admin/SpaceModel';
+import { userRepository } from '@bike4mind/database/models/auth/UserModel';
+import { withTransaction } from '@bike4mind/db-core';
 import { Logger } from '@bike4mind/observability';
-import { organizationService, userService } from '@bike4mind/services';
+import { isCurrentOrgMember, wasRemovedFromOrganization } from '@bike4mind/services/organizationService/orgAuthority';
+import { isDisposableEmail } from '@bike4mind/services/userService/disposableEmail';
 import { notifyOrgEvent } from '@bike4mind/services/organizationService/orgEventObserver';
 import { isSelfHost } from '@bike4mind/server-utils/utils/trustedClientIpHeaders';
 import { notifySpaceDomainReleasedByEmail } from '@server/utils/spaceDomainNotifier';
@@ -139,7 +138,7 @@ async function addClaimForOwner(
     throw new BadRequestError('Public mail providers cannot be claimed');
   }
   const disposableSources = await disposableDomainRepository.disposableSources([domain]);
-  if (disposableSources.length > 0 || userService.isDisposableEmail(`user@${domain}`)) {
+  if (disposableSources.length > 0 || isDisposableEmail(`user@${domain}`)) {
     throw new BadRequestError('Disposable email domains cannot be claimed');
   }
   await assertDomainClaimable(owner, domain);
@@ -310,7 +309,7 @@ export async function loadOrgForDomainAdmin(
 ): Promise<IOrganizationDocument> {
   const organization = await organizationRepository.findById(organizationId);
   if (!organization) throw new NotFoundError('Organization not found');
-  if (!hasOrgPermission(actor, organization, 'manageMembers')) {
+  if (!hasTeamOrgPermission(actor, organization, 'manageMembers')) {
     throw new ForbiddenError('Only an organization owner or manager can manage domains');
   }
   if (organization.personal) throw new BadRequestError('Personal organizations cannot claim domains');
@@ -453,11 +452,11 @@ export async function applyOrgDomainMembership(userId: string, email: string): P
   const organization = await organizationRepository.findById(claim.organizationId);
   if (!organization) return { joined: false, reason: 'org-missing' };
   // Checked first: the owner holds no users[] row, so the atomic add alone would not see them.
-  if (organizationService.isCurrentOrgMember(organization, userId)) {
+  if (isCurrentOrgMember(organization, userId)) {
     if (holdsMemberRow(organization, userId)) await repairDomainMembership(user, organization.id);
     return { joined: false, reason: 'already-member' };
   }
-  if (organizationService.wasRemovedFromOrganization(organization, userId)) return { joined: false, reason: 'removed' };
+  if (wasRemovedFromOrganization(organization, userId)) return { joined: false, reason: 'removed' };
 
   return addMemberViaClaim({ ...claim, organizationId: organization.id }, user);
 }
@@ -487,8 +486,8 @@ export async function listOrgDomainJoinSuggestions(userId: string): Promise<OrgD
   if (!claim) return [];
   const organization = await organizationRepository.findById(claim.organizationId);
   if (!organization) return [];
-  if (organizationService.isCurrentOrgMember(organization, userId)) return [];
-  if (organizationService.wasRemovedFromOrganization(organization, userId)) return [];
+  if (isCurrentOrgMember(organization, userId)) return [];
+  if (wasRemovedFromOrganization(organization, userId)) return [];
   if (organizationSeatUsage(organization).full) return [];
   return [{ organizationId: organization.id, organizationName: organization.name, claimId: claim.id }];
 }
@@ -513,11 +512,11 @@ export async function joinOrgViaDomain(
   const organization = await organizationRepository.findById(organizationId);
   if (!organization) throw new NotFoundError('Organization not found');
   // Checked first: the owner holds no users[] row, so the atomic add alone would not see them.
-  if (organizationService.isCurrentOrgMember(organization, userId)) {
+  if (isCurrentOrgMember(organization, userId)) {
     if (holdsMemberRow(organization, userId)) await repairDomainMembership(user, organizationId);
     return { joined: false, organization };
   }
-  if (organizationService.wasRemovedFromOrganization(organization, userId)) {
+  if (wasRemovedFromOrganization(organization, userId)) {
     throw new ForbiddenError('You cannot join this organization');
   }
 
@@ -533,7 +532,7 @@ async function ownerAdministersParent(space: ISpaceDocument, organizationId: str
     userRepository.findById(space.ownerUserId),
     organizationRepository.findById(organizationId),
   ]);
-  return Boolean(owner && organization && hasOrgPermission(owner, organization, 'manageMembers'));
+  return Boolean(owner && organization && hasTeamOrgPermission(owner, organization, 'manageMembers'));
 }
 
 /**

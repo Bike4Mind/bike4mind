@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import mongoose, { Model, Schema, model } from 'mongoose';
 import {
   COMPONENT_MONITORING,
@@ -47,6 +48,7 @@ const StatusComponentSchema = new Schema<StatusComponentDoc>(
     hysteresis: { type: HysteresisSchema },
     retiredAt: { type: Date },
     parentKey: { type: String },
+    version: { type: Number, default: 1 },
   },
   { collection: 'statusComponents', timestamps: true }
 );

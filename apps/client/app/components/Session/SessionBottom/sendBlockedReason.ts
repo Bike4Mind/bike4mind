@@ -1,7 +1,16 @@
 import type { TFunction } from 'i18next';
 
 export type SendBlockedReason =
-  'generating' | 'sending' | 'loadingModels' | 'modelsError' | 'noModels' | 'connecting' | 'reconnecting' | 'uploading';
+  | 'generating'
+  | 'othersTurn'
+  | 'sending'
+  | 'loadingNotebook'
+  | 'loadingModels'
+  | 'modelsError'
+  | 'noModels'
+  | 'connecting'
+  | 'reconnecting'
+  | 'uploading';
 
 /**
  * Why the composer can't send right now, or null when it can. The single gate for the Send
@@ -10,7 +19,14 @@ export type SendBlockedReason =
  */
 export function getSendBlockedReason(params: {
   isGenerating: boolean;
+  /** In a shared notebook, another person's turn is running; see othersRunningTurn. */
+  isOthersTurnRunning?: boolean;
   submitting: boolean;
+  /**
+   * The composer's notebook is not open in the sessions context yet (see composerDraftSessionId), so
+   * a send now would go out with no session, or the previous one.
+   */
+  isSessionOpening?: boolean;
   isModelsLoading: boolean;
   isModelsError: boolean;
   hasModels: boolean;
@@ -20,7 +36,9 @@ export function getSendBlockedReason(params: {
   hasActiveUploads: boolean;
 }): SendBlockedReason | null {
   if (params.isGenerating) return 'generating';
+  if (params.isOthersTurnRunning) return 'othersTurn';
   if (params.submitting) return 'sending';
+  if (params.isSessionOpening) return 'loadingNotebook';
   if (params.isModelsLoading) return 'loadingModels';
   if (!params.hasModels) return params.isModelsError ? 'modelsError' : 'noModels';
   if (!params.isSocketOpen) return params.hasSocketEverOpened ? 'reconnecting' : 'connecting';
@@ -33,8 +51,12 @@ export function getSendBlockedLabel(reason: SendBlockedReason, t: TFunction): st
   switch (reason) {
     case 'generating':
       return t('session.sendBlocked.generating', 'A response is still generating');
+    case 'othersTurn':
+      return t('session.sendBlocked.othersTurn', 'Someone else is asking. Send when the answer lands');
     case 'sending':
       return t('session.sendBlocked.sending', 'Sending...');
+    case 'loadingNotebook':
+      return t('session.sendBlocked.loadingNotebook', 'Loading notebook...');
     case 'loadingModels':
       return t('session.loadingModels', 'Loading AI models\u2026');
     case 'modelsError':
@@ -61,6 +83,8 @@ export function getBlockedSendToastLabel(reason: SendBlockedReason, t: TFunction
 
 // 'generating' and 'sending' are already obvious from the Stop button / spinner beside the composer.
 const COMPOSER_TOASTED_REASONS: ReadonlySet<SendBlockedReason> = new Set([
+  'othersTurn',
+  'loadingNotebook',
   'loadingModels',
   'modelsError',
   'noModels',

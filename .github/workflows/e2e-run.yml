@@ -47,6 +47,8 @@ jobs:
     runs-on: ${{ vars.RUNNER_LABEL_MEDIUM || 'ubuntu-latest-m' }}
     name: ${{ inputs.suite_name && format('E2E {0} Tests', inputs.suite_name) || 'E2E Tests' }}
     timeout-minutes: ${{ inputs.timeout_minutes }}
+    # The dev AWS role trusts environment-bound jobs, so this job's OIDC subject names one.
+    environment: e2e-dev
     outputs:
       outcome: ${{ steps.results.outputs.outcome }}
     permissions:
@@ -454,7 +456,8 @@ jobs:
             CREDITS_LINES=$(jq -r --argjson threshold "$CREDITS_THRESHOLD" '[.[] |
               (.avgCredits == null) as $missing |
               (.avgCredits != null and .avgCredits > $threshold) as $exceeded |
-              "• " + .model + " — credits: " + ((.avgCredits // "Credit Used data unavailable (chip missing or prior failure).") | tostring) + " " + (if $missing then ":x:" elif $exceeded then ":x: _(exceeds threshold of \($threshold))_" else ":white_check_mark:" end)
+              (if ((.runCredits // []) | length) > 0 then " (runs: " + (.runCredits | map(if . == null then "n/a" else tostring end) | join(", ")) + ")" else "" end) as $runs |
+              "• " + .model + " — credits: " + ((.avgCredits // "Credit Used data unavailable (chip missing or prior failure).") | tostring) + $runs + " " + (if $missing then ":x:" elif $exceeded then ":x: _(exceeds threshold of \($threshold))_" else ":white_check_mark:" end)
             ] | join("\\n")' "$CREDITS_FILE")
           fi
           # Emit the AI Credits Slack block as a JSON fragment with a leading comma so it

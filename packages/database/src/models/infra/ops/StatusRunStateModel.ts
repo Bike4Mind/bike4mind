@@ -1,5 +1,7 @@
+import '../../../registerMongoosePlugins';
 import mongoose, { Model, Schema, model } from 'mongoose';
 import { PROBES_TRIGGERS, type ProbesTrigger } from '@bike4mind/common/status';
+import { STATUS_EXTERNAL_STATES, type StatusExternalState } from './StatusExternalTransitionModel';
 
 const ModelName = 'StatusRunState';
 
@@ -22,16 +24,33 @@ export interface IStatusRunStateDoc {
   probesAsOf?: Date;
   lastStartedAt?: Date;
   lastFinishedAt?: Date;
+  /** Maintenance messages up to this time have been posted or reported. */
+  maintenanceCheckedAt?: Date;
   lastError?: string;
+  /** Admin-only notes from the last probe run and the last publish; replaced each run and capped, newest kept. */
+  probeWarnings?: string[];
+  publishWarnings?: string[];
+  /** Product-summary deletions retained until every configured publisher acknowledges them. */
+  pendingEcosystemDeleteKeys?: string[];
   dirtyDays: string[];
   breakglassAppliedSeq: number;
   externalIgnoredUntil?: Date;
   lastExternalSeq?: number;
+  /** Admin-only: the off-app watcher's file as the last tick read it. */
+  externalReading?: IStatusExternalReading;
   lastTrigger?: ProbesTrigger;
   lastScheduledFinishedAt: Date;
   lastManualStartedAt: Date;
   /** Admin-only: never copied into a public file. */
   lastManualActorId?: string;
+}
+
+export interface IStatusExternalReading {
+  state: StatusExternalState;
+  seq?: number;
+  since?: Date;
+  checkedAt?: Date;
+  readAt: Date;
 }
 
 interface IStatusRunStateModel extends Model<IStatusRunStateDoc> {
@@ -60,11 +79,27 @@ const StatusRunStateSchema = new Schema<IStatusRunStateDoc, IStatusRunStateModel
     probesAsOf: { type: Date },
     lastStartedAt: { type: Date },
     lastFinishedAt: { type: Date },
+    maintenanceCheckedAt: { type: Date },
     lastError: { type: String },
+    probeWarnings: { type: [String], default: undefined },
+    publishWarnings: { type: [String], default: undefined },
+    pendingEcosystemDeleteKeys: { type: [String], default: undefined },
     dirtyDays: { type: [String] },
     breakglassAppliedSeq: { type: Number },
     externalIgnoredUntil: { type: Date },
     lastExternalSeq: { type: Number },
+    externalReading: {
+      type: new Schema(
+        {
+          state: { type: String, enum: STATUS_EXTERNAL_STATES, required: true },
+          seq: { type: Number },
+          since: { type: Date },
+          checkedAt: { type: Date },
+          readAt: { type: Date, required: true },
+        },
+        { _id: false }
+      ),
+    },
     lastTrigger: { type: String, enum: PROBES_TRIGGERS },
     lastScheduledFinishedAt: { type: Date },
     lastManualStartedAt: { type: Date },

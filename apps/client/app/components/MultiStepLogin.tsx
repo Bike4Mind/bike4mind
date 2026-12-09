@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { MFA_SETUP_SIGNED_OUT_TOAST } from '@client/app/utils/mfaSetupCopy';
 import { useNavigate, useRouter } from '@tanstack/react-router';
-import { applyRedirect } from '@client/app/utils/authRedirect';
+import { applyRedirect, resolveSignInRedirect } from '@client/app/utils/authRedirect';
 import {
   getLoginErrorMessage,
   isBlockedAccountLoginError,
@@ -131,13 +131,35 @@ const MultiStepLogin: React.FC<MultiStepLoginProps> = ({
   const rateLimit = useOtcRateLimit();
   const [emailError, setEmailError] = useState<string | null>(null);
   const { mutateAsync: verifyOTC, isPending: isVerifying } = useVerifyOTC();
+  const otcInputRef = useRef<HTMLInputElement>(null);
+  // The code input is disabled while verifying, which drops its focus; refocus it once it is enabled again.
+  const refocusOtcAfterVerifyRef = useRef(false);
+  const [otcRefocusRequest, setOtcRefocusRequest] = useState(0);
+  useEffect(() => {
+    if (isVerifying || !refocusOtcAfterVerifyRef.current) return;
+    refocusOtcAfterVerifyRef.current = false;
+    const input = otcInputRef.current;
+    input?.focus();
+    input?.select();
+  }, [isVerifying, otcRefocusRequest]);
   const { data: publicConfig, isLoading: isPublicConfigLoading, isPending: isPublicConfigPending } = usePublicConfig();
   const redirectProduct = useRedirectProduct();
   // Non-null once sign-in is refused for an admin suspension; the stored reason category ('' if unknown).
   const [suspendedCategory, setSuspendedCategory] = useState<string | null>(null);
+  // Set once a sign-in handler has navigated, so the logged-in effect does not navigate again without the landing.
+  const signInNavigatedRef = useRef(false);
   const mfaChallenge = useMfaChallenge({
     allowRememberDevice: publicConfig?.allowTrustedDevices ?? false,
-    onComplete: ({ user }) => setCurrentUser(user),
+    // Navigate before setCurrentUser's root swap remounts this page and drops any local state.
+    onComplete: ({ user }) => {
+      signInNavigatedRef.current = true;
+      setCurrentUser(user);
+      const searchParams = new URLSearchParams(window.location.search);
+      applyRedirect(
+        router.history,
+        resolveSignInRedirect(searchParams.get('redirectTo'), user.firstLandingPath ?? null)
+      );
+    },
     onCancel: mode => {
       // The nonce behind the held pendingToken was consumed by the submit that raised the MFA
       // challenge, so the OTC/username steps can't be resumed (any retry dies as "Invalid
@@ -182,9 +204,14 @@ const MultiStepLogin: React.FC<MultiStepLoginProps> = ({
 
   // Redirect if already logged in
   useEffect(() => {
-    if (isLoggedIn) {
+    // A remount can run this before the sign-in's own navigation has reached the address bar.
+    if (
+      isLoggedIn &&
+      !signInNavigatedRef.current &&
+      router.history.location.pathname.toLowerCase().startsWith('/login')
+    ) {
       const searchParams = new URLSearchParams(window.location.search);
-      applyRedirect(router.history, searchParams.get('redirectTo'), '/new', true);
+      applyRedirect(router.history, resolveSignInRedirect(searchParams.get('redirectTo'), null), '/new', true);
     }
   }, [isLoggedIn, router]);
 
@@ -387,6 +414,8 @@ const MultiStepLogin: React.FC<MultiStepLoginProps> = ({
       if (reissuedToken) {
         setPendingToken(reissuedToken);
       }
+      refocusOtcAfterVerifyRef.current = true;
+      setOtcRefocusRequest(n => n + 1);
       const suspensionCategory = (error as { suspensionCategory?: string })?.suspensionCategory;
       if (suspensionCategory !== undefined) {
         setSuspendedCategory(suspensionCategory);
@@ -404,9 +433,11 @@ const MultiStepLogin: React.FC<MultiStepLoginProps> = ({
     // protected navigation must not reuse the "no session" answer from before login.
     resetSessionBootstrap();
     useAccessToken.getState().setVerifiedSession(user.accessToken);
+    const firstLandingPath = typeof user.firstLandingPath === 'string' ? user.firstLandingPath : null;
+    signInNavigatedRef.current = true;
     setCurrentUser(user as unknown as Parameters<typeof setCurrentUser>[0]);
     const searchParams = new URLSearchParams(window.location.search);
-    applyRedirect(router.history, searchParams.get('redirectTo'));
+    applyRedirect(router.history, resolveSignInRedirect(searchParams.get('redirectTo'), firstLandingPath));
   };
 
   // Second leg of the inline-registration flow: the code was already verified on the
@@ -927,7 +958,7 @@ const MultiStepLogin: React.FC<MultiStepLoginProps> = ({
                     type="text"
                     // Joy's Input forwards autoComplete to the <input> but not inputMode (that lands on the
                     // root div), so the numeric keypad hint has to go through the input slot.
-                    slotProps={{ input: { inputMode: 'numeric', pattern: '[0-9]*' } }}
+                    slotProps={{ input: { ref: otcInputRef, inputMode: 'numeric', pattern: '[0-9]*' } }}
                     placeholder={OTC_CODE_PLACEHOLDER}
                     value={otcCode}
                     onChange={e => {
@@ -970,6 +1001,8 @@ const MultiStepLogin: React.FC<MultiStepLoginProps> = ({
                   sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mt: '20px', gap: 2 }}
                 >
                   <Link
+                    component="button"
+                    type="button"
                     className="back-to-email-link"
                     data-testid="login-back-btn"
                     onClick={handleBackToEmail}
@@ -986,8 +1019,11 @@ const MultiStepLogin: React.FC<MultiStepLoginProps> = ({
                   </Link>
 
                   <Link
+                    component="button"
+                    type="button"
                     className="resend-code-link"
                     data-testid="login-resend-btn"
+                    aria-disabled={resendBlockedSeconds > 0}
                     color={resendBlockedSeconds > 0 ? 'neutral' : 'primary'}
                     onClick={handleResendCode}
                     sx={{
@@ -1134,6 +1170,8 @@ const MultiStepLogin: React.FC<MultiStepLoginProps> = ({
 
                 <Box sx={{ display: 'flex', justifyContent: 'center', mt: '12px' }}>
                   <Link
+                    component="button"
+                    type="button"
                     className="back-to-email-link"
                     data-testid="login-register-back-btn"
                     onClick={handleBackToEmail}

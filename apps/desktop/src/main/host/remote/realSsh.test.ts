@@ -1,5 +1,6 @@
-import { userInfo } from 'node:os';
-import { resolve } from 'node:path';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir, userInfo } from 'node:os';
+import { join, resolve } from 'node:path';
 import { describe, expect, it, type TestContext } from 'vitest';
 import type { HostBridgeResponse } from '@shared/hostBridge';
 import {
@@ -15,7 +16,9 @@ import {
 import { AttachmentUploader } from '../AttachmentUploader';
 import { hostArtifactProvider, scriptArtifactBuilder } from './install/hostArtifact';
 import { HostInstaller } from './install/HostInstaller';
+import { runRemoteScript } from './install/remoteShell';
 import { createProcessTransport } from './processTransport';
+import { createRemoteRuntimeProvider, remoteRuntimePins } from './runtime';
 import { describeSshHost, sshScriptSpec, sshSpec } from './sshCommand';
 import { listSshHosts } from './sshConfig';
 
@@ -44,7 +47,7 @@ describe.skipIf(!alias)('a real ssh connection', () => {
   });
 
   it('reaches b4m-host connect, or reports that it is not installed', async () => {
-    const transport = await createProcessTransport(await sshSpec(target));
+    const transport = await createProcessTransport(await sshSpec(target, { knownHostsFiles: [] }));
     try {
       const result = await transport.request('host/initialize', {
         clientId: 'real-ssh-e2e',
@@ -73,17 +76,35 @@ describe.skipIf(!install)('installing over a real ssh connection', () => {
       { packaged: false, appPath, build: scriptArtifactBuilder(appPath) },
       version
     )();
-    const installer = new HostInstaller({ scriptSpec: sshScriptSpec });
+    const installer = new HostInstaller({
+      scriptSpec: destination => sshScriptSpec(destination, { knownHostsFiles: [] }),
+      // The real pinned archive from nodejs.org, cached for this run only.
+      runtime: createRemoteRuntimeProvider({
+        cacheDir: mkdtempSync(join(tmpdir(), 'b4m-runtime-e2e-')),
+        fetch: (url, init) => fetch(url, init),
+      }),
+    });
     await installer.stopDaemon(target);
     const probe = await installer.probe(target);
     await installer.install(target, artifact, probe);
 
-    expect(await installer.probe(target)).toMatchObject({
+    const installed = await installer.probe(target);
+    expect(installed).toMatchObject({
       launcher: { state: 'works', version },
       installedVersions: [version],
+      launcherNode: { kind: 'pinned', nodeVersion: remoteRuntimePins.nodeVersion },
     });
+    expect(installed.runtimes).toContain(remoteRuntimePins.nodeVersion);
 
-    const transport = await createProcessTransport(await sshSpec(target));
+    // The remote with no Node.js on PATH: the launcher runs on the pinned runtime alone.
+    const bare = await runRemoteScript(
+      await sshScriptSpec(target, { knownHostsFiles: [] }),
+      'PATH=/nonexistent\nexport PATH\nexec "$HOME/.b4m/host/bin/b4m-host" version\n',
+      { timeoutMs: 30_000 }
+    );
+    expect(bare.lines[0]).toBe(version);
+
+    const transport = await createProcessTransport(await sshSpec(target, { knownHostsFiles: [] }));
     try {
       const result = await transport.request('host/initialize', {
         clientId: 'real-ssh-e2e',
@@ -111,7 +132,7 @@ describe.skipIf(!alias)('1.4 client flows over a real ssh connection', () => {
   type Host = { transport: HostTransport; info: HostResult<'host/initialize'> };
 
   async function connect(): Promise<Host> {
-    const transport = await createProcessTransport(await sshSpec(target));
+    const transport = await createProcessTransport(await sshSpec(target, { knownHostsFiles: [] }));
     const info = (await transport.request('host/initialize', {
       clientId: `real-ssh-e2e-${Date.now()}-${Math.random()}`,
       clientName: 'real ssh e2e',

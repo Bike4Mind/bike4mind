@@ -94,6 +94,17 @@ export const RESEARCH_TOOL_META: ToolMeta[] = [
     scope: 'datalake:write',
   },
   {
+    name: 'move_research_site',
+    title: 'Move a research site',
+    description:
+      "Put one site on a config's Always use (trusted), Ask me (review) or Never use (blocked) list, or take it off " +
+      'all three (none). The site leaves whichever list held it. Refused when the list is full, when a Never use entry ' +
+      'already covers the site, or when the move would leave the config unable to find sources. ' +
+      "The move appears in the lake's History and can usually be undone there. " +
+      ON_USER_REQUEST,
+    scope: 'datalake:write',
+  },
+  {
     name: 'delete_research_config',
     title: 'Delete a research config',
     description:
@@ -244,7 +255,12 @@ const leverShape = {
     .max(RESEARCH_ITEM_RULES_MAX)
     .optional()
     .describe('Plain-language rules the judge checks each candidate against: block drops a match, review queues it'),
-  cadence: z.enum(RESEARCH_SCHEDULE_CADENCES).optional().describe('off, daily, weekly or monthly'),
+  cadence: z
+    .enum(RESEARCH_SCHEDULE_CADENCES)
+    .optional()
+    .describe(
+      'off, hourly, every_4_hours, every_6_hours, every_8_hours, daily, weekly or monthly. Web search sources can run every_6_hours or slower; hourly and every_4_hours need a feed source'
+    ),
   review_backlog_limit: z
     .number()
     .int()
@@ -269,6 +285,14 @@ export const researchToolShapes = {
     name: z.string().min(1).max(RESEARCH_CONFIG_NAME_MAX_CHARS).optional(),
     query: z.string().min(1).max(RESEARCH_CONFIG_QUERY_MAX_CHARS).optional().describe('What each run researches'),
     ...leverShape,
+  },
+  move_research_site: {
+    lake_id: lakeId,
+    config_id: configId,
+    domain: z.string().min(1).max(2048).describe('The site, e.g. example.com; a full address is reduced to its host'),
+    list: z
+      .enum(['trusted', 'review', 'blocked', 'none'])
+      .describe('trusted = Always use, review = Ask me, blocked = Never use, none = no list'),
   },
   delete_research_config: { lake_id: lakeId, config_id: configId },
   run_research: { lake_id: lakeId, config_id: configId },
@@ -409,6 +433,11 @@ export async function updateResearchConfig(client: B4mApiClient, args: Args<'upd
   return client.updateResearchConfig(args.lake_id, args.config_id, configBody(args));
 }
 
+export async function moveResearchSite(client: B4mApiClient, args: Args<'move_research_site'>) {
+  if (!domainKey(args.domain)) throw new Error(`"${args.domain}" is not a usable domain. Nothing was changed.`);
+  return client.moveResearchSite(args.lake_id, args.config_id, { domain: args.domain, list: args.list });
+}
+
 export async function deleteResearchConfig(client: B4mApiClient, args: Args<'delete_research_config'>) {
   await client.deleteResearchConfig(args.lake_id, args.config_id);
   return { deleted: true, lake_id: args.lake_id, config_id: args.config_id };
@@ -534,6 +563,9 @@ export function registerResearchTools(server: McpServer, client: B4mApiClient, r
   );
   server.registerTool('update_research_config', config('update_research_config', { readOnlyHint: false }), args =>
     run(scope('update_research_config'), () => updateResearchConfig(client, args))
+  );
+  server.registerTool('move_research_site', config('move_research_site', { readOnlyHint: false }), args =>
+    run(scope('move_research_site'), () => moveResearchSite(client, args))
   );
   server.registerTool(
     'delete_research_config',

@@ -81,6 +81,11 @@ export function McpServerRequestCard({
       color="warning"
       sx={{ borderRadius: 'sm', px: 1.5, py: 1.25, my: 0.5 }}
       data-testid="mcp-request-card"
+      // An agent driving this app with app_click / app_press asks its own user before answering
+      // this (main/chat/app/appPageScripts.ts INSPECT_REF); this is the request it quotes.
+      data-agent-approval={`${update ? 'change' : 'add'} MCP server "${request.name}": ${
+        stdio ? [request.command, ...(request.args ?? [])].join(' ') : request.url
+      }`.slice(0, 600)}
       onKeyDown={event => {
         if (event.key === 'Escape') {
           event.preventDefault();

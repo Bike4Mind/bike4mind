@@ -39,6 +39,7 @@ import mime from 'mime-types';
 import { Request } from 'express';
 import { Resource } from 'sst';
 import { toAccessContext } from '@bike4mind/server-utils/dataLakes/toAccessContext';
+import { lakeMembershipAuditDb } from '@bike4mind/server-utils/dataLakes/lakeMembershipAuditDb';
 import { resolveBrowserUploadUrl } from '@server/utils/browserUploadUrl';
 import { FILES_WRITE_SCOPES } from '@bike4mind/server-utils/files/fileScopes';
 
@@ -208,6 +209,22 @@ const handler = baseApi({ requiredScopes: FILES_WRITE_SCOPES }).post(async (req:
     [...(datalakeTag ? [{ name: datalakeTag, strength: DATALAKE_TAG_STRENGTH }] : []), ...(fileItem.tags || [])].filter(
       (tag, i, all) => all.findIndex(other => dedupeKey(other.name) === dedupeKey(tag.name)) === i
     );
+  // Same reason as the static-registry check: the prefix-arm join gate in prepareFabFile does not
+  // run on this door. Checked per file, before anything is created.
+  const prefixArmGate = {
+    db: { dataLakes: dataLakeRepository, dataLakeAccessGrants: dataLakeAccessGrantRepository },
+    candidateLakes: clientMetaTags.some(name => name.includes(':'))
+      ? await dataLakeService.loadPrefixArmCandidateLakes([userId], { db: { dataLakes: dataLakeRepository } })
+      : [],
+  };
+  for (const fileItem of data.files) {
+    await dataLakeService.gateNewFilePrefixArmJoins(
+      ctx,
+      userId,
+      mergeFileTags(fileItem).map(tag => tag.name),
+      prefixArmGate
+    );
+  }
   // Same owner rule as fabFileService.createFabFile, over the authorized lakes THIS file joins
   // (client tags differ per file). Folded like the dedupe above.
   const ownerOrganizationIdFor = (tags: ReadonlyArray<{ name: string }>) => {
@@ -305,6 +322,10 @@ const handler = baseApi({ requiredScopes: FILES_WRITE_SCOPES }).post(async (req:
         },
         req.ability!
       );
+      await dataLakeService.recordCreatedFileJoins(ctx, [...(dataLake ? [dataLake] : []), ...clientTagLakes], file, {
+        db: lakeMembershipAuditDb,
+        logger: req.logger,
+      });
 
       // Bound to the declared size the size and storage checks above ran on: S3 refuses any other length.
       // Create-only: the uploader must send `If-None-Match: *` (uploadFileToUrl, the CLI's uploadFileBytes).

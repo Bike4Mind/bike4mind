@@ -24,8 +24,13 @@ import {
   Quest,
   type AgentExecutionStatus,
 } from '@bike4mind/database';
-import type { GenerateImageToolCall, AudioGenerationToolCall, IChatHistoryItem } from '@bike4mind/common';
-import { readOrgModelPolicy } from '@bike4mind/common';
+import type {
+  GenerateImageToolCall,
+  AudioGenerationToolCall,
+  IChatHistoryItem,
+  PublicLakeScope,
+} from '@bike4mind/common';
+import { readOrgModelPolicy, requestPublicLakeScope } from '@bike4mind/common';
 import '@bike4mind/server-utils/lib/settings/registerContributedSettings';
 import { premiumLlmToolNames } from '@bike4mind/server-utils/premiumLlmToolNames';
 import { orgDisallowedTools } from '@bike4mind/services/llm/orgToolPolicy';
@@ -149,6 +154,8 @@ export type StartAgentExecutionInput = {
   /** Caller's per-request artifact intent. Absent means "no preference" (the admin
    * `EnableArtifacts` setting decides); only an explicit `false` opts out. */
   enableArtifacts?: boolean;
+  /** The request's `public_lakes`; honoured only for an API-key caller (see requestPublicLakeScope). */
+  publicLakes?: PublicLakeScope;
   imageConfig?: Partial<GenerateImageToolCall>;
   audioConfig?: Partial<AudioGenerationToolCall>;
   routingSource?: AgentExecutionRoutingSource;
@@ -359,6 +366,7 @@ export async function startAgentExecution(
     return null;
   });
 
+  const publicLakeScope = requestPublicLakeScope(Boolean(input.apiKeyInfo), input.publicLakes);
   const execution = await agentExecutionRepository.create({
     userId,
     organizationId,
@@ -396,6 +404,7 @@ export async function startAgentExecution(
     enableMementos: input.enableMementos,
     enableLattice: input.enableLattice,
     enableArtifacts: input.enableArtifacts,
+    ...(publicLakeScope && { publicLakeScope }),
     imageConfig: input.imageConfig,
     audioConfig: input.audioConfig,
     confidenceOverrides: input.confidenceOverrides,
@@ -569,6 +578,8 @@ async function markDirectedSession(input: StartAgentExecutionInput, logger: Logg
       return;
     }
     await sessionRepository.update({ id: sessionId, productionCompositionId });
+    // The session was checked as the caller's before this point (session_not_found above).
+    await studioCompositionRepository.setDirectSession(productionCompositionId, userId, sessionId);
   } catch (error) {
     logger.warn('[Start] Could not mark the session as directed', {
       sessionId,

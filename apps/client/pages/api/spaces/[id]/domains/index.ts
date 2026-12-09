@@ -2,6 +2,7 @@
 
 import { addOrgDomainSchema } from '@bike4mind/common';
 import { orgDomainClaimRepository } from '@bike4mind/database';
+import { BadRequestError } from '@bike4mind/server-utils/utils/errors';
 import { requireFeatureEnabled } from '@bike4mind/server-utils/middlewares/featureFlag';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
@@ -21,7 +22,9 @@ const handler = baseApi({ auth: 'jwtOnly' })
   .post(
     asyncHandler<{}, unknown, unknown, { id?: string }>(async (req, res) => {
       const space = await loadManagedSpace(req.user!, req.query.id);
-      const { domain } = addOrgDomainSchema.parse(req.body ?? {});
+      const parsed = addOrgDomainSchema.safeParse(req.body ?? {});
+      if (!parsed.success) throw new BadRequestError(parsed.error.issues[0]?.message || 'Enter a valid domain');
+      const { domain } = parsed.data;
       const claim = await addSpaceDomainClaim(space.id, req.user!.id, domain);
       req.logger.info(`[SPACE_DOMAIN] space.domain.added space=${space.id} domain=${claim.domain}`);
       res.status(201).json({ claim: toOrgDomainClaimView(claim) });

@@ -110,15 +110,12 @@ export {
   type EmbedOriginsResult,
   type EmbedBrandingResult,
 } from './embedOrigins';
+export { buildReactArtifactBundle } from '@bike4mind/server-utils/services/publish/reactBundleRunner';
 export {
-  buildReactArtifactBundle,
-  assembleReactBundleHtml,
-  transpileReactSource,
-  assertPublishableDependencies,
   PUBLISH_SUPPORTED_DEPENDENCIES,
   UnsupportedReactDependencyError,
   ReactArtifactTranspileError,
-} from './transpileReactArtifact';
+} from '@bike4mind/server-utils/services/publish/reactArtifactErrors';
 export { renderArtifactIndexHtml } from './renderArtifactHtml';
 export { purgeUserPublishedArtifacts } from '@bike4mind/server-utils/services/publish/purgeUserPublishedArtifacts';
 export { excludeNonLiveOwners, loadLiveOwner } from './loadLiveOwner';

@@ -10,6 +10,7 @@ import ReasoningDisclosure from '@client/app/components/Session/AgentExecution/R
 import AutoRouteBadge from '@client/app/components/Session/AgentExecution/AutoRouteBadge';
 import FallbackModelNote from '@client/app/components/Session/FallbackModelNote';
 import UserPrompt from '@client/app/components/Session/UserPrompt';
+import PromptAuthor from './PromptAuthor';
 import ResearchModeResponseDisplay from '@client/app/components/Session/ResearchModeResponseDisplay';
 import { useSessions, useWorkBenchFiles, useWorkBenchActions } from '@client/app/contexts/SessionsContext';
 import { useUser } from '@client/app/contexts/UserContext';
@@ -48,6 +49,7 @@ import { useNavigate } from '@tanstack/react-router';
 import BugReportModal from '@client/app/components/BugReportModal';
 import EditNoteIcon from '@mui/icons-material/EditNote';
 import { CorrectionComposer } from './CorrectionComposer';
+import { useSessionExportActionsDisabled } from './SessionExportActionsContext';
 import { useSessionReadOnly } from './SessionReadOnlyContext';
 import { useSubscribeChatCompletion } from '@client/app/hooks/useSubscribeChatCompletion';
 import { useModelInfo } from '@client/app/hooks/data/useModelInfo';
@@ -62,6 +64,7 @@ import { useSendToDataLakeStore } from '@client/app/stores/useSendToDataLakeStor
 import { useAdminSettingsCache } from '@client/app/hooks/useAdminSettingsCache';
 import { usePromptMetaInspector } from '@client/app/components/Session/PromptMetaInspector';
 import { AnswerFeedbackPrompt } from '@client/app/components/Session/AnswerFeedbackPrompt';
+import ProductionSuggestionCard from '@client/app/components/Studio/productions/ProductionSuggestionCard';
 import HiveIcon from '@mui/icons-material/Hive';
 import FingerprintIcon from '@mui/icons-material/Fingerprint';
 import { copyTextWithToast } from '@client/app/utils/copyToClipboard';
@@ -311,6 +314,7 @@ const MessageContent: React.FC<ContentProps> = memo(
     const contextBreakdownAvailable = !!messageData.id && userSettings.contextTelemetryLevel !== 'none';
     const triggerEdit = useMessageEditMode(s => s.triggerEdit);
     const readOnly = useSessionReadOnly();
+    const exportActionsDisabled = useSessionExportActionsDisabled();
 
     const [isBugReportModalOpen, setIsBugReportModalOpen] = useState(false);
     const [isCorrecting, setIsCorrecting] = useState(false);
@@ -785,7 +789,7 @@ const MessageContent: React.FC<ContentProps> = memo(
               <ListItemDecorator>{messageData.pinned ? <PushPinIcon /> : <PushPinOutlinedIcon />}</ListItemDecorator>
               {messageData.pinned ? 'Unpin' : 'Pin'}
             </MenuItem>
-            {canUseAdminTools && (
+            {canUseAdminTools && !exportActionsDisabled && (
               <MenuItem onClick={() => handlePreviewAsBlog(messageData)}>
                 <ListItemDecorator>
                   <ArticleIcon />
@@ -793,13 +797,17 @@ const MessageContent: React.FC<ContentProps> = memo(
                 Publish
               </MenuItem>
             )}
-            {forkMenuItems}
-            <MenuItem data-testid="message-menu-quickstart" onClick={() => setShowSnipModal(true)}>
-              <ListItemDecorator>
-                <StartIcon />
-              </ListItemDecorator>
-              Quickstart
-            </MenuItem>
+            {!exportActionsDisabled && (
+              <>
+                {forkMenuItems}
+                <MenuItem data-testid="message-menu-quickstart" onClick={() => setShowSnipModal(true)}>
+                  <ListItemDecorator>
+                    <StartIcon />
+                  </ListItemDecorator>
+                  Quickstart
+                </MenuItem>
+              </>
+            )}
             <MenuItem
               data-testid="message-menu-try-again"
               onClick={() => onSendMessage(messageData, { isRetry: true })}
@@ -826,13 +834,15 @@ const MessageContent: React.FC<ContentProps> = memo(
           </ListItemDecorator>
           Toggle Code View
         </MenuItem>
-        <MenuItem onClick={() => handleSaveAsFile(messageData)}>
-          <ListItemDecorator>
-            <SaveIcon />
-          </ListItemDecorator>
-          Save as {detectChatContentType(messageData.replies?.[0] || '')}
-        </MenuItem>
-        {!readOnly && isFeatureEnabled('EnableDataLakes') && (
+        {!exportActionsDisabled && (
+          <MenuItem data-testid="message-menu-save-as-file" onClick={() => handleSaveAsFile(messageData)}>
+            <ListItemDecorator>
+              <SaveIcon />
+            </ListItemDecorator>
+            Save as {detectChatContentType(messageData.replies?.[0] || '')}
+          </MenuItem>
+        )}
+        {!readOnly && !exportActionsDisabled && isFeatureEnabled('EnableDataLakes') && (
           <MenuItem onClick={() => handleSendReplyToDataLake(messageData)} data-testid="message-send-to-datalake">
             <ListItemDecorator>
               <DataLakeIcon />
@@ -961,14 +971,16 @@ const MessageContent: React.FC<ContentProps> = memo(
           />
         )}
         {messageData.prompt && (
-          <UserPrompt
-            prompt={messageData.prompt}
-            messageFiles={messageFiles}
-            onEdit={readOnly ? undefined : prompt => onSendMessage({ ...messageData, prompt }, { isRetry: true })}
-            onSendMessage={onSendMessage}
-            search={search}
-            messageId={messageData.id}
-          />
+          <PromptAuthor senderId={messageData.promptMeta?.session?.userId}>
+            <UserPrompt
+              prompt={messageData.prompt}
+              messageFiles={messageFiles}
+              onEdit={readOnly ? undefined : prompt => onSendMessage({ ...messageData, prompt }, { isRetry: true })}
+              onSendMessage={onSendMessage}
+              search={search}
+              messageId={messageData.id}
+            />
+          </PromptAuthor>
         )}
         {/* Rapid reply - the instant acknowledgement, above the streaming reply body
             it precedes. Only the streaming message is handed a chatCompletion. */}
@@ -1182,6 +1194,14 @@ const MessageContent: React.FC<ContentProps> = memo(
             onReport={handleOpenBugReportModal}
           />
         )}
+        {/* A directed notebook's own first prompt reads as a video request, so it is not offered there. */}
+        {!readOnly &&
+          !isProcessingPrompt &&
+          isLastMessage &&
+          isPersistedMessage &&
+          !sourceSession?.productionCompositionId && (
+            <ProductionSuggestionCard prompt={messageData.prompt} questId={messageData.id} />
+          )}
 
         <Box
           className="message-footer"
@@ -1255,7 +1275,7 @@ const MessageContent: React.FC<ContentProps> = memo(
                   />
                   {!readOnly && reportButton}
                   {correctAndRetryButton}
-                  {!readOnly && hasShareableReply && shareButton}
+                  {!readOnly && !exportActionsDisabled && hasShareableReply && shareButton}
 
                   {/* Keep the modals */}
                   <BugReportModal
@@ -1332,7 +1352,7 @@ const MessageContent: React.FC<ContentProps> = memo(
                             Correct and retry
                           </MenuItem>
                         )}
-                        {!readOnly && hasShareableReply && (
+                        {!readOnly && !exportActionsDisabled && hasShareableReply && (
                           <MenuItem data-testid="message-menu-share" onClick={handleShareReply}>
                             <ListItemDecorator>
                               <ShareOutlinedIcon />

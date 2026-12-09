@@ -7,6 +7,7 @@ import {
   UsageEvent,
   User,
   CreditLot,
+  ERASED_RETENTION_CREATOR,
 } from '@bike4mind/database';
 import { CreditHolderType, NotFoundError } from '@bike4mind/common';
 import type { Logger } from '@bike4mind/observability';
@@ -67,6 +68,8 @@ const SUBSCRIPTION_OWNER = {
 
 const isoDay = (date: Date) => date.toISOString().slice(0, 10);
 const isoOrNull = (date: Date | null | undefined) => (date ? new Date(date).toISOString() : null);
+const isObjectIdHex = (id: string) => /^[a-f\d]{24}$/i.test(id);
+const DELETED_ACCOUNT_LABEL = 'Deleted account';
 
 async function loadOwner(query: BillingOverviewQuery): Promise<Owner> {
   if (query.ownerType === 'user') {
@@ -261,10 +264,12 @@ type DayGroup = {
   lastAt: Date;
 };
 
+/** Ids that are not ObjectIds (e.g. the erased-account placeholder) are skipped: casting them would throw. */
 async function namesOf(model: typeof User | typeof Organization, ids: string[]) {
-  if (ids.length === 0) return new Map<string, string | null>();
+  const objectIds = ids.filter(isObjectIdHex);
+  if (objectIds.length === 0) return new Map<string, string | null>();
   const docs = await (model as typeof Organization)
-    .find({ _id: { $in: ids } }, { name: 1, email: 1, username: 1 })
+    .find({ _id: { $in: objectIds } }, { name: 1, email: 1, username: 1 })
     .maxTimeMS(QUERY_MAX_TIME_MS)
     .lean<{ _id: unknown; name?: string; email?: string; username?: string }[]>();
   return new Map(docs.map(doc => [String(doc._id), doc.name || doc.email || doc.username || null]));
@@ -332,13 +337,15 @@ async function loadUsage(owner: Owner, from: Date, to: Date) {
   const attribution: BillingUsageAttribution[] = kept.map(group => {
     const lastAt = isoOrNull(group.lastAt);
     if (owner.type === 'organization') {
-      const actor = group._id.userId ?? null;
+      // Account deletion re-points retained org usage to a placeholder (see organizationRetention.ts).
+      const erased = group._id.userId === ERASED_RETENTION_CREATOR;
+      const actor = erased ? null : (group._id.userId ?? null);
       return {
         billedTo: 'organization',
         billedToId: owner.id,
         billedToName: owner.name,
         actorUserId: actor,
-        actorName: actor ? (userNames.get(actor) ?? null) : null,
+        actorName: erased ? DELETED_ACCOUNT_LABEL : actor ? (userNames.get(actor) ?? null) : null,
         credits: group.credits,
         events: group.events,
         lastAt,

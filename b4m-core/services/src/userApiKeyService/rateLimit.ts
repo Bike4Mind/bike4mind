@@ -4,8 +4,9 @@ import {
   API_KEY_RATE_LIMIT_MAX_PER_DAY,
   IUserApiKeyRateLimit,
   IUserApiKeyRepository,
+  NotFoundError,
+  secureParameters,
 } from '@bike4mind/common';
-import { NotFoundError, secureParameters } from '@bike4mind/utils';
 import { z } from 'zod';
 
 /**
@@ -22,9 +23,10 @@ export { API_KEY_RATE_LIMIT_DEFAULTS, API_KEY_RATE_LIMIT_MAX_PER_MINUTE, API_KEY
 const requestsPerMinuteSchema = z.number().int().min(1).max(API_KEY_RATE_LIMIT_MAX_PER_MINUTE);
 const requestsPerDaySchema = z.number().int().min(1).max(API_KEY_RATE_LIMIT_MAX_PER_DAY);
 
+// No defaults here: create.ts fills an unspecified ceiling from the defaults of the kind of key being minted.
 export const apiKeyRateLimitSchema = z.object({
-  requestsPerMinute: requestsPerMinuteSchema.prefault(API_KEY_RATE_LIMIT_DEFAULTS.requestsPerMinute),
-  requestsPerDay: requestsPerDaySchema.prefault(API_KEY_RATE_LIMIT_DEFAULTS.requestsPerDay),
+  requestsPerMinute: requestsPerMinuteSchema.optional(),
+  requestsPerDay: requestsPerDaySchema.optional(),
 });
 
 // Each field optional so one ceiling can be raised without restating the other;

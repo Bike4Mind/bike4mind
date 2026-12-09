@@ -22,14 +22,17 @@ const orgs = vi.hoisted(() => ({ findById: vi.fn() }));
 const txOrder = vi.hoisted(() => ({ events: [] as string[] }));
 const notifyEmail = vi.hoisted(() => vi.fn());
 
-vi.mock('@bike4mind/database', () => ({
-  orgDomainClaimRepository: claims,
+vi.mock('@bike4mind/database/models/infra/admin/OrgDomainClaimModel', () => ({ orgDomainClaimRepository: claims }));
+vi.mock('@bike4mind/database/models/auth/PartnerSignupRuleModel', () => ({
   partnerSignupRuleRepository: partnerRules,
-  disposableDomainRepository: disposable,
-  inboxRepository: inbox,
-  spaceRepository: spaces,
-  userRepository: users,
-  organizationRepository: orgs,
+}));
+vi.mock('@bike4mind/database/models/auth/DisposableDomainModel', () => ({ disposableDomainRepository: disposable }));
+vi.mock('@bike4mind/database/models/social/InboxModel', () => ({ inboxRepository: inbox }));
+vi.mock('@bike4mind/database/models/infra/admin/SpaceModel', () => ({ spaceRepository: spaces }));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ userRepository: users }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({ organizationRepository: orgs }));
+vi.mock('@bike4mind/db-core', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/db-core')>()),
   withTransaction: async (fn: () => Promise<unknown>) => {
     txOrder.events.push('begin');
     const result = await fn();
@@ -55,6 +58,7 @@ import {
   recordNameFor,
   recordValueFor,
   verifyDomainClaim,
+  loadOrgForDomainAdmin,
 } from './orgDomainClaims';
 
 const ORG = 'aaaaaaaaaaaaaaaaaaaaaaaa';
@@ -461,5 +465,34 @@ describe('isDomainJoinable and joinableSpaceIdsForEmail', () => {
     spaces.listLiveByParentOrganization.mockResolvedValue([childSpace]);
     await expect(joinableSpaceIdsForEmail('a@acme.com')).resolves.toEqual([OTHER_SPACE, SPACE]);
     await expect(joinableSpaceIdsForEmail('nonsense')).resolves.toEqual([]);
+  });
+});
+
+describe('loadOrgForDomainAdmin', () => {
+  const organization = {
+    id: ORG,
+    userId: 'owner1',
+    adminUserIds: ['mgr'],
+    users: [{ userId: 'mgr', permissions: ['read'] }],
+  };
+
+  beforeEach(() => {
+    orgs.findById.mockResolvedValue(organization);
+  });
+
+  it('refuses an orgs:manage delegate', async () => {
+    await expect(
+      loadOrgForDomainAdmin({ id: 'delegate', isAdmin: false, adminPermissions: ['orgs:manage'] }, ORG)
+    ).rejects.toMatchObject({ statusCode: 403 });
+  });
+
+  it('admits the billing owner, an appointed manager and a full administrator', async () => {
+    for (const actor of [
+      { id: 'owner1', isAdmin: false },
+      { id: 'mgr', isAdmin: false },
+      { id: 'root', isAdmin: true },
+    ]) {
+      await expect(loadOrgForDomainAdmin(actor, ORG)).resolves.toBe(organization);
+    }
   });
 });

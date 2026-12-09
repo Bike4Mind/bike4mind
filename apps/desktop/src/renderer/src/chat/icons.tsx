@@ -262,6 +262,15 @@ export function HourglassIcon({ size }: { size?: number } = {}) {
   );
 }
 
+export function ClockIcon({ size }: { size?: number } = {}) {
+  return (
+    <Glyph size={size}>
+      <circle cx="8" cy="8" r="6.25" />
+      <path d="M8 4.75V8l2.25 1.5" />
+    </Glyph>
+  );
+}
+
 export function CheckIcon() {
   return (
     <Glyph>
@@ -296,6 +305,19 @@ export function PanelRightIcon() {
     <Glyph>
       <rect x="2" y="3" width="12" height="10" rx="2" />
       <path d="M9.5 3v10" />
+    </Glyph>
+  );
+}
+
+/** Agent View's composer toggle: a panel with its bottom row marked off, filled while that row is shown. */
+export function PanelBottomIcon({ shown }: { shown: boolean }) {
+  return (
+    <Glyph>
+      <rect x="2" y="3" width="12" height="10" rx="2" />
+      <path d="M2 9.5h12" />
+      {shown && (
+        <path d="M2.5 9.5h11v1.5a1.5 1.5 0 0 1-1.5 1.5H4a1.5 1.5 0 0 1-1.5-1.5z" fill="currentColor" stroke="none" />
+      )}
     </Glyph>
   );
 }
@@ -664,6 +686,16 @@ export function PullRequestIcon({ size }: { size?: number } = {}) {
   );
 }
 
+/** A pull request someone else wrote that this conversation reviews: an eye, so it never reads as the user's own PR. */
+export function ReviewPullRequestIcon({ size }: { size?: number } = {}) {
+  return (
+    <Glyph size={size}>
+      <path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8Z" />
+      <circle cx="8" cy="8" r="2" />
+    </Glyph>
+  );
+}
+
 /** A merged pull request: the branch has joined its base. */
 export function MergedIcon({ size }: { size?: number } = {}) {
   return (
@@ -947,6 +979,16 @@ export function RailStudioIcon() {
     <Glyph size={RAIL_GLYPH}>
       <path d="M8 2.5c.4 2.6 1.9 4.1 4.5 4.5-2.6.4-4.1 1.9-4.5 4.5-.4-2.6-1.9-4.1-4.5-4.5 2.6-.4 4.1-1.9 4.5-4.5z" />
       <path d="M12.5 11v2.5M11.25 12.25h2.5" />
+    </Glyph>
+  );
+}
+
+/** A window over a grid of tiles: the things replies made, kept. */
+export function RailArtifactsIcon() {
+  return (
+    <Glyph size={RAIL_GLYPH}>
+      <rect x="2.5" y="2.5" width="11" height="11" rx="1.5" />
+      <path d="M2.5 6h11M6.5 6v7.5M6.5 9.75h7" />
     </Glyph>
   );
 }

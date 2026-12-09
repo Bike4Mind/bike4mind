@@ -6,12 +6,14 @@ import Sheet from '@mui/joy/Sheet';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
 import type { HostEntry, SshAliasDescription, SshAliasEntry } from '@shared/hostConnection';
+import type { SshHostRoute } from '@shared/sshTarget';
 import { useHostEntries } from '../host/hostRegistry';
-import { accountLine, hostStatusView } from '../host/hostPresentation';
-import { useHostOperation } from '../host/hostOperations';
+import { accountLine, hostStatusView, localHostNeedsAttention } from '../host/hostPresentation';
+import { OPERATION_LABEL, hostOperations, useHostOperation } from '../host/hostOperations';
 import { useDesktopVersion } from '../host/useDesktopVersion';
 import { useNow } from '../host/useNow';
-import { useSshAliases } from '../host/useSshAliases';
+import { useSshAliases, useSshHostRoutes } from '../host/useSshAliases';
+import { AddHostForm } from './AddHostForm';
 import { HostActions } from './HostActions';
 import { HostErrorDetail, HostOperationNotice, HostStatusDot } from './HostStatus';
 
@@ -21,7 +23,7 @@ const remoteHosts = (entries: readonly HostEntry[]): HostEntry[] => entries.filt
 
 export function connectionsSummary(entries: readonly HostEntry[]): string {
   const remote = remoteHosts(entries);
-  if (remote.length === 0) return 'No remote hosts. Turn one on from your SSH config.';
+  if (remote.length === 0) return 'No remote hosts. Add one by name or from your SSH config.';
   const connected = remote.filter(entry => entry.state.status === 'connected').length;
   return `${remote.length} ${remote.length === 1 ? 'host' : 'hosts'}, ${connected} connected`;
 }
@@ -35,12 +37,17 @@ export function connectionsAttention(entries: readonly HostEntry[]): string | un
   return undefined;
 }
 
-/** What `ssh -G` resolves each alias to, fetched in one call (main caches it); absent while it loads. */
+/**
+ * What `ssh -G` resolves each alias to, fetched in one call on every alias re-read; absent while it
+ * loads. Main caches each alias for a minute (aliasDescriber.ts), so an edited endpoint can lag that long.
+ */
 function useAliasDescriptions(aliases: readonly SshAliasEntry[] | null): ReadonlyMap<string, SshAliasDescription> {
   const [descriptions, setDescriptions] = useState<ReadonlyMap<string, SshAliasDescription>>(new Map());
-  const key = (aliases ?? []).map(entry => entry.alias).join('\n');
   useEffect(() => {
-    if (!key) return;
+    if (!aliases?.length) {
+      setDescriptions(current => (current.size === 0 ? current : new Map()));
+      return;
+    }
     let live = true;
     window.b4m.host
       .describeSshAliases()
@@ -49,7 +56,7 @@ function useAliasDescriptions(aliases: readonly SshAliasEntry[] | null): Readonl
     return () => {
       live = false;
     };
-  }, [key]);
+  }, [aliases]);
   return descriptions;
 }
 
@@ -66,20 +73,20 @@ function Endpoint({ description }: { description: SshAliasDescription | undefine
 
 function HostRow({
   entry,
-  alias,
+  route,
   description,
 }: {
   entry: HostEntry;
-  alias: string | null;
+  route: SshHostRoute | null;
   description: SshAliasDescription | undefined;
 }) {
   const desktopVersion = useDesktopVersion();
   const operation = useHostOperation(entry.hostId);
   const now = useNow();
-  const view = hostStatusView(entry.state, desktopVersion, now);
+  const view = hostStatusView(entry.state, desktopVersion, now, entry.kind);
   const { state } = entry;
   const installing = operation.status === 'running';
-  const statusLabel = installing ? (operation.kind === 'install' ? 'Installing' : 'Updating') : view.label;
+  const statusLabel = installing ? OPERATION_LABEL[operation.kind].running : view.label;
   return (
     <Sheet
       variant="outlined"
@@ -116,10 +123,23 @@ function HostRow({
             {view.detail}
           </Typography>
         )}
-        {state.status === 'failed' && (
-          <HostErrorDetail failure={state.failure} alias={alias} testId="connections-host-failure" />
+        {/* One failure, one red block: a local install failure already explains the failed state. */}
+        {state.status === 'failed' && !(entry.kind === 'local' && operation.status === 'failed') && (
+          <HostErrorDetail
+            failure={state.failure}
+            hostKind={entry.kind}
+            route={route}
+            testId="connections-host-failure"
+          />
         )}
-        <HostOperationNotice operation={operation} alias={alias} testId="connections-host-operation" />
+        <HostOperationNotice
+          operation={operation}
+          hostKind={entry.kind}
+          hostLabel={entry.label}
+          route={route}
+          testId="connections-host-operation"
+          onDismiss={() => hostOperations.dismiss(entry.hostId)}
+        />
         <HostActions entry={entry} testIdPrefix="connections-action" />
       </Stack>
     </Sheet>
@@ -171,41 +191,53 @@ function AliasRow({ alias, description }: { alias: string; description: SshAlias
 }
 
 /**
- * Remote machines: the hosts Desktop knows, then the aliases of `~/.ssh/config` not added yet.
- * Connection state is main's, mirrored by the host registry; this page only shows it and offers
- * the actions each state allows.
+ * Remote machines: a field to add one by name, the hosts Desktop knows, then the aliases of
+ * `~/.ssh/config` not added yet as suggestions. Connection state is main's, mirrored by the host
+ * registry; this page only shows it and offers the actions each state allows.
  */
 export function ConnectionsSettings() {
   const entries = useHostEntries();
   const { aliases, error } = useSshAliases(entries);
   const hosts = useMemo(() => remoteHosts(entries), [entries]);
+  const local = entries.find(entry => entry.kind === 'local');
+  const desktopVersion = useDesktopVersion();
+  const localOperation = useHostOperation(local?.hostId ?? '');
+  // This computer gets a row only while its daemon needs the user (see localHostNeedsAttention).
+  const localShown =
+    local !== undefined && localHostNeedsAttention(local, desktopVersion, localOperation.status === 'idle');
   const descriptions = useAliasDescriptions(aliases);
+  const routes = useSshHostRoutes(entries);
   const unadded = (aliases ?? []).filter(entry => entry.hostId === null);
-  const aliasOf = (entry: HostEntry): string | null =>
-    (aliases ?? []).find(candidate => candidate.hostId === entry.hostId)?.alias ?? null;
+  // A typed host is named by what was typed, so only an alias has an endpoint line to add.
+  const descriptionOf = (route: SshHostRoute | null): SshAliasDescription | undefined =>
+    route?.source === 'sshConfigAlias' ? descriptions.get(route.alias) : undefined;
 
+  // data-agent-no-drive: adding, connecting and installing a host run ssh and a remote shell as the
+  // user with no card, so app_* tools refuse the page.
   return (
-    <Stack spacing={1} data-testid="connections-settings">
+    <Stack spacing={1} data-testid="connections-settings" data-agent-no-drive="the remote host settings">
+      <AddHostForm />
       {error && (
         <Alert color="danger" size="sm" data-testid="connections-aliases-error">
           {error}
         </Alert>
       )}
-      {hosts.map(entry => (
-        <HostRow
-          key={entry.hostId}
-          entry={entry}
-          alias={aliasOf(entry)}
-          description={descriptions.get(aliasOf(entry) ?? '')}
-        />
-      ))}
+      {local && localShown && <HostRow entry={local} route={null} description={undefined} />}
+      {hosts.map(entry => {
+        const route = routes.get(entry.hostId) ?? null;
+        return <HostRow key={entry.hostId} entry={entry} route={route} description={descriptionOf(route)} />;
+      })}
+      {unadded.length > 0 && (
+        <Typography level="title-sm" textColor="text.secondary" sx={{ pt: 1 }} data-testid="connections-suggestions">
+          From your SSH config
+        </Typography>
+      )}
       {unadded.map(entry => (
         <AliasRow key={entry.alias} alias={entry.alias} description={descriptions.get(entry.alias)} />
       ))}
-      {hosts.length === 0 && unadded.length === 0 && aliases !== null && (
+      {hosts.length === 0 && unadded.length === 0 && aliases !== null && !localShown && (
         <Typography level="body-sm" textColor="text.secondary" data-testid="connections-empty">
-          No hosts found. Add a Host entry to ~/.ssh/config and it appears here. Desktop connects with your SSH keys or
-          agent and never asks for a password.
+          No machines yet. Type one above; hosts in your ~/.ssh/config are listed here too.
         </Typography>
       )}
     </Stack>

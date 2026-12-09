@@ -240,7 +240,6 @@ describe('public settings projection (M2.5 security boundary)', () => {
       const keys = new Set(userReadableSettingKeys());
       for (const adminOnly of [
         'sreAgentConfig',
-        'secopsTriageConfig',
         'contextTelemetryAlerts',
         'prReportIdentityMap',
         'prReportRepo',
@@ -306,6 +305,13 @@ describe('public settings projection (M2.5 security boundary)', () => {
       const keys = userReadableSettingKeys();
       for (const k of keys) expect(all.has(k)).toBe(true);
       expect(keys.length).toBeLessThan(all.size);
+    });
+  });
+
+  describe('statusPagePublicEnabled', () => {
+    it('is user-readable so the incident banner can skip polling while the page is off', () => {
+      expect(userReadableSettingKeys()).toContain('statusPagePublicEnabled');
+      expect(settingsMap.statusPagePublicEnabled.defaultValue).toBe(false);
     });
   });
 
@@ -1587,6 +1593,16 @@ describe('spend monitor settings', () => {
     for (const mode of ['static', 'federated']) expect(schema.parse(mode)).toBe(mode);
     expect(schema.safeParse('oidc').success).toBe(false);
     expect(new Set(userReadableSettingKeys()).has(key as never)).toBe(false);
+  });
+
+  it('defaults data retention enforcement to shadow mode and accepts only the known modes', () => {
+    expect(settingsMap.dataRetentionEnforcementMode.defaultValue).toBe('shadow');
+    expect(
+      API_SERVICE_GROUPS.USER_MANAGEMENT.settings.some(entry => entry.key === 'dataRetentionEnforcementMode')
+    ).toBe(true);
+    const schema = settingsMap.dataRetentionEnforcementMode.schema;
+    for (const mode of ['off', 'shadow', 'enforce']) expect(schema.parse(mode)).toBe(mode);
+    expect(schema.safeParse('on').success).toBe(false);
   });
 
   it('defaults the automatic pause to shadow mode and accepts only the known modes', () => {

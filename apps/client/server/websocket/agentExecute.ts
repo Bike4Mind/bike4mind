@@ -39,6 +39,7 @@ import {
   type ExecutorTarget,
 } from '@bike4mind/server-utils/utils/dispatchAgentExecution';
 import type { APIGatewayProxyWebsocketEventV2 } from 'aws-lambda';
+import { Resource } from 'sst';
 import { z } from 'zod';
 import {
   GenerateImageToolCallSchema,
@@ -194,7 +195,10 @@ const ReconnectCommandSchema = BaseMessageSchema.extend({
 
 export const func = withWebSocketContext<APIGatewayProxyWebsocketEventV2>(async (event, _context, logger) => {
   const { connectionId, domainName, stage } = event.requestContext;
-  const endpoint = `https://${domainName}/${stage}`;
+  // Self-host has no API Gateway: replies go through the ws gateway's plain-HTTP management
+  // endpoint (see pages/api/internal/ws/[action].ts), which https://<domain>/<stage> cannot reach.
+  const endpoint =
+    process.env.B4M_SELF_HOST === 'true' ? Resource.websocket.managementEndpoint : `https://${domainName}/${stage}`;
 
   let body: z.infer<typeof BaseMessageSchema>;
   try {
@@ -359,8 +363,8 @@ async function handleAbort(
   endpoint: string,
   logger: Logger
 ): Promise<void> {
-  const execution = await agentExecutionRepository.findById(cmd.executionId);
-  if (!execution || execution.userId !== userId) {
+  const owned = await agentExecutionRepository.findById(cmd.executionId);
+  if (!owned || owned.userId !== userId) {
     await sendAgentEvent(connectionId, endpoint, {
       action: 'agent_error',
       message: 'Execution not found',
@@ -369,6 +373,10 @@ async function handleAbort(
   }
 
   await agentExecutionRepository.setAbortFlag(cmd.executionId);
+  // Re-read after the flag: an executor handing off to a subagent/DAG between the read above
+  // and the flag write would otherwise leave its children uncascaded. Its abort-guarded
+  // setWaitingOn* writes fail once the flag is set, so one of the two sides always cascades.
+  const execution = (await agentExecutionRepository.findById(cmd.executionId)) ?? owned;
 
   // No executor is currently running for these statuses, so the abort flag won't be
   // polled. Mark aborted directly. `awaiting_subagent` joins the list because the
@@ -413,8 +421,9 @@ async function handleAbort(
       });
       // Same logic as subagent / background - terminal-mark statuses that no
       // executor is actively running so they're recorded as aborted, not stuck.
+      // Conditional on the status read above so a child claimed since then is left to its executor.
       if (child.status === 'pending' || child.status === 'awaiting_permission' || child.status === 'paused') {
-        await agentExecutionRepository.markAborted(childId).catch(() => {});
+        await agentExecutionRepository.markAbortedIfStatus(childId, [child.status]).catch(() => false);
       }
     }
   }

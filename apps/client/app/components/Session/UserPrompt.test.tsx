@@ -3,11 +3,28 @@ import { it, expect, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
+import type { IFabFileDocument } from '@bike4mind/common';
 import UserPrompt from './UserPrompt';
 
 vi.mock('./ImageContainer', () => ({
-  default: ({ src, onSendMessage }: { src: string; onSendMessage?: (...args: unknown[]) => unknown }) => (
-    <img data-testid="loaded-image" src={src} onClick={() => onSendMessage?.('hi')} />
+  default: ({
+    src,
+    alt,
+    imageAlts,
+    onSendMessage,
+  }: {
+    src: string;
+    alt?: string;
+    imageAlts?: string[];
+    onSendMessage?: (...args: unknown[]) => unknown;
+  }) => (
+    <img
+      data-testid="loaded-image"
+      data-image-alts={JSON.stringify(imageAlts)}
+      src={src}
+      alt={alt}
+      onClick={() => onSendMessage?.('hi')}
+    />
   ),
 }));
 vi.mock('@client/app/components/common/HighlightedCode', () => ({
@@ -30,9 +47,9 @@ vi.mock('./CodeBlockHeader', () => ({
 }));
 
 const appTheme = extendTheme({ ...getThemeConfig() });
-const ui = (prompt: string, onEdit = vi.fn(), onSendMessage = vi.fn()) => (
+const ui = (prompt: string, onEdit = vi.fn(), onSendMessage = vi.fn(), search?: string) => (
   <CssVarsProvider theme={appTheme}>
-    <UserPrompt prompt={prompt} messageFiles={[]} onEdit={onEdit} onSendMessage={onSendMessage} />
+    <UserPrompt prompt={prompt} messageFiles={[]} search={search} onEdit={onEdit} onSendMessage={onSendMessage} />
   </CssVarsProvider>
 );
 
@@ -64,6 +81,26 @@ it('sends through the latest onSendMessage after a re-render', () => {
   expect(first).not.toHaveBeenCalled();
 });
 
+it('highlights the search term in the prompt text', () => {
+  const { container } = render(ui('a Rainbow over a rainbow', vi.fn(), vi.fn(), 'rainbow'));
+  const marks = Array.from(container.querySelectorAll('mark')).map(mark => mark.textContent);
+  expect(marks).toEqual(['Rainbow', 'rainbow']);
+});
+
+it('marks nothing without a search term', () => {
+  const { container } = render(ui('a rainbow'));
+  expect(container.querySelector('mark')).toBeNull();
+});
+
+it('keeps an approved image mounted when the search term changes', () => {
+  const { rerender, container } = render(ui(IMAGE_PROMPT));
+  fireEvent.click(screen.getByTestId('reply-image-load-btn'));
+  const img = screen.getByTestId('loaded-image');
+  rerender(ui(IMAGE_PROMPT, vi.fn(), vi.fn(), 'look'));
+  expect(screen.getByTestId('loaded-image')).toBe(img);
+  expect(container.querySelector('mark')).toHaveTextContent('look');
+});
+
 it('still renders text and fenced code', () => {
   render(ui('hello world\n\n```ts\nconst a = 1;\n```'));
   expect(screen.getByText('hello world')).toBeInTheDocument();
@@ -78,4 +115,32 @@ it('draws empty fences as empty code blocks, not the word undefined', () => {
   blocks.forEach(block => expect(block).toBeEmptyDOMElement());
   screen.getAllByTestId('code-block-header').forEach(header => expect(header).toHaveAttribute('data-code', ''));
   expect(container.textContent).not.toContain('undefined');
+});
+
+it('labels an uploaded image thumbnail with its file name', () => {
+  const files = [
+    { id: 'f1', fileName: 'qa-red-square.png', mimeType: 'image/png', fileUrl: 'https://cdn.example/a.png' },
+  ] as unknown as IFabFileDocument[];
+  render(
+    <CssVarsProvider theme={appTheme}>
+      <UserPrompt prompt="see attached" messageFiles={files} onSendMessage={vi.fn()} />
+    </CssVarsProvider>
+  );
+  expect(screen.getByTestId('loaded-image')).toHaveAttribute('alt', 'qa-red-square.png');
+});
+
+it('keeps the per-image labels aligned with the images when documents are attached too', () => {
+  const files = [
+    { id: 'f1', fileName: 'a.png', mimeType: 'image/png', fileUrl: 'https://cdn.example/a.png' },
+    { id: 'f2', fileName: 'qa-note.txt', mimeType: 'text/plain', fileUrl: 'https://cdn.example/qa-note.txt' },
+    { id: 'f3', fileName: 'b.png', mimeType: 'image/png', fileUrl: 'https://cdn.example/b.png' },
+  ] as unknown as IFabFileDocument[];
+  render(
+    <CssVarsProvider theme={appTheme}>
+      <UserPrompt prompt="see attached" messageFiles={files} onSendMessage={vi.fn()} />
+    </CssVarsProvider>
+  );
+  const thumbnails = screen.getAllByTestId('loaded-image');
+  expect(thumbnails.map(img => img.getAttribute('alt'))).toEqual(['a.png', 'b.png']);
+  thumbnails.forEach(img => expect(img).toHaveAttribute('data-image-alts', JSON.stringify(['a.png', 'b.png'])));
 });

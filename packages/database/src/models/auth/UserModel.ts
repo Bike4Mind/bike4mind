@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import {
   THROTTLE_SOURCES,
   SUSPENSION_REASON_CATEGORIES,
@@ -13,7 +14,7 @@ import {
   type InterruptionFeedback,
   ConflictError,
 } from '@bike4mind/common';
-import { toProviderEndUserId } from '@bike4mind/llm-adapters';
+import { toProviderEndUserId } from '@bike4mind/llm-adapters/endUserId';
 import {
   ADMIN_PERMISSIONS,
   AuthStrategy,
@@ -55,10 +56,12 @@ import {
 } from '@bike4mind/common';
 import bcrypt from 'bcryptjs';
 import mongoose, { Document, Model, model, Schema, Query, type PipelineStage, type ClientSession } from 'mongoose';
-import { emailTokenStoredValues, NotFoundError } from '@bike4mind/utils';
+import { emailTokenStoredValues } from '@bike4mind/utils/emailToken';
+import { NotFoundError } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
 import { decryptAtRest, encryptAtRest, isEncrypted } from '@bike4mind/utils/security';
 import { convertIds } from '../../utils/mongo';
+import { incrementCreditsCapped } from '../../utils/cappedCreditIncrement';
 import { CountersSchema } from '../infra/ops/CounterModel';
 import BaseRepository, { withTransaction } from '@bike4mind/db-core';
 import { AutoContainmentDecisionModel } from '../infra/security/AutoContainmentDecisionModel';
@@ -1186,6 +1189,25 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
       { new: true }
     );
     return result;
+  }
+
+  /** See ICreditHolderCappedIncrement. */
+  async incrementCreditsCapped(
+    userId: string,
+    credits: number,
+    cap: number,
+    options: Parameters<IUserRepository['incrementCreditsCapped']>[3]
+  ) {
+    return incrementCreditsCapped(this.model, userId, credits, cap, options);
+  }
+
+  /**
+   * See IUserOwnedAgentCredits. Loaded on first use, so importing this model does not compile the
+   * Agent model.
+   */
+  async ownedAgentCredits(userId: string): Promise<number> {
+    const { agentRepository } = await import('../ai/AgentModel');
+    return agentRepository.sumCreditsByUserId(userId);
   }
 
   /**
@@ -2320,6 +2342,10 @@ export const UserSchema = new Schema<IUserDocument, IUserModel>(
     username: { type: String, required: true, unique: true },
     name: { type: String, required: true },
     email: { type: String }, // uniqueness enforced via the partial index below (allows multiple emailless accounts)
+    // Addresses the account has changed away from, so a data subject request still reaches records keyed
+    // by them (packages/server-utils/src/dataSubject/subjectMatcher.ts). Written by every email change:
+    // verifyEmailChange and adminUpdateUser.
+    previousEmails: { type: [String], default: undefined },
     password: { type: String, required: false, select: false },
     // Credential-state flag, NOT inferred from `password` truthiness: admin/migration
     // "shell" accounts store an auto-generated, unusable password (see
@@ -2347,6 +2373,7 @@ export const UserSchema = new Schema<IUserDocument, IUserModel>(
     // the pending-free-credits tag and nulled once granted.
     pendingCreditGrant: { type: Number, default: null },
     grantPackageId: { type: String, default: null },
+    firstLandingPath: { type: String, default: null },
     // Canonical inbox (canonicalizeEmail) this account claimed its free-credit grant under; unset
     // until a grant is claimed. Unique, so one inbox earns one grant however many aliases sign up.
     freeCreditClaimEmail: { type: String },
@@ -2446,6 +2473,13 @@ export const UserSchema = new Schema<IUserDocument, IUserModel>(
       required: false,
       default: undefined,
       select: false,
+    },
+    activityCounterWriteFence: { type: Number, required: false, select: false, min: 0 },
+    activityInsightsReportAdmissions: {
+      type: [String],
+      default: undefined,
+      select: false,
+      validate: (ids: string[]) => ids.length <= 64,
     },
     accountDataExportLease: {
       type: new Schema(
@@ -2643,6 +2677,7 @@ export const UserSchema = new Schema<IUserDocument, IUserModel>(
       web: { firstSeenAt: Date, lastSeenAt: Date, version: String },
       desktop: { firstSeenAt: Date, lastSeenAt: Date, version: String },
       cli: { firstSeenAt: Date, lastSeenAt: Date, version: String },
+      mcp: { firstSeenAt: Date, lastSeenAt: Date, version: String },
       api: { firstSeenAt: Date, lastSeenAt: Date, version: String },
     },
 
@@ -2798,9 +2833,10 @@ export const UserSchema = new Schema<IUserDocument, IUserModel>(
 
 // The permissions the user's admin roles carry, resolved per request into $locals by
 // packages/server-utils/src/auth/adminRoles.ts. A virtual so toJSON() carries it to the self view
-// while save() never persists it; undefined when roles were not resolved for this read.
+// while save() never persists it; undefined when roles were not resolved for this read. A
+// lean({ virtuals: true }) read runs this getter on a plain object, which has no $locals.
 UserSchema.virtual('roleAdminPermissions').get(function () {
-  return this.$locals.roleAdminPermissions;
+  return this.$locals?.roleAdminPermissions;
 });
 
 // Dedupe key for an authProviders entry: strategy and id joined by a U+0000 delimiter, a
@@ -2900,6 +2936,12 @@ UserSchema.index(
 // by a .collation() query, and without a matching collated index that $in falls back to a
 // full collection scan.
 UserSchema.index({ username: 1 }, { collation: { locale: 'en', strength: 2 }, name: 'username_ci' });
+// Serves the data subject lookup of accounts holding an address, which queries email_ci with the same
+// collation (packages/server-utils/src/dataSubject/accountSubject.ts). Built by the ensure-user-previous-emails-index migration.
+UserSchema.index(
+  { previousEmails: 1 },
+  { collation: { locale: 'en', strength: 2 }, sparse: true, name: 'user_previousEmails_ci' }
+);
 
 // resetPasswordToken index intentionally removed - password reset flow replaced by OTC email auth
 // Non-unique multikey index for the two-stage OAuth lookup (stage-1 matches by provider identity).

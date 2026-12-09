@@ -53,6 +53,11 @@ export function baked(
   }
 }
 
+/** The release line a build bakes in: `canary` only when the shell says so, otherwise `stable`. */
+export function bakedBuildChannel(): 'canary' | 'stable' {
+  return process.env.B4M_BUILD_CHANNEL === 'canary' ? 'canary' : 'stable';
+}
+
 /** The release-derived version an unpackaged run shows. Computed in every mode and unable to fail the build. */
 export function devVersionInfo(): { version: string; basis: string } {
   try {

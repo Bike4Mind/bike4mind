@@ -8,6 +8,8 @@ import com.bike4mind.kit.approvals.PendingActionFailure
 import com.bike4mind.kit.approvals.PendingActionOutcome
 import com.bike4mind.kit.approvals.PendingActionResult
 import com.bike4mind.kit.approvals.PendingActionTarget
+import com.bike4mind.kit.feedback.Haptic
+import com.bike4mind.kit.feedback.HapticTrigger
 import com.bike4mind.kit.networking.ApiException
 import com.bike4mind.kit.realtime.RealtimeFrames.StreamedCompletion
 import com.bike4mind.kit.sessions.PendingAction
@@ -199,6 +201,154 @@ class ChatControllerTest {
 
         assertTrue(backend.sent.isEmpty())
         assertFalse(chat.state.value.sending)
+    }
+
+    private fun failedTurn(status: QuestStatus = QuestStatus.STOPPED, prompt: String? = "Hi", type: String = "message") =
+        Quest("q-failed", "s1", prompt, null, status, type, "TIMEOUT")
+
+    @Test
+    fun retryingAFailedTurnSendsItsPromptAsANewTurn() = runTest {
+        val backend = FakeBackend().apply {
+            transcript = listOf(failedTurn())
+            receipt = ChatReceipt.Accepted("q2", "s1")
+        }
+        val chat = controller(backend, sessionId = "s1")
+        runCurrent()
+
+        chat.retryTurn("q-failed")
+        assertTrue(chat.state.value.sending)
+        runCurrent()
+
+        assertEquals(listOf<Pair<String, String?>>("Hi" to "s1"), backend.sent.toList())
+        assertEquals(listOf("q-failed", "q2"), chat.state.value.turns.map { it.id })
+        val retried = chat.state.value.turns.last()
+        assertEquals("Hi", retried.prompt)
+        assertEquals(QuestStatus.PENDING, retried.status)
+        assertEquals(setOf("q-failed"), chat.state.value.retriedTurnIds)
+        assertFalse(chat.state.value.sending)
+    }
+
+    @Test
+    fun aFailedTurnRetriesOnlyOnce() = runTest {
+        val backend = FakeBackend().apply {
+            transcript = listOf(failedTurn(status = QuestStatus.DONE, type = "error"))
+            receipt = ChatReceipt.Accepted("q2", "s1")
+        }
+        val chat = controller(backend, sessionId = "s1")
+        runCurrent()
+
+        chat.retryTurn("q-failed")
+        runCurrent()
+        chat.retryTurn("q-failed")
+        runCurrent()
+
+        assertEquals(1, backend.sent.size)
+    }
+
+    @Test
+    fun retryTurnIgnoresTurnsItCannotResend() = runTest {
+        listOf(
+            failedTurn(status = QuestStatus.DONE),
+            failedTurn(status = QuestStatus.PENDING),
+            failedTurn(prompt = "   "),
+            failedTurn(prompt = null),
+        ).forEach { turn ->
+            val backend = FakeBackend().apply { transcript = listOf(turn) }
+            val chat = controller(backend, sessionId = "s1")
+            runCurrent()
+
+            chat.retryTurn("q-failed")
+            chat.retryTurn("unknown")
+            runCurrent()
+
+            assertTrue(backend.sent.isEmpty(), "$turn")
+            assertTrue(chat.state.value.retriedTurnIds.isEmpty(), "$turn")
+            chat.stop()
+        }
+    }
+
+    @Test
+    fun retryTurnWhileSendingIsIgnored() = runTest {
+        val backend = FakeBackend().apply {
+            transcript = listOf(failedTurn())
+            sendFailure = java.io.IOException("offline")
+        }
+        val chat = controller(backend, sessionId = "s1")
+        runCurrent()
+
+        chat.send("Second")
+        chat.retryTurn("q-failed")
+        runCurrent()
+
+        assertEquals(listOf("Second"), backend.sent.map { it.first })
+        assertTrue(chat.state.value.retriedTurnIds.isEmpty())
+    }
+
+    @Test
+    fun aRefusedTurnRetryStaysRetryable() = runTest {
+        val backend = FakeBackend().apply {
+            transcript = listOf(failedTurn())
+            receipt = ChatReceipt.Refused("insufficient_credits", "Out of credits")
+        }
+        val chat = controller(backend, sessionId = "s1")
+        runCurrent()
+
+        chat.retryTurn("q-failed")
+        runCurrent()
+        assertEquals(ChatError.Refused("insufficient_credits", "Out of credits"), chat.state.value.error)
+        assertTrue(chat.state.value.retriedTurnIds.isEmpty())
+        assertTrue(chat.state.value.canRetryTurn("q-failed"))
+
+        backend.receipt = ChatReceipt.Accepted("q2", "s1")
+        chat.retryTurn("q-failed")
+        runCurrent()
+        assertEquals(listOf("Hi", "Hi"), backend.sent.map { it.first })
+        assertEquals(listOf("q-failed", "q2"), chat.state.value.turns.map { it.id })
+        assertFalse(chat.state.value.canRetryTurn("q-failed"))
+    }
+
+    @Test
+    fun aFailedAgentRunIsNotRetriedAsAChatTurn() = runTest {
+        val backend = FakeBackend().apply { polled = Quest("q-run", "s1", "Audit this", null, QuestStatus.STOPPED, "message", null) }
+        val chat = agentController(backend, FakeRuns(), "s1")
+
+        chat.setSendsAsAgentRun(true)
+        chat.send("Audit this")
+        runCurrent()
+        advanceTimeBy(10_000)
+        runCurrent()
+        assertTrue(chat.state.value.turns.single().failed)
+        assertFalse(chat.state.value.canRetryTurn("q-run"))
+
+        chat.retryTurn("q-run")
+        runCurrent()
+        assertTrue(backend.sent.isEmpty())
+        assertEquals(listOf("q-run"), chat.state.value.turns.map { it.id })
+    }
+
+    @Test
+    fun aRetriedTurnThatCannotBeSentBecomesAFailedSend() = runTest {
+        val backend = FakeBackend().apply {
+            transcript = listOf(failedTurn())
+            sendFailure = java.io.IOException("offline")
+        }
+        val chat = controller(backend, sessionId = "s1")
+        runCurrent()
+
+        chat.retryTurn("q-failed")
+        runCurrent()
+
+        val failed = chat.state.value.failedSends.single()
+        assertEquals("Hi", failed.message)
+        assertNull(failed.reason)
+        assertFalse(chat.state.value.sending)
+        assertEquals(listOf("q-failed"), chat.state.value.turns.map { it.id })
+
+        backend.sendFailure = null
+        backend.receipt = ChatReceipt.Accepted("q2", "s1")
+        chat.retry(failed.id)
+        runCurrent()
+        assertEquals(listOf("q-failed", "q2"), chat.state.value.turns.map { it.id })
     }
 
     @Test
@@ -444,5 +594,104 @@ class ChatControllerTest {
         runCurrent()
         assertEquals(QuestStatus.DONE, chat.state.value.turns.single().status)
         assertEquals(action, chat.state.value.turns.single().pendingAction)
+    }
+
+    @Test
+    fun answeringHereFinishesOnceAndASettledFailureIsSilent() = runTest {
+        val backend = FakeBackend()
+        backend.transcript = listOf(parked)
+        val chat = controller(backend, sessionId = "s1")
+        runCurrent()
+        assertNull(chat.state.value.haptic)
+
+        chat.respond("q1", action, PendingActionDecision.APPROVE)
+        runCurrent()
+        assertEquals(HapticTrigger(Haptic.FINISHED, 1), chat.state.value.haptic)
+
+        val replaced = PendingAction("web_search", emptyMap(), requestedAtMs = 2_000)
+        backend.outcome = PendingActionOutcome.Failed(PendingActionFailure.Replaced)
+        chat.respond("q1", replaced, PendingActionDecision.DENY)
+        runCurrent()
+        assertEquals(HapticTrigger(Haptic.FINISHED, 1), chat.state.value.haptic)
+    }
+
+    @Test
+    fun aFailedAnswerFailsEachTime() = runTest {
+        val backend = FakeBackend()
+        backend.transcript = listOf(parked)
+        backend.outcome = PendingActionOutcome.Failed(PendingActionFailure.ServerError)
+        val chat = controller(backend, sessionId = "s1")
+        runCurrent()
+
+        chat.respond("q1", action, PendingActionDecision.APPROVE)
+        runCurrent()
+        assertEquals(HapticTrigger(Haptic.FAILED, 1), chat.state.value.haptic)
+        chat.respond("q1", action, PendingActionDecision.APPROVE)
+        runCurrent()
+        assertEquals(HapticTrigger(Haptic.FAILED, 2), chat.state.value.haptic)
+    }
+
+    @Test
+    fun aLiveTurnFinishingPlaysOnceAndALoadedTranscriptIsSilent() = runTest {
+        val backend = FakeBackend()
+        backend.transcript = listOf(Quest("q0", "s1", "Old", "Done", QuestStatus.DONE, "message", null))
+        val chat = controller(backend, sessionId = "s1")
+        runCurrent()
+        assertNull(chat.state.value.haptic)
+
+        val done = Quest("q1", "s1", "Hi", "Hello", QuestStatus.DONE, "message", null)
+        backend.frames.send(StreamedCompletion(done.copy(status = QuestStatus.RUNNING), null))
+        runCurrent()
+        assertEquals(HapticTrigger(Haptic.STARTED, 1), chat.state.value.haptic)
+        backend.frames.send(StreamedCompletion(done, null))
+        runCurrent()
+        assertEquals(HapticTrigger(Haptic.FINISHED, 2), chat.state.value.haptic)
+        backend.frames.send(StreamedCompletion(done, null))
+        runCurrent()
+        assertEquals(HapticTrigger(Haptic.FINISHED, 2), chat.state.value.haptic)
+    }
+
+    @Test
+    fun aRefusedOrFailedSendFails() = runTest {
+        val backend = FakeBackend()
+        backend.receipt = ChatReceipt.Refused("insufficient_credits", "Out of credits")
+        val chat = controller(backend)
+        chat.send("Hi")
+        runCurrent()
+        assertEquals(HapticTrigger(Haptic.FAILED, 1), chat.state.value.haptic)
+
+        backend.sendFailure = java.io.IOException("offline")
+        chat.send("Hi again")
+        runCurrent()
+        assertEquals(HapticTrigger(Haptic.FAILED, 2), chat.state.value.haptic)
+    }
+
+    @Test
+    fun anAgentRunThatCannotStartFails() = runTest {
+        val runs = FakeRuns().apply { failure = java.io.IOException("offline") }
+        val chat = agentController(FakeBackend(), runs, "s1")
+        chat.setSendsAsAgentRun(true)
+        chat.send("Plan my week")
+        runCurrent()
+        assertEquals(HapticTrigger(Haptic.FAILED, 1), chat.state.value.haptic)
+    }
+
+    @Test
+    fun aLateFrameNeverReopensASettledTurn() = runTest {
+        val backend = FakeBackend()
+        val chat = controller(backend, sessionId = "s1")
+        runCurrent()
+        val done = Quest("q1", "s1", "Hi", "Hello", QuestStatus.DONE, "message", null)
+        backend.frames.send(StreamedCompletion(done, null))
+        runCurrent()
+        assertEquals(HapticTrigger(Haptic.FINISHED, 1), chat.state.value.haptic)
+
+        backend.frames.send(StreamedCompletion(done.copy(status = QuestStatus.RUNNING, reply = "Hel"), null))
+        runCurrent()
+        backend.frames.send(StreamedCompletion(done, null))
+        runCurrent()
+        assertEquals(HapticTrigger(Haptic.FINISHED, 1), chat.state.value.haptic)
+        assertEquals(QuestStatus.DONE, chat.state.value.turns.single().status)
+        assertEquals("Hello", chat.state.value.turns.single().reply)
     }
 }

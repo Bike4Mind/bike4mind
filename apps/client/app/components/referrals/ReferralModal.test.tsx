@@ -32,6 +32,9 @@ const { useGetReferralSummary } = vi.hoisted(() => ({ useGetReferralSummary: vi.
 vi.mock('@client/app/hooks/data/referralSummary', () => ({ useGetReferralSummary }));
 const { useGetReferralLink } = vi.hoisted(() => ({ useGetReferralLink: vi.fn() }));
 vi.mock('@client/app/hooks/data/referralLink', () => ({ useGetReferralLink }));
+vi.mock('@client/app/hooks/data/delegatedInvites', () => ({
+  useMyDelegatedAssignments: () => ({ data: [] }),
+}));
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, opts?: { credits?: string }) => opts?.credits ?? key,

@@ -21,6 +21,28 @@ const chat = doc.paths['/api/chat'].post;
 const me = doc.paths['/api/v1/me'].get;
 const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
 
+function findUnreferencedSchemas(paths: unknown, schemas: Readonly<Record<string, unknown>>): string[] {
+  const referenced = new Set<string>();
+  const prefix = '#/components/schemas/';
+  const collectReferences = (value: unknown, owner?: string): void => {
+    if (typeof value !== 'object' || value === null) return;
+    if (Array.isArray(value)) {
+      for (const item of value) collectReferences(item, owner);
+      return;
+    }
+    for (const [key, child] of Object.entries(value)) {
+      if (key === '$ref' && typeof child === 'string' && child.startsWith(prefix)) {
+        const target = child.slice(prefix.length).split('/')[0].replace(/~1/g, '/').replace(/~0/g, '~');
+        if (target !== owner) referenced.add(target);
+      }
+      collectReferences(child, owner);
+    }
+  };
+  collectReferences(paths);
+  for (const [name, schema] of Object.entries(schemas)) collectReferences(schema, name);
+  return Object.keys(schemas).filter(name => !referenced.has(name));
+}
+
 describe('buildOpenApiDocument', () => {
   it('emits an OpenAPI 3.1 document with the API version', () => {
     expect(doc.openapi).toBe('3.1.0');
@@ -362,7 +384,23 @@ describe('buildOpenApiDocument', () => {
       '/api/v1/data-lakes/{id}/research/runs': '/api/v1/data-lakes/{id}/research/runs/{run_id}',
       '/api/v1/functions/{id}/invoke': '/api/v1/functions/calls/{call_id}',
     };
+    // A publish an API key's exposure ceiling holds for confirmation is polled at its confirmation.
+    const heldForConfirmation = new Set([
+      '/api/v1/artifacts/{id}/publish',
+      '/api/v1/artifacts/{id}/republish',
+      '/api/v1/published-pages/uploads/{draft_id}/finalize',
+      '/api/v1/published-pages/{public_id}',
+      '/api/v1/published-pages/{public_id}/comments',
+      '/api/v1/published-pages/{public_id}/comments/{comment_id}',
+      '/api/v1/published-pages/{public_id}/restore',
+      '/api/v1/published-pages/{public_id}/share-links',
+    ]);
     for (const path of queued) {
+      if (heldForConfirmation.has(path)) {
+        expect(asyncJobs).toContain(`${path}\``);
+        expect(asyncJobs).toContain('GET /api/v1/mcp-confirmations/{id}');
+        continue;
+      }
       if (path in polledElsewhere) {
         expect(asyncJobs).toContain(`POST ${path}`);
         expect(asyncJobs).toContain(`GET ${polledElsewhere[path]}`);
@@ -400,28 +438,6 @@ describe('buildOpenApiDocument', () => {
     expect(completions.responses['200'].headers['X-Request-ID']).toBeDefined();
     expect(tools.responses['200'].headers['X-Request-ID']).toBeDefined();
     expect(chat.responses['200'].headers['X-Request-ID']).toBeDefined();
-  });
-
-  // errorHandler serves every thrown error body, so a bespoke error schema that extends
-  // ApiErrorSchema inherits `name` - and it has to inherit the sunset notice with it, or
-  // the deprecation is visible on the shared component and nowhere else. See
-  // CONVENTIONS.md section 1.
-  //
-  // Each status below is one a THROW can reach - 401 from apiKeyAuth, 422 from request
-  // validation, 429 from apiKeyRateLimit - even though the TTS handler also writes a body
-  // of its own for all three. That mix is why the envelope belongs on them, and pinning
-  // them is what would fail if someone later split them onto a bespoke schema on the
-  // assumption that the handler is the only producer. 502 shares the schema today but is
-  // only ever written, so it is left out rather than pinned into place.
-  it('carries the `name` deprecation into error schemas that extend the envelope', () => {
-    for (const status of [401, 422, 429]) {
-      const inherited = doc.components.schemas[`synthesizeSpeechResponse${status}`].properties.name;
-      expect(inherited.deprecated).toBe(true);
-      expect(inherited.description).toContain('2026-12-01');
-    }
-
-    // The 413 body is written directly rather than thrown, so it never gets `name` at all.
-    expect(doc.components.schemas.synthesizeSpeechResponse413.properties.name).toBeUndefined();
   });
 
   it('documents the oversized-audio 303 as a bodiless redirect with a Location header', () => {
@@ -513,19 +529,41 @@ describe('buildOpenApiDocument', () => {
     expect(pollResultDescription).toMatch(/absence does not mean success/i);
   });
 
+  it.each([
+    { label: 'unused schema', paths: {}, schemas: { Unused: {} }, unused: ['Unused'] },
+    {
+      label: 'self-only reference',
+      paths: {},
+      schemas: { Node: { properties: { next: ref('Node') } } },
+      unused: ['Node'],
+    },
+    { label: 'path reference in an array', paths: { responses: [ref('Used')] }, schemas: { Used: {} }, unused: [] },
+    { label: 'cross-schema reference', paths: ref('Entry'), schemas: { Entry: ref('Child'), Child: {} }, unused: [] },
+    { label: 'mutual references', paths: {}, schemas: { First: ref('Second'), Second: ref('First') }, unused: [] },
+    { label: 'longer name', paths: ref('Shorter'), schemas: { Short: {}, Shorter: {} }, unused: ['Short'] },
+    {
+      label: 'description text',
+      paths: { description: '#/components/schemas/Unused' },
+      schemas: { Unused: {} },
+      unused: ['Unused'],
+    },
+    {
+      label: 'vendor reference with escaped pointer',
+      paths: { 'x-poll-result': { $ref: '#/components/schemas/A~1B~0C/properties/id' } },
+      schemas: { 'A/B~C': {} },
+      unused: [],
+    },
+  ])('finds orphaned components: $label', ({ paths, schemas, unused }) => {
+    expect(findUnreferencedSchemas(paths, schemas)).toEqual(unused);
+  });
+
   it('emits no orphaned component schemas (every schema is $ref-ed somewhere)', () => {
     // Mirrors redocly no-unused-components: a registered-but-never-referenced
     // component is dead weight and confuses SDK generators. Sub-schemas that
     // CompletionRequest composes are inlined, not registered, on purpose.
     const names = Object.keys(doc.components.schemas);
     expect(names.length).toBeGreaterThan(0);
-    for (const name of names) {
-      // A schema may legitimately $ref another schema in its own definition, so
-      // exclude that definition before checking the rest of the document.
-      const { [name]: _self, ...others } = doc.components.schemas;
-      const rest = JSON.stringify({ paths: doc.paths, schemas: others });
-      expect(rest, `component ${name} is never referenced`).toContain(`#/components/schemas/${name}`);
-    }
+    expect(findUnreferencedSchemas(doc.paths, doc.components.schemas)).toEqual([]);
   });
 });
 

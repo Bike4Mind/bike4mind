@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/slack",
-  "version": "8.1.0",
+  "version": "8.2.4",
   "publishConfig": {
     "access": "restricted"
   },
@@ -59,9 +59,9 @@
   },
   "devDependencies": {
     "@types/mdast": "^4.0.4",
-    "mongoose": "^8.24.7",
+    "mongoose": "^8.24.10",
     "tsdown": "^0.22.3",
-    "typescript": "^5.9.3",
+    "typescript": "^6.0.3",
     "vitest": "^4.1.12"
   },
   "peerDependencies": {

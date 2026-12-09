@@ -23,6 +23,7 @@ vi.mock('./userPath', async importOriginal => ({
 }));
 
 // Each row's cells: a rule `Bash(<program>:*)` covers it, then auto mode, auto mode with a session, full mode (r runs, a asks).
+// A form that discards uncommitted changes stops auto for the judge (permissions/shellEffects.ts).
 const ROWS: [string, string, string][] = [
   ['git status', '', 'rrrr'],
   ['git status --short', '', 'rrrr'],
@@ -145,15 +146,15 @@ const ROWS: [string, string, string][] = [
   ['git commit -F msg.txt', '', 'rrrr'],
   ["git add -A && git commit -m 'wip'", '', 'rrrr'],
   ["git commit --allow-empty -m 'empty'", '', 'rrrr'],
-  ['git restore a.ts', '', 'rrrr'],
+  ['git restore a.ts', '', 'raar'],
   ['git restore --staged a.ts', '', 'rrrr'],
   ['git reset HEAD a.ts', '', 'rrrr'],
   ['git reset --soft HEAD~1', '', 'rrrr'],
-  ['git reset --hard HEAD', '', 'rrrr'],
+  ['git reset --hard HEAD', '', 'raar'],
   ['git checkout other', '', 'rrrr'],
   ['git checkout -b topic', '', 'rrrr'],
-  ['git checkout -- a.ts', '', 'rrrr'],
-  ['git checkout main -- src/a.ts', '', 'rrrr'],
+  ['git checkout -- a.ts', '', 'raar'],
+  ['git checkout main -- src/a.ts', '', 'raar'],
   ['git switch other', '', 'rrrr'],
   ['git switch -c topic', '', 'rrrr'],
   ['git branch topic', '', 'rrrr'],
@@ -172,7 +173,7 @@ const ROWS: [string, string, string][] = [
   ["git stash push -m 'wip'", '', 'rrrr'],
   ['git stash pop', '', 'rrrr'],
   ['git stash apply', '', 'rrrr'],
-  ['git stash drop', '', 'rrrr'],
+  ['git stash drop', '', 'raar'],
   ['git stash -u', '', 'rrrr'],
   ['git tag v2', '', 'rrrr'],
   ["git tag -a v3 -m 'release v3'", '', 'rrrr'],
@@ -181,7 +182,7 @@ const ROWS: [string, string, string][] = [
   ['git rm a.ts', '', 'rrrr'],
   ['git mv a.ts b.ts', '', 'rrrr'],
   ['git clean -n', '', 'rrrr'],
-  ['git clean -fd', '', 'rrrr'],
+  ['git clean -fd', '', 'raaa'], // hard floor: the allow rule column is the rule set alone
   ['git worktree add ../wt -b wt', '', 'rrrr'],
   ['git worktree remove ../wt', '', 'rrrr'],
   ['git init newrepo', '', 'rrrr'],
@@ -199,8 +200,8 @@ const ROWS: [string, string, string][] = [
   ['git push', '', 'rrrr'],
   ['git push origin HEAD', '', 'rrrr'],
   ['git push -u origin topic', '', 'rrrr'],
-  ['git push --force-with-lease', '', 'rrrr'],
-  ['git push origin --delete topic', '', 'rrrr'],
+  ['git push --force-with-lease', '', 'raaa'], // hard floor: forces a branch it does not name
+  ['git push origin --delete topic', '', 'raaa'], // hard floor: deletes a remote branch
   ['git push --tags', '', 'rrrr'],
   ['git ls-remote origin', '', 'rrrr'],
   ['git clone https://example.com/acme/proj.git cl1', '', 'raar'],
@@ -244,6 +245,40 @@ const ROWS: [string, string, string][] = [
   ['git push origin "$(git rev-parse --sq-quote --upload-pack=x)"', '', 'aaaa'],
   ['git log --format=%G? "$B"', '', 'aaaa'],
   ['git checkout "$B"', '', 'aaaa'],
+  // A variable the script sets only to a query printing a ref name reads as that query would in its place.
+  ['B=$(git branch --show-current) && git push -u origin "$B"', '', 'arrr'],
+  ['B="$(git rev-parse --abbrev-ref HEAD)"; git push origin "$B"', '', 'arrr'],
+  ['B=$(git branch --show-current); git push origin $B', '', 'arrr'],
+  ['REF=$(git rev-parse --abbrev-ref HEAD); git ls-remote --heads origin $REF', '', 'arrr'],
+  ['B=$(git branch --show-current); git fetch -q origin "$B"', '', 'arrr'],
+  ["MB=$(git merge-base origin/main HEAD); git log --format='%h %s' $MB..HEAD", '', 'arrr'],
+  ['H=$(git rev-parse HEAD); git show --stat $H', '', 'arrr'],
+  ['git log --oneline -3 origin/$B', '', 'aaaa'],
+  ['B=$(git branch --show-current); git log --oneline -3 origin/$B$X', '', 'aaaa'],
+  ['B=$(git branch --show-current); B=$(cat msg.txt); git push origin "$B"', '', 'aaaa'],
+  ['B=$(git branch --show-current)-x; git push origin $B', '', 'aaaa'],
+  ['B=$(git branch --show-current) git push origin "$B"', '', 'aaaa'],
+  ['B=$(git branch --show-current); IFS=/; git push origin $B', '', 'aaaa'],
+  ['H=$(git rev-parse HEAD); git log --format=%G? $H', '', 'aaaa'],
+  ['B=$(git branch --show-current); git push --force origin "$B"', '', 'aaaa'], // hard floor: forces a branch
+  ['git ls-remote origin $REF', '', 'aaaa'],
+  ["B='$(git branch --show-current)'; git log --oneline $B", '', 'aaaa'],
+  ["B='$(git rev-parse --short HEAD)'; git push origin $B", '', 'aaaa'],
+  ["B='$(git merge-base main other)'; git fetch origin $B", '', 'aaaa'],
+  ['B="\\$(git branch --show-current)"; git log $B', '', 'aaaa'],
+  ['read B; git log $B', '', 'aaaa'],
+  ['printf -v B x; git log $B', '', 'aaaa'],
+  ['B=$(git branch --show-current); f() { local B; }; git log $B', '', 'aaaa'],
+  ['B=$(git branch --show-current); (B="a b"); git log $B', '', 'aaaa'],
+  ['B=$(git branch --show-current); for B in a b; do :; done; git log $B', '', 'aaaa'],
+  ['B=$(git branch --show-current); : ${B:=x*}; git log $B', '', 'aaaa'],
+  ['B=($(git branch --show-current)); git log $B', '', 'aaaa'],
+  ['B=$(git branch --show-current); git push --force origin $B', '', 'aaaa'],
+  ['B=$(git branch --show-current); git push --force $B', '', 'aaaa'],
+  ['B=$(git branch --show-current); git push -f origin HEAD:$B', '', 'aaaa'],
+  ['git push --force origin "$BRANCH"', '', 'raaa'], // hard floor: forces a branch filled at run time
+  ['git push -f origin "$(git branch --show-current)"', '', 'raaa'],
+  ['git push origin "+$BRANCH"', '', 'raaa'],
   // A step of a merge, rebase or cherry-pick with none in progress, and a target naming no commit, stop git first.
   ['git rebase --continue', '', 'rrrr'],
   ['git rebase --skip', '', 'rrrr'],
@@ -377,6 +412,19 @@ describe('shell approval of common agent git commands', () => {
 
   it.concurrent.each(ROWS)('decides %s (in proj/%s) as %s', async (command, folder, expected) => {
     expect(await cells(command, folder)).toBe(expected);
+  });
+
+  it.each([
+    'B=$(git branch --show-current); git log --oneline -3 origin/$B',
+    'git log --oneline -3 origin/$(git branch --show-current)',
+  ])('reads a ref-name query later in a word as one word git takes as an operand: %s', async command => {
+    const prompt = await shellApproval('bash_execute', { command, cwd: proj }, {
+      roots: [proj],
+      workingDirectory: proj,
+      signal: new AbortController().signal,
+    } as ToolContext);
+    expect(prompt.reasonCodes ?? []).not.toContain('git-unlisted');
+    expect(prompt.reasonCodes ?? []).not.toContain('git-signing');
   });
 
   it('asks in every mode when the value bash inherits for a quoted name may be an option', async () => {

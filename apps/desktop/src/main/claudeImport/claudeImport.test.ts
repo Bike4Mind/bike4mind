@@ -25,11 +25,15 @@ import {
   CHANGE_OVERLAP_MS,
   describeWebError,
   fetchQuests,
+  createWebNotebook,
+  discardEmptyWebNotebook,
+  importNotebook,
   listWebNotebookChanges,
   listWebNotebooks,
   needsWebImport,
   webSessionId,
   type WebApi,
+  type WebNotebookApi,
 } from './WebSessionSync';
 import { AttachmentStore } from '../chat/AttachmentStore';
 import { mapToolCall, applyCodeEvent, tidyMessages, type CodeMapState } from './claudeCodeMapper';
@@ -42,7 +46,7 @@ import {
   importedTurnAsText,
   isImportedToolTurn,
 } from './continuation';
-import { isImportedMessageId, normalizeImportOrigin } from '@shared/claudeImport';
+import { isImportedMessageId, normalizeImportOrigin, webQuestMessageId } from '@shared/claudeImport';
 import { mapQuests, readNotebook } from './webSessionMapper';
 import { DEFAULT_SETTINGS, ImportStateStore, type FileCursor } from './ImportStateStore';
 import { Readable } from 'node:stream';
@@ -164,6 +168,18 @@ async function writeWatchedExport(path: string, data: string | Buffer): Promise<
   await utimes(path, arrived, arrived);
 }
 
+/**
+ * Tracks the service's watched-folder passes. A poll that fires while one still runs is skipped and
+ * the next is a minute away, so a test settles the passes before it moves the clock to retry.
+ */
+function watchedFolderPasses(service: ClaudeImportService) {
+  const pass = vi.spyOn(service as unknown as { checkWatchedFolder(): Promise<void> }, 'checkWatchedFolder');
+  return {
+    started: () => waitFor(() => expect(pass).toHaveBeenCalled()),
+    settled: () => Promise.all(pass.mock.results.map(result => result.value)),
+  };
+}
+
 describe('ClaudeImportService', () => {
   it('syncs the default folder, counts what it found, and tells the sidebar once', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
@@ -278,15 +294,20 @@ describe('ClaudeImportService', () => {
     await store.putImported(copy('cca-agent', worktree, { parentSourceId: 'cc-in' }));
 
     service.onScopeChanged();
-    await vi.waitUntil(async () => (await store.get('cc-out')) === null, { timeout: 3000 });
-    expect((await store.list()).map(session => session.id).sort()).toEqual(['cc-in', 'cc-kept']);
-    expect((await store.get('cc-in'))!.project).toMatchObject({
-      directory: repository,
-      name: 'repo',
-      workspace: true,
-      workspaceBranch: 'b',
-      workingDirectory: worktree,
-    });
+    // The tidy deletes and re-files one copy at a time, so wait for its whole outcome, not its first step.
+    await waitFor(
+      async () => {
+        expect((await store.list()).map(session => session.id).sort()).toEqual(['cc-in', 'cc-kept']);
+        expect((await store.get('cc-in'))!.project).toMatchObject({
+          directory: repository,
+          name: 'repo',
+          workspace: true,
+          workspaceBranch: 'b',
+          workingDirectory: worktree,
+        });
+      },
+      { timeout: 3000 }
+    );
     expect((await service.state()).code.settings.enabled).toBe(false);
   });
 
@@ -386,9 +407,11 @@ describe('ClaudeImportService', () => {
       ])
     );
     const write = vi.spyOn(store, 'putImported').mockRejectedValueOnce(new Error('EIO'));
+    const passes = watchedFolderPasses(service);
     service.start();
     await vi.advanceTimersByTimeAsync(5000);
     await waitFor(async () => expect((await service.state()).chat.lastImport?.counts.failed).toBe(1));
+    await passes.settled();
     const original = await stat(path);
     await vi.advanceTimersByTimeAsync(60_000);
     await waitFor(async () => expect((await service.state()).chat.lastImport?.counts.imported).toBe(1));
@@ -431,8 +454,11 @@ describe('ClaudeImportService', () => {
     const path = join(folder, 'export.zip');
     await writeWatchedExport(path, 'not a complete zip archive yet');
     const original = await stat(path);
+    const passes = watchedFolderPasses(service);
     service.start();
     await vi.advanceTimersByTimeAsync(5000);
+    await passes.started();
+    await passes.settled();
     expect((await service.state()).chat.lastImport).toBeNull();
     const fixture = JSON.parse(await readFile(join(FIXTURES, 'conversations.json'), 'utf8')) as unknown[];
     await writeFile(
@@ -521,6 +547,7 @@ describe('registerClaudeImport', () => {
         IPC_CHANNELS.claudeImportSyncWeb,
         IPC_CHANNELS.claudeImportDismissHint,
         IPC_CHANNELS.claudeImportRemove,
+        IPC_CHANNELS.claudeImportWatchWebChat,
       ].sort()
     );
 
@@ -642,6 +669,7 @@ describe('web session sync', () => {
     updatedAt: string;
     /** A soft delete: gone from the plain list and the detail route, a tombstone in the change feed. */
     deletedAt?: string;
+    lastUsedModel?: string;
     quests: { id: string; prompt: string; reply?: string; status?: string }[];
   }
 
@@ -708,7 +736,12 @@ describe('web session sync', () => {
     services = [];
   });
 
-  async function setup(apis: Map<string, WebApi>, initial: SessionScope | null = ACCOUNT_A) {
+  async function setup(
+    apis: Map<string, WebApi>,
+    initial: SessionScope | null = ACCOUNT_A,
+    webChatModels: readonly string[] | null = ['gpt-5', 'gemini-2.5-pro'],
+    notebookApi: WebNotebookApi | null = null
+  ) {
     const root = await mkdtemp(join(tmpdir(), 'web-session-sync-'));
     let scope = initial;
     const store = new SessionStore(join(root, 'sessions'), 'default-model', undefined, () => scope);
@@ -719,12 +752,14 @@ describe('web session sync', () => {
       store,
       scopeKey: () => (scope ? sessionScopeKey(scope) : null),
       pickModel: async () => 'picked-model',
+      webChatModels: async () => webChatModels,
       listSessions: () => store.list(),
       deleteImported: (id, scopeKey) => store.deleteImported(id, scopeKey),
       pickPath: async () => null,
       send,
       logger: { warn: () => {} },
       webApi: () => (scope ? (apis.get(scope.accountId) ?? null) : null),
+      notebookApi: () => (scope ? notebookApi : null),
     });
     services.push(service);
     return {
@@ -767,6 +802,74 @@ describe('web session sync', () => {
       const state = await service.state();
       expect(state.web.counts).toEqual({ found: 1, imported: 1, skipped: 0, failed: 0 });
       expect(state.web.lastSyncAt).not.toBeNull();
+    });
+
+    it("starts a new synced chat on the notebook's last used model, and keeps a copy's own pick", async () => {
+      const notebooks = oneNotebook();
+      notebooks.nb1.lastUsedModel = 'gpt-5';
+      const web = fakeWeb(notebooks);
+      const { service, store } = await setup(new Map([['account-a', web.api]]));
+      await service.setWebSettings({ enabled: true });
+      await service.syncWeb();
+      const id = idFor(ACCOUNT_A, 'nb1');
+      expect((await store.get(id))?.model).toBe('gpt-5');
+
+      await store.setModel(id, 'claude-sonnet-4-5');
+      notebooks.nb1.lastUsedModel = 'gemini-2.5-pro';
+      notebooks.nb1.updatedAt = '2026-01-02T00:00:00.000Z';
+      notebooks.nb1.quests.push({ id: 'q2', prompt: 'And then?', reply: 'Porto' });
+      await service.syncWeb();
+      const session = await store.get(id);
+      expect(session?.messages).toHaveLength(4);
+      expect(session?.model).toBe('claude-sonnet-4-5');
+    });
+
+    it('keeps the files of a prompt sent from here when a re-sync brings it back without them', async () => {
+      const notebooks = oneNotebook();
+      const web = fakeWeb(notebooks);
+      const { service, store } = await setup(new Map([['account-a', web.api]]));
+      await service.setWebSettings({ enabled: true });
+      await service.syncWeb();
+      const id = idFor(ACCOUNT_A, 'nb1');
+      const attachments: ChatMessage['attachments'] = [
+        { id: 'a1', kind: 'pdf', name: 'plan.pdf', mediaType: 'application/pdf', byteSize: 10, sourceBytes: 10 },
+      ];
+      await store.putLinkedMessage(id, {
+        id: webQuestMessageId('q2', 'p'),
+        role: 'user',
+        content: 'And then?',
+        createdAt: '2026-01-01T12:00:00.000Z',
+        attachments,
+      });
+
+      notebooks.nb1.updatedAt = '2026-01-02T00:00:00.000Z';
+      notebooks.nb1.quests.push({ id: 'q2', prompt: 'And then?', reply: 'Porto' });
+      await service.syncWeb();
+      const messages = (await store.get(id))?.messages ?? [];
+      expect(messages.map(message => message.content)).toEqual(['Where to?', 'Lisbon', 'And then?', 'Porto']);
+      expect(messages.find(message => message.id === webQuestMessageId('q2', 'p'))?.attachments).toEqual(attachments);
+      expect(messages.find(message => message.id === webQuestMessageId('q1', 'p'))?.attachments).toBeUndefined();
+    });
+
+    it.each([
+      ['the server no longer offers it', ['claude-opus']],
+      ['the server list cannot be read', null],
+    ])("starts on the default pick, not the notebook's last model, when %s", async (_, offered) => {
+      const notebooks = oneNotebook();
+      notebooks.nb1.lastUsedModel = 'gpt-5';
+      const web = fakeWeb(notebooks);
+      const { service, store } = await setup(new Map([['account-a', web.api]]), ACCOUNT_A, offered);
+      await service.setWebSettings({ enabled: true });
+      await service.syncWeb();
+      expect((await store.get(idFor(ACCOUNT_A, 'nb1')))?.model).toBe('picked-model');
+    });
+
+    it('falls back to the default pick when the notebook names no model', async () => {
+      const web = fakeWeb(oneNotebook());
+      const { service, store } = await setup(new Map([['account-a', web.api]]));
+      await service.setWebSettings({ enabled: true });
+      await service.syncWeb();
+      expect((await store.get(idFor(ACCOUNT_A, 'nb1')))?.model).toBe('picked-model');
     });
 
     it.each([
@@ -1321,19 +1424,77 @@ describe('web session sync', () => {
       expect((await service.state()).web.progress).toBeUndefined();
     });
 
+    // Every background task the service starts (a focus sync, a poll tick, a hint count) is
+    // recorded so a test awaits the work itself: it runs real file I/O, which no fake clock flushes.
+    // Captured while the clock is real: a test may fake setTimeout before it settles.
+    const realSetTimeout = globalThis.setTimeout;
+    const realClearTimeout = globalThis.clearTimeout;
+    const SETTLE_DEADLINE_MS = 2_000;
+    function trackBackground(service: ClaudeImportService) {
+      const pending: Promise<unknown>[] = [];
+      const errors: unknown[] = [];
+      let running = 0;
+      const target = service as unknown as { runBackground: (work: () => Promise<unknown>) => void };
+      const runBackground = target.runBackground.bind(service);
+      target.runBackground = work =>
+        runBackground(() => {
+          running++;
+          const run = work().finally(() => running--);
+          pending.push(run.catch(error => errors.push(error)));
+          return run;
+        });
+      // The service only logs a failed task, so surface it here rather than as a later count mismatch.
+      // A task waiting on a faked timer would never finish; the real-time deadline names that
+      // instead of letting the test die at the vitest timeout.
+      return async () => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const deadline = new Promise<never>((_, reject) => {
+          timer = realSetTimeout(
+            () =>
+              reject(new Error(`settle(): ${running} background task(s) still pending after ${SETTLE_DEADLINE_MS}ms`)),
+            SETTLE_DEADLINE_MS
+          );
+        });
+        try {
+          while (pending.length > 0) await Promise.race([pending.shift(), deadline]);
+        } finally {
+          realClearTimeout(timer);
+        }
+        if (errors.length > 0) throw errors.shift();
+      };
+    }
+    const listReads = (web: ReturnType<typeof fakeWeb>) =>
+      web.get.mock.calls.filter(([url]) => new URL(url, 'https://web.test').pathname === '/api/v1/sessions').length;
+    // Holds every web read until released; `reached` resolves once the first one is waiting.
+    function gateWeb(web: ReturnType<typeof fakeWeb>) {
+      const inner = web.get.getMockImplementation()!;
+      let release!: () => void;
+      let enter!: () => void;
+      const gate = new Promise<void>(resolve => (release = resolve));
+      const reached = new Promise<void>(resolve => (enter = resolve));
+      web.get.mockImplementation(async url => {
+        enter();
+        await gate;
+        return inner(url);
+      });
+      return { release, reached };
+    }
+
     describe('on window focus', () => {
       afterEach(() => vi.useRealTimers());
-      const listReads = (web: ReturnType<typeof fakeWeb>) =>
-        web.get.mock.calls.filter(([url]) => new URL(url, 'https://web.test').pathname === '/api/v1/sessions').length;
-      const settle = () => new Promise(resolve => setTimeout(resolve, 25));
 
-      it('syncs at most once a minute', async () => {
+      async function syncedService(web: ReturnType<typeof fakeWeb>) {
         vi.useFakeTimers({ toFake: ['Date'] });
         vi.setSystemTime(new Date('2026-03-01T00:00:00Z'));
-        const web = fakeWeb(oneNotebook());
         const { service } = await setup(new Map([['account-a', web.api]]));
         await service.setWebSettings({ enabled: true });
         await service.syncWeb();
+        return { service, settle: trackBackground(service) };
+      }
+
+      it('syncs at most once a minute', async () => {
+        const web = fakeWeb(oneNotebook());
+        const { service, settle } = await syncedService(web);
         const base = listReads(web);
 
         vi.advanceTimersByTime(30_000);
@@ -1343,55 +1504,37 @@ describe('web session sync', () => {
 
         vi.advanceTimersByTime(31_000);
         service.onWindowFocus();
-        await vi.waitFor(() => expect(listReads(web)).toBe(base + 1));
+        await settle();
+        expect(listReads(web)).toBe(base + 1);
       });
 
       it('does nothing while a web sync is already running', async () => {
-        vi.useFakeTimers({ toFake: ['Date'] });
-        vi.setSystemTime(new Date('2026-03-01T00:00:00Z'));
         const web = fakeWeb(oneNotebook());
-        const { service } = await setup(new Map([['account-a', web.api]]));
-        await service.setWebSettings({ enabled: true });
-        await service.syncWeb();
+        const { service, settle } = await syncedService(web);
         const base = listReads(web);
 
-        const inner = web.get.getMockImplementation()!;
-        let release!: () => void;
-        const gate = new Promise<void>(resolve => (release = resolve));
-        web.get.mockImplementation(async url => {
-          await gate;
-          return inner(url);
-        });
+        const { release, reached } = gateWeb(web);
         vi.advanceTimersByTime(61_000);
         service.onWindowFocus();
-        await vi.waitFor(() => expect(listReads(web)).toBe(base + 1));
+        await reached;
+        expect(listReads(web)).toBe(base + 1);
         vi.advanceTimersByTime(120_000);
         service.onWindowFocus();
         release();
-        await vi.waitFor(() => expect(listReads(web)).toBe(base + 1));
         await settle();
         expect(listReads(web)).toBe(base + 1);
       });
 
       it('counts the minute from the end of a run that outlasted it', async () => {
-        vi.useFakeTimers({ toFake: ['Date'] });
-        vi.setSystemTime(new Date('2026-03-01T00:00:00Z'));
         const web = fakeWeb(oneNotebook());
-        const { service } = await setup(new Map([['account-a', web.api]]));
-        await service.setWebSettings({ enabled: true });
-        await service.syncWeb();
+        const { service, settle } = await syncedService(web);
         const base = listReads(web);
 
-        const inner = web.get.getMockImplementation()!;
-        let release!: () => void;
-        const gate = new Promise<void>(resolve => (release = resolve));
-        web.get.mockImplementation(async url => {
-          await gate;
-          return inner(url);
-        });
+        const { release, reached } = gateWeb(web);
         vi.advanceTimersByTime(61_000);
         const run = service.syncWeb();
-        await vi.waitFor(() => expect(listReads(web)).toBe(base + 1));
+        await reached;
+        expect(listReads(web)).toBe(base + 1);
         vi.advanceTimersByTime(90_000);
         release();
         await run;
@@ -1403,68 +1546,66 @@ describe('web session sync', () => {
 
         vi.advanceTimersByTime(56_000);
         service.onWindowFocus();
-        await vi.waitFor(() => expect(listReads(web)).toBe(base + 2));
+        await settle();
+        expect(listReads(web)).toBe(base + 2);
       });
     });
 
     describe('while a window stays focused', () => {
-      // File I/O resolves on real time, so waits use the timer captured before the clock is faked.
-      const realSetTimeout = globalThis.setTimeout;
-      const realSleep = (ms: number) => new Promise(resolve => realSetTimeout(resolve, ms));
-      const until = async (check: () => boolean) => {
-        for (let i = 0; i < 200 && !check(); i++) await realSleep(10);
-        expect(check()).toBe(true);
-      };
       const MINUTE = 60_000;
-      const listReads = (web: ReturnType<typeof fakeWeb>) =>
-        web.get.mock.calls.filter(([url]) => new URL(url, 'https://web.test').pathname === '/api/v1/sessions').length;
-      // The next poll is armed only once the previous one's sync finishes, so advancing before then moves no timer.
-      const pollArmed = (service: ClaudeImportService) =>
-        (service as unknown as { webPollTimer: unknown }).webPollTimer !== null;
 
+      // A poll tick re-arms the next one only after its sync finishes, so `advance` moves the clock
+      // in slices shorter than the poll interval and awaits the work after each: a timer re-armed
+      // mid-advance then still fires within the same call.
       async function focusedService(web: ReturnType<typeof fakeWeb>) {
         vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
         vi.setSystemTime(new Date('2026-03-01T00:00:00Z'));
         const { service } = await setup(new Map([['account-a', web.api]]));
         await service.setWebSettings({ enabled: true });
         await service.syncWeb();
+        const settle = trackBackground(service);
         service.onWindowFocus();
-        return service;
+        await settle();
+        const advance = async (ms: number) => {
+          for (let left = ms; left > 0; left -= MINUTE) {
+            await vi.advanceTimersByTimeAsync(Math.min(left, MINUTE));
+            await settle();
+          }
+        };
+        return { service, settle, advance };
       }
       afterEach(() => vi.useRealTimers());
 
       it('picks up the web every three minutes', async () => {
         const web = fakeWeb(oneNotebook());
-        const service = await focusedService(web);
+        const { advance } = await focusedService(web);
         const base = listReads(web);
 
-        await vi.advanceTimersByTimeAsync(3 * MINUTE - 1000);
-        await realSleep(30);
+        await advance(3 * MINUTE - 1000);
         expect(listReads(web)).toBe(base);
-        await vi.advanceTimersByTimeAsync(1000);
-        await until(() => listReads(web) === base + 1);
-        await until(() => pollArmed(service));
-        await vi.advanceTimersByTimeAsync(3 * MINUTE);
-        await until(() => listReads(web) === base + 2);
+        await advance(1000);
+        expect(listReads(web)).toBe(base + 1);
+        await advance(3 * MINUTE);
+        expect(listReads(web)).toBe(base + 2);
       });
 
       it('stops once no window of the app is focused, and resumes on the next focus', async () => {
         const web = fakeWeb(oneNotebook());
-        const service = await focusedService(web);
+        const { service, settle, advance } = await focusedService(web);
         const base = listReads(web);
 
         service.onAppBlur();
-        await vi.advanceTimersByTimeAsync(30 * MINUTE);
-        await realSleep(30);
+        await advance(30 * MINUTE);
         expect(listReads(web)).toBe(base);
 
         service.onWindowFocus();
-        await until(() => listReads(web) === base + 1);
+        await settle();
+        expect(listReads(web)).toBe(base + 1);
       });
 
       it('backs off after a failed poll and resets once one succeeds', async () => {
         const web = fakeWeb(oneNotebook());
-        const service = await focusedService(web);
+        const { advance } = await focusedService(web);
         const inner = web.get.getMockImplementation()!;
         let failing = true;
         web.get.mockImplementation(async url => {
@@ -1473,38 +1614,31 @@ describe('web session sync', () => {
         });
         const base = listReads(web);
 
-        await vi.advanceTimersByTimeAsync(3 * MINUTE);
-        await until(() => listReads(web) === base + 1);
-        await until(() => pollArmed(service));
-        failing = false;
-        await vi.advanceTimersByTimeAsync(3 * MINUTE);
-        await realSleep(30);
+        await advance(3 * MINUTE);
         expect(listReads(web)).toBe(base + 1);
-        await vi.advanceTimersByTimeAsync(3 * MINUTE);
-        await until(() => listReads(web) === base + 2);
-        await until(() => pollArmed(service));
-        await vi.advanceTimersByTimeAsync(3 * MINUTE);
-        await until(() => listReads(web) === base + 3);
+        failing = false;
+        await advance(3 * MINUTE);
+        expect(listReads(web)).toBe(base + 1);
+        await advance(3 * MINUTE);
+        expect(listReads(web)).toBe(base + 2);
+        await advance(3 * MINUTE);
+        expect(listReads(web)).toBe(base + 3);
       });
 
       it('never stacks a poll on a sync that is still running', async () => {
         const web = fakeWeb(oneNotebook());
-        await focusedService(web);
-        const inner = web.get.getMockImplementation()!;
-        let release!: () => void;
-        const gate = new Promise<void>(resolve => (release = resolve));
-        web.get.mockImplementation(async url => {
-          await gate;
-          return inner(url);
-        });
+        const { settle } = await focusedService(web);
+        const { release, reached } = gateWeb(web);
         const base = listReads(web);
 
         await vi.advanceTimersByTimeAsync(3 * MINUTE);
-        await until(() => listReads(web) === base + 1);
+        await reached;
+        expect(listReads(web)).toBe(base + 1);
         await vi.advanceTimersByTimeAsync(10 * MINUTE);
-        await realSleep(30);
         expect(listReads(web)).toBe(base + 1);
         release();
+        await settle();
+        expect(listReads(web)).toBe(base + 1);
       });
     });
   });
@@ -1735,6 +1869,145 @@ describe('web session sync', () => {
       );
       expect((await store.get(idFor(ACCOUNT_A, 'nb1')))?.messages).toHaveLength(4);
       expect((await service.state()).web.counts.failed).toBe(0);
+    });
+  });
+
+  describe('starting a chat on the web', () => {
+    const request = { model: 'gpt-5', prompt: 'Plan a trip to Lisbon' };
+
+    function fakeNotebookApi(options: { quests?: unknown[]; createdId?: string } = {}) {
+      const post = vi.fn(async (_url: string, _data?: unknown): Promise<unknown> => ({
+        id: options.createdId ?? 'nb7',
+      }));
+      const del = vi.fn(async (_url: string): Promise<unknown> => ({}));
+      const get = vi.fn(async () => ({ data: options.quests ?? [], hasMore: false }));
+      return { post, del, get, api: { get, post, delete: del } as unknown as WebNotebookApi };
+    }
+
+    async function enabled(api: WebNotebookApi | null, models: readonly string[] | null = ['gpt-5']) {
+      const made = await setup(new Map(), ACCOUNT_A, models, api);
+      await made.service.setWebSettings({ enabled: true });
+      return made;
+    }
+
+    it('creates the notebook and writes a linked, empty session titled from the prompt', async () => {
+      const notebook = fakeNotebookApi();
+      const { service, store } = await enabled(notebook.api);
+
+      const summary = await service.createWebChat(request);
+
+      expect(notebook.post).toHaveBeenCalledExactlyOnceWith(
+        '/api/v1/sessions',
+        expect.objectContaining({ lastUsedModel: 'gpt-5' })
+      );
+      const id = idFor(ACCOUNT_A, 'nb7');
+      expect(summary).toMatchObject({ id, title: 'Plan a trip to Lisbon', model: 'gpt-5' });
+      const session = await store.get(id);
+      expect(session).toMatchObject({ id, title: 'Plan a trip to Lisbon', model: 'gpt-5', mode: 'chat', messages: [] });
+      expect(session?.importOrigin).toMatchObject({ kind: 'b4m-web', sourceId: 'nb7' });
+      expect(notebook.del).not.toHaveBeenCalled();
+    });
+
+    it('records a sync cursor, so a local delete is not undone by the next sync', async () => {
+      const notebook = fakeNotebookApi();
+      const notebooks: Record<string, FakeNotebook> = {};
+      const web = fakeWeb(notebooks);
+      const { service, store } = await setup(new Map([['account-a', web.api]]), ACCOUNT_A, ['gpt-5'], notebook.api);
+      await service.setWebSettings({ enabled: true });
+      await service.syncWeb();
+      const summary = await service.createWebChat(request);
+      expect(summary).not.toBeNull();
+
+      // The first turn lands on the web, and the chat is deleted here before any sync has seen it.
+      notebooks.nb7 = {
+        name: 'Plan a trip',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+        quests: [{ id: 'q1', prompt: 'p', reply: 'r' }],
+      };
+      await store.deleteImported(summary!.id, sessionScopeKey(ACCOUNT_A));
+      await service.syncWeb();
+
+      expect(await store.get(summary!.id)).toBeNull();
+    });
+
+    it('returns null without touching the server while web sync is off', async () => {
+      const notebook = fakeNotebookApi();
+      const { service } = await setup(new Map(), ACCOUNT_A, ['gpt-5'], notebook.api);
+      expect(await service.createWebChat(request)).toBeNull();
+      expect(notebook.post).not.toHaveBeenCalled();
+    });
+
+    it('returns null when signed out', async () => {
+      const notebook = fakeNotebookApi();
+      const { service, signIn } = await enabled(notebook.api);
+      signIn(null);
+      expect(await service.createWebChat(request)).toBeNull();
+      expect(notebook.post).not.toHaveBeenCalled();
+    });
+
+    it('returns null when there is no notebook api', async () => {
+      const { service } = await enabled(null);
+      expect(await service.createWebChat(request)).toBeNull();
+    });
+
+    it.each([
+      ['the server does not offer the model', ['claude-opus']],
+      ['the server list cannot be read', null],
+    ])('returns null when %s', async (_, offered) => {
+      const notebook = fakeNotebookApi();
+      const { service } = await enabled(notebook.api, offered);
+      expect(await service.createWebChat(request)).toBeNull();
+      expect(notebook.post).not.toHaveBeenCalled();
+    });
+
+    it('returns null and creates nothing when the server refuses the notebook', async () => {
+      const notebook = fakeNotebookApi();
+      notebook.post.mockRejectedValueOnce(new Error('503'));
+      const { service, store } = await enabled(notebook.api);
+      expect(await service.createWebChat(request)).toBeNull();
+      expect(await store.list()).toEqual([]);
+      expect(notebook.del).not.toHaveBeenCalled();
+    });
+
+    it('discards the notebook when the session cannot be written after it was created', async () => {
+      const notebook = fakeNotebookApi();
+      const { service, store } = await enabled(notebook.api);
+      vi.spyOn(store, 'putImported').mockRejectedValueOnce(new Error('disk full'));
+
+      expect(await service.createWebChat(request)).toBeNull();
+
+      await waitFor(() => expect(notebook.del).toHaveBeenCalledExactlyOnceWith('/api/sessions/nb7'));
+    });
+
+    it('discards the notebook when the store declines the write', async () => {
+      const notebook = fakeNotebookApi();
+      const { service, store } = await enabled(notebook.api);
+      vi.spyOn(store, 'putImported').mockResolvedValueOnce('forked');
+
+      expect(await service.createWebChat(request)).toBeNull();
+
+      await waitFor(() => expect(notebook.del).toHaveBeenCalledWith('/api/sessions/nb7'));
+    });
+
+    describe('discardUnsentWebNotebook', () => {
+      it('deletes the notebook while it is empty', async () => {
+        const notebook = fakeNotebookApi();
+        const { service } = await enabled(notebook.api);
+        await service.discardUnsentWebNotebook('nb7');
+        expect(notebook.del).toHaveBeenCalledWith('/api/sessions/nb7');
+      });
+
+      it('keeps a notebook that has a message by now', async () => {
+        const notebook = fakeNotebookApi({ quests: [{ id: 'q1', prompt: 'hi', status: 'done' }] });
+        const { service } = await enabled(notebook.api);
+        await service.discardUnsentWebNotebook('nb7');
+        expect(notebook.del).not.toHaveBeenCalled();
+      });
+
+      it('does nothing without a notebook api', async () => {
+        const { service } = await enabled(null);
+        await expect(service.discardUnsentWebNotebook('nb7')).resolves.toBeUndefined();
+      });
     });
   });
 });
@@ -2528,8 +2801,10 @@ describe('continuation', () => {
       });
       expect(importedHistoryNeedsCompaction(session([big('cc-1')]))).toBe(false);
       expect(importedHistoryNeedsCompaction(session([big('cc-1'), big('cc-2')]))).toBe(true);
-      // Not an import, or already compacted past the imported part: nothing to do.
-      expect(importedHistoryNeedsCompaction(session([big('cc-1'), big('cc-2')], false))).toBe(false);
+      // A local copy of an import has no origin but still carries the unmeasured imported text.
+      expect(importedHistoryNeedsCompaction(session([big('cc-1'), big('cc-2')], false))).toBe(true);
+      // Not imported, or already compacted past the imported part: nothing to do.
+      expect(importedHistoryNeedsCompaction(session([big('own-1'), big('own-2')], false))).toBe(false);
       const boundary: ChatMessage = {
         id: 'own',
         role: 'user',
@@ -2562,6 +2837,12 @@ describe('webSessionMapper', () => {
         updatedAt: '2026-01-03T00:00:00.000Z',
         version: expect.stringMatching(/^v2\|2026-01-02T00:00:00\.000Z\|[0-9a-f]{12}$/),
       });
+    });
+
+    it('reads the last used model, when the row names one', () => {
+      expect(readNotebook({ id: 'nb1', name: 'x', lastUsedModel: ' gpt-5 ' })?.lastUsedModel).toBe('gpt-5');
+      expect(readNotebook({ id: 'nb1', name: 'x', lastUsedModel: '' })).not.toHaveProperty('lastUsedModel');
+      expect(readNotebook({ id: 'nb1', name: 'x', lastUsedModel: 42 })).not.toHaveProperty('lastUsedModel');
     });
 
     it('rejects rows without a safe id', () => {
@@ -2860,6 +3141,139 @@ describe('json streams and zip reading', () => {
       for (const name of ['conversations.json', 'export/conversations.json', 'a..b.json']) {
         expect(isUnsafeMemberName(name)).toBe(false);
       }
+    });
+  });
+});
+
+describe('importNotebook', () => {
+  it('writes nothing when a Desktop turn starts during the fetch', async () => {
+    let replying = false;
+    const putImported = vi.fn();
+    const api: WebApi = {
+      get: async <T>() => {
+        replying = true;
+        return { data: [{ id: 'q1', prompt: 'hi', reply: 'x', status: 'done' }], hasMore: false } as T;
+      },
+    };
+    const existing = { id: 's1', importOrigin: { kind: 'b4m-web', sourceId: 'nb1' }, messages: [] };
+    const cursor = await importNotebook(
+      {
+        id: 'nb1',
+        name: 'Trip',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-02T00:00:00.000Z',
+        version: 'v1',
+      },
+      's1',
+      undefined,
+      {
+        api,
+        store: { getImported: async () => existing as unknown as ChatSession, putImported },
+        deleteImported: async () => 'removed',
+        scopeKey: 'scope',
+        pickModel: async () => 'm',
+        isReplying: () => replying,
+      }
+    );
+    expect(putImported).not.toHaveBeenCalled();
+    expect(cursor).toEqual({ sessionId: 's1', version: '', status: 'imported' });
+  });
+});
+
+describe('importNotebook with an empty notebook', () => {
+  const notebook = {
+    id: 'nb1',
+    name: 'Trip',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-02T00:00:00.000Z',
+    version: 'v1',
+  };
+
+  const run = async (existingMessages: ChatSession['messages'] | null) => {
+    const deleteImported = vi.fn(async () => 'removed' as const);
+    const putImported = vi.fn();
+    const existing =
+      existingMessages === null
+        ? null
+        : ({
+            id: 's1',
+            importOrigin: { kind: 'b4m-web', sourceId: 'nb1' },
+            messages: existingMessages,
+          } as unknown as ChatSession);
+    const cursor = await importNotebook(notebook, 's1', undefined, {
+      api: { get: async <T>() => ({ data: [], hasMore: false }) as T },
+      store: { getImported: async () => existing, putImported },
+      deleteImported,
+      scopeKey: 'scope',
+      pickModel: async () => 'm',
+    });
+    return { cursor, deleteImported, putImported };
+  };
+
+  it('keeps an existing copy that has no messages: a chat Desktop just started', async () => {
+    const { cursor, deleteImported, putImported } = await run([]);
+    expect(deleteImported).not.toHaveBeenCalled();
+    expect(putImported).not.toHaveBeenCalled();
+    // Counted as imported, so deleting it locally is not undone by a later sync.
+    expect(cursor).toMatchObject({ sessionId: 's1', status: 'imported', version: '' });
+  });
+
+  it('still deletes an existing copy that has messages', async () => {
+    const message = { id: 'bw-q1-p', role: 'user', content: 'hi', createdAt: '2026-01-01T00:00:00.000Z' } as const;
+    const { cursor, deleteImported } = await run([message]);
+    expect(deleteImported).toHaveBeenCalledWith('s1', 'scope');
+    expect(cursor).toMatchObject({ sessionId: 's1', status: 'skipped' });
+  });
+});
+
+describe('Desktop-started web notebooks', () => {
+  const notFound = Object.assign(new Error('Not found'), { isAxiosError: true, response: { status: 404 } });
+  const fakeApi = (quests: unknown[], remove: () => Promise<unknown> = async () => ({})) => {
+    const post = vi.fn(async (_url: string, _data?: unknown): Promise<unknown> => ({ id: 'nb9', name: 'Hi' }));
+    const del = vi.fn(remove);
+    const get = vi.fn(async () => ({ data: quests, hasMore: false }));
+    return { post, del, get, api: { get, post, delete: del } as unknown as WebNotebookApi };
+  };
+
+  describe('createWebNotebook', () => {
+    it('posts the name, the auto-name placeholder and the model, and returns the new id', async () => {
+      const { api, post } = fakeApi([]);
+      await expect(createWebNotebook(api, { name: 'Hi there', model: 'gpt-5' })).resolves.toBe('nb9');
+      expect(post).toHaveBeenCalledExactlyOnceWith('/api/v1/sessions', {
+        name: 'Hi there',
+        autoNamePlaceholder: 'Hi there',
+        lastUsedModel: 'gpt-5',
+      });
+    });
+
+    it('throws on a response without a notebook id', async () => {
+      const { api, post } = fakeApi([]);
+      post.mockResolvedValueOnce({ unexpected: true });
+      await expect(createWebNotebook(api, { name: 'n', model: 'm' })).rejects.toThrow(/Invalid notebook/);
+    });
+  });
+
+  describe('discardEmptyWebNotebook', () => {
+    it('deletes a notebook with no quests', async () => {
+      const { api, del } = fakeApi([]);
+      await expect(discardEmptyWebNotebook(api, 'nb 9')).resolves.toBe(true);
+      expect(del).toHaveBeenCalledExactlyOnceWith('/api/sessions/nb%209');
+    });
+
+    it('keeps a notebook that has a quest by now', async () => {
+      const { api, del } = fakeApi([{ id: 'q1', prompt: 'typed on the web', status: 'done' }]);
+      await expect(discardEmptyWebNotebook(api, 'nb9')).resolves.toBe(false);
+      expect(del).not.toHaveBeenCalled();
+    });
+
+    it('reports false when the notebook is already gone', async () => {
+      const { api } = fakeApi([], async () => Promise.reject(notFound));
+      await expect(discardEmptyWebNotebook(api, 'nb9')).resolves.toBe(false);
+    });
+
+    it('rethrows any other delete failure', async () => {
+      const { api } = fakeApi([], async () => Promise.reject(new Error('boom')));
+      await expect(discardEmptyWebNotebook(api, 'nb9')).rejects.toThrow('boom');
     });
   });
 });

@@ -12,6 +12,7 @@ const h = vi.hoisted(() => ({
   importFind: vi.fn(),
   importDelete: vi.fn(),
   fileDelete: vi.fn(),
+  fileHead: vi.fn(),
   appStorageDelete: vi.fn(),
   importStorageDelete: vi.fn(),
   generatedDelete: vi.fn(),
@@ -31,6 +32,8 @@ const h = vi.hoisted(() => ({
   openSearchEnabled: vi.fn(),
   cdnAdd: vi.fn(),
   cdnFlush: vi.fn(),
+  appPrefixDelete: vi.fn(),
+  storagePrefixes: [] as unknown[][],
 }));
 
 vi.mock('@bike4mind/database', () => ({
@@ -110,9 +113,13 @@ vi.mock('@bike4mind/services', () => ({
   fabFilesService: { pickOwnerOrganizationId: h.pickOwner, deleteStoredObjects: h.deleteObjects },
 }));
 vi.mock('../utils/storage/index', () => ({
-  getFilesStorage: () => ({ deletePermanently: h.fileDelete, deletePrefixPermanently: h.deletePrefix }),
+  getFilesStorage: () => ({
+    deletePermanently: h.fileDelete,
+    deletePrefixPermanently: h.deletePrefix,
+    getMetadata: h.fileHead,
+  }),
   getGeneratedImageStorage: () => ({ deletePermanently: h.generatedDelete }),
-  getAppFilesStorage: () => ({ deletePermanently: h.appStorageDelete }),
+  getAppFilesStorage: () => ({ deletePermanently: h.appStorageDelete, deletePrefixPermanently: h.appPrefixDelete }),
 }));
 vi.mock('../files/generatedCopyStore', () => ({
   getGeneratedCopyStore: () => ({
@@ -125,9 +132,17 @@ vi.mock('../services/cdn/invalidateRouterCdn', async importActual => ({
   createCdnInvalidationBatch: () => ({ add: h.cdnAdd, flush: h.cdnFlush }),
 }));
 vi.mock('sst', () => ({ Resource: { historyImportBucket: { name: 'imports' } } }));
+vi.mock('../premium-generated/premiumDataSubjectRegistry.generated', () => ({
+  get premiumDataSubjectStoragePrefixes() {
+    return h.storagePrefixes;
+  },
+}));
 vi.mock('../callableFunctions/dataPins', () => ({ purgeCallableFunctionDataForUser: h.functionDataPurge }));
 
+import { AccountPurgeAwaitingModerationError } from './accountPurgeAwaitingModeration';
 import { findOrganizationFileIds, purgeAccountFiles } from './purgeAccountFiles';
+
+const ownFolder = (id: string) => `overlay-files/custom/${id}/`;
 
 const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
 const assertLease = vi.fn();
@@ -138,6 +153,7 @@ const file = { id: 'f1', userId: 'u1', filePath: 'files/current', versions: [{ f
 
 beforeEach(() => {
   vi.resetAllMocks();
+  h.storagePrefixes = [];
   h.find.mockResolvedValue([]);
   h.personalWorkspaces.mockResolvedValue([]);
   h.appFind.mockResolvedValue([]);
@@ -184,6 +200,37 @@ describe('purgeAccountFiles', () => {
     expect(h.find).toHaveBeenCalledWith(
       expect.objectContaining({ $or: [{ userId: 'u1' }, { organizationId: { $in: [] } }] })
     );
+  });
+
+  it("permanently deletes the user's own overlay folders", async () => {
+    h.storagePrefixes = [[{ bucket: 'appFilesBucket', holds: 'overlay files', prefixFor: ownFolder }]];
+    h.appPrefixDelete.mockResolvedValue(0);
+    await purgeAccountFiles('u1', options);
+    expect(h.appPrefixDelete.mock.calls).toEqual([['overlay-files/custom/u1/']]);
+    expect(h.functionDataPurge).toHaveBeenCalled();
+  });
+
+  it('fails the purge, deleting no overlay folder, when an overlay declares a malformed one', async () => {
+    h.storagePrefixes = [
+      [
+        { bucket: 'appFilesBucket', holds: 'overlay files', prefixFor: ownFolder },
+        { bucket: 'appFilesBucket', holds: 'malformed', prefixFor: () => 'overlay-files/defaults/' },
+      ],
+    ];
+    await expect(purgeAccountFiles('u1', options)).rejects.toThrow('Invalid overlay storage prefix for: malformed');
+    expect(h.appPrefixDelete).not.toHaveBeenCalled();
+    expect(h.functionDataPurge).not.toHaveBeenCalled();
+  });
+
+  it('stops before deleting an overlay folder when the purge lease is lost', async () => {
+    h.storagePrefixes = [[{ bucket: 'appFilesBucket', holds: 'overlay files', prefixFor: ownFolder }]];
+    assertLease.mockResolvedValue(undefined);
+    h.importPrefixDelete.mockImplementationOnce(async () => {
+      assertLease.mockRejectedValue(new Error('lease lost'));
+      return 0;
+    });
+    await expect(purgeAccountFiles('u1', options)).rejects.toThrow('lease lost');
+    expect(h.appPrefixDelete).not.toHaveBeenCalled();
   });
 
   it("purges the account's callable function data", async () => {
@@ -264,11 +311,66 @@ describe('purgeAccountFiles', () => {
     expect(h.workspaceOptions).toHaveBeenCalledTimes(3);
   });
 
-  it('defers pending moderation before destroying possible evidence', async () => {
-    h.find.mockResolvedValueOnce([{ ...file, moderationStatus: 'pending' }]);
-    await expect(purgeAccountFiles('u1', options)).rejects.toThrow('waiting for moderation');
-    expect(h.fileDelete).not.toHaveBeenCalled();
-    expect(h.hardDelete).not.toHaveBeenCalled();
+  describe('a file awaiting moderation', () => {
+    const DAY_MS = 24 * 60 * 60_000;
+    const notFound = Object.assign(new Error('missing'), { name: 'NotFound' });
+    // An ordinary presigned upload row: bare key, no revisions.
+    const pending = (ageDays: number, extra: Record<string, unknown> = {}) => ({
+      ...file,
+      id: 'pending-file',
+      versions: [],
+      moderationStatus: 'pending',
+      createdAt: new Date(Date.now() - ageDays * DAY_MS),
+      ...extra,
+    });
+
+    it('defers a recent one before destroying possible evidence, without probing storage', async () => {
+      h.find.mockResolvedValueOnce([pending(1)]);
+      await expect(purgeAccountFiles('u1', options)).rejects.toThrow(AccountPurgeAwaitingModerationError);
+      expect(h.fileHead).not.toHaveBeenCalled();
+      expect(h.fileDelete).not.toHaveBeenCalled();
+      expect(h.hardDelete).not.toHaveBeenCalled();
+    });
+
+    it("defers an old one whose bytes are stored, after purging the account's other files", async () => {
+      h.find.mockResolvedValueOnce([pending(15), { ...file, id: 'f2' }]);
+      h.fileHead.mockResolvedValue({ size: 10 });
+      const purge = purgeAccountFiles('u1', options);
+      await expect(purge).rejects.toThrow(AccountPurgeAwaitingModerationError);
+      await expect(purge).rejects.toMatchObject({ fileIds: ['pending-file'] });
+      expect(h.fileHead).toHaveBeenCalledWith('files/current');
+      expect(h.hardDelete).toHaveBeenCalledExactlyOnceWith('f2', 50, assertLease);
+      expect(h.cdnFlush).toHaveBeenCalledTimes(1);
+    });
+
+    it('purges an abandoned upload whose bytes never arrived', async () => {
+      h.find.mockResolvedValueOnce([pending(15)]);
+      h.fileHead.mockRejectedValue(notFound);
+      await purgeAccountFiles('u1', options);
+      expect(h.hardDelete).toHaveBeenCalledExactlyOnceWith('pending-file', 50, assertLease);
+      expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('never arrived'), { fileId: 'pending-file' });
+    });
+
+    it('purges an old one with no stored key at all', async () => {
+      h.find.mockResolvedValueOnce([pending(15, { filePath: undefined })]);
+      await purgeAccountFiles('u1', options);
+      expect(h.fileHead).not.toHaveBeenCalled();
+      expect(h.hardDelete).toHaveBeenCalledExactlyOnceWith('pending-file', 50, assertLease);
+    });
+
+    it('defers an old one whose earlier revisions hold bytes', async () => {
+      h.find.mockResolvedValueOnce([pending(15, { versions: [{ filePath: 'files/old' }] })]);
+      await expect(purgeAccountFiles('u1', options)).rejects.toThrow(AccountPurgeAwaitingModerationError);
+      expect(h.fileHead).not.toHaveBeenCalled();
+      expect(h.hardDelete).not.toHaveBeenCalled();
+    });
+
+    it('fails, rather than purging, when storage cannot say whether the bytes exist', async () => {
+      h.find.mockResolvedValueOnce([pending(15)]);
+      h.fileHead.mockRejectedValue(new Error('AccessDenied'));
+      await expect(purgeAccountFiles('u1', options)).rejects.toThrow('AccessDenied');
+      expect(h.hardDelete).not.toHaveBeenCalled();
+    });
   });
 
   it('preserves original, revision and generated objects referenced by surviving files', async () => {

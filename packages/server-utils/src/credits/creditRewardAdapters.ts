@@ -1,11 +1,9 @@
-import {
-  adminSettingsRepository,
-  creditLotRepository,
-  creditTransactionRepository,
-  heldCreditRewardRepository,
-  userRepository,
-  withTransaction,
-} from '@bike4mind/database';
+import { withTransaction } from '@bike4mind/db-core';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
+import { creditLotRepository } from '@bike4mind/database/models/billing/CreditLotModel';
+import { creditTransactionRepository } from '@bike4mind/database/models/billing/CreditTransactionModel';
+import { heldCreditRewardRepository } from '@bike4mind/database/models/billing/HeldCreditRewardModel';
+import { userRepository } from '@bike4mind/database/models/auth/UserModel';
 import type { creditService } from '@bike4mind/services';
 import { signupProtection } from '../auth/signupProtection';
 

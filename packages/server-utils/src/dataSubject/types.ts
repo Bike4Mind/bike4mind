@@ -1,3 +1,5 @@
+import type { mongoose } from '@bike4mind/database';
+
 /**
  * The data-holder registry classifies every registered Mongoose model by how it holds a person's
  * data, so access/portability exports and erasure can walk one list instead of a hand-maintained
@@ -36,10 +38,11 @@
  * - A `deleteDocument` or `retain` match on a scalar path (`userId`, `metadata.actorId`) marks the
  *   document as the person's own record: the whole document minus `secretPaths`, plus its
  *   `viaParent` children. A `retain` with `exportScope: 'reference'` is the exception: the person is
- *   only the actor on a record about someone else.
- * - Any other match exports only the matched paths and the document id. That is every `anonymize`
- *   (the document belongs to someone else and only records this person: a referrer's export carries
- *   the `referredByUserId` of each account they referred, not those accounts), with its `alsoRedact`
+ *   only the actor on a record about someone else. An `anonymize` with `exportScope: 'document'`
+ *   also exports the whole record when it belongs to the person and survives erasure as a redacted copy.
+ * - Any other match exports only the matched paths and the document id. An ordinary `anonymize`
+ *   marks a record that belongs to someone else: a referrer's export carries
+ *   the `referredByUserId` of each account they referred, with its `alsoRedact`
  *   fields because they repeat this person's identity; every `exportScope: 'reference'` match, with
  *   its `identifies` fields for the same reason; and every match through an array (an array of
  *   ids such as `userIds`, or a key inside an array of subdocuments such as `versions.createdBy`),
@@ -76,6 +79,12 @@ export type ErasureAction =
   | { action: 'retain'; reason: string; retention: RetentionPeriod; alsoRedact?: readonly string[] };
 
 /**
+ * How a policy period's `from` maps onto the record's date field: the date itself, or the end of the
+ * financial year that contains it.
+ */
+export type RetentionCountsFrom = 'recordDate' | 'financialYearEnd';
+
+/**
  * How long a retained record outlives the erasure request. `registry/retention.ts` holds the shared
  * periods, so a policy change is one edit.
  */
@@ -86,27 +95,43 @@ export type RetentionPeriod =
    */
   | { expiresBy: 'ttlIndex'; field: string; days: number }
   /**
-   * A policy period counted from `from`. Nothing deletes these records on a timer yet, so erasure
-   * lists them with the period rather than claiming they expire.
+   * A policy period counted from `from`. `retentionEnforcement.ts` anonymizes an erased person's
+   * reference once the period has ended. It needs `countsFrom` and a date field for the model in
+   * `RETENTION_ANCHOR_FIELDS`; without both, the reference is reported as unresolved and kept.
    */
-  | { expiresBy: 'policy'; years: number; from: string }
+  | { expiresBy: 'policy'; years: number; from: string; countsFrom?: RetentionCountsFrom }
   /** Kept while a condition holds rather than for a fixed time (a suppression entry, while the objection stands). */
   | { expiresBy: 'condition'; until: string };
+
+type NonNullCondition = Readonly<{ notNull: true }>;
+export type ReferenceCondition = string | boolean | null | mongoose.mongo.ObjectId | NonNullCondition;
+
+export function isNonNullCondition(value: unknown): value is NonNullCondition {
+  return (
+    value !== null &&
+    typeof value === 'object' &&
+    'notNull' in value &&
+    Object.hasOwn(value, 'notNull') &&
+    value.notNull === true &&
+    Object.keys(value).length === 1
+  );
+}
 
 export type UserReference = ErasureAction & {
   path: string;
   /**
-   * `email` is compared case-insensitively with the user's current email only: User does not
-   * lowercase on write and keeps no previous addresses, so a later change of address is not matched.
-   * The export queries the address as given and lowercased (to stay on the index), so a stored copy
-   * in some other mixed case is not found.
+   * `email` is compared, trimmed and lowercased (`normaliseEmail`), with every address of the subject
+   * (`DataSubject.emails`): an account's current and previous addresses (`User.previousEmails`) and any
+   * the request names. A person without an account is matched by email alone, and their `userId`
+   * references are skipped. The query sends each address as written, trimmed and normalised (to stay
+   * on the index), so a stored copy in some other mixed case is not found.
    */
   matchBy: 'userId' | 'email';
   /**
    * Extra equality filter, e.g. `{ ownerType: 'User' }` when `ownerId` may also hold an organization id.
-   * `null` matches a path that is null or absent, as in a Mongo filter.
+   * `null` matches a path that is null or absent. `{ notNull: true }` matches a present, non-null scalar.
    */
-  where?: Readonly<Record<string, string | null>>;
+  where?: Readonly<Record<string, ReferenceCondition>>;
   /**
    * `personal` limits the reference to the person's own content, not their organization's. It is not
    * a literal filter: personal rows store `organizationId` as null, absent or `''`, or name one of
@@ -125,9 +150,10 @@ export type UserReference = ErasureAction & {
   /**
    * `reference` marks a `retain` whose person is only the actor on a record about someone else (the
    * admin who wrote a note or an audit entry): their export carries the matched paths, not the
-   * record, as for an `anonymize`.
+   * record, as for an `anonymize`. `document` marks an anonymized row as the person's own record
+   * before erasure, even though a redacted copy stays afterward.
    */
-  exportScope?: 'reference';
+  exportScope?: 'reference' | 'document';
   /**
    * The account purge (completeAccountDeletion.ts) writes this reference only after the user row is
    * deleted: `hardDeleteUser` follows it to the Stripe customers it cancels, and its delete guard to
@@ -150,6 +176,11 @@ export type DataHolder =
   | {
       kind: 'holder';
       references: readonly [UserReference, ...UserReference[]];
+      /**
+       * A second model for the same MongoDB collection. When the canonical holder is installed,
+       * only it participates in subject walks. These references cover deployments without it.
+       */
+      collectionAliasOf?: string;
       /** Never exported: credentials, token hashes, encrypted secrets, signed URLs, server-only diagnostics. */
       secretPaths?: readonly string[];
       /** Exported functions the erasure executor must call before walking this holder's references. */
@@ -213,6 +244,14 @@ export type DataHolder =
 
 export type DataHolderRegistry = Readonly<Record<string, DataHolder>>;
 
+export function isShadowedCollectionAlias(holder: DataHolder, registry: DataHolderRegistry): boolean {
+  return (
+    holder.kind === 'holder' &&
+    holder.collectionAliasOf !== undefined &&
+    Object.hasOwn(registry, holder.collectionAliasOf)
+  );
+}
+
 /** Kinds a premium overlay may classify its own models as; the rest describe core's own models. */
 export const CONTRIBUTED_DATA_HOLDER_KINDS = ['holder', 'viaParent', 'pseudonymous', 'noUserData'] as const;
 
@@ -223,3 +262,15 @@ export type ContributedDataHolder =
 
 /** What an overlay's `dataSubjectRegistryExport` module exports as `dataSubjectRegistry`. */
 export type ContributedDataHolderRegistry = Readonly<Record<string, ContributedDataHolder>>;
+
+/**
+ * A per-user folder an overlay keeps in a bucket. Account erasure deletes it and the account export lists it
+ * (`dataSubject/storagePrefixes.ts`). The module named by an overlay's `dataSubjectStoragePrefixesExport` exports
+ * `dataSubjectStoragePrefixes: readonly ContributedStoragePrefix[]`.
+ */
+export type ContributedStoragePrefix = {
+  bucket: 'appFilesBucket';
+  holds: string;
+  /** Must return a folder ending in `/<encodedUserId>/`; anything else is refused: erasure fails, export logs and skips it. */
+  prefixFor(encodedUserId: string): string;
+};

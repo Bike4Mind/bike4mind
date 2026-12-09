@@ -167,6 +167,8 @@ const nextConfig = {
     // Source-only TS workspace package (exports point at src/*.ts). Without this the pages router
     // externalizes it and Node require()s raw .ts at route load.
     '@bike4mind/server-utils',
+    // Source-only React package (exports point at src/*.ts and .tsx); the app bundles it.
+    '@bike4mind/status-ui',
     // ESM-only packages that need transpilation for API routes. An entry here can be retired
     // once check-api-routes-cjs-require.mjs reports the built route still loads without it; that
     // probe runs on the built standalone tree and is what proves the bundler inlined it.
@@ -229,6 +231,9 @@ const nextConfig = {
     '@aws-sdk/client-transcribe',
     '@aws-sdk/credential-provider-node',
     '@opensearch-project/opensearch',
+    // Pinned external so it stays a traced package that scripts/pruneServerTrace.mjs can drop from
+    // the hosted server function; a bundled copy would sit in a server chunk nothing can prune.
+    '@babel/standalone',
     // @serwist/turbopack builds the service worker with esbuild-wasm. In production that happens
     // during `next build`: the route is force-static, so it is prerendered and the handler never
     // runs in the Lambda. Under `next dev` the handler does run, on the first request for
@@ -301,6 +306,8 @@ const nextConfig = {
         source: '/p/:path*',
         destination: '/api/publish/serve/:path*',
       },
+      // Root path because robots.txt disallows /api/.
+      { source: '/sitemap-published.xml', destination: '/api/publish/sitemap' },
       // Approach B (#9383): per-artifact isolated-origin bundle content. Served by the
       // SAME handler but only on `{publicId}.usercontent.app.<domain>`; the distinct `/uc`
       // path (vs `/p`) keeps the app-origin wrapper and the isolated bundle from colliding
@@ -329,6 +336,11 @@ const nextConfig = {
       {
         source: '/r/:code',
         destination: '/api/referrals/visit/:code',
+      },
+      // Hosted MCP server (pages/api/mcp/index.ts), at the bare path MCP clients are given.
+      {
+        source: '/mcp',
+        destination: '/api/mcp',
       },
     ];
   },
