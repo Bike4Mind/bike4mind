@@ -227,13 +227,20 @@ const Messages: React.FC = () => {
           </Typography>
         </Box>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-          <IconButton variant="plain" color="neutral" onClick={() => setShowSearch(v => !v)}>
+          <IconButton
+            variant="plain"
+            color="neutral"
+            onClick={() => setShowSearch(v => !v)}
+            aria-label="Search messages"
+            aria-expanded={showSearch}
+          >
             <SearchRoundedIcon />
           </IconButton>
           <IconButton
             variant="plain"
             color="primary"
             onClick={() => setOpenSend(true)}
+            aria-label="New message"
             data-testid="inbox-messages-add-btn"
           >
             <AddIcon />

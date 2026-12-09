@@ -122,3 +122,23 @@ describe('Messages - dialog semantics', () => {
     expect(screen.getByRole('dialog', { name: 'inbox.sendMessage' })).toHaveAttribute('aria-modal', 'true');
   });
 });
+
+describe('Messages - header button names', () => {
+  it('names the search and new-message icon buttons', () => {
+    h.inbox = [];
+    render(<Messages />, { wrapper: TestWrapper });
+
+    expect(screen.getByRole('button', { name: 'Search messages' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'New message' })).toBe(screen.getByTestId('inbox-messages-add-btn'));
+  });
+
+  it('reports whether the search field is shown on the search toggle', () => {
+    h.inbox = [];
+    render(<Messages />, { wrapper: TestWrapper });
+
+    const toggle = screen.getByRole('button', { name: 'Search messages' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  });
+});
