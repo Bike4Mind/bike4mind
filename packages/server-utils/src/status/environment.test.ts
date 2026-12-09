@@ -9,6 +9,14 @@ const mailConfig = vi.hoisted(
 );
 vi.mock('../utils/config', () => ({ Config: mailConfig }));
 vi.mock('sst', () => ({ Resource: {} }));
+const providerKeys = vi.hoisted(() => ({
+  resolve: vi.fn<(userId: string, backend: string) => Promise<string | null>>(),
+  listFoundationModels: vi.fn<(signal: AbortSignal) => Promise<unknown[]>>(),
+}));
+vi.mock('../services/operationsModelService', () => ({ getEffectiveApiKeyByBackend: providerKeys.resolve }));
+vi.mock('../modelDiscovery/bedrockControlPlane', () => ({
+  createBedrockControlPlane: () => ({ listFoundationModels: providerKeys.listFoundationModels }),
+}));
 
 import {
   agentQueueTarget,
@@ -17,6 +25,7 @@ import {
   createStatusEnvironment,
   externalCheckReader,
   filesTarget,
+  providerKeyTarget,
   realtimeAlarmsTarget,
   resetS3Publishers,
   s3Publishers,
@@ -308,5 +317,59 @@ describe('externalCheckReader', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('provider key target', () => {
+  const KEY = 'sk-sentinel-provider-key';
+  const fetchReturning = (status: number) =>
+    vi.fn(
+      async (_url: string | URL | Request, _init?: RequestInit) => new Response('{"error":"' + KEY + '"}', { status })
+    );
+
+  afterEach(() => vi.clearAllMocks());
+
+  it('reads the platform key as the system user and returns only the status code', async () => {
+    providerKeys.resolve.mockResolvedValue(KEY);
+    const fetchImpl = fetchReturning(401);
+    const signal = new AbortController().signal;
+
+    const result = await providerKeyTarget(fetchImpl as unknown as typeof fetch).check('openai', signal);
+
+    expect(result).toEqual({ status: 401 });
+    expect(providerKeys.resolve).toHaveBeenCalledWith('system', 'openai');
+    const [url, init] = fetchImpl.mock.calls[0];
+    expect(url).toBe('https://api.openai.com/v1/models');
+    expect(String(url)).not.toContain(KEY);
+    expect(init).toMatchObject({ redirect: 'manual', signal, headers: { authorization: `Bearer ${KEY}` } });
+  });
+
+  it.each([null, '', 'not-configured'])('returns null without a request when the key is %j', async key => {
+    providerKeys.resolve.mockResolvedValue(key);
+    const fetchImpl = fetchReturning(200);
+    expect(await providerKeyTarget(fetchImpl as unknown as typeof fetch).check('anthropic')).toBeNull();
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('returns null for a backend it has no check for', async () => {
+    const fetchImpl = fetchReturning(200);
+    expect(await providerKeyTarget(fetchImpl as unknown as typeof fetch).check('ollama')).toBeNull();
+    expect(providerKeys.resolve).not.toHaveBeenCalled();
+  });
+
+  it('checks bedrock through the control plane and rethrows its errors for the probe to classify', async () => {
+    const fetchImpl = fetchReturning(200);
+    const target = providerKeyTarget(fetchImpl as unknown as typeof fetch);
+    providerKeys.listFoundationModels.mockResolvedValueOnce([]);
+    expect(await target.check('bedrock')).toEqual({ status: 200 });
+    const denied = Object.assign(new Error('denied'), { name: 'AccessDeniedException' });
+    providerKeys.listFoundationModels.mockRejectedValueOnce(denied);
+    await expect(target.check('bedrock')).rejects.toBe(denied);
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(providerKeys.resolve).not.toHaveBeenCalled();
+  });
+
+  it('reaches the probes from the environment', () => {
+    expect(Object.keys(createStatusEnvironment().probes().providerKeys ?? {})).toEqual(['check']);
   });
 });

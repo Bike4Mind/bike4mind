@@ -40,11 +40,18 @@ import {
   type PublishContext,
   type StatusPublisher,
 } from './publish/types';
-import type { CollectedStatusDefinitions, ProbeResult, StatusComponentDefinition, StatusProbe } from './registry';
+import type {
+  CollectedStatusDefinitions,
+  DeriveContext,
+  ProbeResult,
+  StatusComponentDefinition,
+  StatusProbe,
+} from './registry';
 import { externalReachabilityProbe } from './probes/externalInput';
 import { APP_HEALTH_PROBE_KEY } from './hysteresis';
 import { needsFullRun } from './snapshot';
 import { runStatusTick, type TickDeps, type TickInput } from './tick';
+import { deriveCoreComponents, deriveCoreProbes } from './derive';
 
 vi.mock('../utils/config', () => ({ Config: { STAGE: 'test' } }));
 
@@ -145,6 +152,7 @@ const probeEnvironment = (): ReturnType<StatusEnvironment['probes']> => ({
   realtimeAlarms: null,
   sites: { website: null, docs: null },
   oidcDiscoveryUrl: null,
+  providerKeys: null,
   latestIntegrationHealth: async () => null,
 });
 
@@ -2615,5 +2623,51 @@ describe('external check ingest', () => {
     const withExternalDown = await afterOneFailure(true);
     expect(withExternalDown.probeState).toBe('major_outage');
     expect(withExternalDown.indicator).not.toBe('none');
+  });
+});
+
+describe('provider key probes', () => {
+  const ctx: DeriveContext = {
+    selfHost: false,
+    signInStrategies: [],
+    integrations: [],
+    modelBackends: ['openai'],
+    billingConfigured: false,
+    mediaConfigured: false,
+    notificationsConfigured: false,
+    mailProbed: false,
+    filesProbed: false,
+    agentQueueProbed: false,
+    realtimeAlarmsProbed: false,
+    probedSites: [],
+    signInProviderProbed: false,
+  };
+
+  it('turns the derived provider row red for admins after two rejected key checks, leaving the public files alone', async () => {
+    const catalog = { components: deriveCoreComponents(ctx), probes: deriveCoreProbes(ctx), rejected: [] };
+    let status = 200;
+    const check = vi.fn(async () => ({ status }));
+    const env = environment({ probes: () => ({ ...probeEnvironment(), providerKeys: { check } }) });
+    const tick = () => run({}, { catalog, environment: env });
+
+    await tick();
+    const healthy = await storedFile('summary.json');
+    expect(await StatusProbeState.findOne({ probeKey: 'provider.openai' }).lean()).toMatchObject({
+      componentKey: 'provider-openai',
+      state: 'operational',
+    });
+
+    status = 401;
+    advance(240_000);
+    await tick();
+    advance(240_000);
+    await tick();
+
+    expect(check).toHaveBeenCalledWith('openai', expect.anything());
+    expect(await StatusProbeState.findOne({ probeKey: 'provider.openai' }).lean()).toMatchObject({
+      state: 'partial_outage',
+      lastErrorClass: 'key_rejected',
+    });
+    expect((await storedFile('summary.json'))?.components).toEqual(healthy?.components);
   });
 });
