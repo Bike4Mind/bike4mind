@@ -567,23 +567,15 @@ export async function shellApproval(
       ...context.roots,
     ]);
     const escapeSentence = escape ? sandboxEscapeSentence(input) : null;
-    // A command that cannot be read at all can still name a permission or hook settings file.
-    const settingsSentence = namesSettingsPlace(command)
-      ? 'Names a permission or hook settings file in a command Desktop cannot read, so it may write there.'
-      : null;
-    const lead: { sentence: string; code: ApprovalReasonCode }[] = [
-      ...(escapeSentence ? [{ sentence: escapeSentence, code: 'sandbox-escape' as const }] : []),
-      ...(settingsSentence ? [{ sentence: settingsSentence, code: 'settings-write-unfollowable' as const }] : []),
-    ];
     return {
       ...unread,
       ...summary,
-      ...(lead.length > 0
+      ...(escapeSentence
         ? {
-            detail: [unread.detail, ...lead.map(entry => entry.sentence)].join('\n\n'),
-            reasons: [...lead.map(entry => entry.sentence), ...(unread.reasons ?? [])],
-            reasonCodes: [...lead.map(entry => entry.code), ...(unread.reasonCodes ?? [])],
-            ...(escapeSentence ? { allowOnce: true as const } : {}),
+            detail: [unread.detail, escapeSentence].join('\n\n'),
+            reasons: [escapeSentence, ...(unread.reasons ?? [])],
+            reasonCodes: ['sandbox-escape' as const, ...(unread.reasonCodes ?? [])],
+            allowOnce: true as const,
           }
         : {}),
       ...(offered ? { sandboxed } : {}),

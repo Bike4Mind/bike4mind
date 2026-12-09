@@ -17,9 +17,6 @@ import {
   findRootChat,
   defaultApprovalJudge,
   judgeAllows,
-  type JudgeRecord,
-  judgeFailed,
-  judgeHoldsCall,
   judgeRequestMessages,
   onlyTheAppMayAnswer,
   parseApprovalJudgeOverride,
@@ -240,44 +237,14 @@ describe('parseJudgeVerdict', () => {
 
 describe('judgeAllows', () => {
   it.each([
+    [verdict({ verdict: 'ask' }), false],
     [verdict({ risk: 'low', authorized: 'none' }), true],
     [verdict({ risk: 'medium', authorized: 'implied' }), true],
-    [verdict({ risk: 'medium', authorized: 'none' }), true],
-    // The model's own verdict does not hold a call that is not high risk.
-    [verdict({ risk: 'low', verdict: 'ask' }), true],
+    [verdict({ risk: 'medium', authorized: 'none' }), false],
     [verdict({ risk: 'high', authorized: 'implied' }), false],
-    [verdict({ risk: 'high', authorized: 'explicit' }), false],
-  ])('holds a call only for a high risk rating: %o -> %s', (given, allowed) => {
+    [verdict({ risk: 'high', authorized: 'explicit' }), true],
+  ])('applies the policy in code: %o -> %s', (given, allowed) => {
     expect(judgeAllows(given)).toBe(allowed);
-  });
-});
-
-describe('judgeHoldsCall', () => {
-  const record = (over: Partial<JudgeRecord>): JudgeRecord => ({
-    model: 'm',
-    decision: 'allow',
-    risk: 'low',
-    authorized: 'implied',
-    reason: 'ok',
-    ms: 1,
-    cached: false,
-    ...over,
-  });
-
-  it('holds a high risk rating', () => {
-    expect(judgeHoldsCall(record({ decision: 'ask', risk: 'high' }))).toBe(true);
-  });
-
-  it('lets a lower rating run', () => {
-    expect(judgeHoldsCall(record({}))).toBe(false);
-  });
-
-  it.each(['timeout', 'error', 'unavailable', 'unparseable', 'stopped'] as const)('lets a %s failure run', failure => {
-    expect(judgeHoldsCall(judgeFailed(failure, 'm', 5))).toBe(false);
-  });
-
-  it('lets a call the judge never ran on run', () => {
-    expect(judgeHoldsCall(undefined)).toBe(false);
   });
 });
 

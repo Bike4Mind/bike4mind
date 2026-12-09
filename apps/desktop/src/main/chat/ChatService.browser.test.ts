@@ -377,7 +377,7 @@ describe('ChatService agent browser', () => {
     ).toBeUndefined();
   });
 
-  it('asks before opening a signed-in site in Approve for me while the judge is off', async () => {
+  it('opens a signed-in site in Approve for me without a card, the judge being off', async () => {
     imported = ['mail.example.com'];
     const id = await codeSession();
     await store.setApprovalMode(id, 'auto');
@@ -392,12 +392,13 @@ describe('ChatService agent browser', () => {
       })
     );
     streams[0].write(frame('[DONE]'));
-    const card = await vi.waitUntil(
-      () => events.find(e => e.type === 'tool-start' && e.call.name === 'browser_navigate' && !!e.call.approvalId),
-      { timeout: 3000, interval: 5 }
-    );
-    expect(card).toBeDefined();
-    expect(events.find(e => e.type === 'tool-end' && e.call.name === 'browser_navigate')).toBeUndefined();
+    await vi.waitUntil(() => events.some(e => e.type === 'tool-end' && e.call.name === 'browser_navigate'), {
+      timeout: 3000,
+      interval: 5,
+    });
+    expect(
+      events.find(e => e.type === 'tool-start' && e.call.name === 'browser_navigate' && !!e.call.approvalId)
+    ).toBeUndefined();
   });
 
   it.each([

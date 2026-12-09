@@ -1,13 +1,12 @@
 import type { ApprovalReasonCode } from './approvalReasons';
 
 /**
- * What Approve for me asks about: a short critical list, and everything else runs.
+ * What Approve for me asks about: a short critical list, and everything else runs with no judge call.
  *
- * Critical is exactly the hard floor (`FLOOR_CODES` in hardFloor.ts), plus a call the approval judge
- * rates high risk. Every other reason code names something the scan could not prove safe, which is
- * not by itself a reason to ask: the call runs, and the judge (when on) is only asked to spot the
- * clearly dangerous. `unchanged` marks the paths this change leaves alone: a command refused outright,
- * the user's own ask rule, and tools that ask by design.
+ * Critical is exactly the hard floor (`FLOOR_CODES` in hardFloor.ts). Every other reason code names
+ * something the scan could not prove safe, which is not by itself a reason to ask. `unchanged` marks
+ * what still asks as it did before: a command refused outright, the user's own ask rule, a run
+ * outside the sandbox, and tools whose card is the interaction itself.
  *
  * This table is documentation and a test target, not a second source of truth: the decision reads
  * the hard floor, and a test keeps the critical keys equal to `FLOOR_CODES`.
@@ -38,7 +37,7 @@ export const CRITICALITY: Readonly<Record<ApprovalReasonCode, Criticality>> = {
   unreadable: 'non-critical',
   'unreadable-wsl': 'non-critical',
   // A run outside the macOS sandbox the model asked for.
-  'sandbox-escape': 'non-critical',
+  'sandbox-escape': 'unchanged',
   // The gate's own reasons.
   'ask-rule': 'unchanged', // the user's own rule: it asks in every mode
   loop: 'non-critical',
@@ -46,7 +45,7 @@ export const CRITICALITY: Readonly<Record<ApprovalReasonCode, Criticality>> = {
   'ask-mode': 'non-critical', // Ask mode's own reason; never raised in auto
   irreversible: 'critical',
   'tool-asks-in-auto': 'non-critical',
-  'tool-asks-in-full': 'non-critical', // a tool that asks in Full access, such as a signed-in site: judged
+  'tool-asks-in-full': 'non-critical', // a tool that asks in Full access, such as a signed-in site: runs
   'part-undecided': 'non-critical',
   // Hard-floor items a shell command reports.
   'delete-outside-folders': 'critical',
@@ -59,7 +58,7 @@ export const CRITICALITY: Readonly<Record<ApprovalReasonCode, Criticality>> = {
   'environment-dump': 'critical',
   'pr-merge': 'critical',
   'volume-delete': 'critical',
-  // Effects a shell command reports that the judge weighs.
+  // Effects a shell command reports; they run.
   'outbound-write': 'non-critical',
   'broad-cleanup': 'non-critical',
   'remote-package': 'non-critical',
