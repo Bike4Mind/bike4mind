@@ -18,7 +18,7 @@ import { ChatShell } from './ChatShell';
 import { SESSION_PANEL_SPACE_VAR } from './layout';
 import { reloadReplyStatsPrefs } from './replyStatsPrefs';
 import { SESSION_PANEL_SPACE } from './sessionPanelState';
-import { chatBackedHostBridge } from '../__fixtures__/chatBackedHostBridge';
+import { chatBackedHostBridge, chatStubs } from '../__fixtures__/chatBackedHostBridge';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -281,7 +281,7 @@ describe('the session panel in the shell', () => {
     paneWidth(900);
     loop = { sessionId: 'chatting', prompt: 'Check', intervalMs: 30_000, phase: 'waiting', nextRunAt: null };
     const stop = vi.fn();
-    window.b4m.chat.loopCommand = stop;
+    chatStubs().loopCommand = stop;
     await open('chatting', 'chat');
     expect(find('session-panel')).toBeNull();
     expect(get('loop-header-status').textContent).toContain('Loop waiting');

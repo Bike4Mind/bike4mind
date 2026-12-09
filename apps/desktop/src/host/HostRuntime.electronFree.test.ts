@@ -39,16 +39,17 @@ afterEach(async () => {
 function recordingSink() {
   const statuses: ChatSessionStatusEvent[] = [];
   const changed: string[] = [];
+  const loops: string[] = [];
   const events: HostEventSink = {
     streamEvent: vi.fn(),
     sessionSummary: vi.fn(),
     sessionStatus: event => statuses.push(event),
     queueChanged: vi.fn(),
     taskDecisions: vi.fn(),
-    loopChanged: vi.fn(),
+    loopChanged: (sessionId, state) => loops.push(`${sessionId}:${state?.phase ?? 'none'}`),
     backgroundChanged: sessionId => changed.push(sessionId),
   };
-  return { events, statuses, changed };
+  return { events, statuses, changed, loops };
 }
 
 async function headlessRuntime(
@@ -69,7 +70,7 @@ async function headlessRuntime(
     platform: process.platform,
   };
   const logger = { debug: vi.fn(), warn: vi.fn() };
-  const { events, statuses, changed } = recordingSink();
+  const { events, statuses, changed, loops } = recordingSink();
   const attachments = withAttachments ? new AttachmentStore(join(dataDirectory, 'attachments'), logger) : undefined;
   const runtime = new HostRuntime({
     environment,
@@ -90,7 +91,7 @@ async function headlessRuntime(
     },
   });
   runtimes.push(runtime);
-  return { runtime, dataDirectory, statuses, attachments, changed };
+  return { runtime, dataDirectory, statuses, attachments, changed, loops };
 }
 
 describe('HostRuntime without Electron', () => {
@@ -462,6 +463,34 @@ describe('HostRuntime background processes without Electron', () => {
     await expect(runtime.stopBackgroundProcess(session.id, 'no-such-process')).resolves.toEqual({
       ok: false,
       reason: 'notFound',
+    });
+  });
+});
+
+describe('HostRuntime loops without Electron', () => {
+  it('tells the sink when a loop starts, and that it stopped', async () => {
+    const { runtime, loops } = await headlessRuntime();
+    const session = await runtime.createSession();
+
+    const started = await runtime.loopCommand(session.id, '1d tick');
+    expect(started.ok).toBe(true);
+    expect(loops[0]).toBe(`${session.id}:scheduled`);
+
+    await runtime.loopCommand(session.id, 'stop');
+    expect(loops.at(-1)).toBe(`${session.id}:none`);
+  });
+
+  it('answers loop commands as results, never as throws', async () => {
+    const { runtime } = await headlessRuntime();
+    const session = await runtime.createSession();
+
+    expect(runtime.getLoop(session.id)).toBeNull();
+    expect(await runtime.loopCommand(session.id, 'stop')).toMatchObject({ ok: true, state: null });
+    expect(await runtime.loopCommand(session.id, 'help')).toMatchObject({ ok: true, notice: expect.any(String) });
+    expect(await runtime.loopCommand(session.id, '1s tick')).toMatchObject({ ok: false });
+    expect(await runtime.loopCommand('not a session id', '5m tick')).toEqual({
+      ok: false,
+      error: 'That conversation no longer exists.',
     });
   });
 });
