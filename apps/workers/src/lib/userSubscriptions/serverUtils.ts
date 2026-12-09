@@ -55,6 +55,22 @@ const reportEntitlementSkipped = async (logger: Logger, reason: string, message:
 };
 
 /**
+ * The user's other live Stripe row in the same plan family. Only for when Stripe cannot be read: a row carries no
+ * subscription creation time, so it cannot tell the older of a pair from the newer.
+ */
+const findLiveDuplicateRow = async (userId: string, subscriptionId: string, priceId: string) => {
+  const liveRows = await subscriptionRepository.findNonTerminalSubscriptionsByOwner(SubscriptionOwnerType.User, userId);
+  const duplicated = liveRows.find(
+    row =>
+      resolveSubscriptionSource(row) === SubscriptionSource.Stripe &&
+      row.subscriptionId &&
+      row.subscriptionId !== subscriptionId &&
+      isSamePlanFamily(row.priceId, priceId)
+  );
+  return duplicated?.subscriptionId ?? null;
+};
+
+/**
  * Add credits to an organization and record a credit transaction.
  */
 const addOrganizationCredits = async ({
@@ -180,10 +196,11 @@ export const handleOrganizationSubscriptionInvoice = async (
   // index, allowing unlimited credit duplication on Stripe retries (up to ~15 over 3 days).
   const idempotencyKey = paymentIntentId || invoice.id;
   // Read before the transaction: a Stripe call has no place inside one.
-  const stripeDuplicateOf =
+  const stripeCheck =
     invoice.billing_reason === 'subscription_create'
       ? await findLiveStripeDuplicate(subscription, customerId, logger)
       : null;
+  const stripeDuplicateOf = stripeCheck?.kind === 'checked' ? stripeCheck.duplicateOf : null;
 
   let organization: IOrganizationDocument | null = null;
   const promises: Promise<void>[] = [];
@@ -673,7 +690,7 @@ export const handleUserSubscriptionInvoice = async (
   // index, allowing unlimited credit duplication on Stripe retries (up to ~15 over 3 days).
   const idempotencyKey = paymentIntentId || invoice.id;
   // Read before the transaction: a Stripe call has no place inside one.
-  const stripeDuplicateOf =
+  const stripeCheck =
     invoice.billing_reason === 'subscription_create'
       ? await findLiveStripeDuplicate(subscription, customerId, logger)
       : null;
@@ -693,18 +710,12 @@ export const handleUserSubscriptionInvoice = async (
         }
 
         // A duplicate still gets its row and credits below: the customer paid, and the row keeps the
-        // duplicate visible and cancelable from admin.
-        const liveRows = await subscriptionRepository.findNonTerminalSubscriptionsByOwner(
-          SubscriptionOwnerType.User,
-          user.id
-        );
-        const duplicated = liveRows.find(
-          row =>
-            resolveSubscriptionSource(row) === SubscriptionSource.Stripe &&
-            row.subscriptionId &&
-            row.subscriptionId !== subscription.id &&
-            isSamePlanFamily(row.priceId, item.price.id)
-        );
+        // duplicate visible and cancelable from admin. Stripe's answer wins when it has one: it alone knows
+        // which subscription is older, so a late first payment for the older one does not flag the keeper.
+        const duplicateOf =
+          stripeCheck?.kind === 'checked'
+            ? stripeCheck.duplicateOf
+            : await findLiveDuplicateRow(user.id, subscription.id, item.price.id);
 
         const created = await subscriptionRepository.create({
           ownerType: SubscriptionOwnerType.User,
@@ -722,7 +733,6 @@ export const handleUserSubscriptionInvoice = async (
           // carried no campaign touch.
           ...(acquisition && { acquisition }),
         });
-        const duplicateOf = stripeDuplicateOf ?? duplicated?.subscriptionId;
         if (duplicateOf) {
           backstop.duplicate = duplicateLiveFinding({
             subscription,

@@ -1130,7 +1130,8 @@ describe('handleUserSubscriptionInvoice — plan lookup', () => {
         ...overrides,
       }) as unknown as Awaited<ReturnType<typeof subscriptionRepository.findNonTerminalSubscriptionsByOwner>>[number];
 
-    it('flags a second live subscription in the same plan family, and still records it and grants', async () => {
+    it('falls back to rows when Stripe cannot be listed: flags a second live subscription in the same plan family, and still records it and grants', async () => {
+      mockStripeList.mockRejectedValue(new Error('stripe down'));
       vi.mocked(subscriptionRepository.findNonTerminalSubscriptionsByOwner).mockResolvedValue([liveRow({})]);
 
       await handleUserSubscriptionInvoice(
@@ -1181,7 +1182,8 @@ describe('handleUserSubscriptionInvoice — plan lookup', () => {
       ['a row for this same subscription', { subscriptionId: 'sub_user_xyz' }],
       ['a comped row', { source: SubscriptionSource.AdminGrant }],
       ['a different product (a tier-less plan priced elsewhere)', { priceId: 'price_other_product' }],
-    ])('does not flag %s', async (_label, overrides) => {
+    ])('does not flag %s in the row fallback', async (_label, overrides) => {
+      mockStripeList.mockRejectedValue(new Error('stripe down'));
       vi.mocked(subscriptionRepository.findNonTerminalSubscriptionsByOwner).mockResolvedValue([liveRow(overrides)]);
 
       await handleUserSubscriptionInvoice(
@@ -1195,6 +1197,31 @@ describe('handleUserSubscriptionInvoice — plan lookup', () => {
       expect(billingMismatchRepository.upsertOpen).not.toHaveBeenCalled();
       expect(emitMetric).not.toHaveBeenCalled();
       expect(logger.error).not.toHaveBeenCalled();
+    });
+
+    it('does not flag the older subscription when its first payment arrives after a newer one already has a row', async () => {
+      mockStripeList.mockResolvedValue({
+        data: [
+          listedSubscription('sub_user_xyz', 'price_test_professional', { created: 1700000000 }),
+          listedSubscription('sub_user_first', 'price_test_professional', { created: 1800000000 }),
+        ],
+        has_more: false,
+      });
+      vi.mocked(subscriptionRepository.findNonTerminalSubscriptionsByOwner).mockResolvedValue([liveRow({})]);
+
+      await handleUserSubscriptionInvoice(
+        buildInvoice(),
+        buildUserSubscription('price_test_professional'),
+        metadata,
+        logger
+      );
+
+      expect(subscriptionRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({ subscriptionId: 'sub_user_xyz', ownerId: 'u1' })
+      );
+      expect(creditService.addCredits).toHaveBeenCalled();
+      expect(billingMismatchRepository.upsertOpen).not.toHaveBeenCalled();
+      expect(emitMetric).not.toHaveBeenCalled();
     });
 
     it('flags a live Stripe duplicate whose own row was never written, oldest first', async () => {
@@ -1264,6 +1291,7 @@ describe('handleUserSubscriptionInvoice — plan lookup', () => {
     });
 
     it('does not carry a duplicate over from a transaction attempt that was retried', async () => {
+      mockStripeList.mockRejectedValue(new Error('stripe down'));
       vi.mocked(subscriptionRepository.findNonTerminalSubscriptionsByOwner)
         .mockResolvedValueOnce([liveRow({})])
         .mockResolvedValueOnce([]);
@@ -1392,7 +1420,10 @@ describe('handleUserSubscriptionInvoice — plan lookup', () => {
     });
 
     it('records the finding even when the finding write fails, without failing the committed invoice', async () => {
-      vi.mocked(subscriptionRepository.findNonTerminalSubscriptionsByOwner).mockResolvedValue([liveRow({})]);
+      mockStripeList.mockResolvedValue({
+        data: [listedSubscription('sub_user_first', 'price_test_professional')],
+        has_more: false,
+      });
       vi.mocked(billingMismatchRepository.upsertOpen).mockRejectedValueOnce(new Error('mongo down'));
 
       await expect(

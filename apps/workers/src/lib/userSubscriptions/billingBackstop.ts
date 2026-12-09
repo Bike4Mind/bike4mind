@@ -94,17 +94,20 @@ export const duplicateKeysOf = (subscription: Pick<Stripe.Subscription, 'items'>
 export const compareByAge = (a: DuplicateCandidate, b: DuplicateCandidate) =>
   a.created - b.created || a.id.localeCompare(b.id);
 
+export type StripeDuplicateCheck = { kind: 'checked'; duplicateOf: string | null } | { kind: 'unavailable' };
+
 /**
  * The oldest live subscription on `customerId`, older than this one, in its stage and plan family. Read from Stripe
  * rather than from rows: the duplicate that matters most is the one whose own row was never written. Only an older
  * one counts, as in the cron: a first payment redelivered late for the older of a pair does not flag the keeper.
- * Null when there is none, or when Stripe cannot be read (logged; the nightly reconciliation still catches it).
+ * `unavailable` when Stripe cannot be read (logged; the nightly reconciliation still catches it): only then may a
+ * caller fall back to its own rows, which carry no creation time and so cannot apply the age rule.
  */
 export async function findLiveStripeDuplicate(
   subscription: Stripe.Subscription,
   customerId: string,
   logger: Logger
-): Promise<string | null> {
+): Promise<StripeDuplicateCheck> {
   try {
     const listed = await stripe.subscriptions.list({ customer: customerId, limit: 100 });
     if (listed.has_more) {
@@ -121,12 +124,12 @@ export async function findLiveStripeDuplicate(
           [...duplicateKeysOf(other)].some(key => keys.has(key))
       )
       .sort(compareByAge);
-    return oldest?.id ?? null;
+    return { kind: 'checked', duplicateOf: oldest?.id ?? null };
   } catch (error) {
     logger.warn(`[BillingBackstop] Could not list Stripe subscriptions for ${customerId} to check for a duplicate`, {
       error,
     });
-    return null;
+    return { kind: 'unavailable' };
   }
 }
 
