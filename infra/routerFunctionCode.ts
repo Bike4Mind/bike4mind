@@ -1,6 +1,7 @@
 import { transformSync } from 'esbuild';
 import {
   INCIDENT_ID_RE,
+  PRODUCT_SLUG_RE,
   QA_SEGMENT_RE,
   QA_STATUS_SEARCH_KEYS,
   statusPathTarget,
@@ -61,7 +62,7 @@ export function minifyRouterFunction(code: string): string {
 }
 
 // The free names statusPathTarget reads, declared ahead of its source in the edge copy.
-const STATUS_PATH_DECLARATIONS = `var QA_KEYS = ${JSON.stringify(QA_STATUS_SEARCH_KEYS)}, INCIDENT_ID_RE = ${INCIDENT_ID_RE.toString()}, QA_SEGMENT_RE = ${QA_SEGMENT_RE.toString()};`;
+const STATUS_PATH_DECLARATIONS = `var QA_KEYS = ${JSON.stringify(QA_STATUS_SEARCH_KEYS)}, INCIDENT_ID_RE = ${INCIDENT_ID_RE.toString()}, PRODUCT_SLUG_RE = ${PRODUCT_SLUG_RE.toString()}, QA_SEGMENT_RE = ${QA_SEGMENT_RE.toString()};`;
 
 // One case per branch of statusPathTarget.
 const STATUS_PATH_SELF_CHECK: [string, string[]][] = [
@@ -71,6 +72,8 @@ const STATUS_PATH_SELF_CHECK: [string, string[]][] = [
   ['/status/history', []],
   ['/status/incidents/k3v9q2m7xa', []],
   ['/status/incidents/abc', []],
+  ['/status/products/core-api', []],
+  ['/status/products/A', []],
   ['/status/runs/r1', []],
   ['/status/tests/a%20b', []],
   ['/status/runs/%2e%2e', []],
