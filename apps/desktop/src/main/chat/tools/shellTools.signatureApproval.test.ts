@@ -192,6 +192,9 @@ describe('signing consent a grant may clear', () => {
     'git -c gpg.ssh.program=/tmp/x commit --allow-empty -m test',
     'git rebase -i -S HEAD',
     "git rebase --exec 'touch pwned' HEAD",
+    // A -S taken as another option's value: dropping it would let that option swallow the unlisted word after it.
+    "git rebase -S -X -S -x 'touch pwned' HEAD",
+    'git commit -S -m -S -e --allow-empty',
     // Signing config changed earlier in the same script, for a call that signs by its own words.
     'git config gpg.program /tmp/x && git commit -S --allow-empty -m test',
     'git config gpg.format ssh; git commit -S --allow-empty -m test',

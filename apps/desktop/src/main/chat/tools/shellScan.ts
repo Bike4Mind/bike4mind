@@ -1457,6 +1457,8 @@ function operandWords(raw: string, scope: WordScope): OperandWord[] | null {
 }
 
 const OPEN_GIT_WORD: GitWord = { text: '', whole: false, splits: true };
+const SIGN_WORD: GitWord = { text: '-S', whole: true, splits: false };
+const NO_SIGN_WORD: GitWord = { text: '--no-gpg-sign', whole: true, splits: false };
 
 /**
  * A substitution of a read-only git query that prints one ref name or object name. Branch names cannot start with
@@ -7553,7 +7555,16 @@ export async function scanShell(
           const named = unlistedSigning(words);
           if (named === null) return ordinaryGitReason(listing.reason);
           // A grant may clear only a call whose sole unlisted word is its -S: never a -c program or a rebase --exec.
-          const unsigned = words.filter(word => !(word.whole && /^(-S.*|--gpg-sign(=.*)?)$/.test(word.text)));
+          // Only a -S git reads as an option: one taken as a value (`-X -S -x cmd`) would shift what the rest parses as.
+          const unsigned = words.filter(
+            (word, at) =>
+              !(
+                word.whole &&
+                /^(-S.*|--gpg-sign(=.*)?)$/.test(word.text) &&
+                commandSigning([...words.slice(0, at), SIGN_WORD])?.text !== undefined &&
+                commandSigning([...words.slice(0, at), NO_SIGN_WORD])?.text === undefined
+              )
+          );
           const plain = own?.text !== undefined && unsigned.length < words.length ? listed(unsigned) : null;
           if (explicit !== undefined && plain?.listed) {
             const programs = [...plain.programs, ...(plain.contacts ? ['ssh'] : [])];

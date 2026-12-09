@@ -583,7 +583,7 @@ export async function shellApproval(
   }
   const signingRisk = scan.gitSigningRisk === true || scan.commands.some(entry => entry.gitSigningRisk);
   // A command that plainly needs the network, or git that signs (the sandbox blocks the signing agent),
-  // runs outside the sandbox, decided as it always was: signing already asks every time.
+  // runs outside the sandbox, decided as it always was: signing asks unless a signing grant clears it.
   const routedOut = offered && (networkReason(scan) !== null || signingRisk);
   const escape = offered && !routedOut && requestsUnsandboxed(input);
   const sandboxed = offered && !routedOut && !escape;
