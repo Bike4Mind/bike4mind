@@ -6,12 +6,8 @@ import { LakeConfigHistorySection } from '../LakeConfigHistorySection';
 import { DataLakeResearchPanel } from '../DataLakeResearchPanel';
 import { DataLakeAccessContent } from '../DataLakeAccessModal';
 import { useLakeSettingsForm, type EditableLake } from './useLakeSettingsForm';
-import {
-  LakeSettingsForm,
-  LakeSettingsFormActions,
-  LakeSettingsFormDialogs,
-  isEscapeFromOpenListbox,
-} from './LakeSettingsForm';
+import { LakeSettingsForm, LakeSettingsFormActions, LakeSettingsFormDialogs } from './LakeSettingsForm';
+import { isEscapeFromOpenListbox } from '@client/app/utils/escapeFromOpenPopup';
 import type { LakeSettingsSheetTab } from './lakePageSearch';
 import { useLakeResearchData } from './useLakeResearchData';
 import { useLakeResearchPanelProps } from './useLakeResearchPanelProps';
