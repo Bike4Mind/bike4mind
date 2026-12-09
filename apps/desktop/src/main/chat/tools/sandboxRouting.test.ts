@@ -169,12 +169,16 @@ describe('nestingReason', () => {
     expect(nestingReason(scanOf('cd app', text))).not.toBeNull();
   });
 
-  it.each(['xcrun simctl list', 'sandbox-exec -n no-network true', 'nix-shell -p git', 'nix run .#x', 'nix develop'])(
-    'leaves %s under the guard',
-    text => {
-      expect(nestingReason(scanOf(text))).toBeNull();
-    }
-  );
+  it.each([
+    'xcrun simctl list',
+    'sandbox-exec -n no-network true',
+    'nix-shell -p git',
+    'nix run .#x',
+    'nix develop',
+    'swift main.swift',
+  ])('leaves %s under the guard', text => {
+    expect(nestingReason(scanOf(text))).toBeNull();
+  });
 
   it('keeps the guard for the whole call when any part is something else', () => {
     expect(nestingReason(scanOf('swift build', 'touch built'))).toBeNull();

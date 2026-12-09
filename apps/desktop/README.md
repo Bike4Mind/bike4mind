@@ -1340,7 +1340,7 @@ whatever allow rules match, and is never remembered.
 
 Every command that runs outside the full sandbox still runs under a small write-deny guard profile:
 it cannot write Desktop's own data, its permission and hook files, or the Claude settings files, and has
-no read, network or folder limits. Programs that start an OS sandbox of their own (`swift`, `swiftc`,
+no read, network or folder limits. Programs that start an OS sandbox of their own (`swift build`, `swift test`, `swift run`, `swift package`, `swiftc`,
 `xcodebuild`, `nix build` commands, `nix-build`, `nix-env`, `nix-store`, `darwin-rebuild`, `home-manager`,
 `bazel`, `bazelisk`) run with no profile when every part of the call is one of them.
 
