@@ -135,6 +135,24 @@ final class HostRequestTableTests: XCTestCase {
     XCTAssertEqual(pending, 0)
   }
 
+  func testACallerAlreadyCancelledNeverReachesTheWire() async throws {
+    let table = HostRequestTable()
+    let wire = Wire()
+    let call = Task {
+      withUnsafeCurrentTask { $0?.cancel() }
+      return try await table.send(method: "x", write: wire.write)
+    }
+    do {
+      _ = try await call.value
+      XCTFail("expected cancellation")
+    } catch {
+      XCTAssertTrue(error is CancellationError)
+    }
+    let pending = await table.pendingCount
+    XCTAssertEqual(pending, 0)
+    XCTAssertEqual(wire.messages.count, 0)
+  }
+
   func testResponsesToIDsThisTableNeverIssuedAndNonResponsesAreIgnored() async {
     let table = HostRequestTable()
     let unknown = await table.receive(.success(id: .string("h:1"), result: .null))

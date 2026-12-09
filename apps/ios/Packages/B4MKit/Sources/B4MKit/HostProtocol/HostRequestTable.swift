@@ -41,6 +41,7 @@ public actor HostRequestTable {
     method: String, params: JSONValue? = nil, timeout: Duration? = nil,
     write: @Sendable (HostMessage) throws -> Void
   ) async throws -> JSONValue {
+    try Task.checkCancellation()
     if isClosed { throw HostRequestError.closed(method: method) }
     lastID += 1
     let id = HostRequestID.number(lastID)
