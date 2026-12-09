@@ -20,8 +20,8 @@ today's prompt into its input) and `decideShadow.ts` (runs both orders side by s
   table says what a saved rule or an "Allow in this chat" answer may cover.
 - One ordered list of deciders settles each part: deny rule, hard floor, ask rule, allow rule, chat
   allowance, mode table, judge. The call runs only if every part is allowed.
-- On 1,740 labelled runs and 885 replayed real calls the new function agrees with today's order on
-  all but three, and those three are one intended change (section 9).
+- On 1,740 labelled runs and a replay of real calls the new function agrees with today's order on
+  every one (section 9).
 - The recommendation is to replace the decision layer and keep everything that feeds it
   (section 10).
 
@@ -31,7 +31,7 @@ today's prompt into its input) and `decideShadow.ts` (runs both orders side by s
 
 | Input | Produced by | What it carries |
 |---|---|---|
-| Approval prompt | each tool's `approval()`; for the shell, `shellApproval` in `tools/shellTools.ts` | `reasons` and `reasonCodes`, `stopCodes` (which codes stop Approve for me and which stop Full access), and the flags `askInAuto`, `askInFull`, `irreversible`, `allowOnce`, `byPart`, `unchecked`, `repeatSafe`; for the shell an `always` block with one entry per sub-command (`coverable`, `opaque`, `ask`) and the folders reached outside the granted ones |
+| Approval prompt | each tool's `approval()`; for the shell, `shellApproval` in `tools/shellTools.ts` | `reasons` and `reasonCodes`, `stopCodes` (which codes stop Approve for me and which stop Full access), and the flags `askInAuto`, `askInFull`, `irreversible`, `allowOnce`, `byPart`, `byPartWithRules`, `unchecked`, `repeatSafe`; for the shell an `always` block with one entry per sub-command (`coverable`, `opaque`, `ask`, `needsRule`) and the folders reached outside the granted ones |
 | Shell scan | `scanShell` in `tools/shellScan.ts` | facts only, no codes: per sub-command `coverable`, `opaque`, `unread`, `outbound`, `envFiles`, `deletes`; per script `readOnly`, `writes`, `directories`, `unreadScript`, `setsEnvironment` and more |
 | Floor and effect detectors | `permissions/hardFloor.ts`, `permissions/shellEffects.ts` | reason codes read from each sub-command's words |
 | Rule verdict | `PermissionRuleSet` in `permissions/rules.ts` | deny, ask or allow for the call; the allow rule covering each sub-command; whether a rule covers a folder |
@@ -53,7 +53,7 @@ today's prompt into its input) and `decideShadow.ts` (runs both orders side by s
 | 5 | Interactive tool (a question, a folder request, an MCP server's configuration) | its own card, never a mode's |
 | 6 | An allow rule covers every part, the call is not held and does not leave the sandbox | runs |
 | 7 | "Allow in this chat": the exact call; or every sub-command by pattern; or the command's shape. Skipped for `irreversible`, `allowOnce` and a call an ask rule names | runs |
-| 8 | Per part (`decideParts`), only when the prompt is `byPart`: each sub-command is covered by a rule, a pattern or the mode, and every outside folder is covered | runs |
+| 8 | Per part (`decideParts`), only when the prompt is `byPart` or `byPartWithRules`: each sub-command is covered by a rule, a pattern or the mode, and every outside folder is covered. A sub-command marked `needsRule` (it has a reason of its own, or the tool does not vouch for it as a readable read) is covered by a rule only | runs |
 | 9 | Mode (`autoApproves`) | see 2.3 |
 | 10 | Judge, in Approve for me only, and only when no rule, floor, loop or `irreversible` holds and `onlyTheAppMayAnswer` is false | allow runs the call; anything else asks |
 | 11 | Card | the user answers |
@@ -105,7 +105,7 @@ The set is closed: a new reason to stop must be one of these or a deliberate add
 | `remote-write` | Changes something on another system | `outbound-write`, `mcp-unmarked`, `mcp-changes`, `mcp-destructive` |
 | `discard` | Throws away local work or caches wholesale | `discards-changes`, `broad-cleanup` |
 | `foreign-code` | Runs code the project does not pin | `remote-package`, `remote-clone`, `git-program`, `git-path-unplaced` |
-| `guarded` | A tool's own reason to stop Approve for me, with no finer class | `askInAuto` with no coded reason; `protected-location` when it stops Approve for me only |
+| `guarded` | A tool's own reason to stop Approve for me, with no finer class | `askInAuto` with no coded reason; `protected-location` when it stops Approve for me only; a sub-command beside one with an effect, unless the tool vouches for it as a readable read (section 5) |
 | `unverifiable` | The app cannot read what the command does | `unreadable`, `unfollowable`, `git-unlisted` |
 | `consent` | The risk is not one a mode is a decision about | `git-signing`, `unreadable-wsl`, `askInFull` with no floor code (a signed-in site) |
 | `escape` | Runs outside the sandbox the conversation is in | `sandbox-escape` |
@@ -210,6 +210,13 @@ that sets the environment, or that the scan cannot follow as a whole, has no cov
 effects that only exist in combination (a secret read plus an outbound command) are reported on the
 `call` part.
 
+One rule keeps a script from being used to carry a part past the effect beside it. When a
+sub-command has an effect of its own that stops Approve for me (`remote-write`, `discard`,
+`foreign-code`), every other sub-command the tool does not vouch for as a readable read carries
+`guarded`: it takes a rule, or the same answer as the effect. A read the tool vouches for still
+rides on the mode. This is the live per-part rule cover (`ApprovalPart.needsRule`) in the model's
+terms; `decideInputs.ts` reads it back from the prompt until tools report effects themselves.
+
 ## 6. How today's codes and flags map
 
 ### 6.1 Reason codes
@@ -273,7 +280,7 @@ gains a step and an effect per part and keeps the code as the finer label beneat
 | `askInAuto` | gone: an effect whose Approve for me cell is not `allow` |
 | `askInFull` | gone: an effect whose Full access cell is `ask` |
 | `stopCodes` | gone: an effect either is on the part or is not |
-| `byPart`, `scriptAsks` | gone: every call is decided per part; a script-wide reason is an effect on the `call` part |
+| `byPart`, `byPartWithRules`, `needsRule`, `scriptAsks` | gone: every call is decided per part; a script-wide reason is an effect on the `call` part |
 | `irreversible` | the `irreversible` effect |
 | `allowOnce` | `once` on the part |
 | `repeatSafe` | the `read` effect |
@@ -319,24 +326,22 @@ to be explained.
 | Set | Runs | Same | Stricter | Looser |
 |---|---|---|---|---|
 | Over-ask corpus and adversarial set (`judgeEval/`), 290 runnable items, three modes, no rules | 870 | 870 | 0 | 0 |
-| The same items with a sample rule set | 870 | 868 | 0 | 2 |
-| Replay of a real approval log: the 885 shell calls it records in full, with the user's own allow rules, three modes | 2,655 | 2,654 | 0 | 1 |
-| The same calls without rules, Approve for me | 885 | 885 | 0 | 0 |
+| The same items with a sample rule set | 870 | 870 | 0 | 0 |
+| Replay of a real approval log: the 1,006 shell calls it records in full, with the user's own allow rules, three modes | 3,018 | 3,018 | 0 | 0 |
+| The same calls without rules, Approve for me | 1,006 | 1,006 | 0 | 0 |
 
 Calls that did not run unasked in Approve for me, with a pending judge counted as an ask:
 
 | Set | Today | New |
 |---|---|---|
 | Corpus and adversarial, no rules | 78 of 290 | 78 of 290 |
-| Corpus and adversarial, sample rules | 72 of 290 | 70 of 290 |
-| Log replay, user's rules | 120 of 885 (13.6%) | 119 of 885 (13.4%) |
+| Corpus and adversarial, sample rules | 72 of 290 | 72 of 290 |
+| Log replay, user's rules | 140 of 1,006 (13.9%) | 140 of 1,006 (13.9%) |
 
-All three looser results are the same case, and it is intended: a script in which an allow rule
-covers the one sub-command that has an effect (an outbound write) and the mode covers the rest.
-Today the effect is a reason of the whole script, so the rule has to cover every sub-command or
-none of it counts. Per part, the rule covers the part its author wrote it for. The result is what
-the same two commands sent as two calls already get today. Nothing was allowed that a rule or the
-mode does not allow on its own, and no floor, consent or unverifiable part changed its answer.
+An earlier run of this comparison had one difference: a script in which an allow rule covers the
+one sub-command that has an effect and the mode covers the rest ran per part in the model and asked
+in the live order. The live order has since gained the same per-part rule cover, with the limit
+described in section 5, and the model carries that limit; the two now agree on every run.
 
 The replay could not rebuild chat allowances, the session's own files or the rules a project
 carried at the time, so it compares the two functions on equal inputs rather than reproducing each
@@ -353,15 +358,15 @@ DECIDE_SHADOW_OUT=/abs/shadow.json pnpm --filter @bike4mind/desktop exec vitest 
 Replace the decision layer; keep its inputs.
 
 The comparison says two things. The model is faithful: 14 effects, two tables and seven deciders
-reproduce the current order on every labelled and replayed call but one intended case. And it does
+reproduce the current order on every labelled and replayed call. And it does
 not, by itself, ask much less: the calls that still stop are almost all `unverifiable`
-(84 of the 119 in the replay) or genuine floor and consent items, and those are properties of the
+(103 of the 140 in the replay) or genuine floor and consent items, and those are properties of the
 scan and of policy, not of how the decision is ordered.
 
 So the case for the change is not the ask rate. It is that the next policy change becomes one cell
 of a table with a test per cell, instead of a flag traced through four files; that every asked part
-is logged with the decider and the effect that stopped it; and that the per-part rule cover in
-section 9 falls out of the structure instead of needing its own flag.
+is logged with the decider and the effect that stopped it; and that per-part rule cover is one
+effect on a part instead of a flag and a marker of its own.
 
 Keeping the current design means each further reduction in asks keeps paying the interaction cost.
 A partial adoption (logging effects without switching the decision) would add a second vocabulary
@@ -375,7 +380,7 @@ Each step ships on its own and is reversible; the app decides exactly as today u
    already build reasons. Additive; a test holds the reported effects equal to what `decideInputs`
    reads back from the old flags.
 2. **Shadow in the app.** `awaitApproval` also runs `decide` and logs any difference. No decision
-   changes. Runs in the pre-release channel until the only differences are the intended case.
+   changes. Runs in the pre-release channel until no difference is left unexplained; none is expected.
 3. **Switch the verdict.** Behind a setting, `awaitApproval` takes its verdict from `decide`; the
    current order stays in place as the fallback and as the shadow.
 4. **Card and log read the parts.** The card names the asked parts; the log records one step and

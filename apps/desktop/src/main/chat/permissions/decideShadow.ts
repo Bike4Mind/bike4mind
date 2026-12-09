@@ -83,11 +83,13 @@ function legacyVerdict(call: ShadowCall, gathered: Gathered): ShadowResult['lega
   }
 
   const byPart = !(prompt.irreversible || prompt.allowOnce || askedByRule || floorHeld);
-  if (byPart && prompt.byPart && always && always.commands.length > 0 && !always.ungranted?.length) {
+  const perPart = prompt.byPart || prompt.byPartWithRules;
+  if (byPart && perPart && always && always.commands.length > 0 && !always.ungranted?.length) {
     const byRule = rules?.size ? rules.shellParts(subject) : null;
     const allowed = gate.allowedPatterns(sessionId, always.namespace);
     const open = always.commands.filter(
-      (part, index) => !byRule?.[index] && !partAllowed(allowed, part) && (stuck || !modeCovers(mode, part))
+      (part, index) =>
+        !byRule?.[index] && (part.needsRule || (!partAllowed(allowed, part) && (stuck || !modeCovers(mode, part))))
     );
     const allByRule = always.commands.every((_, index) => byRule?.[index]);
     const asked = askedDirectories(always, mode);
