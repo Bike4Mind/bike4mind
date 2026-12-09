@@ -7,7 +7,7 @@ import { sandboxAvailable } from './tools/sandbox';
 /**
  * The Settings switch that runs agent shell commands in the macOS sandbox (tools/sandboxRouting.ts).
  * Until the user chooses, it follows the chat's approval mode (on in Approve for me, off otherwise, see
- * `shellSandboxFor`). A file that exists but cannot be read counts as an explicit off, so a read failure
+ * `effectiveShellSandbox`). A file that exists but cannot be read counts as an explicit off, so a read failure
  * never changes what commands can do.
  */
 export class ShellSandboxPreference {
@@ -47,6 +47,6 @@ export class ShellSandboxPreference {
 }
 
 /** Whether a chat's shell commands run in the sandbox: the user's explicit choice, else on in Approve for me. */
-export function shellSandboxFor(choice: boolean | undefined, mode: ChatApprovalMode | undefined): boolean {
+export function effectiveShellSandbox(choice: boolean | undefined, mode: ChatApprovalMode | undefined): boolean {
   return choice ?? mode === 'auto';
 }

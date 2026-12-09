@@ -235,8 +235,7 @@ describe('withExplicitBareRepositories', () => {
 describe('launchCommand on POSIX', () => {
   it.skipIf(process.platform === 'win32')('passes the command to bash -c with no tag', async () => {
     const launch = await launchCommand('echo hi', [], [], '/tmp');
-    // On macOS the command also runs under the protected-locations profile (sandbox.ts).
-    expect(launch.args.slice(-2)).toEqual(['-c', 'echo hi']);
+    expect(launch).toMatchObject({ executable: '/bin/bash', args: ['-c', 'echo hi'] });
     expect(launch.processTag).toBeUndefined();
     expect((await commandEnv(launch))[COMMAND_TAG_ENV]).toBeUndefined();
   });

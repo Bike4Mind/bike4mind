@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { sandboxAvailable } from './sandbox';
 import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -181,6 +182,7 @@ describe('shell approval with the sandbox on', () => {
 });
 
 describe('the approved routing reaches the launch', () => {
+  const guardHere = sandboxAvailable();
   const launchOptions = () => vi.mocked(launchCommand).mock.calls.map(call => call[4]);
 
   afterEach(() => {
@@ -195,22 +197,32 @@ describe('the approved routing reaches the launch', () => {
 
     it('launches an approved sandboxed command with { sandboxed: true }', async () => {
       await runApproved({ command: 'echo inside' }, { ...sandboxOn, callId: 'fg-sandboxed' });
-      expect(launchOptions()).toEqual([{ sandboxed: true }]);
+      expect(launchOptions()).toEqual([{ sandboxed: true, guarded: false }]);
     });
 
     it('launches a command approved to run outside, because it needs the network, with { sandboxed: false }', async () => {
       await runApproved({ command: 'git remote -v' }, { ...sandboxOn, callId: 'fg-network' });
-      expect(launchOptions()).toEqual([{ sandboxed: false }]);
+      expect(launchOptions()).toEqual([{ sandboxed: false, guarded: guardHere }]);
+    });
+
+    it('launches a program that starts its own sandbox with no profile', async () => {
+      await runApproved({ command: 'swift build' }, { ...sandboxOn, callId: 'fg-nesting' });
+      expect(launchOptions()).toEqual([{ sandboxed: false, guarded: false }]);
+    });
+
+    it('launches a program that starts its own sandbox with no profile when the setting is off', async () => {
+      await runApproved({ command: 'nix build' }, { ...sandboxOff, callId: 'fg-nesting-off' });
+      expect(launchOptions()).toEqual([{ sandboxed: false, guarded: false }]);
     });
 
     it('launches an unsandboxed request with { sandboxed: false }', async () => {
       await runApproved({ command: 'echo out', unsandboxed: true }, { ...sandboxOn, callId: 'fg-escape' });
-      expect(launchOptions()).toEqual([{ sandboxed: false }]);
+      expect(launchOptions()).toEqual([{ sandboxed: false, guarded: false }]);
     });
 
     it('launches unsandboxed when the setting is off', async () => {
       await runApproved({ command: 'echo off' }, { ...sandboxOff, callId: 'fg-off' });
-      expect(launchOptions()).toEqual([{ sandboxed: false }]);
+      expect(launchOptions()).toEqual([{ sandboxed: false, guarded: guardHere }]);
     });
   });
 
@@ -229,17 +241,17 @@ describe('the approved routing reaches the launch', () => {
 
     it('launches an approved sandboxed command with { sandboxed: true }', async () => {
       await runApproved({ command: 'echo inside' }, { ...sandboxOn, callId: 'bg-sandboxed' });
-      expect(launchOptions()).toEqual([{ sandboxed: true }]);
+      expect(launchOptions()).toEqual([{ sandboxed: true, guarded: false }]);
     });
 
     it('launches a command approved to run outside, because it needs the network, with { sandboxed: false }', async () => {
       await runApproved({ command: 'git remote -v' }, { ...sandboxOn, callId: 'bg-network' });
-      expect(launchOptions()).toEqual([{ sandboxed: false }]);
+      expect(launchOptions()).toEqual([{ sandboxed: false, guarded: guardHere }]);
     });
 
     it('launches unsandboxed when the setting is off', async () => {
       await runApproved({ command: 'echo off' }, { ...sandboxOff, callId: 'bg-off' });
-      expect(launchOptions()).toEqual([{ sandboxed: false }]);
+      expect(launchOptions()).toEqual([{ sandboxed: false, guarded: guardHere }]);
     });
   });
 });

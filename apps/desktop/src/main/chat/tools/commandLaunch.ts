@@ -19,7 +19,7 @@ export async function launchCommand(
   roots: readonly string[],
   protectedPaths: readonly string[],
   cwd: string,
-  options: { sandboxed?: boolean } = {}
+  options: { sandboxed?: boolean; guarded?: boolean } = {}
 ): Promise<SandboxedCommand> {
   // Decided before approval by sandboxRouting.ts, which never picks the sandbox for a WSL folder or off macOS.
   if (options.sandboxed) {
@@ -29,9 +29,9 @@ export async function launchCommand(
     return sandboxCommand(command, roots, protectedPaths);
   }
   const wsl = wslLocation(cwd);
-  // Every other macOS command still runs under the protected-locations profile, so a path built at run time
-  // cannot reach Desktop's data or the permission and hook settings.
-  if (!wsl && sandboxAvailable()) return protectedOnlyCommand(command, roots, protectedPaths);
+  // A guarded command runs under the protected-locations profile, so a path built at run time cannot reach
+  // Desktop's data or its permission and hook settings. Without sandbox-exec it runs as it did before.
+  if (options.guarded && !wsl && sandboxAvailable()) return protectedOnlyCommand(command, protectedPaths);
   if (wsl) {
     // The distro's own bash, so the command gets Linux git, hooks, node_modules and toolchain.
     const enter = wslCommand(wsl, 'bash', []);

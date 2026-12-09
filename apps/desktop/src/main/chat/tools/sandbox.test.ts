@@ -13,6 +13,7 @@ import { tmpdir, userInfo } from 'node:os';
 import { createServer } from 'node:net';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
+import { launchCommand } from './commandLaunch';
 import { RUN_ROOT_ENV, RUN_ROOT_PREFIX, redirectTmpdir, sandboxedHome } from '../../../../vitest.tempRoot';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
@@ -21,7 +22,6 @@ import {
   gitDirectories,
   protectionFor,
   sandboxAvailable,
-  protectedOnlyCommand,
   sandboxCommand,
   secretPaths,
 } from './sandbox';
@@ -544,16 +544,18 @@ describe('gitDirectories', () => {
   });
 });
 
-describe.skipIf(!sandboxAvailable())('protectedOnlyCommand', () => {
+describe.skipIf(!sandboxAvailable())('launchCommand with the protected-locations profile', () => {
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'b4m-guard-')));
   const data = join(scratch, 'data');
+  const project = join(scratch, 'project');
   mkdirSync(data);
+  mkdirSync(project);
   afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-  async function run(command: string, roots = [scratch]): Promise<{ ok: boolean; output: string }> {
-    const launch = await protectedOnlyCommand(command, roots, [data]);
+  async function run(command: string): Promise<{ ok: boolean; output: string }> {
+    const launch = await launchCommand(command, [project], [data], project, { guarded: true });
     try {
-      const { stdout } = await promisify(execFile)(launch.executable, launch.args, { cwd: scratch });
+      const { stdout } = await promisify(execFile)(launch.executable, launch.args, { cwd: project });
       return { ok: true, output: stdout };
     } catch (error) {
       const failed = error as { stdout?: string; stderr?: string };
@@ -564,30 +566,52 @@ describe.skipIf(!sandboxAvailable())('protectedOnlyCommand', () => {
   }
 
   it('refuses a write to a protected path built at run time', async () => {
-    expect((await run('d=$(echo da)ta; echo x > "$d/secret"')).ok).toBe(false);
+    expect((await run(`d=${data.slice(0, -2)}; echo x > "$d"ta/secret`)).ok).toBe(false);
     expect((await run('mkdir -p p/.claude && echo {} > p/.claude/$(echo settings).json')).ok).toBe(false);
+    expect((await run(`mv ${data} ${data}-moved`)).ok).toBe(false);
     expect(existsSync(join(data, 'secret'))).toBe(false);
   });
 
-  it('leaves ordinary writes and new repositories alone', async () => {
+  it('leaves project writes, credential-style folders, git and the network alone', async () => {
     expect(await run('echo ok > plain.txt && cat plain.txt')).toEqual({ ok: true, output: 'ok\n' });
-    const git =
-      'git init -q q && cd q && git config user.email a@b.c && git config user.name n && git commit -q --allow-empty -m x';
-    expect((await run(`${git} && cd .. && git clone -q q r`)).ok).toBe(true);
+    const git = 'git init -q q && cd q && git config user.email a@b.c && git config user.name n';
+    expect((await run(`${git} && git commit -q --allow-empty -m x && cd .. && git clone -q q r`)).ok).toBe(true);
     expect((await run('git init -q --bare remote.git && cd q && git push -q ../remote.git HEAD')).ok).toBe(true);
+    expect((await run('mkdir -p fake-home/.ssh && echo host > fake-home/.ssh/known_hosts')).ok).toBe(true);
+    expect((await run('curl -sI --max-time 15 https://example.com | head -1')).output).toContain('HTTP');
   });
 
-  it('keeps an existing repository hooks and config unwritable', async () => {
-    execFileSync('git', ['init', '-q', 'guarded'], { cwd: scratch });
-    const roots = [join(scratch, 'guarded')];
-    expect((await run('echo x > .git/hooks/pre-commit', roots)).ok).toBe(false);
-    expect((await run('echo x >> .git/config', roots)).ok).toBe(false);
-  });
-
-  it('does not read-deny credentials, only writes', () => {
-    const profile = buildProtectedOnlyProfile([scratch], [data]);
+  it('only denies writes: nothing is unreadable and the network is open', () => {
+    const profile = buildProtectedOnlyProfile([data]);
     expect(profile).not.toContain('file-read*');
-    expect(profile).not.toContain('(deny network');
+    expect(profile).not.toContain('network');
+    expect(profile).not.toContain('.git');
     expect(profile).toContain(`(deny file-write* (subpath "${data}"))`);
   });
+
+  it('refuses a nested sandbox, which is why programs that start one run with no profile', async () => {
+    expect((await run('/usr/bin/sandbox-exec -n no-network /usr/bin/true')).ok).toBe(false);
+  });
+
+  it('runs a command with no profile when it is not guarded', async () => {
+    const launch = await launchCommand('true', [project], [data], project, { guarded: false });
+    expect(launch.executable).toBe('/bin/bash');
+    await launch.cleanup();
+  });
+
+  it.skipIf(!existsSync('/usr/bin/swift'))(
+    'builds a Swift package when it runs with no profile',
+    async () => {
+      const directory = join(scratch, 'pkg');
+      mkdirSync(directory);
+      await promisify(execFile)('swift', ['package', 'init', '--type', 'executable'], { cwd: directory });
+      const launch = await launchCommand('swift build', [directory], [data], directory, {});
+      try {
+        await promisify(execFile)(launch.executable, launch.args, { cwd: directory, timeout: 240_000 });
+      } finally {
+        await launch.cleanup();
+      }
+    },
+    300_000
+  );
 });

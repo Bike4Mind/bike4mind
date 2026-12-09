@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { ShellSandboxPreference, shellSandboxFor } from './ShellSandboxPreference';
+import { ShellSandboxPreference, effectiveShellSandbox } from './ShellSandboxPreference';
 
 describe('ShellSandboxPreference', () => {
   let directory: string;
@@ -53,7 +53,7 @@ describe('ShellSandboxPreference', () => {
   });
 });
 
-describe('shellSandboxFor', () => {
+describe('effectiveShellSandbox', () => {
   it.each([
     [undefined, 'auto', true],
     [undefined, 'ask', false],
@@ -63,6 +63,6 @@ describe('shellSandboxFor', () => {
     [true, 'ask', true],
     [true, 'full', true],
   ] as const)('choice %s in mode %s is %s', (choice, mode, expected) => {
-    expect(shellSandboxFor(choice, mode)).toBe(expected);
+    expect(effectiveShellSandbox(choice, mode)).toBe(expected);
   });
 });
