@@ -3,11 +3,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ChatModels } from '@bike4mind/common';
 import type { ChatModelOption } from '@shared/chat';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   ApprovalJudgePreference,
   JUDGE_FAILED_REASON,
   JUDGE_INSTRUCTION,
+  JUDGE_TIMEOUT_MS,
   JUDGE_MODELS,
   JUDGE_ROOT_HOPS,
   JudgeCache,
@@ -354,6 +355,29 @@ describe('runJudge', () => {
         new Promise(resolve => signal.addEventListener('abort', () => resolve(reply), { once: true })),
     });
     expect(record).toMatchObject({ decision: 'ask', failure: 'timeout' });
+  });
+
+  it('waits the default 5 s, then asks', async () => {
+    vi.useFakeTimers();
+    try {
+      let settled = false;
+      const pending = runJudge({
+        model: 'haiku',
+        input: input(),
+        complete: (_request, signal) =>
+          new Promise(resolve => signal.addEventListener('abort', () => resolve(reply), { once: true })),
+      }).then(record => {
+        settled = true;
+        return record;
+      });
+      expect(JUDGE_TIMEOUT_MS).toBe(5_000);
+      await vi.advanceTimersByTimeAsync(4_999);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await pending).toMatchObject({ decision: 'ask', failure: 'timeout' });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('asks when the turn is stopped', async () => {
