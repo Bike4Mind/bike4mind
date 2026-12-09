@@ -99,7 +99,17 @@ const handler = adminApi({ requiredScopes: [ApiKeyScope.ADMIN], adminPermissions
       priceId: ORGANIZATION_SUBSCRIPTION_PRICE_ID,
       productId: productIdOfPrice(price),
     };
-    await assertNoLiveSubscriptionForPlan(organization.stripeCustomerId, requestedPlan);
+    try {
+      await assertNoLiveSubscriptionForPlan(organization.stripeCustomerId, requestedPlan);
+    } catch (error) {
+      // The shared guard's wording addresses the customer; an admin reads this one.
+      if (error instanceof BadRequestError) {
+        throw new BadRequestError(
+          'This organization already has a live Team subscription in Stripe (active or with a payment problem). Resolve it in Stripe before converting.'
+        );
+      }
+      throw error;
+    }
 
     const metadata = StripeSubscriptionMetadataSchema.parse({
       userId: organization.userId,

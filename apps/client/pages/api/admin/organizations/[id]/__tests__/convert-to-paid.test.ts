@@ -372,7 +372,7 @@ describe('POST /api/admin/organizations/[id]/convert-to-paid - live Stripe subsc
     await expect((handler as HandlerFn)(req, res)).rejects.toMatchObject({
       constructor: BadRequestError,
       statusCode: HttpStatus.BadRequest,
-      message: 'An active subscription to this plan already exists',
+      message: expect.stringContaining('already has a live Team subscription in Stripe'),
     });
     expect(mockSubscriptionsList).toHaveBeenCalledWith(expect.objectContaining({ customer: 'cus_org' }));
     expect(mockSessionsCreate).not.toHaveBeenCalled();
@@ -384,7 +384,8 @@ describe('POST /api/admin/organizations/[id]/convert-to-paid - live Stripe subsc
     const { req, res } = makeReq();
 
     await expect((handler as HandlerFn)(req, res)).rejects.toMatchObject({
-      message: expect.stringContaining('payment problem'),
+      constructor: BadRequestError,
+      message: expect.stringContaining('already has a live Team subscription in Stripe'),
     });
     expect(mockSessionsCreate).not.toHaveBeenCalled();
   });
@@ -397,6 +398,14 @@ describe('POST /api/admin/organizations/[id]/convert-to-paid - live Stripe subsc
 
     expect(mockSessionsCreate).toHaveBeenCalledTimes(1);
     expect(res.statusCode).toBe(200);
+  });
+
+  it('keeps Stripe default expiry on the conversion checkout, since the owner opens it from an email', async () => {
+    const { req, res } = makeReq();
+
+    await (handler as HandlerFn)(req, res);
+
+    expect(mockSessionsCreate.mock.calls[0][0]).not.toHaveProperty('expires_at');
   });
 
   it('expires an earlier open checkout for the Team plan before opening a new one', async () => {
