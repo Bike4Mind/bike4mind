@@ -234,6 +234,24 @@ describe('Direct on the production page', () => {
     });
     expect(api.updateBrief).not.toHaveBeenCalled();
   });
+
+  it('locks the brief and brand kit inputs while the director runs, so nothing typed is lost', async () => {
+    const api = fakeApi();
+    await mountDirected(api);
+    await act(async () => el('studio-production-direct-btn').click());
+    await act(async () => el('studio-production-direct-submit-btn').click());
+    await flush();
+    const audience = () => el('production-brief-audience-input');
+    const logoButton = () => el('production-brand-kit-logo-btn');
+    expect(audience().matches(':disabled')).toBe(false);
+    expect(logoButton().matches(':disabled')).toBe(false);
+    await act(async () => el('fake-direct-run').click());
+    expect(audience().matches(':disabled')).toBe(true);
+    expect(logoButton().matches(':disabled')).toBe(true);
+    await act(async () => el('fake-direct-finish').click());
+    await flush();
+    expect(audience().matches(':disabled')).toBe(false);
+  });
 });
 
 describe('nextPollDelay', () => {

@@ -941,6 +941,8 @@ function ExportPanel({
   );
 }
 
+const PLANNING_FIELDSET_STYLE = { border: 0, padding: 0, margin: 0, minWidth: 0 } as const;
+
 function ProductionEditor({
   api,
   id,
@@ -1096,14 +1098,26 @@ function ProductionEditor({
           />
         </Section>
         <ExportPanel api={api} detail={detail} disabled={production.saving} />
-        <BriefPanel key={`brief-${revision}`} api={api} detail={detail} onSaved={plannedSave} paused={planningPaused} />
-        <BrandKitPanel
-          key={`kit-${revision}`}
-          api={api}
-          detail={detail}
-          onSaved={plannedSave}
-          paused={planningPaused}
-        />
+        {/* A disabled fieldset locks every control inside: the panels remount when the director's change lands, so
+            anything typed during the run would be thrown away. */}
+        <fieldset disabled={planningPaused} style={PLANNING_FIELDSET_STYLE}>
+          <BriefPanel
+            key={`brief-${revision}`}
+            api={api}
+            detail={detail}
+            onSaved={plannedSave}
+            paused={planningPaused}
+          />
+        </fieldset>
+        <fieldset disabled={planningPaused} style={PLANNING_FIELDSET_STYLE}>
+          <BrandKitPanel
+            key={`kit-${revision}`}
+            api={api}
+            detail={detail}
+            onSaved={plannedSave}
+            paused={planningPaused}
+          />
+        </fieldset>
       </Box>
     </Stack>
   );
