@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, realpath, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, realpath, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFile } from 'node:child_process';
@@ -126,13 +126,34 @@ describe('resolveMemoryStore', () => {
       await expect(readFile(join(legacy, MEMORY_INDEX_FILE), 'utf8')).rejects.toThrow();
     });
 
-    it('leaves it alone when the current slug already has a store', async () => {
+    it('merges into the current store when both exist, keeping current on a name clash', async () => {
+      await writeFile(join(legacy, 'old.md'), 'old fact\n');
+      await writeFile(join(legacy, MEMORY_INDEX_FILE), '- [Old](old.md)\n- [Clash](clash.md) - legacy\n');
+      await writeFile(join(legacy, 'clash.md'), 'legacy clash\n');
+      await mkdir(current, { recursive: true });
+      await writeFile(join(current, MEMORY_INDEX_FILE), '- [New](new.md)\n- [Clash](clash.md) - current\n');
+      await writeFile(join(current, 'clash.md'), 'current clash\n');
+
+      const resolved = await resolveMemoryStore(dotted, userRoot);
+
+      expect(resolved.directory).toBe(current);
+      expect(await readFile(join(current, 'old.md'), 'utf8')).toBe('old fact\n');
+      expect(await readFile(join(current, 'clash.md'), 'utf8')).toBe('current clash\n');
+      expect(await readFile(join(current, MEMORY_INDEX_FILE), 'utf8')).toBe(
+        '- [New](new.md)\n- [Clash](clash.md) - current\n- [Old](old.md)\n'
+      );
+      expect(await readFile(join(legacy, 'clash.md'), 'utf8')).toBe('legacy clash\n');
+    });
+
+    it('removes the legacy folder once every memory has moved', async () => {
+      await writeFile(join(legacy, 'old.md'), 'old fact\n');
       await mkdir(current, { recursive: true });
       await writeFile(join(current, MEMORY_INDEX_FILE), '- [New](new.md)\n');
-      const resolved = await resolveMemoryStore(dotted, userRoot);
-      expect(resolved.directory).toBe(current);
-      expect(await readFile(join(current, MEMORY_INDEX_FILE), 'utf8')).toBe('- [New](new.md)\n');
-      expect(await readFile(join(legacy, MEMORY_INDEX_FILE), 'utf8')).toBe('- [Old](old.md)\n');
+
+      await resolveMemoryStore(dotted, userRoot);
+
+      expect(await readFile(join(current, MEMORY_INDEX_FILE), 'utf8')).toBe('- [New](new.md)\n- [Old](old.md)\n');
+      await expect(readdir(legacy)).rejects.toThrow();
     });
 
     it('gives the current slug to both of two callers that move it at once', async () => {
