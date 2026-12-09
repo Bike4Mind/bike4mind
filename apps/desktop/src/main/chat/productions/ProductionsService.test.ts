@@ -438,6 +438,22 @@ describe('ProductionsService', () => {
     expect(await service.media({ fileId: FILE })).toMatchObject({ ok: false, error: { kind: 'not-ready' } });
     expect(await service.media({ fileId: FILE })).toMatchObject({ ok: true });
   });
+
+  it('answers an oversized Library file with no URL, without downloading it, and caches that', async () => {
+    const { service, files, media } = setup();
+    files.getFile.mockResolvedValue({
+      ...(await files.getFile()),
+      mime_type: 'image/png',
+      file_size: 60 * 1024 * 1024,
+    });
+    files.getFile.mockClear();
+    const first = await service.asset({ fileId: FILE });
+    expect(first).toMatchObject({ ok: true, value: { id: FILE, mediaKind: 'image', url: null } });
+    expect(await service.asset({ fileId: FILE })).toEqual(first);
+    expect(files.getFile).toHaveBeenCalledTimes(1);
+    expect(files.openVideoDownload).not.toHaveBeenCalled();
+    expect(media.saveStream).not.toHaveBeenCalled();
+  });
 });
 
 describe('toDetail', () => {

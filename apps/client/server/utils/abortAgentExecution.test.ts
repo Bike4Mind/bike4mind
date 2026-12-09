@@ -78,7 +78,8 @@ describe('abortAgentExecution', () => {
     expect(result).toEqual({ alreadyTerminal: true, backgroundChildrenAborted: 2 });
     expect(repo.findBackgroundChildrenOf).toHaveBeenCalledWith('exec-1');
     expect(repo.setAbortFlag.mock.calls).toEqual([['bg-running'], ['bg-waiting']]);
-    expect(repo.markAborted.mock.calls).toEqual([['bg-waiting']]);
+    expect(repo.markAborted).not.toHaveBeenCalled();
+    expect(repo.markAbortedIfStatus.mock.calls).toEqual([['bg-waiting', ['awaiting_permission']]]);
     expect(mockEndActivity).not.toHaveBeenCalled();
   });
 
@@ -130,7 +131,8 @@ describe('abortAgentExecution', () => {
     expect(repo.setAbortFlag.mock.calls.map(([id]) => id).sort()).toEqual(
       ['bg-running', 'bg-waiting', 'dag-paused', 'dag-pending', 'dag-running', 'exec-1', 'sub-1'].sort()
     );
-    expect(repo.markAborted.mock.calls.map(([id]) => id).sort()).toEqual(['bg-waiting', 'exec-1'].sort());
+    expect(repo.markAborted.mock.calls.map(([id]) => id).sort()).toEqual(['exec-1']);
+    expect(repo.markAbortedIfStatus).toHaveBeenCalledWith('bg-waiting', ['awaiting_permission']);
     expect(repo.markAbortedIfStatus).toHaveBeenCalledWith('dag-pending', ['pending']);
     expect(repo.markAbortedIfStatus).toHaveBeenCalledWith('dag-paused', ['paused']);
     expect(repo.markAbortedIfStatus).not.toHaveBeenCalledWith('dag-running', expect.anything());

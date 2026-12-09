@@ -2746,3 +2746,97 @@ describe('provider key probes', () => {
     expect(stored?.lastErrorClass).toBeUndefined();
   });
 });
+
+describe('status domain checks', () => {
+  const createProduct = (statusDomains: Record<string, unknown>[]) =>
+    StatusProduct.create({
+      key: 'example-app',
+      publicSlug: 'example-app',
+      name: 'Example App',
+      order: 1,
+      lifecycle: 'published',
+      hosting: 'external',
+      monitoring: 'manual',
+      dependsOn: [],
+      sites: [],
+      statusDomains,
+      createdBy: 'admin-1',
+    });
+  const redirect = (headers: Record<string, string>) => async () => new Response(null, { status: 302, headers });
+  const VERIFIED = {
+    location: 'https://status.example.com/products/example-app',
+    'x-b4m-status-product': 'example-app',
+  };
+  const withFetch = (vendorFetch: typeof fetch) =>
+    environment({ probes: () => ({ ...probeEnvironment(), vendorFetch }) });
+  const storedDomain = async () => (await StatusProduct.findOne({ key: 'example-app' }).lean())?.statusDomains?.[0];
+
+  it('marks a domain that answers the contract verified', async () => {
+    await createProduct([{ host: 'status.example.org', addedAt: T0 }]);
+
+    await run({}, { environment: withFetch(redirect(VERIFIED)) });
+
+    expect((await storedDomain())?.lastCheck).toMatchObject({ verified: true, redirectsHere: true });
+    expect((await runState())?.probeWarnings ?? []).not.toContainEqual(expect.stringMatching(/^status_domain/));
+  });
+
+  it('warns with the reason when a listed domain stops redirecting', async () => {
+    await createProduct([{ host: 'status.example.org', addedAt: T0 }]);
+
+    await run({}, { environment: withFetch(async () => new Response('gone', { status: 404 })) });
+
+    expect((await storedDomain())?.lastCheck).toMatchObject({
+      verified: false,
+      reason: 'not_redirect',
+      redirectsHere: false,
+    });
+    expect((await runState())?.probeWarnings).toContain(
+      'status_domain_unverified:example-app:status.example.org:not_redirect'
+    );
+  });
+
+  it('warns while a removed domain still redirects here, even without the marker', async () => {
+    await createProduct([{ host: 'status.example.org', addedAt: T0, removedAt: T0 }]);
+
+    await run({}, { environment: withFetch(redirect({ location: VERIFIED.location })) });
+
+    expect((await storedDomain())?.lastCheck).toMatchObject({ reason: 'missing_marker', redirectsHere: true });
+    expect((await runState())?.probeWarnings).toContain(
+      'status_domain_removed_redirecting:example-app:status.example.org'
+    );
+  });
+
+  it('records an unreachable host without failing the tick', async () => {
+    await createProduct([{ host: 'status.example.org', addedAt: T0 }]);
+
+    const result = await run(
+      {},
+      {
+        environment: withFetch(async () => {
+          throw new Error('getaddrinfo ENOTFOUND');
+        }),
+      }
+    );
+
+    expect(result.ran).toBe(true);
+    expect((await storedDomain())?.lastCheck).toMatchObject({ reason: 'unreachable', redirectsHere: false });
+  });
+
+  it('skips the checks when no hosted status site is configured', async () => {
+    await createProduct([{ host: 'status.example.org', addedAt: T0 }]);
+    const vendorFetch = vi.fn(redirect(VERIFIED));
+
+    await run(
+      {},
+      {
+        environment: environment({
+          page: () => ({ ...PAGE, statusPageUrl: 'https://app.example.com/status' }),
+          probes: () => ({ ...probeEnvironment(), vendorFetch }),
+        }),
+      }
+    );
+
+    expect(vendorFetch).not.toHaveBeenCalled();
+    expect((await runState())?.probeWarnings).toContain('status_domains_skipped:no_status_site');
+  });
+});

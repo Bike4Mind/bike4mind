@@ -120,7 +120,8 @@ async function abortBackgroundChildren(parentId: string, logger: Logger): Promis
       });
     });
     if (child.status === 'awaiting_permission' || child.status === 'paused' || child.status === 'awaiting_subagent') {
-      await agentExecutionRepository.markAborted(child.id).catch(() => {});
+      // Conditional on the status read above so a child claimed since then is left to its executor.
+      await agentExecutionRepository.markAbortedIfStatus(child.id, [child.status]).catch(() => false);
     }
   }
   return backgroundChildren.length;

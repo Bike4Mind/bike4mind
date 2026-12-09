@@ -1070,6 +1070,37 @@ describe('WebSocket live activity settlement', () => {
     expect(agentExecutionRepository.markAborted).not.toHaveBeenCalled();
   });
 
+  it('aborts parked background children only while they still hold the status that was read', async () => {
+    mockFindById
+      .mockResolvedValueOnce({ ...baseExecution, status: 'running' })
+      .mockResolvedValueOnce({ ...baseExecution, status: 'running' });
+    vi.mocked(agentExecutionRepository.findBackgroundChildrenOf).mockResolvedValueOnce([
+      { id: 'bg-paused', status: 'paused' },
+      { id: 'bg-running', status: 'running' },
+    ] as never);
+    vi.mocked(verifyApiKey).mockRejectedValueOnce(new UnauthorizedError('JWT required'));
+    vi.mocked(verifyJwtToken).mockResolvedValueOnce({ id: 'user-1' } as never);
+    const handle = func as unknown as (event: unknown, context: unknown, logger: typeof noopLogger) => Promise<unknown>;
+    await handle(
+      {
+        body: JSON.stringify({
+          accessToken: 'token',
+          action: 'agent_execute',
+          command: 'abort',
+          executionId: 'exec-1',
+        }),
+        requestContext: { connectionId: 'conn-1', domainName: 'example.test', stage: 'test' },
+      } as never,
+      {} as never,
+      noopLogger as never
+    );
+    expect(agentExecutionRepository.setAbortFlag).toHaveBeenCalledWith('bg-paused');
+    expect(agentExecutionRepository.setAbortFlag).toHaveBeenCalledWith('bg-running');
+    expect(agentExecutionRepository.markAbortedIfStatus).toHaveBeenCalledWith('bg-paused', ['paused']);
+    expect(agentExecutionRepository.markAbortedIfStatus).not.toHaveBeenCalledWith('bg-running', expect.anything());
+    expect(agentExecutionRepository.markAborted).not.toHaveBeenCalledWith('bg-paused');
+  });
+
   it('routes a gate_response message to handleGateResponse', async () => {
     vi.mocked(verifyApiKey).mockRejectedValueOnce(new UnauthorizedError('JWT required'));
     vi.mocked(verifyJwtToken).mockResolvedValueOnce({ id: 'user-1' } as never);

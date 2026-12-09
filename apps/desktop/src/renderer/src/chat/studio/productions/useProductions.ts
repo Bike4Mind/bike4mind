@@ -154,7 +154,25 @@ export function useProduction(api: Pick<ProductionsApi, 'get' | 'rename' | 'reor
   /** Takes a production saved elsewhere (the brief and brand kit autosave on their own). */
   const applySaved = useCallback((next: ProductionDetail) => setDetail(next), []);
 
-  return { detail, error, saving, saveError, rename, reorder, applySaved, reload: () => setRun(v => v + 1) };
+  /** Re-reads the production after an edit saved elsewhere; a failed read keeps what is shown. */
+  const refresh = useCallback(async () => {
+    const result = await call(() => api.get({ id }));
+    if (!result.ok) return null;
+    setDetail(result.value);
+    return result.value;
+  }, [api, id]);
+
+  return {
+    detail,
+    error,
+    saving,
+    saveError,
+    rename,
+    reorder,
+    applySaved,
+    refresh,
+    reload: () => setRun(v => v + 1),
+  };
 }
 
 export type RenderMediaState =

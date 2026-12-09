@@ -9,6 +9,7 @@ import {
   INCIDENT_KINDS,
   MAX_PRODUCT_DEPENDENCIES,
   MAX_PRODUCT_SITES,
+  MAX_PRODUCT_STATUS_DOMAINS,
   OVERALL_IMPACTS,
   PRODUCT_HOSTING,
   PRODUCT_MONITORING,
@@ -225,6 +226,11 @@ const linkedClientId = z.string().regex(/^[A-Za-z0-9_.:-]{1,128}$/, 'Must be a c
 const contactEmail = z.email().max(320);
 const internalNotes = z.string().max(4_000);
 const productDescription = z.string().max(1_000);
+/** The live status domains; a stored host left out is marked removed, not dropped. */
+const statusDomains = z
+  .array(hostName)
+  .max(MAX_PRODUCT_STATUS_DOMAINS)
+  .refine(hosts => new Set(hosts).size === hosts.length, 'Each status domain must be listed once');
 
 /** Egress is not accepted here: only a full admin sets it, through the egress route. */
 export const ProductCreateSchema = z
@@ -239,6 +245,7 @@ export const ProductCreateSchema = z
     monitoring: z.enum(PRODUCT_MONITORING),
     dependsOn: dependsOn.default([]),
     sites: productSites.default([]),
+    statusDomains: statusDomains.default([]),
     ownerIds: ownerIds.default([]),
     linkedClientId: linkedClientId.optional(),
     contactEmail: contactEmail.optional(),
@@ -261,6 +268,7 @@ export const ProductPatchSchema = withAtLeastOne(
       monitoring: z.enum(PRODUCT_MONITORING).optional(),
       dependsOn: dependsOn.optional(),
       sites: productSites.optional(),
+      statusDomains: statusDomains.optional(),
       ownerIds: ownerIds.optional(),
       linkedClientId: clearable(linkedClientId).optional(),
       contactEmail: clearable(contactEmail).optional(),
