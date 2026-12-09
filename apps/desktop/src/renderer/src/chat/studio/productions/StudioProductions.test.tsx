@@ -287,6 +287,36 @@ describe('Direct on the production page', () => {
     expect(el('studio-production-direct-panel').getAttribute('data-session')).toBe('directed');
   });
 
+  it('reopens the running directed session from the editor when its panel is closed', async () => {
+    const api = fakeApi();
+    const onDirected = vi.fn();
+    (window as unknown as { b4m: Record<string, unknown> }).b4m.productionDirect = {
+      state: vi.fn(async () => ok({ ...directState, session: { sessionId: 'live', title: 'Direct: shoe' } })),
+      start: vi.fn(),
+    };
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () =>
+      root?.render(
+        <CssVarsProvider>
+          <StudioProductions
+            api={api as unknown as FullApi}
+            onDirected={onDirected}
+            directingProductionIds={new Set([ID])}
+          />
+        </CssVarsProvider>
+      )
+    );
+    await act(async () => el(`studio-productions-row-${ID}`).click());
+    await flush();
+    expect(find('studio-production-direct-panel')).toBeNull();
+    await act(async () => el('studio-production-direct-btn').click());
+    await flush();
+    expect(onDirected).toHaveBeenCalledWith('live', undefined);
+    expect(el('studio-production-direct-panel').getAttribute('data-session')).toBe('live');
+  });
+
   it('pauses the planning autosave while the director runs and reloads after it', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const api = fakeApi();

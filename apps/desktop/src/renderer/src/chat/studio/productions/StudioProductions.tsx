@@ -972,7 +972,7 @@ function ProductionEditor({
           {production.saving ? 'Saving...' : production.saveError ? 'Not saved' : 'Saved'}
         </Typography>
       )}
-      {detail && direct && <DirectButton launcher={launcher} disabled={production.saving || directing} />}
+      {detail && direct && <DirectButton launcher={launcher} disabled={production.saving || panelRunning} />}
     </Stack>
   );
 
