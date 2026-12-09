@@ -19,6 +19,7 @@ import ResizableSplitter from './ResizableSplitter';
 import { useIsMobile } from '@client/app/hooks/useIsMobile';
 import { useSearch, useNavigate } from '@tanstack/react-router';
 import { useSessions } from '@client/app/contexts/SessionsContext';
+import { isTemporarySession } from '@bike4mind/common';
 import { useSubscribeToSession, useSubscribeToSessionQuests } from '@client/app/hooks/data/sessions';
 import { useWebsocket } from '@client/app/contexts/WebsocketContext';
 import { recordSessionActivity } from '@client/app/utils/sessionActivityCleanup';
@@ -779,9 +780,13 @@ const SessionContainer: FC<SessionLayoutProps> = ({ readOnly = false, disableExp
   const inheritedExportActionsDisabled = useSessionExportActionsDisabled();
   const viewOnly = useSessionViewOnly(props.currentSessionId);
   const hostReadOnly = inheritedReadOnly || readOnly;
+  // The server refuses these for a temporary chat too; hiding them keeps the user from hitting that.
+  const temporary = isTemporarySession(useSessions().currentSession);
   return (
     <SessionReadOnlyProvider readOnly={hostReadOnly || viewOnly}>
-      <SessionExportActionsDisabledProvider disabled={inheritedExportActionsDisabled || disableExportActions}>
+      <SessionExportActionsDisabledProvider
+        disabled={inheritedExportActionsDisabled || disableExportActions || temporary}
+      >
         <SessionContainerBody {...props} showViewOnlyComposer={viewOnly && !hostReadOnly} />
       </SessionExportActionsDisabledProvider>
     </SessionReadOnlyProvider>

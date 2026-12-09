@@ -14,6 +14,7 @@ import { fixedIconSize } from './sessionBottomConstants';
 import { composerActionDarkFill } from './composerActionSx';
 import { getSendBlockedLabel, type SendBlockedReason } from './sendBlockedReason';
 import { useChatInput } from '@client/app/hooks/useChatInput';
+import TemporaryChatSwitch from './TemporaryChatSwitch';
 
 import AttachFileButton from '@client/app/components/Session/AttachFileButton';
 import AdvancedAISettings from '@client/app/components/Session/AdvancedAISettings';
@@ -196,6 +197,8 @@ export function SessionToolbar(props: SessionToolbarProps) {
                   agentModeDisabled={submitting}
                 />
               )}
+
+              <TemporaryChatSwitch />
 
               {/* In a collapsed row, while dictating or on a Voice v2 call, the voice status pill takes
                   this space (it stretches, see VoiceStatusPill), so the row keeps its width and nothing

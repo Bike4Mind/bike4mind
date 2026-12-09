@@ -20,7 +20,13 @@ import { menuItemListSx, menuSurfaceSx } from '@client/app/components/layouts/No
 import { useJobStatus } from '@client/app/hooks/useJobStatus';
 import { useStreamingState } from '@client/app/hooks/useStreamingState';
 import { useAdminSettingsCache } from '@client/app/hooks/useAdminSettingsCache';
-import { ISessionDocument, ISessionFavoriteItem, InviteType, type WorkspaceSurface } from '@bike4mind/common';
+import {
+  ISessionDocument,
+  ISessionFavoriteItem,
+  InviteType,
+  isTemporarySession,
+  type WorkspaceSurface,
+} from '@bike4mind/common';
 import { AUTO_TITLE_PENDING_WINDOW_MS, formatSessionTitle, getPendingTitleLabel } from '@client/app/utils/sessionTitle';
 import CloseIcon from '@mui/icons-material/Close';
 import DeleteOutline from '@mui/icons-material/DeleteOutline';
@@ -245,6 +251,8 @@ const SessionSidenavItem: FC<{
 
   const canShare = useMemo(() => userCanShareDoc(currentUser, session), [currentUser, session]);
   const canUpdate = useMemo(() => userCanUpdateDoc(currentUser, session), [currentUser, session]);
+  // A temporary chat cannot leave itself: the server refuses share, export, clone, move and project.
+  const isTemporary = isTemporarySession(session);
   const canDelete = useMemo(() => userCanDeleteDoc(currentUser, session), [currentUser, session]);
 
   const isProcessing =
@@ -529,8 +537,8 @@ const SessionSidenavItem: FC<{
           </MenuItem>
         </MenuSubmenu>
       )}
-      {exportMenuItems}
-      {isFeatureEnabled('EnableDataLakes') && (
+      {!isTemporary && exportMenuItems}
+      {!isTemporary && isFeatureEnabled('EnableDataLakes') && (
         <MenuItem
           onClick={handleSendToDataLake}
           className="sidenav-item-menuitem-send-datalake"
@@ -540,10 +548,12 @@ const SessionSidenavItem: FC<{
           <DataLakeIcon /> Send to {DATA_LAKE}
         </MenuItem>
       )}
-      <MenuItem id="add-project" onClick={handleAddProjectModalOpen} className="sidenav-item-menuitem-addproject">
-        <FolderPlusIcon /> {t('projects.add_to_project')}
-      </MenuItem>
-      {canShare && (
+      {!isTemporary && (
+        <MenuItem id="add-project" onClick={handleAddProjectModalOpen} className="sidenav-item-menuitem-addproject">
+          <FolderPlusIcon /> {t('projects.add_to_project')}
+        </MenuItem>
+      )}
+      {canShare && !isTemporary && (
         <MenuItem onClick={handleShareClick} className="sidenav-item-menuitem-share">
           <CompareArrowsIcon /> {t('share')}
         </MenuItem>
@@ -551,7 +561,7 @@ const SessionSidenavItem: FC<{
       <MenuItem onClick={handleCopyAsMarkdown} className="sidenav-item-menuitem-copy-markdown">
         <ContentCopyIcon /> Copy as Markdown
       </MenuItem>
-      {workspaceMenuItems}
+      {!isTemporary && workspaceMenuItems}
       {canUpdate && (
         <MenuSubmenu
           panelSx={menuPanelSx}

@@ -794,11 +794,10 @@ export function useSendMessage({
     // session this send creates, not a stale currentSession; useSessionCacheMigration carries
     // them to the real id. Used by the optimistic pre-navigation below.
     const newSessionTmpId = location.pathname === '/new' && !dataLakeCreated ? createOptimisticSessionId() : null;
-    // Read once here: only the send that creates the session carries it, and the switch resets so
-    // the next /new starts as an ordinary notebook.
+    // Read once here: only the send that creates the session carries it. The switch resets once the
+    // send goes ahead, so the next /new starts as an ordinary notebook.
     const retentionMode: SessionRetentionMode | undefined =
       newSessionTmpId && useTemporaryChat.getState().enabled ? 'temporary' : undefined;
-    if (newSessionTmpId) useTemporaryChat.getState().reset();
     // Tool-resolution ladder (model-capability gate -> Smart recommendations -> Fast ->
     // briefcase per-message override) extracted to useLLMSettingsAssembly.
     // A briefcase override requiring tools the model can't run REFUSES the send rather
@@ -817,6 +816,7 @@ export function useSendMessage({
       options?.onRefused?.();
       return;
     }
+    if (newSessionTmpId) useTemporaryChat.getState().reset();
     // Tool-directed or context-carrying send: see LLMCommandArgs.skipRapidReply. The ack
     // model sees neither the tools nor the hidden system context, so with either present an
     // instant ack could contradict what the real reply is told to do.
@@ -1230,6 +1230,7 @@ export function useSendMessage({
           setCurrentSession(null);
           setCurrentSessionId(null);
           navigate({ to: '/new', search: projectId ? { projectId } : {}, replace: true });
+          if (retentionMode) useTemporaryChat.getState().restore();
         }
         setWorkBenchAgents([]);
         setSubmitting(false);

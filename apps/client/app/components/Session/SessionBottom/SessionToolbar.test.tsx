@@ -31,6 +31,7 @@ vi.mock('@client/app/contexts/WebsocketContext', () => ({
 // Stub every child SessionToolbar imports so only its own gate markup renders and
 // no child pulls in its own context/`@/`-alias chain.
 vi.mock('@client/app/components/Session/AttachFileButton', () => ({ default: () => null }));
+vi.mock('./TemporaryChatSwitch', () => ({ default: () => null }));
 vi.mock('@client/app/components/Session/AISettings/FilesSection', () => ({ default: () => null }));
 vi.mock('@client/app/components/Session/AdvancedAISettings', () => {
   // Reports the row as collapsed when the test says so, like the real overflow check would.
