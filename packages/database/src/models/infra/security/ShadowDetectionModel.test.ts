@@ -1,7 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { Types } from 'mongoose';
+import { ApiKeyStatus } from '@bike4mind/common';
 import { setupMongoTest } from '../../../__test__/utils';
 import { User } from '../../auth/UserModel';
+import { UserApiKey } from '../../auth/UserApiKeyModel';
 import {
   ShadowDetectionModel,
   shadowDetectionRepository,
@@ -539,9 +541,10 @@ describe('shadowDetectionRepository', () => {
 
     beforeEach(async () => {
       await User.collection.deleteMany({});
+      await UserApiKey.collection.deleteMany({});
     });
 
-    it('reports each named account status, signup method and balance', async () => {
+    it('reports each named account status, signup method, balance and active API keys', async () => {
       const active = await insertUser({ currentCredits: 120, acquisition: { signupMethod: 'google' } });
       const suspended = await insertUser({
         isBanned: true,
@@ -550,6 +553,15 @@ describe('shadowDetectionRepository', () => {
       });
       const deleted = await insertUser({ deletedAt: new Date() });
       const missing = new Types.ObjectId().toString();
+      const past = new Date(Date.now() - 60_000);
+      await UserApiKey.collection.insertMany([
+        { userId: active, status: ApiKeyStatus.ACTIVE, expiresAt: null, deletedAt: null },
+        { userId: active, status: ApiKeyStatus.REVOKED, expiresAt: null, deletedAt: null },
+        { userId: active, status: ApiKeyStatus.ACTIVE, expiresAt: past, deletedAt: null },
+        { userId: active, status: ApiKeyStatus.ACTIVE, expiresAt: null, deletedAt: past },
+        { userId: deleted, status: ApiKeyStatus.ACTIVE, expiresAt: null, deletedAt: null },
+        { userId: missing, status: ApiKeyStatus.ACTIVE, expiresAt: null, deletedAt: null },
+      ]);
       const id = await shadowDetectionRepository.record(
         detection({ detector: 'youngAccountSpend', network: null, userIds: [active, suspended, deleted, missing] })
       );
@@ -559,10 +571,10 @@ describe('shadowDetectionRepository', () => {
       ]);
 
       expect(accounts).toEqual([
-        { userId: active, status: 'active', signupMethod: 'google', currentCredits: 120 },
-        { userId: suspended, status: 'suspended', signupMethod: 'github', currentCredits: 0 },
-        { userId: deleted, status: 'deleted', signupMethod: 'email', currentCredits: null },
-        { userId: missing, status: 'missing', signupMethod: null, currentCredits: null },
+        { userId: active, status: 'active', signupMethod: 'google', currentCredits: 120, activeApiKeys: 1 },
+        { userId: suspended, status: 'suspended', signupMethod: 'github', currentCredits: 0, activeApiKeys: 0 },
+        { userId: deleted, status: 'deleted', signupMethod: 'email', currentCredits: null, activeApiKeys: 1 },
+        { userId: missing, status: 'missing', signupMethod: null, currentCredits: null, activeApiKeys: 1 },
       ]);
     });
 

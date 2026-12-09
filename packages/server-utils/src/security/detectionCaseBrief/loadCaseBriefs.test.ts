@@ -37,6 +37,7 @@ const status = (userId: string, currentCredits: number | null = 0): ShadowDetect
   status: 'active',
   signupMethod: 'otc',
   currentCredits,
+  activeApiKeys: 0,
 });
 
 const row = (userId: string, email: string, minutesAfter: number, overrides: Partial<CaseBriefAccountRow> = {}) => ({
@@ -180,7 +181,7 @@ describe('loadCaseBriefs', () => {
       {
         items: [item('d1', ['gone'])],
         burstPeers: [],
-        accounts: [{ userId: 'gone', status: 'missing', signupMethod: null, currentCredits: null }],
+        accounts: [{ userId: 'gone', status: 'missing', signupMethod: null, currentCredits: null, activeApiKeys: 0 }],
         onDeviceSpreadError: vi.fn(),
       },
       fake

@@ -243,13 +243,14 @@ export type ShadowDetectionAccountStatus = (typeof SHADOW_DETECTION_ACCOUNT_STAT
 
 /**
  * An account a listed detection names, as it is now, so a reviewer sees a suspended or drained account
- * without opening its profile. `missing` is an id with no user record.
+ * and its live API keys without opening its profile. `missing` is an id with no user record.
  */
 export const shadowDetectionAccountSchema = z.object({
   userId: z.string(),
   status: z.enum(SHADOW_DETECTION_ACCOUNT_STATUSES),
   signupMethod: z.string().nullable(),
   currentCredits: z.number().nullable(),
+  activeApiKeys: z.number().int().min(0),
 });
 export type ShadowDetectionAccount = z.infer<typeof shadowDetectionAccountSchema>;
 

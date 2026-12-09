@@ -57,7 +57,7 @@ vi.mock('@tanstack/react-router', () => ({
   ),
 }));
 
-import ShadowDetectionsTab, { formatPaymentAmount, relatedUnreviewed } from './ShadowDetectionsTab';
+import ShadowDetectionsTab, { formatAccountFacts, formatPaymentAmount, relatedUnreviewed } from './ShadowDetectionsTab';
 vi.mock('./CampaignWatches/CampaignWatchesPanel', () => ({ CampaignWatchesPanel: () => null }));
 vi.mock('./CampaignWatches/WatchAccountsButton', async importOriginal => {
   const actual = await importOriginal<typeof import('./CampaignWatches/WatchAccountsButton')>();
@@ -1016,8 +1016,8 @@ describe('ShadowDetectionsTab', () => {
       list({
         data: [burst, spend, other],
         accounts: [
-          { userId: ACTOR, status: 'suspended', signupMethod: 'google', currentCredits: 0 },
-          { userId: PEER, status: 'active', signupMethod: 'email', currentCredits: 1500 },
+          { userId: ACTOR, status: 'suspended', signupMethod: 'google', currentCredits: 0, activeApiKeys: 1 },
+          { userId: PEER, status: 'active', signupMethod: 'email', currentCredits: 1500, activeApiKeys: 0 },
         ],
         burstPeers: [{ detectionId: DETECTION_ID, userIds: [PEER], truncated: false }],
       });
@@ -1031,11 +1031,11 @@ describe('ShadowDetectionsTab', () => {
       return screen.findByTestId('shadow-detection-verdict-dialog');
     };
 
-    it("shows each account's status, signup method and balance in the row and the dialog", async () => {
+    it("shows each account's status, signup method, balance and API keys in the row and the dialog", async () => {
       renderTab();
       const account = `shadow-detection-account-${DETECTION_ID}-${ACTOR}`;
       expect(screen.getByTestId(`${account}-status`).textContent).toBe('Suspended');
-      expect(screen.getByTestId(`${account}-facts`).textContent).toBe('google / 0 credits');
+      expect(screen.getByTestId(`${account}-facts`).textContent).toBe('google / balance 0 credits / 1 API key');
 
       const dialog = await openDialog();
       expect(within(dialog).getByTestId(`shadow-detection-dialog-account-${ACTOR}-status`).textContent).toBe(
@@ -1054,8 +1054,20 @@ describe('ShadowDetectionsTab', () => {
       const dialog = await openDialog();
       const dialogPeers = within(dialog).getByTestId('shadow-detection-dialog-burst-peers');
       expect(within(dialogPeers).getByTestId(`shadow-detection-dialog-account-${PEER}-facts`).textContent).toBe(
-        'email / 1,500 credits'
+        'email / balance 1,500 credits'
       );
+    });
+
+    it('counts API keys in the plural and leaves out an unknown balance', () => {
+      expect(
+        formatAccountFacts({
+          userId: ACTOR,
+          status: 'deleted',
+          signupMethod: 'email',
+          currentCredits: null,
+          activeApiKeys: 2,
+        })
+      ).toBe('email / 2 API keys');
     });
 
     it("badges an account's open detections and grades them together by default", async () => {

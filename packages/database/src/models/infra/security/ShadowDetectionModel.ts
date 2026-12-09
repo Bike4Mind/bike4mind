@@ -36,6 +36,7 @@ import {
   SHADOW_DETECTION_VERDICT_SOURCES,
 } from '@bike4mind/common';
 import { User } from '../../auth/UserModel';
+import { userApiKeyRepository } from '../../auth/UserApiKeyModel';
 
 /**
  * What an abuse detector would have done, recorded without acting (contract and rationale in
@@ -1003,8 +1004,8 @@ class ShadowDetectionRepository {
   /**
    * The context the Detections page shows beside listed detections: for every signupNetworkBurst
    * detection with an IP, the other accounts that signed up from that IP in its window (one user read
-   * per distinct IP, served by user_signupMeta_ip); and the current status, signup method and balance
-   * of every account the detections and those peers name.
+   * per distinct IP, served by user_signupMeta_ip); and the current status, signup method, balance and
+   * active API key count of every account the detections and those peers name.
    */
   async listContext(items: ShadowDetectionItem[]): Promise<{
     accounts: ShadowDetectionAccount[];
@@ -1014,22 +1015,26 @@ class ShadowDetectionRepository {
     const burstPeers = await this.findBurstPeers(items);
     const ids = [...new Set([...items.flatMap(item => item.userIds), ...burstPeers.flatMap(peers => peers.userIds)])];
     const validIds = ids.filter(id => Types.ObjectId.isValid(id));
-    const docs =
+    const [docs, apiKeys] = await Promise.all([
       validIds.length === 0
         ? []
-        : await User.find({ _id: { $in: validIds } })
+        : User.find({ _id: { $in: validIds } })
             .select('isBanned deletedAt currentCredits acquisition.signupMethod authProviders.strategy')
-            .lean<AccountContextDoc[]>();
+            .lean<AccountContextDoc[]>(),
+      userApiKeyRepository.countActiveByUserIds(validIds),
+    ]);
     const byId = new Map(docs.map(doc => [doc._id.toString(), doc]));
     const accounts = ids.map((userId): ShadowDetectionAccount => {
       const doc = byId.get(userId);
-      if (!doc) return { userId, status: 'missing', signupMethod: null, currentCredits: null };
+      const activeApiKeys = apiKeys[userId] ?? 0;
+      if (!doc) return { userId, status: 'missing', signupMethod: null, currentCredits: null, activeApiKeys };
       return {
         userId,
         status: accountStatus(doc),
         // acquisition is consent-gated; the first auth provider is the durable fallback (findSignupLinkFacts).
         signupMethod: doc.acquisition?.signupMethod ?? doc.authProviders?.[0]?.strategy ?? 'email',
         currentCredits: doc.currentCredits ?? null,
+        activeApiKeys,
       };
     });
     return { accounts, burstPeers, reviewers: await this.findReviewers(items) };

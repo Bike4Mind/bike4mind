@@ -254,7 +254,13 @@ export const groupByAccount = (
 };
 
 export const formatAccountFacts = (account: ShadowDetectionAccount): string =>
-  [account.signupMethod, account.currentCredits === null ? null : `${account.currentCredits.toLocaleString()} credits`]
+  [
+    account.signupMethod,
+    account.currentCredits === null ? null : `balance ${account.currentCredits.toLocaleString()} credits`,
+    account.activeApiKeys > 0
+      ? `${account.activeApiKeys.toLocaleString()} API ${account.activeApiKeys === 1 ? 'key' : 'keys'}`
+      : null,
+  ]
     .filter((part): part is string => !!part)
     .join(' / ');
 
