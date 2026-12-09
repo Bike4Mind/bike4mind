@@ -85,7 +85,18 @@ const handler = baseApi()
 
     // Renewal charges carry none of the subscription's metadata, so the signup network rides on
     // the Customer, where Radar reads it as `::customer:signup_is_datacenter::` (riskMetadata.ts).
-    if (!req.user.stripeCustomerId) {
+    // Recreate the customer if there is none yet or Stripe no longer has it (missing or deleted).
+    let existing: Stripe.Customer | Stripe.DeletedCustomer | null = null;
+    if (req.user.stripeCustomerId) {
+      try {
+        existing = await stripe.customers.retrieve(req.user.stripeCustomerId);
+      } catch (error) {
+        if (!(error instanceof Stripe.errors.StripeError && error.code === 'resource_missing')) {
+          throw error;
+        }
+      }
+    }
+    if (!existing || existing.deleted) {
       const customer = await createCustomer({
         email: req.user.email!,
         name: req.user.name!,
@@ -95,30 +106,10 @@ const handler = baseApi()
       req.user.stripeCustomerId = customer.id;
       await userRepository.update({ id: req.user.id, stripeCustomerId: customer.id });
     } else {
-      // Recreate the customer if Stripe no longer has it (missing or deleted).
-      let existing: Stripe.Customer | Stripe.DeletedCustomer | null = null;
-      try {
-        existing = await stripe.customers.retrieve(req.user.stripeCustomerId);
-      } catch (error) {
-        if (!(error instanceof Stripe.errors.StripeError && error.code === 'resource_missing')) {
-          throw error;
-        }
-      }
-      if (!existing || existing.deleted) {
-        const customer = await createCustomer({
-          email: req.user.email!,
-          name: req.user.name!,
-          type: CustomerType.User,
-          metadata: signupNetworkMetadata(req.user),
-        });
-        req.user.stripeCustomerId = customer.id;
-        await userRepository.update({ id: req.user.id, stripeCustomerId: customer.id });
-      } else {
-        await backfillCustomerSignupMetadata(
-          { customerId: req.user.stripeCustomerId, user: req.user, existingMetadata: existing.metadata },
-          req.logger
-        );
-      }
+      await backfillCustomerSignupMetadata(
+        { customerId: existing.id, user: req.user, existingMetadata: existing.metadata },
+        req.logger
+      );
     }
 
     const price = await retrievePrice(priceId);

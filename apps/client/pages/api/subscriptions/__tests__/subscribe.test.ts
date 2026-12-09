@@ -367,6 +367,17 @@ describe('POST /api/subscriptions/subscribe - Stripe customer writes', () => {
     expect(res.statusCode).toBe(200);
   });
 
+  it('rethrows a Stripe retrieve error other than resource_missing', async () => {
+    mockCustomersRetrieve.mockRejectedValue(new Error('stripe unavailable'));
+    const { req, res } = makeReq('price_open');
+
+    await expect((handler as HandlerFn)(req, res)).rejects.toThrow('stripe unavailable');
+
+    expect(mockCreateCustomer).not.toHaveBeenCalled();
+    expect(mockUserUpdate).not.toHaveBeenCalled();
+    expect(mockSessionsCreate).not.toHaveBeenCalled();
+  });
+
   it('recreates the customer when Stripe returns the stored one as deleted', async () => {
     mockCustomersRetrieve.mockResolvedValue({ id: 'cus_existing', deleted: true });
     const { req, res } = makeReq('price_open');
