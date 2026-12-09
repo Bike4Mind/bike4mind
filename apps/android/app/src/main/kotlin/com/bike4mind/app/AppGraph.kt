@@ -1,17 +1,5 @@
 package com.bike4mind.app
 
-import com.bike4mind.app.voice.AndroidSpeechListener
-import com.bike4mind.app.voice.AudioFocusSession
-import com.bike4mind.app.voice.DeviceSpeechSpeaker
-import com.bike4mind.app.voice.MediaClipPlayer
-import com.bike4mind.app.voice.PreferencesVoiceSelectionStore
-import com.bike4mind.kit.voice.ServerSpeechSpeaker
-import com.bike4mind.kit.voice.VoiceAccount
-import com.bike4mind.kit.voice.VoiceCatalog
-import com.bike4mind.kit.voice.VoiceConversation
-import com.bike4mind.kit.voice.VoicePhrases
-import com.bike4mind.kit.voice.VoicePicker
-import com.bike4mind.kit.voice.VoiceWire
 import android.content.Context
 import android.graphics.Bitmap
 import android.os.Build
@@ -28,6 +16,11 @@ import com.bike4mind.app.push.AgentRunNotifications
 import com.bike4mind.app.push.FcmClient
 import com.bike4mind.app.push.SharedPreferencesPushTokenMemory
 import com.bike4mind.app.storage.KeystoreTokenStore
+import com.bike4mind.app.storage.PreferencesVoiceSelectionStore
+import com.bike4mind.app.voice.AndroidSpeechListener
+import com.bike4mind.app.voice.AudioFocusSession
+import com.bike4mind.app.voice.DeviceSpeechSpeaker
+import com.bike4mind.app.voice.MediaClipPlayer
 import com.bike4mind.app.widgets.GlanceWidgetUpdater
 import com.bike4mind.app.widgets.HomeWidgets
 import com.bike4mind.client.apis.AIApi
@@ -104,6 +97,13 @@ import com.bike4mind.kit.studio.SceneDraft
 import com.bike4mind.kit.studio.StudioCreateController
 import com.bike4mind.kit.studio.StudioModelCatalog
 import com.bike4mind.kit.studio.StudioWire
+import com.bike4mind.kit.voice.ServerSpeechSpeaker
+import com.bike4mind.kit.voice.VoiceAccount
+import com.bike4mind.kit.voice.VoiceCatalog
+import com.bike4mind.kit.voice.VoiceConversation
+import com.bike4mind.kit.voice.VoicePhrases
+import com.bike4mind.kit.voice.VoicePicker
+import com.bike4mind.kit.voice.VoiceWire
 import com.bike4mind.kit.widgets.PendingDecisionsWire
 import com.bike4mind.kit.widgets.WidgetSnapshotRecorder
 import io.ktor.client.HttpClient

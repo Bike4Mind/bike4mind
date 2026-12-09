@@ -1,10 +1,5 @@
 package com.bike4mind.app.ui
 
-import com.bike4mind.kit.voice.VoiceCatalog
-import androidx.compose.runtime.saveable.rememberSaveable
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -40,6 +35,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,6 +62,10 @@ import com.bike4mind.kit.account.AccountDeletionController
 import com.bike4mind.kit.credits.CreditsController
 import com.bike4mind.kit.credits.CreditsState
 import com.bike4mind.kit.push.NotificationCategory
+import com.bike4mind.kit.voice.VoiceCatalog
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 
 class SettingsViewModel(graph: AppGraph) : ViewModel() {
