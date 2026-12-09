@@ -1689,6 +1689,45 @@ describe('the status page admin API', () => {
       expect(retired.body.product.retiredAt).toBeDefined();
     });
 
+    it('drops a removed status domain on a later domain edit once a check after removal shows no redirect', async () => {
+      await call(productsRoute, 'POST', DELEGATE, {
+        body: productBody({ statusDomains: ['gone.acme.example', 'still.acme.example'] }),
+      });
+      const edit = (version: number, statusDomains: string[]) =>
+        call(productRoute, 'PATCH', DELEGATE, {
+          query: keyQuery,
+          body: { version, reason: 'Status domains changed', statusDomains },
+        });
+      expect((await edit(1, [])).status).toBe(200);
+
+      const stored = await StatusProduct.findOne({ key: 'acme-docs' }).lean();
+      const removedAt = stored?.statusDomains?.[0]?.removedAt as Date;
+      const checkedAfterRemoval = (host: string, redirectsHere: boolean) =>
+        StatusProduct.updateOne(
+          { key: 'acme-docs' },
+          {
+            $set: {
+              'statusDomains.$[domain].lastCheck': {
+                at: new Date(removedAt.getTime() + 1000),
+                verified: false,
+                reason: 'unreachable',
+                redirectsHere,
+              },
+            },
+          },
+          { arrayFilters: [{ 'domain.host': host }] }
+        );
+      await checkedAfterRemoval('gone.acme.example', false);
+      await checkedAfterRemoval('still.acme.example', true);
+
+      const edited = await edit(2, ['new.acme.example']);
+      expect(edited.status).toBe(200);
+      expect(edited.body.product.statusDomains.map((domain: { host: string }) => domain.host)).toEqual([
+        'new.acme.example',
+        'still.acme.example',
+      ]);
+    });
+
     const publishedExternal = async () => {
       await call(productsRoute, 'POST', DELEGATE, { body: productBody() });
       await call(productEgressRoute, 'POST', FULL_ADMIN, { query: keyQuery, body: egressBody(1) });
