@@ -158,7 +158,8 @@ describe('status external watch infra', () => {
   it('keeps the handler free of the database, secrets and the internal app address', () => {
     const handler = read('apps/workers/src/cron/statusExternalWatch.ts');
     const core = read('packages/server-utils/src/status/externalWatch.ts');
-    for (const source of [handler, core]) {
+    const shared = read('packages/server-utils/src/status/s3Client.ts');
+    for (const source of [handler, core, shared]) {
       expect(source).not.toMatch(/@bike4mind\/database|connectDB|mongoose|from 'sst'|APP_INTERNAL_URL/);
     }
   });
