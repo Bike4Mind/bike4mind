@@ -50,6 +50,8 @@ export const MCP_ROUTE_SCOPES = [
   ApiKeyScope.ME_READ,
   ApiKeyScope.READ_NOTEBOOKS,
   ApiKeyScope.READ_FILES,
+  ApiKeyScope.DATALAKE_READ,
+  ApiKeyScope.DATALAKE_QUERY,
   ApiKeyScope.ARTIFACTS_PUBLISH,
   ApiKeyScope.FUNCTIONS_INVOKE,
   ApiKeyScope.FUNCTIONS_AUTHOR,
@@ -82,6 +84,9 @@ const isHandshake = (req: Pick<Request, 'body'>) => {
   return typeof method === 'string' && HANDSHAKE_METHODS.has(method);
 };
 const isToolCall = (req: Pick<Request, 'body'>) => message(req).method === 'tools/call';
+// Methods that dispatch routes in-process, so each holds an in-flight slot while it runs.
+const DISPATCHING_METHODS = new Set(['tools/call', 'resources/list', 'resources/read']);
+const isDispatching = (req: Pick<Request, 'body'>) => DISPATCHING_METHODS.has(message(req).method as string);
 
 /** A JSON-RPC tool result carrying `text` as an error, as McpServer answers its own tool failures. */
 const toolErrorBody = (req: Pick<Request, 'body'>, text: string) => ({
@@ -130,7 +135,8 @@ function requestToolsets(req: Request, res: Response): ToolContext['toolsets'] |
 
 /**
  * Answers one MCP message with a fresh server holding the tools `scopes` and `toolsets` allow, then closes it and
- * runs `release` (an in-flight slot) whatever happens.
+ * runs `release` (an in-flight slot) whatever happens. A keyless server gets no resources or prompts: listing
+ * notebooks would run an authenticated route with no credential.
  */
 async function serve(
   req: Request,
@@ -141,8 +147,9 @@ async function serve(
     credentialExpiresAt,
     toolsets,
     release,
+    keyless = false,
   }: Pick<ToolContext, 'scopes' | 'toolsets' | 'credentialExpiresAt'> &
-    Partial<Pick<ToolContext, 'exposureCeiling'>> & { release?: () => Promise<void> }
+    Partial<Pick<ToolContext, 'exposureCeiling'>> & { release?: () => Promise<void>; keyless?: boolean }
 ) {
   let server: McpServer | undefined;
   try {
@@ -167,10 +174,9 @@ async function serve(
       baseUrl: baseUrl(req),
     } satisfies ToolContext;
     registerBike4MindTools(server, ctx);
-    // Keyless callers ('all' scopes) cannot publish, so they get neither the publish prompt nor its rules.
-    if (scopes !== 'all') {
-      registerBike4MindPrompts(server, ctx);
+    if (!keyless) {
       registerBike4MindResources(server, ctx);
+      registerBike4MindPrompts(server, ctx);
     }
     const transport = new WebStandardStreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
@@ -205,7 +211,7 @@ const keylessHandler = baseApi({ auth: false, allowedMethods: ['POST'], maxBodyS
     if (isToolCall(req) && !(typeof name === 'string' && KEYLESS_TOOL_NAMES.has(name))) {
       return res.json(toolErrorBody(req, CREDENTIAL_MESSAGES.keylessToolCall(baseUrl(req))));
     }
-    return serve(req, res, { scopes: 'all', toolsets });
+    return serve(req, res, { scopes: 'all', toolsets, keyless: true });
   });
 
 // The route's own res.json, kept for refusals that must not pass back through the rewording override below.
@@ -243,14 +249,15 @@ const handler = baseApi({
     if (!toolsets) return;
 
     let release: (() => Promise<void>) | undefined;
-    if (isToolCall(req)) {
+    if (isDispatching(req)) {
       release = (await acquireToolCallSlot(req.apiKeyInfo!.keyId)) ?? undefined;
+      const busy = `This key already has ${MCP_MAX_IN_FLIGHT} calls running. Retry when one finishes.`;
       // No tool name on this row: the instant refusal would skew the tool's latency.
-      if (!release) {
-        return res.json(
-          toolErrorBody(req, `This key already has ${MCP_MAX_IN_FLIGHT} tool calls running. Retry when one finishes.`)
-        );
-      }
+      if (!release && isToolCall(req)) return res.json(toolErrorBody(req, busy));
+      if (!release)
+        return res.json({ jsonrpc: '2.0', id: message(req).id ?? null, error: { code: -32000, message: busy } });
+    }
+    if (isToolCall(req)) {
       const name = message(req).params?.name;
       req.mcpTool = typeof name === 'string' && TOOL_NAMES.has(name) ? name : 'unknown';
     }

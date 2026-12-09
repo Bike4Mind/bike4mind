@@ -131,7 +131,7 @@ function deviceApproval(
     return {
       detail: `${action(input)} on the iOS Simulator ${describeDevice(device)}`,
       key: `${DEVICE_KEY_PREFIX}${device.udid}`,
-      ...((await reaches?.(input, context)) ? { askInAuto: true as const } : {}),
+      ...((await reaches?.(input, context)) ? { askInAuto: true as const, effects: ['guarded' as const] } : {}),
       ...(observes ? { repeatSafe: true as const } : {}),
       alwaysCovers: `every simulator action on ${describeDevice(device)}`,
     };
