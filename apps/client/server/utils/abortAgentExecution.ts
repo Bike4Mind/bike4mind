@@ -12,7 +12,7 @@ import { endAgentRunLiveActivity } from '@bike4mind/server-utils/utils/liveActiv
 import type { Logger } from '@bike4mind/observability';
 
 export type AbortAgentExecutionResult = {
-  /** The run had already finished; nothing was written to it (only to background children still active). */
+  /** The run had already finished; nothing was written to it (only to children still active). */
   alreadyTerminal: boolean;
   backgroundChildrenAborted: number;
 };
@@ -22,9 +22,10 @@ export async function abortAgentExecution(
   logger: Logger
 ): Promise<AbortAgentExecutionResult> {
   // A finished run has no executor to stop, so it is never written to (no `abortedAt` on a
-  // completed run). Background children outlive their parent, so any still active are
-  // stopped; with none left, a repeat abort writes nothing.
+  // completed run). Its children can outlive it (e.g. the abandoned-run sweep fails a stale
+  // `awaiting_dag_children` parent mid-DAG), so any still active are stopped.
   if (!ACTIVE_AGENT_EXECUTION_STATUSES.includes(execution.status)) {
+    await abortWaitingAndDagChildren(execution, logger);
     const backgroundChildrenAborted = await abortBackgroundChildren(execution.id, logger);
     return { alreadyTerminal: true, backgroundChildrenAborted };
   }
@@ -48,40 +49,7 @@ export async function abortAgentExecution(
     await endAgentRunLiveActivity(execution, { status: 'stopped' }, logger);
   }
 
-  // Cascade abort to the synchronous child the parent is waiting on, if any.
-  // The dispatched child executor polls its own abort flag at each iteration boundary.
-  if (execution.waitingOnChild?.childExecutionId) {
-    await agentExecutionRepository.setAbortFlag(execution.waitingOnChild.childExecutionId).catch(err => {
-      logger.warn('[Abort] Failed to set abort on waiting subagent child', {
-        childExecutionId: execution.waitingOnChild!.childExecutionId,
-        error: err instanceof Error ? err.message : String(err),
-      });
-    });
-  }
-
-  // Cascade abort to all DAG children of this parent. Running
-  // children's executors poll the abort flag; pending children that haven't
-  // dispatched yet stay safely in `pending` (their dispatched executor will
-  // see `abortedAt` set and exit before claiming).
-  if (execution.dagSpec) {
-    const dagChildren = await agentExecutionRepository
-      .findDagChildrenLean(executionId)
-      .catch(() => [] as Array<{ _id: unknown; status: string }>);
-    for (const child of dagChildren) {
-      const childId = String(child._id);
-      await agentExecutionRepository.setAbortFlag(childId).catch(err => {
-        logger.warn('[Abort] Failed to set abort on DAG child', {
-          childExecutionId: childId,
-          error: err instanceof Error ? err.message : String(err),
-        });
-      });
-      // Same logic as subagent / background - terminal-mark statuses that no
-      // executor is actively running so they're recorded as aborted, not stuck.
-      if (child.status === 'pending' || child.status === 'awaiting_permission' || child.status === 'paused') {
-        await agentExecutionRepository.markAborted(childId).catch(() => {});
-      }
-    }
-  }
+  await abortWaitingAndDagChildren(execution, logger);
 
   const backgroundChildrenAborted = await abortBackgroundChildren(executionId, logger);
 
@@ -95,11 +63,47 @@ export async function abortAgentExecution(
 }
 
 /**
+ * Flag the synchronous child the parent is waiting on, and every still-active DAG child.
+ * `setAbortFlag` skips children that already finished.
+ */
+async function abortWaitingAndDagChildren(execution: IAgentExecution, logger: Logger): Promise<void> {
+  // The dispatched child executor polls its own abort flag at each iteration boundary.
+  if (execution.waitingOnChild?.childExecutionId) {
+    await agentExecutionRepository.setAbortFlag(execution.waitingOnChild.childExecutionId).catch(err => {
+      logger.warn('[Abort] Failed to set abort on waiting subagent child', {
+        childExecutionId: execution.waitingOnChild!.childExecutionId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    });
+  }
+
+  if (!execution.dagSpec) return;
+  const dagChildren = await agentExecutionRepository
+    .findDagChildrenLean(execution.id)
+    .catch(() => [] as Array<{ _id: unknown; status: string }>);
+  for (const child of dagChildren) {
+    if (!ACTIVE_AGENT_EXECUTION_STATUSES.includes(child.status as IAgentExecution['status'])) continue;
+    const childId = String(child._id);
+    await agentExecutionRepository.setAbortFlag(childId).catch(err => {
+      logger.warn('[Abort] Failed to set abort on DAG child', {
+        childExecutionId: childId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    });
+    // Running children's executors poll the flag. A `pending` DAG child is marked aborted
+    // here rather than left to its executor, unlike a `pending` parent or background child.
+    if (child.status === 'pending' || child.status === 'awaiting_permission' || child.status === 'paused') {
+      await agentExecutionRepository.markAborted(childId).catch(() => {});
+    }
+  }
+}
+
+/**
  * Stop every still-active background child of a parent (the query filters to active
  * statuses). Without it, background children keep burning credits unattended after
- * the parent is stopped. Both `running` executors (poll the flag) and
- * `awaiting_permission/paused/awaiting_subagent` (mark aborted directly) are
- * covered by mirroring the parent's status check.
+ * the parent is stopped. `running`/`continuing`/`pending` executors poll the flag;
+ * `awaiting_permission`/`paused`/`awaiting_subagent` are marked aborted directly. This
+ * list differs from the parent's (no `awaiting_dag_children`) and the DAG child's.
  */
 async function abortBackgroundChildren(parentId: string, logger: Logger): Promise<number> {
   const backgroundChildren = await agentExecutionRepository.findBackgroundChildrenOf(parentId).catch(() => []);

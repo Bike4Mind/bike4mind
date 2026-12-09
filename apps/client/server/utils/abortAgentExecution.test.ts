@@ -29,20 +29,36 @@ beforeEach(() => {
 });
 
 describe('abortAgentExecution', () => {
-  it.each(['completed', 'failed', 'aborted'] as const)('writes nothing for a %s run', async status => {
+  it.each(['completed', 'failed', 'aborted'] as const)('writes nothing to a %s run itself', async status => {
+    const execution = run({ status });
+    const result = await abortAgentExecution(execution, logger);
+
+    expect(result).toEqual({ alreadyTerminal: true, backgroundChildrenAborted: 0 });
+    expect(repo.setAbortFlag).not.toHaveBeenCalled();
+    expect(repo.markAborted).not.toHaveBeenCalled();
+    expect(mockEndActivity).not.toHaveBeenCalled();
+  });
+
+  it('stops the waiting subagent and active DAG children of a finished run without writing to the run', async () => {
+    repo.findDagChildrenLean.mockResolvedValue([
+      { _id: 'dag-running', status: 'running' },
+      { _id: 'dag-paused', status: 'paused' },
+      { _id: 'dag-done', status: 'completed' },
+    ]);
+
     const result = await abortAgentExecution(
       run({
-        status,
-        waitingOnChild: { childExecutionId: 'child-1' } as IAgentExecution['waitingOnChild'],
+        status: 'failed',
+        waitingOnChild: { childExecutionId: 'sub-1' } as IAgentExecution['waitingOnChild'],
         dagSpec: {} as IAgentExecution['dagSpec'],
       }),
       logger
     );
 
     expect(result).toEqual({ alreadyTerminal: true, backgroundChildrenAborted: 0 });
-    expect(repo.setAbortFlag).not.toHaveBeenCalled();
-    expect(repo.markAborted).not.toHaveBeenCalled();
-    expect(repo.findDagChildrenLean).not.toHaveBeenCalled();
+    expect(repo.findDagChildrenLean).toHaveBeenCalledWith('exec-1');
+    expect(repo.setAbortFlag.mock.calls.map(([id]) => id).sort()).toEqual(['dag-paused', 'dag-running', 'sub-1']);
+    expect(repo.markAborted.mock.calls).toEqual([['dag-paused']]);
     expect(mockEndActivity).not.toHaveBeenCalled();
   });
 
