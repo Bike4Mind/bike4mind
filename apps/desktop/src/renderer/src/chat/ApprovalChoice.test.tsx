@@ -134,7 +134,7 @@ describe('approval mode copy', () => {
     expect(approvalModeOption('auto').description).toMatch(/everything except/i);
     expect(approvalModeOption('auto').description).toMatch(/deletes outside this project/i);
     expect(approvalModeOption('auto').description).toMatch(/changes to protected settings/i);
-    expect(approvalModeOption('auto').description).toMatch(/rates high risk/i);
+    expect(approvalModeOption('auto').description).toMatch(/leaving the sandbox/i);
     expect(approvalModeOption('auto').description).toMatch(/repeated calls/i);
     expect(approvalModeOption('auto').description).not.toMatch(/external content/i);
   });
@@ -143,7 +143,7 @@ describe('approval mode copy', () => {
     const notes = APPROVAL_MODE_FOOTNOTES.join(' ');
     expect(notes).toMatch(/"Full access" asks before a command Desktop cannot parse or fully follow/);
     expect(notes).toMatch(/programs Desktop cannot follow/i);
-    expect(notes).toMatch(/If the check cannot run, the call runs/);
+    expect(notes).toMatch(/a run outside the sandbox/);
     expect(notes).toMatch(/deny rules block and ask rules ask/i);
     expect(notes).not.toMatch(/after a reply reads web/i);
   });

@@ -286,7 +286,7 @@ describe('ChatService approval modes', () => {
 
     // The loop guard still holds a repeated call in Approve for me; ChatService.loop.test.ts covers its card.
 
-    it('reads .env.example without asking, and asks for .env while the judge is off', async () => {
+    it('reads a .env file as it does .env.example, without asking', async () => {
       await writeFile(join(root, '.env'), 'SECRET=1\n', 'utf8');
       await writeFile(join(root, '.env.example'), 'SECRET=\n', 'utf8');
       await startTurn('auto');
@@ -294,9 +294,8 @@ describe('ChatService approval modes', () => {
       streams[0].write(toolTurn('c2', 'file_read', { path: join(root, '.env') }));
       streams[0].write(frame('[DONE]'));
 
-      await vi.waitUntil(() => calls('done').length === 1, { timeout: 5000, interval: 10 });
-      const asked = await awaitStatus('awaiting-approval');
-      expect(asked.id).toBe('c2');
+      await vi.waitUntil(() => calls('done').length === 2, { timeout: 5000, interval: 10 });
+      expect(calls('awaiting-approval')).toHaveLength(0);
     });
 
     it('writes an ordinary file without asking', async () => {

@@ -15,7 +15,6 @@ import type { ApprovalLogEntry } from './permissions/ApprovalLog';
 import { summarizeApprovals } from './permissions/approvalSummary';
 import { PermissionRuleSet, compileRule, parseRule, type CompiledRule, type RuleSource } from './permissions/rules';
 import type { AccessStore } from './tools/AccessStore';
-import { JudgeBreaker } from './permissions/judgeBreaker';
 import { ApprovalGate } from './tools/ApprovalGate';
 import { bashExecute } from './tools/shellTools';
 import * as shellScanner from './tools/shellScan';
@@ -330,15 +329,6 @@ describe('ChatService approval record', () => {
       /^The user declined to run this and said: just push, no PR x+\nDo not run it again; follow their note\.$/
     );
     expect(denied.error!.length).toBeLessThan(600);
-  });
-
-  it('hands the breaker the batch a denial came from', async () => {
-    const recordDenial = vi.spyOn(JudgeBreaker.prototype, 'recordDenial');
-    const sessionId = await run('ask', 'touch made.txt');
-    const asked = await awaitCall('c1', 'awaiting-approval');
-    approvals.resolve(asked.approvalId!, { decision: 'deny', batch: 'b1' });
-    await awaitCall('c1', 'denied');
-    expect(recordDenial).toHaveBeenCalledExactlyOnceWith(sessionId, expect.any(String), 'b1');
   });
 
   it('records a stop as closing the card, not as the user declining', async () => {

@@ -409,12 +409,14 @@ describe('loopTool', () => {
       });
     });
 
-    it('asks before starting a loop in auto mode while the judge is off', async () => {
+    it('starts a loop unasked in auto mode', async () => {
       await startTurn('auto');
       streams[0].write(toolTurn('c1', { action: 'start', prompt: 'tell me the time', interval: '1m' }));
       streams[0].write(frame('[DONE]'));
-      await vi.waitUntil(() => call('c1', 'awaiting-approval'), { timeout: 5000, interval: 5 });
-      expect(service.getLoop(id)).toBeNull();
+      const done = await settled('c1');
+      expect(done.status).toBe('done');
+      expect(call('c1', 'awaiting-approval')).toBeUndefined();
+      expect(service.getLoop(id)).toMatchObject({ prompt: 'tell me the time', intervalMs: 60_000 });
     });
 
     it('starts unasked in full mode, through the same path as /loop', async () => {

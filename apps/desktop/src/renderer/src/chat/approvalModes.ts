@@ -34,7 +34,7 @@ export const APPROVAL_MODE_OPTIONS: readonly ApprovalModeOption[] = [
     mode: 'auto',
     label: 'Approve for me',
     description:
-      'Runs everything except changes to protected settings, deletes outside this project, force-pushes and branch deletes, sending credentials off this computer, publishing and merging, repeated calls, and calls a safety check rates high risk',
+      'Runs everything except changes to protected settings, deletes outside this project, force-pushes and branch deletes, sending credentials off this computer, publishing and merging, repeated calls, leaving the sandbox, and anything your ask rules name',
     tone: 'neutral',
   },
   {
@@ -61,7 +61,7 @@ export const APPROVAL_MODE_OPTIONS: readonly ApprovalModeOption[] = [
 export const APPROVAL_MODE_FOOTNOTES: readonly string[] = [
   'Commands run as you and are not confined to the folders you have shared; file edits are.',
   '"Approve for me" runs every other command and edit without asking, including builds, installs, downloads, programs Desktop cannot follow, and commands that write outside your folders, as you.',
-  '"Approve for me" asks before a delete outside your folders, a force-push or a branch delete, a change to protected settings, sending credentials off this computer, publishing or merging, the same call made three times in a row, and a call its safety check rates high risk. If the check cannot run, the call runs.',
+  '"Approve for me" asks before a delete outside your folders, a force-push or a branch delete, a change to protected settings, sending credentials off this computer, publishing or merging, the same call made three times in a row, a run outside the sandbox, and anything your ask rules name.',
   '"Full access" asks before a command Desktop cannot parse or fully follow. Your own permission rules still apply in every mode: deny rules block and ask rules ask.',
   'Deleting a conversation always asks, in every mode, because it cannot be undone.',
   'File edits into this app\'s own data folder or your credential folders such as ~/.ssh are refused in every mode. A command that writes one asks in "Approve for me".',

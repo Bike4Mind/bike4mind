@@ -376,8 +376,6 @@ import {
   buildJudgeInput,
   findRootChat,
   judgeFailed,
-  judgeSeesWholeCall,
-  judgeHoldsCall,
   pickJudgeModel,
   runJudge,
   type ApprovalJudgeSetting,
@@ -9735,7 +9733,6 @@ export class ChatService {
     // either - only the options that actually run the call can have been remembered.
     const runnable = (prompt.choice?.options ?? []).filter(option => !option.redirect);
     const mode = await this.deps.store.approvalMode(sessionId);
-    if (mode === 'auto') this.prewarmJudgeConnection();
     const floorStops = hardFloorStops;
     const floorHeld = floorStops.length > 0;
     const patterns = prompt.always?.commands.map(command => command.pattern);
@@ -9850,55 +9847,30 @@ export class ChatService {
       };
     }
 
-    // Approve for me runs everything but the critical list (permissions/criticalAsks.ts): what is left
-    // here is a call the scan could not prove safe, which is not by itself a reason to ask. A floor stop
-    // (hardFloor.ts), an ask rule, the loop guard or a judge rating of high risk holds it, and so does a
-    // judge the user's own denials tripped for the turn. When the judge is off, failing or unable to see the
-    // whole call, `runsUnjudged` says whether the call still runs (the log says so: `unjudged`) or needs a
-    // rating first. In shadow the judge runs beside the call and only its verdict is logged.
-    const autoRuns = mode === 'auto' && !askedByRule && !floorHeld && !stuck;
-    const judgeMode = autoRuns ? await this.judgeSetting() : 'off';
-    const judgeShadow = judgeMode === 'shadow' ? this.judgeCall(sessionId, call, context, prompt, signal) : undefined;
-    let judge: JudgeRecord | undefined;
-    let approvalWhy: ChatToolCall['approvalWhy'] = floorHeld ? { by: 'floor', reason: floorStops[0][1] } : undefined;
-    let judgeHolds = false;
-    let unjudged: NonNullable<ChatToolApproval['unjudged']> | undefined = judgeMode === 'on' ? undefined : 'judge-off';
-    if (judgeMode === 'on') {
-      const epoch = await this.judgeEpoch(sessionId);
-      if (epoch === null) unjudged = 'no-turn';
-      else if (!judgeSeesWholeCall(call.input)) unjudged = 'too-long';
-      else if (this.judgeBreaker.tripped(sessionId, epoch)) {
-        unjudged = 'breaker';
-        judgeHolds = true;
-        approvalWhy = { by: 'unchecked', reason: JUDGE_BREAKER_REASON };
-      } else {
-        judge = await this.judgeCall(sessionId, call, context, prompt, signal);
-        judgeHolds = judgeHoldsCall(judge);
-        if (judgeHolds) approvalWhy = { by: 'judge', reason: judge?.reason ?? '' };
-        else if (!judge || judge.failure) unjudged = 'judge-failed';
-      }
-    }
-    if (autoRuns && !judgeHolds && unjudged && !runsUnjudged(prompt)) {
-      judgeHolds = true;
-      approvalWhy = { by: 'unchecked', reason: JUDGE_UNCHECKED_REASON };
-    }
-    if (autoRuns && !judgeHolds && !signal.aborted) {
-      const judgeAllowed = judge
-        ? judgeDecider(judge, this.deps.permissions ? everySessionRules(asked.subject, asked.prompt) : [])
-        : null;
-      const decidedBy: ChatApprovalDecidedBy = judgeAllowed ?? { kind: 'mode', mode };
+    // Approve for me approves: no judge is consulted. What is left here is a call the scan could not prove
+    // safe, which is not by itself a reason to ask. It still asks for what the checks above held (a floor
+    // stop, an ask rule, a repeated call, an irreversible step) and for a run outside the sandbox.
+    const leavesSandbox = prompt.reasonCodes?.includes('sandbox-escape') === true;
+    if (
+      mode === 'auto' &&
+      !askedByRule &&
+      !floorHeld &&
+      !stuck &&
+      !prompt.irreversible &&
+      !leavesSandbox &&
+      !signal.aborted
+    ) {
       return {
         input: applyOption(call.input, runnable[0]),
-        approval: { ...approvalRecord('allowed', decidedBy), ...(judgeAllowed || !unjudged ? {} : { unjudged }) },
+        approval: approvalRecord('allowed', { kind: 'mode', mode }),
         mode,
         patterns,
         reasonCodes,
         sandboxed,
-        ...(judge ? { judge } : {}),
-        ...(judgeShadow ? { judgeShadow } : {}),
       };
     }
 
+    const approvalWhy: ChatToolCall['approvalWhy'] = floorHeld ? { by: 'floor', reason: floorStops[0][1] } : undefined;
     const askedAlways = asked.prompt.always;
     // On a floor card "Allow in this chat" covers only this exact call (standingAnswer), so the card
     // offers no command pattern or shape it could never honour; folder grants still apply.
@@ -10150,19 +10122,12 @@ export class ChatService {
         patterns,
         askedFor: askedForCard,
         reasonCodes,
-        judgeShadow,
         sandboxed,
-        judge,
       };
     }
 
     if (answer.decision === 'deny' || answer.decision === 'redirect') {
       const byUser = answer.decision === 'deny' && decidedBy.kind === 'user';
-      if (byUser) {
-        const epoch = await this.judgeEpoch(sessionId);
-        const batch = typeof answer.batch === 'string' && answer.batch ? answer.batch.slice(0, 100) : undefined;
-        if (epoch !== null) this.judgeBreaker.recordDenial(sessionId, epoch, batch);
-      }
       const note = byUser ? denyNote(answer.note) : '';
       const approval = approvalRecord('denied', decidedBy, card);
       const denied: ChatToolCall = {
@@ -10180,9 +10145,7 @@ export class ChatService {
         patterns,
         askedFor: askedForCard,
         reasonCodes,
-        judgeShadow,
         sandboxed,
-        judge,
       };
     }
 
@@ -10193,9 +10156,7 @@ export class ChatService {
       patterns,
       askedFor: askedForCard,
       reasonCodes,
-      judgeShadow,
       sandboxed,
-      judge,
     };
   }
 
@@ -12024,31 +11985,6 @@ async function spawnBaseFor(project: ChatProject): Promise<string> {
   return resolveBaseRef(project.directory);
 }
 
-const JUDGE_BREAKER_REASON = 'Asking for the rest of this turn.';
-const JUDGE_UNCHECKED_REASON = "Couldn't check this automatically.";
-
-/** Codes of a stop the tool set by design, as opposed to one the command scan found. */
-const ASK_BY_DESIGN_CODES: ReadonlySet<ApprovalReasonCode> = new Set([
-  'unknown',
-  'interactive',
-  'tool-asks-in-auto',
-  'tool-asks-in-full',
-  'mcp-unmarked',
-  'mcp-changes',
-  'mcp-destructive',
-]);
-
-/**
- * Whether a call Approve for me would run runs when the judge gave no rating (off, failed, too long, no turn).
- * A call the tool itself asks about by design (signed-in site, screen capture, loop start, MCP enable, app
- * tools) needs an actual low or medium rating; a scan-derived stop (unread command, signed git, a sandbox
- * escape) still runs. To make a class ask without a rating, drop its code from the `true` side here.
- */
-function runsUnjudged(prompt: ApprovalPrompt): boolean {
-  if (!prompt.askInAuto && !prompt.askInFull) return true;
-  return stoppingCodes(prompt, 'auto').some(code => !ASK_BY_DESIGN_CODES.has(code));
-}
-
 /**
  * What the approval gate concluded about one call.
  *
@@ -12202,21 +12138,6 @@ function shownCard(
 ): { requestedAt: string; askedBecause?: string } | undefined {
   if (!answer.asked || !requestedAt) return undefined;
   return { requestedAt, ...(askedBecause ? { askedBecause } : {}) };
-}
-
-/** The decider for a judge allow, or null when the record does not allow the call. */
-function judgeDecider(record: JudgeRecord, rules: readonly string[]): ChatApprovalDecidedBy | null {
-  if (record.decision !== 'allow' || !record.model || !record.risk || !record.authorized) return null;
-  return {
-    kind: 'judge',
-    model: record.model,
-    risk: record.risk,
-    authorized: record.authorized,
-    reason: record.reason,
-    ms: record.ms,
-    cached: record.cached,
-    ...(rules.length > 0 ? { rules: [...rules] } : {}),
-  };
 }
 
 function latestUserMessageId(session: ChatSession): string | null {
