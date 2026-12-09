@@ -205,6 +205,16 @@ describe('POST /api/organizations/subscriptions/update-seats - target subscripti
     expect(mockSubscriptionsUpdate).not.toHaveBeenCalled();
   });
 
+  it('refuses when the Stripe subscription row has no subscription id', async () => {
+    mockFindActiveSubscriptions.mockResolvedValue([{ ...stripeRow('sub_1'), subscriptionId: undefined }]);
+
+    const { error } = await run(owner);
+
+    expect(error).toMatchObject({ statusCode: 400, message: 'No active subscription found' });
+    expect(mockSubscriptionsRetrieve).not.toHaveBeenCalled();
+    expect(mockSubscriptionsUpdate).not.toHaveBeenCalled();
+  });
+
   it('refuses to guess when the org has more than one Stripe subscription row', async () => {
     mockFindActiveSubscriptions.mockResolvedValue([stripeRow('sub_1'), stripeRow('sub_2')]);
 

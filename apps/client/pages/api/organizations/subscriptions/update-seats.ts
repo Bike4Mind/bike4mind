@@ -69,6 +69,7 @@ const handler = baseApi()
       );
     }
     const [orgSub] = stripeSubs;
+    if (!orgSub.subscriptionId) throw new BadRequestError('No active subscription found');
 
     const subscription = await stripe.subscriptions.retrieve(orgSub.subscriptionId).catch((error: unknown) => {
       if (error instanceof Stripe.errors.StripeError && error.code === 'resource_missing') {
