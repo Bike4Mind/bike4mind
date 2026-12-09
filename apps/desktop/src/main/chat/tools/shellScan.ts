@@ -4307,7 +4307,7 @@ function movesShell(name: string, args: readonly string[]): boolean {
  * A nested `for` or `select` sets only its own variable, which bodyKeeps checks by name.
  */
 const ASSIGNS_BY_NAME =
-  /\b(eval|source|declare|typeset|local|export|readonly|read|mapfile|readarray|getopts|let|unset|alias|trap|cd|pushd|popd|chdir)\b|\(\(|(^|[;&|\n(]\s*)\.\s|\bprintf\b[^;&|\n]*\s-v/;
+  /\b(eval|source|declare|typeset|local|export|readonly|read|mapfile|readarray|getopts|let|unset|alias|trap|cd|pushd|popd|chdir|coproc)\b|\(\(|(^|[;&|\n(]\s*)\.\s|\bprintf\b[^;&|\n]*\s-v|\bwait\b[^;&|\n]*\s-p|(^|[\s;&|(])\{[A-Za-z_]\w*\}[<>]/;
 
 /** A longer loop body leaves its variable unbound, which keeps the patterns below bounded. */
 const LOOP_BODY = 4096;
@@ -4338,6 +4338,63 @@ function bodyKeeps(name: string, body: string, functions: ReadonlySet<string>): 
   return !new RegExp(
     `(^|[^\\w$])${name}(\\[[^\\]]*\\])?\\+?=|\\$\\{${name}:?=|\\b(for|select)\\s+${name}\\b|\\b(for|select)\\s+[^\\w\\s]`
   ).test(body);
+}
+
+/** bash's `${value<op>pattern}` for a literal pattern: `#`/`##` remove the shortest/longest matching prefix, `%`/`%%` the suffix. */
+export function trimByPattern(value: string, op: '#' | '##' | '%' | '%%', pattern: string): string {
+  const matcher = new RegExp(
+    `^${[...pattern].map(char => (char === '*' ? '.*' : char === '?' ? '.' : char.replace(/[\\^$.|+()[\]{}]/g, '\\$&'))).join('')}$`,
+    's'
+  );
+  const lengths = [...Array(value.length + 1).keys()];
+  if (op === '##' || op === '%%') lengths.reverse();
+  const prefix = op.startsWith('#');
+  for (const length of lengths) {
+    const part = prefix ? value.slice(0, length) : value.slice(value.length - length);
+    if (matcher.test(part)) return prefix ? value.slice(length) : value.slice(0, value.length - length);
+  }
+  return value;
+}
+
+/** A loop word bash neither globs, splits, nor expands, so a name derived from it holds one known value. */
+const PLAIN_LOOP_WORD = /^[\w./:@+=,-]{1,256}$/;
+
+/** A derived name's pattern: at most one `*`, so each regex test in trimByPattern is linear; that and the 256/64-character caps bound its quadratic scan. */
+const DERIVED_PATTERN = /^[\w./:@+=,?-]*\*?[\w./:@+=,?-]*$/;
+
+interface DerivedName {
+  node: Node;
+  name: string;
+  op: '#' | '##' | '%' | '%%';
+  pattern: string;
+}
+
+/**
+ * The names a `for` body derives from its bound variable before anything else runs: each leading statement of the
+ * body that is exactly `N=${variable<op>P}` or `N="${variable<op>P}"` with a literal pattern, kept for N when N is
+ * a lowercase name with no underscore (see the for_statement branch) and nothing else in the body assigns it.
+ * `bodyText` is withoutSingleQuoted(body), whose leading text matches the source since those statements hold no quote.
+ */
+function derivedNames(variable: string, body: Node, bodyText: string, functions: ReadonlySet<string>): DerivedName[] {
+  const form = new RegExp(
+    `^([A-Za-z_]\\w*)=(?:\\$\\{${variable}(##?|%%?)([\\w./:@+=,*?-]*)\\}|"\\$\\{${variable}(##?|%%?)([\\w./:@+=,*?-]*)\\}")$`
+  );
+  const derived: DerivedName[] = [];
+  for (const statement of body.namedChildren) {
+    if (statement?.type !== 'variable_assignment') break;
+    const match = form.exec(statement.text);
+    const start = statement.startIndex - body.startIndex;
+    if (!match || bodyText.slice(start, start + statement.text.length) !== statement.text) break;
+    const [, name = '', bareOp, barePattern, quotedOp, quotedPattern] = match;
+    const op = (bareOp ?? quotedOp) as DerivedName['op'];
+    const pattern = barePattern ?? quotedPattern ?? '';
+    if (pattern.length > 64 || !DERIVED_PATTERN.test(pattern)) continue;
+    const rest = bodyText.slice(0, start) + bodyText.slice(start + statement.text.length);
+    if (/^[a-z][a-z0-9]*$/.test(name) && name !== variable && bodyKeeps(name, rest, functions)) {
+      derived.push({ node: statement, name, op, pattern });
+    }
+  }
+  return derived;
 }
 
 /** Shells xargs may hand listed names to, as a script's arguments the scan cannot follow. */
@@ -7230,6 +7287,8 @@ export async function scanShell(
     const rebound = anyName || REBINDS_HOME.test(gateText);
     const user = loginName();
     const loopBindings = new Map<string, LoopBinding>();
+    /** Statement-level assignments a bound loop derives a name from (derivedNames), by node id. */
+    const derivedAssignments = new Set<number>();
     // Variables a loop or an assignment sets from a lister's output, read only where that lister ran.
     const listedBindings = new Map<string, { source: ListedSource; cwd: string; reader?: Node }>();
     // Variables set from a substitution that prints only line numbers (printsLineNumbers).
@@ -10262,9 +10321,15 @@ export async function scanShell(
         (node.type === 'variable_assignment' && !ASSIGNMENT_OWNERS.has(node.parent?.type ?? ''))
       ) {
         commands.push({ text: node.text, always: node.text, coverable: false, words: node.text });
-        potentialOutbound = true;
-        setsEnvironment = true;
+        // A name derivedNames binds is lowercase with no underscore, which is no variable a listed program reads,
+        // as the loop header reasons for its own variable; its loop binding already holds what it reads as.
+        const derived = derivedAssignments.has(node.id);
+        if (!derived) {
+          potentialOutbound = true;
+          setsEnvironment = true;
+        }
         for (const child of node.children) if (child) await visit(child);
+        if (derived) return;
         bindLiteral(node);
         noteAssignedCapture(node);
         return;
@@ -10302,13 +10367,31 @@ export async function scanShell(
         if (splitsOne && body && readsGitHubHere(only)) noteGitHubCapture(variable, true, body);
         const outer = loopBindings.get(variable);
         const outerListed = listedBindings.get(variable);
-        if (bind) loopBindings.set(variable, { values, unquoted: !/\bIFS\b/.test(gateText) });
+        const unquoted = !/\bIFS\b/.test(gateText);
+        if (bind) loopBindings.set(variable, { values, unquoted });
         else loopBindings.delete(variable);
         if (listed) listedBindings.set(variable, { source: listed, cwd: state.cwd });
         else listedBindings.delete(variable);
+        const derived =
+          bind && body && values.every(value => PLAIN_LOOP_WORD.test(value))
+            ? derivedNames(variable, body, bodyText, functions)
+            : [];
+        const outerDerived = derived.map(({ name }) => ({ name, binding: loopBindings.get(name) }));
+        for (const { node: assignment, name, op, pattern } of derived) {
+          const trimmed = values.map(value => trimByPattern(value, op, pattern));
+          // An empty value drops an unquoted word and one starting with `-` reads as an option, so neither binds.
+          if (trimmed.some(value => value === '' || value.startsWith('-'))) continue;
+          loopBindings.set(name, { values: trimmed, unquoted });
+          derivedAssignments.add(assignment.id);
+        }
         try {
           for (const child of node.children) if (child) await visit(child);
         } finally {
+          for (const { name, binding } of outerDerived.reverse()) {
+            if (binding) loopBindings.set(name, binding);
+            else loopBindings.delete(name);
+          }
+          for (const { node: assignment } of derived) derivedAssignments.delete(assignment.id);
           if (outer) loopBindings.set(variable, outer);
           else loopBindings.delete(variable);
           if (outerListed) listedBindings.set(variable, outerListed);

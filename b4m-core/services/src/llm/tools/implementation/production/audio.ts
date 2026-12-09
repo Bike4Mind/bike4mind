@@ -5,6 +5,7 @@ import {
   type IGenerationJobDocument,
   type SoundEffectJobRequest,
   type SpeechJobRequest,
+  TERMINAL_GENERATION_JOB_STATES,
   TTS_DEFAULT_MODEL,
 } from '@bike4mind/common';
 import { inlineMinStepMs, type AudioJobKind } from '../../../../audioJobs/shared';
@@ -107,6 +108,10 @@ export function createProductionAudio(
       // As audio_generation: running out of credits ends the turn with the add-credits notice.
       if (created.code === 'insufficient_credits') throw insufficientCreditsError(created.message);
       return { ok: false, code: created.code, message: created.message };
+    }
+    // A re-call replays the job by its key; one the worker already finished is placed now, not left pending.
+    if (TERMINAL_GENERATION_JOB_STATES.includes(created.job.state)) {
+      return toResult(created.job, fallbackSeconds, maxSeconds);
     }
     // Audio jobs run inline and have no Quest job card (QUEST_GENERATION_JOB_KINDS), as in audio_generation.
     await context.statusUpdate({}, kind === 'speech' ? 'Generating voiceover...' : 'Generating sound effect...');

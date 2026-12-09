@@ -185,6 +185,8 @@ import {
   clampMaxIterationsForOverCapAggregationWake,
   clampMaxIterationsForUnrunnableAggregationWake,
   isDagAggregationWake,
+  abortChildExecution,
+  abortDagChildren,
   makeDagDispatcher,
   onDagNodeTerminal,
 } from './agentExecutorDag';
@@ -584,7 +586,8 @@ async function resumeAfterSubagentHandoff(args: {
     // Parent abort while waiting - cascade to child and fail.
     const aborted = await agentExecutionRepository.checkAbortFlag(executionId);
     if (aborted) {
-      await agentExecutionRepository.setAbortFlag(waitingOnChild.childExecutionId).catch(() => {});
+      const child = await agentExecutionRepository.getPollableStatus(waitingOnChild.childExecutionId).catch(() => null);
+      await abortChildExecution(waitingOnChild.childExecutionId, child?.status ?? 'running', logger);
       await agentExecutionRepository.markAborted(executionId);
       await sendWs('failed', { executionId, reason: 'aborted' });
       return false;
@@ -2170,7 +2173,8 @@ async function runExecution(
         return childStatus;
       },
       abortChild: async childExecutionId => {
-        await agentExecutionRepository.setAbortFlag(childExecutionId);
+        const child = await agentExecutionRepository.getPollableStatus(childExecutionId).catch(() => null);
+        await abortChildExecution(childExecutionId, child?.status ?? 'running', logger);
       },
     };
 
@@ -2185,6 +2189,7 @@ async function runExecution(
     const dagHandoffSignal: DagHandoffSignal = {};
     const dagDispatcher = makeDagDispatcher({
       connectionId,
+      parentExecutionId: executionId,
       nodeDefaults: {
         userId: execution.userId,
         organizationId: execution.organizationId,
@@ -3402,34 +3407,63 @@ async function runExecution(
       await sendWs('resumed', { executionId, reason: 'timeout_handoff' });
     };
 
+    // Records a user abort: the partial result, the 'failed' WS event, and the chat-history Quest.
+    const finalizeAbort = async (): Promise<void> => {
+      const checkpoint = agent.toCheckpoint();
+      const partialAnswer = extractFinalAnswer(checkpoint.steps);
+      await agentExecutionRepository.markAborted(executionId, {
+        steps: checkpoint.steps,
+        partialAnswer,
+      });
+      await sendWs('failed', {
+        executionId,
+        reason: 'aborted',
+        partialResult: checkpoint.steps,
+      });
+      // Persist the user-initiated abort in chat history so the user still
+      // sees the conversation after refresh. Include the partial answer if
+      // the agent had started forming one before the abort landed.
+      await persistRunAsQuest(
+        executionId,
+        partialAnswer ? `Stopped by user. Partial response:\n\n${partialAnswer}` : 'Stopped by user.',
+        logger,
+        generatedImages,
+        undefined,
+        allSideEffects,
+        retrievalSummary
+      );
+    };
+
+    // A child created by this iteration's delegate_to_agent / coordinate_task may already be
+    // running or queued; abort it too, since the parent will never wait on it.
+    const cascadeHandoffAbort = async (): Promise<void> => {
+      const childExecutionId = handoffSignal.awaitingSubagent?.childExecutionId;
+      if (childExecutionId) {
+        const child = await agentExecutionRepository.getPollableStatus(childExecutionId).catch(err => {
+          logger.warn('[Abort] Failed to read handed-off subagent child', {
+            childExecutionId,
+            error: err instanceof Error ? err.message : String(err),
+          });
+          return null;
+        });
+        // An unreadable child still gets the flag, so a running one stops at its next check.
+        await abortChildExecution(childExecutionId, child?.status ?? 'running', logger);
+      }
+      if (dagHandoffSignal.awaitingDagChildren) {
+        await abortDagChildren(executionId, logger).catch(err => {
+          logger.warn('[Abort] Failed to cascade abort to DAG children', {
+            error: err instanceof Error ? err.message : String(err),
+          });
+        });
+      }
+    };
+
     while (iterationIndex < maxIterations) {
       // Check abort flag
       const isAborted = await agentExecutionRepository.checkAbortFlag(executionId);
       if (isAborted) {
         logger.info('[Abort] Abort flag detected during iteration loop');
-        const checkpoint = agent.toCheckpoint();
-        const partialAnswer = extractFinalAnswer(checkpoint.steps);
-        await agentExecutionRepository.markAborted(executionId, {
-          steps: checkpoint.steps,
-          partialAnswer,
-        });
-        await sendWs('failed', {
-          executionId,
-          reason: 'aborted',
-          partialResult: checkpoint.steps,
-        });
-        // Persist the user-initiated abort in chat history so the user still
-        // sees the conversation after refresh. Include the partial answer if
-        // the agent had started forming one before the abort landed.
-        await persistRunAsQuest(
-          executionId,
-          partialAnswer ? `Stopped by user. Partial response:\n\n${partialAnswer}` : 'Stopped by user.',
-          logger,
-          generatedImages,
-          undefined,
-          allSideEffects,
-          retrievalSummary
-        );
+        await finalizeAbort();
         return;
       }
 
@@ -3852,6 +3886,14 @@ async function runExecution(
       // instead of silently discarding it.
       const withheldCalls = iterationResult.gatedToolCalls ?? [];
       const hasHandoffSignal = Boolean(handoffSignal.awaitingSubagent || dagHandoffSignal.awaitingDagChildren);
+      // An abort that landed during this iteration wins over the handoff (and over the
+      // withheld-call failure below): the parent must not go on to wait for its children.
+      if (hasHandoffSignal && (await agentExecutionRepository.checkAbortFlag(executionId))) {
+        logger.info('[Abort] Abort flag detected before subagent/DAG handoff');
+        await cascadeHandoffAbort();
+        await finalizeAbort();
+        return;
+      }
       const withheldOutcome = await handleWithheldToolCalls(
         { executionId, withheldCalls, approvedTools, deniedTools, hasHandoffSignal },
         {
@@ -3892,7 +3934,7 @@ async function runExecution(
         }
 
         const checkpoint = agent.toCheckpoint();
-        await agentExecutionRepository.setWaitingOnChild(
+        const waiting = await agentExecutionRepository.setWaitingOnChild(
           executionId,
           {
             childExecutionId: handoffSignal.awaitingSubagent.childExecutionId,
@@ -3906,6 +3948,12 @@ async function runExecution(
           },
           checkpoint
         );
+        if (!waiting) {
+          logger.info('[Abort] Abort landed before awaiting_subagent was written');
+          await cascadeHandoffAbort();
+          await finalizeAbort();
+          return;
+        }
 
         // Self-dispatch via continuation queue. The continuation Lambda will see
         // status `awaiting_subagent` and route into the resume-after-handoff path.
@@ -3960,7 +4008,7 @@ async function runExecution(
             onFailure: t.onFailure,
           })),
         });
-        await agentExecutionRepository.setWaitingOnDagChildren(
+        const waiting = await agentExecutionRepository.setWaitingOnDagChildren(
           executionId,
           {
             pendingNodeIds,
@@ -3969,6 +4017,12 @@ async function runExecution(
           },
           checkpoint
         );
+        if (!waiting) {
+          logger.info('[Abort] Abort landed before awaiting_dag_children was written');
+          await cascadeHandoffAbort();
+          await finalizeAbort();
+          return;
+        }
         await sendWs('resumed', { executionId, reason: 'dag_handoff', pendingNodeCount: pendingNodeIds.length });
         logger.info('[DAG] Parent transitioned to awaiting_dag_children', {
           executionId,

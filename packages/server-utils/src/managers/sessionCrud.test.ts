@@ -108,6 +108,7 @@ vi.mock('@bike4mind/common', async importOriginal => {
   const actual = await importOriginal<typeof import('@bike4mind/common')>();
   return {
     isSessionPinnableAttachment: actual.isSessionPinnableAttachment,
+    isTemporarySession: actual.isTemporarySession,
     AdminRoleIdSchema: actual.AdminRoleIdSchema,
     sortAdminPermissions: actual.sortAdminPermissions,
     hasAdminPermission: actual.hasAdminPermission,
@@ -274,6 +275,18 @@ describe('sessionCrud', () => {
 
       const [, params] = createSessionService.mock.calls.at(-1)!;
       expect(params).toEqual(expect.objectContaining({ agentIds: [] }));
+    });
+
+    it('forwards a requested retentionMode to createSession, and omits it when none was asked for', async () => {
+      createSessionService.mockResolvedValue({ id: 'sess-new', name: 'New Notebook' });
+
+      await getOrCreateSession({ user, ability: allowAbility, logger, retentionMode: 'temporary' });
+      expect(createSessionService.mock.calls.at(-1)![1]).toEqual(
+        expect.objectContaining({ retentionMode: 'temporary' })
+      );
+
+      await getOrCreateSession({ user, ability: allowAbility, logger });
+      expect(createSessionService.mock.calls.at(-1)![1]).not.toHaveProperty('retentionMode');
     });
 
     it('ignores agentIds when an existing session is resolved (no create, no attach)', async () => {
@@ -519,6 +532,22 @@ describe('sessionCrud', () => {
       );
       expect(recordNotebookAddedToProjectActivity).toHaveBeenCalledWith('proj-1', 'user-1');
       await Promise.all(result.asyncPromises);
+    });
+
+    it('logs no project add or activity for a temporary session, which createSession keeps out of the project', async () => {
+      createSessionService.mockResolvedValueOnce({ id: 'sess-new', name: 'New Notebook', retentionMode: 'temporary' });
+
+      await getOrCreateSession({
+        projectId: 'proj-1',
+        retentionMode: 'temporary',
+        user,
+        ability: allowAbility,
+        logger,
+      });
+
+      expect(projectGet).not.toHaveBeenCalled();
+      expect(logProjectSessionAddedEvent).not.toHaveBeenCalled();
+      expect(recordNotebookAddedToProjectActivity).not.toHaveBeenCalled();
     });
   });
 

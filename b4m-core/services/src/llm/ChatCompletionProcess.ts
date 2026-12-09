@@ -378,6 +378,7 @@ import {
   withCallableFunctions,
   HELP_CENTER_PROMPT,
   ABSTENTION_PROMPT,
+  DATE_CONTEXT_PREFIX,
   ELISION_WARNING,
   CONTEXT_WINDOW_SAFETY_BUFFER_TOKENS,
   DATA_LAKE_TOOL_NAMES,
@@ -4459,7 +4460,7 @@ export class ChatCompletionProcess {
       };
       const dateTimeContext = {
         role: 'system' as const,
-        content: `Current date: ${now.toLocaleDateString('en-US', dateFormatOptions)}`,
+        content: `${DATE_CONTEXT_PREFIX}${now.toLocaleDateString('en-US', dateFormatOptions)}`,
       };
       logger.debug(`🕐 Date context (tz=${userTimezone || 'server'}): ${dateTimeContext.content}`);
 

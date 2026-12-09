@@ -8,8 +8,13 @@ import type { GearKey } from './keys';
  *   navigate:<path>     - SPA navigation (path may include a query string)
  *   external:<url>      - window.open in a new tab
  *   files               - open the file-browser drawer
+ *   open:<feature>      - land on /new with a chat control already open: datalakes | research | models
  * Client-claimable stamp gears append `#stamp:<key>` handled by the page.
  */
+
+export type GearOpenFeature = 'datalakes' | 'research' | 'models';
+
+const open = (feature: GearOpenFeature) => `open:${feature}`;
 export interface GearPresentation {
   title: string;
   tagline: string;
@@ -42,7 +47,7 @@ export const GEAR_PRESENTATION: Record<GearKey, GearPresentation> = {
     intro:
       'Ground the AI in your own material. Upload documents once; every answer can retrieve and cite your sources first.',
     cta: 'Create a data lake',
-    ctaAction: 'navigate:/new',
+    ctaAction: open('datalakes'),
   },
   files: {
     title: 'Files',
@@ -81,7 +86,7 @@ export const GEAR_PRESENTATION: Record<GearKey, GearPresentation> = {
     intro:
       'Switch the AI model mid-conversation - trade speed for depth, or compare answers across providers. Unlocks after chatting on two different models.',
     cta: 'Try another model',
-    ctaAction: 'navigate:/new',
+    ctaAction: open('models'),
   },
   react: {
     title: 'React Artifacts',
@@ -180,7 +185,7 @@ export const GEAR_PRESENTATION: Record<GearKey, GearPresentation> = {
     tagline: 'Deep dives, cited',
     intro: 'Multi-source research runs that gather, read, and cite the web for you.',
     cta: 'Run a research task',
-    ctaAction: 'navigate:/new',
+    ctaAction: open('research'),
   },
   rapidreply: {
     title: 'Rapid Reply',
