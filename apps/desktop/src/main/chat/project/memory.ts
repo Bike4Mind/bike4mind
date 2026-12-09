@@ -72,14 +72,15 @@ async function mergeLegacyStore(legacy: string, current: string): Promise<void> 
     moved.push(name);
   }
 
-  if (moved.length > 0) {
-    const legacyIndex = await readFile(join(legacy, MEMORY_INDEX_FILE), 'utf8').catch(() => '');
-    const pointers = legacyIndex.split('\n').filter(line => moved.some(name => line.includes(`(${name})`)));
-    if (pointers.length > 0) {
-      const indexPath = join(current, MEMORY_INDEX_FILE);
-      const index = (await readFile(indexPath, 'utf8').catch(() => '')).replace(/\s+$/, '');
-      await writeFile(indexPath, `${[index, ...pointers].filter(Boolean).join('\n')}\n`);
-    }
+  // Lines are picked by what is on disk, not by this run's moves, so a run cut short after a move
+  // (failed write, quit, parallel caller) is finished by the next one before the legacy index goes.
+  const legacyIndex = await readFile(join(legacy, MEMORY_INDEX_FILE), 'utf8').catch(() => '');
+  const indexPath = join(current, MEMORY_INDEX_FILE);
+  const index = (await readFile(indexPath, 'utf8').catch(() => '')).replace(/\s+$/, '');
+  const unindexed = [...taken, ...moved].filter(name => name !== MEMORY_INDEX_FILE && !index.includes(`(${name})`));
+  const pointers = legacyIndex.split('\n').filter(line => unindexed.some(name => line.includes(`(${name})`)));
+  if (pointers.length > 0) {
+    await writeFile(indexPath, `${[index, ...pointers].filter(Boolean).join('\n')}\n`);
   }
 
   const leftBehind = legacyEntries.filter(entry => entry.name !== MEMORY_INDEX_FILE && !moved.includes(entry.name));

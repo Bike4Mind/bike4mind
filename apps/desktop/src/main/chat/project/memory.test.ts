@@ -156,6 +156,17 @@ describe('resolveMemoryStore', () => {
       await expect(readdir(legacy)).rejects.toThrow();
     });
 
+    it('finishes a merge cut short after a memory moved but before its index line did', async () => {
+      await mkdir(current, { recursive: true });
+      await writeFile(join(current, 'old.md'), 'old fact\n');
+      await writeFile(join(current, MEMORY_INDEX_FILE), '- [New](new.md)\n');
+
+      await resolveMemoryStore(dotted, userRoot);
+
+      expect(await readFile(join(current, MEMORY_INDEX_FILE), 'utf8')).toBe('- [New](new.md)\n- [Old](old.md)\n');
+      await expect(readdir(legacy)).rejects.toThrow();
+    });
+
     it('gives the current slug to both of two callers that move it at once', async () => {
       const both = await Promise.all([resolveMemoryStore(dotted, userRoot), resolveMemoryStore(dotted, userRoot)]);
       expect(both.map(resolved => resolved.directory)).toEqual([current, current]);
