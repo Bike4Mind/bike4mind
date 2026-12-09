@@ -194,8 +194,8 @@ const VISIBLE_USER_IDS = 2;
  * What the list response says beside the detections: each named account as it is now, the burst peers
  * of signupNetworkBurst rows, and for each row the other unreviewed listed detections naming one of its
  * accounts (so one verdict can settle them together), the display name of each verdict's reviewer,
- * each row's case brief with the facts of the accounts it covers, and the listed detections nested under
- * each account campaign (see nestUnderCampaigns).
+ * each row's case brief with the facts of the accounts it covers, the listed detections nested under
+ * each account campaign (see nestUnderCampaigns), and whether the list was cut to its limit.
  */
 export type DetectionContext = {
   accounts: ReadonlyMap<string, ShadowDetectionAccount>;
@@ -205,6 +205,7 @@ export type DetectionContext = {
   briefs: ReadonlyMap<string, DetectionCaseBrief>;
   caseAccounts: ReadonlyMap<string, DetectionCaseAccountRow>;
   campaignMembers: ReadonlyMap<string, readonly ShadowDetectionRow[]>;
+  listTruncated: boolean;
 };
 
 const EMPTY_RELATED: readonly ShadowDetectionRow[] = [];
@@ -217,8 +218,8 @@ const soleAccount = (row: ShadowDetectionRow): string | undefined => {
 
 /**
  * Other unreviewed rows about the same single account, in list order. Only rows naming exactly one
- * account relate: a campaign row names every member, so relating through it would let one verdict
- * grade other accounts' detections.
+ * account relate: a campaign row names every member, so relating through it would let any verdict
+ * grade other accounts' detections. A campaign reaches its members only through campaignCascade.
  */
 export const relatedUnreviewed = (rows: readonly ShadowDetectionRow[]): Map<string, ShadowDetectionRow[]> => {
   const byUser = new Map<string, ShadowDetectionRow[]>();
@@ -265,6 +266,23 @@ export const nestUnderCampaigns = (
   return campaigns.flatMap(campaign => {
     const nested = members.get(campaign.id);
     return nested ? [{ campaign, members: nested }] : [];
+  });
+};
+
+/**
+ * The open nested detections about a campaign's direct members: what recording confirmed abuse on the
+ * campaign also grades. Transitive members are left out, since that link is never a reason on its own to act.
+ */
+export const campaignCascade = (
+  campaign: ShadowDetectionRow,
+  nested: readonly ShadowDetectionRow[]
+): ShadowDetectionRow[] => {
+  const direct = new Set(
+    (campaign.group?.members ?? []).filter(member => member.membership === 'direct').map(member => member.userId)
+  );
+  return nested.filter(row => {
+    const userId = soleAccount(row);
+    return !row.verdict && !!userId && direct.has(userId);
   });
 };
 
@@ -1073,6 +1091,7 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
   // Bumped to re-seed the reason after an in-dialog Accept.
   const [formKey, setFormKey] = useState(0);
   const [skipRelatedChoice, setSkipRelatedChoice] = useState<RowChoice<boolean>>(null);
+  const [skipCascadeChoice, setSkipCascadeChoice] = useState<RowChoice<boolean>>(null);
   // The server's explanation of a stale verdict, or null when there is no conflict to show.
   const [conflictChoice, setConflictChoice] = useState<RowChoice<string>>(null);
   const [failureChoice, setFailureChoice] = useState<RowChoice<string>>(null);
@@ -1103,15 +1122,21 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
   // The brief's verdict stays picked once seeded, even after the admin rewrites the reason.
   const verdict = verdictTouched ? verdictChoice.value : forRow(briefVerdictChoice);
   const conflict = forRow(conflictChoice);
-  const [relatedSnapshot, setRelatedSnapshot] = useState(() => ({
-    rowId: row.id,
-    rows: context.related.get(row.id) ?? EMPTY_RELATED,
-  }));
+  const snapshotFor = (target: ShadowDetectionRow) => ({
+    rowId: target.id,
+    rows: context.related.get(target.id) ?? EMPTY_RELATED,
+    cascade: campaignCascade(target, context.campaignMembers.get(target.id) ?? EMPTY_RELATED),
+  });
+  const [relatedSnapshot, setRelatedSnapshot] = useState(() => snapshotFor(row));
   if (relatedSnapshot.rowId !== row.id) {
-    setRelatedSnapshot({ rowId: row.id, rows: context.related.get(row.id) ?? EMPTY_RELATED });
+    setRelatedSnapshot(snapshotFor(row));
   }
   const related = relatedSnapshot.rowId === row.id ? relatedSnapshot.rows : EMPTY_RELATED;
   const applyRelated = related.length > 0 && forRow(skipRelatedChoice) !== true;
+  // Only confirmed abuse cascades: clearing a campaign says nothing about each member's own detections.
+  const cascade = relatedSnapshot.rowId === row.id ? relatedSnapshot.cascade : EMPTY_RELATED;
+  const applyCascade = verdict === 'confirmed_abuse' && cascade.length > 0 && forRow(skipCascadeChoice) !== true;
+  const alsoGraded = [...(applyRelated ? related : []), ...(applyCascade ? cascade : [])];
   const title = row.verdict ? 'View review' : 'Review evidence';
   const pending = single.isPending || bulk.isPending;
   const error = forRow(failureChoice) ?? single.error ?? bulk.error;
@@ -1119,10 +1144,10 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
   const refreshRelatedSnapshot = (result: ShadowDetectionBulkVerdictResult) => {
     const done = new Set([...result.graded.map(item => item.id), ...result.missing]);
     const fresh = new Map(result.conflicts.map(item => [item.id, item]));
+    const refresh = (rows: readonly ShadowDetectionRow[]) =>
+      rows.filter(item => !done.has(item.id)).map(item => fresh.get(item.id) ?? item);
     setRelatedSnapshot(prev =>
-      prev.rowId !== row.id
-        ? prev
-        : { rowId: row.id, rows: prev.rows.filter(item => !done.has(item.id)).map(item => fresh.get(item.id) ?? item) }
+      prev.rowId !== row.id ? prev : { rowId: row.id, rows: refresh(prev.rows), cascade: refresh(prev.cascade) }
     );
   };
 
@@ -1131,7 +1156,7 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
     if (!verdict) return null;
     setConflictChoice(null);
     setFailureChoice(null);
-    if (!applyRelated) {
+    if (alsoGraded.length === 0) {
       const aiOrigin = forRow(aiOriginChoice);
       const assessmentId = forRow(latestAssessmentChoice) ?? advisoryAssessmentId;
       const result = await single.mutateAsync({
@@ -1155,7 +1180,7 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
       }
       return [row.id];
     }
-    const targets = [row, ...related];
+    const targets = [row, ...alsoGraded];
     const result = await bulk.mutateAsync({
       items: targets.map(target => ({ id: target.id, expectedRevision: target.revision })),
       verdict,
@@ -1181,7 +1206,7 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
   // Held here, outside the form, which remounts whenever the reason is re-seeded.
   const [briefActionRowId, setBriefActionRowId] = useState<string | null>(null);
   // Graded by the server as part of the bulk batch, so a rejected approval or an Undo leaves no grade.
-  const briefGradeItems = (applyRelated ? [row, ...related] : [row])
+  const briefGradeItems = [row, ...alsoGraded]
     .filter(target => target.verdict !== 'confirmed_abuse')
     .map(target => ({ id: target.id, expectedRevision: target.revision }));
   const afterBriefAction = ({ pending: awaitingApproval, detectionGrade }: UsersBulkActionOutcome) => {
@@ -1360,6 +1385,16 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
             slotProps={{ input: { 'data-testid': 'shadow-detection-apply-related-checkbox' } }}
           />
         )}
+        {verdict === 'confirmed_abuse' && cascade.length > 0 && (
+          <Checkbox
+            checked={applyCascade}
+            onChange={event => setSkipCascadeChoice({ rowId: row.id, value: !event.target.checked })}
+            label={`Also record confirmed abuse on the ${countOf(cascade.length, 'open detection')} of this campaign's direct members${
+              context.listTruncated ? ' (loaded rows only)' : ''
+            }`}
+            slotProps={{ input: { 'data-testid': 'shadow-detection-apply-campaign-checkbox' } }}
+          />
+        )}
         {!brief && <AbuseNextStep userIds={row.userIds} />}
         <SignalList row={row} />
         {!SELF_ASSESSED_SHADOW_DETECTORS.includes(row.detector) && (
@@ -1497,8 +1532,9 @@ export const ShadowDetectionsTab: React.FC = () => {
       briefs: new Map((briefs ?? []).map(entry => [entry.detectionId, entry.brief])),
       caseAccounts: new Map((caseAccounts ?? []).map(account => [account.userId, account])),
       campaignMembers: new Map(campaignNests.map(nest => [nest.campaign.id, nest.members])),
+      listTruncated: !!detections.data?.truncated,
     }),
-    [listed, accounts, burstPeers, reviewers, briefs, caseAccounts, campaignNests]
+    [listed, accounts, burstPeers, reviewers, briefs, caseAccounts, campaignNests, detections.data?.truncated]
   );
   // Account grouping is the opt-in alternative to campaign nesting: a table row sits in one group only.
   const accountGroups = useMemo(() => (groupAccounts ? groupByAccount(listed ?? []) : []), [groupAccounts, listed]);
