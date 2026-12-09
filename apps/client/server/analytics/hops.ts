@@ -8,7 +8,7 @@ import {
   type IUserVerifiedTouch,
   type OverwatchAnalyticsEvent,
 } from '@bike4mind/common';
-import { analyticsHopRepository, type IAnalyticsHopDoc } from '@bike4mind/database';
+import { analyticsHopRepository, type IAnalyticsHopDoc } from '@bike4mind/database/models/analytics/AnalyticsHopModel';
 import { emitProductEvent, HOST_PRODUCT_ID } from '@bike4mind/server-utils/analytics/emitActiveEvent';
 import { HOP_COOKIE, HOP_EVENT, HOP_MINTED_EVENT, HOP_PARAM } from '@bike4mind/server-utils/lib/hopNames';
 import { parseCookies } from '@bike4mind/server-utils/analytics/cookies';
@@ -24,6 +24,9 @@ import {
 } from './hopToken';
 import { stableEventId } from '@bike4mind/server-utils/analytics/signupEvents';
 import { readVisitId } from './visitSession';
+import { Logger } from '@bike4mind/observability';
+
+const logger = new Logger({ metadata: { service: 'hops' } });
 
 /**
  * Verified hops: a click that left a source product for this app, proven by the source rather than
@@ -209,7 +212,7 @@ export async function redeemHop(opts: {
       ...(opts.linkVisit && { sessionId: opts.visitId }),
     });
   } catch (err) {
-    console.warn('[b4m-analytics] hop redeem failed', err instanceof Error ? err.message : err);
+    logger.warn('[b4m-analytics] hop redeem failed', { error: err });
     return { redeemed: false, reason: 'error' };
   }
   if (!hop) return { redeemed: false, reason: 'refused' };
@@ -281,7 +284,7 @@ export async function bindSignupHop(
     if (!hop?.redeemedAt) return undefined;
     return { srcProductId: hop.srcProductId, hopId: hop.hopId, redeemedAt: new Date(hop.redeemedAt) };
   } catch (err) {
-    console.warn('[b4m-analytics] signup hop not bound', err instanceof Error ? err.message : err);
+    logger.warn('[b4m-analytics] signup hop not bound', { error: err });
     return undefined;
   }
 }

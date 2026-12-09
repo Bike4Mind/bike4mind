@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { ForbiddenError, OPTI_SURFACE } from '@bike4mind/common';
+import { ADMIN_ASSISTANT_SURFACE, ForbiddenError, OPTI_SURFACE } from '@bike4mind/common';
 
 /**
  * A registered product surface is entitlement-gated at create time, the same rule clone/fork/move
@@ -33,28 +33,38 @@ vi.mock('@server/middlewares/defineNextRoute', () => ({
 }));
 // dispatchByMethod (the page also serves GET) pulls the real baseApi, which needs a live DB module.
 vi.mock('@server/middlewares/baseApi', () => ({ methodNotAllowedHandler: () => () => undefined }));
-vi.mock('@bike4mind/database', () => ({
-  dataLakeRepository: {},
-  dataLakeAccessGrantRepository: {},
+vi.mock('@bike4mind/database/models/ai/DataLakeModel', () => ({ dataLakeRepository: {} }));
+vi.mock('@bike4mind/database/models/ai/DataLakeAccessGrantModel', () => ({ dataLakeAccessGrantRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
   organizationRepository: { findIdsWithAdminRights: vi.fn().mockResolvedValue([]) },
-  projectRepository: {},
-  agentRepository: {},
-  sessionRepository: {},
-  fabFileRepository: {},
+}));
+vi.mock('@bike4mind/database/models/content/ProjectModel', () => ({ projectRepository: {} }));
+vi.mock('@bike4mind/database/models/ai/AgentModel', () => ({ agentRepository: {} }));
+vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({ sessionRepository: {} }));
+vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({ fabFileRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/ops/FallbackLakeSettingModel', () => ({
   fallbackLakeSettingsRepository: {},
-  adminSettingsRepository: {},
+}));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
   userRepository: {},
-  activityRepository: {},
   User: { findByIdAndUpdate: h.findByIdAndUpdate },
 }));
+vi.mock('@bike4mind/database/models/content/ActivityModel', () => ({ activityRepository: {} }));
 vi.mock('@bike4mind/server-utils/entitlements/index', () => ({ getRequestEntitlements: h.getRequestEntitlements }));
 vi.mock('@bike4mind/server-utils/utils/analyticsLog', () => ({ logEvent: vi.fn() }));
 vi.mock('@bike4mind/server-utils/dataLakes/toAccessContext', () => ({ toAccessContext: vi.fn() }));
-vi.mock('@bike4mind/services', () => ({
-  sessionService: { createSession: h.createSession, resolveLakeSessionDefaults: vi.fn() },
-  dataLakeService: { assertLakeAccess: vi.fn(), resolveCanManageLake: vi.fn() },
-  projectService: { get: vi.fn() },
+vi.mock('@bike4mind/services/sessionService/create', () => ({ createSession: h.createSession }));
+vi.mock('@bike4mind/services/sessionService/resolveLakeSessionDefaults', () => ({
+  resolveLakeSessionDefaults: vi.fn(),
 }));
+vi.mock('@bike4mind/services/dataLakeService/assertLakeAccess', () => ({ assertLakeAccess: vi.fn() }));
+vi.mock('@bike4mind/services/dataLakeService/authorizeLakeManage', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  resolveCanManageLake: vi.fn(),
+}));
+vi.mock('@bike4mind/services/projectService', () => ({ get: vi.fn() }));
 
 import handler from '../index';
 
@@ -98,6 +108,20 @@ describe('POST /api/v1/sessions - surface entitlement', () => {
 
     expect(h.getRequestEntitlements).not.toHaveBeenCalled();
     expect(h.createSession.mock.calls[0][1]).toMatchObject({ surface: 'some-private-surface' });
+  });
+
+  it('403s an admin-assistant session for a non-admin caller', async () => {
+    await expect(run(post({ name: 'N', surface: ADMIN_ASSISTANT_SURFACE }))).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(
+      run(post({ name: 'N', surface: ADMIN_ASSISTANT_SURFACE }, { id: 'u1', isAdmin: 'true' }))
+    ).rejects.toBeInstanceOf(ForbiddenError);
+    expect(h.createSession).not.toHaveBeenCalled();
+  });
+
+  it('creates an admin-assistant session for an admin caller', async () => {
+    await run(post({ name: 'N', surface: ADMIN_ASSISTANT_SURFACE }, { id: 'u1', isAdmin: true }));
+
+    expect(h.createSession.mock.calls[0][1]).toMatchObject({ surface: ADMIN_ASSISTANT_SURFACE });
   });
 
   it('does not read entitlements for an ordinary main-list create', async () => {

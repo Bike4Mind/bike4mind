@@ -11,7 +11,10 @@ const mockRefs = vi.hoisted(() => ({
   rateLimitOptions: undefined as unknown,
   orgFindById: vi.fn(),
   getOrganizationStorageUsage: vi.fn(),
+  recordOrganizationRead: vi.fn(async () => undefined),
 }));
+
+vi.mock('@server/utils/orgReadAudit', () => ({ recordOrganizationRead: mockRefs.recordOrganizationRead }));
 
 vi.mock('@server/middlewares/baseApi', () => {
   const chain: { use: () => unknown; get: (fn: Handler) => unknown } = {
@@ -37,10 +40,9 @@ vi.mock('@bike4mind/server-utils/middlewares/rateLimit', () => ({
 
 // The gate (verifyOrgAdminRead) runs for real against a stubbed repository, so these tests pin who
 // the route admits rather than asserting a mocked helper.
-vi.mock('@bike4mind/database/infra', () => ({
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
   organizationRepository: { findById: (...args: unknown[]) => mockRefs.orgFindById(...args) },
 }));
-// orgAccess pulls in resolveActiveOrg, which imports the NON-/infra barrel.
 vi.mock('@bike4mind/database', () => ({
   organizationRepository: {},
   fabFileRepository: { name: 'fabFiles' },
@@ -156,5 +158,22 @@ describe('GET /api/organizations/[id]/storage-usage', () => {
     await expect(mockRefs.getHandler!(req, res)).rejects.toThrow('operation exceeded time limit');
     expect(res._isEndCalled()).toBe(false);
     expect(res.getHeader('Cache-Control')).toBeUndefined();
+  });
+
+  it('records the read against the organization before serving it', async () => {
+    const res = await call({ id: MEMBER, isAdmin: true });
+    expect(mockRefs.recordOrganizationRead).toHaveBeenCalledWith(expect.anything(), [org], { view: 'storage_usage' });
+    expect(res._getStatusCode()).toBe(200);
+  });
+
+  it('serves nothing when the read cannot be recorded', async () => {
+    mockRefs.recordOrganizationRead.mockRejectedValueOnce(new Error('audit down'));
+    await expect(call({ id: MEMBER, isAdmin: true })).rejects.toThrow('audit down');
+    expect(mockRefs.getOrganizationStorageUsage).not.toHaveBeenCalled();
+  });
+
+  it('records nothing for a caller outside the organization', async () => {
+    await expect(call({ id: '650000000000000000000999', isAdmin: false })).rejects.toBeInstanceOf(NotFoundError);
+    expect(mockRefs.recordOrganizationRead).not.toHaveBeenCalled();
   });
 });

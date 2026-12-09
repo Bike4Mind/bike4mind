@@ -19,8 +19,19 @@ const mcpSchema: ToolSchema = {
  * off must subtract only itself.
  */
 describe('toolsForRequest', () => {
-  it('declares only the plan tool when nothing else is available', () => {
-    expect(names({ roots: [], media: false, host: false })).toEqual(['todo_write']);
+  it('declares only the plan tool and the orchestrator label when nothing else is available', () => {
+    expect(names({ roots: [], media: false, host: false })).toEqual(['todo_write', 'orchestrator_label']);
+  });
+
+  // It labels the caller's own sidebar row, so it needs no folder, project or user present.
+  it('offers orchestrator_label in every non-Studio conversation, once', () => {
+    for (const options of [
+      { roots: [], media: false, host: false },
+      { roots: ['/tmp'], media: true, host: true, ask: true, delegates: true },
+    ]) {
+      expect(names(options).filter(name => name === 'orchestrator_label')).toEqual(['orchestrator_label']);
+    }
+    expect(names({ studio: true, roots: [], media: true, host: false })).not.toContain('orchestrator_label');
   });
 
   // A projectless Chat session has no roots; the plan lives in the transcript and needs none.
@@ -88,11 +99,40 @@ describe('toolsForRequest', () => {
     expect(findTool('generate_video')).toBeDefined();
   });
 
+  it('offers a Studio session the generation tools and nothing else, whatever else is on', () => {
+    const everything = {
+      studio: true,
+      roots: ['/repo'],
+      media: true,
+      video: [publicVideoModel('gemini-omni-1.1-flash')],
+      host: true,
+      explore: true,
+      browser: true,
+      screen: true,
+      simulator: true,
+      model: true,
+      memory: true,
+      skills: true,
+      web: true,
+      ask: true,
+      mcp: [mcpSchema],
+      mcpServers: true,
+      pullRequest: true,
+    };
+    expect(names(everything)).toEqual(
+      offeredMediaToolNames({ media: true, video: [publicVideoModel('gemini-omni-1.1-flash')] })
+    );
+    expect(names({ ...everything, video: [] })).toEqual(offeredMediaToolNames({ media: true }));
+    // Signed out there is nothing to generate with, and nothing else takes its place.
+    expect(names({ ...everything, media: false })).toEqual([]);
+  });
+
   it('keeps MCP tools when every built-in family is off', () => {
     // A signed-out user with no folder and no project still gets the servers they configured:
     // an MCP server is theirs, and none of the other three preconditions is about it.
     expect(names({ roots: [], media: false, host: false, mcp: [mcpSchema] })).toEqual([
       'todo_write',
+      'orchestrator_label',
       'mcp__notion_search',
     ]);
   });
@@ -158,6 +198,15 @@ describe('toolsForRequest', () => {
     expect(findTool('screen_capture')).toBeDefined();
   });
 
+  it('offers the app_* tools beside screen capture only with a folder to launch from', () => {
+    expect(names({ roots: ['/tmp'], media: false, host: false, screen: true })).toEqual(
+      expect.arrayContaining(['app_launch', 'app_snapshot', 'app_click', 'app_type', 'app_screenshot', 'app_close'])
+    );
+    expect(names({ roots: [], media: false, host: false, screen: true })).not.toContain('app_launch');
+    expect(names({ roots: ['/tmp'], media: false, host: false })).not.toContain('app_launch');
+    expect(findTool('app_click')).toBeDefined();
+  });
+
   it('offers explore only beside the local tools', () => {
     expect(names({ roots: ['/tmp'], media: false, host: false, explore: true })).toContain('explore');
     expect(names({ roots: [], media: false, host: false, explore: true })).not.toContain('explore');
@@ -205,7 +254,10 @@ describe('toolsForRequest', () => {
     });
 
     it('offers no edit tool at all without a granted folder', () => {
-      expect(names({ roots: [], media: false, host: false, modelId: 'gpt-5' })).toEqual(['todo_write']);
+      expect(names({ roots: [], media: false, host: false, modelId: 'gpt-5' })).toEqual([
+        'todo_write',
+        'orchestrator_label',
+      ]);
     });
 
     it('finds every edit tool by name, and says which family a model was offered', () => {

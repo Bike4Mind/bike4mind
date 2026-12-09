@@ -6,14 +6,20 @@ import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
 import { RemoteSkillSource } from '@bike4mind/cli/skills';
 import type { ChatStreamEvent, ChatToolCall } from '@shared/chat';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { sandboxedHome } from '../../../vitest.tempRoot';
 import { ChatService, type ChatServiceDeps } from './ChatService';
 import { MessageQueue } from './MessageQueue';
 import { SessionStore } from './SessionStore';
+import { PermissionRuleSet, compileRule, parseRule } from './permissions/rules';
 import { ProjectTrustStore } from './skills/ProjectTrustStore';
 import { remoteSkillsKey } from './skills/accountSkills';
 import { SkillCatalog, type RemoteSkills } from './skills/SkillCatalog';
 import type { AccessStore } from './tools/AccessStore';
 import { ApprovalGate } from './tools/ApprovalGate';
+
+vi.mock('../git/hostGitArgs', async importOriginal =>
+  (await import('./plainFolderGit.testHelper')).skipGitOutsideRepositories(await importOriginal())
+);
 
 // Skill authorization tests must not depend on the user's login-shell startup.
 vi.mock('./tools/userPath', async importOriginal => ({
@@ -35,7 +41,7 @@ async function skill(project: string, name: string, lines: readonly string[]): P
 /**
  * The half the renderer never sees: what the MODEL is told about skills, and what it may call.
  *
- * Expansion itself is covered by expand.test.ts and the gate by SkillCatalog.test.ts; what is
+ * Expansion itself is covered by skills.test.ts and the gate by SkillCatalog.test.ts; what is
  * proven here is that the two reach a real turn - the list in the system prompt and the tool in
  * the declared set - and that neither carries a project the user has not trusted.
  */
@@ -47,6 +53,7 @@ describe('ChatService and skills', () => {
   let project: string;
   let catalog: SkillCatalog;
   let queue: MessageQueue;
+  let permissionRules: PermissionRuleSet;
   /** Mutated per test: the service holds this object, so a test can shrink a budget before it runs. */
   const turnLimits: NonNullable<ChatServiceDeps['turnLimits']> = {};
 
@@ -111,6 +118,7 @@ describe('ChatService and skills', () => {
     });
     post = calls;
     queue = new MessageQueue(() => undefined);
+    permissionRules = new PermissionRuleSet([]);
     service = new ChatService({
       store: new SessionStore(join(base, 'sessions'), 'test-model'),
       access: { list: async () => [] } as unknown as AccessStore,
@@ -124,8 +132,14 @@ describe('ChatService and skills', () => {
       getEnvironmentUrl: () => 'http://localhost:3000',
       userInstructionsRoot: join(base, 'user'),
       skills: catalog,
+      uncoverablePaths: [join(sandboxedHome(), '.claude')],
       queue,
       approvals: new ApprovalGate(),
+      permissions: {
+        rulesFor: async () => permissionRules,
+        rememberAllows: async () => undefined,
+        invalidate: () => undefined,
+      },
       turnLimits,
       emit: event => emitted.push(event),
     });
@@ -164,6 +178,60 @@ describe('ChatService and skills', () => {
     String((body.messages as { content: string }[])[0].content);
   const toolNames = (body: Record<string, unknown>): string[] =>
     ((body.options as { tools: { toolSchema: { name: string } }[] }).tools ?? []).map(entry => entry.toolSchema.name);
+
+  const reviewDir = '~/.claude/skills/review';
+  it.each<{ command: string; asks: boolean; trustedProject?: boolean; askRule?: string }>([
+    { command: `cat ${reviewDir}/SKILL.md`, asks: false },
+    { command: `ls -la ${reviewDir}; cat ${reviewDir}/SKILL.md`, asks: false },
+    { command: `cat ${reviewDir}/SKILL.md; ls ${reviewDir}/`, asks: false },
+    { command: `head -n 4 ${reviewDir}/SKILL.md`, asks: false },
+    { command: `grep -F 'Read the diff' ${reviewDir}/SKILL.md`, asks: false },
+    { command: `sed -n '1,4p' ${reviewDir}/SKILL.md`, asks: false },
+    { command: `cat ${reviewDir}/SKILL.md; ls ~/.claude/`, asks: true },
+    { command: `cat ${reviewDir}/SKILL.md > ${reviewDir}/copy.md`, asks: true },
+    { command: `cat ${reviewDir}/*`, asks: true },
+    { command: 'cat .claude/skills/ship-it/SKILL.md', asks: true, trustedProject: true },
+    { command: `cat ${reviewDir}/SKILL.md`, asks: true, askRule: 'Bash(cat:*)' },
+  ])('applies the approval policy to $command', async ({ command, asks, trustedProject, askRule }) => {
+    await skill(sandboxedHome(), 'review', ['---', 'description: Review the patch.', '---', 'Read the diff first.']);
+    if (trustedProject) await catalog.setTrusted(project, true);
+    if (askRule) {
+      const parsed = parseRule(askRule, { native: true });
+      if (!parsed.ok) throw new Error(parsed.reason);
+      const rule = compileRule(
+        parsed.rule,
+        'ask',
+        { id: 'cc-user', label: 'Claude Code user', path: join(sandboxedHome(), '.claude/settings.json') },
+        { home: sandboxedHome(), root: project, cwd: project }
+      );
+      if (!rule) throw new Error('The test ask rule could not be compiled.');
+      permissionRules = new PermissionRuleSet([rule]);
+    }
+    const id = await session();
+    await service.setApprovalMode(id, 'ask');
+    await service.send(id, 'go');
+    await vi.waitUntil(() => streams.length === 1, { timeout: 5000, interval: 5 });
+    streams[0].write(
+      frame({ type: 'tool_use', tools: [{ id: 'c1', name: 'bash_execute', arguments: JSON.stringify({ command }) }] })
+    );
+    streams[0].write(frame('[DONE]'));
+
+    const result = await vi.waitUntil(() =>
+      events.find(
+        event =>
+          (event.type === 'tool-start' && event.call.status === 'awaiting-approval') ||
+          (event.type === 'tool-end' && event.call.id === 'c1')
+      )
+    );
+    if (asks) {
+      expect(result).toMatchObject({ type: 'tool-start', call: { status: 'awaiting-approval' } });
+    } else {
+      expect(result).toMatchObject({
+        type: 'tool-end',
+        call: { status: 'done', preview: expect.stringContaining('Read the diff first.') },
+      });
+    }
+  });
 
   it('declares the skill tool and lists the trusted project skills for the model', async () => {
     const id = await session();

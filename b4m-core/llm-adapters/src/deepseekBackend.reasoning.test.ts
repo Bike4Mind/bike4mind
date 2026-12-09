@@ -3,12 +3,19 @@ import { describe, expect, it, vi } from 'vitest';
 import { Stream } from 'openai/streaming';
 import { DeepSeekBackend } from './deepseekBackend';
 import type { CompletionInfo } from './backend';
-import { isOutputBudgetExhaustedError, isStreamEndedWithoutFinishError } from './llmEmptyTurnErrors';
+import {
+  isHiddenReasoningOnlyEmptyError,
+  isOutputBudgetExhaustedError,
+  isStreamEndedWithoutFinishError,
+} from './llmEmptyTurnErrors';
 
 /**
  * The non-streaming reasoning path. Every case here is silent when it breaks:
  * no error, no log, just a wrong or missing answer, or a turn billed twice.
  */
+
+// Every DeepSeek turn carries its send and usage times for off-peak billing.
+const TIMED = { startedAt: expect.any(Number), finishedAt: expect.any(Number) };
 
 type Choice = {
   index: number;
@@ -288,8 +295,8 @@ describe('DeepSeekBackend reasoning capture', () => {
     expect(info.outputTokens).toBe(50);
     // Each request is tiered on its own prompt, so the per-request split survives too.
     expect(info.turnUsage).toEqual([
-      { inputTokens: 60, cacheReadInputTokens: 40, outputTokens: 20 },
-      { inputTokens: 200, cacheReadInputTokens: 100, outputTokens: 30 },
+      { inputTokens: 60, cacheReadInputTokens: 40, outputTokens: 20, ...TIMED },
+      { inputTokens: 200, cacheReadInputTokens: 100, outputTokens: 30, ...TIMED },
     ]);
   });
 
@@ -335,8 +342,8 @@ describe('DeepSeekBackend reasoning capture', () => {
 
     expect(info.stopReason).toBe('tool_use');
     expect(info.turnUsage).toEqual([
-      { inputTokens: 60, cacheReadInputTokens: 40, outputTokens: 20 },
-      { inputTokens: 200, cacheReadInputTokens: 100, outputTokens: 30 },
+      { inputTokens: 60, cacheReadInputTokens: 40, outputTokens: 20, ...TIMED },
+      { inputTokens: 200, cacheReadInputTokens: 100, outputTokens: 30, ...TIMED },
     ]);
   });
 
@@ -359,7 +366,7 @@ describe('DeepSeekBackend reasoning capture', () => {
       await runTurn(backend, ChatModels.DEEPSEEK_FLASH, { tools: searchTool(vi.fn()), executeTools: false })
     ).at(-1)!.info;
 
-    expect(info.turnUsage).toEqual([{ inputTokens: 60, cacheReadInputTokens: 40, outputTokens: 20 }]);
+    expect(info.turnUsage).toEqual([{ inputTokens: 60, cacheReadInputTokens: 40, outputTokens: 20, ...TIMED }]);
   });
 
   it('does not fire the empty guard for a turn that legitimately only called a tool', async () => {
@@ -447,8 +454,8 @@ describe('DeepSeekBackend streaming reasoning', () => {
     const info = (await runStream(backend, ChatModels.DEEPSEEK_FLASH, { tools: searchTool(toolFn) })).at(-1)!.info;
 
     expect(info.turnUsage).toEqual([
-      { inputTokens: 60, cacheReadInputTokens: 40, outputTokens: 20 },
-      { inputTokens: 200, cacheReadInputTokens: 100, outputTokens: 30 },
+      { inputTokens: 60, cacheReadInputTokens: 40, outputTokens: 20, ...TIMED },
+      { inputTokens: 200, cacheReadInputTokens: 100, outputTokens: 30, ...TIMED },
     ]);
     expect(info.inputTokens).toBe(260);
     expect(info.cacheReadInputTokens).toBe(140);
@@ -597,12 +604,72 @@ describe('DeepSeekBackend streaming reasoning', () => {
     expect((err as Error).message).not.toMatch(/abort|overload|timeout/i);
   });
 
+  it('types a finished stream of reasoning only as a hidden-reasoning empty turn', async () => {
+    const { backend } = streamingBackend([
+      [
+        { choices: [{ index: 0, delta: { reasoning_content: 'hm' } }] },
+        {
+          choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 10, completion_tokens: 5 },
+        },
+      ],
+    ]);
+
+    const err = await runStream(backend, ChatModels.DEEPSEEK_FLASH).catch((e: unknown) => e);
+    expect(isHiddenReasoningOnlyEmptyError(err)).toBe(true);
+    expect(isStreamEndedWithoutFinishError(err)).toBe(false);
+    expect((err as Error).message).not.toMatch(/abort|overload|timeout/i);
+  });
+
+  it('does not type the empty turn left by the max-tool-calls cap', async () => {
+    const { backend } = streamingBackend([
+      [
+        { choices: [{ index: 0, delta: { reasoning_content: 'hm' } }] },
+        {
+          choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 10, completion_tokens: 5 },
+        },
+      ],
+    ]);
+
+    const err = await runStream(backend, ChatModels.DEEPSEEK_FLASH, {
+      _internal: { toolCallCount: 5, maxToolCalls: 5 },
+    }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(isHiddenReasoningOnlyEmptyError(err)).toBe(false);
+    expect((err as Error).message).toMatch(/returned no content/);
+  });
+
+  it('types a finished non-streaming turn of reasoning only as a hidden-reasoning empty turn', async () => {
+    const { backend } = backendReturning([
+      { index: 0, message: { content: '', reasoning_content: 'hm' }, finish_reason: 'stop' },
+    ]);
+
+    const err = await runTurn(backend, ChatModels.DEEPSEEK_FLASH).catch((e: unknown) => e);
+    expect(isHiddenReasoningOnlyEmptyError(err)).toBe(true);
+    expect((err as Error).message).not.toMatch(/abort|overload|timeout/i);
+  });
+
+  it('does not type the non-streaming empty turn left by the max-tool-calls cap', async () => {
+    const { backend } = backendReturning([
+      { index: 0, message: { content: '', reasoning_content: 'hm' }, finish_reason: 'stop' },
+    ]);
+
+    const err = await runTurn(backend, ChatModels.DEEPSEEK_FLASH, {
+      _internal: { toolCallCount: 5, maxToolCalls: 5 },
+    }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(isHiddenReasoningOnlyEmptyError(err)).toBe(false);
+    expect((err as Error).message).toMatch(/returned no content/);
+  });
+
   it('does not type an aborted stream as retryable', async () => {
     const { backend } = streamingBackend([[{ choices: [{ index: 0, delta: { reasoning_content: 'hm' } }] }]]);
     const abortSignal = AbortSignal.abort();
 
     const err = await runStream(backend, ChatModels.DEEPSEEK_FLASH, { abortSignal }).catch((e: unknown) => e);
     expect(isStreamEndedWithoutFinishError(err)).toBe(false);
+    expect(isHiddenReasoningOnlyEmptyError(err)).toBe(false);
     expect(err).toBeInstanceOf(Error);
     expect((err as Error).message).toMatch(/returned no content/);
   });

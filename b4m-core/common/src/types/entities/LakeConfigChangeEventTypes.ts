@@ -3,6 +3,7 @@ import { IMongoDocument } from './common';
 import type { IDataLake } from './DataLakeTypes';
 import type { ResearchRunLevers } from './DataLakeResearchTypes';
 import { LAKE_ACCESS_PRINCIPAL_KINDS, type LakeAccessPrincipalKind } from './LakeAccessEventTypes';
+import type { LakeEventPageBefore } from './LakeMembershipChangeEventTypes';
 
 // -- Lake Config Change Event ---------------------------------------------------------------
 //
@@ -227,6 +228,9 @@ export const LAKE_CONFIG_FIELD_AUDIT = {
   purgeClaimId: 'excluded',
   purgeStartedAt: 'excluded',
   lakeMemoryExtractionAt: 'excluded',
+  lakeMemoryCoverageGeneration: 'excluded',
+  lakeMemoryCoverageScopeKey: 'excluded',
+  lakeMemoryPassStartedAt: 'excluded',
   lakeMemoryCursor: 'excluded',
   // The purge itself is audited as its own event (LAKE_MEMORY_PURGED); a config row for the fence
   // stamp would duplicate it.
@@ -490,6 +494,8 @@ export interface ILakeConfigChangeEvent {
   leverChanges?: ILakeConfigLeverChange[];
   /** The file an approve or auto-approve admitted, so the admission can be traced to its proposal. */
   admittedFabFileId?: string;
+  /** This row reverses that event. Set by Undo, and by nothing else. */
+  undoesEventId?: string;
   /** Computed at write time from the floor-clamped retention; TTL-indexed. */
   expiresAt: Date;
 }
@@ -509,6 +515,9 @@ export interface RecordLakeConfigChangeInput {
   target?: ILakeConfigEventTarget;
   leverChanges?: ILakeConfigLeverChange[];
   admittedFabFileId?: string;
+  undoesEventId?: string;
+  /** A pre-minted id for the row, for a writer that must name it before the row is written. */
+  eventId?: string;
   /** The platform-configured retention (days), if the caller resolved it; unconditionally clamped
    * to the floor inside `record()` regardless of what is passed here. */
   retentionDays?: number;
@@ -539,6 +548,11 @@ export interface ILakeConfigChangeEventRepository extends Pick<
 > {
   record(input: RecordLakeConfigChangeInput): Promise<ILakeConfigChangeEventDocument>;
   listByLake(lakeId: string, opts?: { limit?: number }): Promise<ILakeConfigChangeEventDocument[]>;
+  /**
+   * The lake's `approve-proposal` and `auto-approve-proposal` rows strictly older than `before`,
+   * newest first. Not `restore-proposal`, which carries `admittedFabFileId` but undoes an approval.
+   */
+  listAdmissionsBefore(lakeId: string, page: LakeEventPageBefore): Promise<ILakeConfigChangeEventDocument[]>;
 }
 
 type AssertTrue<T extends true> = T;
@@ -556,7 +570,7 @@ type AssertTrue<T extends true> = T;
 export type LakeConfigChangeEventRepositoryIsAppendOnly = AssertTrue<
   Exclude<
     keyof ILakeConfigChangeEventRepository,
-    'record' | 'listByLake' | 'find' | 'findOne' | 'findById' | 'count'
+    'record' | 'listByLake' | 'listAdmissionsBefore' | 'find' | 'findOne' | 'findById' | 'count'
   > extends never
     ? true
     : false

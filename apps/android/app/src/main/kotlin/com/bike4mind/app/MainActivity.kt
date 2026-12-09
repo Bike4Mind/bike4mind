@@ -3,8 +3,6 @@ package com.bike4mind.app
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.content.pm.ResolveInfo
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -21,13 +19,17 @@ import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.edit
 import androidx.lifecycle.lifecycleScope
+import com.bike4mind.app.calendar.BusyBlockSyncWorker
 import com.bike4mind.app.ui.AppRoot
 import com.bike4mind.app.ui.B4MTheme
+import com.bike4mind.app.ui.browserPackage
 import com.bike4mind.kit.links.IncomingUri
 import com.bike4mind.kit.links.PendingRoute
 import com.bike4mind.kit.links.Route
 import com.bike4mind.kit.push.PushRoute
+import com.bike4mind.kit.shortcuts.AppShortcut
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
@@ -76,6 +78,8 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         // The user may have changed the notification setting while the app was away.
         syncNotificationPermission()
+        syncBusyBlocks()
+        (application as B4MApplication).graph.value?.refreshWidgets()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -84,6 +88,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIntent(intent: Intent?) {
+        // A launcher shortcut (res/xml/shortcuts.xml) waits through sign-in like a link.
+        AppShortcut.fromAction(intent?.action)?.let { return open(it.route) }
         val uri = intent?.data?.toString() ?: return handlePushTap(intent)
         val graph = (application as B4MApplication).graph.value ?: return
         when (val incoming = IncomingUri.classify(uri, graph.oauth, graph.environment.baseUrl)) {
@@ -121,38 +127,18 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** The default browser, else any installed one; never this app. Visible through the manifest's <queries>. */
-    private fun browserPackage(): String? {
-        // A URL no app claims, so only browsers answer it.
-        val probe = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com")).addCategory(Intent.CATEGORY_BROWSABLE)
-        val default = resolveActivityCompat(probe)?.activityInfo?.packageName
-        // "android" is the system chooser, answering when no default browser is set.
-        if (default != null && default != "android" && default != packageName) return default
-        return queryActivitiesCompat(probe).map { it.activityInfo.packageName }.firstOrNull { it != packageName }
-    }
-
-    private fun resolveActivityCompat(intent: Intent): ResolveInfo? =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            packageManager.resolveActivity(intent, PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong()))
-        } else {
-            @Suppress("DEPRECATION")
-            packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
-        }
-
-    private fun queryActivitiesCompat(intent: Intent): List<ResolveInfo> =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            packageManager.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0))
-        } else {
-            @Suppress("DEPRECATION")
-            packageManager.queryIntentActivities(intent, 0)
-        }
-
     private fun serverBaseUrl(): String? = (application as B4MApplication).graph.value?.environment?.baseUrl
 
     private fun syncNotificationPermission() {
         val graph = (application as B4MApplication).graph.value ?: return
         val allowed = NotificationManagerCompat.from(this).areNotificationsEnabled()
         lifecycleScope.launch { graph.push.onNotificationsAllowed(allowed) }
+    }
+
+    // The calendar may have changed while the app was away; the syncer's throttle absorbs quick re-resumes.
+    private fun syncBusyBlocks() {
+        val graph = (application as B4MApplication).graph.value ?: return
+        lifecycleScope.launch(Dispatchers.IO) { BusyBlockSyncWorker.syncInForeground(applicationContext, graph) }
     }
 
     /** Android 13+ needs a runtime grant; ask at the first signed-in moment, once per install. */

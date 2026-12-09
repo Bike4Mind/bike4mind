@@ -1,6 +1,8 @@
 import { ForbiddenError } from '@bike4mind/common';
-import { adminSettingsRepository, organizationRepository, scopedSettingsRepository } from '@bike4mind/database';
-import { scopedSettingsService } from '@bike4mind/services';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
+import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
+import { scopedSettingsRepository } from '@bike4mind/database/models/infra/ops/ScopedSettingModel';
+import * as scopedSettingsService from '@bike4mind/services/settings';
 import { isFeatureEnabled } from '../middlewares/featureFlag';
 
 /**
@@ -10,7 +12,19 @@ import { isFeatureEnabled } from '../middlewares/featureFlag';
  */
 export async function resolveCallableFunctionsEnabled(user: { id: string }): Promise<boolean> {
   if (!(await isFeatureEnabled('EnableArtifacts'))) return false;
+  return resolvesOnForEveryMembership(user, 'EnableCallableFunctions');
+}
 
+/** On when callable functions are on and `EnableCallableFunctionsMcp` resolves on by the same every-organization rule. */
+export async function resolveCallableFunctionsMcpEnabled(user: { id: string }): Promise<boolean> {
+  if (!(await resolveCallableFunctionsEnabled(user))) return false;
+  return resolvesOnForEveryMembership(user, 'EnableCallableFunctionsMcp');
+}
+
+async function resolvesOnForEveryMembership(
+  user: { id: string },
+  key: 'EnableCallableFunctions' | 'EnableCallableFunctionsMcp'
+): Promise<boolean> {
   const db = { adminSettings: adminSettingsRepository, scopedSettings: scopedSettingsRepository };
   const orgIds = await organizationRepository.findMembershipOrgIds(user.id);
   const scopes =
@@ -19,11 +33,22 @@ export async function resolveCallableFunctionsEnabled(user: { id: string }): Pro
       : [scopedSettingsService.scopeForCaller({ userId: user.id })];
 
   const resolved = await Promise.all(
-    scopes.map(scope =>
-      scopedSettingsService.resolveScopedSetting('EnableCallableFunctions', scope, db, { readFailureMode: 'throw' })
-    )
+    scopes.map(scope => scopedSettingsService.resolveScopedSetting(key, scope, db, { readFailureMode: 'throw' }))
   );
   return resolved.every(setting => setting.value === true);
+}
+
+/** Whether `EnableCallableFunctions` resolves on for one organization, as its members read it. Read failures throw. */
+export async function resolveOrganizationCallableFunctionsEnabled(
+  user: { id: string },
+  organizationId: string
+): Promise<boolean> {
+  const db = { adminSettings: adminSettingsRepository, scopedSettings: scopedSettingsRepository };
+  const scope = scopedSettingsService.scopeForCaller({ userId: user.id, organizationId });
+  const setting = await scopedSettingsService.resolveScopedSetting('EnableCallableFunctions', scope, db, {
+    readFailureMode: 'throw',
+  });
+  return setting.value === true;
 }
 
 /** Throws 403 unless callable functions are on for this person (the `assertCustomMcpEnabled` convention). */

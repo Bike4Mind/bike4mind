@@ -1,8 +1,14 @@
 // @vitest-environment node
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-const { mockResolveAccessibleLakes, mockQueryDataLakeTagCounts, mockQueryScopedDataLakeTagCounts } = vi.hoisted(() => ({
+const {
+  mockResolveAccessibleLakes,
+  mockResolvePanelLakes,
+  mockQueryDataLakeTagCounts,
+  mockQueryScopedDataLakeTagCounts,
+} = vi.hoisted(() => ({
   mockResolveAccessibleLakes: vi.fn(),
+  mockResolvePanelLakes: vi.fn(),
   mockQueryDataLakeTagCounts: vi.fn(),
   mockQueryScopedDataLakeTagCounts: vi.fn(),
 }));
@@ -21,6 +27,11 @@ vi.mock('@bike4mind/server-utils/dataLakes/index', () => ({
   queryDataLakeTagCounts: mockQueryDataLakeTagCounts,
   queryScopedDataLakeTagCounts: mockQueryScopedDataLakeTagCounts,
 }));
+
+vi.mock('@server/dataLakes/resolvePanelLakes', () => ({ resolvePanelLakes: mockResolvePanelLakes }));
+vi.mock('@bike4mind/database/models/ai/DataLakeModel', () => ({ dataLakeRepository: {} }));
+vi.mock('@bike4mind/database/models/ai/DataLakeAccessGrantModel', () => ({ dataLakeAccessGrantRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
 
 import handler from '@pages/api/data-lakes/tag-counts';
 
@@ -42,6 +53,7 @@ const call = async (query: Record<string, unknown>) => {
 beforeEach(() => {
   vi.clearAllMocks();
   mockResolveAccessibleLakes.mockResolvedValue(LAKES);
+  mockResolvePanelLakes.mockResolvedValue([LAKES[0]]);
   mockQueryDataLakeTagCounts.mockResolvedValue({ tagCounts: [], totalLakeFileCount: 0 });
   mockQueryScopedDataLakeTagCounts.mockResolvedValue({ tagCounts: [{ tag: 'docs:alpha', count: 1 }] });
 });
@@ -80,5 +92,24 @@ describe('GET /api/data-lakes/tag-counts', () => {
     const { req } = await call({ lakeId: ['lake1', 'someone-elses-lake'] });
 
     expect(mockQueryScopedDataLakeTagCounts).toHaveBeenCalledWith(req, [LAKES[0]]);
+  });
+});
+
+describe('GET /api/data-lakes/tag-counts?scope=panel', () => {
+  it('counts over the panel set, not everything the caller may read', async () => {
+    const { req } = await call({ scope: 'panel' });
+
+    expect(mockQueryDataLakeTagCounts).toHaveBeenCalledWith(req, [LAKES[0]]);
+    expect(mockResolveAccessibleLakes).not.toHaveBeenCalled();
+  });
+
+  it('keeps lakeId a subset check of the panel set', async () => {
+    const { req } = await call({ scope: 'panel', lakeId: ['lake1', 'lake2'] });
+
+    expect(mockQueryScopedDataLakeTagCounts).toHaveBeenCalledWith(req, [LAKES[0]]);
+  });
+
+  it('refuses a scope other than panel', async () => {
+    await expect(call({ scope: 'all' })).rejects.toThrow('scope must be "panel"');
   });
 });

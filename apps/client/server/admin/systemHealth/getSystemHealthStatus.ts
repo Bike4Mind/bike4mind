@@ -1,6 +1,8 @@
 import { Config } from '@bike4mind/server-utils/utils/config';
+import { isPlaintextSecretsOptOutActive } from '@bike4mind/server-utils/security/plaintextSecretsOptOut';
 import mongoose from 'mongoose';
-import { getMailConfigStatus, type EmailConfigStatus } from '@bike4mind/server-utils/utils/mailer/configStatus';
+import type { EmailConfigStatus } from '@bike4mind/server-utils/utils/mailer/configStatus';
+import { loadMailConfigStatus } from '@bike4mind/server-utils/utils/mailer/sender';
 import { getOktaConfigStatus } from '@server/auth/oktaOidcClient';
 import { validateEncryptionKey, validateJwtSecret } from '@server/security/tier1SecretValidators';
 
@@ -33,6 +35,8 @@ export interface SystemHealthResponse {
   oauth: OAuthConfigStatus;
   /** True on a B4M_SELF_HOST deploy, where config comes from env/chart values rather than SST secrets. */
   selfHost: boolean;
+  /** True when B4M_ALLOW_PLAINTEXT_SECRETS runs a self-host install without a valid encryption key. */
+  plaintextSecretsOptOut: boolean;
 }
 
 /**
@@ -162,13 +166,14 @@ async function getOAuthConfigStatus(): Promise<OAuthConfigStatus> {
  */
 export async function getSystemHealthStatus(): Promise<SystemHealthResponse> {
   return {
-    email: getMailConfigStatus(),
+    email: await loadMailConfigStatus(),
     database: {
-      type: process.env.MAIN_DB_TYPE || 'MongoAtlas',
+      type: process.env.B4M_SELF_HOST === 'true' ? 'MongoDB' : 'MongoAtlas',
       connected: mongoose.connection.readyState === 1,
       readyState: mongoose.connection.readyState,
     },
     oauth: await getOAuthConfigStatus(),
     selfHost: process.env.B4M_SELF_HOST === 'true',
+    plaintextSecretsOptOut: isPlaintextSecretsOptOutActive(),
   };
 }

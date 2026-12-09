@@ -8,6 +8,7 @@ import {
   COMPLETION_SSE_ERROR_CODES,
   CompletionMessageSchema,
   KNOWN_COMPLETION_CONTENT_BLOCK_TYPES,
+  MAX_THOUGHT_SIGNATURE_CHARS,
   CompletionRequestSchema,
   CompletionSseErrorEventSchema,
   CompletionStreamEventSchema,
@@ -551,6 +552,8 @@ describe('CompletionSseErrorEventSchema', () => {
       'spend_cap_exceeded',
       'spend_frozen',
       'free_quest_limit_reached',
+      'run_budget_exhausted',
+      'admin_ai_budget_exhausted',
     ]);
     expect([...COMPLETION_SSE_ERROR_CODES]).toEqual([
       ...QUEST_ERROR_CODES,
@@ -703,6 +706,21 @@ describe('CompletionMessageSchema content blocks', () => {
     expect(paths).not.toContain('content.0.type');
   });
 
+  it("keeps a tool_use block's echoed Gemini thought_signature", () => {
+    const block = { type: 'tool_use', id: 't1', name: 'add', input: { a: 1 }, thought_signature: 'c2ln' };
+    expect(CompletionMessageSchema.parse({ role: 'assistant', content: [block] }).content).toEqual([block]);
+  });
+
+  it.each([
+    ['a non-string', 42],
+    ['an empty string', ''],
+    ['one over the length cap', 'a'.repeat(MAX_THOUGHT_SIGNATURE_CHARS + 1)],
+  ])('rejects a tool_use thought_signature that is %s', (_name, signature) => {
+    const result = parse([{ type: 'tool_use', id: 't1', name: 'add', input: {}, thought_signature: signature }]);
+    expect(result.success).toBe(false);
+    expect(result.error?.issues.map(issue => issue.path.join('.'))).toContain('content.0.thought_signature');
+  });
+
   it('leaves tool change block detail to the service validation', () => {
     expect(parse([{ type: 'tool_addition', tool: { type: 'mcp_tool_reference', name: 'x' } }]).success).toBe(true);
   });
@@ -723,5 +741,22 @@ describe('CompletionMessageSchema content blocks', () => {
       ],
     });
     expect(parsed.success).toBe(true);
+  });
+});
+
+describe('CompletionRequestSchema organization_id', () => {
+  const base = { model: 'm', messages: [{ role: 'user', content: 'hi' }] };
+
+  it.each([
+    [undefined, undefined],
+    [null, null],
+    [' org-2 ', 'org-2'],
+  ])('parses %j', (input, expected) => {
+    const parsed = CompletionRequestSchema.parse({ ...base, organization_id: input });
+    expect(parsed.organization_id).toBe(expected);
+  });
+
+  it.each(['', '   '])('rejects the blank value %j', value => {
+    expect(CompletionRequestSchema.safeParse({ ...base, organization_id: value }).success).toBe(false);
   });
 });

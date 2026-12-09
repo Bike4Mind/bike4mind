@@ -1,13 +1,8 @@
+import { ApiKeyScope } from '@bike4mind/common';
+import { refuseExchangeKey } from '@server/auth/refuseExchangeKey';
 import { accessibleBy } from '@casl/mongoose';
 import { baseApi } from '@server/middlewares/baseApi';
-import {
-  IUserObject,
-  Project,
-  User,
-  executeFacetCompatible,
-  convertPipelineForDocumentDB,
-  projectRepository,
-} from '@bike4mind/database';
+import { IUserObject, Project, User, projectRepository } from '@bike4mind/database';
 import { mongoose } from '@bike4mind/database';
 import { escapeRegex } from '@bike4mind/utils/escapeRegex';
 import {
@@ -84,7 +79,11 @@ const querySchema = z.object({
     .transform(val => val === 'true'),
 });
 
-const handler = baseApi().get<Request<{}, {}, {}, Record<string, string>>>(async (req, res) => {
+const handler = baseApi({
+  requiredScopes: [ApiKeyScope.ME_READ, ApiKeyScope.ADMIN],
+  grandfatherLegacyKeys: true,
+}).get<Request<{}, {}, {}, Record<string, string>>>(async (req, res) => {
+  if (refuseExchangeKey(req, res)) return;
   try {
     const {
       page,
@@ -294,7 +293,7 @@ const handler = baseApi().get<Request<{}, {}, {}, Record<string, string>>>(async
         ? PUBLIC_USER_LIST_PROJECTION
         : ADMIN_USER_PROJECTION;
 
-    let baseAggregationPipeline = [];
+    let baseAggregationPipeline: mongoose.PipelineStage[] = [];
 
     if (groupBy) {
       // Cap the indexed candidate scan before joins or grouping; filters can make this sample incomplete.
@@ -415,12 +414,15 @@ const handler = baseApi().get<Request<{}, {}, {}, Record<string, string>>>(async
     let results;
 
     if (!downloadAll) {
-      const convertedBasePipeline = convertPipelineForDocumentDB(baseAggregationPipeline);
-
-      results = await executeFacetCompatible(User, convertedBasePipeline, {
-        totalCount: [{ $count: 'count' }],
-        paginatedResults: [{ $skip: (page - 1) * effectiveLimit }, { $limit: effectiveLimit }],
-      });
+      results = await User.aggregate([
+        ...baseAggregationPipeline,
+        {
+          $facet: {
+            totalCount: [{ $count: 'count' }],
+            paginatedResults: [{ $skip: (page - 1) * effectiveLimit }, { $limit: effectiveLimit }],
+          },
+        },
+      ]);
 
       const total = results[0].totalCount[0]?.count || 0;
       const users: IUserObject[] = results[0].paginatedResults;
@@ -479,8 +481,7 @@ const handler = baseApi().get<Request<{}, {}, {}, Record<string, string>>>(async
         ...pagination,
       });
     } else {
-      const convertedBasePipeline = convertPipelineForDocumentDB(baseAggregationPipeline);
-      results = await User.aggregate(convertedBasePipeline);
+      results = await User.aggregate(baseAggregationPipeline);
 
       await User.populate(results, { path: 'organizationId' });
 
@@ -493,7 +494,7 @@ const handler = baseApi().get<Request<{}, {}, {}, Record<string, string>>>(async
     if (error instanceof z.ZodError) {
       return res.status(400).json({ message: 'Invalid query parameters', error: error.issues });
     } else {
-      console.error('Error:', error);
+      req.logger.error('Failed to list users', { error });
       return res.status(500).json({ message: 'Internal Server Error' });
     }
   }

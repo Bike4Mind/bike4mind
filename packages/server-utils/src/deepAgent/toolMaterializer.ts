@@ -3,6 +3,7 @@ import { getUserEntitlements } from '../entitlements/index';
 import {
   resolveToolAvailability,
   buildSharedTools,
+  UrlProvenance,
   type ToolBuilderDeps,
   type ToolBuilderCallbacks,
 } from '@bike4mind/services/llm';
@@ -10,6 +11,7 @@ import { applyOrgToolPolicy } from '@bike4mind/services/llm/orgToolPolicy';
 import {
   assertOwnerHasCredits,
   creditService,
+  dataLakeService,
   estimateGeneratedMediaUsd,
   spendFreezeService,
 } from '@bike4mind/services';
@@ -25,6 +27,7 @@ import {
   fabFileRepository,
   fallbackLakeSettingsRepository,
   lakeAccessEventRepository,
+  lakeFollowRepository,
   organizationRepository,
   projectRepository,
   questRepository,
@@ -193,7 +196,7 @@ export interface DeepAgentToolMaterializerConfig {
 }
 
 export function createDeepAgentToolMaterializer(config: DeepAgentToolMaterializerConfig): ToolMaterializer {
-  return async (enabledToolNames: string[], ownerUserId: string) => {
+  return async (enabledToolNames: string[], ownerUserId: string, trustedText: string[] = []) => {
     if (enabledToolNames.length === 0) return [];
 
     const owner = (await userRepository.findById(ownerUserId)) as IUserDocument | null;
@@ -222,12 +225,20 @@ export function createDeepAgentToolMaterializer(config: DeepAgentToolMaterialize
 
     // No organizationId: a charter carries only its owner, so lake tools here stay personal. Inferring an
     // org from a linked agent would let a background mission write into an org the owner never chose.
+    const urlProvenance = new UrlProvenance();
+    urlProvenance.recordText(trustedText);
     const toolDeps: ToolBuilderDeps = {
+      urlProvenance,
       userId: ownerUserId,
       user: owner,
       getEntitlements: () => getUserEntitlements(owner),
       logger: config.logger,
       retrievalFilter: config.retrievalFilter,
+      followedLakeIds: await dataLakeService.resolveFollowedLakeIds(
+        { adminSettings: adminSettingsRepository, lakeFollows: lakeFollowRepository },
+        ownerUserId,
+        config.logger
+      ),
       db: {
         apiKeys: apiKeyRepository,
         adminSettings: adminSettingsRepository,

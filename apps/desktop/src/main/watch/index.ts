@@ -1,7 +1,6 @@
 import { join } from 'node:path';
 import { app, nativeImage, type NativeImage } from 'electron';
 import type { AttentionOpenEvent } from '@shared/attention';
-import type { ChatSessionStatusEvent, ChatStreamEvent } from '@shared/chat';
 import { IPC_CHANNELS } from '@shared/ipc';
 import { pickRoom, type WatchOverall, type WatchPreferences, type WatchPreferencesPatch } from '@shared/watch';
 import trayDone from '../../../build/tray/trayDoneTemplate.png?asset';
@@ -12,13 +11,14 @@ import trayNeedsYou from '../../../build/tray/trayNeedsYouTemplate.png?asset';
 import trayNeedsYou2x from '../../../build/tray/trayNeedsYouTemplate@2x.png?asset';
 import trayWorking from '../../../build/tray/trayWorkingTemplate.png?asset';
 import trayWorking2x from '../../../build/tray/trayWorkingTemplate@2x.png?asset';
+import type { LocalSessions } from '../localHost/localSessions';
 import { appWindows } from '../windows';
 import { registerWatchIpc } from './ipc';
 import { createMiniWindowController } from './miniWindow';
 import { createTrayController, type TrayController } from './tray';
 import { trayPresentation } from './trayPresentation';
 import { WatchPreferencesStore } from './WatchPreferencesStore';
-import { WatchService, type WatchSources } from './WatchService';
+import { followLocalSessions, WatchService } from './WatchService';
 
 const TEMPLATE_ICONS: Record<WatchOverall, readonly [string, string]> = {
   idle: [trayIdle, trayIdle2x],
@@ -28,7 +28,7 @@ const TEMPLATE_ICONS: Record<WatchOverall, readonly [string, string]> = {
 };
 
 /**
- * macOS gets the lantern templates, tinted by the system for a light or dark menu bar. Bundled
+ * macOS gets the Bike4Mind mark templates, tinted by the system for a light or dark menu bar. Bundled
  * assets lose the @2x naming convention, so both scales are added to one image by hand. Elsewhere
  * template images are not a thing, so every state shows the app icon and the tooltip carries it.
  */
@@ -50,7 +50,8 @@ function trayImages(appIcon: string): Record<WatchOverall, NativeImage> {
 }
 
 export type WatchDeps = {
-  sources: Omit<WatchSources, 'warn'>;
+  /** This computer's sessions, through the local host connection. */
+  sessions: LocalSessions;
   /** Raise the app window on a session's stage (attention's openSession). */
   openSession(open: AttentionOpenEvent): void;
   /** Bring up the app window with no particular session. */
@@ -59,11 +60,11 @@ export type WatchDeps = {
   /** Past the quit confirmation (main/index.ts quitState); a cancelled quit is not quitting. */
   isQuitting(): boolean;
   rendererDevUrl?: string;
+  /** The Orchestrate mini window (main/orchestrateMini), toggled from the menu-bar item too. */
+  orchestrateMini?: { isOpen(): boolean; toggle(): void; onOpenChanged(listener: (open: boolean) => void): void };
 };
 
 export type Watch = {
-  observeStatus(event: ChatSessionStatusEvent): void;
-  observeStream(event: ChatStreamEvent): void;
   scopeChanged(): void;
   closeMini(): void;
   /** Loads preferences, seeds the service, and reopens the mini Tavern if it was open at quit. */
@@ -76,7 +77,15 @@ export type Watch = {
  */
 export function registerWatch(deps: WatchDeps): Watch {
   const preferences = new WatchPreferencesStore(join(app.getPath('userData'), 'watch-preferences.json'));
-  const service = new WatchService({ ...deps.sources, warn: message => console.warn(message) });
+  const { sessions } = deps;
+  const service = new WatchService({
+    available: () => sessions.available(),
+    listSessions: () => sessions.listSessions(),
+    sessionStatuses: () => sessions.sessionStatuses(),
+    sessionMessages: sessionId => sessions.sessionMessages(sessionId),
+    respondToApproval: (approvalId, answer) => sessions.respondToApproval(approvalId, answer),
+    warn: message => console.warn(message),
+  });
   const mini = createMiniWindowController({
     preferences,
     isQuitting: deps.isQuitting,
@@ -121,11 +130,12 @@ export function registerWatch(deps: WatchDeps): Watch {
       action: action => {
         if (action === 'open-tavern') openTavern();
         else if (action === 'toggle-mini') mini.toggle();
+        else if (action === 'toggle-orchestrate-mini') deps.orchestrateMini?.toggle();
         else void setPreferences({ showInMenuBar: false });
       },
       menuOpened: () => service.acknowledge(),
     });
-    tray.render(trayPresentation(service.snapshot(), mini.isOpen()));
+    tray.render(trayPresentation(service.snapshot(), mini.isOpen(), deps.orchestrateMini?.isOpen()));
   }
 
   service.onChange(snapshot => {
@@ -134,6 +144,7 @@ export function registerWatch(deps: WatchDeps): Watch {
     syncTray();
   });
   mini.onVisibilityChanged(() => syncTray());
+  deps.orchestrateMini?.onOpenChanged(() => syncTray());
 
   // The user looking at the app is the user having seen that work finished.
   app.on('browser-window-focus', (_event, window) => {
@@ -157,12 +168,11 @@ export function registerWatch(deps: WatchDeps): Watch {
   });
 
   return {
-    observeStatus: event => service.observeStatus(event),
-    observeStream: event => service.observeStream(event),
     scopeChanged: () => service.scopeChanged(),
     closeMini: () => mini.hide(),
     start: async () => {
       await preferences.load();
+      followLocalSessions(service, sessions);
       service.start();
       await service.settled();
       if (preferences.current().miniOpen) mini.show();

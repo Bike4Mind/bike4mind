@@ -1,7 +1,12 @@
 package com.bike4mind.app.ui
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -34,10 +39,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -48,11 +58,15 @@ import com.bike4mind.app.AppGraph
 import com.bike4mind.app.R
 import com.bike4mind.kit.account.AccountCallError
 import com.bike4mind.kit.account.AccountDeletionController
+import com.bike4mind.kit.credits.CreditsController
+import com.bike4mind.kit.credits.CreditsState
 import com.bike4mind.kit.push.NotificationCategory
 import kotlinx.coroutines.launch
 
 class SettingsViewModel(graph: AppGraph) : ViewModel() {
     val controller = graph.settings(viewModelScope).also { it.load() }
+    val credits = graph.credits(viewModelScope).also { it.load() }
+    val busyBlocks = graph.busyBlockBrief(viewModelScope).also { it.load() }
 }
 
 /** The profile header, a switch per push category, sign out and the way to account deletion. Twin of apps/ios SettingsView. */
@@ -61,19 +75,34 @@ class SettingsViewModel(graph: AppGraph) : ViewModel() {
 fun SettingsScreen(graph: AppGraph, onBack: () -> Unit, onDeleteAccount: () -> Unit) {
     val model = viewModel { SettingsViewModel(graph) }
     val state by model.controller.state.collectAsStateWithLifecycle()
+    val credits by model.credits.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var systemAllows by remember { mutableStateOf(NotificationManagerCompat.from(context).areNotificationsEnabled()) }
+    val busyBlocks by model.busyBlocks.state.collectAsStateWithLifecycle()
+    val calendarPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        model.busyBlocks.setEnabled(true, accessGranted = granted)
+    }
+    val toggleBusyBlocks: (Boolean) -> Unit = { on ->
+        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
+        if (!on || granted) {
+            model.busyBlocks.setEnabled(on, accessGranted = granted)
+        } else {
+            // Read by CalendarBusyBlockReader.access(): once asked, a missing grant means denied, not undecided.
+            graph.busyBlockPermissions.markRequested()
+            calendarPermission.launch(Manifest.permission.READ_CALENDAR)
+        }
+    }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.settings_title)) },
-                navigationIcon = { TextButton(onClick = onBack) { Text(stringResource(R.string.action_back)) } },
+                title = { TopBarTitle(stringResource(R.string.settings_title)) },
+                navigationIcon = { TopBarBackButton(onClick = onBack, modifier = Modifier.testTag("settings-back-btn")) },
             )
         },
     ) { padding ->
-        LazyColumn(modifier = Modifier.fillMaxSize().padding(padding).testTag("settings-list")) {
+        LazyColumn(modifier = Modifier.fillMaxSize().padding(padding).readableWidth().testTag("settings-list")) {
             item {
                 ProfileHeader(
                     name = state.profile?.displayName,
@@ -82,17 +111,17 @@ fun SettingsScreen(graph: AppGraph, onBack: () -> Unit, onDeleteAccount: () -> U
                     loading = state.loading && state.profile == null,
                 )
             }
-            state.loadError?.let { error ->
-                item {
-                    Row(modifier = Modifier.padding(horizontal = Spacing.m), verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            stringResource(R.string.settings_load_failed) + " " + accountErrorText(error),
-                            color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.weight(1f),
-                        )
-                        TextButton(onClick = model.controller::load) { Text(stringResource(R.string.action_try_again)) }
-                    }
+            item(key = "load-error") {
+                val error = state.loadError
+                Row(modifier = Modifier.padding(horizontal = Spacing.m), verticalAlignment = Alignment.CenterVertically) {
+                    LiveRegionText(
+                        error?.let { stringResource(R.string.settings_load_failed) + " " + accountErrorText(it) },
+                        LiveRegionMode.Assertive,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (error != null) TextButton(onClick = model.controller::load) { Text(stringResource(R.string.action_try_again)) }
                 }
             }
 
@@ -107,27 +136,40 @@ fun SettingsScreen(graph: AppGraph, onBack: () -> Unit, onDeleteAccount: () -> U
             }
             if (!systemAllows) {
                 item {
-                    ListItem(
-                        headlineContent = { Text(stringResource(R.string.settings_notifications_off)) },
-                        supportingContent = { Text(stringResource(R.string.settings_notifications_open_system)) },
-                        modifier = Modifier.clickable {
+                    SettingsActionRow(
+                        headline = { Text(stringResource(R.string.settings_notifications_off)) },
+                        supporting = { Text(stringResource(R.string.settings_notifications_open_system)) },
+                        actionLabel = stringResource(R.string.settings_notifications_open_system_action),
+                        tag = "settings-notifications-system-btn",
+                    ) {
+                        context.startActivity(
+                            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
+                        )
+                    }
+                }
+            }
+            if (showsBusyBlockBrief(systemAllows, busyBlocks)) {
+                item {
+                    BusyBlockBriefSection(
+                        state = busyBlocks,
+                        onToggle = toggleBusyBlocks,
+                        onOpenSettings = {
                             context.startActivity(
-                                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                                    .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
+                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)),
                             )
-                        }.testTag("settings-notifications-system-btn"),
+                        },
                     )
                 }
             }
-            state.saveError?.let { error ->
-                item {
-                    Text(
-                        stringResource(R.string.settings_save_failed) + " " + accountErrorText(error),
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(horizontal = Spacing.m, vertical = Spacing.xs),
-                    )
-                }
+            item(key = "save-error") {
+                LiveRegionText(
+                    state.saveError?.let { stringResource(R.string.settings_save_failed) + " " + accountErrorText(it) },
+                    LiveRegionMode.Assertive,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(horizontal = Spacing.m, vertical = Spacing.xs),
+                )
             }
             items(NotificationCategory.entries, key = { it.wire }) { category ->
                 val (title, detail) = categoryText(category)
@@ -146,23 +188,23 @@ fun SettingsScreen(graph: AppGraph, onBack: () -> Unit, onDeleteAccount: () -> U
             }
 
             item { SectionHeader(stringResource(R.string.settings_account)) }
+            item { CreditsRow(credits, onRetry = model.credits::load) }
             item {
-                ListItem(
-                    headlineContent = { Text(stringResource(R.string.settings_sign_out)) },
-                    supportingContent = { Text(stringResource(R.string.settings_server, graph.environment.baseUrl)) },
-                    modifier = Modifier.clickable { scope.launch { graph.signOut() } }.testTag("settings-signout-btn"),
-                )
+                SettingsActionRow(
+                    headline = { Text(stringResource(R.string.settings_sign_out)) },
+                    supporting = { Text(stringResource(R.string.settings_server, graph.environment.baseUrl)) },
+                    actionLabel = stringResource(R.string.settings_sign_out_action),
+                    tag = "settings-signout-btn",
+                ) { scope.launch { graph.signOut() } }
             }
             item { HorizontalDivider() }
             item {
-                ListItem(
-                    headlineContent = {
-                        Text(stringResource(R.string.settings_delete_account), color = MaterialTheme.colorScheme.error)
-                    },
-                    supportingContent = {
-                        Text(stringResource(R.string.settings_delete_account_detail, AccountDeletionController.GRACE_PERIOD_DAYS))
-                    },
-                    modifier = Modifier.clickable(onClick = onDeleteAccount).testTag("settings-delete-account-btn"),
+                SettingsActionRow(
+                    headline = { Text(stringResource(R.string.settings_delete_account), color = MaterialTheme.colorScheme.error) },
+                    supporting = { Text(stringResource(R.string.settings_delete_account_detail, AccountDeletionController.GRACE_PERIOD_DAYS)) },
+                    actionLabel = stringResource(R.string.settings_delete_account_action),
+                    tag = "settings-delete-account-btn",
+                    onClick = onDeleteAccount,
                 )
             }
         }
@@ -174,6 +216,22 @@ fun SettingsScreen(graph: AppGraph, onBack: () -> Unit, onDeleteAccount: () -> U
     }
 }
 
+/** A settings row that runs an action: TalkBack reads it as a button and announces [actionLabel] as what a double tap does. */
+@Composable
+internal fun SettingsActionRow(
+    headline: @Composable () -> Unit,
+    supporting: @Composable () -> Unit,
+    actionLabel: String,
+    tag: String,
+    onClick: () -> Unit,
+) {
+    ListItem(
+        headlineContent = headline,
+        supportingContent = supporting,
+        modifier = Modifier.clickable(onClickLabel = actionLabel, role = Role.Button, onClick = onClick).testTag(tag),
+    )
+}
+
 @Composable
 private fun ProfileHeader(name: String?, email: String?, initial: String?, loading: Boolean) {
     Row(
@@ -181,8 +239,10 @@ private fun ProfileHeader(name: String?, email: String?, initial: String?, loadi
         horizontalArrangement = Arrangement.spacedBy(Spacing.m),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        // Grows with the font scale (never below AVATAR_SIZE) so the titleLarge initial is not clipped by the circle.
+        val avatarSize = maxOf(AVATAR_SIZE, with(LocalDensity.current) { AVATAR_SIZE.value.sp.toDp() })
         Box(
-            modifier = Modifier.size(AVATAR_SIZE).background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
+            modifier = Modifier.size(avatarSize).background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             if (loading) {
@@ -196,6 +256,40 @@ private fun ProfileHeader(name: String?, email: String?, initial: String?, loadi
             email?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
     }
+}
+
+@Composable
+private fun CreditsRow(state: CreditsState, onRetry: () -> Unit) {
+    val balance = state.balance
+    val error = state.error.takeIf { balance == null }
+    ListItem(
+        // The live region sits under the headline, not in supportingContent, so a loaded balance keeps a one-line row.
+        headlineContent = {
+            Column {
+                Text(stringResource(R.string.settings_credits))
+                LiveRegionText(
+                    error?.let { accountErrorText(it) },
+                    LiveRegionMode.Assertive,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        },
+        trailingContent = {
+            when {
+                balance != null -> Text(
+                    CreditsController.formatted(balance),
+                    style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum"),
+                    modifier = Modifier.testTag("settings-credits-balance"),
+                )
+                error != null -> TextButton(onClick = onRetry, modifier = Modifier.testTag("settings-credits-retry-btn")) {
+                    Text(stringResource(R.string.action_try_again))
+                }
+                state.loading -> CircularProgressIndicator(modifier = Modifier.size(Spacing.l))
+            }
+        },
+        modifier = Modifier.testTag("settings-credits-row"),
+    )
 }
 
 @Composable

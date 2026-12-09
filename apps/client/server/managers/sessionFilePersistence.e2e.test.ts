@@ -1,7 +1,11 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import mongoose from 'mongoose';
-import type { MongoMemoryServer } from 'mongodb-memory-server';
-import { createMongoServer, MONGO_TEST_TIMEOUT_MS } from '../../../../packages/database/src/__test__/createMongoServer';
+import type { MongoMemoryReplSet } from 'mongodb-memory-server';
+import {
+  createMongoReplSet,
+  settleAutoIndexBuilds,
+  MONGO_TEST_TIMEOUT_MS,
+} from '../../../../packages/database/src/__test__/createMongoServer';
 import {
   FabFile,
   Quest,
@@ -41,12 +45,13 @@ vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEO
  * wired to it, against a real database: a file attached by id must stay in session.knowledgeIds.
  */
 
-let mongoServer: MongoMemoryServer;
+let mongoServer: MongoMemoryReplSet;
 const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } as never;
 
 beforeAll(async () => {
-  mongoServer = await createMongoServer();
-  await mongoose.connect(mongoServer.getUri());
+  mongoServer = await createMongoReplSet();
+  await mongoose.connect(mongoServer.getUri(), { autoIndex: false });
+  await settleAutoIndexBuilds(mongoose);
   configureSlackPackage(
     { sessionManager: { getOrCreateSession, addMessageToSession } } as never,
     {
@@ -296,6 +301,8 @@ describe('a message attachment is pinned to the session it was sent in', () => {
       logger,
     });
 
+    // These are real analytics and user writes; finish them before the fixture disconnects.
+    await Promise.all(created.asyncPromises);
     expect(created.wasCreated).toBe(true);
     expect(await knowledgeIds(created.sessionId)).toEqual([csv]);
   });

@@ -28,6 +28,12 @@ vi.mock('@client/app/hooks/data/invites', () => ({
 vi.mock('@client/app/contexts/UserContext', () => ({
   useUser: () => ({ currentUser: { username: 'me' } }),
 }));
+const sessionMocks = vi.hoisted(() => ({ fetch: vi.fn() }));
+vi.mock('@client/app/hooks/data/sessions', () => ({ getOrFetchSession: sessionMocks.fetch }));
+vi.mock('@client/app/hooks/useWorkspaceTargets', () => ({
+  useSessionHomeHref: () => (session: { id: string; surface?: string | null }) =>
+    `/${session.surface ?? 'notebooks'}/${session.id}`,
+}));
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => navigateMock,
   useParams: () => ({ id: mockId.value }),
@@ -61,7 +67,7 @@ describe('SharePage', () => {
     vi.mocked(fetchInvite).mockResolvedValue(loadedInvite);
     renderPage();
 
-    fireEvent.click(await screen.findByLabelText('Accept'));
+    fireEvent.click(await screen.findByTestId('share-accept-btn'));
 
     await vi.waitFor(() => expect(inviteMutations.respond).toHaveBeenCalledTimes(1));
     expect(inviteMutations.respond).toHaveBeenCalledWith({ action: 'accept', ids: ['a', 'b', 'c', 'd', 'e'] });
@@ -72,7 +78,7 @@ describe('SharePage', () => {
     mockId.value = 'z,a,z';
     vi.mocked(fetchInvite).mockResolvedValue(loadedInvite);
     renderPage();
-    fireEvent.click(await screen.findByLabelText('Accept'));
+    fireEvent.click(await screen.findByTestId('share-accept-btn'));
     await vi.waitFor(() => expect(inviteMutations.respond).toHaveBeenCalledWith({ action: 'accept', ids: ['z', 'a'] }));
     expect(vi.mocked(fetchInvite).mock.calls.map(([id]) => id)).toEqual(['z', 'a']);
   });
@@ -82,7 +88,7 @@ describe('SharePage', () => {
     vi.mocked(fetchInvite).mockResolvedValue(loadedInvite);
     renderPage();
 
-    fireEvent.click(await screen.findByLabelText('Refuse'));
+    fireEvent.click(await screen.findByTestId('share-decline-btn'));
 
     await vi.waitFor(() => expect(inviteMutations.respond).toHaveBeenCalledTimes(1));
     expect(inviteMutations.respond).toHaveBeenCalledWith({ action: 'refuse', ids: ['a', 'b', 'c'] });
@@ -93,7 +99,7 @@ describe('SharePage', () => {
     vi.mocked(fetchInvite).mockResolvedValue(loadedInvite);
     renderPage();
 
-    fireEvent.click(await screen.findByLabelText('Accept'));
+    fireEvent.click(await screen.findByTestId('share-accept-btn'));
 
     await vi.waitFor(() => expect(inviteMutations.accept).toHaveBeenCalledWith('abc'));
     expect(inviteMutations.respond).not.toHaveBeenCalled();
@@ -104,7 +110,7 @@ describe('SharePage', () => {
     vi.mocked(fetchInvite).mockImplementation(async id => (id === 'a' ? 'expired' : loadedInvite));
     renderPage();
 
-    expect(await screen.findByLabelText('Accept')).toBeTruthy();
+    expect(await screen.findByTestId('share-accept-btn')).toBeTruthy();
     expect(screen.queryByTestId('share-expired-modal')).toBeNull();
     expect(screen.queryByTestId('share-unavailable-modal')).toBeNull();
   });
@@ -117,7 +123,7 @@ describe('SharePage', () => {
     });
     renderPage();
 
-    expect(await screen.findByLabelText('Accept')).toBeTruthy();
+    expect(await screen.findByTestId('share-accept-btn')).toBeTruthy();
     expect(screen.queryByTestId('share-error-modal')).toBeNull();
   });
 
@@ -127,7 +133,7 @@ describe('SharePage', () => {
 
     expect(await screen.findByTestId('share-unavailable-modal')).toBeTruthy();
     expect(screen.getByTestId('share-unavailable-home-btn')).toBeTruthy();
-    expect(screen.queryByLabelText('Accept')).toBeNull();
+    expect(screen.queryByTestId('share-accept-btn')).toBeNull();
   });
 
   it('shows an expired modal, never Accept, when the invite has expired (410)', async () => {
@@ -137,7 +143,7 @@ describe('SharePage', () => {
     expect(await screen.findByTestId('share-expired-modal')).toBeTruthy();
     expect(screen.getByTestId('share-expired-home-btn')).toBeTruthy();
     expect(screen.queryByTestId('share-unavailable-modal')).toBeNull();
-    expect(screen.queryByLabelText('Accept')).toBeNull();
+    expect(screen.queryByTestId('share-accept-btn')).toBeNull();
   });
 
   it('renders Accept for a loaded invite', async () => {
@@ -145,8 +151,94 @@ describe('SharePage', () => {
     renderPage();
 
     expect(await screen.findByText('Doc')).toBeTruthy();
-    expect(screen.getByLabelText('Accept')).toBeTruthy();
+    expect(screen.getByTestId('share-accept-btn')).toBeTruthy();
     expect(screen.queryByTestId('share-error-modal')).toBeNull();
+  });
+
+  it('names the inviter and what the invite is for', async () => {
+    vi.mocked(fetchInvite).mockResolvedValue({ name: 'Plan', type: 'Session', username: 'someone-else' } as never);
+    renderPage();
+
+    const card = await screen.findByTestId('share-invite-card');
+    expect(card.textContent).toContain('someone-else invited you to a session');
+    expect(screen.getByTestId('share-accept-btn').textContent).toBe('Join session');
+    expect(screen.getByTestId('share-decline-btn')).toBeTruthy();
+  });
+
+  it('names the inviter by their display name when the invite carries one', async () => {
+    vi.mocked(fetchInvite).mockResolvedValue({
+      name: 'Plan',
+      type: 'Session',
+      username: 'anna-x',
+      inviterName: 'Anna Owner',
+    } as never);
+    renderPage();
+
+    const card = await screen.findByTestId('share-invite-card');
+    expect(card.textContent).toContain('Anna Owner invited you to a session');
+    expect(card.textContent).not.toContain('anna-x');
+  });
+
+  it('opens a joined notebook where it lives', async () => {
+    vi.mocked(fetchInvite).mockResolvedValue({
+      name: 'Plan',
+      type: 'Session',
+      username: 'someone-else',
+      documentId: 's1',
+    } as never);
+    inviteMutations.accept.mockResolvedValue({ type: 'Session', documentId: 's1' });
+    sessionMocks.fetch.mockResolvedValue({ id: 's1', surface: 'workspace' });
+    renderPage();
+
+    fireEvent.click(await screen.findByTestId('share-accept-btn'));
+
+    await vi.waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ href: '/workspace/s1' }));
+    expect(navigateMock).not.toHaveBeenCalledWith({ to: '/' });
+  });
+
+  it('falls back to the notebook route when the joined notebook cannot be read', async () => {
+    vi.mocked(fetchInvite).mockResolvedValue({
+      name: 'Plan',
+      type: 'Session',
+      username: 'someone-else',
+      documentId: 's1',
+    } as never);
+    inviteMutations.accept.mockResolvedValue({ type: 'Session', documentId: 's1' });
+    sessionMocks.fetch.mockRejectedValue(new Error('boom'));
+    renderPage();
+
+    fireEvent.click(await screen.findByTestId('share-accept-btn'));
+
+    await vi.waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: '/notebooks/$id', params: { id: 's1' } }));
+  });
+
+  it('offers Copy link, not accept or decline, on your own invite', async () => {
+    vi.mocked(fetchInvite).mockResolvedValue({ name: 'Plan', type: 'Session', username: 'me' } as never);
+    renderPage();
+
+    expect(await screen.findByTestId('share-copy-link-btn')).toBeTruthy();
+    expect(screen.queryByTestId('share-accept-btn')).toBeNull();
+    expect(screen.queryByTestId('share-decline-btn')).toBeNull();
+    fireEvent.click(screen.getByTestId('share-own-home-btn'));
+    expect(navigateMock).toHaveBeenCalledWith({ to: '/' });
+  });
+
+  it('keeps accept and decline for the other invites in a link that also carries your own', async () => {
+    mockId.value = 'mine,theirs,also-theirs';
+    vi.mocked(fetchInvite).mockImplementation(
+      async id => ({ name: `Plan ${id}`, type: 'Session', username: id === 'mine' ? 'me' : 'someone-else' }) as never
+    );
+    renderPage();
+
+    const card = await screen.findByTestId('share-invite-card');
+    expect(card.textContent).toContain('someone-else invited you');
+    expect(screen.getByTestId('share-own-skipped-note')).toBeTruthy();
+    expect(screen.queryByTestId('share-copy-link-btn')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('share-decline-btn'));
+    await vi.waitFor(() =>
+      expect(inviteMutations.respond).toHaveBeenCalledWith({ action: 'refuse', ids: ['theirs', 'also-theirs'] })
+    );
   });
 
   it('shows the expired modal, never Accept, for a loaded invite whose expiresAt has passed', async () => {
@@ -157,7 +249,7 @@ describe('SharePage', () => {
     renderPage();
 
     expect(await screen.findByTestId('share-expired-modal')).toBeTruthy();
-    expect(screen.queryByLabelText('Accept')).toBeNull();
+    expect(screen.queryByTestId('share-accept-btn')).toBeNull();
   });
 
   it('shows the expired modal, not a retry modal, when one invite expired and another failed', async () => {
@@ -177,7 +269,7 @@ describe('SharePage', () => {
     renderPage();
 
     expect(await screen.findByTestId('share-error-modal')).toBeTruthy();
-    expect(screen.queryByLabelText('Accept')).toBeNull();
+    expect(screen.queryByTestId('share-accept-btn')).toBeNull();
     expect(fetchInvite).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByTestId('share-error-retry-btn'));
     await vi.waitFor(() => expect(fetchInvite).toHaveBeenCalledTimes(2));
@@ -203,15 +295,15 @@ describe('SharePage', () => {
 
     expect(await screen.findByTestId('share-revoked-modal')).toBeTruthy();
     expect(screen.queryByTestId('share-error-modal')).toBeNull();
-    expect(screen.queryByLabelText('Accept')).toBeNull();
+    expect(screen.queryByTestId('share-accept-btn')).toBeNull();
   });
 
   it('offers Accept but not Refuse on an organization share link', async () => {
     vi.mocked(fetchInvite).mockResolvedValue(orgLink);
     renderPage();
 
-    expect(await screen.findByLabelText('Accept')).toBeTruthy();
-    expect(screen.queryByLabelText('Refuse')).toBeNull();
+    expect(await screen.findByTestId('share-accept-btn')).toBeTruthy();
+    expect(screen.queryByTestId('share-decline-btn')).toBeNull();
   });
 
   it.each([
@@ -224,7 +316,7 @@ describe('SharePage', () => {
     acceptRejects(message, status);
     renderPage();
 
-    fireEvent.click(await screen.findByLabelText('Accept'));
+    fireEvent.click(await screen.findByTestId('share-accept-btn'));
 
     expect(await screen.findByTestId(`share-accept-${kind}-modal`)).toBeTruthy();
     expect(navigateMock).not.toHaveBeenCalled();
@@ -235,7 +327,7 @@ describe('SharePage', () => {
     acceptRejects('You are already a member of this organization', 409);
     renderPage();
 
-    fireEvent.click(await screen.findByLabelText('Accept'));
+    fireEvent.click(await screen.findByTestId('share-accept-btn'));
     fireEvent.click(await screen.findByTestId('share-accept-member-btn'));
 
     expect(navigateMock).toHaveBeenCalledWith({ to: '/organizations/$id', params: { id: 'org-1' } });
@@ -246,7 +338,7 @@ describe('SharePage', () => {
     acceptRejects('You are already a member of this organization', 409);
     renderPage();
 
-    fireEvent.click(await screen.findByLabelText('Accept'));
+    fireEvent.click(await screen.findByTestId('share-accept-btn'));
 
     expect(await screen.findByTestId('share-accept-member-modal')).toBeTruthy();
     expect(inviteMutations.accept).toHaveBeenCalledTimes(1);
@@ -268,7 +360,7 @@ describe('SharePage', () => {
       inviteMutations.accept.mockResolvedValue(acceptBody('already-member'));
       renderPage();
 
-      fireEvent.click(await screen.findByLabelText('Accept'));
+      fireEvent.click(await screen.findByTestId('share-accept-btn'));
 
       const modal = await screen.findByTestId('share-accept-already-member-modal');
       expect(modal.textContent).toContain('An organization owner can change your role');
@@ -282,10 +374,59 @@ describe('SharePage', () => {
       inviteMutations.accept.mockResolvedValue(acceptBody('accepted'));
       renderPage();
 
-      fireEvent.click(await screen.findByLabelText('Accept'));
+      fireEvent.click(await screen.findByTestId('share-accept-btn'));
 
       await vi.waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: '/' }));
       expect(screen.queryByTestId('share-accept-already-member-modal')).toBeNull();
+    });
+  });
+
+  describe('space link', () => {
+    const spaceLink = {
+      name: 'Guild',
+      type: 'Space',
+      isLinkOnly: true,
+      documentId: 'space-1',
+      username: 'owner',
+      spacePreview: { name: 'Guild', description: null, ownerName: 'Olive', memberCount: 3, viewerIsMember: false },
+    } as never;
+
+    it('renders the Space landing instead of the generic share modal', async () => {
+      vi.mocked(fetchInvite).mockResolvedValue(spaceLink);
+      renderPage();
+
+      expect(await screen.findByTestId('space-join-btn')).toHaveTextContent('Join Space');
+      expect(screen.queryByLabelText('Accept')).toBeNull();
+    });
+
+    it('offers Refuse on a single named Space invite and calls the refuse mutation', async () => {
+      vi.mocked(fetchInvite).mockResolvedValue({ ...(spaceLink as object), isLinkOnly: false } as never);
+      renderPage();
+
+      fireEvent.click(await screen.findByTestId('space-join-refuse-btn'));
+
+      await vi.waitFor(() => expect(inviteMutations.refuse).toHaveBeenCalledWith('abc'));
+      await vi.waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: '/' }));
+    });
+
+    it('offers no Refuse on a Space link', async () => {
+      vi.mocked(fetchInvite).mockResolvedValue(spaceLink);
+      renderPage();
+
+      await screen.findByTestId('space-join-btn');
+      expect(screen.queryByTestId('space-join-refuse-btn')).toBeNull();
+    });
+
+    it('joins with the single-invite call and opens the Space', async () => {
+      vi.mocked(fetchInvite).mockResolvedValue(spaceLink);
+      renderPage();
+
+      fireEvent.click(await screen.findByTestId('space-join-btn'));
+
+      await vi.waitFor(() => expect(inviteMutations.accept).toHaveBeenCalledWith('abc'));
+      await vi.waitFor(() =>
+        expect(navigateMock).toHaveBeenCalledWith({ to: '/spaces/$id', params: { id: 'space-1' } })
+      );
     });
   });
 
@@ -294,7 +435,7 @@ describe('SharePage', () => {
     acceptRejects('Something else', 500);
     renderPage();
 
-    fireEvent.click(await screen.findByLabelText('Accept'));
+    fireEvent.click(await screen.findByTestId('share-accept-btn'));
 
     await vi.waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: '/' }));
   });

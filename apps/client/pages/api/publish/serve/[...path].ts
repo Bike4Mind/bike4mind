@@ -1,4 +1,6 @@
+import { ApiKeyScope } from '@bike4mind/common';
 import { recordVerifiedView } from '@server/services/publish/recordVerifiedView';
+import { isCrawlerUserAgent } from '@server/services/publish/isCrawlerUserAgent';
 import {
   currentPublishedIndexKey,
   downloadPublishedIndex,
@@ -34,7 +36,7 @@ import {
   type PublishUser,
   type SandboxAsset,
 } from '@server/services/publish';
-import { stripSearchResultCardFences, type CitableSource } from '@bike4mind/common';
+import { ANNOTATION_ANCHOR_TEXT_MAX, stripSearchResultCardFences, type CitableSource } from '@bike4mind/common';
 import { getClientIp } from '@bike4mind/server-utils/utils/ip';
 import { parsePublishPath } from '@server/services/publish/parsePublishPath';
 import { HASH_BRIDGE_JS } from '@bike4mind/server-utils/services/publish/fragmentNav';
@@ -45,15 +47,14 @@ import {
   isRedirectedFetchDest,
   mediaLinkTtlSeconds,
   inlineTypeFor,
-  isSafeSignedOrigin,
   isStreamedFile,
-  signedResponseFor,
 } from '@bike4mind/server-utils/services/publish/signedFiles';
 import { gateProofSecondsLeft, requestHasGateProof } from '@bike4mind/server-utils/services/publish/publishGateToken';
+import { makeBundleFileSigner } from '@server/services/publish/resolveBundleDownload';
 import { renderPassphraseShell } from '@server/services/publish/renderPassphraseShell';
 import { injectSignupGateBridge } from '@server/services/publish/signupGateBridge';
 import { PUBLISH_HOST } from '@bike4mind/server-utils/services/publish/validateBundle';
-import { displayReplyTitleFromLine, replyFirstLine } from '@server/services/publish/plainTitle';
+import { displayReplyTitleFromBasis, replyTitleBasis, type ReplyTitleBasis } from '@server/services/publish/plainTitle';
 import {
   buildBundleScriptSrc,
   escapeHtml,
@@ -77,6 +78,7 @@ import {
   stripSignupGateHtml,
 } from '@client/app/utils/shareFooter';
 import { getOpenSignupStarterCredits } from '@server/utils/starterCredits';
+import { hasQualifyingSocialParty } from '@server/services/gears/socialParty';
 // Use require for all Prism imports so ESM/CJS interop can't split the singleton:
 // language component files call require('../prism-core') and must get the exact same
 // object reference that our highlight calls use.
@@ -110,7 +112,8 @@ import {
   type ArtifactParseResult,
 } from '@bike4mind/server-utils/app/utils/artifactParser';
 import { B4M_HORIZONTAL_LOGO_SVG } from '@client/app/utils/b4mLogo';
-import { WEBSITE_URL, getBrandName } from '@client/config/general';
+import { getBrandName } from '@client/config/general';
+import { publishedAuthorShareLink, publishMarketingUrl, type ShareLinkVia } from '@server/referrals/shareLink';
 import type { PublishScopeTier, PublishVisibility } from '@bike4mind/common';
 
 /**
@@ -196,7 +199,9 @@ function replyBodyForExport(artifact: PublishedArtifactLean): string {
 // Bearer-JWT first (browser/client loader), then X-API-Key (programmatic). apiKeyAuth
 // early-returns when req.user is already set, so the order lets Bearer win.
 const optionalJwtShim = optionalJwtAuth();
-const optionalAuthShim = apiKeyAuth();
+const optionalAuthShim = apiKeyAuth([ApiKeyScope.ARTIFACTS_PUBLISH, ApiKeyScope.ADMIN], undefined, {
+  grandfatherLegacyKeys: true,
+});
 
 // Anonymous `/a/<shareToken>` requests are the abuse/DoS surface for share links.
 // Bound them per client (keyed by IP for anonymous viewers); a bundle load fans out
@@ -240,18 +245,22 @@ function runShim(
 const APP_HOST_SRC = PUBLISH_HOST ? `https://${PUBLISH_HOST}` : '';
 // Brand-driven fallback for shared-artifact titles; neutral when APP_NAME is unset.
 const SHARED_FALLBACK_TITLE = process.env.APP_NAME ? `Shared from ${process.env.APP_NAME}` : 'Shared';
-// Reply rows saved before deriveTitle stripped markers still carry them, so strip those on read (see
-// displayReplyTitle). Explicit reply titles and fabfile/bundle names are left verbatim.
-// The first line is memoized per artifact object (one per request) so share meta, viewer and export
-// parse the reply body at most once between them.
-const firstLineCache = new WeakMap<object, string | undefined>();
-const cachedReplyFirstLine = (artifact: { renderedBody?: string }): string | undefined => {
-  if (!firstLineCache.has(artifact)) firstLineCache.set(artifact, replyFirstLine(artifact.renderedBody ?? ''));
-  return firstLineCache.get(artifact);
+// Reply rows saved by an older title derivation still carry its markers or table/fence syntax, so
+// re-derive those on read (see displayReplyTitle). Explicit reply titles and fabfile/bundle names are
+// left verbatim. The basis is memoized per artifact object (one per request) so share meta, viewer and
+// export parse the reply body at most once between them.
+const titleBasisCache = new WeakMap<object, ReplyTitleBasis>();
+const cachedReplyTitleBasis = (artifact: { renderedBody?: string }): ReplyTitleBasis => {
+  let basis = titleBasisCache.get(artifact);
+  if (!basis) {
+    basis = replyTitleBasis(artifact.renderedBody ?? '');
+    titleBasisCache.set(artifact, basis);
+  }
+  return basis;
 };
 const plainTitle = (title: string, artifact: { source: { kind: string }; renderedBody?: string }): string =>
   artifact.source.kind === 'reply'
-    ? displayReplyTitleFromLine(title, cachedReplyFirstLine(artifact)) || SHARED_FALLBACK_TITLE
+    ? displayReplyTitleFromBasis(title, cachedReplyTitleBasis(artifact)) || SHARED_FALLBACK_TITLE
     : title;
 const withAppHost = (base: string) => (APP_HOST_SRC ? `${base} ${APP_HOST_SRC}` : base);
 const ASSET_CSP = [
@@ -431,7 +440,11 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
   }
 
   const storage = getPublishedArtifactsStorage();
-  const signFile = makeFileSigner(storage, artifact, req);
+  const signFile = makeBundleFileSigner(
+    storage,
+    artifact,
+    resolveDocOrigin(req.headers.host, req.headers['x-forwarded-proto'])
+  );
 
   // A `public` artifact with an access gate must NOT serve like open-public:
   // no CDN caching, no isolated public origin, and bundles inline their assets
@@ -958,7 +971,7 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
     const skipped = [...collected.oversized, ...collected.failed];
     if (skipped.length) {
       // No silent truncation - the download is missing bytes, so say which.
-      console.warn(`[publish] export ${artifact.publicId} dropped ${skipped.length} asset(s):`, skipped);
+      req.logger.warn('Publish export dropped assets', { publicId: artifact.publicId, skippedCount: skipped.length });
       res.setHeader('X-Publish-Dropped-Assets', String(skipped.length));
       res.setHeader('X-Publish-Dropped-Asset-Names', truncateHeaderList(skipped, 1024));
     }
@@ -1057,10 +1070,10 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
   if (droppedAssets.length) {
     // No silent truncation - surface skipped assets to operators and reviewers, both the
     // count and the names (truncated to keep the header well under typical 8KB limits).
-    console.warn(
-      `[publish] bundle ${artifact.publicId} dropped ${droppedAssets.length} oversized/failed asset(s):`,
-      droppedAssets
-    );
+    req.logger.warn('Publish bundle dropped assets', {
+      publicId: artifact.publicId,
+      droppedCount: droppedAssets.length,
+    });
     res.setHeader('X-Publish-Dropped-Assets', String(droppedAssets.length));
     res.setHeader('X-Publish-Dropped-Asset-Names', truncateHeaderList(droppedAssets, 1024));
   }
@@ -1163,17 +1176,18 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
           siteName: process.env.APP_NAME || '',
         })
       : null;
-  // Lead-gen targets, both runtime-derived (no hardcoded brand host): the marketing
-  // site with UTM attribution when configured, else a branded fallback. The embed
-  // pill falls back to the artifact's canonical page; the own-tab bar falls back to
-  // the app root (the viewer is already on the canonical page). The bar only renders
-  // for an own-tab open-public artifact.
-  const marketing = (medium: string) =>
-    WEBSITE_URL
-      ? `${WEBSITE_URL.replace(/\/+$/, '')}/?utm_source=shared-artifact&utm_medium=${medium}&utm_campaign=publish`
-      : '';
-  const pillHref = isEmbed ? marketing('embed-badge') || `${docOrigin}${canonicalPath}` : '';
-  const barHref = !isEmbed && isOpenPublic ? marketing('share-bar') || `${docOrigin}/` : '';
+  // Lead-gen targets, both runtime-derived (no hardcoded brand host). The author's share
+  // link comes first: it lands on the same tagged marketing page (signup when none is
+  // configured), and a signup that follows credits the author (server/referrals/shareLink.ts).
+  // Without one, the marketing site with UTM attribution when configured, else a branded
+  // fallback. The embed pill falls back to the artifact's canonical page; the own-tab bar
+  // falls back to the app root (the viewer is already on the canonical page). The bar only
+  // renders for an own-tab open-public artifact.
+  const leadVia: ShareLinkVia | null = isEmbed ? 'embed-badge' : isOpenPublic ? 'share-bar' : null;
+  const authorLink = leadVia ? await publishedAuthorShareLink(artifact.ownerId, owner, leadVia) : null;
+  const marketing = (via: ShareLinkVia) => publishMarketingUrl(via) ?? '';
+  const pillHref = isEmbed ? authorLink || marketing('embed-badge') || `${docOrigin}${canonicalPath}` : '';
+  const barHref = !isEmbed && isOpenPublic ? authorLink || marketing('share-bar') || `${docOrigin}/` : '';
   // "Save as HTML" on the wrapper - see `exportSelfAuthorizes`. Dropped in embed mode,
   // which is chrome-less by design.
   const exportHtmlHref =
@@ -1183,6 +1197,10 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
   const wrapperArtifact: PublishedArtifactLean = isSubPage
     ? { ...artifact, commentPolicy: 'none', versions: [] }
     : artifact;
+  // A CDN-cacheable wrapper (the anonymous open-public render) would count only cache misses, and
+  // could never leave out a signed-in owner, so the page reports its own view through the widget
+  // to /api/publish/event instead. An embed carries no widget and keeps counting here.
+  const pageReportsView = !isEmbed && bundleCacheControl.startsWith('public');
   const wrapperPage = renderBundleWrapper(
     wrapperArtifact,
     srcdoc,
@@ -1199,7 +1217,8 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
     // For a sign-up prospect the bar's "Try" link would repeat a CTA the framed page already
     // carries: the gate, or the footer card baked into a gate-less page (full HTML documents).
     !signupGateShown && !(showSignupGate && hasShareFooterCardHtml(indexHtml)),
-    signupGateShown
+    signupGateShown,
+    pageReportsView
   );
 
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
@@ -1209,10 +1228,12 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
   );
   res.setHeader('Cache-Control', bundleCacheControl);
   res.setHeader('X-Content-Type-Options', 'nosniff');
-  bumpViewCount(artifact, req.user as { id?: string } | undefined, req.headers['user-agent'], {
-    gateView: gateViewAudit,
-    shareTokenEntryId,
-  });
+  if (!pageReportsView) {
+    bumpViewCount(artifact, req.user as { id?: string } | undefined, req.headers['user-agent'], {
+      gateView: gateViewAudit,
+      shareTokenEntryId,
+    });
+  }
   return res.status(200).send(wrapperPage);
 });
 
@@ -1270,7 +1291,9 @@ function renderBundleWrapper(
    */
   barCta = true,
   /** The framed render carries the sign-up gate bridge (see signupGateBridge.ts). */
-  gateBridge = false
+  gateBridge = false,
+  /** The widget reports this page view (`data-b4m-report-view`); the same for every viewer, so cache-safe. */
+  reportView = false
 ): string {
   const titleHtml = escapeHtml(artifact.title || SHARED_FALLBACK_TITLE);
   // HTML attribute escape: inside a double-quoted attribute value only `&` and `"` are
@@ -1307,7 +1330,8 @@ function renderBundleWrapper(
   // which this navigation cannot identify. Only until one verified view lands: the Published
   // gear needs just one, and each report costs the viewer a refresh-token exchange.
   const countView = (artifact.verifiedExternalViewCount ?? 0) === 0 ? ' data-b4m-count-view' : '';
-  const widgetScript = embed ? '' : `\n<script src="/api/publish/widget"${countView} defer></script>`;
+  const reportViewAttr = reportView ? ' data-b4m-report-view' : '';
+  const widgetScript = embed ? '' : `\n<script src="/api/publish/widget"${countView}${reportViewAttr} defer></script>`;
   // Abuse-report affordance: a plain anchor floats over the iframe. It is a
   // top-level navigation (not blocked by the wrapper's script-src/form-action CSP) to
   // the app-origin report flow. The bundle in the opaque-origin iframe can't reach it.
@@ -1347,9 +1371,13 @@ function renderBundleWrapper(
   const barPrint = `\n    <button class="b4m-bar-print" type="button" hidden>Save as PDF</button>`;
   const bar = barPresent
     ? `\n<div class="b4m-bar">
-  <span class="b4m-bar-l">Built with ${liveryBarMark(brandName)}${LIVERY_REG}</span>
-  <span class="b4m-bar-r">${barPrint}${barExport}
+  <span class="b4m-bar-l"><span class="b4m-bar-w">Built with </span>${liveryBarMark(brandName)}${LIVERY_REG}</span>
+  <input type="checkbox" id="b4m-more" class="b4m-bar-toggle">
+  <span class="b4m-bar-r">
+    <label for="b4m-more" class="b4m-bar-more" aria-label="More actions"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></label>
+    <span class="b4m-bar-menu">${barPrint}${barExport}
     <a class="b4m-bar-report" href="${reportHref}" rel="nofollow" target="_top">Report</a>
+    </span>
     <a class="b4m-bar-cta" href="${escapeHtml(barHref)}" target="_blank" rel="noopener noreferrer"${
       barCta ? '' : ' hidden'
     }>Try ${escapeHtml(brandName)}${LIVERY_REG} &rarr;</a>
@@ -1395,6 +1423,21 @@ function renderBundleWrapper(
 .b4m-bar-report:hover,.b4m-bar-export:hover,.b4m-bar-print:hover{color:#cbd5e1}
 .b4m-bar-cta{padding:8px 14px;border-radius:9px;background:${LIVERY_ORANGE};color:#fff;font-weight:700;text-decoration:none;white-space:nowrap}
 .b4m-bar-cta:hover{filter:brightness(1.07)}
+.b4m-bar-menu{display:flex;align-items:center;gap:14px}
+.b4m-bar-more{display:none;align-items:center;justify-content:center;width:40px;height:40px;border-radius:8px;color:#cbd5e1;cursor:pointer}
+.b4m-bar-toggle{position:absolute;opacity:0;width:1px;height:1px;margin:0;pointer-events:none}
+.b4m-bar-toggle:focus-visible~.b4m-bar-r .b4m-bar-more{outline:2px solid #fff;outline-offset:-2px}
+@media (max-width:600px){
+.b4m-bar{padding:0 12px}
+.b4m-bar-w{display:none}
+.b4m-bar-r{gap:6px}
+.b4m-bar-more{display:inline-flex}
+.b4m-bar-menu{display:none;position:absolute;right:12px;bottom:calc(100% + 6px);flex-direction:column;align-items:stretch;gap:0;
+  background:${LIVERY_NAVY};border:1px solid rgba(255,255,255,.14);border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,.35);padding:4px 0;min-width:160px}
+.b4m-bar-toggle:checked~.b4m-bar-r .b4m-bar-menu{display:flex}
+.b4m-bar-menu>*{display:flex;align-items:center;min-height:40px;padding:0 16px;font-size:13px;color:#cbd5e1;text-align:left;box-sizing:border-box}
+.b4m-bar-menu>[hidden]{display:none}
+}
 .b4m-ver{position:fixed;bottom:${barPresent ? '62px' : '10px'};left:10px;z-index:2147483647;display:flex;align-items:center;gap:8px;
   font:500 11px/1 ui-sans-serif,system-ui,-apple-system,sans-serif;color:#cbd5e1;background:rgba(13,24,48,.78);
   padding:5px 9px;border-radius:8px;backdrop-filter:blur(4px)}
@@ -1642,16 +1685,11 @@ function cacheControlFor(visibility: PublishVisibility): string {
   return 'private, no-store, must-revalidate';
 }
 
-/** Link-preview crawlers and indexers fetch every pasted URL automatically -
- *  merely PASTING your own link into Slack must not count as "someone saw it".
- *  Substring match on the UA, lowercased; the generic bot/crawler/spider tail
- *  catches the long tail of unfurlers. */
-const CRAWLER_UA_RE =
-  /slackbot|discordbot|twitterbot|facebookexternalhit|linkedinbot|whatsapp|telegrambot|skypeuripreview|googlebot|bingbot|applebot|duckduckbot|yandex|baiduspider|petalbot|bot\b|crawler|spider|preview/i;
-
 /** Record view analytics and verified reward evidence after page admission.
+ * The signed-in owner and crawlers count nowhere; an anonymous owner cannot be told apart and counts.
  * Writes are best-effort so analytics failures do not interrupt serving a page.
  * Bundle browser navigations also report their authenticated view via /api/publish/view.
+ * A cacheable open-public bundle wrapper is not counted here: its page reports the view itself.
  * Anonymous views never count as external: without a credential the owner cannot be told apart.
  */
 function bumpViewCount(
@@ -1671,10 +1709,8 @@ function bumpViewCount(
   const { gateView, shareTokenEntryId } = opts;
   const isAuthed = !!viewer?.id;
   const isOwner = isAuthed && String(viewer!.id) === String(artifact.ownerId);
-  const isCrawler = !!userAgent && CRAWLER_UA_RE.test(userAgent);
-  const countsAsExternal = isAuthed && !isOwner && !isCrawler;
-  if (countsAsExternal) void recordVerifiedView(artifact, String(viewer!.id)).catch(() => undefined);
-  const inc = countsAsExternal ? { viewCount: 1, externalViewCount: 1 } : { viewCount: 1 };
+  const isCrawler = isCrawlerUserAgent(userAgent);
+  const signedInOther = isAuthed && !isOwner && !isCrawler;
   // The per-link counter needs its own definition, NOT externalViewCount's: a share link exists
   // so the viewer does NOT sign in, so requiring authentication would leave it at zero forever.
   // Anonymous-inclusive and crawler-excluded; owner-excluded only when the owner is
@@ -1683,8 +1719,15 @@ function bumpViewCount(
   // for externalViewCount, where it was a credit-reward bypass): a per-link count is a
   // vanity/diagnostic number that grants nothing.
   const countsAsShareView = !!shareTokenEntryId && !isOwner && !isCrawler;
-  void (
-    countsAsShareView
+  // Neither the owner nor a crawler is an audience, so no counter moves for them.
+  void (async () => {
+    if (isOwner || isCrawler) return;
+    const countsAsExternal =
+      signedInOther &&
+      (await hasQualifyingSocialParty(String(artifact.ownerId), [String(viewer!.id)]).catch(() => false));
+    if (countsAsExternal) void recordVerifiedView(artifact, String(viewer!.id), true).catch(() => undefined);
+    const inc = countsAsExternal ? { viewCount: 1, externalViewCount: 1 } : { viewCount: 1 };
+    await (countsAsShareView
       ? PublishedArtifact.updateOne(
           { publicId: artifact.publicId },
           {
@@ -1693,8 +1736,8 @@ function bumpViewCount(
           },
           { arrayFilters: [{ 'entry._id': shareTokenEntryId }] }
         )
-      : PublishedArtifact.updateOne({ publicId: artifact.publicId }, { $inc: inc })
-  ).catch(() => undefined);
+      : PublishedArtifact.updateOne({ publicId: artifact.publicId }, { $inc: inc }));
+  })().catch(() => undefined);
   // Audit non-owner authenticated gate views only: the point is who OTHER than the
   // owner reached a gated artifact, and the owner bypasses their own gate anyway.
   if (gateView && viewer?.id && !isOwner) {
@@ -1784,9 +1827,9 @@ function extractViewerArtifacts(body: string, kind: string): ArtifactParseResult
 
 /**
  * Clean a snapshot title for display. A reply that LEADS with an `<artifact ...>` tag was
- * snapshotted with the raw wrapper tag as its title (deriveTitle took the first line); recover
+ * snapshotted with the raw wrapper tag as its title (the reply title derivation took the first line); recover
  * a sensible title from the first named embedded artifact, else the neutral fallback. New
- * publishes no longer hit this (deriveTitle now skips artifact tags), but existing rows do.
+ * publishes no longer hit this (deriveReplyTitle in plainTitle.ts now skips artifact tags), but existing rows do.
  */
 function cleanViewerTitle(rawTitle: string | undefined, artifacts: ParsedArtifact[]): string {
   const t = (rawTitle ?? '').trim();
@@ -2157,7 +2200,7 @@ ${footer}
  * only exchanges UI messages with the parent wrapper widget:
  *   parent -> iframe : { b4m:'pinmode', on } | { b4m:'pins', pins:[{id,x,y,pending}] } | { b4m:'scrollto', y }
  *   (GEOMETRY ONLY - never comment text/author: the iframe runs untrusted author JS)
- *   iframe -> parent : { b4m:'ready' } | { b4m:'pin-dropped', x, y } | { b4m:'pin-activate', id }
+ *   iframe -> parent : { b4m:'ready' } | { b4m:'pin-dropped', x, y, text? } | { b4m:'pin-activate', id }
  * Coords are normalized 0..1 against the bundle document's scroll size. Both sides validate
  * the message source AND origin (parent <-> iframe). In Approach B the iframe is a TRUE
  * cross-origin frame, so the bridge pins its parent's origin from `document.referrer` (the
@@ -2177,7 +2220,7 @@ const PIN_BRIDGE_JS = String.raw`(function(){
   function post(m){try{parent.postMessage(m,PO);}catch(e){}}
   function setMode(on){pinMode=on;var c=on?'crosshair':'';document.documentElement.style.cursor=c;if(document.body){document.body.style.cursor=c;}}
   function draw(){var l=L();l.textContent='';pins.forEach(function(p){if(typeof p.x!=='number'||typeof p.y!=='number'){return;}var m=document.createElement('div');m.style.cssText='position:absolute;width:22px;height:22px;margin:-11px 0 0 -11px;border:2px solid #fff;border-radius:50% 50% 50% 0;transform:rotate(-45deg);box-shadow:0 2px 8px rgba(0,0,0,.3);cursor:pointer;pointer-events:auto;background:'+(p.pending?'#e0a800':'#3949d4');m.style.left=(p.x*W())+'px';m.style.top=(p.y*H())+'px';m.addEventListener('click',function(e){e.stopPropagation();post({b4m:'pin-activate',id:p.id});});l.appendChild(m);});}
-  document.addEventListener('click',function(e){if(!pinMode){return;}e.preventDefault();e.stopPropagation();var x=e.pageX/W(),y=e.pageY/H();setMode(false);post({b4m:'pin-dropped',x:Math.max(0,Math.min(1,x)),y:Math.max(0,Math.min(1,y))});},true);
+  document.addEventListener('click',function(e){if(!pinMode){return;}e.preventDefault();e.stopPropagation();var x=e.pageX/W(),y=e.pageY/H();setMode(false);var m={b4m:'pin-dropped',x:Math.max(0,Math.min(1,x)),y:Math.max(0,Math.min(1,y))};try{var el=e.target,t=(el&&el.nodeType===1&&el!==document.body&&el!==document.documentElement?(el.innerText||el.textContent||''):'').replace(/\s+/g,' ').trim().slice(0,${ANNOTATION_ANCHOR_TEXT_MAX});if(t){m.text=t;}}catch(err){}post(m);},true);
   window.addEventListener('message',function(e){if(e.source!==window.parent){return;}if(PO!=='*'&&e.origin!==PO){return;}var d=e.data||{};if(d.b4m==='pinmode'){setMode(!!d.on);}else if(d.b4m==='pins'){pins=Array.isArray(d.pins)?d.pins:[];draw();}else if(d.b4m==='scrollto'&&typeof d.y==='number'){window.scrollTo({top:d.y*H()-window.innerHeight/2,behavior:'smooth'});}});
   window.addEventListener('resize',draw);
   post({b4m:'ready'});
@@ -2188,54 +2231,6 @@ const PIN_BRIDGE_JS = String.raw`(function(){
 function injectPinBridge(srcdoc: string): string {
   const tag = `<script>${PIN_BRIDGE_JS}</script>`;
   return /<\/body>/i.test(srcdoc) ? srcdoc.replace(/<\/body>/i, `${tag}</body>`) : srcdoc + tag;
-}
-
-type FileSigner = ((path: string, wantsDownload: boolean, ttlSeconds: number) => Promise<string | null>) & {
-  /** Origin of this deployment's signed links, '' when signing is unavailable or unsafe. */
-  origin: () => Promise<string>;
-};
-
-/**
- * Signs bundle files for this request (see signedFiles.ts). Returns null instead of a URL
- * whenever the storage cannot sign for browsers (e.g. a server-only endpoint), its signing
- * origin is an app-controlled host, or a link lands anywhere but that one origin - callers
- * then fall back to the buffered path. The origin comes from the storage's own config, so
- * a CSP naming it admits exactly the bucket.
- */
-function makeFileSigner(
-  storage: ReturnType<typeof getPublishedArtifactsStorage>,
-  page: { storageKeyPrefix: string; indexObjectPath?: string | null },
-  req: Request
-): FileSigner {
-  const docOrigin = resolveDocOrigin(req.headers.host, req.headers['x-forwarded-proto']);
-  let origin: Promise<string> | undefined;
-  const originOnce = (): Promise<string> =>
-    (origin ??= (async () => {
-      if (typeof storage.browserSigningOrigin !== 'function') return '';
-      try {
-        const found = await storage.browserSigningOrigin();
-        return found && isSafeSignedOrigin(found, docOrigin) ? found : '';
-      } catch {
-        return '';
-      }
-    })());
-  const signer = (async (path: string, wantsDownload: boolean, ttlSeconds: number) => {
-    const allowed = await originOnce();
-    if (!allowed) return null;
-    try {
-      const key = path === 'index.html' ? currentPublishedIndexKey(page) : `${page.storageKeyPrefix}${path}`;
-      const url = await storage.getSignedUrl(key, 'get', {
-        audience: 'browser',
-        expiresIn: ttlSeconds,
-        ...signedResponseFor(path, wantsDownload),
-      });
-      return new URL(url).origin === allowed ? url : null;
-    } catch {
-      return null;
-    }
-  }) as FileSigner;
-  signer.origin = originOnce;
-  return signer;
 }
 
 function buildAnnotateOverlayHtml(artifact: PublishedArtifactLean): string {

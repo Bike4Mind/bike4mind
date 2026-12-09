@@ -1,9 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { adminUpdateUser, adminUpdateUserSchema } from './adminUpdate';
+import { adminCreditGrant, adminUpdateUser, adminUpdateUserSchema } from './adminUpdate';
 import { updateUserSchema } from './update';
 import { checkStorageLimit } from '@bike4mind/utils';
-import { CreditHolderType } from '@bike4mind/common';
+import { cappedCreditAddition, CreditBalanceCapExceededError, CreditHolderType } from '@bike4mind/common';
 
+vi.mock('@bike4mind/db-core', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/db-core')>()),
+  withTransaction: <T>(fn: () => Promise<T>) => fn(),
+}));
 vi.mock('../friendshipService/sendFriendRequest', () => ({ sendFriendRequest: vi.fn() }));
 
 const ADMIN_ID = 'admin-1';
@@ -31,6 +35,23 @@ function makeAdapters(startingCredits: number) {
     target.currentCredits += delta;
     return { id: TARGET_ID, currentCredits: target.currentCredits };
   });
+  // Same contract as the repository's: what fits under the cap, all or nothing when refusing.
+  const incrementCreditsCapped = vi
+    .fn()
+    .mockImplementation(
+      async (
+        ownerId: string,
+        credits: number,
+        cap: number,
+        { mode, ...options }: { mode: 'clamp' | 'refuse'; updateLastCreditsPurchasedAt?: boolean }
+      ) => {
+        const balanceBefore = target.currentCredits;
+        const fits = cappedCreditAddition(balanceBefore, credits, cap);
+        const creditsAdded = mode === 'refuse' && fits < credits ? 0 : fits;
+        const holder = creditsAdded > 0 ? await incrementCredits(ownerId, creditsAdded, options) : { ...target };
+        return { holder, creditsAdded, balanceBefore };
+      }
+    );
   const update = vi.fn().mockResolvedValue(undefined);
   // No purchase on the ledger unless a test says otherwise.
   const findUnreversedPurchase = vi.fn().mockResolvedValue(null);
@@ -48,6 +69,7 @@ function makeAdapters(startingCredits: number) {
       setModerationStatus: vi.fn().mockResolvedValue(undefined),
       setRiskReviewState: vi.fn().mockResolvedValue(true),
       incrementCredits,
+      incrementCreditsCapped,
     },
     organizations: { findById: vi.fn(), update: vi.fn() },
     friendship: {},
@@ -70,6 +92,40 @@ function makeAdapters(startingCredits: number) {
 
 describe('adminUpdateUser — audited credit adjustments', () => {
   beforeEach(() => vi.clearAllMocks());
+
+  it('refuses a grant that would cross the user balance cap, with the room left, before any user write', async () => {
+    const { adapters, incrementCredits, update } = makeAdapters(1_600_000);
+
+    await expect(
+      adminUpdateUser(ADMIN_ID, { id: TARGET_ID, creditDelta: 100_000, creditReason: 'Goodwill' }, adapters)
+    ).rejects.toThrow(
+      new CreditBalanceCapExceededError({
+        ownerType: CreditHolderType.User,
+        ownerId: TARGET_ID,
+        balance: 1_600_000,
+        cap: 1_666_667,
+        requestedCredits: 100_000,
+      }).message
+    );
+    expect(incrementCredits).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('grants up to the cap exactly', async () => {
+    const { adapters, target } = makeAdapters(1_600_000);
+
+    await adminUpdateUser(ADMIN_ID, { id: TARGET_ID, creditDelta: 66_667, creditReason: 'Goodwill' }, adapters);
+
+    expect(target.currentCredits).toBe(1_666_667);
+  });
+
+  it('still deducts from a balance over the cap', async () => {
+    const { adapters, target } = makeAdapters(2_000_000);
+
+    await adminUpdateUser(ADMIN_ID, { id: TARGET_ID, creditDelta: -500_000, creditReason: 'Cleanup' }, adapters);
+
+    expect(target.currentCredits).toBe(1_500_000);
+  });
 
   it('routes a credit increase through a generic_add transaction recording actor, delta, and reason', async () => {
     const { adapters, createTransaction, incrementCredits } = makeAdapters(100);
@@ -386,6 +442,64 @@ describe('adminUpdateUser - signed creditDelta path', () => {
   });
 });
 
+describe('adminCreditGrant', () => {
+  it.each([
+    ['a positive creditDelta', { creditDelta: 300 }, 100, 300],
+    ['a negative creditDelta', { creditDelta: -300 }, 100, 0],
+    ['creditDelta over currentCredits', { creditDelta: 20, currentCredits: 500 }, 100, 20],
+    ['currentCredits above the balance, as new minus old', { currentCredits: 350_000 }, 100_000, 250_000],
+    ['currentCredits below the balance', { currentCredits: 50 }, 100, 0],
+    ['currentCredits from a negative balance', { currentCredits: 100 }, -40, 140],
+    ['no credit change', {}, 100, 0],
+  ])('counts %s', (_label, params, balance, expected) => {
+    expect(adminCreditGrant(params, balance)).toBe(expected);
+  });
+});
+
+describe('adminUpdateUser - confirmCreditGrant', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('re-runs the cap with the grant computed from the balance this write read', async () => {
+    const { adapters, incrementCredits } = makeAdapters(40);
+    const confirmCreditGrant = vi.fn(async () => undefined);
+
+    await adminUpdateUser(
+      ADMIN_ID,
+      { id: TARGET_ID, currentCredits: 400, creditReason: 'Bonus' },
+      { ...adapters, confirmCreditGrant }
+    );
+
+    expect(confirmCreditGrant).toHaveBeenCalledWith(360);
+    expect(incrementCredits).toHaveBeenCalledWith(TARGET_ID, 360, expect.anything());
+  });
+
+  it('writes nothing when the recheck refuses the grant', async () => {
+    const { adapters, createTransaction, incrementCredits } = makeAdapters(40);
+    const refusal = Object.assign(new Error('over the limit'), { statusCode: 403 });
+
+    await expect(
+      adminUpdateUser(
+        ADMIN_ID,
+        { id: TARGET_ID, currentCredits: 400, creditReason: 'Bonus' },
+        { ...adapters, confirmCreditGrant: vi.fn(async () => Promise.reject(refusal)) }
+      )
+    ).rejects.toBe(refusal);
+
+    expect(createTransaction).not.toHaveBeenCalled();
+    expect(incrementCredits).not.toHaveBeenCalled();
+  });
+
+  it('never rechecks a deduction', async () => {
+    const { adapters, incrementCredits } = makeAdapters(100);
+    const confirmCreditGrant = vi.fn(async () => undefined);
+
+    await adminUpdateUser(ADMIN_ID, { id: TARGET_ID, creditDelta: -30 }, { ...adapters, confirmCreditGrant });
+
+    expect(confirmCreditGrant).not.toHaveBeenCalled();
+    expect(incrementCredits).toHaveBeenCalledWith(TARGET_ID, -30);
+  });
+});
+
 describe('adminUpdateUser - lastCreditsPurchasedAt', () => {
   const PRIOR_PURCHASE = new Date('2024-01-01T00:00:00.000Z');
 
@@ -575,6 +689,25 @@ describe('adminUpdateUser - email changes', () => {
 
     expect(adapters.db.users.existsOtherUserWithEmail).toHaveBeenCalledWith('new@x.com', TARGET_ID);
     expect(update.mock.calls[0][0].email).toBe('new@x.com');
+  });
+
+  it('records the address being left as a previous email', async () => {
+    const { adapters, update, target } = makeAdapters(100);
+    target.email = 'Old@X.com';
+    target.previousEmails = ['first@x.com'];
+
+    await adminUpdateUser(ADMIN_ID, { id: TARGET_ID, email: 'new@x.com' }, adapters);
+
+    expect(update.mock.calls[0][0].previousEmails).toEqual(['first@x.com', 'old@x.com']);
+  });
+
+  it('leaves previous emails alone when the address does not change', async () => {
+    const { adapters, update, target } = makeAdapters(100);
+    target.email = 'same@x.com';
+
+    await adminUpdateUser(ADMIN_ID, { id: TARGET_ID, name: 'Renamed' }, adapters);
+
+    expect(update.mock.calls[0][0]).not.toHaveProperty('previousEmails');
   });
 
   it('rejects an address another account holds with a 409', async () => {

@@ -44,7 +44,6 @@ export type AlarmLinkKey =
   | 'signup-activity'
   | 'waf-block-list'
   | 'dlq-replay'
-  | 'live-ops-triage'
   | 'agent-executions'
   | 'integration-health'
   | 'system-secrets'
@@ -103,7 +102,6 @@ export const ADMIN_LINKS: Record<AlarmLinkKey, { label: string; path: string }> 
   'signup-activity': { label: 'Signup activity', path: '/admin?tab=users&signedUp=hour' },
   'waf-block-list': { label: 'WAF block list', path: '/admin?tab=security-dashboard' },
   'dlq-replay': { label: 'DLQ replay', path: adminDlqReplayPath() },
-  'live-ops-triage': { label: 'LiveOps triage', path: '/admin?tab=live-ops-triage' },
   'agent-executions': { label: 'Agent executions', path: '/admin?tab=agent-executions' },
   'integration-health': { label: 'Integration health', path: '/admin?tab=integration-health' },
   'system-secrets': { label: 'System secrets', path: '/admin?tab=system-secrets' },
@@ -239,33 +237,6 @@ export const ALARM_CATALOG: Record<string, AlarmCatalogEntry> = {
     action: 'Review the session to see why it never finished.',
     links: ['agent-executions'],
   },
-  'liveops-p0-issues': {
-    title: 'LiveOps found a blocker issue',
-    level: 'page',
-    category: 'infra',
-    unit: 'issues',
-    meaning: 'The automated triage created a P0 issue from production errors.',
-    action: 'Open the newest P0 issue in the tracker and respond.',
-    links: ['live-ops-triage'],
-  },
-  'liveops-p1-issues': {
-    title: 'LiveOps found a critical issue',
-    level: 'warn',
-    category: 'infra',
-    unit: 'issues',
-    meaning: 'The automated triage created a P1 issue from production errors.',
-    action: 'Open the newest P1 issue in the tracker.',
-    links: ['live-ops-triage'],
-  },
-  'liveops-high-error-volume': {
-    title: 'Production error volume is high',
-    level: 'page',
-    category: 'infra',
-    unit: 'errors',
-    meaning: 'Far more errors than usual were logged. Something may be broken for many users.',
-    action: 'Check the latest deploy and the error log for a common cause.',
-    links: ['live-ops-triage'],
-  },
   'ecs-task-failed-to-start': {
     title: 'A background service cannot start',
     level: 'page',
@@ -399,7 +370,7 @@ export const ALARM_CATALOG: Record<string, AlarmCatalogEntry> = {
     meaning:
       'The key count reached the configured threshold. Owners were under 24 hours old when keys were created. This is a volume signal, not confirmed harmful use. Shared campaign evidence may suggest coordination; review behavior before deciding on enforcement.',
     coverage:
-      'The census counts persisted keys in a complete UTC hour, not distinct accounts or requests. CloudWatch evaluation times shown above are not the census creation interval. Deleted keys/accounts can be absent. AI-flagged accounts is a live queue of unreviewed detections from the last 24h, excluding suspended accounts; it is not matched to this metric. Check assessment timestamps and truncation in the evidence view. Empty results do not establish safety. Model scores are uncalibrated.',
+      'The census counts persisted keys in a complete UTC hour, not distinct accounts or requests. Short-lived keys minted by the federated-app AI-token exchange are not counted here; they still count toward the global ApiKeyCreations burst alarm. CloudWatch evaluation times shown above are not the census creation interval. Deleted keys/accounts can be absent. AI-flagged accounts is a live queue of unreviewed detections from the last 24h, excluding suspended accounts; it is not matched to this metric. Check assessment timestamps and truncation in the evidence view. Empty results do not establish safety. Model scores are uncalibrated.',
     action:
       'Read-only review: start with AI-flagged accounts and Campaign evidence, then open individual profiles. Use Accounts with API keys as a broader discovery view. Read key creation times, sign-ins, available request outcomes, credits and ledger activity for the relevant UTC interval. Record coverage gaps; missing events or zero displayed spend do not establish inactivity. Do not revoke keys or block accounts on this threshold or an AI score alone.',
     handoff:
@@ -553,8 +524,9 @@ export const ALARM_CATALOG: Record<string, AlarmCatalogEntry> = {
     category: 'jobs',
     unit: 'failed runs',
     meaning:
-      'The hourly job that reads Anthropic and OpenAI usage reports failed, so the provider-side spend alarms are blind until it recovers.',
-    action: 'Check the poller Lambda log for the error. A missing or rotated admin key is the usual cause.',
+      'The hourly job that reads Anthropic and OpenAI usage reports failed on 2 runs in a row, after retrying each read, so the provider-side spend alarms are blind until it recovers. A Resolved line follows once a run succeeds.',
+    action:
+      'Check the poller Lambda log for the error and the "provider request" lines, which give each retry and its reason. A 401 or 403 means a missing or rotated admin key; repeated timeouts mean the provider usage API is slow.',
   },
   'spend-reconciliation-drift': {
     title: 'Provider billing and our credit costs disagree',
@@ -844,6 +816,8 @@ export type ParsedReason =
       value: string;
       threshold?: string;
       limit: 'ceiling' | 'floor';
+      /** The datapoint breaches AT the threshold (`>=`/`<=`), not only past it. */
+      inclusive: boolean;
       /** Epoch ms of the newest and oldest breaching datapoint windows. */
       latestStart: number;
       earliestStart: number;
@@ -853,6 +827,8 @@ export type ParsedReason =
     }
   | { kind: 'missing'; minutes?: number }
   | { kind: 'raw'; reason: string };
+
+type ThresholdReason = Extract<ParsedReason, { kind: 'threshold' }>;
 
 /** Pulls the numbers out of CloudWatch's NewStateReason prose. */
 export function parseReason(alarm: CloudWatchAlarmPayload): ParsedReason {
@@ -878,6 +854,7 @@ export function parseReason(alarm: CloudWatchAlarmPayload): ParsedReason {
       value: formatNumber(latest.rawValue),
       threshold: thresholdMatch ? formatNumber(thresholdMatch[1]) : undefined,
       limit: /less than/i.test(reason) ? 'floor' : 'ceiling',
+      inclusive: /or equal to/i.test(reason),
       latestStart: latest.start,
       earliestStart: earliest.start,
       datapoints: points.length,
@@ -918,9 +895,22 @@ export function describeReason(
   const when = parsed.period
     ? ` in the ${periodPhrase(parsed.period)} ending ${formatClock(new Date(parsed.latestStart + parsed.period * 1000))} UTC`
     : ` at ${formatClock(new Date(parsed.latestStart))} UTC`;
-  const threshold = parsed.threshold ? `; the ${parsed.limit} is ${displayNumber(parsed.threshold, unit)}` : '';
+  const threshold = parsed.threshold ? `; ${thresholdPhrase(parsed, displayNumber(parsed.threshold, unit))}` : '';
   return `${what}${when}${threshold}.`;
 }
+
+/**
+ * A `>=` alarm with threshold 1 fires on a value of 1, so calling 1 its "ceiling" reads as if the
+ * value had to pass it: an inclusive comparison is worded as the value it fires at instead.
+ */
+function thresholdPhrase(parsed: ThresholdReason, threshold: string): string {
+  return parsed.inclusive
+    ? `the alarm fires at ${inclusiveBound(parsed, threshold)}`
+    : `the ${parsed.limit} is ${threshold}`;
+}
+
+const inclusiveBound = (parsed: ThresholdReason, threshold: string) =>
+  `${threshold} or ${parsed.limit === 'floor' ? 'less' : 'more'}`;
 
 /** Periods from an hour up are sums over the whole window, so no crossing time can be read from them. */
 const LONG_PERIOD_SECONDS = 3600;
@@ -945,9 +935,10 @@ export function describeFields(
   if (parsed.kind === 'threshold') {
     fields.push(`*Measured*\n${displayNumber(parsed.value, unit)}${unit ? ` ${unit}` : ''}`);
     if (parsed.threshold) {
-      fields.push(
-        `*${measurement === 'hourly-census' ? 'Threshold' : parsed.limit === 'floor' ? 'Floor' : 'Ceiling'}*\n${displayNumber(parsed.threshold, unit)}`
-      );
+      const threshold = displayNumber(parsed.threshold, unit);
+      if (measurement === 'hourly-census') fields.push(`*Threshold*\n${threshold}`);
+      else if (parsed.inclusive) fields.push(`*Fires at*\n${inclusiveBound(parsed, threshold)}`);
+      else fields.push(`*${parsed.limit === 'floor' ? 'Floor' : 'Ceiling'}*\n${threshold}`);
     }
     if (measurement === 'hourly-census') {
       const start = new Date(parsed.latestStart).toISOString();

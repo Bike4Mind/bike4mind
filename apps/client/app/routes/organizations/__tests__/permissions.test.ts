@@ -11,6 +11,8 @@ import {
   visibleIntegrationSections,
   canViewOrgAnalysis,
   canViewOrgBilling,
+  canViewOrgSpaces,
+  canReadOrgPlan,
   canViewOrgUsage,
   OrganizationTabs,
   ORG_TAB_AUDIENCE,
@@ -464,6 +466,10 @@ describe('canManageOrgDomains', () => {
     expect(canManageOrgDomains({ id: 'owner1' }, undefined)).toBe(false);
   });
 
+  it('refuses an orgs:manage delegate, as loadOrgForDomainAdmin does', () => {
+    expect(canManageOrgDomains({ id: 'stranger', adminPermissions: ['orgs:manage'] }, org)).toBe(false);
+  });
+
   it('hides the tab on a personal organization, even for its owner or a platform admin', () => {
     const personal = { ...org, personal: true };
     expect(canManageOrgDomains({ id: 'owner1' }, personal)).toBe(false);
@@ -552,6 +558,7 @@ describe('ORG_TAB_AUDIENCE', () => {
       [OrganizationTabs.Analysis]: 'managers',
       [OrganizationTabs.Integrations]: 'managers',
       [OrganizationTabs.Domains]: 'managers',
+      [OrganizationTabs.Spaces]: 'managers',
       [OrganizationTabs.ApiKeys]: 'managers',
       [OrganizationTabs.Audit]: 'managers',
       [OrganizationTabs.Settings]: 'managers',
@@ -584,5 +591,78 @@ describe('isOrgTabLocked for a platform admin who is not the owner', () => {
   it('shows the real Billing tab, not a locked entry', () => {
     expect(access.canViewBilling).toBe(true);
     expect(isOrgTabLocked(OrganizationTabs.Billing, access)).toBe(false);
+  });
+});
+
+describe('canViewOrgSpaces', () => {
+  const org = {
+    userId: 'owner1',
+    adminUserIds: ['manager1'],
+    users: [
+      { userId: 'manager1', permissions: [Permission.read] },
+      { userId: 'member1', permissions: [Permission.read, Permission.update] },
+    ],
+  };
+
+  it('admits the owner, a current manager and a platform admin', () => {
+    expect(canViewOrgSpaces({ id: 'owner1' }, org)).toBe(true);
+    expect(canViewOrgSpaces({ id: 'manager1' }, org)).toBe(true);
+    expect(canViewOrgSpaces({ id: 'stranger', isAdmin: true }, org)).toBe(true);
+  });
+
+  it('admits an orgs:manage delegate, as loadOrgForSpacesAdmin does', () => {
+    expect(canViewOrgSpaces({ id: 'stranger', adminPermissions: ['orgs:manage'] }, org)).toBe(true);
+  });
+
+  it('refuses a plain member, a stranger, a personal org and a still-loading page', () => {
+    expect(canViewOrgSpaces({ id: 'member1' }, org)).toBe(false);
+    expect(canViewOrgSpaces({ id: 'stranger' }, org)).toBe(false);
+    expect(canViewOrgSpaces({ id: 'owner1' }, { ...org, personal: true })).toBe(false);
+    expect(canViewOrgSpaces(null, org)).toBe(false);
+  });
+
+  it('redirects a deep link to Overview unless the page granted canViewSpaces', () => {
+    const base = {
+      canManageOrg: true,
+      canViewUsage: true,
+      canViewAnalysis: true,
+      canManageIntegrations: true,
+      canManageGroups: true,
+      canViewBilling: true,
+      canManageConnectors: true,
+      canManageApiKeys: true,
+      canManageDomains: true,
+    };
+    expect(resolveAccessibleTab(OrganizationTabs.Spaces, base)).toBe(OrganizationTabs.Overview);
+    expect(resolveAccessibleTab(OrganizationTabs.Spaces, { ...base, canViewSpaces: true })).toBe(
+      OrganizationTabs.Spaces
+    );
+    expect(ORG_TAB_AUDIENCE[OrganizationTabs.Spaces]).toBe('managers');
+  });
+});
+
+describe('canReadOrgPlan', () => {
+  // Mirrors verifyOrgMemberOrManager, the gate on subscriptions/organization/<id>.
+  const org = {
+    userId: 'owner1',
+    adminUserIds: ['manager1'],
+    users: [
+      { userId: 'manager1', permissions: [Permission.read] },
+      { userId: 'member1', permissions: [Permission.read, Permission.update] },
+    ],
+  };
+
+  it('admits the owner, a member, a manager and a platform admin', () => {
+    expect(canReadOrgPlan({ id: 'owner1' }, org)).toBe(true);
+    expect(canReadOrgPlan({ id: 'member1' }, org)).toBe(true);
+    expect(canReadOrgPlan({ id: 'manager1' }, org)).toBe(true);
+    expect(canReadOrgPlan({ id: 'stranger', isAdmin: true }, org)).toBe(true);
+  });
+
+  it('refuses an orgs:manage delegate off the roster, a stranger and a still-loading page', () => {
+    expect(canReadOrgPlan({ id: 'stranger', adminPermissions: ['orgs:manage'] }, org)).toBe(false);
+    expect(canReadOrgPlan({ id: 'stranger' }, org)).toBe(false);
+    expect(canReadOrgPlan(null, org)).toBe(false);
+    expect(canReadOrgPlan({ id: 'owner1' }, undefined)).toBe(false);
   });
 });

@@ -22,16 +22,22 @@ import CloseIcon from '@mui/icons-material/Close';
 import BlockIcon from '@mui/icons-material/Block';
 import RestoreIcon from '@mui/icons-material/Restore';
 import FactCheckIcon from '@mui/icons-material/FactCheck';
-import { useNavigate } from '@tanstack/react-router';
+import { useNavigate, useSearch } from '@tanstack/react-router';
 import { toast } from 'sonner';
+import type { ISkillFile } from '@bike4mind/common';
 import { useDocumentTitle } from '@client/app/hooks/useDocumentTitle';
 import { getErrorMessage } from '@client/app/utils/error';
 import { scrollbarStyles } from '@client/app/utils/scrollbarStyles';
 import {
   useMarketMe,
+  isOverwriteConflict,
+  isProposalChanged,
+  useDecideProposal,
   useModerateListing,
+  useProposalQueue,
   useReviewQueue,
   useReviewVersion,
+  type ProposalQueueItem,
   type ReviewQueueVersionItem,
 } from '@client/app/hooks/data/skillMarket';
 import { DelistDialog } from '@client/app/components/SkillMarket/ListingDetail';
@@ -100,7 +106,7 @@ const VersionReviewCard: FC<{ item: ReviewQueueVersionItem; mode: 'pending' | 'a
             <Chip size="sm" variant="outlined">
               v{version.version}
             </Chip>
-            <VisibilityChip visibility={listing.visibility} />
+            <VisibilityChip visibility={listing.visibility} spaceId={listing.spaceId} />
             <TierChip tier={version.riskTier} />
           </Stack>
           <Typography level="body-xs" textColor="text.tertiary">
@@ -270,6 +276,245 @@ const VersionQueue: FC<{ mode: 'pending' | 'audit' }> = ({ mode }) => {
   );
 };
 
+const FieldChange: FC<{ label: string; before: string; after: string }> = ({ label, before, after }) => (
+  <Box data-testid="market-proposal-field-change">
+    <Typography level="body-xs" textColor="text.tertiary">
+      {label}
+    </Typography>
+    <Typography level="body-sm">
+      <Typography component="s" textColor="text.tertiary">
+        {before || 'none'}
+      </Typography>
+      {' -> '}
+      {after || 'none'}
+    </Typography>
+  </Box>
+);
+
+/** Description, model, argument hint, model-invocation flag and tool lists, each shown only where the proposal differs from the live version. */
+const FieldChanges: FC<{ live: ProposalQueueItem['live']; snapshot: ProposalQueueItem['proposal']['snapshot'] }> = ({
+  live,
+  snapshot,
+}) => {
+  if (!live) return null;
+  const list = (tools?: string[]) => (tools ?? []).join(', ');
+  const rows = [
+    { label: 'Description', before: live.description ?? '', after: snapshot.description ?? '' },
+    { label: 'Model', before: live.claudeCodeModel ?? '', after: snapshot.claudeCodeModel ?? '' },
+    { label: 'Argument hint', before: live.argumentHint ?? '', after: snapshot.argumentHint ?? '' },
+    {
+      label: 'Disable model invocation',
+      before: live.disableModelInvocation ? 'yes' : 'no',
+      after: snapshot.disableModelInvocation ? 'yes' : 'no',
+    },
+    { label: 'Allowed tools', before: list(live.allowedTools), after: list(snapshot.allowedTools) },
+    {
+      label: 'Claude Code allowed tools',
+      before: list(live.claudeCodeAllowedTools),
+      after: list(snapshot.claudeCodeAllowedTools),
+    },
+  ].filter(r => r.before !== r.after);
+  if (!rows.length) return null;
+  return (
+    <Stack spacing={0.5} data-testid="market-proposal-field-changes">
+      <Typography level="title-sm">Other changes</Typography>
+      {rows.map(r => (
+        <FieldChange key={r.label} {...r} />
+      ))}
+    </Stack>
+  );
+};
+
+/** Supporting files the proposal adds, removes or edits against the live set; accepting replaces the live set wholesale. */
+const FileChanges: FC<{ live: ProposalQueueItem['live']; files?: ISkillFile[] }> = ({ live, files = [] }) => {
+  if (!live) return null;
+  const before = new Map((live.files ?? []).map(f => [f.path, f.content]));
+  const after = new Map(files.map(f => [f.path, f.content]));
+  const added = [...after.keys()].filter(path => !before.has(path));
+  const removed = [...before.keys()].filter(path => !after.has(path));
+  const changed = [...after.keys()].filter(path => before.has(path) && before.get(path) !== after.get(path));
+  if (!added.length && !removed.length && !changed.length) return null;
+  return (
+    <Stack spacing={0.5} data-testid="market-proposal-file-changes">
+      <Typography level="title-sm">File changes</Typography>
+      {added.map(path => (
+        <Typography
+          key={`a-${path}`}
+          level="body-sm"
+          sx={{ fontFamily: 'code' }}
+          data-testid="market-proposal-file-added"
+        >
+          + {path}
+        </Typography>
+      ))}
+      {removed.map(path => (
+        <Typography
+          key={`r-${path}`}
+          level="body-sm"
+          sx={{ fontFamily: 'code' }}
+          data-testid="market-proposal-file-removed"
+        >
+          - {path}
+        </Typography>
+      ))}
+      {changed.map(path => (
+        <Box key={`c-${path}`} component="details" data-testid="market-proposal-file-changed">
+          <Typography component="summary" level="body-sm" sx={{ cursor: 'pointer', fontFamily: 'code' }}>
+            ~ {path}
+          </Typography>
+          <Box sx={{ mt: 1 }}>
+            <BodyDiff
+              before={before.get(path) ?? ''}
+              after={after.get(path) ?? ''}
+              testId="market-proposal-file-diff"
+            />
+          </Box>
+        </Box>
+      ))}
+    </Stack>
+  );
+};
+
+/** One open proposal: the diff against the live version, then accept or decline. */
+const ProposalCard: FC<{ item: ProposalQueueItem }> = ({ item }) => {
+  const decide = useDecideProposal();
+  const queue = useProposalQueue();
+  const [note, setNote] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [overwritePrompt, setOverwritePrompt] = useState<string | null>(null);
+  const { proposal, listing, live } = item;
+
+  const accept = async (overwrite = false) => {
+    setError(null);
+    try {
+      await decide.mutateAsync({
+        proposalId: proposal.id,
+        action: 'accept',
+        contentHash: proposal.contentHash,
+        ...(overwrite ? { overwrite: true } : {}),
+      });
+      setOverwritePrompt(null);
+      toast.success('Accepted; the new version was submitted');
+    } catch (e) {
+      if (!overwrite && isOverwriteConflict(e)) {
+        setOverwritePrompt(getErrorMessage(e));
+        return;
+      }
+      setOverwritePrompt(null);
+      setError(getErrorMessage(e));
+      if (isProposalChanged(e)) void queue.refetch();
+    }
+  };
+
+  const decline = async () => {
+    setError(null);
+    try {
+      await decide.mutateAsync({
+        proposalId: proposal.id,
+        action: 'decline',
+        contentHash: proposal.contentHash,
+        note: note.trim(),
+      });
+      toast.success('Declined; the proposer was notified');
+    } catch (e) {
+      setError(getErrorMessage(e));
+      if (isProposalChanged(e)) void queue.refetch();
+    }
+  };
+
+  return (
+    <Card variant="outlined" sx={{ gap: 1.5 }} data-testid={`market-proposal-item-${proposal.id}`}>
+      <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+        <Typography level="title-md" component="code" sx={{ fontFamily: 'code' }}>
+          /{listing.name}
+        </Typography>
+        <VisibilityChip visibility={listing.visibility} />
+        {live ? (
+          <Chip size="sm" variant="outlined">
+            live v{live.version}
+          </Chip>
+        ) : null}
+        {item.stale ? (
+          <Chip size="sm" color="warning" variant="soft" data-testid="market-proposal-stale">
+            Based on an older version
+          </Chip>
+        ) : null}
+      </Stack>
+      <Typography level="body-xs" textColor="text.tertiary">
+        from {proposal.proposerName || 'a member'} - {new Date(proposal.createdAt).toLocaleString()}
+      </Typography>
+      {proposal.note ? <Typography level="body-sm">{proposal.note}</Typography> : null}
+      <Typography level="title-sm">{live ? `Changes against v${live.version}` : 'Proposed instructions'}</Typography>
+      {live ? (
+        <BodyDiff before={live.body} after={proposal.snapshot.body} />
+      ) : (
+        <BodyBlock body={proposal.snapshot.body} />
+      )}
+      <FieldChanges live={live} snapshot={proposal.snapshot} />
+      <FileChanges live={live} files={proposal.snapshot.files} />
+      <SupportingFiles files={proposal.snapshot.files} />
+      <Divider />
+      <Textarea
+        minRows={2}
+        placeholder="Note to the proposer (required to decline)"
+        value={note}
+        onChange={e => setNote(e.target.value.slice(0, 2000))}
+        slotProps={{ textarea: { 'data-testid': 'market-proposal-note' } }}
+      />
+      {error ? <Alert color="danger">{error}</Alert> : null}
+      {overwritePrompt !== null ? (
+        <Alert color="warning" data-testid="market-proposal-overwrite-prompt">
+          <Box sx={{ flex: 1 }}>{overwritePrompt}</Box>
+          <Button
+            size="sm"
+            color="warning"
+            loading={decide.isPending}
+            onClick={() => void accept(true)}
+            data-testid="market-proposal-overwrite-confirm"
+          >
+            Accept anyway
+          </Button>
+        </Alert>
+      ) : null}
+      <Stack direction="row" spacing={1} justifyContent="flex-end">
+        <Button
+          variant="outlined"
+          color="danger"
+          startDecorator={<CloseIcon />}
+          disabled={!note.trim() || decide.isPending}
+          onClick={() => void decline()}
+          data-testid="market-proposal-decline-btn"
+        >
+          Decline
+        </Button>
+        <Button
+          color="success"
+          startDecorator={<CheckIcon />}
+          loading={decide.isPending && overwritePrompt === null}
+          onClick={() => void accept()}
+          data-testid="market-proposal-accept-btn"
+        >
+          Accept
+        </Button>
+      </Stack>
+    </Card>
+  );
+};
+
+const ProposalsQueue: FC = () => {
+  const { data = [], isLoading, isError, error } = useProposalQueue();
+  if (isLoading) return <Loading />;
+  if (isError) return <LoadError error={error} />;
+  if (!data.length) return <Empty text="No open proposals." />;
+  return (
+    <Stack spacing={2}>
+      {data.map(item => (
+        <ProposalCard key={item.proposal.id} item={item} />
+      ))}
+    </Stack>
+  );
+};
+
 const ReportsQueue: FC = () => {
   const { data = [], isLoading, isError, error } = useReviewQueue('reports');
   const moderate = useModerateListing();
@@ -394,9 +639,22 @@ const ReviewQueuePage: FC = () => {
   useDocumentTitle('Skill review queue');
   const navigate = useNavigate();
   const { data: me, isLoading } = useMarketMe();
-  const [tab, setTab] = useState<string>('pending');
+  const search = useSearch({ strict: false }) as { tab?: string };
+  const [tab, setTab] = useState<string>(search.tab === 'proposals' ? 'proposals' : 'pending');
 
   if (isLoading) return <Loading />;
+  // A listing's author can decide proposals without being a reviewer; ProposalsQueue handles its own loading and empty state.
+  const proposalsOnly = !me?.isReviewer && Boolean(me?.canDecideProposals);
+  if (proposalsOnly) {
+    return (
+      <Box sx={{ height: '100%', overflowY: 'auto', ...scrollbarStyles }} data-testid="market-review-page">
+        <Stack spacing={2} sx={{ p: { xs: 2, md: 3 }, maxWidth: 1280, mx: 'auto' }}>
+          <Typography level="h2">Proposals</Typography>
+          <ProposalsQueue />
+        </Stack>
+      </Box>
+    );
+  }
   if (!me?.isReviewer) {
     return (
       <Stack alignItems="center" spacing={1} sx={{ py: 10 }}>
@@ -436,6 +694,9 @@ const ReviewQueuePage: FC = () => {
             <Tab value="audit" data-testid="market-review-tab-audit">
               Audit sample
             </Tab>
+            <Tab value="proposals" data-testid="market-review-tab-proposals">
+              Proposals
+            </Tab>
             <Tab value="reports" data-testid="market-review-tab-reports">
               Reports
             </Tab>
@@ -450,6 +711,9 @@ const ReviewQueuePage: FC = () => {
           </TabPanel>
           <TabPanel value="audit" sx={{ px: 0 }}>
             <VersionQueue mode="audit" />
+          </TabPanel>
+          <TabPanel value="proposals" sx={{ px: 0 }}>
+            <ProposalsQueue />
           </TabPanel>
           <TabPanel value="reports" sx={{ px: 0 }}>
             <ReportsQueue />

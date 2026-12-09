@@ -19,6 +19,10 @@ export interface ApiKeyScopeOption {
   requiredEntitlement?: string;
 }
 
+// The hosted MCP route admits these scopes on MCP keys only (screenKey in
+// apps/client/server/mcp/hosted/credential.ts); the qualifier replaces the generated bare entry.
+const MCP_ENDPOINT = 'POST /api/mcp (MCP keys only)';
+
 /**
  * Single source of truth for the API key scopes a user can self-select when
  * creating a key (profile + admin modals + the Scopes documentation tab).
@@ -42,7 +46,7 @@ const HAND_WRITTEN_USER_API_KEY_SCOPES: ApiKeyScopeOption[] = [
     value: ApiKeyScope.READ_NOTEBOOKS,
     label: 'Read Notebooks',
     description: 'View notebooks and sessions',
-    endpoints: [],
+    endpoints: [MCP_ENDPOINT],
   },
   {
     value: ApiKeyScope.WRITE_NOTEBOOKS,
@@ -55,13 +59,13 @@ const HAND_WRITTEN_USER_API_KEY_SCOPES: ApiKeyScopeOption[] = [
     label: 'Publish Artifacts',
     description:
       'Publish, republish and unpublish your artifacts as public web pages. Does not allow reading artifacts',
-    endpoints: [],
+    endpoints: [MCP_ENDPOINT],
   },
   {
     value: ApiKeyScope.READ_FILES,
     label: 'Read Files',
     description: 'Download and view files',
-    endpoints: [],
+    endpoints: [MCP_ENDPOINT],
   },
   {
     value: ApiKeyScope.WRITE_FILES,
@@ -73,7 +77,7 @@ const HAND_WRITTEN_USER_API_KEY_SCOPES: ApiKeyScopeOption[] = [
     value: ApiKeyScope.AI_GENERATE,
     label: 'AI Generate',
     description: 'Use AI generation features',
-    endpoints: [],
+    endpoints: [MCP_ENDPOINT],
   },
   {
     value: ApiKeyScope.AI_DECIDE,
@@ -85,7 +89,7 @@ const HAND_WRITTEN_USER_API_KEY_SCOPES: ApiKeyScopeOption[] = [
     value: ApiKeyScope.AI_CHAT,
     label: 'AI Chat',
     description: 'Use AI chat features',
-    endpoints: [],
+    endpoints: [MCP_ENDPOINT],
   },
   {
     value: ApiKeyScope.READ_PROJECTS,
@@ -116,7 +120,7 @@ const HAND_WRITTEN_USER_API_KEY_SCOPES: ApiKeyScopeOption[] = [
     label: 'Account: Read',
     // Keep in sync with the me:read consent label in app/routes/oauth/consentScopes.ts.
     description: "Read the key owner's own name, plan tier, subscription, credit balance, and entitlements",
-    endpoints: [],
+    endpoints: [MCP_ENDPOINT],
   },
   {
     value: ApiKeyScope.SKILLS_READ,
@@ -252,6 +256,22 @@ const HAND_WRITTEN_USER_API_KEY_SCOPES: ApiKeyScopeOption[] = [
     description:
       'Post messages and thread replies to Slack channels through the Bike4Mind bot. Reaches only channels an organization owner has enabled for API posting. Confined: a slack:post key carries no other scope and reaches no other API route',
     endpoints: [],
+  },
+  {
+    value: ApiKeyScope.FUNCTIONS_INVOKE,
+    label: 'Functions',
+    // Confined, so the New-Key modal offers it as its own access level rather than among the multi-select scopes.
+    description:
+      'List, read, and call your live functions. Confined: a functions:invoke key carries no other scope but functions:author and reaches no other API route',
+    endpoints: [MCP_ENDPOINT],
+  },
+  {
+    value: ApiKeyScope.FUNCTIONS_AUTHOR,
+    label: 'Functions: Author',
+    // Ticked inside the Functions access level of the New-Key modal, never among the multi-select scopes.
+    description:
+      'Write, test, pin data to, promote, share, and delete your own functions. Calls nothing: calling needs functions:invoke. Confined: a key with it carries no other scope but functions:invoke',
+    endpoints: [MCP_ENDPOINT],
   },
   {
     value: ApiKeyScope.API_KEYS_MANAGE,

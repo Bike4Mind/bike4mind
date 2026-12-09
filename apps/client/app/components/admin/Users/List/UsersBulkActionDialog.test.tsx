@@ -31,6 +31,7 @@ const preview = (overrides: Partial<AdminUsersBulkPreview> = {}): AdminUsersBulk
   overCap: false,
   apiKeysToRevoke: 4,
   creditsDelta: 900,
+  creditsGranted: 0,
   creditsOverCap: false,
   cohortHash: 'c'.repeat(64),
   emailDomains: null,
@@ -72,7 +73,12 @@ const conflict = () =>
     config: { headers: new AxiosHeaders() },
   });
 
-const renderDialog = (type: Parameters<typeof UsersBulkActionDialog>[0]['type']) => {
+type DialogProps = Parameters<typeof UsersBulkActionDialog>[0];
+
+const renderDialog = (
+  type: DialogProps['type'],
+  extra: Pick<DialogProps, 'initialBlockDomains' | 'initialReason' | 'detectionGrade'> = {}
+) => {
   const onClose = vi.fn();
   const onDone = vi.fn();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -83,7 +89,7 @@ const renderDialog = (type: Parameters<typeof UsersBulkActionDialog>[0]['type'])
       </CssVarsProvider>
     </QueryClientProvider>
   );
-  render(<UsersBulkActionDialog type={type} target={TARGET} onClose={onClose} onDone={onDone} />, {
+  render(<UsersBulkActionDialog type={type} target={TARGET} onClose={onClose} onDone={onDone} {...extra} />, {
     wrapper: Wrapper,
   });
   return { onClose, onDone };
@@ -136,6 +142,53 @@ describe('UsersBulkActionDialog', () => {
     await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith('Restored 2 users'));
   });
 
+  describe('with detections to grade', () => {
+    const detectionGrade = { items: [{ id: 'e'.repeat(24), expectedRevision: 3 }] };
+
+    it('sends them with the batch, passes on the grade report, and names the removed grades on undo', async () => {
+      apiPost.mockImplementation(async (url: string) => {
+        if (url.endsWith('/preview')) return { data: preview() };
+        if (url.endsWith('/execute')) return { data: executeResult({ detectionGrade: { graded: 1, notGraded: 0 } }) };
+        return { data: undoResult({ detectionGradesReverted: 1 }) };
+      });
+      const { onDone } = renderDialog('suspend', { detectionGrade });
+      await screen.findByTestId('admin-users-bulk-dry-run');
+      fireEvent.click(screen.getByTestId('admin-users-bulk-suspend-reason-input-preset-0'));
+      fireEvent.click(screen.getByTestId('admin-users-bulk-suspend-confirm-btn'));
+
+      await waitFor(() =>
+        expect(onDone).toHaveBeenCalledWith({
+          reason: 'Spam or bot account',
+          pending: false,
+          detectionGrade: { graded: 1, notGraded: 0 },
+        })
+      );
+      expect(callsTo('/api/admin/users/bulk/execute')[0][1]).toMatchObject({ detectionGrade });
+      fireEvent.click(await screen.findByTestId('undo-toast-undo-btn'));
+      await waitFor(() =>
+        expect(toastMock.success).toHaveBeenCalledWith('Restored 2 users and removed 1 detection grade(s)')
+      );
+    });
+
+    it('says the detections are graded on approval when the batch goes to approval', async () => {
+      apiPost.mockImplementation(async (url: string) => {
+        if (url.endsWith('/preview')) return { data: preview() };
+        return { data: { approvalId: 'd'.repeat(24), status: 'pending', expiresAt: new Date().toISOString() } };
+      });
+      const { onDone } = renderDialog('suspend', { detectionGrade });
+      await screen.findByTestId('admin-users-bulk-dry-run');
+      fireEvent.click(screen.getByTestId('admin-users-bulk-suspend-reason-input-preset-0'));
+      fireEvent.click(screen.getByTestId('admin-users-bulk-suspend-confirm-btn'));
+
+      await waitFor(() =>
+        expect(toastMock.info).toHaveBeenCalledWith(
+          expect.stringContaining('The detections are graded confirmed abuse when it is approved.')
+        )
+      );
+      expect(onDone).toHaveBeenCalledWith({ reason: 'Spam or bot account', pending: true });
+    });
+  });
+
   it('reports a 202 as submitted for approval and offers no undo', async () => {
     apiPost.mockImplementation(async (url: string) => {
       if (url.endsWith('/preview')) return { data: preview() };
@@ -149,11 +202,35 @@ describe('UsersBulkActionDialog', () => {
 
     await waitFor(() => expect(toastMock.info).toHaveBeenCalledWith(expect.stringContaining('Submitted for approval')));
     expect(toastMock.info).toHaveBeenCalledWith(expect.stringContaining('No users were changed yet'));
-    expect(onDone).toHaveBeenCalled();
+    expect(onDone).toHaveBeenCalledWith({ reason: 'Spam or bot account', pending: true });
     expect(onClose).toHaveBeenCalled();
     expect(toastMock.success).not.toHaveBeenCalled();
     expect(toastMock.warning).not.toHaveBeenCalled();
     expect(screen.queryByTestId('undo-toast-message')).not.toBeInTheDocument();
+  });
+
+  it('opens with the domain block ticked and the reason seeded, and reports an applied outcome', async () => {
+    apiPost.mockImplementation(async (url: string) => {
+      if (url.endsWith('/preview')) return { data: preview() };
+      return { data: executeResult() };
+    });
+    const { onDone } = renderDialog('contain', {
+      initialBlockDomains: true,
+      initialReason: { preset: null, note: 'Case brief: Likely abuse.' },
+    });
+    await screen.findByTestId('admin-users-bulk-dry-run');
+
+    expect(screen.getByTestId('admin-users-bulk-block-domains-checkbox')).toBeChecked();
+    expect(callsTo('/api/admin/users/bulk/preview')[0][1]).toEqual({
+      target: TARGET,
+      action: { type: 'contain', blockEmailDomains: true },
+    });
+    const confirm = screen.getByTestId('admin-users-bulk-contain-confirm-btn');
+    expect(confirm).toBeEnabled();
+    fireEvent.click(confirm);
+
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith({ reason: 'Case brief: Likely abuse.', pending: false }));
+    expect(callsTo('/api/admin/users/bulk/execute')[0][1]).toMatchObject({ reason: 'Case brief: Likely abuse.' });
   });
 
   it('sends blockEmailDomains in the preview and the commit once the box is checked, and lists the domains', async () => {
@@ -243,6 +320,22 @@ describe('UsersBulkActionDialog', () => {
       target: TARGET,
       action: { type: 'adjustCredits', mode: 'set', amount: 0 },
     });
+  });
+
+  it('shows the dollar value of the credits the batch adds in total, with no typed phrase', async () => {
+    apiPost.mockResolvedValue({ data: preview({ creditsDelta: -5_000_000, creditsGranted: 5_000_000 }) });
+    renderDialog('adjustCredits');
+    expect(await screen.findByTestId('admin-users-bulk-grant-value')).toHaveTextContent(
+      'You are granting $3,000 worth of credits.'
+    );
+    expect(screen.queryByTestId('admin-users-bulk-adjustCredits-typed-input')).not.toBeInTheDocument();
+  });
+
+  it('shows no dollar value when the batch adds no credits', async () => {
+    apiPost.mockResolvedValue({ data: preview({ creditsGranted: 0 }) });
+    renderDialog('adjustCredits');
+    await screen.findByTestId('admin-users-bulk-dry-run');
+    expect(screen.queryByTestId('admin-users-bulk-grant-value')).not.toBeInTheDocument();
   });
 
   it('refuses a cohort over the cap', async () => {

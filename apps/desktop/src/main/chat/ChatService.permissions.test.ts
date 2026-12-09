@@ -15,6 +15,16 @@ import { ApprovalGate } from './tools/ApprovalGate';
 import { toolsForRequest } from './tools/registry';
 import { bashExecute } from './tools/shellTools';
 
+const host = vi.hoisted(() => ({ shellSandbox: false }));
+vi.mock('./tools/sandbox', async importOriginal => ({
+  ...(await importOriginal<typeof import('./tools/sandbox')>()),
+  sandboxAvailable: () => true,
+}));
+
+vi.mock('../git/hostGitArgs', async importOriginal =>
+  (await import('./plainFolderGit.testHelper')).skipGitOutsideRepositories(await importOriginal())
+);
+
 function frame(payload: unknown): string {
   return `data: ${typeof payload === 'string' ? payload : JSON.stringify(payload)}\n\n`;
 }
@@ -69,6 +79,7 @@ describe('ChatService permission rules', () => {
     rulesFailure = undefined;
     warn = vi.fn<(message: string) => void>();
     rememberAllows = vi.fn<(rules: readonly string[]) => Promise<void>>().mockResolvedValue(undefined);
+    host.shellSandbox = false;
     const testEvents: ChatStreamEvent[] = [];
     const testStreams: PassThrough[] = [];
     events = testEvents;
@@ -99,6 +110,7 @@ describe('ChatService permission rules', () => {
         }) as unknown as AuthenticatedApiClient,
       getEnvironmentUrl: () => 'http://localhost:3000',
       emit: event => testEvents.push(event),
+      shellSandbox: async () => host.shellSandbox,
     });
   });
 
@@ -295,6 +307,18 @@ describe('ChatService permission rules', () => {
 
     await awaitCall('bash_execute', 'running');
     expect(calls('bash_execute', 'awaiting-approval')).toHaveLength(0);
+  });
+
+  it('asks for a run outside the sandbox that an allow rule covers, while the sandboxed run stays covered', async () => {
+    host.shellSandbox = true;
+    rules = ruleSet({ allow: ['Bash(wc:*)'] });
+    const execute = vi.spyOn(bashExecute, 'run').mockResolvedValue('test execution');
+    await run('ask', 'bash_execute', { command: 'wc -l notes.txt', cwd: root });
+    await awaitCall('bash_execute', 'running');
+
+    await run('ask', 'bash_execute', { command: 'wc -l notes.txt', cwd: root, unsandboxed: true });
+    await awaitCall('bash_execute', 'awaiting-approval');
+    expect(execute).toHaveBeenCalledTimes(1);
   });
 
   it('asks in Ask when only part of a compound command is allowed', async () => {

@@ -1,5 +1,5 @@
 import {
-  BadRequestError,
+  EmptyConversationError,
   BEDROCK_NO_PROMPT_CACHING_MODELS,
   ChatModels,
   createThinkMarkerEscaper,
@@ -50,6 +50,7 @@ import { ensureToolPairingIntegrity } from '../toolPairingUtils';
 import { TOOL_CHANGES_BETA } from '../toolChanges';
 import { SafetyRefusalError } from '../llmRefusalErrors';
 import { appendIdentityReminder, buildIdentityReminder, shouldOmitIdentityReminder } from '../identityReminder';
+import { replayableText } from '../replayPreToolText';
 
 /**
  * The completion loop logs a safety refusal only at debug and leaves the warning to the backend
@@ -322,6 +323,8 @@ export default class AnthropicBedrockBackend extends BaseBedrockBackend {
   private replayContent: AssistantBlock[] = [];
   /** The assistant content array pushToolMessages last pushed, which a parallel sibling's result joins. */
   private replayedTurn: unknown[] | undefined;
+  /** The text `replayContent` wrote before its tool calls, until the first rebuilt turn takes it. */
+  private replayText: string | undefined;
   /** Catalog view of the model being completed; see DispatchModel. */
   private readonly _dispatch = new DispatchModel();
 
@@ -349,6 +352,7 @@ export default class AnthropicBedrockBackend extends BaseBedrockBackend {
     if (taken.length > 0) {
       this.replayContent = taken;
       this.replayedTurn = undefined;
+      this.replayText = taken.map(b => (b.type === 'text' && typeof b.text === 'string' ? b.text : '')).join('');
     }
     return taken.filter(isReasoningBlock) as ClaudeReasoningBlock[];
   }
@@ -390,142 +394,7 @@ export default class AnthropicBedrockBackend extends BaseBedrockBackend {
    */
   private getModelInfoList(): ModelInfo[] {
     return [
-      {
-        id: ChatModels.CLAUDE_3_HAIKU_BEDROCK,
-        type: 'text',
-        name: 'Claude 3 Haiku',
-        backend: ModelBackend.Bedrock,
-        contextWindow: 200000,
-        supportsImageVariation: false,
-        max_tokens: 4096,
-        can_stream: true,
-        pricing: {
-          200000: { input: 0.00025 / 1000, output: 0.00125 / 1000 }, // $0.00025 / 1,000 Input tokens, $0.00125 / 1,000 Output tokens. @see https://aws.amazon.com/bedrock/pricing/
-        },
-        supportsVision: true,
-        logoFile: 'Anthropic_logo.png',
-        rank: 6,
-        supportsTools: true,
-        trainingCutoff: '2023-08-01',
-        deprecationDate: '2026-09-10',
-        description:
-          "Anthropic's fast and efficient Claude 3 Haiku model via AWS Bedrock. Good balance of speed and capability with vision support.",
-      },
-      {
-        id: ChatModels.CLAUDE_3_5_HAIKU_BEDROCK,
-        type: 'text',
-        name: 'Claude 3.5 Haiku',
-        backend: ModelBackend.Bedrock,
-        supportsImageVariation: false,
-        contextWindow: 200000,
-        max_tokens: 8192,
-        can_stream: true,
-        pricing: {
-          200000: { input: 0.0008 / 1000, output: 0.004 / 1000 }, // $0.0008 / 1,000 Input tokens, $0.004 / 1,000 Output tokens. @see https://aws.amazon.com/bedrock/pricing/
-        },
-
-        // Note: The Claude 3.5 Haiku model does NOT support vision when accessed via Amazon Bedrock.
-        // Vision support is only available when using the model directly through the Anthropic API.
-        supportsVision: false,
-
-        logoFile: 'Anthropic_logo.png',
-        rank: 5,
-        supportsTools: true,
-        trainingCutoff: '2024-07-01',
-        deprecationDate: '2026-02-19',
-        description:
-          "Anthropic's Claude 3.5 Haiku model via AWS Bedrock. Fast and efficient with improved reasoning capabilities.",
-      },
-      {
-        id: ChatModels.CLAUDE_3_5_SONNET_BEDROCK,
-        type: 'text',
-        name: 'Claude 3.5 Sonnet',
-        backend: ModelBackend.Bedrock,
-        contextWindow: 200000,
-        supportsImageVariation: false,
-        max_tokens: 8192,
-        can_stream: true,
-        pricing: {
-          200000: { input: 0.003 / 1000, output: 0.015 / 1000 }, // $0.003 / 1,000 Input tokens, $0.015 / 1,000 Output tokens. @see https://aws.amazon.com/bedrock/pricing/
-        },
-        supportsVision: true,
-        logoFile: 'Anthropic_logo.png',
-        rank: 2,
-        supportsTools: true,
-        trainingCutoff: '2024-04-01',
-        deprecationDate: '2025-10-22',
-        description:
-          "Anthropic's highly capable Claude 3.5 Sonnet model via AWS Bedrock. Excellent for complex tasks requiring nuanced understanding.",
-      },
-      {
-        id: ChatModels.CLAUDE_3_5_SONNET_V2_BEDROCK,
-        type: 'text',
-        name: 'Claude 3.5 Sonnet V2',
-        backend: ModelBackend.Bedrock,
-        supportsImageVariation: false,
-        contextWindow: 200000,
-        max_tokens: 8192,
-        can_stream: true,
-        pricing: {
-          200000: { input: 0.003 / 1000, output: 0.015 / 1000 }, // $0.003 / 1,000 Input tokens, $0.015 / 1,000 Output tokens. @see https://aws.amazon.com/bedrock/pricing/
-        },
-        supportsVision: true,
-        logoFile: 'Anthropic_logo.png',
-        rank: 1,
-        supportsTools: true,
-        trainingCutoff: '2024-04-01',
-        deprecationDate: '2025-10-22',
-        description:
-          "Anthropic\'s Claude 3.5 Sonnet V2 model via AWS Bedrock. Designed for complex tasks with enhanced reasoning and vision capabilities.",
-      },
-      {
-        id: ChatModels.CLAUDE_3_7_SONNET_BEDROCK,
-        type: 'text',
-        name: 'Claude 3.7 Sonnet',
-        backend: ModelBackend.Bedrock,
-        supportsImageVariation: false,
-        contextWindow: 200000,
-        max_tokens: 8192,
-        can_stream: true,
-        can_think: true,
-        pricing: {
-          200000: { input: 3 / 1_000_000, output: 15 / 1_000_000 }, // $3 / 1M Input tokens, $15 / 1M Output tokens. @see https://aws.amazon.com/bedrock/pricing/
-        },
-        supportsVision: true,
-        logoFile: 'Anthropic_logo.png',
-        rank: 1,
-        supportsTools: true,
-        trainingCutoff: '2024-11-01',
-        deprecationDate: '2025-10-28',
-        description:
-          "Anthropic's most advanced Claude 3.7 Sonnet model via AWS Bedrock. Highly capable with excellent reasoning, tool use, and thinking capabilities.",
-      },
-
       // Claude 4 series
-      {
-        id: ChatModels.CLAUDE_4_OPUS_BEDROCK,
-        type: 'text',
-        name: 'Claude Opus 4',
-        backend: ModelBackend.Bedrock,
-        supportsImageVariation: false,
-        contextWindow: 200000,
-        max_tokens: 8192,
-        can_stream: true,
-        can_think: true,
-        pricing: {
-          200000: { input: 0.015 / 1000, output: 0.075 / 1000 },
-        },
-        supportsVision: true,
-        logoFile: 'Anthropic_logo.png',
-        rank: 1,
-        supportsTools: true,
-        trainingCutoff: '2025-05-01',
-        releaseDate: '2025-05-23',
-        deprecationDate: '2026-10-15',
-        description:
-          "Claude 4 Opus via AWS Bedrock. Anthropic's most capable model with enhanced reasoning and multimodal capabilities. Routes across us-east-1, us-east-2, us-west-2.",
-        isSlowModel: true,
-      },
       {
         id: ChatModels.CLAUDE_4_1_OPUS_BEDROCK,
         type: 'text',
@@ -551,29 +420,6 @@ export default class AnthropicBedrockBackend extends BaseBedrockBackend {
         description:
           'Claude 4.1 Opus via AWS Bedrock. Latest iteration with improved performance and reliability. Routes across us-east-1, us-east-2, us-west-2.',
         isSlowModel: true,
-      },
-      {
-        id: ChatModels.CLAUDE_4_SONNET_BEDROCK,
-        type: 'text',
-        name: 'Claude Sonnet 4',
-        backend: ModelBackend.Bedrock,
-        supportsImageVariation: false,
-        contextWindow: 200000,
-        max_tokens: 64000,
-        can_stream: true,
-        can_think: true,
-        pricing: {
-          200000: { input: 0.003 / 1000, output: 0.015 / 1000 },
-        },
-        supportsVision: true,
-        logoFile: 'Anthropic_logo.png',
-        rank: 2,
-        supportsTools: true,
-        trainingCutoff: '2025-05-01',
-        releaseDate: '2025-05-23',
-        deprecationDate: '2026-10-14',
-        description:
-          'Claude 4 Sonnet via AWS Bedrock. Balanced model offering excellent performance at competitive pricing. Routes across us-east-1, us-east-2, us-west-2.',
       },
       {
         id: ChatModels.CLAUDE_4_5_SONNET_BEDROCK,
@@ -654,8 +500,8 @@ export default class AnthropicBedrockBackend extends BaseBedrockBackend {
         type: 'text',
         name: 'Claude Sonnet 4.6',
         backend: ModelBackend.Bedrock,
-        contextWindow: 200000,
-        max_tokens: 16384,
+        contextWindow: 1_000_000,
+        max_tokens: 128_000,
         can_stream: true,
         can_think: true,
         pricing: {
@@ -1009,7 +855,7 @@ export default class AnthropicBedrockBackend extends BaseBedrockBackend {
     ) as unknown as typeof sanitizedMessages;
 
     if (filteredMessages.length === 0) {
-      throw new BadRequestError('request must contain at least one non-empty user or assistant message');
+      throw new EmptyConversationError();
     }
 
     // Kept as discrete blocks, not joined immediately, because a mid-stack cache breakpoint
@@ -1199,23 +1045,17 @@ export default class AnthropicBedrockBackend extends BaseBedrockBackend {
     );
 
     // Log the complete payload for debugging
-    console.log(
-      `[AnthropicBedrockBackend] Request payload: ${JSON.stringify(
-        {
-          modelId,
-          options: {
-            maxTokens,
-            messageCount: filteredMessages.length,
-            hasSystemMessage: !!systemMessage,
-            hasTools: !!options.tools,
-            temperature: options.temperature,
-            topP: options.topP,
-          },
-        },
-        null,
-        2
-      )}`
-    );
+    Logger.debug('[AnthropicBedrockBackend] Request payload', {
+      modelId,
+      options: {
+        maxTokens,
+        messageCount: filteredMessages.length,
+        hasSystemMessage: !!systemMessage,
+        hasTools: !!options.tools,
+        temperature: options.temperature,
+        topP: options.topP,
+      },
+    });
 
     // Apply prompt caching if enabled (Bedrock uses Anthropic caching format).
     // Skip models known to reject `cache_control` (e.g. the OG Claude 3 Haiku / Claude 3.5
@@ -1226,22 +1066,15 @@ export default class AnthropicBedrockBackend extends BaseBedrockBackend {
       const cachedBody = adapter.applyCaching(body as Record<string, unknown>, cacheStrategy);
       Object.assign(body, cachedBody);
 
-      // TODO: Add logger to BaseBedrockBackend for consistent logging
-      console.debug(
-        '[PromptCache] Bedrock caching enabled',
-        JSON.stringify({
-          model: modelId,
-          cacheSystemPrompt: cacheStrategy.cacheSystemPrompt,
-          cacheTools: cacheStrategy.cacheTools,
-          cacheConversationHistory: cacheStrategy.cacheConversationHistory,
-          cacheTTL: cacheStrategy.cacheTTL,
-        })
-      );
+      Logger.debug('[PromptCache] Bedrock caching enabled', {
+        model: modelId,
+        cacheSystemPrompt: cacheStrategy.cacheSystemPrompt,
+        cacheTools: cacheStrategy.cacheTools,
+        cacheConversationHistory: cacheStrategy.cacheConversationHistory,
+        cacheTTL: cacheStrategy.cacheTTL,
+      });
     } else if (cacheStrategy?.enableCaching && !modelSupportsCaching) {
-      console.debug(
-        '[PromptCache] Bedrock caching skipped — model does not support cache_control',
-        JSON.stringify({ model: modelId })
-      );
+      Logger.debug('[PromptCache] Bedrock caching skipped: model does not support cache_control', { model: modelId });
     }
 
     // A caller's own content-block markers ride in on `messages` untouched; Bedrock reports no 5m/1h
@@ -1370,7 +1203,7 @@ export default class AnthropicBedrockBackend extends BaseBedrockBackend {
       this.assistantContent = response.content.map(c => ({ ...c }));
       const reasoningCount = response.content.filter(isReasoningBlock).length;
       if (reasoningCount > 0) {
-        console.log(`[AnthropicBedrockBackend] Captured ${reasoningCount} reasoning block(s) for tool continuation`);
+        Logger.debug('[AnthropicBedrockBackend] Captured reasoning block(s) for tool continuation', { reasoningCount });
       }
 
       const providerBlocks: NonNullable<ICompletionResponseChunk['providerBlocks']> = [];
@@ -1437,7 +1270,7 @@ export default class AnthropicBedrockBackend extends BaseBedrockBackend {
         },
       };
     } catch (error) {
-      console.error('[AnthropicBedrockBackend] Error translating non-streaming chunk:', error);
+      Logger.error('[AnthropicBedrockBackend] Error translating non-streaming chunk', { error });
       throw error;
     }
   }
@@ -1579,9 +1412,9 @@ export default class AnthropicBedrockBackend extends BaseBedrockBackend {
             try {
               serverBlock.input = JSON.parse(inputJson);
             } catch (e) {
-              console.warn('[AnthropicBedrockBackend] Malformed server tool input JSON at content_block_stop', {
+              Logger.warn('[AnthropicBedrockBackend] Malformed server tool input JSON at content_block_stop', {
                 model,
-                error: e instanceof Error ? e.message : String(e),
+                error: e,
               });
             }
           }
@@ -1617,11 +1450,13 @@ export default class AnthropicBedrockBackend extends BaseBedrockBackend {
           chunkText: '',
         } as IChoice;
       } else {
-        console.warn('[AnthropicBedrockBackend] Unknown chunk type:', isRecord(chunk) ? chunk.type : chunk);
+        Logger.warn('[AnthropicBedrockBackend] Unknown chunk type', {
+          chunkType: isRecord(chunk) ? chunk.type : typeof chunk,
+        });
         return { done: false };
       }
     } catch (error) {
-      console.error('[AnthropicBedrockBackend] Error processing stream chunk:', error);
+      Logger.error('[AnthropicBedrockBackend] Error processing stream chunk', { error });
       // Return a default choice with empty text
       return {
         done: false,
@@ -1687,10 +1522,18 @@ export default class AnthropicBedrockBackend extends BaseBedrockBackend {
       return;
     }
 
-    const assistantContent: IMessage['content'] =
-      reasoningBlocks.length > 0
-        ? [...(reasoningBlocks as Array<{ type: 'thinking'; thinking: string; signature: string }>), toolUseBlock]
-        : [toolUseBlock];
+    // The model must see the text it wrote before the call, or it restates it next round and the
+    // reply shows it twice. Only the first turn of a parallel round carries it.
+    const preToolText = this.replayContent.some(b => b.type === 'tool_use' && b.id === tool.id)
+      ? replayableText(this.replayText)
+      : undefined;
+    this.replayText = undefined;
+
+    const assistantContent = [
+      ...(reasoningBlocks as Array<{ type: 'thinking'; thinking: string; signature: string }>),
+      ...(preToolText ? [{ type: 'text' as const, text: preToolText }] : []),
+      toolUseBlock,
+    ] as IMessage['content'];
 
     messages.push({
       role: 'assistant',

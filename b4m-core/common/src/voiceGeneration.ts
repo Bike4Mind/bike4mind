@@ -2,6 +2,7 @@ import z from 'zod';
 import type { ApiErrorCode } from './apiErrorCodes';
 // The specific file, not the `./schemas` barrel - the barrel drags in an unbuilt
 // dist in the CI openapi job (same note as tts.contract.ts).
+import { CompletionRunAttributionSchema } from './schemas/cliCompletions';
 import { ApiErrorSchema, MeteredBillingOrganizationForbiddenErrorSchema } from './schemas/chat';
 import { EndUserIdSchema } from './schemas/endUserId';
 import {
@@ -116,6 +117,10 @@ export const ttsRequestSchema = z.object({
         'rejected with a 403 (`errorCode: billing_organization_mismatch`).'
     ),
   end_user_id: EndUserIdSchema.optional(),
+  run: CompletionRunAttributionSchema.optional().describe(
+    "The completion run this call is made for. Its cost is claimed against that run's budget before the " +
+      'provider is called, and the call is refused with 422 `run_budget_exhausted` when it does not fit.'
+  ),
   ...generatedAudioRequestFields,
 });
 
@@ -158,7 +163,8 @@ export type TtsBase64Response = z.infer<typeof ttsBase64ResponseSchema>;
  * `insufficient_credits` rides the 422 and means the same thing it does on
  * /api/ai/music and every other credit-metered endpoint. The two provider codes
  * are easy to invert: `provider_not_configured` means WE have no usable key,
- * `provider_rejected` means the provider REFUSED the key we sent.
+ * `provider_rejected` means the provider REFUSED the key we sent. A call sent with a `run` adds
+ * `run_not_found` (404) and `run_budget_exhausted` (422, the run's budget has no room for the hold).
  */
 export const TTS_ERROR_CODES = [
   'insufficient_credits',
@@ -168,6 +174,8 @@ export const TTS_ERROR_CODES = [
   'invalid_end_user_id',
   // The 504 of a clip that outlasted the request and could never be retrieved (unretrievableAudioResponse).
   'request_timeout',
+  'run_not_found',
+  'run_budget_exhausted',
 ] as const satisfies readonly ApiErrorCode[];
 
 /**
@@ -176,8 +184,7 @@ export const TTS_ERROR_CODES = [
  * on the conditions that carry a classifier; an ordinary validation 422 has none.
  *
  * Extends `ApiErrorSchema` because what decides whether a body carries the fields
- * errorHandler adds - `request_id`, and `name` until its 2026-12-01 sunset - is
- * whether the body was THROWN, not which status it wears, and three of these four
+ * errorHandler adds - `request_id` - is whether the body was THROWN, not which status it wears, and three of these four
  * statuses are reachable both ways:
  *
  * - 401: thrown by apiKeyAuth on a rejected key; written by `auth` when no
@@ -190,8 +197,8 @@ export const TTS_ERROR_CODES = [
  * - 429: thrown by apiKeyRateLimit; written by the handler on an upstream 429.
  * - 502: only ever written.
  *
- * So those two are genuinely optional here, and splitting this per status would be
- * wrong for the first three. The 502 does advertise both without ever sending them;
+ * So it is genuinely optional here, and splitting this per status would be
+ * wrong for the first three. The 502 does advertise it without ever sending it;
  * that is not worth a fourth error schema on one route, and `request_id` missing from
  * this handler's written bodies is a gap in the handler rather than something to
  * enshrine in a schema.
@@ -216,7 +223,7 @@ export const ttsErrorResponseSchema = ApiErrorSchema.extend({
  * that predates the offload.
  *
  * Not derived from `ApiErrorSchema`: every 413 on this route is written, never
- * thrown, so `name` is genuinely absent rather than optional - a stronger claim than
+ * thrown, so `request_id` is genuinely absent rather than optional - a stronger claim than
  * `ttsErrorResponseSchema` can make for its own statuses, see the note there (a
  * provider 413 is folded onto a 422 by documentedStatusForUpstream4xx). An oversized
  * *request* body is another 413 that never reaches this schema at all - Next's own

@@ -1,19 +1,22 @@
 import { Types } from 'mongoose';
-import { mcpServerRepository } from '@bike4mind/database';
+import { mcpServerRepository } from '@bike4mind/database/models/ai/McpServerModel';
 import { mcpServerResponseSchema } from '@bike4mind/common';
 import { z } from 'zod';
 import { baseApi } from '@server/middlewares/baseApi';
-import { MCPClient } from '@bike4mind/mcp';
-import { invokeMcpHandler } from '@bike4mind/server-utils/utils/invokeMcpHandler';
+import type { MCPClient } from '@bike4mind/mcp';
 import { BadRequestError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { respond } from '@server/utils/respond';
 import { assertMcpServerEnabled } from '@server/utils/mcpServerFlag';
-import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
-import { adminSettingsRepository } from '@bike4mind/database';
+import { getSettingsMap, getSettingsValue } from '@bike4mind/utils/settings';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
 import { encryptEnvVariables, decryptEnvVariables } from '@bike4mind/server-utils/security/tokenEncryption';
 import { mcpServerCreateBodySchema } from '@server/validators/mcpServerValidators';
 import { assertNoForbiddenMcpEnvKeys } from '@server/utils/mcpEnvValidation';
-import { shouldLiveFetchTools, buildMcpToolCacheUpdate } from '@bike4mind/services/llm';
+import { shouldLiveFetchTools, buildMcpToolCacheUpdate } from '@bike4mind/services/llm/tools/mcpToolFetchCache';
+
+// The MCP invoker brings the Lambda client and the local MCP servers, so only a schema fetch loads it.
+const loadInvokeMcpHandler = async () =>
+  (await import('@bike4mind/server-utils/utils/invokeMcpHandler')).invokeMcpHandler;
 
 // Skip schema refresh if the server was updated within this TTL (avoids unnecessary Lambda calls
 // on repeated Settings visits). Schemas are always refreshed after TTL expires to pick up newly
@@ -52,6 +55,7 @@ const handler = baseApi()
       return shouldLiveFetchTools(s, now);
     });
     if (serversNeedingSchemas.length > 0) {
+      const invokeMcpHandler = await loadInvokeMcpHandler();
       await Promise.all(
         serversNeedingSchemas.map(async server => {
           try {
@@ -69,7 +73,11 @@ const handler = baseApi()
             server.toolSchemas = tools;
             server.toolSchemasFetchedAt = fetchedAt;
           } catch (error) {
-            console.warn(`[MCP] Failed to populate toolSchemas for ${server.name}:`, error);
+            req.logger.warn('MCP tool schema population failed', {
+              serverId: server.id,
+              serverName: server.name,
+              error,
+            });
           }
         })
       );
@@ -88,6 +96,8 @@ const handler = baseApi()
     }
     const { name, envVariables, enabled } = parsedBody.data;
     assertNoForbiddenMcpEnvKeys(envVariables);
+    // Loaded before the record is written, so a failed load cannot leave a saved server unfetched.
+    const invokeMcpHandler = await loadInvokeMcpHandler();
 
     let server = await mcpServerRepository.findOne({ name, userId: req.user.id });
 

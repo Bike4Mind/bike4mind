@@ -18,9 +18,16 @@
  * - Admin users have access to all organizations
  */
 
-import { organizationRepository } from '@bike4mind/database/infra';
-import { hasOrgPermission, type IUserDocument, type OrgPermission } from '@bike4mind/common';
-import { BadRequestError, NotFoundError, UnprocessableEntityError } from '@bike4mind/utils';
+import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
+import {
+  hasOrgPermission,
+  hasTeamOrgPermission,
+  type IUserDocument,
+  type OrgPermission,
+  BadRequestError,
+  NotFoundError,
+  UnprocessableEntityError,
+} from '@bike4mind/common';
 import { isValidObjectId } from './objectId';
 import { resolveActiveOrg } from './resolveActiveOrg';
 import type { Logger } from '@bike4mind/observability';
@@ -105,8 +112,12 @@ export async function verifyOrgMembership(user: IUserDocument, orgId: string) {
 /**
  * Read-tier sibling of `verifyOrgMembership` that also admits a Team manager whose `users[]` row
  * grants no membership permission (and a platform admin), for status surfaces a manager sees beside the roster they
- * administer, such as the Team's plan. Same answer as `organizationService.get`, so the two cannot
- * disagree about who may open a Team. Never use it to guard a write.
+ * administer, such as the Team's plan. Never use it to guard a write.
+ *
+ * Narrower than `organizationService.get`: that also admits an `orgs:manage` delegate
+ * (canAdministerOrganization), so a delegate off the roster opens the Team page but is refused here.
+ * The page skips these reads for them; keep `canReadOrgPlan` (apps/client/app/routes/organizations/orgTabAccess.ts)
+ * in sync with this gate.
  *
  * The membership lookup runs first, so the common member path stays a single query; the manager
  * fallback costs one more only for callers the shareable ACL rejected. Non-oracular: a missing org
@@ -123,7 +134,8 @@ export async function verifyOrgMemberOrManager(user: IUserDocument, orgId: strin
   }
 
   const org = await organizationRepository.findById(orgId);
-  if (!org || !hasOrgPermission(user, org, 'manageMembers')) {
+  // The team's own managers, not an orgs:manage delegate: this admits the caller to member-level reads.
+  if (!org || !hasTeamOrgPermission(user, org, 'manageMembers')) {
     throw new NotFoundError('Organization not found');
   }
   return org;

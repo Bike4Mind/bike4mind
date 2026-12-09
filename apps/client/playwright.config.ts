@@ -1,15 +1,31 @@
 import { defineConfig, devices } from '@playwright/test';
-import dotenv from 'dotenv';
+import { existsSync } from 'fs';
 import path from 'path';
 import { TIMEOUTS } from './e2e/constants';
 import { prEligibleConfigProjects } from './e2e/project-selection.mjs';
 
-dotenv.config({ path: path.resolve(__dirname, '.env.e2e') });
+const envFile = path.resolve(__dirname, '.env.e2e');
+if (existsSync(envFile)) process.loadEnvFile(envFile);
 
 const adminAuthFile = './e2e/.auth/admin.json';
 
+/**
+ * One per-spec project. `after` names projects that must finish before this one starts, for specs that
+ * cannot share a global admin setting. Stated as a type so the accepted keys are in one place; note this
+ * file sits outside every tsconfig (apps/client excludes it, e2e/tsconfig covers only e2e/), so nothing
+ * checks it today and a mistyped key here is still silently ignored.
+ */
+type SpecProject = {
+  name: string;
+  setupMatch: RegExp;
+  testMatch: RegExp;
+  auth: string;
+  skipWarmup?: boolean;
+  after?: string[];
+};
+
 // Per-spec projects: each spec gets its own isolated setup + test user
-const specProjects = [
+const specProjects: readonly SpecProject[] = [
   // notebook first — its credits tests must run before prompts can exhaust the global timeout
   {
     name: 'notebook',
@@ -84,6 +100,24 @@ const specProjects = [
     setupMatch: /(?:^|\/)teams\.setup\.ts$/,
     testMatch: /(?:^|\/)teams(?:-checkout)?\.spec\.ts$/,
     auth: './e2e/.auth/teams-user.json',
+    skipWarmup: true,
+  },
+  // Plays recorded replies only, so it makes no model call.
+  {
+    name: 'tutorial-basics',
+    setupMatch: /(?:^|\/)tutorial-basics\.setup\.ts$/,
+    testMatch: /(?:^|\/)tutorial-basics\.spec\.ts$/,
+    auth: './e2e/.auth/tutorial-basics-user.json',
+    skipWarmup: true,
+  },
+  // Plays a recorded Deep Research run only, so it makes no model call and starts no job.
+  // Runs after tutorial-basics because both specs flip the global EnableCoreTutorials setting.
+  {
+    name: 'tutorial-deep-research',
+    after: ['tutorial-basics'],
+    setupMatch: /(?:^|\/)tutorial-deep-research\.setup\.ts$/,
+    testMatch: /(?:^|\/)tutorial-deep-research\.spec\.ts$/,
+    auth: './e2e/.auth/tutorial-deep-research-user.json',
     skipWarmup: true,
   },
   // Generates only cheap audio (one short speech clip, one sound effect); video and music stay at
@@ -168,8 +202,13 @@ const config = defineConfig({
   globalTeardown: './e2e/global-teardown.ts',
   outputDir: 'e2e/test-results',
   reporter: process.env.CI
-    ? [['list'], ['html', { open: 'never' }], ['json', { outputFile: 'pw-results.json' }]]
-    : [['list'], ['html', { open: 'never' }]],
+    ? [
+        ['./e2e/reporters/auth-error-redactor.ts'],
+        ['list'],
+        ['html', { open: 'never' }],
+        ['json', { outputFile: 'pw-results.json' }],
+      ]
+    : [['./e2e/reporters/auth-error-redactor.ts'], ['list'], ['html', { open: 'never' }]],
 
   use: {
     baseURL: process.env.API_URL || 'http://localhost:3000',
@@ -184,6 +223,12 @@ const config = defineConfig({
     {
       name: 'radio-hit-target',
       testMatch: [/(?:^|\/)radio-hit-target\.spec\.tsx$/],
+      use: { ...devices['Desktop Chrome'] },
+    },
+    // Artifact text extraction against a static paged-book fixture, without authentication or a backend.
+    {
+      name: 'artifact-preview-text',
+      testMatch: [/(?:^|\/)artifact-preview-text\.spec\.ts$/],
       use: { ...devices['Desktop Chrome'] },
     },
     // Core setup: admin, manager, invite code (runs first)
@@ -225,13 +270,13 @@ const config = defineConfig({
       ],
       dependencies: ['setup-core', 'setup-projects'],
     },
-    // Referral invites: kept out of `unauthenticated` (the core deploy-gate run) because each run
+    // Referral and delegated invites: kept out of `unauthenticated` (the core deploy-gate run) because each run
     // creates a real signup and the per-IP/ASN signup caps are not skipped under E2E
     // (packages/server-utils/src/auth/signupNetworkLimits.ts). Full suite + manual run.
     {
       name: 'referrals',
       use: { ...devices['Desktop Chrome'] },
-      testMatch: [/(?:^|\/)referrals\.spec\.ts$/],
+      testMatch: [/(?:^|\/)(?:referrals|delegated-invites)\.spec\.ts$/],
       dependencies: ['setup-core'],
     },
     // Launch-readiness A6.1: the signup leg on a short phone screen over a throttled link. Each run is
@@ -251,6 +296,13 @@ const config = defineConfig({
       testMatch: [/(?:^|\/)websocket-auth\.spec\.ts$/],
       dependencies: ['setup-core'],
     },
+    // Admin setup: signs the setup admin in again. Depending on `unauthenticated` keeps it in the
+    // last phase before `admin`, so the new token is minted right before the admin specs use it.
+    {
+      name: 'setup-admin',
+      testMatch: /(?:^|\/)admin\.setup\.ts$/,
+      dependencies: ['setup-core', 'unauthenticated'],
+    },
     // Admin specs
     {
       name: 'admin',
@@ -258,7 +310,7 @@ const config = defineConfig({
         ...devices['Desktop Chrome'],
         storageState: adminAuthFile,
       },
-      dependencies: ['setup-core', 'unauthenticated'],
+      dependencies: ['setup-admin'],
       testMatch: [
         /(?:^|\/)admin\.spec\.ts$/,
         /(?:^|\/)admin-access-review\.spec\.ts$/,
@@ -267,16 +319,17 @@ const config = defineConfig({
         /(?:^|\/)admin-approvals\.spec\.ts$/,
         /(?:^|\/)admin-tutorials\.spec\.ts$/,
         /(?:^|\/)oauth-logout\.spec\.ts$/,
+        /(?:^|\/)admin-oauth-client-roles\.spec\.ts$/,
       ],
     },
-    // Per-spec test projects (each depends only on its own setup)
-    ...specProjects.map(({ name, testMatch, auth }) => ({
+    // Per-spec test projects (each depends on its own setup, plus any `after` projects)
+    ...specProjects.map(({ name, testMatch, auth, after }) => ({
       name,
       use: {
         ...devices['Desktop Chrome'],
         storageState: auth,
       },
-      dependencies: [`setup-${name}`],
+      dependencies: [`setup-${name}`, ...(after ?? [])],
       testMatch: [testMatch],
     })),
     // Model discovery for the CI full-matrix job (AI_LATENCY_RUN only). Reuses the

@@ -1,8 +1,10 @@
+const imageUsageWire = vi.hoisted(() => ({ enabled: false, generate: vi.fn(), edit: vi.fn() }));
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { ImageGenerationBodySchema, ImageGenerationService } from './ImageGeneration';
 import type { SaveGeneratedAssetFn } from './saveGeneratedImage';
 import { SUMMARIZATION_CONFIG } from './ChatCompletionFeatures';
 import {
+  BadRequestError,
   CREDITS_PER_USD_COST,
   CreditHolderType,
   ImageModels,
@@ -61,11 +63,15 @@ vi.mock('@bike4mind/utils', async importOriginal => {
   const actual = await importOriginal<typeof import('@bike4mind/utils')>();
   return {
     ...actual,
-    aiImageService: vi.fn(() => ({
-      edit: mockGeminiEdit,
-      generate: mockGeminiGenerate,
-      transform: mockKontextTransform,
-    })),
+    aiImageService: vi.fn((...args: Parameters<typeof actual.aiImageService>) =>
+      imageUsageWire.enabled
+        ? actual.aiImageService(args[0], args[1], { ...args[2], log: vi.fn() } as Logger, args[3], args[4])
+        : {
+            edit: mockGeminiEdit,
+            generate: mockGeminiGenerate,
+            transform: mockKontextTransform,
+          }
+    ),
     getSettingsMap: vi.fn().mockResolvedValue({}),
     getSettingsValue: vi.fn(actual.getSettingsValue),
     ClientMessageSender: vi.fn().mockImplementation(function () {
@@ -112,6 +118,10 @@ const makeService = (overrides: {
   } as any);
   return { service, findById, count };
 };
+
+// Test bodies omit fields the schema defaults, so the cast is confined to one place.
+const imageBody = (model: string, extra: Record<string, unknown> = {}) =>
+  ({ sessionId: 'session1', prompt: 'a cutout icon', model, fabFileIds: [], ...extra }) as never;
 
 describe('ImageGenerationService.maybeSummarizeAfterImage', () => {
   it('does nothing when invokeSummarizeSession is not configured', async () => {
@@ -634,26 +644,51 @@ describe('ImageGenerationService.invoke (image-parameter passthrough)', () => {
     expect(questInput.promptMeta.model.parameters).not.toHaveProperty('output_format');
   });
 
-  it('steps a gpt-image-2 selection down to gpt-image-1.5 when background is transparent', async () => {
+  it.each([ImageModels.GPT_IMAGE_2, ImageModels.FLUX_PRO_ULTRA, ImageModels.GEMINI_2_5_FLASH_IMAGE])(
+    'rejects a transparent background on %s with a 400 instead of stepping down',
+    async model => {
+      const startImageGenerationProcess = vi.fn(async () => undefined);
+      const { service, create } = makeInvokeService(startImageGenerationProcess);
+
+      await expect(
+        service.invoke({
+          body: imageBody(model, { background: 'transparent' }),
+          userId: 'user1',
+        })
+      ).rejects.toThrow(BadRequestError);
+      expect(create).not.toHaveBeenCalled();
+      expect(startImageGenerationProcess).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([ImageModels.GPT_IMAGE_1_5, ImageModels.GPT_IMAGE_2_5_FLARE])(
+    'keeps %s and its transparent background',
+    async model => {
+      const startImageGenerationProcess = vi.fn(async () => undefined);
+      const { service, create } = makeInvokeService(startImageGenerationProcess);
+
+      await service.invoke({
+        body: imageBody(model, { background: 'transparent' }),
+        userId: 'user1',
+      });
+
+      expect(startImageGenerationProcess).toHaveBeenCalledWith(
+        expect.objectContaining({ model, background: 'transparent' })
+      );
+      expect(create.mock.calls[0][0].promptMeta.model.name).toBe(model);
+    }
+  );
+
+  it('leaves a gpt-image-2 request without a transparent background on gpt-image-2', async () => {
     const startImageGenerationProcess = vi.fn(async () => undefined);
     const { service, create } = makeInvokeService(startImageGenerationProcess);
 
     await service.invoke({
-      body: {
-        sessionId: 'session1',
-        prompt: 'a cutout icon',
-        model: ImageModels.GPT_IMAGE_2,
-        fabFileIds: [],
-        background: 'transparent',
-      } as any,
+      body: imageBody(ImageModels.GPT_IMAGE_2),
       userId: 'user1',
     });
 
-    expect(startImageGenerationProcess).toHaveBeenCalledWith(
-      expect.objectContaining({ model: ImageModels.GPT_IMAGE_1_5, background: 'transparent' })
-    );
-    const questInput = create.mock.calls[0][0];
-    expect(questInput.promptMeta.model.name).toBe(ImageModels.GPT_IMAGE_1_5);
+    expect(create.mock.calls[0][0].promptMeta.model.name).toBe(ImageModels.GPT_IMAGE_2);
   });
 });
 
@@ -986,6 +1021,50 @@ describe('ImageGenerationService.process (usage event on a charged generation)',
   afterEach(async () => {
     const actual = await vi.importActual<typeof import('@bike4mind/utils')>('@bike4mind/utils');
     vi.mocked(getSettingsValue).mockImplementation(actual.getSettingsValue);
+  });
+
+  it('records native Images aggregate usage once for a real OpenAI batch without changing financials', async () => {
+    imageUsageWire.enabled = true;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        const expected = 'https://api.openai.com/v1/images/generations';
+        if (url !== expected) throw new Error('External network disabled in image usage tests');
+        return new Response(JSON.stringify(await imageUsageWire.generate()), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      })
+    );
+    imageUsageWire.generate.mockResolvedValue({
+      data: [{ b64_json: 'AAAA' }, { b64_json: 'AAAA' }],
+      usage: { input_tokens: 7, output_tokens: 12, total_tokens: 19 },
+    });
+    vi.mocked(getAvailableModels).mockResolvedValue([gptImageModelInfo]);
+    vi.mocked(getEffectiveLLMApiKeys).mockResolvedValueOnce({ openai: 'test-key' } as never);
+    const record = vi.fn().mockResolvedValue(null);
+    try {
+      const quest = await runCharged(record, { model: ImageModels.GPT_IMAGE_2, n: 2 });
+      expect(record.mock.calls, JSON.stringify(quest)).toHaveLength(1);
+      expect(record.mock.calls[0][0]).toMatchObject({
+        imageProviderUsage: {
+          api: 'images',
+          method: 'generate',
+          input: { status: 'reported', value: 7 },
+          output: { status: 'reported', value: 12 },
+        },
+        units: 2,
+        costUsd: 0.02,
+        outputTokens: 0,
+        cacheWriteTokens: 0,
+      });
+      expect(imageUsageWire.generate).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(record.mock.calls[0][0].imageProviderUsage)).not.toContain('AAAA');
+    } finally {
+      imageUsageWire.enabled = false;
+      vi.unstubAllGlobals();
+    }
   });
 
   it('has landed the usage event by the time process() returns', async () => {

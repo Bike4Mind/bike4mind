@@ -1,11 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
 import type { ChatApprovalMode, ChatSessionSummary, ChatStreamEvent, ChatToolCall } from '@shared/chat';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatService } from './ChatService';
 import { SessionStore } from './SessionStore';
 import type { AccessStore } from './tools/AccessStore';
@@ -14,6 +14,10 @@ import { toolsForRequest } from './tools/registry';
 import { bashExecute, shellApproval } from './tools/shellTools';
 import * as shellScanner from './tools/shellScan';
 import * as wslPaths from '../wsl/wslPath';
+
+vi.mock('../git/hostGitArgs', async importOriginal =>
+  (await import('./plainFolderGit.testHelper')).skipGitOutsideRepositories(await importOriginal())
+);
 
 function frame(payload: unknown): string {
   return `data: ${typeof payload === 'string' ? payload : JSON.stringify(payload)}\n\n`;
@@ -39,6 +43,8 @@ describe('ChatService approval modes', () => {
   let streams: PassThrough[];
   let post: ReturnType<typeof vi.fn>;
   let root: string;
+  let sessionsDir: string;
+  let recordMode: ReturnType<typeof vi.fn<(mode: ChatApprovalMode) => Promise<void>>>;
 
   const calls = (status: ChatToolCall['status']): ChatToolCall[] =>
     events
@@ -79,7 +85,12 @@ describe('ChatService approval modes', () => {
   beforeEach(async () => {
     root = await realpath(await mkdtemp(join(tmpdir(), 'b4m-mode-')));
     await writeFile(join(root, 'notes.txt'), 'hello\n', 'utf8');
-    store = new SessionStore(await mkdtemp(join(tmpdir(), 'b4m-mode-sessions-')), 'test-model');
+    sessionsDir = await mkdtemp(join(tmpdir(), 'b4m-mode-sessions-'));
+    recordMode = vi.fn<(mode: ChatApprovalMode) => Promise<void>>(async () => {});
+    store = new SessionStore(sessionsDir, 'test-model', 'this-launch', undefined, {
+      read: async () => 'auto',
+      record: recordMode,
+    });
     approvals = new ApprovalGate();
     // Bound to consts, not the reassigned lets, so a turn still winding down from the last
     // test cannot post into or emit into this one.
@@ -200,10 +211,24 @@ describe('ChatService approval modes', () => {
       expect(calls('awaiting-approval')).toHaveLength(0);
     });
 
-    it('asks about the same call made a third time in a row', async () => {
+    it('runs a read-only command or a sleep-then-read poll repeated without asking', async () => {
+      await startTurn('auto');
+      const commands = ['cat notes.txt', 'sleep 0 && cat notes.txt', 'sleep 0; cat notes.txt'];
+      for (const command of commands) {
+        for (const id of ['a', 'b', 'c']) {
+          streams[0].write(toolTurn(`${id}-${command.length}`, 'bash_execute', { command, cwd: root }));
+        }
+      }
+      streams[0].write(frame('[DONE]'));
+
+      await vi.waitUntil(() => calls('done').length === 9, { timeout: 8000, interval: 10 });
+      expect(calls('awaiting-approval')).toHaveLength(0);
+    });
+
+    it('asks about the same effectful call made a third time in a row', async () => {
       await startTurn('auto');
       for (const id of ['c1', 'c2', 'c3']) {
-        streams[0].write(toolTurn(id, 'bash_execute', { command: 'echo again', cwd: root }));
+        streams[0].write(toolTurn(id, 'bash_execute', { command: 'touch again.txt', cwd: root }));
       }
       streams[0].write(frame('[DONE]'));
 
@@ -215,6 +240,46 @@ describe('ChatService approval modes', () => {
           .map(call => call.id)
           .sort()
       ).toEqual(['c1', 'c2']);
+    });
+
+    /** Sends the same call in three model rounds, one after the other, each after the last one settled. */
+    const repeatAcrossRounds = async (command: string): Promise<void> => {
+      await startTurn('auto');
+      for (const [round, id] of ['c1', 'c2', 'c3'].entries()) {
+        await vi.waitUntil(() => streams.length === round + 1, { timeout: 5000, interval: 5 });
+        streams[round].write(toolTurn(id, 'bash_execute', { command, cwd: root }));
+        streams[round].write(frame('[DONE]'));
+        if (round < 2) await vi.waitUntil(() => calls('done').length === round + 1, { timeout: 5000, interval: 10 });
+      }
+    };
+
+    it('runs an effectful call again unasked while its last run succeeded', async () => {
+      await repeatAcrossRounds('touch again.txt');
+
+      await vi.waitUntil(() => calls('done').length === 3, { timeout: 8000, interval: 10 });
+      expect(calls('awaiting-approval')).toHaveLength(0);
+    });
+
+    it('still asks about an effectful call repeated after its last run failed', async () => {
+      await repeatAcrossRounds('touch again.txt && exit 3');
+
+      const asked = await awaitStatus('awaiting-approval');
+      expect(asked.id).toBe('c3');
+    });
+
+    it('lets an "always" answered on a looping call cover the repeats waiting behind it', async () => {
+      await startTurn('auto');
+      for (const id of ['c1', 'c2', 'c3', 'c4']) {
+        streams[0].write(toolTurn(id, 'bash_execute', { command: 'touch again.txt', cwd: root }));
+      }
+      streams[0].write(frame('[DONE]'));
+
+      const asked = await awaitStatus('awaiting-approval');
+      expect(['c3', 'c4']).toContain(asked.id);
+      approvals.resolve(asked.approvalId as string, { decision: 'always' });
+
+      await vi.waitUntil(() => calls('done').length === 4, { timeout: 8000, interval: 10 });
+      expect(calls('awaiting-approval').length).toBeLessThanOrEqual(2);
     });
 
     it('asks before reading a .env file but not .env.example', async () => {
@@ -256,11 +321,25 @@ describe('ChatService approval modes', () => {
 
     it('refuses a write outside the granted folders without offering a click', async () => {
       await startTurn('auto');
-      streams[0].write(toolTurn('c1', 'file_write', { path: '/tmp/outside.txt', content: 'x' }));
+      streams[0].write(toolTurn('c1', 'file_write', { path: '/etc/b4m-outside.txt', content: 'x' }));
       streams[0].write(frame('[DONE]'));
 
       await awaitStatus('denied');
       expect(calls('awaiting-approval')).toHaveLength(0);
+    });
+  });
+
+  describe('temp folders', () => {
+    it('writes a file in the temp folder the shell may use, without asking', async () => {
+      await startTurn('auto');
+      const target = join(tmpdir(), `b4m-approval-temp-${process.pid}.txt`);
+      streams[0].write(toolTurn('c1', 'file_write', { path: target, content: 'x' }));
+      streams[0].write(frame('[DONE]'));
+
+      await awaitStatus('done');
+      expect(await readFile(target, 'utf8')).toBe('x');
+      expect(calls('awaiting-approval')).toHaveLength(0);
+      await rm(target, { force: true });
     });
   });
 
@@ -271,7 +350,11 @@ describe('ChatService approval modes', () => {
       streams[0].write(toolTurn('c2', 'bash_execute', { command: "bash -lc 'echo hi'", cwd: root }));
       streams[0].write(frame('[DONE]'));
 
-      await vi.waitUntil(() => calls('error').length === 2, { timeout: 5000, interval: 10 });
+      // The hard floor refuses sudo before the mode is read; the wrapper is refused when it would run.
+      await vi.waitUntil(() => calls('denied').length === 1 && calls('error').length === 1, {
+        timeout: 5000,
+        interval: 10,
+      });
       expect(calls('awaiting-approval')).toHaveLength(0);
       expect(calls('done')).toHaveLength(0);
     });
@@ -369,37 +452,49 @@ describe('ChatService approval modes', () => {
       });
     };
 
+    // Built once and copied per test, since several tests change the repository.
+    let template: { root: string; origin: string };
+    beforeAll(async () => {
+      const templateRoot = await realpath(await mkdtemp(join(tmpdir(), 'b4m-mode-template-')));
+      const origin = await realpath(await mkdtemp(join(tmpdir(), 'b4m-mode-origin-')));
+      await writeFile(join(templateRoot, 'notes.txt'), 'hello\n', 'utf8');
+      git(templateRoot, 'init', '-q', '-b', 'main');
+      git(templateRoot, 'add', 'notes.txt');
+      git(templateRoot, 'commit', '-qm', 'notes');
+      git(origin, 'clone', '-q', '--bare', templateRoot, '.');
+      git(origin, 'branch', 'x', 'main');
+      git(templateRoot, 'remote', 'add', 'origin', origin);
+      git(templateRoot, 'fetch', '-q', 'origin');
+      template = { root: templateRoot, origin };
+    });
+
     beforeEach(async () => {
       const origin = await realpath(await mkdtemp(join(tmpdir(), 'b4m-mode-origin-')));
-      git(root, 'init', '-q', '-b', 'main');
-      git(root, 'add', 'notes.txt');
-      git(root, 'commit', '-qm', 'notes');
-      git(origin, 'clone', '-q', '--bare', root, '.');
-      git(origin, 'branch', 'x', 'main');
-      git(root, 'remote', 'add', 'origin', origin);
+      await cp(template.origin, origin, { recursive: true });
+      await cp(join(template.root, '.git'), join(root, '.git'), { recursive: true });
+      const config = join(root, '.git', 'config');
+      await writeFile(config, (await readFile(config, 'utf8')).replaceAll(template.origin, origin), 'utf8');
       await mkdir(join(root, 'sub'), { recursive: true });
-      git(root, 'fetch', '-q', 'origin');
     });
 
     const routine = [
       'git fetch origin main && git merge --ff-only origin/main',
       'git fetch origin x && git merge --ff-only origin/x',
       'git fetch origin main && git rebase origin/main',
-      'git fetch origin main && git reset --hard origin/main',
+      // With no merge in progress git stops before writing anything.
+      'git merge --abort',
+      'git merge --abort && git status --short && git rev-parse HEAD',
       'git show --format= HEAD',
       'git show --format= --remerge-diff HEAD',
     ];
 
+    // The prompt does not depend on the mode, and autoApproves stops in 'auto' for everything it
+    // stops in 'full'. One command keeps both modes to pin that ordering; the rest run in one.
     it.each([
-      ['auto', 'git fetch origin main -q && git merge --ff-only origin/main 2>&1 | tail -2'],
       ['full', 'git fetch origin main -q && git merge --ff-only origin/main 2>&1 | tail -2'],
       ['auto', 'git status --frobnicate'],
       ['full', 'git status --frobnicate'],
-      ['auto', 'cd sub && ls ; wc -l ../notes.txt'],
       ['full', 'cd sub && ls ; wc -l ../notes.txt'],
-      ['auto', 'git merge --abort'],
-      ['auto', 'git merge --abort && git status --short && git rev-parse HEAD'],
-      ['auto', 'git status && rm -f "$OPAQUE_TARGET"'],
       ['full', 'git status && rm -f "$OPAQUE_TARGET"'],
     ] as const)('asks in %s when the scan cannot follow it: %s', async (mode, command) => {
       const execute = vi.spyOn(bashExecute, 'run').mockResolvedValue('test execution');
@@ -410,12 +505,12 @@ describe('ChatService approval modes', () => {
       expect(execute).not.toHaveBeenCalled();
     });
 
-    it.each(['auto', 'full'] as const)('holds assembled protected destinations and unknown curl in %s', async mode => {
+    it('holds assembled protected destinations and unknown curl in full access', async () => {
       const settings = join(root, '.claude', 'settings.json');
       await mkdir(join(root, '.claude'), { recursive: true });
       await writeFile(settings, 'protected fixture');
       const execute = vi.spyOn(bashExecute, 'run').mockResolvedValue('test execution');
-      await startTurn(mode);
+      await startTurn('full');
       streams[0].write(
         toolTurn('c1', 'bash_execute', {
           command:
@@ -429,32 +524,28 @@ describe('ChatService approval modes', () => {
       expect(await readFile(settings, 'utf8')).toBe('protected fixture');
     });
 
-    it.each(['auto', 'full'] as const)('asks for unparsed commands in %s', async mode => {
+    it('asks for unparsed commands in full access', async () => {
       const execute = vi.spyOn(bashExecute, 'run').mockResolvedValue('test execution');
-      await startTurn(mode);
+      await startTurn('full');
       streams[0].write(toolTurn('c1', 'bash_execute', { command: 'if then fi ((', cwd: root }));
       streams[0].write(frame('[DONE]'));
       await awaitStatus('awaiting-approval');
       expect(execute).not.toHaveBeenCalled();
     });
 
-    it.each(routine)('runs %s in full access', async command => {
-      await startTurn('full');
-      streams[0].write(toolTurn('c1', 'bash_execute', { command, cwd: root }));
-      streams[0].write(frame('[DONE]'));
+    it.each([...routine.map(command => ['auto', command] as const), ['full', routine[0]] as const])(
+      'runs without asking in %s: %s',
+      async (mode, command) => {
+        // The decision is the subject; running the real fetch would only cost time.
+        vi.spyOn(bashExecute, 'run').mockResolvedValue('test execution');
+        await startTurn(mode);
+        streams[0].write(toolTurn('c1', 'bash_execute', { command, cwd: root }));
+        streams[0].write(frame('[DONE]'));
 
-      await vi.waitUntil(() => calls('done')[0] ?? calls('error')[0], { timeout: 10_000, interval: 10 });
-      expect(calls('awaiting-approval')).toHaveLength(0);
-    });
-
-    it.each(routine)('runs %s in approve for me', async command => {
-      await startTurn('auto');
-      streams[0].write(toolTurn('c1', 'bash_execute', { command, cwd: root }));
-      streams[0].write(frame('[DONE]'));
-
-      await vi.waitUntil(() => calls('done')[0] ?? calls('error')[0], { timeout: 10_000, interval: 10 });
-      expect(calls('awaiting-approval')).toHaveLength(0);
-    });
+        await vi.waitUntil(() => calls('done')[0] ?? calls('error')[0], { timeout: 10_000, interval: 10 });
+        expect(calls('awaiting-approval')).toHaveLength(0);
+      }
+    );
 
     it.each([
       ['a .env read', 'cat .env', 'usually holds secrets'],
@@ -629,8 +720,8 @@ describe('ChatService approval modes', () => {
   });
 
   /**
-   * A spawned session runs with nobody watching it. It inherits its parent's mode and never
-   * widens it, and 'full' does not cross the boundary at all.
+   * A spawned session inherits its parent's mode and never widens it. 'full' crosses with the
+   * same launch stamp, so it still expires on relaunch.
    */
   describe('a spawned session', () => {
     async function spawnFrom(mode: ChatApprovalMode): Promise<ChatSessionSummary> {
@@ -660,8 +751,46 @@ describe('ChatService approval modes', () => {
       expect((await spawnFrom('auto')).approvalMode).toBe('auto');
     });
 
-    it('is clamped below a parent on full access rather than inheriting it', async () => {
-      expect((await spawnFrom('full')).approvalMode).toBe('auto');
+    it('inherits "Full access" from its parent', async () => {
+      expect((await spawnFrom('full')).approvalMode).toBe('full');
+    });
+
+    it.each([
+      ['auto', 'auto'],
+      ['ask', 'ask'],
+    ] as const)(
+      "takes the parent's mode as it is at spawn, after it was lowered mid-turn to %s",
+      async (lowered, expected) => {
+        // Orchestrate starts the child straight from the turn, with no card re-reading the parent.
+        const created = await service.createCodeSession({ directory: root, branch: '', workspace: false });
+        if (!created.ok) throw new Error(created.error);
+        await service.setApprovalMode(created.session.id, 'full');
+        await service.setSessionOrchestrate(created.session.id, true);
+        await service.send(created.session.id, 'go');
+        await vi.waitUntil(() => streams.length === 1, { timeout: 5000, interval: 5 });
+        await service.setApprovalMode(created.session.id, lowered);
+
+        streams[0].write(toolTurn('s1', 'session_spawn', { prompt: 'do the thing', title: 'child' }));
+        streams[0].write(frame('[DONE]'));
+
+        const child = await vi.waitUntil(
+          async () =>
+            (await service.listSessions()).find(entry => entry.origin?.parentSessionId === created.session.id),
+          { timeout: 5000, interval: 10 }
+        );
+        expect(child.approvalMode).toBe(expected);
+      }
+    );
+
+    it("records nothing into the remembered mode beyond the parent's own pick", async () => {
+      await spawnFrom('full');
+      expect(recordMode.mock.calls).toEqual([['full']]);
+    });
+
+    it("reads a child's full access back as ask after a relaunch", async () => {
+      const child = await spawnFrom('full');
+      const relaunched = new SessionStore(sessionsDir, 'test-model', 'next-launch');
+      expect((await relaunched.get(child.id))?.approvalMode).toBe('ask');
     });
 
     // The depth cap and the concurrency cap bound the chain, not a card nobody watches.

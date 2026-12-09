@@ -20,13 +20,21 @@ import {
   sessionRepository,
   sessionToolApprovalRepository,
   userRepository,
+  studioCompositionRepository,
   Quest,
   type AgentExecutionStatus,
   type IAgentExecution,
 } from '@bike4mind/database';
-import type { GenerateImageToolCall, AudioGenerationToolCall, IChatHistoryItem } from '@bike4mind/common';
+import type {
+  GenerateImageToolCall,
+  AudioGenerationToolCall,
+  IChatHistoryItem,
+  PublicLakeScope,
+} from '@bike4mind/common';
 import { LOOP_DIRECTIVE_TOOL_NAMES, LOOP_OVERSEER_TOOL_NAMES, LOOP_TICKET_TOOL_NAMES } from '@bike4mind/common';
-import { readOrgModelPolicy } from '@bike4mind/common';
+import { readOrgModelPolicy, requestPublicLakeScope } from '@bike4mind/common';
+import '@bike4mind/server-utils/lib/settings/registerContributedSettings';
+import { premiumLlmToolNames } from '@bike4mind/server-utils/premiumLlmToolNames';
 import { orgDisallowedTools } from '@bike4mind/services/llm/orgToolPolicy';
 import type { Logger } from '@bike4mind/observability';
 import { credentialExecutionFields, type ApiKeyCredential } from '@bike4mind/server-utils/dataLakes/dataLakeScopes';
@@ -44,6 +52,8 @@ import { isHeadlessConnection } from '@bike4mind/server-utils/utils/headlessConn
 import { pinFilesToSessionKnowledge } from '@bike4mind/server-utils/managers/sessionCrud';
 import { admitApiKeyCompletion } from '@bike4mind/server-utils/utils/untrustedCompletionQuota';
 import { pinnableMessageFileIds } from '@bike4mind/server-utils/managers/pinnableMessageFileIds';
+import { isStudioFeatureEnabled } from '@bike4mind/server-utils/middlewares/studioFeatureFlag';
+import type { Request } from 'express';
 
 const LOOP_RUN_TOOL_NAMES = [...LOOP_TICKET_TOOL_NAMES, ...LOOP_DIRECTIVE_TOOL_NAMES, ...LOOP_OVERSEER_TOOL_NAMES];
 
@@ -165,6 +175,8 @@ export type StartAgentExecutionInput = {
   /** Caller's per-request artifact intent. Absent means "no preference" (the admin
    * `EnableArtifacts` setting decides); only an explicit `false` opts out. */
   enableArtifacts?: boolean;
+  /** The request's `public_lakes`; honoured only for an API-key caller (see requestPublicLakeScope). */
+  publicLakes?: PublicLakeScope;
   imageConfig?: Partial<GenerateImageToolCall>;
   audioConfig?: Partial<AudioGenerationToolCall>;
   routingSource?: AgentExecutionRoutingSource;
@@ -174,6 +186,14 @@ export type StartAgentExecutionInput = {
    * system message, carried in the server-only checkpoint so continuations keep it.
    */
   systemContext?: string;
+  /**
+   * The Studio production a Direct launch directs. Once the run is accepted, the session is marked with it
+   * (`ISession.productionCompositionId`) so every later turn runs as the director, but only for a signed-in caller
+   * with Productions open who owns the composition. Anything else is ignored rather than refused: the run itself
+   * is an ordinary agent run. The executor re-checks Productions access for the user on every run, and the
+   * production tools check ownership of the composition themselves.
+   */
+  productionCompositionId?: string;
   /**
    * Scripted per-iteration gate confidences (see `IAgentExecution.confidenceOverrides`).
    * Admin-only: any other caller is refused with `confidence_overrides_forbidden`.
@@ -241,7 +261,11 @@ export async function startAgentExecution(
   // disallows. Session callers have them stripped silently by the executor.
   if (input.apiKeyInfo && organizationId && input.enabledTools?.length) {
     const org = await organizationRepository.findById(organizationId);
-    const disallowed = orgDisallowedTools(input.enabledTools, readOrgModelPolicy(org?.modelPolicy));
+    const disallowed = orgDisallowedTools(
+      input.enabledTools,
+      readOrgModelPolicy(org?.modelPolicy),
+      premiumLlmToolNames
+    );
     if (disallowed.length > 0) {
       return {
         ok: false,
@@ -363,6 +387,7 @@ export async function startAgentExecution(
     return null;
   });
 
+  const publicLakeScope = requestPublicLakeScope(Boolean(input.apiKeyInfo), input.publicLakes);
   const execution = await agentExecutionRepository.create({
     userId,
     organizationId,
@@ -411,6 +436,7 @@ export async function startAgentExecution(
     loopRunKind: input.loopRunKind,
     triageWorkItemIds: input.triageWorkItemIds,
     enableArtifacts: input.enableArtifacts,
+    ...(publicLakeScope && { publicLakeScope }),
     imageConfig: input.imageConfig,
     audioConfig: input.audioConfig,
     confidenceOverrides: input.confidenceOverrides,
@@ -498,6 +524,8 @@ export async function startAgentExecution(
     if (persistedQuestId) await Quest.deleteOne({ _id: persistedQuestId }).catch(() => undefined);
     return { ok: false, reason: 'dispatch_failed', message: 'Run start was withdrawn.', executionId };
   }
+  // Before dispatch, so the executor's first run already reads the marker.
+  if (input.productionCompositionId) await markDirectedSession(input, logger);
   logger.info('[Start] Created execution, dispatching executor', { executionId, persistedQuestId });
 
   // Invoke the agent executor (async - don't wait for completion). If dispatch is
@@ -575,6 +603,37 @@ export async function startAgentExecution(
 
   logger.info('[Start] Executor dispatched', { executionId });
   return { ok: true, executionId, questId: persistedQuestId };
+}
+
+/**
+ * Marks the session as directing `productionCompositionId` (see the input field). Never throws: a refused or failed
+ * mark leaves the run as an ordinary agent run.
+ */
+async function markDirectedSession(input: StartAgentExecutionInput, logger: Logger): Promise<void> {
+  const { userId, sessionId, productionCompositionId } = input;
+  if (!productionCompositionId) return;
+  try {
+    // An API key never gets the production tools (buildAgentProductionToolConfig), so it never directs either.
+    if (input.apiKeyInfo) return;
+    const user = await userRepository.findById(userId);
+    // The flag check reads only req.user, the same way the executor calls it (agentExecutor.productionToolConfig).
+    if (!user || !(await isStudioFeatureEnabled('productions', { user } as unknown as Request))) {
+      logger.warn('[Start] Productions is not open to the caller; session not marked as directed', { sessionId });
+      return;
+    }
+    if (!(await studioCompositionRepository.findOwned(productionCompositionId, userId))) {
+      logger.warn('[Start] Composition not found for the caller; session not marked as directed', { sessionId });
+      return;
+    }
+    await sessionRepository.update({ id: sessionId, productionCompositionId });
+    // The session was checked as the caller's before this point (session_not_found above).
+    await studioCompositionRepository.setDirectSession(productionCompositionId, userId, sessionId);
+  } catch (error) {
+    logger.warn('[Start] Could not mark the session as directed', {
+      sessionId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
 }
 
 async function isAdminUser(userId: string): Promise<boolean> {

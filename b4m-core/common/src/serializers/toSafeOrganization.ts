@@ -87,6 +87,7 @@ export const ORGANIZATION_MEMBER_VISIBLE_FIELDS = [
 /** Withheld from plain members; the websocket projection excludes these by name. */
 export const ORGANIZATION_ADMINISTRATOR_ONLY_FIELDS = [
   'allowedGroupTypes',
+  'removedUserIds',
   'accountSegment',
   'systemPrompt',
   'storageLimit',
@@ -122,7 +123,28 @@ void organizationFieldsAreClassified;
 
 const MEMBER_VISIBLE_FIELD_SET: ReadonlySet<string> = new Set([...ORGANIZATION_MEMBER_VISIBLE_FIELDS, '_id']);
 
-export type OrgViewer = { userId?: string | null; isAdmin?: boolean | null };
+/**
+ * The admin grants are optional; pass them (orgViewerOf) where an `orgs:manage` delegate should see what
+ * an org manager sees. Without them a delegate sees the member view.
+ */
+export type OrgViewer = {
+  userId?: string | null;
+  isAdmin?: boolean | null;
+  adminPermissions?: readonly string[] | null;
+  roleAdminPermissions?: readonly string[] | null;
+};
+
+export const orgViewerOf = (user: {
+  id: string;
+  isAdmin?: boolean | null;
+  adminPermissions?: readonly string[] | null;
+  roleAdminPermissions?: readonly string[] | null;
+}): OrgViewer => ({
+  userId: user.id,
+  isAdmin: user.isAdmin,
+  adminPermissions: user.adminPermissions,
+  roleAdminPermissions: user.roleAdminPermissions,
+});
 
 type OrgLike = (Partial<IOrganizationDocument> & { _id?: unknown; toJSON?: () => unknown }) | null | undefined;
 
@@ -134,7 +156,15 @@ export function toSafeOrganization(org: OrgLike, viewer: OrgViewer): Record<stri
       ? (org as { toJSON: () => Partial<IOrganizationDocument> }).toJSON()
       : (org as Partial<IOrganizationDocument>);
   const isSiteAdmin = !!viewer?.isAdmin;
-  const actor = viewer?.userId != null ? { id: viewer.userId, isAdmin: isSiteAdmin } : null;
+  const actor =
+    viewer?.userId != null
+      ? {
+          id: viewer.userId,
+          isAdmin: isSiteAdmin,
+          adminPermissions: viewer.adminPermissions,
+          roleAdminPermissions: viewer.roleAdminPermissions,
+        }
+      : null;
   const roles =
     plain.userId != null
       ? {

@@ -2,8 +2,9 @@ import { baseApi } from '@server/middlewares/baseApi';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { readEnforceMfa } from '@server/auth/signInSecondFactor';
 import { requiresOrganizationMfaEnrollment } from '@server/auth/organizationMfa';
-import { mfaService } from '@bike4mind/services';
-import { userRepository } from '@bike4mind/database';
+import { getMFAStatus } from '@bike4mind/auth/mfaService/status';
+import { isMfaEnforcementExempt } from '@bike4mind/auth/mfaService/utils';
+import { userRepository } from '@bike4mind/database/models/auth/UserModel';
 
 const handler = baseApi().get(
   asyncHandler(async (req, res) => {
@@ -21,18 +22,18 @@ const handler = baseApi().get(
 
       const enforceMFA = await readEnforceMfa();
 
-      const status = mfaService.getMFAStatus({ user: freshUser, enforceMFA });
+      const status = getMFAStatus({ user: freshUser, enforceMFA });
       // `required` follows the session gate (isMfaEnrollmentOwed); canDisable stays with enforceMFA.
       if (
         !status.required &&
-        !mfaService.isMfaEnforcementExempt(freshUser) &&
+        !isMfaEnforcementExempt(freshUser) &&
         (await requiresOrganizationMfaEnrollment(freshUser))
       ) {
         status.required = true;
       }
       res.json(status);
     } catch (error: any) {
-      console.error('Error getting MFA status:', error);
+      req.logger.error('Error getting MFA status', { error });
       res.status(500).json({ error: error.message || 'Failed to get MFA status' });
     }
   })

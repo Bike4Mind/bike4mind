@@ -1,6 +1,7 @@
 import type { BackgroundProcessInfo } from '@shared/chat';
 import { shellCommandRan } from './sessionScripts';
-import { doubleWrapRefusal, refusalReason, resolveCwd, shellApproval } from './shellTools';
+import { doubleWrapRefusal, refusalReason, resolveCwd, shellApproval, SHELL_DESCRIPTION_HINT } from './shellTools';
+import { requestsUnsandboxed, sandboxOffered, takeSandboxPlan, UNSANDBOXED_PROPERTIES } from './sandboxRouting';
 import {
   capOutput,
   optionalNumber,
@@ -17,7 +18,7 @@ import {
  * otherwise come back as a cheerful handle, and the model would only discover the failure a
  * turn later. Short enough that a server which starts fine is not being waited on.
  */
-const SETTLE_MS = 2_000;
+export const SETTLE_MS = 2_000;
 
 const DEFAULT_READ_CHARS = 8_000;
 const MAX_READ_CHARS = 20_000;
@@ -80,7 +81,9 @@ export const bashBackground: ToolDefinition = {
       'instead of waiting for it to finish.',
       '',
       'This is the tool for dev servers, file watchers, build --watch, log tailing - anything',
-      'that is supposed to keep running. Use bash_execute for commands that finish on their own;',
+      'that is supposed to keep running. Set keeps_running for a server or watcher you are not',
+      'waiting on, so the session is not shown as waiting on it once your turn ends.',
+      'Use bash_execute for commands that finish on their own;',
       'backgrounding those just makes you poll for an answer you could have had directly.',
       '',
       'The command is handed to bash as it stands, exactly as with bash_execute: write it the way',
@@ -124,6 +127,14 @@ export const bashBackground: ToolDefinition = {
             'more likely to interrupt the user for approval.',
           ].join(' '),
         },
+        keeps_running: {
+          type: 'boolean',
+          description:
+            'true for a dev server, watcher or other process you are not waiting on to finish. ' +
+            'Leave it unset for a build, install or test run you will come back for.',
+        },
+        description: { type: 'string', description: SHELL_DESCRIPTION_HINT },
+        ...UNSANDBOXED_PROPERTIES,
       },
       required: ['command'],
       additionalProperties: false,
@@ -153,8 +164,20 @@ export const bashBackground: ToolDefinition = {
       cwd,
       roots: context.roots,
       protectedPaths: context.protectedPaths ?? [],
+      sandboxed: takeSandboxPlan(
+        {
+          sessionId,
+          callId: context.callId,
+          tool: 'bash_background',
+          cwd: typeof input.cwd === 'string' ? input.cwd : '',
+          command,
+        },
+        sandboxOffered(context, cwd),
+        requestsUnsandboxed(input)
+      ),
       wakeOnExit: true,
       ...(context.lowPriority ? { lowPriority: true } : {}),
+      longRunning: input.keeps_running === true,
     });
 
     await registry.settle(started.id, SETTLE_MS);
@@ -238,7 +261,15 @@ export const bashOutput: ToolDefinition = {
       );
     }
     const waited = waitSeconds > 0 && before.status === 'running';
-    if (waited) await waitForExit(registry, id, waitSeconds * 1000, context.signal);
+    if (waited) {
+      // Waiting on a process is not the agent working, so it does not spend the turn's time budget.
+      const resume = context.pauseTurnClock?.();
+      try {
+        await waitForExit(registry, id, waitSeconds * 1000, context.signal);
+      } finally {
+        resume?.();
+      }
+    }
 
     const read = registry.readForModel(id, sessionId, maxChars, input.from_start === true);
     if (!read) throw new Error(`Background process ${id} is gone: its conversation was cleared.`);

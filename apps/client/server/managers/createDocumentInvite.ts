@@ -11,6 +11,7 @@ import {
   projectRepository,
   inviteRepository,
   spaceRepository,
+  spaceAuditRepository,
   Organization,
 } from '@bike4mind/database';
 import { sharingService } from '@bike4mind/services';
@@ -136,13 +137,14 @@ export async function createDocumentInvite(
           projects: projectRepository,
           organizations: organizationRepository,
           spaces: spaceRepository,
+          spaceAudit: spaceAuditRepository,
           groups: Group,
         },
       }
     );
     if (type === InviteType.Organization) {
       await recordOrganizationAuditEvent({
-        organizationId: id,
+        organizationId: invite.documentId,
         actorUserId: user.id,
         action: 'invite.created',
         targetId: invite.id,

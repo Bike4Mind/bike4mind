@@ -7,8 +7,10 @@ import {
   isAgentOwnedByEmbedKey,
   IUserApiKeyDocument,
   IUserApiKeyRepository,
+  secureParameters,
+  BadRequestError,
+  NotFoundError,
 } from '@bike4mind/common';
-import { secureParameters, BadRequestError, NotFoundError } from '@bike4mind/utils';
 import { z } from 'zod';
 import { resolveOwnedApiKey } from './resolveOwnedApiKey';
 
@@ -98,6 +100,10 @@ export const updateEmbedKey = async (
     const agent = await db.agents.findById(params.agentId);
     if (!agent || !isAgentOwnedByEmbedKey(agent, apiKey)) {
       throw new BadRequestError('agentId must reference an agent owned by the billing organization or the key owner');
+    }
+    // An org admin may configure a teammate's key, but only the owner of a personal agent may publish it.
+    if (!isAgentOwnedByEmbedKey(agent, { organizationId: apiKey.organizationId, userId })) {
+      throw new BadRequestError('Only the owner of a personal agent can bind it to an embed key');
     }
     patch.agentId = params.agentId;
   }

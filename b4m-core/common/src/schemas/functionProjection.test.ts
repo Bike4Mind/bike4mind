@@ -1,4 +1,6 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
+import { canonicalJson } from '../utils/canonicalJson';
 import {
   FUNCTION_FIELD_KEYWORDS,
   parseFunctionContract,
@@ -219,11 +221,63 @@ describe('reviewHash', () => {
     expect(await reviewHash(change(contract) as FunctionContract)).not.toBe(await reviewHash(contract));
   });
 
+  it('covers the MCP tools a function declares, so a new server or tool needs a new review', async () => {
+    const declared = { ...contract, mcp: [{ server: 'mcp.example.org', tools: ['describe_tool'] }] };
+    const widened = { ...contract, mcp: [{ server: 'mcp.example.org', tools: ['describe_tool', 'run_tool'] }] };
+    expect(await reviewHash(declared)).not.toBe(await reviewHash(contract));
+    expect(await reviewHash(widened)).not.toBe(await reviewHash(declared));
+    expect(Object.keys(projectFunctionSchema(declared, 'mcp'))).not.toContain('mcp');
+  });
+
+  it('hashes a contract that declares no MCP tools exactly as before, so existing reviews stay valid', async () => {
+    const { name, description, inputs, outputs } = contract;
+    const before = createHash('sha256').update(canonicalJson({ name, description, inputs, outputs })).digest('hex');
+    expect(await reviewHash(contract)).toBe(before);
+  });
+
+  it('ignores the order of declared servers and of each server tools', async () => {
+    const declared = {
+      ...contract,
+      mcp: [
+        { server: 'a.example.org', tools: ['describe_tool', 'search_tools'] },
+        { server: 'b.example.org', tools: ['lambert'] },
+      ],
+    };
+    const reordered = {
+      ...contract,
+      mcp: [
+        { server: 'b.example.org', tools: ['lambert'] },
+        { server: 'a.example.org', tools: ['search_tools', 'describe_tool'] },
+      ],
+    };
+    expect(await reviewHash(reordered)).toBe(await reviewHash(declared));
+    expect(declared.mcp[0]!.tools).toEqual(['describe_tool', 'search_tools']);
+    expect(reordered.mcp[1]!.tools).toEqual(['search_tools', 'describe_tool']);
+  });
+
+  it('leaves declared tests out of every projection and the hash, so editing a test needs no new review', async () => {
+    const tested = parsed({
+      ...functionProjectionSample(),
+      tests: [
+        {
+          name: 'two supports',
+          input: { span: 4, load: 1000, supports: [{ position: 0 }, { position: 4 }] },
+          expected: { within_limit: true },
+        },
+      ],
+    });
+    expect(tested.tests).toHaveLength(1);
+    for (const surface of ['llm', 'mcp', 'rest'] as const) {
+      expect(JSON.stringify(projectFunctionSchema(tested, surface))).not.toContain('two supports');
+    }
+    expect(await reviewHash(tested)).toBe(await reviewHash(contract));
+  });
+
   it('covers the canonical contract only, never a surface rendering or a key outside it', async () => {
     const before = await reviewHash(contract);
     for (const surface of ['llm', 'mcp', 'rest'] as const) projectFunctionSchema(contract, surface);
     expect(await reviewHash(contract)).toBe(before);
-    expect(await reviewHash({ ...contract, tests: [{ inputs: {} }] } as FunctionContract)).toBe(before);
+    expect(await reviewHash({ ...contract, extra: 1 } as FunctionContract)).toBe(before);
     expect(await reviewHash(projectFunctionSchema(contract, 'rest'))).toBe(before);
 
     const llm = projectFunctionSchema(contract, 'llm');

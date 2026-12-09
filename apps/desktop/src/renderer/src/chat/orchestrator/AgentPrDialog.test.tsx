@@ -46,6 +46,7 @@ const state = (sessionId = 'agent'): PrBarState => ({
   gh: 'ok',
   refreshing: false,
   autoFix: { status: 'off', attempts: 0, max: 5 },
+  autoReview: { status: 'off', attempts: 0, max: 5 },
   autoMerge: { mode: null },
 });
 const listeners = new Set<(next: PrBarState) => void>();

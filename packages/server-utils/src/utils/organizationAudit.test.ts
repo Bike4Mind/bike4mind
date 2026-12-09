@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 const create = vi.hoisted(() => vi.fn());
-vi.mock('@bike4mind/database/infra', () => ({
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationAuditEventModel', () => ({
   ORGANIZATION_AUDIT_ACTIONS: ['policy.updated', 'api_key.created', 'api_key.revoked'],
   OrganizationAuditEventModel: { create },
 }));
@@ -16,6 +16,14 @@ describe('organization audit writer contract', () => {
       action: 'policy.updated',
       occurredAt: expect.any(Date),
     });
+  });
+  it('stores an ObjectId organization id in its canonical lower-case form', async () => {
+    await recordOrganizationAuditEvent({
+      organizationId: '65A1B2C3D4E5F60718293A4B',
+      actorUserId: 'actor',
+      action: 'policy.updated',
+    });
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ organizationId: '65a1b2c3d4e5f60718293a4b' }));
   });
   it('rejects metadata and non-catalogued events at runtime', async () => {
     const input = {

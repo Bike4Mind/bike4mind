@@ -20,6 +20,10 @@ import { ApprovalGate } from './tools/ApprovalGate';
 import type { BackgroundProcessRegistry } from './tools/BackgroundProcessRegistry';
 import { MAX_CONSECUTIVE_WAKES } from './backgroundWake';
 
+vi.mock('../git/hostGitArgs', async importOriginal =>
+  (await import('./plainFolderGit.testHelper')).skipGitOutsideRepositories(await importOriginal())
+);
+
 function frame(payload: unknown): string {
   return `data: ${typeof payload === 'string' ? payload : JSON.stringify(payload)}\n\n`;
 }
@@ -281,6 +285,7 @@ describe('ChatService queued messages', () => {
 
     await finishReply(0);
     await waitForEvent('start', 1);
+    await waitForPost(2);
 
     expect(service.queuedMessages(id)).toEqual([]);
     const session = await service.getSession(id);
@@ -400,6 +405,33 @@ describe('ChatService queued messages', () => {
     ]);
   });
 
+  it('stores the structured report on the message so the thread can draw a card', async () => {
+    const { id } = await service.createSession();
+    const structured = {
+      sessionId: 'child-1',
+      title: 'Tidy imports',
+      outcome: 'finished' as const,
+      branch: 'agent/tidy-imports',
+      headSha: 'abc1234',
+      reply: 'Done: removed three unused imports.',
+    };
+    const internals = service as unknown as {
+      deliverChildReport(
+        sessionId: string,
+        report: { content: string; display: string; structured?: typeof structured }
+      ): Promise<void>;
+    };
+    await internals.deliverChildReport(id, {
+      content: 'a spawned session finished',
+      display: 'The session "Tidy imports" has finished.',
+      structured,
+    });
+
+    const report = (await service.getSession(id))?.messages.at(-1);
+    expect(report?.system).toBe(true);
+    expect(report?.childReport).toEqual(structured);
+  });
+
   /**
    * "Send now": the explicit exception to the rule the rest of this file pins down.
    *
@@ -503,6 +535,7 @@ describe('ChatService queued messages', () => {
       // the ordinary way. The click that follows must not send a second copy.
       await finishReply(0);
       await waitForEvent('start', 1);
+      await waitForPost(2);
       service.sendQueuedNow(id, queuedId(queued));
 
       await new Promise(resolve => setTimeout(resolve, 100));
@@ -682,7 +715,10 @@ describe('ChatService queued messages', () => {
       expect(queueEvents.some(event => event.returned)).toBe(false);
 
       await finishReply(1, 'docker images');
-      await vi.waitUntil(() => events.filter(event => event.type === 'done').length === 2, { timeout: 2000 });
+      await vi.waitUntil(() => events.filter(event => event.type === 'done').length === 2, {
+        interval: 5,
+        timeout: 2000,
+      });
 
       // Exactly one request per round: no extra turn was started for the delivered message.
       await new Promise(resolve => setTimeout(resolve, 50));
@@ -711,7 +747,10 @@ describe('ChatService queued messages', () => {
       askForTool(0);
       await waitForPost(2);
       await finishReply(1, 'docker images');
-      await vi.waitUntil(() => events.filter(event => event.type === 'done').length === 2, { timeout: 2000 });
+      await vi.waitUntil(() => events.filter(event => event.type === 'done').length === 2, {
+        interval: 5,
+        timeout: 2000,
+      });
 
       await service.send(id, 'thanks');
       await waitForPost(3);
@@ -752,7 +791,9 @@ describe('ChatService queued messages', () => {
 
       askForTool(0);
       await waitForEvent('error');
-      await vi.waitUntil(async () => (await store.get(id))?.messages.filter(message => message.relay).length === 2);
+      await vi.waitUntil(async () => (await store.get(id))?.messages.filter(message => message.relay).length === 2, {
+        interval: 5,
+      });
 
       expect(queueEvents.find(event => event.returned)?.returned).toMatchObject({
         reason: 'failed',
@@ -789,7 +830,9 @@ describe('ChatService queued messages', () => {
 
         askForTool(0);
         await waitForEvent('error');
-        await vi.waitUntil(async () => (await store.get(id))?.messages.filter(message => message.relay).length === 2);
+        await vi.waitUntil(async () => (await store.get(id))?.messages.filter(message => message.relay).length === 2, {
+          interval: 5,
+        });
 
         const messages = (await store.get(id))?.messages ?? [];
         expect(messages.filter(message => message.relay).map(message => message.content)).toEqual([
@@ -854,7 +897,10 @@ describe('ChatService queued messages', () => {
       });
 
       await finishReply(1);
-      await vi.waitUntil(() => events.filter(event => event.type === 'done').length === 2, { timeout: 2000 });
+      await vi.waitUntil(() => events.filter(event => event.type === 'done').length === 2, {
+        interval: 5,
+        timeout: 2000,
+      });
       await new Promise(resolve => setTimeout(resolve, 50));
       expect(post).toHaveBeenCalledTimes(2);
       const stored = (await service.getSession(id))?.messages[2];
@@ -963,7 +1009,10 @@ describe('ChatService queued messages', () => {
       await waitForPost(2);
 
       service.stop(id);
-      await vi.waitUntil(() => events.filter(event => event.type === 'done').length === 2, { timeout: 2000 });
+      await vi.waitUntil(() => events.filter(event => event.type === 'done').length === 2, {
+        interval: 5,
+        timeout: 2000,
+      });
 
       // Already sent, so a stop has nothing to hand back to the composer.
       expect(queueEvents.some(event => event.returned)).toBe(false);
@@ -1133,7 +1182,10 @@ describe('ChatService queued messages', () => {
       const last = (post.mock.calls[1][1].messages as { content: { text: string }[] }[]).at(-1);
       expect(last?.content[0].text).toContain('[aaaa1111] $ docker build .');
       await finishReply(1);
-      await vi.waitUntil(() => events.filter(event => event.type === 'done').length === 2, { timeout: 2000 });
+      await vi.waitUntil(() => events.filter(event => event.type === 'done').length === 2, {
+        interval: 5,
+        timeout: 2000,
+      });
       await new Promise(resolve => setTimeout(resolve, 40));
       expect(post).toHaveBeenCalledTimes(2);
       const session = await woken.getSession(id);
@@ -1177,7 +1229,10 @@ describe('ChatService queued messages', () => {
         exited(`proc${wake}`, id);
         await waitForPost(wake + 1);
         await finishReply(wake);
-        await vi.waitUntil(() => events.filter(event => event.type === 'done').length === wake + 1, { timeout: 2000 });
+        await vi.waitUntil(() => events.filter(event => event.type === 'done').length === wake + 1, {
+          interval: 5,
+          timeout: 2000,
+        });
       }
       exited('one-more', id);
       await new Promise(resolve => setTimeout(resolve, 80));
@@ -1187,6 +1242,7 @@ describe('ChatService queued messages', () => {
       await waitForPost(MAX_CONSECUTIVE_WAKES + 1);
       await finishReply(MAX_CONSECUTIVE_WAKES);
       await vi.waitUntil(() => events.filter(event => event.type === 'done').length === MAX_CONSECUTIVE_WAKES + 1, {
+        interval: 5,
         timeout: 2000,
       });
       exited('after-reply', id);

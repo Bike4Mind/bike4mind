@@ -71,6 +71,9 @@ describe('organizationService - leave', () => {
         userApiKeys: {
           revokeLiveOrgBilledByUserId: vi.fn().mockResolvedValue([]),
         },
+        publishedArtifacts: {
+          transferOrgTierOwnership: vi.fn().mockResolvedValue(0),
+        },
         // No org groups by default, so the group purge is a no-op unless a test sets some.
         groups: {
           findByOrganization: vi.fn().mockResolvedValue([]),
@@ -87,6 +90,7 @@ describe('organizationService - leave', () => {
           upsertGrant: vi.fn().mockResolvedValue(undefined),
         },
         lakeConfigChangeEvents: { record: vi.fn().mockResolvedValue(undefined) },
+        grantOffers: { findPendingFor: vi.fn().mockResolvedValue(null), resolve: vi.fn().mockResolvedValue(undefined) },
       },
     };
   });
@@ -117,6 +121,16 @@ describe('organizationService - leave', () => {
     );
     // leave must NOT mutate the caller-supplied user (retry-safety, see below).
     expect(memberWithSelectedOrg.organizationId?.toString()).toBe('org1');
+  });
+
+  it('clears organizationId when the route id is spelled differently from the stored id', async () => {
+    const member = { ...mockMemberUser, organizationId: orgPointer('org1') } as IUserDocument;
+
+    await leave(member, { id: 'ORG1' }, mockAdapters);
+
+    expect(mockAdapters.db.users.update).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'user1', organizationId: null })
+    );
   });
 
   it("does NOT clear organizationId when the user's selected org is a different org", async () => {
@@ -216,6 +230,12 @@ describe('organizationService - leave', () => {
     expect(mockAdapters.db.dataLakeAccessGrants.upsertGrant).toHaveBeenCalledWith(
       expect.objectContaining({ dataLakeId: 'lake1', principalId: 'owner1', role: 'owner', expiresAt: null })
     );
+  });
+
+  it("passes the leaver's org-namespace pages to the billing owner", async () => {
+    await leave(mockMemberUser as IUserDocument, { id: 'org1' }, mockAdapters);
+
+    expect(mockAdapters.db.publishedArtifacts.transferOrgTierOwnership).toHaveBeenCalledWith('org1', 'user1', 'owner1');
   });
 
   it('revokes the leaver org-billed API keys, attributed to the leaver', async () => {

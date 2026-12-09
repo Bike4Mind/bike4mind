@@ -13,11 +13,11 @@
  *   pages/api/<stub>.ts (per-package)                  - Next.js API stubs
  *   server/premium-generated/<stub>.ts (per-package)   - SST Lambda handler stubs
  *   server/premium-generated/premiumPartnerSignupHooks.generated.ts - post-signup partner-rule hooks
- *   server/premium-generated/premiumDataSubjectRegistry.generated.ts - overlay data-subject classifications
  *   app/premium-generated/premiumLocalStorageKeys.generated.ts - owned LS key prefixes
  *   app/premium-generated/premiumWorkspaceCopyEntitlements.generated.ts - workspace copy grants
  *   app/premium-generated/premiumWorkspaceGrantDisplays.generated.ts - how a grant shows its workspace
  *   app/premium-generated/premiumToolDisplayLabels.generated.ts - overlay tool display names
+ *   app/premium-generated/premiumToolRunningCopy.generated.ts - overlay tool loading copy
  *   server/premium-generated/premiumContracts.generated.ts - API contract contributions
  *   server/premium-generated/deploymentOpenApi.generated.ts - deployment spec patch (null form)
  *
@@ -30,6 +30,7 @@
  *   premiumSystemPrompts.generated.ts - system prompt contributions
  *   premiumNavigableViews.generated.ts - navigation view registry contributions
  *   premiumAgentExtensions.generated.ts - agent surface profiles + tool-map guards
+ *   premiumToolSideEffects.generated.ts - tool side-effect classifications
  *   premiumAdminSettings.generated.ts - contributed admin setting definitions
  *   premiumTutorialOwners.generated.ts - tutorial owner contributions
  *   premiumSlackInteractiveActions.generated.ts - Slack interactive action handlers
@@ -37,6 +38,8 @@
  *   premiumWorkspaceDeniedTools.generated.ts - tools denied per workspace
  *   premiumEntitlementGrants.generated.ts - entitlement registry rows
  *   premiumApiKeyScopes.generated.ts - contributed API-key scopes
+ *   premiumMcpTools.generated.ts - MCP tools advertised by GET /api/mcp/tools
+ *   premiumDataSubjectRegistry.generated.ts - overlay data-subject classifications and model names
  *
  * Two distinct "empty" forms when no premium packages are present:
  *   SPA/nav   -> emit the file with an empty exported array
@@ -97,8 +100,9 @@ function pointsAtLink(pkgName, dir) {
 }
 
 // Overlay discovery here must stay in sync with scripts/link-premium-overlays.mjs, which
-// declares the packages this finds as apps/client dependencies so pnpm links them.
-function discoverPremiumPackages() {
+// declares the packages this finds as apps/client dependencies so pnpm links them. Returns
+// packages without b4mContributions too (contributions undefined); only the model check reads those.
+function discoverOverlayPackages() {
   if (!existsSync(PREMIUM_DIR)) return [];
 
   const packages = [];
@@ -112,7 +116,7 @@ function discoverPremiumPackages() {
     if (!existsSync(pkgPath)) continue;
     try {
       const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'));
-      if (!pkg.b4mContributions) continue;
+      if (typeof pkg.name !== 'string') continue;
       const candidate = { name: pkg.name, dir: entry.name, contributions: pkg.b4mContributions };
       const index = byName.get(pkg.name);
       if (index === undefined) {
@@ -770,37 +774,56 @@ function generateWorkspaceCopyEntitlements(packages) {
 const TOOL_ID_RE = /^[a-z0-9][a-z0-9_.-]*$/i;
 
 function generateToolDisplayLabels(packages) {
-  const outPath = join(GENERATED_DIR, 'premiumToolDisplayLabels.generated.ts');
-  const typeImport = `import type { PremiumToolDisplayLabels } from '../premiumContract';`;
+  generateToolStringMap(packages, {
+    key: 'toolDisplayLabels',
+    file: 'premiumToolDisplayLabels.generated.ts',
+    typeName: 'PremiumToolDisplayLabels',
+    exportName: 'premiumToolDisplayLabels',
+  });
+}
+
+// Loading copy shown while an overlay tool runs (b4mContributions.toolRunningCopy), same shape and limits.
+function generateToolRunningCopy(packages) {
+  generateToolStringMap(packages, {
+    key: 'toolRunningCopy',
+    file: 'premiumToolRunningCopy.generated.ts',
+    typeName: 'PremiumToolRunningCopy',
+    exportName: 'premiumToolRunningCopy',
+  });
+}
+
+function generateToolStringMap(packages, { key, file, typeName, exportName }) {
+  const outPath = join(GENERATED_DIR, file);
+  const typeImport = `import type { ${typeName} } from '../premiumContract';`;
 
   // tool id -> { label, from }
   const merged = new Map();
   for (const pkg of packages) {
-    const declared = pkg.contributions.toolDisplayLabels;
+    const declared = pkg.contributions[key];
     if (declared === undefined) continue;
     if (!isPlainObject(declared)) {
       throw new Error(
-        `[codegen] invalid toolDisplayLabels from package "${pkg.name}": ` +
+        `[codegen] invalid ${key} from package "${pkg.name}": ` +
           `expected an object of tool id -> label, got ${JSON.stringify(declared)}`
       );
     }
     for (const [toolId, label] of Object.entries(declared)) {
       if (!TOOL_ID_RE.test(toolId)) {
         throw new Error(
-          `[codegen] invalid toolDisplayLabels tool id from package "${pkg.name}": ` +
+          `[codegen] invalid ${key} tool id from package "${pkg.name}": ` +
             `${JSON.stringify(toolId)} is not of [A-Za-z0-9_.-]`
         );
       }
       if (typeof label !== 'string' || label.length > GRANT_LABEL_MAX || !GRANT_LABEL_RE.test(label)) {
         throw new Error(
-          `[codegen] invalid toolDisplayLabels label for "${toolId}" from package "${pkg.name}": ` +
+          `[codegen] invalid ${key} label for "${toolId}" from package "${pkg.name}": ` +
             `${JSON.stringify(label)} must be one trimmed line of at most ${GRANT_LABEL_MAX} characters`
         );
       }
       const prior = merged.get(toolId);
       if (prior && prior.label !== label) {
         throw new Error(
-          `[codegen] toolDisplayLabels names "${toolId}" differently in packages "${prior.from}" and ` +
+          `[codegen] ${key} names "${toolId}" differently in packages "${prior.from}" and ` +
             `"${pkg.name}"; declare its label in one.`
         );
       }
@@ -811,10 +834,7 @@ function generateToolDisplayLabels(packages) {
   const entries = [...merged].map(([toolId, { label }]) => `  ${JSON.stringify(toolId)}: ${JSON.stringify(label)},`);
   const body = entries.length === 0 ? '{}' : `{\n${entries.join('\n')}\n}`;
 
-  writeFile(
-    outPath,
-    `${GENERATED_BANNER}\n${typeImport}\n\nexport const premiumToolDisplayLabels: PremiumToolDisplayLabels = ${body};\n`
-  );
+  writeFile(outPath, `${GENERATED_BANNER}\n${typeImport}\n\nexport const ${exportName}: ${typeName} = ${body};\n`);
 }
 
 // --- Generate entitlement grants ---
@@ -1062,6 +1082,199 @@ function generateApiKeyScopes(packages) {
   );
 }
 
+// --- Generate MCP tool manifest ---
+
+// Overlays declare the REST operations an MCP client may expose as tools
+// (b4mContributions.mcpTools). Pure data, so nothing here imports overlay code; GET /api/mcp/tools
+// serves it and the CLI turns each entry into a tool.
+const MCP_TOOL_NAME_RE = /^[a-z][a-z0-9_]{2,63}$/;
+const MCP_TOOL_PATH_RE = /^\/api\/premium-[a-z0-9][a-z0-9-]*\/[A-Za-z0-9._~/{}-]*$/;
+const MCP_TOOL_METHODS = ['GET', 'POST', 'PATCH'];
+const MCP_TOOL_FIELDS = [
+  'name',
+  'title',
+  'description',
+  'method',
+  'path',
+  'requiredScopes',
+  'requiredEntitlement',
+  'params',
+];
+const MCP_PARAM_FIELDS = ['name', 'type', 'enum', 'description', 'required', 'in'];
+const MCP_PARAM_TYPES = ['string', 'number', 'boolean', 'enum', 'object'];
+const MCP_PARAM_LOCATIONS = ['path', 'query', 'body'];
+const MCP_PARAM_NAME_RE = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
+const MCP_TEXT_MAX = 1000;
+const MCP_TOOLS_MAX = 200;
+const MCP_PARAMS_MAX = 50;
+
+function generateMcpTools(packages) {
+  const outPath = join(SERVER_UTILS_GENERATED_DIR, 'premiumMcpTools.generated.ts');
+  const typeImport = `import type { PremiumMcpTool } from '@bike4mind/common';`;
+
+  const fail = (pkg, detail) => {
+    throw new Error(`[codegen] invalid mcpTools from package "${pkg.name}": ${detail}`);
+  };
+  const readText = (pkg, where, value) => {
+    if (
+      typeof value !== 'string' ||
+      value.length > MCP_TEXT_MAX ||
+      !GRANT_LABEL_RE.test(value) ||
+      /\p{Cc}/u.test(value)
+    ) {
+      fail(pkg, `${where} must be 1-${MCP_TEXT_MAX} characters with no control characters or edge whitespace`);
+    }
+    return value;
+  };
+
+  const declaredScopes = new Map();
+  for (const pkg of packages) {
+    const scopes = pkg.contributions.apiKeyScopes;
+    if (!Array.isArray(scopes)) continue;
+    for (const scope of scopes) {
+      if (isPlainObject(scope) && typeof scope.value === 'string') {
+        declaredScopes.set(scope.value, scope.requiredEntitlement);
+      }
+    }
+  }
+
+  const tools = new Map();
+  for (const pkg of packages) {
+    const declared = pkg.contributions.mcpTools;
+    if (declared === undefined) continue;
+    if (!Array.isArray(declared)) fail(pkg, `expected an array, got ${JSON.stringify(declared)}`);
+    for (const entry of declared) {
+      if (!isPlainObject(entry)) fail(pkg, `rows must be objects, got ${JSON.stringify(entry)}`);
+      for (const field of Object.keys(entry)) {
+        if (!MCP_TOOL_FIELDS.includes(field)) fail(pkg, `unknown field ${JSON.stringify(field)}`);
+      }
+      const { name } = entry;
+      if (typeof name !== 'string' || !MCP_TOOL_NAME_RE.test(name)) {
+        fail(pkg, `name ${JSON.stringify(name)} must match ${MCP_TOOL_NAME_RE}`);
+      }
+      if (tools.has(name)) {
+        fail(pkg, `name "${name}" is already declared by package "${tools.get(name).from}"; names must be unique`);
+      }
+      if (!MCP_TOOL_METHODS.includes(entry.method)) {
+        fail(pkg, `method of "${name}" must be one of ${MCP_TOOL_METHODS.join(', ')}`);
+      }
+      const { path } = entry;
+      if (typeof path !== 'string' || path.length > MCP_TEXT_MAX || !MCP_TOOL_PATH_RE.test(path)) {
+        fail(
+          pkg,
+          `path ${JSON.stringify(path)} of "${name}" must start with /api/premium-<overlay>/ and match ${MCP_TOOL_PATH_RE}`
+        );
+      }
+      if (
+        !Array.isArray(entry.requiredScopes) ||
+        entry.requiredScopes.length === 0 ||
+        entry.requiredScopes.some(scope => typeof scope !== 'string')
+      ) {
+        fail(pkg, `requiredScopes of "${name}" must be a non-empty array of scope values`);
+      }
+      if (path.split('/').some(segment => segment === '.' || segment === '..')) {
+        fail(pkg, `path ${JSON.stringify(path)} of "${name}" cannot contain a "." or ".." segment`);
+      }
+      for (const scope of entry.requiredScopes) {
+        if (!declaredScopes.has(scope)) {
+          fail(pkg, `requiredScopes of "${name}" names "${scope}", which no overlay declares in apiKeyScopes`);
+        }
+      }
+      const row = {
+        name,
+        title: readText(pkg, `title of "${name}"`, entry.title),
+        description: readText(pkg, `description of "${name}"`, entry.description),
+        method: entry.method,
+        path,
+        requiredScopes: [...new Set(entry.requiredScopes)],
+      };
+      if (entry.requiredEntitlement !== undefined) {
+        if (typeof entry.requiredEntitlement !== 'string' || !GRANT_KEY_RE.test(entry.requiredEntitlement)) {
+          fail(pkg, `requiredEntitlement of "${name}" must be lowercase and match ${GRANT_KEY_RE}`);
+        }
+        row.requiredEntitlement = entry.requiredEntitlement;
+      } else {
+        const inherited = new Set(row.requiredScopes.map(scope => declaredScopes.get(scope)));
+        if (inherited.size > 1) {
+          fail(pkg, `"${name}" requires scopes with different entitlements; declare requiredEntitlement on the entry`);
+        }
+        const [only] = inherited;
+        if (only !== undefined) row.requiredEntitlement = only;
+      }
+      if (!Array.isArray(entry.params) || entry.params.length > MCP_PARAMS_MAX) {
+        fail(pkg, `params of "${name}" must be an array of at most ${MCP_PARAMS_MAX} entries`);
+      }
+      const paramNames = new Set();
+      row.params = entry.params.map(param => {
+        if (!isPlainObject(param)) fail(pkg, `params of "${name}" must be objects, got ${JSON.stringify(param)}`);
+        for (const field of Object.keys(param)) {
+          if (!MCP_PARAM_FIELDS.includes(field)) fail(pkg, `unknown param field ${JSON.stringify(field)} in "${name}"`);
+        }
+        if (typeof param.name !== 'string' || !MCP_PARAM_NAME_RE.test(param.name)) {
+          fail(pkg, `param name ${JSON.stringify(param.name)} of "${name}" must match ${MCP_PARAM_NAME_RE}`);
+        }
+        if (paramNames.has(param.name)) fail(pkg, `param "${param.name}" of "${name}" is declared twice`);
+        paramNames.add(param.name);
+        const where = `param "${param.name}" of "${name}"`;
+        if (!MCP_PARAM_TYPES.includes(param.type))
+          fail(pkg, `type of ${where} must be one of ${MCP_PARAM_TYPES.join(', ')}`);
+        if (!MCP_PARAM_LOCATIONS.includes(param.in))
+          fail(pkg, `"in" of ${where} must be one of ${MCP_PARAM_LOCATIONS.join(', ')}`);
+        if (typeof param.required !== 'boolean') fail(pkg, `required of ${where} must be a boolean`);
+        if (param.in === 'path' && !param.required) fail(pkg, `${where} is in the path, so it must be required`);
+        if (param.type === 'object' && param.in !== 'body')
+          fail(pkg, `${where} is an object, so it must be in the body`);
+        if (param.in === 'body' && entry.method === 'GET') fail(pkg, `${where} cannot be in the body of a GET`);
+        const out = {
+          name: param.name,
+          type: param.type,
+          description: readText(pkg, `description of ${where}`, param.description),
+          required: param.required,
+          in: param.in,
+        };
+        if (param.enum !== undefined) {
+          if (param.type !== 'enum') fail(pkg, `${where} has enum values but its type is "${param.type}"`);
+        }
+        if (param.type === 'enum') {
+          if (
+            !Array.isArray(param.enum) ||
+            param.enum.length === 0 ||
+            param.enum.some(value => typeof value !== 'string' || value.length === 0 || value.length > 100)
+          ) {
+            fail(pkg, `${where} needs a non-empty enum array of strings`);
+          }
+          out.enum = [...param.enum];
+        }
+        return out;
+      });
+      const placeholders = [...path.matchAll(/\{([^}]*)\}/g)].map(match => match[1]);
+      for (const placeholder of placeholders) {
+        if (placeholders.indexOf(placeholder) !== placeholders.lastIndexOf(placeholder)) {
+          fail(pkg, `path of "${name}" repeats {${placeholder}}; each placeholder may appear once`);
+        }
+        const match = row.params.find(param => param.name === placeholder && param.in === 'path');
+        if (!match)
+          fail(pkg, `path of "${name}" has {${placeholder}} but no param with in "path" named "${placeholder}"`);
+      }
+      for (const param of row.params) {
+        if (param.in === 'path' && !placeholders.includes(param.name)) {
+          fail(pkg, `param "${param.name}" of "${name}" is in the path but the path has no {${param.name}}`);
+        }
+      }
+      tools.set(name, { row, from: pkg.name });
+    }
+  }
+  if (tools.size > MCP_TOOLS_MAX) {
+    throw new Error(`[codegen] mcpTools declares ${tools.size} tools; the limit is ${MCP_TOOLS_MAX}`);
+  }
+
+  const rows = [...tools.values()].map(({ row }) => row);
+  writeFile(
+    outPath,
+    `${GENERATED_BANNER}\n${typeImport}\n\nexport const premiumMcpTools: readonly PremiumMcpTool[] = ${JSON.stringify(rows, null, 2)};\n`
+  );
+}
+
 // --- Generate localStorage key prefixes ---
 
 // Overlays own localStorage keys core cannot name without naming their surface, so
@@ -1228,7 +1441,10 @@ function relativeOverlayImport(pkg, exportFrom, field, outPath) {
         `subpath. A bare specifier can't be used from ${relative(REPO_ROOT, dirname(outPath))}.`
     );
   }
-  let rel = relative(dirname(outPath), sourceFile).split(sep).join('/').replace(/\.tsx?$/, '');
+  let rel = relative(dirname(outPath), sourceFile)
+    .split(sep)
+    .join('/')
+    .replace(/\.tsx?$/, '');
   if (!rel.startsWith('.')) rel = `./${rel}`;
   return rel;
 }
@@ -1528,42 +1744,180 @@ function generatePartnerSignupHooks(packages) {
   );
 }
 
+const MODEL_SOURCE_RE = /\.(?:ts|tsx|mts|cts)$/;
+const MODEL_SOURCE_SKIP = /(?:\.test\.|\.spec\.|\.d\.ts$)/;
+const MODEL_SOURCE_SKIP_DIRS = new Set(['node_modules', 'dist', '__tests__', '__test__']);
+const MONGOOSE_NAMED_IMPORT_RE = /\bimport\s+(?:[\w$]+\s*,\s*)?\{([^}]*)\}\s*from\s*['"]mongoose['"]/g;
+const MODEL_NAME_LITERAL_RE = /^\s*(['"`])([A-Za-z_$][\w$]*)\1/;
+const MODEL_NAME_IDENTIFIER_RE = /^\s*([A-Za-z_$][\w$]*)\s*[,)]/;
+
+// Same-length copy of `source` with comments and string contents blanked, so a match in it is real
+// code; the argument is then read from the original source at the same offset.
+// ponytail: no regex-literal or `${}` handling, a template literal is blanked whole.
+function blankCommentsAndStrings(source) {
+  let out = '';
+  for (let i = 0; i < source.length;) {
+    const c = source[i];
+    let end;
+    if (source.startsWith('//', i)) {
+      end = source.indexOf('\n', i);
+    } else if (source.startsWith('/*', i)) {
+      end = source.indexOf('*/', i + 2);
+      if (end !== -1) end += 2;
+    } else if (c === '"' || c === "'" || c === '`') {
+      end = i + 1;
+      while (end < source.length && source[end] !== c) end += source[end] === '\\' ? 2 : 1;
+      end += 1;
+    } else {
+      out += c;
+      i += 1;
+      continue;
+    }
+    if (end === -1 || end > source.length) end = source.length;
+    out += source.slice(i, end).replace(/[^\n]/g, ' ');
+    i = end;
+  }
+  return out;
+}
+
+// Matches `mongoose.model(`, plus a bare `model(` (or its alias) only in a file that imports it from
+// mongoose, so another library's `.model(` or a local `model()` helper is not read as a registration.
+// ponytail: a `connection.model(` registration is not read; no overlay uses one, add it here if one does.
+function modelCallPattern(source) {
+  const local = [...source.matchAll(MONGOOSE_NAMED_IMPORT_RE)].flatMap(([, specifiers]) =>
+    specifiers
+      .split(',')
+      .map(s => s.trim().match(/^model(?:\s+as\s+([\w$]+))?$/))
+      .filter(Boolean)
+      .map(m => m[1] ?? 'model')
+  );
+  const callees = ['\\bmongoose\\s*\\.\\s*model', ...local.map(name => `(?<![.\\w$])${name.replace(/\$/g, '\\$')}`)];
+  return new RegExp(`(?:${callees.join('|')})\\s*(?:<[^()]*?>)?\\s*\\(`, 'g');
+}
+
+// Model names an overlay's src/ registers with mongoose `model('Name', ...)`, or `model(NAME, ...)`
+// where the same file has `const NAME = 'Name'`. Read from disk rather than imported, so a process that
+// never loads the overlay's models still knows about them. A name it cannot read is logged, not guessed.
+function declaredModelNames(pkg) {
+  const names = new Set();
+  const walk = dir => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (!entry.name.startsWith('.') && !MODEL_SOURCE_SKIP_DIRS.has(entry.name)) walk(path);
+      } else if (entry.isFile() && MODEL_SOURCE_RE.test(entry.name) && !MODEL_SOURCE_SKIP.test(entry.name)) {
+        const source = readFileSync(path, 'utf8');
+        const code = blankCommentsAndStrings(source);
+        const literalAt = offset => source.slice(offset).match(MODEL_NAME_LITERAL_RE)?.[2];
+        for (const call of code.matchAll(modelCallPattern(source))) {
+          const argAt = call.index + call[0].length;
+          const identifier = source.slice(argAt).match(MODEL_NAME_IDENTIFIER_RE)?.[1];
+          const constant = identifier && code.match(new RegExp(`\\bconst ${identifier}\\s*=`));
+          const name = literalAt(argAt) ?? (constant ? literalAt(constant.index + constant[0].length) : undefined);
+          if (name) names.add(name);
+          else
+            console.warn(
+              `[codegen] ${pkg.name}: cannot read the model name passed to mongoose.model() in ${relative(PREMIUM_DIR, path)}; ` +
+                'it is left out of premiumDeclaredModelNames. Use a string literal or a same-file const.'
+            );
+        }
+      }
+    }
+  };
+  const srcDir = join(PREMIUM_DIR, pkg.dir, 'src');
+  if (existsSync(srcDir)) walk(srcDir);
+  return names;
+}
+
 // Premium packages can classify their own models for data-subject erasure and export
 // (b4mContributions.dataSubjectRegistryExport -> a module whose import registers the package's
-// mongoose models and which exports `dataSubjectRegistry: ContributedDataHolderRegistry`).
-// server/dataSubject/registry/index.ts statically imports this file, so it must exist in BOTH forms.
+// mongoose models and which exports `dataSubjectRegistry: ContributedDataHolderRegistry`), and name
+// per-user storage folders for the same (b4mContributions.dataSubjectStoragePrefixesExport -> a module
+// exporting `dataSubjectStoragePrefixes: readonly ContributedStoragePrefix[]`; it may be the same module).
+// packages/server-utils/src/dataSubject/registry/index.ts and dataSubject/storagePrefixes.ts statically import
+// this file, so it must exist in BOTH forms.
 // One entry per package, not a spread, so the registry merge sees a model two packages both claim.
 function generateDataSubjectRegistry(packages) {
-  const outPath = join(CLIENT_ROOT, 'server/premium-generated/premiumDataSubjectRegistry.generated.ts');
-  const typeImport = `import type { ContributedDataHolderRegistry } from '@server/dataSubject/types';`;
-  const declaration = 'export const premiumDataSubjectRegistries: readonly ContributedDataHolderRegistry[]';
+  const outPath = join(SERVER_UTILS_GENERATED_DIR, 'premiumDataSubjectRegistry.generated.ts');
+  const typeImport = `import type { ContributedDataHolderRegistry, ContributedStoragePrefix } from '../dataSubject/types';`;
 
-  const contributors = packages.filter(p => p.contributions.dataSubjectRegistryExport);
+  const modelNames = [...new Set(packages.flatMap(p => [...declaredModelNames(p)]))].sort();
+  const modelNamesDeclaration = `export const premiumDeclaredModelNames: readonly string[] = ${JSON.stringify(modelNames)};\n`;
 
-  if (contributors.length === 0) {
-    writeFile(outPath, `${GENERATED_BANNER}\n${typeImport}\n\n${declaration} = [];\n`);
-    return;
-  }
-
-  contributors.forEach(p =>
-    assertModuleSpecifier(p.contributions.dataSubjectRegistryExport, p.name, 'dataSubjectRegistryExport')
+  const imports = [];
+  const declare = (key, exportName, alias, declaration) => {
+    const contributors = packages.filter(p => p.contributions[key]);
+    contributors.forEach(p => assertModuleSpecifier(p.contributions[key], p.name, key));
+    contributors.forEach((p, i) => {
+      const spec = relativeOverlayImport(p, p.contributions[key], key, outPath);
+      imports.push(`import { ${exportName} as ${alias}${i} } from '${spec}';`);
+    });
+    if (contributors.length === 0) return `${declaration} = [];\n`;
+    return `${declaration} = [\n${contributors.map((_, i) => `  ${alias}${i}`).join(',\n')}\n];\n`;
+  };
+  const registries = declare(
+    'dataSubjectRegistryExport',
+    'dataSubjectRegistry',
+    'registry',
+    'export const premiumDataSubjectRegistries: readonly ContributedDataHolderRegistry[]'
+  );
+  const prefixes = declare(
+    'dataSubjectStoragePrefixesExport',
+    'dataSubjectStoragePrefixes',
+    'prefixes',
+    'export const premiumDataSubjectStoragePrefixes: readonly (readonly ContributedStoragePrefix[])[]'
   );
 
-  const imports = contributors
-    .map((p, i) => {
-      const spec = relativeOverlayImport(
-        p,
-        p.contributions.dataSubjectRegistryExport,
-        'dataSubjectRegistryExport',
-        outPath
-      );
-      return `import { dataSubjectRegistry as registry${i} } from '${spec}';`;
-    })
-    .join('\n');
+  const importBlock = imports.length ? `\n${imports.join('\n')}` : '';
+  writeFile(
+    outPath,
+    `${GENERATED_BANNER}\n${typeImport}${importBlock}\n\n${registries}\n${prefixes}\n${modelNamesDeclaration}`
+  );
+}
 
-  const items = contributors.map((_, i) => `  registry${i}`).join(',\n');
+// model(name, schema) bare or on any receiver (mongoose, a connection), with optional generics and a literal or
+// identifier name. A one-argument call only looks a model up, so it does not count.
+const MODEL_CALL = /(?<![\w$])model\s*(?:<[^()]*?>)?\s*\(\s*(?:(['"`])[^'"`]*\1|[A-Za-z_$][\w$.]*)\s*,/;
+const MONGOOSE_FILE = /\bmongoose\b|\bSchema\b|\bconnection\b/;
+const SOURCE_FILE = /\.(?:[cm]?[jt]s|tsx)$/;
+const NOT_SHIPPED = /(?:\.d\.[cm]?ts|\.(?:test|spec)\.[^/]*)$/;
+const SKIPPED_DIRS = new Set([
+  'node_modules',
+  'dist',
+  'build',
+  'coverage',
+  '.turbo',
+  '__tests__',
+  '__test__',
+  'test',
+  'tests',
+  '__mocks__',
+  '__fixtures__',
+  'fixtures',
+]);
+// Block and line comments; the [^:] keeps a URL's // inside a string.
+const COMMENTS = /\/\*[\s\S]*?\*\/|(^|[^:])\/\/.*$/gm;
 
-  writeFile(outPath, `${GENERATED_BANNER}\n${typeImport}\n${imports}\n\n${declaration} = [\n${items}\n];\n`);
+function registersMongooseModels(dir) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (!SKIPPED_DIRS.has(entry.name) && registersMongooseModels(path)) return true;
+      continue;
+    }
+    if (!entry.isFile() || !SOURCE_FILE.test(entry.name) || NOT_SHIPPED.test(entry.name)) continue;
+    const source = readFileSync(path, 'utf8').replace(COMMENTS, '$1');
+    if (MODEL_CALL.test(source) && MONGOOSE_FILE.test(source)) return true;
+  }
+  return false;
+}
+
+// The DatabaseMigrator (apps/workers/src/database/manageDatabase.ts) builds collections and indexes, and data-subject
+// export and erasure classify models, only for the models the data-subject registry imports.
+function findModelsOutsideRegistry(packages) {
+  return packages.filter(
+    p => !p.contributions?.dataSubjectRegistryExport && registersMongooseModels(join(PREMIUM_DIR, p.dir))
+  );
 }
 
 // Premium packages can contribute agent-executor extensions (b4mContributions.agentExtensionsExport
@@ -1603,6 +1957,38 @@ function generateAgentExtensions(packages) {
   );
 }
 
+// Premium packages can contribute tool side-effect classifications
+// (b4mContributions.toolSideEffectsExport -> a module exporting `toolSideEffects:
+// Record<string, 'none' | 'local' | 'external'>`). server-utils' lib/toolSideEffects/
+// registerContributedToolSideEffects.ts imports this file; with no contributor it is an empty map.
+function generateToolSideEffects(packages) {
+  const outPath = join(SERVER_UTILS_GENERATED_DIR, 'premiumToolSideEffects.generated.ts');
+  const typeImport = `import type { ToolSideEffects } from '@bike4mind/common';`;
+  const decl = 'export const premiumToolSideEffects: readonly Readonly<Record<string, ToolSideEffects>>[]';
+
+  const contributors = packages.filter(p => p.contributions.toolSideEffectsExport);
+
+  if (contributors.length === 0) {
+    writeFile(outPath, `${GENERATED_BANNER}\n${typeImport}\n\n${decl} = [];\n`);
+    return;
+  }
+
+  contributors.forEach(p =>
+    assertModuleSpecifier(p.contributions.toolSideEffectsExport, p.name, 'toolSideEffectsExport')
+  );
+
+  const imports = contributors
+    .map((p, i) => {
+      const spec = relativeOverlayImport(p, p.contributions.toolSideEffectsExport, 'toolSideEffectsExport', outPath);
+      return `import { toolSideEffects as sideEffects${i} } from '${spec}';`;
+    })
+    .join('\n');
+
+  const items = contributors.map((_, i) => `  sideEffects${i}`).join(',\n');
+
+  writeFile(outPath, `${GENERATED_BANNER}\n${typeImport}\n${imports}\n\n${decl} = [\n${items}\n];\n`);
+}
+
 // --- Generate admin setting contributions ---
 //
 // Premium packages can contribute admin setting definitions (b4mContributions.adminSettingsExport ->
@@ -1610,7 +1996,10 @@ function generateAgentExtensions(packages) {
 // factories). server-utils' lib/settings/registerContributedSettings.ts imports this file for its side effect on
 // both the server and the client, so it must exist in BOTH forms and stay serializable data. Whatever the
 // export module imports reaches the client bundle: no server-only imports, and no secret defaults.
-const ADMIN_SETTINGS_REGISTER_MODULE = join(REPO_ROOT, 'packages/server-utils/src/lib/settings/registerContributedSettings');
+const ADMIN_SETTINGS_REGISTER_MODULE = join(
+  REPO_ROOT,
+  'packages/server-utils/src/lib/settings/registerContributedSettings'
+);
 
 function generateAdminSettings(packages) {
   const outPath = join(SERVER_UTILS_GENERATED_DIR, 'premiumAdminSettings.generated.ts');
@@ -2038,6 +2427,22 @@ const INFRA_RESOURCE_TARGETS = [
   join(INFRA_GENERATED_DIR, 'infraResources.generated.ts'),
   join(REPO_ROOT, 'packages/server-utils/src/premium-generated/infraResources.generated.ts'),
 ];
+// Mirror QUEUE_HELP_MAX and QUEUE_REPLAY_VALUES in b4m-core/infra/src/contributions.ts; keep in sync.
+const QUEUE_HELP_MAX = { description: 200, replayNote: 400, owner: 64 };
+const QUEUE_REPLAY_VALUES = ['safe', 'side-effects', 'unsafe'];
+
+// Version of the infra contract a package was written against. Absent means 1; core refuses a
+// package below its REQUIRED_CONTRACT_LEVEL (b4m-core/infra/src/contributions.ts) at config evaluation.
+function readContractLevel(pkg) {
+  const raw = pkg.contributions.contractLevel;
+  if (raw === undefined) return 1;
+  if (!Number.isInteger(raw) || raw < 1) {
+    throw new Error(
+      `[codegen] invalid b4mContributions.contractLevel from package "${pkg.name}": must be an integer >= 1`
+    );
+  }
+  return raw;
+}
 
 function readInfraResources(pkg) {
   const raw = pkg.contributions.infraResources;
@@ -2077,6 +2482,13 @@ function readInfraResources(pkg) {
   };
   const isString = v => typeof v === 'string';
   const isIntBetween = (min, max) => v => Number.isInteger(v) && v >= min && v <= max;
+  const help = (q, field) =>
+    optional(
+      q,
+      field,
+      v => isString(v) && v.length <= QUEUE_HELP_MAX[field] && GRANT_LABEL_RE.test(v) && !/\p{Cc}/u.test(v),
+      `one trimmed line of 1-${QUEUE_HELP_MAX[field]} characters with no control characters`
+    );
   const queues = list('queues').map(q => {
     for (const field of ['name', 'visibilityTimeout', 'label', 'displayName', 'application']) {
       if (typeof q[field] !== 'string') fail(`queue ${field} must be a string`);
@@ -2086,6 +2498,7 @@ function readInfraResources(pkg) {
       name: q.name,
       dlqName: optional(q, 'dlqName', isString, 'a string'),
       visibilityTimeout: q.visibilityTimeout,
+      dlqVisibilityTimeout: optional(q, 'dlqVisibilityTimeout', isString, 'a string'),
       retry: optional(q, 'retry', isIntBetween(1, 1000), 'an integer from 1 to 1000'),
       encryption: optional(q, 'encryption', v => ['kms', 'sse-sqs', 'none'].includes(v), "'kms', 'sse-sqs' or 'none'"),
       dlqEncryption: optional(q, 'dlqEncryption', v => ['kms', 'none'].includes(v), "'kms' or 'none'"),
@@ -2099,6 +2512,10 @@ function readInfraResources(pkg) {
       label: q.label,
       displayName: q.displayName,
       application: q.application,
+      description: help(q, 'description'),
+      replay: optional(q, 'replay', v => QUEUE_REPLAY_VALUES.includes(v), "'safe', 'side-effects' or 'unsafe'"),
+      replayNote: help(q, 'replayNote'),
+      owner: help(q, 'owner'),
     };
   });
   return { secrets, rotations, queues };
@@ -2198,7 +2615,15 @@ function readCoreDlqLabels() {
 
 function generateInfraResources(packages) {
   const merged = { secrets: [], rotations: [], queues: [] };
+  const contractLevels = [];
   for (const pkg of packages) {
+    if (
+      pkg.contributions.infra === undefined &&
+      pkg.contributions.infraResources === undefined &&
+      pkg.contributions.contractLevel === undefined
+    )
+      continue;
+    contractLevels.push(readContractLevel(pkg));
     if (pkg.contributions.infraResources === undefined) continue;
     const { secrets, rotations, queues } = readInfraResources(pkg);
     merged.secrets.push(...secrets);
@@ -2209,6 +2634,7 @@ function generateInfraResources(packages) {
   const content =
     `${GENERATED_BANNER}import type { InfraResourceContributions } from '@bike4mind/infra';\n\n` +
     `export const contributedInfraResources: InfraResourceContributions = ${JSON.stringify(merged, null, 2)};\n\n` +
+    `export const contributedContractLevels: readonly number[] = [${contractLevels.sort((a, b) => a - b).join(', ')}];\n\n` +
     `export const coreResourceNames: readonly string[] | null = ${JSON.stringify(coreNames)};\n\n` +
     `export const coreEnvNames: readonly string[] | null = ${JSON.stringify(readCoreEnvNames(coreNames))};\n\n` +
     `export const coreDlqLabels: readonly string[] | null = ${JSON.stringify(readCoreDlqLabels())};\n`;
@@ -2240,7 +2666,8 @@ function generateCoreMigrations() {
 
 // --- Main ---
 
-const packages = discoverPremiumPackages();
+const overlays = discoverOverlayPackages();
+const packages = overlays.filter(p => p.contributions);
 console.log(
   `[codegen] found ${packages.length} premium package(s): ${packages.map(p => p.name).join(', ') || '(none)'}`
 );
@@ -2271,6 +2698,19 @@ if (linkedPackages.length < packages.length && process.env.CI === 'true') {
   process.exit(1);
 }
 
+const modelsOutsideRegistry = findModelsOutsideRegistry(overlays.filter(p => isLinkedIntoClient(p.name)));
+for (const pkg of modelsOutsideRegistry) {
+  console.warn(
+    `[codegen] WARNING: linked overlay "${pkg.name}" registers mongoose models but declares no ` +
+      `b4mContributions.dataSubjectRegistryExport, so the DatabaseMigrator creates none of their collections or ` +
+      `indexes and data subject export and erasure skip them. Declare the export.`
+  );
+}
+if (modelsOutsideRegistry.length > 0 && process.env.CI === 'true') {
+  console.error('[codegen] refusing to build an overlay whose mongoose models the data-subject registry cannot see');
+  process.exit(1);
+}
+
 ensureDir(GENERATED_DIR);
 ensureDir(SERVER_UTILS_GENERATED_DIR);
 // These used to be generated under apps/client; drop a stale copy so nothing resolves to it.
@@ -2294,6 +2734,7 @@ generateLlmTools(linkedPackages);
 generateSystemPrompts(linkedPackages);
 generateNavigableViews(linkedPackages);
 generateAgentExtensions(linkedPackages);
+generateToolSideEffects(linkedPackages);
 generateAdminSettings(linkedPackages);
 generateDataSubjectRegistry(linkedPackages);
 generateTutorialOwners(linkedPackages);
@@ -2311,8 +2752,10 @@ generateLocalStorageKeyPrefixes(packages);
 generateWorkspaceCopyEntitlements(packages);
 generateWorkspaceDeniedTools(packages);
 generateToolDisplayLabels(packages);
+generateToolRunningCopy(packages);
 generateEntitlementGrants(packages);
 generateApiKeyScopes(packages);
+generateMcpTools(packages);
 generateInfraResources(packages);
 
 console.log('[codegen] done.');

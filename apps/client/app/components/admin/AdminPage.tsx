@@ -8,14 +8,15 @@ import EmailVerificationTab from '@client/app/components/admin/EmailVerification
 import AdminSystemHealthTab from '@client/app/components/admin/AdminSystemHealthTab';
 import { useUser } from '@client/app/contexts/UserContext';
 import { Box, TabPanel, Tabs } from '@mui/joy';
-import { useLiveOpsTriageEnv } from '@client/app/hooks/data/admin';
 import { lazy, useCallback } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import SessionContainer from '@client/app/components/Session/SessionContainer';
 import { NotebookFilepondProvider } from '@client/app/components/Session/NotebookFilepondProvider';
+import { ArtifactViewerAvailableProvider } from '@client/app/components/Session/ArtifactViewerContext';
 import { useGetSession } from '@client/app/hooks/data/sessions';
 import { useAdminChatLayout } from './useAdminChatLayout';
 import { useAdminAssistantSession } from './useAdminAssistantSession';
+import { AdminAssistantNewConversationButton } from './AdminAssistantNewConversationButton';
 import { useAdminAssistantChatContext } from './useAdminAssistantChatContext';
 import ModalsAdminTab from './AdminModalTab';
 import EmbedKeysTab from './EmbedKeysTab';
@@ -46,17 +47,16 @@ import { AdminTab } from './adminSidebarConfig';
 import { canRenderAdminTab } from './adminTabRenderability';
 import { useAdminTabUrlSync } from './useAdminTabUrlSync';
 import { useAdminModal } from './useAdminModal';
+import { useRecordAdminTabVisit } from './Dashboard/useRecordAdminTabVisit';
 import { UndoToastProvider } from './shared/UndoToast';
 import { adminPageFrame } from './shared/adminStyles';
 
 export { AdminTab } from './adminSidebarConfig';
 
 const AdminDashboardTab = dynamic(() => import('./AdminDashboardTab'), { ssr: false });
+const SpacesTab = dynamic(() => import('./Spaces/SpacesTab'), { ssr: false });
 const AiOperationsTab = dynamic(() => import('./AiOperationsTab'), { ssr: false });
 
-const AdminLiveOpsTriageMultiConfigTab = dynamic(() => import('./AdminLiveOpsTriageMultiConfigTab'), {
-  ssr: false,
-});
 const WebhookAuditLogsTab = dynamic(() => import('./WebhookAuditLogs'), { ssr: false });
 const AuditLogTab = dynamic(() => import('./AuditLog'), { ssr: false });
 const AccessReviewTab = dynamic(() => import('./AccessReview'), { ssr: false });
@@ -75,6 +75,7 @@ const WaitlistTab = dynamic(() => import('./WaitlistTab'), { ssr: false });
 const SignupDomainHoldsTab = dynamic(() => import('./SignupDomainHoldsTab'), { ssr: false });
 const SignupRiskReviewTab = dynamic(() => import('./SignupRiskReviewTab'), { ssr: false });
 const ModerationIncidentsTab = dynamic(() => import('./ModerationIncidentsTab'), { ssr: false });
+const TextModerationReviewTab = dynamic(() => import('./TextModerationReviewTab'), { ssr: false });
 const ShadowDetectionsTab = dynamic(() => import('./ShadowDetectionsTab'), { ssr: false });
 const StripeDisputesTab = dynamic(() => import('./StripeDisputesTab'), { ssr: false });
 const OAuthClientsTab = dynamic(() => import('./OAuthClientsTab'), { ssr: false });
@@ -96,6 +97,7 @@ const DlqReplayTab = dynamic(() => import('./DlqReplayTab'), { ssr: false });
 const ApiKeyScopePreflightTab = dynamic(() => import('./ApiKeyScopePreflightTab'), { ssr: false });
 const LegacyApiKeysTab = dynamic(() => import('./LegacyApiKeysTab'), { ssr: false });
 const SpendMonitorTab = dynamic(() => import('./SpendMonitorTab'), { ssr: false });
+const StatusPageTab = dynamic(() => import('./StatusPageTab'), { ssr: false });
 const TutorialsTab = dynamic(() => import('./TutorialsTab'), { ssr: false });
 const IntegrationHealthTab = dynamic(() => import('./IntegrationHealth'), { ssr: false });
 const IntegrationDemandTab = dynamic(() => import('./IntegrationDemandTab'), { ssr: false });
@@ -119,10 +121,6 @@ const AdminPage = ({ enableUserMigration }: AdminPageProps) => {
   const [storedActiveTab, setActiveTab] = useAdminModal(useShallow(state => [state.activeTab, state.setActiveTab]));
   const { currentUser } = useUser();
 
-  // LiveOps Triage tab visibility - show everywhere except fork production environments
-  const { data: liveopsEnvData, isError: isLiveOpsEnvError } = useLiveOpsTriageEnv(!!currentUser?.isAdmin);
-  const showLiveOpsTriageTab = liveopsEnvData?.showTab ?? false;
-
   // Selecting a tab this screen cannot draw would leave the content pane blank, so the URL sync
   // treats it as unknown and corrects the store instead.
   const isAdminTabRenderable = useCallback(
@@ -130,9 +128,8 @@ const AdminPage = ({ enableUserMigration }: AdminPageProps) => {
       canRenderAdminTab(tab, {
         user: currentUser,
         enableUserMigration,
-        liveOpsTriage: isLiveOpsEnvError ? false : liveopsEnvData?.showTab,
       }),
-    [currentUser, enableUserMigration, liveopsEnvData, isLiveOpsEnvError]
+    [currentUser, enableUserMigration]
   );
 
   useAdminTabUrlSync(storedActiveTab, setActiveTab, isAdminTabRenderable);
@@ -140,9 +137,14 @@ const AdminPage = ({ enableUserMigration }: AdminPageProps) => {
   // outlives the page, and a panel committed once would already have fired its requests.
   const activeTab =
     typeof storedActiveTab === 'number' && !isAdminTabRenderable(storedActiveTab) ? null : storedActiveTab;
+  useRecordAdminTabVisit(activeTab);
 
   // Admin Floating Chat (docked-session floating chat pattern)
-  const adminSessionId = useAdminAssistantSession(!!currentUser?.isAdmin);
+  const {
+    sessionId: adminSessionId,
+    startNewConversation,
+    isStartingNewConversation,
+  } = useAdminAssistantSession(!!currentUser?.isAdmin);
   useAdminAssistantChatContext(activeTab);
   const adminSession = useGetSession(adminSessionId);
 
@@ -231,6 +233,9 @@ const AdminPage = ({ enableUserMigration }: AdminPageProps) => {
           <TabPanel value={AdminTab.ModerationIncidents}>
             {activeTab === AdminTab.ModerationIncidents && <ModerationIncidentsTab />}
           </TabPanel>
+          <TabPanel value={AdminTab.TextModerationReview}>
+            {activeTab === AdminTab.TextModerationReview && <TextModerationReviewTab />}
+          </TabPanel>
           <TabPanel value={AdminTab.ShadowDetections}>
             {activeTab === AdminTab.ShadowDetections && <ShadowDetectionsTab />}
           </TabPanel>
@@ -244,17 +249,13 @@ const AdminPage = ({ enableUserMigration }: AdminPageProps) => {
           <TabPanel value={AdminTab.Organizations}>
             {activeTab === AdminTab.Organizations && <OrganizationsTab />}
           </TabPanel>
+          <TabPanel value={AdminTab.Spaces}>{activeTab === AdminTab.Spaces && <SpacesTab />}</TabPanel>
           <TabPanel value={AdminTab.CreditAnalytics}>
             {activeTab === AdminTab.CreditAnalytics && <CreditAnalyticsTab />}
           </TabPanel>
           <TabPanel value={AdminTab.SystemSecrets}>
             {activeTab === AdminTab.SystemSecrets && <SystemSecretsTab />}
           </TabPanel>
-          {showLiveOpsTriageTab && (
-            <TabPanel value={AdminTab.LiveOpsTriage}>
-              {activeTab === AdminTab.LiveOpsTriage && <AdminLiveOpsTriageMultiConfigTab />}
-            </TabPanel>
-          )}
           <TabPanel value={AdminTab.ModelLogs}>{activeTab === AdminTab.ModelLogs && <ModelLogsTab />}</TabPanel>
           <TabPanel value={AdminTab.ModelMetrics}>
             {activeTab === AdminTab.ModelMetrics && <ModelMetricsTab />}
@@ -344,6 +345,7 @@ const AdminPage = ({ enableUserMigration }: AdminPageProps) => {
             {activeTab === AdminTab.IntegrationDemand && <IntegrationDemandTab />}
           </TabPanel>
           <TabPanel value={AdminTab.SreAgent}>{activeTab === AdminTab.SreAgent && <SreAgentTab />}</TabPanel>
+          <TabPanel value={AdminTab.StatusPage}>{activeTab === AdminTab.StatusPage && <StatusPageTab />}</TabPanel>
           <TabPanel value={AdminTab.PublishedPages}>
             {activeTab === AdminTab.PublishedPages && <PublishedArtifactsTab />}
           </TabPanel>
@@ -352,17 +354,28 @@ const AdminPage = ({ enableUserMigration }: AdminPageProps) => {
         <KnowledgeModal />
 
         {/* Admin Floating Chat - docked-session floating chat pattern */}
-        <NotebookFilepondProvider>
-          <Box sx={{ position: 'absolute', top: 0, left: 0, width: 0, height: 0, overflow: 'hidden' }}>
-            <SessionContainer
-              currentSessionId={adminSessionId ?? undefined}
-              isLoading={!adminSessionId || adminSession.isPending}
-              autoHideOnEmpty={false}
-              floatingChatCloseToPill
-              floatingChatDockable={false}
-            />
-          </Box>
-        </NotebookFilepondProvider>
+        {/* This page renders no side-panel artifact viewer, so artifact cards offer none. */}
+        <ArtifactViewerAvailableProvider available={false}>
+          <NotebookFilepondProvider>
+            <Box sx={{ position: 'absolute', top: 0, left: 0, width: 0, height: 0, overflow: 'hidden' }}>
+              <SessionContainer
+                currentSessionId={adminSessionId ?? undefined}
+                isLoading={!adminSessionId || adminSession.isPending}
+                autoHideOnEmpty={false}
+                floatingChatCloseToPill
+                floatingChatDockable={false}
+                floatingChatHeaderActions={
+                  <AdminAssistantNewConversationButton
+                    onClick={startNewConversation}
+                    disabled={!adminSessionId || isStartingNewConversation}
+                  />
+                }
+                // The conversation is temporary: nothing in it may be shared, published or saved out.
+                disableExportActions
+              />
+            </Box>
+          </NotebookFilepondProvider>
+        </ArtifactViewerAvailableProvider>
       </Box>
     </UndoToastProvider>
   );

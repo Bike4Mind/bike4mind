@@ -5,7 +5,7 @@ import type {
   LakeAuditPrincipal,
   LakeManageRung,
 } from '@bike4mind/common';
-import { normalizeId } from '@bike4mind/utils';
+import { normalizeId } from '@bike4mind/utils/normalizeId';
 
 /**
  * The acting principal for a write/manage decision - resolved from auth, never the body.
@@ -118,6 +118,33 @@ export function isEffectiveOwner(
   grants: readonly LakeGrant[] = []
 ): boolean {
   return !!actor.userId && resolveEffectiveOwnerIds(lake, grants).includes(actor.userId);
+}
+
+/**
+ * The cold-add rule for stamping a lake's meta-tag onto a file. Membership is read access (the
+ * meta-tag arm of buildDataLakeMembershipFilter carries no ownership conjunct), so the actor must
+ * own the file, or (as a platform admin or the lake's effective owner) add a file the lake's owner
+ * owns. Both sides of that second arm are load-bearing: the file side alone would let any manage
+ * rung (curator grant, org admin) publish a lake owner's private file to every lake reader, and
+ * `isAdmin` gates the file side rather than replacing it, so an admin still cannot cold-add a third
+ * party's file. An unknown file owner never passes.
+ *
+ * Shared by toggleTags, addFileToDataLake and reconcileLakeTags so the three doors cannot drift.
+ * The PUT /api/files/:id route gate (assertCanWriteDataLakeTags) is manage-only and relies on
+ * reconcileLakeTags for this rule.
+ */
+export function canColdAddFileToLake(
+  lake: Pick<IDataLakeDocument, 'createdByUserId'>,
+  actor: Pick<ManageActor, 'userId' | 'isAdmin'>,
+  grants: readonly LakeGrant[],
+  fileOwnerUserId: string | undefined
+): boolean {
+  if (!fileOwnerUserId) return false;
+  return (
+    fileOwnerUserId === actor.userId ||
+    ((!!actor.isAdmin || isEffectiveOwner(lake, actor, grants)) &&
+      resolveEffectiveOwnerIds(lake, grants).includes(fileOwnerUserId))
+  );
 }
 
 /**

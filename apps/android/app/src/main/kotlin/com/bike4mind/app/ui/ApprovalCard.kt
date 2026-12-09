@@ -1,5 +1,11 @@
 package com.bike4mind.app.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,13 +19,20 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -45,32 +58,60 @@ fun ApprovalCard(action: PendingAction, state: ApprovalCardState, onRespond: (Pe
         }
     }
     val lapsed = action.hasLapsed(now)
+    // Approve waits until every argument has been shown in full, so nothing clipped is approved unseen.
+    var expanded by remember(action) { mutableStateOf(false) }
+    var clipped by remember(action) { mutableStateOf(false) }
 
     OutlinedCard(modifier = Modifier.fillMaxWidth().testTag("message-pending-action")) {
-        Column(modifier = Modifier.padding(Spacing.m), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
+        Column(modifier = Modifier.animateContentSize().padding(Spacing.m), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
             Text(action.tool, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            action.connector?.let { connector ->
+                Text(
+                    stringResource(R.string.approval_connector, connector.displayName, connector.urlHost),
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag("message-approval-connector"),
+                )
+            }
             action.params.toSortedMap().forEach { (name, value) ->
                 Text(
                     stringResource(R.string.approval_param, name, value),
                     style = MaterialTheme.typography.bodySmall,
                     fontFamily = FontFamily.Monospace,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
+                    maxLines = if (expanded) Int.MAX_VALUE else COLLAPSED_PARAM_LINES,
                     overflow = TextOverflow.Ellipsis,
+                    onTextLayout = { if (it.hasVisualOverflow) clipped = true },
                 )
+            }
+            if (clipped) {
+                TextButton(onClick = { expanded = !expanded }, modifier = Modifier.testTag("message-approval-expand-btn")) {
+                    Text(stringResource(if (expanded) R.string.approval_show_less else R.string.approval_show_all))
+                }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(Spacing.s), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     status(state, lapsed),
                     style = MaterialTheme.typography.labelMedium,
                     color = if (state is ApprovalCardState.Failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f, fill = false).testTag("message-approval-status"),
+                    modifier = Modifier.weight(1f, fill = false)
+                        .semantics {
+                            liveRegion = if (state is ApprovalCardState.Failed) LiveRegionMode.Assertive else LiveRegionMode.Polite
+                        }
+                        .testTag("message-approval-status"),
                 )
                 if (state is ApprovalCardState.Submitting) CircularProgressIndicator(modifier = Modifier.size(Spacing.m))
             }
-            if (state.offersDecision && !lapsed) {
+            AnimatedVisibility(
+                visible = state.offersDecision && !lapsed,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically(),
+            ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
-                    Button(onClick = { onRespond(PendingActionDecision.APPROVE) }, modifier = Modifier.testTag("message-approve-btn")) {
+                    Button(
+                        onClick = { onRespond(PendingActionDecision.APPROVE) },
+                        enabled = !clipped || expanded,
+                        modifier = Modifier.testTag("message-approve-btn"),
+                    ) {
                         Text(stringResource(R.string.approval_approve))
                     }
                     OutlinedButton(
@@ -101,18 +142,8 @@ private fun status(state: ApprovalCardState, lapsed: Boolean): String = when (st
 }
 
 @Composable
-private fun failure(failure: PendingActionFailure): String = when (failure) {
-    PendingActionFailure.Replaced -> stringResource(R.string.approval_failed_replaced)
-    PendingActionFailure.Expired -> stringResource(R.string.approval_failed_expired)
-    PendingActionFailure.AlreadyResolved -> stringResource(R.string.approval_failed_already_answered)
-    PendingActionFailure.NotFound -> stringResource(R.string.approval_failed_not_found)
-    PendingActionFailure.Unavailable -> stringResource(R.string.approval_failed_unavailable)
-    is PendingActionFailure.Refused -> failure.reason ?: stringResource(R.string.approval_failed_unavailable)
-    PendingActionFailure.Offline -> stringResource(R.string.approval_failed_offline)
-    PendingActionFailure.RateLimited -> stringResource(R.string.approval_failed_rate_limited)
-    PendingActionFailure.ServerError -> stringResource(R.string.approval_failed_server)
-    PendingActionFailure.SignedOut -> stringResource(R.string.approval_failed_signed_out)
-    PendingActionFailure.UpgradeRequired -> stringResource(R.string.approval_failed_upgrade)
-}
+private fun failure(failure: PendingActionFailure): String =
+    (failure as? PendingActionFailure.Refused)?.reason ?: stringResource(failure.messageRes())
 
 private const val LAPSE_CHECK_MS = 30_000L
+private const val COLLAPSED_PARAM_LINES = 2

@@ -1,12 +1,19 @@
 import React, { useState, useEffect } from 'react';
 import { Stack, Grid, FormControl, Button, Textarea, FormLabel, FormHelperText, Typography, Input } from '@mui/joy';
-import { IOrganization, IOrganizationDocument, WithId, resolveOrganizationStorageLimit } from '@bike4mind/common';
+import {
+  CREDITS_PAGE_READ,
+  IOrganization,
+  IOrganizationDocument,
+  WithId,
+  resolveOrganizationStorageLimit,
+} from '@bike4mind/common';
 import { orgManagerNames } from './orgManagerNames';
 import { getLastLoginDate } from '@client/app/utils/user';
 import Compressor from 'compressorjs';
 import { useUpdateOrganization } from '@client/app/hooks/data/organizations';
 import OrganizationGroupTypesCard from './OrganizationGroupTypesCard';
 import OrganizationSegmentCard from './OrganizationSegmentCard';
+import OrganizationApiKeysCard from './OrganizationApiKeysCard';
 import OrganizationGroupMembersCard from './OrganizationGroupMembersCard';
 import OrganizationStorageLimitField, { parseStorageLimitInput } from './OrganizationStorageLimitField';
 import { OrganizationBillingSection } from './Billing/OrganizationBillingSection';
@@ -22,6 +29,7 @@ import {
   Fact,
   StatusChip,
 } from './shared';
+import { AdminPermissionAction, AdminPermissionGate, useFullAdminOnlyReason } from './shared/MissingPermission';
 
 export async function compressLogo(file: File, quality: number = 0.8): Promise<File | Blob> {
   return new Promise((resolve, reject) => {
@@ -97,6 +105,9 @@ const OrganizationProfileUpdated: React.FC<OrganizationProfileProps> = ({ org, o
   const creditsValid = Number.isSafeInteger(editedCredits) && editedCredits >= 0;
   const creditsChanged = editedCredits !== savedCredits;
 
+  // The org write routes need the org's managePolicies or a full admin, which an orgs:manage delegate lacks.
+  const fullAdminOnlyReason = useFullAdminOnlyReason();
+
   const handleUpdate = async () => {
     if (!parsedStorageLimit.valid) return;
     // Send only a changed limit, so saving other fields never writes null onto an org that has no override.
@@ -164,12 +175,19 @@ const OrganizationProfileUpdated: React.FC<OrganizationProfileProps> = ({ org, o
               <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
                 <FormControl sx={{ flex: 1 }}>
                   <FormLabel>Customer Name</FormLabel>
-                  <Input value={editedOrg.name} onChange={e => handleChange('name', e.target.value)} />
+                  <Input
+                    value={editedOrg.name}
+                    disabled={!!fullAdminOnlyReason}
+                    onChange={e => handleChange('name', e.target.value)}
+                    slotProps={{ input: { 'data-testid': 'org-profile-name-input' } }}
+                  />
                 </FormControl>
                 <FormControl sx={{ flex: 1 }}>
                   <FormLabel>Billing Contact</FormLabel>
                   <Input
                     value={editedOrg.billingContact}
+                    disabled={!!fullAdminOnlyReason}
+                    slotProps={{ input: { 'data-testid': 'org-profile-billing-contact-input' } }}
                     onChange={e => handleChange('billingContact', e.target.value)}
                   />
                 </FormControl>
@@ -184,6 +202,10 @@ const OrganizationProfileUpdated: React.FC<OrganizationProfileProps> = ({ org, o
                   <FormLabel>Description</FormLabel>
                   <Textarea
                     value={editedOrg.description}
+                    disabled={!!fullAdminOnlyReason}
+                    slotProps={{
+                      textarea: { 'data-testid': 'org-profile-description-input', disabled: !!fullAdminOnlyReason },
+                    }}
                     minRows={3}
                     onChange={e => handleChange('description', e.target.value)}
                   />
@@ -194,14 +216,18 @@ const OrganizationProfileUpdated: React.FC<OrganizationProfileProps> = ({ org, o
               <Button variant="outlined" onClick={onClose}>
                 Cancel
               </Button>
-              <Button
-                data-testid="admin-org-update-btn"
-                onClick={handleUpdate}
-                loading={updateOrganizationMutation.isPending}
-                disabled={!parsedStorageLimit.valid}
-              >
-                Update
-              </Button>
+              <AdminPermissionAction requirement="orgs:manage" blockedReason={fullAdminOnlyReason}>
+                {disabled => (
+                  <Button
+                    data-testid="admin-org-update-btn"
+                    onClick={handleUpdate}
+                    loading={updateOrganizationMutation.isPending}
+                    disabled={disabled || !parsedStorageLimit.valid}
+                  >
+                    Update
+                  </Button>
+                )}
+              </AdminPermissionAction>
             </Stack>
           </SettingsSection>
         </Grid>
@@ -215,6 +241,7 @@ const OrganizationProfileUpdated: React.FC<OrganizationProfileProps> = ({ org, o
                   <FormLabel>Current credits</FormLabel>
                   <Input
                     value={creditInput}
+                    disabled={!!fullAdminOnlyReason}
                     onChange={e => setCreditInput(e.target.value)}
                     slotProps={{ input: { 'data-testid': 'org-profile-credits-input' } }}
                   />
@@ -224,14 +251,18 @@ const OrganizationProfileUpdated: React.FC<OrganizationProfileProps> = ({ org, o
                     </FormHelperText>
                   )}
                 </FormControl>
-                <Button
-                  variant="outlined"
-                  disabled={!creditsChanged || !creditsValid}
-                  onClick={() => setCreditDialogOpen(true)}
-                  data-testid="org-profile-adjust-credits-btn"
-                >
-                  Adjust credits
-                </Button>
+                <AdminPermissionAction requirement="orgs:manage" blockedReason={fullAdminOnlyReason}>
+                  {disabled => (
+                    <Button
+                      variant="outlined"
+                      disabled={disabled || !creditsChanged || !creditsValid}
+                      onClick={() => setCreditDialogOpen(true)}
+                      data-testid="org-profile-adjust-credits-btn"
+                    >
+                      Adjust credits
+                    </Button>
+                  )}
+                </AdminPermissionAction>
               </Stack>
             </SettingsSection>
             <SectionCard title="Organization details">
@@ -241,13 +272,16 @@ const OrganizationProfileUpdated: React.FC<OrganizationProfileProps> = ({ org, o
               <Fact label="Created">{org.createdAt ? new Date(org.createdAt).toLocaleDateString() : undefined}</Fact>
             </SectionCard>
             <OrganizationSegmentCard org={org} />
+            <OrganizationApiKeysCard orgId={org.id} />
             <OrganizationGroupTypesCard org={org} />
             <OrganizationGroupMembersCard org={org} />
             {children}
           </Stack>
         </Grid>
       </Grid>
-      <OrganizationBillingSection orgId={org.id} />
+      <AdminPermissionGate requirement={CREDITS_PAGE_READ}>
+        <OrganizationBillingSection orgId={org.id} />
+      </AdminPermissionGate>
       <ActionDialog
         open={creditDialogOpen}
         onClose={() => setCreditDialogOpen(false)}

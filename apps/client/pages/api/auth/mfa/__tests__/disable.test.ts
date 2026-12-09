@@ -23,6 +23,27 @@ vi.mock('@server/middlewares/asyncHandler', () => ({ asyncHandler: (fn: unknown)
 vi.mock('@server/auth/signInSecondFactor', () => ({ readEnforceMfa: mocks.readEnforceMfa }));
 vi.mock('@server/auth/trustedDevice', () => ({ clearTrustedDeviceCookie: vi.fn() }));
 vi.mock('@server/utils/authAudit', () => ({ logAuthAudit: mocks.logAuthAudit }));
+vi.mock('@bike4mind/auth/mfaService/utils', async importOriginal => {
+  const root = await import('@bike4mind/services');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    userHasMFAConfigured: root.mfaService.userHasMFAConfigured,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/AuthSessionModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    authSessionRepository: root.authSessionRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/PasskeyCredentialModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    passkeyCredentialRepository: root.passkeyCredentialRepository,
+  };
+});
 vi.mock('@bike4mind/database', () => ({
   userRepository: { findById: mocks.findById },
   authSessionRepository: {},
@@ -48,6 +69,7 @@ async function postDisable() {
   const { req, res } = createMocks({ method: 'POST' });
   // any: node-mocks-http requests are not structurally the typed Express request.
   (req as any).user = { id: 'u1' };
+  Object.assign(req, { logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } });
   await (handler as unknown as Handler)(req, res);
   return res;
 }

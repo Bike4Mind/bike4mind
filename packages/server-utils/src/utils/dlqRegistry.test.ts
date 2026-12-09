@@ -19,9 +19,9 @@ const mockDlqUrls = vi.hoisted(() => ({
   'github-webhook': 'https://sqs.us-east-2.amazonaws.com/123456789/githubWebhookQueueDLQ',
   'webhook-delivery': 'https://sqs.us-east-2.amazonaws.com/123456789/webhookDeliveryQueueDLQ',
   'quest-export': 'https://sqs.us-east-2.amazonaws.com/123456789/questExportQueueDLQ',
+  'callable-function-call': 'https://sqs.us-east-2.amazonaws.com/123456789/callableFunctionCallQueueDLQ',
   'account-data-export': 'https://sqs.us-east-2.amazonaws.com/123456789/accountDataExportQueueDLQ',
   'account-erasure': 'https://sqs.us-east-2.amazonaws.com/123456789/accountErasureQueueDLQ',
-  'liveops-triage': 'https://sqs.us-east-2.amazonaws.com/123456789/liveOpsTriageQueueDLQ',
   'email-ingestion': 'https://sqs.us-east-2.amazonaws.com/123456789/emailIngestionQueueDLQ',
   'email-analysis': 'https://sqs.us-east-2.amazonaws.com/123456789/emailAnalysisQueueDLQ',
   'email-batch': 'https://sqs.us-east-2.amazonaws.com/123456789/emailBatchQueueDLQ',
@@ -30,8 +30,8 @@ const mockDlqUrls = vi.hoisted(() => ({
   'deep-agent-wake': 'https://sqs.us-east-2.amazonaws.com/123456789/deepAgentWakeQueueDLQ',
   'sre-fix': 'https://sqs.us-east-2.amazonaws.com/123456789/sreFixQueueDLQ',
   'sre-job': 'https://sqs.us-east-2.amazonaws.com/123456789/sreJobQueueDLQ',
-  'secops-triage': 'https://sqs.us-east-2.amazonaws.com/123456789/secopsTriageQueueDLQ',
   'overwatch-analytics': 'https://sqs.us-east-2.amazonaws.com/123456789/overwatchAnalyticsQueueDLQ',
+  'overwatch-analytics-emit': 'https://sqs.us-east-2.amazonaws.com/123456789/overwatchAnalyticsEmitDLQ',
   'agent-continuation': 'https://sqs.us-east-2.amazonaws.com/123456789/agentContinuationQueueDLQ',
   'optihashi-run-completion': 'https://sqs.us-east-2.amazonaws.com/123456789/optihashiRunCompletionQueueDLQ',
   'bob-run': 'https://sqs.us-east-2.amazonaws.com/123456789/bobRunQueueDLQ',
@@ -53,6 +53,7 @@ const mockDlqUrls = vi.hoisted(() => ({
       'young-account-spend-alert',
       'api-probe-detector',
       'loop-scheduler',
+      'detection-clear-case-digest',
       'cloud-security-scan',
       'image-moderation-review-sweep',
       'spend-monitor',
@@ -62,8 +63,10 @@ const mockDlqUrls = vi.hoisted(() => ({
       'account-deletion-sweep',
       'dlq-triage-sweep',
       'organization-retention',
+      'data-retention-enforcement',
       'fab-file-moderation',
       'telemetry-alert-rule',
+      'moderation-alerts',
       'session-enrichment',
       'billing-events',
       'email-events',
@@ -72,6 +75,8 @@ const mockDlqUrls = vi.hoisted(() => ({
       'completion-events',
       'business-metric-alerts',
       'side-app-health-alerts',
+      'status-tick',
+      'integration-health-check',
       'alarm-handler',
     ].map(label => [label, `https://sqs.us-east-2.amazonaws.com/123456789/${label}`])
   ),
@@ -94,9 +99,9 @@ const mockSourceQueueUrls = vi.hoisted(() => ({
   githubWebhookQueue: 'https://sqs.us-east-2.amazonaws.com/123456789/githubWebhookQueue',
   webhookDeliveryQueue: 'https://sqs.us-east-2.amazonaws.com/123456789/webhookDeliveryQueue',
   questExportQueue: 'https://sqs.us-east-2.amazonaws.com/123456789/questExportQueue',
+  callableFunctionCallQueue: 'https://sqs.us-east-2.amazonaws.com/123456789/callableFunctionCallQueue',
   accountDataExportQueue: 'https://sqs.us-east-2.amazonaws.com/123456789/accountDataExportQueue',
   accountErasureQueue: 'https://sqs.us-east-2.amazonaws.com/123456789/accountErasureQueue',
-  liveOpsTriageQueue: 'https://sqs.us-east-2.amazonaws.com/123456789/liveOpsTriageQueue',
   emailIngestionQueue: 'https://sqs.us-east-2.amazonaws.com/123456789/emailIngestionQueue',
   emailAnalysisQueue: 'https://sqs.us-east-2.amazonaws.com/123456789/emailAnalysisQueue',
   emailBatchQueue: 'https://sqs.us-east-2.amazonaws.com/123456789/emailBatchQueue',
@@ -105,7 +110,6 @@ const mockSourceQueueUrls = vi.hoisted(() => ({
   deepAgentWakeQueue: 'https://sqs.us-east-2.amazonaws.com/123456789/deepAgentWakeQueue',
   sreFixQueue: 'https://sqs.us-east-2.amazonaws.com/123456789/sreFixQueue',
   sreJobQueue: 'https://sqs.us-east-2.amazonaws.com/123456789/sreJobQueue',
-  secopsTriageQueue: 'https://sqs.us-east-2.amazonaws.com/123456789/secopsTriageQueue',
   overwatchAnalyticsQueue: 'https://sqs.us-east-2.amazonaws.com/123456789/overwatchAnalyticsQueue',
   agentContinuationQueue: 'https://sqs.us-east-2.amazonaws.com/123456789/agentContinuationQueue',
   loopDispatchQueue: 'https://sqs.us-east-2.amazonaws.com/123456789/loopDispatchQueue',
@@ -192,8 +196,6 @@ describe('dlqRegistry', () => {
 
     it('classifies replay safety from what the consumer does', () => {
       expect(getDlqByLabel('fab-file-chunk')?.replay).toBe('safe');
-      expect(getDlqByLabel('liveops-triage')?.replay).toBe('unsafe');
-      expect(getDlqByLabel('secops-triage')?.replay).toBe('unsafe');
       expect(getDlqByLabel('fab-file-vectorize')?.replay).toBe('side-effects');
       expect(getDlqByLabel('webhook-delivery')?.replay).toBe('unsafe');
       expect(getDlqByLabel('account-data-export')?.replay).toBe('unsafe');
@@ -225,6 +227,7 @@ describe('dlqRegistry', () => {
       expect(byLabel('spend-monitor')).toBeUndefined();
       expect(byLabel('young-account-spend-alert')).toBeUndefined();
       expect(byLabel('api-probe-detector')).toBeUndefined();
+      expect(byLabel('detection-clear-case-digest')).toBeUndefined();
     });
 
     it('includes tavern-heartbeat entry', () => {

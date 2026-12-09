@@ -1,5 +1,5 @@
 import type { OrgApiKeyGrant, OrgApiKeyReach } from '@bike4mind/common';
-import { groupRepository } from '@bike4mind/database';
+import { groupRepository } from '@bike4mind/database/models/social/GroupModel';
 
 /**
  * Resolves an org-owned key's grants (IUserApiKey.orgOwned.grants) into what it may read on this

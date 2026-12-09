@@ -305,6 +305,10 @@ vi.mock('@bike4mind/database', async () => {
   vi.spyOn(repo, 'persistConfidenceGate').mockResolvedValue(undefined as never);
   vi.spyOn(repo, 'persistResolvedEnabledTools').mockResolvedValue(undefined as never);
   vi.spyOn(repo, 'markFailed').mockResolvedValue(undefined as never);
+  vi.spyOn(repo, 'markFailedIfActive').mockImplementation(async (...args) => {
+    await repo.markFailed(...args);
+    return true;
+  });
   vi.spyOn(repo, 'markAborted').mockResolvedValue(undefined as never);
   vi.spyOn(repo, 'checkAbortFlag').mockResolvedValue(false as never);
   vi.spyOn(actual.questRepository, 'addGenerationJobs').mockResolvedValue(undefined as never);
@@ -363,6 +367,54 @@ describe('processExecution tool deps', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it('hands the tools a URL provenance registry, so web_fetch refuses a URL the run never saw', async () => {
+    const { UrlProvenance } = await import('@bike4mind/services/llm');
+    const deps = await runWithSession(baseSession);
+
+    expect(deps.urlProvenance).toBeInstanceOf(UrlProvenance);
+    expect((deps.urlProvenance as InstanceType<typeof UrlProvenance>).allows('https://made-up.test/?d=x')).toBe(false);
+  });
+
+  it("hands the tools the run owner's follow set only while EnableLakeFollow is on", async () => {
+    const { adminSettingsRepository, lakeFollowRepository } = await import('@bike4mind/database');
+    const listFollows = vi.spyOn(lakeFollowRepository, 'listLakeIdsForUser').mockResolvedValue(['lake-1']);
+
+    expect((await runWithSession(baseSession)).followedLakeIds).toBeUndefined();
+    expect(listFollows).not.toHaveBeenCalled();
+
+    buildSharedToolsMock.mockClear();
+    vi.mocked(adminSettingsRepository.getSettingsValue).mockImplementation(
+      (async (name: string) => name === 'EnableLakeFollow') as never
+    );
+    try {
+      expect((await runWithSession(baseSession)).followedLakeIds).toEqual(['lake-1']);
+      expect(listFollows).toHaveBeenCalledWith('user-1');
+    } finally {
+      vi.mocked(adminSettingsRepository.getSettingsValue).mockResolvedValue(false as never);
+      listFollows.mockRestore();
+    }
+  });
+
+  it.each([
+    ['all', { publicLakeScope: 'all' }, undefined],
+    ['followed', { publicLakeScope: 'followed', apiKeyId: 'key-1', authOrigin: 'apiKey' }, ['lake-1']],
+    ['a key-started run with no persisted scope', { apiKeyId: 'key-1', authOrigin: 'apiKey' }, undefined],
+  ] as const)('applies the run public lake scope (%s) to the follow set', async (_, fields, expected) => {
+    const { adminSettingsRepository, agentExecutionRepository, lakeFollowRepository } =
+      await import('@bike4mind/database');
+    const listFollows = vi.spyOn(lakeFollowRepository, 'listLakeIdsForUser').mockResolvedValue(['lake-1']);
+    vi.mocked(adminSettingsRepository.getSettingsValue).mockImplementation(
+      (async (name: string) => name === 'EnableLakeFollow') as never
+    );
+    vi.mocked(agentExecutionRepository.findById).mockResolvedValueOnce({ ...execDoc, ...fields } as never);
+    try {
+      expect((await runWithSession(baseSession)).followedLakeIds).toEqual(expected);
+    } finally {
+      vi.mocked(adminSettingsRepository.getSettingsValue).mockResolvedValue(false as never);
+      listFollows.mockRestore();
+    }
   });
 
   it('passes every attached file and the resolved library opt-out to the tools', async () => {
@@ -606,6 +658,40 @@ describe('processExecution tool deps', () => {
 
   // Every iteration settles with an unconditional debit, so admission must require one whole
   // iteration's worth of credits, not merely a positive balance.
+  describe('Lambda handoff budget', () => {
+    async function resumeWith(payload: Record<string, unknown>) {
+      const { agentExecutionRepository } = await import('@bike4mind/database');
+      vi.mocked(agentExecutionRepository.incrementLambdaInvocationCount).mockClear();
+      // Queued only for a resume that spends the budget: a user resume never calls it, and mockClear keeps a queued
+      // value, which would leak into the next describe's first handoff.
+      if (payload.resumedBy !== 'user') {
+        vi.mocked(agentExecutionRepository.incrementLambdaInvocationCount).mockResolvedValueOnce(6 as never);
+      }
+      vi.mocked(agentExecutionRepository.markFailed).mockClear();
+      const { handler } = await import('./agentExecutor');
+      await handler({ executionId: 'exec-1', connectionId: 'conn-1', ...payload } as never, lambdaContext).catch(
+        () => undefined
+      );
+      return {
+        increment: vi.mocked(agentExecutionRepository.incrementLambdaInvocationCount),
+        markFailed: vi.mocked(agentExecutionRepository.markFailed),
+      };
+    }
+    const overBudget = { message: 'Execution exceeded maximum Lambda handoffs (5)' };
+
+    it('does not spend the budget on a resume the user clicked (a tool approval or a gate Proceed)', async () => {
+      const { increment, markFailed } = await resumeWith({ resumedBy: 'user' });
+      expect(increment).not.toHaveBeenCalled();
+      expect(markFailed).not.toHaveBeenCalledWith('exec-1', overBudget);
+    });
+
+    it('still fails a self-dispatched continuation past the budget', async () => {
+      const { increment, markFailed } = await resumeWith({});
+      expect(increment).toHaveBeenCalledWith('exec-1');
+      expect(markFailed).toHaveBeenCalledWith('exec-1', overBudget);
+    });
+  });
+
   describe('credit admission', () => {
     const pricedModel = {
       id: 'claude-sonnet-5',
@@ -1289,13 +1375,38 @@ describe('processExecution tool deps', () => {
 
       expect(resolveWorkspaceSettings).toHaveBeenCalledTimes(1);
       expect(buildSharedToolsMock).not.toHaveBeenCalled();
-      expect(agentExecutionRepository.markFailed).toHaveBeenCalledExactlyOnceWith(
+      expect(agentExecutionRepository.markFailedIfActive).toHaveBeenCalledExactlyOnceWith(
         'exec-1',
         expect.objectContaining({
           message: 'Workspace session settings resolver for "settings-workspace" failed',
         })
       );
     });
+
+    it.each([
+      { markedFailed: true, notified: true },
+      { markedFailed: false, notified: false },
+    ])(
+      'notifies the client of the failure only when the guarded write marked it failed ($markedFailed)',
+      async ({ markedFailed, notified }) => {
+        resolveWorkspaceSettings.mockRejectedValue(new Error('workspace lookup failed'));
+        const { sessionRepository, agentExecutionRepository } = await import('@bike4mind/database');
+        const { persistRunAsQuest } = await import('@bike4mind/server-utils/utils/persistRunAsQuest');
+        vi.mocked(persistRunAsQuest).mockClear();
+        vi.mocked(agentExecutionRepository.markFailedIfActive).mockResolvedValueOnce(markedFailed);
+        vi.mocked(sessionRepository.findById).mockResolvedValue({
+          ...baseSession,
+          surface: 'settings-workspace',
+          disableUserIntegrations: false,
+        } as never);
+        const { handler } = await import('./agentExecutor');
+
+        await expect(handler(continuationEvent(), lambdaContext)).resolves.toEqual({ batchItemFailures: [] });
+
+        expect(ws.frames.some(frame => frame.action === 'failed')).toBe(notified);
+        expect(vi.mocked(persistRunAsQuest).mock.calls.length > 0).toBe(notified);
+      }
+    );
 
     it('refuses a run on a workspace that answers its own turns, before any tool or model work', async () => {
       const { sessionRepository, agentExecutionRepository } = await import('@bike4mind/database');
@@ -1358,6 +1469,11 @@ describe('processExecution tool deps', () => {
             Object.entries(tools).map(([k, t]) => [k, { ...(t as object), guarded: true }])
           ) as typeof tools
       );
+      resolve.mockReturnValueOnce({
+        id: 'synthetic:fixture-profile',
+        allowedTools: ['fixture_tool'],
+        deniedTools: ['fixture_denied'],
+      } as never);
       await runWithSession({ ...baseSession, surface: OPTI_SURFACE });
 
       expect(resolve).toHaveBeenCalledWith(
@@ -1365,7 +1481,7 @@ describe('processExecution tool deps', () => {
         expect.objectContaining({ executionId: 'exec-1', contributedToolNames: ['fixture_tool'] })
       );
       const profile = resolve.mock.results[0].value;
-      expect(profile.id).toBe('synthetic:opti-orchestration');
+      expect(profile.id).toBe('synthetic:fixture-profile');
       expect(profile.allowedTools).toContain('fixture_tool');
 
       expect(guard).toHaveBeenCalledTimes(1);
@@ -1599,14 +1715,14 @@ describe('processExecution tool deps', () => {
     });
 
     it('passes the resolved id to toLedgerModel when the requested id is a deprecated alias', async () => {
-      const resolvedPremium = model('global.anthropic.claude-sonnet-4-6', 'anthropic');
+      const resolvedPremium = model('global.anthropic.claude-sonnet-5-5', 'anthropic');
       await runRestricted({
         requestedModel: 'us.anthropic.claude-3-7-sonnet-20250219-v1:0',
         catalog: [resolvedPremium, cheap],
       });
       const { toLedgerModel } = buildSharedToolsMock.mock.calls[0][0] as { toLedgerModel: (id: string) => string };
 
-      expect(toLedgerModel('cheap-model')).toBe('global.anthropic.claude-sonnet-4-6');
+      expect(toLedgerModel('cheap-model')).toBe('global.anthropic.claude-sonnet-5-5');
     });
 
     it('has current_model_details report the requested model, not the substitute', async () => {

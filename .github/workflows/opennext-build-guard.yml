@@ -25,7 +25,7 @@ name: OpenNext Build Guard
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened]
     paths:
       - 'infra/**'
       - 'b4m-core/infra/**'
@@ -36,9 +36,14 @@ on:
       - pnpm-workspace.yaml
       - pnpm-lock.yaml
       - scripts/check-opennext-build.mjs
+      - scripts/opennext-build-command.mjs
       - scripts/__tests__/check-opennext-build.test.mjs
       # Its tests run in the client unit suite, so only the script itself is listed.
       - apps/client/scripts/check-server-bundle-size.mjs
+      # Rewrites the traces this build packages from; the guard checks no traced file is lost.
+      - apps/client/scripts/pruneServerTrace.mjs
+      # Deletes chunks from the tree this build packages and repoints the traces at the copy kept.
+      - apps/client/scripts/dedupeServerChunks.mjs
       - .github/workflows/opennext-build-guard.yml
 
 env:

@@ -1,8 +1,12 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { renderHook, waitFor, act } from '@testing-library/react';
+import { renderHook, waitFor as rtlWaitFor, act } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { dataLakeKeys } from '@client/app/hooks/data/dataLakeKeys';
+
+// renderHook mounts no DOM for waitFor's MutationObserver to watch, so every retry waits out the
+// full poll interval; 50ms by default, which dominated this file's run time.
+const waitFor: typeof rtlWaitFor = (callback, options) => rtlWaitFor(callback, { interval: 5, ...options });
 
 /**
  * Regression coverage for the batch upload orchestration: the offline fail-fast +
@@ -206,7 +210,7 @@ describe('useBatchUpload onError', () => {
   });
 
   it('translates a 422 into a friendly validation message and never surfaces raw zod text', async () => {
-    // The server returns zod-validation-error text on a 422; it must not reach the UI.
+    // The server returns formatZodError text on a 422; it must not reach the UI.
     const rawZod = 'Validation error: String must contain at least 2 character(s) at "slug"';
     apiPost.mockRejectedValue({ isAxiosError: true, response: { status: 422, data: { error: rawZod } } });
     seedWizardFile();
@@ -224,10 +228,28 @@ describe('useBatchUpload onError', () => {
     expect(progress.status).toBe('error');
     expect(progress.errorKind).toBe('validation');
     expect(progress.errorMessage).toBe(
-      'The data lake name is too short. Use a name with at least 2 letters or numbers.'
+      'The data lake name needs at least 2 Latin letters (a-z) or digits for its URL slug. Letters from other scripts are left out of the slug.'
     );
     expect(progress.errorMessage).not.toContain('zod');
     expect(progress.errorMessage).not.toBe(rawZod);
+  });
+
+  it('gives the Latin-letter message on a 422 for a name written only in another script', async () => {
+    apiPost.mockRejectedValue({ isAxiosError: true, response: { status: 422, data: { error: 'Validation error' } } });
+    seedWizardFile();
+    // Japanese phrase: no a-z or 0-9, so the slug is empty.
+    useDataLakeWizardStore.getState().setConfig({ name: '\u81ea\u8ee2\u8eca\u306e\u5951\u7d04\u66f8' });
+
+    const { result } = mountBatchUpload();
+    act(() => {
+      result.current.mutate();
+    });
+
+    await waitFor(() => expect(toastMock.error).toHaveBeenCalledTimes(1));
+
+    const progress = useDataLakeWizardStore.getState().uploadProgress;
+    expect(progress.errorKind).toBe('validation');
+    expect(progress.errorMessage).toContain('Latin letters (a-z) or digits');
   });
 
   it('translates a 422 for a blank-segment prefix into the specific field message', async () => {

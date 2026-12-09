@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { BackgroundProcessInfo, ChatMoveToBackgroundResult } from '@shared/chat';
+import { hostChat } from '../host/hostChat';
+import { useSessionEvents } from '../host/useSessionEvents';
 
 /** Per process, in the panel. Live output is a view, not a record - main holds the real buffer. */
 const MAX_PANEL_CHARS = 20_000;
@@ -31,42 +33,57 @@ export interface BackgroundProcessesController {
  */
 export function useBackgroundProcesses(sessionId: string | null): BackgroundProcessesController {
   const [processes, setProcesses] = useState<BackgroundProcessView[]>([]);
+  // Bumped by a resync, which may have skipped output: the list and its tails are read again.
+  const [reads, setReads] = useState(0);
+  const addedDuringLoad = useRef(new Set<string>());
 
-  // Read inside the stream subscription, which is mounted once: rebuilding it per session
-  // change would drop whatever arrived during the swap.
-  const activeSessionId = useRef<string | null>(sessionId);
-  activeSessionId.current = sessionId;
+  // Another conversation's rows must never show under this one's id, whether or not its load succeeds.
+  useEffect(() => {
+    setProcesses([]);
+  }, [sessionId]);
 
   useEffect(() => {
-    if (!sessionId) {
-      setProcesses([]);
-      return;
-    }
+    if (!sessionId) return;
 
     let current = true;
-    void window.b4m.chat.listBackgroundProcesses(sessionId).then(async list => {
+    addedDuringLoad.current.clear();
+    const load = async () => {
+      const list = await hostChat.listBackgroundProcesses(sessionId);
       const withOutput = await Promise.all(
         list.map(async info => ({
           ...info,
-          output: (await window.b4m.chat.readBackgroundOutput(sessionId, info.id)) ?? '',
+          // A process pruned between the list and its read keeps its row, with no output.
+          output: await hostChat.readBackgroundOutput(sessionId, info.id).catch(() => ''),
         }))
       );
-      if (current) setProcesses(withOutput);
+      if (!current) return;
+      // Rows a status event added mid-load are newer than the list; anything else absent from it is gone.
+      setProcesses(live => {
+        const loaded = new Set(withOutput.map(entry => entry.id));
+        const added = live.filter(entry => addedDuringLoad.current.has(entry.id) && !loaded.has(entry.id));
+        return [...withOutput, ...added];
+      });
+    };
+    // The host may be unreachable, or too old to list; show nothing rather than a stale list.
+    load().catch(error => {
+      console.warn('Could not read the background processes', error);
+      if (current) setProcesses([]);
     });
 
     return () => {
       current = false;
     };
-  }, [sessionId]);
+  }, [sessionId, reads]);
 
-  useEffect(() => {
-    return window.b4m.chat.onStreamEvent(event => {
+  useSessionEvents(sessionId, {
+    resync: () => setReads(count => count + 1),
+    event: event => {
       if (event.type !== 'background-output' && event.type !== 'background-status') return;
-      if (event.sessionId !== activeSessionId.current) return;
 
       if (event.type === 'background-status') {
         setProcesses(current => {
           const known = current.some(entry => entry.id === event.process.id);
+          if (!known) addedDuringLoad.current.add(event.process.id);
           return known
             ? current.map(entry => (entry.id === event.process.id ? { ...entry, ...event.process } : entry))
             : [...current, { ...event.process, output: '' }];
@@ -81,12 +98,15 @@ export function useBackgroundProcesses(sessionId: string | null): BackgroundProc
           return { ...entry, output: next.length > MAX_PANEL_CHARS ? next.slice(-MAX_PANEL_CHARS) : next };
         })
       );
-    });
-  }, []);
+    },
+  });
 
   const stop = useCallback(
     (processId: string) => {
-      if (sessionId) void window.b4m.chat.stopBackgroundProcess(sessionId, processId);
+      if (!sessionId) return;
+      hostChat
+        .stopBackgroundProcess(sessionId, processId)
+        .catch(error => console.warn('Could not stop the background process', error));
     },
     [sessionId]
   );
@@ -94,7 +114,11 @@ export function useBackgroundProcesses(sessionId: string | null): BackgroundProc
   const moveToBackground = useCallback(
     async (callId: string): Promise<ChatMoveToBackgroundResult> => {
       if (!sessionId) return { ok: false, message: 'That command is no longer running.' };
-      return window.b4m.chat.moveCommandToBackground(sessionId, callId);
+      try {
+        return await hostChat.moveCommandToBackground(sessionId, callId);
+      } catch (error) {
+        return { ok: false, message: error instanceof Error ? error.message : 'That command could not be moved.' };
+      }
     },
     [sessionId]
   );

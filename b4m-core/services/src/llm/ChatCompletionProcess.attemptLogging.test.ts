@@ -7,7 +7,7 @@ import {
   fetchAndConvertFabFiles,
 } from '@bike4mind/utils';
 import { getLlmByModel, getAvailableModels, LlmTimeoutError } from '@bike4mind/llm-adapters';
-import { ChatModels, ModelBackend, type IMessage } from '@bike4mind/common';
+import { ChatModels, LLMEvents, ModelBackend, type IMessage } from '@bike4mind/common';
 import { ChatCompletionProcess } from './ChatCompletionProcess';
 import { userKeyProviders } from '../apiKeyService';
 
@@ -16,6 +16,7 @@ vi.mock('../userService/moderationPolicy', () => ({
   applyModerationHit: vi.fn().mockResolvedValue({ hitsInWindow: 1, status: 'active' }),
   MODERATION_POLICY: {},
   moderationThrottleKey: vi.fn(),
+  moderationEscalationAlert: vi.fn().mockReturnValue(null),
 }));
 vi.mock('@bike4mind/llm-adapters', async importOriginal => {
   const actual = await importOriginal<typeof import('@bike4mind/llm-adapters')>();
@@ -35,14 +36,20 @@ vi.mock('@bike4mind/llm-adapters', async importOriginal => {
     }),
   };
 });
+const settingsFns = vi.hoisted(() => ({
+  getSettingByName: vi.fn().mockResolvedValue(null),
+  getSettingsMap: vi.fn().mockResolvedValue({}),
+  getSettingsValue: vi.fn(),
+  getSettingsByNames: vi.fn().mockResolvedValue({}),
+}));
 vi.mock('@bike4mind/utils', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/utils')>()),
   calculateTotalTokenLength: vi.fn(),
   buildAndSortMessages: vi.fn(),
   fetchAndProcessPreviousMessages: vi.fn(),
-  getSettingByName: vi.fn().mockResolvedValue(null),
-  getSettingsMap: vi.fn().mockResolvedValue({}),
-  getSettingsValue: vi.fn(),
+  getSettingByName: settingsFns.getSettingByName,
+  getSettingsMap: settingsFns.getSettingsMap,
+  getSettingsValue: settingsFns.getSettingsValue,
   usdToCredits: vi.fn(),
   usdToCreditsStochastic: vi.fn(),
   processUrlsFromPrompt: vi.fn(),
@@ -79,11 +86,18 @@ vi.mock('@bike4mind/utils', async importOriginal => ({
   ClientMessageSender: vi.fn().mockImplementation(function () {
     return { send: vi.fn(), close: vi.fn() };
   }),
-  getSettingsByNames: vi.fn().mockResolvedValue({}),
+  getSettingsByNames: settingsFns.getSettingsByNames,
+}));
+vi.mock('@bike4mind/utils/settings', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/utils/settings')>()),
+  getSettingByName: settingsFns.getSettingByName,
+  getSettingsMap: settingsFns.getSettingsMap,
+  getSettingsValue: settingsFns.getSettingsValue,
+  getSettingsByNames: settingsFns.getSettingsByNames,
 }));
 vi.mock('../apiKeyService', () => ({
   getEffectiveApiKey: vi.fn(),
-  getEffectiveLLMApiKeys: vi.fn(),
+  getEffectiveLLMApiKeys: vi.fn().mockResolvedValue({}),
   sharedAdminKeyProviders: vi.fn(),
   userKeyProviders: vi.fn(() => new Set()),
   getOpenWeatherKey: vi.fn().mockResolvedValue(undefined),
@@ -183,13 +197,13 @@ describe('ChatCompletionProcess failed attempt logging', () => {
       fabfiles: {},
       fabfilechunks: {},
       adminSettings: { findOne: vi.fn().mockResolvedValue(null) },
-      questMasterPlans: {},
       connections: {},
       creditTransactions: {},
       agents: {},
       projects: { findById: vi.fn() },
       spendFreezes: { findActiveForSubject: vi.fn().mockResolvedValue(null) },
     };
+    const logEvent = vi.fn();
     const tokenizer = {
       countTokens: vi.fn().mockResolvedValue(100),
       encodeTokens: vi.fn().mockResolvedValue([1, 2, 3]),
@@ -209,7 +223,7 @@ describe('ChatCompletionProcess failed attempt logging', () => {
       autoNameSession: vi.fn(),
       summarizeSession: vi.fn(),
       getMcpClient: vi.fn(),
-      logEvent: vi.fn(),
+      logEvent,
       logger,
       getScopeFilter: vi.fn(),
       user: { id: 'user1', currentCredits: 10000, isAdmin: false },
@@ -251,11 +265,19 @@ describe('ChatCompletionProcess failed attempt logging', () => {
       () => undefined,
       (thrown: unknown) => thrown
     );
-    return { rethrown, questUpdates: db.quests.update.mock.calls.map(([saved]) => saved) };
+    return { rethrown, logEvent, questUpdates: db.quests.update.mock.calls.map(([saved]) => saved) };
   };
 
   const summaryCalls = (fn: ReturnType<typeof vi.fn>) =>
     fn.mock.calls.filter(([message]) => typeof message === 'string' && message.includes(FAILED_SUMMARY));
+
+  it('records the prompt length, never the prompt text, in the heard-prompt analytics event', async () => {
+    const { logEvent } = await runFailingTurn(new Error('boom'));
+
+    const heard = logEvent.mock.calls.find(([event]) => event.type === LLMEvents.QUEUE_HANDLER_START_HEARD_PROMPT);
+    expect(heard?.[0].metadata).toEqual({ sessionId: 'session1', questId: 'quest1', promptLength: 'Hello'.length });
+    expect(JSON.stringify(logEvent.mock.calls)).not.toContain('Hello');
+  });
 
   it('a safety refusal is not logged as an error or raw warn, and its summary goes to debug', async () => {
     const refusal = new Error('Anthropic safety classifier refusal for model-x - falling back to an alternative model');

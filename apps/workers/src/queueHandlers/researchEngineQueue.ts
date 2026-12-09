@@ -1,9 +1,10 @@
 import { z } from 'zod';
-import { meterCompletionBackend, researchTaskService } from '@bike4mind/services';
+import { dataLakeService, meterCompletionBackend, researchTaskService } from '@bike4mind/services';
 import {
   adminSettingsRepository,
   dataLakeAccessGrantRepository,
   dataLakeRepository,
+  lakeFollowRepository,
   organizationRepository,
   researchTaskRepository,
   researchDataRepository,
@@ -134,6 +135,7 @@ const process = async (parameters: { id: string; userId: string }, logger: Logge
             dataLakes: dataLakeRepository,
             dataLakeAccessGrants: dataLakeAccessGrantRepository,
             organizations: organizationRepository,
+            lakeFollows: lakeFollowRepository,
           },
           llm,
           scraper: {
@@ -291,6 +293,7 @@ const downloadRelevantLinks = async (parameters: { id: string; userId: string },
         organizations: organizationRepository,
         fileTags: fileTagRepository,
         dataLakes: dataLakeRepository,
+        dataLakeAccessGrants: dataLakeAccessGrantRepository,
       },
       logger,
       storage: {
@@ -373,6 +376,10 @@ const deepResearchIntoQuestJob = async (
         logger,
         sessionId: job.sessionId,
         questId: job.questId,
+        followedLakeIds: await dataLakeService.resolveFollowedLakeIds(
+          { adminSettings: adminSettingsRepository, lakeFollows: lakeFollowRepository },
+          job.userId
+        ),
       } as never,
       llm: llm as never,
       logger,

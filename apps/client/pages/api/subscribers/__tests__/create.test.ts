@@ -70,6 +70,15 @@ vi.mock('@bike4mind/database', () => ({
     findBySettingNames: async () => mocks.adminSettings,
   },
 }));
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', () => ({
+  cacheRepository: { tryIncrementWithinLimitFixedWindow: cache.tryIncrement },
+}));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
+  adminSettingsRepository: {
+    findAll: async () => mocks.adminSettings,
+    findBySettingNames: async () => mocks.adminSettings,
+  },
+}));
 // otcLimitOf reads the admin settings through a 5-minute per-process cache; drop it between tests.
 vi.mock('@bike4mind/utils', async importOriginal => {
   const actual = await importOriginal<typeof import('@bike4mind/utils')>();
@@ -301,7 +310,6 @@ describe('/api/subscribers/create - Slack alert cap', () => {
 
   it('keeps the signup when reserving an alert slot fails', async () => {
     cache.failKeys.add('subscriber-limit:slack-alerts');
-    vi.spyOn(console, 'error').mockImplementation(() => undefined);
 
     const res = await submit(person);
 

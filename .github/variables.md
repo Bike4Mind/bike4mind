@@ -25,7 +25,6 @@ For each variable, the system tries environment-specific variables first, then f
 
 #### Function Configuration
 - `FUNCTION_VPC`: VPC configuration for Lambda functions (defaults to empty string if not set)
-- `USE_DOCUMENTDB_COMPATIBILITY`: Enable DocumentDB compatibility mode (defaults to 'false' if not set)
 
 #### Domain Configuration
 - `SERVER_DOMAIN`: Common domain (fallback for all environments)
@@ -53,6 +52,10 @@ For each variable, the system tries environment-specific variables first, then f
 - `AUTH_NETWORK_ORIGIN_REQUEST_POLICY_ID`: Optional shared origin request policy for the authentication routes. Set it so stages stop creating one each; see `docs/ja4-forwarding.md`
 
 - `PREVIEW_CHAT_ORIGIN_CERT_ARN`: Optional certificate that preview stages share for the ChatCompletion load balancer instead of requesting one each; see `infra/preview-shared-origin-certificate.md`
+
+- `PREVIEW_CHAT_SHARED_LISTENER_ARN`: Optional HTTPS listener of a load balancer that preview stages share for the ChatCompletion service instead of creating one each; see `infra/preview-shared-chat-origin-alb.md`
+
+- `PREVIEW_SECRETS_AT_REST_KEY_ARN`: Optional KMS key that preview stages share to wrap their secrets-at-rest data key. Unset means preview stages get no key; see `docs/architecture/secrets-at-rest-key.md`
 
 ## Required Secrets
 
@@ -105,7 +108,6 @@ Use common variables for shared settings and environment-specific variables for 
 # Common settings
 SEED_APP_NAME: bike4mind
 FUNCTION_VPC: vpc-12345678
-USE_DOCUMENTDB_COMPATIBILITY: false
 SERVER_DOMAIN: bike4mind.com
 VPC_ID: vpc-12345678
 HOSTED_ZONE: bike4mind.com
@@ -146,7 +148,6 @@ PROD_ECR_CACHE_REPO: 987654321098.dkr.ecr.us-east-2.amazonaws.com/prod-cache
 |---------------|---------------|-------------|
 | `SEED_APP_NAME` | `bike4mind` | Application name for SST |
 | `FUNCTION_VPC` | `vpc-12345678` | VPC for Lambda functions (optional) |
-| `USE_DOCUMENTDB_COMPATIBILITY` | `false` | Enable DocumentDB compatibility mode |
 | `SERVER_DOMAIN` | `bike4mind.com` | Common domain (fallback) |
 | `STAGING_SERVER_DOMAIN` | `staging.bike4mind.com` | Staging-specific domain |
 | `PROD_SERVER_DOMAIN` | `bike4mind.com` | Production-specific domain |
@@ -191,7 +192,6 @@ The workflow passes the following environment variables to `pnpm sst deploy`:
 - `ECR_CACHE_REPO`: The resolved ECR repository for this deployment
 - `FUNCTION_VPC`: VPC configuration for Lambda functions (optional)
 - `CACHE_POLICY_ID`: The resolved cache policy ID for this deployment
-- `USE_DOCUMENTDB_COMPATIBILITY`: DocumentDB compatibility mode setting
 
 ## Variable Resolution Logic
 

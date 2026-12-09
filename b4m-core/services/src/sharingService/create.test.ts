@@ -204,6 +204,14 @@ describe('sharingService - createInvite (project arm authority)', () => {
     expect(findShareAccessById).toHaveBeenCalledWith(user, PROJECT_ID);
   });
 
+  it("stores the loaded document's id, not the caller's spelling of it", async () => {
+    findShareAccessById.mockResolvedValue({ id: PROJECT_ID, name: PROJECT_NAME, userId: 'owner-2' });
+
+    await create(asUser('owner-2'), PROJECT_ID.toUpperCase());
+
+    expect(db.invites.create).toHaveBeenCalledWith(expect.objectContaining({ documentId: PROJECT_ID }));
+  });
+
   it('rejects when the scoped lookup finds nothing', async () => {
     // Deliberately NOT named "indistinguishably from a missing project": with a single mock,
     // "no access" and "does not exist" are the same input, so nothing here distinguishes them.
@@ -294,6 +302,15 @@ describe('sharingService - createInvite (session arm authority)', () => {
     await expect(mintLink(asUser(SHAREE), [Permission.read, Permission.update])).rejects.toSatisfy(
       (e: Error) => e instanceof BadRequestError && e.message.includes('update')
     );
+    expect(db.invites.create).not.toHaveBeenCalled();
+  });
+
+  it('refuses to mint a link for a temporary session', async () => {
+    findShareAccessById.mockResolvedValue({ ...notebook, retentionMode: 'temporary' });
+
+    await expect(mintLink(asUser(OWNER))).rejects.toMatchObject({
+      additionalInfo: { reason: 'temporary_session', action: 'share' },
+    });
     expect(db.invites.create).not.toHaveBeenCalled();
   });
 });

@@ -33,7 +33,9 @@ import { addCreditsWithLedgerRow } from '../creditService/addCredits';
 import { subtractCreditsWithLedgerRow } from '../creditService/subtractCredits';
 import { MODERATION_POLICY } from './moderationPolicy';
 import { entersBlockedState } from './accountState';
+import { withPreviousEmail } from './verifyEmailChange';
 import { endRealtimeConnections } from '../authSessionService/endRealtimeConnections';
+import { Logger } from '@bike4mind/observability';
 
 const MAX_CREDIT_VALUE = 1_000_000_000;
 
@@ -127,6 +129,25 @@ export interface AdminUpdateUserAdapters {
   };
   /** Resolves the acting admin's role permissions on the re-read below. */
   resolveAdminRoles?: ResolveAdminRoles;
+  /**
+   * Re-runs the admin grant cap (apps/client/server/admin/creditGrants/tierCap.ts) for the grant computed
+   * here from the balance this write reads, which can exceed the caller's earlier read; throws to refuse.
+   * Called only for a positive grant, before anything is written.
+   */
+  confirmCreditGrant?: (credits: number) => Promise<void>;
+}
+
+/**
+ * Credits an admin update grants: a positive `creditDelta`, or else an absolute `currentCredits` above the
+ * balance (`new - old`). 0 for a deduction or no credit change; a negative change is never a grant.
+ */
+export function adminCreditGrant(
+  params: Pick<AdminUpdateUserParameters, 'creditDelta' | 'currentCredits'>,
+  previousBalance: number
+): number {
+  if (params.creditDelta !== undefined) return Math.max(0, params.creditDelta);
+  if (params.currentCredits === undefined) return 0;
+  return Math.max(0, params.currentCredits - previousBalance);
 }
 
 /** The balance change an admin update applied; signed, after the non-negative floor. */
@@ -165,7 +186,7 @@ async function sendFriendRequestsToOrgMembers(
       );
     } catch (error) {
       if (error instanceof BadRequestError) {
-        console.log(`Error sending friend request to ${memberId}: ${error.message}`);
+        Logger.info('Error sending friend request', { memberId, error });
         return;
       }
       throw error;
@@ -176,7 +197,7 @@ async function sendFriendRequestsToOrgMembers(
 export async function adminUpdateUser(
   userId: string,
   parameters: AdminUpdateUserParameters,
-  { db, resolveAdminRoles }: AdminUpdateUserAdapters
+  { db, resolveAdminRoles, confirmCreditGrant }: AdminUpdateUserAdapters
 ): Promise<AdminUpdateUserResult> {
   const params = secureParameters(parameters, adminUpdateUserSchema);
   const stored = await db.users.findById(userId);
@@ -243,6 +264,7 @@ export async function adminUpdateUser(
     throw new BadRequestError('Balance is already at or below zero; nothing to deduct');
   }
   const creditDelta = rawDelta < 0 ? Math.max(rawDelta, -previousBalance) : rawDelta;
+  if (confirmCreditGrant && creditDelta > 0) await confirmCreditGrant(creditDelta);
   const note = creditReason?.trim() || undefined;
 
   const requestedOverride =
@@ -266,10 +288,15 @@ export async function adminUpdateUser(
     creditDelta > 0 && (await db.creditTransactions.findUnreversedPurchase(params.id, CreditHolderType.User)) !== null;
   // Reinstating clears the reason, so a later suspension without one cannot resurface a stale category.
   const suspensionParams = params.isBanned === false ? { suspensionReasonCategory: null } : {};
+  const emailHistoryParams =
+    params.email !== undefined && params.email !== user.email
+      ? { previousEmails: withPreviousEmail(user.previousEmails, user.email, params.email) }
+      : {};
   const builtParams = {
     ...baseParams,
     ...storageParams,
     ...suspensionParams,
+    ...emailHistoryParams,
     ...(restoresPurchaseStamp ? { lastCreditsPurchasedAt: new Date() } : {}),
   };
   const builtUser = applyBaseUserUpdates(user, builtParams);
@@ -311,6 +338,8 @@ export async function adminUpdateUser(
     const creditAdapters = {
       db: { creditTransactions: db.creditTransactions },
       creditHolderMethods: db.users,
+      balanceCap: 'enforce' as const,
+      onBalanceCapExceeded: 'refuse' as const,
     };
     const { creditTransactionId } =
       creditDelta > 0

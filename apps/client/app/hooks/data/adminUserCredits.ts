@@ -4,11 +4,13 @@ import {
   ADMIN_LEDGER_PAGE_SIZE,
   type AdminCreditSummary,
   type AdminLedgerFilter,
+  type AdminRecentCreditGrants,
   type AdminLedgerPage,
   type AdminRevokeAllApiKeysResponse,
   type AdminRotateApiKeyResponse,
   type AdminUsageReceipt,
   type AdminUsageReceiptQuery,
+  type ModerationExceptionCategory,
 } from '@bike4mind/common';
 
 const userPath = (userId: string) => `/api/admin/users/${encodeURIComponent(userId)}`;
@@ -35,6 +37,17 @@ export const useAdminCreditLedger = (userId: string, filter: AdminLedgerFilter, 
     initialPageParam: undefined as string | undefined,
     staleTime: 1000 * 30,
     enabled,
+  });
+
+/** The user's admin grants in the grant cap window and the caller's immediate limit for them, for the grant dialogs. */
+export const useAdminRecentCreditGrants = (userId: string) =>
+  useQuery({
+    queryKey: ['admin', 'users', userId, 'recent-credit-grants'],
+    queryFn: async (): Promise<AdminRecentCreditGrants> => {
+      const response = await api.get<AdminRecentCreditGrants>(`${userPath(userId)}/recent-credit-grants`);
+      return response.data;
+    },
+    staleTime: 1000 * 30,
   });
 
 export const useAdminCreditSummary = (userId: string) =>
@@ -89,6 +102,21 @@ export const useAdminRevokeApiKey = (userId: string) => {
   return useMutation({
     mutationFn: async ({ keyId, reason }: KeyWrite) => {
       await api.post(`${keyPath(keyId)}/revoke`, { reason });
+    },
+    onSettled: invalidate,
+  });
+};
+
+/** Sets the categories of the key's prompt moderation exception, or clears it with `categories: []`. */
+export const useAdminSetApiKeyModerationException = (userId: string) => {
+  const invalidate = useInvalidateUserKeys(userId);
+  return useMutation({
+    mutationFn: async ({
+      keyId,
+      reason,
+      categories,
+    }: KeyWrite & { categories: readonly ModerationExceptionCategory[] }) => {
+      await api.put(`${keyPath(keyId)}/moderation-exception`, { reason, categories });
     },
     onSettled: invalidate,
   });

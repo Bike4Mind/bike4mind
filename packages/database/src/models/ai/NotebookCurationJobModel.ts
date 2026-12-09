@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import type { CurationResult } from '@bike4mind/common';
 import mongoose, { Model, Schema, model } from 'mongoose';
 

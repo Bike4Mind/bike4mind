@@ -1,4 +1,4 @@
-import { userApiKeyService } from '@bike4mind/services';
+import * as userApiKeyService from '@bike4mind/services/userApiKeyService';
 import { userApiKeyRepository } from '@bike4mind/database/auth';
 import { organizationRepository, realtimeConnectionRepository } from '@bike4mind/database';
 import { baseApi } from '@server/middlewares/baseApi';
@@ -62,6 +62,7 @@ const handler = baseApi({
         // are absent holds NO scope and must deny, never fall through to the
         // browser-caller (undefined) branch. See rotateUserApiKey's escalation guard.
         callerScopes: req.apiKeyInfo ? (req.apiKeyInfo.scopes ?? []) : undefined,
+        callerExpiresAt: req.apiKeyInfo?.expiresAt,
       }
     );
 

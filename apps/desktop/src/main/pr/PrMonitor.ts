@@ -4,6 +4,7 @@ import {
   isExplicitBinding,
   isBindingCommand,
   isFinishedState,
+  isReviewerBinding,
   isPrNumber,
   parsePullRequestTarget,
   parsePullRequestUrl,
@@ -13,6 +14,7 @@ import {
   samePullRequest,
   type PrActionResult,
   type PrAutoFixStatus,
+  type PrAutoReviewStatus,
   type PrBarSnapshot,
   type PrBarState,
   type PrBindOutcome,
@@ -21,19 +23,30 @@ import {
   type PrGhStatus,
   type PrOption,
   type PrRef,
+  type PrRole,
   type PrSnapshot,
   type PrSummary,
   type PrSummaryEvent,
 } from '@shared/pullRequest';
+import { needsRepository, resolveReviewTarget, reviewCommandsIn, type ReviewCommand } from '@shared/reviewStatus';
 import { GhError } from './gh';
 import type { PrBindingStore } from './PrBindingStore';
+import type { ReviewTracker } from './ReviewTracker';
 import type { PrGithub } from './github';
 import { shouldAutoArchive } from './autoArchive';
 import { DEFAULT_AUTO_FIX_ATTEMPTS, parseAutoFixAttempts } from '@shared/autoFixSetting';
+import {
+  PR_AUTOMATION_OPTIONS,
+  PR_REVIEW_AUTOMATION_KEYS,
+  PR_REVIEW_DEFAULT_OPTION,
+  type PrAutomationDefaults,
+} from '@shared/prAutomationDefaults';
 import { SHELL_TOOLS, autoFixBudget, planAutoFix } from './autoFix';
+import { AUTO_REVIEW_SETTLE_MS, autoReviewBudget, planAutoReview } from './autoReview';
 import { desktopMergeReadiness } from './autoMerge';
 import { MAX_BATCH, mergeMethodFor } from './github';
 import { POLL_MS, alignToTick, pollDelay } from './pollSchedule';
+import { prIconStatus, type PrIconStatus } from '@shared/prAttention';
 
 /** Branches a PR lookup is never made for: a PR "for main" is someone else's fork, not this session's work. */
 const UNOWNED_BRANCHES = new Set(['main', 'master', 'develop', 'HEAD']);
@@ -46,6 +59,9 @@ const MAX_CONCURRENT_GH = 2;
 
 /** After the agent pushes to a bound PR, checks restart; read again once GitHub has noticed. */
 const AFTER_PUSH_MS = 15_000;
+
+/** GitHub can take a moment to list a review it just accepted. */
+const AFTER_POST_MS = 2_000;
 
 /** A missing or signed-out gh is re-tried on opening a conversation at most this often. */
 const GH_RETRY_MS = 60_000;
@@ -96,7 +112,7 @@ export interface PrChatHooks {
   archive(sessionId: string): Promise<void>;
   /** Whether a turn is running in the conversation. */
   isBusy(sessionId: string): boolean;
-  /** Start an auto-fix turn through the conversation's queue; resolves once it is accepted or refused. */
+  /** Start an auto-fix or auto review turn through the conversation's queue; resolves once it is accepted or refused. */
   startAutoFix(sessionId: string, prompt: string, origin: ChatAutomaticOrigin): Promise<AutomaticTurnResult>;
 }
 
@@ -120,6 +136,10 @@ export interface PrMonitorDeps {
   batchWindowMs?: number;
   /** The Settings attempt budget, read at start and on each tick of the box; the default without it. */
   autoFixAttempts?: () => Promise<number>;
+  /** The Settings defaults a newly bound PR's automations start from; all off without it. */
+  automationDefaults?: () => Promise<PrAutomationDefaults>;
+  /** Review sub-sessions' GitHub outcome, fed the same tool and turn events; see ReviewTracker. */
+  reviews?: ReviewTracker;
 }
 
 /** Reads that land within this long of each other go to GitHub as one query; see readTogether. */
@@ -129,6 +149,7 @@ interface QueuedRead {
   ref: PrRef;
   threads: boolean;
   queue: boolean;
+  reviews: boolean;
   resolve(snapshot: PrSnapshot): void;
   reject(err: unknown): void;
 }
@@ -157,6 +178,11 @@ interface Live {
   autoFix?: { status: PrAutoFixStatus; note?: string; conflicts?: boolean };
   /** The auto-fix decision under way; the next one waits for it so two cannot spend one failure twice. */
   autoFixing?: Promise<void>;
+  autoReview?: { status: PrAutoReviewStatus; note?: string };
+  /** The auto review decision under way; serialised like autoFixing. */
+  autoReviewing?: Promise<void>;
+  /** The head this launch last read and when it first saw it, for auto review's settle window. */
+  headSeen?: { sha: string; at: number };
 }
 
 /**
@@ -257,6 +283,11 @@ export class PrMonitor {
     return this.state(sessionId, binding);
   }
 
+  /** The stored binding as it stands, without reading GitHub or scheduling a poll. */
+  async bindingOf(sessionId: string): Promise<PrBinding | null> {
+    return (await this.deps.store.get(sessionId)) ?? null;
+  }
+
   /** A window closed. */
   unwatch(viewer: number): void {
     const previous = this.onScreen.get(viewer);
@@ -277,6 +308,7 @@ export class PrMonitor {
    * one can bind; see pullRequestFromShell.
    */
   observeToolEnd(sessionId: string, call: ChatToolCall): void {
+    this.deps.reviews?.observeToolEnd(sessionId, call);
     if (!SHELL_TOOLS.has(call.name) || call.status !== 'done') return;
     const command = typeof call.input.command === 'string' ? call.input.command : '';
     const ref = pullRequestFromShell(command, call.preview ?? '');
@@ -284,10 +316,32 @@ export class PrMonitor {
       void this.bind(sessionId, ref, 'shell').catch(err => this.deps.logger.warn(`PR: bind failed: ${err}`));
       return;
     }
+    const post = EXITED_CLEANLY.test(call.preview ?? '')
+      ? reviewCommandsIn(command)
+          .filter(found => found.kind === 'post')
+          .pop()
+      : undefined;
+    if (post) {
+      void this.bindReview(sessionId, post).catch(err => this.deps.logger.warn(`PR: review bind failed: ${err}`));
+    }
     if (PUSH_COMMAND.test(command) && this.live.has(sessionId)) this.nudge(sessionId, AFTER_PUSH_MS);
     if (isBindingCommand(command) && EXITED_CLEANLY.test(call.preview ?? '')) {
       void this.lookUpAfterShell(sessionId).catch(err => this.deps.logger.warn(`PR: branch lookup failed: ${err}`));
     }
+  }
+
+  /** A tool call started, or parked at the approval gate. Only review tracking cares. */
+  observeToolStart(sessionId: string, call: ChatToolCall): void {
+    this.deps.reviews?.observeToolStart(sessionId, call);
+  }
+
+  get reviews(): ReviewTracker | undefined {
+    return this.deps.reviews;
+  }
+
+  /** When the pause GitHub's rate limit set ends (ms since epoch); 0 when none. */
+  readsPausedUntil(): number {
+    return this.pausedUntil;
   }
 
   /** The user pasted a URL. Always replaces what was there, unless auto-merge is armed on it. */
@@ -304,22 +358,28 @@ export class PrMonitor {
    * The agent, at the user's word: bindManual's guards, plus `owner/repo#N` and a bare `#N`
    * resolved in the repo of the PR bound now.
    */
-  async bindForAgent(sessionId: string, target: string): Promise<PrBindOutcome> {
-    return this.bindExplicit(sessionId, 'agent', current => {
-      const ref = parsePullRequestTarget(target, current);
-      if (ref) return ref;
-      const digits = /^#?(\d+)$/.exec(target.trim())?.[1];
-      if (!current && digits && isPrNumber(Number(digits))) {
-        return 'No pull request is bound yet, so a bare number names no repository. Give the full URL or owner/repo#N.';
-      }
-      return 'That is not a GitHub pull request URL, owner/repo#N, or #N.';
-    });
+  async bindForAgent(sessionId: string, target: string, role?: PrRole): Promise<PrBindOutcome> {
+    return this.bindExplicit(
+      sessionId,
+      'agent',
+      current => {
+        const ref = parsePullRequestTarget(target, current);
+        if (ref) return ref;
+        const digits = /^#?(\d+)$/.exec(target.trim())?.[1];
+        if (!current && digits && isPrNumber(Number(digits))) {
+          return 'No pull request is bound yet, so a bare number names no repository. Give the full URL or owner/repo#N.';
+        }
+        return 'That is not a GitHub pull request URL, owner/repo#N, or #N.';
+      },
+      role
+    );
   }
 
   private async bindExplicit(
     sessionId: string,
     source: 'manual' | 'agent',
-    resolve: (current: PrBinding | null) => PrRef | string
+    resolve: (current: PrBinding | null) => PrRef | string,
+    role?: PrRole
   ): Promise<PrBindOutcome> {
     if (!(await this.deps.chat.isCode(sessionId))) {
       return { ok: false, error: 'Pull requests can only be added to a Code conversation.' };
@@ -327,10 +387,15 @@ export class PrMonitor {
     const current = await this.deps.store.get(sessionId);
     const ref = resolve(current);
     if (typeof ref === 'string') return { ok: false, error: ref };
-    if (current?.autoMerge && !samePullRequest(current, ref)) {
-      return { ok: false, error: `Turn off auto-merge on #${current.number} before binding another PR.` };
+    if (current?.autoMerge) {
+      if (!samePullRequest(current, ref)) {
+        return { ok: false, error: `Turn off auto-merge on #${current.number} before binding another PR.` };
+      }
+      if (role && current.role !== role) {
+        return { ok: false, error: `Turn off auto-merge on #${current.number} before changing its role.` };
+      }
     }
-    await this.bind(sessionId, ref, source);
+    await this.bind(sessionId, ref, source, role);
     return { ok: true, pr: ref };
   }
 
@@ -340,10 +405,14 @@ export class PrMonitor {
    * armed - it must not silently abandon an auto-merge the user switched on - nor one the user
    * or agent chose, until that one is merged or closed.
    */
-  protected async bind(sessionId: string, ref: PrRef, source: PrBindingSource): Promise<void> {
+  protected async bind(sessionId: string, ref: PrRef, source: PrBindingSource, role?: PrRole): Promise<void> {
     const current = await this.deps.store.get(sessionId);
     const explicit = isExplicitBinding(source);
-    if (current && samePullRequest(current, ref)) {
+    const same = current && samePullRequest(current, ref);
+    if (source !== 'review' && (role ?? (same ? current.role : undefined)) !== 'reviewer') {
+      this.deps.reviews?.observeBinding(sessionId, ref);
+    }
+    if (current && same && (!role || current.role === role)) {
       if (!explicit) return;
       const undismiss = current.dismissed === true;
       if (undismiss || !isExplicitBinding(current.source)) {
@@ -365,17 +434,80 @@ export class PrMonitor {
     if (contested && this.pinned(sessionId, current) && !this.live.get(sessionId)?.snapshot) {
       await this.read(sessionId);
     }
-    if (current && !explicit && !current.dismissed && (this.armed(current) || this.pinned(sessionId, current))) {
+    // A finished PR has nothing left to automate, so its options no longer hold the binding.
+    const holding =
+      current && (this.armed(current) ? !this.finished(sessionId, current) : this.pinned(sessionId, current));
+    if (current && !explicit && !current.dismissed && holding) {
       this.deps.logger.debug(`PR: kept #${current.number} on ${sessionId}; it has automation armed or was chosen`);
       return;
     }
-    const binding: PrBinding = { ...ref, source, boundAt: new Date(this.now()).toISOString() };
+    const binding: PrBinding = { ...ref, source, boundAt: new Date(this.now()).toISOString(), ...(role && { role }) };
     await this.deps.store.set(sessionId, binding);
     this.disarm(sessionId);
     this.live.delete(sessionId);
     this.deps.logger.debug(`PR: bound ${sessionId} to ${ref.url} (${source})`);
     await this.publish(sessionId);
     void this.read(sessionId);
+    void this.applyAutomationDefaults(sessionId, binding).catch(err =>
+      this.deps.logger.warn(`PR: could not apply automation defaults: ${err}`)
+    );
+  }
+
+  /**
+   * Switch on what Settings says a new PR starts with, through setOption as if each box were
+   * ticked. Waits for the first read so a PR already merged or closed gets nothing, and skips a
+   * binding replaced meanwhile. A refused auto-merge shows its reason under the unchecked box.
+   * The first read also settles the role, which picks the set: the author defaults for the user's
+   * own PR, the review defaults for someone else's.
+   */
+  protected async applyAutomationDefaults(sessionId: string, bound: PrBinding): Promise<void> {
+    const read = this.deps.automationDefaults;
+    if (!read) return;
+    const defaults = await read();
+    const authorWanted = PR_AUTOMATION_OPTIONS.filter(option => defaults[option]);
+    const reviewWanted = PR_REVIEW_AUTOMATION_KEYS.filter(key => defaults[key]).map(
+      key => PR_REVIEW_DEFAULT_OPTION[key]
+    );
+    if (authorWanted.length === 0 && reviewWanted.length === 0) return;
+    await this.read(sessionId);
+    const reviewer = isReviewerBinding(await this.deps.store.get(sessionId));
+    for (const option of reviewer ? reviewWanted : authorWanted) {
+      const current = await this.deps.store.get(sessionId);
+      if (!current || current.dismissed || current.boundAt !== bound.boundAt || !samePullRequest(current, bound)) {
+        return;
+      }
+      if (isReviewerBinding(current) !== reviewer || this.finished(sessionId, current)) return;
+      if (current[option] === true) continue;
+      const result = await this.setOption(sessionId, option, true);
+      if (!result.ok && option === 'autoMerge') {
+        this.entry(sessionId).mergeError = `Auto-merge was not turned on: ${result.error}`;
+        await this.publish(sessionId);
+      }
+    }
+  }
+
+  /**
+   * The session posted a review (`gh pr review`, or a POST to the reviews API). Binds that PR only
+   * when the session has no unfinished PR of its own, so reviewing from an author's session never
+   * takes its bar away. Whose PR it is gets settled by the first read; see roleFor.
+   */
+  protected async bindReview(sessionId: string, command: ReviewCommand): Promise<void> {
+    if (!(await this.deps.chat.isCode(sessionId))) return;
+    let repo: { owner: string; repo: string } | null = null;
+    if (needsRepository(command)) {
+      const project = await this.deps.chat.project(sessionId).catch(() => null);
+      repo = project ? await this.deps.github.repositoryAt(project.workingDirectory).catch(() => null) : null;
+    }
+    const ref = resolveReviewTarget(command, repo);
+    if (!ref) return;
+    const current = await this.deps.store.get(sessionId);
+    if (current && samePullRequest(current, ref)) {
+      // The verdict just posted changes what the bar shows.
+      if (this.live.has(sessionId)) this.nudge(sessionId, AFTER_POST_MS);
+      return;
+    }
+    if (current && !current.dismissed && !this.finished(sessionId, current)) return;
+    await this.bind(sessionId, ref, 'review');
   }
 
   /** A PR the user or agent chose, and not known to be finished; a follow-up PR may replace a merged one. */
@@ -386,7 +518,12 @@ export class PrMonitor {
   }
 
   protected armed(binding: PrBinding): boolean {
-    return binding.autoFix === true || binding.autoMerge === true || binding.autoArchive === true;
+    return (
+      binding.autoFix === true ||
+      binding.autoMerge === true ||
+      binding.autoArchive === true ||
+      binding.autoReview === true
+    );
   }
 
   /** Close the bar for this conversation. Refused while auto-merge is armed, so it is never armed out of sight. */
@@ -394,7 +531,13 @@ export class PrMonitor {
     const current = await this.deps.store.get(sessionId);
     if (!current) return { ok: true };
     if (current.autoMerge) return { ok: false, error: 'Turn off auto-merge before closing this bar.' };
-    await this.deps.store.set(sessionId, { ...current, dismissed: true, autoFix: false, autoArchive: false });
+    await this.deps.store.set(sessionId, {
+      ...current,
+      dismissed: true,
+      autoFix: false,
+      autoArchive: false,
+      autoReview: false,
+    });
     this.disarm(sessionId);
     await this.publish(sessionId);
     return { ok: true };
@@ -407,11 +550,28 @@ export class PrMonitor {
     if (enabled && isFinishedState(known)) {
       return { ok: false, error: `#${binding.number} is ${known.toLowerCase()}; there is nothing left to automate.` };
     }
+    const reviewer = isReviewerBinding(binding);
+    if (enabled && option === 'autoReview' && !reviewer) {
+      return { ok: false, error: 'Auto review is only for a pull request someone else wrote.' };
+    }
+    // Auto-fix pushes to the PR's branch, which is the author's to change, not the reviewer's.
+    if (enabled && option === 'autoFix' && reviewer) {
+      return { ok: false, error: 'Auto-fix is only for your own pull request.' };
+    }
     let result: PrActionResult = { ok: true };
     if (option === 'autoArchive') {
       await this.deps.store.set(sessionId, { ...binding, autoArchive: enabled });
     } else if (option === 'autoMerge') {
       result = await this.changeAutoMerge(sessionId, enabled);
+    } else if (option === 'autoReview') {
+      const limit = enabled ? await this.readAutoFixLimit() : 0;
+      await this.deps.store.update(sessionId, current => ({
+        ...current,
+        autoReview: enabled,
+        ...(enabled ? { autoReviewAttempts: 0, autoReviewMax: limit } : {}),
+      }));
+      this.entry(sessionId).autoReview = { status: enabled ? 'watching' : 'off' };
+      if (enabled) void this.read(sessionId);
     } else {
       // Checking the box is fresh consent, so the attempt budget refills to the current setting.
       // What was already handled stays handled: the same failure or comment is never sent twice.
@@ -658,8 +818,18 @@ export class PrMonitor {
    * read already in hand; and since the turn may have pushed, the next read comes soon.
    */
   turnSettled(sessionId: string): void {
+    this.deps.reviews?.turnSettled(sessionId);
     const live = this.live.get(sessionId);
     if (!live) return;
+    if (live.autoReview?.status === 'started') {
+      // The review it posted shows on the next read.
+      live.autoReview = { status: 'watching' };
+      this.nudge(sessionId, AFTER_POST_MS);
+      void this.publish(sessionId);
+    } else if (live.autoReview?.status === 'waiting' && live.snapshot) {
+      const snapshot = live.snapshot;
+      void this.evaluateAutoReview(sessionId, snapshot).then(() => this.publish(sessionId));
+    }
     if (live.autoFix?.status === 'waiting' && live.snapshot) {
       const snapshot = live.snapshot;
       void this.evaluateAutoFix(sessionId, snapshot).then(() => this.publish(sessionId));
@@ -674,6 +844,7 @@ export class PrMonitor {
 
   /** The conversation was deleted. */
   async forget(sessionId: string): Promise<void> {
+    await this.deps.reviews?.forget(sessionId);
     this.disarm(sessionId);
     this.live.delete(sessionId);
     this.branchLookups.delete(sessionId);
@@ -683,6 +854,7 @@ export class PrMonitor {
 
   dispose(): void {
     this.disposed = true;
+    this.deps.reviews?.dispose();
     for (const sessionId of this.live.keys()) this.disarm(sessionId);
     if (this.batchTimer) clearTimeout(this.batchTimer);
     this.batchTimer = undefined;
@@ -815,9 +987,9 @@ export class PrMonitor {
    * window: with ten bound PRs whose timers share the grid, that is one gh process and one
    * GraphQL call per tick instead of ten.
    */
-  protected readTogether(ref: PrRef, threads: boolean, queue = false): Promise<PrSnapshot> {
+  protected readTogether(ref: PrRef, threads: boolean, queue = false, reviews = false): Promise<PrSnapshot> {
     return new Promise<PrSnapshot>((resolve, reject) => {
-      this.queuedReads.push({ ref, threads, queue, resolve, reject });
+      this.queuedReads.push({ ref, threads, queue, reviews, resolve, reject });
       this.batchTimer ??= setTimeout(() => this.sendQueuedReads(), this.deps.batchWindowMs ?? BATCH_WINDOW_MS);
     });
   }
@@ -828,7 +1000,7 @@ export class PrMonitor {
     for (let start = 0; start < queued.length; start += MAX_BATCH) {
       const chunk = queued.slice(start, start + MAX_BATCH);
       this.withGh(() =>
-        this.deps.github.snapshots(chunk.map(({ ref, threads, queue }) => ({ ref, threads, queue })))
+        this.deps.github.snapshots(chunk.map(({ ref, threads, queue, reviews }) => ({ ref, threads, queue, reviews })))
       ).then(
         results =>
           chunk.forEach((read, index) => {
@@ -865,10 +1037,17 @@ export class PrMonitor {
     }
     try {
       const ref: PrRef = { owner: binding.owner, repo: binding.repo, number: binding.number, url: binding.url };
-      const snapshot = await this.readTogether(ref, this.wantsThreads(binding), binding.mergeQueuedAt !== undefined);
+      const snapshot = await this.readTogether(
+        ref,
+        this.wantsThreads(binding),
+        binding.mergeQueuedAt !== undefined,
+        wantsReviews(binding)
+      );
       this.gh = 'ok';
-      // Re-bound to another PR while gh ran: this answer is about a PR the conversation left.
-      if (!samePullRequest(await this.deps.store.get(sessionId), binding)) return;
+      const current = await this.deps.store.get(sessionId);
+      if (this.live.get(sessionId) !== live || !samePullRequest(current, binding) || current?.role !== binding.role) {
+        return;
+      }
       live.snapshot = snapshot;
       live.failures = 0;
       delete live.error;
@@ -891,18 +1070,36 @@ export class PrMonitor {
   }
 
   protected async afterRead(sessionId: string, binding: PrBinding, snapshot: PrSnapshot): Promise<void> {
+    const live = this.entry(sessionId);
+    if (live.headSeen?.sha !== snapshot.headSha) live.headSeen = { sha: snapshot.headSha, at: this.now() };
     // Re-read, not the copy the read started with: the user may have changed an option while gh ran.
-    const current = (await this.deps.store.get(sessionId)) ?? binding;
+    let current = (await this.deps.store.get(sessionId)) ?? binding;
+    if (!current.role) {
+      const role = roleFor(current, snapshot);
+      await this.deps.store.update(sessionId, stored => ({ ...stored, role }));
+      current = { ...current, role };
+      // This read did not ask for the viewer's reviews, which the review bar draws.
+      if (role === 'reviewer' && snapshot.viewerReview === undefined) this.nudge(sessionId, 0);
+    }
     const archiving = shouldAutoArchive(current, snapshot.state);
     const finished = isFinishedState(snapshot.state);
     const draftChanged = (current.lastDraft === true) !== snapshot.isDraft;
-    if (current.lastState !== snapshot.state || draftChanged || archiving || finished || current.finalSnapshot) {
-      const { finalSnapshot: _previous, ...rest } = current;
+    const icon = storedIcon(snapshot);
+    if (
+      current.lastState !== snapshot.state ||
+      draftChanged ||
+      !sameStoredIcon(current, icon) ||
+      archiving ||
+      finished ||
+      current.finalSnapshot
+    ) {
+      const { finalSnapshot: _previous, lastAttention: _a, lastBehind: _b, lastAutoMerge: _m, ...rest } = current;
       // Recorded before archiving, so a crash in between errs toward not archiving twice.
       await this.deps.store.set(sessionId, {
         ...rest,
         lastState: snapshot.state,
         lastDraft: snapshot.isDraft,
+        ...icon,
         ...(archiving ? { archivedOnClose: true } : {}),
         // Without checks: a finished bar draws none, and every launch reads this file whole.
         ...(finished ? { finalSnapshot: { ...forTheBar(snapshot), checks: [] } } : {}),
@@ -914,6 +1111,81 @@ export class PrMonitor {
     }
     await this.reconcileAutoMerge(sessionId, snapshot);
     await this.evaluateAutoFix(sessionId, snapshot);
+    await this.evaluateAutoReview(sessionId, snapshot);
+  }
+
+  /** Start an auto review turn if this read calls for one; see planAutoReview. One decision at a time, like auto-fix. */
+  protected evaluateAutoReview(sessionId: string, snapshot: PrSnapshot): Promise<void> {
+    const live = this.entry(sessionId);
+    const next = (live.autoReviewing ?? Promise.resolve()).then(() => this.decideAutoReview(sessionId, snapshot));
+    const settled = next.catch(err => this.deps.logger.warn(`PR: auto review failed: ${err}`));
+    live.autoReviewing = settled;
+    void settled.then(() => {
+      if (live.autoReviewing === settled) delete live.autoReviewing;
+    });
+    return settled;
+  }
+
+  /** Records the attempt and its trigger before the turn starts, and gives both back if it is refused. */
+  private async decideAutoReview(sessionId: string, snapshot: PrSnapshot): Promise<void> {
+    const binding = await this.deps.store.get(sessionId);
+    const live = this.entry(sessionId);
+    if (!binding?.autoReview || !isReviewerBinding(binding)) {
+      delete live.autoReview;
+      return;
+    }
+    const budget = autoReviewBudget(binding);
+    const headSeenAt = live.headSeen?.sha === snapshot.headSha ? live.headSeen.at : undefined;
+    const plan = planAutoReview(binding, snapshot, {
+      busy: this.deps.chat.isBusy(sessionId),
+      now: this.now(),
+      headSeenAt,
+    });
+    if (plan.kind === 'none') {
+      if (live.autoReview?.status === 'started') return;
+      if (live.autoReview?.status === 'exhausted' && (binding.autoReviewAttempts ?? 0) >= budget) return;
+      live.autoReview = { status: 'watching' };
+      return;
+    }
+    if (plan.kind === 'exhausted') {
+      live.autoReview = {
+        status: 'exhausted',
+        note: `Auto review stopped after ${budget} reviews. Re-check the box to allow ${this.autoFixLimit} more.`,
+      };
+      return;
+    }
+    if (plan.kind === 'wait') {
+      live.autoReview = { status: 'waiting', note: plan.note };
+      const settleLeft = AUTO_REVIEW_SETTLE_MS - (this.now() - (headSeenAt ?? this.now()));
+      if (settleLeft > 0) this.nudge(sessionId, settleLeft);
+      return;
+    }
+
+    const attempts = (binding.autoReviewAttempts ?? 0) + 1;
+    await this.deps.store.update(sessionId, current => ({
+      ...current,
+      autoReviewAttempts: attempts,
+      autoReviewHandled: [...(current.autoReviewHandled ?? []), plan.fingerprint],
+    }));
+    live.autoReview = { status: 'started', note: `Reviewing: ${plan.summary} (attempt ${attempts} of ${budget}).` };
+    const started = await this.deps.chat.startAutoFix(sessionId, plan.prompt, {
+      kind: 'auto-review',
+      prUrl: snapshot.url,
+      prNumber: snapshot.number,
+      summary: plan.summary,
+    });
+    if (started.ok) {
+      this.deps.logger.debug(`PR: auto review attempt ${attempts} on #${snapshot.number} for ${sessionId}`);
+      return;
+    }
+    await this.deps.store.update(sessionId, current => ({
+      ...current,
+      autoReviewAttempts: Math.max(0, (current.autoReviewAttempts ?? 0) - 1),
+      autoReviewHandled: (current.autoReviewHandled ?? []).filter(key => key !== plan.fingerprint),
+    }));
+    live.autoReview = started.busy
+      ? { status: 'waiting', note: 'Waiting for the current turn to finish.' }
+      : { status: 'waiting', note: `Could not start auto review: ${started.error} Retrying on the next check.` };
   }
 
   /**
@@ -1038,6 +1310,12 @@ export class PrMonitor {
           ? { conflicts: true }
           : {}),
       },
+      autoReview: {
+        status: binding?.autoReview ? (live?.autoReview?.status ?? 'watching') : 'off',
+        attempts: binding?.autoReviewAttempts ?? 0,
+        max: binding?.autoReview ? autoReviewBudget(binding) : this.autoFixLimit,
+        ...(binding?.autoReview && live?.autoReview?.note ? { note: live.autoReview.note } : {}),
+      },
     };
   }
 
@@ -1059,10 +1337,23 @@ export class PrMonitor {
     // stored flag would keep a row the app has not re-read queued long after it left.
     const queued = !!this.live.get(sessionId)?.queued;
     const repo = `${binding.owner}/${binding.repo}`;
-    if (snapshot)
-      return { number: binding.number, state: prDisplayState(snapshot.state, snapshot.isDraft, queued), repo };
+    const appAutoMerge = binding.autoMerge === true;
+    const reviewing = isReviewerBinding(binding) ? { reviewing: true } : {};
+    if (snapshot) {
+      return { number: binding.number, ...prIconStatus(snapshot, { queued, appAutoMerge }), repo, ...reviewing };
+    }
     if (!binding.lastState) return null;
-    return { number: binding.number, state: prDisplayState(binding.lastState, binding.lastDraft), repo };
+    const state = prDisplayState(binding.lastState, binding.lastDraft);
+    // A finished PR will not change again, so its stored state is not merely last known.
+    if (isFinishedState(binding.lastState)) return { number: binding.number, state, repo, ...reviewing };
+    return {
+      number: binding.number,
+      state,
+      ...storedExtras(binding, state === 'open'),
+      stale: true,
+      repo,
+      ...reviewing,
+    };
   }
 
   private async sidebarSummaries(): Promise<Map<string, PrSummary>> {
@@ -1096,6 +1387,52 @@ export class PrMonitor {
     this.deps.emit(await this.state(sessionId, binding));
     await this.pushSummary(sessionId, binding);
   }
+}
+
+/** The viewer's reviews ride along for a PR the conversation reviews, or may review: see roleFor. */
+function wantsReviews(binding: PrBinding): boolean {
+  return binding.role === 'reviewer' || (binding.role === undefined && binding.source === 'review');
+}
+
+/**
+ * Whose PR this is, from its first read. A reviewer's only when someone else wrote it and the
+ * session did not take it up as its own work: a PR found from its own push or `gh pr create`, or
+ * one with auto-fix on, stays the author's bar.
+ */
+export function roleFor(binding: PrBinding, snapshot: PrSnapshot): PrRole {
+  const { author, viewer } = snapshot;
+  if (!author || !viewer || author.toLowerCase() === viewer.toLowerCase()) return 'author';
+  if (binding.source === 'shell' || binding.source === 'branch' || binding.autoFix) return 'author';
+  return 'reviewer';
+}
+
+type StoredIcon = Pick<PrBinding, 'lastAttention' | 'lastBehind' | 'lastAutoMerge'>;
+
+/** The icon extras a read found, as the binding file keeps them: absent rather than false. */
+function storedIcon(snapshot: PrSnapshot): StoredIcon {
+  const icon = prIconStatus(snapshot, { queued: false, appAutoMerge: false });
+  return {
+    ...(icon.attention ? { lastAttention: icon.attention } : {}),
+    ...(icon.behind ? { lastBehind: true } : {}),
+    ...(icon.autoMerge ? { lastAutoMerge: true } : {}),
+  };
+}
+
+function storedExtras(binding: PrBinding, open: boolean): Omit<PrIconStatus, 'state' | 'stale'> {
+  if (!open) return {};
+  return {
+    ...(binding.lastAttention ? { attention: binding.lastAttention } : {}),
+    ...(binding.lastBehind ? { behind: true } : {}),
+    ...(binding.lastAutoMerge || binding.autoMerge ? { autoMerge: true } : {}),
+  };
+}
+
+function sameStoredIcon(binding: PrBinding, icon: StoredIcon): boolean {
+  return (
+    binding.lastAttention === icon.lastAttention &&
+    binding.lastBehind === icon.lastBehind &&
+    binding.lastAutoMerge === icon.lastAutoMerge
+  );
 }
 
 function forTheBar(snapshot: PrSnapshot): PrBarSnapshot {

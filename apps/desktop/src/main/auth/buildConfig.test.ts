@@ -1,11 +1,19 @@
+import childProcess from 'node:child_process';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { loadEnv } from 'electron-vite';
+import { loadEnv } from 'vite';
 import config from '../../../electron.vite.config';
 
 // Isolate developer-specific .env files while exercising the real exported build config.
-vi.mock('electron-vite', async importOriginal => {
-  const actual = await importOriginal<typeof import('electron-vite')>();
+// buildShared.ts reads the files through vite's loadEnv, so that is the one to replace.
+vi.mock('vite', async importOriginal => {
+  const actual = await importOriginal<typeof import('vite')>();
   return { ...actual, loadEnv: vi.fn() };
+});
+
+// Every config() call asks git for the dev version (dev-version.cjs), status of the whole checkout
+// included; nothing here reads that version.
+vi.spyOn(childProcess, 'execFileSync').mockImplementation(() => {
+  throw new Error('git is not run by these tests');
 });
 
 const API_VARIABLE = 'B4M_DEFAULT_API_URL';

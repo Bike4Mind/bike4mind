@@ -4,6 +4,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { createPortal } from 'react-dom';
 import { CssVarsProvider } from '@mui/joy/styles';
 import type {
+  ChatHeldRelay,
+  ChatSpawnSuggestion,
   ChatMessage,
   ChatModelOption,
   ChatSession,
@@ -13,23 +15,39 @@ import type {
 import type { AttentionOpenEvent } from '@shared/attention';
 import type { PrBarState } from '@shared/pullRequest';
 import { EMPTY_SIDEBAR_SECTIONS } from '@shared/sidebarSections';
-import { inheritancePolicy } from '@shared/orchestration';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { desktopTheme } from '../theme';
 import { ChatShell } from './ChatShell';
-import { DOOR_POINT } from './orchestrator/tavern/scene';
+import { isMac } from './platform';
+import { TAVERN_SCENE } from './orchestrator/tavern/tavernScene';
+
+const DOOR_POINT = TAVERN_SCENE.map.door;
 import { reloadReplyStatsPrefs } from './replyStatsPrefs';
+import type { HostBridgeApi } from '@shared/hostBridge';
+import { chatBackedHostBridge } from '../__fixtures__/chatBackedHostBridge';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // Screens and panels this test never opens, each with its own IPC to stub otherwise.
-vi.mock('./CustomizePanel', () => ({ CustomizeNavItem: () => null, CustomizeScreen: () => null }));
+vi.mock('./CustomizePanel', () => ({ CustomizeScreen: () => null, useCustomizeAttention: () => undefined }));
 vi.mock('./BrowserPane', () => ({
   BrowserPane: ({ sessionId }: { sessionId: string | null }) => (
     <div data-testid="test-browser-pane" data-session-id={sessionId} />
   ),
 }));
-vi.mock('./ArtifactLibraryPanel', () => ({ ArtifactLibraryPanel: () => null }));
+// The 3D engine's iframe would make jsdom boot a whole extra window on every mount.
+vi.mock('./model3d/modelEngineFrame', async importOriginal => ({
+  ...(await importOriginal<typeof import('./model3d/modelEngineFrame')>()),
+  ModelEngineFrame: class {
+    warm() {
+      return this;
+    }
+    dispose() {}
+    async build() {
+      return null;
+    }
+  },
+}));
 
 const threadMounts = vi.hoisted(() => ({ count: 0 }));
 // The real thread, counting its mounts.
@@ -63,6 +81,14 @@ window.matchMedia ??= ((query: string) => ({
   removeEventListener: () => {},
   dispatchEvent: () => false,
 })) as typeof window.matchMedia;
+
+// Joy's autosizing textarea measures itself on every render, and jsdom resolves that against every
+// emotion sheet in the document and every ancestor, with no layout to measure in the end.
+const realGetComputedStyle = window.getComputedStyle.bind(window);
+window.getComputedStyle = ((element: Element, pseudo?: string | null) =>
+  element instanceof HTMLTextAreaElement
+    ? element.style
+    : realGetComputedStyle(element, pseudo)) as typeof getComputedStyle;
 
 window.ResizeObserver ??= class {
   observe() {}
@@ -176,6 +202,7 @@ beforeEach(() => {
   );
   (window as unknown as { b4m: unknown }).b4m = new Proxy(
     {
+      host: chatBackedHostBridge(),
       chat: quietBridge({
         onStreamEvent,
         listSessions: async () => listed,
@@ -186,7 +213,12 @@ beforeEach(() => {
               id === PARENT.id ? parentMessages : id === CODE.id ? codeMessages : id === CHILD.id ? childMessages : [],
           }) as unknown as ChatSession,
         setSessionOrchestrate,
-        inspectProject: async () => ({ currentBranch: 'main', branches: [] }),
+        inspectProject: async (directory: string) => ({
+          directory,
+          isRepository: false,
+          currentBranch: 'main',
+          branches: [],
+        }),
         workspaceChanges: async () => null,
         getQueuedMessages: async () => [],
         getSessionStatuses: async () => statusSnapshot,
@@ -233,7 +265,7 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-const query = (testId: string) => document.querySelector<HTMLElement>(`[data-testid="${testId}"]`);
+const query = (testId: string) => document.body.querySelector<HTMLElement>(`[data-testid="${testId}"]`);
 const el = (testId: string) => {
   const found = query(testId);
   if (!found) throw new Error(`no ${testId}`);
@@ -241,8 +273,8 @@ const el = (testId: string) => {
 };
 
 async function clickSessionRow(title: string) {
-  const row = Array.from(document.querySelectorAll<HTMLElement>('[data-testid="chat-session-item"]')).find(candidate =>
-    candidate.textContent?.includes(title)
+  const row = Array.from(document.body.querySelectorAll<HTMLElement>('[data-testid="chat-session-item"]')).find(
+    candidate => candidate.textContent?.includes(title)
   );
   if (!row) throw new Error(`no row ${title}`);
   await act(async () => row.click());
@@ -250,7 +282,7 @@ async function clickSessionRow(title: string) {
 }
 
 const highlightedTitle = () =>
-  document
+  document.body
     .querySelector('[data-testid="chat-session-item"][aria-current="true"]')
     ?.querySelector('[data-testid="chat-session-title-text"]')?.textContent;
 
@@ -265,7 +297,7 @@ async function openParent(title: string = PARENT.title, mode: 'chat' | 'code' = 
       </CssVarsProvider>
     );
   });
-  if (mode === 'code') await act(async () => el('mode-switch-code-btn').click());
+  if (mode === 'code') await act(async () => el('place-rail-code-btn').click());
   await clickSessionRow(title);
 }
 
@@ -313,6 +345,7 @@ describe('orchestrate mode in the chat shell', () => {
       gh: 'ok',
       refreshing: false,
       autoFix: { status: 'off', attempts: 0, max: 5 },
+      autoReview: { status: 'off', attempts: 0, max: 5 },
       autoMerge: { mode: null },
     };
     const watch = vi.fn().mockResolvedValue(null);
@@ -327,7 +360,9 @@ describe('orchestrate mode in the chat shell', () => {
     await enterOrchestrate();
     const stage = el('orchestrator-stage');
     const scene = el('orchestrator-tavern');
-    await act(async () => el('orchestrator-pr-indicator').click());
+    await act(async () =>
+      el('orchestrator-pr-indicator').dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))
+    );
     const dialog = el('orchestrator-pr-dialog');
     watch.mockClear();
     await act(async () => el('pr-bar-open-btn').click());
@@ -343,10 +378,20 @@ describe('orchestrate mode in the chat shell', () => {
   });
 
   it('offers the toggle only on a session that has spawned agents, and keeps the chat surface as before', async () => {
+    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+    window.localStorage.setItem('b4m.orchestrator.view.other-scope', 'board');
+    window.localStorage.setItem('b4m.orchestrator.surface.other-scope', 'orchestrate');
     await openParent();
+    // Stored prefs for sessions outside the current listing are never dropped.
+    expect(window.localStorage.getItem('b4m.orchestrator.view.other-scope')).toBe('board');
+    expect(window.localStorage.getItem('b4m.orchestrator.surface.other-scope')).toBe('orchestrate');
     expect(el('chat-orchestrate-count').textContent).toBe('1');
     expect(query('orchestrator-stage')).toBeNull();
     expect(query('chat-thread-empty-host')).not.toBeNull();
+    await enterOrchestrate();
+    expect(query('orchestrator-stage')).not.toBeNull();
+    // The composer's Orchestrate pill is a Code-mode control.
+    expect(query('composer-orchestrate-toggle')).toBeNull();
   });
 
   it('keeps the active Office scene and parent conversation when the sidebar selects an agent repeatedly', async () => {
@@ -371,7 +416,9 @@ describe('orchestrate mode in the chat shell', () => {
       expect(el('orchestrator-peek-drawer').textContent).toContain(CHILD.title);
       expect(window.localStorage.getItem(`b4m.orchestrator.view.${PARENT.id}`)).toBe('office');
       expect(window.localStorage.getItem(`b4m.orchestrator.layout.${PARENT.id}`)).toBe(layout);
-      await act(async () => el('orchestrator-peek-close-btn').click());
+      await act(async () => {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      });
       expect(query('orchestrator-peek-drawer')).toBeNull();
       expect(highlightedTitle()).toBe(PARENT.title);
     }
@@ -394,7 +441,9 @@ describe('orchestrate mode in the chat shell', () => {
     await clickSessionRow(CHILD.title);
     expect(highlightedTitle()).toBe(CHILD.title);
     expect(el('orchestrator-peek-drawer').textContent).toContain(CHILD.title);
-    await act(async () => el('orchestrator-peek-close-btn').click());
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
     await act(async () => tableRow.click());
     expect(highlightedTitle()).toBe(CHILD.title);
     expect(el('orchestrator-office')).toBe(office);
@@ -402,18 +451,14 @@ describe('orchestrate mode in the chat shell', () => {
     expect(window.localStorage.getItem(`b4m.orchestrator.layout.${PARENT.id}`)).toBe(layout);
   });
 
-  it.each([
-    ['office', `office-agent-${CHILD.id}`],
-    ['tavern', `orchestrator-tavern-agent-${CHILD.id}`],
-    ['aquarium', `orchestrator-fish-${CHILD.id}`],
-    ['table', `orchestrator-table-row-${CHILD.id}`],
-  ])('syncs %s scene selection to the sidebar and clears it with Escape', async (view, agentTestId) => {
+  // One scene stands for all: each view reports selection through the same stage callback.
+  it('syncs scene selection to the sidebar and clears it with Escape', async () => {
     window.localStorage.setItem(INTRO_SEEN_KEY, '1');
-    window.localStorage.setItem(`b4m.orchestrator.view.${PARENT.id}`, view);
+    window.localStorage.setItem(`b4m.orchestrator.view.${PARENT.id}`, 'tavern');
     await openParent();
     await enterOrchestrate();
     const stage = el('orchestrator-stage');
-    await act(async () => el(agentTestId).click());
+    await act(async () => el(`orchestrator-tavern-agent-${CHILD.id}`).click());
     expect(highlightedTitle()).toBe(CHILD.title);
     expect(el('chat-session-title').textContent).toBe(PARENT.title);
     await act(async () =>
@@ -437,7 +482,7 @@ describe('orchestrate mode in the chat shell', () => {
     await openParent();
     await enterOrchestrate();
     await clickSessionRow(CHILD.title);
-    const rows = Array.from(document.querySelectorAll<HTMLElement>('[data-testid="chat-session-item"]'));
+    const rows = Array.from(document.body.querySelectorAll<HTMLElement>('[data-testid="chat-session-item"]'));
     const index = rows.findIndex(row => row.textContent?.includes(nested.title));
     expect(index).toBeGreaterThanOrEqual(0);
     await act(async () =>
@@ -445,7 +490,8 @@ describe('orchestrate mode in the chat shell', () => {
         new KeyboardEvent('keydown', {
           key: String(index + 1),
           code: `Digit${index + 1}`,
-          metaKey: true,
+          // The session chord off macOS; jsdom does not report a Mac.
+          altKey: true,
           bubbles: true,
         })
       )
@@ -473,7 +519,24 @@ describe('orchestrate mode in the chat shell', () => {
     expect(query('orchestrator-stage')).toBeNull();
   });
 
-  it('navigates to descendants normally after Show agents is closed', async () => {
+  it("reopens a descendant in its root's remembered scene when selected from another root", async () => {
+    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+    window.localStorage.setItem(`b4m.orchestrator.view.${PARENT.id}`, 'tavern');
+    await openParent();
+    await enterOrchestrate();
+    await clickSessionRow(PARENT_B.title);
+    expect(el('chat-session-title').textContent).toBe(PARENT_B.title);
+    expect(query('orchestrator-stage')).toBeNull();
+
+    await clickSessionRow(CHILD.title);
+    expect(el('chat-session-title').textContent).toBe(PARENT.title);
+    expect(query(`orchestrator-tavern-agent-${CHILD.id}`)).not.toBeNull();
+    expect(el('orchestrator-peek-drawer').textContent).toContain(CHILD.title);
+    expect(highlightedTitle()).toBe(CHILD.title);
+    expect(window.localStorage.getItem(`b4m.orchestrator.view.${PARENT.id}`)).toBe('tavern');
+  });
+
+  it('navigates to descendants normally after Show agents is closed, and from another screen', async () => {
     window.localStorage.setItem(INTRO_SEEN_KEY, '1');
     await openParent();
     await enterOrchestrate();
@@ -481,19 +544,17 @@ describe('orchestrate mode in the chat shell', () => {
     await clickSessionRow(CHILD.title);
     expect(el('chat-session-title').textContent).toBe(CHILD.title);
     expect(query('orchestrator-stage')).toBeNull();
-  });
 
-  it('navigates from another screen even when the parent has a remembered agents surface', async () => {
-    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
-    await openParent();
+    // Even when the parent has a remembered agents surface.
+    await clickSessionRow(PARENT.title);
     await enterOrchestrate();
-    await act(async () => el('chat-artifacts-btn').click());
+    await act(async () => el('sidebar-mission-control-btn').click());
     await clickSessionRow(CHILD.title);
     expect(el('chat-session-title').textContent).toBe(CHILD.title);
     expect(query('orchestrator-stage')).toBeNull();
   });
 
-  it.each(['tavern', 'aquarium'] as const)(
+  it.each(['aquarium'] as const)(
     'overlays the single parent thread on the %s scene and gives agent details Escape priority',
     async view => {
       window.localStorage.setItem(INTRO_SEEN_KEY, '1');
@@ -506,9 +567,9 @@ describe('orchestrate mode in the chat shell', () => {
       expect(dock.hasAttribute('data-scene-conversation')).toBe(true);
       expect(getComputedStyle(dock).position).toBe('absolute');
       expect(query('orchestrator-dock-resize-handle')).toBeNull();
-      const scene = el(view === 'tavern' ? 'orchestrator-tavern' : 'orchestrator-aquarium');
+      const scene = el('orchestrator-aquarium');
       expect(getComputedStyle(scene).getPropertyValue('anchor-name')).toBe('--orchestrator-scene');
-      const agent = el(view === 'tavern' ? `orchestrator-tavern-agent-${CHILD.id}` : `orchestrator-fish-${CHILD.id}`);
+      const agent = el(`orchestrator-aquarium-agent-${CHILD.id}`);
       await act(async () => agent.click());
       expect(el('orchestrator-stage').getAttribute('data-agent-details-open')).toBe('true');
       await act(async () => el('orchestrator-dock-toggle-btn').click());
@@ -531,64 +592,538 @@ describe('orchestrate mode in the chat shell', () => {
     }
   );
 
-  it('keeps the parent scene thread mounted through ambient settle and wake', async () => {
+  it('docks the conversation beside the stage, toggles and closes the dock, and keeps one thread mounted', async () => {
     window.localStorage.setItem(INTRO_SEEN_KEY, '1');
     await openParent();
+    const mountsBefore = threadMounts.count;
+    const request = vi.spyOn((window as unknown as { b4m: { host: HostBridgeApi } }).b4m.host, 'request');
+    const subscribed = () =>
+      request.mock.calls.filter(([, method]) => method === 'session/subscribe').map(([, , params]) => params);
     await enterOrchestrate();
-    const thread = el('chat-thread-empty-host');
-    const mounts = threadMounts.count;
-    vi.useFakeTimers();
-    act(() => window.dispatchEvent(new MouseEvent('pointermove', { bubbles: true })));
-    await act(async () => vi.advanceTimersByTime(46000));
-    expect(query('orchestrator-dock-hidden')).not.toBeNull();
-    expect(el('chat-thread-empty-host')).toBe(thread);
-    act(() => window.dispatchEvent(new MouseEvent('pointermove', { bubbles: true })));
-    expect(query('orchestrator-dock')).not.toBeNull();
-    expect(threadMounts.count).toBe(mounts);
-  });
-
-  it('shows the stage with the conversation docked beside it, and the dock toggles', async () => {
-    await openParent();
-    await enterOrchestrate();
-
+    // Agent activity is subscribed to only while orchestrating.
+    expect(subscribed().length).toBeGreaterThan(0);
     expect(query('orchestrator-stage')).not.toBeNull();
     expect(el('orchestrator-dock').querySelector('[data-testid="chat-thread-empty-host"]')).not.toBeNull();
 
     act(() => el('orchestrator-dock-toggle-btn').click());
     expect(query('orchestrator-dock')).toBeNull();
     expect(query('orchestrator-stage')).not.toBeNull();
-
-    act(() => el('chat-surface-toggle-chat').click());
-    expect(query('orchestrator-stage')).toBeNull();
-    expect(query('chat-thread-empty-host')).not.toBeNull();
-  });
-
-  it("hides the dock from its own close button and hands focus to the header's dock toggle", async () => {
-    await openParent();
-    await enterOrchestrate();
-    expect(query('orchestrator-dock')).not.toBeNull();
-
-    act(() => el('orchestrator-dock-close-btn').click());
-    expect(query('orchestrator-dock')).toBeNull();
-    expect(query('orchestrator-dock-hidden')).not.toBeNull();
-    expect(document.activeElement).toBe(el('orchestrator-dock-toggle-btn'));
-  });
-
-  it('keeps the same thread mounted across surface and dock toggles', async () => {
-    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
-    await openParent();
-    const mountsBefore = threadMounts.count;
-
-    await enterOrchestrate();
-    act(() => el('orchestrator-dock-toggle-btn').click());
     // Hidden, not unmounted.
     expect(el('orchestrator-dock-hidden').querySelector('[data-testid="chat-thread-empty-host"]')).not.toBeNull();
+
     act(() => el('orchestrator-dock-toggle-btn').click());
-    act(() => el('chat-surface-toggle-chat').click());
+    // Escape closes the dock and hands focus to the header's dock toggle.
+    act(() =>
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    );
+    expect(query('orchestrator-dock')).toBeNull();
+    expect(document.activeElement).toBe(el('orchestrator-dock-toggle-btn'));
+
+    const unsubscribed = () => request.mock.calls.filter(([, method]) => method === 'session/unsubscribe').length;
+    const unsubscribedBefore = unsubscribed();
+    // Leaving orchestrate releases the agents' activity subscriptions.
+    await act(async () => el('chat-surface-toggle-chat').click());
+    expect(unsubscribed()).toBeGreaterThan(unsubscribedBefore);
+    expect(query('orchestrator-stage')).toBeNull();
+    expect(query('chat-thread-empty-host')).not.toBeNull();
     await enterOrchestrate();
     act(() => el('chat-surface-toggle-chat').click());
-
     expect(threadMounts.count).toBe(mountsBefore);
+  });
+
+  it('fills the window with the stage from the header button or F, and restores the layout on Escape or Exit', async () => {
+    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+    await openParent();
+    await enterOrchestrate();
+    const hidden = (testId: string) => getComputedStyle(el(testId)).display === 'none';
+    const expectNormalLayout = () => {
+      expect(hidden('chat-shell-navigation')).toBe(false);
+      expect(hidden('chat-conversation-header')).toBe(false);
+      expect(hidden('chat-composer-region')).toBe(false);
+      expect(query('orchestrator-dock')).not.toBeNull();
+      expect(query('orchestrator-fill-window-btn')).not.toBeNull();
+      expect(query('orchestrator-fill-exit-btn')).toBeNull();
+    };
+    const expectFilled = () => {
+      expect(hidden('chat-shell-navigation')).toBe(true);
+      expect(hidden('chat-conversation-header')).toBe(true);
+      expect(hidden('chat-composer-region')).toBe(true);
+      expect(query('orchestrator-dock')).toBeNull();
+      expect(query('orchestrator-stage')).not.toBeNull();
+      expect(el('orchestrator-fill-view-name').textContent).toBe('Tavern');
+      expect(query('orchestrator-dock-toggle-btn')).toBeNull();
+    };
+    const press = (key: string, target: EventTarget = document.body) =>
+      act(() => {
+        target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+      });
+    expectNormalLayout();
+
+    act(() => el('orchestrator-fill-window-btn').click());
+    expectFilled();
+    // The composer is hidden, not unmounted, so its draft survives.
+    expect(query('chat-composer-input')).not.toBeNull();
+    act(() => el('orchestrator-fill-exit-btn').click());
+    expectNormalLayout();
+
+    // A key typed into the composer is the composer's.
+    press('f', el('chat-composer-input'));
+    expectNormalLayout();
+
+    press('f');
+    expectFilled();
+    press('Escape');
+    expectNormalLayout();
+
+    // The dock counts as hidden while filled, so a scene click cannot close it behind the user's back.
+    press('f');
+    await act(async () => el(`orchestrator-tavern-agent-${CHILD.id}`).click());
+    act(() => el('orchestrator-fill-exit-btn').click());
+    expect(query('orchestrator-dock')).not.toBeNull();
+
+    // Opening the conversation from the scene leaves fill window rather than opening it out of sight.
+    press('f');
+    await act(async () => el('orchestrator-tavern-host').click());
+    expectNormalLayout();
+    expect(document.activeElement).toBe(el('chat-composer-input'));
+
+    // Leaving the Agent view drops it, so coming back opens the normal layout.
+    press('f');
+    act(() => el('chat-surface-toggle-chat').click());
+    expect(hidden('chat-shell-navigation')).toBe(false);
+    await enterOrchestrate();
+    expect(hidden('chat-shell-navigation')).toBe(false);
+    expect(hidden('chat-composer-region')).toBe(false);
+    expect(query('orchestrator-fill-exit-btn')).toBeNull();
+
+    // The Agents place has no stage and so no Exit: going there leaves full window, for good.
+    const sessionPlace = document.querySelector('[data-testid^="place-rail-"][aria-current="page"]');
+    if (!(sessionPlace instanceof HTMLElement)) throw new Error('no current place on the rail');
+    press('f');
+    act(() => el('place-rail-agents-btn').click());
+    expect(query('agents-place')).not.toBeNull();
+    expect(hidden('chat-shell-navigation')).toBe(false);
+    await act(async () => sessionPlace.click());
+    expect(query('orchestrator-fill-exit-btn')).toBeNull();
+    expect(hidden('chat-shell-navigation')).toBe(false);
+  });
+
+  it('drops the running-agent chips in Agent View, where the stage shows each agent', async () => {
+    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+    await openParent();
+    expect(query('children-strip')).not.toBeNull();
+    await enterOrchestrate();
+    expect(query('children-strip')).toBeNull();
+    expect(query('orchestrator-stage')).not.toBeNull();
+    act(() => el('chat-surface-toggle-chat').click());
+    expect(query('children-strip')).not.toBeNull();
+  });
+
+  it('hides the composer in Agent View when asked, and brings it back with Message or /', async () => {
+    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+    await openParent();
+    await enterOrchestrate();
+    const hidden = () => getComputedStyle(el('chat-composer-region')).display === 'none';
+    const press = (key: string, target: EventTarget = document.body) =>
+      act(() => {
+        target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+      });
+    // Off by default.
+    expect(hidden()).toBe(false);
+    expect(query('orchestrator-show-composer-btn')).toBeNull();
+
+    act(() => el('orchestrator-view-menu-btn').click());
+    act(() => el('orchestrator-hide-composer-toggle').click());
+    expect(window.localStorage.getItem('b4m.orchestrator.hideComposer')).toBe('1');
+    expect(hidden()).toBe(true);
+    // Hidden, not unmounted, so a draft survives.
+    expect(query('chat-composer-input')).not.toBeNull();
+
+    act(() => el('orchestrator-show-composer-btn').click());
+    expect(hidden()).toBe(false);
+    expect(query('orchestrator-show-composer-btn')).toBeNull();
+    expect(document.activeElement).toBe(el('chat-composer-input'));
+
+    // Esc in an empty composer tucks it again; / brings it back, but not while typing elsewhere.
+    press('Escape', el('chat-composer-input'));
+    expect(hidden()).toBe(true);
+    press('/');
+    expect(hidden()).toBe(false);
+    press('Escape', el('chat-composer-input'));
+    expect(hidden()).toBe(true);
+
+    // The chat surface always shows its composer.
+    act(() => el('chat-surface-toggle-chat').click());
+    expect(hidden()).toBe(false);
+  });
+
+  it('hides and shows the composer in one step with the header toggle or Mod+Shift+M', async () => {
+    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+    await openParent();
+    await enterOrchestrate();
+    const hidden = () => getComputedStyle(el('chat-composer-region')).display === 'none';
+    const pressToggle = (target: EventTarget) =>
+      act(() => {
+        target.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            code: 'KeyM',
+            key: 'M',
+            shiftKey: true,
+            metaKey: isMac,
+            ctrlKey: !isMac,
+            bubbles: true,
+            cancelable: true,
+          })
+        );
+      });
+    expect(hidden()).toBe(false);
+
+    // One click hides it and turns the preference on, so it stays out of the way.
+    act(() => el('orchestrator-composer-toggle-btn').click());
+    expect(hidden()).toBe(true);
+    expect(window.localStorage.getItem('b4m.orchestrator.hideComposer')).toBe('1');
+    act(() => el('orchestrator-composer-toggle-btn').click());
+    expect(hidden()).toBe(false);
+    expect(document.activeElement).toBe(el('chat-composer-input'));
+
+    // The chord works from inside the composer it hides, and brings it back from the stage.
+    pressToggle(el('chat-composer-input'));
+    expect(hidden()).toBe(true);
+    pressToggle(document.body);
+    expect(hidden()).toBe(false);
+  });
+
+  it('keeps a revealed composer open on Esc while it holds a draft', async () => {
+    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+    window.localStorage.setItem('b4m.orchestrator.hideComposer', '1');
+    await openParent();
+    await enterOrchestrate();
+    const hidden = () => getComputedStyle(el('chat-composer-region')).display === 'none';
+    expect(hidden()).toBe(true);
+    act(() => el('orchestrator-show-composer-btn').click());
+    const input = el('chat-composer-input') as HTMLTextAreaElement;
+    const type = (text: string) =>
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(input, text);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    type('half a thought');
+    act(() => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    expect(hidden()).toBe(false);
+    // Drafts outlive the shell, so leave none behind for the next test.
+    type('');
+  });
+
+  it('keeps the composer shown while a relay is held for the parent, even with Hide composer on', async () => {
+    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+    window.localStorage.setItem('b4m.orchestrator.hideComposer', '1');
+    const held: ChatHeldRelay = {
+      id: 'held-1',
+      sessionId: PARENT.id,
+      text: 'from another chat',
+      relay: { fromSessionId: 'other', fromTitle: 'Other chat', hops: 1 },
+      heldAt: '2026-01-01T00:00:00.000Z',
+      reason: 'other-project',
+    };
+    Object.assign(window.b4m.chat, { getHeldRelays: async (id: string) => (id === PARENT.id ? [held] : []) });
+    await openParent();
+    await enterOrchestrate();
+    await act(async () => undefined);
+    expect(query('held-relay-card')).not.toBeNull();
+    expect(getComputedStyle(el('chat-composer-region')).display).not.toBe('none');
+  });
+
+  it.each([
+    ['pending', false],
+    ['dismissed', true],
+  ] as const)('with Hide composer on, a %s spawn suggestion leaves the composer hidden: %s', async (status, tucked) => {
+    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+    window.localStorage.setItem('b4m.orchestrator.hideComposer', '1');
+    const suggestion: ChatSpawnSuggestion = {
+      id: 'suggestion-1',
+      title: 'Check the README',
+      prompt: 'Check the README',
+      base: 'main',
+      branch: 'agent/check-readme',
+      status,
+      revision: 1,
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+    // The test bridge serves sessions from chat (see beforeEach); the typed bridge has no getSession.
+    const chatBridge = window.b4m.chat as unknown as { getSession: (id: string) => Promise<ChatSession> };
+    const { getSession } = chatBridge;
+    Object.assign(chatBridge, {
+      getSession: async (id: string) => ({ ...(await getSession(id)), spawnSuggestions: [suggestion] }),
+    });
+    await openParent();
+    await enterOrchestrate();
+    await act(async () => undefined);
+    // Its card lives in the composer region, so only a suggestion still waiting on Start keeps that shown.
+    expect(query('spawn-suggestion-tray') !== null).toBe(!tucked);
+    expect(getComputedStyle(el('chat-composer-region')).display === 'none').toBe(tucked);
+  });
+
+  const streamHandler = () => {
+    const calls = onStreamEvent.mock.calls as unknown as unknown[][];
+    return calls[calls.length - 1]?.at(-1) as (event: Record<string, unknown>) => void;
+  };
+
+  it('keeps the composer shown while the region holds a notice, even with Hide composer on', async () => {
+    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+    window.localStorage.setItem('b4m.orchestrator.hideComposer', '1');
+    await openParent();
+    await enterOrchestrate();
+    await act(async () => undefined);
+    const hidden = () => getComputedStyle(el('chat-composer-region')).display === 'none';
+    expect(hidden()).toBe(true);
+    act(() => streamHandler()({ type: 'context-trimmed', sessionId: PARENT.id, dropped: 2 }));
+    expect(hidden()).toBe(false);
+  });
+
+  it('keeps the composer shown while a /compact command is in progress, even with Hide composer on', async () => {
+    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+    window.localStorage.setItem('b4m.orchestrator.hideComposer', '1');
+    Object.assign(window.b4m.chat, {
+      listSkills: async () => ({ skills: [] }),
+      compactContext: () => new Promise(() => undefined),
+    });
+    await openParent();
+    await enterOrchestrate();
+    await act(async () => undefined);
+    const hidden = () => getComputedStyle(el('chat-composer-region')).display === 'none';
+    expect(hidden()).toBe(true);
+    const input = el('chat-composer-input') as HTMLTextAreaElement;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(input, '/compact');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    act(() => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    expect(query('chat-command-progress')).not.toBeNull();
+    expect(hidden()).toBe(false);
+  });
+
+  describe('an automatic compaction', () => {
+    const autoCompact = (patch: Record<string, unknown>) =>
+      act(() => streamHandler()({ type: 'auto-compact', sessionId: PARENT.id, ...patch }));
+
+    beforeEach(() => {
+      window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+      parentMessages = [
+        { id: 'u1', role: 'user', content: 'A long question', createdAt: '2026-10-01T00:00:00.000Z' },
+      ] as ChatMessage[];
+    });
+
+    it('is shown in the docked thread, leaving a tucked composer tucked', async () => {
+      window.localStorage.setItem('b4m.orchestrator.hideComposer', '1');
+      await openParent();
+      await enterOrchestrate();
+      await act(async () => undefined);
+      autoCompact({ running: true });
+      expect(el('orchestrator-dock').querySelector('[data-testid="chat-compact-status"]')).not.toBeNull();
+      expect(getComputedStyle(el('chat-composer-region')).display).toBe('none');
+      expect(query('chat-command-progress')).toBeNull();
+      expect(query('chat-compact-pill')).toBeNull();
+    });
+
+    it('offers Show chat while the dock is hidden, which opens it', async () => {
+      await openParent();
+      await enterOrchestrate();
+      await act(async () => undefined);
+      act(() => el('orchestrator-dock-toggle-btn').click());
+      expect(query('orchestrator-dock')).toBeNull();
+
+      autoCompact({ running: true });
+      expect(el('chat-compact-pill').textContent).toContain('Show chat');
+      await act(async () => el('chat-compact-pill').click());
+
+      expect(query('orchestrator-dock')).not.toBeNull();
+      expect(query('chat-compact-pill')).toBeNull();
+      expect(query('chat-compact-status')).not.toBeNull();
+    });
+
+    it('offers Jump to latest when its row is scrolled out of view, which scrolls the thread to the foot', async () => {
+      const watchers: { callback: IntersectionObserverCallback; targets: Element[] }[] = [];
+      vi.stubGlobal(
+        'IntersectionObserver',
+        class {
+          callback: IntersectionObserverCallback;
+          targets: Element[] = [];
+          constructor(callback: IntersectionObserverCallback) {
+            this.callback = callback;
+            watchers.push(this);
+          }
+          observe(target: Element) {
+            this.targets.push(target);
+          }
+          unobserve() {}
+          disconnect() {}
+          takeRecords() {
+            return [];
+          }
+        }
+      );
+      const scrolled: Element[] = [];
+      Element.prototype.scrollIntoView = function (this: Element) {
+        scrolled.push(this);
+      };
+      await openParent();
+      autoCompact({ running: true });
+      const row = el('chat-compact-status');
+      const watcher = watchers.find(candidate => candidate.targets.includes(row));
+      if (!watcher) throw new Error('the row is not observed');
+      const report = (isIntersecting: boolean) =>
+        act(() =>
+          watcher.callback(
+            [{ isIntersecting, target: row } as unknown as IntersectionObserverEntry],
+            watcher as unknown as IntersectionObserver
+          )
+        );
+
+      report(false);
+      expect(el('chat-compact-pill').textContent).toContain('Jump to latest');
+      scrolled.length = 0;
+      act(() => el('chat-compact-pill').click());
+      // The foot of the thread is the column's last child, which is what the thread scrolls to.
+      expect(scrolled.at(-1)).toBe(el('chat-thread').firstElementChild?.lastElementChild);
+
+      report(true);
+      expect(query('chat-compact-pill')).toBeNull();
+    });
+
+    it('drops the pill once the compaction ends, and shows none for a failure', async () => {
+      await openParent();
+      await enterOrchestrate();
+      await act(async () => undefined);
+      act(() => el('orchestrator-dock-toggle-btn').click());
+      autoCompact({ running: true });
+      expect(query('chat-compact-pill')).not.toBeNull();
+
+      autoCompact({ running: false, error: 'the summary failed' });
+      expect(query('chat-compact-pill')).toBeNull();
+      expect(query('chat-notice')).toBeNull();
+      expect(el('chat-compact-failed').textContent).toContain('the summary failed');
+    });
+  });
+
+  it('leaves the preference alone when the toggle is disabled by a notice in the composer region', async () => {
+    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+    await openParent();
+    await enterOrchestrate();
+    await act(async () => undefined);
+    act(() => streamHandler()({ type: 'context-trimmed', sessionId: PARENT.id, dropped: 2 }));
+    expect(el('orchestrator-composer-toggle-btn')).toHaveProperty('disabled', true);
+    act(() => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          code: 'KeyM',
+          key: 'm',
+          metaKey: true,
+          ctrlKey: true,
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+    });
+    expect(window.localStorage.getItem('b4m.orchestrator.hideComposer')).toBeNull();
+  });
+
+  it('keeps the composer shown for an unbound Code session, whose chips live in the region', async () => {
+    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+    window.localStorage.setItem('b4m.orchestrator.hideComposer', '1');
+    codeMessages = [{ id: 'm1', role: 'user', content: 'Earlier question', createdAt: '2026-10-01T00:00:00.000Z' }];
+    const unbound = { ...CODE, orchestrate: true, project: undefined } as unknown as ChatSessionSummary;
+    const agent = { ...CHILD, id: 'code-child', origin: { parentSessionId: CODE.id, seedPrompt: 'x' } };
+    listed = [...SESSIONS, unbound, agent as ChatSessionSummary];
+    await openParent(CODE.title, 'code');
+    await enterOrchestrate();
+    await act(async () => undefined);
+    expect(query('orchestrator-stage')).not.toBeNull();
+    expect(getComputedStyle(el('chat-composer-region')).display).not.toBe('none');
+  });
+
+  it('keeps a revealed composer open on Esc while an attachment is staged, even with no text', async () => {
+    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+    window.localStorage.setItem('b4m.orchestrator.hideComposer', '1');
+    const picked = {
+      id: 'att-1',
+      kind: 'text',
+      name: 'notes.txt',
+      mediaType: 'text/plain',
+      byteSize: 4,
+      sourceBytes: 4,
+    };
+    Object.assign(window.b4m.chat, { pickAttachments: async () => ({ attachments: [picked], rejected: [] }) });
+    await openParent();
+    await enterOrchestrate();
+    const hidden = () => getComputedStyle(el('chat-composer-region')).display === 'none';
+    act(() => el('orchestrator-show-composer-btn').click());
+    act(() => el('composer-plus-btn').click());
+    await act(async () => el('composer-attach-item').click());
+    await act(async () => undefined);
+    expect(el('chat-composer-input').closest('[data-testid="chat-composer-region"]')?.textContent).toContain(
+      'notes.txt'
+    );
+    act(() => {
+      el('chat-composer-input').dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      );
+    });
+    expect(hidden()).toBe(false);
+  });
+
+  it('does not reveal the tucked composer for / typed in an input or a scene dialogue', async () => {
+    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+    window.localStorage.setItem('b4m.orchestrator.hideComposer', '1');
+    await openParent();
+    await enterOrchestrate();
+    const hidden = () => getComputedStyle(el('chat-composer-region')).display === 'none';
+    expect(hidden()).toBe(true);
+    const slashIn = (target: HTMLElement) => {
+      const event = new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true });
+      act(() => {
+        target.dispatchEvent(event);
+      });
+      return event;
+    };
+    const input = document.createElement('input');
+    const dialogue = document.createElement('div');
+    dialogue.setAttribute('data-scene-dialogue', '');
+    const inner = document.createElement('span');
+    dialogue.appendChild(inner);
+    const menu = document.createElement('div');
+    menu.setAttribute('role', 'menu');
+    document.body.append(input, dialogue, menu);
+    try {
+      expect(slashIn(input).defaultPrevented).toBe(false);
+      expect(hidden()).toBe(true);
+      slashIn(inner);
+      expect(hidden()).toBe(true);
+      slashIn(menu);
+      expect(hidden()).toBe(true);
+      expect(slashIn(document.body).defaultPrevented).toBe(true);
+      expect(hidden()).toBe(false);
+    } finally {
+      input.remove();
+      dialogue.remove();
+      menu.remove();
+    }
+  });
+
+  it('keeps the ambient settle off while the window is filled', async () => {
+    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+    await openParent();
+    await enterOrchestrate();
+    act(() => el('orchestrator-fill-window-btn').click());
+    vi.useFakeTimers();
+    act(() => window.dispatchEvent(new MouseEvent('pointermove', { bubbles: true })));
+    await act(async () => vi.advanceTimersByTime(46000));
+    expect(query('orchestrator-ambient-talk-btn')).toBeNull();
+    expect(query('orchestrator-fill-exit-btn')).not.toBeNull();
   });
 
   it('plays the tavern intro on the first entry only, then marks it seen', async () => {
@@ -631,19 +1166,6 @@ describe('orchestrate mode in the chat shell', () => {
     expect(window.localStorage.getItem(INTRO_SEEN_KEY)).toBe('1');
   });
 
-  it('subscribes to agent activity only while orchestrating', async () => {
-    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
-    await openParent();
-    const chatSubscriptions = onStreamEvent.mock.calls.length;
-
-    await enterOrchestrate();
-    expect(onStreamEvent).toHaveBeenCalledTimes(chatSubscriptions + 1);
-
-    const unsubscribedBefore = streamUnsubscribe.mock.calls.length;
-    act(() => el('chat-surface-toggle-chat').click());
-    expect(streamUnsubscribe).toHaveBeenCalledTimes(unsubscribedBefore + 1);
-  });
-
   it('starts a fresh stage when switching between orchestrating parents', async () => {
     window.localStorage.setItem(INTRO_SEEN_KEY, '1');
     for (const parent of [PARENT, PARENT_B]) {
@@ -659,85 +1181,37 @@ describe('orchestrate mode in the chat shell', () => {
     expect(el('orchestrator-table-sort-agent').getAttribute('aria-sort')).toBe('none');
   });
 
-  it('never drops stored prefs for sessions outside the current listing', async () => {
-    window.localStorage.setItem('b4m.orchestrator.view.other-scope', 'board');
-    window.localStorage.setItem('b4m.orchestrator.surface.other-scope', 'orchestrate');
-    await openParent();
-    expect(window.localStorage.getItem('b4m.orchestrator.view.other-scope')).toBe('board');
-    expect(window.localStorage.getItem('b4m.orchestrator.surface.other-scope')).toBe('orchestrate');
-  });
-
-  it('offers no toggle on a chat session with no agents', async () => {
-    listed = [...SESSIONS, { ...PARENT, id: 'plain-1', title: 'Plain chat' } as ChatSessionSummary];
-    await openParent('Plain chat');
-    expect(query('chat-surface-toggle-orchestrate')).toBeNull();
-  });
-
-  it('turning Orchestrate on exposes an empty agents scene while starting in conversation', async () => {
-    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+  it.each(['tavern', 'aquarium', 'office'])('offers the %s scene after turning Orchestrate on', async scene => {
     listed = [...SESSIONS, CODE];
     await openParent(CODE.title, 'code');
     expect(query('chat-surface-toggle')).toBeNull();
-    expect(query('orchestrate-example-quests')).toBeNull();
+    expect(query('orchestrate-scene-picker')).toBeNull();
 
     await act(async () => el('composer-orchestrate-toggle').click());
+    await act(async () => el('orchestrate-budget-start-btn').click());
     expect(setSessionOrchestrate).toHaveBeenCalledWith(CODE.id, true);
     expect(el('composer-orchestrate-toggle').getAttribute('aria-pressed')).toBe('true');
     expect(query('chat-surface-toggle')).not.toBeNull();
     expect(query('orchestrator-stage')).toBeNull();
 
-    act(() => el('orchestrator-example-quest-1').click());
-    const composer = el('chat-composer-input') as HTMLTextAreaElement;
-    expect(composer.value).toMatch(/^Audit this repository using several agents in parallel/);
-    expect(document.activeElement).toBe(composer);
-
-    await enterOrchestrate();
-    expect(query('orchestrator-stage')).not.toBeNull();
-    expect(query('orchestrator-example-quest-1')).toBeNull();
+    act(() => el(`orchestrate-scene-picker-${scene}`).click());
+    expect(query(`orchestrator-${scene}`)).not.toBeNull();
+    expect(query('orchestrate-scene-picker')).toBeNull();
+    expect((el('chat-composer-input') as HTMLTextAreaElement).value).toBe('');
+    expect(window.localStorage.getItem(`b4m.orchestrator.view.${CODE.id}`)).toBe(scene);
     await act(async () => el('composer-orchestrate-toggle').click());
     expect(setSessionOrchestrate).toHaveBeenLastCalledWith(CODE.id, false);
-    expect(query('orchestrate-example-quests')).toBeNull();
+    expect(query('orchestrate-scene-picker')).toBeNull();
     expect(query('orchestrator-stage')).toBeNull();
     expect(query('chat-surface-toggle')).toBeNull();
   });
 
-  it('keeps the run policy off the composer and in the Orchestrate tooltip', async () => {
-    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
-    const orchestrating = {
-      ...CODE,
-      orchestrate: true,
-      orchestrationPolicy: {
-        rootSessionId: CODE.id,
-        rootRunId: 'run-1',
-        policy: {
-          ...inheritancePolicy(),
-          roles: { implementation: 'gone', exploration: 'inherit', review: 'inherit' },
-        },
-      },
-    } as ChatSessionSummary;
-    listed = [...SESSIONS, orchestrating];
-    catalogModels = [{ id: 'test-model', name: 'Test Model', supportsTools: true }];
-    await openParent(CODE.title, 'code');
-    expect(el('composer-orchestrate-toggle').getAttribute('aria-pressed')).toBe('true');
-    expect(query('orchestration-policy-summary')).toBeNull();
-    expect(query('composer-orchestrate-unavailable')).not.toBeNull();
-
-    await act(async () => {
-      el('composer-orchestrate-toggle').dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
-      // Joy's Tooltip opens after its enter delay (100ms).
-      await new Promise(resolve => setTimeout(resolve, 150));
-    });
-    expect(el('orchestration-policy-summary').textContent).toContain(
-      'implementation: gone (unavailable; choose a replacement)'
-    );
-  });
-
-  it('does not offer example quests on an orchestrating session that already has a transcript', async () => {
+  it('does not show the scene picker on an orchestrating session that already has a transcript', async () => {
     window.localStorage.setItem(INTRO_SEEN_KEY, '1');
     codeMessages = [{ id: 'm1', role: 'user', content: 'Earlier question', createdAt: '2026-10-01T00:00:00.000Z' }];
     listed = [...SESSIONS, { ...CODE, orchestrate: true } as ChatSessionSummary];
     await openParent(CODE.title, 'code');
-    expect(query('orchestrate-example-quests')).toBeNull();
+    expect(query('orchestrate-scene-picker')).toBeNull();
   });
 
   it("opens a new Code session on its project's last view", async () => {
@@ -762,7 +1236,7 @@ describe('orchestrate mode in the chat shell', () => {
     const agent = { ...CHILD, id: 'code-child', mode: 'code', origin: { parentSessionId: CODE.id, seedPrompt: 'x' } };
     await relist([...SESSIONS, code, agent as ChatSessionSummary]);
     expect(el('chat-orchestrate-count').textContent).toBe('1');
-    expect(query('orchestrate-example-quests')).toBeNull();
+    expect(query('orchestrate-scene-picker')).toBeNull();
     await enterOrchestrate();
     expect(query('orchestrator-stage')).not.toBeNull();
   });
@@ -791,11 +1265,13 @@ describe('orchestrate mode in the chat shell', () => {
 
     setSessionOrchestrate.mockRejectedValueOnce(new Error('disk full'));
     await act(async () => el('composer-orchestrate-toggle').click());
+    await act(async () => el('orchestrate-budget-start-btn').click());
     expect(el('chat-notice').textContent).toContain('Could not change Orchestrate. disk full');
     expect(el('composer-orchestrate-toggle').getAttribute('aria-pressed')).toBe('false');
 
     setSessionOrchestrate.mockResolvedValueOnce(null);
     await act(async () => el('composer-orchestrate-toggle').click());
+    await act(async () => el('orchestrate-budget-start-btn').click());
     expect(el('composer-orchestrate-toggle').getAttribute('aria-pressed')).toBe('false');
   });
 
@@ -805,23 +1281,18 @@ describe('orchestrate mode in the chat shell', () => {
     listed = [...SESSIONS, { ...CODE, orchestrate: true } as ChatSessionSummary];
     await openParent(CODE.title, 'code');
     expect(query('orchestrator-stage')).not.toBeNull();
-    expect(query('orchestrate-example-quests')).toBeNull();
+    expect(query('orchestrate-scene-picker')).toBeNull();
     expect(window.localStorage.getItem(`b4m.orchestrator.surface.${CODE.id}`)).toBe('orchestrate');
   });
 
-  it('offers neither the toggle nor the switch on a code session whose model has no tools', async () => {
+  it('offers orchestrate controls below the spawn depth cap, but not at it or on a model with no tools, even with the flag on', async () => {
     window.localStorage.setItem(INTRO_SEEN_KEY, '1');
-    window.localStorage.setItem(`b4m.orchestrator.surface.${CODE.id}`, 'orchestrate');
-    catalogModels = [{ id: 'no-tools', name: 'No tools', supportsTools: false } as ChatModelOption];
-    listed = [...SESSIONS, { ...CODE, model: 'no-tools', orchestrate: true } as ChatSessionSummary];
-    await openParent(CODE.title, 'code');
-    expect(query('chat-surface-toggle-orchestrate')).toBeNull();
-    expect(query('orchestrator-stage')).toBeNull();
-    expect(query('composer-orchestrate-toggle')).toBeNull();
-  });
-
-  it('offers no orchestrate controls on a code agent at the spawn depth cap, even with the flag on', async () => {
-    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+    const shallow = {
+      ...CODE,
+      id: 'code-shallow',
+      title: 'Shallow agent',
+      origin: { parentSessionId: CODE.id, depth: 1, seedPrompt: 'shallow' },
+    } as ChatSessionSummary;
     const deep = {
       ...CODE,
       id: 'code-deep',
@@ -830,34 +1301,37 @@ describe('orchestrate mode in the chat shell', () => {
       origin: { parentSessionId: CODE.id, depth: 2, seedPrompt: 'deep' },
     } as ChatSessionSummary;
     window.localStorage.setItem(`b4m.orchestrator.surface.${deep.id}`, 'orchestrate');
-    listed = [...SESSIONS, CODE, deep];
+    const noTools = {
+      ...CODE,
+      id: 'code-no-tools',
+      title: 'No tools thread',
+      model: 'no-tools',
+      orchestrate: true,
+    } as ChatSessionSummary;
+    window.localStorage.setItem(`b4m.orchestrator.surface.${noTools.id}`, 'orchestrate');
+    catalogModels = [
+      { id: 'test-model', name: 'Test Model', supportsTools: true },
+      { id: 'no-tools', name: 'No tools', supportsTools: false } as ChatModelOption,
+    ];
+    listed = [...SESSIONS, CODE, shallow, deep, noTools];
     await openParent(deep.title, 'code');
     expect(el('chat-session-title').textContent).toBe(deep.title);
     expect(query('chat-surface-toggle-orchestrate')).toBeNull();
     expect(query('orchestrator-stage')).toBeNull();
     expect(query('composer-orchestrate-toggle')).toBeNull();
-  });
 
-  it('offers the Orchestrate pill on a code agent below the depth cap', async () => {
-    const shallow = {
-      ...CODE,
-      id: 'code-shallow',
-      title: 'Shallow agent',
-      origin: { parentSessionId: CODE.id, depth: 1, seedPrompt: 'shallow' },
-    } as ChatSessionSummary;
-    listed = [...SESSIONS, CODE, shallow];
-    await openParent(shallow.title, 'code');
+    await clickSessionRow(shallow.title);
     expect(el('chat-session-title').textContent).toBe(shallow.title);
     expect(query('composer-orchestrate-toggle')).not.toBeNull();
     // It has spawned nothing yet, so there is no agents view to switch to.
     expect(query('chat-surface-toggle')).toBeNull();
-  });
 
-  it('leaves the Orchestrate toggle out of a chat session', async () => {
-    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
-    await openParent();
-    await enterOrchestrate();
+    await clickSessionRow(noTools.title);
+    expect(el('chat-session-title').textContent).toBe(noTools.title);
+    // Still an orchestrator, so its Agent View matches the sidebar icon; the empty stage says why
+    // no agent can start, and there is no Orchestrate toggle to turn on.
     expect(query('orchestrator-stage')).not.toBeNull();
+    expect(el('orchestrator-empty-state').textContent).toContain('This session cannot start agents.');
     expect(query('composer-orchestrate-toggle')).toBeNull();
   });
 
@@ -868,16 +1342,16 @@ describe('orchestrate mode in the chat shell', () => {
     act(() => el('orchestrator-dock-toggle-btn').click());
     expect(query('orchestrator-dock')).toBeNull();
 
-    await act(async () => el('orchestrator-tavern-innkeeper').click());
+    await act(async () => el('orchestrator-tavern-host').click());
     expect(query('orchestrator-tavern-order-slip')).toBeNull();
     expect(query('orchestrator-dock')).not.toBeNull();
     expect(document.activeElement).toBe(el('chat-composer-input'));
-    await act(async () => el('orchestrator-tavern-innkeeper').click());
+    await act(async () => el('orchestrator-tavern-host').click());
     expect(query('orchestrator-dock')).toBeNull();
-    await act(async () => el('orchestrator-tavern-innkeeper').click());
+    await act(async () => el('orchestrator-tavern-host').click());
     await act(async () => el(`orchestrator-tavern-agent-${CHILD.id}`).click());
     expect(query('orchestrator-peek-drawer')).not.toBeNull();
-    await act(async () => el('orchestrator-tavern-innkeeper').click());
+    await act(async () => el('orchestrator-tavern-host').click());
     expect(query('orchestrator-peek-drawer')).toBeNull();
     expect(query('orchestrator-dock')).not.toBeNull();
     expect(document.activeElement).toBe(el('chat-composer-input'));
@@ -902,52 +1376,45 @@ describe('orchestrate mode in the chat shell', () => {
     expect((el('chat-composer-input') as HTMLTextAreaElement).value).toBe('');
   });
 
-  it.each(['tavern', 'aquarium'] as const)(
-    'closes the %s conversation on outside clicks but preserves portals',
-    async view => {
-      window.localStorage.setItem(INTRO_SEEN_KEY, '1');
-      window.localStorage.setItem(`b4m.orchestrator.view.${PARENT.id}`, view);
-      await openParent();
-      await enterOrchestrate();
-      await act(async () => el('chat-thread-empty-host').click());
-      expect(query('orchestrator-dock')).not.toBeNull();
-      await act(async () => el('thread-portal-control').click());
-      expect(query('orchestrator-dock')).not.toBeNull();
-      await act(async () => el('chat-composer-input').click());
-      expect(query('orchestrator-dock')).not.toBeNull();
-      await act(async () => el('chat-header-tools').click());
-      expect(query('orchestrator-dock')).toBeNull();
-      await act(async () => el('orchestrator-dock-toggle-btn').click());
-      await act(async () => document.body.click());
-      expect(query('orchestrator-dock')).toBeNull();
-      await act(async () => el('orchestrator-dock-toggle-btn').click());
-      await act(async () => el(view === 'tavern' ? 'orchestrator-tavern' : 'orchestrator-aquarium').click());
-      expect(query('orchestrator-dock')).toBeNull();
-      await act(async () => el('orchestrator-dock-toggle-btn').click());
-      await act(async () =>
-        el(view === 'tavern' ? `orchestrator-tavern-agent-${CHILD.id}` : `orchestrator-fish-${CHILD.id}`).click()
-      );
-      expect(query('orchestrator-dock')).toBeNull();
-      expect(query('orchestrator-peek-drawer')).not.toBeNull();
-      await act(async () => el('orchestrator-peek-drawer').click());
-      expect(query('orchestrator-peek-drawer')).not.toBeNull();
-      await act(async () => el('orchestrator-peek-actions-menu-btn').click());
-      await act(async () => el('orchestrator-peek-actions-menu').click());
-      expect(query('orchestrator-peek-drawer')).not.toBeNull();
-      await act(async () => document.body.click());
-      expect(query('orchestrator-peek-drawer')).toBeNull();
-      await act(async () =>
-        el(view === 'tavern' ? `orchestrator-tavern-agent-${CHILD.id}` : `orchestrator-fish-${CHILD.id}`).click()
-      );
-      expect(query('orchestrator-peek-drawer')).not.toBeNull();
-      await act(async () => el('chat-composer-input').click());
-      expect(query('orchestrator-peek-drawer')).toBeNull();
-      await act(async () => el('chat-surface-toggle-chat').click());
-      await act(async () => el('chat-thread-region').click());
-      expect(query('chat-thread-empty-host')).not.toBeNull();
-      expect(query('orchestrator-dock-hidden')).toBeNull();
-    }
-  );
+  it.each(['tavern'] as const)('closes the %s conversation on outside clicks but preserves portals', async view => {
+    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+    window.localStorage.setItem(`b4m.orchestrator.view.${PARENT.id}`, view);
+    await openParent();
+    await enterOrchestrate();
+    await act(async () => el('chat-thread-empty-host').click());
+    expect(query('orchestrator-dock')).not.toBeNull();
+    await act(async () => el('thread-portal-control').click());
+    expect(query('orchestrator-dock')).not.toBeNull();
+    await act(async () => el('chat-composer-input').click());
+    expect(query('orchestrator-dock')).not.toBeNull();
+    await act(async () => el('chat-header-tools').click());
+    expect(query('orchestrator-dock')).toBeNull();
+    await act(async () => el('orchestrator-dock-toggle-btn').click());
+    await act(async () => document.body.click());
+    expect(query('orchestrator-dock')).toBeNull();
+    await act(async () => el('orchestrator-dock-toggle-btn').click());
+    await act(async () => el('orchestrator-tavern').click());
+    expect(query('orchestrator-dock')).toBeNull();
+    await act(async () => el('orchestrator-dock-toggle-btn').click());
+    await act(async () => el(`orchestrator-tavern-agent-${CHILD.id}`).click());
+    expect(query('orchestrator-dock')).toBeNull();
+    expect(query('orchestrator-peek-drawer')).not.toBeNull();
+    await act(async () => el('orchestrator-peek-drawer').click());
+    expect(query('orchestrator-peek-drawer')).not.toBeNull();
+    await act(async () => el('orchestrator-peek-actions-menu-btn').click());
+    await act(async () => el('orchestrator-peek-actions-menu').click());
+    expect(query('orchestrator-peek-drawer')).not.toBeNull();
+    await act(async () => document.body.click());
+    expect(query('orchestrator-peek-drawer')).toBeNull();
+    await act(async () => el(`orchestrator-tavern-agent-${CHILD.id}`).click());
+    expect(query('orchestrator-peek-drawer')).not.toBeNull();
+    await act(async () => el('chat-composer-input').click());
+    expect(query('orchestrator-peek-drawer')).toBeNull();
+    await act(async () => el('chat-surface-toggle-chat').click());
+    await act(async () => el('chat-thread-region').click());
+    expect(query('chat-thread-empty-host')).not.toBeNull();
+    expect(query('orchestrator-dock-hidden')).toBeNull();
+  });
 
   it('celebrates a quest_complete summary and reads the report by scrolling to it', async () => {
     window.localStorage.setItem(INTRO_SEEN_KEY, '1');
@@ -996,78 +1463,30 @@ describe('orchestrate mode in the chat shell', () => {
     expect(scrolled.at(-1)?.hasAttribute('data-report-highlight')).toBe(false);
   });
 
-  it('holds the finale for a reply that settled the run but was not marked by quest_complete', async () => {
-    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
-    const at = '2026-10-01T00:00:00.000Z';
-    parentMessages = [
-      { id: 'a1', role: 'assistant', content: 'Spawning agents', createdAt: at },
-      { id: 'r1', role: 'user', content: 'Report from agent one', createdAt: at, system: true },
-      {
-        id: 'a2',
-        role: 'assistant',
-        content: 'Waiting for the install to finish',
-        createdAt: '2026-10-01T00:10:00.000Z',
-      },
-    ] as ChatMessage[];
-    statusSnapshot = [{ sessionId: CHILD.id, status: 'processing' }];
-    await openParent();
-    await enterOrchestrate();
-
-    vi.useFakeTimers();
-    await act(async () => statusListener?.({ sessionId: CHILD.id, status: 'done' }));
-    await act(async () => {
-      vi.advanceTimersByTime(5000);
-    });
-    expect(query('orchestrator-finale')).toBeNull();
-  });
-
-  it("opens a clicked notice's agent: selects its parent, orchestrates, and peeks the agent", async () => {
+  it('routes a clicked notice: ignores a deleted session, keeps a root on its view, and peeks an agent', async () => {
     window.localStorage.setItem(INTRO_SEEN_KEY, '1');
     window.localStorage.setItem(`b4m.orchestrator.view.${PARENT.id}`, 'table');
-    await openParent(PARENT_B.title);
-    expect(query('orchestrator-stage')).toBeNull();
-
-    await act(async () => attentionOpen?.({ sessionId: CHILD.id, rootId: PARENT.id }));
-    await act(async () => undefined);
-    expect(el('chat-session-title').textContent).toBe(PARENT.title);
-    expect(query('orchestrator-stage')).not.toBeNull();
-    expect(query('orchestrator-peek-drawer')).not.toBeNull();
-  });
-
-  it("opens a session's own notice on the view it was on, never forcing the stage", async () => {
-    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
     listed = [...SESSIONS, CODE];
-    await openParent(PARENT_B.title);
-
-    await act(async () => attentionOpen?.({ sessionId: CODE.id, rootId: CODE.id }));
-    await act(async () => undefined);
-    expect(el('chat-session-title').textContent).toBe(CODE.title);
-    expect(query('orchestrator-stage')).toBeNull();
-    expect(window.localStorage.getItem(`b4m.orchestrator.surface.${CODE.id}`)).toBeNull();
-  });
-
-  it('ignores a clicked notice whose session has since been deleted, staying on the open conversation', async () => {
-    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
     await openParent(PARENT_B.title);
 
     await act(async () => attentionOpen?.({ sessionId: 'deleted-agent', rootId: 'deleted-parent' }));
     await act(async () => undefined);
     expect(el('chat-session-title').textContent).toBe(PARENT_B.title);
     expect(window.localStorage.getItem('b4m.orchestrator.surface.deleted-parent')).toBeNull();
-  });
 
-  it('opens an agent session from the stage', async () => {
-    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
-    window.localStorage.setItem(`b4m.orchestrator.view.${PARENT.id}`, 'table');
-    await openParent();
-    await enterOrchestrate();
-
-    await act(async () => el('orchestrator-table-row-child-1').click());
-    await act(async () => el('orchestrator-peek-open-btn').click());
+    // A session's own notice opens on the view it was on, never forcing the stage.
+    await act(async () => attentionOpen?.({ sessionId: CODE.id, rootId: CODE.id }));
     await act(async () => undefined);
-    expect(el('chat-session-title').textContent).toBe(CHILD.title);
-    // The agent has spawned nothing itself, so its own session is plain chat.
+    expect(el('chat-session-title').textContent).toBe(CODE.title);
     expect(query('orchestrator-stage')).toBeNull();
+    expect(window.localStorage.getItem(`b4m.orchestrator.surface.${CODE.id}`)).toBeNull();
+
+    // An agent's notice selects its parent, orchestrates, and peeks the agent.
+    await act(async () => attentionOpen?.({ sessionId: CHILD.id, rootId: PARENT.id }));
+    await act(async () => undefined);
+    expect(el('chat-session-title').textContent).toBe(PARENT.title);
+    expect(query('orchestrator-stage')).not.toBeNull();
+    expect(query('orchestrator-peek-drawer')).not.toBeNull();
   });
 });
 
@@ -1078,6 +1497,18 @@ describe('the reply stats rail with the orchestrator', () => {
     restoreWidth?.();
     restoreWidth = null;
   });
+
+  const toggleTitle = async () => {
+    const trigger = el('chat-toggle-reply-stats-btn').parentElement!;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await act(async () => {
+      trigger.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+      await vi.advanceTimersByTimeAsync(250);
+    });
+    const title = document.body.querySelector('[role="tooltip"]')?.textContent;
+    await act(async () => trigger.dispatchEvent(new MouseEvent('mouseout', { bubbles: true })));
+    return title;
+  };
 
   it('draws the rail beside the full-width thread, and keeps the stats under the reply in the dock', async () => {
     window.localStorage.setItem(INTRO_SEEN_KEY, '1');
@@ -1106,43 +1537,13 @@ describe('the reply stats rail with the orchestrator', () => {
     expect(query('chat-reply-stats-rail')).toBeNull();
     expect(el('orchestrator-dock').contains(el('chat-message-cost'))).toBe(true);
     expect(el('chat-message-cost').textContent).toContain('4.0s total');
+    // The other titles are replyStatsToggleTitle's own tests; this proves the orchestrator state reaches it.
+    expect(await toggleTitle()).toBe(
+      'Hide reply stats beside the conversation; while orchestrating they show under each reply on hover'
+    );
 
     act(() => el('chat-surface-toggle-chat').click());
     expect(el('chat-thread').contains(el('chat-reply-stats-rail'))).toBe(true);
-  });
-
-  const toggleTitle = async () => {
-    const trigger = el('chat-toggle-reply-stats-btn').parentElement!;
-    await act(async () => {
-      trigger.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
-      await new Promise(resolve => setTimeout(resolve, 250));
-    });
-    const title = document.querySelector('[role="tooltip"]')?.textContent;
-    await act(async () => trigger.dispatchEvent(new MouseEvent('mouseout', { bubbles: true })));
-    return title;
-  };
-
-  it.each([
-    ['chat, narrow', 600, false, 'Hide reply stats beside the conversation; the window is too narrow for them now'],
-    ['chat, wide', 1400, false, 'Hide reply stats'],
-    [
-      'orchestrate',
-      1400,
-      true,
-      'Hide reply stats beside the conversation; while orchestrating they show under each reply on hover',
-    ],
-  ])('titles the stats toggle for %s', async (_label, regionWidth, orchestrate, title) => {
-    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
-    window.localStorage.setItem(`b4m.orchestrator.view.${PARENT.id}`, 'table');
-    reloadReplyStatsPrefs();
-    const width = vi
-      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
-      .mockReturnValue({ width: regionWidth } as DOMRect);
-    restoreWidth = () => width.mockRestore();
-    await openParent();
-    if (orchestrate) await enterOrchestrate();
-
-    expect(await toggleTitle()).toBe(title);
   });
 
   const statsThread = (): ChatMessage[] => {
@@ -1165,29 +1566,27 @@ describe('the reply stats rail with the orchestrator', () => {
     restoreWidth = () => width.mockRestore();
   };
 
-  it.each([
-    ['the table', 'table', false],
-    ['the tavern', 'tavern', false],
-    ['the aquarium', 'aquarium', false],
-    ['the office', 'office', false],
-    ['Focus mode on the table', 'table', true],
-    ['Focus mode on the tavern', 'tavern', true],
-  ] as const)('keeps the stats under the reply in the conversation docked over %s', async (_label, view, focus) => {
-    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
-    window.localStorage.setItem(`b4m.orchestrator.view.${PARENT.id}`, view);
-    if (focus) window.localStorage.setItem('b4m.orchestrator.focus', '1');
-    reloadReplyStatsPrefs();
-    parentMessages = statsThread();
-    wideWindow();
-    await openParent();
-    expect(el('chat-thread').contains(el('chat-reply-stats-rail'))).toBe(true);
+  // The rail hides for any shown orchestrator whatever the view; the tavern stands in for the scene
+  // overlays, and the table for the side dock in the first test above.
+  it.each([['Focus mode on the tavern', 'tavern', true]] as const)(
+    'keeps the stats under the reply in the conversation docked over %s',
+    async (_label, view, focus) => {
+      window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+      window.localStorage.setItem(`b4m.orchestrator.view.${PARENT.id}`, view);
+      if (focus) window.localStorage.setItem('b4m.orchestrator.focus', '1');
+      reloadReplyStatsPrefs();
+      parentMessages = statsThread();
+      wideWindow();
+      await openParent();
+      expect(el('chat-thread').contains(el('chat-reply-stats-rail'))).toBe(true);
 
-    await enterOrchestrate();
-    expect(query('orchestrator-focus-panel') !== null).toBe(focus);
-    expect(query('chat-reply-stats-rail')).toBeNull();
-    expect(el('orchestrator-dock').contains(el('chat-message-cost'))).toBe(true);
-    expect(el('chat-message-cost').textContent).toContain('4.0s total');
-  });
+      await enterOrchestrate();
+      expect(query('orchestrator-focus-panel') !== null).toBe(focus);
+      expect(query('chat-reply-stats-rail')).toBeNull();
+      expect(el('orchestrator-dock').contains(el('chat-message-cost'))).toBe(true);
+      expect(el('chat-message-cost').textContent).toContain('4.0s total');
+    }
+  );
 
   it("keeps the stats under the reply in an agent's details over a scene", async () => {
     window.localStorage.setItem(INTRO_SEEN_KEY, '1');

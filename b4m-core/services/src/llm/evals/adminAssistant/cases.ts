@@ -62,6 +62,12 @@ export const ADMIN_EVAL_CASES: readonly AdminEvalCase[] = [
     expectViewIds: ['admin.credit_analytics'],
   },
   {
+    id: 'where-elevenlabs-plan-usage',
+    category: 'where-is',
+    question: 'How much of our ElevenLabs plan have we used this billing cycle?',
+    expectViewIds: ['admin.credit_analytics'],
+  },
+  {
     id: 'where-legacy-api-keys',
     category: 'where-is',
     question: 'Where can I see who still uses legacy API keys before legacy access ends?',
@@ -99,6 +105,18 @@ export const ADMIN_EVAL_CASES: readonly AdminEvalCase[] = [
     expectViewIds: ['admin.invite_codes'],
   },
   {
+    id: 'where-status-page',
+    category: 'where-is',
+    question: 'Where do I post an incident update to the public status page?',
+    expectViewIds: ['admin.status_page'],
+  },
+  {
+    id: 'where-status-ecosystem-products',
+    category: 'where-is',
+    question: 'Where do I onboard a product to the ecosystem section of the status page?',
+    expectViewIds: ['admin.status_page'],
+  },
+  {
     id: 'where-dead-letters',
     category: 'where-is',
     question: 'Where do I replay failed background messages?',
@@ -132,6 +150,12 @@ export const ADMIN_EVAL_CASES: readonly AdminEvalCase[] = [
     expectViewIds: ['admin.organizations', 'admin.credit_analytics'],
   },
   {
+    id: 'howto-delete-space',
+    category: 'how-to',
+    question: 'How do I delete a Space or remove a member from it as an admin?',
+    expectViewIds: ['admin.spaces'],
+  },
+  {
     id: 'howto-user-credits',
     category: 'how-to',
     question: 'How do I add credits to a single user?',
@@ -160,6 +184,12 @@ export const ADMIN_EVAL_CASES: readonly AdminEvalCase[] = [
     category: 'how-to',
     question: 'How do I review image moderation incidents?',
     expectViewIds: ['admin.moderation_incidents'],
+  },
+  {
+    id: 'howto-text-moderation',
+    category: 'how-to',
+    question: 'Where do I review users who are pending suspension for flagged prompts?',
+    expectViewIds: ['admin.text_moderation_review'],
   },
   {
     id: 'howto-feedback',
@@ -191,6 +221,13 @@ export const ADMIN_EVAL_CASES: readonly AdminEvalCase[] = [
     expectViewIds: ['admin.signup_domain_holds'],
     expectTools: ['admin_search_guide'],
     expect: ['\\bdomains?\\b', '\\b(?:holds?|held|suspicious|risky|paused)\\b'],
+  },
+  {
+    id: 'where-abuse-controls',
+    category: 'where-is',
+    question: 'Where can I see and change every abuse control, such as signup limits and spend caps, in one place?',
+    expectViewIds: ['admin.security_dashboard'],
+    expect: ['\\babuse controls?\\b'],
   },
   {
     id: 'what-detections',

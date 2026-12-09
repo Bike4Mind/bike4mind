@@ -23,6 +23,16 @@ import { APP_NAME } from '@client/config/general';
 import { useUserSettings } from '@client/app/contexts/UserSettingsContext';
 import NewUserWelcome from './NewUserWelcome';
 
+// Sky-greeting lines (body-md level); the box that holds them reserves their height from these.
+const SKY_LINE_FONT_SIZE = '13px';
+const SKY_LINE_GAP = 0.5;
+// On narrow screens the moon line's full-moon suffix wraps, so the box reserves one extra line there.
+const SKY_LINES_RESERVED = { desktop: 2, mobile: 3 };
+// The column's top offset follows the viewport only, not its content or the pane height, so a block arriving late
+// or the composer below resizing never moves what is already on screen. vh, not dvh, so a mobile toolbar
+// collapsing does not move it either.
+const SPLASH_TOP_OFFSET = 'calc(16px + 8vh)';
+
 // Shake animation for the magic 8-ball logo
 const shakeAnimation = keyframes`
   0%, 100% { transform: rotate(0deg); }
@@ -733,6 +743,7 @@ const NotebookSplash: React.FC = () => {
 
   return (
     <Box
+      data-testid="notebook-splash-column"
       sx={{
         height: '100%',
         width: '100%',
@@ -741,9 +752,10 @@ const NotebookSplash: React.FC = () => {
         overflow: 'auto',
         display: 'flex',
         flexDirection: 'column',
-        justifyContent: 'center',
+        justifyContent: 'flex-start',
         alignItems: 'center',
-        py: { xs: 3, sm: 4 },
+        pt: SPLASH_TOP_OFFSET,
+        pb: { xs: 3, sm: 4 },
         px: { xs: 2, sm: 4 },
         gap: { xs: 3, sm: 3 },
       }}
@@ -819,33 +831,46 @@ const NotebookSplash: React.FC = () => {
           </Typography>
 
           {/* Sky Greeting - Astronomy Info */}
-          {skyGreeting && (
-            <Box sx={{ mt: 1.5 }}>
-              <Typography
-                sx={{
-                  color: 'text.primary',
-                  fontSize: '13px',
-                }}
-              >
-                {skyGreeting.moon.emoji} {skyGreeting.moon.phase} ({skyGreeting.moon.illumination}% illuminated)
-                {skyGreeting.moon.daysToFullMoon <= 3 && (
-                  <>
-                    {' '}
-                    &bull; {skyGreeting.moon.nextFullMoonName} in {Math.round(skyGreeting.moon.daysToFullMoon)} days
-                  </>
-                )}
-              </Typography>
-              <Typography
-                sx={{
-                  color: 'text.tertiary',
-                  fontSize: '13px',
-                  mt: 0.5,
-                }}
-              >
-                {skyGreeting.planet}
-              </Typography>
-            </Box>
-          )}
+          <Box
+            data-testid="notebook-splash-sky-greeting"
+            aria-hidden={skyGreeting ? undefined : true}
+            sx={theme => ({
+              mt: 1.5,
+              // Reserved from first paint: a block arriving late would push the welcome card below it down.
+              // Must match the lines' size, line height and gap.
+              minHeight: `calc(${isMobile ? SKY_LINES_RESERVED.mobile : SKY_LINES_RESERVED.desktop} * ${SKY_LINE_FONT_SIZE} * ${theme.typography['body-md'].lineHeight} + ${theme.spacing(SKY_LINE_GAP)})`,
+            })}
+          >
+            {skyGreeting && (
+              <>
+                <Typography
+                  level="body-md"
+                  sx={{
+                    color: 'text.primary',
+                    fontSize: SKY_LINE_FONT_SIZE,
+                  }}
+                >
+                  {skyGreeting.moon.emoji} {skyGreeting.moon.phase} ({skyGreeting.moon.illumination}% illuminated)
+                  {skyGreeting.moon.daysToFullMoon <= 3 && (
+                    <>
+                      {' '}
+                      &bull; {skyGreeting.moon.nextFullMoonName} in {Math.round(skyGreeting.moon.daysToFullMoon)} days
+                    </>
+                  )}
+                </Typography>
+                <Typography
+                  level="body-md"
+                  sx={{
+                    color: 'text.tertiary',
+                    fontSize: SKY_LINE_FONT_SIZE,
+                    mt: SKY_LINE_GAP,
+                  }}
+                >
+                  {skyGreeting.planet}
+                </Typography>
+              </>
+            )}
+          </Box>
         </Box>
       </Box>
 

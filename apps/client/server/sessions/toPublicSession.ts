@@ -22,7 +22,11 @@ export function toPublicSession(session: ISessionDocument): SessionResponse {
     includeLibraryFiles: redacted.includeLibraryFiles,
     promptCacheTtl: redacted.promptCacheTtl,
     lastUsedModel: redacted.lastUsedModel,
+    retentionMode: redacted.retentionMode,
     firstCreated: redacted.firstCreated,
     lastUpdated: redacted.lastUpdated,
+    updatedAt: session.updatedAt,
+    // Read off the document: a tombstone only reaches here from the change listing.
+    ...(session.deletedAt ? { deletedAt: session.deletedAt } : {}),
   };
 }

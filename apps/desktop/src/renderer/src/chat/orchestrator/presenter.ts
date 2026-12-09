@@ -2,7 +2,7 @@ import type { PendingDecision } from '@shared/orchestration';
 import type { ViewAction, ViewApproval } from '@shared/viewSnapshot';
 import type { InnkeeperDesk } from './OrchestratorStage';
 import type { AgentView, ParentView } from './roster';
-import { isOneClickDecision } from './tavern/bubbleAnswer';
+import { isOneClickDecision } from './scene/bubbleAnswer';
 
 /*
  * Presenter mode: the Orchestrate stage with every word that came from the work itself replaced, so the
@@ -23,7 +23,7 @@ const presenterApprovalLabel = (index: number) => `Approval ${index + 1}`;
 
 /**
  * Every AgentView field and what Presenter mode does with it. A field added to AgentView fails to compile
- * here until it has a decision, and presenter.test.ts checks redactAgent against this table field by field.
+ * here until it has a decision, and presenter.views.test.tsx checks redactAgent against this table field by field.
  */
 export const AGENT_FIELD_REDACTION = {
   id: 'keep',
@@ -48,8 +48,11 @@ export const AGENT_FIELD_REDACTION = {
   lastSnippet: 'drop',
   usdCost: 'drop',
   credits: 'drop',
+  plan: 'drop',
   pr: 'drop',
+  review: 'drop',
   branch: 'drop',
+  background: 'drop',
   redacted: 'replace',
 } as const satisfies Record<keyof AgentView, FieldRedaction>;
 

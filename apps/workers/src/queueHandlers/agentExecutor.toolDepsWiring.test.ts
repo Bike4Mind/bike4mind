@@ -84,6 +84,15 @@ describe('agentExecutor toolDeps wiring', () => {
     expect(source).toMatch(/nodeDefaults: \{[^}]*oauthClientId: execution\.oauthClientId,/);
   });
 
+  it('carries the public lake scope to every child row', () => {
+    const baseFieldsAt = source.indexOf('const baseFields = {');
+    expect(source.slice(baseFieldsAt, source.indexOf('};', baseFieldsAt))).toContain(
+      '...(execution.publicLakeScope && { publicLakeScope: execution.publicLakeScope }),'
+    );
+    expect(source).toMatch(/nodeDefaults: \{[^}]*publicLakeScope: execution\.publicLakeScope,/);
+    expect(source).toContain('followedLakeIds: await resolveRunFollowedLakeIds(child, logger),');
+  });
+
   // The MCP tools are merged into the built list AFTER the native name filter, so this denylist is
   // the only thing that reaches a `server__tool` id - and it is the only place the surface denials
   // do. `processExecution` has no harness, so the call itself is pinned here.

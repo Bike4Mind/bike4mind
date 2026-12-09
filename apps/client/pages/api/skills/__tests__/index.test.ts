@@ -17,7 +17,7 @@ vi.mock('@client/server/middlewares/baseApi', () => ({
 
 const mockCreate = vi.fn();
 const mockSearchAccessible = vi.fn();
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/ai/SkillModel', () => ({
   skillRepository: {
     create: (...a: unknown[]) => mockCreate(...a),
     searchAccessible: (...a: unknown[]) => mockSearchAccessible(...a),
@@ -25,7 +25,7 @@ vi.mock('@bike4mind/database', () => ({
 }));
 
 const mockFindIdsAdministeredBy = vi.fn();
-vi.mock('@bike4mind/database/infra', () => ({
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
   organizationRepository: { findIdsAdministeredBy: (...a: unknown[]) => mockFindIdsAdministeredBy(...a) },
 }));
 

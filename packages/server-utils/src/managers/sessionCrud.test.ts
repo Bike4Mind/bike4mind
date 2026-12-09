@@ -27,6 +27,7 @@ const {
   const SessionModelMock: any = vi.fn(function (this: Record<string, unknown>, data: Record<string, unknown>) {
     Object.assign(this, data, { id: 'new-session-id', save: sessionSave });
   });
+  SessionModelMock.modelName = 'Session';
   SessionModelMock.findOne = vi.fn();
   SessionModelMock.find = vi.fn();
   SessionModelMock.findById = vi.fn();
@@ -69,22 +70,24 @@ const {
 // ---- Side-effect boundary: spy on composition, not real implementations ----
 vi.mock('./sessionSideEffects', () => sideEffects);
 
-vi.mock('@bike4mind/services', () => ({
-  sessionService: { createSession: createSessionService, updateSession: updateSessionService },
-  projectService: { get: projectGet },
+vi.mock('@bike4mind/services/sessionService', () => ({
+  createSession: createSessionService,
+  updateSession: updateSessionService,
 }));
+vi.mock('@bike4mind/services/projectService', () => ({ get: projectGet }));
 
-vi.mock('@bike4mind/database', () => ({
-  Session: SessionModelMock,
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
   User: UserMock,
-  mongoose: { Types: { ObjectId: class {} } },
-  compareMongoIds: (a: unknown, b: unknown) => String(a) === String(b),
-  favoriteRepository: { find: favoriteRepoFind },
-  fabFileRepository: { findMetadataByIds: fabFileFindMetadataByIds },
-  projectRepository: {},
-  agentRepository: {},
-  cacheRepository: {},
   userRepository: { update: userRepoUpdate, findById: userRepoFindById },
+}));
+vi.mock('@bike4mind/database/models/content/FavoriteModel', () => ({ favoriteRepository: { find: favoriteRepoFind } }));
+vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({
+  fabFileRepository: { findMetadataByIds: fabFileFindMetadataByIds },
+}));
+vi.mock('@bike4mind/database/models/content/ProjectModel', () => ({ projectRepository: {} }));
+vi.mock('@bike4mind/database/models/ai/AgentModel', () => ({ agentRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', () => ({ cacheRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/admin/AdminRoleModel', () => ({
   adminRoleRepository: { findByIds: (ids: string[]) => findAdminRoles(ids) },
 }));
 
@@ -92,9 +95,8 @@ vi.mock('../auth/ability', () => ({
   default: defineAbilitiesForSpy,
 }));
 
-vi.mock('@bike4mind/database/auth', () => ({
-  // find is shared with SessionModelMock so tests can drive both bindings from one mock.
-  Session: { modelName: 'Session', find: SessionModelMock.find },
+vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({
+  Session: SessionModelMock,
   sessionRepository: {
     findById: sessionRepoFindById,
     findByIdAndUserId: sessionRepoFindByIdAndUserId,
@@ -106,6 +108,7 @@ vi.mock('@bike4mind/common', async importOriginal => {
   const actual = await importOriginal<typeof import('@bike4mind/common')>();
   return {
     isSessionPinnableAttachment: actual.isSessionPinnableAttachment,
+    isTemporarySession: actual.isTemporarySession,
     AdminRoleIdSchema: actual.AdminRoleIdSchema,
     sortAdminPermissions: actual.sortAdminPermissions,
     hasAdminPermission: actual.hasAdminPermission,
@@ -272,6 +275,18 @@ describe('sessionCrud', () => {
 
       const [, params] = createSessionService.mock.calls.at(-1)!;
       expect(params).toEqual(expect.objectContaining({ agentIds: [] }));
+    });
+
+    it('forwards a requested retentionMode to createSession, and omits it when none was asked for', async () => {
+      createSessionService.mockResolvedValue({ id: 'sess-new', name: 'New Notebook' });
+
+      await getOrCreateSession({ user, ability: allowAbility, logger, retentionMode: 'temporary' });
+      expect(createSessionService.mock.calls.at(-1)![1]).toEqual(
+        expect.objectContaining({ retentionMode: 'temporary' })
+      );
+
+      await getOrCreateSession({ user, ability: allowAbility, logger });
+      expect(createSessionService.mock.calls.at(-1)![1]).not.toHaveProperty('retentionMode');
     });
 
     it('ignores agentIds when an existing session is resolved (no create, no attach)', async () => {
@@ -517,6 +532,22 @@ describe('sessionCrud', () => {
       );
       expect(recordNotebookAddedToProjectActivity).toHaveBeenCalledWith('proj-1', 'user-1');
       await Promise.all(result.asyncPromises);
+    });
+
+    it('logs no project add or activity for a temporary session, which createSession keeps out of the project', async () => {
+      createSessionService.mockResolvedValueOnce({ id: 'sess-new', name: 'New Notebook', retentionMode: 'temporary' });
+
+      await getOrCreateSession({
+        projectId: 'proj-1',
+        retentionMode: 'temporary',
+        user,
+        ability: allowAbility,
+        logger,
+      });
+
+      expect(projectGet).not.toHaveBeenCalled();
+      expect(logProjectSessionAddedEvent).not.toHaveBeenCalled();
+      expect(recordNotebookAddedToProjectActivity).not.toHaveBeenCalled();
     });
   });
 

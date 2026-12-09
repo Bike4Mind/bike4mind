@@ -41,7 +41,23 @@ const tagMocks = vi.hoisted(() => ({
 }));
 const payOrgInviteBonus = vi.hoisted(() => vi.fn().mockResolvedValue(0));
 vi.mock('@server/credits/orgInviteBonus', () => ({ payOrgInviteBonus }));
-vi.mock('@bike4mind/services', () => ({ sharingService: { acceptInvite } }));
+vi.mock('@bike4mind/services', () => ({ sharingService: { acceptInvite, resolveAddressedInvite } }));
+const resolveAddressedInvite = vi.hoisted(() => vi.fn().mockResolvedValue(null));
+vi.mock('@bike4mind/services/sharingService', () => ({ acceptInvite, resolveAddressedInvite }));
+vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({
+  FabFile: {},
+  fabFileRepository: { findById: tagMocks.fabFileFindById },
+}));
+vi.mock('@bike4mind/database/models/social/GroupModel', () => ({ Group: {} }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  Organization: {},
+  organizationRepository: {},
+}));
+vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({ Session: {}, sessionRepository: {} }));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ User: {} }));
+vi.mock('@bike4mind/database/models/content/ProjectModel', () => ({ projectRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/admin/SpaceModel', () => ({ spaceRepository: {} }));
+vi.mock('@bike4mind/database/models/social/InviteModel', () => ({ inviteRepository: {} }));
 vi.mock('@bike4mind/server-utils/middlewares/featureFlag', () => ({ isFeatureEnabled: vi.fn(async () => false) }));
 vi.mock('@bike4mind/utils', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/utils')>()),
@@ -49,6 +65,7 @@ vi.mock('@bike4mind/utils', async importOriginal => ({
   getSettingsValue: () => 1000,
 }));
 vi.mock('@bike4mind/database', () => ({
+  spaceAuditRepository: { record: vi.fn(async () => undefined) },
   spaceRepository: {},
   adminSettingsRepository: {},
   // accept.ts adapters + inviteManager's module-load imports
@@ -79,7 +96,10 @@ vi.mock('@server/utils/inviteAcceptLimits', () => ({ reserveInviteAccept }));
 import '@pages/api/invites/[id]/accept';
 
 describe('POST /api/invites/[id]/accept - recipient filtering', () => {
-  beforeEach(() => acceptInvite.mockClear());
+  beforeEach(() => {
+    acceptInvite.mockClear();
+    reserveInviteAccept.mockClear();
+  });
 
   it('strips co-recipients from the returned invite', async () => {
     const { req, res } = createMocks({ method: 'POST', query: { id: 'inv1' } });
@@ -91,6 +111,19 @@ describe('POST /api/invites/[id]/accept - recipient filtering', () => {
     expect(body.recipients.accepted).toEqual(['me@x.com']);
     expect(JSON.stringify(body)).not.toContain('other@x.com');
     expect(body.acceptOutcome).toBe('accepted');
+  });
+
+  it('answers 404 for a Space invite with EnableSpaces off, without charging or accepting', async () => {
+    resolveAddressedInvite.mockResolvedValueOnce({ id: 'inv1', type: 'Space' });
+    const { req, res } = createMocks({ method: 'POST', query: { id: 'inv1' } });
+    Object.assign(req, { user: { id: 'u1', email: 'me@x.com' }, ability: {} });
+
+    await expect(mockRefs.postHandler!(req, res)).rejects.toMatchObject({
+      statusCode: 404,
+      message: 'Invite not found',
+    });
+    expect(reserveInviteAccept).not.toHaveBeenCalled();
+    expect(acceptInvite).not.toHaveBeenCalled();
   });
 
   it('reports an existing member accepting a named org invite as already-member', async () => {

@@ -1,13 +1,15 @@
 import { Logger } from '@bike4mind/observability';
-import { IFabFileRepository, IProjectRepository, IUserRepository, isImageServeable } from '@bike4mind/common';
 import {
+  IFabFileRepository,
+  IProjectRepository,
+  IUserRepository,
+  isImageServeable,
   NotFoundError,
   secureParameters,
-  BaseStorage,
-  fileUrlSigningDate,
-  fileContentExp,
-  FILE_URL_TTL_SECONDS,
-} from '@bike4mind/utils';
+} from '@bike4mind/common';
+import { BaseStorage } from '@bike4mind/fab-pipeline/storage';
+import { fileUrlSigningDate, FILE_URL_TTL_SECONDS } from '@bike4mind/utils/signedUrlWindow';
+import { fileContentExp } from '@bike4mind/utils/fileContentToken';
 import { z } from 'zod';
 import { storageReadOverrides } from '@bike4mind/utils/contentDisposition';
 import { signedUrlExpiresAt, type GetFabFileAdapter } from '../fabFileService/get';
@@ -41,7 +43,11 @@ export const listFiles = async (
   const project = await adapters.db.projects.shareable.findAccessibleById(user, projectId);
   if (!project) throw new NotFoundError('Project not found');
 
-  const files = await adapters.db.files.findAllByIds(project.fileIds);
+  // Listed in the project is not a grant: only files the caller can still read.
+  const readable = new Set(
+    (await adapters.db.files.shareable.findAllAccessibleByIds(user, project.fileIds)).map(file => String(file.id))
+  );
+  const files = (await adapters.db.files.findAllByIds(project.fileIds)).filter(file => readable.has(String(file.id)));
 
   // Sign on read: URLs are response-only and never stored
   if (adapters.storage) {

@@ -8,20 +8,29 @@ struct BriefView: View {
   let briefID: String?
 
   var body: some View {
-    BriefScreen(api: services.briefs, pendingActions: services.pendingActions, briefID: briefID)
+    BriefScreen(
+      api: services.briefs, pendingActions: services.pendingActions, followUps: services.briefFollowUps,
+      briefID: briefID)
   }
 }
 
 private struct BriefScreen: View {
   @State private var model: BriefViewModel
   @Environment(AppServices.self) private var services
+  @Environment(\.openURL) private var openURL
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var editingFollowUp: BriefDecision?
+  @State private var noMailApp = false
 
-  init(api: any BriefAPI, pendingActions: any PendingActionAPI, briefID: String?) {
-    _model = State(initialValue: BriefViewModel(api: api, briefID: briefID, pendingActions: pendingActions))
+  init(api: any BriefAPI, pendingActions: any PendingActionAPI, followUps: any BriefFollowUpAPI, briefID: String?) {
+    _model = State(
+      initialValue: BriefViewModel(
+        api: api, briefID: briefID, pendingActions: pendingActions, followUps: followUps))
   }
 
   var body: some View {
     content
+      .readablePageWidth()
       .background(Tokens.Palette.background)
       .navigationTitle("Brief")
       .navigationBarTitleDisplayMode(.inline)
@@ -30,6 +39,15 @@ private struct BriefScreen: View {
         services.refreshWidgetPendingDecisions()
       }
       .onDisappear { model.cancel() }
+      .sensoryFeedback(trigger: model.hapticTrigger) { _, trigger in trigger?.haptic.feedback }
+      .sheet(item: $editingFollowUp) { decision in
+        FollowUpEditSheet(
+          decision: decision, failure: { model.followUpFailure(for: decision) },
+          save: { edit in await model.editFollowUp(decision, edit) })
+      }
+      .alert("No mail app is set up on this device to send the draft.", isPresented: $noMailApp) {
+        Button("OK", role: .cancel) {}
+      }
       .refreshable {
         await model.refresh()
         services.refreshWidgetPendingDecisions()
@@ -61,8 +79,10 @@ private struct BriefScreen: View {
   private var content: some View {
     switch (model.state, model.brief) {
     case (.loading, nil):
-      ProgressView("Loading brief")
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+      BriefSkeleton()
+        // Not a scroll view, so `readablePageWidth()` misses it; cap it to the same column as the brief.
+        .frame(maxWidth: Tokens.Layout.pageMaxWidth)
+        .frame(maxWidth: .infinity)
         .accessibilityIdentifier("brief-loading")
     case (.failed(let error), nil):
       ContentUnavailableView {
@@ -120,7 +140,7 @@ private struct BriefScreen: View {
       VStack(spacing: Tokens.Spacing.m) {
         if case .failed(let error) = model.state {
           Label("Couldn't check on the brief", systemImage: "wifi.exclamationmark")
-            .font(.headline)
+            .font(Tokens.Typography.headline)
           Text(error.message)
             .font(Tokens.Typography.caption)
             .foregroundStyle(Tokens.Palette.secondaryText)
@@ -128,7 +148,7 @@ private struct BriefScreen: View {
           checkAgainButton
         } else if model.composeTimedOut {
           Label("Still working on it", systemImage: "clock")
-            .font(.headline)
+            .font(Tokens.Typography.headline)
           Text("This is taking longer than usual. Check again in a moment.")
             .font(Tokens.Typography.caption)
             .foregroundStyle(Tokens.Palette.secondaryText)
@@ -171,7 +191,7 @@ private struct BriefScreen: View {
           }
           if let headline = brief.headline, !headline.isEmpty {
             Text(headline)
-              .font(.title2.weight(.semibold))
+              .font(Tokens.Typography.title)
               .foregroundStyle(Tokens.Palette.primaryText)
               .accessibilityAddTraits(.isHeader)
               .accessibilityIdentifier("brief-headline")
@@ -205,11 +225,17 @@ private struct BriefScreen: View {
               .font(Tokens.Typography.body)
               .foregroundStyle(Tokens.Palette.primaryText)
             if let approval = decision.approval {
-              approvalControls(decision, approval)
+              statusContainer { approvalControls(decision, approval) }
+                .animation(statusAnimation, value: model.approvalStates[decision.id])
+                .animation(statusAnimation, value: approval.state)
               openConversationButton(decision, sessionID: approval.sessionID)
             } else if let question = decision.question {
-              questionControls(decision, question)
+              statusContainer { questionControls(decision, question) }
+                .animation(statusAnimation, value: model.replyStates[decision.id])
+                .animation(statusAnimation, value: question.state)
               openConversationButton(decision, sessionID: question.sessionID)
+            } else if let followUp = decision.followUp {
+              followUpControls(decision, followUp)
             }
           }
           .frame(maxWidth: .infinity, alignment: .leading)
@@ -325,6 +351,94 @@ private struct BriefScreen: View {
       set: { model.setReplyDraft($0, decisionID: id, briefID: briefID) })
   }
 
+  @ViewBuilder
+  private func followUpControls(_ decision: BriefDecision, _ followUp: BriefFollowUpRef) -> some View {
+    let local = model.followUpStates[decision.id]
+    if let detail = followUpDetail(followUp) {
+      statusText(detail, id: "brief-followup-kind")
+    }
+    if followUp.kind == .followUpEmail, let draft = decision.draftReply {
+      VStack(alignment: .leading, spacing: Tokens.Spacing.xs) {
+        Text("To: \(draft.to)")
+        Text("Subject: \(draft.subject)")
+        Text(draft.body).lineLimit(6)
+      }
+      .font(Tokens.Typography.caption)
+      .foregroundStyle(Tokens.Palette.primaryText)
+      .accessibilityIdentifier("brief-followup-draft")
+    }
+    if followUp.isActionable {
+      if case .failed(let failure) = local {
+        statusText(failure.message, id: "brief-followup-error")
+      }
+      if local == .submitting {
+        ProgressView()
+          .accessibilityIdentifier("brief-followup-progress")
+      } else {
+        HStack(spacing: Tokens.Spacing.s) {
+          Button("Approve") { resolveFollowUp(decision, .approve) }
+            .buttonStyle(.borderedProminent)
+            .accessibilityLabel("Approve: \(decision.text)")
+            .accessibilityIdentifier("brief-followup-approve-btn")
+          Button("Edit") { editingFollowUp = decision }
+            .buttonStyle(.bordered)
+            .accessibilityLabel("Edit: \(decision.text)")
+            .accessibilityIdentifier("brief-followup-edit-btn")
+          Button("Dismiss", role: .destructive) { resolveFollowUp(decision, .dismiss) }
+            .buttonStyle(.bordered)
+            .accessibilityLabel("Dismiss: \(decision.text)")
+            .accessibilityIdentifier("brief-followup-dismiss-btn")
+        }
+      }
+    } else {
+      if let label = followUpStateLabel(followUp.state) {
+        statusText(label, id: "brief-followup-state")
+      }
+      // Approval is recorded before the mail handoff, so a draft the mail app never opened can still be sent.
+      if followUp.kind == .followUpEmail, followUp.state == .approved, let url = decision.draftReply?.mailtoURL {
+        Button("Open in Mail") { openMail(url) }
+          .buttonStyle(.bordered)
+          .accessibilityLabel("Open in Mail: \(decision.text)")
+          .accessibilityIdentifier("brief-followup-open-mail-btn")
+      }
+    }
+  }
+
+  private func followUpDetail(_ followUp: BriefFollowUpRef) -> String? {
+    switch followUp.kind {
+    case .actionItem: "Action item"
+    case .followUpEmail: "Follow-up email"
+    case .reminder:
+      followUp.remindAt.map { "Reminder, \($0.formatted(date: .abbreviated, time: .shortened))" }
+        ?? "Reminder, no time set yet"
+    case .unknown: nil
+    }
+  }
+
+  private func followUpStateLabel(_ state: BriefFollowUpState) -> String? {
+    switch state {
+    case .approved: "Approved"
+    case .dismissed: "Dismissed"
+    case .pending, .unknown: nil
+    }
+  }
+
+  private func resolveFollowUp(_ decision: BriefDecision, _ outcome: BriefDecisionOutcome) {
+    let briefID = model.brief?.id
+    Task {
+      guard model.brief?.id == briefID else { return }
+      if let draft = await model.resolveFollowUp(decision, outcome), let url = draft.mailtoURL {
+        openMail(url)
+      }
+    }
+  }
+
+  private func openMail(_ url: URL) {
+    openURL(url) { accepted in
+      if !accepted { noMailApp = true }
+    }
+  }
+
   private func decide(_ decision: BriefDecision, _ answer: PendingActionDecision) {
     let briefID = model.brief?.id
     Task {
@@ -342,8 +456,18 @@ private struct BriefScreen: View {
     }
   }
 
+  private var statusAnimation: Animation? { reduceMotion ? nil : .smooth(duration: 0.25) }
+
+  /// `.animation(_:value:)` on a bare view list attaches to each child, so a swapped-in branch is inserted
+  /// without it. One container carries the animation across the swap, as the generation tile's ZStack does.
+  private func statusContainer<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+    VStack(alignment: .leading, spacing: Tokens.Spacing.s) { content() }
+      .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
   private func statusText(_ text: String, id: String) -> some View {
     Text(text)
+      .contentTransition(.opacity)
       .font(Tokens.Typography.caption)
       .foregroundStyle(Tokens.Palette.secondaryText)
       .accessibilityIdentifier(id)
@@ -376,11 +500,36 @@ private struct BriefScreen: View {
   ) -> some View {
     VStack(alignment: .leading, spacing: Tokens.Spacing.s) {
       Text(title)
-        .font(.headline)
+        .font(Tokens.Typography.headline)
         .foregroundStyle(Tokens.Palette.primaryText)
         .accessibilityAddTraits(.isHeader)
       content()
     }
     .accessibilityIdentifier(id)
+  }
+}
+
+/// Mirrors the loaded brief: a headline and period line, then titled sections of rows.
+private struct BriefSkeleton: View {
+  private static let rowFractions: [[CGFloat]] = [[0.9, 0.75], [0.85, 0.6, 0.7], [0.8, 0.65]]
+
+  var body: some View {
+    SkeletonContainer(label: "Loading brief") {
+      VStack(alignment: .leading, spacing: Tokens.Spacing.l) {
+        VStack(alignment: .leading, spacing: Tokens.Spacing.s) {
+          SkeletonBlock(widthFraction: 0.75, height: 24)
+          SkeletonBlock(widthFraction: 0.35, height: 12)
+        }
+        ForEach(Self.rowFractions.indices, id: \.self) { section in
+          VStack(alignment: .leading, spacing: Tokens.Spacing.s) {
+            SkeletonBlock(widthFraction: 0.4, height: 17)
+            ForEach(Self.rowFractions[section].indices, id: \.self) { row in
+              SkeletonBlock(widthFraction: Self.rowFractions[section][row])
+            }
+          }
+        }
+      }
+      .padding(Tokens.Spacing.m)
+    }
   }
 }

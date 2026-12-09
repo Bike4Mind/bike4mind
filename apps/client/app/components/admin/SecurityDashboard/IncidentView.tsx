@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { Alert, Box, Button, Skeleton, Stack, Typography } from '@mui/joy';
 import type { UseQueryResult } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
+import { missingAdminPermissionMessage } from '@bike4mind/common';
 import { useSecurityIncidentSignals, useSecurityIncidentState, useSignupAnomaly } from '@client/app/hooks/data/admin';
 import {
   SIGNUP_TIMESERIES_RANGE_LABELS,
@@ -10,9 +11,11 @@ import {
 import { AnalyticsTermHelp } from '../EventMetrics/components/AnalyticsTermHelp';
 import { SignupChart } from '../Signups/SignupChart';
 import { useSignupTimeseries } from '../Signups/useSignupTimeseries';
+import { AdminTabAction } from '../Models/AdminTabAction';
 import { AnomalyBanner } from '../Users/AnomalyBanner';
 import { AdminTab } from '../adminSidebarConfig';
-import { adminTabLinkSearch, adminTabToSlug } from '../adminTabSlugs';
+import { DELEGATED_ADMIN_TAB_PERMISSIONS } from '../adminTabPermissions';
+import { adminTabFromSlug, adminTabLinkSearch, adminTabToSlug } from '../adminTabSlugs';
 import { useSecurityDashboardSearch } from './useSecurityDashboardSearch';
 import {
   ErrorState,
@@ -37,7 +40,7 @@ import {
   type IncidentSignals,
   type IncidentState,
   type PaymentWindow,
-} from './incidentTypes';
+} from '@bike4mind/server-utils/app/components/admin/SecurityDashboard/incidentTypes';
 
 const DASH = '\u2014';
 const SIGNALS_DOWN = 'Could not load live signals.';
@@ -522,6 +525,16 @@ function DefensesCard({ signals, state }: { signals: Source<IncidentSignals>; st
   );
 }
 
+/**
+ * The tab a queue link lands on (Held grants opens a section of Invite Center), and the reason shown when the admin
+ * cannot open it, from the permission that tab needs.
+ */
+function queueLinkGate(tab: AdminTab): { tab: AdminTab; message: string | undefined } {
+  const landing = adminTabFromSlug(adminTabLinkSearch(tab).tab) ?? tab;
+  const requirement = DELEGATED_ADMIN_TAB_PERMISSIONS[landing];
+  return { tab: landing, message: requirement ? missingAdminPermissionMessage(requirement) : undefined };
+}
+
 function QueuesCard({ state, onRetry }: { state: Source<IncidentState>; onRetry: () => void }) {
   const navigate = useNavigate();
   const testId = 'security-incident-queues-card';
@@ -532,6 +545,7 @@ function QueuesCard({ state, onRetry }: { state: Source<IncidentState>; onRetry:
     <SectionCard title="Queues" data-testid={testId}>
       {QUEUES.map(queue => {
         const value = queues[queue.key];
+        const gate = queueLinkGate(queue.tab);
         return (
           <Fact key={queue.id} label={queue.label}>
             <Stack direction="row" alignItems="center" justifyContent="space-between" gap={1}>
@@ -546,15 +560,24 @@ function QueuesCard({ state, onRetry }: { state: Source<IncidentState>; onRetry:
                   {value.toLocaleString()}
                 </Box>
               )}
-              <Button
-                size="sm"
-                variant="plain"
-                aria-label={`Open ${queue.label}`}
-                onClick={() => void navigate({ to: '/admin', search: adminTabLinkSearch(queue.tab) })}
-                data-testid={`security-incident-queue-${queue.id}-btn`}
+              <AdminTabAction
+                tab={gate.tab}
+                message={gate.message}
+                testId={`security-incident-queue-${queue.id}-blocked-action`}
               >
-                Open
-              </Button>
+                {disabled => (
+                  <Button
+                    size="sm"
+                    variant="plain"
+                    aria-label={`Open ${queue.label}`}
+                    disabled={disabled}
+                    onClick={() => void navigate({ to: '/admin', search: adminTabLinkSearch(queue.tab) })}
+                    data-testid={`security-incident-queue-${queue.id}-btn`}
+                  >
+                    Open
+                  </Button>
+                )}
+              </AdminTabAction>
             </Stack>
           </Fact>
         );
@@ -828,6 +851,11 @@ export function IncidentView() {
             search: { tab: adminTabToSlug(AdminTab.Users), signedUp: 'hour', groupBy: 'emailDomain' },
           })
         }
+        wrapReview={action => (
+          <AdminTabAction tab={AdminTab.Users} testId="security-incident-review-cluster-blocked-action">
+            {action}
+          </AdminTabAction>
+        )}
       />
       {anomaly.isError && <Alert color="warning">Could not check signup anomalies. Refresh to retry.</Alert>}
       <IncidentTiles signals={signals} state={state} />

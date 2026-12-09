@@ -11,11 +11,13 @@ import {
 import { ReasonPicker } from './ReasonPicker';
 import { Kbd } from './Kbd';
 
-type TypedConfirm = {
+export type TypedConfirm = {
   /** The exact text the admin must type, e.g. the account email. */
   expected: string;
   /** What `expected` is, for the label: "Type the email address to confirm". */
   noun: string;
+  /** The sentence before "Type ... to confirm."; defaults to "This cannot be undone." */
+  lead?: string;
 };
 
 export type ActionDialogProps = {
@@ -54,7 +56,14 @@ export type ActionDialogProps = {
    * A second commit beside the primary one, gated the same way, e.g. "Save and next" in a review queue.
    * Its button id is `<id>-secondary-btn`; the reason draft is kept for the caller's next item.
    */
-  secondaryAction?: { label: string; onConfirm: (reason: string) => void | Promise<void> };
+  secondaryAction?: {
+    label: string;
+    onConfirm: (reason: string) => void | Promise<void>;
+    /** For a commit that does not use the caller's inputs, so `blockedReason` must not disable it. */
+    ignoreBlockedReason?: boolean;
+    /** For a commit the typed confirmation does not cover, e.g. a smaller grant beside a large one. */
+    skipTypedConfirm?: boolean;
+  };
   /**
    * Keeps Cancel enabled while the write is in flight, for a caller whose `onConfirm` stops at
    * `onClose` (a run of writes that checks between them and leaves the rest unsent).
@@ -64,6 +73,10 @@ export type ActionDialogProps = {
   initialReason?: AdminReasonDraft;
   /** Changing it remounts the form, re-seeding `initialReason` and clearing typed input in an open dialog. */
   formKey?: string | number;
+  /** Called when the admin edits the reason, so a caller re-seeding it later can leave typed text alone. */
+  onReasonEdit?: () => void;
+  /** Rows the reason note grows to before it scrolls (ReasonPicker default 4). */
+  reasonMaxRows?: number;
   /** Derived ids: `<id>-reason-input`, `<id>-confirm-btn`, `<id>-cancel-btn`, `<id>-hint`, `<id>-typed-input`. */
   'data-testid': string;
   /** Overrides individual derived ids where an existing test or page object depends on them. */
@@ -74,6 +87,9 @@ export type ActionDialogProps = {
  * The one dialog for audited admin writes (DESIGN_GUIDE.md section 4), built on the AdminDialog
  * shell, which supplies the focus trap, Esc to close and focus return to the opener.
  */
+// The expected value renders as inline code, which collapses whitespace runs, so match what the admin sees.
+const collapseWhitespace = (value: string) => value.replace(/\s+/g, ' ').trim();
+
 export const ActionDialog: React.FC<ActionDialogProps> = props =>
   props.open ? <ActionDialogForm key={props.formKey} {...props} /> : null;
 
@@ -96,6 +112,8 @@ const ActionDialogForm: React.FC<ActionDialogProps> = ({
   secondaryAction,
   cancelStopsWrite = false,
   initialReason = EMPTY_ADMIN_REASON,
+  onReasonEdit,
+  reasonMaxRows,
   'data-testid': testId,
   testIds = {},
 }) => {
@@ -106,15 +124,21 @@ const ActionDialogForm: React.FC<ActionDialogProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const submittingRef = useRef(false);
 
-  const typedMatches = !typedConfirm || typedValue.trim() === typedConfirm.expected;
-  const hint =
-    blockedReason ??
-    (reasonRequired && !isAdminReasonComplete(reason, reasonMinLength) ? adminReasonHint(reasonMinLength) : null) ??
-    (!typedMatches && typedConfirm ? `Type the ${typedConfirm.noun} exactly to confirm.` : null);
+  const typedMatches = !typedConfirm || collapseWhitespace(typedValue) === collapseWhitespace(typedConfirm.expected);
+  const reasonHint =
+    reasonRequired && !isAdminReasonComplete(reason, reasonMinLength) ? adminReasonHint(reasonMinLength) : null;
+  const baseHint =
+    reasonHint ?? (!typedMatches && typedConfirm ? `Type the ${typedConfirm.noun} exactly to confirm.` : null);
+  const hint = blockedReason ?? baseHint;
+  const secondaryBase = secondaryAction?.skipTypedConfirm ? reasonHint : baseHint;
+  const secondaryHint = secondaryAction?.ignoreBlockedReason ? secondaryBase : (blockedReason ?? secondaryBase);
   const busy = pending || submitting;
 
-  const handleConfirm = async (confirm: (reason: string) => void | Promise<void> = onConfirm) => {
-    if (hint || busy || submittingRef.current) return;
+  const handleConfirm = async (
+    confirm: (reason: string) => void | Promise<void> = onConfirm,
+    blocked: string | null = hint
+  ) => {
+    if (blocked || busy || submittingRef.current) return;
     submittingRef.current = true;
     setSubmitting(true);
     try {
@@ -172,10 +196,14 @@ const ActionDialogForm: React.FC<ActionDialogProps> = ({
             <ReasonPicker
               presets={reasonPresets}
               value={reason}
-              onChange={setReason}
+              onChange={draft => {
+                setReason(draft);
+                onReasonEdit?.();
+              }}
               disabled={busy}
               audited={reasonAudited}
               minLength={reasonMinLength}
+              maxRows={reasonMaxRows}
               data-testid={testIds.reason ?? `${testId}-reason-input`}
             />
           )}
@@ -186,14 +214,14 @@ const ActionDialogForm: React.FC<ActionDialogProps> = ({
                 block, so the code is forced inline, and the star is drawn here on a non-breaking space. */}
               <FormLabel htmlFor={typedInputId} slotProps={{ asterisk: { sx: { display: 'none' } } }}>
                 <span>
-                  This cannot be undone. Type{' '}
+                  {typedConfirm.lead ?? 'This cannot be undone.'} Type{' '}
                   <Typography
                     component="code"
                     fontFamily="code"
                     sx={{ display: 'inline' }}
                     data-testid={`${testId}-typed-expected`}
                   >
-                    {typedConfirm.expected}
+                    {collapseWhitespace(typedConfirm.expected)}
                   </Typography>{' '}
                   to confirm.
                   <Typography
@@ -240,9 +268,9 @@ const ActionDialogForm: React.FC<ActionDialogProps> = ({
             <Button
               variant="outlined"
               color="neutral"
-              disabled={!!hint || busy}
-              aria-describedby={hint ? hintId : undefined}
-              onClick={() => void handleConfirm(secondaryAction.onConfirm)}
+              disabled={!!secondaryHint || busy}
+              aria-describedby={secondaryHint ? hintId : undefined}
+              onClick={() => void handleConfirm(secondaryAction.onConfirm, secondaryHint)}
               data-testid={`${testId}-secondary-btn`}
             >
               {secondaryAction.label}

@@ -1,4 +1,5 @@
 import { issueSessionForRequest } from '@server/auth/issueSession';
+import { consumeFirstLandingPath } from '@server/auth/firstLandingPath';
 import { blockedSignInMessage, configuredSupportEmail } from '@server/auth/blockedSignIn';
 import { signupProtection } from '@bike4mind/server-utils/auth/signupProtection';
 import { resolveRoleAdminPermissions } from '@bike4mind/server-utils/auth/adminRoles';
@@ -137,7 +138,7 @@ const handler = baseApi({ auth: false })
     const { username, pendingToken, acceptedPolicyVersion, ageAttestation } = req.body;
     const parsedInviteCode = z.string().trim().optional().safeParse(req.body.inviteCode);
     if (!parsedInviteCode.success) {
-      return res.status(400).json({ error: 'Invalid invite code' });
+      return res.status(400).json({ error: 'Invalid invite code', field: 'inviteCode' });
     }
     const inviteCode = parsedInviteCode.data;
 
@@ -398,7 +399,8 @@ const handler = baseApi({ auth: false })
       // response carries the same redacted shape as GET /users/[id]. `select:false` alone
       // does not cover every secret field, so serialize at the boundary here too.
       const safeUser = redactUserSecretsForSelf(existingUser);
-      return respond(res, otcLoginResponseSchema, { ...safeUser, ...tokens });
+      const firstLandingPath = await consumeFirstLandingPath(existingUser.id);
+      return respond(res, otcLoginResponseSchema, { ...safeUser, firstLandingPath, ...tokens });
     }
 
     // --- NEW USER REGISTRATION ---
@@ -666,7 +668,7 @@ const handler = baseApi({ auth: false })
       type: AuthEvents.REGISTER,
       metadata: { strategy: 'otc' },
     }).catch(err => req.logger.error('OTC registration analytics log failed', err));
-    await recordSignupNetwork({ req, userId: newUser.id, method: 'otc' });
+    await recordSignupNetwork({ req, userId: newUser.id, method: 'otc', clientId: newUser.signupClientId });
     // After recordSignupNetwork so the datacenter signal sees the stored signup network.
     await refreshSignupRiskScore(newUser.id, req.logger);
     // Funnel floor (server/analytics/funnel.ts): keep the consented touches on the user so later
@@ -731,8 +733,9 @@ const handler = baseApi({ auth: false })
       device: buildSessionDevice(req),
     });
     setRefreshCookie(res, registrationSession.refreshToken);
+    const firstLandingPath = await consumeFirstLandingPath(newUser.id);
     return respond(res, otcRegistrationResponseSchema, {
-      user: redactUserSecretsForSelf(await resolveRoleAdminPermissions(newUser)),
+      user: { ...redactUserSecretsForSelf(await resolveRoleAdminPermissions(newUser)), firstLandingPath },
       accessToken: registrationSession.accessToken,
       ...(domainGrant.packageRefusal && {
         signupGrantNotice: signupDomainGrantRefusalNotice(domainGrant.packageRefusal),

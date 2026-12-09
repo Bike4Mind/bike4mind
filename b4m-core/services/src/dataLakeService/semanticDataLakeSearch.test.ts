@@ -1657,6 +1657,78 @@ describe('semanticDataLakeSearch Atlas $vectorSearch cutover', () => {
     expect(result.results.map(r => r.fileId).sort()).toEqual(['fresh', 'ready']);
   });
 
+  describe('fallback-to-scan metrics', () => {
+    const runAtlasSearch = async (adapters: ReturnType<typeof annAdapters>) => {
+      const { search, findVectorsByFabFileIds, vectorSearch, getAtlasIndexStatus } = adapters;
+      return semanticDataLakeSearch({ ...baseParams(), vectorSearchEnabled: true }, {
+        db: { fabfiles: { search }, fabfilechunks: { findVectorsByFabFileIds, vectorSearch, getAtlasIndexStatus } },
+      } as never);
+    };
+    const reportedFallbacks = () => {
+      expect(mockRecordDataLakeSearchMetrics).toHaveBeenCalledTimes(1);
+      return mockRecordDataLakeSearchMetrics.mock.calls[0][0].fallbacks;
+    };
+
+    it('reports a not-queryable index, and the scan-only search it caused', async () => {
+      const result = await runAtlasSearch(
+        annAdapters({ files: [annFile('f1')], scanChunks: chunkRows('f1', 2), indexQueryable: false })
+      );
+
+      expect(reportedFallbacks()).toEqual({
+        indexNotQueryable: true,
+        annQueryFailed: false,
+        annServedNothingReason: 'index-not-queryable',
+      });
+      expect(result.scan.chunksScanned).toBe(2);
+    });
+
+    it('reports a throwing ANN query, and still serves its files from the scan', async () => {
+      const adapters = annAdapters({ files: [annFile('f1')], scanChunks: chunkRows('f1', 2) });
+      adapters.vectorSearch.mockRejectedValue(new Error('vector index unavailable'));
+
+      const result = await runAtlasSearch(adapters);
+
+      expect(adapters.vectorSearch).toHaveBeenCalledTimes(1);
+      expect(reportedFallbacks()).toEqual({
+        indexNotQueryable: false,
+        annQueryFailed: true,
+        annServedNothingReason: null,
+      });
+      expect(result.scan.chunksScanned).toBe(2);
+      expect(result.results.map(r => r.fileId)).toEqual(['f1', 'f1']);
+    });
+
+    it('reports the blocked reason when vector search serves nothing', async () => {
+      await runAtlasSearch(
+        annAdapters({
+          files: [annFile('f1', { chunkEmbeddingModelStampedAt: freshStamp })],
+          scanChunks: chunkRows('f1', 2),
+        })
+      );
+
+      expect(reportedFallbacks()).toEqual({
+        indexNotQueryable: false,
+        annQueryFailed: false,
+        annServedNothingReason: 'ready-files-within-lag',
+      });
+    });
+
+    it('reports no fallback when ANN serves the search', async () => {
+      await runAtlasSearch(
+        annAdapters({
+          files: [annFile('f1')],
+          annHits: [{ id: 'f1-c0', fabFileId: 'f1', text: 'ann hit', score: 0.95 }],
+        })
+      );
+
+      expect(reportedFallbacks()).toEqual({
+        indexNotQueryable: false,
+        annQueryFailed: false,
+        annServedNothingReason: null,
+      });
+    });
+  });
+
   describe("the per-document cap's widened ANN limit", () => {
     // Every other cap test drives the SCAN path, where the widening is invisible (scanAndRank's
     // read volume is bounded by maxChunks, not topK). The ANN backends are the only place the
@@ -1947,7 +2019,7 @@ describe('semanticDataLakeSearch Atlas $vectorSearch cutover', () => {
         scanChunks: chunkRows('f1', 2),
       });
 
-      // No vectorSearch/getAtlasIndexStatus adapters and no vectorIndex: DocumentDB, or any
+      // No vectorSearch/getAtlasIndexStatus adapters and no vectorIndex: a non-Atlas backend, or any
       // deployment where the flag was flipped on without the backend behind it.
       await semanticDataLakeSearch({ ...baseParams(), vectorSearchEnabled: true, logger: logger as never }, {
         db: { fabfiles: { search }, fabfilechunks: { findVectorsByFabFileIds } },
@@ -3121,7 +3193,7 @@ describe('semanticDataLakeSearch withholds mid-(re)index members (#1681)', () =>
  *
  * Both routes have to count, and each was a plausible one-sided implementation: keying on the scan
  * count alone reports every healthy all-ANN deployment as unsearched, and keying on the ann hits
- * alone reports every DocumentDB/self-host deployment the same way.
+ * alone reports every self-host deployment the same way.
  */
 describe('comparedNoPassages', () => {
   const scanOf = (over: Partial<{ annHits: number }> = {}) => ({

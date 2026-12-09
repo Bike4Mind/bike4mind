@@ -240,6 +240,9 @@ interface AgentExecutionState {
   viewedExecutionIds: Record<string, ViewedExecutionState>;
   /** `undefined` stops viewing. */
   setViewed: (executionId: string, viewed: ViewedExecutionState | undefined) => void;
+  /** Session id to the Studio production its runs direct (a Direct launch or a later turn in that notebook). */
+  directedCompositions: Record<string, string>;
+  markDirectedSession: (sessionId: string, compositionId: string) => void;
 
   // Lifecycle
   startExecution: (executionId: string, sessionId?: string) => void;
@@ -517,6 +520,14 @@ export const useAgentExecutionStore = create<AgentExecutionState>((set, get) => 
       const { [executionId]: _, ...rest } = state.viewedExecutionIds;
       return { viewedExecutionIds: viewed ? { ...rest, [executionId]: viewed } : rest };
     }),
+  directedCompositions: {},
+
+  markDirectedSession: (sessionId, compositionId) =>
+    set(state =>
+      state.directedCompositions[sessionId] === compositionId
+        ? state
+        : { directedCompositions: { ...state.directedCompositions, [sessionId]: compositionId } }
+    ),
 
   registerReconnectRequest: (requestId, sessionId, executionId, retryAllowed = true) =>
     set(state => {
@@ -904,7 +915,14 @@ export const useAgentExecutionStore = create<AgentExecutionState>((set, get) => 
   // The pending-dispatch queue is correlation state for requests already in flight, so a reset
   // that dropped the executions but kept it would leave entries that can only ever mis-pair with
   // whatever comes next.
-  clearAll: () => set({ executions: {}, pendingDispatches: [], pendingReconnectRequests: {}, viewedExecutionIds: {} }),
+  clearAll: () =>
+    set({
+      executions: {},
+      pendingDispatches: [],
+      pendingReconnectRequests: {},
+      viewedExecutionIds: {},
+      directedCompositions: {},
+    }),
 }));
 
 // ---------------------------------------------------------------------------
@@ -918,6 +936,17 @@ export const selectExecution =
 
 export const selectActiveExecutions = (state: AgentExecutionState): ParentExecution[] =>
   Object.values(state.executions).filter(e => isActiveStatus(e.status));
+
+/** The id of a live run directing this Studio production, or null. */
+export const selectActiveDirectedExecutionId =
+  (compositionId: string) =>
+  (state: AgentExecutionState): string | null => {
+    for (const exec of Object.values(state.executions)) {
+      if (!exec.sessionId || !isActiveStatus(exec.status)) continue;
+      if (state.directedCompositions[exec.sessionId] === compositionId) return exec.executionId;
+    }
+    return null;
+  };
 
 /** Returns the list of executionIds bound to a session, sorted by start time.
  * Designed for stable shallow-equality comparison so consumers don't re-render

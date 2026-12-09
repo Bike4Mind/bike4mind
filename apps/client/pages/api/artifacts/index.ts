@@ -14,10 +14,12 @@ import {
 } from '@bike4mind/database';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
+import { respond } from '@server/utils/respond';
 import { assertApiKeyScope } from '@bike4mind/server-utils/middlewares/apiKeyScopeGate';
 import { resolveUserArtifactGate } from '@bike4mind/server-utils/utils/artifactGate';
 import { createArtifactSourceRefsGuard } from '@bike4mind/server-utils/utils/artifactSourceRefsGuards';
 import { resolveActiveOrg } from '@bike4mind/server-utils/utils/resolveActiveOrg';
+import { isDuplicateKeyError } from '@bike4mind/server-utils/utils/isDuplicateKeyError';
 import type { Request } from 'express';
 import { z } from 'zod';
 import qs from 'qs';
@@ -36,6 +38,7 @@ const ListArtifactsSchema = z.object({
   // A plain string: qs.parse turns `identifier[$ne]=x` into an object, which this rejects.
   identifier: z.string().min(1).optional(),
   tags: z.array(z.string()).prefault([]),
+  excludeTags: z.array(z.string()).prefault([]),
   search: z.string().optional(),
 });
 
@@ -64,6 +67,19 @@ const CreateArtifactSchema = z.object({
     })
     .optional(),
   metadata: z.record(z.string(), z.unknown()).prefault({}),
+});
+
+// The answer to a create whose id the caller already saved: enough to identify the row, never its
+// permissions, owner, or metadata.
+const ExistingArtifactResponseSchema = z.object({
+  artifact: z.object({
+    id: z.string(),
+    type: z.string(),
+    title: z.string(),
+    version: z.number(),
+    identifier: z.string().nullish(),
+    sessionId: z.string().nullish(),
+  }),
 });
 
 /**
@@ -155,14 +171,29 @@ const handler = baseApi({
         return res.status(403).json({ error: ARTIFACTS_DISABLED_ERROR });
       }
 
-      const result = await artifactService.create(userId, validatedData, {
-        assertSourceRefsAccessible: createArtifactSourceRefsGuard(user),
-        db: {
-          artifacts: artifactRepository as any,
-          artifactContents: artifactContentRepository as any,
-          artifactVersions: artifactVersionRepository as any,
-        },
-      });
+      let result;
+      try {
+        result = await artifactService.create(userId, validatedData, {
+          assertSourceRefsAccessible: createArtifactSourceRefsGuard(user),
+          db: {
+            artifacts: artifactRepository as any,
+            artifactContents: artifactContentRepository as any,
+            artifactVersions: artifactVersionRepository as any,
+          },
+        });
+      } catch (err: unknown) {
+        // Every open client of a notebook saves the same reply under the same id (see
+        // getArtifactTimestamp), so a duplicate id means another client already saved it.
+        if (!isDuplicateKeyError(err) || !validatedData.id) {
+          throw err;
+        }
+        const existing = await artifactRepository.findOne({ id: validatedData.id });
+        if (existing && existing.userId === userId && !existing.deletedAt) {
+          return respond(res, ExistingArtifactResponseSchema, { artifact: existing });
+        }
+        // Someone else's row, or the winning write has not reached the artifact row yet.
+        return res.status(409).json({ error: 'An artifact with this id already exists' });
+      }
 
       return res.status(201).json(result);
     })

@@ -36,7 +36,6 @@ vi.mock('@client/app/hooks/data/entitlements', () => ({
 vi.mock('@client/app/contexts/ProviderBundle', () => ({
   ProviderBundle: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
-vi.mock('@client/app/hooks/data/admin', () => ({ useLiveOpsTriageEnv: () => ({ data: { showTab: false } }) }));
 const mockActionCounts = vi.hoisted(() =>
   vi.fn((_opts: { enabled: boolean }): { data: Record<string, number> | undefined } => ({ data: undefined }))
 );
@@ -80,13 +79,21 @@ const renderAt = async (path: string) => {
       return <div data-testid="model-page">model</div>;
     },
   });
+  const qaRoute = createRoute({
+    getParentRoute: () => layoutRoute,
+    path: '/admin/qa',
+    component: () => <div data-testid="qa-page">qa</div>,
+  });
   const newRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: '/new',
     component: () => <div data-testid="new-page">new</div>,
   });
   const router = createRouter({
-    routeTree: rootRoute.addChildren([layoutRoute.addChildren([consoleRoute, profileRoute, modelRoute]), newRoute]),
+    routeTree: rootRoute.addChildren([
+      layoutRoute.addChildren([consoleRoute, profileRoute, modelRoute, qaRoute]),
+      newRoute,
+    ]),
     history: createMemoryHistory({ initialEntries: [path] }),
   });
   await act(async () => {
@@ -159,6 +166,18 @@ describe('AdminLayoutRoute', () => {
       expect(within(sidebar).getByTestId('admin-approvals-btn')).toBeInTheDocument();
       expect(within(sidebar).queryByTestId('admin-modals-tab-btn')).toBeNull();
       expect(within(sidebar).queryByTestId('admin-users-tab-btn')).toBeNull();
+      expect(within(sidebar).queryByTestId('admin-moderation-incidents-btn')).toBeNull();
+    });
+
+    it('with logs:read_restricted alone enters the console and sees Moderation review', async () => {
+      mockUseUser.mockReturnValue(delegate(['logs:read_restricted']));
+
+      await renderAt('/admin');
+
+      await screen.findByTestId('admin-layout');
+      const sidebar = desktopSidebar();
+      expect(within(sidebar).getByTestId('admin-moderation-incidents-btn')).toBeInTheDocument();
+      expect(within(sidebar).queryByTestId('admin-approvals-btn')).toBeNull();
     });
 
     it('with settings:manage can follow a Modals deep link', async () => {
@@ -241,6 +260,16 @@ describe('AdminLayoutRoute', () => {
     const layout = await screen.findByTestId('admin-layout');
     expect(within(layout).getByTestId('model-page')).toBeInTheDocument();
     expect(within(desktopSidebar()).getByTestId('admin-models-tab-btn')).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('highlights no tab on a QA page, not even the stored one', async () => {
+    mockUseUser.mockReturnValue({ currentUser: { id: 'u1', isAdmin: true, tags: [] } });
+
+    await renderAt('/admin/qa');
+
+    const layout = await screen.findByTestId('admin-layout');
+    expect(within(layout).getByTestId('qa-page')).toBeInTheDocument();
+    expect(within(desktopSidebar()).getByTestId('admin-dashboard-tab-btn')).not.toHaveAttribute('aria-current');
   });
 
   it('renders the console inside the shell for an admin', async () => {

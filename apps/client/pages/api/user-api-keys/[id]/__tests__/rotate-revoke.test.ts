@@ -51,9 +51,7 @@ const rotateUserApiKey = vi.hoisted(() =>
 const selfRevoke = { id: 'key-1', name: 'k', keyPrefix: 'b4m_live_x', holderUserId: 'admin-user', didRevoke: true };
 const revokeUserApiKey = vi.hoisted(() => vi.fn());
 const resolveOwnedApiKey = vi.hoisted(() => vi.fn().mockResolvedValue({ id: 'key-1' }));
-vi.mock('@bike4mind/services', () => ({
-  userApiKeyService: { rotateUserApiKey, revokeUserApiKey, resolveOwnedApiKey },
-}));
+vi.mock('@bike4mind/services/userApiKeyService', () => ({ rotateUserApiKey, revokeUserApiKey, resolveOwnedApiKey }));
 
 const requireStepUp = vi.hoisted(() => vi.fn(async (_req?: unknown) => undefined));
 vi.mock('@server/auth/stepUp', () => ({ requireStepUp }));
@@ -209,6 +207,18 @@ describe('POST /api/user-api-keys/[id]/rotate', () => {
       'admin-user',
       { keyId: 'key-1' },
       expect.objectContaining({ callerScopes: ['notebooks:read'] })
+    );
+  });
+
+  it("threads the calling key's expiresAt through as callerExpiresAt", async () => {
+    const expiresAt = new Date('2027-01-01T00:00:00Z');
+    const { req, res } = post('key-1');
+    Object.assign(req, { apiKeyInfo: { scopes: ['api-keys:manage'], expiresAt } });
+    await mockRefs.rotateHandler!(req, res);
+    expect(rotateUserApiKey).toHaveBeenCalledWith(
+      'admin-user',
+      { keyId: 'key-1' },
+      expect.objectContaining({ callerExpiresAt: expiresAt })
     );
   });
 

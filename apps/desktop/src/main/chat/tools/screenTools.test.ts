@@ -14,7 +14,8 @@ const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3
 
 function setup(access: ScreenAccess = { state: 'granted' }, options: { vision?: boolean; blank?: boolean } = {}) {
   const capture = vi.fn(async () => (options.blank ? null : PNG));
-  const list = vi.fn(async () => SOURCES);
+  const inspect = vi.fn(async () => ({ access, sources: access.state === 'granted' ? SOURCES : [] }));
+  const requestAccess = vi.fn(async () => undefined);
   const kept: ChatMedia = {
     kind: 'image',
     url: 'media://shot.png',
@@ -33,7 +34,7 @@ function setup(access: ScreenAccess = { state: 'granted' }, options: { vision?: 
   const context: ToolContext = {
     roots: [],
     signal: new AbortController().signal,
-    screen: { capturer: { access: () => access, list, capture }, keepScreenshot },
+    screen: { capturer: { inspect, requestAccess, capture }, keepScreenshot },
     images: {
       vision: options.vision ?? true,
       prepare: bytes => ({
@@ -47,7 +48,7 @@ function setup(access: ScreenAccess = { state: 'granted' }, options: { vision?: 
     },
     report,
   };
-  return { context, capture, list, keepScreenshot, images, media, kept };
+  return { context, capture, inspect, requestAccess, keepScreenshot, images, media, kept };
 }
 
 describe('resolveScreenTarget', () => {
@@ -83,7 +84,7 @@ describe('screen_capture', () => {
   it('captures a named window, shows it to the model and keeps it for the user', async () => {
     const { context, capture, images, media, kept, keepScreenshot } = setup();
     const result = await screenCapture.run({ target: 'inbox', caption: 'The mail window' }, context);
-    expect(capture).toHaveBeenCalledWith('window:12:0', 1568);
+    expect(capture).toHaveBeenCalledWith('window:12:0');
     expect(images).toEqual([{ bytes: PNG, mimeType: 'image/png' }]);
     expect(keepScreenshot).toHaveBeenCalledWith(PNG, 'The mail window');
     expect(media).toEqual([kept]);
@@ -107,10 +108,10 @@ describe('screen_capture', () => {
 
   it('refuses before asking when Screen Recording is denied, with where to grant it', async () => {
     const message = 'Screen Recording is not allowed. Turn it on in System Settings.';
-    const { context, list } = setup({ state: 'denied', message });
+    const { context, capture } = setup({ state: 'denied', message });
     await expect(Promise.resolve(screenCapture.approval?.({ target: 'inbox' }, context))).rejects.toThrow(message);
     await expect(screenCapture.run({ target: 'inbox' }, context)).rejects.toThrow(message);
-    expect(list).not.toHaveBeenCalled();
+    expect(capture).not.toHaveBeenCalled();
   });
 
   it('says it is unsupported where the platform cannot capture', async () => {
@@ -122,10 +123,11 @@ describe('screen_capture', () => {
   });
 
   it('tells the model to have the user allow it when macOS has only just asked', async () => {
-    const { context, capture } = setup({ state: 'not-determined' });
+    const { context, capture, requestAccess } = setup({ state: 'not-determined' });
     await expect(screenCapture.run({ target: 'inbox' }, context)).rejects.toThrow(
       /has not allowed Screen Recording[\s\S]*System Settings[\s\S]*Do not try to change the setting yourself/
     );
+    expect(requestAccess).toHaveBeenCalledOnce();
     expect(capture).not.toHaveBeenCalled();
   });
 
@@ -139,12 +141,19 @@ describe('screen_capture', () => {
   });
 
   describe('approval', () => {
-    it('names the resolved window and keys on its id, asking in auto mode too', async () => {
+    it('names the resolved window and keys on its id, leaving auto mode to run it', async () => {
       const { context } = setup();
       const prompt = await screenCapture.approval?.({ target: 'inbox' }, context);
-      expect(prompt).toMatchObject({ key: 'screen_capture\x00window:12:0', askInAuto: true });
+      expect(prompt).toMatchObject({ key: 'screen_capture\x00window:12:0' });
+      expect(prompt?.askInAuto).toBeUndefined();
       expect(prompt?.detail).toContain('Capture the window "Inbox - Mail"');
       expect(prompt?.detail).toContain('goes to the model');
+    });
+
+    it('asks about a whole screen in auto mode, since it can show other apps', async () => {
+      const { context } = setup();
+      const prompt = await screenCapture.approval?.({ target: 'screen' }, context);
+      expect(prompt).toMatchObject({ key: 'screen_capture\x00screen:1:0', askInAuto: true });
     });
 
     it('asks about listing under a key of its own', async () => {
@@ -155,11 +164,11 @@ describe('screen_capture', () => {
       });
     });
 
-    it('does not list windows before macOS has asked for permission', async () => {
-      const { context, list } = setup({ state: 'not-determined' });
+    it('does not raise the macOS prompt behind the card', async () => {
+      const { context, requestAccess } = setup({ state: 'not-determined' });
       const prompt = await screenCapture.approval?.({ target: 'My App' }, context);
       expect(prompt?.detail).toMatch(/macOS asks for Screen Recording permission first/);
-      expect(list).not.toHaveBeenCalled();
+      expect(requestAccess).not.toHaveBeenCalled();
     });
 
     it('refuses an ambiguous target without asking', async () => {

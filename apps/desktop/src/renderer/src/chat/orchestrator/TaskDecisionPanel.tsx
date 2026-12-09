@@ -1,30 +1,22 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import Box from '@mui/joy/Box';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
 import Button from '@mui/joy/Button';
 import Textarea from '@mui/joy/Textarea';
 import Select from '@mui/joy/Select';
 import Option from '@mui/joy/Option';
-import type { TaskAction } from '@shared/orchestration';
+import type { UserTaskAction } from '@shared/orchestration';
 import type { ChatModelOption } from '@shared/chat';
+import { hostChat } from '../../host/hostChat';
 import type { AgentView } from './roster';
 
 function TaskDetails({ compact, children }: { compact: boolean; children: ReactNode }) {
   if (!compact) return children;
+  // The drawer's Review task toggle already discloses the panel, so a second disclosure would cost a click.
   return (
-    <Box component="details" data-testid="agent-task-details">
-      <Box
-        component="summary"
-        data-testid="agent-task-details-toggle"
-        sx={{ cursor: 'pointer', fontFamily: 'body', fontSize: 'xs', color: 'text.secondary', py: 0.5 }}
-      >
-        Criteria, attempts and evidence
-      </Box>
-      <Stack spacing={1} sx={{ pt: 0.75 }}>
-        {children}
-      </Stack>
-    </Box>
+    <Stack spacing={1} data-testid="agent-task-details">
+      {children}
+    </Stack>
   );
 }
 
@@ -50,7 +42,7 @@ export function TaskDecisionPanel({ agent, compact = false }: { agent: AgentView
     let current = true;
     async function load() {
       try {
-        const catalog = await window.b4m.chat.listModels();
+        const catalog = await hostChat.listModels();
         if (current) setModels(catalog.models);
       } catch (failure) {
         if (current) setError(`Could not load model names: ${String(failure)}`);
@@ -61,11 +53,11 @@ export function TaskDecisionPanel({ agent, compact = false }: { agent: AgentView
       current = false;
     };
   }, [agent.id]);
-  async function decide(action: TaskAction) {
+  async function decide(action: UserTaskAction) {
     setBusy(true);
     setError(null);
     try {
-      const updated = await window.b4m.chat.taskAction(agent.id, action);
+      const updated = await hostChat.taskAction(agent.id, action);
       setTask(updated.workerTask);
     } catch (failure) {
       setError(String(failure));

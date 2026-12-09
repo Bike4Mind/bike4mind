@@ -1,5 +1,13 @@
+import {
+  assertMeasuredProviderUsage,
+  getAbortAwareRetrySignal,
+  reportUsageOnAbort,
+  retryAbortAware,
+} from './abortAwareRetry';
 import { Anthropic, RateLimitError } from '@anthropic-ai/sdk';
 import { providerFetchOptions } from './providerDispatcher';
+import { assertAnthropicEvaluationWire, anthropicEvaluationUsage } from './anthropicEvaluation';
+import { reconcileAfterDispatch } from './evaluationReconcile';
 import type {
   MessageCreateParamsBase,
   ContentBlock,
@@ -11,6 +19,7 @@ import { CloudWatchClient, PutMetricDataCommand, StandardUnit } from '@aws-sdk/c
 import {
   ChatModels,
   BadRequestError,
+  EmptyConversationError,
   createThinkMarkerEscaper,
   IMessage,
   MessageContentText,
@@ -30,6 +39,7 @@ import { federatedAnthropicCredentials } from './anthropicFederation';
 import { closeThinkMarker } from './thinkMarkers';
 import { selectedWifTokenSource } from './wifTokenSource';
 import { executeToolsBatch, shouldEndTurnAfterTools, toolFailureLogLevel } from './executeToolsBatch';
+import { replayableText } from './replayPreToolText';
 import { recordToolResult, type RecordableToolUse } from './recordToolResult';
 import {
   CompletionInfo,
@@ -42,6 +52,8 @@ import {
   getLatestToolCallIdCanonical,
 } from './backend';
 import { Logger } from '@bike4mind/observability';
+import { normalizeProviderCredential, type ProviderCredentialSpec } from './providerAuth';
+import { resolveCredentialBeforeSend } from './providerCredentialResolution';
 import { handleToolResultStreaming, createRecursiveArtifactGuard, declaredArtifactType } from './toolStreamingHelper';
 import {
   ensureToolPairingIntegrity,
@@ -125,9 +137,7 @@ interface ToolUseEvent {
 
 const TEMPERATURE_ONLY_MODELS = [
   ChatModels.CLAUDE_4_5_SONNET,
-  ChatModels.CLAUDE_4_1_OPUS,
   ChatModels.CLAUDE_4_5_HAIKU,
-  ChatModels.CLAUDE_4_5_OPUS,
   ChatModels.CLAUDE_4_6_SONNET,
   ChatModels.CLAUDE_4_6_OPUS,
 ];
@@ -252,11 +262,19 @@ export class AnthropicBackend implements ICompletionBackend {
   private logger: Logger;
   public currentModel: string = '';
   private lastAssistantContent: ContentBlock[] = []; // Store the complete assistant message content for tool use
+  // Text emitted ahead of the first tool call, for pushToolMessages to replay on the first
+  // tool_use message. Text after that call stays out so replay never reorders it.
+  private pendingPreToolText: string | undefined;
   private isThinkingEnabled: boolean = false; // Track if thinking is enabled for current request
   // Opaque, non-PII end-user identifier forwarded as `metadata.user_id` so
   // Anthropic can attribute abuse to an individual user and scope enforcement
   // to them rather than the whole shared platform key. See `toProviderEndUserId`.
   private readonly _endUserId?: string;
+  private readonly credential: ProviderCredentialSpec;
+  // The federated client, or why it could not be built (then each request falls back).
+  private federatedApi?: Anthropic;
+  private federationSetupError: unknown;
+  private staticApi?: Anthropic;
   // Fairness bucket for the shared Anthropic semaphore: the account behind the request. Differs from
   // _endUserId only for a platform key's end user, whose requests still queue as the key owner's.
   private readonly _tenantKey?: string;
@@ -267,12 +285,83 @@ export class AnthropicBackend implements ICompletionBackend {
     this._dispatch.set(info);
   }
 
+  private readonly fetchOnce: typeof fetch = async (input, init) => {
+    const response = await fetch(input, init);
+    await logAnthropicLimitResponse(this.logger, response, init);
+    return response;
+  };
+
   constructor(
-    apiKey: string | typeof ANTHROPIC_FEDERATED_KEY,
+    apiKey: string | typeof ANTHROPIC_FEDERATED_KEY | ProviderCredentialSpec,
     logger?: Logger,
     endUserId?: string,
     tenantKey?: string
   ) {
+    this.credential = normalizeProviderCredential(apiKey, ANTHROPIC_FEDERATED_KEY);
+    this._api = this.initialClient(this.credential);
+    this.logger = logger ?? new Logger();
+    this._endUserId = endUserId;
+    this._tenantKey = tenantKey ?? endUserId;
+  }
+
+  private initialClient(credential: ProviderCredentialSpec): Anthropic {
+    if (credential.kind !== 'federated') return this.staticClient(credential.key);
+    try {
+      this.federatedApi = this.buildClient(null);
+      return this.federatedApi;
+    } catch (err) {
+      // Without a fallback key a misconfigured federation is a hard error, as before.
+      if (credential.fallbackKey === null) throw err;
+      this.federationSetupError = err;
+      return this.staticClient(credential.fallbackKey);
+    }
+  }
+
+  /** True when this backend was told to authenticate through workload identity federation. */
+  private get usesFederatedCredentials(): boolean {
+    return this.credential.kind === 'federated';
+  }
+
+  /**
+   * Fix the credential for the next request and return the client that matches it. Runs
+   * before anything is sent; see ResolvedProviderCredential for why a later failure never
+   * falls back.
+   */
+  private async clientForNextRequest(signal: AbortSignal | undefined): Promise<Anthropic> {
+    const resolved = await resolveCredentialBeforeSend({
+      provider: 'anthropic',
+      spec: this.credential,
+      setupError: this.federationSetupError,
+      exchange: () => this.exchangeFederatedToken(),
+      logger: this.logger,
+      signal,
+    });
+    // A static or user key keeps the constructor's client; `_api` itself is never reassigned, so
+    // concurrent calls on this instance each send on the client their own credential resolved.
+    if (resolved.kind === 'static_fallback') return this.staticClient(resolved.key);
+    if (resolved.kind !== 'federated') return this._api;
+    if (!this.federatedApi) throw new Error('Federated Anthropic credential resolved without a federated client');
+    return this.federatedApi;
+  }
+
+  /**
+   * Run the token exchange up front. The SDK exchanges lazily inside the request, but the
+   * provider from federatedAnthropicCredentials caches the token process-wide, so the request
+   * then reuses it. The github-actions source (CI only) resolves inside the SDK from env files
+   * and has no up-front hook; its exchange failures surface from the request instead.
+   */
+  private async exchangeFederatedToken(): Promise<void> {
+    if (selectedWifTokenSource() !== 'aws-sts') return;
+    await federatedAnthropicCredentials()();
+  }
+
+  private staticClient(apiKey: string): Anthropic {
+    this.staticApi ??= this.buildClient(apiKey);
+    return this.staticApi;
+  }
+
+  /** A client for `apiKey`, or the federated client for null. */
+  private buildClient(apiKey: string | null): Anthropic {
     // Increase maxRetries from default (2) to 5 for better rate limit handling.
     // The SDK has built-in exponential backoff (500ms initial, 8s max, 25% jitter)
     // and respects Retry-After headers from 429 responses.
@@ -282,9 +371,7 @@ export class AnthropicBackend implements ICompletionBackend {
       const MAX_TRANSPORT_RETRIES = 2;
       for (let attempt = 0; attempt <= MAX_TRANSPORT_RETRIES; attempt++) {
         try {
-          const response = await fetch(input, init);
-          await logAnthropicLimitResponse(this.logger, response, init);
-          return response;
+          return await this.fetchOnce(input, init);
         } catch (err) {
           const msg = err instanceof Error ? err.message : '';
           if (!isTransportError(err) || attempt === MAX_TRANSPORT_RETRIES) throw err;
@@ -296,8 +383,8 @@ export class AnthropicBackend implements ICompletionBackend {
       }
       throw new TypeError('terminated');
     };
-    const federated = apiKey === ANTHROPIC_FEDERATED_KEY;
-    this._api = new Anthropic({
+    const federated = apiKey === null;
+    return new Anthropic({
       // null, not undefined, so an ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN in the env cannot win.
       ...(federated && selectedWifTokenSource() === 'aws-sts'
         ? { apiKey: null, authToken: null, credentials: federatedAnthropicCredentials() }
@@ -306,9 +393,6 @@ export class AnthropicBackend implements ICompletionBackend {
       fetch: retryFetch,
       fetchOptions: providerFetchOptions(),
     });
-    this.logger = logger ?? new Logger();
-    this._endUserId = endUserId;
-    this._tenantKey = tenantKey ?? endUserId;
   }
 
   /**
@@ -413,168 +497,6 @@ export class AnthropicBackend implements ICompletionBackend {
   private getModelInfoList(): ModelInfo[] {
     return [
       {
-        id: ChatModels.CLAUDE_3_OPUS,
-        type: 'text',
-        name: 'Claude 3 Opus',
-        backend: ModelBackend.Anthropic,
-        contextWindow: 200000,
-        supportsImageVariation: false,
-        max_tokens: 4096,
-        can_stream: true,
-        pricing: {
-          200000: { input: 15 / 1000000, output: 75 / 1000000 }, // $15 / 1M Input tokens, $75 / 1M Output tokens
-        },
-        supportsVision: true,
-        logoFile: 'Anthropic_logo.png',
-        rank: 4,
-        trainingCutoff: '2023-08-01',
-        deprecationDate: '2025-06-30',
-        description:
-          "Anthropic's top-tier Claude 3 model with exceptional reasoning and analysis capabilities. Best for research and complex intellectual tasks.",
-        isSlowModel: true,
-      },
-      {
-        id: ChatModels.CLAUDE_3_5_HAIKU_ANTHROPIC,
-        type: 'text',
-        name: 'Claude 3.5 Haiku',
-        backend: ModelBackend.Anthropic,
-        contextWindow: 200000,
-        supportsImageVariation: false,
-        max_tokens: 8192,
-        can_stream: true,
-        pricing: {
-          200000: { input: 0.8 / 1000000, output: 4.0 / 1000000 }, // $0.80 / 1M Input tokens, $4.00 / 1M Output tokens
-        },
-        supportsVision: true,
-        logoFile: 'Anthropic_logo.png',
-        rank: 5,
-        supportsTools: true,
-        trainingCutoff: '2024-07-01',
-        deprecationDate: '2026-02-19',
-        description:
-          "Anthropic's fast and efficient Claude 3.5 Haiku model with improved reasoning capabilities. Cost-effective for high-volume tasks.",
-      },
-      {
-        id: ChatModels.CLAUDE_3_5_SONNET_ANTHROPIC,
-        type: 'text',
-        name: 'Claude 3.5 Sonnet',
-        backend: ModelBackend.Anthropic,
-        supportsImageVariation: false,
-        contextWindow: 200000,
-        max_tokens: 8192,
-        can_stream: true,
-        pricing: {
-          200000: { input: 3 / 1000000, output: 15 / 1000000 }, // $3.00 / 1M Input tokens, $15.00 / 1M Output tokens
-        },
-        supportsVision: true,
-        logoFile: 'Anthropic_logo.png',
-        rank: 2,
-        supportsTools: true,
-        trainingCutoff: '2024-04-01',
-        deprecationDate: '2025-10-22',
-        description:
-          "Anthropic's balanced Claude 3.5 Sonnet model with enhanced capabilities and improved reasoning. Great all-around performance.",
-      },
-      {
-        id: ChatModels.CLAUDE_3_7_SONNET_ANTHROPIC,
-        type: 'text',
-        name: 'Claude 3.7 Sonnet',
-        backend: ModelBackend.Anthropic,
-        contextWindow: 200000,
-        supportsImageVariation: false,
-        max_tokens: 8192,
-        can_stream: true,
-        can_think: true,
-        pricing: {
-          200000: { input: 3 / 1000000, output: 15 / 1000000 }, // $3.00 / 1M Input tokens, $15.00 / 1M Output tokens
-        },
-        supportsVision: true,
-        logoFile: 'Anthropic_logo.png',
-        rank: 1,
-        supportsTools: true,
-        trainingCutoff: '2024-11-01',
-        deprecationDate: '2025-10-28',
-        description:
-          "Anthropic's highly capable Claude 3.7 model with excellent reasoning and tool use. Great for complex tasks requiring nuanced understanding.",
-      },
-      {
-        id: ChatModels.CLAUDE_4_OPUS,
-        type: 'text',
-        name: 'Claude Opus 4',
-        backend: ModelBackend.Anthropic,
-        contextWindow: 200000,
-        max_tokens: 32000,
-        can_stream: true,
-        can_think: true,
-        pricing: {
-          200000: {
-            input: 15 / 1000000, // $15 per 1M input tokens
-            output: 75 / 1000000, // $75 per 1M output tokens
-          },
-        },
-        supportsVision: true,
-        supportsTools: true,
-        supportsImageVariation: false,
-        logoFile: 'Anthropic_logo.png',
-        rank: 1,
-        trainingCutoff: '2024-10-01',
-        releaseDate: '2025-05-23',
-        description:
-          "Anthropic's most advanced Claude 4 model with hybrid reasoning and frontier intelligence. Excellent for coding, agentic search, and creative writing.",
-        isSlowModel: true,
-      },
-      {
-        id: ChatModels.CLAUDE_4_1_OPUS,
-        type: 'text',
-        name: 'Claude Opus 4.1',
-        backend: ModelBackend.Anthropic,
-        supportsImageVariation: false,
-        contextWindow: 200000,
-        max_tokens: 32000,
-        can_stream: true,
-        can_think: true,
-        pricing: {
-          200000: { input: 15 / 1000000, output: 75 / 1000000 }, // $15 / 1M Input tokens, $75 / 1M Output tokens
-        },
-        supportsVision: true,
-        logoFile: 'Anthropic_logo.png',
-        rank: 1,
-        supportsTools: true,
-        trainingCutoff: '2025-08-01',
-        releaseDate: '2025-08-06',
-        description: 'Claude 4.1 Opus with Anthropic. Iteration with improved performance and reliability.',
-        isSlowModel: true,
-      },
-      {
-        id: ChatModels.CLAUDE_4_SONNET,
-        type: 'text',
-        name: 'Claude Sonnet 4',
-        backend: ModelBackend.Anthropic,
-        contextWindow: 200000,
-        max_tokens: 16384,
-        can_stream: true,
-        can_think: true,
-        pricing: {
-          200000: {
-            input: 3 / 1000000, // $3 per 1M input tokens
-            output: 15 / 1000000, // $15 per 1M output tokens
-          },
-        },
-        supportsVision: true,
-        supportsTools: true,
-        supportsImageVariation: false,
-        logoFile: 'Anthropic_logo.png',
-        rank: 2,
-        trainingCutoff: '2024-10-01',
-        releaseDate: '2025-05-23',
-        // Retired upstream by Anthropic - the dated snapshot claude-sonnet-4-20250514 no longer
-        // accepts completions and returns a legacy-model error. A past deprecationDate hides it
-        // from the picker; resolveDeprecatedModelId upgrades any session/agent still pinned to it.
-        deprecationDate: '2026-06-01',
-        description:
-          "Anthropic's high-performance Claude 4 model optimized for balanced speed and capability. Excellent for coding and production workloads.",
-      },
-      {
         id: ChatModels.CLAUDE_4_5_SONNET,
         type: 'text',
         name: 'Claude Sonnet 4.5',
@@ -625,35 +547,12 @@ export class AnthropicBackend implements ICompletionBackend {
         supportsImageVariation: false,
       },
       {
-        id: ChatModels.CLAUDE_4_5_OPUS,
-        type: 'text',
-        name: 'Claude Opus 4.5',
-        backend: ModelBackend.Anthropic,
-        supportsImageVariation: false,
-        contextWindow: 200000,
-        max_tokens: 64000,
-        can_stream: true,
-        can_think: true,
-        pricing: {
-          200000: { input: 5 / 1000000, output: 25 / 1000000 }, // $5 / 1M Input tokens, $25 / 1M Output tokens
-        },
-        supportsVision: true,
-        logoFile: 'Anthropic_logo.png',
-        rank: 1,
-        supportsTools: true,
-        trainingCutoff: '2025-07-01',
-        releaseDate: '2025-11-25',
-        description:
-          'Claude 4.5 Opus with Anthropic. Top-tier extended thinking model with excellent performance for complex reasoning, coding, and creative tasks.',
-        isSlowModel: true,
-      },
-      {
         id: ChatModels.CLAUDE_4_6_SONNET,
         type: 'text',
         name: 'Claude Sonnet 4.6',
         backend: ModelBackend.Anthropic,
-        contextWindow: 200000,
-        max_tokens: 16384,
+        contextWindow: 1_000_000,
+        max_tokens: 128_000,
         can_stream: true,
         can_think: true,
         pricing: {
@@ -813,13 +712,63 @@ export class AnthropicBackend implements ICompletionBackend {
         trainingCutoff: '2026-01-01',
         releaseDate: '2026-07-01',
         description:
-          "Anthropic's most capable model, built for complex, long-running asynchronous tasks. Sustains days-long agentic work and delivers notably stronger vision than prior Claude models.",
+          "Anthropic's first Fable model, built for complex, long-running asynchronous tasks. Sustains days-long agentic work and delivers notably stronger vision than prior Claude models.",
         isSlowModel: true,
         // GA as of 2026-07-01 ("Claude Fable 5 is once again available"). Previously gated
         // behind Fable/Mythos access this deployment's key lacked; access has since
         // been granted, so the model is now selectable. Its safety classifiers can return
         // stop_reason: 'refusal' on benign requests - those are routed to Opus 5 via the
         // existing fallback machinery (its seeded refusalFallback + the refusal throw below).
+      },
+      {
+        id: ChatModels.CLAUDE_FABLE_5_1,
+        type: 'text',
+        name: 'Claude Fable 5.1',
+        backend: ModelBackend.Anthropic,
+        supportsImageVariation: false,
+        contextWindow: 1_000_000,
+        max_tokens: 128_000,
+        can_stream: true,
+        can_think: true,
+        thinkingStyle: 'adaptive',
+        pricing: {
+          // Cache hits are 0.025x input on Fable 5.1, not the default 0.1x; the 5m cache write is the default 1.25x.
+          1_000_000: { input: 10 / 1_000_000, output: 50 / 1_000_000, cache_read: 0.25 / 1_000_000 }, // $10 / 1M Input tokens, $50 / 1M Output tokens
+        },
+        supportsVision: true,
+        logoFile: 'Anthropic_logo.png',
+        rank: 0,
+        supportsTools: true,
+        trainingCutoff: '2026-06-01',
+        releaseDate: '2026-09-01',
+        description:
+          "Anthropic's previous Fable model for complex, long-running agentic work, with adaptive thinking and a 1M-token context window.",
+        isSlowModel: true,
+      },
+      {
+        id: ChatModels.CLAUDE_FABLE_5_2,
+        type: 'text',
+        name: 'Claude Fable 5.2',
+        backend: ModelBackend.Anthropic,
+        supportsImageVariation: false,
+        contextWindow: 1_000_000,
+        max_tokens: 128_000,
+        can_stream: true,
+        can_think: true,
+        thinkingStyle: 'adaptive',
+        pricing: {
+          // Cache hits are 0.025x input on Fable 5.2, not the default 0.1x; the 5m cache write is the default 1.25x.
+          1_000_000: { input: 8 / 1_000_000, output: 40 / 1_000_000, cache_read: 0.2 / 1_000_000 }, // $8 / 1M Input tokens, $40 / 1M Output tokens
+        },
+        supportsVision: true,
+        logoFile: 'Anthropic_logo.png',
+        rank: 0,
+        supportsTools: true,
+        trainingCutoff: '2026-06-01',
+        releaseDate: '2026-11-09',
+        description:
+          "Anthropic's most capable model for demanding reasoning and long-horizon agentic work, with adaptive thinking and a 1M-token context window.",
+        isSlowModel: true,
       },
       {
         id: ChatModels.CLAUDE_5_OPUS,
@@ -980,7 +929,16 @@ export class AnthropicBackend implements ICompletionBackend {
     cb: (text: (string | null | undefined)[], completionInfo: CompletionInfo) => Promise<void>,
     toolsUsed: Array<RecordableToolUse> = []
   ): Promise<void> {
+    const retrySignal = getAbortAwareRetrySignal(options, true);
+    if (retrySignal && this.usesFederatedCredentials) {
+      throw new Error('Abort-aware completion retries do not support federated credentials');
+    }
     this.currentModel = model;
+    if (options._internal?.evaluation) {
+      if (options.executeTools !== false)
+        throw new BadRequestError('Evaluation cannot execute client tools on the server.');
+      options = { ...options, stream: false };
+    }
     options = {
       temperature: 0.9,
       ...options,
@@ -1260,7 +1218,7 @@ export class AnthropicBackend implements ICompletionBackend {
     }
 
     if (!filteredMessages.some(message => message.role === 'user' || message.role === 'assistant')) {
-      throw new BadRequestError('request must contain at least one non-empty user or assistant message');
+      throw new EmptyConversationError();
     }
 
     // Resolved here rather than at the thinking block below, because max_tokens needs it:
@@ -1734,6 +1692,8 @@ export class AnthropicBackend implements ICompletionBackend {
               const slotRequestedAt = Date.now();
               release = await acquireSlot({ tenantKey: this._tenantKey, signal: combinedSignal });
               options._internal?.turnTelemetry?.onSemaphoreWait(Date.now() - slotRequestedAt);
+              // After the slot, so a long queue wait cannot age the token past the SDK's refresh.
+              const client = await this.clientForNextRequest(combinedSignal);
               // Diagnostic logging: Capture payload size to help debug hanging issues
               const payloadForSize = { ...apiParams, stream: true };
               const payloadSizeBytes = Buffer.byteLength(JSON.stringify(payloadForSize), 'utf8');
@@ -1763,7 +1723,7 @@ export class AnthropicBackend implements ICompletionBackend {
               const stream = await withRetry(
                 () =>
                   openObservedMessageStream(
-                    this._api,
+                    client,
                     { ...apiParams, stream: true },
                     {
                       signal: combinedSignal,
@@ -2287,6 +2247,13 @@ export class AnthropicBackend implements ICompletionBackend {
                   c => c != null && !(c.type === 'text' && !c.text)
                 ) as unknown as ContentBlock[];
               }
+              const firstToolUseIndex = collectedContent.findIndex(c => c?.type === 'tool_use');
+              this.pendingPreToolText =
+                options.executeTools === false
+                  ? undefined
+                  : (firstToolUseIndex === -1 ? collectedContent : collectedContent.slice(0, firstToolUseIndex))
+                      .flatMap(c => (c?.type === 'text' && typeof c.text === 'string' ? [c.text] : []))
+                      .join('');
 
               // Extract cache stats if caching was enabled and usage info is available
               let cacheStats;
@@ -2834,40 +2801,135 @@ export class AnthropicBackend implements ICompletionBackend {
         try {
           const slotRequestedAt = Date.now();
           release = await acquireSlot({ tenantKey: this._tenantKey, signal: options.abortSignal });
+          options._internal?.turnTelemetry?.onSemaphoreWait(Date.now() - slotRequestedAt);
+          // After the slot, so a long queue wait cannot age the token past the SDK's refresh.
+          const client = await this.clientForNextRequest(options.abortSignal);
           roundStart = Date.now();
-          options._internal?.turnTelemetry?.onSemaphoreWait(roundStart - slotRequestedAt);
           // Wrap with retry for transient network errors (TLS abort, fetch terminated)
-          response = await withRetry(
-            () =>
-              this._api.messages.create(apiParams, {
-                signal: options.abortSignal,
-                ...(requestExtraHeaders ? { headers: requestExtraHeaders } : {}),
-              }),
-            {
-              maxRetries: 3,
-              initialDelayMs: 500,
-              maxDelayMs: 10000,
-              jitterFactor: 0.25,
-              isRetryable: err => isRetryableError(err) && !isUserInitiatedAbort(err, options.abortSignal),
-              logger: this.logger,
-              abortSignal: options.abortSignal,
-              onRetry: ({ error, delayMs }) => options._internal?.turnTelemetry?.onRetry({ error, delayMs, model }),
-            }
-          ).then(r => r.result);
+          const evaluation = options._internal?.evaluation;
+          if (evaluation) {
+            const info = this._dispatch.for(model);
+            if (!info) throw new BadRequestError('Evaluation model metadata missing.');
+            assertAnthropicEvaluationWire(apiParams, info.contextWindow);
+            await evaluation.admit(info, apiParams.model, apiParams.max_tokens);
+          }
+          const singleAttempt = retrySignal ? client.withOptions({ fetch: this.fetchOnce }) : undefined;
+          response =
+            retrySignal && singleAttempt
+              ? await retryAbortAware(
+                  () =>
+                    singleAttempt.messages.create(apiParams, {
+                      signal: retrySignal,
+                      maxRetries: 0,
+                      ...(requestExtraHeaders ? { headers: requestExtraHeaders } : {}),
+                    }),
+                  retrySignal,
+                  {
+                    ...(options.retryMode === 'single-attempt' ? { maxAttempts: 1 } : {}),
+                    onRetry: ({ error, delayMs }) => {
+                      this.logger.warn('Retrying Anthropic completion', { model, delayMs });
+                      options._internal?.turnTelemetry?.onRetry({ error, delayMs, model });
+                    },
+                  }
+                )
+              : await withRetry(
+                  () =>
+                    client.messages.create(apiParams, {
+                      signal: options.abortSignal,
+                      ...(evaluation ? { maxRetries: 0 } : {}),
+                      ...(requestExtraHeaders ? { headers: requestExtraHeaders } : {}),
+                    }),
+                  {
+                    maxRetries: evaluation ? 0 : 3,
+                    initialDelayMs: 500,
+                    maxDelayMs: 10000,
+                    jitterFactor: 0.25,
+                    isRetryable: err => isRetryableError(err) && !isUserInitiatedAbort(err, options.abortSignal),
+                    logger: this.logger,
+                    abortSignal: options.abortSignal,
+                    onRetry: ({ error, delayMs }) =>
+                      options._internal?.turnTelemetry?.onRetry({ error, delayMs, model }),
+                  }
+                ).then(r => r.result);
           requestAccepted = true;
+          if (evaluation) {
+            const answered = response;
+            await reconcileAfterDispatch(
+              evaluation,
+              () => anthropicEvaluationUsage(answered, apiParams.model),
+              this.logger
+            );
+          }
         } finally {
           release?.();
+        }
+        if (options.retryMode === 'single-attempt') {
+          if (!('model' in response) || response.model !== apiParams.model)
+            throw new Error('Provider response model identity is unverified');
+          const measured = 'usage' in response ? response.usage : undefined;
+          assertMeasuredProviderUsage({
+            inputTokens: measured?.input_tokens,
+            outputTokens: measured?.output_tokens,
+            ...(measured?.cache_read_input_tokens !== undefined
+              ? { cacheReadInputTokens: measured.cache_read_input_tokens }
+              : {}),
+            ...(measured?.cache_creation_input_tokens !== undefined
+              ? { cacheCreationInputTokens: measured.cache_creation_input_tokens }
+              : {}),
+            ...(measured?.cache_creation?.ephemeral_1h_input_tokens !== undefined
+              ? { cacheWrite1hInputTokens: measured.cache_creation.ephemeral_1h_input_tokens }
+              : {}),
+          });
+          if (!retrySignal?.aborted && measured) {
+            const turnUsage = appendAnthropicTurn(undefined, {
+              ...measured,
+              cache_read_input_tokens: measured.cache_read_input_tokens ?? undefined,
+              cache_creation_input_tokens: measured.cache_creation_input_tokens ?? undefined,
+            });
+            await cb([], { ...turnUsage[0], turnUsage });
+          }
+        }
+        if (retrySignal?.aborted) {
+          const usage = 'usage' in response ? response.usage : undefined;
+          const stopReason = 'stop_reason' in response ? response.stop_reason : undefined;
+          await reportUsageOnAbort(
+            retrySignal,
+            cb,
+            usage
+              ? {
+                  inputTokens: usage.input_tokens,
+                  outputTokens: usage.output_tokens,
+                  cacheReadInputTokens: usage.cache_read_input_tokens ?? undefined,
+                  cacheCreationInputTokens: usage.cache_creation_input_tokens ?? undefined,
+                  turnUsage: appendAnthropicTurn(undefined, {
+                    ...usage,
+                    cache_read_input_tokens: usage.cache_read_input_tokens ?? undefined,
+                    cache_creation_input_tokens: usage.cache_creation_input_tokens ?? undefined,
+                  }),
+                  ...reasoningSoFar(usage),
+                  ...(stopReason ? { stopReason } : {}),
+                }
+              : undefined
+          );
         }
         const modelDoneAt = Date.now();
         const streamedText: string[] = [];
 
         if ('content' in response && Array.isArray(response.content)) {
           this.lastAssistantContent = response.content as ContentBlock[];
+          const firstToolUseIndex = this.lastAssistantContent.findIndex(content => content.type === 'tool_use');
+          this.pendingPreToolText =
+            options.executeTools === false
+              ? undefined
+              : this.lastAssistantContent
+                  .slice(0, firstToolUseIndex === -1 ? undefined : firstToolUseIndex)
+                  .flatMap(content => (content.type === 'text' ? [content.text] : []))
+                  .join('');
           let responseFormatToolEmitted = false;
 
           for (let i = 0; i < response.content.length; i++) {
             const content = response.content[i] as ContentBlock;
-            if (isProviderBlock(content)) {
+            if (!retrySignal && isProviderBlock(content)) {
               // Flush the text so far first, so the caller sees blocks and text in response order.
               if (streamedText.length > 0) await cb(streamedText.splice(0), { toolsUsed });
               await cb([], { providerBlock: { provider: 'anthropic', block: { ...content } } });
@@ -2879,7 +2941,7 @@ export class AnthropicBackend implements ICompletionBackend {
                 textLength: content.text.length,
               });
             } else if ('type' in content) {
-              if (content.type === 'tool_use') {
+              if (!retrySignal && content.type === 'tool_use') {
                 // response_format=json_schema: the synthesized tool's
                 // input IS the structured response - emit it as text instead of
                 // tracking it as a tool call.
@@ -2986,6 +3048,7 @@ export class AnthropicBackend implements ICompletionBackend {
           ...(isTerminalTurn && usingResponseFormatNative ? { responseFormatMode: 'native' as const } : {}),
           ...(isTerminalTurn && usingResponseFormatPrompt ? { responseFormatMode: 'best-effort' as const } : {}),
         });
+        retrySignal?.throwIfAborted();
 
         // If there are tool calls, execute them and continue the conversation
         if (func.some(f => f && f.name)) {
@@ -3310,6 +3373,8 @@ export class AnthropicBackend implements ICompletionBackend {
         !!apiParams.output_config?.format || !!apiParams.tools?.some(tool => 'strict' in tool && tool.strict === true);
       if (
         toolCallCount === 0 &&
+        !options._internal?.evaluation &&
+        !retrySignal &&
         !requestAccepted &&
         !options._internal?.strictSchemaRetried &&
         sentStrictSchema &&
@@ -3510,9 +3575,13 @@ export class AnthropicBackend implements ICompletionBackend {
         });
         parsedInput = {};
       }
+      // Only the first tool_use of a round carries the text: later ones are parallel siblings.
+      const preToolText = replayableText(this.pendingPreToolText);
+      this.pendingPreToolText = undefined;
       messages.push({
         role: 'assistant',
         content: [
+          ...(preToolText ? [{ type: 'text' as const, text: preToolText }] : []),
           {
             type: 'tool_use',
             id: tool.id,

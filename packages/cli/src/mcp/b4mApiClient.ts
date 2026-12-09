@@ -234,6 +234,8 @@ export interface RawDataLake {
   status?: string;
   file_count?: number;
   can_manage?: boolean;
+  access_reason?: string;
+  is_followed?: boolean;
   [key: string]: unknown;
 }
 
@@ -400,11 +402,36 @@ export class B4mApiClient {
   async listDataLakes(args: {
     limit: number;
     cursor?: string;
+    public_lakes?: 'all' | 'followed';
   }): Promise<{ data: RawDataLake[]; nextCursor: string | null }> {
     const result = await this.sdk.call('listDataLakes', {
-      query: { limit: args.limit, ...(args.cursor ? { cursor: args.cursor } : {}) },
+      query: {
+        limit: args.limit,
+        ...(args.cursor ? { cursor: args.cursor } : {}),
+        ...(args.public_lakes ? { public_lakes: args.public_lakes } : {}),
+      },
     });
     return { data: result.data ?? [], nextCursor: result.next_cursor ?? null };
+  }
+
+  /** GET /api/v1/public-data-lakes: the public catalog, cursor-paginated. */
+  async listPublicDataLakes(args: { limit: number; cursor?: string; search?: string }) {
+    const result = await this.sdk.call('listPublicDataLakes', {
+      query: {
+        limit: args.limit,
+        ...(args.cursor ? { cursor: args.cursor } : {}),
+        ...(args.search ? { search: args.search } : {}),
+      },
+    });
+    return { data: result.data ?? [], nextCursor: result.next_cursor ?? null };
+  }
+
+  async followLake(lakeId: string) {
+    return this.sdk.call('followDataLake', { params: { id: lakeId } });
+  }
+
+  async unfollowLake(lakeId: string) {
+    return this.sdk.call('unfollowDataLake', { params: { id: lakeId } });
   }
 
   async listResearchConfigs(lakeId: string, page: Page) {
@@ -433,6 +460,11 @@ export class B4mApiClient {
       params: { id: lakeId, config_id: configId },
       redirect: 'manual',
     });
+  }
+
+  async moveResearchSite(lakeId: string, configId: string, body: JsonBody<'moveDataLakeResearchSite'>) {
+    return (await this.sdk.call('moveDataLakeResearchSite', { params: { id: lakeId, config_id: configId }, body }))
+      .data;
   }
 
   async startResearchRun(lakeId: string, configId: string) {
@@ -468,6 +500,22 @@ export class B4mApiClient {
         query: { ...(limit === undefined ? {} : { limit }), ...(includeFiles ? { include: 'files' as const } : {}) },
       })
     ).data;
+  }
+
+  async undoConfigChange(lakeId: string, eventId: string) {
+    return this.sdk.call('undoDataLakeConfigChange', { params: { id: lakeId, event_id: eventId } });
+  }
+
+  async listFunctions(limit: number, cursor?: string) {
+    return this.sdk.call('listFunctions', { query: { limit, ...(cursor ? { cursor } : {}) }, redirect: 'manual' });
+  }
+
+  async getFunction(id: string) {
+    return (await this.sdk.call('getFunction', { params: { id }, redirect: 'manual' })).data;
+  }
+
+  async invokeFunction(id: string, input: Record<string, unknown>) {
+    return this.sdk.call('invokeFunction', { params: { id }, body: { input }, redirect: 'manual' });
   }
 
   async sendChat(args: {
@@ -783,17 +831,28 @@ export class B4mApiClient {
    * an empty list when the key is not found or cannot be told apart from another, so a caller that cannot be
    * identified is never treated as scoped. Stored prefixes differ in length (older keys keep a shorter one),
    * and the list can include other keys, so the longest matching prefix wins and a tie at that length is refused.
-   * Also undefined when the key may not list keys (403: the list needs `api-keys:manage`), since that says
-   * nothing about the key's other scopes; the route the caller is about to use still enforces its own.
+   * A key that may not list keys (403: the list needs `api-keys:manage`) reads its scopes from the refusal's
+   * `X-Api-Key-Scopes` header instead, and gets undefined from a server that sends none.
    */
-  async getOwnKeyScopes(): Promise<string[] | undefined> {
+  getOwnKeyScopes(): Promise<string[] | undefined> {
+    // One lookup per client, shared by every tool group that asks at startup; a failure is not kept.
+    this.ownKeyScopes ??= this.readOwnKeyScopes().catch(error => {
+      this.ownKeyScopes = undefined;
+      throw error;
+    });
+    return this.ownKeyScopes;
+  }
+
+  private ownKeyScopes?: Promise<string[] | undefined>;
+
+  private async readOwnKeyScopes(): Promise<string[] | undefined> {
     const apiKey = this.apiKey;
     if (!apiKey) return undefined;
     let response: unknown;
     try {
       response = await this.client.get<unknown>('/api/user-api-keys', { timeout: SOLVER_CATALOG_TIMEOUT_MS });
     } catch (error) {
-      if (httpFailure(error)?.status === 403) return undefined;
+      if (httpFailure(error)?.status === 403) return scopesFromHeader(error);
       throw error;
     }
     const keys = keyScopeListSchema.parse(response);
@@ -811,6 +870,24 @@ export class B4mApiClient {
   /** POST on the same route: run a bounded solver race. The body is validated server-side. */
   async runSolverRace(body: Record<string, unknown>): Promise<unknown> {
     return this.client.post<unknown>(SOLVER_ROUTE, body);
+  }
+
+  /** GET the tools the server advertises for this caller (overlay routes the CLI has no code for). */
+  async getToolManifest(): Promise<unknown> {
+    return this.client.get<unknown>('/api/mcp/tools', { timeout: SOLVER_CATALOG_TIMEOUT_MS });
+  }
+
+  /** Call a route named by a manifest entry. `query` and `body` are already split by the caller. */
+  async callManifestRoute(
+    method: 'GET' | 'POST' | 'PATCH',
+    path: string,
+    parts: { query?: Record<string, unknown>; body?: Record<string, unknown> }
+  ): Promise<unknown> {
+    if (method === 'GET') return this.client.get<unknown>(path, { params: parts.query });
+    if (method === 'POST') return this.client.post<unknown>(path, parts.body, { params: parts.query });
+    // ApiClient has no patch(); the raw axios instance keeps the same auth and refresh interceptors.
+    const response = await this.client.getAxiosInstance().patch<unknown>(path, parts.body, { params: parts.query });
+    return response.data;
   }
 
   /** POST bob-run: start one site read under a caller-minted run id. Throws Bob's words on a refusal. */
@@ -1002,6 +1079,16 @@ export function mapBobApiError(error: unknown, baseURL: string, scope: string): 
  * AxiosError from the axios ones (with no status when the request never got a response). Undefined for
  * anything else.
  */
+/**
+ * The key's own scopes from the `X-Api-Key-Scopes` header the server sets on every response to a valid key
+ * (apps/client/server/middlewares/apiKeyAuth.ts), its scope 403 included. Undefined when an older server sent none.
+ */
+function scopesFromHeader(error: unknown): string[] | undefined {
+  const header: unknown = isAxiosError(error) ? error.response?.headers?.['x-api-key-scopes'] : undefined;
+  if (typeof header !== 'string') return undefined;
+  return header.split(',').filter(scope => scope.length > 0);
+}
+
 function httpFailure(error: unknown): { status?: number; data?: unknown } | undefined {
   if (error instanceof B4mApiError) return { status: error.status, data: error.body };
   if (isAxiosError(error)) return { status: error.response?.status, data: error.response?.data };

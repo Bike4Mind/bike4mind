@@ -18,8 +18,8 @@ import { useLLM } from '@client/app/contexts/LLMContext';
 import { useShallow } from 'zustand/react/shallow';
 import { INFINITE_VALUE } from '../FibonacciSlider';
 import { useAdvancedAISettings } from './AdvancedAISettings';
-import { handleImageEditCommand, handleImageGenerationCommand } from '../commands/ImageGenerationCommand';
-import { CommandHandlers, CommandKey, extractCommandAndParams, handleCommand } from '@client/app/utils/commands';
+import { dispatchSend } from './chatImageSend';
+import { CommandHandlers, CommandKey, chatImageSendMode, extractCommandAndParams } from '@client/app/utils/commands';
 import { useWebsocket } from '@client/app/contexts/WebsocketContext';
 import { useSearch } from '@tanstack/react-router';
 import { useChatCompletionContext } from '@client/app/contexts/ChatCompletionContext';
@@ -45,7 +45,8 @@ import { useVirtuosoPagination } from './hooks/useVirtuosoPagination';
 import { useStreamingMessageMerge } from './hooks/useStreamingMessageMerge';
 import { shouldShowEmptySessionSplash } from './emptySessionSplashGate';
 import { useSessionReadOnly } from './SessionReadOnlyContext';
-import { buildChatHistory } from './buildChatHistory';
+import { buildChatHistory, normalizeNotebookSearch } from './buildChatHistory';
+import NotebookSearchEmptyState, { shouldShowSearchEmptyState } from './NotebookSearchEmptyState';
 import { useReplyChoices, type NewestTurn } from '@client/app/hooks/useReplyChoices';
 import { useSessionReconnectProbe } from './AgentExecution/useSessionReconnectProbe';
 import { useLatestReplySideEffectReplay } from './hooks/useLatestReplySideEffectReplay';
@@ -140,8 +141,6 @@ ScrollToBottomButton.displayName = 'ScrollToBottomButton';
 
 const commandHandlers: CommandHandlers = {
   '/llm': handleLLMCommand,
-  '/gen_image': handleImageGenerationCommand,
-  '/edit_image': handleImageEditCommand,
 };
 
 const SessionMiddle: React.FC<IProps> = ({ isFullWidth = false, sessionId, emptySessionSplash }) => {
@@ -156,7 +155,8 @@ const SessionMiddle: React.FC<IProps> = ({ isFullWidth = false, sessionId, empty
   const mode = theme.palette.mode;
   const { settings } = useUserSettings();
   const { chatCompletion, setChatCompletion } = useChatCompletionContext();
-  const { search, showPinnedOnly } = useNotebookSearch();
+  const { search, setSearch, showPinnedOnly } = useNotebookSearch();
+  const searchTerm = normalizeNotebookSearch(search);
   const isMobile = useIsMobile();
   const { currentUser } = useUser();
   const canRead = userCanReadDoc(currentUser, currentSession as ISessionDocument);
@@ -176,7 +176,6 @@ const SessionMiddle: React.FC<IProps> = ({ isFullWidth = false, sessionId, empty
     prompt_upsampling,
     seed,
     output_format,
-    isQuestMasterEnabled,
     isMementosEnabled,
     isArtifactsEnabled,
     tools,
@@ -200,7 +199,6 @@ const SessionMiddle: React.FC<IProps> = ({ isFullWidth = false, sessionId, empty
       s.prompt_upsampling,
       s.seed,
       s.output_format,
-      s.isQuestMasterEnabled,
       s.isMementosEnabled,
       s.isArtifactsEnabled,
       s.tools,
@@ -303,7 +301,7 @@ const SessionMiddle: React.FC<IProps> = ({ isFullWidth = false, sessionId, empty
       const { isRetry, isImageEdit, isVariation, correctsQuestId } = options;
       if (readOnly) return;
       if (!sessionId) return;
-      if (!messageData.prompt) return;
+      if (!messageData.prompt?.trim()) return;
       if (isRetry && !messageData.id) return;
 
       const llmSettings: LLMSettings = {
@@ -332,31 +330,25 @@ const SessionMiddle: React.FC<IProps> = ({ isFullWidth = false, sessionId, empty
       };
 
       const enabledFiles = workBenchFiles.map(file => file.fileName);
-      const [command, params] = extractCommandAndParams(
-        liveAI,
-        model,
-        historyLines,
-        messageData?.prompt,
-        enabledFiles,
-        isImageEdit
-      );
+      const [command, params] = extractCommandAndParams(liveAI, model, historyLines, messageData?.prompt, enabledFiles);
+      const imageSendMode = chatImageSendMode(liveAI, model, messageData.prompt, isImageEdit);
       const userId = currentUser!.id;
 
-      if (commandHandlers[command as CommandKey]) {
+      if (imageSendMode || commandHandlers[command as CommandKey]) {
         if (!currentSession) return;
 
         const promptFileIds = messageData?.fabFileIds || ([] as string[]);
-        handleCommand(commandHandlers, {
+        dispatchSend(commandHandlers, imageSendMode, {
           userId,
           command,
-          params,
+          // An image send takes the prompt as typed, without the /llm history and context prefixes.
+          params: imageSendMode ? messageData.prompt : params,
           currentSession,
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           model: model as any,
           workBenchFiles,
           sendJsonMessage,
           promptFileIds,
-          enableQuestMaster: isQuestMasterEnabled,
           enableMementos: isMementosEnabled,
           enableArtifacts: isArtifactsEnabled,
           // A correction is a new turn, never a re-run of the flagged quest: passing its id as
@@ -371,6 +363,7 @@ const SessionMiddle: React.FC<IProps> = ({ isFullWidth = false, sessionId, empty
           questId: isVariation || correctsQuestId ? undefined : messageData?.id,
           correctsQuestId,
           image: options?.image,
+          imageFileId: options?.imageFileId,
           queryClient,
           tools,
           projectId,
@@ -414,8 +407,14 @@ const SessionMiddle: React.FC<IProps> = ({ isFullWidth = false, sessionId, empty
   // so the same MessageContent instance persists across the streaming -> completed
   // transition - no DOM remount, no flicker.
   const filteredChatHistory = useMemo(
-    () => buildChatHistory(flattenQuests, { search, showPinnedOnly, activeStreamingQuestId, streamingMessageData }),
-    [flattenQuests, search, showPinnedOnly, activeStreamingQuestId, streamingMessageData]
+    () =>
+      buildChatHistory(flattenQuests, {
+        search: searchTerm,
+        showPinnedOnly,
+        activeStreamingQuestId,
+        streamingMessageData,
+      }),
+    [flattenQuests, searchTerm, showPinnedOnly, activeStreamingQuestId, streamingMessageData]
   );
 
   // Clear the pending-first-message overlay once real data is available.
@@ -521,7 +520,7 @@ const SessionMiddle: React.FC<IProps> = ({ isFullWidth = false, sessionId, empty
               onDelete={onDelete}
               onPinToggle={handlePinToggle}
               onSendMessage={sendMessage}
-              search={search}
+              search={searchTerm}
               model={model}
               canUseAdminTools={canUseAdminTools}
               virtuosoRef={virtuosoRef}
@@ -631,6 +630,11 @@ const SessionMiddle: React.FC<IProps> = ({ isFullWidth = false, sessionId, empty
                       </Typography>
                     </Box>
                   )}
+                  {shouldShowSearchEmptyState({
+                    searchTerm,
+                    filteredCount: filteredChatHistory.length,
+                    isFetching,
+                  }) && <NotebookSearchEmptyState term={searchTerm} onClear={() => setSearch('')} />}
                   {/* Loading spinner */}
                   {filteredChatHistory.length === 0 && isFetching && !streamingMessageData && (
                     <Box className="loading-indicator" sx={{ display: 'flex', justifyContent: 'center', py: 4 }}>

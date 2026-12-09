@@ -10,8 +10,9 @@ export default $config({
     // passphrase - unrecoverable (sst/sst#6593).
     //
     // This is an ALLOWLIST of stages that are genuinely disposable, not a
-    // denylist of the ones we remembered to protect. Only `pr####` previews
-    // qualify: CI creates and destroys those per pull request. Written as a
+    // denylist of the ones we remembered to protect. Only preview stages
+    // (`pr####` or `pr-<tag>-####`) qualify: CI creates and destroys those per pull request. The
+    // pattern below is pinned to the shared preview rule by a test. Written as a
     // denylist, every stage was purgeable unless somebody thought to exclude it,
     // so the blast radius grew silently as stages were added - a future `qa` or
     // `demo`, a second staging box, or a typo like `--stage de` would each have
@@ -24,7 +25,7 @@ export default $config({
     // means removing one now leaves its secrets and passphrase in SSM rather
     // than destroying them. Narrowing that back to a maintained roster of
     // developer stage names is a separate decision.
-    const purgeable = /^pr\d+$/.test(input?.stage ?? '');
+    const purgeable = /^pr(?:\d+|-[a-z]+-\d+)$/.test(input?.stage ?? '');
     return {
       name: process.env.SEED_APP_NAME || 'bike4mind',
       removal: permanent ? 'retain' : 'remove',
@@ -74,9 +75,27 @@ export default $config({
     // SST rejects top-level imports in sst.config.ts, so load the helper at run() time.
     const { resolveDefaultLogging } = await import('@bike4mind/infra');
     // Runs ahead of every Function's handler module so raw console output is redacted like Logger output.
-    const { consoleRedactionBanner } = await import('./infra/consoleRedactionBanner');
-    const CONSOLE_REDACTION_BANNER = consoleRedactionBanner($cli.paths.root);
+    const { consoleRedactionBanner, withBundleMark } = await import('./infra/consoleRedactionBanner');
+    const CONSOLE_REDACTION_BANNER = withBundleMark(consoleRedactionBanner($cli.paths.root));
+    // Loaded here so the grant below exists before any Function is declared; undefined where the stage has no key.
+    const { secretsAtRestKey, secretsAtRestDecryptPermission, secretsAtRestRoleTags } =
+      await import('./infra/secretsAtRestKey');
+    // Marks every role but the sandbox one as this stage's, which is what the key policy's Decrypt deny checks.
+    if (secretsAtRestKey) {
+      // The sandbox role runs user-supplied code and stays untagged: nothing it holds may reach the key.
+      $transform(aws.iam.Role, (args, _opts, name) => {
+        if (name === 'CallableFunctionRuntimeRole') return;
+        args.tags = $output(args.tags).apply(tags => secretsAtRestRoleTags(tags ?? undefined, $app.stage));
+      });
+    }
+    const { resolveDeployCommit } = await import('./infra/deployCommit');
+    const { DEPLOY_COMMIT_ENV } = await import('./packages/server-utils/src/utils/deployCommit');
+    const DEPLOY_COMMIT = resolveDeployCommit($cli.paths.root);
     $transform(sst.aws.Function, args => {
+      if (secretsAtRestKey) {
+        const grant = secretsAtRestDecryptPermission(secretsAtRestKey.arn, $app.stage);
+        args.permissions = $output(args.permissions).apply(permissions => [...(permissions ?? []), grant]);
+      }
       args.nodejs = $output(args.nodejs).apply(nodejs => {
         const esbuild = { ...(nodejs?.esbuild ?? {}) };
         const external = Array.isArray(esbuild.external) ? [...esbuild.external] : [];
@@ -84,12 +103,20 @@ export default $config({
           if (!external.includes(dep)) external.push(dep);
         }
         const banner = nodejs?.banner ? `${CONSOLE_REDACTION_BANNER}\n${nodejs.banner}` : CONSOLE_REDACTION_BANNER;
-        return { ...nodejs, banner, esbuild: { ...esbuild, external } };
+        // No function runs with source maps enabled, so skip generating one per function.
+        // This has to be the esbuild option: `nodejs.sourcemap: false` packs the map into the code zip instead.
+        const sourcemap = esbuild.sourcemap ?? false;
+        return { ...nodejs, banner, esbuild: { ...esbuild, external, sourcemap } };
       });
       // Default log retention where a Function sets none (SST's own default is "1 month").
       // dev and every other non-production stage deliberately get 1 week, so this is a
       // `production` check rather than PRODUCTION_STAGES.
       args.logging = $output(args.logging).apply(logging => resolveDefaultLogging(logging, $app.stage));
+      // Dead-letter failure records store this so a fix can be checked against the running code.
+      args.environment = $output(args.environment).apply(environment => ({
+        ...environment,
+        [DEPLOY_COMMIT_ENV]: DEPLOY_COMMIT,
+      }));
     });
 
     // Fail fast when an ACM certificate cannot validate (today only the Router's; usually a DNS
@@ -100,6 +127,13 @@ export default $config({
     // not an input, so it causes no diff or replacement.
     $transform(aws.acm.CertificateValidation, (_args, opts) => {
       opts.customTimeouts = { ...opts.customTimeouts, create: '20m' };
+    });
+
+    // Route 53 records normally reach INSYNC in seconds, but a rare AWS-side lag has outlasted the
+    // provider's 30m default and failed a deploy. 60m still fits under the deploy step's timeout.
+    // Also a resource option, so no diff or replacement.
+    $transform(aws.route53.Record, (_args, opts) => {
+      opts.customTimeouts = { ...opts.customTimeouts, create: '60m', update: '60m', delete: '60m' };
     });
 
     // Watch for changes in the core packages and rebuild them.
@@ -121,6 +155,18 @@ export default $config({
       appName: $app.name,
       lookup: name => aws.ssm.getParameter({ name }).then(result => result.value),
     });
+
+    // Where the deploy runs the DatabaseMigrator, it builds every collection and index, so connectDB
+    // (b4m-core/db-core mongo.ts) skips mongoose's on-connect builds. Must register before ./infra loads.
+    const { migratorRunsOnDeploy } = await import('./infra/constants');
+    if (migratorRunsOnDeploy) {
+      $transform(sst.aws.Function, args => {
+        args.environment = $output(args.environment).apply(environment => ({
+          ...environment,
+          MONGODB_MIGRATOR_BUILDS_INDEXES: 'true',
+        }));
+      });
+    }
 
     const {
       fabFileBucket,
@@ -147,6 +193,7 @@ export default $config({
       subscriberFanout,
       scheduleTaskCron,
       allSecrets,
+      contributedSecrets,
       lambdaVpc,
       DEFAULT_LAMBDA_ENVIRONMENT,
       tavernHeartbeatQueue,
@@ -158,6 +205,9 @@ export default $config({
       wafWebAclArn,
       contributedQueues,
       dlqAlarmTopic,
+      forwardErrorLogs,
+      callableFunctionSubnetIds,
+      callableFunctionDataEndpointId,
     } = await import('./infra');
 
     // Contribute premium package infra (crons, alarms, Slack fan-out, EventBridge
@@ -176,6 +226,7 @@ export default $config({
     contributeInfra({
       lambdaVpc,
       allSecrets,
+      contributedSecrets,
       defaultLambdaEnvironment: DEFAULT_LAMBDA_ENVIRONMENT,
       slackErrorWebhookUrl: secrets.SLACK_ERROR_REPORTING_WEBHOOK_URL,
       // The same WAF log read grant the web function gets, and the web ACL link (undefined on a
@@ -190,6 +241,7 @@ export default $config({
     contributeBobInfra({
       lambdaVpc,
       allSecrets,
+      contributedSecrets,
       defaultLambdaEnvironment: DEFAULT_LAMBDA_ENVIRONMENT,
       cluster,
       runWorker: bobRunQueueSubscription,
@@ -199,6 +251,7 @@ export default $config({
     contributePiInfra({
       lambdaVpc,
       allSecrets,
+      contributedSecrets,
       defaultLambdaEnvironment: DEFAULT_LAMBDA_ENVIRONMENT,
       eventBus,
       websocketApi,
@@ -224,6 +277,7 @@ export default $config({
     const tavernInfraContext = {
       lambdaVpc,
       allSecrets,
+      contributedSecrets,
       defaultLambdaEnvironment: DEFAULT_LAMBDA_ENVIRONMENT,
       websocketApi,
       fabFileBucket,
@@ -248,9 +302,10 @@ export default $config({
     // valid on every stage. Activation is pure config (set the image var + token secrets) —
     // no code change. Same external-image model as SUBSCRIBER_FANOUT_IMAGE.
     const instanceServiceWired = !!process.env.OPTIHASHI_INSTANCE_SERVICE_IMAGE;
-    contributeOptiInfra({
+    const optiInfraContext = {
       lambdaVpc,
       allSecrets,
+      contributedSecrets,
       defaultLambdaEnvironment: DEFAULT_LAMBDA_ENVIRONMENT,
       websocketApi,
       ...(instanceServiceWired
@@ -264,21 +319,34 @@ export default $config({
             },
           }
         : {}),
-    });
+    };
+    contributeOptiInfra(optiInfraContext);
 
     // Same generated-glue pattern as the overlays above: a no-op when the overlay is absent.
-    // Also handed the shared bus, the package-declared queue pairs (infra/queues.ts) and the alarm
-    // topic, so a package can subscribe consumers and attach rules and alarms from its own infra.
-    // alarmTopic is undefined on a stage without monitoring (infra/dlqAlarms.ts).
+    // Also handed the shared resources and core wiring a package's own functions need: the bus, the
+    // package-declared queue pairs (infra/queues.ts), buckets, mail body grants, the alarm topic
+    // (undefined on a stage without monitoring) and ERROR log forwarding (infra/logMonitor.ts).
     const { contributeInfra: contributeSentinelInfra } =
       await import('./infra/premium-generated/sentinel-infra.generated');
+    const { mailBodyEnvironment, mailBodyPutPermission } = await import('./infra/mailBodyOffload');
     const infrastructureContext = {
       lambdaVpc,
       allSecrets,
+      contributedSecrets,
       defaultLambdaEnvironment: DEFAULT_LAMBDA_ENVIRONMENT,
       eventBus,
       contributedQueues,
       alarmTopic: dlqAlarmTopic,
+      websocketApi,
+      fabFileBucket,
+      generatedImagesBucket,
+      appFilesBucket,
+      mcpHandler,
+      mailBody: {
+        environment: mailBodyEnvironment(appFilesBucket),
+        permission: mailBodyPutPermission(appFilesBucket),
+      },
+      forwardErrorLogs,
     };
     contributeSentinelInfra(infrastructureContext);
 
@@ -307,6 +375,8 @@ export default $config({
       websocketEndpoint: websocketApi.managementEndpoint,
       subscriberFanout: subscriberFanout.urn,
       scheduleTaskCron: scheduleTaskCron.urn,
+      callableFunctionSubnetIds,
+      callableFunctionDataEndpointId,
     };
   },
 });

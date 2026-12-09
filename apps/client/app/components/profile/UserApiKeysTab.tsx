@@ -62,6 +62,7 @@ import {
   IUserApiKeyListItem,
   ApiKeyScope,
   ApiKeyScopeValue,
+  CONFINED_API_KEY_SCOPE_FAMILIES,
   getMeContract,
   getCreditBalanceContract,
   listModelsContract,
@@ -69,12 +70,21 @@ import {
   listProjectsContract,
   listAgentsContract,
   listDataLakesContract,
+  listFunctionsContract,
+  API_KEY_RATE_LIMIT_DEFAULTS,
+  MCP_API_KEY_DEFAULT_TTL_DAYS,
+  MCP_API_KEY_RATE_LIMIT_DEFAULTS,
+  MCP_API_KEY_SCOPES,
+  MCP_OPT_IN_API_KEY_SCOPES,
+  type ApiKeyExposureCeiling,
 } from '@bike4mind/common';
 import {
   EXPLICIT_ONLY_API_KEY_SCOPES,
+  findApiKeyScopeOption,
   type ApiKeyScopeOption,
 } from '@bike4mind/server-utils/app/constants/apiKeyScopes';
 import { useGenericApiKeyScopes } from '@client/app/hooks/useGenericApiKeyScopes';
+import { useCallableFunctionsEnabled } from '@client/app/hooks/data/callableFunctions';
 import { isRevoked, revocationTooltip } from '@client/app/utils/apiKeyRevocation';
 import { ExternalLinks } from '@client/app/utils/externalLinks';
 import ConfirmationModal from '@client/app/components/common/ConfirmationModal';
@@ -200,6 +210,28 @@ const PRESETS: { id: PresetId; label: string; description: string }[] = [
 const sameScopeSet = (a: ApiKeyScopeValue[], b: ApiKeyScopeValue[]) =>
   a.length === b.length && a.every(x => b.includes(x));
 
+// Confined, so it is an access level of its own: a functions key carries no scope but these two.
+const FUNCTIONS_SCOPE_OPTION = findApiKeyScopeOption(ApiKeyScope.FUNCTIONS_INVOKE);
+const FUNCTIONS_SCOPES: readonly ApiKeyScopeValue[] =
+  CONFINED_API_KEY_SCOPE_FAMILIES.find(family => family.includes(ApiKeyScope.FUNCTIONS_INVOKE)) ?? [];
+
+// An MCP key is a confined access level too: the ordinary MCP scopes, with the functions and AI scopes opt-in.
+const MCP_SCOPES: readonly ApiKeyScopeValue[] = MCP_API_KEY_SCOPES.filter(
+  scope => !FUNCTIONS_SCOPES.includes(scope) && !MCP_OPT_IN_API_KEY_SCOPES.includes(scope)
+);
+const MCP_OPT_IN_LABELS: Record<string, string> = {
+  [ApiKeyScope.AI_CHAT]: 'Also use AI chat (chat turns in your notebooks; uses credits)',
+  [ApiKeyScope.AI_GENERATE]: 'Also use AI generation (images, video, music and audio; uses credits)',
+};
+const MCP_EXPOSURE_OPTIONS: { value: ApiKeyExposureCeiling; label: string }[] = [
+  { value: 'private', label: 'Private (only you)' },
+  { value: 'organization', label: 'Organization' },
+  { value: 'public', label: 'Public' },
+];
+
+const isFunctionsOnly = (scopes: ApiKeyScopeValue[]) =>
+  scopes.includes(ApiKeyScope.FUNCTIONS_INVOKE) && scopes.every(scope => FUNCTIONS_SCOPES.includes(scope));
+
 interface NewKeyModalProps {
   open: boolean;
   onClose: () => void;
@@ -218,16 +250,19 @@ function NewKeyModal({ open, onClose, onSuccess }: NewKeyModalProps) {
     },
   });
   const [expirationDays, setExpirationDays] = useState<string>('never');
+  const [editedRateLimits, setEditedRateLimits] = useState({ requestsPerMinute: false, requestsPerDay: false });
 
   // Opti access can resolve after mount (entitlement fetch) or be revoked mid-session, so
   // re-seed the selection whenever the offered scopes change: a preset selection follows
   // its preset into the new model, and a custom one keeps the user's picks minus any scope
-  // no longer offered, so a hidden scope can't be submitted.
+  // no longer offered, so a hidden scope can't be submitted. An MCP or functions-only selection is kept
+  // as is: the functions scopes sit outside the offered model, and no MCP scope is gated.
   const [seededModel, setSeededModel] = useState(scopeModel);
   if (seededModel !== scopeModel) {
     const previousModel = seededModel;
     setSeededModel(scopeModel);
     setFormData(fd => {
+      if (fd.explicitScopeOnly || isFunctionsOnly(fd.scopes)) return fd;
       const presetId = PRESETS.find(p => sameScopeSet(fd.scopes, previousModel.presetScopes[p.id]))?.id;
       const scopes = presetId
         ? [...scopeModel.presetScopes[presetId]]
@@ -258,6 +293,7 @@ function NewKeyModal({ open, onClose, onSuccess }: NewKeyModalProps) {
       },
     });
     setExpirationDays('never');
+    setEditedRateLimits({ requestsPerMinute: false, requestsPerDay: false });
   };
 
   const handleSubmit = () => {
@@ -268,10 +304,52 @@ function NewKeyModal({ open, onClose, onSuccess }: NewKeyModalProps) {
     createMutation.mutate(submitData);
   };
 
-  const activePreset = PRESETS.find(p => sameScopeSet(formData.scopes, scopeModel.presetScopes[p.id]))?.id;
-  const isCustom = !activePreset;
+  const functionsOffered = useCallableFunctionsEnabled() && FUNCTIONS_SCOPE_OPTION !== undefined;
+  const mcpKey = formData.explicitScopeOnly === true;
+  const functionsOnly = !mcpKey && isFunctionsOnly(formData.scopes);
+  const activePreset = mcpKey
+    ? undefined
+    : PRESETS.find(p => sameScopeSet(formData.scopes, scopeModel.presetScopes[p.id]))?.id;
+  const isCustom = !activePreset && !functionsOnly && !mcpKey;
 
-  const applyPreset = (id: PresetId) => setFormData(fd => ({ ...fd, scopes: [...scopeModel.presetScopes[id]] }));
+  // Switching key kind moves each ceiling to the new kind's default, unless the user already changed it.
+  const swapRateDefaults = (
+    rateLimit: CreateUserApiKeyRequest['rateLimit'],
+    to: typeof API_KEY_RATE_LIMIT_DEFAULTS
+  ) => ({
+    requestsPerMinute: editedRateLimits.requestsPerMinute
+      ? (rateLimit?.requestsPerMinute ?? to.requestsPerMinute)
+      : to.requestsPerMinute,
+    requestsPerDay: editedRateLimits.requestsPerDay
+      ? (rateLimit?.requestsPerDay ?? to.requestsPerDay)
+      : to.requestsPerDay,
+  });
+  const leaveMcp = (fd: CreateUserApiKeyRequest): CreateUserApiKeyRequest => {
+    if (!fd.explicitScopeOnly) return fd;
+    const { explicitScopeOnly: _flag, exposureCeiling: _ceiling, ...rest } = fd;
+    return {
+      ...rest,
+      rateLimit: swapRateDefaults(fd.rateLimit, API_KEY_RATE_LIMIT_DEFAULTS),
+    };
+  };
+  const applyPreset = (id: PresetId) =>
+    setFormData(fd => ({ ...leaveMcp(fd), scopes: [...scopeModel.presetScopes[id]] }));
+  const applyFunctions = () => setFormData(fd => ({ ...leaveMcp(fd), scopes: [ApiKeyScope.FUNCTIONS_INVOKE] }));
+  // Scopes the account is not offered are left out, so a hidden scope can't be submitted.
+  const applyMcp = () => {
+    // Re-clicking the active chip must not discard ticked scopes, the ceiling or the chosen expiry.
+    if (mcpKey) return;
+    setFormData(fd => ({
+      ...fd,
+      scopes: MCP_SCOPES.filter(scope => scopeModel.scopeValues.includes(scope)),
+      explicitScopeOnly: true,
+      organizationId: undefined,
+      exposureCeiling: 'private',
+      // An MCP key is charged once per tool call, so it starts with higher ceilings than an ordinary key.
+      rateLimit: swapRateDefaults(fd.rateLimit, MCP_API_KEY_RATE_LIMIT_DEFAULTS),
+    }));
+    setExpirationDays(String(MCP_API_KEY_DEFAULT_TTL_DAYS));
+  };
 
   const toggleScope = (value: ApiKeyScopeValue) =>
     setFormData(fd => ({
@@ -284,7 +362,8 @@ function NewKeyModal({ open, onClose, onSuccess }: NewKeyModalProps) {
   const blockedByGate =
     eligibility?.canCreate === false && (!formData.organizationId || refusedOrgIds.includes(formData.organizationId));
   const someOrgAdmitted = (billingOrgs ?? []).some(org => !refusedOrgIds.includes(org.id));
-  const canSubmit = !!formData.name.trim() && formData.scopes.length > 0 && !blockedByGate;
+  const canSubmit =
+    !!formData.name.trim() && formData.scopes.length > 0 && !blockedByGate && (!functionsOnly || functionsOffered);
 
   return (
     <Modal open={open} onClose={onClose} className="project-api-keys-modal">
@@ -303,7 +382,7 @@ function NewKeyModal({ open, onClose, onSuccess }: NewKeyModalProps) {
         <Stack spacing={2.5} className="project-api-keys-modal-content">
           {blockedByGate && (
             <Alert color="warning" variant="soft" data-testid="api-key-gate-alert">
-              {canBillOrg && someOrgAdmitted
+              {canBillOrg && someOrgAdmitted && !mcpKey
                 ? `${eligibility?.message} You can still create a key billed to an organization you manage.`
                 : eligibility?.message}
             </Alert>
@@ -326,6 +405,7 @@ function NewKeyModal({ open, onClose, onSuccess }: NewKeyModalProps) {
               <FormLabel>Bill usage to</FormLabel>
               <Select
                 value={formData.organizationId ?? 'personal'}
+                disabled={mcpKey}
                 onChange={(_, value) =>
                   setFormData(fd => ({
                     ...fd,
@@ -374,6 +454,38 @@ function NewKeyModal({ open, onClose, onSuccess }: NewKeyModalProps) {
                   </Tooltip>
                 );
               })}
+              {functionsOffered && (
+                <Tooltip title={FUNCTIONS_SCOPE_OPTION?.description} variant="soft" size="sm">
+                  <Chip
+                    variant={functionsOnly ? 'solid' : 'outlined'}
+                    color={functionsOnly ? 'primary' : 'neutral'}
+                    startDecorator={functionsOnly ? <CheckIcon sx={{ fontSize: 14 }} /> : undefined}
+                    onClick={applyFunctions}
+                    slotProps={{ action: { 'aria-pressed': functionsOnly } }}
+                    data-testid="api-key-preset-functions"
+                    sx={{ '--Chip-radius': '8px', py: 0.5, px: 1.25 }}
+                  >
+                    {FUNCTIONS_SCOPE_OPTION?.label}
+                  </Chip>
+                </Tooltip>
+              )}
+              <Tooltip
+                title="For MCP clients. Works only on endpoints that name a permission the key holds, and expires."
+                variant="soft"
+                size="sm"
+              >
+                <Chip
+                  variant={mcpKey ? 'solid' : 'outlined'}
+                  color={mcpKey ? 'primary' : 'neutral'}
+                  startDecorator={mcpKey ? <CheckIcon sx={{ fontSize: 14 }} /> : undefined}
+                  onClick={applyMcp}
+                  slotProps={{ action: { 'aria-pressed': mcpKey } }}
+                  data-testid="api-key-preset-mcp"
+                  sx={{ '--Chip-radius': '8px', py: 0.5, px: 1.25 }}
+                >
+                  MCP
+                </Chip>
+              </Tooltip>
               {isCustom && (
                 <Chip variant="solid" color="warning" sx={{ '--Chip-radius': '8px' }}>
                   Custom
@@ -382,60 +494,134 @@ function NewKeyModal({ open, onClose, onSuccess }: NewKeyModalProps) {
             </Box>
           </FormControl>
 
-          <Box className="project-api-keys-scopes-control">
-            <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1 }}>
-              <Typography level="title-sm">Permissions</Typography>
-              <Typography level="body-xs" sx={{ color: 'text.tertiary' }}>
-                {formData.scopes.length} of {scopeModel.scopeValues.length} enabled
+          {mcpKey ? (
+            <Sheet variant="outlined" sx={{ borderRadius: 'md', px: 1.5, py: 1.25 }} data-testid="api-key-mcp-summary">
+              <Typography level="title-sm">MCP</Typography>
+              <Typography level="body-sm" sx={{ color: 'text.secondary', mt: 0.5 }}>
+                Holds {formData.scopes.filter(scope => !FUNCTIONS_SCOPES.includes(scope)).join(', ')}. Works only on
+                endpoints that name one of its permissions, and expires.
               </Typography>
-            </Box>
-            <Sheet variant="outlined" sx={{ borderRadius: 'md', overflow: 'hidden' }}>
-              {scopeModel.groups.map((group, i) => (
-                <Box
-                  key={group.resource}
-                  sx={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 1,
-                    px: 1.5,
-                    py: 1.25,
-                    borderTop: i === 0 ? 'none' : '1px solid',
-                    borderColor: 'divider',
-                  }}
-                  className="project-api-keys-scope-item"
-                >
-                  <Typography level="title-sm">{group.resourceLabel}</Typography>
-                  <Box sx={{ display: 'flex', gap: 0.75, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-                    {group.scopes.map(scope => {
-                      const selected = formData.scopes.includes(scope.value);
-                      return (
-                        <Tooltip key={scope.value} title={scope.description} variant="soft" size="sm">
-                          <Chip
-                            variant={selected ? 'solid' : 'outlined'}
-                            color={selected ? (scope.isMutating ? 'warning' : 'success') : 'neutral'}
-                            startDecorator={selected ? <CheckIcon sx={{ fontSize: 14 }} /> : undefined}
-                            onClick={() => toggleScope(scope.value)}
-                            slotProps={{
-                              action: {
-                                'aria-pressed': selected,
-                                'aria-label': `${group.resourceLabel}: ${scope.actionLabel}`,
-                              },
-                            }}
-                            data-testid={`api-key-scope-${scope.value}`}
-                            className="project-api-keys-scope-checkbox"
-                            sx={{ '--Chip-radius': '8px' }}
-                          >
-                            {scope.actionLabel}
-                          </Chip>
-                        </Tooltip>
-                      );
-                    })}
-                  </Box>
-                </Box>
+              {MCP_OPT_IN_API_KEY_SCOPES.filter(scope => scopeModel.scopeValues.includes(scope)).map(scope => (
+                <Checkbox
+                  key={scope}
+                  size="sm"
+                  sx={{ mt: 1, display: 'flex' }}
+                  label={MCP_OPT_IN_LABELS[scope]}
+                  checked={formData.scopes.includes(scope)}
+                  onChange={() => toggleScope(scope)}
+                  data-testid={`api-key-mcp-${scope.replace(':', '-')}-checkbox`}
+                />
               ))}
+              {functionsOffered &&
+                FUNCTIONS_SCOPES.map(scope => (
+                  <Checkbox
+                    key={scope}
+                    size="sm"
+                    sx={{ mt: 1, display: 'flex' }}
+                    label={
+                      scope === ApiKeyScope.FUNCTIONS_INVOKE ? 'Also call your functions' : 'Also author your functions'
+                    }
+                    checked={formData.scopes.includes(scope)}
+                    onChange={() => toggleScope(scope)}
+                    data-testid={`api-key-mcp-${scope.replace(':', '-')}-checkbox`}
+                  />
+                ))}
+              <FormControl sx={{ mt: 1.5 }}>
+                <FormLabel>Exposure ceiling</FormLabel>
+                <Select
+                  value={formData.exposureCeiling ?? 'private'}
+                  onChange={(_, value) =>
+                    setFormData(fd => ({ ...fd, exposureCeiling: (value as ApiKeyExposureCeiling) ?? 'private' }))
+                  }
+                  data-testid="api-key-exposure-ceiling-select"
+                >
+                  {MCP_EXPOSURE_OPTIONS.map(option => (
+                    <Option key={option.value} value={option.value}>
+                      {option.label}
+                    </Option>
+                  ))}
+                </Select>
+                <Typography level="body-xs" sx={{ color: 'text.tertiary', mt: 0.5 }}>
+                  The widest audience this key may publish or share to. It cannot be changed later.
+                </Typography>
+              </FormControl>
             </Sheet>
-          </Box>
+          ) : functionsOnly ? (
+            <Sheet
+              variant="outlined"
+              sx={{ borderRadius: 'md', px: 1.5, py: 1.25 }}
+              data-testid="api-key-functions-summary"
+            >
+              <Typography level="title-sm">Functions</Typography>
+              <Typography level="body-sm" sx={{ color: 'text.secondary', mt: 0.5 }}>
+                Lists, reads, and calls your live functions, and nothing else. A Functions key holds no other
+                permission.
+              </Typography>
+              <Checkbox
+                size="sm"
+                sx={{ mt: 1 }}
+                label="Also write, test, promote, and share your functions"
+                checked={formData.scopes.includes(ApiKeyScope.FUNCTIONS_AUTHOR)}
+                onChange={() => toggleScope(ApiKeyScope.FUNCTIONS_AUTHOR)}
+                data-testid="api-key-functions-author-checkbox"
+              />
+            </Sheet>
+          ) : (
+            <Box className="project-api-keys-scopes-control">
+              <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1 }}>
+                <Typography level="title-sm">Permissions</Typography>
+                <Typography level="body-xs" sx={{ color: 'text.tertiary' }}>
+                  {formData.scopes.length} of {scopeModel.scopeValues.length} enabled
+                </Typography>
+              </Box>
+              <Sheet variant="outlined" sx={{ borderRadius: 'md', overflow: 'hidden' }}>
+                {scopeModel.groups.map((group, i) => (
+                  <Box
+                    key={group.resource}
+                    sx={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 1,
+                      px: 1.5,
+                      py: 1.25,
+                      borderTop: i === 0 ? 'none' : '1px solid',
+                      borderColor: 'divider',
+                    }}
+                    className="project-api-keys-scope-item"
+                  >
+                    <Typography level="title-sm">{group.resourceLabel}</Typography>
+                    <Box sx={{ display: 'flex', gap: 0.75, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                      {group.scopes.map(scope => {
+                        const selected = formData.scopes.includes(scope.value);
+                        return (
+                          <Tooltip key={scope.value} title={scope.description} variant="soft" size="sm">
+                            <Chip
+                              variant={selected ? 'solid' : 'outlined'}
+                              color={selected ? (scope.isMutating ? 'warning' : 'success') : 'neutral'}
+                              startDecorator={selected ? <CheckIcon sx={{ fontSize: 14 }} /> : undefined}
+                              onClick={() => toggleScope(scope.value)}
+                              slotProps={{
+                                action: {
+                                  'aria-pressed': selected,
+                                  'aria-label': `${group.resourceLabel}: ${scope.actionLabel}`,
+                                },
+                              }}
+                              data-testid={`api-key-scope-${scope.value}`}
+                              className="project-api-keys-scope-checkbox"
+                              sx={{ '--Chip-radius': '8px' }}
+                            >
+                              {scope.actionLabel}
+                            </Chip>
+                          </Tooltip>
+                        );
+                      })}
+                    </Box>
+                  </Box>
+                ))}
+              </Sheet>
+            </Box>
+          )}
 
           <AccordionGroup sx={{ '--Accordion-gap': '0px' }} className="project-api-keys-advanced">
             <Accordion>
@@ -450,11 +636,13 @@ function NewKeyModal({ open, onClose, onSuccess }: NewKeyModalProps) {
                       value={expirationDays}
                       onChange={(_, value) => setExpirationDays(value as string)}
                       className="project-api-keys-expiration-select"
+                      data-testid="api-key-expiration-select"
                     >
                       <Option value="30">30 days</Option>
                       <Option value="90">90 days</Option>
+                      <Option value="180">180 days</Option>
                       <Option value="365">1 year</Option>
-                      <Option value="never">Never expires</Option>
+                      {!mcpKey && <Option value="never">Never expires</Option>}
                     </Select>
                   </FormControl>
 
@@ -467,10 +655,12 @@ function NewKeyModal({ open, onClose, onSuccess }: NewKeyModalProps) {
                         <FormLabel className="project-api-keys-rate-limit-label">Requests per minute</FormLabel>
                         <Input
                           type="number"
+                          data-testid="api-key-rate-per-minute-input"
                           value={formData.rateLimit?.requestsPerMinute}
                           onChange={e => {
                             const val = parseInt(e.target.value);
                             if (!isNaN(val) && val >= 0) {
+                              setEditedRateLimits(edited => ({ ...edited, requestsPerMinute: true }));
                               setFormData({
                                 ...formData,
                                 rateLimit: { ...formData.rateLimit!, requestsPerMinute: val },
@@ -484,10 +674,12 @@ function NewKeyModal({ open, onClose, onSuccess }: NewKeyModalProps) {
                         <FormLabel>Requests per day</FormLabel>
                         <Input
                           type="number"
+                          data-testid="api-key-rate-per-day-input"
                           value={formData.rateLimit?.requestsPerDay}
                           onChange={e => {
                             const val = parseInt(e.target.value);
                             if (!isNaN(val) && val >= 0) {
+                              setEditedRateLimits(edited => ({ ...edited, requestsPerDay: true }));
                               setFormData({
                                 ...formData,
                                 rateLimit: { ...formData.rateLimit!, requestsPerDay: val },
@@ -581,6 +773,7 @@ const KEY_TEST_CONTRACTS = [
   listProjectsContract,
   listAgentsContract,
   listDataLakesContract,
+  listFunctionsContract,
 ];
 
 /** The GET path a key with `scopes` can call to prove it works, or undefined when none of them fits. */
@@ -2177,6 +2370,22 @@ export default function UserApiKeysTab() {
                       <td>
                         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                           <Typography fontWeight="lg">{key.name}</Typography>
+                          {key.explicitScopeOnly && (
+                            <Tooltip
+                              title={`MCP key. Publish and share ceiling: ${key.exposureCeiling ?? 'private'}`}
+                              variant="soft"
+                              size="sm"
+                            >
+                              <Chip
+                                size="sm"
+                                variant="soft"
+                                color="primary"
+                                data-testid={`api-key-mcp-badge-${key.id}`}
+                              >
+                                MCP: {key.exposureCeiling ?? 'private'}
+                              </Chip>
+                            </Tooltip>
+                          )}
                           {legacyEndsAt(key) && (
                             <Tooltip
                               title="This key was created before scopes were enforced. Before this date, create a new key with the scopes it needs; rotating keeps the key legacy."

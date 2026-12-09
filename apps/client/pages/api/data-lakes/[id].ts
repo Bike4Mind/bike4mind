@@ -1,48 +1,40 @@
 import { baseApi } from '@server/middlewares/baseApi';
-import { DATA_LAKE_READ_SCOPES, assertDataLakeWriteScope } from '@bike4mind/server-utils/dataLakes/dataLakeScopes';
+import {
+  DATA_LAKE_READ_SCOPES,
+  assertDataLakeShareScope,
+  assertDataLakeWriteScope,
+} from '@bike4mind/server-utils/dataLakes/dataLakeScopes';
 import { requireFeatureEnabled } from '@bike4mind/server-utils/middlewares/featureFlag';
 import { dataLakeService } from '@bike4mind/services';
 import {
   withTransaction,
   dataLakeRepository,
-  dataLakeBatchRepository,
   dataLakeAccessGrantRepository,
   fabFileRepository,
-  fabFileChunkRepository,
   adminSettingsRepository,
+  dataLakeProposalRepository,
 } from '@bike4mind/database';
-import { FabFileChunkSearchIndex } from '@bike4mind/fab-pipeline';
-import { selfHostOpenSearchEnabled } from '@bike4mind/db-core';
-import { UpdateDataLakeRequestInput, dataLakeResponseSchema } from '@bike4mind/common';
+import {
+  UpdateDataLakeRequestInput,
+  dataLakeResponseSchema,
+  dataLakeWithViewerResponseSchema,
+} from '@bike4mind/common';
 import { BadRequestError } from '@bike4mind/utils';
 import { Logger } from '@bike4mind/observability';
 import { Request } from 'express';
 import { toAccessContext } from '@bike4mind/server-utils/dataLakes/toAccessContext';
+import { buildArchiveLakeAdapters } from '@bike4mind/server-utils/dataLakes/archiveLakeAdapters';
 import { lakeConfigAuditDb } from '@bike4mind/server-utils/dataLakes/lakeConfigAuditDb';
 import { respond } from '@server/utils/respond';
+import { resolveLakeAccessReasonCaller } from '@server/dataLakes/resolveLakeAccessReasonCaller';
 import { lakeConfigAuditPrincipal } from '@server/dataLakes/lakeConfigAuditPrincipal';
 import { isSessionActivatablePromptId } from '@bike4mind/server-utils/utils/sessionActivatablePrompts';
-import { disableDriveConnectionForLake } from '@bike4mind/server-utils/integrations/google/drive/common';
-import { disableGitHubConnectionForLake } from '@bike4mind/server-utils/integrations/github/dataLake/githubLakeConnection';
 
 // The canonical single READ gate observes the read-time grant cutover (#1673): its assertLakeAccess
 // call is wired with the settings repo + a logger, so a persisted reader grant resolves into the
 // read decision while EnforceLakeReadGrants is on, and is emitted as a [lakeReadGrantCutover] diff
 // line if an operator turns the setting back off (report-only).
 const readGateLogger = new Logger({ metadata: { handler: 'dataLakeReadGate' } });
-
-/**
- * Undefined everywhere except self-host OpenSearch (see ports.ts) - Atlas's vector index lives
- * on the FabFileChunk collection itself, so removing chunks there already removes it; only a
- * genuinely separate store needs this port wired.
- */
-const retrievalIndex = () =>
-  selfHostOpenSearchEnabled()
-    ? dataLakeService.openSearchRetrievalIndex({
-        db: { fabFileChunks: fabFileChunkRepository },
-        searchIndex: FabFileChunkSearchIndex,
-      })
-    : undefined;
 
 const handler = baseApi({ requiredScopes: DATA_LAKE_READ_SCOPES })
   .use(requireFeatureEnabled('EnableDataLakes'))
@@ -68,6 +60,13 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_READ_SCOPES })
       db: { dataLakeAccessGrants: dataLakeAccessGrantRepository },
     });
     const redacted = dataLakeService.redactLakeForActor(dataLake, ctx, grants);
+    // The admin list carries no access reason, so an admin skips the caller-side reads too.
+    const reasonInputs = ctx.isAdmin ? undefined : await resolveLakeAccessReasonCaller(ctx, readGateLogger);
+    const viewer = await dataLakeService.loadLakeViewer(dataLake, ctx, grants, {
+      proposals: dataLakeProposalRepository,
+      reasonCaller: reasonInputs?.caller,
+      followedLakeIds: reasonInputs?.followedLakeIds ? new Set(reasonInputs.followedLakeIds) : undefined,
+    });
 
     // A registry lake has no document, so it has no persisted `fileCount`/`totalSizeBytes` to
     // serialize - the fields were simply absent, while this same lake's /articles reported a real
@@ -92,20 +91,25 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_READ_SCOPES })
         });
       }
       if (stats) {
-        return respond(res, dataLakeResponseSchema, {
+        return respond(res, dataLakeWithViewerResponseSchema, {
           ...redacted,
           fileCount: stats.fileCount,
           totalSizeBytes: stats.totalSizeBytes,
+          viewer,
         });
       }
     }
-    return respond(res, dataLakeResponseSchema, redacted);
+    return respond(res, dataLakeWithViewerResponseSchema, { ...redacted, viewer });
   })
   // PUT /api/data-lakes/:id - update a data lake (metadata only; not lifecycle)
   .put(async (req: Request, res) => {
     assertDataLakeWriteScope(req);
     const { id } = req.query as { id: string };
     const params = UpdateDataLakeRequestInput.parse(req.body);
+    // Setting or clearing a gate field changes who can read the lake, as the visibility route does.
+    if (params.requiredUserTag !== undefined || params.requiredEntitlement !== undefined) {
+      assertDataLakeShareScope(req);
+    }
     // This is the write boundary for a DB LAKE's preferred prompt, and one of two places that owns
     // the session-activatable allowlist - the other is PUT /api/data-lakes/:id/settings, the sibling
     // write path for a STATIC (registry) lake's overlay. Reject a non-activatable id here (fail loud,
@@ -157,27 +161,7 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_READ_SCOPES })
     dataLakeService.assertLakeWritable(lake);
 
     const actor = { ...ctx, auditPrincipal: lakeConfigAuditPrincipal(req.user!, req.apiKeyInfo) };
-    const archived = await dataLakeService.archiveDataLake(actor, lake.id, {
-      db: {
-        dataLakes: dataLakeRepository,
-        dataLakeAccessGrants: dataLakeAccessGrantRepository,
-        batches: dataLakeBatchRepository,
-        fabFiles: fabFileRepository,
-        fabFileChunks: fabFileChunkRepository,
-        ...lakeConfigAuditDb,
-      },
-      // The SECOND archive door (the lifecycle route is the other) - both ports below have to be
-      // wired here too, or archiving through this door leaves the hourly re-sync poll enqueueing
-      // ingest for a lake nobody can see, and its chunks still retrievable. See ports.ts.
-      retrievalIndex: retrievalIndex(),
-      disableDriveConnection: async ({ dataLakeId }) => {
-        await disableDriveConnectionForLake(dataLakeId);
-      },
-      disableGitHubConnection: async ({ dataLakeId }) => {
-        await disableGitHubConnectionForLake(dataLakeId);
-      },
-      logger: req.logger,
-    });
+    const archived = await dataLakeService.archiveDataLake(actor, lake.id, buildArchiveLakeAdapters(req.logger));
 
     return respond(res, dataLakeResponseSchema, archived);
   });

@@ -1,4 +1,5 @@
 import type { Request } from 'express';
+import { publishedArtifactRepository } from '@bike4mind/database/content';
 import { z } from 'zod';
 import {
   ASSIGNABLE_ORG_ROLES,
@@ -10,8 +11,10 @@ import {
 } from '@bike4mind/common';
 import {
   dataLakeAccessGrantRepository,
+  dataLakeGrantOfferRepository,
   dataLakeRepository,
   groupRepository,
+  inviteRepository,
   organizationRepository,
   userApiKeyRepository,
   userRepository,
@@ -28,7 +31,6 @@ import {
 } from '@bike4mind/server-utils/utils/adminAudit';
 import { reportAndNotifyKeptPersonalLakeShares } from '@server/utils/keptPersonalLakeSharesNotifier';
 import { refreshSeatEntitlements } from '@server/organizations/refreshSeatEntitlements';
-import { assertFullAdminForMembership } from '@server/organizations/adminMembership';
 
 const ROLE_LABELS: Record<(typeof ASSIGNABLE_ORG_ROLES)[number], string> = {
   manager: 'manager',
@@ -57,10 +59,11 @@ const loadMembership = async (organizationId: string, userId: string) => {
 /** Removes a member, or changes their role (manager, billing manager, member), from the admin user profile. */
 const handler = adminApi({
   auth: 'jwtOnly',
-  adminPermissions: { DELETE: 'users:moderate', PATCH: 'users:moderate' },
+  adminPermissions: { DELETE: 'orgs:manage', PATCH: 'orgs:manage' },
+  // A role grants the team's billing, keys or content, which orgs:manage alone must not hand out.
+  fullAdminMethods: ['PATCH'],
 })
   .delete(async (req, res) => {
-    assertFullAdminForMembership(req.user);
     const { organizationId, userId } = readParams(req);
     const reason = parseAdminActionReason((req.body as { reason?: unknown } | undefined)?.reason);
 
@@ -71,7 +74,11 @@ const handler = adminApi({
           'Cannot remove the organization owner; transfer organization ownership first, then remove them.'
         );
       }
-      const { organization: updated, revokedOrgBilledApiKeyIds } = await organizationService.revokeAccess(
+      const {
+        organization: updated,
+        revokedOrgBilledApiKeyIds,
+        transferredPageCount,
+      } = await organizationService.revokeAccess(
         req.user,
         { id: organizationId, userId },
         {
@@ -81,7 +88,10 @@ const handler = adminApi({
             groups: groupRepository,
             dataLakes: dataLakeRepository,
             dataLakeAccessGrants: dataLakeAccessGrantRepository,
+            grantOffers: dataLakeGrantOfferRepository,
             userApiKeys: userApiKeyRepository,
+            publishedArtifacts: publishedArtifactRepository,
+            invites: inviteRepository,
             ...lakeConfigAuditDb,
           },
           logger: req.logger,
@@ -93,7 +103,12 @@ const handler = adminApi({
         organizationId,
         summary: `removed from organization ${organization.name}`,
         reason,
-        details: { organizationName: organization.name, role, revokedOrgBilledKeys: revokedOrgBilledApiKeyIds.length },
+        details: {
+          organizationName: organization.name,
+          role,
+          revokedOrgBilledKeys: revokedOrgBilledApiKeyIds.length,
+          transferredPages: transferredPageCount,
+        },
       });
       return updated;
     });
@@ -111,7 +126,6 @@ const handler = adminApi({
     return res.json({ organizationId, userId, personalLakeSharesKept });
   })
   .patch(async (req, res) => {
-    assertFullAdminForMembership(req.user);
     const { organizationId, userId } = readParams(req);
     const parsed = RoleSchema.safeParse(req.body);
     if (!parsed.success) throw new BadRequestError('Role must be manager, billingManager or member');

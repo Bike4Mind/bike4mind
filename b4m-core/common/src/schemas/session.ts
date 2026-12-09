@@ -7,6 +7,7 @@ import {
   SESSION_ORIGIN_CHANNELS,
 } from '../types/entities/SessionTypes';
 import { PaginationQuerySchema, paginatedResponseSchema } from './pagination';
+import { SESSION_RETENTION_MODES } from '../sessionRetention';
 
 // Shared by the request and response schemas below - kept to one definition so the two
 // can't quietly diverge on what a tag looks like.
@@ -153,11 +154,26 @@ export const SessionResponseSchema = z.object({
     .optional()
     .describe("The chat's prompt-cache lifetime. Absent when never set, which follows your default."),
   lastUsedModel: z.string().nullish(),
+  retentionMode: z
+    .enum(SESSION_RETENTION_MODES)
+    .optional()
+    .describe('`temporary` for a temporary chat. Absent on an ordinary notebook.'),
   // Plain z.date(), not z.coerce.date(): these are always set on a session (ISession has
   // them as required Date fields), and coerce accepts null (Date(null) -> epoch) which
   // zod-to-openapi then renders as a falsely-nullable field in the generated spec.
   firstCreated: z.date(),
   lastUpdated: z.date(),
+  updatedAt: z
+    .date()
+    .optional()
+    .describe(
+      'When anything on the session last changed, including a rename or a delete. `lastUpdated` moves only ' +
+        'with chat activity. Absent only on sessions older than this field.'
+    ),
+  deletedAt: z
+    .date()
+    .optional()
+    .describe('Set only on a deleted session, which only `GET /api/v1/sessions` with `updated_since` returns.'),
 });
 
 export type SessionResponse = z.infer<typeof SessionResponseSchema>;
@@ -183,7 +199,9 @@ export const ListSessionsQuerySchema = PaginationQuerySchema.extend({
     .min(1)
     .max(200)
     .optional()
-    .describe('Case-insensitive substring match on the session name, its summary, or a tag name.'),
+    .describe(
+      'Case-insensitive substring match on the session name, its summary, or a tag name. Leading and trailing whitespace is ignored; a whitespace-only term lists all sessions.'
+    ),
   surface: z
     .string()
     .min(1)
@@ -193,6 +211,15 @@ export const ListSessionsQuerySchema = PaginationQuerySchema.extend({
     .enum(SESSION_ORIGIN_CHANNELS)
     .optional()
     .describe('Lists only sessions created through this channel. `web` also matches sessions with no recorded origin.'),
+  updated_since: z.iso
+    .datetime({ offset: true })
+    .optional()
+    .describe(
+      'Lists only sessions changed at or after this time, oldest change first, including deleted sessions ' +
+        '(with `deletedAt` set) so a sync can drop its copy. Pass the latest `updatedAt` you have read, ' +
+        'ideally minus a few minutes to absorb clock skew between servers; rows you already have come back ' +
+        'and can be skipped.'
+    ),
 });
 
 export type ListSessionsQuery = z.infer<typeof ListSessionsQuerySchema>;
@@ -265,12 +292,27 @@ export const CreateSessionRequestSchema = z.object({
   autoNamePlaceholder: z.string().optional(),
   tags: z.array(SessionTagSchema).optional(),
   lastUsedModel: z.string().nullish(),
+  retentionMode: z
+    .enum(SESSION_RETENTION_MODES)
+    .optional()
+    .describe(
+      'Send `temporary` for a temporary chat: kept out of notebook lists and search, never shared, ' +
+        'exported or used for memory, and deleted 30 days after it is created. `standard` or absent ' +
+        'creates an ordinary notebook. A temporary chat never joins a project, so `projectId` is ignored.'
+    ),
 });
 
 export type CreateSessionRequest = z.infer<typeof CreateSessionRequestSchema>;
 
-/** Query for GET /api/v1/sessions/{id}/quests: the pagination convention, nothing more. */
-export const ListSessionQuestsQuerySchema = PaginationQuerySchema;
+/** Query for GET /api/v1/sessions/{id}/quests: the pagination convention plus the listing order. */
+export const ListSessionQuestsQuerySchema = PaginationQuerySchema.extend({
+  order: z
+    .enum(['asc', 'desc'])
+    .default('asc')
+    .describe(
+      'Listing order: `asc` is oldest first (the default), `desc` is newest first. A cursor only continues the order it was issued for.'
+    ),
+});
 
 export type ListSessionQuestsQuery = z.infer<typeof ListSessionQuestsQuerySchema>;
 
@@ -279,7 +321,18 @@ export const SessionQuestPendingActionSchema = z.object({
   tool: z.string().describe('The tool awaiting approval.'),
   params: z.record(z.string(), z.unknown()).describe('The arguments the tool would run with.'),
   ts: z.number().describe('When the approval was requested, in Unix milliseconds. It lapses after 15 minutes.'),
+  customConnector: z
+    .object({
+      displayName: z.string().describe('The connection the call goes to, as named in the product.'),
+      urlHost: z.string().describe('The host the connection sends the call to.'),
+    })
+    .optional()
+    .describe(
+      'Set when the tool belongs to a custom connector. Show it, so the call target is visible before approval.'
+    ),
 });
+
+export type SessionQuestPendingAction = z.infer<typeof SessionQuestPendingActionSchema>;
 
 /**
  * One turn of a session's conversation. A deliberately small projection of the stored quest: the

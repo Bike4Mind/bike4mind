@@ -7,6 +7,7 @@ import { fileRead, globFiles, grepSearch } from './fileTools';
 import {
   sessionArchive,
   sessionDelete,
+  sessionRename,
   sessionList,
   sessionRead,
   sessionSend,
@@ -31,10 +32,12 @@ import {
 import { MCP_READ_TOOLS, MCP_TOOLS } from './mcpTools';
 import { loopTool } from './loopTool';
 import { memoryDelete, memoryRead, memoryWrite } from './memoryTools';
+import { orchestratorLabelTool } from './orchestratorLabelTool';
 import { setSessionPullRequest } from './pullRequestTool';
 import { LOCAL_LOOP_TICKET_TOOLS } from './localLoopTicketTools';
 import { loopMergePr } from './loopMergeTool';
 import { requestDirectory } from './requestDirectoryTool';
+import { APP_TOOLS } from './appTools';
 import { screenCapture } from './screenTools';
 import { bashExecute } from './shellTools';
 import { MODEL_TOOLS } from './modelTools';
@@ -101,14 +104,15 @@ const MEDIA_TOOLS: readonly ToolDefinition[] = [
  * The tools that drive this app: starting, listing, reading and removing conversations.
  *
  * Code sessions only, because every one of them is scoped to the calling session's project -
- * see hostTools.ts. Reads are ungated; spawning and messaging are gated on cost and autonomy,
- * and deleting is gated as irreversible, which no standing approval can cover.
+ * see hostTools.ts. Reads and session_rename are ungated; spawning and messaging are gated on
+ * cost and autonomy, and deleting is gated as irreversible, which no standing approval can cover.
  */
 const SHARED_HOST_TOOLS: readonly ToolDefinition[] = [
   sessionList,
   sessionRead,
   sessionSend,
   sessionArchive,
+  sessionRename,
   sessionDelete,
 ];
 
@@ -149,6 +153,7 @@ const BY_NAME = new Map(
   [
     ...localTools(false),
     todoWrite,
+    orchestratorLabelTool,
     applyPatch,
     exploreTool,
     ...MEDIA_TOOLS,
@@ -161,6 +166,7 @@ const BY_NAME = new Map(
     taskAssess,
     ...BROWSER_TOOLS,
     screenCapture,
+    ...APP_TOOLS,
     ...SIMULATOR_TOOLS,
     ...MODEL_TOOLS,
     ...MEMORY_TOOLS,
@@ -224,6 +230,11 @@ function managedSpawnSchema(modelHint: string | null): ToolSchema {
  * nothing from a folder.
  */
 export function toolsForRequest(options: {
+  /**
+   * A Studio session: the generation tools and nothing else, whatever the other flags say. No
+   * shell, file, browser, host or MCP tool, because a Studio conversation runs nothing locally.
+   */
+  studio?: boolean;
   roots: readonly string[];
   media: boolean;
   /**
@@ -304,17 +315,22 @@ export function toolsForRequest(options: {
   /** A Desktop loop run: its loop's loop_ticket_* tools, backed by the local store. */
   localLoopTickets?: boolean;
 }): { toolSchema: ToolSchema }[] {
+  if (options.studio) return studioTools(options);
   // Shared families first and per-session ones last, so a spawned worker's list is a prefix of
   // its parent's and sibling workers share one cached prefix; see ChatService.promptPrefix.test.ts.
   const available = [
     ...(options.roots.length > 0 ? localTools(usesApplyPatch(options.modelId)) : []),
     todoWrite,
+    // Needs no folder or project: it labels this conversation's own sidebar row.
+    orchestratorLabelTool,
     ...(options.roots.length > 0 && options.explore ? [exploreTool] : []),
     ...(options.media ? MEDIA_TOOLS : []),
     // Writes into the project, so it needs a granted folder as well as a session that generated something.
     ...(options.media && options.roots.length > 0 ? [saveGeneratedImageTool] : []),
     ...(options.browser ? BROWSER_TOOLS : []),
     ...(options.screen ? [screenCapture] : []),
+    // Launching runs a command in a granted folder, and driving shows its windows the way a capture does.
+    ...(options.screen && options.roots.length > 0 ? APP_TOOLS : []),
     ...(options.simulator ? SIMULATOR_TOOLS : []),
     ...(options.model && options.roots.length > 0 ? MODEL_TOOLS : []),
     ...(options.memory ? MEMORY_TOOLS : []),
@@ -350,5 +366,13 @@ export function toolsForRequest(options: {
     ...(options.media && options.video?.length ? [{ toolSchema: generateVideoSchema(options.video) }] : []),
     ...(options.mcp ?? []).map(toolSchema => ({ toolSchema })),
     ...sessionSpecific.map(tool => ({ toolSchema: schemaOf(tool) })),
+  ];
+}
+
+function studioTools(options: { media: boolean; video?: readonly VideoModel[] }): { toolSchema: ToolSchema }[] {
+  if (!options.media) return [];
+  return [
+    ...MEDIA_TOOLS.map(tool => ({ toolSchema: tool.schema })),
+    ...(options.video?.length ? [{ toolSchema: generateVideoSchema(options.video) }] : []),
   ];
 }

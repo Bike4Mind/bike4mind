@@ -42,6 +42,17 @@ vi.mock('@bike4mind/database', async orig => {
     User: Object.assign(Object.create(RealUser), { findById: (...a: unknown[]) => mockFindById(...a) }),
   };
 });
+vi.mock('@bike4mind/database/connect', () => ({
+  connectDB: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  const RealUser = actual.User as Record<string, unknown>;
+  return {
+    ...actual,
+    User: Object.assign(Object.create(RealUser), { findById: (...a: unknown[]) => mockFindById(...a) }),
+  };
+});
 
 // The secret-rotation lookup runs in the JWT secretOrKeyProvider catch path
 // (expired/garbage token). Stub it so it resolves instead of buffering forever
@@ -56,15 +67,29 @@ vi.mock('@bike4mind/database/infra', async orig => {
     },
   };
 });
+vi.mock('@bike4mind/database/models/infra/security/SecretRotationModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
+    secretRotationRepository: {
+      ...(actual.secretRotationRepository as object),
+      findByKeyNameWithSecret: (...a: unknown[]) => mockFindRotation(...a),
+    },
+  };
+});
 
 // Only the session read is stubbed; the auth chain above it all runs for real.
+// /api/sessions reads through the searchOwn subpath, /api/sessions/count through the barrel.
+vi.mock('@bike4mind/services/sessionService/searchOwn', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  searchOwnSessions: (...a: unknown[]) => mockSearchOwnSessions(...a),
+}));
 vi.mock('@bike4mind/services', async orig => {
   const actual = await orig<Record<string, unknown>>();
   return {
     ...actual,
     sessionService: {
       ...(actual.sessionService as object),
-      searchOwnSessions: (...a: unknown[]) => mockSearchOwnSessions(...a),
       countOwnSessions: (...a: unknown[]) => mockCountOwnSessions(...a),
     },
   };
@@ -121,7 +146,7 @@ describe('GET /api/sessions auth behavior (issue #626 decision gate)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockFindRotation.mockResolvedValue(null);
-    mockSearchOwnSessions.mockResolvedValue([]);
+    mockSearchOwnSessions.mockResolvedValue({ data: [], hasMore: false });
     // A consented, non-system, current-version account so a VALID token reaches the handler.
     mockFindById.mockReturnValue(
       Promise.resolve({
@@ -144,7 +169,7 @@ describe('GET /api/sessions auth behavior (issue #626 decision gate)', () => {
     const { req, res } = fire(token);
     await handler(req, res);
     expect(res._getStatusCode()).toBe(200);
-    expect(res._getJSONData()).toEqual([]);
+    expect(res._getJSONData()).toEqual({ data: [], hasMore: false, nextCursor: null });
     expect(mockSearchOwnSessions).toHaveBeenCalledTimes(1);
   });
 
@@ -204,7 +229,7 @@ describe('GET /api/sessions auth behavior (issue #626 decision gate)', () => {
     const { req, res } = fire(token);
     await handler(req, res);
     expect(res._getStatusCode()).toBe(200);
-    expect(res._getJSONData()).toEqual([]);
+    expect(res._getJSONData()).toEqual({ data: [], hasMore: false, nextCursor: null });
     expect(mockSearchOwnSessions).toHaveBeenCalledTimes(1);
   });
 });

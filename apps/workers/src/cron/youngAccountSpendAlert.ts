@@ -1,6 +1,6 @@
 import { CloudWatchClient } from '@aws-sdk/client-cloudwatch';
 import { Logger } from '@bike4mind/observability';
-import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
+import { getSettingsMap } from '@bike4mind/utils';
 import { escapeSlackLine, escapeSlackText, toAbsoluteUrl } from '@bike4mind/common';
 import { connectDB, counterLogRepository, adminSettingsRepository } from '@bike4mind/database';
 import type { YoungAccountSpendSummary, YoungAccountSpender } from '@bike4mind/database';
@@ -14,11 +14,14 @@ import {
   type SlackAlarmMessage,
 } from '../events/alarmSlackMessage';
 import { readAlarmMention } from '../events/alarmSlackMention';
-import { recordYoungAccountSpendShadowDetections } from './youngAccountSpendShadowDetections';
 import {
   desiredYoungAccountAlarmThresholds,
   reconcileYoungAccountAlarmThresholds,
 } from './youngAccountSpendAlarmThresholds';
+import {
+  desiredProviderSpendAlarmThresholds,
+  reconcileProviderSpendAlarmThresholds,
+} from './providerSpendAlarmThresholds';
 import { Config } from '@bike4mind/server-utils/utils/config';
 import { Resource } from 'sst';
 import { z } from 'zod';
@@ -160,6 +163,31 @@ async function applyAlarmThresholdOverrides(logger: Logger): Promise<void> {
   }
 }
 
+/** Alarm names are set by infra/youngAccountSpendAlert.ts from infra/providerSpend.ts; empty where that stage has none. */
+async function applyProviderSpendAlarmOverrides(logger: Logger): Promise<void> {
+  const alarmNames = {
+    openai: process.env.PROVIDER_SPEND_ALARM_NAME_OPENAI?.trim(),
+    anthropic: process.env.PROVIDER_SPEND_ALARM_NAME_ANTHROPIC?.trim(),
+  };
+  if (!alarmNames.openai && !alarmNames.anthropic) {
+    logger.log('provider-spend-alarm-threshold-reconcile-skipped', { reason: 'alarm names not configured' });
+    return;
+  }
+  try {
+    const settings = await getSettingsMap({ adminSettings: adminSettingsRepository });
+    await reconcileProviderSpendAlarmThresholds({
+      client: new CloudWatchClient({}),
+      alarmNames,
+      desired: desiredProviderSpendAlarmThresholds(settings),
+      logger,
+    });
+  } catch (error) {
+    logger.error('provider-spend-alarm-threshold-reconcile-failed', {
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
 export async function handler(event: unknown) {
   const logger = new Logger().withMetadata({ cron: 'youngAccountSpendAlert', stage: Resource.App.stage });
 
@@ -178,6 +206,7 @@ export async function handler(event: unknown) {
   } finally {
     // Runs on quiet hours and failed alerts alike, so an override never waits on a breach.
     await applyAlarmThresholdOverrides(logger);
+    await applyProviderSpendAlarmOverrides(logger);
   }
 }
 
@@ -200,18 +229,6 @@ async function alertOnYoungAccountSpend(
     return { status: 'ok', totalCredits: summary.totalCredits, accountCount: summary.accountCount };
   }
 
-  const settings = await getSettingsMap({ adminSettings: adminSettingsRepository });
-  // Before the Slack step and never throws, so a delivery failure neither loses nor fails the record.
-  if (getSettingsValue('shadowDetectionRecordingEnabled', settings, true)) {
-    const recorded = await recordYoungAccountSpendShadowDetections({
-      summary,
-      thresholds,
-      window: { start, end },
-      logger,
-    });
-    // 0 with listed spenders means every claim was taken, i.e. this window was already recorded.
-    logger.log('young-account-spend-shadow-detections', { recorded, listed: summary.topSpenders.length });
-  }
   const webhookUrl = resolveAlarmWebhookUrl(Resource, 'abuse');
   const appUrl = appUrlFromEnv();
   if (!appUrl) {

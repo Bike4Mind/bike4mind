@@ -1,6 +1,7 @@
 import { DISCOVERY_PRICE_NOTE_PREFIX, type IModelPrice, type IModelPriceRepository } from '@bike4mind/common';
 import seedFile from './modelPrices.seed.json';
 import type { ModelPriceSeedEntry } from './generateModelPriceSeed';
+import { Logger } from '@bike4mind/observability';
 
 const FAR_FUTURE = new Date('9999-01-01T00:00:00Z');
 
@@ -61,13 +62,18 @@ function normalizePricing(pricing: ModelPriceSeedEntry['pricing'] | IModelPrice[
  * - no row                                       -> append at the seed version's effectiveFrom
  * - operator row                                 -> skip, always (an operator reprice is immune)
  * - adapter-seed or discovery:* row at/after this seed version -> skip (already current)
- * - adapter-seed or discovery:* row older with DIFFERENT pricing -> append
+ * - adapter-seed row older with DIFFERENT pricing -> append
+ * - discovery:* row older with DIFFERENT pricing -> append only if the entry differs from
+ *   the last adapter-seed row for the model (or there is none), i.e. the literal changed
  * - either, older, with the same pricing         -> skip
  *
  * A seed superseding an OLDER `discovery:*` row is the point: without it one
  * bad automated price would freeze seed corrections for that model forever,
  * fixable only by hand. Discovery gets stickiness against itself, never
- * against a newer human-reviewed seed.
+ * against a newer human-reviewed seed. An UNCHANGED literal does not re-supersede
+ * it, though: generatedAt moves whenever any entry changes, and re-seeding the
+ * same literal over a newer discovery price would flip the price in force on
+ * every such deploy, with discovery flipping it back on its next run.
  *
  * effectiveFrom defaults to the seed file's generatedAt (deterministic:
  * concurrent Lambda cold starts write the same triple and the unique index
@@ -84,6 +90,9 @@ export async function seedModelPrices(
   // rowsInForce at far-future resolves the newest row per (modelId, unit).
   const existing = await repository.rowsInForce(FAR_FUTURE);
   const newest = new Map(existing.map(row => [`${row.modelId}|${row.unit}`, row]));
+  const lastSeeded = new Map(
+    (await repository.newestRowsWithNote(SEED_NOTE)).map(row => [`${row.modelId}|${row.unit}`, row])
+  );
 
   let inserted = 0;
   let skipped = 0;
@@ -100,12 +109,18 @@ export async function seedModelPrices(
         // deployments keep billing from the stale row. Be loud about it.
         // Strict equality only: a strictly newer row just means an older-code
         // instance is booting after a newer seed landed (rollback / canary).
-        console.warn(
-          `[modelPriceCatalog] seed entry for ${entry.modelId} (${entry.unit}) differs from the newest seed row but generatedAt (${seed.generatedAt}) was not bumped; ` +
-            'regenerate the seed instead of editing entries: pnpm --filter @bike4mind/database generate:model-price-seed'
+        Logger.warn(
+          '[modelPriceCatalog] seed entry differs from the newest seed row but generatedAt was not bumped; ' +
+            'regenerate the seed instead of editing entries: pnpm --filter @bike4mind/database generate:model-price-seed',
+          { modelId: entry.modelId, unit: entry.unit, generatedAt: seed.generatedAt }
         );
       }
-      if (provenance === 'operator' || alreadyCurrent || samePrice) {
+      const lastSeed = lastSeeded.get(`${entry.modelId}|${entry.unit}`);
+      const literalUnchanged =
+        provenance === 'automation' &&
+        lastSeed !== undefined &&
+        normalizePricing(lastSeed.pricing) === normalizePricing(entry.pricing);
+      if (provenance === 'operator' || alreadyCurrent || samePrice || literalUnchanged) {
         skipped += 1;
         continue;
       }

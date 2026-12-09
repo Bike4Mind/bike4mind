@@ -12,7 +12,7 @@ import {
 } from '@bike4mind/server-utils/sessions/purgeDeletedNotebookMedia';
 import { z, ZodError } from 'zod';
 
-// Under the 5-minute Lambda timeout (infra/queues.ts), leaving room for the CDN flush.
+// Under the 5-minute Lambda timeout (infra/queues.ts), leaving room to finish the in-flight deletes.
 export const WORKER_PURGE_BUDGET_MS = 4 * 60 * 1000;
 
 const Payload = z.discriminatedUnion('kind', [
@@ -58,7 +58,7 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
   let deletedSessionIds = new Set<string>();
   if (payload.kind === 'sessions') {
     const deleted = await Session.find({ _id: { $in: payload.sessionIds }, deletedAt: { $ne: null } }, { _id: 1 })
-      .setOptions({ includeDeleted: true })
+      .setOptions({ includeDeleted: true, includeTemporary: true })
       .lean();
     deletedSessionIds = new Set(deleted.map(s => String(s._id)));
     const skipped = payload.sessionIds.length - deletedSessionIds.size;

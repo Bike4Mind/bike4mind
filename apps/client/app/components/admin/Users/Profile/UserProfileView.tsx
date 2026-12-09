@@ -17,6 +17,7 @@ import { DataExportDialog } from './actions/DataExportDialog';
 import { EraseUserDialog } from './actions/EraseUserDialog';
 import { ChangeRoleDialog, ManageTagsDialog, ProductAccessDialog } from './actions/accessDialogs';
 import { AdminPermissionsDialog } from './actions/AdminPermissionsDialog';
+import { ApplyPackageDialog } from './actions/ApplyPackageDialog';
 import {
   ApiKeyTrustDialog,
   CancelDeletionDialog,
@@ -98,6 +99,8 @@ const ActionHost: React.FC<ProfileDialogProps & { action: ProfileAction; onDelet
       return <PartnerAccountDialog {...props} />;
     case 'subscription':
       return <GrantSubscriptionModal user={props.user} open onClose={props.onClose} />;
+    case 'applyPackage':
+      return <ApplyPackageDialog {...props} />;
     case 'loginAs':
       return <LoginAsDialog {...props} />;
     case 'message':

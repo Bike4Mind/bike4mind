@@ -1,8 +1,21 @@
 # Bike4Mind iOS
 
 Native iPhone app (SwiftUI, Swift 6). `make build`, `make test`, `make format`, `make lint` (see the Makefile).
-Simulator-only until an Apple Developer team id is configured (`IOS_TEAM_ID`); see [DEVICE_TESTING.md](DEVICE_TESTING.md) for everything that
-needs a device or signing.
+`make device` builds, installs and launches on a connected iPhone (see below). The other targets run on the simulator; see
+[DEVICE_TESTING.md](DEVICE_TESTING.md) for everything that needs a device or signing.
+
+### Run on a connected iPhone
+
+```sh
+make device                       # the single connected, paired iPhone
+make device DEVICE="My iPhone"    # a device name or UDID, when several are connected
+```
+
+It builds the Debug configuration with automatic signing, installs over any existing copy (the app stays signed in) and
+launches it. It needs the personal signing config from [DEVICE_TESTING.md](DEVICE_TESTING.md) (`Config/Local.xcconfig` with
+`DEVELOPMENT_TEAM`), and exits with a message when no team is set or when zero or several devices are connected. What it cannot
+automate: Developer Mode on (Settings > Privacy & Security), the phone unlocked and trusted, and on the first launch trusting the
+developer certificate (Settings > General > VPN & Device Management).
 
 ## Feature map
 
@@ -44,6 +57,21 @@ When an admin raises `minimumClientVersions` for `b4m-ios` above the build, the 
 transport reports it on `ClientUpgradeSignal`, calls throw `APIError.upgradeRequired`, and `RootView` covers the app with the
 update-required screen (`ClientUpgradeStatus`) without signing out. "Try again" and every foreground re-check through
 `ClientVersionProbe`. The App Store link (`AppLinks.appStore`) is a placeholder until the app has an App Store id.
+
+## Host protocol types
+
+`Packages/B4MKit/Sources/B4MKit/HostProtocol` speaks the desktop host protocol (the protocol a phone uses to drive a
+machine's sessions). The wire types, the method table (`HostMethods`) and the notification decoder
+(`HostNotificationEvent`) in `Generated/` come from the desktop app's checked-in schema
+(`apps/desktop/protocol/host-protocol.schema.json`) through `scripts/host-protocol/generate.py`; the JSON-RPC envelope
+(`HostMessage`) and the request table (`HostRequestTable`) are hand-written next to them.
+
+- **Regenerate** with `make generate-host-protocol`. CI regenerates and fails on any diff, and a change to the schema
+  or the generator runs this job, so a protocol change shows up here in the same PR.
+- **Open payloads.** Where the schema lists only some fields (session summaries, turn params, events), the listed
+  fields are typed and the rest are kept in `additionalFields` and sent back unchanged (numbers travel as `JSONValue`, a Double, so an integer above 2^53 loses precision; the protocol's integers stay below it).
+- **Test fixtures.** `scripts/host-protocol/fixtures.json` holds synthetic host messages; the same file generates
+  `HostProtocolFixtures` for the tests. The generator also has a Kotlin target, prepared for the Android client so both platforms can decode the same bytes once it is wired there.
 
 ## Generated API client
 
@@ -127,7 +155,9 @@ let any app or page open Bike4Mind with that URL. Server URIs are exact-match.
   `Config/Local.xcconfig.example` to `Config/Local.xcconfig` and set `DEVELOPMENT_TEAM`, `B4M_APP_BUNDLE_ID` and the personal
   entitlements (`Config/Entitlements/*.personal.entitlements`, empty because a free team signs none of these capabilities); see
   [DEVICE_TESTING.md](DEVICE_TESTING.md). `Tools/check-entitlements-parity.sh` checks the team entitlements against `B4MKit`, requires the
-  personal variants to declare nothing, and checks the xcconfig defaults point at the committed files. CI's `fastlane` passes
+  personal variants to declare nothing, checks the xcconfig defaults point at the committed files, and checks the
+  `AppSupport/Info.plist` `BGTaskSchedulerPermittedIdentifiers` entry against `BusyBlockBackgroundRefresh.identifierSuffix` and
+  that every app config's `INFOPLIST_KEY_UIBackgroundModes` includes `fetch`. CI's `fastlane` passes
   `DEVELOPMENT_TEAM` on the command line, which overrides the xcconfig.
 - Authorization: provisional (silent) on first signed-in moment; the system prompt appears once, when the user first
   opens a conversation (`PushRegistrationCoordinator.userDidReachValueMoment`).
@@ -195,7 +225,7 @@ in sync with the manifests and with what the build actually sends.
 ## fastlane and CI
 
 - `bundle install`, then `bundle exec fastlane test` (same as `make test`), `build` (simulator build) and `beta` (TestFlight). `beta` refuses to run until `IOS_TEAM_ID`, `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_CONTENT_BASE64`, `B4M_MARKETING_VERSION` and `B4M_BUILD_NUMBER` are set. CI runs it from `.github/workflows/ios-testflight.yml` on a `mobile-v*` tag; the version scheme, parity gate and secrets are in [docs/mobile-release-train.md](../../docs/mobile-release-train.md).
-- `.github/workflows/ios.yml` runs on changes to `apps/ios/**`: the entitlements parity check (`Tools/check-entitlements-parity.sh`), `make lint`, `make test`,
+- `.github/workflows/ios.yml` runs on changes to `apps/ios/**`: the entitlements parity check (`Tools/check-entitlements-parity.sh`), `make lint` (swift-format plus `Tools/check-raw-colors.sh`, which rejects raw `.red`/`.systemRed`/`.accentColor` outside the palette tokens), `make test`,
   the generated-client reproducibility check (`make generate-client` then `git status --porcelain` must be empty) and `make build`, with SwiftPM cached.
   The workflow selects the newest installed Xcode 26.x and the first available iPhone simulator. The runner needs an Xcode that matches the project's SDK; adjust the runner image if it lags.
 

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createMocks } from 'node-mocks-http';
-import { CREDITS_PAGE_READ } from '@bike4mind/common';
+import { CREDITS_ANALYTICS_READ } from '@bike4mind/common';
 
 const mocks = vi.hoisted(() => ({ load: vi.fn(), options: vi.fn() }));
 vi.mock('@server/middlewares/adminApi', () => ({
@@ -22,7 +22,7 @@ describe('subscription usage route', () => {
   };
   it('requires the same admin permission as subscriptions', () => {
     expect(mocks.options).toHaveBeenCalledWith(
-      expect.objectContaining({ auth: 'jwtOnly', adminPermissions: { GET: CREDITS_PAGE_READ } })
+      expect.objectContaining({ auth: 'jwtOnly', adminPermissions: { GET: CREDITS_ANALYTICS_READ } })
     );
   });
   it('rejects malformed or repeated ids before querying', async () => {

@@ -57,7 +57,7 @@ User Browser (HTTPS)
 CloudFront (CDN/Router) ← Only public entry point
     ↓
 Next.js Lambda (in private VPC subnet)
-    ├── DocumentDB/MongoDB (in VPC, no public access)
+    ├── MongoDB (in VPC, no public access)
     ├── S3 Buckets (CloudFront-only access)
     ├── SQS Queues (private)
     └── External AI APIs (outbound only via NAT):
@@ -71,7 +71,7 @@ Next.js Lambda (in private VPC subnet)
 
 | Data Type | Storage Location | Access Method |
 |-----------|------------------|---------------|
-| User data, sessions, chat history | DocumentDB/MongoDB in VPC | Lambda only (no public access) |
+| User data, sessions, chat history | MongoDB in VPC | Lambda only (no public access) |
 | Uploaded files | S3 (private bucket) | Signed URLs via Lambda |
 | Generated images | S3 (CloudFront bucket) | Public via CloudFront CDN |
 | Queue messages | SQS (encrypted) | Lambda subscribers only |
@@ -79,7 +79,7 @@ Next.js Lambda (in private VPC subnet)
 ### Security Measures
 
 - All Lambda functions run in private VPC subnets
-- DocumentDB/MongoDB has NO public internet access
+- MongoDB has NO public internet access
 - S3 buckets blocked from direct access (CloudFront-only)
 - SQS queues encrypted with AWS-managed KMS keys
 - All secrets stored in AWS Secrets Manager (never in environment variables)
@@ -93,7 +93,7 @@ Next.js Lambda (in private VPC subnet)
 | CloudFront | Public (only entry point) |
 | Next.js Lambda | Private subnet, no direct internet |
 | WebSocket API Gateway | Public endpoint, but handlers run in VPC |
-| DocumentDB/MongoDB | Private subnet only, no public access |
+| MongoDB | Private subnet only, no public access |
 | SQS Queues | Private (AWS service, no public endpoint) |
 | ECS Fanout Service | Private subnet in VPC |
 
@@ -127,8 +127,8 @@ The architecture follows AWS Well-Architected Framework security principles.
 
 | Component | Permissions |
 |-----------|-------------|
-| Lambda Functions | S3 read, DocumentDB access, Secrets Manager read (no admin privileges) |
-| DocumentDB | VPC-only access via security groups, no public endpoint |
+| Lambda Functions | S3 read, MongoDB access, Secrets Manager read (no admin privileges) |
+| MongoDB | Network access restricted to the deployment (IP allowlist or VPC peering) |
 | S3 Buckets | CloudFront-only access via bucket policies, no direct public access |
 | External APIs | API keys stored in Secrets Manager with IAM-controlled access |
 | ECS Fargate | Task role with minimal permissions for WebSocket management |
@@ -137,7 +137,7 @@ The architecture follows AWS Well-Architected Framework security principles.
 
 | Component | At Rest | In Transit | Key Management |
 |-----------|---------|------------|----------------|
-| DocumentDB/MongoDB | ✅ AWS KMS | ✅ TLS 1.2+ | AWS-managed or customer KMS |
+| MongoDB | ✅ AWS KMS | ✅ TLS 1.2+ | AWS-managed or customer KMS |
 | S3 Buckets | ✅ S3-managed (AES-256) | ✅ TLS 1.2+ | S3-managed encryption |
 | SQS Queues | ✅ AWS-managed KMS | ✅ TLS 1.2+ | AWS-managed (`alias/aws/sqs`) |
 | Secrets Manager | ✅ KMS encrypted | ✅ TLS 1.2+ | AWS KMS |
@@ -159,18 +159,18 @@ The architecture follows AWS Well-Architected Framework security principles.
 | CloudTrail (API calls) | 365 days | S3 bucket |
 | Lambda application logs | 3-7 days | CloudWatch Logs |
 | API Gateway access logs | 30 days | CloudWatch Logs |
-| DocumentDB audit logs | 90 days | CloudWatch/S3 |
+| MongoDB Atlas audit logs | 90 days | Atlas |
 
 **Recommended Alerts**:
 - Lambda error rate exceeds 1%
-- DocumentDB CPU utilization exceeds 80%
+- MongoDB CPU utilization exceeds 80%
 - API Gateway 5xx error rate exceeds 0.1%
 
 ### Disaster Recovery
 
 | Aspect | Configuration |
 |--------|---------------|
-| **Database Backups** | Continuous (MongoDB Atlas) or daily snapshots (DocumentDB) |
+| **Database Backups** | Continuous (MongoDB Atlas) |
 | **S3 Data** | Versioning enabled, cross-region replication optional |
 | **Recovery** | Point-in-time recovery available for database |
 | **RTO/RPO** | Varies by database choice and configuration |
@@ -205,7 +205,6 @@ Check your actual costs in AWS Console → Billing → Cost Explorer. Below are 
 ### Costs NOT Included (Separate)
 
 - **MongoDB Atlas**: $57-500+/month depending on tier
-- **AWS DocumentDB**: ~$730+/month for smallest instance
 - **External AI APIs** (OpenAI, Anthropic direct): Variable based on usage
 
 ### Key Cost Drivers
@@ -255,9 +254,9 @@ Check your actual costs in AWS Console → Billing → Cost Explorer. Below are 
 
 | Service | Purpose |
 |---------|---------|
-| DocumentDB or MongoDB Atlas | Primary database (users, sessions, quests, files metadata) |
+| MongoDB Atlas | Primary database (users, sessions, quests, files metadata) |
 
-For database setup, see [DocumentDB Setup](/databases/documentdb-setup).
+For database setup, see [Prerequisites](./prerequisites.md).
 
 ### Messaging/Event Services (11 SQS Queues + 11 DLQs)
 
@@ -323,4 +322,4 @@ aws ce get-cost-and-usage \
 
 - [Deployment Guide](./index.md) - Getting started overview
 - [Prerequisites](./prerequisites.md) - AWS account and VPC setup
-- [DocumentDB Setup](/databases/documentdb-setup) - Database configuration
+- [Databases](../databases/index.md) - Database options

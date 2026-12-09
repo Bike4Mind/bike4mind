@@ -43,8 +43,12 @@ const {
   mockFindByVersion,
   mockFindContent,
   mockLatestContent,
+  mockFindPointedVersion,
+  mockFindPointedContent,
+  mockFindContentByVersion,
   mockCanRead,
   mockCanUpdateSession,
+  mockLoadPublishedUrls,
   baseApiOptions,
 } = vi.hoisted(() => ({
   mockGet: vi.fn(),
@@ -58,8 +62,12 @@ const {
   mockFindByVersion: vi.fn(),
   mockFindContent: vi.fn(),
   mockLatestContent: vi.fn(),
+  mockFindPointedVersion: vi.fn(),
+  mockFindPointedContent: vi.fn(),
+  mockFindContentByVersion: vi.fn(),
   mockCanRead: vi.fn(),
   mockCanUpdateSession: vi.fn(),
+  mockLoadPublishedUrls: vi.fn(),
   baseApiOptions: [] as { allowedMethods?: string[]; exemptReadsFromDailyRateLimit?: boolean }[],
 }));
 
@@ -108,10 +116,20 @@ vi.mock('@bike4mind/services', () => ({
   },
   projectService: { get: mockProjectGet },
 }));
+vi.mock('@server/artifacts/loadPublishedUrls', () => ({ loadPublishedUrls: mockLoadPublishedUrls }));
 vi.mock('@bike4mind/database', () => ({
   artifactRepository: { listOwnedBeforeId: mockListOwned, searchOwnedBeforeId: mockSearch, findOne: vi.fn() },
-  artifactContentRepository: { findById: mockFindContent, findLatestContent: mockLatestContent },
-  artifactVersionRepository: { listByArtifactAfterVersion: mockListVersions, findByVersion: mockFindByVersion },
+  artifactContentRepository: {
+    findById: mockFindContent,
+    findLatestContent: mockLatestContent,
+    findOne: mockFindPointedContent,
+    findByArtifactVersion: mockFindContentByVersion,
+  },
+  artifactVersionRepository: {
+    listByArtifactAfterVersion: mockListVersions,
+    findByVersion: mockFindByVersion,
+    findOne: mockFindPointedVersion,
+  },
   projectRepository: {},
   questRepository: {},
   userRepository: {},
@@ -158,6 +176,7 @@ function artifactDoc(overrides: Record<string, unknown> = {}) {
     type: 'mermaid',
     title: 'Signup flow',
     version: 1,
+    currentVersionId: 'v1',
     status: 'draft',
     tags: [],
     visibility: 'private',
@@ -177,11 +196,15 @@ beforeEach(() => {
   mockUpdate.mockResolvedValue({ artifact: artifactDoc() });
   mockDelete.mockResolvedValue({ success: true });
   mockListOwned.mockResolvedValue({ data: [], hasMore: false });
+  mockLoadPublishedUrls.mockResolvedValue(new Map());
   mockSearch.mockResolvedValue({ data: [], hasMore: false });
   mockListVersions.mockResolvedValue({ data: [], hasMore: false });
   mockFindByVersion.mockResolvedValue({ version: 1, contentId: 'c1', createdAt: new Date('2026-10-01T12:00:00Z') });
   mockFindContent.mockResolvedValue({ content: 'graph TD; A-->B' });
-  mockLatestContent.mockResolvedValue({ content: 'graph TD; A-->B' });
+  mockLatestContent.mockResolvedValue({ content: 'unpointed newer row' });
+  mockFindPointedVersion.mockResolvedValue({ version: 1, contentId: 'c1' });
+  mockFindPointedContent.mockResolvedValue({ content: 'graph TD; A-->B' });
+  mockFindContentByVersion.mockResolvedValue({ content: 'graph TD; A-->B' });
   mockCanRead.mockReturnValue(true);
   mockCanUpdateSession.mockResolvedValue({ id: 's1' });
   mockProjectGet.mockResolvedValue({ id: 'p1' });
@@ -235,6 +258,25 @@ describe('GET /api/v1/artifacts', () => {
     expect(body.next_cursor).toBe(encodeCursor('v1.artifacts', MONGO_ID));
     expect(mockListOwned).toHaveBeenCalledWith('u1', { beforeId: undefined, limit: 1 });
     expect(res.getHeader('Cache-Control')).toBe('private, no-store');
+  });
+
+  it('looks publish state up once for the whole page and reports it per artifact', async () => {
+    const otherId = 'mermaid-other-2';
+    mockListOwned.mockResolvedValue({ data: [artifactDoc(), artifactDoc({ id: otherId })], hasMore: false });
+    mockLoadPublishedUrls.mockResolvedValue(new Map([[ARTIFACT_ID, 'https://app.example.com/p/u/u1/signup-flow']]));
+    const { req, res } = fire('GET');
+
+    await call(listOrCreate, req, res);
+
+    const body = res._getJSONData();
+    expect(ListArtifactsResponseSchema.safeParse(body).success).toBe(true);
+    expect(body.data[0]).toMatchObject({
+      published: true,
+      published_url: 'https://app.example.com/p/u/u1/signup-flow',
+    });
+    expect(body.data[1]).toMatchObject({ published: false, published_url: null });
+    expect(mockLoadPublishedUrls).toHaveBeenCalledTimes(1);
+    expect(mockLoadPublishedUrls).toHaveBeenCalledWith('u1', [ARTIFACT_ID, otherId]);
   });
 
   it('answers next_cursor null for an empty page even if hasMore is set', async () => {
@@ -395,6 +437,10 @@ describe('GET /api/v1/artifacts/{id}', () => {
 
 describe('PATCH /api/v1/artifacts/{id}', () => {
   it('passes only the present fields and answers with the sent content', async () => {
+    mockUpdate.mockResolvedValue({
+      artifact: artifactDoc({ version: 2, currentVersionId: 'v2' }),
+      version: { version: 2 },
+    });
     const { req, res } = fire('PATCH', { query: { id: ARTIFACT_ID }, body: { content: 'new' } });
 
     await call(byId, req, res);
@@ -407,7 +453,7 @@ describe('PATCH /api/v1/artifacts/{id}', () => {
     expect(mockLatestContent).not.toHaveBeenCalled();
   });
 
-  it('answers the latest stored content to a caller who can read the artifact', async () => {
+  it('answers the pointed stored content to a caller who can read the artifact', async () => {
     const { req, res } = fire('PATCH', { query: { id: ARTIFACT_ID }, body: { title: 'Renamed' } });
 
     await call(byId, req, res);
@@ -415,7 +461,19 @@ describe('PATCH /api/v1/artifacts/{id}', () => {
     expect(res._getStatusCode()).toBe(200);
     expect(res._getJSONData()).toMatchObject({ content: 'graph TD; A-->B' });
     expect(mockCanRead).toHaveBeenCalledWith('u1', expect.objectContaining({ id: ARTIFACT_ID }));
-    expect(mockLatestContent).toHaveBeenCalledWith(ARTIFACT_ID);
+    expect(mockFindPointedVersion).toHaveBeenCalledWith({ _id: 'v1', artifactId: ARTIFACT_ID, version: 1 });
+    expect(mockFindPointedContent).toHaveBeenCalledWith({ _id: 'c1', artifactId: ARTIFACT_ID, version: 1 });
+    expect(mockLatestContent).not.toHaveBeenCalled();
+  });
+
+  it('reads the captured numeric version for a legacy artifact without a pointer', async () => {
+    mockUpdate.mockResolvedValue({ artifact: artifactDoc({ version: 4, currentVersionId: undefined }) });
+    mockFindContentByVersion.mockResolvedValue({ content: 'version four' });
+    const { req, res } = fire('PATCH', { query: { id: ARTIFACT_ID }, body: { title: 'Legacy metadata' } });
+    await call(byId, req, res);
+    expect(res._getJSONData()).toMatchObject({ version: 4, content: 'version four' });
+    expect(mockFindContentByVersion).toHaveBeenCalledWith(ARTIFACT_ID, 4);
+    expect(mockLatestContent).not.toHaveBeenCalled();
   });
 
   // update admits permissions.canWrite but get only canRead, so a read-gated re-read would 404 a
@@ -436,7 +494,10 @@ describe('PATCH /api/v1/artifacts/{id}', () => {
 
   it('echoes the sent content to a write-only sharee', async () => {
     mockCanRead.mockReturnValue(false);
-    mockUpdate.mockResolvedValue({ artifact: artifactDoc({ userId: 'owner' }) });
+    mockUpdate.mockResolvedValue({
+      artifact: artifactDoc({ userId: 'owner', version: 2, currentVersionId: 'v2' }),
+      version: { version: 2 },
+    });
     const { req, res } = fire('PATCH', { query: { id: ARTIFACT_ID }, body: { content: 'new' } });
 
     await call(byId, req, res);

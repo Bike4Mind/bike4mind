@@ -2,12 +2,13 @@ import passport from 'passport';
 import { authFailLogRepository, identityProviderRepository } from '@bike4mind/database';
 import { baseApi } from '@server/middlewares/baseApi';
 import { checkBlockedIP } from '@server/middlewares/checkBlockedIP';
-import { setupSamlStrategy } from '@server/auth/auth';
+import { setupSamlStrategy } from '@server/auth/passportProviders';
+import { samlResponseIssuer } from '@server/auth/samlResponseIssuer';
 import { issueBrowserSession } from '@server/auth/issueSession';
 import { logEvent } from '@bike4mind/server-utils/utils/analyticsLog';
 import { logAuthAudit } from '@server/utils/authAudit';
 import { AuthEvents, AuthStrategy, clientIdFromAuthorizeRedirect } from '@bike4mind/common';
-import { BadRequestError, ForbiddenError } from '@bike4mind/server-utils/utils/errors';
+import { ForbiddenError } from '@bike4mind/server-utils/utils/errors';
 import { LOG_URL_TRUNCATE_LENGTH } from '@server/auth/oktaConstants';
 import { authSuccessRedirectQuery, mfaHandoffFragment } from '@server/auth/authSuccessRedirect';
 import { resolveSecondFactor } from '@server/auth/signInSecondFactor';
@@ -20,10 +21,10 @@ import { readVisitId } from '@server/analytics/visitSession';
 import { recordSignupNetwork } from '@server/auth/networkMeta';
 import { refreshSignupRiskScore } from '@server/auth/signupRiskScore';
 import { Logger } from '@bike4mind/observability';
+import { consumeSamlStateNonce } from '@bike4mind/server-utils/auth/oauthFlowCookie';
 
 const handleSamlCallback = async (req: any, res: any) => {
   try {
-    // Extract IDP info from the SAML response/state (simplified; production may want session storage).
     const rawRelayState: unknown = req.method === 'POST' ? req.body?.RelayState : req.query?.RelayState;
     // A repeated parameter arrives as an array, which URLSearchParams below would throw on.
     const RelayState = typeof rawRelayState === 'string' ? rawRelayState : undefined;
@@ -31,48 +32,51 @@ const handleSamlCallback = async (req: any, res: any) => {
     // Post-login path round-tripped via RelayState; sanitized client-side in
     // /auth/success, so carried through opaquely here.
     let redirectTo: string | undefined;
+    let nonceHash: string | undefined;
+    const presentedNonceHash = consumeSamlStateNonce(req, res);
 
     // Never log the request body or RelayState: the body carries the base64
     // SAMLResponse, i.e. a complete signed assertion that is replayable inside its
     // validity window by anyone who can read the logs.
     req.logger.debug('SAML callback received', { method: req.method });
 
-    // Try to extract IDP ID from RelayState or other mechanisms
     if (RelayState) {
       const params = new URLSearchParams(RelayState);
       idpId = params.get('idp') || undefined;
       redirectTo = params.get('redirectTo') || undefined;
+      nonceHash = params.get('nh') || undefined;
     }
 
+    // RelayState is unsigned, so it only chooses which IdP validates the response: the SAML
+    // strategy refuses an assertion whose signed Issuer is not that IdP's. An IdP-initiated
+    // login carries no IdP in RelayState and is routed by the Issuer the response names.
     if (!idpId) {
-      // Fallback: try to get the IDP from query params (for testing)
-      idpId = typeof req.query?.idp === 'string' ? req.query.idp : undefined;
-      req.logger.debug('Falling back to IDP from query params', { idpId });
-    }
-
-    if (!idpId) {
-      // Another fallback: if we only have one SAML IDP, use it
-      req.logger.debug('No IDP ID found, looking for a single active SAML IDP');
-      const allIdps = await identityProviderRepository.findAll();
-      const samlIdps = allIdps.filter(idp => idp.type === 'saml' && idp.isActive);
-
-      if (samlIdps.length === 1) {
-        idpId = samlIdps[0]._id?.toString();
-        req.logger.debug('Using single active SAML IDP', { idpId });
-      } else {
-        req.logger.info('Cannot determine which active SAML IDP to use', { activeSamlIdps: samlIdps.length });
+      const issuer = samlResponseIssuer(req.method === 'POST' ? req.body?.SAMLResponse : req.query?.SAMLResponse);
+      const matches = issuer ? await identityProviderRepository.findActiveSamlIdpIdsByIssuer(issuer) : [];
+      if (matches.length !== 1) {
+        req.logger.info('Cannot determine which active SAML IDP to use', { matchingIdps: matches.length });
         return res.redirect('/login?error=missing_idp_context');
       }
-    }
-
-    if (!idpId) {
-      throw new BadRequestError('Missing IDP context');
+      idpId = matches[0];
     }
 
     const identityProvider = await identityProviderRepository.findByIdWithSecrets(idpId);
 
     if (!identityProvider || !identityProvider.isActive || identityProvider.type !== 'saml') {
       return res.redirect('/login?error=invalid_idp');
+    }
+
+    // Only a response to a login this browser started (index.ts set the nonce cookie that `nh`
+    // names) may sign it in. Anything else, an IdP-initiated response included, restarts as a
+    // login from this browser; the IdP's own session makes that a silent round trip.
+    if (!nonceHash) {
+      const restart = new URLSearchParams({ idp: identityProvider.id });
+      if (redirectTo) restart.set('redirectTo', redirectTo);
+      return res.redirect(`/api/auth/saml?${restart.toString()}`);
+    }
+    if (presentedNonceHash !== nonceHash) {
+      req.logger.warn('SAML response does not belong to a login started in this browser', { idpId });
+      return res.redirect('/login?error=saml_session_mismatch');
     }
 
     const strategyName = setupSamlStrategy({
@@ -149,7 +153,7 @@ const handleSamlCallback = async (req: any, res: any) => {
       // client-supplied one: only an active registered client yields a tag.
       if (user.isNewUser) {
         await stampOAuthSourceTag(user.id, clientIdFromAuthorizeRedirect(redirectTo));
-        await recordSignupNetwork({ req, userId: user.id, method: AuthStrategy.SAML });
+        await recordSignupNetwork({ req, userId: user.id, method: AuthStrategy.SAML, clientId: user.signupClientId });
         // After recordSignupNetwork so the datacenter signal sees the stored signup network.
         await refreshSignupRiskScore(user.id, Logger.globalInstance);
         const signupFunnel = await recordSignupAcquisition({ req, user, method: AuthStrategy.SAML });

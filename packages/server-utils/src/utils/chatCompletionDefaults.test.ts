@@ -10,16 +10,22 @@ const { getEffectiveLLMApiKeysMock, getAvailableModelsMock, getLlmByModelMock } 
   getLlmByModelMock: vi.fn(),
 }));
 
+const escalationPublishMock = vi.hoisted(() => vi.fn());
+vi.mock('./eventBus', async importOriginal => {
+  const actual = await importOriginal<typeof import('./eventBus')>();
+  return {
+    ...actual,
+    ModerationEvents: { ...actual.ModerationEvents, Escalation: { publish: escalationPublishMock } },
+  };
+});
+
 const runDecisionToolMock = vi.hoisted(() => vi.fn());
 vi.mock('../decisions/runDecisionTool', () => ({ runDecisionTool: runDecisionToolMock }));
 
-vi.mock('@bike4mind/services', async importOriginal => {
-  const actual = await importOriginal<typeof import('@bike4mind/services')>();
-  return {
-    ...actual,
-    apiKeyService: { ...actual.apiKeyService, getEffectiveLLMApiKeys: getEffectiveLLMApiKeysMock },
-  };
-});
+vi.mock('@bike4mind/auth/apiKeyService', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/auth/apiKeyService')>()),
+  getEffectiveLLMApiKeys: getEffectiveLLMApiKeysMock,
+}));
 
 vi.mock('@bike4mind/llm-adapters', async importOriginal => {
   const actual = await importOriginal<typeof import('@bike4mind/llm-adapters')>();
@@ -155,7 +161,7 @@ describe('resolveDefaultChatModel', () => {
     vi.stubEnv('B4M_SELF_HOST', 'false');
     const { resolveDefaultChatModel } = await import('./chatCompletionDefaults');
     const result = await resolveDefaultChatModel({ configuredModel: undefined, userId: 'u1' });
-    expect(result.model).toBe(ChatModels.CLAUDE_5_SONNET_BEDROCK);
+    expect(result.model).toBe(ChatModels.CLAUDE_5_5_SONNET_BEDROCK);
     expect(result.apiKeys).toBeUndefined();
     expect(result.models).toBeUndefined();
     expect(getEffectiveLLMApiKeysMock).not.toHaveBeenCalled();
@@ -165,11 +171,11 @@ describe('resolveDefaultChatModel', () => {
   it('self-host with an Anthropic key: substitutes the Bedrock default for its direct-API twin', async () => {
     vi.stubEnv('B4M_SELF_HOST', 'true');
     getEffectiveLLMApiKeysMock.mockResolvedValue({ anthropic: 'sk-ant' });
-    getAvailableModelsMock.mockResolvedValue([makeModel(ChatModels.CLAUDE_5_SONNET, ModelBackend.Anthropic)]);
+    getAvailableModelsMock.mockResolvedValue([makeModel(ChatModels.CLAUDE_5_5_SONNET, ModelBackend.Anthropic)]);
     getLlmByModelMock.mockReturnValue({ backend: 'anthropic' });
     const { resolveDefaultChatModel } = await import('./chatCompletionDefaults');
     const result = await resolveDefaultChatModel({ configuredModel: undefined, userId: 'u1' });
-    expect(result.model).toBe(ChatModels.CLAUDE_5_SONNET);
+    expect(result.model).toBe(ChatModels.CLAUDE_5_5_SONNET);
     expect(result.models).toBeDefined();
   }, 20000);
 
@@ -217,6 +223,7 @@ describe('resolveDefaultChatModel', () => {
     getAvailableModelsMock.mockResolvedValue([
       makeModel(ChatModels.CLAUDE_5_SONNET_BEDROCK, ModelBackend.Bedrock),
       makeModel(ChatModels.CLAUDE_5_SONNET, ModelBackend.Anthropic),
+      makeModel(ChatModels.CLAUDE_5_5_SONNET, ModelBackend.Anthropic),
     ]);
     getLlmByModelMock.mockReturnValue({ backend: 'bedrock' });
     const { resolveDefaultChatModel } = await import('./chatCompletionDefaults');
@@ -226,7 +233,7 @@ describe('resolveDefaultChatModel', () => {
     });
     expect(explicit.model).toBe(ChatModels.CLAUDE_5_SONNET_BEDROCK);
     const unset = await resolveDefaultChatModel({ configuredModel: undefined, userId: 'u1' });
-    expect(unset.model).toBe(ChatModels.CLAUDE_5_SONNET);
+    expect(unset.model).toBe(ChatModels.CLAUDE_5_5_SONNET);
   }, 20000);
 
   it('self-host without BEDROCK_AWS_*: maps an explicit Bedrock default to its direct-API twin', async () => {
@@ -415,5 +422,22 @@ describe('getDefaultChatCompletionOptions', () => {
     const { getDefaultChatCompletionOptions } = await import('./chatCompletionDefaults');
 
     expect(getDefaultChatCompletionOptions().workspaceDeniedTools).toBe(workspaceDeniedToolsSentinel);
+  }, 20000);
+
+  it('publishes a moderation escalation to the event bus and wires it into the options', async () => {
+    const { getDefaultChatCompletionOptions, publishModerationEscalation } = await import('./chatCompletionDefaults');
+    const alert = {
+      userId: 'user-1',
+      reason: 'suspend_pending',
+      categories: ['violence'],
+      hitCount: 3,
+      status: 'suspend_pending',
+    };
+    escalationPublishMock.mockResolvedValue(undefined);
+
+    await publishModerationEscalation(alert as never);
+
+    expect(escalationPublishMock).toHaveBeenCalledWith(alert);
+    expect(getDefaultChatCompletionOptions().notifyModerationEscalation).toBe(publishModerationEscalation);
   }, 20000);
 });

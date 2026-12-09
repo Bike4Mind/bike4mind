@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { NotFoundError } from '@bike4mind/utils';
+import { BadRequestError, NotFoundError } from '@bike4mind/utils';
 
 // Only the two collaborators that reach out of process need mocking; the error classes and
 // helpers from @bike4mind/utils stay real so the code under test behaves normally.
@@ -14,6 +14,8 @@ vi.mock('../apiKeyService', () => ({
 }));
 vi.mock('@bike4mind/llm-adapters', () => ({
   getAvailableModels: vi.fn().mockResolvedValue([{ id: 'test-model', disabled: false }]),
+}));
+vi.mock('@bike4mind/llm-adapters/resolveDeprecatedModel', () => ({
   resolveSuccessorChain: (id: string) => id,
 }));
 
@@ -85,6 +87,23 @@ describe('ChatCompletionInvoke retry path session binding', () => {
     expect(questsUpdate).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['empty', ''],
+    ['whitespace-only', '  \n\t '],
+  ])('rejects an edited prompt that is %s before touching the quest', async (_label, message) => {
+    const { invoke, questsUpdate, invokeLambda } = makeHarness({
+      id: 'quest-1',
+      sessionId: SESSION,
+      prompt: 'original',
+    });
+
+    await expect(
+      invoke.invoke({ body: { ...body, message } as never, userId: 'user-A', authOrigin: 'session' })
+    ).rejects.toBeInstanceOf(BadRequestError);
+    expect(questsUpdate).not.toHaveBeenCalled();
+    expect(invokeLambda).not.toHaveBeenCalled();
+  });
+
   it('proceeds with a legitimate same-session retry', async () => {
     const { invoke, questsUpdate } = makeHarness({ id: 'quest-1', sessionId: SESSION });
 
@@ -127,7 +146,7 @@ describe('ChatCompletionInvoke retry path session binding', () => {
     // the retry's timestamp, so a carried-over record would report the wrong total.
     expect(quest?.turnTiming).toBeUndefined();
     expect(questsUpdate).toHaveBeenCalledWith(expect.objectContaining({ id: 'quest-1', status: 'running' }), {
-      unset: ['errorCode', 'turnTiming'],
+      unset: ['errorCode', 'turnTiming', 'questMasterPlanId'],
     });
     // Pins the full reset: a key dropped from this partial is a retry field that silently stops
     // reaching the database.

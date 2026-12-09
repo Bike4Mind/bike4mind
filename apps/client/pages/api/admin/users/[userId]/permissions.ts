@@ -6,6 +6,7 @@ import {
   ForbiddenError,
   assertCanActOnAdminTarget,
   assertCanGrantAdminAccess,
+  assertCanChangeHolderGrantedPermissions,
   isFullAdmin,
   sortAdminPermissions,
   sortAdminRoleIds,
@@ -42,6 +43,20 @@ const describeChange = (changes: {
     .join('; ');
 
 /**
+ * A full admin already holds every permission, so they gain no direct permission or role. Ids already stored
+ * may stay as they are or be cleared.
+ */
+const noNewGrantsForFullAdmin = (
+  before: readonly string[],
+  after: readonly string[],
+  rolesRequested: boolean,
+  beforeRoleIds: readonly string[],
+  afterRoleIds: readonly string[]
+) =>
+  after.every(id => before.includes(id)) &&
+  (!rolesRequested || (beforeRoleIds.length === 0 && afterRoleIds.length === 0));
+
+/**
  * Edits a user's delegated `adminPermissions` and, when the body names them, the admin roles they
  * hold (`adminRoleIds`, b4m-core/common adminRoles.ts). Holding a role grants its permissions, so
  * an assignment passes the same grant rules as a direct permission. Full admins only, and never
@@ -73,7 +88,7 @@ const handler = adminApi({ auth: 'jwtOnly', adminPermissions: { PUT: 'settings:m
 
     const result = await withTransaction(async () => {
       const { userId, user } = await noteSubject(req, 'settings:manage');
-      if (isFullAdmin(user)) {
+      if (isFullAdmin(user) && !noNewGrantsForFullAdmin(before, after, rolesRequested, beforeRoleIds, afterRoleIds)) {
         throw new BadRequestError('Full admins hold every permission. Change their role to limit their access.');
       }
       assertCanActOnAdminTarget(req.user, user, 'change admin permissions of');
@@ -87,6 +102,12 @@ const handler = adminApi({ auth: 'jwtOnly', adminPermissions: { PUT: 'settings:m
       assertCanGrantAdminAccess(req.user, {
         adminPermissions: sortAdminPermissions([...after, ...nextRoles.flatMap(role => role.permissions)]),
       });
+      const rolesBefore = rolesRequested ? await adminRoleRepository.findByIds(storedRoleIds) : nextRoles;
+      assertCanChangeHolderGrantedPermissions(
+        req.user,
+        [...before, ...rolesBefore.flatMap(role => role.permissions)],
+        [...after, ...nextRoles.flatMap(role => role.permissions)]
+      );
       // Compare the cleaned set the editor showed; the write below replaces the raw stored array.
       const stored: readonly string[] = user.adminPermissions ?? [];
       const rolesStale = rolesRequested && !sameSet(beforeRoleIds, storedRoleIds);

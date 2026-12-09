@@ -17,8 +17,9 @@ import React, {
   createContext,
   ComponentProps,
 } from 'react';
-import ReactMarkdown, { ExtraProps, Options as ReactMarkdownOptions } from 'react-markdown';
+import { ExtraProps, Options as ReactMarkdownOptions } from 'react-markdown';
 import { createMarkdownComponents } from './markdown/markdownComponents';
+import { StreamingMarkdown } from './markdown/StreamingMarkdown';
 import {
   CITATION_MARKER_TAG,
   CitationMarker,
@@ -30,8 +31,10 @@ import './markdown/observatory.css';
 import { useMessageEditMode } from '@client/app/hooks/useMessageEditMode';
 import ErrorBoundary from '@client/app/components/common/ErrorBoundary';
 import { highlightTextSearch } from '@client/app/components/GenAI/highlight';
-import QuestMasterPreviewCard from '@client/app/components/GenAI/QuestMasterPreviewCard';
+import LegacyQuestMasterNote from '@client/app/components/GenAI/LegacyQuestMasterNote';
+import { isLegacyQuestMasterMessage } from '@client/app/components/GenAI/legacyQuestMasterPlan';
 import { useUserSettings } from '@client/app/contexts/UserSettingsContext';
+import { useUser } from '@client/app/contexts/UserContext';
 import { useFeatureEnabled } from '@client/app/hooks/useFeatureEnabled';
 import { useContentTruncation } from '@client/app/hooks/useContentTruncation';
 import QuoteActions from './QuoteActions';
@@ -45,19 +48,15 @@ import ContentTransformPreviewCard from '../GenAI/ContentTransformPreviewCard';
 import MermaidIcon from '@mui/icons-material/AccountTree';
 import InsertDriveFileOutlined from '@mui/icons-material/InsertDriveFileOutlined';
 import ImageDisplay from './ImageDisplay';
-import { FreeQuestLimitNotice } from './FreeQuestLimitNotice';
 import { InsufficientCreditsNotice } from './InsufficientCreditsNotice';
+import { AdminAiBudgetNotice } from './AdminAiBudgetNotice';
 import MementoIndicator from './MementoIndicator';
 import { agentAvatarFallbackSx } from '@client/app/components/Agent/AgentAvatar';
 import { assistantReplyRemarkPlugins, promoteInlineLatexDollars } from '@client/app/utils/remarkPlugins';
 import rehypeKatex from 'rehype-katex';
-import {
-  FREE_QUEST_LIMIT_REACHED_ERROR_CODE,
-  questGenerationJobs,
-  type ChessArtifact,
-  type MermaidArtifact,
-} from '@bike4mind/common';
+import { questGenerationJobs, type ChessArtifact, type MermaidArtifact } from '@bike4mind/common';
 import { setSessionLayout } from '@client/app/hooks/useSessionLayout';
+import { useArtifactViewerAvailable } from './ArtifactViewerContext';
 import EditModeContent from './EditModeContent';
 import { ExpandCollapseButton } from './ExpandCollapseButton';
 import {
@@ -167,6 +166,7 @@ const SearchResultCardsInReply: FC<{ content: string }> = ({ content }) => {
 };
 
 const NO_CITABLES: readonly CitableSource[] = [];
+const REPLY_REHYPE_PLUGINS: ReactMarkdownOptions['rehypePlugins'] = [rehypeKatex];
 
 // The web_search places of the reply being rendered, keyed by place id - the only source of map
 // pins. Context for the same identity-stability reason as ReplyCompleteContext above.
@@ -178,10 +178,11 @@ const LocationMapInReply: FC<{ content: string }> = ({ content }) => {
   return <LocationMap content={content} placesById={placesById} replyComplete={replyComplete} />;
 };
 
-// Markdown `code` component: handles inline artifacts in code blocks. Takes no arguments -
-// HighlightedCode resolves the syntax theme from a hook of its own, so this stays a plain
-// render helper with nothing to close over.
-export const createCodeComponent = () => {
+// Markdown `code` component: handles inline artifacts in code blocks. HighlightedCode resolves
+// the syntax theme from a hook of its own, so the only input is viewerAvailable: whether the host
+// renders the side-panel viewer (ArtifactViewerContext). Without one, the chess and Mermaid blocks
+// show their content without offering to open it there.
+export const createCodeComponent = ({ viewerAvailable = true }: { viewerAvailable?: boolean } = {}) => {
   const code = ({ node, className, children, ref, ...props }: ComponentProps<'code'> & ExtraProps) => {
     const match = /language-(\w+)/.exec(className || '');
     const language = match ? match[1] : 'text';
@@ -357,15 +358,15 @@ export const createCodeComponent = () => {
 
         return (
           <Box
-            onClick={openChessInSidePanelFromCode}
+            onClick={viewerAvailable ? openChessInSidePanelFromCode : undefined}
+            data-testid="code-chess-board"
             sx={{
               my: 2,
               display: 'flex',
               flexDirection: 'column',
               alignItems: 'center',
               gap: 1,
-              cursor: 'pointer',
-              '&:hover': { opacity: 0.85 },
+              ...(viewerAvailable && { cursor: 'pointer', '&:hover': { opacity: 0.85 } }),
             }}
           >
             <ChessBoard
@@ -376,9 +377,11 @@ export const createCodeComponent = () => {
               {statusText}
               {chessData.moveNumber ? ` \u2014 Move ${chessData.moveNumber}` : ''}
             </Typography>
-            <Typography level="body-xs" sx={{ color: 'text.tertiary' }}>
-              Click to open interactive board
-            </Typography>
+            {viewerAvailable && (
+              <Typography level="body-xs" sx={{ color: 'text.tertiary' }}>
+                Click to open interactive board
+              </Typography>
+            )}
           </Box>
         );
       } catch (err) {
@@ -415,18 +418,17 @@ export const createCodeComponent = () => {
 
       return (
         <Box
+          data-testid="code-mermaid-block"
           sx={{
             my: 2,
-            cursor: 'pointer',
             border: '1px solid',
             borderColor: 'divider',
             borderRadius: 'sm',
             p: 2,
-            '&:hover': {
-              bgcolor: 'background.level1',
-            },
+            ...(viewerAvailable && { cursor: 'pointer', '&:hover': { bgcolor: 'background.level1' } }),
           }}
           onClick={() => {
+            if (!viewerAvailable) return;
             const mermaidArtifact: MermaidArtifact = {
               id: `mermaid-${Math.random().toString(36).substring(2, 11)}`,
               type: 'mermaid',
@@ -453,7 +455,9 @@ export const createCodeComponent = () => {
         >
           <Stack direction="row" spacing={1} alignItems="center" mb={1}>
             <MermaidIcon sx={{ color: 'neutral.300', fontSize: '1.25rem' }} />
-            <Typography level="body-sm">Click to view Mermaid diagram</Typography>
+            <Typography level="body-sm">
+              {viewerAvailable ? 'Click to view Mermaid diagram' : 'Mermaid diagram'}
+            </Typography>
           </Stack>
           <Box
             component="pre"
@@ -465,7 +469,8 @@ export const createCodeComponent = () => {
               fontSize: '0.875rem',
               fontFamily: 'monospace',
               whiteSpace: 'pre-wrap',
-              maxHeight: '100px',
+              // With no viewer to open, this source is all the reader gets, so it is not clipped.
+              maxHeight: viewerAvailable ? '100px' : undefined,
             }}
           >
             {displayContent}
@@ -633,9 +638,10 @@ const PromptReplies: FC<PromptReplyProps> = ({
       <ReplyContainer
         completed={messageData.status === 'done'}
         settled={messageData.status === 'done' || messageData.status === 'stopped'}
+        streaming={messageData.status === 'running'}
         errorCode={messageData.errorCode}
         showSyntaxHighlight={showSyntaxHighlight}
-        reply={messageData.questMasterReply || replies[0]}
+        reply={replies[0]}
         thought={thought}
         images={images}
         generatedFiles={generatedFiles}
@@ -648,7 +654,7 @@ const PromptReplies: FC<PromptReplyProps> = ({
         onSendMessage={onSendMessage}
         messageId={messageData.id}
         onEdit={onEdit}
-        questMasterPlanId={messageData.questMasterPlanId}
+        legacyQuestMasterPlan={isLegacyQuestMasterMessage(messageData)}
         agentIds={messageData.agentIds}
         originalPrompt={messageData.promptEnhancement?.originalPrompt}
         enhancedPrompt={messageData.promptEnhancement?.enhancedPrompt}
@@ -797,6 +803,14 @@ function getPendingActionError(error: unknown, fallbackMessage: string): { messa
 }
 
 // The confirm route executes only allowlisted write tools, so any other pending action gets no card.
+const formatConfirmedOutput = (output: string) => {
+  try {
+    return JSON.stringify(JSON.parse(output), null, 2);
+  } catch {
+    return output;
+  }
+};
+
 export const PendingActionButtons: FC<PendingActionButtonsProps> = props =>
   isConfirmableMcpTool(props.pendingAction.tool) || isCustomConnectorAction(props.pendingAction) ? (
     <PendingActionButtonsContent key={props.pendingAction.ts} {...props} />
@@ -811,7 +825,7 @@ const PendingActionButtonsContent: FC<PendingActionButtonsProps> = ({ pendingAct
   const [isConfirmed, setIsConfirmed] = useState(() => parsedData?.status === 'confirmed');
   const [isCancelled, setIsCancelled] = useState(() => parsedData?.status === 'cancelled');
   const [isReplaced, setIsReplaced] = useState(false);
-  const [result, setResult] = useState<{ success: boolean; message: string; url?: string } | null>(
+  const [result, setResult] = useState<{ success: boolean; message: string; url?: string; output?: string } | null>(
     () => parsedData?.result || null
   );
 
@@ -899,6 +913,15 @@ const PendingActionButtonsContent: FC<PendingActionButtonsProps> = ({ pendingAct
               {result.url}
             </a>
           </Typography>
+        )}
+        {typeof result?.output === 'string' && (
+          <Box
+            component="pre"
+            data-testid="mcp-confirm-output"
+            sx={{ m: 0, mt: 1, p: 1, maxHeight: 300, overflow: 'auto', fontSize: 'xs', whiteSpace: 'pre-wrap' }}
+          >
+            {formatConfirmedOutput(result.output)}
+          </Box>
         )}
       </Box>
     );
@@ -1216,10 +1239,14 @@ const UiSideEffectDispatcher: FC<{
   completed: boolean;
   dedupeKey: string;
   sessionId?: string;
-}> = ({ effects, completed, dedupeKey, sessionId }) => {
+  /** Another person in a shared notebook sent this turn: its effects are never applied live here. */
+  sentByOther?: boolean;
+}> = ({ effects, completed, dedupeKey, sessionId, sentByOther = false }) => {
   useEffect(() => {
     if (!completed) {
-      noteReplyInFlight(dedupeKey, sessionId);
+      // Someone else's turn never arrives live here, so it is replayed once it finishes, which
+      // cannot overwrite what this viewer has open.
+      if (!sentByOther) noteReplyInFlight(dedupeKey, sessionId);
       return;
     }
     if (!effects?.length) {
@@ -1228,12 +1255,12 @@ const UiSideEffectDispatcher: FC<{
     }
     // Live only for the first dispatch of a reply this client watched finish; anything else
     // is a replay, once per view of the session. See claimLiveDispatch / claimReplayDispatch.
-    if (claimLiveDispatch(dedupeKey, sessionId)) {
+    if (!sentByOther && claimLiveDispatch(dedupeKey, sessionId)) {
       dispatchUiSideEffects(effects, { live: true, dedupeKey });
     } else if (claimReplayDispatch(dedupeKey, sessionId)) {
       dispatchUiSideEffects(effects, { dedupeKey });
     }
-  }, [completed, effects, dedupeKey, sessionId]);
+  }, [completed, effects, dedupeKey, sessionId, sentByOther]);
 
   return null;
 };
@@ -1253,8 +1280,9 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
   isExpandable = false,
   completed = false,
   settled = completed,
+  streaming = false,
   errorCode,
-  questMasterPlanId,
+  legacyQuestMasterPlan,
   onSendMessage,
   messageId,
   onEdit,
@@ -1367,12 +1395,38 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
   // as a bare semantic tag and is styled by observatory.css.
   const markdownComponents = useMemo(() => createMarkdownComponents({ highlightText }), [highlightText]);
 
-  const codeComponent = useMemo(() => createCodeComponent(), []);
+  const viewerAvailable = useArtifactViewerAvailable();
+  const codeComponent = useMemo(() => createCodeComponent({ viewerAvailable }), [viewerAvailable]);
+  const currentReply = reply ?? '';
+  const [imageApproval, setImageApproval] = useState(() => ({
+    reply: currentReply,
+    sources: new Set<string>(),
+  }));
+  // A rewritten reply needs a new set identity so memoized image blocks also reset their approval.
+  const approvedImageSources = currentReply.startsWith(imageApproval.reply) ? imageApproval.sources : new Set<string>();
+  if (currentReply !== imageApproval.reply) {
+    setImageApproval({ reply: currentReply, sources: approvedImageSources });
+  }
+  // Callers may pass a fresh onSendMessage each render; a stable wrapper keeps markdownImage, and with it
+  // replyComponents, from changing every frame and re-rendering every settled block.
+  const onSendMessageRef = useRef(onSendMessage);
+  useEffect(() => {
+    onSendMessageRef.current = onSendMessage;
+  }, [onSendMessage]);
+  const sendFromImage = useCallback<typeof onSendMessage>(
+    (message, options) => onSendMessageRef.current(message, options),
+    []
+  );
   const markdownImage = useCallback(
     ({ alt, src }: ComponentProps<'img'>) => (
-      <ReplyMarkdownImage src={typeof src === 'string' ? src : ''} alt={alt} onSendMessage={onSendMessage} />
+      <ReplyMarkdownImage
+        src={typeof src === 'string' ? src : ''}
+        alt={alt}
+        onSendMessage={sendFromImage}
+        approvedSources={approvedImageSources}
+      />
     ),
-    [onSendMessage]
+    [sendFromImage, approvedImageSources]
   );
   const placesById = useMemo(() => placesFromCitables(promptMeta?.citables), [promptMeta?.citables]);
   // Off until the reply is done and the markers can link, so any other reply keeps its `[N]` as ordinary text (search
@@ -1385,12 +1439,26 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
     ],
     [linksCitationMarkers]
   );
+  const replyComponents = useMemo(
+    () => ({
+      ...markdownComponents,
+      code: codeComponent,
+      img: markdownImage,
+      a: link,
+      [CITATION_MARKER_TAG]: CitationMarker,
+    }),
+    [markdownComponents, codeComponent, markdownImage]
+  );
+  const replyRemarkRehypeOptions = useMemo(() => ({ clobberPrefix: `fn-${messageId ?? 'reply'}-` }), [messageId]);
 
   const cleanReply = useMemo(() => {
     return omitBetweenTags(reply || '', '<think>', '</think>');
   }, [reply]);
 
   const { settings: userSettings } = useUserSettings();
+  const viewerId = useUser(state => state.currentUser)?.id;
+  const senderId = promptMeta?.session?.userId;
+  const sentByOther = !!senderId && !!viewerId && senderId !== viewerId;
   const { isFeatureEnabled } = useFeatureEnabled();
   const rechartsDisplayMode = isFeatureEnabled('enableArtifacts')
     ? userSettings.rechartsDisplayMode || 'inline'
@@ -1492,13 +1560,17 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
           fen={fenResult.fen}
           chessData={chessData}
           fenResult={fenResult}
-          onOpenPanel={() => openChessInSidePanel(fenResult.fen, jsonStr, chessData, currentSessionId ?? undefined)}
+          onOpenPanel={
+            viewerAvailable
+              ? () => openChessInSidePanel(fenResult.fen, jsonStr, chessData, currentSessionId ?? undefined)
+              : undefined
+          }
         />
       );
     } catch {
       return null;
     }
-  }, [chessArtifacts, promptMeta?.artifacts, currentSessionId]);
+  }, [chessArtifacts, promptMeta?.artifacts, currentSessionId, viewerAvailable]);
 
   // Track latest chess state per session AND auto-update side panel
   useEffect(() => {
@@ -1526,13 +1598,14 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
 
       trackChessState(currentSessionId, chessData, fen, jsonStr);
 
-      if (completed) {
+      // The push opens the side panel, so a host without one must not switch its layout to it.
+      if (completed && viewerAvailable) {
         pushChessToSidePanel(currentSessionId, fen, jsonStr, chessData);
       }
     } catch (err) {
       console.error('[Chess auto-update] Error:', err);
     }
-  }, [chessArtifacts, completed, currentSessionId, promptMeta?.artifacts]);
+  }, [chessArtifacts, completed, currentSessionId, promptMeta?.artifacts, viewerAvailable]);
 
   const { needsTruncation, isExpanded, toggleExpanded, displayContent } = useContentTruncation({
     content: processedContent,
@@ -1562,15 +1635,11 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
   // One row for both, shared by the two render paths below so they cannot drift.
   const replyActions =
     navSuggestions || choiceButtons ? (
-      <NavigationButtons
-        navigationIntents={navSuggestions ?? []}
-        leading={choiceButtons}
-        label={choiceButtons ? 'Your call' : undefined}
-      />
+      <NavigationButtons navigationIntents={navSuggestions ?? []} leading={choiceButtons} />
     ) : null;
 
-  if (questMasterPlanId) {
-    return <QuestMasterPreviewCard questMasterPlanId={questMasterPlanId} />;
+  if (legacyQuestMasterPlan) {
+    return <LegacyQuestMasterNote />;
   }
 
   // Out-of-credits errors render as a plain-language notice with an inline "Add Credits"
@@ -1579,9 +1648,8 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
   if (errorCode === 'insufficient_credits') {
     return <InsufficientCreditsNotice message={reply} />;
   }
-
-  if (errorCode === FREE_QUEST_LIMIT_REACHED_ERROR_CODE) {
-    return <FreeQuestLimitNotice message={reply} />;
+  if (errorCode === 'admin_ai_budget_exhausted') {
+    return <AdminAiBudgetNotice message={reply} />;
   }
 
   return (
@@ -1888,20 +1956,14 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
                             <ReplyCompleteContext.Provider value={!!completed}>
                               <ReplyPlacesContext.Provider value={placesById}>
                                 <ReplyCitablesContext.Provider value={promptMeta?.citables ?? NO_CITABLES}>
-                                  <ReactMarkdown
-                                    components={{
-                                      ...markdownComponents,
-                                      code: codeComponent,
-                                      img: markdownImage,
-                                      a: link,
-                                      [CITATION_MARKER_TAG]: CitationMarker,
-                                    }}
+                                  <StreamingMarkdown
+                                    text={mathReadyContent}
+                                    streaming={streaming}
+                                    components={replyComponents}
                                     remarkPlugins={replyRemarkPlugins}
-                                    rehypePlugins={[rehypeKatex]}
-                                    remarkRehypeOptions={{ clobberPrefix: `fn-${messageId ?? 'reply'}-` }}
-                                  >
-                                    {mathReadyContent}
-                                  </ReactMarkdown>
+                                    rehypePlugins={REPLY_REHYPE_PLUGINS}
+                                    remarkRehypeOptions={replyRemarkRehypeOptions}
+                                  />
                                 </ReplyCitablesContext.Provider>
                               </ReplyPlacesContext.Provider>
                             </ReplyCompleteContext.Provider>
@@ -1984,6 +2046,7 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
           completed={completed}
           dedupeKey={messageId}
           sessionId={replySessionId}
+          sentByOther={sentByOther}
         />
       )}
 

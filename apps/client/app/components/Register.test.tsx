@@ -28,8 +28,12 @@ const mocks = vi.hoisted(() => ({
   startOAuthSignIn: vi.fn(),
   mutateAsync: vi.fn(),
   navigate: vi.fn(),
+  routerState: { pathname: '/register' },
+  userState: { currentUser: null as unknown },
   allowOpenRegistration: true,
   configLoading: false,
+  configError: false,
+  configMissingField: false,
   appleSignInEnabled: false,
   trackSignupConversion: vi.fn(),
   toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), dismiss: vi.fn() },
@@ -47,7 +51,19 @@ vi.mock('@client/app/hooks/data/auth', async () => {
       };
     },
     useSendOTC: () => ({ mutateAsync: mocks.sendOTC, isPending: false }),
-    useVerifyOTC: () => ({ mutateAsync: mocks.verifyOTC, isPending: false }),
+    // Mirrors the real mutation: isPending is true while the call is in flight, so the code input is disabled then.
+    useVerifyOTC: () => {
+      const [isPending, setIsPending] = useState(false);
+      const mutateAsync = async (...args: unknown[]) => {
+        setIsPending(true);
+        try {
+          return await mocks.verifyOTC(...args);
+        } finally {
+          setIsPending(false);
+        }
+      };
+      return { mutateAsync, isPending };
+    },
     useStartOAuthSignIn: () => mocks.startOAuthSignIn,
   };
 });
@@ -68,7 +84,7 @@ vi.mock('@client/app/hooks/data/passkeys', () => ({
   passkeysSupported: () => false,
 }));
 vi.mock('@client/app/contexts/UserContext', () => ({
-  useUser: () => ({ setCurrentUser: mocks.setCurrentUser, currentUser: null }),
+  useUser: () => ({ setCurrentUser: mocks.setCurrentUser, currentUser: mocks.userState.currentUser }),
 }));
 vi.mock('@client/app/hooks/useAccessToken', () => ({
   useAccessToken: Object.assign(() => ({ setAccessToken: mocks.setAccessToken }), {
@@ -77,7 +93,7 @@ vi.mock('@client/app/hooks/useAccessToken', () => ({
 }));
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => mocks.navigate,
-  useRouter: () => ({ history: {} }),
+  useRouter: () => ({ history: { location: { pathname: mocks.routerState.pathname } } }),
 }));
 vi.mock('@client/app/utils/authRedirect', async importOriginal => ({
   ...(await importOriginal<typeof import('@client/app/utils/authRedirect')>()),
@@ -99,12 +115,16 @@ vi.mock('@client/app/hooks/useCommonStyles', () => ({
 vi.mock('@client/app/hooks/useGetLogo', () => ({ default: () => '/logo.png' }));
 vi.mock('@client/app/hooks/data/settings', () => ({
   useBrandingSettings: () => ({}),
-  usePublicConfig: () => ({
-    data: mocks.configLoading
-      ? undefined
-      : { allowOpenRegistration: mocks.allowOpenRegistration, appleSignInEnabled: mocks.appleSignInEnabled },
-    isLoading: mocks.configLoading,
-  }),
+  usePublicConfig: () => {
+    if (mocks.configError) return { data: undefined, isLoading: false, isError: true };
+    if (mocks.configMissingField) return { data: { appleSignInEnabled: false }, isLoading: false, isError: false };
+    return {
+      data: mocks.configLoading
+        ? undefined
+        : { allowOpenRegistration: mocks.allowOpenRegistration, appleSignInEnabled: mocks.appleSignInEnabled },
+      isLoading: mocks.configLoading,
+    };
+  },
 }));
 vi.mock('./common/MFAModal', () => ({ default: () => null }));
 vi.mock('next/image', () => ({ default: () => null }));
@@ -114,6 +134,7 @@ vi.mock('react-i18next', () => ({
 }));
 vi.mock('sonner', () => ({ toast: mocks.toast }));
 
+import { applyRedirect } from '@client/app/utils/authRedirect';
 import Register from './Register';
 import en from '@client/app/locales/en.json';
 
@@ -121,7 +142,7 @@ import en from '@client/app/locales/en.json';
 // real ones); every other key stays an identity, as before.
 function inviteCodeCopy(key: string): string {
   return /^auth\.(inviteCode|noInviteCode|joinWaitlist)/.test(key)
-    ? (en.auth as Record<string, string>)[key.slice('auth.'.length)]
+    ? ((en.auth as Record<string, unknown>)[key.slice('auth.'.length)] as string)
     : key;
 }
 
@@ -133,10 +154,18 @@ const renderRegister = () =>
     </CssVarsProvider>
   );
 
+// Per-keystroke input is not under test here; pasting fills a field in one change event.
+const fill = async (user: ReturnType<typeof userEvent.setup>, field: HTMLElement, text: string) => {
+  await user.click(field);
+  await user.paste(text);
+};
+
 describe('Register', () => {
   beforeEach(() => {
     mocks.allowOpenRegistration = true;
     mocks.configLoading = false;
+    mocks.configError = false;
+    mocks.configMissingField = false;
     mocks.appleSignInEnabled = false;
   });
 
@@ -153,8 +182,8 @@ describe('Register', () => {
       );
       expect(screen.queryByTestId('register-join-waitlist-link')).not.toBeInTheDocument();
       const user = userEvent.setup();
-      await user.type(within(screen.getByTestId('register-username-input')).getByRole('textbox'), 'newbie');
-      await user.type(within(screen.getByTestId('register-email-input')).getByRole('textbox'), 'new@test.com');
+      await fill(user, within(screen.getByTestId('register-username-input')).getByRole('textbox'), 'newbie');
+      await fill(user, within(screen.getByTestId('register-email-input')).getByRole('textbox'), 'new@test.com');
       await user.click(within(screen.getByTestId('register-aup-tos-checkbox')).getByRole('checkbox'));
       await user.click(within(screen.getByTestId('register-age-checkbox')).getByRole('checkbox'));
       expect(screen.getByTestId('register-submit-btn')).toBeEnabled();
@@ -196,9 +225,24 @@ describe('Register', () => {
     mocks.startOAuthSignIn.mockResolvedValue(undefined);
     const user = userEvent.setup();
     renderRegister();
-    await user.type(within(screen.getByTestId('register-invite-input')).getByRole('textbox'), ' REF 1&x ');
+    await fill(user, within(screen.getByTestId('register-invite-input')).getByRole('textbox'), ' REF 1&x ');
     await user.click(screen.getByTestId('register-google-btn'));
     expect(mocks.startOAuthSignIn).toHaveBeenCalledWith('/api/auth/google?inviteCode=REF%201%26x');
+  });
+
+  it('prefills the invite code from ?code= and strips it from the address bar', async () => {
+    mocks.startOAuthSignIn.mockResolvedValue(undefined);
+    window.history.replaceState(null, '', '/register?code=WELCOME-1&redirectTo=%2Fquest');
+    try {
+      const user = userEvent.setup();
+      renderRegister();
+      expect(within(screen.getByTestId('register-invite-input')).getByRole('textbox')).toHaveValue('WELCOME-1');
+      expect(window.location.search).toBe('?redirectTo=%2Fquest');
+      await user.click(screen.getByTestId('register-google-btn'));
+      expect(mocks.startOAuthSignIn).toHaveBeenCalledWith('/api/auth/google?inviteCode=WELCOME-1');
+    } finally {
+      window.history.replaceState(null, '', '/');
+    }
   });
 
   it('hides the Apple sign-up button unless the deployment enables it', () => {
@@ -245,13 +289,34 @@ describe('Register', () => {
   });
 });
 
+describe('Register - already-logged-in bounce', () => {
+  beforeEach(() => {
+    vi.mocked(applyRedirect).mockClear();
+    mocks.userState.currentUser = { id: 'real-user' };
+    mocks.routerState.pathname = '/register';
+  });
+
+  afterEach(() => {
+    mocks.userState.currentUser = null;
+    mocks.routerState.pathname = '/register';
+  });
+
+  it.each(['/register', '/Register'])('redirects away from %s when a session exists', pathname => {
+    mocks.routerState.pathname = pathname;
+    renderRegister();
+
+    expect(applyRedirect).toHaveBeenCalledTimes(1);
+    expect(applyRedirect).toHaveBeenCalledWith(expect.anything(), undefined, '/', true);
+  });
+});
+
 describe('Register - field errors and rate limiting', () => {
   it('ties the inline email error to the input with aria-describedby and role=alert', async () => {
     const user = userEvent.setup();
     renderRegister();
 
     const input = within(screen.getByTestId('register-email-input')).getByRole('textbox');
-    await user.type(input, 'not-an-email');
+    await fill(user, input, 'not-an-email');
     await user.tab();
 
     const alert = screen.getByTestId('register-email-error');
@@ -266,7 +331,7 @@ describe('Register - field errors and rate limiting', () => {
     renderRegister();
 
     const input = within(screen.getByTestId('register-username-input')).getByRole('textbox');
-    await user.type(input, 'bad name!');
+    await fill(user, input, 'bad name!');
     await user.tab();
 
     const alert = screen.getByTestId('register-username-error');
@@ -285,8 +350,8 @@ describe('Register - field errors and rate limiting', () => {
     });
     renderRegister();
 
-    await user.type(within(screen.getByTestId('register-username-input')).getByRole('textbox'), 'newbie');
-    await user.type(within(screen.getByTestId('register-email-input')).getByRole('textbox'), 'new@test.com');
+    await fill(user, within(screen.getByTestId('register-username-input')).getByRole('textbox'), 'newbie');
+    await fill(user, within(screen.getByTestId('register-email-input')).getByRole('textbox'), 'new@test.com');
     await user.click(within(screen.getByTestId('register-aup-tos-checkbox')).getByRole('checkbox'));
     await user.click(within(screen.getByTestId('register-age-checkbox')).getByRole('checkbox'));
     await user.click(screen.getByTestId('register-submit-btn'));
@@ -296,18 +361,40 @@ describe('Register - field errors and rate limiting', () => {
     expect(screen.getByTestId('register-submit-btn')).toBeDisabled();
     expect(screen.getByTestId('register-submit-btn')).toHaveTextContent('auth.retryIn');
   });
+
+  it('shows a failed code send inline in the form, above the Login link, and clears it on dismiss', async () => {
+    const user = userEvent.setup();
+    mocks.sendOTC.mockRejectedValueOnce({ code: 'CLIENT_ERROR_500', message: 'Server down' });
+    renderRegister();
+
+    await fill(user, within(screen.getByTestId('register-username-input')).getByRole('textbox'), 'newbie');
+    await fill(user, within(screen.getByTestId('register-email-input')).getByRole('textbox'), 'new@test.com');
+    await user.click(within(screen.getByTestId('register-aup-tos-checkbox')).getByRole('checkbox'));
+    await user.click(within(screen.getByTestId('register-age-checkbox')).getByRole('checkbox'));
+    await user.click(screen.getByTestId('register-submit-btn'));
+
+    const alert = (await screen.findByText('Server down')).closest('[role="alert"]') as HTMLElement;
+    expect(screen.getByTestId('register-form')).toContainElement(alert);
+    expect(
+      alert.compareDocumentPosition(screen.getByTestId('register-login-btn')) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    expect(getComputedStyle(alert).position).not.toBe('fixed');
+
+    await user.click(screen.getByRole('button', { name: 'Dismiss error' }));
+    expect(screen.queryByText('Server down')).not.toBeInTheDocument();
+  });
 });
 
 describe('Register - second-factor handoff', () => {
   const submitCode = async (user: ReturnType<typeof userEvent.setup>) => {
     mocks.sendOTC.mockResolvedValue({ pendingToken: 'ptok-1' });
-    await user.type(within(screen.getByTestId('register-username-input')).getByRole('textbox'), 'newbie');
-    await user.type(within(screen.getByTestId('register-email-input')).getByRole('textbox'), 'new@test.com');
+    await fill(user, within(screen.getByTestId('register-username-input')).getByRole('textbox'), 'newbie');
+    await fill(user, within(screen.getByTestId('register-email-input')).getByRole('textbox'), 'new@test.com');
     await user.click(within(screen.getByTestId('register-aup-tos-checkbox')).getByRole('checkbox'));
     await user.click(within(screen.getByTestId('register-age-checkbox')).getByRole('checkbox'));
     await user.click(screen.getByTestId('register-submit-btn'));
     const otcInput = within(await screen.findByTestId('register-otc-input')).getByRole('textbox');
-    await user.type(otcInput, '12345678');
+    await fill(user, otcInput, '12345678');
     await user.click(screen.getByTestId('register-verify-btn'));
   };
 
@@ -329,7 +416,7 @@ describe('Register - second-factor handoff', () => {
     expect(screen.getByTestId('register-form')).toBeInTheDocument();
     expect(mocks.navigate).not.toHaveBeenCalled();
     expect(screen.getByText('Google')).not.toBeVisible();
-    await user.type(within(screen.getByTestId('register-invite-input')).getByRole('textbox'), ' INVITE123 ');
+    await fill(user, within(screen.getByTestId('register-invite-input')).getByRole('textbox'), ' INVITE123 ');
     await submitCode(user);
     await waitFor(() => expect(mocks.verifyOTC).toHaveBeenCalledTimes(1));
     expect(mocks.verifyOTC).toHaveBeenLastCalledWith(expect.objectContaining({ inviteCode: 'INVITE123' }));
@@ -338,6 +425,204 @@ describe('Register - second-factor handoff', () => {
     expect(mocks.verifyOTC).toHaveBeenLastCalledWith(
       expect.objectContaining({ inviteCode: 'INVITE123', pendingToken: 'ptok-retry' })
     );
+  });
+
+  it('renders Resend code and Back as keyboard-operable buttons on the code step', async () => {
+    const user = userEvent.setup();
+    mocks.sendOTC.mockResolvedValue({ pendingToken: 'ptok-1' });
+    renderRegister();
+    await fill(user, within(screen.getByTestId('register-username-input')).getByRole('textbox'), 'newbie');
+    await fill(user, within(screen.getByTestId('register-email-input')).getByRole('textbox'), 'new@test.com');
+    await user.click(within(screen.getByTestId('register-aup-tos-checkbox')).getByRole('checkbox'));
+    await user.click(within(screen.getByTestId('register-age-checkbox')).getByRole('checkbox'));
+    await user.click(screen.getByTestId('register-submit-btn'));
+
+    const resend = await screen.findByTestId('register-resend-btn');
+    const back = screen.getByTestId('register-back-btn');
+    expect(resend.tagName).toBe('BUTTON');
+    expect(resend).toHaveAttribute('type', 'button');
+    expect(resend).toHaveAttribute('aria-disabled', 'true');
+    await user.click(resend);
+    expect(mocks.sendOTC).toHaveBeenCalledTimes(1);
+    expect(back.tagName).toBe('BUTTON');
+    expect(back).toHaveAttribute('type', 'button');
+
+    back.focus();
+    await user.keyboard('{Enter}');
+    expect(await screen.findByTestId('register-form')).toBeInTheDocument();
+  });
+
+  it('puts focus on the username field when Back returns to the form, keeping what was typed', async () => {
+    const user = userEvent.setup();
+    mocks.sendOTC.mockResolvedValue({ pendingToken: 'ptok-1' });
+    renderRegister();
+    expect(document.body).toHaveFocus();
+
+    await fill(user, within(screen.getByTestId('register-username-input')).getByRole('textbox'), 'newbie');
+    await fill(user, within(screen.getByTestId('register-email-input')).getByRole('textbox'), 'new@test.com');
+    await user.click(within(screen.getByTestId('register-aup-tos-checkbox')).getByRole('checkbox'));
+    await user.click(within(screen.getByTestId('register-age-checkbox')).getByRole('checkbox'));
+    await user.click(screen.getByTestId('register-submit-btn'));
+    await user.click(await screen.findByTestId('register-back-btn'));
+
+    await screen.findByTestId('register-form');
+    const usernameInput = within(screen.getByTestId('register-username-input')).getByRole('textbox');
+    expect(usernameInput).toHaveFocus();
+    expect(usernameInput).toHaveValue('newbie');
+    expect(within(screen.getByTestId('register-email-input')).getByRole('textbox')).toHaveValue('new@test.com');
+  });
+
+  it('returns to the form with the refused invite shown on the invite field, and editing clears it', async () => {
+    mocks.verifyOTC.mockRejectedValueOnce({
+      message: 'Invalid invite code',
+      field: 'inviteCode',
+      pendingToken: 'ptok-retry',
+    });
+    const user = userEvent.setup();
+    renderRegister();
+
+    await fill(user, within(screen.getByTestId('register-invite-input')).getByRole('textbox'), 'BADCODE');
+    await submitCode(user);
+
+    const inlineError = await screen.findByTestId('register-invite-error');
+    expect(inlineError).toHaveTextContent('Invalid invite code');
+    expect(screen.queryByTestId('register-otc-input')).not.toBeInTheDocument();
+    const inviteInput = within(screen.getByTestId('register-invite-input')).getByRole('textbox');
+    expect(inviteInput).toHaveValue('BADCODE');
+    expect(inviteInput).toHaveAttribute('aria-invalid', 'true');
+    expect(inviteInput).toHaveAccessibleDescription('Invalid invite code');
+    expect(screen.queryByTestId('register-invite-optional-hint')).not.toBeInTheDocument();
+    expect(mocks.toast.error).not.toHaveBeenCalled();
+
+    await user.type(inviteInput, 'X');
+    expect(screen.queryByTestId('register-invite-error')).not.toBeInTheDocument();
+    expect(inviteInput).toHaveAttribute('aria-invalid', 'false');
+    expect(screen.getByTestId('register-invite-optional-hint')).toBeInTheDocument();
+  });
+
+  it('keeps other verify failures on the code step as a toast', async () => {
+    mocks.verifyOTC.mockRejectedValueOnce({ message: 'Invalid code.', pendingToken: 'ptok-retry' });
+    const user = userEvent.setup();
+    renderRegister();
+
+    await submitCode(user);
+
+    await waitFor(() => expect(mocks.toast.error).toHaveBeenCalledWith('Invalid code.'));
+    expect(screen.getByTestId('register-otc-input')).toBeInTheDocument();
+    expect(screen.queryByTestId('register-invite-error')).not.toBeInTheDocument();
+  });
+
+  describe('code input focus after a failed verify', () => {
+    // A failing assertion must not leave queued rejections for the tests that follow.
+    afterEach(() => {
+      mocks.verifyOTC.mockReset();
+    });
+
+    const CODE = '12345678';
+
+    const codeInput = () => within(screen.getByTestId('register-otc-input')).getByRole('textbox') as HTMLInputElement;
+
+    const expectCodeSelectedAndFocused = async (input: HTMLInputElement) => {
+      await waitFor(() => expect(input).toHaveFocus());
+      expect(input).toBeEnabled();
+      expect(input.selectionStart).toBe(0);
+      expect(input.selectionEnd).toBe(CODE.length);
+    };
+
+    it('puts focus back on the code and selects it after a wrong code submitted with the button', async () => {
+      mocks.verifyOTC.mockRejectedValueOnce({ message: 'Invalid code. 2 attempts remaining.', pendingToken: 'p2' });
+      const user = userEvent.setup();
+      renderRegister();
+
+      await submitCode(user);
+
+      await waitFor(() => expect(mocks.toast.error).toHaveBeenCalledWith('Invalid code. 2 attempts remaining.'));
+      await expectCodeSelectedAndFocused(codeInput());
+    });
+
+    it('puts focus back on the code and selects it after a wrong code submitted with Enter', async () => {
+      mocks.verifyOTC.mockRejectedValueOnce({ message: 'Invalid code. 1 attempt remaining.', pendingToken: 'p2' });
+      const user = userEvent.setup();
+      renderRegister();
+      mocks.sendOTC.mockResolvedValue({ pendingToken: 'ptok-1' });
+      await fill(user, within(screen.getByTestId('register-username-input')).getByRole('textbox'), 'newbie');
+      await fill(user, within(screen.getByTestId('register-email-input')).getByRole('textbox'), 'new@test.com');
+      await user.click(within(screen.getByTestId('register-aup-tos-checkbox')).getByRole('checkbox'));
+      await user.click(within(screen.getByTestId('register-age-checkbox')).getByRole('checkbox'));
+      await user.click(screen.getByTestId('register-submit-btn'));
+      const input = within(await screen.findByTestId('register-otc-input')).getByRole('textbox') as HTMLInputElement;
+      await fill(user, input, CODE);
+
+      await user.keyboard('{Enter}');
+
+      await waitFor(() => expect(mocks.toast.error).toHaveBeenCalledWith('Invalid code. 1 attempt remaining.'));
+      await expectCodeSelectedAndFocused(input);
+    });
+
+    it('waits for the code input to be enabled again before refocusing it', async () => {
+      let rejectVerify: (reason: unknown) => void = () => {};
+      mocks.verifyOTC.mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            rejectVerify = reject;
+          })
+      );
+      const user = userEvent.setup();
+      renderRegister();
+
+      await submitCode(user);
+      const input = codeInput();
+      await waitFor(() => expect(input).toBeDisabled());
+      expect(input).not.toHaveFocus();
+
+      await act(async () => {
+        rejectVerify({ message: 'Invalid code. 2 attempts remaining.' });
+      });
+
+      await expectCodeSelectedAndFocused(input);
+    });
+
+    it('refocuses the code again on every wrong attempt', async () => {
+      mocks.verifyOTC
+        .mockRejectedValueOnce({ message: 'Invalid code. 2 attempts remaining.', pendingToken: 'p2' })
+        .mockRejectedValueOnce({ message: 'Invalid code. 1 attempt remaining.', pendingToken: 'p3' });
+      const user = userEvent.setup();
+      renderRegister();
+
+      await submitCode(user);
+      const input = codeInput();
+      await expectCodeSelectedAndFocused(input);
+      await user.keyboard('87654321');
+      await user.click(screen.getByTestId('register-verify-btn'));
+
+      await waitFor(() => expect(mocks.verifyOTC).toHaveBeenCalledTimes(2));
+      await expectCodeSelectedAndFocused(input);
+    });
+
+    it('does not move focus to the code after a successful verify', async () => {
+      mocks.verifyOTC.mockResolvedValueOnce({ user: { id: 'new-user' }, accessToken: 'full' });
+      const user = userEvent.setup();
+      renderRegister();
+
+      await submitCode(user);
+
+      await waitFor(() => expect(mocks.setCurrentUser).toHaveBeenCalled());
+      const input = codeInput();
+      await waitFor(() => expect(input).toBeEnabled());
+      expect(input).not.toHaveFocus();
+    });
+
+    it('does not refocus a code input that is gone when a refused invite sends the user back to the form', async () => {
+      mocks.verifyOTC.mockRejectedValueOnce({ message: 'Invalid invite code', field: 'inviteCode', pendingToken: 'p2' });
+      const user = userEvent.setup();
+      renderRegister();
+
+      await fill(user, within(screen.getByTestId('register-invite-input')).getByRole('textbox'), 'BADCODE');
+      await submitCode(user);
+
+      expect(await screen.findByTestId('register-invite-error')).toBeInTheDocument();
+      expect(screen.queryByTestId('register-otc-input')).not.toBeInTheDocument();
+    });
   });
 
   it('ignores a second Resend click while a resend is still in flight', async () => {
@@ -349,8 +634,8 @@ describe('Register - second-factor handoff', () => {
         .mockResolvedValueOnce({ pendingToken: 'ptok-1' })
         .mockReturnValueOnce(new Promise(resolve => (finishResend = resolve)));
       renderRegister();
-      await user.type(within(screen.getByTestId('register-username-input')).getByRole('textbox'), 'newbie');
-      await user.type(within(screen.getByTestId('register-email-input')).getByRole('textbox'), 'new@test.com');
+      await fill(user, within(screen.getByTestId('register-username-input')).getByRole('textbox'), 'newbie');
+      await fill(user, within(screen.getByTestId('register-email-input')).getByRole('textbox'), 'new@test.com');
       await user.click(within(screen.getByTestId('register-aup-tos-checkbox')).getByRole('checkbox'));
       await user.click(within(screen.getByTestId('register-age-checkbox')).getByRole('checkbox'));
       await user.click(screen.getByTestId('register-submit-btn'));
@@ -370,8 +655,8 @@ describe('Register - second-factor handoff', () => {
     mocks.allowOpenRegistration = false;
     renderRegister();
     const user = userEvent.setup();
-    await user.type(within(screen.getByTestId('register-username-input')).getByRole('textbox'), 'newbie');
-    await user.type(within(screen.getByTestId('register-email-input')).getByRole('textbox'), 'new@test.com');
+    await fill(user, within(screen.getByTestId('register-username-input')).getByRole('textbox'), 'newbie');
+    await fill(user, within(screen.getByTestId('register-email-input')).getByRole('textbox'), 'new@test.com');
     await user.click(within(screen.getByTestId('register-aup-tos-checkbox')).getByRole('checkbox'));
     await user.click(within(screen.getByTestId('register-age-checkbox')).getByRole('checkbox'));
     expect(screen.getByTestId('register-submit-btn')).toBeDisabled();
@@ -382,7 +667,7 @@ describe('Register - second-factor handoff', () => {
     mocks.allowOpenRegistration = false;
     renderRegister();
     const user = userEvent.setup();
-    await user.type(within(screen.getByTestId('register-email-input')).getByRole('textbox'), 'new@test.com');
+    await fill(user, within(screen.getByTestId('register-email-input')).getByRole('textbox'), 'new@test.com');
     await user.click(screen.getByTestId('register-join-waitlist-link'));
 
     expect(mocks.navigate).toHaveBeenCalledWith(
@@ -390,11 +675,6 @@ describe('Register - second-factor handoff', () => {
     );
     const { state } = mocks.navigate.mock.calls.at(-1)[0];
     expect(state({})).toEqual({ waitlistEmail: 'new@test.com' });
-  });
-
-  it('hides the waitlist link when registration is open', () => {
-    renderRegister();
-    expect(screen.queryByTestId('register-join-waitlist-link')).not.toBeInTheDocument();
   });
 
   it('marks a freshly registered account first session before entering the app', async () => {
@@ -464,6 +744,24 @@ describe('Register - second-factor handoff', () => {
     expect(mocks.setCurrentUser).toHaveBeenCalledWith({ id: 'u1' });
   });
 
+  it('navigates to the first landing from the completed challenge', () => {
+    renderRegister();
+
+    mocks.mfa.options!.onComplete({ accessToken: 'full', user: { id: 'u1', firstLandingPath: '/some/route' } });
+
+    expect(applyRedirect).toHaveBeenCalledWith(expect.anything(), '/some/route', '/');
+  });
+
+  it('lets an explicit redirectTo win over the first landing after the challenge', () => {
+    window.history.replaceState(null, '', '/register?redirectTo=%2Fprojects%2Fp1');
+    renderRegister();
+
+    mocks.mfa.options!.onComplete({ accessToken: 'full', user: { id: 'u1', firstLandingPath: '/some/route' } });
+
+    expect(applyRedirect).toHaveBeenCalledWith(expect.anything(), '/projects/p1', '/');
+    window.history.replaceState(null, '', '/');
+  });
+
   it.each([
     ['verify', 'error'],
     ['setup', 'info'],
@@ -489,8 +787,8 @@ describe('Register - signup bot checks', () => {
   });
 
   const fillAndSubmit = async (user: ReturnType<typeof userEvent.setup>) => {
-    await user.type(within(screen.getByTestId('register-username-input')).getByRole('textbox'), 'newbie');
-    await user.type(within(screen.getByTestId('register-email-input')).getByRole('textbox'), 'new@test.com');
+    await fill(user, within(screen.getByTestId('register-username-input')).getByRole('textbox'), 'newbie');
+    await fill(user, within(screen.getByTestId('register-email-input')).getByRole('textbox'), 'new@test.com');
     await user.click(within(screen.getByTestId('register-aup-tos-checkbox')).getByRole('checkbox'));
     await user.click(within(screen.getByTestId('register-age-checkbox')).getByRole('checkbox'));
     await user.click(screen.getByTestId('register-submit-btn'));
@@ -543,8 +841,8 @@ describe('Register - product hint from redirectTo', () => {
     const user = userEvent.setup();
     renderRegister();
     expect(screen.getByTestId('auth-redirect-product-hint')).toBeInTheDocument();
-    await user.type(within(screen.getByTestId('register-username-input')).getByRole('textbox'), 'newbie');
-    await user.type(within(screen.getByTestId('register-email-input')).getByRole('textbox'), 'new@test.com');
+    await fill(user, within(screen.getByTestId('register-username-input')).getByRole('textbox'), 'newbie');
+    await fill(user, within(screen.getByTestId('register-email-input')).getByRole('textbox'), 'new@test.com');
     await user.click(within(screen.getByTestId('register-aup-tos-checkbox')).getByRole('checkbox'));
     await user.click(within(screen.getByTestId('register-age-checkbox')).getByRole('checkbox'));
     await user.click(screen.getByTestId('register-submit-btn'));
@@ -568,5 +866,50 @@ describe('Register - product hint from redirectTo', () => {
     renderRegister();
     expect(screen.queryByTestId('auth-redirect-product-hint')).toBeNull();
     expect(screen.getByText('auth.createAccountDesc')).toBeInTheDocument();
+  });
+});
+
+describe('Register - public config unavailable', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.allowOpenRegistration = true;
+    mocks.configLoading = false;
+    mocks.configError = false;
+    mocks.configMissingField = false;
+  });
+
+  const fillFormWithoutInvite = async (user: ReturnType<typeof userEvent.setup>) => {
+    await fill(user, within(screen.getByTestId('register-username-input')).getByRole('textbox'), 'newbie');
+    await fill(user, within(screen.getByTestId('register-email-input')).getByRole('textbox'), 'new@test.com');
+    await user.click(within(screen.getByTestId('register-aup-tos-checkbox')).getByRole('checkbox'));
+    await user.click(within(screen.getByTestId('register-age-checkbox')).getByRole('checkbox'));
+  };
+
+  const expectInviteRequired = async () => {
+    renderRegister();
+    expect(screen.getByLabelText(/^Invite code/)).toBeRequired();
+    expect(screen.getByText('Invite code', { selector: 'label' })).toBeInTheDocument();
+    expect(screen.queryByText('Invite code (optional)')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('register-invite-optional-hint')).not.toBeInTheDocument();
+    expect(screen.getByTestId('register-join-waitlist-link')).toBeInTheDocument();
+    expect(screen.getByTestId('register-google-btn')).not.toBeVisible();
+
+    const user = userEvent.setup();
+    await fillFormWithoutInvite(user);
+    expect(screen.getByTestId('register-submit-btn')).toBeDisabled();
+    expect(mocks.sendOTC).not.toHaveBeenCalled();
+
+    await fill(user, within(screen.getByTestId('register-invite-input')).getByRole('textbox'), 'FRIEND1');
+    expect(screen.getByTestId('register-submit-btn')).toBeEnabled();
+  };
+
+  it('requires an invite code when the config request failed', async () => {
+    mocks.configError = true;
+    await expectInviteRequired();
+  });
+
+  it('requires an invite code when the config has no allowOpenRegistration value', async () => {
+    mocks.configMissingField = true;
+    await expectInviteRequired();
   });
 });

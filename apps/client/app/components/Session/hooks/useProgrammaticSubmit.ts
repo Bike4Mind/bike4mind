@@ -10,7 +10,11 @@ interface UseProgrammaticSubmitParams {
   /** The send function to drive - typically `useSendMessage`'s `handleSendClick`. */
   handleSendClick: (
     prompt?: string,
-    options?: { forceEnableQuestMaster?: boolean; toolsOverride?: B4MLLMTools[]; systemContext?: string }
+    options?: {
+      toolsOverride?: B4MLLMTools[];
+      systemContext?: string;
+      forceAgent?: boolean;
+    }
   ) => Promise<IChatHistoryItemDocument | undefined>;
   readyState: ReadyState;
   submitting: boolean;
@@ -75,10 +79,12 @@ export function useProgrammaticSubmit({
   // Pending launch send-timers, cleared on unmount so a fast route/session switch
   // can't fire a send into a stale session after the component is gone.
   const launchTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+  const pendingLaunchNonceRef = useRef<string | null>(null);
 
   const tryConsumeLaunch = useCallback(() => {
     const dispatch = useChatInput.getState().programmaticLaunch;
     if (!dispatch) return;
+    if (pendingLaunchNonceRef.current === dispatch.dispatchNonce) return;
     if (readyStateRef.current !== ReadyState.OPEN || submittingRef.current) return;
     const session = currentSessionRef.current;
     if (session) {
@@ -87,13 +93,8 @@ export function useProgrammaticSubmit({
     } else if (!isNewChatRef.current || dispatch.sessionId) {
       return;
     }
-    // De-dupe across subscribers/re-mounts before doing anything observable.
-    if (!isFreshNonce(dispatch.dispatchNonce)) {
-      useChatInput.getState().setProgrammaticLaunch(null);
-      return;
-    }
-    useChatInput.getState().setProgrammaticLaunch(null);
-    const toolsOverride = dispatch.requiredTools ?? undefined;
+    // Stored names are open strings (contributed tools); the send signatures still type them as the enum.
+    const toolsOverride = (dispatch.requiredTools ?? undefined) as B4MLLMTools[] | undefined;
     const content = dispatch.promptContent;
     // Rides the send options, never the prompt text, so it reaches the model without
     // appearing in the user's bubble. Spread only when set, so a launch without it
@@ -103,10 +104,24 @@ export function useProgrammaticSubmit({
     // The elected session at consume time - the send is dropped if it changes
     // during the settle delay (election must hold through to the actual send).
     const electedSessionId = session?.id ?? null;
+    // The launch stays queued until the timer fires: an effect cleanup that cancels the timer (a remount, or
+    // StrictMode replaying the mount effect) leaves it for the next mount instead of losing it.
+    pendingLaunchNonceRef.current = dispatch.dispatchNonce;
     const timer = setTimeout(() => {
       launchTimersRef.current.delete(timer);
+      pendingLaunchNonceRef.current = null;
+      const chatInput = useChatInput.getState();
+      if (chatInput.programmaticLaunch?.dispatchNonce !== dispatch.dispatchNonce) return;
+      chatInput.setProgrammaticLaunch(null);
       if ((currentSessionRef.current?.id ?? null) !== electedSessionId) return;
-      handleSendClickRef.current(content, { toolsOverride, ...(systemContext ? { systemContext } : {}) });
+      // De-dupe across subscribers that each scheduled this launch.
+      if (!isFreshNonce(dispatch.dispatchNonce)) return;
+      handleSendClickRef.current(content, {
+        toolsOverride,
+        ...(systemContext ? { systemContext } : {}),
+        ...(dispatch.forceAgent ? { forceAgent: true } : {}),
+        ...(dispatch.productionCompositionId ? { productionCompositionId: dispatch.productionCompositionId } : {}),
+      });
     }, 150);
     launchTimersRef.current.add(timer);
   }, []);
@@ -138,6 +153,7 @@ export function useProgrammaticSubmit({
       unsub();
       timers.forEach(clearTimeout);
       timers.clear();
+      pendingLaunchNonceRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

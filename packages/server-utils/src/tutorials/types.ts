@@ -1,4 +1,4 @@
-import type { TutorialStep, TutorialTurn } from '@bike4mind/common';
+import type { TutorialStep, TutorialTrack, TutorialTurn } from '@bike4mind/common';
 
 export interface TutorialModuleIntro {
   id: string;
@@ -7,6 +7,25 @@ export interface TutorialModuleIntro {
   openingPrompt: string;
   /** `retired` lists names this sheet shipped under before, whose tagged copies are removed. */
   sheet?: { name: string; csv: string; retired?: readonly string[] };
+  /** A sample image the walk shows the learner finding again, seeded as one of their generations. */
+  media?: TutorialMedia;
+}
+
+/** The sample media types a module may seed, with the extension each is stored under. */
+export const TUTORIAL_MEDIA_EXTENSIONS = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' } as const;
+export type TutorialMediaType = keyof typeof TUTORIAL_MEDIA_EXTENSIONS;
+
+/**
+ * A small, plainly made-up image that lands in every learner's files when the walk starts or resumes. It is tagged
+ * as a generated image so it lists with their generations, but carries no generation record: nothing claims a
+ * provider or model made it. `retired` lists names it shipped under before, whose tagged copies are removed.
+ */
+export interface TutorialMedia {
+  name: string;
+  mimeType: TutorialMediaType;
+  /** The file's bytes, base64, kept in code so they ship in the server bundle. */
+  base64: string;
+  retired?: readonly string[];
 }
 
 export type { TutorialTurn };
@@ -37,6 +56,8 @@ export interface TutorialModule extends TutorialModuleIntro {
   canvasSolve?: { nodeId: string; turn: number };
   /** Made by an admin rather than shipped in code. */
   created?: boolean;
+  /** The picker group, stamped from the owner's registry entry. */
+  track?: TutorialTrack;
 }
 
 /** A module as the repo ships it: the steps before any closing steps, and the recorded turns. */

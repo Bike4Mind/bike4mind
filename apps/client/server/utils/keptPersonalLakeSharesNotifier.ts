@@ -1,9 +1,16 @@
-import { dataLakeService } from '@bike4mind/services';
-import { dataLakeRepository, dataLakeAccessGrantRepository } from '@bike4mind/database';
-import { userRepository } from '@bike4mind/database/auth';
+import {
+  reportKeptPersonalLakeShares,
+  type KeptPersonalLakeShares,
+} from '@bike4mind/services/dataLakeService/reportKeptPersonalLakeShares';
+import { notifyKeptPersonalLakeShares } from '@bike4mind/services/dataLakeService/notifyKeptPersonalLakeShares';
+import { dataLakeRepository } from '@bike4mind/database/models/ai/DataLakeModel';
+import { dataLakeAccessGrantRepository } from '@bike4mind/database/models/ai/DataLakeAccessGrantModel';
+import { userRepository } from '@bike4mind/database/models/auth/UserModel';
 import { orgAclRowConfersMembership } from '@bike4mind/common';
-import type { Logger } from '@bike4mind/observability';
+import { Logger } from '@bike4mind/observability';
 import { queuedMailer } from '@bike4mind/server-utils/utils/mailer/queuedMailer';
+
+const moduleLogger = new Logger({ metadata: { service: 'keptPersonalLakeSharesNotifier' } });
 
 /**
  * Reads the departing member's surviving personal-lake shares and best-effort emails their owners,
@@ -38,15 +45,14 @@ export async function reportAndNotifyKeptPersonalLakeShares(
     ]),
   ];
 
-  let shares: dataLakeService.KeptPersonalLakeShares;
+  let shares: KeptPersonalLakeShares;
   try {
-    shares = await dataLakeService.reportKeptPersonalLakeShares(departedUserId, orgMemberUserIds, {
+    shares = await reportKeptPersonalLakeShares(departedUserId, orgMemberUserIds, {
       db: { dataLakes: dataLakeRepository, dataLakeAccessGrants: dataLakeAccessGrantRepository },
       logger,
     });
   } catch (err) {
-    const error = logger?.error ? logger.error.bind(logger) : console.error;
-    error('[dataLakes] kept-personal-lake-share report failed', {
+    (logger ?? moduleLogger).error('[dataLakes] kept-personal-lake-share report failed', {
       departedUserId,
       organizationName: organization.name,
       error: String(err),
@@ -54,7 +60,7 @@ export async function reportAndNotifyKeptPersonalLakeShares(
     return null;
   }
 
-  await dataLakeService.notifyKeptPersonalLakeShares(
+  await notifyKeptPersonalLakeShares(
     shares,
     { departedUserId, organizationName: organization.name, appUrl: process.env.APP_URL },
     { db: { users: userRepository }, mailer: queuedMailer, logger }

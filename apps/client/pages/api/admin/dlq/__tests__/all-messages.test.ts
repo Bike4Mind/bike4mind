@@ -10,6 +10,7 @@ const h = vi.hoisted(() => ({
   counts: {} as Record<string, number | Error>,
   inFlight: {} as Record<string, number>,
   messages: {} as Record<string, Array<Record<string, unknown>> | Error>,
+  restricted: new Set<string>(),
   browse: vi.fn(),
   findFailures: vi.fn(),
   countAttempts: vi.fn(),
@@ -17,6 +18,7 @@ const h = vi.hoisted(() => ({
   scheduleFacts: vi.fn(),
   logsUrl: vi.fn(),
   functionLogGroup: vi.fn(),
+  findUsersByEmail: vi.fn(),
 }));
 
 vi.mock('@server/middlewares/adminApi', () => ({
@@ -31,17 +33,18 @@ vi.mock('@server/middlewares/adminApi', () => ({
   },
 }));
 vi.mock('@bike4mind/server-utils/utils/dlqRegistry', () => ({
-  getDlqRegistry: () => [
-    {
-      label: 'billing',
-      sourceQueue: 'billingQueue',
-      describe: (body: { invoiceId?: string }) => (body.invoiceId ? { type: 'Invoice', id: body.invoiceId } : null),
-    },
-    { label: 'files', sourceQueue: 'filesQueue' },
-    { label: 'empty', sourceQueue: 'emptyQueue' },
-    { label: 'broken', sourceQueue: null },
-    { label: 'offstage', sourceQueue: 'cronQueue' },
-  ],
+  getDlqRegistry: () =>
+    [
+      {
+        label: 'billing',
+        sourceQueue: 'billingQueue',
+        describe: (body: { invoiceId?: string }) => (body.invoiceId ? { type: 'Invoice', id: body.invoiceId } : null),
+      },
+      { label: 'files', sourceQueue: 'filesQueue' },
+      { label: 'empty', sourceQueue: 'emptyQueue' },
+      { label: 'broken', sourceQueue: null },
+      { label: 'offstage', sourceQueue: 'cronQueue' },
+    ].map(entry => ({ ...entry, restrictedBody: h.restricted.has(entry.label) })),
   getDlqUrl: (label: string) => {
     if (label === 'offstage') throw new Error('Queue not linked on this stage');
     return `dlq:${label}`;
@@ -76,6 +79,9 @@ vi.mock('@bike4mind/server-utils/utils/dlqMessageRow', async importOriginal => (
   ...(await importOriginal<typeof import('@bike4mind/server-utils/utils/dlqMessageRow')>()),
   resolveDlqScheduleFacts: h.scheduleFacts,
 }));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
+  userRepository: { findAllByEmailsOrUsernames: h.findUsersByEmail },
+}));
 vi.mock('@bike4mind/observability', () => ({ Logger: { info: vi.fn(), warn: vi.fn() } }));
 
 import '../all-messages';
@@ -86,9 +92,9 @@ const sqsMessage = (id: string, sent: number, body = '{}') => ({
   Attributes: { SentTimestamp: String(sent), ApproximateReceiveCount: '2' },
 });
 
-async function call() {
+async function call(user: Record<string, unknown> = { id: 'admin-1' }) {
   const { req, res } = createMocks({ method: 'GET' });
-  (req as unknown as Record<string, unknown>).user = { id: 'admin-1' };
+  (req as unknown as Record<string, unknown>).user = user;
   await h.handler!(req, res);
   return res._getJSONData();
 }
@@ -97,6 +103,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   h.counts = { billing: 2, files: 1, empty: 0, broken: 1 };
   h.inFlight = {};
+  h.restricted = new Set();
+  h.findUsersByEmail.mockResolvedValue([]);
   h.messages = {
     billing: [sqsMessage('b-old', 100, '{"invoiceId":"in_1"}'), sqsMessage('b-new', 300)],
     files: [sqsMessage('f-mid', 200)],
@@ -134,6 +142,62 @@ describe('GET /api/admin/dlq/all-messages', () => {
       ['f-mid', 'files'],
       ['b-old', 'billing'],
     ]);
+  });
+
+  it('withholds a restricted queue body from a delegated admin and keeps other queues readable', async () => {
+    h.restricted = new Set(['billing']);
+    h.messages.billing = [sqsMessage('b-new', 300, '{"detail":{"to":"a@example.com","code":"123456"}}')];
+    h.messages.files = [sqsMessage('f-mid', 200, '{"work":"visible"}')];
+    const { messages } = await call({ id: 'admin-1', isAdmin: false, adminPermissions: ['support:read'] });
+    const byId = (id: string) => messages.find((m: { messageId: string }) => m.messageId === id);
+    expect(byId('b-new')).toMatchObject({ body: '', bodyWithheld: true });
+    expect(JSON.stringify(byId('b-new'))).not.toContain('123456');
+    expect(byId('f-mid').body).toBe('{"work":"visible"}');
+    expect(byId('f-mid')).not.toHaveProperty('bodyWithheld');
+  });
+
+  it.each([
+    ['a full admin', { id: 'admin-1', isAdmin: true }],
+    ['a logs:read_restricted delegate', { id: 'admin-1', adminPermissions: ['support:read', 'logs:read_restricted'] }],
+  ])('shows a restricted queue body to %s', async (_label, user) => {
+    h.findUsersByEmail.mockResolvedValue([{ email: 'a@example.com' }]);
+    h.restricted = new Set(['billing']);
+    h.messages.billing = [sqsMessage('b-new', 300, '{"detail":{"to":"a@example.com","code":"123456"}}')];
+    const { messages } = await call(user);
+    const row = messages.find((m: { messageId: string }) => m.messageId === 'b-new');
+    expect(row.body).toContain('123456');
+    expect(row).not.toHaveProperty('bodyWithheld');
+  });
+
+  it('withholds a restricted body addressed to an admin account from a delegate, without failing the queue', async () => {
+    h.restricted = new Set(['billing']);
+    h.findUsersByEmail.mockResolvedValue([
+      { email: 'a@example.com', adminPermissions: ['support:read'] },
+      { email: 'c@example.com' },
+    ]);
+    h.messages.billing = [
+      sqsMessage('b-admin', 300, '{"detail":{"to":"a@example.com","code":"123456"}}'),
+      sqsMessage('b-user', 200, '{"detail":{"to":"c@example.com","code":"654321"}}'),
+    ];
+    const { messages, queues } = await call({ id: 'admin-1', adminPermissions: ['logs:read_restricted'] });
+    const byId = (id: string) => messages.find((m: { messageId: string }) => m.messageId === id);
+    expect(byId('b-admin')).toMatchObject({ body: '', bodyWithheld: true });
+    expect(byId('b-user').body).toContain('654321');
+    expect(queues.find((q: { label: string }) => q.label === 'billing').failed).toBe(false);
+  });
+
+  it.each([
+    ['none of its recipients resolve', []],
+    ['only some recipients resolve', [{ email: 'a@example.com' }]],
+  ])('withholds a restricted body when %s without failing the queue', async (_label, users) => {
+    h.restricted = new Set(['billing']);
+    h.findUsersByEmail.mockResolvedValue(users);
+    h.messages.billing = [sqsMessage('b-new', 300, '{"detail":{"to":"a@example.com, b@example.com","code":"123456"}}')];
+    const { messages, queues } = await call({ id: 'admin-1', adminPermissions: ['logs:read_restricted'] });
+    const row = messages.find((message: { messageId: string }) => message.messageId === 'b-new');
+    expect(row).toMatchObject({ body: '', bodyWithheld: true });
+    expect(JSON.stringify(row)).not.toContain('123456');
+    expect(queues.find((queue: { label: string }) => queue.label === 'billing').failed).toBe(false);
   });
 
   it('describes each message with its queue describe, or null', async () => {

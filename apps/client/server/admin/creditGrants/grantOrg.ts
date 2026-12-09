@@ -14,7 +14,11 @@ import { SubscriptionOwnerType, SubscriptionSource } from '@bike4mind/server-uti
 import { subscriptionRepository } from '@bike4mind/server-utils/models/Subscription';
 import { priceAffectsEntitlements } from '@bike4mind/server-utils/entitlements/paidStanding';
 import { sendToClient } from '@bike4mind/server-utils/websocket/utils';
-import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
+import {
+  auditBalanceCapRefusal,
+  isSelfOrImpersonator,
+  recordAdminActionFromRequest,
+} from '@bike4mind/server-utils/utils/adminAudit';
 import { z } from 'zod';
 import { Resource } from 'sst';
 import { randomUUID } from 'crypto';
@@ -22,6 +26,7 @@ import { randomUUID } from 'crypto';
 import type { Request } from 'express';
 import { approvalDetails, notifyAfterCommit } from './approval';
 import { assertDelegateCanCreditUser } from './delegateTargets';
+import { isApprovedSelfGrant } from './selfGrant';
 
 // Admin grants carry a `periodEndsAt` 12 months out for accounting / UI
 // labelling. It is informational - there is NO cron that flips status to
@@ -61,7 +66,8 @@ export async function validateGrantOrg({ ownerEmail, seats }: Pick<GrantOrgParam
 export async function grantOrg(req: Request, params: GrantOrgParams, approval?: AdminApproval) {
   const { name, seats, initialCredits, reason } = params;
   const owner = await validateGrantOrg(params);
-  await assertDelegateCanCreditUser(req.user!, owner.id, 'grant an organization to');
+  if (!isApprovedSelfGrant(approval, [owner.id]))
+    await assertDelegateCanCreditUser(req.user!, owner.id, 'grant an organization to');
 
   const now = dayjs();
   const periodStartsAt = now.toDate();
@@ -128,6 +134,8 @@ export async function grantOrg(req: Request, params: GrantOrgParams, approval?: 
               db: { creditTransactions: creditTransactionRepository, creditLots: creditLotRepository },
               creditHolderMethods: organizationRepository,
               lotFundingSource: 'granted',
+              balanceCap: 'enforce',
+              onBalanceCapExceeded: 'refuse',
             }
           )
         : undefined;
@@ -140,6 +148,8 @@ export async function grantOrg(req: Request, params: GrantOrgParams, approval?: 
       details: {
         ...approvalDetails(approval),
         ownerId: owner.id,
+        selfGrant:
+          isSelfOrImpersonator(req.user!, owner.id) || (approval?.requestedBy.selfIds.includes(owner.id) ?? false),
         seats,
         initialCredits,
         credits: initialCredits,
@@ -149,6 +159,10 @@ export async function grantOrg(req: Request, params: GrantOrgParams, approval?: 
     });
 
     return org;
+  }).catch(async (error: unknown) => {
+    // The refusal rolled back the org, so the entry targets the owner.
+    await auditBalanceCapRefusal(req, error, 'org.credits.granted', { targetUserId: owner.id });
+    throw error;
   });
 
   if (!organization) {

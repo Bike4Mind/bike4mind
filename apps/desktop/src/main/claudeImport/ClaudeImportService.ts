@@ -1,7 +1,8 @@
 import { watch, type FSWatcher } from 'node:fs';
 import { readdir, stat } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
-import type { ChatAttachmentInput, ChatMessage, ChatSessionSummary } from '@shared/chat';
+import { summarizeSession } from '@shared/agentOutcome';
+import type { ChatAttachmentInput, ChatMessage, ChatSession, ChatSessionSummary } from '@shared/chat';
 import type {
   ClaudeCodeImportSettings,
   ClaudeImportKind,
@@ -10,11 +11,12 @@ import type {
   ClaudeRemoveResult,
   WebSyncSettings,
 } from '@shared/claudeImport';
-import { isImportKind, isSyncHintId } from '@shared/claudeImport';
+import { isImportKind, isSyncHintId, webQuestMessageId } from '@shared/claudeImport';
+import { isLinkedWebSession, type NewWebChatRequest } from '@shared/webLinkedChat';
 import { IPC_CHANNELS } from '@shared/ipc';
 import type { AttachmentStore } from '../chat/AttachmentStore';
 import { MAX_ATTACHMENTS_PER_TURN } from '../chat/attachments';
-import { ImportScopeChangedError, isForkedImport, type SessionStore } from '../chat/SessionStore';
+import { deriveTitle, ImportScopeChangedError, isForkedImport, type SessionStore } from '../chat/SessionStore';
 import { importChatExport, looksLikeClaudeExport } from './ClaudeChatImport';
 import {
   countsFor,
@@ -38,14 +40,25 @@ import {
 } from './ImportStateStore';
 import {
   countWebNotebooks,
+  createWebNotebook,
+  describeWebError,
+  discardEmptyWebNotebook,
+  fetchWebNotebook,
   importNotebook,
+  listWebNotebookChanges,
   listWebNotebooks,
   needsWebImport,
   webCounts,
   webSessionId,
   webNotebookWasDeleted,
   type WebApi,
+  type WebNotebookApi,
+  type WebNotebookChanges,
+  type WebNotebookList,
 } from './WebSessionSync';
+import { webReplyMessage, type WebNotebook } from './webSessionMapper';
+import { WebLiveSocket, type LiveSocket } from './WebLiveSocket';
+import { WebLiveUpdates } from './WebLiveUpdates';
 
 /** Low on purpose: an import is background work and must never compete with a reply. */
 const IMPORT_CONCURRENCY = 2;
@@ -59,6 +72,17 @@ const SAVE_EVERY = 25;
 const WATCH_SINCE_SLACK_MS = 2000;
 /** Focusing the window syncs web notebooks at most this often (ms). */
 const WEB_FOCUS_INTERVAL_MS = 60_000;
+/** While a window stays focused, look for new web notebooks this often (ms). There is no push from the web. */
+const WEB_POLL_INTERVAL_MS = 3 * 60_000;
+/** Each failed poll doubles the wait, up to this many doublings (3 min -> 48 min). */
+const WEB_POLL_MAX_BACKOFF_STEPS = 4;
+/**
+ * Between full lists a web sync reads only the change feed; this often (ms) it lists everything
+ * instead, which catches what the feed cannot show, such as a notebook hard-deleted by retention.
+ */
+const WEB_RECONCILE_INTERVAL_MS = 24 * 60 * 60_000;
+/** Failed notebooks a change-feed run re-reads by id; the rest wait for a later run. */
+const WEB_FAILED_RETRIES_PER_RUN = 10;
 
 export interface ClaudeImportLogger {
   warn(message: string): void;
@@ -67,11 +91,13 @@ export interface ClaudeImportLogger {
 export interface ClaudeImportServiceDeps {
   home: string;
   userData: string;
-  store: Pick<SessionStore, 'getImported' | 'putImported'>;
+  store: Pick<SessionStore, 'getImported' | 'putImported' | 'putLinkedMessage'>;
   attachments?: Pick<AttachmentStore, 'add'>;
   /** The signed-in account's session scope, or null while signed out. */
   scopeKey: () => string | null;
   pickModel: () => Promise<string | undefined>;
+  /** See WebSyncDeps.webChatModels. */
+  webChatModels?: () => Promise<readonly string[] | null>;
   listSessions: () => Promise<ChatSessionSummary[]>;
   deleteImported: (id: string, scopeKey: string) => Promise<'removed' | 'forked' | 'missing'>;
   /** A native dialog; the only way a path reaches the importer from the renderer side. */
@@ -80,6 +106,25 @@ export interface ClaudeImportServiceDeps {
   logger: ClaudeImportLogger;
   /** The signed-in account's API client, or null while signed out. */
   webApi?: () => WebApi | null;
+  /** The same client, for starting a web notebook from Desktop and discarding one never used. */
+  notebookApi?: () => WebNotebookApi | null;
+  /** True while Desktop runs a turn in that session (ChatService). */
+  isReplying?: (sessionId: string) => boolean;
+  /** Live updates for synced web chats; absent, they follow the web on the sync poll alone. */
+  live?: WebLiveDeps;
+}
+
+export interface WebLiveDeps {
+  /** The signed-in account's API client (it mints connect tickets), or null while signed out. */
+  api: () => LiveApi | null;
+  createSocket: (url: string) => LiveSocket;
+  /** When the access token a ticket would be minted from expires (epoch ms), or null. */
+  authExpiresAt: () => Promise<number | null>;
+}
+
+export interface LiveApi {
+  get<T>(url: string): Promise<T>;
+  post<T>(url: string, data?: unknown): Promise<T>;
 }
 
 export class ClaudeImportService {
@@ -91,8 +136,11 @@ export class ClaudeImportService {
   private lastError: string | undefined;
   private webRun: Promise<void> | null = null;
   private webRerun = false;
+  /** Set by Sync now; the next web run lists everything rather than reading the change feed. */
+  private webReconcileRequested = false;
   private webError: string | undefined;
-  private webStartedAt = 0;
+  /** When a web run last started or ended: the focus and poll throttles count from the later. */
+  private webRanAt = 0;
   private codeWatcher: FSWatcher | null = null;
   private codePoll: NodeJS.Timeout | null = null;
   private chatWatcher: FSWatcher | null = null;
@@ -102,6 +150,11 @@ export class ClaudeImportService {
   private chatTimer: NodeJS.Timeout | null = null;
   private sessionsTimer: NodeJS.Timeout | null = null;
   private startTimer: NodeJS.Timeout | null = null;
+  private webPollTimer: NodeJS.Timeout | null = null;
+  private webPollFailures = 0;
+  private windowFocused = false;
+  /** Notebooks this run has to read and how many it has read; null between runs. */
+  private webProgress: { done: number; total: number } | null = null;
   /** Scopes whose existing copies were brought in line this launch; see tidyImports. */
   private readonly tidied = new Set<string>();
   private disposed = false;
@@ -114,9 +167,177 @@ export class ClaudeImportService {
   private readonly webCountTriedAt = new Map<string, number>();
   /** Settings writes are read-modify-write; two quick clicks must not lose one of them. */
   private settingsChain: Promise<unknown> = Promise.resolve();
+  private readonly notebookImports = new Map<string, Promise<unknown>>();
+  private readonly live: WebLiveUpdates | null;
 
   constructor(private readonly deps: ClaudeImportServiceDeps) {
     this.states = new ImportStateStore(join(deps.userData, 'claude-import.json'), join(deps.userData, 'claude-import'));
+    this.live = deps.live ? this.createLiveUpdates(deps.live) : null;
+  }
+
+  private createLiveUpdates(live: WebLiveDeps): WebLiveUpdates {
+    let updates: WebLiveUpdates | null = null;
+    const socket = new WebLiveSocket({
+      connectUrl: () => this.liveConnectUrl(live),
+      createSocket: live.createSocket,
+      authExpiresAt: live.authExpiresAt,
+      onMessage: data => updates?.onSocketMessage(data),
+      onOpen: () => updates?.onSocketOpen(),
+      logger: this.deps.logger,
+    });
+    updates = new WebLiveUpdates({
+      socket,
+      notebookOf: sessionId => this.liveNotebookOf(sessionId),
+      isReplying: sessionId => this.deps.isReplying?.(sessionId) ?? false,
+      refreshNotebook: (notebookId, sessionId) => this.refreshWebNotebook(notebookId, sessionId),
+      writeLiveReply: (sessionId, questId, text) => this.writeLiveReply(sessionId, questId, text),
+      logger: this.deps.logger,
+    });
+    return updates;
+  }
+
+  /** A single-use connect URL: the realtime endpoint the server names, with a fresh ticket. */
+  private async liveConnectUrl(live: WebLiveDeps): Promise<string> {
+    const api = live.api();
+    if (!api) throw new Error('signed out');
+    const [config, minted] = await Promise.all([
+      api.get<{ websocketUrl?: unknown }>('/api/settings/serverConfig'),
+      api.post<{ ticket?: unknown }>('/api/websocket/ticket'),
+    ]);
+    if (typeof config?.websocketUrl !== 'string' || !config.websocketUrl) throw new Error('no websocket URL');
+    if (typeof minted?.ticket !== 'string' || !minted.ticket) throw new Error('no connect ticket');
+    const url = new URL(config.websocketUrl);
+    url.searchParams.set('ticket', minted.ticket);
+    return url.toString();
+  }
+
+  private serializeNotebookImport<T>(notebookId: string, task: () => Promise<T>): Promise<T> {
+    const run = (this.notebookImports.get(notebookId) ?? Promise.resolve()).then(task, task);
+    const tail = run.catch(() => undefined);
+    this.notebookImports.set(notebookId, tail);
+    void tail.then(() => {
+      if (this.notebookImports.get(notebookId) === tail) this.notebookImports.delete(notebookId);
+    });
+    return run;
+  }
+
+  /**
+   * A new chat synced with a new web notebook, so it is one conversation on every device from its
+   * first message (ChatService.sendLinkedTurn sends it). Null, for a local chat instead, while web
+   * sync is off or signed out, for a model the server does not run in a synced chat, or when the
+   * notebook cannot be started. The caller has already ruled out a send that must run locally.
+   */
+  async createWebChat(request: Pick<NewWebChatRequest, 'model' | 'prompt'>): Promise<ChatSessionSummary | null> {
+    const scopeKey = this.deps.scopeKey();
+    const api = this.deps.notebookApi?.() ?? null;
+    if (!scopeKey || !api || this.disposed || this.removing) return null;
+    if (!(await this.states.readSettings()).web.enabled) return null;
+    const offered = await this.deps.webChatModels?.();
+    if (!offered?.includes(request.model)) return null;
+
+    const title = deriveTitle(request.prompt);
+    let notebookId: string | null = null;
+    try {
+      notebookId = await createWebNotebook(api, { name: title, model: request.model });
+      const now = new Date().toISOString();
+      const session: ChatSession = {
+        id: webSessionId(notebookId, importScopeTag(scopeKey)),
+        title,
+        model: request.model,
+        createdAt: now,
+        updatedAt: now,
+        mode: 'chat',
+        approvalMode: 'ask',
+        reasoningEffort: 'default',
+        importOrigin: { kind: 'b4m-web', sourceId: notebookId, importedAt: now, sourceUpdatedAt: now },
+        messages: [],
+      };
+      if ((await this.deps.store.putImported(session, scopeKey)) !== 'written') throw new Error('not written');
+      // The cursor the sync keeps for every notebook it mirrors: without it a local delete would be
+      // undone by the next sync, and a delete on the web would never reach this copy.
+      const scope = await this.states.scope(scopeKey);
+      scope.webNotebooks[notebookId] = { sessionId: session.id, version: '', status: 'imported' };
+      await this.states.saveScope(scopeKey);
+      return summarizeSession(session);
+    } catch (error) {
+      if (!(error instanceof ImportScopeChangedError))
+        this.deps.logger.warn(`WEB IMPORT: could not start a web chat: ${describeWebError(error)}`);
+      // The client it was created with: after an account switch, the current one is the wrong account.
+      if (notebookId)
+        void discardEmptyWebNotebook(api, notebookId).catch(cause =>
+          this.deps.logger.warn(`WEB IMPORT: could not remove an unused web notebook: ${describeWebError(cause)}`)
+        );
+      return null;
+    }
+  }
+
+  /** See ChatServiceDeps.discardUnsentWebNotebook. */
+  async discardUnsentWebNotebook(notebookId: string): Promise<void> {
+    const api = this.deps.notebookApi?.() ?? null;
+    if (api) await discardEmptyWebNotebook(api, notebookId);
+  }
+
+  /** The renderer says which chat is on screen (null for none); a synced web chat is then followed live. */
+  watchWebChat(sessionId: string | null): Promise<void> {
+    return this.live?.watch(sessionId) ?? Promise.resolve();
+  }
+
+  private async liveNotebookOf(sessionId: string): Promise<string | null> {
+    const scopeKey = this.deps.scopeKey();
+    if (!scopeKey || !(await this.states.readSettings()).web.enabled) return null;
+    const session = await this.deps.store.getImported(sessionId, scopeKey);
+    if (!session || !isLinkedWebSession(session)) return null;
+    return session.importOrigin?.sourceId ?? null;
+  }
+
+  /** Re-read one synced notebook now, outside the sync run; what a live frame asks for. */
+  private async refreshWebNotebook(notebookId: string, sessionId: string): Promise<void> {
+    const scopeKey = this.deps.scopeKey();
+    const api = this.deps.webApi?.() ?? null;
+    if (!scopeKey || !api || this.disposed || this.removing) return;
+    if (!(await this.states.readSettings()).web.enabled) return;
+    const notebook = await fetchWebNotebook(api, notebookId);
+    // A deleted notebook is the sync's to drop: it also forgets the cursor.
+    if (notebook === 'deleted' || this.deps.scopeKey() !== scopeKey) return;
+    const scope = await this.states.scope(scopeKey);
+    try {
+      scope.webNotebooks[notebookId] = await this.serializeNotebookImport(notebookId, () =>
+        importNotebook(notebook, sessionId, scope.webNotebooks[notebookId], {
+          api,
+          store: this.deps.store,
+          deleteImported: this.deps.deleteImported,
+          scopeKey,
+          pickModel: this.deps.pickModel,
+          webChatModels: this.deps.webChatModels,
+          isReplying: this.deps.isReplying,
+        })
+      );
+    } catch (error) {
+      if (error instanceof ImportScopeChangedError) return;
+      throw error;
+    }
+    await this.states.saveScope(scopeKey);
+    this.sessionsChanged();
+  }
+
+  /** The reply so far from a live frame, with no request; only once the quest's prompt is in the copy. */
+  private async writeLiveReply(sessionId: string, questId: string, text: string): Promise<void> {
+    const scopeKey = this.deps.scopeKey();
+    if (!scopeKey || this.disposed) return;
+    const session = await this.deps.store.getImported(sessionId, scopeKey);
+    if (!session || !isLinkedWebSession(session) || this.deps.isReplying?.(sessionId)) return;
+    if (!session.messages.some(message => message.id === webQuestMessageId(questId, 'p'))) return;
+    const message = webReplyMessage(questId, text, new Date().toISOString());
+    const current = session.messages.find(existing => existing.id === message.id);
+    if (current?.content === message.content) return;
+    await this.deps.store.putLinkedMessage(
+      sessionId,
+      current ? { ...message, createdAt: current.createdAt } : message,
+      {
+        running: true,
+      }
+    );
+    this.deps.send(IPC_CHANNELS.claudeImportedSessionUpdated, sessionId);
   }
 
   defaultSourceFolder(): string {
@@ -141,6 +362,7 @@ export class ClaudeImportService {
 
   /** The account changed: its imports live in its own scope, so sync that scope. */
   onScopeChanged(): void {
+    this.live?.reset();
     this.transcripts = [];
     this.webError = undefined;
     // Restoring the saved sign-in lands here moments after launch; the delayed first sync covers it.
@@ -154,9 +376,41 @@ export class ClaudeImportService {
 
   /** A window gained focus: catch up with the web, throttled, and never alongside a running sync. */
   onWindowFocus(): void {
+    this.windowFocused = true;
+    this.live?.wake();
+    this.scheduleWebPoll();
     this.runBackground(() => this.detectHints());
-    if (this.startTimer || this.webRun || Date.now() - this.webStartedAt < WEB_FOCUS_INTERVAL_MS) return;
+    if (this.startTimer || this.webRun || Date.now() - this.webRanAt < WEB_FOCUS_INTERVAL_MS) return;
     this.runBackground(() => this.autoSyncWeb());
+  }
+
+  /** No window of the app is focused any more (hidden, minimized or in the background): stop polling. */
+  onAppBlur(): void {
+    this.windowFocused = false;
+    if (this.webPollTimer) clearTimeout(this.webPollTimer);
+    this.webPollTimer = null;
+  }
+
+  /** One pending poll at most, and only while focused; a failed poll backs off, a good one resets. */
+  private scheduleWebPoll(): void {
+    if (this.webPollTimer || !this.windowFocused || this.disposed) return;
+    const delay = WEB_POLL_INTERVAL_MS * 2 ** this.webPollFailures;
+    this.webPollTimer = setTimeout(() => {
+      this.webPollTimer = null;
+      this.runBackground(() => this.pollWeb());
+    }, delay);
+    this.webPollTimer.unref?.();
+  }
+
+  private async pollWeb(): Promise<void> {
+    try {
+      // A run in flight, or one a focus just started, already covers this tick.
+      if (!this.windowFocused || this.webRun || Date.now() - this.webRanAt < WEB_FOCUS_INTERVAL_MS) return;
+      await this.autoSyncWeb();
+      this.webPollFailures = this.webError ? Math.min(this.webPollFailures + 1, WEB_POLL_MAX_BACKOFF_STEPS) : 0;
+    } finally {
+      this.scheduleWebPoll();
+    }
   }
 
   private serializeSettings<T>(work: () => Promise<T>): Promise<T> {
@@ -167,7 +421,8 @@ export class ClaudeImportService {
 
   dispose(): void {
     this.disposed = true;
-    for (const timer of [this.codeTimer, this.chatTimer, this.sessionsTimer, this.startTimer]) {
+    this.live?.dispose();
+    for (const timer of [this.codeTimer, this.chatTimer, this.sessionsTimer, this.startTimer, this.webPollTimer]) {
       if (timer) clearTimeout(timer);
     }
     if (this.codePoll) clearInterval(this.codePoll);
@@ -209,6 +464,7 @@ export class ClaudeImportService {
       web: {
         settings: settings.web,
         running: !!this.webRun,
+        ...(this.webProgress ? { progress: { ...this.webProgress } } : {}),
         lastSyncAt: scope?.webLastSyncAt ?? null,
         lastSyncMs: scope?.webLastSyncMs ?? null,
         counts: webCount,
@@ -276,7 +532,11 @@ export class ClaudeImportService {
       const input = (patch && typeof patch === 'object' ? patch : {}) as Partial<WebSyncSettings>;
       const enabled = typeof input.enabled === 'boolean' ? input.enabled : current.web.enabled;
       await this.states.writeSettings({ ...current, web: { enabled } });
-      if (enabled && !current.web.enabled) void this.syncWeb();
+      if (!enabled) this.live?.suspend();
+      if (enabled && !current.web.enabled) {
+        void this.syncWeb();
+        void this.live?.resume();
+      }
       return this.state();
     });
   }
@@ -373,9 +633,13 @@ export class ClaudeImportService {
     await this.syncWeb();
   }
 
-  /** Coalesces like syncCode. Reads only the signed-in account's notebooks, into its own scope. */
-  syncWeb(): Promise<void> {
+  /**
+   * Coalesces like syncCode. Reads only the signed-in account's notebooks, into its own scope.
+   * `reconcile` forces a full list instead of the change feed.
+   */
+  syncWeb(options: { reconcile?: boolean } = {}): Promise<void> {
     if (this.removing) return Promise.resolve();
+    if (options.reconcile) this.webReconcileRequested = true;
     if (this.webRun) {
       this.webRerun = true;
       return this.webRun;
@@ -383,7 +647,7 @@ export class ClaudeImportService {
     this.webRun = (async () => {
       do {
         this.webRerun = false;
-        this.webStartedAt = Date.now();
+        this.webRanAt = Date.now();
         try {
           await this.runWebSync();
         } catch (error) {
@@ -393,6 +657,8 @@ export class ClaudeImportService {
       } while (this.webRerun && !this.disposed);
     })().finally(() => {
       this.webRun = null;
+      this.webRanAt = Date.now();
+      this.webProgress = null;
       this.pushState();
     });
     this.pushState();
@@ -406,36 +672,60 @@ export class ClaudeImportService {
     if (!(await this.states.readSettings()).web.enabled) return;
     const started = Date.now();
     const scope = await this.states.scope(scopeKey);
-    let listed: Awaited<ReturnType<typeof listWebNotebooks>>;
-    try {
-      listed = await listWebNotebooks(api);
-      this.webError = undefined;
-    } catch (error) {
-      this.webError = 'Could not read your notebooks from Bike4Mind web.';
-      this.deps.logger.warn(`WEB IMPORT: could not list notebooks: ${String(error)}`);
-      return;
-    }
+    const reconcile =
+      this.webReconcileRequested ||
+      scope.webChangeMark === null ||
+      scope.webFullListAt === null ||
+      started - scope.webFullListAt >= WEB_RECONCILE_INTERVAL_MS;
+    this.webReconcileRequested = false;
+
+    const listed = await this.listWeb(api, scope.webChangeMark, reconcile);
+    if (!listed) return;
     if (this.disposed || this.removing || this.deps.scopeKey() !== scopeKey) return;
     if (!(await this.states.readSettings()).web.enabled) return;
-    if (listed.complete) await this.pruneWebNotebooks(scope, scopeKey, new Set(listed.notebooks.map(n => n.id)), api);
+    let notebooks = listed.notebooks;
+    if (listed.kind === 'full') {
+      if (listed.complete) {
+        await this.dropWebNotebooks(scope, scopeKey, this.unlistedWebNotebooks(scope, listed.notebooks), id =>
+          webNotebookWasDeleted(api, id)
+        );
+      }
+    } else {
+      await this.dropWebNotebooks(scope, scopeKey, listed.deletedIds, async () => true);
+      notebooks = [...notebooks, ...(await this.retryFailedWebNotebooks(scope, scopeKey, api, notebooks))];
+    }
 
     const tag = importScopeTag(scopeKey);
-    const queue = listed.notebooks.filter(notebook => needsWebImport(notebook, scope.webNotebooks[notebook.id]));
+    const queue = notebooks.filter(notebook => needsWebImport(notebook, scope.webNotebooks[notebook.id]));
     const pickModel = once(this.deps.pickModel);
+    const webChatModels = once(this.deps.webChatModels ?? (async () => null));
     let done = 0;
+    let finished = true;
+    this.webProgress = { done: 0, total: queue.length };
+    this.pushState();
     await runQueue(queue, IMPORT_CONCURRENCY, async notebook => {
-      if (this.disposed || this.removing || this.deps.scopeKey() !== scopeKey) return;
-      if (!(await this.states.readSettings()).web.enabled) return;
+      if (this.disposed || this.removing || this.deps.scopeKey() !== scopeKey) {
+        finished = false;
+        return;
+      }
+      if (!(await this.states.readSettings()).web.enabled) {
+        finished = false;
+        return;
+      }
       const previous = scope.webNotebooks[notebook.id];
       const sessionId = webSessionId(notebook.id, tag);
       try {
-        const cursor = await importNotebook(notebook, sessionId, previous, {
-          api,
-          store: this.deps.store,
-          deleteImported: this.deps.deleteImported,
-          scopeKey,
-          pickModel,
-        });
+        const cursor = await this.serializeNotebookImport(notebook.id, () =>
+          importNotebook(notebook, sessionId, scope.webNotebooks[notebook.id], {
+            api,
+            store: this.deps.store,
+            deleteImported: this.deps.deleteImported,
+            scopeKey,
+            pickModel,
+            webChatModels,
+            isReplying: this.deps.isReplying,
+          })
+        );
         scope.webNotebooks[notebook.id] = cursor;
         if (
           cursor.status === 'imported' ||
@@ -444,7 +734,10 @@ export class ClaudeImportService {
           this.sessionsChanged();
         }
       } catch (error) {
-        if (error instanceof ImportScopeChangedError) return;
+        if (error instanceof ImportScopeChangedError) {
+          finished = false;
+          return;
+        }
         scope.webNotebooks[notebook.id] = {
           sessionId,
           version: previous?.version ?? '',
@@ -454,29 +747,115 @@ export class ClaudeImportService {
         };
         this.deps.logger.warn(`WEB IMPORT: could not import a notebook: ${String(error)}`);
       }
-      if (++done % SAVE_EVERY === 0) {
+      done++;
+      if (this.webProgress) this.webProgress.done = done;
+      if (done % SAVE_EVERY === 0) {
         await this.states.saveScope(scopeKey);
         this.pushState();
       }
     });
 
+    // The mark moves only once every listed notebook has been dealt with: a run cut short reads the
+    // same changes again. A notebook that failed keeps its 'failed' cursor and is retried by id.
+    if (finished) {
+      if (listed.kind === 'full' && listed.complete) {
+        scope.webChangeMark = listed.latestChange;
+        scope.webFullListAt = started;
+      } else if (listed.kind === 'changes' && listed.latestChange) {
+        scope.webChangeMark = laterOf(scope.webChangeMark, listed.latestChange);
+      }
+    }
     scope.webLastSyncAt = new Date().toISOString();
     scope.webLastSyncMs = Date.now() - started;
     await this.states.saveScope(scopeKey);
   }
 
-  /** A notebook deleted on the web takes its untouched copy with it; a continued one stays. */
-  private async pruneWebNotebooks(
+  /**
+   * The change feed since `mark`, or the full list when reconciling, when there is no mark yet, or
+   * when the server has no change feed. Null when the listing failed outright; `webError` says why.
+   */
+  private async listWeb(
+    api: WebApi,
+    mark: string | null,
+    reconcile: boolean
+  ): Promise<({ kind: 'changes' } & WebNotebookChanges) | ({ kind: 'full' } & WebNotebookList) | null> {
+    try {
+      const changes = reconcile || !mark ? null : await listWebNotebookChanges(api, mark);
+      if (changes) {
+        this.webError = changes.stopReason
+          ? `Synced ${changes.notebooks.length} changed Bike4Mind web notebooks; the list ${changes.stopReason}.`
+          : undefined;
+        if (changes.stopReason) this.deps.logger.warn(`WEB IMPORT: partial change list: ${changes.stopReason}`);
+        return { kind: 'changes', ...changes };
+      }
+      const listed = await listWebNotebooks(api);
+      // A partial list still imports, newest first; the error says why some notebooks are missing.
+      this.webError = listed.stopReason
+        ? `Synced ${listed.notebooks.length} of your Bike4Mind web notebooks; the list ${listed.stopReason}.`
+        : undefined;
+      if (listed.stopReason) this.deps.logger.warn(`WEB IMPORT: partial notebook list: ${listed.stopReason}`);
+      return { kind: 'full', ...listed };
+    } catch (error) {
+      this.webError = `Could not read your notebooks from Bike4Mind web (${describeWebError(error)}).`;
+      this.deps.logger.warn(`WEB IMPORT: could not list notebooks: ${String(error)}`);
+      return null;
+    }
+  }
+
+  /** Imported notebooks a complete full list did not return: deletion candidates. */
+  private unlistedWebNotebooks(scope: ScopeImportState, listed: readonly WebNotebook[]): string[] {
+    const ids = new Set(listed.map(notebook => notebook.id));
+    return Object.keys(scope.webNotebooks).filter(id => !ids.has(id));
+  }
+
+  /**
+   * The change feed only shows a notebook again when it changes, so a read that failed is retried by
+   * id here, a few per run; a full list retries the rest. One found deleted is dropped.
+   */
+  private async retryFailedWebNotebooks(
     scope: ScopeImportState,
     scopeKey: string,
-    listed: Set<string>,
-    api: WebApi
+    api: WebApi,
+    listed: readonly WebNotebook[]
+  ): Promise<WebNotebook[]> {
+    const listedIds = new Set(listed.map(notebook => notebook.id));
+    const failed = Object.entries(scope.webNotebooks)
+      .filter(([id, cursor]) => cursor.status === 'failed' && !listedIds.has(id))
+      .slice(0, WEB_FAILED_RETRIES_PER_RUN)
+      .map(([id]) => id);
+    const retries: WebNotebook[] = [];
+    const deleted: string[] = [];
+    for (const id of failed) {
+      if (this.disposed || this.removing || this.deps.scopeKey() !== scopeKey) break;
+      try {
+        const notebook = await fetchWebNotebook(api, id);
+        if (notebook === 'deleted') deleted.push(id);
+        else retries.push(notebook);
+      } catch (error) {
+        this.deps.logger.warn(`WEB IMPORT: could not re-read a failed notebook: ${describeWebError(error)}`);
+      }
+    }
+    await this.dropWebNotebooks(scope, scopeKey, deleted, async () => true);
+    return retries;
+  }
+
+  /**
+   * A notebook deleted on the web takes its untouched copy with it; a continued one stays.
+   * `confirmDeleted` vouches for each candidate: the 404 check for one a full list missed, or
+   * nothing for a tombstone the change feed returned.
+   */
+  private async dropWebNotebooks(
+    scope: ScopeImportState,
+    scopeKey: string,
+    candidates: readonly string[],
+    confirmDeleted: (id: string) => Promise<boolean>
   ): Promise<void> {
-    for (const [id, cursor] of Object.entries(scope.webNotebooks)) {
-      if (listed.has(id) || cursor.status === 'forked') continue;
+    for (const id of candidates) {
+      const cursor = scope.webNotebooks[id];
+      if (!cursor || cursor.status === 'forked') continue;
       if (this.disposed || this.removing || this.deps.scopeKey() !== scopeKey) return;
       if (!(await this.states.readSettings()).web.enabled) return;
-      if (!(await webNotebookWasDeleted(api, id))) continue;
+      if (!(await confirmDeleted(id))) continue;
       if (this.disposed || this.removing || this.deps.scopeKey() !== scopeKey) return;
       if (!(await this.states.readSettings()).web.enabled) return;
       const outcome = await this.deps.deleteImported(cursor.sessionId, scopeKey);
@@ -924,6 +1303,11 @@ function pendingCursor(cursor: FileCursor): FileCursor {
     status: 'pending',
     ...(cursor.cwd ? { cwd: cursor.cwd } : {}),
   };
+}
+
+/** The later of two ISO timestamps; a mark never moves backwards. */
+function laterOf(current: string | null, next: string): string {
+  return current && Date.parse(current) > Date.parse(next) ? current : next;
 }
 
 /** One lookup per run: a sync while offline would otherwise wait out a timeout per transcript. */

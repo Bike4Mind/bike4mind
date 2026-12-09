@@ -31,30 +31,42 @@ vi.mock('@server/middlewares/defineNextRoute', () => ({
   },
 }));
 vi.mock('@server/middlewares/baseApi', () => ({ methodNotAllowedHandler: () => () => undefined }));
-vi.mock('@bike4mind/database', () => ({
-  dataLakeRepository: {},
-  dataLakeAccessGrantRepository: {},
+vi.mock('@bike4mind/database/models/ai/DataLakeModel', () => ({ dataLakeRepository: {} }));
+vi.mock('@bike4mind/database/models/ai/DataLakeAccessGrantModel', () => ({ dataLakeAccessGrantRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
   organizationRepository: { findIdsWithAdminRights: vi.fn().mockResolvedValue([]) },
-  projectRepository: {},
-  agentRepository: {},
-  sessionRepository: {},
-  fabFileRepository: {},
+}));
+vi.mock('@bike4mind/database/models/content/ProjectModel', () => ({ projectRepository: {} }));
+vi.mock('@bike4mind/database/models/ai/AgentModel', () => ({ agentRepository: {} }));
+vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({ sessionRepository: {} }));
+vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({ fabFileRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/ops/FallbackLakeSettingModel', () => ({
   fallbackLakeSettingsRepository: {},
-  adminSettingsRepository: {},
+}));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
   userRepository: {},
-  activityRepository: { createActivity: vi.fn() },
   User: { findByIdAndUpdate: h.findByIdAndUpdate },
+}));
+vi.mock('@bike4mind/database/models/content/ActivityModel', () => ({
+  activityRepository: { createActivity: vi.fn() },
 }));
 vi.mock('@bike4mind/server-utils/entitlements/index', () => ({
   getRequestEntitlements: vi.fn().mockResolvedValue(['base']),
 }));
 vi.mock('@bike4mind/server-utils/utils/analyticsLog', () => ({ logEvent: vi.fn() }));
 vi.mock('@bike4mind/server-utils/dataLakes/toAccessContext', () => ({ toAccessContext: vi.fn() }));
-vi.mock('@bike4mind/services', () => ({
-  sessionService: { createSession: h.createSession, resolveLakeSessionDefaults: vi.fn().mockReturnValue({}) },
-  dataLakeService: { assertLakeAccess: h.assertLakeAccess, resolveCanManageLake: vi.fn() },
-  projectService: { get: h.projectGet },
+vi.mock('@bike4mind/services/sessionService/create', () => ({ createSession: h.createSession }));
+vi.mock('@bike4mind/services/sessionService/resolveLakeSessionDefaults', () => ({
+  resolveLakeSessionDefaults: vi.fn().mockReturnValue({}),
 }));
+vi.mock('@bike4mind/services/dataLakeService/assertLakeAccess', () => ({ assertLakeAccess: h.assertLakeAccess }));
+vi.mock('@bike4mind/services/dataLakeService/authorizeLakeManage', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  resolveCanManageLake: vi.fn(),
+}));
+vi.mock('@bike4mind/services/projectService', () => ({ get: h.projectGet }));
 
 import handler from '../index';
 
@@ -85,6 +97,27 @@ describe('POST /api/v1/sessions - ai:generate-only key', () => {
   it('allows the bare-session fields and ignores null values', async () => {
     await run(post({ name: 'N', temperature: 0.2, lastUsedModel: 'm', dataLakeId: null }, generateOnly));
     expect(h.createSession).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets the key ask for a temporary chat, forwards it, and returns the mode', async () => {
+    h.createSession.mockResolvedValue({
+      id: 's1',
+      name: 'N',
+      userId: 'u1',
+      knowledgeIds: [],
+      agentIds: [],
+      retentionMode: 'temporary',
+      firstCreated: new Date(),
+      lastUpdated: new Date(),
+    });
+    const json = vi.fn();
+    const res = { json, status: vi.fn(() => ({ json })) };
+    await (handler as (req: unknown, res: unknown) => Promise<void>)(
+      post({ name: 'N', retentionMode: 'temporary' }, generateOnly),
+      res
+    );
+    expect(h.createSession.mock.calls[0][1]).toMatchObject({ retentionMode: 'temporary' });
+    expect(json.mock.calls.at(-1)?.[0]).toMatchObject({ id: 's1', retentionMode: 'temporary' });
   });
 
   it.each([

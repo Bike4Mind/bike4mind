@@ -18,6 +18,8 @@ import {
   mongoose,
   memoryLedgerRepository,
   memoryPrincipalKeyRepository,
+  oauthClientRepository,
+  oauthClientRoleAssignmentRepository,
   projectRepository,
   questRepository,
   sessionRepository,
@@ -37,17 +39,19 @@ import { dispatchWithLogger } from '@bike4mind/server-utils/queueHandlers/utils'
 import { sendToQueue } from '@bike4mind/server-utils/utils/sqs';
 import { systemAuditActor } from '@bike4mind/server-utils/utils/adminAudit';
 import { getFilesStorage, getGeneratedImageStorage } from '@bike4mind/server-utils/utils/storage/index';
+import { listContributedStorageKeys } from '@bike4mind/server-utils/dataSubject/storagePrefixes';
 import {
   ACCOUNT_DATA_EXPORT_TTL_MS,
   accountDataExportKey,
   adminDataExportKey,
   isMissingObjectError,
 } from '@bike4mind/server-utils/utils/accountDataExport';
-// Registered outside the `@bike4mind/database` barrel: unregistered, the registry walk cannot query
-// them and the index would list both as omitted.
-import '@bike4mind/server-utils/models/Subscription';
-import '@bike4mind/server-utils/models/UserSubscription';
-import { SubjectRecordExport, assertEveryModelClassified } from '@server/dataSubject/subjectRecordExport';
+import {
+  SubjectRecordExport,
+  assertEveryModelClassified,
+} from '@bike4mind/server-utils/dataSubject/subjectRecordExport';
+import type { AccountDataSubject } from '@bike4mind/server-utils/dataSubject/dataSubject';
+import { resolveAccountDataSubject } from '@bike4mind/server-utils/dataSubject/accountSubject';
 import { createKeyProvider } from '@bike4mind/server-utils/memory/factCipher';
 import { createLedgerMemoryStore } from '@bike4mind/server-utils/memory/ledgerMemoryStore';
 import { EmailEvents } from '@bike4mind/server-utils/utils/eventBus';
@@ -531,6 +535,31 @@ async function writeAgentsAndProjects(archive: Archiver, userId: string) {
   return { agents: agents.length, projects: projects.length };
 }
 
+type AppRoleRow = { key: string; label: string | null; assignedAt: ReturnType<typeof iso> };
+
+async function writeAppRoles(archive: Archiver, userId: string) {
+  const assignments = await oauthClientRoleAssignmentRepository.listByUser(userId);
+  const clients = await oauthClientRepository.findByClientIds([...new Set(assignments.map(a => a.clientId))]);
+  const byClient = new Map<string, { clientName: string | null; clientId: string; roles: AppRoleRow[] }>();
+  for (const a of assignments) {
+    const client = clients.get(a.clientId);
+    const entry = byClient.get(a.clientId) ?? { clientName: client?.name ?? null, clientId: a.clientId, roles: [] };
+    entry.roles.push({
+      key: a.role,
+      label: client?.roles?.find(r => r.key === a.role)?.label ?? null,
+      assignedAt: iso(a.assignedAt),
+    });
+    byClient.set(a.clientId, entry);
+  }
+  const apps = [...byClient.values()].sort((x, y) => {
+    if ((x.clientName === null) !== (y.clientName === null)) return x.clientName === null ? 1 : -1;
+    return (x.clientName ?? '').localeCompare(y.clientName ?? '') || x.clientId.localeCompare(y.clientId);
+  });
+  for (const app of apps) app.roles.sort((x, y) => (x.label ?? x.key).localeCompare(y.label ?? y.key));
+  await appendEntry(archive, json({ apps }), 'app-roles.json');
+  return { roles: assignments.length };
+}
+
 const RECORDS_README = `
 records/           Admin data subject export only: every stored record that names this person, one
                    NDJSON file per collection (records/<Model>.ndjson), walked from the data holder
@@ -572,12 +601,17 @@ files/             The original bytes of every file you uploaded. files/index.js
                    an "omitted" value says why a file's bytes are not included (a moderation
                    hold, including files still being scanned,
                    the ${Math.round(MAX_FILE_BYTES / 1024 ** 3)} GB export limit, time limit, or missing from storage).
+overlay-files/     Only when there are any: overlay-files/index.json lists other files stored in
+                   your own folders (each key, size and last change). Their bytes are not copied.
+                   { "omitted": "unavailable" } means the list could not be read.
 memories.json      Memories saved about you, from both memory systems.
 artifacts/         One JSON file per artifact you own, with its latest content. artifacts/index.json
                    lists every artifact; an "omitted" value of time_limit means the export ran out
                    of time before that artifact was written.
 agents.json        Agents you created.
 projects.json      Projects you own.
+app-roles.json     The roles you hold in apps that sign in with this account, by app name and role
+                   label.
 collections/       Metadata-only rows for additional account-owned records. Each row contains
                    only its id and timestamps; manifest.json lists its count and representation,
                    and an "omitted" value of time_limit means the export ran out of time before
@@ -621,13 +655,13 @@ async function writeModelRecords(
 }
 
 /**
- * The registry walk (apps/client/server/dataSubject): each model goes to a scratch file first, so a
+ * The registry walk (packages/server-utils/src/dataSubject): each model goes to a scratch file first, so a
  * model that fails is listed as omitted without corrupting the zip entry being written.
  */
 async function writeRegistryRecords(
   archive: Archiver,
   scratchDir: string,
-  subject: { userId: string; email: string | null },
+  subject: AccountDataSubject,
   remainingMs: () => number,
   logger: Logger
 ) {
@@ -671,7 +705,7 @@ async function writeRegistryRecords(
 
 async function buildArchive(
   zipPath: string,
-  subject: { userId: string; email: string | null },
+  subject: AccountDataSubject,
   includeRecords: boolean,
   storage: Storage,
   remainingMs: () => number,
@@ -702,9 +736,17 @@ async function buildArchive(
     const { planned, fileIdByPath } = await planFiles(names, userId);
     const notebooks = await writeNotebooks(archive, names, userId, fileIdByPath, budget, remainingMs, logger);
     const files = await writeFiles(archive, planned, storage, budget, remainingMs, logger);
+    const overlayFiles = await listContributedStorageKeys(userId, logger).catch(error => {
+      logger.error('Could not list overlay files for the account export', { error });
+      return { omitted: 'unavailable' as const };
+    });
+    if (!Array.isArray(overlayFiles) || overlayFiles.length > 0) {
+      await appendEntry(archive, json(overlayFiles), 'overlay-files/index.json');
+    }
     const memories = await writeMemories(archive, userId);
     const artifacts = await writeArtifacts(archive, names, userId, remainingMs);
     const { agents, projects } = await writeAgentsAndProjects(archive, userId);
+    const appRoles = await writeAppRoles(archive, userId);
     const personalOrganizations = await mongoose
       .model('Organization')
       .find({ userId, personal: true }, { _id: 1 })
@@ -735,6 +777,7 @@ async function buildArchive(
           { name: 'memoryBeliefs', path: 'memories.json', count: memories.beliefs },
           { name: 'agents', path: 'agents.json', count: agents },
           { name: 'projects', path: 'projects.json', count: projects },
+          { name: 'appRoles', path: 'app-roles.json', count: appRoles.roles },
           ...collections,
         ],
       }),
@@ -873,7 +916,7 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
         const zipPath = path.join(dir, 'account-data.zip');
         await buildArchive(
           zipPath,
-          { userId, email: user.email ?? null },
+          await resolveAccountDataSubject({ id: userId, email: user.email, previousEmails: user.previousEmails }),
           forAdmin,
           storage,
           () => context.getRemainingTimeInMillis(),

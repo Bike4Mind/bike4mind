@@ -46,7 +46,10 @@ struct NewConversationView: View {
     }
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
-      ToolbarItem(placement: .topBarLeading) { menuButton }
+      // The sidebar replaces the drawer on iPad at regular width, and the drawer is not mounted there.
+      if !services.navigator.usesSidebarLayout {
+        ToolbarItem(placement: .topBarLeading) { menuButton }
+      }
       ToolbarItem(placement: .topBarTrailing) { CaptureMenu() }
       ToolbarItem(placement: .topBarTrailing) { profileButton }
     }

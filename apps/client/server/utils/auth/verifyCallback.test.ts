@@ -1,3 +1,5 @@
+import { Logger } from '@bike4mind/observability';
+import { configureSecretsAtRest } from '@bike4mind/utils/security';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { AuthStrategy, PENDING_FREE_CREDITS_TAG } from '@bike4mind/common';
 import { ACCOUNT_LINK_VERIFICATION_REQUIRED, ACCOUNT_LINK_EMAIL_MISMATCH } from './oauthAccountLink';
@@ -24,14 +26,39 @@ const mockClaimInvite = vi.fn();
 const mockReleaseInviteClaim = vi.fn();
 const mockInviteCodeFor = vi.fn();
 const mockFindSetting = vi.fn();
+const mockFindSubscriber = vi.fn();
+const mockFindPackage = vi.fn();
+const mockReserveRedemption = vi.fn();
+const mockIsInboxClaimed = vi.fn();
+const mockRedirectToFor = vi.fn();
 vi.mock('@server/auth/passportOAuthStateStore', () => ({
   readOAuthInviteCode: (req: object) => mockInviteCodeFor(req),
+  readOAuthRedirectTo: (req: object) => mockRedirectToFor(req),
+}));
+const mockResolveSignupClientId = vi.fn();
+vi.mock('./signupClientId', () => ({
+  resolveSignupClientId: (redirectTo: unknown) => mockResolveSignupClientId(redirectTo),
 }));
 
 // Pulled in transitively by signupDomainGrant; these tests never reach a rule with a subscription.
 vi.mock('@server/subscriptions/grantIndividualAdminSubscription', () => ({
   grantIndividualAdminSubscription: vi.fn(),
 }));
+vi.mock('@bike4mind/database/models/auth/UserModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    User: root.User,
+    userRepository: root.userRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    adminSettingsRepository: root.adminSettingsRepository,
+  };
+});
 vi.mock('@bike4mind/database', () => ({
   User: {
     findOne: (...args: unknown[]) => mockFindOne(...args),
@@ -50,7 +77,12 @@ vi.mock('@bike4mind/database', () => ({
   },
   creditTransactionRepository: {},
   creditLotRepository: {},
-  grantPackageRepository: {},
+  grantPackageRepository: {
+    findById: (...args: unknown[]) => mockFindPackage(...args),
+    reserveRedemption: (...args: unknown[]) => mockReserveRedemption(...args),
+    isInboxClaimed: (...args: unknown[]) => mockIsInboxClaimed(...args),
+  },
+  subscriberRepository: { findByEmail: (...args: unknown[]) => mockFindSubscriber(...args) },
   organizationRepository: {},
   userRepository: {
     update: (...args: unknown[]) => mockUserRepositoryUpdate(...args),
@@ -71,6 +103,11 @@ vi.mock('@server/analytics/funnel', () => ({
 const mockReleasePending = vi.fn();
 const mockShouldBlockDisposableEmail = vi.fn();
 const mockAddCredits = vi.fn();
+/** A credit write that lands in full, answering as addCreditsWithLedgerRow does. */
+const landed =
+  (creditHolder: Record<string, unknown> = {}) =>
+  async ({ credits }: { credits: number }) => ({ creditHolder, creditsAdded: credits });
+
 const mockApplyPartnerRuleMembership = vi.fn();
 const mockRevokeAllUserSessions = vi.hoisted(() => vi.fn());
 vi.mock('@bike4mind/services', async importOriginal => {
@@ -90,8 +127,9 @@ vi.mock('@bike4mind/services', async importOriginal => {
       resolveRegistrationInvite: actual.userService.resolveRegistrationInvite,
       claimRegistrationInvite: actual.userService.claimRegistrationInvite,
       redeemRegistrationInvite: actual.userService.redeemRegistrationInvite,
+      resolveInviteGrant: actual.userService.resolveInviteGrant,
     },
-    creditService: { addCredits: (...args: unknown[]) => mockAddCredits(...args) },
+    creditService: { addCreditsWithLedgerRow: (...args: unknown[]) => mockAddCredits(...args) },
     organizationService: {
       applyPartnerRuleMembership: (...args: unknown[]) => mockApplyPartnerRuleMembership(...args),
     },
@@ -145,6 +183,7 @@ const runStandard = (
 
 beforeEach(() => {
   mockFindOne.mockReset();
+  configureSecretsAtRest(undefined);
   mockUpdateOne.mockReset();
   mockCreate.mockReset();
   mockRevokeAllByUserId.mockReset();
@@ -174,7 +213,7 @@ beforeEach(() => {
   mockShouldBlockDisposableEmail.mockReset();
   mockShouldBlockDisposableEmail.mockResolvedValue(false);
   mockAddCredits.mockReset();
-  mockAddCredits.mockResolvedValue({ currentCredits: 500 });
+  mockAddCredits.mockImplementation(landed({ currentCredits: 500 }));
   mockApplyPartnerRuleMembership.mockReset();
   mockApplyPartnerRuleMembership.mockResolvedValue({ added: true, reason: 'added' });
   mockPartnerGrant.mockReset();
@@ -195,6 +234,14 @@ beforeEach(() => {
   mockFindInviteByCode.mockResolvedValue(null);
   mockFindSetting.mockReset();
   mockFindSetting.mockResolvedValue(null);
+  mockFindSubscriber.mockReset();
+  mockFindSubscriber.mockResolvedValue(null);
+  mockFindPackage.mockReset();
+  mockFindPackage.mockResolvedValue(null);
+  mockIsInboxClaimed.mockReset();
+  mockIsInboxClaimed.mockResolvedValue(false);
+  mockReserveRedemption.mockReset();
+  mockReserveRedemption.mockResolvedValue({ outcome: 'reserved', release: async () => undefined });
   mockUpdateInvite.mockReset();
   mockUpdateInvite.mockResolvedValue(undefined);
   mockClaimInvite.mockReset();
@@ -203,6 +250,10 @@ beforeEach(() => {
   mockReleaseInviteClaim.mockResolvedValue(undefined);
   mockInviteCodeFor.mockReset();
   mockInviteCodeFor.mockReturnValue(null);
+  mockRedirectToFor.mockReset();
+  mockRedirectToFor.mockReturnValue(null);
+  mockResolveSignupClientId.mockReset();
+  mockResolveSignupClientId.mockResolvedValue(null);
 });
 
 // Failure-safe restore of any vi.spyOn() (e.g. console.error) so a throwing
@@ -789,7 +840,7 @@ describe('verifyCallback - new user creation username field', () => {
 
 describe('verifyCallback - catch block surfaces the error', () => {
   it("logs the exception and attaches a canonical duplicate_account code - raw E11000 text (which can embed another user's identifier) stays in info.message for CloudWatch only, never as the reason itself", async () => {
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const errorSpy = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
     mockFindOne.mockResolvedValueOnce(null).mockResolvedValueOnce(null);
     mockCreate.mockRejectedValueOnce(
       Object.assign(new Error('E11000 duplicate key error: dup key: { username: "victim@example.com" }'), {
@@ -808,12 +859,12 @@ describe('verifyCallback - catch block surfaces the error', () => {
     expect(user).toBeUndefined();
     expect((info as { code: string }).code).toBe('duplicate_account');
     expect((info as { message: string }).message).toContain('E11000');
-    expect(errorSpy).toHaveBeenCalledWith('[verifyCallback] authenticateUser threw:', expect.any(Error));
+    expect(errorSpy).toHaveBeenCalledWith('[verifyCallback] authenticateUser threw', { error: expect.any(Error) });
     // Spy restored failure-safely by the file-level afterEach.
   });
 
   it('attaches forbidden_system_user for a ForbiddenError thrown mid-authentication', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
     mockFindOne.mockResolvedValueOnce(null).mockResolvedValueOnce(null);
     mockCreate.mockRejectedValueOnce(new ForbiddenError('Cannot authenticate as a system account'));
 
@@ -828,7 +879,7 @@ describe('verifyCallback - catch block surfaces the error', () => {
   });
 
   it('default-denies any other thrown error to internal', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
     mockFindOne.mockResolvedValueOnce(null).mockResolvedValueOnce(null);
     mockCreate.mockRejectedValueOnce(new Error('connection reset'));
 
@@ -899,7 +950,7 @@ describe('verifyCallback - OAuth create: username dedupe on collision', () => {
   });
 
   it('fails clean after exhausting all retries instead of looping forever', async () => {
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const errorSpy = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
     mockFindOne.mockResolvedValueOnce(null).mockResolvedValueOnce(null);
     for (let i = 0; i < 6; i++) mockCreate.mockRejectedValueOnce(usernameDupErr());
 
@@ -917,7 +968,7 @@ describe('verifyCallback - OAuth create: username dedupe on collision', () => {
   });
 
   it('does NOT retry on an email-index collision - fails clean rather than risking a duplicate-email account', async () => {
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const errorSpy = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
     mockFindOne.mockResolvedValueOnce(null).mockResolvedValueOnce(null);
     const emailDupErr = Object.assign(new Error('E11000 duplicate key error collection: dev.users index: email_1'), {
       code: 11000,
@@ -1093,7 +1144,7 @@ describe('verifyCallback - OAuth create: blocked email domains', () => {
   );
 
   it('fails closed when the domain lists cannot be read', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
     mockFindOne.mockResolvedValueOnce(null).mockResolvedValueOnce(null);
     mockShouldBlockDisposableEmail.mockRejectedValue(new Error('settings down'));
 
@@ -1771,6 +1822,24 @@ describe('OAuth signup with an invite code carried through state', () => {
     );
   });
 
+  it('signs up uninvited when the carried code is blank', async () => {
+    mockInviteCodeFor.mockReturnValue('   ');
+
+    const { err } = await runSelfServe();
+
+    expect(err).toBeNull();
+    expect(mockFindInviteByCode).not.toHaveBeenCalled();
+    expect(mockCreate.mock.calls[0][0]).not.toHaveProperty('signupInvite');
+  });
+
+  it('names no inviter for a referral invite without a sender', async () => {
+    mockFindInviteByCode.mockResolvedValue(referral({ userId: undefined }));
+
+    await runSelfServe();
+
+    expect(mockCreate.mock.calls[0][0]).toMatchObject({ referredByUserId: null });
+  });
+
   it.each([0, 28])('enrolls the same OAuth grant with or without a referral under drip cap %s', async dripCap => {
     const settings: Record<string, string> = {
       signupGrantInitialCredits: '12',
@@ -1829,7 +1898,7 @@ describe('OAuth signup with an invite code carried through state', () => {
   it('signs up uninvited when a concurrent signup claimed the code first', async () => {
     mockFindInviteByCode.mockResolvedValue(referral());
     mockClaimInvite.mockResolvedValue(false);
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
 
     const { err, user } = await runSelfServe();
 
@@ -1858,7 +1927,7 @@ describe('OAuth signup with an invite code carried through state', () => {
   it('reopens the claimed code when the account create fails', async () => {
     mockFindInviteByCode.mockResolvedValue(referral());
     mockCreate.mockRejectedValue(new Error('db down'));
-    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
 
     const { user } = await runSelfServe();
 
@@ -1875,22 +1944,22 @@ describe('OAuth signup with an invite code carried through state', () => {
     mockFindInviteByCode.mockResolvedValue(referral());
     mockCreate.mockRejectedValue(createError);
     mockReleaseInviteClaim.mockRejectedValue(new Error('claim release failed'));
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const error = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
 
     const { user, info } = await runSelfServe();
 
     expect(user).toBeUndefined();
     expect(info).toMatchObject({ code: 'internal', message: 'account create failed' });
     expect(warn).toHaveBeenCalledWith('[oauth signup] invite claim release failed; the code may remain claimed');
-    expect(error).toHaveBeenCalledWith('[verifyCallback] authenticateUser threw:', createError);
+    expect(error).toHaveBeenCalledWith('[verifyCallback] authenticateUser threw', { error: createError });
     expect(mockUpdateInvite).not.toHaveBeenCalled();
   });
 
   it('completes the login when closing the code fails after the account exists', async () => {
     mockFindInviteByCode.mockResolvedValue(referral());
     mockUpdateInvite.mockRejectedValue(new Error('db down'));
-    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
 
     const { err, user } = await runSelfServe();
 
@@ -1947,5 +2016,587 @@ describe('OAuth signup with an invite code carried through state', () => {
 
     expect(err).toBeNull();
     expect(mockFindInviteByCode).not.toHaveBeenCalled();
+  });
+});
+
+describe('OAuth signup with an email-bound invite carried through state', () => {
+  const profile = { id: 'sub-bound', displayName: 'Ivy', emails: [{ value: 'Ivy@Example.com', verified: true }] };
+  const req = { headers: {} };
+  const bound = (extra: Record<string, unknown> = {}) => ({
+    id: 'invite-2',
+    code: 'WELCOME-1',
+    email: 'ivy@example.com',
+    unlimitedUse: false,
+    ...extra,
+  });
+  const pkg = (extra: Record<string, unknown> = {}) => ({
+    id: 'pkg-1',
+    name: 'Partner',
+    credits: 250,
+    storageMb: 2000,
+    tags: ['partner'],
+    active: true,
+    ...extra,
+  });
+  const runSelfServe = (): Promise<{ err: unknown; user: Record<string, unknown>; info: unknown }> =>
+    new Promise(resolve => {
+      const done = (err: unknown, user?: unknown, info?: unknown) =>
+        resolve({ err, user: user as Record<string, unknown>, info });
+      void selfServeVerifyCallback(AuthStrategy.Google)(req, 'access-tok', 'refresh-tok', profile, done);
+    });
+  const created = () => mockCreate.mock.calls[0][0];
+  const redeemed = () =>
+    expect(mockUpdateInvite).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'invite-2', usedbyId: 'new-id', status: 'used' }),
+      undefined
+    );
+
+  beforeEach(() => {
+    mockFindOne.mockResolvedValue(null);
+    mockCreate.mockImplementation(async (doc: Record<string, unknown>) => ({ _id: 'new-id', ...doc }));
+    mockInviteCodeFor.mockImplementation((r: object) => (r === req ? 'WELCOME-1' : null));
+    mockFindInviteByCode.mockResolvedValue(bound());
+    mockReleasePending.mockImplementation(async (user: { tags?: string[]; pendingCreditGrant?: number | null }) =>
+      user.tags?.includes(PENDING_FREE_CREDITS_TAG)
+        ? {
+            released: true,
+            creditsGranted: user.pendingCreditGrant ?? 100,
+            currentCredits: user.pendingCreditGrant ?? 100,
+            patch: {},
+          }
+        : { released: false, creditsGranted: 0, currentCredits: null, patch: {} }
+    );
+  });
+
+  it('merges the invite tags into the account and closes the code', async () => {
+    mockFindInviteByCode.mockResolvedValue(bound({ tags: ['cohort-a'] }));
+
+    const { err, user } = await runSelfServe();
+
+    expect(err).toBeNull();
+    expect(user.isNewUser).toBe(true);
+    expect(created().tags).toEqual(expect.arrayContaining(['cohort-a', PENDING_FREE_CREDITS_TAG]));
+    expect(created()).not.toHaveProperty('referredByUserId');
+    expect(created()).not.toHaveProperty('signupInvite');
+    redeemed();
+  });
+
+  it('takes the default signup grant when the invite sizes no amount', async () => {
+    await runSelfServe();
+
+    expect(created().signupGrant).toBeDefined();
+    expect(created().pendingCreditGrant).toBeNull();
+    expect(mockReserveRedemption).not.toHaveBeenCalled();
+  });
+
+  it('stamps the package and grants its credits and storage instead of the default', async () => {
+    mockFindInviteByCode.mockResolvedValue(bound({ grantPackageId: 'pkg-1' }));
+    mockFindPackage.mockResolvedValue(pkg());
+
+    const { err, user } = await runSelfServe();
+
+    expect(err).toBeNull();
+    expect(created()).toMatchObject({
+      grantPackageId: 'pkg-1',
+      pendingCreditGrant: 250,
+      storageLimitOverride: 2000,
+      storageLimit: 2000,
+    });
+    expect(created()).not.toHaveProperty('signupGrant');
+    expect(created().tags).toEqual(expect.arrayContaining(['partner', PENDING_FREE_CREDITS_TAG]));
+    expect(mockReserveRedemption).toHaveBeenCalledWith('pkg-1', 'new-id');
+    expect(mockReleasePending).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'new-id', pendingCreditGrant: 250 }),
+      expect.anything()
+    );
+    expect(user.signupCreditsGranted).toBe(250);
+    redeemed();
+  });
+
+  it('counts the redemption before the credit release', async () => {
+    mockFindInviteByCode.mockResolvedValue(bound({ grantPackageId: 'pkg-1' }));
+    mockFindPackage.mockResolvedValue(pkg());
+
+    await runSelfServe();
+
+    expect(mockReserveRedemption.mock.invocationCallOrder[0]).toBeLessThan(
+      mockReleasePending.mock.invocationCallOrder[0]
+    );
+  });
+
+  it('grants 0, not the default, for a package of 0 credits', async () => {
+    mockFindInviteByCode.mockResolvedValue(bound({ grantPackageId: 'pkg-1' }));
+    mockFindPackage.mockResolvedValue(pkg({ credits: 0, tags: [] }));
+
+    const { err, user } = await runSelfServe();
+
+    expect(err).toBeNull();
+    expect(created()).toMatchObject({ grantPackageId: 'pkg-1', pendingCreditGrant: 0 });
+    expect(created()).not.toHaveProperty('signupGrant');
+    expect(created().tags ?? []).not.toContain(PENDING_FREE_CREDITS_TAG);
+    expect(user.signupCreditsGranted).toBe(0);
+  });
+
+  it('keeps the account on the default signup grant when the package cap refuses it', async () => {
+    mockFindInviteByCode.mockResolvedValue(bound({ grantPackageId: 'pkg-1' }));
+    mockFindPackage.mockResolvedValue(pkg());
+    mockReserveRedemption.mockResolvedValue({ outcome: 'refused', reason: 'daily_cap' });
+    mockFindSetting.mockImplementation(async (name: string) =>
+      name === 'signupGrantInitialCredits' ? { settingValue: '12' } : null
+    );
+
+    const { err, user } = await runSelfServe();
+
+    expect(err).toBeNull();
+    expect(user.isNewUser).toBe(true);
+    const [filter, update] = mockUpdateOne.mock.calls[0];
+    expect(filter).toEqual({ _id: 'new-id' });
+    expect(update.$set).toMatchObject({ signupGrant: { signupCredits: 12 }, storageLimitOverride: null });
+    expect(update.$set.tags).toEqual([PENDING_FREE_CREDITS_TAG]);
+    expect(update.$unset).toMatchObject({ grantPackageId: 1, pendingCreditGrant: 1 });
+    expect(mockReleasePending).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'new-id', pendingCreditGrant: null, tags: [PENDING_FREE_CREDITS_TAG] }),
+      expect.anything()
+    );
+    expect(user).toMatchObject({ pendingCreditGrant: null, storageLimit: 1000 });
+    expect(user.grantPackageId).toBeUndefined();
+    expect(user.signupCreditsGranted).toBe(100);
+    redeemed();
+  });
+
+  it('stamps the package landing on the new account', async () => {
+    mockFindInviteByCode.mockResolvedValue(bound({ grantPackageId: 'pkg-1' }));
+    mockFindPackage.mockResolvedValue(pkg({ landingPath: '/pkg/route' }));
+
+    await runSelfServe();
+
+    expect(created()).toMatchObject({ firstLandingPath: '/pkg/route' });
+  });
+
+  it('lets the invite landing win over the package landing', async () => {
+    mockFindInviteByCode.mockResolvedValue(bound({ grantPackageId: 'pkg-1', landingPath: '/invite/route' }));
+    mockFindPackage.mockResolvedValue(pkg({ landingPath: '/pkg/route' }));
+
+    await runSelfServe();
+
+    expect(created()).toMatchObject({ firstLandingPath: '/invite/route' });
+  });
+
+  it('drops a package-only landing with the package on a cap refusal', async () => {
+    mockFindInviteByCode.mockResolvedValue(bound({ grantPackageId: 'pkg-1' }));
+    mockFindPackage.mockResolvedValue(pkg({ landingPath: '/pkg/route' }));
+    mockReserveRedemption.mockResolvedValue({ outcome: 'refused', reason: 'daily_cap' });
+
+    const { user } = await runSelfServe();
+
+    const [, update] = mockUpdateOne.mock.calls[0];
+    expect(update.$set).not.toHaveProperty('firstLandingPath');
+    expect(update.$unset).toMatchObject({ firstLandingPath: 1 });
+    expect(user.firstLandingPath).toBeUndefined();
+  });
+
+  it('keeps the invite own landing on a cap refusal', async () => {
+    mockFindInviteByCode.mockResolvedValue(bound({ grantPackageId: 'pkg-1', landingPath: '/invite/route' }));
+    mockFindPackage.mockResolvedValue(pkg({ landingPath: '/pkg/route' }));
+    mockReserveRedemption.mockResolvedValue({ outcome: 'refused', reason: 'daily_cap' });
+
+    const { user } = await runSelfServe();
+
+    const [, update] = mockUpdateOne.mock.calls[0];
+    expect(update.$set).toMatchObject({ firstLandingPath: '/invite/route' });
+    expect(update.$unset).not.toHaveProperty('firstLandingPath');
+    expect(user.firstLandingPath).toBe('/invite/route');
+  });
+
+  it('keeps invite tags but drops the package tags on a cap refusal', async () => {
+    mockFindInviteByCode.mockResolvedValue(bound({ grantPackageId: 'pkg-1', tags: ['cohort-a'] }));
+    mockFindPackage.mockResolvedValue(pkg());
+    mockReserveRedemption.mockResolvedValue({ outcome: 'refused', reason: 'total_cap' });
+
+    await runSelfServe();
+
+    expect(mockUpdateOne.mock.calls[0][1].$set.tags).toEqual(['cohort-a', PENDING_FREE_CREDITS_TAG]);
+  });
+
+  it('keeps the code closed and takes the default grant when counting the redemption fails', async () => {
+    mockFindInviteByCode.mockResolvedValue(bound({ grantPackageId: 'pkg-1' }));
+    mockFindPackage.mockResolvedValue(pkg());
+    mockReserveRedemption.mockRejectedValue(new Error('db down'));
+    vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+
+    const { err, user } = await runSelfServe();
+
+    expect(err).toBeNull();
+    expect(user).toBeDefined();
+    expect(mockReleaseInviteClaim).not.toHaveBeenCalled();
+    expect(mockUpdateOne).toHaveBeenCalledTimes(1);
+    expect(mockUpdateOne.mock.calls[0][1].$unset).toMatchObject({ grantPackageId: 1 });
+    redeemed();
+  });
+
+  it('propagates a failing default-grant fallback once, without releasing the claim', async () => {
+    mockFindInviteByCode.mockResolvedValue(bound({ grantPackageId: 'pkg-1' }));
+    mockFindPackage.mockResolvedValue(pkg());
+    mockReserveRedemption.mockResolvedValue({ outcome: 'refused', reason: 'daily_cap' });
+    mockUpdateOne.mockRejectedValueOnce(new Error('write failed'));
+    vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+
+    const { user, info } = await runSelfServe();
+
+    expect(user).toBeUndefined();
+    expect(info).toMatchObject({ code: 'internal', message: 'write failed' });
+    expect(mockUpdateOne).toHaveBeenCalledTimes(1);
+    expect(mockReleaseInviteClaim).not.toHaveBeenCalled();
+    expect(mockUpdateInvite).not.toHaveBeenCalled();
+  });
+
+  it('sizes a subscriber invite as the email path does', async () => {
+    mockFindSubscriber.mockResolvedValue({ inviteCode: 'WELCOME-1', startingCredits: 400, startingStorage: 3000 });
+
+    await runSelfServe();
+
+    expect(created()).toMatchObject({ pendingCreditGrant: 400, storageLimitOverride: 3000, storageLimit: 3000 });
+    expect(created()).not.toHaveProperty('signupGrant');
+    expect(mockFindSubscriber).toHaveBeenCalledWith('ivy@example.com');
+  });
+
+  it('ignores a subscriber row that holds another code', async () => {
+    mockFindSubscriber.mockResolvedValue({ inviteCode: 'OTHER', startingCredits: 400 });
+
+    await runSelfServe();
+
+    expect(created().signupGrant).toBeDefined();
+    expect(created().pendingCreditGrant).toBeNull();
+  });
+
+  it('sizes a legacy package from its own amounts, counts it and does not stamp it', async () => {
+    mockFindInviteByCode.mockResolvedValue(bound({ grantPackageId: 'legacy-1' }));
+    mockFindPackage.mockResolvedValue(pkg({ id: 'legacy-1', legacy: true, credits: 300, storageMb: 1500, tags: [] }));
+
+    await runSelfServe();
+
+    expect(created()).toMatchObject({ pendingCreditGrant: 300, storageLimitOverride: 1500 });
+    expect(created()).not.toHaveProperty('grantPackageId');
+    expect(created()).not.toHaveProperty('signupGrant');
+    expect(mockReserveRedemption).toHaveBeenCalledWith('legacy-1', 'new-id');
+  });
+
+  it('sizes an invite that carries its own starting credits', async () => {
+    mockFindInviteByCode.mockResolvedValue(bound({ startingCredits: 150, startingStorage: 1800 }));
+
+    await runSelfServe();
+
+    expect(created()).toMatchObject({ pendingCreditGrant: 150, storageLimitOverride: 1800 });
+    expect(created()).not.toHaveProperty('signupGrant');
+  });
+
+  describe('on an invite-only instance', () => {
+    beforeEach(() => {
+      mockIsOpenRegistrationAllowed.mockResolvedValue(false);
+    });
+
+    it('lets a matching email-bound invite in', async () => {
+      const { err, user } = await runSelfServe();
+
+      expect(err).toBeNull();
+      expect(user.isNewUser).toBe(true);
+      redeemed();
+    });
+
+    it('keeps the account when the package cap refuses the grant', async () => {
+      mockFindInviteByCode.mockResolvedValue(bound({ grantPackageId: 'pkg-1' }));
+      mockFindPackage.mockResolvedValue(pkg());
+      mockReserveRedemption.mockResolvedValue({ outcome: 'refused', reason: 'daily_cap' });
+
+      const { err, user, info } = await runSelfServe();
+
+      expect(err).toBeNull();
+      expect(user.isNewUser).toBe(true);
+      expect(info).not.toMatchObject({ code: 'registration_closed' });
+      expect(mockCreate).toHaveBeenCalledTimes(1);
+      expect(mockUpdateOne).toHaveBeenCalledTimes(1);
+      expect(mockUpdateOne.mock.calls[0][1].$unset).toMatchObject({ grantPackageId: 1 });
+      expect(mockReleaseInviteClaim).not.toHaveBeenCalled();
+      redeemed();
+    });
+
+    it.each([
+      ['a bare admin code', bound({ email: undefined })],
+      ['an invite issued to another email', bound({ email: 'someone@example.com' })],
+      ['a referral invite', bound({ source: 'referral', userId: 'inviter-1' })],
+      ['an invite already used', bound({ used: new Date() })],
+      ['an expired invite', bound({ expiresAt: new Date(Date.now() - 1000) })],
+      ['an unknown code', null],
+    ])('keeps it closed for %s', async (_label, found) => {
+      mockFindInviteByCode.mockResolvedValue(found);
+
+      const { user, info } = await runSelfServe();
+
+      expect(user).toBeFalsy();
+      expect(info).toMatchObject({ code: 'registration_closed' });
+      expect(mockCreate).not.toHaveBeenCalled();
+      expect(mockClaimInvite).not.toHaveBeenCalled();
+    });
+
+    it('keeps it closed when a refused check is all that stood between the invite and the gate', async () => {
+      mockFindInviteByCode.mockResolvedValue(bound({ grantPackageId: 'pkg-1' }));
+      mockFindPackage.mockResolvedValue(pkg({ active: false }));
+
+      const { user, info } = await runSelfServe();
+
+      expect(user).toBeFalsy();
+      expect(info).toMatchObject({ code: 'registration_closed' });
+      expect(mockCreate).not.toHaveBeenCalled();
+      expect(mockClaimInvite).not.toHaveBeenCalled();
+    });
+
+    it('keeps it closed when a concurrent signup claimed the code first', async () => {
+      mockClaimInvite.mockResolvedValue(false);
+      vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+
+      const { user, info } = await runSelfServe();
+
+      expect(user).toBeFalsy();
+      expect(info).toMatchObject({ code: 'registration_closed' });
+      expect(mockCreate).not.toHaveBeenCalled();
+    });
+
+    it('still applies the disposable-email block', async () => {
+      mockShouldBlockDisposableEmail.mockResolvedValue(true);
+
+      const { user, info } = await runSelfServe();
+
+      expect(user).toBeFalsy();
+      expect(info).toMatchObject({ code: 'signup_email_blocked' });
+      expect(mockClaimInvite).not.toHaveBeenCalled();
+    });
+
+    it('still applies the network cap', async () => {
+      mockIsSignupNetworkOverLimit.mockResolvedValue(true);
+
+      const { info } = await runSelfServe();
+
+      expect(info).toMatchObject({ code: 'signup_limited' });
+      expect(mockCreate).not.toHaveBeenCalled();
+      expect(mockClaimInvite).not.toHaveBeenCalled();
+    });
+  });
+
+  it.each([
+    ['an inactive package', pkg({ active: false })],
+    ['an expired package', pkg({ expiresAt: new Date(Date.now() - 1000) })],
+    ['a missing package', null],
+  ])('leaves the invite unclaimed and signs up uninvited for %s', async (_label, found) => {
+    mockFindInviteByCode.mockResolvedValue(bound({ grantPackageId: 'pkg-1' }));
+    mockFindPackage.mockResolvedValue(found);
+    vi.spyOn(Logger.prototype, 'info').mockImplementation(() => undefined);
+
+    const { err, user } = await runSelfServe();
+
+    expect(err).toBeNull();
+    expect(user).toBeDefined();
+    expect(mockClaimInvite).not.toHaveBeenCalled();
+    expect(mockUpdateInvite).not.toHaveBeenCalled();
+    expect(created()).not.toHaveProperty('grantPackageId');
+    expect(created().signupGrant).toBeDefined();
+  });
+
+  it('does not claim a package for an inbox that already took a signup grant', async () => {
+    mockFindInviteByCode.mockResolvedValue(bound({ grantPackageId: 'pkg-1' }));
+    mockFindPackage.mockResolvedValue(pkg());
+    mockIsInboxClaimed.mockResolvedValue(true);
+
+    const { err } = await runSelfServe();
+
+    expect(err).toBeNull();
+    expect(mockIsInboxClaimed).toHaveBeenCalledWith('ivy@example.com');
+    expect(mockClaimInvite).not.toHaveBeenCalled();
+    expect(mockReserveRedemption).not.toHaveBeenCalled();
+    expect(created()).not.toHaveProperty('grantPackageId');
+  });
+
+  it('lets a legacy package through an inbox that already claimed a grant', async () => {
+    mockFindInviteByCode.mockResolvedValue(bound({ grantPackageId: 'legacy-1' }));
+    mockFindPackage.mockResolvedValue(pkg({ id: 'legacy-1', legacy: true, credits: 300 }));
+    mockIsInboxClaimed.mockResolvedValue(true);
+
+    await runSelfServe();
+
+    expect(mockClaimInvite).toHaveBeenCalled();
+    expect(created()).toMatchObject({ pendingCreditGrant: 300 });
+  });
+
+  it('ignores an unbound non-referral code', async () => {
+    mockFindInviteByCode.mockResolvedValue(bound({ email: undefined, startingCredits: 5000 }));
+
+    const { err, user } = await runSelfServe();
+
+    expect(err).toBeNull();
+    expect(user).toBeDefined();
+    expect(mockClaimInvite).not.toHaveBeenCalled();
+    expect(mockUpdateInvite).not.toHaveBeenCalled();
+    expect(created().signupGrant).toBeDefined();
+    expect(created().pendingCreditGrant ?? null).toBeNull();
+  });
+
+  it('ignores an invite issued to another email', async () => {
+    mockFindInviteByCode.mockResolvedValue(bound({ email: 'someone@example.com', startingCredits: 5000 }));
+
+    const { err } = await runSelfServe();
+
+    expect(err).toBeNull();
+    expect(mockClaimInvite).not.toHaveBeenCalled();
+    expect(created().pendingCreditGrant ?? null).toBeNull();
+  });
+
+  it('reopens the claimed code when the account create fails', async () => {
+    mockCreate.mockRejectedValue(new Error('db down'));
+    vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+
+    const { user } = await runSelfServe();
+
+    const [claimedId, claimedAt] = mockClaimInvite.mock.calls[0];
+    expect(user).toBeUndefined();
+    expect(mockReleaseInviteClaim).toHaveBeenCalledWith(claimedId, claimedAt, expect.any(String));
+    expect(mockReserveRedemption).not.toHaveBeenCalled();
+  });
+
+  it('completes the login when closing the code fails after the account exists', async () => {
+    mockUpdateInvite.mockRejectedValue(new Error('db down'));
+    vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+
+    const { err, user } = await runSelfServe();
+
+    expect(err).toBeNull();
+    expect(user).toBeDefined();
+  });
+
+  it('completes the login uninvited when sizing the grant throws', async () => {
+    mockFindInviteByCode.mockResolvedValue(bound({ grantPackageId: 'pkg-1' }));
+    mockFindPackage.mockRejectedValue(new Error('db down'));
+    vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+
+    const { err, user } = await runSelfServe();
+
+    expect(err).toBeNull();
+    expect(user).toBeDefined();
+    expect(mockClaimInvite).not.toHaveBeenCalled();
+  });
+});
+
+describe('verifyCallback - signup client attribution', () => {
+  const CLIENT_ID = 'b4m_acme_0a1b2c3d';
+  const AUTHORIZE = `/oauth/authorize?client_id=${CLIENT_ID}`;
+  const req = { headers: {} };
+  const profile = {
+    id: 'sub-attr',
+    displayName: 'Attr Person',
+    emails: [{ value: 'attr@example.com', verified: true }],
+  };
+  const runSelfServe = (): Promise<{ err: unknown; user: unknown; info: unknown }> =>
+    new Promise(resolve => {
+      const done = (err: unknown, user?: unknown, info?: unknown) => resolve({ err, user, info });
+      void selfServeVerifyCallback(AuthStrategy.Google)(req, 'access-tok', 'refresh-tok', profile, done);
+    });
+
+  beforeEach(() => {
+    mockCreate.mockImplementation(async (doc: Record<string, unknown>) => ({ _id: 'new-id', ...doc }));
+    mockRedirectToFor.mockImplementation((r: object) => (r === req ? AUTHORIZE : null));
+  });
+
+  it('records the resolved client on a new self-serve account', async () => {
+    mockFindOne.mockResolvedValue(null);
+    mockResolveSignupClientId.mockResolvedValue(CLIENT_ID);
+
+    const { user } = await runSelfServe();
+
+    expect(mockResolveSignupClientId).toHaveBeenCalledWith(AUTHORIZE);
+    expect(mockCreate.mock.calls[0][0]).toEqual(expect.objectContaining({ signupClientId: CLIENT_ID }));
+    expect(user.isNewUser).toBe(true);
+  });
+
+  it('records nothing when the redirect names no active client', async () => {
+    mockFindOne.mockResolvedValue(null);
+
+    await runSelfServe();
+
+    expect(mockCreate.mock.calls[0][0]).not.toHaveProperty('signupClientId');
+  });
+
+  it('never touches an existing account', async () => {
+    mockFindOne.mockResolvedValueOnce({
+      _id: 'existing',
+      email: 'attr@example.com',
+      emailVerified: true,
+      authProviders: [{ strategy: AuthStrategy.Google, id: 'sub-attr' }],
+    });
+    mockResolveSignupClientId.mockResolvedValue(CLIENT_ID);
+
+    await runSelfServe();
+
+    expect(mockResolveSignupClientId).not.toHaveBeenCalled();
+    expect(mockCreate).not.toHaveBeenCalled();
+    expect(JSON.stringify(mockUpdateOne.mock.calls)).not.toContain('signupClientId');
+  });
+
+  it('records the client a SAML signup passes after its auth provider', async () => {
+    mockFindOne.mockResolvedValue(null);
+    mockResolveSignupClientId.mockResolvedValue(CLIENT_ID);
+
+    await new Promise(resolve => {
+      verifyCallback(AuthStrategy.SAML)(
+        'null',
+        'null',
+        { id: 'name-id', emails: [{ value: 'attr@acme.com', verified: true }] },
+        resolve,
+        { strategy: AuthStrategy.SAML, samlIdentityProviderId: 'idp-acme' },
+        AUTHORIZE
+      );
+    });
+
+    expect(mockResolveSignupClientId).toHaveBeenCalledWith(AUTHORIZE);
+    expect(mockCreate.mock.calls[0][0]).toEqual(expect.objectContaining({ signupClientId: CLIENT_ID }));
+  });
+});
+
+describe('verifyCallback - remaining create and link edges', () => {
+  it('links a new provider to an account that has no provider list yet', async () => {
+    stage2Hit({ _id: 'u-none', email: 'none@example.com', emailVerified: true });
+
+    const { err } = await runStandard(AuthStrategy.Github, {
+      id: 'gh-none',
+      emails: [{ value: 'none@example.com', verified: true }],
+    });
+
+    expect(err).toBeNull();
+    expect(JSON.stringify(mockUpdateOne.mock.calls[0][1])).toContain('gh-none');
+  });
+
+  it('creates a non-self-serve account without an unverified provider email', async () => {
+    mockFindOne.mockResolvedValue(null);
+    mockCreate.mockImplementation(async (doc: Record<string, unknown>) => ({ _id: 'new-id', ...doc }));
+
+    const { err, user } = await runStandard('facebook' as AuthStrategy, {
+      id: 'fb-1',
+      username: 'fbuser',
+      emails: [{ value: 'fb@example.com', verified: false }],
+    });
+
+    expect(err).toBeNull();
+    expect((user as { isNewUser?: boolean }).isNewUser).toBe(true);
+    expect(mockCreate.mock.calls[0][0]).not.toHaveProperty('email');
+  });
+
+  it('reports a generic message when a non-Error is thrown', async () => {
+    mockFindOne.mockResolvedValue(null);
+    mockCreate.mockRejectedValueOnce('boom');
+    vi.spyOn(Logger.globalInstance, 'error').mockImplementation(() => undefined);
+
+    const { info } = await runStandard(AuthStrategy.Google, {
+      id: 'g-throw',
+      emails: [{ value: 'throw@example.com', verified: true }],
+    });
+
+    expect(info).toEqual({ code: 'internal', message: 'Internal error during authentication' });
   });
 });

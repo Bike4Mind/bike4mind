@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
 import { Logger } from '@bike4mind/observability';
 
 const h = vi.hoisted(() => ({
@@ -10,17 +10,17 @@ const h = vi.hoisted(() => ({
   dataLakeAccessGrants: { kind: 'dataLakeAccessGrants' },
   users: { kind: 'users', findByIds: vi.fn(), findActiveEmailsByIds: vi.fn() },
 }));
-vi.mock('@bike4mind/services', () => ({
-  dataLakeService: {
-    reportKeptPersonalLakeShares: h.reportKeptPersonalLakeShares,
-    notifyKeptPersonalLakeShares: h.notifyKeptPersonalLakeShares,
-  },
+vi.mock('@bike4mind/services/dataLakeService/reportKeptPersonalLakeShares', () => ({
+  reportKeptPersonalLakeShares: h.reportKeptPersonalLakeShares,
 }));
-vi.mock('@bike4mind/database', () => ({
-  dataLakeRepository: h.dataLakes,
+vi.mock('@bike4mind/services/dataLakeService/notifyKeptPersonalLakeShares', () => ({
+  notifyKeptPersonalLakeShares: h.notifyKeptPersonalLakeShares,
+}));
+vi.mock('@bike4mind/database/models/ai/DataLakeModel', () => ({ dataLakeRepository: h.dataLakes }));
+vi.mock('@bike4mind/database/models/ai/DataLakeAccessGrantModel', () => ({
   dataLakeAccessGrantRepository: h.dataLakeAccessGrants,
 }));
-vi.mock('@bike4mind/database/auth', () => ({ userRepository: h.users }));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ userRepository: h.users }));
 vi.mock('@bike4mind/server-utils/utils/eventBus', () => ({ EmailEvents: { Send: { publish: h.publish } } }));
 vi.mock('@bike4mind/server-utils/utils/mailer/index', () => ({ default: { sendEmail: h.smtpSendEmail } }));
 
@@ -106,11 +106,16 @@ describe('reportAndNotifyKeptPersonalLakeShares through the queued mailer', () =
     ],
   };
 
-  beforeEach(async () => {
+  let realNotify: typeof import('@bike4mind/services').dataLakeService.notifyKeptPersonalLakeShares;
+  beforeAll(async () => {
+    const { dataLakeService } = await vi.importActual<typeof import('@bike4mind/services')>('@bike4mind/services');
+    realNotify = dataLakeService.notifyKeptPersonalLakeShares;
+  });
+
+  beforeEach(() => {
     vi.clearAllMocks();
     vi.stubEnv('B4M_SELF_HOST', 'false');
-    const { dataLakeService } = await vi.importActual<typeof import('@bike4mind/services')>('@bike4mind/services');
-    h.notifyKeptPersonalLakeShares.mockImplementation(dataLakeService.notifyKeptPersonalLakeShares);
+    h.notifyKeptPersonalLakeShares.mockImplementation(realNotify);
     h.reportKeptPersonalLakeShares.mockResolvedValue(shares);
     h.users.findByIds.mockResolvedValue([{ id: 'departed-1', name: 'Dana Departed' }]);
     h.users.findActiveEmailsByIds.mockResolvedValue([

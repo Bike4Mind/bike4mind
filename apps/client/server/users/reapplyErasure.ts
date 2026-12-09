@@ -2,6 +2,7 @@ import {
   Organization,
   User,
   erasureRecordRepository,
+  lakeFollowRepository,
   realtimeConnectionRepository,
   userRepository,
   withTransaction,
@@ -15,8 +16,9 @@ import type { Logger } from '@bike4mind/observability';
 import { purgeDeletedUserData } from '@bike4mind/server-utils/services/purgeDeletedUserData';
 import { purgeAccountContent } from '@bike4mind/server-utils/users/purgeAccountContent';
 import { purgeAccountFiles } from '@bike4mind/server-utils/users/purgeAccountFiles';
-import { erasureRegistry } from '../dataSubject/erasureRegistry';
-import { assertContributedRegistryValid } from '../dataSubject/registry';
+import { erasureRegistry } from '@bike4mind/server-utils/dataSubject/erasureRegistry';
+import { resolveAccountDataSubject } from '@bike4mind/server-utils/dataSubject/accountSubject';
+import { assertContributedRegistryValid } from '@bike4mind/server-utils/dataSubject/registry/index';
 
 type ReapplyLogger = Pick<Logger, 'info' | 'warn' | 'error'>;
 
@@ -49,11 +51,16 @@ export async function reapplyErasure(
 ): Promise<{ ownedOrganizationIds: string[] }> {
   const owned = await Organization.find({ userId, deletedAt: null, personal: { $ne: true } }, { _id: 1 }).lean();
   const writeRecord = () => erasureRecordRepository.record(record);
-  const restored = await User.findById(userId, { email: 1, deletion: 1 }).lean<{
+  const restored = await User.findById(userId, { email: 1, previousEmails: 1, deletion: 1 }).lean<{
     email?: string | null;
+    previousEmails?: string[];
     deletion?: { source?: string; erasureScope?: unknown } | null;
   }>();
-  const subject = { userId, email: restored?.email ?? null };
+  const subject = await resolveAccountDataSubject({
+    id: userId,
+    email: restored?.email,
+    previousEmails: restored?.previousEmails,
+  });
   const adminErasure = restored?.deletion?.source === 'admin' || restored?.deletion?.erasureScope != null;
   // Fail before deleting the retry anchor if realtime invalidation cannot complete. Unlike the
   // best-effort revoke service, replay must report a partial erasure as a failure.
@@ -90,6 +97,11 @@ export async function reapplyErasure(
   try {
     await realtimeConnectionRepository.endConnections({ userId });
   } finally {
+    try {
+      await lakeFollowRepository.deleteAllForUser(userId);
+    } catch (err) {
+      logger.error(`Failed to delete lake follows during erasure reapply: ${String(err)}`);
+    }
     await purgeDeletedUserData(userId, { deletedBy: 'erasure-reapply', logger, integrationGrants: null });
   }
   return { ownedOrganizationIds: owned.map(o => String(o._id)) };

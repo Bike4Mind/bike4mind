@@ -1,7 +1,8 @@
-import dotenv from 'dotenv';
+import { existsSync } from 'fs';
 import path from 'path';
 
-dotenv.config({ path: path.resolve(__dirname, '../../.env.e2e') });
+const envFile = path.resolve(__dirname, '../../.env.e2e');
+if (existsSync(envFile)) process.loadEnvFile(envFile);
 
 const WEBHOOK_URL = process.env.SLACK_WEBHOOK_URL_SLOW_RESPONSES || '';
 /**
@@ -34,6 +35,12 @@ export const CREDITS_THRESHOLD = 60;
 export interface ModelCreditsData {
   model: string;
   avgCredits: number | null;
+  /**
+   * Each run's credits in order; null where the chip never rendered. Run 1 usually writes the
+   * prompt cache and run 2 reads it back, so the pair separates cache state from prompt growth,
+   * which the average alone cannot.
+   */
+  runCredits?: (number | null)[];
   avgDuration: string | null; // e.g. "6.81 secs."
   successRate: string; // e.g. "2/2"
 }
@@ -60,7 +67,8 @@ export async function notifyCreditsReport(entries: ModelCreditsData[]): Promise<
   const lines = entries
     .map(e => {
       const failed = e.avgCredits === null || e.avgCredits > CREDITS_THRESHOLD;
-      return `• ${e.model} — credits: ${e.avgCredits ?? 'n/a'} ${failed ? ':x:' : ':white_check_mark:'}`;
+      const runs = e.runCredits?.length ? ` (runs: ${e.runCredits.map(c => c ?? 'n/a').join(', ')})` : '';
+      return `• ${e.model} \u2014 credits: ${e.avgCredits ?? 'n/a'}${runs} ${failed ? ':x:' : ':white_check_mark:'}`;
     })
     .join('\n');
   await post(`💳 *AI Credits Report (Playwright)*\n${lines}`);

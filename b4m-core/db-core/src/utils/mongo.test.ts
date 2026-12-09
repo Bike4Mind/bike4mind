@@ -12,6 +12,7 @@ import {
   isMongoNetworkError,
   withTransaction,
   softDeletePlugin,
+  outsideTransaction,
 } from './mongo';
 
 describe('MongoDB Utility Functions', () => {
@@ -333,6 +334,41 @@ describe('MongoDB Utility Functions', () => {
       expect(passedFilter.$or[0]._id).toEqual(id);
       expect(passedFilter.$or[1].userId).toBe('some-user');
     });
+
+    describe('updatedAt on a timestamped schema', () => {
+      // Calls the static as a plain function to inject a fake `this`.
+      const callStatic = (target: mongoose.Schema, name: 'deleteOne' | 'deleteMany') =>
+        (target.statics[name] as (this: unknown, filter: object) => Promise<unknown>).call(fakeThis, { userId: 'u' });
+
+      it('deleteOne and deleteMany set updatedAt alongside deletedAt', async () => {
+        const timestamped = new mongoose.Schema({}, { timestamps: true });
+        softDeletePlugin(timestamped);
+        await callStatic(timestamped, 'deleteOne');
+        await callStatic(timestamped, 'deleteMany');
+        for (const [, update] of [mockUpdateOne.mock.calls[0], mockUpdateMany.mock.calls[0]]) {
+          expect(update.$set.deletedAt).toBeInstanceOf(Date);
+          expect(update.$set.updatedAt).toEqual(update.$set.deletedAt);
+        }
+      });
+
+      it('uses a renamed updatedAt path', async () => {
+        const renamed = new mongoose.Schema({}, { timestamps: { updatedAt: 'modifiedAt' } });
+        softDeletePlugin(renamed);
+        await callStatic(renamed, 'deleteOne');
+        const [, update] = mockUpdateOne.mock.calls[0];
+        expect(update.$set.modifiedAt).toBeInstanceOf(Date);
+        expect(update.$set.updatedAt).toBeUndefined();
+      });
+
+      it('leaves updatedAt alone without timestamps or with updatedAt disabled', async () => {
+        const createdOnly = new mongoose.Schema({}, { timestamps: { updatedAt: false } });
+        softDeletePlugin(createdOnly);
+        await callStatic(schema, 'deleteOne');
+        await callStatic(createdOnly, 'deleteMany');
+        expect(Object.keys(mockUpdateOne.mock.calls[0][1].$set)).toEqual(['deletedAt']);
+        expect(Object.keys(mockUpdateMany.mock.calls[0][1].$set)).toEqual(['deletedAt']);
+      });
+    });
   });
 
   describe('withTransaction retry behavior', () => {
@@ -515,6 +551,34 @@ describe('MongoDB Utility Functions', () => {
       expect(delays[1]).toBeGreaterThanOrEqual(200);
       expect(delays[1]).toBeLessThanOrEqual(250);
     });
+  });
+});
+
+describe('outsideTransaction', () => {
+  type Als = { run<R>(store: unknown, callback: () => R): R; getStore(): unknown };
+  // index.ts turns this on for every import of the package; this file imports ./mongo directly.
+  mongoose.set('transactionAsyncLocalStorage', true);
+  const als = (mongoose as unknown as { transactionAsyncLocalStorage: Als }).transactionAsyncLocalStorage;
+
+  it('runs its callback, across awaits, with no ambient transaction session, and leaves the caller its own', async () => {
+    const store = { session: { id: 'session-1' } };
+    await als.run(store, async () => {
+      const inside = await outsideTransaction(async () => {
+        await Promise.resolve();
+        return als.getStore();
+      });
+      expect(inside).toBeUndefined();
+      expect(als.getStore()).toBe(store);
+    });
+  });
+
+  it('passes the callback result and rejection through', async () => {
+    await expect(outsideTransaction(async () => 42)).resolves.toBe(42);
+    await expect(
+      outsideTransaction(async () => {
+        throw new Error('refused');
+      })
+    ).rejects.toThrow('refused');
   });
 });
 

@@ -33,6 +33,11 @@ interface ParsedContent {
   ext: string | null;
   /** The url actually fetched after redirects; fallback titles and site-name cleanup use it. */
   finalUrl: string;
+  /**
+   * HTML only: true when pruning left under `MIN_SURVIVING_CONTENT_CHARS` of page text, so the stripped
+   * navigation was restored and `textContent` is site chrome. Ordinary ingest keeps that text.
+   */
+  chromeOnly?: boolean;
 }
 
 // Default timeout for URL fetching (10 seconds)
@@ -657,17 +662,16 @@ function pruneChromeFromScope($: CheerioAPI, scope: Cheerio<DomNode>): boolean {
  * (its pruning already rolled back by that call) and the whole document is scanned instead, this
  * time seeing everything `<main>` would have hidden from it.
  */
-function mainContentScope($: CheerioAPI): Cheerio<DomNode> {
+function mainContentScope($: CheerioAPI): { scope: Cheerio<DomNode>; chromeOnly: boolean } {
   const main = $('main, [role="main"]');
   // `Cheerio<T>` is invariant in T, so the two branches' element types (Element vs Document) need
   // widening to their common supertype rather than either one being inferred.
   if (main.length === 1 && main.text().trim()) {
     const scope = main as Cheerio<DomNode>;
-    if (pruneChromeFromScope($, scope)) return scope;
+    if (pruneChromeFromScope($, scope)) return { scope, chromeOnly: false };
   }
   const root = $.root() as Cheerio<DomNode>;
-  pruneChromeFromScope($, root);
-  return root;
+  return { scope: root, chromeOnly: !pruneChromeFromScope($, root) };
 }
 
 /**
@@ -696,12 +700,12 @@ function mainContentScope($: CheerioAPI): Cheerio<DomNode> {
  * collapsed. Returns `''` when nothing extractable was found, so the caller stores nothing rather
  * than falling back to raw HTML.
  */
-function extractReadableText($: CheerioAPI): string {
+function extractReadableText($: CheerioAPI): { text: string; chromeOnly: boolean } {
   $('head, script, style, noscript').remove();
 
   // Chrome pruning (both rules) and its rollback all happen inside this call - see
   // `pruneChromeFromScope`. What comes back is the scope to read from, already pruned.
-  const scope = mainContentScope($);
+  const { scope, chromeOnly } = mainContentScope($);
 
   scope.find('br').replaceWith('\n');
 
@@ -748,10 +752,11 @@ function extractReadableText($: CheerioAPI): string {
   // Bounds-checked defensively: every marker this function emits has a valid index, but a
   // corrupted/out-of-range match should never splice in the literal string "undefined" - leave
   // it as the harmless marker text instead.
-  return collapsed.replace(markerPattern, (match, indexStr) => {
+  const text = collapsed.replace(markerPattern, (match, indexStr) => {
     const index = Number(indexStr);
     return index >= 0 && index < preBlocks.length ? preBlocks[index] : match;
   });
+  return { text, chromeOnly };
 }
 
 // Fetch and parse HTML content from a URL; returns the page title and text.
@@ -834,6 +839,7 @@ export async function fetchAndParseURL(url: string, { logger }: { logger: Logger
 
     let title: string;
     let urlContent: Buffer | string;
+    let chromeOnly = false;
 
     if (urlMimeType === 'application/pdf') {
       urlContent = body;
@@ -846,7 +852,7 @@ export async function fetchAndParseURL(url: string, { logger }: { logger: Logger
       // Fallback names the page from the FINAL url rather than the pasted one - after a redirect the
       // caller's last path segment describes a different document than the one actually fetched.
       title = readPageTitle($, currentUrl) || lastPathSegment(currentUrl);
-      urlContent = extractReadableText($);
+      ({ text: urlContent, chromeOnly } = extractReadableText($));
     }
 
     // Both URLs when they differ: the pasted one is what the user recognises, the final one is what
@@ -872,6 +878,7 @@ export async function fetchAndParseURL(url: string, { logger }: { logger: Logger
       mimeType: urlMimeType,
       ext: mime.extension(urlMimeType) || null,
       finalUrl: currentUrl,
+      ...(chromeOnly ? { chromeOnly } : {}),
     };
   } catch (error) {
     // Redacted for the same reason as the success log: this metadata is attached to the log record, and

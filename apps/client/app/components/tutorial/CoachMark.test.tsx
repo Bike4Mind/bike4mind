@@ -1,9 +1,22 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { a11yAttr } from './a11y';
-import { CoachMark, dockCard, dockPhoneCard, placeCard, type Rect } from './CoachMark';
-import { coachCover, coachTopBar } from './coachCover';
+import { Drawer, Modal, ModalDialog } from '@mui/joy';
+import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
+import { getThemeConfig } from '@client/app/utils/themes';
+import {
+  ABOVE_COACH_CARD,
+  CoachMark,
+  LATEST_ANSWER_SELECTOR,
+  dockCard,
+  dockPhoneCard,
+  holdCard,
+  phoneCardTop,
+  placeCard,
+  type Rect,
+} from './CoachMark';
+import { coachAbove, coachCover, coachTopBar } from './coachCover';
 
 const viewport = { width: 1728, height: 936 };
 const card = { width: 340, height: 170 };
@@ -70,6 +83,86 @@ describe('placeCard', () => {
     const placed = placeCard({ target: tall, obstacles: [], card, viewport });
     expect(placed).toEqual({ side: 'below', left: 16, top: viewport.height - 16 - card.height });
     expect(onScreen(cardAt(placed))).toBe(true);
+  });
+
+  describe('beside a tall answer', () => {
+    // Measured on a 1440x740 window: the composer and the answer above it, which runs past the screen's top.
+    const laptop = { width: 1440, height: 740 };
+    const tallCard = { width: 340, height: 221 };
+    const composer = rect(418, 617, 1368, 724);
+    const answer = rect(436, -141, 1346, 509);
+    const at = ({ left, top }: { left: number; top: number }) =>
+      rect(left, top, left + tallCard.width, top + tallCard.height);
+
+    it('sits beside the composer rather than over the answer above it', () => {
+      const placed = placeCard({
+        target: composer,
+        obstacles: [answer],
+        card: tallCard,
+        viewport: laptop,
+        prefer: 'above',
+      });
+      expect(placed).toEqual({ side: 'left', left: 418 - 12 - 340, top: 740 - 16 - 221 });
+      expect(overlaps(at(placed), answer)).toBe(false);
+      expect(overlaps(at(placed), composer)).toBe(false);
+    });
+
+    it('slides sideways off an answer it cannot rise past, when neither side of the target has room', () => {
+      const wide = rect(200, 600, 1240, 700);
+      const narrowAnswer = rect(300, -200, 1000, 560);
+      const placed = placeCard({ target: wide, obstacles: [narrowAnswer], card: tallCard, viewport: laptop });
+      expect(placed).toEqual({ side: 'above', left: 1000 + 12, top: 600 - 12 - 221 });
+      expect(overlaps(at(placed), narrowAnswer)).toBe(false);
+      expect(overlaps(at(placed), wide)).toBe(false);
+    });
+
+    it('keeps off a ring inside the answer, covering as little of the answer as it can', () => {
+      const expand = rect(1200, 300, 1240, 340);
+      const placed = placeCard({ target: expand, obstacles: [answer], card: tallCard, viewport: laptop });
+      expect(overlaps(at(placed), expand)).toBe(false);
+      const { left, top } = placed;
+      expect(left >= 16 && top >= 16 && left + 340 <= 1424 && top + 221 <= 724).toBe(true);
+    });
+  });
+});
+
+describe('holdCard', () => {
+  const held = rect(24, 700, 364, 870);
+
+  it('keeps the previous spot when it is clear of the target and obstacles', () => {
+    const target = rect(900, 100, 1000, 140);
+    expect(holdCard({ held, target, obstacles: [rect(900, 600, 1200, 700)], card, viewport })).toEqual({
+      left: 24,
+      top: 700,
+    });
+  });
+
+  it('keeps it with no target, as a step docked in a corner', () => {
+    expect(holdCard({ held, target: null, obstacles: [], card, viewport })).toEqual({ left: 24, top: 700 });
+  });
+
+  it('keeps the bottom edge when a taller card would cover an obstacle below its top', () => {
+    const tall = { width: 340, height: 200 };
+    expect(holdCard({ held, target: null, obstacles: [rect(0, 880, 500, 936)], card: tall, viewport })).toEqual({
+      left: 24,
+      top: 670,
+    });
+  });
+
+  it('gives way when the spot would cover the target', () => {
+    expect(holdCard({ held, target: rect(100, 760, 200, 800), obstacles: [], card, viewport })).toBeNull();
+  });
+
+  it('gives way when the spot would cover something the step avoids', () => {
+    expect(holdCard({ held, target: null, obstacles: [rect(0, 800, 500, 936)], card, viewport })).toBeNull();
+  });
+
+  it('gives way when the spot is off screen for the card as it is now', () => {
+    expect(holdCard({ held: rect(24, 800, 364, 936), target: null, obstacles: [], card, viewport })).toBeNull();
+  });
+
+  it('has nothing to keep before any card has been shown', () => {
+    expect(holdCard({ held: null, target: null, obstacles: [], card, viewport })).toBeNull();
   });
 });
 
@@ -148,6 +241,57 @@ describe('dockPhoneCard', () => {
     expect(dockPhoneCard({ ...input, target: rect(16, 0, 374, 844), current: 'bottom' })).toBe('bottom');
     expect(dockPhoneCard({ ...input, target: rect(16, -400, 374, 700) })).toBe('bottom');
   });
+
+  describe('over a short conversation', () => {
+    // Measured on a 480x900 phone: the ringed files button over the composer, and an answer that fits on screen.
+    const wide = { width: 480, height: 900 };
+    const phoneCard = { width: 448, height: 200 };
+    const files = rect(0, 749, 56, 801);
+    const answer = rect(16, 238, 464, 458);
+    const input = { target: files, card: phoneCard, viewport: wide, topInset: 56 };
+
+    it('docks just above the target when each clear edge would cover the answer', () => {
+      expect(dockPhoneCard({ ...input, obstacles: [answer] })).toBe('beside');
+      expect(phoneCardTop('beside', input)).toBe(749 - 12 - 200);
+    });
+
+    it('docks just below a target in the top half', () => {
+      expect(phoneCardTop('beside', { ...input, target: rect(16, 100, 200, 140) })).toBe(140 + 12);
+    });
+
+    it('keeps to the top edge when beside the target would cover the answer too', () => {
+      expect(dockPhoneCard({ ...input, obstacles: [rect(16, 238, 464, 640)] })).toBe('top');
+    });
+
+    it('holds beside the target while it fits there, and leaves once the card grows too tall to', () => {
+      expect(dockPhoneCard({ ...input, obstacles: [], current: 'beside' })).toBe('beside');
+      const grown = { ...input, card: { width: 448, height: 700 }, obstacles: [], current: 'beside' as const };
+      expect(dockPhoneCard(grown)).toBe('top');
+    });
+  });
+
+  describe('when an open nav drawer brings its account button up under the card', () => {
+    // A 390x844 phone with the drawer open: the ringed notebook row, and the account button at the drawer's foot.
+    const notebook = rect(10, 324, 335, 376);
+    const account = rect(16, 772, 329, 828);
+    const input = { target: notebook, card: tall, viewport: phone, current: 'bottom' as const, topInset: 56 };
+
+    it('leaves the bottom for the top when the top is clear of the target and every obstacle', () => {
+      expect(dockPhoneCard({ ...input, obstacles: [account] })).toBe('top');
+    });
+
+    it('docks beside the target when only that spot is clear of both', () => {
+      expect(dockPhoneCard({ ...input, obstacles: [account, rect(16, 60, 374, 300)] })).toBe('beside');
+    });
+
+    it('stays at the bottom when no other spot is clear of the obstacles either', () => {
+      expect(dockPhoneCard({ ...input, obstacles: [account, rect(16, 60, 374, 640)] })).toBe('bottom');
+    });
+
+    it('holds a top it already sits on once the drawer closes over a page whose answer it covers', () => {
+      expect(dockPhoneCard({ ...input, current: 'top', obstacles: [rect(16, -900, 374, 690)] })).toBe('top');
+    });
+  });
 });
 
 describe('CoachMark', () => {
@@ -212,6 +356,97 @@ describe('CoachMark', () => {
     await waitFor(() => expect(cardEl).toHaveStyle({ left: '24px', bottom: `${765 - 652 + 12}px` }));
   });
 
+  describe('keepPosition', () => {
+    const setup = () => {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1568 });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: 765 });
+      boxes.set('anchor', rect(1200, 80, 1300, 120));
+      // Where the first step's card sits once shown: the bottom-left corner.
+      boxes.set('tutorial-coach-card', rect(24, 590, 364, 740));
+      stubRects();
+    };
+    const first = () => (
+      <>
+        <button data-testid="anchor">Open</button>
+        <CoachMark stepKey="first" body="One." placement="left" onLeave={() => undefined} />
+      </>
+    );
+    const second = (keepPosition: boolean) => (
+      <>
+        <button data-testid="anchor">Open</button>
+        <CoachMark
+          stepKey="second"
+          body="Two."
+          anchor="anchor"
+          placement="below"
+          keepPosition={keepPosition}
+          onLeave={() => undefined}
+        />
+      </>
+    );
+
+    it('stays where the previous step left the card, not beside the new anchor', async () => {
+      setup();
+      const { rerender } = render(first());
+      const cardEl = screen.getByTestId('tutorial-coach-card');
+      await waitFor(() => expect(cardEl).toHaveStyle({ left: '24px' }));
+      rerender(second(true));
+      await waitFor(() => expect(cardEl).toHaveStyle({ left: '24px', top: '590px' }));
+    });
+
+    it('holds the spot carried in from the previous step, not its own latest one', async () => {
+      setup();
+      const { rerender } = render(first());
+      const cardEl = screen.getByTestId('tutorial-coach-card');
+      await waitFor(() => expect(cardEl).toHaveStyle({ left: '24px' }));
+      rerender(second(true));
+      await waitFor(() => expect(cardEl).toHaveStyle({ top: '590px' }));
+      // The card now measures elsewhere, as it does after following an anchor: the next render of this step
+      // holds the spot carried in from the previous step, not wherever the card last sat.
+      boxes.set('tutorial-coach-card', rect(700, 300, 1040, 450));
+      rerender(second(true));
+      await waitFor(() => expect(cardEl).toHaveStyle({ left: '24px', top: '590px' }));
+    });
+
+    it('moves beside the new anchor without it', async () => {
+      setup();
+      const { rerender } = render(first());
+      const cardEl = screen.getByTestId('tutorial-coach-card');
+      await waitFor(() => expect(cardEl).toHaveStyle({ left: '24px' }));
+      rerender(second(false));
+      await waitFor(() => expect(cardEl).toHaveStyle({ top: `${120 + 6 + 12}px` }));
+    });
+
+    it('gives way when the previous spot would cover the new anchor', async () => {
+      setup();
+      boxes.set('anchor', rect(100, 600, 200, 640));
+      const { rerender } = render(first());
+      const cardEl = screen.getByTestId('tutorial-coach-card');
+      await waitFor(() => expect(cardEl).toHaveStyle({ left: '24px' }));
+      rerender(second(true));
+      await waitFor(() => expect(cardEl).not.toHaveStyle({ top: '590px', left: '24px' }));
+    });
+
+    it('docks to the phone edge instead of holding a spot from before the window narrowed', async () => {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1568 });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: 844 });
+      boxes.set('anchor', rect(16, 600, 374, 640));
+      // Saved on the wide screen; it still fits and clears the anchor once narrowed, so only the phone check stops the hold.
+      boxes.set('tutorial-coach-card', rect(24, 300, 364, 450));
+      stubRects();
+      const { rerender } = render(first());
+      const cardEl = screen.getByTestId('tutorial-coach-card');
+      await waitFor(() => expect(cardEl).toHaveStyle({ left: '24px' }));
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+      act(() => {
+        window.dispatchEvent(new Event('resize'));
+      });
+      rerender(second(true));
+      await waitFor(() => expect(cardEl).toHaveStyle({ left: '16px' }));
+      expect(cardEl).not.toHaveStyle({ top: '300px' });
+    });
+  });
+
   it('keeps clear of an avoided element beside its anchor, as a status line over the composer', async () => {
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1568 });
     Object.defineProperty(window, 'innerHeight', { configurable: true, value: 765 });
@@ -233,6 +468,77 @@ describe('CoachMark', () => {
       </>
     );
     await waitFor(() => expect(screen.getByTestId('tutorial-coach-card')).toHaveStyle({ top: `${615 - 12 - 150}px` }));
+  });
+
+  describe('over a note stacked above the composer', () => {
+    // A 1200 x 800 desktop with the side menu open: the composer spans x 300-1180 with Send in its bottom row,
+    // the 32px status line sits over it, and the low-balance offer (title, three lines of copy, its button row and
+    // 8px padding: about 142px tall) sits 8px above that line.
+    const composer = rect(300, 680, 1180, 792);
+    const note = rect(300, 490, 1180, 632);
+    const coachCard = { width: 340, height: 190 };
+
+    const renderStepOne = (withNote = true) => {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1200 });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: 800 });
+      boxes.set('session-bottom-container', composer);
+      boxes.set('send-message-btn', rect(1140, 744, 1172, 776));
+      if (withNote) boxes.set('session-composer-notes', note);
+      boxes.set('tutorial-coach-card', rect(0, 0, coachCard.width, coachCard.height));
+      stubRects();
+      const tree = (showNote: boolean) => (
+        <>
+          <div data-testid="session-composer-notes">
+            {showNote && (
+              <div data-testid="affordable-model-offer">
+                <button>Get Pro</button>
+                <button>Top up</button>
+              </div>
+            )}
+          </div>
+          <div data-testid="session-bottom-container">
+            <button data-testid="send-message-btn">Send</button>
+          </div>
+          <CoachMark
+            stepKey="first-steps-send"
+            body="Press Send."
+            anchor="send-message-btn"
+            anchorScope='[data-testid="session-bottom-container"]'
+            placement="above"
+            onLeave={() => undefined}
+          />
+        </>
+      );
+      const view = render(tree(withNote));
+      return { cardEl: screen.getByTestId('tutorial-coach-card'), view, tree };
+    };
+    const placed = (el: HTMLElement) => {
+      const left = parseFloat(el.style.left);
+      const top = parseFloat(el.style.top);
+      return rect(left, top, left + coachCard.width, top + coachCard.height);
+    };
+
+    it('rises above the notes rather than covering their buttons', async () => {
+      const { cardEl } = renderStepOne();
+      await waitFor(() => expect(cardEl).toHaveStyle({ left: '300px', top: `${note.top - 12 - coachCard.height}px` }));
+      expect(overlaps(placed(cardEl), note)).toBe(false);
+      expect(overlaps(placed(cardEl), composer)).toBe(false);
+    });
+
+    it('sits just above the composer when no note is showing', async () => {
+      const { cardEl } = renderStepOne(false);
+      await waitFor(() =>
+        expect(cardEl).toHaveStyle({ left: '300px', top: `${composer.top - 12 - coachCard.height}px` })
+      );
+    });
+
+    it('drops back above the composer once the note is dismissed', async () => {
+      const { cardEl, view, tree } = renderStepOne();
+      await waitFor(() => expect(cardEl).toHaveStyle({ top: `${note.top - 12 - coachCard.height}px` }));
+      boxes.delete('session-composer-notes');
+      view.rerender(tree(false));
+      await waitFor(() => expect(cardEl).toHaveStyle({ top: `${composer.top - 12 - coachCard.height}px` }));
+    });
   });
 
   it("docks the step pill clear of the composer's voice button, which no step has to name", async () => {
@@ -391,6 +697,128 @@ describe('CoachMark', () => {
     await waitFor(() => expect(cardEl).toHaveStyle({ left: `${800 - 340 - 16}px` }));
   });
 
+  describe('over an open dialog', () => {
+    // The project tour's Add Notebooks dialog at 1500 x 900: a footer of actions, a search box and a list of rows,
+    // each with its checkbox at the left.
+    const rows = [260, 320, 380, 440, 500, 560, 620, 680, 740];
+    const addNotebooks = (width: number) => {
+      const left = width < 600 ? 10 : 275;
+      const right = width - left;
+      boxes.set('dlg', rect(left, 45, right, 855));
+      boxes.set('dlg-close', rect(right - 35, 55, right - 10, 80));
+      boxes.set('dlg-search', rect(left + 30, 180, right - 30, 216));
+      rows.forEach((top, i) => boxes.set(`dlg-row-${i}`, rect(left + 45, top, left + 65, top + 20)));
+      boxes.set('dlg-actions', rect(left, 795, right, 855));
+      boxes.set('dlg-select-all', rect(right - 330, 809, right - 190, 841));
+      boxes.set('dlg-add', rect(right - 170, 809, right - 30, 841));
+      return (
+        <div role="dialog" aria-modal="true" data-testid="dlg">
+          <button data-testid="dlg-close">Close</button>
+          <input data-testid="dlg-search" />
+          {rows.map((_, i) => (
+            <input key={i} type="checkbox" data-testid={`dlg-row-${i}`} />
+          ))}
+          <div className="MuiDialogActions-root" data-testid="dlg-actions">
+            <button data-testid="dlg-select-all">Select all</button>
+            <button data-testid="dlg-add" disabled>
+              Add 0 items
+            </button>
+          </div>
+        </div>
+      );
+    };
+    const sizeWindow = (width: number, height: number) => {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: height });
+    };
+
+    it('docks above the footer while the dialog covers its anchor, not over the Add button', async () => {
+      sizeWindow(1500, 900);
+      boxes.set('project-tab-notebooks', rect(400, 200, 500, 230));
+      boxes.set('tutorial-coach-card', rect(0, 0, 340, 170));
+      stubRects();
+      render(
+        <>
+          <div {...{ [a11yAttr('ariaHidden')]: 'true' }}>
+            <button data-testid="project-tab-notebooks">Notebooks</button>
+          </div>
+          {addNotebooks(1500)}
+          <CoachMark
+            stepKey="s"
+            body="Open Notebooks and press Add Notebooks."
+            anchor="project-tab-notebooks"
+            placement="below"
+            onLeave={() => undefined}
+          />
+        </>
+      );
+      const cardEl = screen.getByTestId('tutorial-coach-card');
+      await waitFor(() => expect(cardEl).toHaveStyle({ right: '24px', bottom: `${900 - 795 + 12}px` }));
+    });
+
+    it("moves to the other side rather than over a row's checkbox in its own corner", async () => {
+      sizeWindow(1500, 900);
+      boxes.set('tutorial-coach-card', rect(0, 0, 340, 170));
+      stubRects();
+      render(
+        <>
+          {addNotebooks(1500)}
+          <CoachMark stepKey="s" body="Tick the top notebook." placement="left" onLeave={() => undefined} />
+        </>
+      );
+      const cardEl = screen.getByTestId('tutorial-coach-card');
+      await waitFor(() => expect(cardEl).toHaveStyle({ right: '24px', bottom: `${900 - 795 + 12}px` }));
+      expect(cardEl.style.left).toBe('');
+    });
+
+    it('keeps off the footer on a phone, where every spot covers some row', async () => {
+      sizeWindow(390, 900);
+      boxes.set('tutorial-coach-card', rect(0, 0, 340, 170));
+      stubRects();
+      render(
+        <>
+          {addNotebooks(390)}
+          <CoachMark stepKey="s" body="Tick the top notebook." placement="left" onLeave={() => undefined} />
+        </>
+      );
+      const cardEl = screen.getByTestId('tutorial-coach-card');
+      await waitFor(() => expect(cardEl).toHaveStyle({ bottom: `${900 - 795 + 12}px` }));
+    });
+
+    it('ignores a dialog kept mounted while closed, docking in its corner', async () => {
+      sizeWindow(1500, 900);
+      boxes.set('tutorial-coach-card', rect(0, 0, 340, 170));
+      stubRects();
+      // Joy portals a modal's root straight into the body and marks it hidden while closed.
+      const closedRoot = document.body.appendChild(document.createElement('div'));
+      closedRoot.className = 'MuiModal-root MuiModal-hidden';
+      render(addNotebooks(1500), { container: closedRoot });
+      render(<CoachMark stepKey="s" body="Tick the top notebook." placement="left" onLeave={() => undefined} />);
+      const cardEl = screen.getByTestId('tutorial-coach-card');
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      expect(cardEl).toHaveStyle({ left: '24px', bottom: '24px' });
+      closedRoot.remove();
+    });
+
+    it('docks in its corner once the dialog closes', async () => {
+      sizeWindow(1500, 900);
+      boxes.set('tutorial-coach-card', rect(0, 0, 340, 170));
+      stubRects();
+      const dialog = addNotebooks(1500);
+      const page = (open: boolean) => (
+        <>
+          {open && dialog}
+          <CoachMark stepKey="s" body="Tick the top notebook." placement="left" onLeave={() => undefined} />
+        </>
+      );
+      const { rerender } = render(page(true));
+      const cardEl = screen.getByTestId('tutorial-coach-card');
+      await waitFor(() => expect(cardEl).toHaveStyle({ right: '24px' }));
+      rerender(page(false));
+      await waitFor(() => expect(cardEl).toHaveStyle({ left: '24px', bottom: '24px' }));
+    });
+  });
+
   it('drops the ring while a modal covers the anchor, and brings it back once the modal closes', async () => {
     boxes.set('verb', rect(650, 457, 772, 485));
     boxes.set('tutorial-coach-card', rect(0, 0, 340, 150));
@@ -426,6 +854,70 @@ describe('CoachMark', () => {
     const cardEl = screen.getByTestId('tutorial-coach-card');
     await waitFor(() => expect(cardEl).toHaveStyle({ top: '16px', left: '16px' }));
     expect(cardEl).toHaveStyle({ width: 'calc(100vw - 32px)' });
+  });
+
+  const appTheme = extendTheme({ ...getThemeConfig() });
+  const LatestAnswer = ({ scroller }: { scroller?: React.Ref<HTMLDivElement> }) => (
+    <div ref={scroller} data-testid="chat-scroller" style={{ overflowY: 'auto' }}>
+      <div data-testid="virtuoso-item-list">
+        <div>
+          <div data-testid="ai-response-root-container">The answer</div>
+        </div>
+      </div>
+    </div>
+  );
+
+  it('finds the newest answer with the selector it keeps clear of', () => {
+    render(<LatestAnswer />);
+    expect(document.querySelector(LATEST_ANSWER_SELECTOR)).toBe(screen.getByTestId('ai-response-root-container'));
+  });
+
+  it('keeps off the newest answer on a desktop, sitting beside its anchor instead', async () => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 740 });
+    boxes.set('send', rect(1300, 660, 1340, 700));
+    boxes.set('ai-response-root-container', rect(436, -141, 1346, 509));
+    boxes.set('tutorial-coach-card', rect(0, 0, 340, 150));
+    stubRects();
+    render(
+      <CssVarsProvider theme={appTheme}>
+        <LatestAnswer />
+        <button data-testid="send">Send</button>
+        <CoachMark stepKey="s" body="Press Send." anchor="send" onLeave={() => undefined} />
+      </CssVarsProvider>
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('tutorial-coach-card')).toHaveStyle({ left: `${1294 - 12 - 340}px`, top: '574px' })
+    );
+  });
+
+  it('scrolls the start of an answer out from under a top-docked phone card, once per step', async () => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 844 });
+    boxes.set('send', rect(330, 780, 374, 820));
+    boxes.set('ai-response-root-container', rect(16, 100, 374, 700));
+    boxes.set('tutorial-coach-card', rect(16, 16, 374, 216));
+    stubRects();
+    const scrollBy = vi.fn();
+    const scroller = (el: HTMLDivElement | null) => {
+      if (!el) return;
+      Object.defineProperty(el, 'scrollHeight', { configurable: true, value: 2000 });
+      Object.defineProperty(el, 'clientHeight', { configurable: true, value: 700 });
+      el.scrollBy = scrollBy;
+    };
+    const step = (stepKey: string) => (
+      <CssVarsProvider theme={appTheme}>
+        <LatestAnswer scroller={scroller} />
+        <button data-testid="send">Send</button>
+        <CoachMark stepKey={stepKey} body="Press Send." anchor="send" onLeave={() => undefined} />
+      </CssVarsProvider>
+    );
+    const { rerender } = render(step('s'));
+    await waitFor(() => expect(scrollBy).toHaveBeenCalledWith({ top: 100 - 216 - 12 }));
+    expect(screen.getByTestId('tutorial-coach-card')).toHaveStyle({ top: '16px' });
+    rerender(step('s'));
+    await new Promise(resolve => setTimeout(resolve, 300));
+    expect(scrollBy).toHaveBeenCalledTimes(1);
   });
 
   it('docks below the top bar on a phone, leaving its menu button pressable', async () => {
@@ -518,6 +1010,113 @@ describe('CoachMark', () => {
     await waitFor(() => expect(screen.getByTestId('tutorial-coach-card')).toBeVisible());
   });
 
+  describe('on a phone with the nav drawer open over a long answer', () => {
+    // Measured as First steps' last step lays out at 390x844: the step-4 answer runs from far above the screen to
+    // just over the composer, the drawer's notebook row is ringed, and the account button sits at its foot.
+    const AVOID_ANSWER = '[data-testid="virtuoso-item-list"] > :last-child [data-testid="ai-response"]';
+    const scrollBy = vi.fn();
+    const scroller = (el: HTMLDivElement | null) => {
+      if (!el) return;
+      Object.defineProperty(el, 'scrollHeight', { configurable: true, value: 3000 });
+      Object.defineProperty(el, 'clientHeight', { configurable: true, value: 700 });
+      el.scrollBy = scrollBy;
+    };
+    const Page = ({ open, anchor = 'sidenav-item-session-btn' }: { open: boolean; anchor?: string }) => (
+      <>
+        <header data-testid="bar" {...coachTopBar} />
+        <div ref={scroller} style={{ overflowY: 'auto' }}>
+          <div data-testid="virtuoso-item-list">
+            <div>
+              <div data-testid="ai-response-root-container">
+                <div data-testid="ai-response">Your three biggest costs after rent</div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <button data-testid="send">Send</button>
+        <nav data-testid="sidenav-container" {...coachCover(open)}>
+          <button data-testid="sidenav-item-session-btn">Tutorial: First steps</button>
+          <div data-testid="profile-menu-card" role="button" tabIndex={0}>
+            Account menu
+          </div>
+        </nav>
+        <CoachMark
+          stepKey="first-steps-notebooks"
+          body="This conversation is saved as a notebook in the side menu."
+          anchor={anchor}
+          avoid={AVOID_ANSWER}
+          onLeave={() => undefined}
+        />
+      </>
+    );
+    const layOut = () => {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: 844 });
+      boxes.set('bar', rect(0, 0, 390, 56));
+      boxes.set('ai-response-root-container', rect(16, -900, 374, 690));
+      boxes.set('ai-response', rect(16, -900, 374, 690));
+      boxes.set('sidenav-item-session-btn', rect(16, 330, 329, 370));
+      boxes.set('profile-menu-card', rect(16, 772, 329, 828));
+      boxes.set('tutorial-coach-card', rect(16, 72, 374, 292));
+      stubRects();
+      scrollBy.mockClear();
+    };
+    const BOTTOM = { left: '16px', bottom: '16px' };
+    const TOP = { left: '16px', top: '72px' };
+    const quiet = () => act(() => new Promise(resolve => setTimeout(resolve, 300)));
+
+    it('docks to the top, clear of the account button, as the hidden answer stops counting', async () => {
+      layOut();
+      render(<Page open />);
+      const cardEl = screen.getByTestId('tutorial-coach-card');
+      await waitFor(() => expect(cardEl).toHaveStyle(TOP));
+      await quiet();
+      expect(cardEl).toHaveStyle(TOP);
+      // The answer sits under the drawer, so a card docked over it does not scroll it.
+      expect(scrollBy).not.toHaveBeenCalled();
+    });
+
+    it('keeps to the bottom with the drawer closed, as before', async () => {
+      layOut();
+      render(<Page open={false} />);
+      const cardEl = screen.getByTestId('tutorial-coach-card');
+      await waitFor(() => expect(cardEl).toHaveStyle(BOTTOM));
+      await quiet();
+      expect(cardEl).toHaveStyle(BOTTOM);
+    });
+
+    it('moves off the account button once the drawer opens, though only its cover attribute changes', async () => {
+      layOut();
+      render(<Page open={false} />);
+      const cardEl = screen.getByTestId('tutorial-coach-card');
+      await waitFor(() => expect(cardEl).toHaveStyle(BOTTOM));
+      await quiet();
+      act(() => screen.getByTestId('sidenav-container').setAttribute('data-coach-cover', 'true'));
+      await waitFor(() => expect(cardEl).toHaveStyle(TOP));
+    });
+
+    it('still keeps off the answer on a step whose anchor is outside the drawer', async () => {
+      layOut();
+      boxes.set('send', rect(330, 400, 374, 440));
+      boxes.set('ai-response-root-container', rect(16, 500, 374, 700));
+      boxes.set('ai-response', rect(16, 500, 374, 700));
+      render(<Page open={false} anchor="send" />);
+      await waitFor(() => expect(screen.getByTestId('tutorial-coach-card')).toHaveStyle(TOP));
+    });
+
+    it('leaves the account button of a closed drawer out of its way', async () => {
+      layOut();
+      boxes.set('send', rect(330, 400, 374, 440));
+      boxes.delete('ai-response-root-container');
+      boxes.delete('ai-response');
+      render(<Page open={false} anchor="send" />);
+      const cardEl = screen.getByTestId('tutorial-coach-card');
+      await waitFor(() => expect(cardEl).toHaveStyle(BOTTOM));
+      await quiet();
+      expect(cardEl).toHaveStyle(BOTTOM);
+    });
+  });
+
   it('takes focus to its primary button once a drawer that hid it closes', async () => {
     const Page = ({ open }: { open: boolean }) => (
       <>
@@ -554,6 +1153,53 @@ describe('CoachMark', () => {
       screen.getByTestId('panel').prepend(document.createElement('p'));
     });
     await waitFor(() => expect(screen.getByTestId('tutorial-anchor-ring')).toHaveStyle({ top: `${420 - 6}px` }));
+  });
+
+  it('finds an anchor that slides on screen in a CSS transition once the transition ends', async () => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 844 });
+    boxes.set('menu-item', rect(8, 900, 382, 944));
+    boxes.set('tutorial-coach-card', rect(0, 0, 358, 200));
+    stubRects();
+    render(
+      <>
+        <div data-testid="drawer">
+          <button data-testid="menu-item">Add</button>
+        </div>
+        <CoachMark stepKey="s" body="Choose Add." anchor="menu-item" onLeave={() => undefined} />
+      </>
+    );
+    expect(screen.queryByTestId('tutorial-anchor-ring')).toBeNull();
+    boxes.set('menu-item', rect(8, 640, 382, 684));
+    act(() => {
+      screen.getByTestId('drawer').dispatchEvent(new Event('transitionend', { bubbles: true }));
+    });
+    expect(await screen.findByTestId('tutorial-anchor-ring')).toHaveStyle({ top: `${640 - 6}px` });
+    expect(screen.getByTestId('tutorial-coach-card')).toHaveStyle({ top: '16px' });
+  });
+
+  it('docks by where an anchor lands, not where it passed through while its sheet slid up', async () => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 844 });
+    boxes.set('file-row', rect(16, 700, 374, 830));
+    boxes.set('tutorial-coach-card', rect(0, 0, 358, 200));
+    stubRects();
+    render(
+      <>
+        <div data-testid="sheet">
+          <button data-testid="file-row">monthly-spending.csv</button>
+        </div>
+        <CoachMark stepKey="s" body="Select the file." anchor="file-row" onLeave={() => undefined} />
+      </>
+    );
+    expect(await screen.findByTestId('tutorial-anchor-ring')).toHaveStyle({ top: `${700 - 6}px` });
+    boxes.set('file-row', rect(16, 355, 374, 485));
+    act(() => {
+      screen.getByTestId('sheet').dispatchEvent(new Event('transitionend', { bubbles: true }));
+    });
+    await waitFor(() => expect(screen.getByTestId('tutorial-anchor-ring')).toHaveStyle({ top: `${355 - 6}px` }));
+    // The bottom is the phone card's home edge; the top would cover the sheet's header, search and tabs.
+    expect(screen.getByTestId('tutorial-coach-card')).toHaveStyle({ bottom: '16px' });
   });
 
   it('shows the step count, or the heading on a card without one', () => {
@@ -733,6 +1379,18 @@ describe('CoachMark', () => {
     expect(screen.getByTestId('tutorial-coach-pill')).toBeVisible();
   });
 
+  it('offers no Leave on a card that ends the module, keeping its own action and the hide button', () => {
+    render(
+      <CoachMark stepKey="finale" body="b" title="Where next" offerLeave={false} onLeave={vi.fn()}>
+        <button data-testid="finale-done">Done</button>
+      </CoachMark>
+    );
+    expect(screen.queryByTestId('tutorial-coach-leave')).toBeNull();
+    expect(screen.queryByText('Leave tutorial')).toBeNull();
+    expect(screen.getByTestId('finale-done')).toBeInTheDocument();
+    expect(screen.getByTestId('tutorial-coach-hide')).toBeInTheDocument();
+  });
+
   it('closes a panel card from its X, with no pill and no separate Leave', () => {
     const onLeave = vi.fn();
     render(<CoachMark stepKey="bridge" body="b" title="Done" panel onLeave={onLeave} />);
@@ -762,5 +1420,226 @@ describe('CoachMark', () => {
     } finally {
       target.remove();
     }
+  });
+});
+
+describe('CoachMark over a step dialog', () => {
+  const appTheme = extendTheme({ ...getThemeConfig() });
+  const title = 'Open the import dialog';
+  const hiddenAncestor = (el: HTMLElement) => el.closest('[aria-hidden="true"]');
+
+  function MountProbe({ onMount }: { onMount: () => void }) {
+    useEffect(onMount, [onMount]);
+    return null;
+  }
+
+  function Page({
+    open,
+    stacked = false,
+    keepMounted = false,
+    coach = true,
+    over,
+    onMount = () => undefined,
+  }: {
+    open: boolean;
+    stacked?: boolean;
+    keepMounted?: boolean;
+    coach?: boolean;
+    /** A drawer opened over the step dialog: the tutorial's own step list or the nav, which cover the card, or another. */
+    over?: 'steps' | 'nav' | 'plain';
+    onMount?: () => void;
+  }) {
+    return (
+      <CssVarsProvider theme={appTheme}>
+        {coach && (
+          <CoachMark stepKey="import" title={title} body="Pick a file." onLeave={() => undefined}>
+            <MountProbe onMount={onMount} />
+          </CoachMark>
+        )}
+        <Modal open={open} keepMounted={keepMounted}>
+          <ModalDialog aria-label="Import" data-testid="import-dialog">
+            <button type="button">Choose file</button>
+          </ModalDialog>
+        </Modal>
+        <Modal open={stacked}>
+          <ModalDialog aria-label="Confirm" data-testid="confirm-dialog">
+            <button type="button">OK</button>
+          </ModalDialog>
+        </Modal>
+        <Drawer open={over === 'steps'} slotProps={{ root: { sx: { zIndex: ABOVE_COACH_CARD }, ...coachAbove } }}>
+          <div data-testid="steps-drawer">Steps</div>
+        </Drawer>
+        <Drawer open={over === 'nav'}>
+          <nav data-testid="nav-drawer" {...coachCover(over === 'nav')}>
+            Nav
+          </nav>
+        </Drawer>
+        <Drawer open={over === 'plain'}>
+          <div data-testid="plain-drawer">Details</div>
+        </Drawer>
+      </CssVarsProvider>
+    );
+  }
+
+  it('moves the card into an open dialog so assistive tech reads it, and back home after, without remounting the step', async () => {
+    const onMount = vi.fn();
+    const { rerender } = render(<Page open={false} onMount={onMount} />);
+    const home = screen.getByTestId('tutorial-coach-home');
+    expect(home).toContainElement(screen.getByTestId('tutorial-coach-card'));
+
+    rerender(<Page open onMount={onMount} />);
+    // The modal hides the page the card renders in, so only a card that moved is still read.
+    await waitFor(() => expect(hiddenAncestor(home)).not.toBeNull());
+    await waitFor(() => expect(hiddenAncestor(screen.getByTestId('tutorial-coach-card'))).toBeNull());
+    expect(screen.getByRole('dialog', { name: title })).toBe(screen.getByTestId('tutorial-coach-card'));
+
+    rerender(<Page open={false} onMount={onMount} />);
+    await waitFor(() => expect(home).toContainElement(screen.getByTestId('tutorial-coach-card')));
+    expect(hiddenAncestor(screen.getByTestId('tutorial-coach-card'))).toBeNull();
+    expect(screen.getByRole('dialog', { name: title })).toBeInTheDocument();
+    expect(onMount).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the pill readable while the card is tucked away over an open dialog', async () => {
+    render(<Page open />);
+    fireEvent.click(screen.getByTestId('tutorial-coach-hide'));
+    const pill = await screen.findByTestId('tutorial-coach-pill');
+    await waitFor(() => expect(hiddenAncestor(pill)).toBeNull());
+    expect(screen.getByRole('button', { name: 'Show tutorial card' })).toBe(pill);
+    expect(hiddenAncestor(screen.getByTestId('tutorial-coach-home'))).not.toBeNull();
+  });
+
+  it('follows the topmost of two stacked dialogs, and returns to the one under it when that closes', async () => {
+    const { rerender } = render(<Page open />);
+    await waitFor(() =>
+      expect(screen.getByTestId('import-dialog').parentElement).toContainElement(
+        screen.getByTestId('tutorial-coach-card')
+      )
+    );
+
+    rerender(<Page open stacked />);
+    await waitFor(() =>
+      expect(screen.getByTestId('confirm-dialog').parentElement).toContainElement(
+        screen.getByTestId('tutorial-coach-card')
+      )
+    );
+    expect(hiddenAncestor(screen.getByTestId('tutorial-coach-card'))).toBeNull();
+
+    rerender(<Page open />);
+    await waitFor(() =>
+      expect(screen.getByTestId('import-dialog').parentElement).toContainElement(
+        screen.getByTestId('tutorial-coach-card')
+      )
+    );
+    expect(hiddenAncestor(screen.getByTestId('tutorial-coach-card'))).toBeNull();
+  });
+
+  it('comes home when a dialog kept mounted closes, which only flips aria-hidden', async () => {
+    const { rerender } = render(<Page open keepMounted />);
+    await waitFor(() => expect(hiddenAncestor(screen.getByTestId('tutorial-coach-home'))).not.toBeNull());
+    await waitFor(() => expect(hiddenAncestor(screen.getByTestId('tutorial-coach-card'))).toBeNull());
+
+    rerender(<Page open={false} keepMounted />);
+    await waitFor(() =>
+      expect(screen.getByTestId('tutorial-coach-home')).toContainElement(screen.getByTestId('tutorial-coach-card'))
+    );
+    expect(screen.getByTestId('import-dialog')).toBeInTheDocument();
+    expect(hiddenAncestor(screen.getByTestId('tutorial-coach-card'))).toBeNull();
+  });
+
+  it('leaves nothing behind in the dialog when the card unmounts there', async () => {
+    const { rerender } = render(<Page open />);
+    const modalRoot = screen.getByTestId('import-dialog').parentElement as HTMLElement;
+    await waitFor(() => expect(modalRoot).toContainElement(screen.getByTestId('tutorial-coach-card')));
+    const withCard = modalRoot.childElementCount;
+
+    rerender(<Page open coach={false} />);
+    expect(screen.queryByTestId('tutorial-coach-card')).toBeNull();
+    expect(modalRoot.childElementCount).toBe(withCard - 1);
+  });
+
+  it.each([
+    ['the step list drawn above the card', 'steps'],
+    ['a nav drawer marked to cover the card', 'nav'],
+  ] as const)('stays home under %s, and returns to the step dialog after it closes', async (_, over) => {
+    const dialogHolds = (el: HTMLElement) => screen.getByTestId('import-dialog').parentElement!.contains(el);
+    const { rerender } = render(<Page open />);
+    await waitFor(() => expect(dialogHolds(screen.getByTestId('tutorial-coach-card'))).toBe(true));
+
+    rerender(<Page open over={over} />);
+    await screen.findByTestId(over === 'steps' ? 'steps-drawer' : 'nav-drawer');
+    await waitFor(() =>
+      expect(screen.getByTestId('tutorial-coach-home')).toContainElement(screen.getByTestId('tutorial-coach-card'))
+    );
+
+    rerender(<Page open />);
+    await waitFor(() => expect(dialogHolds(screen.getByTestId('tutorial-coach-card'))).toBe(true));
+  });
+
+  it("lets a click on the card bubble to the step dialog's React parents only while the card sits in it", async () => {
+    const onClick = vi.fn();
+    const Wrapped = ({ open }: { open: boolean }) => (
+      <CssVarsProvider theme={appTheme}>
+        <CoachMark stepKey="import" title={title} body="Pick a file." onLeave={() => undefined} />
+        <div onClick={onClick}>
+          <Modal open={open}>
+            <ModalDialog aria-label="Import" data-testid="import-dialog" />
+          </Modal>
+        </div>
+      </CssVarsProvider>
+    );
+    const { rerender } = render(<Wrapped open={false} />);
+    fireEvent.click(screen.getByTestId('tutorial-coach-card'));
+    expect(onClick).not.toHaveBeenCalled();
+
+    rerender(<Wrapped open />);
+    await waitFor(() => expect(hiddenAncestor(screen.getByTestId('tutorial-coach-card'))).toBeNull());
+    fireEvent.click(screen.getByTestId('tutorial-coach-card'));
+    expect(onClick).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends Shift+Tab from the card back into the step dialog, where focus stays', async () => {
+    render(<Page open />);
+    await waitFor(() => expect(hiddenAncestor(screen.getByTestId('tutorial-coach-card'))).toBeNull());
+    const hideButton = screen.getByTestId('tutorial-coach-hide');
+    act(() => hideButton.focus());
+    expect(hideButton).toHaveFocus();
+
+    fireEvent.keyDown(hideButton, { key: 'Tab', shiftKey: true });
+    const choose = screen.getByRole('button', { name: 'Choose file' });
+    expect(choose).toHaveFocus();
+    await act(() => new Promise(resolve => setTimeout(resolve, 100)));
+    expect(choose).toHaveFocus();
+  });
+
+  it('moves into a drawer opened over the step dialog, and back into the dialog after the drawer closes', async () => {
+    const holds = (testid: string) =>
+      screen
+        .getByTestId(testid)
+        .closest('.MuiDrawer-root, .MuiModal-root')!
+        .contains(screen.getByTestId('tutorial-coach-card'));
+    const { rerender } = render(<Page open />);
+    await waitFor(() => expect(holds('import-dialog')).toBe(true));
+
+    rerender(<Page open over="plain" />);
+    await waitFor(() => expect(holds('plain-drawer')).toBe(true));
+    expect(hiddenAncestor(screen.getByTestId('tutorial-coach-card'))).toBeNull();
+
+    // The closed drawer stays in the page, and Joy leaves its root without aria-hidden.
+    rerender(<Page open />);
+    await waitFor(() => expect(holds('import-dialog')).toBe(true));
+    expect(screen.getByTestId('tutorial-coach-card').closest('.MuiDrawer-hidden')).toBeNull();
+  });
+
+  it('comes home, not into a closed drawer, when the dialog closes after drawers mounted under it', async () => {
+    const { rerender } = render(<Page open />);
+    await waitFor(() => expect(hiddenAncestor(screen.getByTestId('tutorial-coach-card'))).toBeNull());
+
+    rerender(<Page open={false} />);
+    await waitFor(() => expect(screen.queryByTestId('import-dialog')).toBeNull());
+    await waitFor(() =>
+      expect(screen.getByTestId('tutorial-coach-home')).toContainElement(screen.getByTestId('tutorial-coach-card'))
+    );
+    expect(screen.getByTestId('tutorial-coach-card').closest('.MuiDrawer-hidden')).toBeNull();
   });
 });

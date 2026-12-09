@@ -1,3 +1,4 @@
+import { getAbortAwareRetrySignal, reportUsageOnAbort, retryAbortAware } from './abortAwareRetry';
 import {
   ARTIFACT_REMOVED_PLACEHOLDER,
   ChatModels,
@@ -9,9 +10,14 @@ import {
   stripToolArtifactMarkup,
   type CacheUsageStats,
   type ModelInfo,
+  type OffPeakPricing,
 } from '@bike4mind/common';
 import { stripToolDependentMessages } from './toolPairingUtils';
-import { OutputBudgetExhaustedError, StreamEndedWithoutFinishError } from './llmEmptyTurnErrors';
+import {
+  HiddenReasoningOnlyEmptyError,
+  OutputBudgetExhaustedError,
+  StreamEndedWithoutFinishError,
+} from './llmEmptyTurnErrors';
 import { appendCacheInclusiveTurn, cachedTokensFromUsage, splitCacheInclusiveInput } from './cacheInclusiveUsage';
 import OpenAI from 'openai';
 import { providerFetchOptions } from './providerDispatcher';
@@ -19,6 +25,7 @@ import { ChatCompletionChunk, ChatCompletionCreateParams } from 'openai/resource
 import { Stream } from 'openai/streaming';
 import { Logger } from '@bike4mind/observability';
 import { executeToolsBatch, shouldEndTurnAfterTools, toolFailureLogLevel } from './executeToolsBatch';
+import { replayableText } from './replayPreToolText';
 import { recordToolResult, type RecordableToolUse } from './recordToolResult';
 import {
   declaredArtifactType,
@@ -48,6 +55,19 @@ import { injectJsonSchemaInstruction, isBestEffortJsonSchema } from './responseF
 import { normalizeOpenAIFinishReason } from './stopReason';
 
 type ToolRoundResult = { tool: IChoiceEndToolUse['tool']; result: string };
+
+/**
+ * Off-peak rates are half the peak rates, and peak is 01:00-04:00 and 06:00-10:00 UTC on weekdays.
+ * Chinese public holidays are off-peak all day, which this does not model, so they bill at peak.
+ * @see https://api-docs.deepseek.com/quick_start/pricing
+ */
+export const DEEPSEEK_OFF_PEAK: OffPeakPricing = {
+  multiplier: 0.5,
+  peakWindows: [
+    { days: [1, 2, 3, 4, 5], start: '01:00', end: '04:00' },
+    { days: [1, 2, 3, 4, 5], start: '06:00', end: '10:00' },
+  ],
+};
 
 /**
  * DeepSeek's models, served from their own OpenAI-compatible endpoint.
@@ -86,10 +106,7 @@ export class DeepSeekBackend implements ICompletionBackend {
    * top of these rows. DeepSeek's own GET /models returns id/object/owned_by and
    * nothing else, so everything below has to live here.
    *
-   * Prices are the PEAK rates. Off-peak (outside 01:00-04:00 and 06:00-10:00 UTC,
-   * Mon-Fri) is exactly half, and ModelInfo.pricing is keyed by context tier with
-   * no time dimension to express that in - so the rate that never under-bills is
-   * the one recorded.
+   * Prices are the peak rates; DEEPSEEK_OFF_PEAK discounts them outside peak hours.
    */
   async getModelInfo(): Promise<ModelInfo[]> {
     return [
@@ -105,6 +122,7 @@ export class DeepSeekBackend implements ICompletionBackend {
           // $0.30 / 1M in on a cache miss, $0.006 / 1M on a hit, $1.20 / 1M out.
           1000000: { input: 0.3 / 1000000, output: 1.2 / 1000000, cache_read: 0.006 / 1000000 },
         },
+        offPeak: DEEPSEEK_OFF_PEAK,
         can_think: true,
         supportsVision: true,
         supportsTools: true,
@@ -125,6 +143,7 @@ export class DeepSeekBackend implements ICompletionBackend {
           // $1.32 / 1M in on a cache miss, $0.044 / 1M on a hit, $3.96 / 1M out.
           1000000: { input: 1.32 / 1000000, output: 3.96 / 1000000, cache_read: 0.044 / 1000000 },
         },
+        offPeak: DEEPSEEK_OFF_PEAK,
         can_think: true,
         // Text only: the multimodal work landed on the Flash line, and the vision
         // aliases route there rather than here.
@@ -145,6 +164,7 @@ export class DeepSeekBackend implements ICompletionBackend {
     callback: (text: (string | null | undefined)[], completionInfo: CompletionInfo) => Promise<void>,
     toolsUsed: Array<RecordableToolUse> = []
   ): Promise<void> {
+    const retrySignal = getAbortAwareRetrySignal(options);
     this.currentModel = model;
 
     const toolCallCount = options._internal?.toolCallCount ?? 0;
@@ -252,16 +272,53 @@ export class DeepSeekBackend implements ICompletionBackend {
     // the adapter exists to read the cache counters back out.
     const cacheStrategy = options.cacheStrategy;
 
-    const response = await this._api.chat.completions.create(parameters, { signal: options.abortSignal });
+    // A turn carries the send time of its request and the time its usage arrived; it bills at peak if either
+    // falls in a DEEPSEEK_OFF_PEAK peak window. The OpenAI SDK's own retries run inside one create(), so
+    // outside abort-aware retries startedAt can be the first attempt's send time, which errs toward peak.
+    // Tools run before a round is appended, so the append time would be late.
+    let requestStartedAt = Date.now();
+    let usageArrivedAt: number | undefined;
+    const appendTurn = (prior: CompletionInfo['turnUsage'], prompt: number, cached: number, output: number) =>
+      appendCacheInclusiveTurn(prior, prompt, cached, output, {
+        startedAt: requestStartedAt,
+        finishedAt: usageArrivedAt ?? Date.now(),
+      });
+
+    const create = async () => {
+      requestStartedAt = Date.now();
+      const created = await this._api.chat.completions.create(parameters, {
+        signal: options.abortSignal,
+        ...(retrySignal ? { maxRetries: 0 } : {}),
+      });
+      usageArrivedAt = created instanceof Stream ? undefined : Date.now();
+      return created;
+    };
+    const response = retrySignal ? await retryAbortAware(create, retrySignal) : await create();
     let inputTokens = 0;
     let outputTokens = 0;
 
     if (!(response instanceof Stream)) {
+      if (retrySignal?.aborted) {
+        const usage = response.usage;
+        let usageOnAbort: CompletionInfo | undefined;
+        if (usage) {
+          const turnUsage = appendTurn(
+            undefined,
+            usage.prompt_tokens,
+            cachedTokensFromUsage(usage as unknown as Record<string, unknown>),
+            usage.completion_tokens
+          );
+          const { startedAt, finishedAt, ...totals } = turnUsage[0];
+          usageOnAbort = { ...totals, turnUsage };
+        }
+        await reportUsageOnAbort(retrySignal, callback, usageOnAbort);
+      }
       const streamedText: string[] = [];
       // The empty guard keys on prose produced, not on streamedText: the monologue
       // is wrapped into streamedText too, so a guard keyed there cannot tell a
       // budget-exhausted reasoning turn from an answered one.
       let sawProse = false;
+      let sawReasoning = false;
 
       if (!response.choices || response.choices.length === 0) {
         throw new Error('No choices returned from the DeepSeek API');
@@ -279,8 +336,9 @@ export class DeepSeekBackend implements ICompletionBackend {
         // monologue as the whole answer and never run the tool. Both DeepSeek ids
         // reason by default, so that is the normal agentic turn, not an edge case.
         const reasoningContent = (c.message as { reasoning_content?: string }).reasoning_content;
+        if (reasoningContent) sawReasoning = true;
 
-        if (c.message.tool_calls && c.message.tool_calls.length > 0) {
+        if (!retrySignal && c.message.tool_calls && c.message.tool_calls.length > 0) {
           for (const toolCall of c.message.tool_calls) {
             if (toolCall.type !== 'function') continue;
             if (toolCall.function.arguments) {
@@ -426,7 +484,7 @@ export class DeepSeekBackend implements ICompletionBackend {
                     accumCacheReadTokens + turnCacheReadTokens
                   ),
                   outputTokens: accumOutputTokens + (response.usage?.completion_tokens || 0),
-                  turnUsage: appendCacheInclusiveTurn(
+                  turnUsage: appendTurn(
                     accumTurnUsage,
                     response.usage?.prompt_tokens || 0,
                     turnCacheReadTokens,
@@ -450,7 +508,7 @@ export class DeepSeekBackend implements ICompletionBackend {
                   accumInputTokens: accumInputTokens + (response.usage?.prompt_tokens || 0),
                   accumOutputTokens: accumOutputTokens + (response.usage?.completion_tokens || 0),
                   accumCacheReadTokens: accumCacheReadTokens + turnCacheReadTokens,
-                  accumTurnUsage: appendCacheInclusiveTurn(
+                  accumTurnUsage: appendTurn(
                     accumTurnUsage,
                     response.usage?.prompt_tokens || 0,
                     turnCacheReadTokens,
@@ -473,7 +531,7 @@ export class DeepSeekBackend implements ICompletionBackend {
                 accumCacheReadTokens + turnCacheReadTokens
               ),
               outputTokens: accumOutputTokens + (response.usage?.completion_tokens || 0),
-              turnUsage: appendCacheInclusiveTurn(
+              turnUsage: appendTurn(
                 accumTurnUsage,
                 response.usage?.prompt_tokens || 0,
                 turnCacheReadTokens,
@@ -499,6 +557,14 @@ export class DeepSeekBackend implements ICompletionBackend {
       if (!sawProse && toolsUsed.length === 0) {
         const finish = response.choices[0]?.finish_reason;
         if (finish === 'length') throw new OutputBudgetExhaustedError('DeepSeek', model);
+        // Not the capped round (tools stripped at maxToolCalls), whose empty is deterministic.
+        if (sawReasoning && finish !== undefined && toolCallCount < maxToolCalls) {
+          throw new HiddenReasoningOnlyEmptyError(
+            'DeepSeek',
+            model,
+            `DeepSeek returned only reasoning for ${model}, with no displayed text and no tool call (finish_reason: ${finish}).`
+          );
+        }
         throw new Error(`DeepSeek returned no content for ${model} (finish_reason: ${finish ?? 'unknown'}).`);
       }
 
@@ -514,7 +580,7 @@ export class DeepSeekBackend implements ICompletionBackend {
       await callback(streamedText, {
         ...splitCacheInclusiveInput(accumInputTokens + (response.usage?.prompt_tokens || 0), totalCacheReadTokens),
         outputTokens: accumOutputTokens + (response.usage?.completion_tokens || 0),
-        turnUsage: appendCacheInclusiveTurn(
+        turnUsage: appendTurn(
           accumTurnUsage,
           response.usage?.prompt_tokens || 0,
           turnCacheReadTokens,
@@ -525,6 +591,7 @@ export class DeepSeekBackend implements ICompletionBackend {
         ...(bestEffortFormat ? { responseFormatMode: 'best-effort' as const } : {}),
         ...(finishReason ? { stopReason: finishReason } : {}),
       });
+      retrySignal?.throwIfAborted();
       return;
     }
 
@@ -543,6 +610,7 @@ export class DeepSeekBackend implements ICompletionBackend {
     for await (const chunk of response) {
       const streamedText: string[] = [];
       if (chunk.usage) {
+        usageArrivedAt = Date.now();
         inputTokens = Math.max(inputTokens, chunk.usage?.prompt_tokens || 0);
         outputTokens += chunk.usage?.completion_tokens || 0;
         const chunkCached = cachedTokensFromUsage(chunk.usage as unknown as Record<string, unknown>);
@@ -602,7 +670,7 @@ export class DeepSeekBackend implements ICompletionBackend {
       await callback(streamedText, {
         ...splitCacheInclusiveInput(accumInputTokens + inputTokens, accumCacheReadTokens + cachedTokensFromStream),
         outputTokens: accumOutputTokens + outputTokens,
-        turnUsage: appendCacheInclusiveTurn(accumTurnUsage, inputTokens, cachedTokensFromStream, outputTokens),
+        turnUsage: appendTurn(accumTurnUsage, inputTokens, cachedTokensFromStream, outputTokens),
         toolsUsed: toolsUsed.length > 0 ? toolsUsed : undefined,
         ...(normalizedFinishReason ? { stopReason: normalizedFinishReason } : {}),
       });
@@ -616,7 +684,7 @@ export class DeepSeekBackend implements ICompletionBackend {
       await callback([reasoningEscaper.flush() + '</think>'], {
         ...splitCacheInclusiveInput(accumInputTokens + inputTokens, accumCacheReadTokens + cachedTokensFromStream),
         outputTokens: accumOutputTokens + outputTokens,
-        turnUsage: appendCacheInclusiveTurn(accumTurnUsage, inputTokens, cachedTokensFromStream, outputTokens),
+        turnUsage: appendTurn(accumTurnUsage, inputTokens, cachedTokensFromStream, outputTokens),
         toolsUsed: toolsUsed.length > 0 ? toolsUsed : undefined,
       });
       isInThinkingBlock = false;
@@ -630,6 +698,15 @@ export class DeepSeekBackend implements ICompletionBackend {
       // An aborted stream also ends with no finish reason; that is a stop, not a dropped stream to retry.
       if (streamFinishReason === undefined && !options.abortSignal?.aborted) {
         throw new StreamEndedWithoutFinishError('DeepSeek', model);
+      }
+      // A finished turn only (an aborted one has no finish reason), and not the capped round (tools
+      // stripped at maxToolCalls), whose empty is deterministic.
+      if (streamedReasoning && streamFinishReason !== undefined && toolCallCount < maxToolCalls) {
+        throw new HiddenReasoningOnlyEmptyError(
+          'DeepSeek',
+          model,
+          `DeepSeek returned only reasoning for ${model}, with no displayed text and no tool call (finish_reason: ${streamFinishReason}).`
+        );
       }
       throw new Error(`DeepSeek returned no content for ${model} (finish_reason: ${streamFinishReason ?? 'unknown'}).`);
     }
@@ -662,7 +739,7 @@ export class DeepSeekBackend implements ICompletionBackend {
       await callback([''], {
         ...splitCacheInclusiveInput(accumInputTokens + inputTokens, accumCacheReadTokens + cachedTokensFromStream),
         outputTokens: accumOutputTokens + outputTokens,
-        turnUsage: appendCacheInclusiveTurn(accumTurnUsage, inputTokens, cachedTokensFromStream, outputTokens),
+        turnUsage: appendTurn(accumTurnUsage, inputTokens, cachedTokensFromStream, outputTokens),
         toolsUsed: toolsUsed.length > 0 ? toolsUsed : undefined,
         ...(cacheStats ? { cacheStats } : {}),
         ...(bestEffortFormat ? { responseFormatMode: 'best-effort' as const } : {}),
@@ -787,7 +864,7 @@ export class DeepSeekBackend implements ICompletionBackend {
             });
           }
         }
-        this.pushToolRound(messages, roundResults, streamedReasoning || undefined);
+        this.pushToolRound(messages, roundResults, streamedReasoning || undefined, streamedRoundText);
 
         const requestedToolNames = func.flatMap(tool => (tool.name ? [tool.name] : []));
         if (shouldEndTurnAfterTools(requestedToolNames, options.tools, streamedRoundText)) {
@@ -799,7 +876,7 @@ export class DeepSeekBackend implements ICompletionBackend {
             toolsUsed,
             ...splitCacheInclusiveInput(accumInputTokens + inputTokens, accumCacheReadTokens + cachedTokensFromStream),
             outputTokens: accumOutputTokens + outputTokens,
-            turnUsage: appendCacheInclusiveTurn(accumTurnUsage, inputTokens, cachedTokensFromStream, outputTokens),
+            turnUsage: appendTurn(accumTurnUsage, inputTokens, cachedTokensFromStream, outputTokens),
             ...(cacheStats ? { cacheStats } : {}),
             stopReason: 'tool_use',
           });
@@ -818,12 +895,7 @@ export class DeepSeekBackend implements ICompletionBackend {
               accumInputTokens: accumInputTokens + inputTokens,
               accumOutputTokens: accumOutputTokens + outputTokens,
               accumCacheReadTokens: accumCacheReadTokens + cachedTokensFromStream,
-              accumTurnUsage: appendCacheInclusiveTurn(
-                accumTurnUsage,
-                inputTokens,
-                cachedTokensFromStream,
-                outputTokens
-              ),
+              accumTurnUsage: appendTurn(accumTurnUsage, inputTokens, cachedTokensFromStream, outputTokens),
               artifactGuard,
             },
           },
@@ -837,7 +909,7 @@ export class DeepSeekBackend implements ICompletionBackend {
         await callback([null], {
           ...splitCacheInclusiveInput(accumInputTokens + inputTokens, accumCacheReadTokens + cachedTokensFromStream),
           outputTokens: accumOutputTokens + outputTokens,
-          turnUsage: appendCacheInclusiveTurn(accumTurnUsage, inputTokens, cachedTokensFromStream, outputTokens),
+          turnUsage: appendTurn(accumTurnUsage, inputTokens, cachedTokensFromStream, outputTokens),
           toolsUsed: toolsUsed.length > 0 ? toolsUsed : undefined,
           ...(cacheStats ? { cacheStats } : {}),
         });
@@ -888,11 +960,16 @@ export class DeepSeekBackend implements ICompletionBackend {
    * per call leaves every message after the first without `reasoning_content`,
    * which DeepSeek's thinking mode rejects with a 400.
    */
-  private pushToolRound(messages: IMessage[], round: ToolRoundResult[], reasoningContent: string | undefined) {
+  private pushToolRound(
+    messages: IMessage[],
+    round: ToolRoundResult[],
+    reasoningContent: string | undefined,
+    assistantText?: string
+  ) {
     if (round.length === 0) return;
 
     messages.push({
-      content: null,
+      content: replayableText(assistantText) ?? null,
       role: 'assistant',
       ...(reasoningContent ? { reasoning_content: reasoningContent } : {}),
       tool_calls: round.map(({ tool }) => ({

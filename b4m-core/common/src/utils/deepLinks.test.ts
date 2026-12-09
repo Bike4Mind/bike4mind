@@ -3,6 +3,7 @@ import {
   ADMIN_DLQ_REPLAY_TAB_SLUG,
   ADMIN_FEEDBACK_TAB_SLUG,
   ADMIN_MODERATION_INCIDENTS_TAB_SLUG,
+  ADMIN_SHADOW_DETECTIONS_TAB_SLUG,
   ADMIN_AUDIT_LOG_TAB_SLUG,
   ADMIN_TAB_PARAM,
   ADMIN_USERS_TAB_SLUG,
@@ -10,11 +11,17 @@ import {
   DLQ_QUEUE_PARAM,
   FEEDBACK_ID_PARAM,
   MODERATION_INCIDENT_ID_PARAM,
+  SHADOW_DETECTION_DETECTOR_PARAM,
   QUEST_ID_PARAM,
   adminAuditLogPath,
+  adminSettingPath,
+  ADMIN_SETTINGS_SECTION_PARAM,
+  ADMIN_SETTINGS_TAB_SLUG,
+  ADMIN_SETTING_KEY_PARAM,
   adminDlqReplayPath,
   adminFeedbackRecordPath,
   adminModerationIncidentPath,
+  adminShadowDetectionsPath,
   adminUserProfilePath,
   sessionPath,
   sessionTurnPath,
@@ -34,6 +41,14 @@ describe('deepLinks', () => {
     const url = new URL(adminDlqReplayPath('fab-file-chunk'), 'https://app.example');
     expect(url.searchParams.get(ADMIN_TAB_PARAM)).toBe(ADMIN_DLQ_REPLAY_TAB_SLUG);
     expect(url.searchParams.get(DLQ_QUEUE_PARAM)).toBe('fab-file-chunk');
+  });
+
+  it('addresses the Detections tab, optionally narrowed to one detector', () => {
+    expect(adminShadowDetectionsPath()).toBe(`/admin?${ADMIN_TAB_PARAM}=${ADMIN_SHADOW_DETECTIONS_TAB_SLUG}`);
+    const url = new URL(adminShadowDetectionsPath('accountCampaign&x=1'), 'https://app.example');
+    expect(url.searchParams.get(ADMIN_TAB_PARAM)).toBe(ADMIN_SHADOW_DETECTIONS_TAB_SLUG);
+    expect(url.searchParams.get(SHADOW_DETECTION_DETECTOR_PARAM)).toBe('accountCampaign&x=1');
+    expect(url.searchParams.has('x')).toBe(false);
   });
 
   it('addresses a moderation incident by tab slug and id', () => {
@@ -97,5 +112,22 @@ describe('deepLinks', () => {
 
   it('adminAuditLogPath with no arguments is just the tab', () => {
     expect(adminAuditLogPath()).toBe('/admin?tab=audit-log');
+  });
+
+  describe('adminSettingPath', () => {
+    it('opens the section that holds the setting and names the setting', () => {
+      const url = new URL(adminSettingPath('enforceCredits'), 'https://app.example');
+      expect(url.pathname).toBe('/admin');
+      expect(url.searchParams.get(ADMIN_TAB_PARAM)).toBe(ADMIN_SETTINGS_TAB_SLUG);
+      expect(url.searchParams.get(ADMIN_SETTINGS_SECTION_PARAM)).toBe('userManagement');
+      expect(url.searchParams.get(ADMIN_SETTING_KEY_PARAM)).toBe('enforceCredits');
+    });
+
+    it('still links to the tab for a key with no known section, and encodes it', () => {
+      const url = new URL(adminSettingPath('x&tab=users'), 'https://app.example');
+      expect(url.searchParams.get(ADMIN_SETTINGS_SECTION_PARAM)).toBeNull();
+      expect(url.searchParams.get(ADMIN_TAB_PARAM)).toBe(ADMIN_SETTINGS_TAB_SLUG);
+      expect(url.searchParams.get(ADMIN_SETTING_KEY_PARAM)).toBe('x&tab=users');
+    });
   });
 });

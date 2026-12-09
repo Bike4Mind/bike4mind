@@ -39,22 +39,31 @@ vi.mock('@bike4mind/server-utils/utils/apiKeyRateLimitCheck', async orig => ({
 vi.mock('@bike4mind/server-utils/middlewares/rateLimit', () => ({
   rateLimit: () => (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
-vi.mock('@bike4mind/services', async orig => {
-  const actual = await orig<Record<string, unknown>>();
-  return {
-    ...actual,
-    userApiKeyService: {
-      ...(actual.userApiKeyService as object),
-      validateUserApiKey: (...a: unknown[]) => h.validate(...a),
-    },
-  };
-});
+vi.mock('@bike4mind/services/userApiKeyService/validate', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  validateUserApiKey: (...a: unknown[]) => h.validate(...a),
+}));
 vi.mock('@bike4mind/database', async orig => {
   const actual = await orig<Record<string, unknown>>();
   const RealUser = actual.User as Record<string, unknown>;
   return {
     ...actual,
     connectDB: vi.fn().mockResolvedValue(undefined),
+    User: Object.assign(Object.create(RealUser), {
+      findById: (...a: unknown[]) => h.findUser(...a),
+      updateMany: vi.fn().mockResolvedValue(undefined),
+    }),
+    userRepository: { findById: (...a: unknown[]) => h.findUser(...a) },
+  };
+});
+vi.mock('@bike4mind/database/connect', () => ({
+  connectDB: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  const RealUser = actual.User as Record<string, unknown>;
+  return {
+    ...actual,
     User: Object.assign(Object.create(RealUser), {
       findById: (...a: unknown[]) => h.findUser(...a),
       updateMany: vi.fn().mockResolvedValue(undefined),
@@ -599,7 +608,38 @@ describe('/api/v1/skills/market wire shapes', () => {
       query: byId,
     });
     expect(res._getStatusCode()).toBe(201);
-    expect(h.submit).toHaveBeenCalledWith(expect.anything(), LISTING_ID, undefined, expect.anything());
+    expect(h.submit).toHaveBeenCalledWith(
+      expect.anything(),
+      LISTING_ID,
+      { tags: undefined, fromSkillId: undefined, overwrite: undefined },
+      expect.anything()
+    );
+  });
+
+  it('new version passes from_skill_id and overwrite to the shared logic', async () => {
+    const res = await fire(versionsHandler, {
+      method: 'POST',
+      url: `/api/v1/skills/market/listings/${LISTING_ID}/versions`,
+      query: byId,
+      body: { from_skill_id: 'copy-1', overwrite: true },
+    });
+    expect(res._getStatusCode()).toBe(201);
+    expect(h.submit).toHaveBeenCalledWith(
+      expect.anything(),
+      LISTING_ID,
+      { tags: undefined, fromSkillId: 'copy-1', overwrite: true },
+      expect.anything()
+    );
+  });
+
+  it("new version publishes the shared logic's 409 `code` as `errorCode`", async () => {
+    h.submit.mockRejectedValue(
+      new ConflictError('Dana published v2 since your last base.', { code: 'stale_base', liveVersion: 2 })
+    );
+    const res = await ROUTES.versions();
+    expect(res._getStatusCode()).toBe(409);
+    expect(res._getJSONData()).toMatchObject({ errorCode: 'stale_base' });
+    expect(res._getJSONData()).not.toHaveProperty('code');
   });
 
   it('import refreshing an earlier copy answers 200', async () => {

@@ -1,7 +1,14 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { isModelDeprecated, pricingTierForTokens, type ModelInfo } from '@bike4mind/common';
+import {
+  ALL_IMAGE_MODELS,
+  isModelDeprecated,
+  pricingTierForTokens,
+  SCHEDULED_IMAGE_MODEL_SUNSETS,
+  type ModelInfo,
+} from '@bike4mind/common';
 import {
   DEPRECATED_MODEL_MAP,
+  REDIRECT_NOT_BEFORE,
   buildSupersededIndex,
   catalogSuccessors,
   resetReplacedByOverlay,
@@ -34,20 +41,53 @@ describe('resolveDeprecatedModelId', () => {
     vi.restoreAllMocks();
   });
 
+  describe('a mapping held until its deprecationDate', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('keeps the model through the day before its date and redirects from the date on', () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-12-10T23:59:59Z'));
+      expect(resolveDeprecatedModelId('gpt-5')).toBe('gpt-5');
+      expect(recordDeprecatedModelRequest).not.toHaveBeenCalled();
+
+      vi.setSystemTime(new Date('2026-12-11T00:00:00Z'));
+      expect(resolveDeprecatedModelId('gpt-5')).toBe('gpt-6.2-sol');
+    });
+
+    it('never holds an id with no table entry, whatever the date', () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2020-01-01T00:00:00Z'));
+      expect(resolveDeprecatedModelId('gpt-5-chat-latest')).toBe('gpt-5.5');
+    });
+
+    it('leaves a held id out of the superseded index until its date', () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      const gpt5 = { id: 'gpt-5', name: 'GPT-5' } as ModelInfo;
+      const sol = { id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol' } as ModelInfo;
+      vi.setSystemTime(new Date('2026-12-10T12:00:00Z'));
+      expect(buildSupersededIndex([gpt5, sol], [gpt5, sol]).some(e => e.id === 'gpt-5')).toBe(false);
+
+      vi.setSystemTime(new Date('2026-12-11T12:00:00Z'));
+      expect(buildSupersededIndex([gpt5, sol], [sol]).find(e => e.id === 'gpt-5')?.replacementId).toBe('gpt-6.2-sol');
+    });
+  });
+
   it('should resolve deprecated Bedrock model IDs', () => {
     expect(resolveDeprecatedModelId('anthropic.claude-3-5-sonnet-20240620-v1:0')).toBe(
-      'global.anthropic.claude-sonnet-4-6'
+      'global.anthropic.claude-sonnet-5-5'
     );
     expect(resolveDeprecatedModelId('us.anthropic.claude-3-5-sonnet-20241022-v2:0')).toBe(
-      'global.anthropic.claude-sonnet-4-6'
+      'global.anthropic.claude-sonnet-5-5'
     );
     expect(resolveDeprecatedModelId('us.anthropic.claude-3-7-sonnet-20250219-v1:0')).toBe(
-      'global.anthropic.claude-sonnet-4-6'
+      'global.anthropic.claude-sonnet-5-5'
     );
     expect(resolveDeprecatedModelId('anthropic.claude-3-haiku-20240307-v1:0')).toBe(
       'global.anthropic.claude-haiku-5-5'
     );
-    expect(resolveDeprecatedModelId('anthropic.claude-3-opus-20240229-v1:0')).toBe('global.anthropic.claude-opus-4-8');
+    expect(resolveDeprecatedModelId('anthropic.claude-3-opus-20240229-v1:0')).toBe('global.anthropic.claude-opus-5-5');
     expect(resolveDeprecatedModelId('us.anthropic.claude-3-5-haiku-20241022-v1:0')).toBe(
       'global.anthropic.claude-haiku-5-5'
     );
@@ -67,7 +107,7 @@ describe('resolveDeprecatedModelId', () => {
 
   it('should pass through unknown model IDs unchanged', () => {
     expect(resolveDeprecatedModelId('claude-sonnet-4-6')).toBe('claude-sonnet-4-6');
-    expect(resolveDeprecatedModelId('gpt-4o')).toBe('gpt-4o');
+    expect(resolveDeprecatedModelId('gpt-5.5')).toBe('gpt-5.5');
     expect(resolveDeprecatedModelId('some-future-model')).toBe('some-future-model');
   });
 
@@ -93,12 +133,9 @@ describe('resolveDeprecatedModelId', () => {
     expect(resolveDeprecatedModelId('grok-vision-beta')).toBe('grok-4.5');
   });
 
-  it('maps Grok 3 Mini Fast to grok-4.5 and leaves the Grok 3 Mini budget pin alone', () => {
-    // grok-3-mini is deprecated in the catalog, so a redirect to it would be a dead target.
+  it('maps Grok 3 Mini and Grok 3 Mini Fast to grok-4.5', () => {
     expect(resolveDeprecatedModelId('grok-3-mini-fast')).toBe('grok-4.5');
-    // grok-3-mini has no cheaper equivalent, so it must pass through
-    // untouched -- mapping it up would raise input cost 6.7x and output 12x.
-    expect(resolveDeprecatedModelId('grok-3-mini')).toBe('grok-3-mini');
+    expect(resolveDeprecatedModelId('grok-3-mini')).toBe('grok-4.5');
   });
 
   /**
@@ -176,6 +213,12 @@ const UNMAPPED_LEGACY: ReadonlySet<string> = new Set<string>([
   'gemini-2.5-flash-preview-09-25',
   'gemini-2.5-pro-preview-05-06',
   'flux-pro',
+  // Dated to mirror AWS's lifecycle; no same-family successor on Bedrock to map them to.
+  'meta.llama3-8b-instruct-v1:0',
+  'meta.llama3-70b-instruct-v1:0',
+  'us.meta.llama4-maverick-17b-instruct-v1:0',
+  'us.meta.llama4-scout-17b-instruct-v1:0',
+  'us.deepseek.r1-v1:0',
 ]);
 
 /**
@@ -184,15 +227,13 @@ const UNMAPPED_LEGACY: ReadonlySet<string> = new Set<string>([
  * and no cheaper successor keeps its intent. Anything not listed must not cost more.
  */
 const KNOWN_COST_RAISES: ReadonlySet<string> = new Set<string>([
-  'gpt-5-chat-latest -> gpt-5.5',
-  'gpt-5.1-chat-latest -> gpt-5.5',
   'gemini-2.5-pro -> gemini-3.5-flash',
   'gemini-2.5-flash-lite -> gemini-3.1-flash-lite',
-  'kimi-k2.5 -> kimi-k2.6',
-  // Grok 3 Mini, the cheaper target, is deprecated in the catalog; Grok 4.5 is the only current one.
-  'grok-3-mini-fast -> grok-4.5',
-  // Cheaper below 100K prompt tokens; above that Haiku 5.5's long-context tier costs more.
-  'anthropic.claude-3-haiku-20240307-v1:0 -> global.anthropic.claude-haiku-5-5',
+  'grok-3-mini -> grok-4.5',
+  'grok-4-0709 -> grok-4.5',
+  'gpt-5 -> gpt-6.2-sol',
+  'gpt-5-nano -> gpt-6-luna',
+  'gemini-2.5-flash-image -> gemini-3.1-flash-image',
 ]);
 
 describe('DEPRECATED_MODEL_MAP invariants', () => {
@@ -227,6 +268,37 @@ describe('DEPRECATED_MODEL_MAP invariants', () => {
       unmapped,
       `models carrying a deprecationDate with no DEPRECATED_MODEL_MAP entry: ${unmapped.join(', ')}`
     ).toEqual([]);
+  });
+
+  it('holds the redirect of every mapped, still-served model until its deprecationDate', async () => {
+    const { models } = await staticCatalog();
+    const byId = new Map(models.map(m => [String(m.id), m]));
+    const unheld = models
+      .filter(m => m.deprecationDate && !isModelDeprecated(m) && !m.disabled && DEPRECATED_MODEL_MAP[m.id])
+      .filter(m => REDIRECT_NOT_BEFORE[m.id] !== m.deprecationDate)
+      .map(m => `${m.id} (${m.deprecationDate})`);
+    const drifted = Object.entries(REDIRECT_NOT_BEFORE)
+      .filter(
+        ([id, date]) => byId.get(id)?.deprecationDate !== date || byId.get(id)?.disabled || !DEPRECATED_MODEL_MAP[id]
+      )
+      .map(([id, date]) => `${id} (${date})`);
+
+    expect(unheld, `future-dated mappings missing from REDIRECT_NOT_BEFORE: ${unheld.join(', ')}`).toEqual([]);
+    expect(drifted, `REDIRECT_NOT_BEFORE entries out of sync with the tables: ${drifted.join(', ')}`).toEqual([]);
+  });
+
+  it('agrees with the scheduled image sunsets that image requests resolve through', () => {
+    for (const [id, { from, successor }] of Object.entries(SCHEDULED_IMAGE_MODEL_SUNSETS)) {
+      expect(DEPRECATED_MODEL_MAP[id], id).toBe(successor);
+      expect(REDIRECT_NOT_BEFORE[id], id).toBe(from);
+    }
+  });
+
+  it('has a scheduled image sunset for every held image redirect', () => {
+    const imageIds = new Set<string>(ALL_IMAGE_MODELS);
+    for (const [id, date] of Object.entries(REDIRECT_NOT_BEFORE).filter(([id]) => imageIds.has(id))) {
+      expect(SCHEDULED_IMAGE_MODEL_SUNSETS[id], id).toEqual({ from: date, successor: DEPRECATED_MODEL_MAP[id] });
+    }
   });
 
   it('keeps the legacy exemption list honest', async () => {
@@ -353,13 +425,13 @@ describe('Bedrock Claude retirements', () => {
   const now = new Date('2026-10-15T00:00:00Z');
 
   it.each([
-    ['us.anthropic.claude-opus-4-20250514-v1:0', 'global.anthropic.claude-opus-4-8'],
-    ['us.anthropic.claude-sonnet-4-20250514-v1:0', 'global.anthropic.claude-sonnet-4-6'],
+    ['us.anthropic.claude-opus-4-20250514-v1:0', 'global.anthropic.claude-opus-5-5'],
+    ['us.anthropic.claude-sonnet-4-20250514-v1:0', 'global.anthropic.claude-sonnet-5-5'],
     ['anthropic.claude-3-haiku-20240307-v1:0', 'global.anthropic.claude-haiku-5-5'],
-  ])('hides %s by date and resolves a pin to %s, a live successor', async (retired, successor) => {
+  ])('drops %s from the table and resolves a pin to %s, a live successor', async (retired, successor) => {
     const models = await bedrockModels();
 
-    expect(isModelDeprecated(models.find(m => m.id === retired) as ModelInfo, now)).toBe(true);
+    expect(models.some(m => m.id === retired)).toBe(false);
     expect(resolveDeprecatedModelId(retired)).toBe(successor);
     const resolved = models.find(m => m.id === successor) as ModelInfo;
     expect(isModelDeprecated(resolved, now)).toBe(false);
@@ -382,7 +454,7 @@ describe('Bedrock Claude retirements', () => {
     expect(opus41.disabled).toBe(true);
     expect(opus41.disabledReason).toBe('Legacy on Bedrock; account access lapsed after inactivity');
     expect(opus41.deprecationDate).toBe('2027-01-08');
-    expect(resolveDeprecatedModelId(opus41.id)).toBe('global.anthropic.claude-opus-4-8');
+    expect(resolveDeprecatedModelId(opus41.id)).toBe('global.anthropic.claude-opus-5-5');
   });
 });
 
@@ -528,6 +600,19 @@ describe('catalogSuccessors', () => {
     expect([...successors]).toEqual([
       ['dep', 'next'],
       ['ret', 'next'],
+    ]);
+  });
+
+  it('holds a deprecated row with a future deprecationDate until that UTC day', () => {
+    const lifecycles = new Map([
+      ['soon', { status: 'deprecated', deprecationDate: '2027-01-14', replacedBy: 'next' }],
+      ['gone', { status: 'retired', deprecationDate: '2027-01-14', replacedBy: 'next' }],
+    ]);
+
+    expect([...catalogSuccessors(lifecycles, new Date('2027-01-13T23:59:59Z'))]).toEqual([['gone', 'next']]);
+    expect([...catalogSuccessors(lifecycles, new Date('2027-01-14T00:00:00Z'))]).toEqual([
+      ['soon', 'next'],
+      ['gone', 'next'],
     ]);
   });
 });

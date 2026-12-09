@@ -8,8 +8,10 @@ import { sessionCloneContract } from './sessionClone.contract';
 import { executeToolContract } from './tools.contract';
 import { searchWebContract, fetchWebPageContract, getCurrentWeatherContract } from './webTools.contract';
 import { createCompletionContract } from './completions.contract';
+import { createSessionTurnContract } from './sessionTurns.contract';
 import {
   createCompletionRunContract,
+  getCompletionRunEvaluationContract,
   getCompletionRunUsageContract,
   raiseCompletionRunBudgetContract,
 } from './completionRuns.contract';
@@ -20,21 +22,52 @@ import { getMeContract } from './me.contract';
 import { getClientConfigContract, getPublicClientConfigContract } from './clientConfig.contract';
 import { approvePendingActionContract, denyPendingActionContract } from './pendingActions.contract';
 import {
+  revokePublishedPageAgentPermissionContract,
+  setPublishedPageAgentPermissionContract,
+} from './publishedPageAgentPermission.contract';
+import {
+  approveMcpConfirmationContract,
+  denyMcpConfirmationContract,
+  getMcpConfirmationContract,
+  withdrawMcpConfirmationContract,
+} from './mcpConfirmations.contract';
+import {
   composeBriefContract,
+  composeFollowUpBriefContract,
   listBriefsContract,
   getBriefContract,
   getBriefScheduleContract,
   putBriefScheduleContract,
+  getBusyBlocksContract,
+  putBusyBlocksContract,
   replyToBriefDecisionContract,
+  editBriefDecisionContract,
+  resolveBriefDecisionContract,
   getPendingDecisionCountContract,
 } from './briefs.contract';
+import { createDelegationContract, getDelegationContract } from './delegations.contract';
+import {
+  getObligationContract,
+  handOffObligationContract,
+  listObligationsContract,
+  updateObligationContract,
+} from './obligations.contract';
 import { registerPushTokenContract, unregisterPushTokenContract } from './pushTokens.contract';
+import {
+  registerRemoteHostContract,
+  listRemoteHostsContract,
+  deleteRemoteHostContract,
+  createRelayTicketContract,
+  revokeRemoteDeviceContract,
+  listRevokedRemoteDevicesContract,
+} from './remoteHosts.contract';
 import { listHandoffDevicesContract, sendSessionHandoffContract } from './sessionHandoff.contract';
 import {
   listAssistantInstructionsContract,
   createAssistantInstructionContract,
   deleteAssistantInstructionContract,
 } from './assistantInstructions.contract';
+import { getInterruptionFeedbackContract, putInterruptionFeedbackContract } from './interruptionFeedback.contract';
 import { mintPersonaContract, deletePersonaContract } from './personas.contract';
 import { getCreditBalanceContract } from './credits.contract';
 import { listModelsContract } from './models.contract';
@@ -60,9 +93,37 @@ import {
 } from './files.contract';
 import { createEmbeddingsContract, listEmbeddingModelsContract } from './embeddings.contract';
 import { postSlackMessageContract } from './slackMessages.contract';
+import {
+  cancelFunctionCallContract,
+  getFunctionCallContract,
+  getFunctionContract,
+  invokeFunctionContract,
+  listFunctionsContract,
+  reviewFunctionContract,
+} from './functions.contract';
+import {
+  createFunctionContract,
+  deleteFunctionContract,
+  findFunctionRecipientContract,
+  getAuthoredFunctionContract,
+  getFunctionCallSummaryContract,
+  getFunctionShareContract,
+  listAuthoredFunctionsContract,
+  pinFunctionDataContract,
+  promoteFunctionContract,
+  runFunctionTestsContract,
+  saveFunctionCodeContract,
+  setFunctionExamplesContract,
+  setFunctionSourcesContract,
+  shareFunctionContract,
+  unpinFunctionDataContract,
+  unshareFunctionContract,
+  updateFunctionContract,
+} from './functionsAuthoring.contract';
 import { createTextRefinementContract } from './textRefinement.contract';
+import { createMediumDescriptionContract } from './mediumDescription.contract';
 import { createDecisionContract, listDecisionModelsContract } from './decisions.contract';
-import { getQuestContract, listQuestFilesContract } from './quest.contract';
+import { getQuestContract, listQuestFilesContract, stopQuestContract } from './quest.contract';
 import {
   listArtifactsContract,
   createArtifactContract,
@@ -78,6 +139,24 @@ import {
   republishArtifactContract,
   unpublishArtifactContract,
 } from './artifacts.contract';
+import {
+  createPublishedPageUploadContract,
+  finalizePublishedPageContract,
+  listPublishedPagesContract,
+  getPublishedPageContract,
+  updatePublishedPageContract,
+  deletePublishedPageContract,
+  listPublishedPageShareLinksContract,
+  createPublishedPageShareLinkContract,
+  revokePublishedPageShareLinkContract,
+  restorePublishedPageVersionContract,
+  listPublishedPageCommentsContract,
+  listPublishedPageCommentInboxContract,
+  createPublishedPageCommentContract,
+  updatePublishedPageCommentContract,
+  deletePublishedPageCommentContract,
+  downloadPublishedPageFileContract,
+} from './publishedPages.contract';
 import { createTranscriptionUploadContract, createTranscriptionContract } from './transcription.contract';
 import { createSessionContract } from './sessionCreate.contract';
 import { listSessionsContract } from './sessionList.contract';
@@ -99,12 +178,16 @@ import {
   addDataLakeFileContract,
   removeDataLakeFileContract,
   searchDataLakeContract,
+  followDataLakeContract,
+  unfollowDataLakeContract,
+  listPublicDataLakesContract,
 } from './dataLakes.contract';
 import {
   listDataLakeResearchConfigsContract,
   createDataLakeResearchConfigContract,
   getDataLakeResearchConfigContract,
   updateDataLakeResearchConfigContract,
+  moveDataLakeResearchSiteContract,
   deleteDataLakeResearchConfigContract,
   startDataLakeResearchRunContract,
   listDataLakeResearchRunsContract,
@@ -112,6 +195,7 @@ import {
   listDataLakeProposalsContract,
   decideDataLakeProposalContract,
   getDataLakeConfigHistoryContract,
+  undoDataLakeConfigChangeContract,
 } from './dataLakeResearch.contract';
 import { listImageModelsContract } from './imageModels.contract';
 import {
@@ -208,7 +292,9 @@ export const CONTRACTS: readonly EndpointContract[] = [
   fetchWebPageContract,
   getCurrentWeatherContract,
   createCompletionContract,
+  createSessionTurnContract,
   createCompletionRunContract,
+  getCompletionRunEvaluationContract,
   getCompletionRunUsageContract,
   raiseCompletionRunBudgetContract,
   synthesizeSpeechContract,
@@ -219,18 +305,43 @@ export const CONTRACTS: readonly EndpointContract[] = [
   getPublicClientConfigContract,
   approvePendingActionContract,
   denyPendingActionContract,
+  getMcpConfirmationContract,
+  withdrawMcpConfirmationContract,
+  approveMcpConfirmationContract,
+  denyMcpConfirmationContract,
+  setPublishedPageAgentPermissionContract,
+  revokePublishedPageAgentPermissionContract,
   composeBriefContract,
+  composeFollowUpBriefContract,
   listBriefsContract,
   getBriefContract,
   getBriefScheduleContract,
   putBriefScheduleContract,
+  getBusyBlocksContract,
+  putBusyBlocksContract,
   listAssistantInstructionsContract,
   createAssistantInstructionContract,
   deleteAssistantInstructionContract,
+  getInterruptionFeedbackContract,
+  putInterruptionFeedbackContract,
   replyToBriefDecisionContract,
+  editBriefDecisionContract,
+  resolveBriefDecisionContract,
   getPendingDecisionCountContract,
+  createDelegationContract,
+  getDelegationContract,
+  handOffObligationContract,
+  listObligationsContract,
+  getObligationContract,
+  updateObligationContract,
   registerPushTokenContract,
   unregisterPushTokenContract,
+  registerRemoteHostContract,
+  listRemoteHostsContract,
+  deleteRemoteHostContract,
+  createRelayTicketContract,
+  revokeRemoteDeviceContract,
+  listRevokedRemoteDevicesContract,
   listHandoffDevicesContract,
   sendSessionHandoffContract,
   getCreditBalanceContract,
@@ -254,10 +365,12 @@ export const CONTRACTS: readonly EndpointContract[] = [
   createEmbeddingsContract,
   listEmbeddingModelsContract,
   createTextRefinementContract,
+  createMediumDescriptionContract,
   createDecisionContract,
   listDecisionModelsContract,
   getQuestContract,
   listQuestFilesContract,
+  stopQuestContract,
   createSessionContract,
   listSessionsContract,
   getSessionByIdContract,
@@ -274,10 +387,14 @@ export const CONTRACTS: readonly EndpointContract[] = [
   addDataLakeFileContract,
   removeDataLakeFileContract,
   searchDataLakeContract,
+  followDataLakeContract,
+  unfollowDataLakeContract,
+  listPublicDataLakesContract,
   listDataLakeResearchConfigsContract,
   createDataLakeResearchConfigContract,
   getDataLakeResearchConfigContract,
   updateDataLakeResearchConfigContract,
+  moveDataLakeResearchSiteContract,
   deleteDataLakeResearchConfigContract,
   startDataLakeResearchRunContract,
   listDataLakeResearchRunsContract,
@@ -285,6 +402,7 @@ export const CONTRACTS: readonly EndpointContract[] = [
   listDataLakeProposalsContract,
   decideDataLakeProposalContract,
   getDataLakeConfigHistoryContract,
+  undoDataLakeConfigChangeContract,
   listImageModelsContract,
   cancelVideoGenerationContract,
   createVideoGenerationContract,
@@ -321,6 +439,22 @@ export const CONTRACTS: readonly EndpointContract[] = [
   publishArtifactContract,
   republishArtifactContract,
   unpublishArtifactContract,
+  createPublishedPageUploadContract,
+  finalizePublishedPageContract,
+  listPublishedPagesContract,
+  getPublishedPageContract,
+  updatePublishedPageContract,
+  deletePublishedPageContract,
+  listPublishedPageShareLinksContract,
+  createPublishedPageShareLinkContract,
+  revokePublishedPageShareLinkContract,
+  restorePublishedPageVersionContract,
+  listPublishedPageCommentsContract,
+  listPublishedPageCommentInboxContract,
+  createPublishedPageCommentContract,
+  updatePublishedPageCommentContract,
+  deletePublishedPageCommentContract,
+  downloadPublishedPageFileContract,
   createTranscriptionUploadContract,
   createTranscriptionContract,
   updateProjectContract,
@@ -368,4 +502,27 @@ export const CONTRACTS: readonly EndpointContract[] = [
   postSlackMessageContract,
   mintPersonaContract,
   deletePersonaContract,
+  listFunctionsContract,
+  getFunctionContract,
+  reviewFunctionContract,
+  invokeFunctionContract,
+  getFunctionCallContract,
+  cancelFunctionCallContract,
+  createFunctionContract,
+  listAuthoredFunctionsContract,
+  getAuthoredFunctionContract,
+  saveFunctionCodeContract,
+  updateFunctionContract,
+  deleteFunctionContract,
+  setFunctionExamplesContract,
+  runFunctionTestsContract,
+  pinFunctionDataContract,
+  unpinFunctionDataContract,
+  setFunctionSourcesContract,
+  promoteFunctionContract,
+  getFunctionShareContract,
+  shareFunctionContract,
+  unshareFunctionContract,
+  findFunctionRecipientContract,
+  getFunctionCallSummaryContract,
 ];

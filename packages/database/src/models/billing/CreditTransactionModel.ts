@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Model, Schema, model } from 'mongoose';
 import BaseRepository from '@bike4mind/db-core';
 import {
@@ -124,7 +125,7 @@ const CreditTransactionSchema = new Schema<ICreditTransactionDocument>(
     // Idempotency key for generic_add refund transactions (e.g. Qwork credit settlements)
     transactionId: { type: String, required: false },
 
-    // Where the transaction originated (web/cli/api/agent/system). Optional -
+    // Where the transaction originated (one of COMPLETION_SOURCES). Optional -
     // historical rows are unclassified, and non-usage transactions (purchases,
     // refunds, transfers) don't carry meaningful source.
     source: { type: String, required: false, enum: [...COMPLETION_SOURCES] },
@@ -189,6 +190,21 @@ CreditTransactionSchema.index(
   { oauthClientId: 1, createdAt: -1 },
   { name: 'credit_tx_oauth_client', partialFilterExpression: { oauthClientId: { $exists: true } } }
 );
+
+/**
+ * The ledger rows a run's settled spend is read from: its completions, and the paid tool calls a
+ * run-attributed client made on its behalf. Each must be written with `metadata.run`, and each is
+ * claimed against the run budget with its hold, so the committed total and this sum agree.
+ */
+const RUN_SPEND_TRANSACTION_TYPES = [
+  'completion_api_usage',
+  'image_generation_usage',
+  'image_edit_usage',
+  'video_generation_usage',
+  'music_generation_usage',
+  'text_to_speech_usage',
+  'sound_effects_usage',
+] as const;
 
 export type ICreditTransactionModel = Model<ICreditTransactionDocument>;
 
@@ -435,7 +451,7 @@ export class CreditTransactionRepository
     // transaction: a concurrent write between the two can make total differ from
     // the page by one - acceptable for a read-only admin view.
     const [data, total] = await Promise.all([
-      this.model.find(query).sort({ createdAt: -1 }).skip(options.skip).limit(options.limit).exec(),
+      this.model.find(query).sort({ createdAt: -1, _id: -1 }).skip(options.skip).limit(options.limit).exec(),
       this.model.countDocuments(query),
     ]);
 
@@ -745,9 +761,9 @@ export class CreditTransactionRepository
             'metadata.run.runId': runId,
             ownerId: owner.ownerId,
             ownerType: owner.ownerType,
-            // Settled-only by construction: cliCompletions.ts writes this row, negative, after the credit
-            // charge settles. A writer that records it earlier or unsigned breaks this sum and the $abs.
-            type: 'completion_api_usage',
+            // Settled-only by construction: each of these rows is written, negative, after its credit
+            // charge settles. A writer that records one earlier or unsigned breaks this sum and the $abs.
+            type: { $in: [...RUN_SPEND_TRANSACTION_TYPES] },
           },
         },
         {

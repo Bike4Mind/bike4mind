@@ -26,11 +26,15 @@ const h = vi.hoisted(() => ({
   settle: vi.fn(),
   sendToQueue: vi.fn(),
   releaseGitHubLakeConnection: vi.fn(),
+  canStillManage: vi.fn(),
+  canRead: vi.fn(),
 }));
 
+vi.mock('@bike4mind/database/models/infra/admin/AdminRoleModel', () => ({
+  adminRoleRepository: { findByIds: (ids: string[]) => h.findAdminRoles(ids) },
+}));
 vi.mock('@bike4mind/database', () => ({
   User: { findById: h.userFindById },
-  adminRoleRepository: { findByIds: (ids: string[]) => h.findAdminRoles(ids) },
   adminSettingsRepository: {},
   dataLakeRepository: { findById: h.lakeFindById },
   dataLakeBatchRepository: { findById: h.batchFindById },
@@ -54,6 +58,7 @@ vi.mock('@bike4mind/server-utils/integrations/github/dataLake/lakeAppClient', as
   getInstallationOctokit: h.getInstallationOctokit,
   getRepository: h.getRepository,
   getBranchHeadSha: h.getBranchHeadSha,
+  connectingAccountCanRead: h.canRead,
 }));
 vi.mock('@bike4mind/server-utils/integrations/github/dataLake/githubLakeConnection', () => ({
   releaseGitHubLakeConnection: h.releaseGitHubLakeConnection,
@@ -61,6 +66,9 @@ vi.mock('@bike4mind/server-utils/integrations/github/dataLake/githubLakeConnecti
 vi.mock('@workers/queueHandlers/githubLakeSlice', () => ({ runGitHubLakeSlice: h.runGitHubLakeSlice }));
 vi.mock('@workers/queueHandlers/lakeIngestShared', () => ({ settleLakeIngestBatch: h.settle }));
 vi.mock('@bike4mind/server-utils/utils/sqs', () => ({ sendToQueue: h.sendToQueue }));
+vi.mock('@bike4mind/server-utils/dataLakes/authorizeLakeConnectorAccess', () => ({
+  connectingUserCanStillManage: h.canStillManage,
+}));
 
 import { hasAdminPermission } from '@bike4mind/common';
 import {
@@ -114,6 +122,8 @@ beforeEach(() => {
   h.releaseSyncClaim.mockResolvedValue({ id: 'conn1' });
   h.recordSynced.mockResolvedValue({ id: 'conn1' });
   h.lakeFindById.mockResolvedValue(LAKE);
+  h.canStillManage.mockResolvedValue(true);
+  h.canRead.mockResolvedValue(true);
   h.batchFindById.mockImplementation(async (id: string) => ({ id, dataLakeId: 'lake1', status: 'processing' }));
   h.userFindById.mockResolvedValue({ id: 'user1' });
   h.getSettingByName.mockResolvedValue(true);
@@ -350,6 +360,41 @@ describe('githubLakeIngest - errors', () => {
     expect(h.releaseSyncClaim).toHaveBeenCalledWith('conn1', 'tok-claim', GITHUB_LAKE_RECONNECT_MESSAGE, 'access_lost');
   });
 
+  describe('connecting GitHub account re-check', () => {
+    const LOST_MESSAGE =
+      'The GitHub account that connected this repository can no longer read it. Reconnect the repository.';
+
+    it('skips the check on a row bound before the account id was recorded', async () => {
+      await run();
+      expect(h.canRead).not.toHaveBeenCalled();
+      expect(h.runGitHubLakeSlice).toHaveBeenCalled();
+    });
+
+    it('syncs while the connecting account can still read the repository', async () => {
+      h.connFindById.mockResolvedValue({ ...CONNECTION, connectedByGitHubId: 99 });
+      await run();
+      expect(h.canRead).toHaveBeenCalledWith({}, 'acme/docs', 99);
+      expect(h.runGitHubLakeSlice).toHaveBeenCalled();
+    });
+
+    it('parks the connection in access_lost once the connecting account loses read access', async () => {
+      h.connFindById.mockResolvedValue({ ...CONNECTION, connectedByGitHubId: 99 });
+      h.canRead.mockResolvedValue(false);
+      await expect(run(continuation())).resolves.toBeUndefined();
+      expect(h.settle).toHaveBeenCalledWith('batch1', logger);
+      expect(h.releaseSyncClaim).toHaveBeenCalledWith('conn1', expect.any(String), LOST_MESSAGE, 'access_lost');
+      expect(h.runGitHubLakeSlice).not.toHaveBeenCalled();
+      expect(h.sendToQueue).not.toHaveBeenCalled();
+    });
+
+    it('rethrows a check failure that is not a throttle or lost access', async () => {
+      h.connFindById.mockResolvedValue({ ...CONNECTION, connectedByGitHubId: 99 });
+      h.canRead.mockRejectedValue(new Error('socket hang up'));
+      await expect(run()).rejects.toThrow('socket hang up');
+      expect(h.runGitHubLakeSlice).not.toHaveBeenCalled();
+    });
+  });
+
   it('releases with the failure and rethrows anything else for SQS retry', async () => {
     h.runGitHubLakeSlice.mockRejectedValue(new Error('mongo down'));
     await expect(run()).rejects.toThrow('mongo down');
@@ -542,6 +587,22 @@ describe('githubLakeIngest - yield', () => {
 
 describe('githubLakeIngest - chain safety', () => {
   const STARTED = Date.now() - 60_000;
+
+  it('stops syncing when the connecting user can no longer manage the lake', async () => {
+    const user = { id: 'user1', email: 'owner@example.com' };
+    h.userFindById.mockResolvedValue(user);
+    h.canStillManage.mockResolvedValue(false);
+    await run(continuation());
+    expect(h.canStillManage).toHaveBeenCalledWith(user, LAKE);
+    expect(h.settle).toHaveBeenCalledWith('batch1', logger);
+    expect(h.releaseSyncClaim).toHaveBeenCalledWith(
+      'conn1',
+      'tok-adopt',
+      expect.stringContaining('Reconnect'),
+      'error'
+    );
+    expect(h.runGitHubLakeSlice).not.toHaveBeenCalled();
+  });
 
   it('runs the slice as the connecting user', async () => {
     const user = { id: 'user1', email: 'owner@example.com' };

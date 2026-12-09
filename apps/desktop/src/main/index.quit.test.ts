@@ -18,6 +18,8 @@ const harness = vi.hoisted(() => {
     cookies: { clearOnQuit: shutdown() },
     spareWorktrees: { dispose: shutdown() },
     stopLocalServers: shutdown(),
+    initialize: shutdown(),
+    runLiveEvaluation: vi.fn(async () => undefined),
     quit: vi.fn(),
     windows: [] as EventEmitter[],
   };
@@ -41,10 +43,20 @@ vi.mock('electron', async () => {
         super();
         harness.windows.push(this);
       }
-      webContents = { setWindowOpenHandler: vi.fn(), on: vi.fn() };
+      webContents = { id: harness.windows.length, setWindowOpenHandler: vi.fn(), on: vi.fn(), once: vi.fn() };
       loadFile = vi.fn();
     },
-    ipcMain: { handle: vi.fn() },
+    ipcMain: {
+      handle: vi.fn(),
+      handleOnce: vi.fn(),
+      on: vi.fn(),
+      once: vi.fn(),
+      addListener: vi.fn(),
+      prependListener: vi.fn(),
+      prependOnceListener: vi.fn(),
+      removeListener: vi.fn(),
+      off: vi.fn(),
+    },
     screen: { getAllDisplays: () => [] },
     shell: {},
     dialog: { showMessageBox: harness.showMessageBox },
@@ -52,15 +64,16 @@ vi.mock('electron', async () => {
 });
 vi.mock('./account', () => ({ registerAccount: vi.fn() }));
 vi.mock('./auth', () => ({
-  registerAuth: () => ({ getState: () => ({}), initialize: vi.fn() }),
+  registerAuth: () => ({ getState: () => ({}), initialize: harness.initialize }),
   onAuthStateChanged: vi.fn(),
 }));
+vi.mock('./chat/liveEvaluation', () => ({ runLiveEvaluation: harness.runLiveEvaluation }));
 vi.mock('./attention', () => ({
   registerAttention: () => ({ watchNeedsYou: () => ({}) }),
 }));
 vi.mock('./usage', () => ({ registerUsage: vi.fn(), registerLocalUsage: vi.fn() }));
 vi.mock('./fleet', () => ({
-  registerFleet: () => ({ setDirectoryResolver: vi.fn(), setModelResolver: vi.fn() }),
+  registerFleet: () => ({ dispose: vi.fn() }),
 }));
 vi.mock('./loops', () => ({
   registerLoopRunner: () => ({
@@ -95,14 +108,32 @@ vi.mock('./mainWindowState', () => ({
   trackMainWindowState: vi.fn(),
 }));
 vi.mock('./windows', () => ({ appWindows: () => harness.windows }));
+// resetModules re-evaluates the real watch's import graph before every test, about 100ms each.
+vi.mock('./watch', () => ({
+  registerWatch: () => ({
+    closeMini: vi.fn(),
+    start: async () => undefined,
+    scopeChanged: vi.fn(),
+  }),
+}));
 vi.mock('./chat/sessionScope', () => ({ sessionScopeFor: () => null, sessionScopeForChat: () => null }));
 vi.mock('./chat/browser/browserScope', () => ({ closeBrowsersOnScopeChange: vi.fn() }));
 vi.mock('./chat/tools/userPath', () => ({ resolveUserPath: vi.fn() }));
-vi.mock('./chat/artifacts/sandboxProtocol', () => ({ registerArtifactScheme: vi.fn() }));
-vi.mock('./chat/model3d/engineProtocol', () => ({ registerModelScheme: vi.fn() }));
-vi.mock('./chat/media/protocol', () => ({ registerMediaScheme: vi.fn() }));
-vi.mock('./mods/skinProtocol', () => ({ registerSkinScheme: vi.fn() }));
+vi.mock('./privilegedSchemes', () => ({ registerPrivilegedSchemes: vi.fn() }));
+vi.mock('./apps', () => ({ registerInstalledApps: vi.fn(async () => ({})) }));
 vi.mock('./mods', () => ({ registerSkins: vi.fn() }));
+vi.mock('./orchestrateMini', () => ({
+  registerOrchestrateMini: () => ({
+    isOpen: () => false,
+    toggle: vi.fn(),
+    close: vi.fn(),
+    onOpenChanged: vi.fn(),
+    start: async () => undefined,
+  }),
+}));
+vi.mock('./host/registerHostConnections', () => ({ registerHostConnections: vi.fn() }));
+vi.mock('./localHost', () => ({ registerLocalHost: () => ({ sessions: { dispose: vi.fn() }, usage: {} }) }));
+vi.mock('./host/remote/registerSshHosts', () => ({ registerSshHosts: () => ({ dispose: vi.fn() }) }));
 vi.mock('./chat', () => ({
   registerChat: () => ({
     service: { sessionStatuses: harness.sessionStatuses },
@@ -114,6 +145,8 @@ vi.mock('./chat', () => ({
     stopLocalServers: harness.stopLocalServers,
     claudeImport: { start: vi.fn() },
   }),
+  shrinkImage: () => null,
+  pickAttachmentFiles: async () => [],
 }));
 
 import { app } from 'electron';
@@ -132,6 +165,8 @@ describe('application quit', () => {
   beforeEach(async () => {
     vi.resetModules();
     harness.quit.mockReset();
+    harness.initialize.mockReset().mockResolvedValue(undefined);
+    harness.runLiveEvaluation.mockReset().mockResolvedValue(undefined);
     harness.windows.length = 0;
     harness.sessionStatuses.mockReset().mockReturnValue([]);
     harness.registerUpdates.mockReset();
@@ -162,6 +197,22 @@ describe('application quit', () => {
     app.emit('before-quit', event);
     return event;
   }
+
+  it('restores authentication before bootstrapping with evaluation disabled', async () => {
+    await vi.waitFor(() => expect(harness.runLiveEvaluation).toHaveBeenCalledOnce());
+    expect(harness.initialize).toHaveBeenCalledOnce();
+    expect(harness.runLiveEvaluation).toHaveBeenCalledWith(
+      expect.objectContaining({ initialize: harness.initialize }),
+      expect.any(String),
+      false,
+      undefined,
+      { finalPhase: false, recoverRunId: undefined }
+    );
+    expect(harness.initialize.mock.invocationCallOrder[0]).toBeLessThan(
+      harness.runLiveEvaluation.mock.invocationCallOrder[0]
+    );
+    expect(harness.quit).not.toHaveBeenCalled();
+  });
 
   it('resumes a single quit on a new event-loop turn after cleanup', async () => {
     const cleanup = Promise.withResolvers<void>();

@@ -22,6 +22,25 @@ import requireUpdateValidators from './eslint-rules/require-update-validators.mj
  * - b4m-core packages (with import restrictions)
  * - packages/*
  */
+// Core server packages under the no-console rule (see the block that uses these). Append as packages convert.
+const CORE_NO_CONSOLE_SRC = [
+  'b4m-core/db-core',
+  'b4m-core/agents',
+  'b4m-core/utils',
+  'b4m-core/llm-adapters',
+  'packages/database',
+  'b4m-core/services',
+  'b4m-core/common',
+].map(pkg => `${pkg}/src/**/*.{ts,tsx,mts,cts}`);
+const CORE_NO_CONSOLE_EXEMPT_SCRIPTS = [
+  'b4m-core/llm-adapters/src/syncModelDescriptions.ts',
+  'packages/database/src/seeds/regenerateModelPriceSeed.ts',
+  'packages/database/src/seeds/regenerateModelCatalogSeed.ts',
+  'packages/database/src/utils/testModelStats.ts',
+  'b4m-core/common/src/openapi/generate.ts',
+  'b4m-core/common/src/openapi/generateDeployment.ts',
+];
+
 // B4Mv3 Track 1 — deprecated facade import restrictions.
 // Extracted as consts so they can be spread into blocks that also carry other rules.
 // flat-config last-rule-wins means only the last matching no-restricted-imports rule
@@ -263,6 +282,17 @@ const noDeadPaletteTokens = [
   },
 ];
 
+const RANDOM_UUID_MESSAGE =
+  "crypto.randomUUID is undefined outside secure contexts (plain-http LAN). Use randomUuid from '@bike4mind/common'.";
+const noRandomUUIDAccess = [
+  { selector: "MemberExpression[property.name='randomUUID']", message: RANDOM_UUID_MESSAGE },
+  { selector: "MemberExpression[property.value='randomUUID']", message: RANDOM_UUID_MESSAGE },
+  { selector: "ObjectPattern > Property[key.name='randomUUID']", message: RANDOM_UUID_MESSAGE },
+  { selector: "ObjectPattern > Property[key.value='randomUUID']", message: RANDOM_UUID_MESSAGE },
+  { selector: "BinaryExpression[operator='in'][left.value='randomUUID']", message: RANDOM_UUID_MESSAGE },
+];
+const spaRestrictedSyntax = [...noWindowOpenInClientUi, ...noDeadPaletteTokens];
+
 // A regex can only recognise a token shape. It cannot know that `primary.25` or `warning.550` name
 // a shade this palette does not have, or that `neutral.outlinedHoverBorder` was a Joy key that a
 // version bump removed - those are just as dead, and only the built theme can tell. That half is
@@ -303,6 +333,18 @@ const noWorkersImportInClient = [
     message: WORKERS_BOUNDARY_MESSAGE,
   },
 ];
+
+// The relay ships as its own container image (apps/relay). Neither its code nor the `ws` server
+// library may enter the Next.js or Lambda bundles, so apps/client, apps/workers and
+// packages/server-utils (bundled by both) carry this ban. Spread into every block there that owns
+// no-restricted-imports, for the last-rule-wins reason above.
+const RELAY_BOUNDARY_MESSAGE =
+  'Relay code and the ws library stay out of the Next.js and Lambda bundles; the relay is its own ' +
+  'container image (apps/relay).';
+const noRelayImports = {
+  paths: [{ name: 'ws', message: RELAY_BOUNDARY_MESSAGE }],
+  patterns: [{ group: ['@bike4mind/relay', '@bike4mind/relay/*', '**/apps/relay/**'], message: RELAY_BOUNDARY_MESSAGE }],
+};
 
 // Root-barrel imports that vitest pays for on every test file that reaches them. Next's
 // optimizePackageImports rewrites these for the app bundle, but vitest loads the barrel as-is:
@@ -382,13 +424,45 @@ const SERVER_UTILS_BOUNDARY = {
   ],
 };
 
+// @bike4mind/status-ui is a React package that both the status site and the app's /status route bundle,
+// so it must not reach into app code, server code or the app's UI library; it reads shared types and
+// helpers from the dependency-free `@bike4mind/common/status` entry only.
+const STATUS_UI_BOUNDARY_MESSAGE =
+  '@bike4mind/status-ui must not import app code, server code, Next.js or MUI. Pass what it needs in ' +
+  'as props, and import shared helpers from @bike4mind/common/status.';
+const STATUS_UI_BOUNDARY = {
+  paths: [
+    { name: 'next', message: STATUS_UI_BOUNDARY_MESSAGE },
+    { name: '@bike4mind/common', message: STATUS_UI_BOUNDARY_MESSAGE },
+  ],
+  patterns: [
+    {
+      group: [
+        '**/apps/**',
+        '@server',
+        '@client',
+        '@pages',
+        '@public',
+        '@/*',
+        '@workers',
+        '@bike4mind/client',
+        '@bike4mind/workers',
+        '@bike4mind/server-utils',
+        '@bike4mind/database',
+        'next/*',
+        '@mui/*',
+        '@emotion/*',
+      ],
+      message: STATUS_UI_BOUNDARY_MESSAGE,
+    },
+  ],
+};
+
 // Local rules, served as one plugin. `--cache` keys results on the plugin's name@version, not on
 // the rule source, so the version is a hash of that source - editing a rule invalidates the cache.
 const localRuleSources = [
   './eslint-rules/no-raw-entity-response.mjs',
   './eslint-rules/no-raw-admin-joy.mjs',
-  './eslint-rules/admin-joy-legacy.mjs',
-  './eslint-rules/admin-joy-legacy-imports.mjs',
   './eslint-rules/no-content-in-log-message.mjs',
   './eslint-rules/no-workers-server-bridge.mjs',
   './eslint-rules/no-direct-decrypt-secret.mjs',
@@ -423,6 +497,10 @@ export default defineConfig([
     '**/.sst/**',
     '**/sst-env.d.ts',
     'apps/client/public/**',
+    // Vendored third-party bundle shipped inside the iOS app.
+    'apps/ios/Bike4Mind/Resources/Artifacts/**',
+    // Vendored third-party bundle served to the Android artifact WebView; not ours to lint.
+    'apps/android/app/src/main/assets/**',
     // electron-vite's build output; 'dist'/'build' above do not cover it.
     'apps/desktop/out/**',
     'packages/sdk/src/generated/**',
@@ -460,7 +538,7 @@ export default defineConfig([
 
   // CommonJS files (legacy configs, scripts, etc.)
   {
-    files: ['**/*.cjs', 'packages/eslint-config/**/*.js'],
+    files: ['**/*.cjs'],
     languageOptions: {
       sourceType: 'commonjs',
       globals: {
@@ -471,6 +549,9 @@ export default defineConfig([
         __filename: 'readonly',
         process: 'readonly',
         console: 'readonly',
+        fetch: 'readonly',
+        setTimeout: 'readonly',
+        AbortSignal: 'readonly',
       },
     },
   },
@@ -598,6 +679,7 @@ export default defineConfig([
           paths: [
             ...b4mv3RestrictedPaths,
             ...noHeavyBarrelImportsInClient,
+            ...noRelayImports.paths,
             {
               name: 'next/router',
               message:
@@ -609,7 +691,7 @@ export default defineConfig([
                 'Use routing/navigation hooks from @tanstack/react-router instead of Next.js router hooks. We now use Tanstack Router for SPA routing.',
             },
           ],
-          patterns: [...b4mv3RestrictedPatterns, ...noWorkersImportInClient],
+          patterns: [...b4mv3RestrictedPatterns, ...noWorkersImportInClient, ...noRelayImports.patterns],
         },
       ],
     },
@@ -678,7 +760,7 @@ export default defineConfig([
       'no-restricted-imports': [
         'error',
         {
-          paths: [...b4mv3RestrictedPaths, ...noHeavyBarrelImportsInClient],
+          paths: [...b4mv3RestrictedPaths, ...noHeavyBarrelImportsInClient, ...noRelayImports.paths],
           patterns: [
             {
               group: ['**/overwatch/services/*', '**/overwatch/types'],
@@ -686,6 +768,7 @@ export default defineConfig([
             },
             ...b4mv3RestrictedPatterns,
             ...noWorkersImportInClient,
+            ...noRelayImports.patterns,
           ],
         },
       ],
@@ -699,7 +782,10 @@ export default defineConfig([
   {
     files: ['apps/client/**/*.{mjs,mts,cjs,cts}'],
     rules: {
-      'no-restricted-imports': ['error', { patterns: [...noWorkersImportInClient] }],
+      'no-restricted-imports': [
+        'error',
+        { paths: noRelayImports.paths, patterns: [...noWorkersImportInClient, ...noRelayImports.patterns] },
+      ],
     },
   },
 
@@ -775,7 +861,7 @@ export default defineConfig([
       'no-restricted-imports': [
         'error',
         {
-          paths: [...b4mv3RestrictedPaths, ...noUiImportsInWorkers.paths],
+          paths: [...b4mv3RestrictedPaths, ...noUiImportsInWorkers.paths, ...noRelayImports.paths],
           patterns: [
             {
               group: ['**/overwatch/services/*', '**/overwatch/types'],
@@ -783,6 +869,38 @@ export default defineConfig([
             },
             ...b4mv3RestrictedPatterns,
             ...noUiImportsInWorkers.patterns,
+            ...noRelayImports.patterns,
+          ],
+        },
+      ],
+    },
+  },
+
+  // apps/desktop/src/host - the agent runtime that a headless remote host also runs, where there is
+  // no Electron to load. It may import apps/desktop/src/main/chat, so this catches a direct import
+  // only; HostRuntime.electronFree.test.ts catches one that arrives through a dependency. Repeats
+  // the B4Mv3 facade guards from the apps/** block above (no-restricted-imports is last-rule-wins).
+  {
+    files: ['apps/desktop/src/host/**/*.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            ...b4mv3RestrictedPaths,
+            {
+              name: 'electron',
+              message:
+                'src/host runs headless on remote machines. Take the capability through a port in src/host/ports.ts instead.',
+            },
+          ],
+          patterns: [
+            ...b4mv3RestrictedPatterns,
+            {
+              group: ['electron/*'],
+              message:
+                'src/host runs headless on remote machines. Take the capability through a port in src/host/ports.ts instead.',
+            },
           ],
         },
       ],
@@ -807,8 +925,27 @@ export default defineConfig([
       'no-restricted-imports': [
         'error',
         {
-          paths: [...b4mv3RestrictedPaths, ...noHeavyBarrelImportsInClient, ...SERVER_UTILS_BOUNDARY.paths],
-          patterns: [...b4mv3RestrictedPatterns, ...SERVER_UTILS_BOUNDARY.patterns],
+          paths: [
+            ...b4mv3RestrictedPaths,
+            ...noHeavyBarrelImportsInClient,
+            ...SERVER_UTILS_BOUNDARY.paths,
+            ...noRelayImports.paths,
+          ],
+          patterns: [...b4mv3RestrictedPatterns, ...SERVER_UTILS_BOUNDARY.patterns, ...noRelayImports.patterns],
+        },
+      ],
+    },
+  },
+
+  // packages/status-ui - the public status renderer. Same last-rule-wins reasoning as the block above.
+  {
+    files: ['packages/status-ui/**/*.{ts,tsx,mts,cts,js,mjs}'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [...b4mv3RestrictedPaths, ...noHeavyBarrelImportsInClient, ...STATUS_UI_BOUNDARY.paths],
+          patterns: [...b4mv3RestrictedPatterns, ...STATUS_UI_BOUNDARY.patterns],
         },
       ],
     },
@@ -834,6 +971,43 @@ export default defineConfig([
     rules: { 'no-console': 'error' },
   },
 
+  // API routes log through req.logger (or a module Logger), same rationale as the server-utils block above.
+  {
+    files: ['apps/client/pages/api/**/*.{ts,tsx}'],
+    ignores: ['**/*.{test,spec}.{ts,tsx}', '**/__tests__/**', '**/__test__/**'],
+    rules: { 'no-console': 'error' },
+  },
+
+  // The stdio MCP servers use stdout as the JSON-RPC channel, so log through shared/stderrLog instead.
+  {
+    files: ['b4m-core/mcp/src/**/*.{ts,mts,cts}'],
+    ignores: ['**/*.{test,spec}.{ts,tsx}', '**/__tests__/**', '**/__test__/**', '**/__fixtures__/**'],
+    rules: { 'no-console': 'error' },
+  },
+
+  // apps/client/server is covered too. server/scripts and the tutorials apply CLI print for a person at a
+  // terminal by design, and *.integration.ts files are run by hand, so those stay on console.
+  {
+    files: ['apps/client/server/**/*.{ts,tsx}'],
+    ignores: [
+      '**/*.{test,spec}.{ts,tsx}',
+      '**/__tests__/**',
+      '**/__test__/**',
+      'apps/client/server/scripts/**',
+      'apps/client/server/tutorials/apply/cli.ts',
+      '**/*.integration.ts',
+    ],
+    rules: { 'no-console': 'error' },
+  },
+
+  // Core server packages log through the Logger too (same rationale as the server-utils block above).
+  // CORE_NO_CONSOLE_EXEMPT_SCRIPTS are CLI scripts run with tsx whose stdout is their output.
+  {
+    files: CORE_NO_CONSOLE_SRC,
+    ignores: ['**/*.{test,spec}.{ts,tsx}', '**/__tests__/**', '**/__test__/**', ...CORE_NO_CONSOLE_EXEMPT_SCRIPTS],
+    rules: { 'no-console': 'error' },
+  },
+
   // #9627 — ban filesystem tree-walking in test files anywhere under apps/client/pages/**. Uses
   // no-restricted-syntax (a different rule id than no-restricted-imports), so the apps/client
   // Next.js block's import restrictions still apply to these files unchanged. See
@@ -845,19 +1019,37 @@ export default defineConfig([
     },
   },
 
-  // Ban window.open and dead Material UI palette tokens in the SPA's UI code - see
-  // noWindowOpenInClientUi and noDeadPaletteTokens above for the rationale behind each. Both sets
-  // must be spread into this one rule: flat-config last-rule-wins means a second block declaring
-  // no-restricted-syntax for these files would replace them, not add to them. The glob is disjoint
-  // from the pages-tests block above, so that rule is left intact.
+  // Ban window.open, dead Material UI palette tokens and crypto.randomUUID in the SPA's UI code - see
+  // noWindowOpenInClientUi, noDeadPaletteTokens and noRandomUUIDAccess above. Flat-config last-rule-wins
+  // means a second block declaring no-restricted-syntax for these files would replace this one, so new
+  // SPA selectors go into spaRestrictedSyntax. The glob is disjoint from the pages-tests block above.
   {
     files: ['apps/client/app/**/*.{ts,tsx}'],
     rules: {
-      'no-restricted-syntax': ['error', ...noWindowOpenInClientUi, ...noDeadPaletteTokens],
+      'no-restricted-syntax': ['error', ...spaRestrictedSyntax, ...noRandomUUIDAccess],
       // Catches the bare `open(url)` form the selectors above cannot safely match. Scope-aware,
       // so a local/parameter named `open` is untouched.
       'no-restricted-globals': ['error', { name: 'open', message: WINDOW_OPEN_MESSAGE }],
     },
+  },
+  // Tests may stub crypto.randomUUID; the serwist route runs in Node at build time.
+  {
+    files: [
+      'apps/client/app/**/*.{test,spec}.{ts,tsx}',
+      'apps/client/app/**/__tests__/**',
+      'apps/client/app/serwist/**',
+    ],
+    rules: { 'no-restricted-syntax': ['error', ...spaRestrictedSyntax] },
+  },
+  {
+    files: ['apps/client/lib/**/*.{ts,tsx}'],
+    ignores: ['**/*.{test,spec}.{ts,tsx}', '**/__tests__/**'],
+    rules: { 'no-restricted-syntax': ['error', ...noRandomUUIDAccess] },
+  },
+  {
+    files: ['b4m-core/common/src/**/*.{ts,tsx}'],
+    ignores: ['**/*.{test,spec}.{ts,tsx}', '**/__tests__/**', 'b4m-core/common/src/utils/randomUuid.ts'],
+    rules: { 'no-restricted-syntax': ['error', ...noRandomUUIDAccess] },
   },
 
   // RFC #483 Phase 2 - an API route must not send a raw entity document; see

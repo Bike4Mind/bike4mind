@@ -42,7 +42,7 @@ const SessionTop: React.FC<SessionTopProps> = ({ enableSearch = true, onChatWidt
   const { projectId } = useSearch({ strict: false }) as { projectId?: string };
   const { data: project } = useGetProject(projectId as string);
   const { t } = useTranslation();
-  const { setSearch, showPinnedOnly, setShowPinnedOnly } = useNotebookSearch();
+  const { search, setSearch, showPinnedOnly, setShowPinnedOnly } = useNotebookSearch();
   const [isFullWidth, setIsFullWidth] = useState(false);
   const queryClient = useQueryClient();
   const { copied, handleCopyToClipboard } = useCopyToClipboard();
@@ -73,9 +73,14 @@ const SessionTop: React.FC<SessionTopProps> = ({ enableSearch = true, onChatWidt
       <Grid
         container
         spacing={0}
+        data-testid="session-top-row"
         sx={_theme => ({
           display: 'flex',
           width: '100%',
+          // The row's height must not depend on what it holds: DataLakeToggle mounts only after the
+          // authed admin settings load (or never, when EnableDataLakes is off), and the new-chat
+          // splash below would move by its 32px either way. 32px = the pill and the search bar.
+          minHeight: 32,
           justifyContent: 'space-between',
           alignItems: 'center',
           flexDirection: 'row',
@@ -110,10 +115,22 @@ const SessionTop: React.FC<SessionTopProps> = ({ enableSearch = true, onChatWidt
                 slot collapses cleanly for the typical non-orchestration session. */}
             <BackgroundAgentBadge sessionId={currentSessionId} />
             {layout !== 'vertical' && layout !== 'pip' && (
-              <SearchBar handleChange={setSearch} placeHolder={t('search')} width={'11rem'} height="32px" />
+              <SearchBar
+                handleChange={setSearch}
+                value={search}
+                placeHolder={t('search')}
+                width={'11rem'}
+                height="32px"
+              />
             )}
             {(layout === 'vertical' || layout === 'pip') && (
-              <SearchBar handleChange={setSearch} placeHolder={t('search')} width={'11rem'} height="32px" />
+              <SearchBar
+                handleChange={setSearch}
+                value={search}
+                placeHolder={t('search')}
+                width={'11rem'}
+                height="32px"
+              />
             )}
             <Tooltip title={copied ? 'Copied!' : 'Copy chat as Markdown'} disableInteractive>
               <IconButton

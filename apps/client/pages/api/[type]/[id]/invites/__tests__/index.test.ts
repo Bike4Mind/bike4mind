@@ -65,6 +65,7 @@ vi.mock('@server/utils/mailer/inviteNotificationEmail', () => ({
 }));
 
 vi.mock('@bike4mind/database', () => ({
+  spaceAuditRepository: { record: vi.fn(async () => undefined) },
   spaceRepository: {},
   cacheRepository: { tryAddWithinLimitFixedWindow, decrementCounter },
   User: { find: () => ({ collation: () => ({ lean: () => Promise.resolve(mockRefs.accounts) }) }) },
@@ -81,6 +82,24 @@ vi.mock('@bike4mind/database', () => ({
   projectRepository: {},
   inviteRepository: {},
 }));
+
+vi.mock('@bike4mind/services/sharingService', () => ({ listInvitesForDocument, createInvite, cancelInvite }));
+vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({
+  FabFile: { findById: () => Promise.resolve({ fileName: 'report.pdf' }) },
+  fabFileRepository: {},
+}));
+vi.mock('@bike4mind/database/models/social/GroupModel', () => ({ Group: { findById: groupFindById } }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  Organization: {},
+  organizationRepository: {},
+}));
+vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({ Session: {}, sessionRepository: {} }));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
+  User: { find: () => ({ collation: () => ({ lean: () => Promise.resolve(mockRefs.accounts) }) }) },
+}));
+vi.mock('@bike4mind/database/models/content/ProjectModel', () => ({ projectRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/admin/SpaceModel', () => ({ spaceRepository: {} }));
+vi.mock('@bike4mind/database/models/social/InviteModel', () => ({ inviteRepository: {} }));
 
 vi.mock('@bike4mind/server-utils/utils/adminAudit', () => ({
   recordAdminActionFromRequest: vi.fn().mockResolvedValue(null),
@@ -169,15 +188,19 @@ describe('GET /api/[type]/[id]/invites', () => {
 describe('POST /api/[type]/[id]/invites', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    createInvite.mockResolvedValue({ id: 'i1', recipients: { pending: [] } });
+    createInvite.mockResolvedValue({
+      id: 'i1',
+      documentId: '507f1f77bcf86cd799439011',
+      recipients: { pending: [] },
+    });
     mockRefs.accounts = [];
     tryAddWithinLimitFixedWindow.mockResolvedValue({ success: true, expiresAt: new Date(Date.now() + 60_000) });
   });
 
-  it('charges organization email invites against the typed-address budget', async () => {
+  it('charges organization email invites and audits the canonical document id', async () => {
     const { req, res } = createMocks({
       method: 'POST',
-      query: { type: 'organizations', id: '507f1f77bcf86cd799439011' },
+      query: { type: 'organizations', id: '507F1F77BCF86CD799439011' },
       body: { permissions: ['read'], recipients: ['new@example.com'] },
     });
     Object.assign(req, { user: { id: 'u1' } });

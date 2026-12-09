@@ -1,14 +1,15 @@
 import { CreditHolderType, type IUserApiKeyRateLimit, type OAuthClientUnpaidAccountLimits } from '@bike4mind/common';
-import { adminSettingsRepository, oauthClientRepository } from '@bike4mind/database';
+import { oauthClientRepository } from '@bike4mind/database/models/auth/OAuthClientModel';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
 import { Logger } from '@bike4mind/observability';
-import { userApiKeyService } from '@bike4mind/services';
+import * as userApiKeyTrust from '@bike4mind/services/userApiKeyService/trust';
 import {
   getActiveSubscriptionsForUser,
   getRequestActiveSubscriptions,
   type ActiveSubscriptionsRequest,
 } from '../entitlements/activeSubscriptions';
 
-type ApiKeyTrustUser = userApiKeyService.ApiKeyTrustSubject & { id: string; isSystem?: boolean };
+type ApiKeyTrustUser = userApiKeyTrust.ApiKeyTrustSubject & { id: string; isSystem?: boolean };
 
 const CLIENT_LIMITS_TTL_MS = 60_000;
 const clientLimitsCache = new Map<string, { value: OAuthClientUnpaidAccountLimits | undefined; expiresAt: number }>();
@@ -56,11 +57,11 @@ export async function resolveApiKeyTrust(
   req?: ActiveSubscriptionsRequest,
   options: { honorAccountAge?: boolean } = {}
 ): Promise<{
-  assessment: userApiKeyService.ApiKeyTrustAssessment;
-  settings: Awaited<ReturnType<typeof userApiKeyService.loadApiKeyTrustSettings>>;
+  assessment: userApiKeyTrust.ApiKeyTrustAssessment;
+  settings: Awaited<ReturnType<typeof userApiKeyTrust.loadApiKeyTrustSettings>>;
 }> {
-  const settings = await userApiKeyService.loadApiKeyTrustSettings({ adminSettings: adminSettingsRepository });
-  const assessment = await userApiKeyService.assessApiKeyTrust(user, {
+  const settings = await userApiKeyTrust.loadApiKeyTrustSettings({ adminSettings: adminSettingsRepository });
+  const assessment = await userApiKeyTrust.assessApiKeyTrust(user, {
     settings,
     honorAccountAge: options.honorAccountAge ?? settings.accountAgeTrustsKeys,
     hasActivePlan: async () =>

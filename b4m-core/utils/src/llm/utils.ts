@@ -46,7 +46,7 @@ import { Logger } from '@bike4mind/observability';
 import { ensureToolPairingIntegrity, isConverseBedrockModel } from '@bike4mind/llm-adapters';
 import { getFileContent } from '../fabfile';
 import { escapeRegex } from '../escapeRegex';
-import { signedUrlExpiresAt } from '../signedUrlExpiry';
+import { getCachedSignedUrl } from '../cachedSignedUrl';
 import { BadRequestError, CorruptedFileError } from '../errors';
 import { isAxiosError } from 'axios';
 import { ITokenizer, TiktokenTokenizer } from '../tokenCounting';
@@ -713,8 +713,8 @@ export async function fetchAndProcessPreviousMessages(
      * a 400 error with Gemini 3 Pro". Revisit once thought_signature is persisted.
      *
      * Deliberately taken as the model id rather than a caller-computed boolean: the prior
-     * design made this an opt-out flag, and a second caller (QuestMasterFeature) went
-     * live without ever setting it. Pass the model here and this stays correct
+     * design made this an opt-out flag, and a second caller went live without ever
+     * setting it. Pass the model here and this stays correct
      * automatically for every caller instead of depending on each one remembering to opt in.
      */
     model?: string;
@@ -1184,24 +1184,7 @@ export async function fetchAndConvertFabFiles(
   return { files, missingIds };
 }
 
-export async function getCachedSignedUrl(
-  filePath: string,
-  storage: BaseStorage,
-  db: { caches: ICacheRepository }
-): Promise<string> {
-  const key = `cachedSignedUrl:${filePath}`;
-
-  const cachedSignedUrl = await db.caches.findByKey(key);
-  if (cachedSignedUrl) {
-    return cachedSignedUrl.result as string;
-  }
-
-  const expiryInSeconds = 3600; // 1 hour
-  const signedUrl = await storage.getSignedUrl(filePath, 'get', { expiresIn: expiryInSeconds });
-  const expiresAt = signedUrlExpiresAt(signedUrl, expiryInSeconds);
-  await db.caches.createOrUpdate({ key, result: signedUrl, expiresAt });
-  return signedUrl;
-}
+export { getCachedSignedUrl };
 
 // When estimateOnly=false this uses the WASM tiktoken encoder for accurate counts (fast since
 // tiktoken v1.0.21+). Reuse the tokenizer's encoder cache across requests (singleton) to avoid
@@ -1484,8 +1467,8 @@ async function cosineSearch(
   // Kept regardless of whether a chunk could be SCORED. When scoring rejects everything - a file whose
   // chunks all sit in another embedding space - this is real content the caller can still hand over, at
   // the same order of memory as the top-K. The alternative is leaning on the raw-content read, which
-  // cannot decode every format that CAN be chunked (a vectorized .pptx has chunks but getFileContent
-  // throws on it), so the attachment would reach the model as nothing at all.
+  // cannot decode every format that CAN be chunked (a vectorized file of a mime type getFileContent
+  // rejects as unsupported still has chunks), so the attachment would reach the model as nothing at all.
   const head: Array<{ chunkId: string; content: string; score: number }> = [];
   let scanned = 0;
   let scanTruncated = false;

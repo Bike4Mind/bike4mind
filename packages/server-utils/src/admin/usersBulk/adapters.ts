@@ -1,4 +1,9 @@
-import { CreditHolderType, assertCanActOnAdminTarget, type UserModerationStatus } from '@bike4mind/common';
+import {
+  CreditHolderType,
+  assertCanActOnAdminTarget,
+  type ShadowDetectionItem,
+  type UserModerationStatus,
+} from '@bike4mind/common';
 import {
   User,
   UserApiKey,
@@ -7,6 +12,7 @@ import {
   creditTransactionRepository,
   mongoose,
   realtimeConnectionRepository,
+  shadowDetectionRepository,
   userApiKeyRepository,
   userRepository,
   withTransaction,
@@ -25,7 +31,7 @@ import {
 import { addBlockedEmailDomains, readBlockedEmailDomains, removeBlockedEmailDomains } from '../blockedEmailDomains';
 import { cancelAccountSubscriptions, subscriptionCancellationAudit } from '../../billing/cancelAccountSubscriptions';
 import type { ApplyDeps, ExecuteDeps } from './execute';
-import type { UsersBulkAuditEntry, UsersBulkDb } from './ports';
+import type { GradeBatchDetections, RevertBatchDetectionGrades, UsersBulkAuditEntry, UsersBulkDb } from './ports';
 import type { BulkUser, PreviewDeps, ResolveDeps } from './resolve';
 import type { UndoDeps } from './undo';
 
@@ -133,7 +139,7 @@ export const usersBulkDb: UsersBulkDb = {
   revokeLiveApiKeys: ({ userId, revokedBy, reason, batchId }) =>
     userApiKeyRepository.revokeLiveByUserId(userId, { revokedBy, revokedReason: reason, batchId }),
   reactivateApiKeys: (userId, keys, batchId) => userApiKeyRepository.reactivateByIds(userId, keys, batchId),
-  adjustCredits: async ({ userId, delta, actorId, previousBalance, note, batchId }) => {
+  adjustCredits: async ({ userId, delta, purpose, actorId, previousBalance, note, batchId }) => {
     // Same ledger rows and reason as the single-user admin adjustment (userService/adminUpdate.ts).
     const base = {
       ownerId: userId,
@@ -142,7 +148,13 @@ export const usersBulkDb: UsersBulkDb = {
       description: 'Bulk admin credit adjustment',
       metadata: { actorId, previousBalance, resultingBalance: previousBalance + delta, note, batchId },
     } as const;
-    const adapters = { db: { creditTransactions: creditTransactionRepository }, creditHolderMethods: userRepository };
+    const adapters = {
+      db: { creditTransactions: creditTransactionRepository },
+      creditHolderMethods: userRepository,
+      // Undo returns the exact recorded deduction; ordinary grants still enforce the cap.
+      balanceCap: purpose === 'deduction_reversal' ? ('exempt' as const) : ('enforce' as const),
+      onBalanceCapExceeded: 'refuse' as const,
+    };
     const { creditTransactionId } =
       delta > 0
         ? await creditService.addCreditsWithLedgerRow({ ...base, credits: delta, type: 'generic_add' }, adapters)
@@ -259,6 +271,78 @@ export function usersBulkSystemApplyDeps(actorName: string, reason: string, logg
   };
 }
 
+/** The same audit details a grade on the Detections page writes (pages/api/admin/shadow-detections/verdict.ts). */
+const detectionAuditDetails = (item: ShadowDetectionItem, batchId: string, source: string) => ({
+  detectionId: item.id,
+  detector: item.detector,
+  policyVersion: item.policyVersion,
+  wouldAction: item.wouldAction,
+  verdict: item.verdict,
+  userIds: item.userIds,
+  batchId,
+  source,
+});
+
+const detectionTarget = (item: ShadowDetectionItem) =>
+  ({ kind: 'system', id: item.id, displayName: `Shadow detection ${item.id}` }) as const;
+
+/** Audit failures are logged only: the grade is already committed and its history is the source of truth. */
+async function auditDetectionGrades(
+  write: AdminAuditWriter,
+  logger: Logger | undefined,
+  items: ShadowDetectionItem[],
+  entry: (item: ShadowDetectionItem) => Parameters<AdminAuditWriter>[0]
+): Promise<void> {
+  for (const item of items) {
+    try {
+      await write(entry(item));
+    } catch (error) {
+      logger?.error(`Audit entry failed for shadow detection verdict ${item.id}`, error);
+    }
+  }
+}
+
+export const gradeBatchDetections =
+  (write: AdminAuditWriter, logger?: Logger): GradeBatchDetections =>
+  async ({ items, userIds, reason, reviewerId, batchId }) => {
+    const result = await shadowDetectionRepository.gradeForBulkBatch({
+      items,
+      userIds,
+      reason,
+      reviewerId,
+      batchId,
+      onError: (id, error) => logger?.error(`Bulk batch grade failed for shadow detection ${id}`, error),
+    });
+    await auditDetectionGrades(write, logger, result.graded, item => ({
+      action: 'security.detection.reviewed',
+      target: detectionTarget(item),
+      summary: `graded a ${item.detector} detection as confirmed_abuse by a bulk account action`,
+      reason,
+      details: detectionAuditDetails(item, batchId, 'users_bulk'),
+    }));
+    return {
+      graded: result.graded.length + result.alreadyConfirmed.length,
+      notGraded: result.conflicts.length + result.unrelated.length + result.missing.length + result.failed.length,
+    };
+  };
+
+export const revertBatchDetectionGrades =
+  (write: AdminAuditWriter, reason: string, logger?: Logger): RevertBatchDetectionGrades =>
+  async batchId => {
+    const { reverted, raced } = await shadowDetectionRepository.revertBatchGrades(batchId);
+    if (raced.length > 0) {
+      logger?.error('Undo left bulk batch detection grades in place after a concurrent change', { batchId, raced });
+    }
+    await auditDetectionGrades(write, logger, reverted, item => ({
+      action: 'security.detection.reviewed',
+      target: detectionTarget(item),
+      summary: `removed the confirmed_abuse grade from a ${item.detector} detection by undoing a bulk account action`,
+      reason,
+      details: detectionAuditDetails(item, batchId, 'users_bulk_undone'),
+    }));
+    return reverted.length;
+  };
+
 /** Execute deps whose audit entries carry the request's actor and the admin's reason. */
 export function usersBulkExecuteDeps(req: AuditRequest, reason: string, logger?: Logger): ExecuteDeps {
   return usersBulkExecuteDepsFor(requestAuditWriter(req), reason, logger);
@@ -291,6 +375,7 @@ export function usersBulkExecuteDepsFor(write: AdminAuditWriter, reason: string,
       ),
     endRealtimeConnections: endUserRealtimeConnections(logger),
     cancelSubscriptions: cancelUserSubscriptions(logger, entry => write({ ...entry, reason })),
+    gradeDetections: gradeBatchDetections(write, logger),
     logger,
   };
 }
@@ -313,6 +398,7 @@ export function usersBulkUndoDeps(
         domains,
         removed => `unblocked signups from ${removed.join(', ')} undoing bulk batch ${batchId}`
       ),
+    revertDetectionGrades: revertBatchDetectionGrades(write, reason, logger),
     logger,
   };
 }

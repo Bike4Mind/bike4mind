@@ -349,7 +349,8 @@ export type PriceFlagKind =
   | 'source-disagreement'
   | 'single-source-untrusted'
   | 'operator-owned-divergence'
-  | 'tiered-pricing-manual';
+  | 'tiered-pricing-manual'
+  | 'scheduled-pricing';
 
 /**
  * A price discovery declined to write, with everything an operator needs to
@@ -412,7 +413,8 @@ export interface LongContextGap {
 }
 
 /** Why a usable observation produced neither a row nor a flag. */
-export type PriceSkipReason = 'unknown-model' | 'operator-owned' | 'tiered-pricing' | 'untrusted' | 'unchanged';
+export type PriceSkipReason =
+  'unknown-model' | 'operator-owned' | 'tiered-pricing' | 'untrusted' | 'unchanged' | 'scheduled-pricing';
 
 export interface PriceSkip {
   modelId: string;
@@ -553,7 +555,7 @@ export interface ModelDiscoveryRunResult {
 
 export interface ModelDiscoveryAdapters {
   db: {
-    catalog: Pick<IModelCatalogRepository, 'append' | 'rowsInForceWithRejects'>;
+    catalog: Pick<IModelCatalogRepository, 'append' | 'rowsInForceWithRejects' | 'historyForModel'>;
     discoveryState: Pick<
       IModelDiscoveryStateRepository,
       'recordSighting' | 'recordMiss' | 'findByModelIds' | 'recordSuggestion' | 'recordProbeAttempt'

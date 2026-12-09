@@ -50,13 +50,17 @@ const ConsumerOwner: React.FC<{ consumer: NamedPlatformConsumerUsage }> = ({ con
   const isOrg = consumer.ownerType === CreditHolderType.Organization;
   return (
     <Stack direction="row" spacing={1} alignItems="center">
-      <Chip size="sm" variant="soft" color={isOrg ? 'primary' : 'neutral'}>
+      <Chip size="sm" variant="soft" sx={{ flexShrink: 0 }} color={isOrg ? 'primary' : 'neutral'}>
         {isOrg ? 'Org' : 'User'}
       </Chip>
-      <Typography level="body-sm" title={consumer.ownerId}>
+      <Typography level="body-sm" noWrap title={consumer.ownerId} sx={{ flex: 1, minWidth: 0 }}>
         {consumer.ownerName ?? (isOrg ? 'Unknown organization' : 'Unknown user')}
       </Typography>
-      {!isOrg && <ViewUserProfile userId={consumer.ownerId} size="sm" />}
+      {!isOrg && (
+        <Box sx={{ flexShrink: 0 }} data-testid="platform-usage-owner-action">
+          <ViewUserProfile userId={consumer.ownerId} size="sm" />
+        </Box>
+      )}
     </Stack>
   );
 };
@@ -191,7 +195,7 @@ const EndpointSection: React.FC<{
         </Select>
       </Stack>
       <Typography level="body-xs" color="neutral" sx={{ mb: 2 }}>
-        From the API-key request log, which records api, cli and desktop traffic only.
+        From the API-key request log, which records api, cli, desktop and mcp traffic only.
         {source !== ALL ? ' Filtering excludes requests logged before source was recorded.' : ''}{' '}
         {data ? `Last ${data.windowDays} days, independent of the filters above.` : 'Independent of the filters above.'}
       </Typography>

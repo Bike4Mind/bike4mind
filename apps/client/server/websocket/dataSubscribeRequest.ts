@@ -17,25 +17,19 @@ import {
   Organization,
   Project,
   Quest,
-  QuestMasterPlan,
   realtimeConnectionRepository,
   User,
 } from '@bike4mind/database';
 import { Session as SessionModel } from '@bike4mind/database/auth';
 import { accessibleBy } from '@casl/mongoose';
 import { Subscription } from '@bike4mind/server-utils/models/Subscription';
-import {
-  adminSettingsSubscriptionScope,
-  inviteSubscriptionScope,
-  questMasterPlanSubscriptionScope,
-} from '@server/websocket/subscriptionScopes';
+import { adminSettingsSubscriptionScope, inviteSubscriptionScope } from '@server/websocket/subscriptionScopes';
 import { sendToConnection, withWebSocketContext } from '@bike4mind/server-utils/websocket/utils';
 import { verifyWsSubscriberToken } from '@server/websocket/verifyWsAccessToken';
 import { closeConnection } from '@bike4mind/server-utils/websocket/closeConnection';
 import { BadRequestError, UnauthorizedError } from '@bike4mind/server-utils/utils/errors';
 import crypto from 'crypto';
 import pickBy from 'lodash/pickBy';
-import pLimit from 'p-limit';
 import ability from '@bike4mind/server-utils/auth/ability';
 import { APIGatewayProxyWebsocketEventV2 } from 'aws-lambda';
 import { Resource } from 'sst';
@@ -48,6 +42,9 @@ const HARD_LIMIT = 200;
 // be slow; this makes the database abort it instead of letting it pin a pooled connection for the
 // whole Lambda timeout.
 const INITIAL_FETCH_MAX_TIME_MS = 5_000;
+
+/** Rows of the initial fetch sent to the client at once. */
+const INITIAL_SEND_BATCH_SIZE = 50;
 
 /** Best-effort extraction, for the notifySubscribeError call on a frame that failed to parse. */
 function extractRawSubscriptionId(rawBody: unknown): string | undefined {
@@ -88,6 +85,7 @@ async function notifySubscribeError(
 // Adds a subscription for the given collection/query; the subscriber-fanout package
 // handles the actual change-stream delivery. Query is scoped to the user's ability here
 // so subscriber-fanout doesn't need to re-check access.
+// Paths that remove access call rescopeUserSubscriptions so this scope is rebuilt.
 export const func = withWebSocketContext<APIGatewayProxyWebsocketEventV2>(async (event, context, logger) => {
   const endpoint = Resource.websocket.managementEndpoint;
   const connectionId = event.requestContext.connectionId;
@@ -169,14 +167,6 @@ export const func = withWebSocketContext<APIGatewayProxyWebsocketEventV2>(async 
     isOwnQuestSession =
       !!requestedSessionId &&
       accessibleSessions.some(s => s._id.toString() === requestedSessionId && s.userId === user.id);
-  } else if (collectionName === QuestMasterPlan.collection.collectionName) {
-    const accessibleSessions = await SessionModel.find(accessibleBy(userAbility).ofType(SessionModel), { _id: true });
-    // Plan access is user-based (owner/shared/public) with a session-based
-    // fallback for legacy and session-visibility plans
-    scope = questMasterPlanSubscriptionScope(
-      user._id.toString(),
-      accessibleSessions.map(s => s._id)
-    );
   } else if (collectionName === Invite.collection.collectionName) {
     const canShareProjectsQuery = accessibleBy(userAbility, Permission.share).ofType(Project);
     const shareableProjectIds = await Project.find(canShareProjectsQuery).distinct('_id');
@@ -301,6 +291,7 @@ export const func = withWebSocketContext<APIGatewayProxyWebsocketEventV2>(async 
   };
 
   const registerSubscriber = async () => {
+    await assertConnectionStillRegistered();
     // scopedFields feeds this hash, so a subscription created before fieldLimits existed and one
     // created after hash to DIFFERENT queryIds - the fields write below is $setOnInsert only, so an
     // old subscription is never mutated in place with the new exclusion; a client that reconnects
@@ -332,27 +323,28 @@ export const func = withWebSocketContext<APIGatewayProxyWebsocketEventV2>(async 
       await notifySubscribeError(connectionId, endpoint, clientSubscriberId, error);
       throw error;
     }
+    await assertConnectionStillRegistered();
     if (initialDataAfterSubscribe) {
-      // A close during FIND must not create a new registration or deliver a snapshot.
-      await assertConnectionStillRegistered();
       await registerSubscriber();
     }
-    const limit = pLimit(50);
-    const sendingOutcomes = await Promise.allSettled(
-      results.map(r =>
-        limit(() => {
-          const payload = r.deletedAt
-            ? { operationType: 'delete', data: { _id: r._id.toString(), id: r.id } }
-            : { operationType: 'insert', data: r.toJSON() };
-          return sendToConnection(connectionId, endpoint, {
-            action: 'data_update',
-            subscriptionId: clientSubscriberId,
-            collectionName,
-            ...payload,
-          });
-        })
-      )
-    );
+    // The connection is re-checked before each batch after the first, which the checks above
+    // cover. The rows of a batch are in flight together, so a check per row would stop no more.
+    const sendingOutcomes: PromiseSettledResult<unknown>[] = [];
+    for (let start = 0; start < results.length; start += INITIAL_SEND_BATCH_SIZE) {
+      if (start > 0) await assertConnectionStillRegistered();
+      const batch = results.slice(start, start + INITIAL_SEND_BATCH_SIZE).map(async r => {
+        const payload = r.deletedAt
+          ? { operationType: 'delete', data: { _id: r._id.toString(), id: r.id } }
+          : { operationType: 'insert', data: r.toJSON() };
+        return sendToConnection(connectionId, endpoint, {
+          action: 'data_update',
+          subscriptionId: clientSubscriberId,
+          collectionName,
+          ...payload,
+        });
+      });
+      sendingOutcomes.push(...(await Promise.allSettled(batch)));
+    }
 
     sendingOutcomes.forEach((outcome, i) => {
       if (outcome.status === 'rejected') {

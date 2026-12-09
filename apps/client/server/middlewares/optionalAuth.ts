@@ -1,6 +1,7 @@
 import passport from 'passport';
 import type { Request, Response, NextFunction } from 'express';
 import { apiKeyAuth } from '@server/middlewares/apiKeyAuth';
+import type { ApiKeyScopeValue } from '@bike4mind/common';
 import { admitsOptionalAuthSession } from '@server/middlewares/oauthRouteGate';
 
 /**
@@ -21,9 +22,27 @@ import { admitsOptionalAuthSession } from '@server/middlewares/oauthRouteGate';
  * X-API-Key still short-circuits with 401 inside apiKeyAuth (same as the serve
  * handler) - only the *absence* of credentials is treated as anonymous.
  */
-const apiKeyShim = apiKeyAuth();
+type OptionalAuthMiddleware = (req: Request, res: Response, next: NextFunction) => Promise<void>;
 
-export async function optionalAuth(req: Request, res: Response, next: NextFunction): Promise<void> {
+/**
+ * Builds the middleware with an API-key scope gate: a key that lacks every `requiredScopes`
+ * entry gets 403 (it does not degrade to anonymous). Bearer-JWT and anonymous callers are
+ * unaffected. `optionalAuth` below is the unscoped form.
+ */
+export function createOptionalAuth(
+  requiredScopes?: ApiKeyScopeValue[],
+  { grandfatherLegacyKeys = false }: { grandfatherLegacyKeys?: boolean } = {}
+): OptionalAuthMiddleware {
+  const apiKeyShim = apiKeyAuth(requiredScopes, undefined, { grandfatherLegacyKeys });
+  return (req, res, next) => runOptionalAuth(apiKeyShim, req, res, next);
+}
+
+async function runOptionalAuth(
+  apiKeyShim: ReturnType<typeof apiKeyAuth>,
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
   // 1) X-API-Key shim - passes through when no key; 401s on an invalid key.
   let shimDone = false;
   await new Promise<void>((resolve, reject) => {
@@ -61,3 +80,5 @@ export async function optionalAuth(req: Request, res: Response, next: NextFuncti
 
   return next();
 }
+
+export const optionalAuth: OptionalAuthMiddleware = createOptionalAuth();

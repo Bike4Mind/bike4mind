@@ -10,18 +10,20 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 const mockFindById = vi.hoisted(() => vi.fn());
 const mockFindSession = vi.hoisted(() => vi.fn());
 const mockAssertAccountStateUsable = vi.hoisted(() => vi.fn());
+const mockIsImpersonatorAuthorized = vi.hoisted(() => vi.fn());
 
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
   User: { findById: mockFindById },
-  authSessionRepository: { findBySid: mockFindSession },
 }));
-vi.mock('@bike4mind/services', () => ({
-  isTokenVersionCurrent: (payloadVersion?: number, userVersion?: number) =>
-    (payloadVersion ?? 0) === (userVersion ?? 0),
-  isTokenTypeAcceptable: (tokenType: unknown, expected: string) => tokenType === undefined || tokenType === expected,
+vi.mock('@bike4mind/database/models/auth/AuthSessionModel', () => ({
+  authSessionRepository: { findBySid: mockFindSession },
 }));
 vi.mock('@bike4mind/server-utils/auth/assertAccountStateUsable', () => ({
   assertAccountStateUsable: mockAssertAccountStateUsable,
+}));
+
+vi.mock('@bike4mind/server-utils/auth/impersonatorAccess', () => ({
+  isImpersonatorAuthorized: mockIsImpersonatorAuthorized,
 }));
 
 import { verifyJwtPayload } from './verifyJwtPayload';
@@ -29,15 +31,118 @@ import { verifyJwtPayload } from './verifyJwtPayload';
 describe('verifyJwtPayload', () => {
   beforeEach(() => {
     mockFindById.mockReset();
-    mockFindSession
-      .mockReset()
-      .mockResolvedValue({
+    mockFindSession.mockReset().mockResolvedValue({
+      userId: 'customer-1',
+      impersonatedBy: 'admin-9',
+      expiresAt: new Date(Date.now() + 60_000),
+      impersonationExpiresAt: new Date(Date.now() + 60_000),
+    });
+    mockAssertAccountStateUsable.mockReset();
+    mockIsImpersonatorAuthorized.mockReset().mockResolvedValue(true);
+  });
+
+  describe('session liveness', () => {
+    const liveSession = () => ({ userId: 'user-1', impersonatedBy: null, expiresAt: new Date(Date.now() + 60_000) });
+
+    it('rejects the next request once the session behind the token is revoked', async () => {
+      mockFindById.mockResolvedValue({ id: 'user-1', tokenVersion: 0, isSystem: false });
+      const session: { userId: string; impersonatedBy: null; expiresAt: Date; revokedAt?: Date } = liveSession();
+      mockFindSession.mockImplementation(async () => ({ ...session }));
+      const token = { id: 'user-1', sid: 'sid-1', tokenVersion: 0 };
+
+      const before = vi.fn();
+      await verifyJwtPayload(token, before);
+      expect(before).toHaveBeenCalledWith(null, expect.objectContaining({ id: 'user-1', sid: 'sid-1' }));
+
+      session.revokedAt = new Date();
+      const after = vi.fn();
+      await verifyJwtPayload(token, after);
+      expect(after).toHaveBeenCalledWith(null, false);
+      expect(mockFindSession).toHaveBeenCalledWith('sid-1');
+    });
+
+    it.each([
+      ['missing', null],
+      ['expired', { userId: 'user-1', expiresAt: new Date(0) }],
+      ['owned by another user', { userId: 'user-2', expiresAt: new Date(Date.now() + 60_000) }],
+    ])('rejects a token whose session is %s', async (_label, session) => {
+      mockFindById.mockResolvedValue({ id: 'user-1', tokenVersion: 0, isSystem: false });
+      mockFindSession.mockResolvedValue(session);
+      const done = vi.fn();
+
+      await verifyJwtPayload({ id: 'user-1', sid: 'sid-1', tokenVersion: 0 }, done);
+
+      expect(done).toHaveBeenCalledWith(null, false);
+    });
+
+    it('treats a session lookup error as an auth failure', async () => {
+      mockFindById.mockResolvedValue({ id: 'user-1', tokenVersion: 0, isSystem: false });
+      mockFindSession.mockRejectedValue(new Error('ECONNRESET'));
+      const done = vi.fn();
+
+      await verifyJwtPayload({ id: 'user-1', sid: 'sid-1', tokenVersion: 0 }, done);
+
+      expect(done).toHaveBeenCalledWith(null, false);
+    });
+  });
+
+  describe('impersonating admin', () => {
+    const token = { id: 'customer-1', sid: 'support-sid', tokenVersion: 0, impersonatedBy: 'admin-9' };
+
+    it('rejects the next request once the admin loses impersonation access', async () => {
+      mockFindById.mockResolvedValue({ id: 'customer-1', tokenVersion: 0, isSystem: false });
+
+      const before = vi.fn();
+      await verifyJwtPayload(token, before);
+      expect(before).toHaveBeenCalledWith(null, expect.objectContaining({ impersonatedBy: 'admin-9' }));
+
+      mockIsImpersonatorAuthorized.mockResolvedValue(false);
+      const after = vi.fn();
+      await verifyJwtPayload(token, after);
+      expect(after).toHaveBeenCalledWith(null, false);
+      expect(mockIsImpersonatorAuthorized).toHaveBeenLastCalledWith('admin-9');
+    });
+
+    it('rejects the next request once the support session is revoked', async () => {
+      mockFindById.mockResolvedValue({ id: 'customer-1', tokenVersion: 0, isSystem: false });
+      const session: Record<string, unknown> = {
         userId: 'customer-1',
         impersonatedBy: 'admin-9',
         expiresAt: new Date(Date.now() + 60_000),
         impersonationExpiresAt: new Date(Date.now() + 60_000),
-      });
-    mockAssertAccountStateUsable.mockReset();
+      };
+      mockFindSession.mockImplementation(async () => ({ ...session }));
+
+      const before = vi.fn();
+      await verifyJwtPayload(token, before);
+      expect(before).toHaveBeenCalledWith(null, expect.objectContaining({ impersonatedBy: 'admin-9' }));
+
+      session.revokedAt = new Date();
+      const after = vi.fn();
+      await verifyJwtPayload(token, after);
+      expect(after).toHaveBeenCalledWith(null, false);
+    });
+
+    it('rejects an impersonated token that carries no sid without consulting the admin', async () => {
+      mockFindById.mockResolvedValue({ id: 'customer-1', tokenVersion: 0, isSystem: false });
+      const done = vi.fn();
+
+      await verifyJwtPayload({ id: 'customer-1', tokenVersion: 0, impersonatedBy: 'admin-9' }, done);
+
+      expect(done).toHaveBeenCalledWith(null, false);
+      expect(mockIsImpersonatorAuthorized).not.toHaveBeenCalled();
+    });
+
+    it('does not consult the admin check for an ordinary session', async () => {
+      mockFindById.mockResolvedValue({ id: 'user-1', tokenVersion: 0, isSystem: false });
+      mockFindSession.mockResolvedValue({ userId: 'user-1', expiresAt: new Date(Date.now() + 60_000) });
+      const done = vi.fn();
+
+      await verifyJwtPayload({ id: 'user-1', sid: 'sid-1', tokenVersion: 0 }, done);
+
+      expect(done).toHaveBeenCalledWith(null, expect.objectContaining({ id: 'user-1' }));
+      expect(mockIsImpersonatorAuthorized).not.toHaveBeenCalled();
+    });
   });
 
   it('propagates impersonatedBy onto the authenticated user', async () => {
@@ -196,6 +301,92 @@ describe('verifyJwtPayload', () => {
 
     const [, user] = done.mock.calls[0];
     expect((user as { oauthGrant?: unknown }).oauthGrant).toBeUndefined();
+  });
+
+  describe('session client', () => {
+    const liveSession = (clientId?: string | null) => ({
+      userId: 'user-1',
+      impersonatedBy: null,
+      expiresAt: new Date(Date.now() + 60_000),
+      ...(clientId === undefined ? {} : { clientId }),
+    });
+    const clientIdOf = (done: ReturnType<typeof vi.fn>) => (done.mock.calls[0][1] as { clientId?: unknown }).clientId;
+
+    beforeEach(() => {
+      mockFindById.mockResolvedValue({ id: 'user-1', tokenVersion: 0, isSystem: false });
+    });
+
+    it('surfaces the OAuth client the session was issued to', async () => {
+      mockFindSession.mockResolvedValue(liveSession('b4m-desktop'));
+      const done = vi.fn();
+
+      await verifyJwtPayload({ id: 'user-1', sid: 'sid-1', tokenVersion: 0 }, done);
+
+      expect(clientIdOf(done)).toBe('b4m-desktop');
+    });
+
+    it.each([
+      ['a null client', null],
+      ['no client field (a session issued before the field existed)', undefined],
+    ])('sets null for a session with %s', async (_label, clientId) => {
+      mockFindSession.mockResolvedValue(liveSession(clientId));
+      const done = vi.fn();
+
+      await verifyJwtPayload({ id: 'user-1', sid: 'sid-1', tokenVersion: 0 }, done);
+
+      expect(clientIdOf(done)).toBeNull();
+    });
+
+    it('sets null for a token without a sid, without reading any session', async () => {
+      const done = vi.fn();
+
+      await verifyJwtPayload({ id: 'user-1', tokenVersion: 0 }, done);
+
+      expect(clientIdOf(done)).toBeNull();
+      expect(mockFindSession).not.toHaveBeenCalled();
+    });
+
+    it('takes the client from the session row, never from a client claim in the token', async () => {
+      mockFindSession.mockResolvedValue(liveSession('b4m-desktop'));
+      const done = vi.fn();
+
+      await verifyJwtPayload(
+        { id: 'user-1', sid: 'sid-1', tokenVersion: 0, kind: 'oauth', client_id: 'b4m-host', scope: 'openid' },
+        done
+      );
+
+      expect(clientIdOf(done)).toBe('b4m-desktop');
+    });
+
+    it('surfaces the session client on an impersonated session', async () => {
+      mockFindById.mockResolvedValue({ id: 'customer-1', tokenVersion: 0, isSystem: false });
+      mockFindSession.mockResolvedValue({
+        userId: 'customer-1',
+        impersonatedBy: 'admin-9',
+        expiresAt: new Date(Date.now() + 60_000),
+        impersonationExpiresAt: new Date(Date.now() + 60_000),
+        clientId: 'b4m-desktop',
+      });
+      const done = vi.fn();
+
+      await verifyJwtPayload(
+        { id: 'customer-1', sid: 'support-sid', tokenVersion: 0, impersonatedBy: 'admin-9' },
+        done
+      );
+
+      expect(done).toHaveBeenCalledWith(
+        null,
+        expect.objectContaining({ impersonatedBy: 'admin-9', clientId: 'b4m-desktop' })
+      );
+    });
+
+    it('takes no client from a token claim when there is no session', async () => {
+      const done = vi.fn();
+
+      await verifyJwtPayload({ id: 'user-1', tokenVersion: 0, kind: 'oauth', client_id: 'b4m-host' }, done);
+
+      expect(clientIdOf(done)).toBeNull();
+    });
   });
 
   describe('pending sign-in origin', () => {

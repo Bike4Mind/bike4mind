@@ -8,16 +8,19 @@ import Typography from '@mui/joy/Typography';
 import { useNavigate } from '@tanstack/react-router';
 import { ReauthNotice } from '../auth/ReauthNotice';
 import { SignInCard } from '../auth/SignInCard';
-import { SignedInPanel } from '../auth/SignedInPanel';
+import { LocalRailAccount, SignedInRailAccount } from '../auth/RailAccount';
 import { useAuthState } from '../auth/useAuthState';
 import { ChatShell } from '../chat/ChatShell';
 import { AppUpdateNotice } from '../chat/UpdateNotice';
 import { useAppUpdate } from '../chat/useAppUpdate';
-import { isLocalChatActive, setLocalChatActive } from './localChatMode';
+import { isLocalChatActive, setLocalChatActive, showsShell } from './localChatMode';
+import type { LaunchRequest } from '../chat/rail/launchPlace';
 import { centeredScreenSx } from './centeredScreenSx';
+import { ambientGlow, useAmbientGlow } from '../ambientGlow';
 
-export function Home() {
+export function Home({ launch = {} }: { launch?: LaunchRequest } = {}) {
   const state = useAuthState();
+  const glow = useAmbientGlow();
   const navigate = useNavigate();
   // One controller for the update card and the account label, so a restart the label asks for and
   // finds work running is confirmed in the card.
@@ -36,39 +39,45 @@ export function Home() {
       setLocalChatState(false);
     }
   }, [signedIn]);
+  // Held from this mount, since the shell mounts only once auth resolves; dropped from the URL so
+  // a reload does not replay it. Only the first shell honors it: one remounted for another account
+  // opens as that account's own launch setting says.
+  const [launchRequest] = useState(launch);
+  const launchRequested = launch.place !== undefined || launch.screen !== undefined;
+  useEffect(() => {
+    if (launchRequested) void navigate({ to: '/', search: {}, replace: true });
+  }, [launchRequested, navigate]);
   const chatScope = useRef('device-local');
+  const launchScope = useRef<string | null>(null);
   if (state && state.status !== 'initializing' && !state.reauthRequired) {
     chatScope.current = `${state.environment.url}:${state.user?.id ?? 'device-local'}`;
+    // Latched once auth resolves: a local session mounts the shell earlier, under a placeholder
+    // scope that the resolved one replaces without changing whose window it is.
+    launchScope.current ??= chatScope.current;
   }
 
-  // Signed in, the window belongs to the conversation; identity moves to the sidebar footer. A
+  // Signed in, the window belongs to the conversation; identity moves to the rail's avatar. A
   // session that expired under the user keeps it too, mounted in the same place so nothing in it
   // (the composer's draft above all) is torn down while they sign in again.
-  if (state?.status === 'signed-in' || state?.reauthRequired || localChat) {
+  if (showsShell(state, localChat)) {
     return (
       <>
         <ChatShell
           key={chatScope.current}
           auth={state}
+          launch={launchScope.current === null || launchScope.current === chatScope.current ? launchRequest : undefined}
           updateNotice={<AppUpdateNotice controller={update} contained />}
-          onOpenModelServers={() => void navigate({ to: '/settings', search: { section: 'servers' } })}
-          onOpenImportSettings={focus => void navigate({ to: '/settings', search: { section: 'import', focus } })}
-          account={status =>
+          onOpenModelServers={() =>
+            void navigate({ to: '/settings', search: { section: 'models', setting: 'model-servers' } })
+          }
+          onOpenImportSettings={focus =>
+            void navigate({ to: '/settings', search: { section: 'privacy', setting: 'claude-import', focus } })
+          }
+          account={context =>
             state?.status === 'signed-in' || state?.reauthRequired ? (
-              <SignedInPanel state={state} status={status} update={update} />
+              <SignedInRailAccount state={state} update={update} context={context} />
             ) : (
-              <Stack spacing={1} sx={{ p: 1.5 }}>
-                <Button
-                  variant="plain"
-                  onClick={() => void navigate({ to: '/settings' })}
-                  data-testid="local-chat-settings-btn"
-                >
-                  Settings
-                </Button>
-                <Button onClick={() => setLocalChat(false)} data-testid="local-chat-signin-btn">
-                  Sign in
-                </Button>
-              </Stack>
+              <LocalRailAccount context={context} onSignIn={() => setLocalChat(false)} />
             )
           }
         />
@@ -81,7 +90,7 @@ export function Home() {
     <Box
       sx={{
         ...centeredScreenSx,
-        background: 'radial-gradient(ellipse at 50% 35%, var(--joy-palette-primary-softBg) 0%, transparent 65%)',
+        backgroundImage: glow ? ambientGlow() : undefined,
       }}
     >
       <Card

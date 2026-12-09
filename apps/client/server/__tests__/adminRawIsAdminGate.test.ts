@@ -12,7 +12,7 @@ import { blankStringLiterals } from './scopeCoverageHelpers';
  *
  * Invariants, over every route under `pages/api`:
  * - No route gates on the raw flag unless it checks a permission (`adminApi(`, or
- *   `requireAdminPermission(` / `hasAdminPermission(` on the admin branch of a route that also serves
+ *   `requireAdminPermission(` / `hasAdminPermission(` / `meetsAdminPermissionRequirement(` on the admin branch of a route that also serves
  *   non-admins), or is listed in OWNER_OR_ADMIN, FULL_ADMIN_ONLY or OUTSIDE_ADMIN_GATE with its reason.
  * - No route built with `adminApi()` also reads the caller's raw flag, which would silently refuse
  *   the delegates its declared permission admits, unless it is listed the same way.
@@ -48,10 +48,17 @@ const OUTSIDE_ADMIN_GATE = new Map<string, string>([
  * than the method. Each one still checks a permission (or a full admin) in its handler.
  */
 const PERMISSION_CHECKED_IN_HANDLER = new Map<string, string>([
-  ['admin/session-usage.ts', 'org owner reads own org; otherwise requireAdminPermission support:read'],
+  [
+    'admin/assistant/session.ts',
+    'isAdminAssistantGateOpen: full admin owning the session, the gate the assistant tools and session create use',
+  ],
+  [
+    'admin/session-usage.ts',
+    'org owner reads own org; otherwise requireAdminPermission support:read or analytics:read',
+  ],
   [
     'admin/transactions.ts',
-    'viewUsage holder reads own ledger; verifyOrgPermission takes hasAdminPermission support:read',
+    'viewUsage holder reads own ledger; verifyOrgPermission takes meetsAdminPermissionRequirement ANALYTICS_PAGE_READ',
   ],
   ['admin/modal-tool.ts', 'CASL manage Modal, which settings:manage grants'],
   ['admin/llm-models/configurations.ts', 'GET serves every signed-in picker; PUT is assertFullAdmin on purpose'],
@@ -198,22 +205,15 @@ const OWNER_OR_ADMIN = new Map<string, string>([
     'organizations/[id]/integrations/slack/feedback.ts',
     'manageIntegrations holder manages the org; verifyOrgPermission lets an admin through',
   ],
+  [
+    'organizations/[id]/integrations/slack/read-channels.ts',
+    'manageIntegrations holder manages the org; verifyOrgPermission lets an admin through',
+  ],
   ['organizations/[id]/invoices.ts', 'manageBilling holder manages the org; verifyOrgPermission lets an admin through'],
-  [
-    'organizations/[id]/member-credit-budget.ts',
-    'isAdmin only passed to toSafeOrganization; org authority checked in service',
-  ],
-  [
-    'organizations/[id]/members/[userId]/credit-budget.ts',
-    'isAdmin only passed to toSafeOrganization; org authority checked in service',
-  ],
-  ['organizations/[id]/members/[userId]/index.ts', 'isAdmin only passed to toSafeOrganization for response shaping'],
   [
     'organizations/[id]/model-policy.ts',
     'managePolicies holder manages the org; verifyOrgPermission lets an admin through',
   ],
-  ['organizations/[id]/members/[userId]/role.ts', 'isAdmin only passed to toSafeOrganization for response shaping'],
-  ['organizations/[id]/mfa-policy.ts', 'isAdmin only passed to toSafeOrganization for response shaping'],
   ['organizations/[id]/pendingUsers.ts', 'isAdmin only widens projection of returned users'],
   [
     'organizations/[id]/storage-usage.ts',
@@ -240,18 +240,10 @@ const OWNER_OR_ADMIN = new Map<string, string>([
   ['organizations/subscriptions/update-seats.ts', 'manageBilling holder (verifyOrgPermission) changes the seat count'],
   ['organizations/users.ts', 'manageMembers holder reports; admin may pick another org via verifyOrgPermission'],
   ['otc/verify.ts', 'sign-in; reads the signing-in account isAdmin as data for the self-host first-admin bootstrap'],
-  [
-    'publish/[publicId]/restore.ts',
-    'owner or admin restores a published artifact; isAdmin also forwarded as actor flag',
-  ],
   ['publish/[publicId]/revise.ts', 'owner or admin revises a published artifact'],
   ['publish/[publicId]/share-token.ts', 'owner or admin manages an artifact share token'],
-  ['publish/annotations/[publicId].ts', 'any user comments; admins skip the per-author rate limit'],
-  ['publish/annotations/[publicId]/[id].ts', 'author, artifact owner or admin edits/deletes an annotation'],
   ['publish/artifact/finalize.ts', 'creator or admin finalizes an upload; isAdmin passed to visibility checks'],
   ['publish/artifact/upload-url.ts', 'isAdmin only forwarded as actor flag to the publish access check'],
-  ['publish/artifacts/[id].ts', 'owner or admin may manage a published artifact'],
-  ['publish/artifacts/index.ts', 'admins see all artifacts in browse, users see own and live'],
   ['publish/fabfile.ts', 'file owner or admin may publish a file; isAdmin forwarded to access checks'],
   ['publish/gate/owner.ts', 'artifact owner or admin skips the passphrase; mints a proof cookie for that artifact'],
   ['publish/reply.ts', 'session owner or admin may reply; isAdmin forwarded to access checks'],
@@ -287,7 +279,7 @@ const OWNER_OR_ADMIN = new Map<string, string>([
     'subscriptions/[ownerType]/[ownerId]/index.ts',
     'org member or manager reads the plan; verifyOrgMemberOrManager lets an admin through',
   ],
-  ['usage/index.ts', 'org owner, self, or admin (support:read delegate) reads usage'],
+  ['usage/index.ts', 'org owner, self, or admin (support:read or analytics:read delegate) reads usage'],
   ['user-api-keys/index.ts', 'user mints own keys; org-billed minting allows org admin or platform admin'],
   ['users/[id]/agents.ts', 'self-or-admin: users act on own data, admin override'],
   ['users/[id]/collections/index.ts', 'self-or-admin: users act on own data, admin override'],
@@ -299,7 +291,6 @@ const OWNER_OR_ADMIN = new Map<string, string>([
   ['users/[id]/ingested-emails.ts', 'self-or-admin: users act on own data, admin override'],
   ['users/[id]/moderation-appeal.ts', 'self-or-admin: users appeal their own account, admin override'],
   ['users/[id]/organization.ts', 'self-or-admin: users act on own data, admin override'],
-  ['users/[id]/organizations/index.ts', 'isAdmin only passed to toSafeOrganizations for response shaping'],
   ['users/[id]/projects.ts', 'self-or-admin: users act on own data, admin override'],
   ['users/[id]/slack-settings.ts', 'self-or-admin: users act on own data, admin override'],
   ['users/[id]/upload-photo.ts', 'self-or-admin: users act on own data, admin override'],
@@ -329,9 +320,6 @@ const FULL_ADMIN_ONLY = new Map<string, string>([
   ['business-links/category/index.ts', 'POST creates a business-link category; GET serves every user'],
   ['business-links/index.ts', 'POST adds a catalog business link; GET serves every user'],
   ['business-links/import.ts', 'POST bulk-imports the business-link catalog'],
-  ['organizations/index.ts', 'POST creates an organization; GET lists the caller own orgs'],
-  ['organizations/[id]/addUser.ts', 'adds any user to any org, which grants that org data; no permission covers it'],
-  ['organizations/[id]/members/index.ts', 'POST adds a member directly, as addUser; GET and DELETE serve org managers'],
   ['organizations/[id]/index.ts', 'PUT ignores a currentCredits edit unless full admin; the rest serves the org owner'],
   ['users/index.ts', 'signup review and downloadAll export modes; the user picker serves every user'],
   ['skills/[id]/share.ts', 'only a full admin may set isGlobalRead or isGlobalWrite; owners share otherwise'],
@@ -359,7 +347,7 @@ const FULL_ADMIN_ONLY = new Map<string, string>([
 // Helpers that gate on the raw flag internally, so a route calling them is raw-gated even
 // though its own source never names isAdmin. Add any new helper that wraps isAdmin here.
 const RAW_GATE_HELPER =
-  /\b(?:verifyOrgPermission|verifyOrgAdminRead|verifyOrgMemberOrManager|verifyOrgMembership|isFullAdmin|assertFullAdmin|assertFullAdminForMembership|requireFullAdmin|isCoreAdmin)\s*\(/;
+  /\b(?:verifyOrgPermission|verifyOrgAdminRead|verifyOrgMemberOrManager|verifyOrgMembership|isFullAdmin|assertFullAdmin|requireFullAdmin|isCoreAdmin)\s*\(/;
 // A user-like binding (`req.user`, `user`, `currentUser`) that is not followed by a further member access.
 const USER_BINDING = String.raw`(?:req\.)?\w*[uU]ser\b(?!\s*[?!]*\s*\.)`;
 const RAW_GATE = new RegExp(
@@ -395,7 +383,8 @@ const readsFlagThrough = (code: string, alias: string): boolean =>
     String.raw`\b${alias}\s*[?!]*\s*\.\s*isAdmin\b|\{[^}]*\bisAdmin\b[^}]*\}\s*=\s*${alias}\b(?!\s*[?!]*\s*\.)`
   ).test(code);
 const ADMIN_API_CALL = /\badminApi\s*(?:<[^>]*>)?\s*\(/;
-const PERMISSION_GATE_CALL = /\b(?:adminApi\s*(?:<[^>]*>)?|requireAdminPermission|hasAdminPermission)\s*\(/;
+const PERMISSION_GATE_CALL =
+  /\b(?:adminApi\s*(?:<[^>]*>)?|requireAdminPermission|hasAdminPermission|meetsAdminPermissionRequirement)\s*\(/;
 // `adminPermissions:` followed by anything but an empty object literal.
 const DECLARED_PERMISSIONS = /\badminPermissions\s*:\s*(?!\{\s*\})\S/;
 
@@ -482,6 +471,10 @@ describe('usesRawIsAdminGate', () => {
   it.each([
     ['requireAdminPermission(', "requireAdminPermission(req, 'support:read');"],
     ['hasAdminPermission(', "const admin = hasAdminPermission(req.user, 'support:read');"],
+    [
+      'meetsAdminPermissionRequirement(',
+      'const admin = meetsAdminPermissionRequirement(req.user, ANALYTICS_PAGE_READ);',
+    ],
   ])('does not flag a route whose admin branch checks %s', (_label, check) => {
     const code = `baseApi().get(async (req) => { ${check} await verifyOrgPermission(req.user, orgId); });`;
     expect(usesRawIsAdminGate(code)).toBe(false);
@@ -490,6 +483,10 @@ describe('usesRawIsAdminGate', () => {
   it.each([
     ['requireAdminPermission(', "requireAdminPermission(req, 'support:read');"],
     ['hasAdminPermission(', "const admin = hasAdminPermission(req.user, 'support:read');"],
+    [
+      'meetsAdminPermissionRequirement(',
+      'const admin = meetsAdminPermissionRequirement(req.user, ANALYTICS_PAGE_READ);',
+    ],
   ])('still flags a raw isAdmin gate beside %s', (_label, check) => {
     const code = `baseApi().get(async (req) => { ${check} if (!req.user.isAdmin) throw new Error(); });`;
     expect(usesRawIsAdminGate(code)).toBe(true);
@@ -609,7 +606,7 @@ describe('no route gates on the raw isAdmin flag', () => {
   it('keeps the organization ledger permission-aware for its mixed audience', () => {
     const source = sourceOf('admin/transactions.ts');
     expect(source).toMatch(
-      /verifyOrgPermission\(\s*\{\s*id:\s*req\.user\.id,\s*isAdmin:\s*hasAdminPermission\(req\.user,\s*'support:read'\)\s*\},\s*organizationId,\s*'viewUsage'\s*\)/
+      /verifyOrgPermission\(\s*\{\s*id:\s*req\.user\.id,\s*isAdmin:\s*meetsAdminPermissionRequirement\(req\.user,\s*ANALYTICS_PAGE_READ\),?\s*\},\s*organizationId,\s*'viewUsage'\s*\)/
     );
     expect(usesRawIsAdminGate(source)).toBe(false);
   });

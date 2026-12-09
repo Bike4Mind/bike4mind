@@ -4,7 +4,12 @@ import type { AdminSidebarSectionKey } from './components/admin/adminSidebarSect
 
 // Moved to @bike4mind/common so server and workers code can name them without importing this
 // React-typed module. Re-exported here because overlays import them from this path.
-export type { PremiumApiKeyScope, PremiumEntitlementGrants } from '@bike4mind/common';
+export type {
+  PremiumApiKeyScope,
+  PremiumEntitlementGrants,
+  PremiumMcpTool,
+  PremiumMcpToolParam,
+} from '@bike4mind/common';
 
 /**
  * Core-owned contract for premium overlay contributions (Open Core).
@@ -163,11 +168,13 @@ export interface PremiumNavDescriptor {
   useSidebarTag?: () => string | null;
   /**
    * Names the target a sign-in `redirectTo` into this item carries in its query (for example the site a
-   * product was asked to read), or null for none. Gets the redirect's query params. The sign-in and register
-   * hints then say "Sign in and <label> reads <name>". It runs for a signed-out visitor on untrusted input, so
-   * it must validate the value and return a short plain-text name (rendered as text, never a link), or null.
+   * product was asked to read), or null for none. Gets the redirect's query params and its pathname (resolved,
+   * e.g. `/product/sub`), so an item whose sub-paths do not read the query can name nothing for them. The
+   * sign-in and register hints then say "Sign in and <label> reads <name>". It runs for a signed-out visitor on
+   * untrusted input, so it must validate the value and return a short plain-text name (rendered as text, never
+   * a link), or null.
    */
-  redirectTargetName?: (params: URLSearchParams) => string | null;
+  redirectTargetName?: (params: URLSearchParams, pathname: string) => string | null;
 }
 
 /**
@@ -358,6 +365,13 @@ export type PremiumWorkspaceGrantDisplays = Readonly<Record<string, readonly Pre
  * the build.
  */
 export type PremiumToolDisplayLabels = Readonly<Record<string, string>>;
+
+/**
+ * Loading copy shown while an overlay's tool runs, keyed by tool id (`copyForRunningTool`). Contributed
+ * as literal data in `b4mContributions.toolRunningCopy`, with the same shape and limits as the labels.
+ * A core tool keeps its own copy; a tool with none gets the generic "Running <name>" line.
+ */
+export type PremiumToolRunningCopy = Readonly<Record<string, string>>;
 
 /** What core hands a reply accessory about the reply it sits under. */
 export interface PremiumReplyAccessoryProps {

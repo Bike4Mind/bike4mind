@@ -12,8 +12,25 @@ vi.mock('@bike4mind/database', () => ({
   adminSettingsRepository: {},
   imageModerationIncidentRepository: { summarize: m.summarize },
 }));
+// Modules that import these from the subpath have to see the same mocks as the root importers.
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async () => {
+  const root = await import('@bike4mind/database');
+  return {
+    adminSettingsRepository: root.adminSettingsRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/content/ImageModerationIncidentModel', async () => {
+  const root = await import('@bike4mind/database');
+  return {
+    imageModerationIncidentRepository: root.imageModerationIncidentRepository,
+  };
+});
 vi.mock('@bike4mind/utils', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/utils')>()),
+  getSettingsMap: m.getSettingsMap,
+}));
+vi.mock('@bike4mind/utils/settings', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   getSettingsMap: m.getSettingsMap,
 }));
 vi.mock('@server/middlewares/baseApi', () => ({
@@ -129,7 +146,7 @@ describe('admin/moderation-incidents/summary', () => {
     expect(serialized).not.toContain('Example label');
   });
 
-  it.each(['support:read', 'users:moderate'])('admits a %s delegate', async permission => {
+  it.each(['support:read', 'users:moderate', 'logs:read_restricted'])('admits a %s delegate', async permission => {
     const res = makeRes();
     await runHandler(makeReq({ id: 'delegate', adminPermissions: [permission] }), res);
     expect(res.status).toHaveBeenCalledWith(200);

@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Model, Schema, model } from 'mongoose';
 
 export const REFERRAL_REWARD_STEPS = ['first_payment', 'second_payment'] as const;

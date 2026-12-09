@@ -92,6 +92,15 @@ describe('createAdminRole', () => {
     );
   });
 
+  it('lets a full admin create a role with a holder-granted permission, since they hold it', async () => {
+    await createAdminRole(
+      ADMIN,
+      { name: 'Approvers', description: '', permissions: ['credits:approve_self_grant'] },
+      deps
+    );
+    expect(deps.roles.create).toHaveBeenCalledOnce();
+  });
+
   it('answers 409 for a taken name', async () => {
     deps.roles.create.mockRejectedValue(duplicateKey());
     await expect(
@@ -116,6 +125,16 @@ describe('updateAdminRole', () => {
         details: { granted: ['credits:adjust'], revoked: [], memberCount: 3 },
       })
     );
+  });
+
+  it('lets a full admin add a holder-granted permission, since they hold it', async () => {
+    await updateAdminRole(
+      ADMIN,
+      ROLE_ID,
+      { permissions: ['support:read', 'credits:self_grant'], reason: REASON },
+      deps
+    );
+    expect(deps.roles.update).toHaveBeenCalledOnce();
   });
 
   it('needs no step-up to revoke or rename, and still audits', async () => {

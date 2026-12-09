@@ -156,7 +156,6 @@ const PENDING_SCOPE_DECISION: Record<string, string> = {
   // ever evaluated.
   whatsNewGenerationQueue:
     'release-notes pipeline and admin highlights route; self-host needs a content-generation consumer',
-  secopsTriageQueue: 'admin security-dashboard ingest; needs Prowler and AWS findings',
   sreJobQueue: 'admin SRE rerun/retry routes; handler needs Bedrock and CloudWatch',
 
   // Publish enqueues on every bundle publish, but the enqueue skips quietly when no URL resolves,
@@ -183,12 +182,12 @@ const REGISTERED_WITHOUT_CONSUMER: Record<string, string> = {
   agentProactiveMessageQueue: 'trigger-proactive-messages route enqueues; open-core handler, candidate to wire',
   deepAgentWakeQueue: 'deep agent enrollment enqueues wakes; open-core handler, candidate to wire',
   lakeInconsistencyModelQueue: 'optional, behind an off-by-default flag; the route refuses the run with no URL',
-  liveOpsTriageQueue: 'admin live-ops trigger route enqueues; handler uses the CloudWatch client',
   sreFixQueue: 'SRE Slack approval path enqueues; decide together with sreJobQueue',
   generatedMediaPurgeQueue:
     'optional; notebook and message deletes hand it purge leftovers, logged and dropped with no URL',
   renderJobQueue:
     'optional; drained by the render-worker compose profile, a separate process from the self-host worker',
+  callableFunctionCallQueue: 'optional; the invoke route answers mode async with 503 on self-host and queues nothing',
 };
 
 /**

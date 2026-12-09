@@ -1,8 +1,10 @@
 import { useMutation, useQuery, useQueryClient, useInfiniteQuery } from '@tanstack/react-query';
 import { api } from '@client/app/contexts/ApiContext';
+import { useUser } from '@client/app/contexts/UserContext';
 import {
   AssignableOrgRole,
   IOrganizationDocument,
+  isOrgMember,
   WithId,
   FileGeneratePresignedUrlRequestInputType,
   FileGeneratePresignedUrlResponseType,
@@ -696,13 +698,18 @@ export function useLeaveOrganization() {
 interface OrganizationSeatsInfo {
   maxSeats: number;
   pendingSeats: number;
+  /** False when the viewer cannot read invitations, so pendingSeats (0) and availableSeats are not facts. */
+  pendingSeatsKnown: boolean;
   /** Members who have joined; currentSeats adds the pending invitations. */
   activeSeats: number;
   currentSeats: number;
   availableSeats: number;
 }
 
-export function useOrganizationInvites(organizationId: string | null | undefined) {
+export function useOrganizationInvites(
+  organizationId: string | null | undefined,
+  { enabled = true }: { enabled?: boolean } = {}
+) {
   return useQuery({
     queryKey: ['organizations', organizationId, 'invites'],
     queryFn: async () => {
@@ -711,14 +718,17 @@ export function useOrganizationInvites(organizationId: string | null | undefined
     },
     select: invites =>
       invites.filter(invite => invite.remaining > 0 && (!invite.expiresAt || new Date(invite.expiresAt) > new Date())),
-    enabled: !!organizationId,
+    enabled: !!organizationId && enabled,
   });
 }
 
 export const useOrganizationSeats = (organizationId?: string): OrganizationSeatsInfo => {
+  const { currentUser } = useUser();
   const { data: organization } = useGetOrganization(organizationId);
   const { data: users } = useGetOrganizationUsers(organizationId);
-  const { data: pendingInvites } = useOrganizationInvites(organizationId);
+  // The invites route requires org membership, which a delegated admin viewing the roster lacks.
+  const canReadInvites = !!currentUser && !!organization && isOrgMember(currentUser, organization);
+  const { data: pendingInvites } = useOrganizationInvites(organizationId, { enabled: canReadInvites });
 
   const maxSeats = organization?.seats ?? 0;
   const pendingSeats =
@@ -731,11 +741,12 @@ export const useOrganizationSeats = (organizationId?: string): OrganizationSeats
     () => ({
       maxSeats,
       pendingSeats,
+      pendingSeatsKnown: canReadInvites,
       activeSeats,
       currentSeats,
       availableSeats,
     }),
-    [maxSeats, pendingSeats, activeSeats, currentSeats, availableSeats]
+    [maxSeats, pendingSeats, canReadInvites, activeSeats, currentSeats, availableSeats]
   );
 };
 
@@ -844,3 +855,16 @@ export function useResendOrganizationInvite(organizationId: string) {
     onError: error => toast.error(getErrorMessage(error)),
   });
 }
+
+/** The user that holds the organization's org-owned API keys; null until one has been minted. */
+export const useAdminOrgServiceAccountId = (orgId: string, { enabled = true }: { enabled?: boolean } = {}) =>
+  useQuery({
+    queryKey: ['admin', 'organizations', orgId, 'service-account'],
+    queryFn: async (): Promise<string | null> => {
+      const response = await api.get<{ serviceAccountId: string | null }>(
+        `/api/admin/organizations/${encodeURIComponent(orgId)}/service-account`
+      );
+      return response.data.serviceAccountId;
+    },
+    enabled,
+  });

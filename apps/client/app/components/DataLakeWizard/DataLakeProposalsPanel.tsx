@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Box,
@@ -6,7 +6,6 @@ import {
   Chip,
   CircularProgress,
   Divider,
-  Input,
   Link,
   Option,
   Select,
@@ -14,8 +13,22 @@ import {
   ToggleButtonGroup,
   Typography,
 } from '@mui/joy';
-import type { DataLakeProposalReviewReason, IDataLakeProposalDocument } from '@bike4mind/common';
-import { RESEARCH_RUN_PRODUCER, feedLabel } from '@bike4mind/common';
+import type {
+  DataLakeProposalHostCounts,
+  DataLakeProposalReviewReason,
+  IDataLakeProposalDocument,
+  IDataLakeResearchConfigResponse,
+} from '@bike4mind/common';
+import {
+  RESEARCH_RUN_PRODUCER,
+  excerptLead,
+  feedLabel,
+  hostMatchesDomain,
+  normalizeDomainEntry,
+} from '@bike4mind/common';
+import type { ResearchSiteList } from '@client/app/hooks/data/dataLakes';
+import { SITE_LIST_LABELS, type SiteListKey } from './research/siteListLabels';
+import { siteListOfHost } from './research/siteListOfHost';
 
 const reviewReasonLabel = (reason: DataLakeProposalReviewReason): string => {
   const quoted = (reason.conditions ?? []).map(condition => `"${condition}"`);
@@ -55,8 +68,251 @@ export interface DataLakeProposalsPanelProps {
    * server remains the guard for the later-approved case; this only prevents the guaranteed error.
    */
   pendingCanonicalSourceKeys?: ReadonlySet<string>;
-  /** Whether a typed decline reason is not yet submitted, so the host can confirm before closing. */
-  onDirtyChange?: (dirty: boolean) => void;
+  /**
+   * The lake's research configurations, runs and per-host decision counts. With `onMoveSite` they let
+   * a card show which site list its host is on and offer to move it. Absent, the card has no list controls.
+   */
+  configs?: ProposalConfig[];
+  runs?: ReadonlyArray<{ id: string; configId: string }>;
+  hostCounts?: DataLakeProposalHostCounts;
+  onMoveSite?: (
+    move: { configId: string; domain: string; list: ResearchSiteList },
+    options?: { onSuccess?: () => void }
+  ) => void;
+}
+
+type ProposalConfig = Pick<
+  IDataLakeResearchConfigResponse,
+  'id' | 'name' | 'trustedDomains' | 'reviewDomains' | 'blockedDomains'
+>;
+
+/** How long the reason chips stay up after Skip before the decline is sent as it stands. */
+const SKIP_WINDOW_MS = 6000;
+const SKIP_REASONS = ['Not relevant', 'Too old', 'Wrong source'] as const;
+
+type OfferKind = 'never' | 'always';
+interface SiteOffer {
+  kind: OfferKind;
+  host: string;
+  count: number;
+  configId: string;
+  lakeId: string;
+}
+
+const offerStorageKey = (lakeId: string, host: string, kind: OfferKind) =>
+  `b4m:lakeSiteOffer:${lakeId}:${host}:${kind}`;
+
+const isOfferDismissed = (lakeId: string, host: string, kind: OfferKind): boolean => {
+  try {
+    return window.localStorage.getItem(offerStorageKey(lakeId, host, kind)) === '1';
+  } catch {
+    return false;
+  }
+};
+
+const rememberOfferDismissed = (lakeId: string, host: string, kind: OfferKind) => {
+  try {
+    window.localStorage.setItem(offerStorageKey(lakeId, host, kind), '1');
+  } catch {
+    // Private mode or blocked storage: the offer just comes back next time.
+  }
+};
+
+const proposalHost = (proposal: IDataLakeProposalDocument): string => normalizeDomainEntry(proposal.sourceUrl);
+
+const listsOf = (config: ProposalConfig) => ({
+  trustedDomains: config.trustedDomains ?? [],
+  reviewDomains: config.reviewDomains ?? [],
+  blockedDomains: config.blockedDomains ?? [],
+});
+
+function ListChip({ list }: { list: SiteListKey | null }) {
+  if (!list) {
+    return (
+      <Chip size="sm" variant="outlined" color="neutral" data-testid="datalake-proposal-list-chip">
+        Not on any list
+      </Chip>
+    );
+  }
+  const { title, color, Icon } = SITE_LIST_LABELS[list];
+  return (
+    <Chip size="sm" variant="soft" color={color} startDecorator={<Icon />} data-testid="datalake-proposal-list-chip">
+      {title}
+    </Chip>
+  );
+}
+
+interface ProposalActionsProps {
+  proposal: IDataLakeProposalDocument;
+  host: string;
+  busy: boolean;
+  configs: ProposalConfig[];
+  /** The configuration this proposal belongs to, when it can be told; otherwise the reviewer picks. */
+  resolvedConfigId: string | null;
+  canMove: boolean;
+  onApprove: () => void;
+  onDecline: (reason?: string) => void;
+  onMove: (configId: string, list: ResearchSiteList) => void;
+  onSkip: () => void;
+}
+
+function ProposalActions({
+  proposal,
+  host,
+  busy,
+  configs,
+  resolvedConfigId,
+  canMove,
+  onApprove,
+  onDecline,
+  onMove,
+  onSkip,
+}: ProposalActionsProps) {
+  const [skipped, setSkipped] = useState(false);
+  const [picked, setPicked] = useState<string | null>(null);
+  const [choosing, setChoosing] = useState<'trusted' | 'blocked' | null>(null);
+  const skippedRef = useRef(false);
+  const onDeclineRef = useRef(onDecline);
+  useEffect(() => {
+    onDeclineRef.current = onDecline;
+  });
+
+  // The server only declines a pending row, so the reason cannot be added afterwards: the decline is
+  // held for the window and sent once, with the chosen reason, on a tap, on timeout or on unmount.
+  const flush = useCallback((reason?: string) => {
+    if (!skippedRef.current) return;
+    skippedRef.current = false;
+    setSkipped(false);
+    onDeclineRef.current(reason);
+  }, []);
+  useEffect(() => {
+    if (!skipped) return;
+    const timer = setTimeout(() => flush(), SKIP_WINDOW_MS);
+    return () => clearTimeout(timer);
+  }, [skipped, flush]);
+  useEffect(() => () => flush(), [flush]);
+
+  if (skipped) {
+    return (
+      <Stack
+        direction="row"
+        spacing={1}
+        sx={{ alignItems: 'center', flexWrap: 'wrap', rowGap: 1 }}
+        data-testid="datalake-proposal-skipped"
+      >
+        <Typography level="body-xs">Skipped. Why?</Typography>
+        {SKIP_REASONS.map(reason => (
+          <Button
+            key={reason}
+            size="sm"
+            variant="outlined"
+            color="neutral"
+            sx={{ borderRadius: 'xl' }}
+            onClick={() => flush(reason)}
+            data-testid={`datalake-proposal-reason-chip-${reason.toLowerCase().replace(/\s+/g, '-')}`}
+          >
+            {reason}
+          </Button>
+        ))}
+      </Stack>
+    );
+  }
+
+  const configId = resolvedConfigId ?? picked;
+  const config = configs.find(candidate => candidate.id === configId);
+  const list = config ? siteListOfHost(host, listsOf(config)) : undefined;
+  const showMoves = canMove && !!host && configs.length > 0;
+  // The server clears the host's own entries before refusing, so only a blocked parent domain hides it.
+  const blockedByParent =
+    !!config &&
+    listsOf(config).blockedDomains.some(
+      domain => normalizeDomainEntry(domain) !== host && hostMatchesDomain(host, domain)
+    );
+  const requestMove = (target: 'trusted' | 'blocked') => {
+    if (configId) onMove(configId, target);
+    else setChoosing(target);
+  };
+
+  return (
+    <Stack spacing={1}>
+      <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', rowGap: 1 }}>
+        <Button
+          size="sm"
+          color="primary"
+          loading={busy}
+          onClick={onApprove}
+          data-testid="datalake-proposal-approve-btn"
+        >
+          Add to lake
+        </Button>
+        <Button
+          size="sm"
+          variant="outlined"
+          color="neutral"
+          disabled={busy}
+          onClick={() => {
+            skippedRef.current = true;
+            setSkipped(true);
+            onSkip();
+          }}
+          data-testid="datalake-proposal-decline-btn"
+        >
+          Skip
+        </Button>
+        {showMoves && list !== 'trusted' && !blockedByParent && (
+          <Button
+            size="sm"
+            variant="plain"
+            color="success"
+            disabled={busy}
+            onClick={() => requestMove('trusted')}
+            data-testid="datalake-proposal-always-btn"
+          >
+            {`Always use ${host}`}
+          </Button>
+        )}
+        {showMoves && list !== 'blocked' && (
+          <Button
+            size="sm"
+            variant="plain"
+            color="danger"
+            disabled={busy}
+            onClick={() => requestMove('blocked')}
+            data-testid="datalake-proposal-never-btn"
+          >
+            {`Never use ${host}`}
+          </Button>
+        )}
+        {showMoves && config && <ListChip list={list ?? null} />}
+      </Stack>
+      {choosing && (
+        <Stack
+          direction="row"
+          spacing={1}
+          sx={{ alignItems: 'center', flexWrap: 'wrap', rowGap: 1 }}
+          data-testid="datalake-proposal-config-menu"
+        >
+          <Typography level="body-xs">Which configuration?</Typography>
+          {configs.map(candidate => (
+            <Button
+              key={candidate.id}
+              size="sm"
+              variant="outlined"
+              color="neutral"
+              onClick={() => {
+                setPicked(candidate.id);
+                setChoosing(null);
+                onMove(candidate.id, choosing);
+              }}
+              data-testid={`datalake-proposal-config-option-${candidate.id}`}
+            >
+              {candidate.name}
+            </Button>
+          ))}
+        </Stack>
+      )}
+    </Stack>
+  );
 }
 
 /** Past this, an excerpt is collapsed until the reviewer asks for the rest. */
@@ -142,22 +398,94 @@ export function DataLakeProposalsPanel({
   onViewChange,
   onRestore,
   pendingCanonicalSourceKeys,
-  onDirtyChange,
+  configs,
+  runs,
+  hostCounts,
+  onMoveSite,
 }: DataLakeProposalsPanelProps) {
-  const [decliningId, setDecliningId] = useState<string | null>(null);
-  const [reason, setReason] = useState('');
-  // A settled decline drops its row but leaves decliningId and reason set, so the row must still be
-  // listed for the reason to count as unsubmitted.
-  const isDirty = decliningId !== null && reason.trim() !== '' && !!proposals?.some(p => p.id === decliningId);
-  // Cleanup reports clean so a dismissed panel cannot leave the host confirming a reason that no
-  // longer exists. Must stay in sync with DataLakeSettingsModal: it passes `keepMounted` on this
-  // panel's TabPanel, because an unmount takes the reason with it.
+  const [offers, setOffers] = useState<SiteOffer[]>([]);
+  // Decisions this panel made that the per-host counts may not include yet, by proposal id. Fresh
+  // counts already hold a decision once its row has left the queue; a held skip or an in-flight
+  // approve is still in the queue, so it stays.
+  const unacknowledged = useRef(new Map<string, string>());
   useEffect(() => {
-    onDirtyChange?.(isDirty);
-    return () => onDirtyChange?.(false);
-  }, [isDirty, onDirtyChange]);
+    if (!proposals) return;
+    for (const id of [...unacknowledged.current.keys()]) {
+      if (!proposals.some(candidate => candidate.id === id)) unacknowledged.current.delete(id);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only fresh counts should re-run this; the queue is read at that moment
+  }, [hostCounts]);
+  const awaitingApproval = useRef(
+    new Map<string, { host: string; count: number; proposal: IDataLakeProposalDocument }>()
+  );
+  const configList = useMemo(() => configs ?? [], [configs]);
   const [sort, setSort] = useState<ProposalSort>('relevance');
   const declinedView = view === 'declined';
+
+  const resolveConfigId = (proposal: IDataLakeProposalDocument): string | null => {
+    const known = (id?: string) => (id && configList.some(config => config.id === id) ? id : null);
+    const direct = known(proposal.provenance.configId);
+    if (direct) return direct;
+    const run = proposal.provenance.runId
+      ? runs?.find(candidate => candidate.id === proposal.provenance.runId)
+      : undefined;
+    const viaRun = known(run?.configId);
+    if (viaRun) return viaRun;
+    return configList.length === 1 ? configList[0].id : null;
+  };
+  const canMoveFor = (proposal: IDataLakeProposalDocument) =>
+    !!onMoveSite && !declinedView && proposal.provenance.producer === RESEARCH_RUN_PRODUCER;
+
+  // Counts include the decision being made now: it is not in the fetched counts yet.
+  const nextCount = (proposalId: string, host: string, key: 'approved' | 'declined'): number => {
+    const slot = `${host}:${key}`;
+    const held = [...unacknowledged.current.values()].filter(candidate => candidate === slot).length;
+    unacknowledged.current.set(proposalId, slot);
+    return (hostCounts?.[host]?.[key] ?? 0) + held + 1;
+  };
+  const addOffer = (kind: OfferKind, proposal: IDataLakeProposalDocument, host: string, count: number) => {
+    const configId = canMoveFor(proposal) ? resolveConfigId(proposal) : null;
+    const config = configList.find(candidate => candidate.id === configId);
+    if (!configId || !config || count < 2) return;
+    const list = siteListOfHost(host, listsOf(config));
+    if (kind === 'never' ? list !== null : list === 'trusted' || list === 'blocked') return;
+    if (isOfferDismissed(proposal.dataLakeId, host, kind)) return;
+    setOffers(prev => [
+      ...prev.filter(offer => !(offer.host === host && offer.kind === kind)),
+      { kind, host, count, configId, lakeId: proposal.dataLakeId },
+    ]);
+  };
+  const onSkipped = (proposal: IDataLakeProposalDocument, host: string) => {
+    if (host) addOffer('never', proposal, host, nextCount(proposal.id, host, 'declined'));
+  };
+  const onApproveClicked = (proposal: IDataLakeProposalDocument, host: string) => {
+    if (host)
+      awaitingApproval.current.set(proposal.id, { host, count: nextCount(proposal.id, host, 'approved'), proposal });
+  };
+  // The offer waits for the row to leave the queue: a refused approval keeps its row, and gets no offer.
+  useEffect(() => {
+    if (declinedView || !proposals) return;
+    for (const [id, pending] of awaitingApproval.current) {
+      if (failure?.proposalId === id) {
+        awaitingApproval.current.delete(id);
+        unacknowledged.current.delete(id);
+      } else if (!proposals.some(candidate => candidate.id === id)) {
+        awaitingApproval.current.delete(id);
+        addOffer('always', pending.proposal, pending.host, pending.count);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- addOffer reads fresh props each render; only a queue or failure change should re-run this
+  }, [proposals, failure, declinedView]);
+  const visibleOffers = declinedView
+    ? []
+    : offers.filter(offer => {
+        const config = configList.find(candidate => candidate.id === offer.configId);
+        if (!config) return false;
+        const list = siteListOfHost(offer.host, listsOf(config));
+        return offer.kind === 'never' ? list === null : list !== 'trusted' && list !== 'blocked';
+      });
+  const closeOffer = (offer: SiteOffer) =>
+    setOffers(prev => prev.filter(candidate => !(candidate.host === offer.host && candidate.kind === offer.kind)));
   // The declined list is newest first, so a later occurrence of a source is a superseded tombstone
   // the server will refuse to restore (see restoreDataLakeProposal). A source that instead came back
   // as a still-pending proposal is the same refusal (`pending_exists`) under a different cause, so it
@@ -189,10 +517,7 @@ export function DataLakeProposalsPanel({
             value={view}
             onChange={(_e, value) => {
               if (!value) return;
-              // The draft belongs to a pending row, which the other view does not list, so it would
-              // otherwise outlive its row unreported.
-              setDecliningId(null);
-              setReason('');
+              awaitingApproval.current.clear();
               onViewChange(value as ProposalsView);
             }}
             data-testid="datalake-proposals-view-toggle"
@@ -224,6 +549,50 @@ export function DataLakeProposalsPanel({
   const withControls = (node: React.ReactNode) => (
     <Stack spacing={2}>
       {controls}
+      {visibleOffers.map(offer => {
+        const never = offer.kind === 'never';
+        return (
+          <Alert
+            key={`${offer.kind}:${offer.host}`}
+            size="sm"
+            variant="soft"
+            color={never ? 'danger' : 'success'}
+            sx={{ alignItems: 'center', flexWrap: 'wrap', rowGap: 1 }}
+            data-testid="datalake-proposal-offer"
+          >
+            <Typography level="body-sm" sx={{ flex: 1, minWidth: '12rem' }}>
+              {never
+                ? `You have skipped ${offer.count} items from ${offer.host}. Never use it?`
+                : `You have added ${offer.count} items from ${offer.host}. Always use it?`}
+            </Typography>
+            <Button
+              size="sm"
+              color={never ? 'danger' : 'success'}
+              onClick={() =>
+                onMoveSite?.(
+                  { configId: offer.configId, domain: offer.host, list: never ? 'blocked' : 'trusted' },
+                  { onSuccess: () => closeOffer(offer) }
+                )
+              }
+              data-testid="datalake-proposal-offer-accept-btn"
+            >
+              {never ? 'Never use' : 'Always use'}
+            </Button>
+            <Button
+              size="sm"
+              variant="plain"
+              color="neutral"
+              onClick={() => {
+                rememberOfferDismissed(offer.lakeId, offer.host, offer.kind);
+                closeOffer(offer);
+              }}
+              data-testid="datalake-proposal-offer-dismiss-btn"
+            >
+              Not now
+            </Button>
+          </Alert>
+        );
+      })}
       {node}
     </Stack>
   );
@@ -277,13 +646,15 @@ export function DataLakeProposalsPanel({
         </Typography>
       ) : (
         <Typography level="body-xs" textColor="text.tertiary" data-testid="datalake-proposals-help">
-          Approving fetches the page now and adds it to this lake, chunked like any other file and tagged with the lake
-          tag only - suggested tags are not applied. Declining is remembered, so the same source is not proposed again
-          unless its content changes.
+          Adding fetches the page now and puts it in this lake, chunked like any other file and tagged with the lake tag
+          only - suggested tags are not applied. Skipping is remembered, so the same source is not proposed again unless
+          its content changes.
         </Typography>
       )}
       {sorted.map(proposal => {
         const busy = pendingProposalId === proposal.id;
+        const host = proposalHost(proposal);
+        const lead = proposal.excerpt ? excerptLead(proposal.excerpt) : '';
         return (
           <Box
             key={proposal.id}
@@ -292,9 +663,16 @@ export function DataLakeProposalsPanel({
           >
             <Stack spacing={1}>
               <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
-                <Typography level="title-sm" sx={{ flex: 1, minWidth: '12rem' }} data-testid="datalake-proposal-title">
-                  {proposal.title}
-                </Typography>
+                <Box sx={{ flex: 1, minWidth: '12rem' }}>
+                  {host && (
+                    <Typography level="title-md" sx={{ fontWeight: 'lg' }} data-testid="datalake-proposal-host">
+                      {host}
+                    </Typography>
+                  )}
+                  <Typography level="title-sm" data-testid="datalake-proposal-title">
+                    {proposal.title}
+                  </Typography>
+                </Box>
                 {proposal.priorDisposition === 'declined' && (
                   <Chip size="sm" color="warning" data-testid="datalake-proposal-previously-declined">
                     Previously declined
@@ -373,7 +751,7 @@ export function DataLakeProposalsPanel({
                 </Stack>
               )}
 
-              {proposal.excerpt && <ProposalExcerpt excerpt={proposal.excerpt} />}
+              {lead && <ProposalExcerpt excerpt={lead} />}
 
               {declinedView && (
                 <Typography level="body-xs" data-testid="datalake-proposal-decline-record">
@@ -416,76 +794,27 @@ export function DataLakeProposalsPanel({
                     )}
                   </Stack>
                 )
-              ) : decliningId === proposal.id ? (
-                <Stack
-                  direction="row"
-                  spacing={1}
-                  sx={{ alignItems: 'center', flexWrap: 'wrap', rowGap: 1 }}
-                  data-testid="datalake-proposal-decline-row"
-                >
-                  <Input
-                    size="sm"
-                    value={reason}
-                    autoFocus
-                    disabled={busy}
-                    placeholder="Why are you declining? (optional)"
-                    onChange={e => setReason(e.target.value)}
-                    sx={{ flex: 1, minWidth: '12rem' }}
-                    slotProps={{ input: { 'data-testid': 'datalake-proposal-decline-reason' } }}
-                  />
-                  <Button
-                    size="sm"
-                    color="danger"
-                    loading={busy}
-                    onClick={() => {
-                      // Stay in decline mode until the mutation settles. Clearing it here (as this
-                      // did) unmounted the busy button in the same tick, so a decline showed NO
-                      // in-flight feedback at all - the row just sat there looking unclicked.
-                      onDecline(proposal.id, reason.trim() || undefined);
-                    }}
-                    data-testid="datalake-proposal-decline-confirm-btn"
-                  >
-                    Decline
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="plain"
-                    color="neutral"
-                    disabled={busy}
-                    onClick={() => {
-                      setDecliningId(null);
-                      setReason('');
-                    }}
-                    data-testid="datalake-proposal-decline-cancel-btn"
-                  >
-                    Cancel
-                  </Button>
-                </Stack>
               ) : (
-                <Stack direction="row" spacing={1}>
-                  <Button
-                    size="sm"
-                    color="primary"
-                    loading={busy}
-                    onClick={() => onApprove(proposal.id)}
-                    data-testid="datalake-proposal-approve-btn"
-                  >
-                    Approve and add
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outlined"
-                    color="neutral"
-                    disabled={busy}
-                    onClick={() => {
-                      setDecliningId(proposal.id);
-                      setReason('');
+                <>
+                  <Typography level="body-xs" textColor="text.tertiary" data-testid="datalake-proposal-cost-line">
+                    Adding it counts toward this lake&apos;s indexing spend. It does not use credits.
+                  </Typography>
+                  <ProposalActions
+                    proposal={proposal}
+                    host={host}
+                    busy={busy}
+                    configs={configList}
+                    resolvedConfigId={resolveConfigId(proposal)}
+                    canMove={canMoveFor(proposal)}
+                    onApprove={() => {
+                      onApprove(proposal.id);
+                      onApproveClicked(proposal, host);
                     }}
-                    data-testid="datalake-proposal-decline-btn"
-                  >
-                    Decline
-                  </Button>
-                </Stack>
+                    onDecline={reason => onDecline(proposal.id, reason)}
+                    onMove={(configId, list) => onMoveSite?.({ configId, domain: host, list })}
+                    onSkip={() => onSkipped(proposal, host)}
+                  />
+                </>
               )}
             </Stack>
           </Box>

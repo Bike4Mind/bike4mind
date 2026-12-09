@@ -2,6 +2,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
   ARTIFACT_EMISSION_PROMPT,
   settingsMap,
+  SettingKeySchema,
   stageHiddenSettingKeys,
   publicSafeSettingKeys,
   userReadableSettingKeys,
@@ -217,7 +218,7 @@ describe('releaseNotesConfig', () => {
   it('defaults to disabled', () => {
     expect(settingsMap.releaseNotesConfig.schema.parse('{}')).toEqual({
       enabled: false,
-      modelId: 'gpt-4o-mini',
+      modelId: 'gpt-6-luna',
       embargoHours: 12,
       denylist: [],
     });
@@ -239,7 +240,6 @@ describe('public settings projection (M2.5 security boundary)', () => {
       const keys = new Set(userReadableSettingKeys());
       for (const adminOnly of [
         'sreAgentConfig',
-        'secopsTriageConfig',
         'contextTelemetryAlerts',
         'prReportIdentityMap',
         'prReportRepo',
@@ -305,6 +305,13 @@ describe('public settings projection (M2.5 security boundary)', () => {
       const keys = userReadableSettingKeys();
       for (const k of keys) expect(all.has(k)).toBe(true);
       expect(keys.length).toBeLessThan(all.size);
+    });
+  });
+
+  describe('statusPagePublicEnabled', () => {
+    it('is user-readable so the incident banner can skip polling while the page is off', () => {
+      expect(userReadableSettingKeys()).toContain('statusPagePublicEnabled');
+      expect(settingsMap.statusPagePublicEnabled.defaultValue).toBe(false);
     });
   });
 
@@ -1396,7 +1403,6 @@ describe('SimulatorComputeCreditsPerRound', () => {
   it('sorts beside the Hardware Compute settings in the admin tab', () => {
     expect(setting.order).toBeGreaterThan(settingsMap.HardwareComputeMaxUsdPerUserPerDay.order);
     expect(setting.order).toBeLessThan(settingsMap.EnableDataLakeSlackAdd.order);
-    expect(setting.order).toBeLessThan(settingsMap.EnableQuestMaster.order);
   });
 });
 
@@ -1543,6 +1549,7 @@ describe('spend monitor settings', () => {
     spendMonitorAutoPauseStandardMinCredits: 10_000,
     spendMonitorAutoPausePaidMinCredits: 0,
     spendMonitorAutoPauseTrustedMinCredits: 0,
+    spendExplorerFeatureSpikeMultiple: 3,
   } as const;
 
   it.each(Object.entries(expectedDefaults))('%s defaults to %s and belongs to the CREDITS group', (key, expected) => {
@@ -1573,6 +1580,29 @@ describe('spend monitor settings', () => {
     expect(settingsMap.spendMonitorMarginMinRatio.schema.safeParse(0).success).toBe(false);
     expect(settingsMap.spendMonitorMarginWindowHours.schema.safeParse(169).success).toBe(false);
     expect(settingsMap.spendMonitorMarginWindowHours.schema.safeParse(1.5).success).toBe(false);
+  });
+
+  it.each([
+    ['openaiCredentialMode', API_SERVICE_GROUPS.OPENAI],
+    ['anthropicCredentialMode', API_SERVICE_GROUPS.ANTHROPIC],
+  ] as const)('%s defaults to static, accepts only static or federated, and stays admin-only', (key, group) => {
+    expect(settingsMap[key].defaultValue).toBe('static');
+    expect(group.settings.some(entry => entry.key === key)).toBe(true);
+    expect(SettingKeySchema.safeParse(key).success).toBe(true);
+    const schema = settingsMap[key].schema;
+    for (const mode of ['static', 'federated']) expect(schema.parse(mode)).toBe(mode);
+    expect(schema.safeParse('oidc').success).toBe(false);
+    expect(new Set(userReadableSettingKeys()).has(key as never)).toBe(false);
+  });
+
+  it('defaults data retention enforcement to shadow mode and accepts only the known modes', () => {
+    expect(settingsMap.dataRetentionEnforcementMode.defaultValue).toBe('shadow');
+    expect(
+      API_SERVICE_GROUPS.USER_MANAGEMENT.settings.some(entry => entry.key === 'dataRetentionEnforcementMode')
+    ).toBe(true);
+    const schema = settingsMap.dataRetentionEnforcementMode.schema;
+    for (const mode of ['off', 'shadow', 'enforce']) expect(schema.parse(mode)).toBe(mode);
+    expect(schema.safeParse('on').success).toBe(false);
   });
 
   it('defaults the automatic pause to shadow mode and accepts only the known modes', () => {
@@ -1630,6 +1660,24 @@ describe('young-account spend alarm override settings', () => {
       expect(setting.schema.parse(undefined)).toBe(0);
       expect(setting.schema.parse('2.5')).toBe(2.5);
       expect(setting.schema.safeParse(-1).success).toBe(false);
+      expect(API_SERVICE_GROUPS.CREDITS.settings.some(entry => entry.key === key)).toBe(true);
+      expect(new Set<string>(userReadableSettingKeys()).has(key)).toBe(false);
+    }
+  );
+});
+
+describe('provider spend alarm override settings', () => {
+  it.each(['providerSpendOpenaiUsdPerHour', 'providerSpendAnthropicUsdPerHour'] as const)(
+    '%s defaults to 0, reads numeric strings, rejects negatives and junk, and stays admin-only',
+    key => {
+      const setting = settingsMap[key];
+      expect(setting.schema.parse(undefined)).toBe(0);
+      expect(setting.schema.parse('')).toBe(0);
+      expect(setting.schema.parse('0')).toBe(0);
+      expect(setting.schema.parse('50')).toBe(50);
+      expect(setting.schema.parse('45.5')).toBe(45.5);
+      expect(setting.schema.safeParse(-1).success).toBe(false);
+      expect(setting.schema.safeParse('abc').success).toBe(false);
       expect(API_SERVICE_GROUPS.CREDITS.settings.some(entry => entry.key === key)).toBe(true);
       expect(new Set<string>(userReadableSettingKeys()).has(key)).toBe(false);
     }
@@ -1699,7 +1747,7 @@ describe('broadcastSafeSettingKeys', () => {
 
   it('keeps the non-sensitive settings clients render live', () => {
     expect(broadcastSafeSettingKeys()).toEqual(
-      expect.arrayContaining(['EnableQuestMaster', 'EnableArtifacts', 'modelListRevision', 'modelAccessRevision'])
+      expect.arrayContaining(['EnableArtifacts', 'modelListRevision', 'modelAccessRevision'])
     );
   });
 
@@ -1733,5 +1781,20 @@ describe('changesCustomerPrice', () => {
     expect(settingsMap.freeTierDailySystemCostCapUsd.changesCustomerPrice).toBeUndefined();
     expect(settingsMap.lowCreditsThreshold.changesCustomerPrice).toBeUndefined();
     expect(settingsMap.teamPlanMaxSeats.changesCustomerPrice).toBeUndefined();
+  });
+});
+
+describe('ReferralMilestones', () => {
+  const { schema } = settingsMap.ReferralMilestones;
+
+  it('saves an empty value or friends:credits pairs', () => {
+    expect(schema.safeParse('').success).toBe(true);
+    expect(schema.safeParse('5:500, 10:1500').success).toBe(true);
+  });
+
+  it('refuses a value the reward could not read', () => {
+    expect(schema.safeParse('5 friends: 500').success).toBe(false);
+    expect(schema.safeParse('5:500, 5:900').success).toBe(false);
+    expect(schema.safeParse(500).success).toBe(false);
   });
 });

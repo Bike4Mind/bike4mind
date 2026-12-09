@@ -30,7 +30,6 @@ import {
   stripe,
 } from '@bike4mind/server-utils/integrations/stripe/stripe';
 import { voidOpenSubscriptionInvoices } from '@bike4mind/server-utils/integrations/stripe/dunning';
-import { minorUnitsPerMajor } from '@bike4mind/server-utils/integrations/stripe/currency';
 import { postMessageToSlack } from '@bike4mind/server-utils/integrations/slack/slack';
 import {
   adminOwnerSlackRef,
@@ -55,20 +54,34 @@ import { reversePurchaseStanding } from '@server/billing/purchaseReversal';
 import { respondToEarlyFraudWarning } from '@server/billing/earlyFraudWarning';
 import { propagateAccountRisk } from '@bike4mind/server-utils/billing/linkedAccounts';
 import { disputeFacts, resolveLostUserDispute, resolveWonDispute } from '@server/billing/stripeDisputes';
-import { notifyCanceledForNonPayment, notifyPaymentFailed } from '@server/billing/paymentFailureNotice';
+import {
+  notifyCanceledForNonPayment,
+  notifyPaymentActionRequired,
+  notifyPaymentFailed,
+  clearUnpaidNotice,
+  notifyUnpaid,
+} from '@server/billing/paymentFailureNotice';
 import { recordBillingEvent, type BillingEventHints } from '@server/billing/billingEventStore';
-import { SubscriptionOwnerType } from '@bike4mind/server-utils/lib/subscriptions/types';
+import {
+  isCancellableSubscriptionStatus,
+  SubscriptionOwnerType,
+} from '@bike4mind/server-utils/lib/subscriptions/types';
 import { stripeMirrorFields } from '@bike4mind/server-utils/lib/subscriptions/stripeMirror';
+import { releasePlanStorageLimit } from '@bike4mind/server-utils/subscriptions/releasePlanStorageLimit';
 import { emitBillingEvent, emitPurchaseEvents } from '@bike4mind/server-utils/analytics/signupEvents';
 import { reverseSubscriptionRewardForRefund } from '@bike4mind/server-utils/referrals/subscriptionReward';
 import {
   creditBuyerForEvents,
-  planDetails,
   purchaseVisitId,
-  rowTimestamps,
   subscriptionEventUser,
-  wholeDaysBetween,
 } from '@bike4mind/server-utils/analytics/billingEventDetails';
+import {
+  creditPackPurchase,
+  creditPaymentFailed,
+  isReportableCreditPaymentFailure,
+  subscriptionEnded,
+  subscriptionPaymentFailed,
+} from '@bike4mind/server-utils/analytics/billingEventTriggers';
 import dayjs from 'dayjs';
 import { Resource } from 'sst';
 
@@ -226,14 +239,7 @@ const handler = baseApi({ auth: false }).post(async (req, res) => {
       // signup), about the pack. Sent on a redelivery too: the eventId is keyed on the payment
       // intent, so the receiver keeps one event, and a first attempt that timed out gets another
       // chance. Never throws, so it cannot fail a delivery whose credits already landed.
-      await emitPurchaseEvents({
-        user,
-        paymentId: intent.id,
-        kind: 'credits',
-        amountMinor: intent.amount_received ?? intent.amount,
-        currency: intent.currency,
-        visitId: await purchaseVisitId(intent.id),
-      });
+      await emitPurchaseEvents(creditPackPurchase({ intent, buyer: user, visitId: await purchaseVisitId(intent.id) }));
 
       // Runs last on both branches, so a failure here (thrown for a Stripe retry) never skips the
       // first-grant-only work below; the retry lands on already_granted and finishes the release.
@@ -402,6 +408,15 @@ const handler = baseApi({ auth: false }).post(async (req, res) => {
         });
       }
 
+      // The ended plan's storage allowance goes: the user falls back to their manual override,
+      // or the default limit. Nothing stored is deleted; uploads over the new limit are refused.
+      // Owner from the row, not metadata, as in customerSubscriptionUpdated.ts. Org-owned
+      // subscriptions have no plan storage mapping yet. Before the invoice cleanup: a cancel-immediately
+      // reaches only this branch, and a delivery timing out in the slower void must not skip it. Never throws.
+      if (updated.ownerType === SubscriptionOwnerType.User) {
+        await releasePlanStorageLimit(updated.ownerId, subscription.id, req.logger);
+      }
+
       // Deletion is terminal, and a Billing Portal "cancel immediately" fires this
       // without a cancel_at_period_end update. Void anything still open so Stripe
       // stops retrying the invoice and emailing the customer. A no-op when nothing
@@ -427,8 +442,8 @@ const handler = baseApi({ auth: false }).post(async (req, res) => {
         await emitMetric('Lumina5/Entitlements', 'DunningCleanupFailed', 1, { reason: 'void_failed' });
       }
 
-      // Only when Stripe's retry schedule ended in cancel. A Dashboard setting of "mark unpaid"
-      // never reaches here, and would need the same notice on customer.subscription.updated.
+      // Only when Stripe's retry schedule ended in cancel. "Mark unpaid" is notified from
+      // customer.subscription.updated.
       if (subscription.cancellation_details?.reason === 'payment_failed') {
         await notifyCanceledForNonPayment(updated, req.logger);
       }
@@ -436,24 +451,14 @@ const handler = baseApi({ auth: false }).post(async (req, res) => {
       // Churn, whoever ended it: an in-app cancel, the Billing Portal, a period-end cancel taking
       // effect, or Stripe giving up on payment. This is the one place every path reaches. Keyed
       // on the subscription, which ends once, so a redelivery sends the same event. Never throws.
-      // How long it ran is Stripe's start_date to ended_at, not canceled_at: on a period-end
-      // cancel, canceled_at is when the cancel was requested, which can be weeks before the end.
-      // The row's createdAt and the delivery time stand in for a payload missing either.
-      const startedAt = subscription.start_date
-        ? dayjs.unix(subscription.start_date).toDate()
-        : rowTimestamps(updated).createdAt;
-      const endedAt = subscription.ended_at ? dayjs.unix(subscription.ended_at).toDate() : new Date();
-      const daysSubscribed = wholeDaysBetween(startedAt, endedAt);
-      await emitBillingEvent({
-        user: await subscriptionEventUser(updated),
-        event: 'subscription_ended',
-        occurrence: subscription.id,
-        metadata: {
-          reason: subscription.cancellation_details?.reason ?? 'unknown',
-          ...planDetails(updated.priceId),
-          ...(daysSubscribed !== undefined && { daysSubscribed }),
-        },
-      });
+      await emitBillingEvent(
+        subscriptionEnded({
+          subscription,
+          row: updated,
+          deliveredAt: new Date(),
+          user: await subscriptionEventUser(updated),
+        })
+      );
 
       break;
     }
@@ -485,6 +490,22 @@ const handler = baseApi({ auth: false }).post(async (req, res) => {
         { subscriptionId: subscription.id },
         { requireAcceptance: true }
       );
+
+      // Dunning that ends by marking the subscription unpaid never reaches customer.subscription.deleted.
+      // Once per unpaid spell: later updates, redeliveries and new invoices in the same state stay silent.
+      if (subscription.status === 'unpaid') {
+        const row = await subscriptionRepository.findByStripeSubscriptionId(subscription.id);
+        if (!row || !isCancellableSubscriptionStatus(row.status)) {
+          req.logger.warn(
+            `Ignoring unpaid notice on subscription ${subscription.id}: no row in this stage, or it is already closed`
+          );
+        } else {
+          await notifyUnpaid(row, req.logger);
+        }
+      } else if (subscription.status === 'active' || subscription.status === 'trialing') {
+        // Recovered states only: a stale past_due event delivered after unpaid must not re-arm it.
+        await clearUnpaidNotice(subscription.id, req.logger);
+      }
 
       break;
     }
@@ -908,20 +929,39 @@ const handler = baseApi({ auth: false }).post(async (req, res) => {
       // number goes into the occurrence, and a redelivery of the same attempt sends the same id.
       // Nothing for an invoice with nothing due. Never throws.
       if (invoice.amount_due > 0 && invoice.currency) {
-        await emitBillingEvent({
-          user: await subscriptionEventUser(updated),
-          event: 'payment_failed',
-          occurrence: `${invoice.id}:${invoice.attempt_count ?? 0}`,
-          metadata: {
-            kind: 'subscription',
-            value: invoice.amount_due / minorUnitsPerMajor(invoice.currency),
-            currency: invoice.currency.toUpperCase(),
-            attempt: invoice.attempt_count ?? 0,
-            ...(invoice.billing_reason && { billingReason: invoice.billing_reason }),
-          },
-        });
+        const failure = subscriptionPaymentFailed({ invoice, user: await subscriptionEventUser(updated) });
+        if (failure) await emitBillingEvent(failure);
       }
 
+      break;
+    }
+
+    case 'invoice.payment_action_required': {
+      const invoice = event.data.object;
+      const subscriptionRef = invoice.parent?.subscription_details?.subscription ?? invoice.subscription;
+      const subscriptionId = typeof subscriptionRef === 'string' ? subscriptionRef : subscriptionRef?.id;
+
+      if (!subscriptionId) {
+        req.logger.debug(`invoice.payment_action_required ${invoice.id} has no subscription, skipping`);
+        break;
+      }
+
+      // Same ownership guard as invoice.payment_failed: no row in this stage, or a closed one,
+      // means this stage must not email the owner.
+      const subscription = await subscriptionRepository.findByStripeSubscriptionId(subscriptionId);
+      if (!subscription || !isCancellableSubscriptionStatus(subscription.status)) {
+        req.logger.warn(
+          `Ignoring payment action on subscription ${subscriptionId}: no row in this stage, or it is already closed`
+        );
+        break;
+      }
+
+      // notifyPaymentFailed stands down for an invoice that needs authentication, so the org alert
+      // it gates is raised here instead, under this notice's own once-per-invoice claim.
+      const noticeSent = await notifyPaymentActionRequired(subscription, invoice, req.logger);
+      if (noticeSent && subscription.ownerType === SubscriptionOwnerType.Organization && invoice.id) {
+        await notifyOrgEvent({ type: 'payment_failed', organizationId: subscription.ownerId, invoiceId: invoice.id });
+      }
       break;
     }
 
@@ -976,23 +1016,15 @@ const handler = baseApi({ auth: false }).post(async (req, res) => {
       // emit cannot hold it up. The same filters as payment_intent.succeeded keep subscription
       // intents (invoice.payment_failed reports those) and other stages' intents out. One event
       // per failed confirmation, keyed on the Stripe event, which a redelivery repeats. Never throws.
-      if (
-        intent.metadata?.environment === Resource.App.stage &&
-        Number(intent.metadata?.credits) >= 1 &&
-        intent.amount > 0 &&
-        intent.currency
-      ) {
+      if (isReportableCreditPaymentFailure(intent, Resource.App.stage)) {
         const customerId = typeof intent.customer === 'string' ? intent.customer : intent.customer?.id;
-        await emitBillingEvent({
-          user: await creditBuyerForEvents(customerId, intent.metadata?.userId),
-          event: 'payment_failed',
-          occurrence: event.id,
-          metadata: {
-            kind: 'credits',
-            value: intent.amount / minorUnitsPerMajor(intent.currency),
-            currency: intent.currency.toUpperCase(),
-          },
-        });
+        await emitBillingEvent(
+          creditPaymentFailed({
+            stripeEventId: event.id,
+            intent,
+            buyer: await creditBuyerForEvents(customerId, intent.metadata?.userId),
+          })
+        );
       }
 
       break;

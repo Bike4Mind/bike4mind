@@ -26,8 +26,12 @@ class PendingRoute {
     fun snapshot(): String? = when (val pending = mutableRoute.value) {
         null -> null
         Route.Sessions -> SESSIONS
+        Route.LatestBrief -> LATEST_BRIEF
+        Route.Studio -> STUDIO
+        Route.Settings -> SETTINGS
         is Route.Session -> SESSION + pending.sessionId
         is Route.Brief -> BRIEF + pending.briefId
+        is Route.Compose -> COMPOSE + pending.target.name + ":" + pending.draft
         is Route.Web -> null
     }
 
@@ -35,22 +39,38 @@ class PendingRoute {
     fun consume(expected: Route): Boolean = mutableRoute.compareAndSet(expected, null)
 
     private fun isHoldable(route: Route): Boolean = when (route) {
-        Route.Sessions -> true
+        Route.Sessions, Route.LatestBrief, Route.Studio, Route.Settings -> true
         is Route.Session -> Route.isValidId(route.sessionId)
         is Route.Brief -> Route.isValidId(route.briefId)
+        is Route.Compose -> true
         is Route.Web -> false
     }
 
     private fun decode(saved: String): Route? = when {
         saved == SESSIONS -> Route.Sessions
+        saved == LATEST_BRIEF -> Route.LatestBrief
+        saved == STUDIO -> Route.Studio
+        saved == SETTINGS -> Route.Settings
         saved.startsWith(SESSION) -> Route.Session(saved.removePrefix(SESSION))
         saved.startsWith(BRIEF) -> Route.Brief(saved.removePrefix(BRIEF))
+        saved.startsWith(COMPOSE) -> decodeCompose(saved.removePrefix(COMPOSE))
         else -> null
+    }
+
+    /** The draft follows the first ':' and may itself hold any character. */
+    private fun decodeCompose(saved: String): Route? {
+        val target = saved.substringBefore(':', missingDelimiterValue = "")
+        val draft = saved.substringAfter(':', missingDelimiterValue = "")
+        return Route.ComposeTarget.entries.firstOrNull { it.name == target }?.let { Route.Compose(it, draft) }
     }
 
     private companion object {
         const val SESSIONS = "sessions"
+        const val LATEST_BRIEF = "latest-brief"
+        const val STUDIO = "studio"
+        const val SETTINGS = "settings"
         const val SESSION = "session:"
         const val BRIEF = "brief:"
+        const val COMPOSE = "compose:"
     }
 }

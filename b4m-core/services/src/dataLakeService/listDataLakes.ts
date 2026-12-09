@@ -8,11 +8,13 @@ import type {
   IFallbackLakeSettingsRepository,
   IOrganizationRepository,
   DataLakeConfig,
+  DataLakeViewer,
   ManageableDataLakeConfig,
   TransitionalDataLakeSummary,
 } from '@bike4mind/common';
 import {
   DATA_LAKES,
+  registryOverridingSlugs,
   DATA_LAKE_TRANSITIONAL_STATUSES,
   LAKE_ATTACHABLE_STATUSES,
   DEFAULT_DATA_LAKE_ORIGIN,
@@ -22,14 +24,9 @@ import {
   lakeMatchesAccess,
   normalizeEntitlementKey,
 } from '@bike4mind/common';
-import {
-  canManageLake,
-  canShredLakeMemory,
-  isEffectiveOwner,
-  resolveEffectiveOwnerIds,
-  type LakeGrant,
-} from './manageRule';
+import { canManageLake, canShredLakeMemory, resolveEffectiveOwnerIds, type LakeGrant } from './manageRule';
 import { redactLakesForActor, type ReaderDataLake } from './redactLakeForActor';
+import { describeLakeForViewer } from './describeLakeForViewer';
 import {
   grantedLakeReachFor,
   supersededOwnLakeIdsFor,
@@ -355,68 +352,66 @@ const gitHubBindingsFor = async (
  */
 const toManageableConfig = (
   dl: IDataLakeDocument,
-  manageable: boolean,
+  viewer: DataLakeViewer,
   canManageMemory: boolean,
-  isOwn: boolean,
   isCreator: boolean,
   canPreauthorize: boolean,
   owner?: { id: string } & ResolvedOwner,
-  pendingProposalCount?: number,
   hasGitHubConnection?: boolean
-): ManageableDataLakeConfig => ({
-  ...toConfig(dl),
-  canManage: manageable,
-  // Deliberately NOT `manageable`: resolved without the platform-admin rung, mirroring the
-  // session-create route. See the field's doc comment for why the two must differ. The status test
-  // mirrors that route too - it 404s a non-active lake, so a draft offered here would advertise an
-  // admission the server is guaranteed to refuse.
-  canPreauthorize: canPreauthorize && dl.status === 'active',
-  // A DB lake HAS a document, so rebuild and manage are the same decision - only a fallback
-  // (built-in) lake needs the narrower `canRebuild`; see toFallbackConfig and the field's comment.
-  canRebuild: manageable,
-  // Same reasoning as canRebuild: a DB lake's settings live on its document, so this is identical
-  // to canManage here - only a fallback lake needs the narrower ctx.isAdmin gate.
-  canManageSettings: manageable,
-  // NOT `manageable`: erasing a memory profile is effective-owner-or-platform-admin only, so this is
-  // the one manage-flavoured flag on a DB lake that does not track canManage. See canShredLakeMemory.
-  canManageMemory,
-  isOwn,
-  isCreator,
-  // Owner fields are a not-own label only: an own lake reads as "you", and they are set only when the
-  // projection actually resolved a name (name-or-username, never email - see resolveOwners).
-  ...(!isOwn && owner
-    ? {
-        ownerDisplayName: owner.name,
-        ownerUserId: owner.id,
-        ...(owner.username ? { ownerUsername: owner.username } : {}),
-      }
-    : {}),
-  ...(manageable && dl.systemPrompt?.trim() ? { systemPrompt: dl.systemPrompt.trim() } : {}),
-  // Editor-only, same gate as systemPrompt. An empty stored value means "no preferred prompt",
-  // so it is reported as absent (never '') - the picker then shows "None".
-  ...(manageable && dl.preferredSystemPromptId ? { preferredSystemPromptId: dl.preferredSystemPromptId } : {}),
-  // Editor-only, same gate as the fields above, and omitted at zero so the client can treat presence
-  // as "there is work here" without a count comparison.
-  ...(manageable && pendingProposalCount ? { pendingProposalCount } : {}),
-  // Editor-only, same gate as the prompt fields. Surfaced so the settings picker can seed the
-  // current selection; absent for a non-editor OR a lake predating the field (the picker then
-  // falls back to the default mode, matching how the resolver treats an absent value).
-  ...(manageable && dl.groundingMode ? { groundingMode: dl.groundingMode } : {}),
-  // Editor-only, same gate: it drives the finish-connect banner, which only a manager can act on.
-  ...(manageable && dl.pendingConnector ? { pendingConnector: dl.pendingConnector } : {}),
-  // Rides with pendingConnector: the banner it drives needs to know whether a GitHub row already owns
-  // the lake even when EnableDataLakeGitHub is off and the client cannot read that row itself.
-  ...(manageable && dl.pendingConnector && typeof hasGitHubConnection === 'boolean' ? { hasGitHubConnection } : {}),
-  // Editor-only, same gate. Absent when the lake declares no target, which is exactly the state the
-  // settings field renders as blank - and the state in which the lake never converges (#1681).
-  ...(manageable && typeof dl.requiredPassageTokenTarget === 'number'
-    ? { requiredPassageTokenTarget: dl.requiredPassageTokenTarget }
-    : {}),
-  // Editor-only, but ALWAYS present (defaulted to 0) when manageable, unlike the fields above -
-  // its presence is the client's spend-tab visibility signal, so a zero-spend manageable lake
-  // must not look identical to a non-manageable one.
-  ...(manageable ? { embeddingSpendMicroUsd: dl.embeddingSpendMicroUsd ?? 0 } : {}),
-});
+): ManageableDataLakeConfig => {
+  const { canManage: manageable, isOwn } = viewer;
+  return {
+    ...toConfig(dl),
+    canManage: manageable,
+    // Deliberately NOT `manageable`: resolved without the platform-admin rung, mirroring the
+    // session-create route. See the field's doc comment for why the two must differ. The status test
+    // mirrors that route too - it 404s a non-active lake, so a draft offered here would advertise an
+    // admission the server is guaranteed to refuse.
+    canPreauthorize: canPreauthorize && dl.status === 'active',
+    // On a DB lake both equal canManage; only a fallback lake narrows them (see describeLakeForViewer).
+    canRebuild: viewer.canRebuild,
+    canManageSettings: viewer.canManageSettings,
+    // NOT `manageable`: erasing a memory profile is effective-owner-or-platform-admin only, so this is
+    // the one manage-flavoured flag on a DB lake that does not track canManage. See canShredLakeMemory.
+    canManageMemory,
+    isOwn,
+    isCreator,
+    // Owner fields are a not-own label only: an own lake reads as "you", and they are set only when the
+    // projection actually resolved a name (name-or-username, never email - see resolveOwners).
+    ...(!isOwn && owner
+      ? {
+          ownerDisplayName: owner.name,
+          ownerUserId: owner.id,
+          ...(owner.username ? { ownerUsername: owner.username } : {}),
+        }
+      : {}),
+    ...(manageable && dl.systemPrompt?.trim() ? { systemPrompt: dl.systemPrompt.trim() } : {}),
+    // Editor-only, same gate as systemPrompt. An empty stored value means "no preferred prompt",
+    // so it is reported as absent (never '') - the picker then shows "None".
+    ...(manageable && dl.preferredSystemPromptId ? { preferredSystemPromptId: dl.preferredSystemPromptId } : {}),
+    // Editor-only, same gate as the fields above, and omitted at zero so the client can treat presence
+    // as "there is work here" without a count comparison.
+    ...(viewer.pendingProposalCount ? { pendingProposalCount: viewer.pendingProposalCount } : {}),
+    // Editor-only, same gate as the prompt fields. Surfaced so the settings picker can seed the
+    // current selection; absent for a non-editor OR a lake predating the field (the picker then
+    // falls back to the default mode, matching how the resolver treats an absent value).
+    ...(manageable && dl.groundingMode ? { groundingMode: dl.groundingMode } : {}),
+    // Editor-only, same gate: it drives the finish-connect banner, which only a manager can act on.
+    ...(manageable && dl.pendingConnector ? { pendingConnector: dl.pendingConnector } : {}),
+    // Rides with pendingConnector: the banner it drives needs to know whether a GitHub row already owns
+    // the lake even when EnableDataLakeGitHub is off and the client cannot read that row itself.
+    ...(manageable && dl.pendingConnector && typeof hasGitHubConnection === 'boolean' ? { hasGitHubConnection } : {}),
+    // Editor-only, same gate. Absent when the lake declares no target, which is exactly the state the
+    // settings field renders as blank - and the state in which the lake never converges (#1681).
+    ...(manageable && typeof dl.requiredPassageTokenTarget === 'number'
+      ? { requiredPassageTokenTarget: dl.requiredPassageTokenTarget }
+      : {}),
+    // Editor-only, but ALWAYS present (defaulted to 0) when manageable, unlike the fields above -
+    // its presence is the client's spend-tab visibility signal, so a zero-spend manageable lake
+    // must not look identical to a non-manageable one.
+    ...(manageable ? { embeddingSpendMicroUsd: dl.embeddingSpendMicroUsd ?? 0 } : {}),
+  };
+};
 
 /**
  * Fallback (built-in) registry entries as list results. Routed through `toDataLakeConfig` rather
@@ -452,6 +447,15 @@ const toManageableConfig = (
  * ever injected, org-scoped registry lakes only); this is purely what the editor UI seeds its
  * picker/textarea from. `systemPrompt` is trimmed and blank-as-absent, matching `toManageableConfig`.
  */
+const fallbackViewerFlags = (dl: DataLakeConfig, ctx: Pick<AccessContext, 'isAdmin'>) => {
+  const { canManage, canRebuild, canManageSettings, isOwn } = describeLakeForViewer(
+    { id: dl.id, createdByUserId: '', organizationId: dl.organizationId },
+    { userId: '', isAdmin: ctx.isAdmin },
+    []
+  );
+  return { canManage, canRebuild, canManageSettings, isOwn };
+};
+
 const toFallbackConfig = (
   dl: DataLakeConfig,
   ctx: Pick<AccessContext, 'isAdmin'>,
@@ -462,13 +466,10 @@ const toFallbackConfig = (
   // has to guess. Stamp the same value resolveFallbackLake hardcodes on the write path, so both
   // representations of a fallback lake agree.
   origin: DEFAULT_DATA_LAKE_ORIGIN,
-  canManage: false,
-  canRebuild: ctx.isAdmin,
-  canManageSettings: ctx.isAdmin,
+  // canManage and isOwn are false, canRebuild and canManageSettings are ctx.isAdmin.
+  ...fallbackViewerFlags(dl, ctx),
   // A registry lake has no document and no memory profile, so there is nothing to erase.
   canManageMemory: false,
-  // Built-in registry lakes have no creator, so they are never "yours" and carry no owner label.
-  isOwn: false,
   isCreator: false,
   // A registry lake has no document, and session-create resolves every pre-authorized id through
   // findById - so naming one could only ever 404. Never offer the affordance.
@@ -562,7 +563,9 @@ export const listDataLakes = async (
   // Manage flags resolved BEFORE the queue-count aggregate so it spans only the lakes this caller may
   // manage. `toManageableConfig` drops the count for the rest anyway, so narrowing the aggregate both
   // saves the discarded work and keeps a count the caller must not see out of this function entirely.
-  const manageableById = new Map(dynamicLakes.map(dl => [dl.id, canManageLake(dl, ctx, grantsByLake.get(dl.id))]));
+  const manageableById = new Map(
+    dynamicLakes.map(dl => [dl.id, describeLakeForViewer(dl, ctx, grantsByLake.get(dl.id) ?? []).canManage])
+  );
   // The admission rung, resolved WITHOUT platform-admin - see canPreauthorize's doc comment. On this
   // (non-admin) branch it can only ever equal canManage; it is computed separately anyway so the two
   // branches share one rule and a future rung change cannot drift them apart.
@@ -586,19 +589,17 @@ export const listDataLakes = async (
   const dynamicConfigs = dynamicLakes.map(dl =>
     toManageableConfig(
       dl,
-      manageableById.get(dl.id) ?? false,
+      describeLakeForViewer(dl, ctx, grantsByLake.get(dl.id) ?? [], { pendingProposalCount: pendingCounts[dl.id] }),
       canShredLakeMemory(dl, ctx, grantsByLake.get(dl.id) ?? []),
-      isEffectiveOwner(dl, ctx, grantsByLake.get(dl.id)),
       String(dl.createdByUserId) === String(ctx.userId),
       canPreauthorizeById.get(dl.id) ?? false,
       ownerFor(dl, grantsByLake, ownerById),
-      pendingCounts[dl.id],
       gitHubBindings.get(dl.id)
     )
   );
 
-  // Merge with hardcoded fallbacks (DB entries take precedence by slug/id).
-  const dynamicIds = new Set(dynamicLakes.map(d => d.slug));
+  // Merge with hardcoded fallbacks (an org-scoped DB entry takes precedence by slug/id).
+  const dynamicIds = registryOverridingSlugs(dynamicLakes);
   const fallbacks = DATA_LAKES.filter(dl => !dynamicIds.has(dl.id));
 
   const normalizedUserTags = ctx.userTags.map(t => t.toLowerCase());
@@ -656,19 +657,21 @@ export const listAllDataLakes = async (
   const dynamicConfigs = dynamicLakes.map(dl =>
     toManageableConfig(
       dl,
-      true,
+      // This is the admin list, so the viewer is resolved as an admin even when a caller hands in a
+      // narrower ctx: every DB lake is manageable here.
+      describeLakeForViewer(dl, { ...ctx, isAdmin: true }, grantsByLake.get(dl.id) ?? [], {
+        pendingProposalCount: pendingCounts[dl.id],
+      }),
       // Admin, so the shred gate passes on every DB lake - but it is resolved through the same
       // predicate rather than hardcoded, so a change to the rule reaches this surface too.
       canShredLakeMemory(dl, ctx, grantsByLake.get(dl.id) ?? []),
-      isEffectiveOwner(dl, ctx, grantsByLake.get(dl.id)),
       String(dl.createdByUserId) === String(ctx.userId),
       canManageLake(dl, preauthorizeActor, grantsByLake.get(dl.id)),
       ownerFor(dl, grantsByLake, ownerById),
-      pendingCounts[dl.id],
       gitHubBindings.get(dl.id)
     )
   );
-  const dynamicIds = new Set(dynamicLakes.map(d => d.slug));
+  const dynamicIds = registryOverridingSlugs(dynamicLakes);
   const hardcodedFallbacks = DATA_LAKES.filter(dl => !dynamicIds.has(dl.id));
   // This is the only list an admin (the only actor toFallbackConfig ever surfaces groundingMode
   // to) ever sees, so the overlay batch is fetched only here - listDataLakes' non-admin callers

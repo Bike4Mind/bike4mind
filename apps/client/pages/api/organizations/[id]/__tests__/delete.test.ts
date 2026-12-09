@@ -41,16 +41,40 @@ const deleteOrganization = vi.hoisted(() =>
     return { revokedApiKeyIds: ['key1', 'key2'] };
   })
 );
-vi.mock('@bike4mind/services', () => ({ organizationService: { deleteOrganization } }));
+vi.mock('@bike4mind/services/organizationService/delete', () => ({ deleteOrganization }));
 
 const organizationRepository = vi.hoisted(() => ({ findById: vi.fn(async () => ({ id: 'org1', name: 'Acme' })) }));
-vi.mock('@bike4mind/database/infra', () => ({ organizationRepository }));
+const findSlackWorkspace = vi.hoisted(() => vi.fn());
+const deleteSlackWorkspace = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
+const clearApiPosting = vi.hoisted(() => vi.fn().mockResolvedValue([]));
+const clearAppRead = vi.hoisted(() => vi.fn().mockResolvedValue([]));
+const disableFeedbackChannels = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/database/models/infra/admin/OrganizationModel')>()),
+  organizationRepository,
+}));
+vi.mock('@bike4mind/database/models/infra/integrations/OrgSlackWorkspaceModel', () => ({
+  orgSlackWorkspaceRepository: { findByOrganizationId: findSlackWorkspace, delete: deleteSlackWorkspace },
+}));
+vi.mock('@bike4mind/database/models/infra/integrations/SlackChannelConfigModel', () => ({
+  slackChannelConfigRepository: {
+    clearApiPostingBySlackTeamId: clearApiPosting,
+    clearAppReadBySlackTeamId: clearAppRead,
+  },
+}));
+vi.mock('@bike4mind/database/models/infra/integrations/SlackFeedbackModel', () => ({
+  SlackFeedbackChannel: { updateMany: disableFeedbackChannels },
+}));
+const fenceWorkspace = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
+vi.mock('@bike4mind/server-utils/integrations/slack/fenceOrgSlackWorkspace', () => ({
+  fenceOrgSlackWorkspace: fenceWorkspace,
+}));
 
 const groupRepository = vi.hoisted(() => ({}));
-vi.mock('@bike4mind/database/social', () => ({ groupRepository }));
+vi.mock('@bike4mind/database/models/social/GroupModel', () => ({ groupRepository }));
 
 const userApiKeyRepository = vi.hoisted(() => ({}));
-vi.mock('@bike4mind/database/auth', () => ({ userApiKeyRepository }));
+vi.mock('@bike4mind/database/models/auth/UserApiKeyModel', () => ({ userApiKeyRepository }));
 
 const endKeyRealtimeConnections = vi.hoisted(() =>
   vi.fn(async () => {
@@ -68,7 +92,7 @@ const withTransaction = vi.hoisted(() =>
   vi.fn(async (fn: any) => {
     txn.depth++;
     try {
-      return await fn();
+      return await fn({ id: 'session' });
     } finally {
       txn.depth--;
     }
@@ -77,18 +101,31 @@ const withTransaction = vi.hoisted(() =>
 const dataLakeRepository = vi.hoisted(() => ({}));
 const dataLakeAccessGrantRepository = vi.hoisted(() => ({}));
 const lakeConfigChangeEventRepository = vi.hoisted(() => ({}));
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/auth/UserModel', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/database/models/auth/UserModel')>()),
   userRepository: {},
-  partnerSignupRuleRepository: { updateMany },
-  orgDomainClaimRepository: { deleteByOrganization: deleteDomainClaims },
-  integrationRequestRepository: { clearOrganization },
-  inviteRepository: { find: findInvites, closeInvite },
-  withTransaction,
-  dataLakeRepository,
-  dataLakeAccessGrantRepository,
-  lakeConfigChangeEventRepository,
-  adminSettingsRepository: {},
 }));
+vi.mock('@bike4mind/database/models/auth/PartnerSignupRuleModel', () => ({
+  partnerSignupRuleRepository: { updateMany },
+}));
+vi.mock('@bike4mind/database/models/infra/admin/OrgDomainClaimModel', () => ({
+  orgDomainClaimRepository: { deleteByOrganization: deleteDomainClaims },
+}));
+vi.mock('@bike4mind/database/models/infra/integrations/IntegrationRequestModel', () => ({
+  integrationRequestRepository: { clearOrganization },
+}));
+vi.mock('@bike4mind/database/models/social/InviteModel', () => ({
+  inviteRepository: { find: findInvites, closeInvite },
+}));
+vi.mock('@bike4mind/db-core', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/db-core')>()),
+  withTransaction,
+}));
+vi.mock('@bike4mind/database/models/ai/DataLakeModel', () => ({ dataLakeRepository }));
+vi.mock('@bike4mind/database/models/ai/DataLakeAccessGrantModel', () => ({ dataLakeAccessGrantRepository }));
+vi.mock('@bike4mind/database/models/ai/DataLakeGrantOfferModel', () => ({ dataLakeGrantOfferRepository: {} }));
+vi.mock('@bike4mind/database/models/ai/LakeConfigChangeEventModel', () => ({ lakeConfigChangeEventRepository }));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
 
 const keyPrincipal = vi.hoisted(() => ({ kind: 'api-key' }));
 const lakeConfigAuditPrincipal = vi.hoisted(() => vi.fn(() => keyPrincipal as unknown));
@@ -111,6 +148,7 @@ const recordAdminActionFromRequest = vi.hoisted(() =>
 vi.mock('@bike4mind/server-utils/utils/adminAudit', () => ({
   parseAdminActionReason: (value: unknown) => String(value),
   recordAdminActionFromRequest,
+  auditBalanceCapRefusal: vi.fn(),
 }));
 vi.mock('@bike4mind/server-utils/lib/subscriptions/types', () => ({
   SubscriptionOwnerType: { Organization: 'organization' },
@@ -130,6 +168,12 @@ describe('DELETE /api/organizations/[id]', () => {
     withTransaction.mockClear();
     recordAdminActionFromRequest.mockClear();
     findActiveSubscriptionsByOwner.mockClear().mockResolvedValue([]);
+    findSlackWorkspace.mockReset().mockResolvedValue(null);
+    deleteSlackWorkspace.mockClear();
+    clearApiPosting.mockClear();
+    clearAppRead.mockClear();
+    disableFeedbackChannels.mockClear();
+    fenceWorkspace.mockClear();
     warn.mockClear();
     txn.depth = 0;
     txn.depthAtDelete = -1;
@@ -151,6 +195,37 @@ describe('DELETE /api/organizations/[id]', () => {
     // Depth 1 at invocation time - moving the delete outside the wrapper (before or after) drops
     // this to 0, which the bare "was withTransaction called" assertion could not detect.
     expect(txn.depthAtDelete).toBe(1);
+  });
+
+  it("ends the org's linked Slack workspace and its opt-ins inside the transaction", async () => {
+    const workspace = { id: 'ws1', organizationId: 'org1', slackTeamId: 'T0123ABCD' };
+    findSlackWorkspace.mockResolvedValue(workspace);
+    const order: string[] = [];
+    fenceWorkspace.mockImplementation(async () => void order.push(`fence@${txn.depth}`));
+    clearApiPosting.mockImplementation(async () => void order.push(`api@${txn.depth}`));
+    clearAppRead.mockImplementation(async () => void order.push(`read@${txn.depth}`));
+    deleteSlackWorkspace.mockImplementation(async () => void order.push(`delete@${txn.depth}`));
+
+    await call();
+
+    expect(fenceWorkspace).toHaveBeenCalledWith(workspace, { id: 'session' });
+    expect(disableFeedbackChannels).toHaveBeenCalledWith(
+      { workspaceId: 'ws1' },
+      { $set: { enabled: false } },
+      { runValidators: true }
+    );
+    expect(clearApiPosting).toHaveBeenCalledWith('T0123ABCD');
+    expect(clearAppRead).toHaveBeenCalledWith('T0123ABCD');
+    expect(deleteSlackWorkspace).toHaveBeenCalledWith('ws1');
+    expect(order).toEqual(['fence@1', 'api@1', 'read@1', 'delete@1']);
+  });
+
+  it('touches no Slack state when the org has no linked workspace', async () => {
+    await call();
+
+    expect(fenceWorkspace).not.toHaveBeenCalled();
+    expect(clearApiPosting).not.toHaveBeenCalled();
+    expect(deleteSlackWorkspace).not.toHaveBeenCalled();
   });
 
   it('passes the group and user adapters through to deleteOrganization', async () => {

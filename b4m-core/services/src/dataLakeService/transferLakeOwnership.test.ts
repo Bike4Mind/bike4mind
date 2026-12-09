@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { DATA_LAKES, type IDataLakeAccessGrantDocument, type IDataLakeDocument } from '@bike4mind/common';
 import { transferLakeOwnership } from './transferLakeOwnership';
 import type { LakeTransferActor } from './lakeOwnershipCandidates';
+import { Logger } from '@bike4mind/observability';
 
 // Org-scoped by default: a PERSONAL lake is not transferable at all except by a platform admin
 // (resolveLakeTransferAuthority), so an org-less default would make every mechanical test below
@@ -30,9 +31,12 @@ const makeAdapters = (
 ) => {
   const upsertGrant = vi.fn(async input => activeGrant(input));
   const update = vi.fn(async () => (over.lakeDoc === undefined ? lake() : over.lakeDoc));
+  const findPendingFor = vi.fn(async (_lakeId: string, userId: string) => ({ id: `offer-${userId}` }));
+  const resolve = vi.fn(async (id: string) => ({ id }));
   return {
     upsertGrant,
     update,
+    resolve,
     // The resolved (lake, grants) pair the API route reads from its access gate and hands to the
     // service, spread into each call below so the real argument order stays visible at the call site.
     lakeArgs: [
@@ -43,6 +47,7 @@ const makeAdapters = (
       db: {
         dataLakes: { update },
         dataLakeAccessGrants: { upsertGrant },
+        grantOffers: { findPendingFor, resolve },
         users: { findById: vi.fn(async () => (over.userExists === false ? null : ({ id: 'newOwner' } as never))) },
         organizations: {
           // Default roster carries every principal the tests below hand a lake to, so the org
@@ -111,6 +116,15 @@ describe('transferLakeOwnership', () => {
     await expect(transferLakeOwnership(owner, ...lakeArgs, 'ghost', adapters)).rejects.toThrow(/could not be found/i);
   });
 
+  it('cancels the pending grant offer of the new owner and of each demoted prior owner', async () => {
+    const { adapters, lakeArgs, resolve } = makeAdapters();
+    await transferLakeOwnership(owner, ...lakeArgs, 'newOwner', adapters);
+
+    expect(resolve).toHaveBeenCalledWith('offer-newOwner', 'cancelled');
+    expect(resolve).toHaveBeenCalledWith('offer-creator', 'cancelled');
+    expect(resolve).toHaveBeenCalledTimes(2);
+  });
+
   it('transfers by granting the new owner and demoting the prior (fallback) creator to curator', async () => {
     const { adapters, lakeArgs, upsertGrant, update } = makeAdapters();
     const result = await transferLakeOwnership(owner, ...lakeArgs, 'newOwner', adapters);
@@ -119,7 +133,12 @@ describe('transferLakeOwnership', () => {
       expect.objectContaining({ principalType: 'user', principalId: 'newOwner', role: 'owner' })
     );
     expect(upsertGrant).toHaveBeenCalledWith(
-      expect.objectContaining({ principalType: 'user', principalId: 'creator', role: 'curator' })
+      expect.objectContaining({
+        principalType: 'user',
+        principalId: 'creator',
+        role: 'curator',
+        recipientAcknowledgedAt: expect.any(Date),
+      })
     );
     expect(result).toEqual({ newOwnerUserId: 'newOwner', demotedUserIds: ['creator'] });
     // createdByUserId is never mutated. The service does now write the lake document - but only to
@@ -176,7 +195,7 @@ describe('transferLakeOwnership', () => {
     // failure into no output at all - the only other symptom is a stamp naming an older, smaller edit.
     const { adapters, lakeArgs, update } = makeAdapters();
     update.mockRejectedValueOnce(new Error('mongo down'));
-    const spy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const spy = vi.spyOn(Logger, 'warn').mockImplementation(() => undefined);
 
     try {
       await expect(transferLakeOwnership(owner, ...lakeArgs, 'newOwner', adapters)).resolves.toEqual({

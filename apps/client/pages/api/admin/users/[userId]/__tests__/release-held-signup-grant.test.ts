@@ -6,6 +6,7 @@ const h = vi.hoisted(() => ({
   release: vi.fn(),
   findById: vi.fn(),
   audit: vi.fn(),
+  auditRefusal: vi.fn(),
   denySelf: vi.fn(),
   policy: vi.fn(),
   append: vi.fn(),
@@ -41,6 +42,7 @@ vi.mock('@bike4mind/server-utils/utils/adminAudit', () => ({
   },
   loadCreditGrantPolicy: () => h.policy(),
   recordAdminActionFromRequest: h.audit,
+  auditBalanceCapRefusal: h.auditRefusal,
 }));
 await import('../release-held-signup-grant');
 
@@ -105,6 +107,20 @@ describe('admin release held signup grant', () => {
     expect(res.json).toHaveBeenCalledExactlyOnceWith({ outcome: 'applied', credits: 10 });
   });
 
+  it('audits a release the balance cap refused against the target user, and rethrows the refusal', async () => {
+    const refusal = new Error("This user's balance is 1,666,662. The maximum is 1,666,667, so you can grant up to 5.");
+    h.release.mockRejectedValue(refusal);
+    const res = { json: vi.fn() };
+
+    await expect(h.handler!(request(), res)).rejects.toBe(refusal);
+
+    expect(h.auditRefusal).toHaveBeenCalledExactlyOnceWith(expect.anything(), refusal, 'user.credits.adjusted', {
+      targetUserId: 'user-1',
+    });
+    expect(h.audit).not.toHaveBeenCalled();
+    expect(res.json).not.toHaveBeenCalled();
+  });
+
   it('writes no audit entry for a no-op and answers with its reason', async () => {
     h.release.mockResolvedValue({ outcome: 'noop', reason: 'not_held' });
     const res = { json: vi.fn() };
@@ -151,6 +167,9 @@ describe('admin release held signup grant', () => {
   });
 });
 
+// Loaded once at collection: the real services barrel is slow to import, and only this block needs it.
+const { adminAuditService } = await vi.importActual<typeof import('@bike4mind/services')>('@bike4mind/services');
+
 describe('large-grant threshold on the audit entry', () => {
   const THRESHOLD = 100;
   beforeEach(() => {
@@ -165,7 +184,6 @@ describe('large-grant threshold on the audit entry', () => {
       dailyTotalCredits: 1_000_000,
       sumCreditsGranted: vi.fn().mockResolvedValue(0),
     });
-    const { adminAuditService } = await vi.importActual<typeof import('@bike4mind/services')>('@bike4mind/services');
     h.audit.mockImplementation(
       async (_req: unknown, input: Parameters<typeof adminAuditService.recordAdminAction>[0]) =>
         adminAuditService.recordAdminAction(

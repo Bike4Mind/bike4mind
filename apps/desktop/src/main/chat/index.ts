@@ -1,10 +1,11 @@
-import { z } from 'zod';
 import { registerOrchestrationIpc } from './orchestrationIpc';
 import { createStudioDiagnostics } from './studio/StudioDiagnostics';
 import { registerStudio } from './studio/registerStudio';
-import { randomUUID } from 'node:crypto';
+import { homedir } from 'node:os';
+import { registerLibrary } from './library/registerLibrary';
+import { registerProductions } from './productions/registerProductions';
 import { copyFile, readFile, stat, writeFile } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 import { PERMISSION_LISTS, type PermissionRuleLists, type PermissionScope } from '@shared/permissions';
 import {
   app,
@@ -18,18 +19,12 @@ import {
   shell,
   type WebContents,
 } from 'electron';
-import { ChatModels, isPromptCacheTtl } from '@bike4mind/common';
+import type { AuthState } from '@shared/auth';
+import { isOrchestratorLabel } from '@shared/chat';
 import type {
   ChatApprovalAnswer,
-  ChatApprovalMode,
   ChatArtifactPublishRequest,
-  ChatAttachmentInput,
-  ChatQueueEvent,
-  ChatSessionStatusEvent,
-  ChatSessionSummary,
   ChatStreamEvent,
-  ProjectInspection,
-  SendMessageRequest,
   StartSpawnSuggestionRequest,
   StartSideChatRequest,
   UpdateProjectRequest,
@@ -49,6 +44,7 @@ import type {
 import type { ShareDirectoryResult } from '@shared/directoryRequest';
 import {
   IPC_CHANNELS,
+  type ArchiveAnswer,
   type BrowserFreezeFrameRequest,
   type BrowserGoAction,
   type BrowserGoRequest,
@@ -64,12 +60,11 @@ import type { McpMutationResult, McpServerInput, McpServersState } from '@shared
 import { NO_SKILLS } from '@shared/skills';
 import type { AuthService } from '../auth';
 import { createMainLogger } from '../logger';
-import { createCompletionRunMinter } from './completionRuns';
-import { ApprovalModePreference } from './ApprovalModePreference';
-import { PromptCacheTtlPreference } from './PromptCacheTtlPreference';
 import { LocalContextPreference } from './LocalContextPreference';
+import { SpawnLocationPreference } from './SpawnLocationPreference';
+import { registerSpawnLocationIpc } from './spawnLocationIpc';
+import { SPAWN_LOCATION_FILE_NAME } from '@shared/spawnLocation';
 import { createLateReload } from './lateReload';
-import { registerGenerationIpc } from './generationIpc';
 import { modelSettingsChanged, registerModelSettingsIpc } from './modelSettingsIpc';
 import { ModelSettingsStore } from './ModelSettingsStore';
 import { registerLocalContextIpc } from './localContextIpc';
@@ -82,13 +77,12 @@ import { registerImageMenuIpc } from './imageMenuIpc';
 import { registerFilePathLinkIpc } from './filePathLinks';
 import { registerSessionExportIpc } from './sessionExportIpc';
 import { registerLocalDataExportIpc } from './localDataExportIpc';
+import { confirmArchiveFromIpc } from './sessionArchive';
 import { registerSessionCreateIpc } from './sessionCreateIpc';
 import { registerSessionOrchestrateIpc } from './sessionOrchestrateIpc';
-import { archiveFromSidebar } from './sessionArchive';
 import { placeNewSession, registerSidebarIpc } from './sidebarIpc';
-import { AttachmentStore } from './AttachmentStore';
 import { BrowserManager, NO_PAGE } from './browser/BrowserManager';
-import { IMAGE_BYTE_CAP, IMAGE_MAX_EDGE, isImageMediaType } from './attachments';
+import { IMAGE_BYTE_CAP, IMAGE_MAX_EDGE } from './attachments';
 import { ArtifactLibrary } from './artifacts/ArtifactLibrary';
 import { SkillMarket } from './skills/SkillMarket';
 import { ArtifactPublisher } from './artifacts/ArtifactPublisher';
@@ -98,9 +92,8 @@ import { registerModelProtocol } from './model3d/engineProtocol';
 import { ModelLiveViews } from './model3d/ModelLiveViews';
 import { ModelVersionStore } from './model3d/ModelVersionStore';
 import { modelIpcHandlers } from './model3d/modelIpc';
-import { ChatService, sessionForRenderer, type ChatServiceDeps } from './ChatService';
-import { DeferredToolsSetting, parseDeferredToolsOverride } from './DeferredToolsSetting';
-import { CHAT_STREAM_TAG } from './devLogTag';
+import type { ChatService, ChatServiceDeps } from './ChatService';
+import { logDownstream } from './devLogDownstream';
 import { McpManager } from './mcp/McpManager';
 import { McpServerStore } from './mcp/McpServerStore';
 import { privateFile } from '../privateFile';
@@ -109,14 +102,9 @@ import { MediaApiClient } from './media/MediaApiClient';
 import { MediaStore } from './media/MediaStore';
 import { VideoJobScheduler } from './media/VideoJobScheduler';
 import { VideoJobStore } from './media/VideoJobStore';
-import { MessageQueue } from './MessageQueue';
 import { registerMediaProtocol } from './media/protocol';
-import { ModelCatalog } from './ModelCatalog';
-import { ModelPreference } from './ModelPreference';
-import { SessionActivity } from './SessionActivity';
-import { SessionStore } from './SessionStore';
+import type { SessionStore } from './SessionStore';
 import { LocalHistory } from './LocalHistory';
-import { registerHistoryIpc } from './historyIpc';
 import { captureHistoryPage } from './captureHistoryPage';
 import { forgetLocalContexts, forgetLocalContextOf, OllamaLocal } from './OllamaLocal';
 import { registerModelServersIpc } from '../modelServers/ipc';
@@ -129,64 +117,35 @@ import { withEnteredSpecs } from '../models/enteredHardware';
 import { machineView } from '../models/fit';
 import { LOCAL_SERVER_ID } from '@shared/modelServers';
 import { MODEL_SETTINGS_FILE_NAME } from '@shared/modelSettings';
-import { sessionScopeFor, sessionScopeForChat, sessionScopeKey } from './sessionScope';
-import {
-  branchCheckouts,
-  currentBranch,
-  isGitRepository,
-  listBranches,
-  projectDisplayName,
-  unusableProjectReason,
-} from './project/git';
+import { sessionScopeFor, sessionScopeKey, sessionScopeKeyForChat } from './sessionScope';
 import { readWorkspaceChanges } from './project/workspaceChanges';
-import { accountSkillsProvider } from './skills/accountSkills';
-import { ProjectTrustStore } from './skills/ProjectTrustStore';
-import { ApprovalLog } from './permissions/ApprovalLog';
 import { formatApprovalSummary, readApprovalLog, summarizeApprovals } from './permissions/approvalSummary';
-import { ClaudeCodeSettings, MANAGED_SETTINGS_PATH } from './permissions/ClaudeCodeSettings';
 import { PermissionRuleStore } from './permissions/PermissionRuleStore';
-import { PermissionService } from './permissions/PermissionService';
 import { CapabilityLedger } from './capabilities/CapabilityLedger';
-import {
-  capabilityHandlers,
-  completeCapabilityMutation,
-  retireSessionApprovals,
-} from './capabilities/capabilityHandlers';
-import { SkillCatalog } from './skills/SkillCatalog';
+import { capabilityHandlers, completeCapabilityMutation } from './capabilities/capabilityHandlers';
 import { parseSkillsScope, skillsTrustTargetSchema } from './skills/scope';
-import { AccessStore } from './tools/AccessStore';
-import { ApprovalGate } from './tools/ApprovalGate';
-import { DependencyInstaller } from './project/dependencyInstall';
-import { RecentFolderStore } from './project/RecentFolderStore';
+import { detectLaunchSignals } from './launchSignals';
 import { SpareWorktrees } from './project/workspace';
 import { folderToRemember } from './project/recentFolderToRecord';
-import { BackgroundProcessRegistry } from './tools/BackgroundProcessRegistry';
-import { parseReasoningEffortSetting, storedReasoningEffortSetting } from './reasoningEffort';
-import { ForegroundCommandRegistry } from './tools/ForegroundCommandRegistry';
-import { permissionProtectedLocations, toolProtectedLocations } from './protectedLocations';
-import { keepSessionWritesIn } from './tools/sessionScripts';
-import { mainCheckoutOf } from './tools/shellTools';
+import type { BackgroundProcessRegistry } from './tools/BackgroundProcessRegistry';
 import type { PreparedImage } from './tools/types';
-import { desktopScreenCapturer } from './screen/desktopScreen';
 import { parsePaneInput, SimulatorLiveView } from './simulator/SimulatorLiveView';
 import { XcodeSimulatorDriver } from './simulator/XcodeSimulatorDriver';
-import { devLog } from '../devlog/DevLogSink';
 import { registerPullRequests } from '../pr';
 import type { PrMonitor } from '../pr/PrMonitor';
 import { appWindows, focusedAppWindow } from '../windows';
 import { registerClaudeImport } from '../claudeImport';
 import type { ClaudeImportService } from '../claudeImport/ClaudeImportService';
-import { rendererNotes } from './rendererNotes';
-
-const editMessageRequestSchema = z.object({
-  sessionId: z.string(),
-  messageId: z.string(),
-  text: z.string(),
-});
+import type { HostEnvironment, HostEventSink } from '../../host';
+import { composeHost } from '../../host/composeHost';
+import { simulatorToolsPresent } from '../../host/nativePieces';
+import { permissionRulesPath } from '../../host/permissionStack';
+import { localHostControl } from '../host/localHostControl';
+import { nodePtyResolves } from '../terminal/nodePty';
+import { openRuntimeSocket } from '../claudeImport/WebLiveSocket';
+import type { LocalHost } from '../host/registerHostConnections';
 
 const VERBOSE = process.env.B4M_DESKTOP_VERBOSE === '1';
-/** Diagnosis only; see apps/desktop/docs/model-wait-findings.md. */
-const TURN_TIMING = process.env.B4M_DESKTOP_TURN_TIMING === '1';
 
 function sameSubject(left: CapabilitySubject, right: CapabilitySubject): boolean {
   if (left.kind !== right.kind) return false;
@@ -194,34 +153,6 @@ function sameSubject(left: CapabilitySubject, right: CapabilitySubject): boolean
   if (left.kind === 'project' && right.kind === 'project') return left.directory === right.directory;
   return left.kind === 'session' && right.kind === 'session' && left.sessionId === right.sessionId;
 }
-
-/**
- * The model a new conversation prefers until the user has picked one (see ModelPreference),
- * and when the deployment does not offer the one they picked.
- *
- * A PREFERENCE, not a list: the real set comes from the server (see ModelCatalog), and a
- * deployment that does not offer this one gets the first model it does offer instead. It is
- * also the fixed fallback for a session file with no model saved on it - deliberately not the
- * remembered pick, so an old conversation never changes model because of a choice made in
- * another one.
- */
-const PREFERRED_MODEL: string = ChatModels.CLAUDE_5_OPUS;
-
-/**
- * The reasoning effort a conversation starts on, read per launch so a benchmark can compare
- * efforts without a rebuild. The user's own choice is per session and outranks this - see
- * SessionStore - so this only reaches a conversation that has never been given one.
- */
-const REASONING_EFFORT = parseReasoningEffortSetting(process.env.B4M_DESKTOP_REASONING_EFFORT);
-
-/** Local overrides of the server's deferred tool loading setting; see parseDeferredToolsOverride. */
-const DEFERRED_TOOLS_OVERRIDE = parseDeferredToolsOverride(
-  process.env.B4M_DESKTOP_DEFERRED_TOOLS,
-  process.env.B4M_DESKTOP_DEFERRED_START_MAX_TOKENS
-);
-
-/** How much of a background process's output the panel asks for when it rejoins after a reload. */
-const PANEL_TAIL_CHARS = 20_000;
 
 /** Window (ms) that gathers late server listings into one chat model list reload; see lateReload.ts. */
 const LATE_RELOAD_DEBOUNCE_MS = 250;
@@ -237,7 +168,11 @@ const SHRUNK_JPEG_QUALITY = 82;
  * when that is already small enough, because re-encoding a screenshot of text as JPEG blurs
  * exactly the part the user attached it for; JPEG is only the fallback for what is still large.
  */
-function shrinkImage(bytes: Buffer, mediaType: string, maxEdge: number): { bytes: Buffer; mediaType: string } | null {
+export function shrinkImage(
+  bytes: Buffer,
+  mediaType: string,
+  maxEdge: number
+): { bytes: Buffer; mediaType: string } | null {
   const image = nativeImage.createFromBuffer(bytes);
   if (image.isEmpty()) return null;
 
@@ -315,6 +250,8 @@ function permissionLists(value: unknown): PermissionRuleLists | null {
 
 export interface RegisteredChat {
   service: ChatService;
+  /** The runtime and a tee of its pushes, for main/host to serve through the host protocol. */
+  host: LocalHost;
   /** Background processes, exposed so main/index.ts can tear them down on every quit path. */
   background: BackgroundProcessRegistry;
   /** MCP connections, torn down on the same two quit passes for the same reason. */
@@ -368,37 +305,6 @@ function paneBounds(value: unknown): BrowserPaneBounds | null {
 }
 
 /**
- * Publish one renderer-bound push to the developer log.
- *
- * The downstream half of the chat stream, and a different thing from the upstream SSE frames
- * logged in completions.ts: these are what the UI is actually told, after the agent loop has
- * folded tool calls, reasoning and queue changes into it. Same source, so the same single tag -
- * the direction is a field. Seeing both texts side by side is the point: a delta that differs
- * from the frame it came from is the agent loop having rewritten it.
- *
- * Fields are named one at a time, never spread: a payload carries whatever a session put in it,
- * and an allowlist is the only reason this cannot start carrying something it should not.
- */
-function logDownstream(channel: string, payload: unknown): void {
-  devLog.publish(() => {
-    const event = (payload ?? {}) as { type?: unknown; sessionId?: unknown; text?: unknown; status?: unknown };
-    // The event's own kind, or the channel's name without its namespace.
-    const kind = typeof event.type === 'string' ? event.type : (channel.split(':')[1] ?? channel);
-    const text = typeof event.text === 'string' ? event.text : '';
-    return {
-      tags: [CHAT_STREAM_TAG],
-      message: `downstream ${kind}${text ? `: ${text}` : ''}`,
-      fields: {
-        channel,
-        ...(text ? { chars: text.length } : {}),
-        ...(typeof event.sessionId === 'string' ? { session: event.sessionId } : {}),
-        ...(typeof event.status === 'string' ? { status: event.status } : {}),
-      },
-    };
-  });
-}
-
-/**
  * Where every picker in this file opens.
  *
  * Read from Electron rather than taken from a caller: a starting folder is the one dialog
@@ -423,16 +329,26 @@ export async function pickDirectory(sender: WebContents): Promise<string | null>
   return picked.canceled || picked.filePaths.length === 0 ? null : picked.filePaths[0];
 }
 
+/** The OS file picker for attachments, parented to the window that asked; the files chosen, or none. */
+export async function pickAttachmentFiles(sender: WebContents): Promise<string[]> {
+  const window = BrowserWindow.fromWebContents(sender);
+  const properties: ('openFile' | 'multiSelections')[] = ['openFile', 'multiSelections'];
+  const options = { properties, defaultPath: pickerStart() };
+  const picked = await (window ? dialog.showOpenDialog(window, options) : dialog.showOpenDialog(options));
+  return picked.canceled ? [] : picked.filePaths;
+}
+
 export function registerChat(
   auth: AuthService,
+  /** What the local host reports as its version and how it hears of Desktop's sign-in changes. */
+  localHost: { version: string; onAuthStateChanged(listener: (state: AuthState) => void): () => void },
   hooks: Pick<ChatServiceDeps, 'sessionClosed' | 'releaseSessionTerminals'> & {
-    observeStream?(event: ChatStreamEvent): void;
-    /** Every session status push, as the renderers get it; main's needs-you watch reads these. */
-    observeSessionStatus?(event: ChatSessionStatusEvent): void;
     /** Revoking a model-pull grant in Settings stops that download; true once it no longer runs. */
     cancelModelPull?(key: string): Promise<boolean>;
     /** The curated list's projector sizes, so chat sizes a vision model the way the Models screen does. */
     pinnedProjectors?(): ReadonlyMap<string, number>;
+    /** Every stream event of this process's own runtime, for the loop runners; see LoopRunner.observe. */
+    observeStream?(event: ChatStreamEvent): void;
     /** A card in a loop runner session was denied unanswered; see ApprovalGate.setUnattended. */
     loopUnattended?(sessionId: string): void;
     /** loop_merge_pr. Called only once the runner is registered, after this returns. */
@@ -444,87 +360,18 @@ export function registerChat(
   } = {}
 ): RegisteredChat {
   const logger = createMainLogger(VERBOSE);
-  const userData = app.getPath('userData');
-  // App-wide like approval-mode.json: a record of decisions, kept after their conversations.
-  const approvalLog = new ApprovalLog(join(userData, 'approval-log.jsonl'), message => logger.warn(message));
-  // Beside approval-mode.json and app-wide like it; see ModelPreference for why.
-  const modelPreference = new ModelPreference(join(userData, 'model-preference.json'));
-  // Unconditional, unlike everything else at this level: it is the one way to check which model
-  // a launch will start conversations on without opening the picker. The read also warms the
-  // cache, so the first new conversation does not wait on the file.
-  void modelPreference
-    .read()
-    .then(remembered =>
-      logger.warn(
-        `CHAT: preferred model for new conversations: ${remembered ?? PREFERRED_MODEL} (${remembered ? 'remembered pick' : 'built-in default'})`
-      )
-    );
-  // Beside the sessions directory rather than inside it: everything in there is migrated into
-  // a scope folder on first use, and this records how the user likes to work rather than
-  // anything belonging to one conversation or one account.
-  const approvalModes = new ApprovalModePreference(join(userData, 'approval-mode.json'));
-  const deferredTools = new DeferredToolsSetting({
-    filePath: join(userData, 'deferred-tools.json'),
-    getApiClient: () => auth.getApiClient(),
-    getEnvironmentUrl: () => auth.getState().environment.url,
-    logger,
-    override: DEFERRED_TOOLS_OVERRIDE,
-  });
-  // Asked at launch so the first turn already has the server's answer.
-  void deferredTools.refresh();
-  // Scoped to the backend and the account, not just to this machine: one install reaches
-  // production and a local server, and can be signed in as a different person on each. The
-  // provider is read per operation, so a switch takes effect on the next list with nothing
-  // here to invalidate. See ./sessionScope for the key and the one-time migration.
-  const store = new SessionStore(
-    join(userData, 'sessions'),
-    PREFERRED_MODEL,
-    randomUUID(),
-    () => sessionScopeForChat(auth.getState()),
-    approvalModes,
-    REASONING_EFFORT,
-    new PromptCacheTtlPreference(join(userData, 'prompt-cache-ttl.json'))
-  );
-  keepSessionWritesIn(store);
-  const access = new AccessStore(join(userData, 'tool-access.json'));
+  const environment: HostEnvironment = {
+    dataDirectory: app.getPath('userData'),
+    homeDirectory: app.getPath('home'),
+    appName: app.getName(),
+    platform: process.platform,
+  };
+  const userData = environment.dataDirectory;
   const capabilityLedger = new CapabilityLedger(join(userData, 'capability-ledger.json'));
   // App-wide like approval-mode.json; see SidebarSectionStore.
   const sidebarSections = new SidebarSectionStore(join(userData, 'sidebar-sections.json'));
-  const recentFolders = new RecentFolderStore(join(userData, 'recent-folders.json'));
   const spareWorktrees = new SpareWorktrees();
-  // The trust file is its own file beside tool-access.json, and for the same reason: both record
-  // a consent the user gave once and should not be asked for again on every launch.
-  const projectTrust = new ProjectTrustStore(join(userData, 'project-skill-trust.json'));
-  const skills = new SkillCatalog(projectTrust, accountSkillsProvider(auth, userData), logger);
-  // App-wide like approval-mode.json. Claude Code's files are only ever read; the protected roots
-  // are folders no allow rule may cover, since a call writing there would grant itself more.
-  const home = app.getPath('home');
-  const claudeCode = new ClaudeCodeSettings({ home, logger, onChange: () => permissions.invalidate() });
-  const permissionProtected = permissionProtectedLocations(userData, home, dirname(MANAGED_SETTINGS_PATH), logger);
-  const toolProtected = toolProtectedLocations(userData, logger);
-  const permissions: PermissionService = new PermissionService({
-    store: new PermissionRuleStore(join(userData, 'permission-rules.json')),
-    claudeCode,
-    isTrusted: directory => projectTrust.isTrusted(directory),
-    home,
-    protectedRoots: () => permissionProtected.paths(),
-    unresolvedProtected: () => permissionProtected.unresolved(),
-    mainCheckoutOf,
-    logger,
-  });
-  void permissions.start().catch(error => logger.warn(`PERMISSIONS: could not load rules: ${String(error)}`));
-  const capabilitiesReady = Promise.all([
-    access.list(),
-    projectTrust.list(),
-    new PermissionRuleStore(join(userData, 'permission-rules.json')).read(),
-  ])
-    .then(async ([roots, trustedProjects, stored]) => {
-      await retireSessionApprovals(capabilityLedger);
-      await capabilityLedger.migrate({ roots, trustedProjects, permissions: stored });
-    })
-    .catch(error => logger.warn(`CAPABILITIES: could not migrate grants: ${String(error)}`));
-  const attachmentsDir = join(userData, 'attachments');
-  const attachments = new AttachmentStore(attachmentsDir, logger, shrinkImage);
+  const home = environment.homeDirectory;
   // App-wide like sidebar-sections.json: session ids are unique across scopes.
   const composerDrafts = new ComposerDraftStore(join(userData, 'composer-drafts.json'));
   const composerDraftsLoaded = composerDrafts.load();
@@ -534,21 +381,8 @@ export function registerChat(
   registerModelProtocol();
   const artifacts = new ArtifactPublisher(() => auth.getApiClient(), logger);
   const artifactLibrary = new ArtifactLibrary(() => auth.getApiClient(), logger);
-  const skillMarket = new SkillMarket({
-    getApiClient: () => auth.getApiClient(),
-    getEnvironmentUrl: () => auth.getState().environment.url,
-    catalog: skills,
-    openExternal: url => shell.openExternal(url),
-    getUserId: () => auth.getState().user?.id ?? null,
-    // The same root listSkills resolves, so only a skill Customize could show is readable.
-    localSkill: async (sessionId, name) => {
-      const session = sessionId ? await store.get(sessionId) : null;
-      return skills.get(session?.project?.workingDirectory ?? null, name);
-    },
-    writeClipboard: text => clipboard.writeText(text),
-    logger,
-  });
   const localContext = new LocalContextPreference(join(userData, 'local-context.json'));
+  const spawnLocation = new SpawnLocationPreference(join(userData, SPAWN_LOCATION_FILE_NAME));
   const localSizing = localContextSizing({
     setting: () => localContext.read(),
     pinnedProjectors: () => hooks.pinnedProjectors?.() ?? new Map(),
@@ -615,15 +449,6 @@ export function registerChat(
     // Matched on every server; requestGeneration keeps each server to the fields it takes.
     optionCatalogSampling(hooks.catalogSampling)
   );
-  const models = new ModelCatalog(
-    {
-      logger,
-      getApiClient: () => auth.getApiClient(),
-      getEnvironmentUrl: () => auth.getState().environment.url,
-      changed: () => send(IPC_CHANNELS.chatModelsChanged, null),
-    },
-    local
-  );
   const send = (channel: string, payload: unknown) => {
     logDownstream(channel, payload);
     for (const window of appWindows()) {
@@ -631,39 +456,13 @@ export function registerChat(
     }
   };
 
-  // History is an opt-in, rebuildable index: an unopenable file must not take chat down with it.
-  let history: LocalHistory | undefined;
-  try {
-    history = new LocalHistory(
-      join(userData, 'local-history.sqlite'),
-      () => {
-        const scope = sessionScopeForChat(auth.getState());
-        return scope ? sessionScopeKey(scope) : null;
-      },
-      () => {
-        try {
-          send(IPC_CHANNELS.chatHistoryChanged, undefined);
-        } catch (error) {
-          logger.warn(`CHAT: could not notify local history change: ${String(error)}`);
-        }
-      }
-    );
-  } catch (err) {
-    logger.warn(`CHAT: local history is unavailable: ${err instanceof Error ? err.message : err}`);
-  }
+  const historyScopeKey = () => sessionScopeKeyForChat(auth.getState());
 
-  // Built before the service so the service's tool results can bind a PR. It reaches the
-  // service only through `chat`, which is first called long after both exist.
-  const pullRequests = registerPullRequests({
-    path: join(userData, 'pull-requests.json'),
-    autoFixAttemptsPath: join(userData, 'auto-fix-attempts.json'),
-    chat: () => service,
-    store,
-    logger,
-    send,
-  });
-  const broadcast = (event: ChatStreamEvent) => {
-    send(IPC_CHANNELS.chatStreamEvent, event);
+  // Windows get stream events from the host protocol (HostServer); this is main's own reaction to them.
+  const observeStreamEvent = (event: ChatStreamEvent) => {
+    logDownstream('session/event', event);
+    hooks.observeStream?.(event);
+    if (event.type === 'tool-start') pullRequests.observeToolStart(event.sessionId, event.call);
     if (event.type === 'tool-end') pullRequests.observeToolEnd(event.sessionId, event.call);
     if (event.type === 'tool-end' && event.call.media?.length) {
       void studioIntegration
@@ -683,7 +482,8 @@ export function registerChat(
         : null;
     },
     emit: (sessionId, job) => {
-      broadcast({ type: 'video-job', sessionId, job });
+      // Through the relay, so windows hear it over the host protocol as well as main reacting.
+      runtimeEvents.streamEvent(runtime.eventLog.append({ type: 'video-job', sessionId, job }));
       if (job.state === 'succeeded' && job.media)
         void studioIntegration
           .indexChatSession(sessionId, true)
@@ -702,37 +502,6 @@ export function registerChat(
     progress => send(IPC_CHANNELS.chatArtifactPublishProgress, progress)
   );
 
-  // Declared before the two things that feed it, because both take it as a constructor
-  // argument: the gate reports who is waiting on the user, the service reports who is
-  // replying, and this turns the pair into the one status a sidebar row draws.
-  const activity = new SessionActivity((event: ChatSessionStatusEvent) => {
-    send(IPC_CHANNELS.chatSessionStatus, event);
-    hooks.observeSessionStatus?.(event);
-    // Only reached once a turn has run, long after pullRequests below exists.
-    if (event.status === 'done' || event.unreadReply) pullRequests.turnSettled(event.sessionId);
-  });
-
-  // Typed-ahead messages, on their own channel: this is per-session state that outlives any
-  // one reply, so it travels beside the status pushes rather than inside the reply stream.
-  const queue = new MessageQueue((event: ChatQueueEvent) => send(IPC_CHANNELS.chatQueueChanged, event));
-
-  const approvals = new ApprovalGate({
-    requested: sessionId => activity.approvalRequested(sessionId),
-    settled: sessionId => activity.approvalSettled(sessionId),
-    unattended: sessionId => hooks.loopUnattended?.(sessionId),
-  });
-
-  // Output and status go out on the same channel as reply tokens: a background process is
-  // still something that conversation is doing, and a renderer that reloads re-subscribes to
-  // one stream rather than two.
-  const background = new BackgroundProcessRegistry({
-    output: (sessionId, processId, stream, text) =>
-      broadcast({ type: 'background-output', sessionId, processId, stream, text }),
-    status: (sessionId, process) => broadcast({ type: 'background-status', sessionId, process }),
-    // Only ever fires once a process has run, long after `service` below exists.
-    exited: (sessionId, processId) => service.backgroundExited(sessionId, processId),
-  });
-
   // Encrypted for the same reason as the auth vault: an env variable holding an API key and a
   // header holding a bearer token are credentials, and neither goes to plain JSON in userData.
   const mcpServerStore = new McpServerStore(appSecretCipher(), privateFile(join(userData, 'mcp-servers.json')), logger);
@@ -743,8 +512,6 @@ export function registerChat(
     send(IPC_CHANNELS.mcpServersChanged, state)
   );
 
-  const foreground = new ForegroundCommandRegistry();
-
   const browser = new BrowserManager(
     (sessionId, state) => send(IPC_CHANNELS.browserPageState, { sessionId, ...state }),
     state => send(IPC_CHANNELS.browserCookiesChanged, state),
@@ -752,10 +519,7 @@ export function registerChat(
       captureHistoryPage(sessionId, snapshot.model, {
         history,
         store,
-        scopeKey: () => {
-          const scope = sessionScopeForChat(auth.getState());
-          return scope ? sessionScopeKey(scope) : null;
-        },
+        scopeKey: historyScopeKey,
       })
   );
 
@@ -789,91 +553,128 @@ export function registerChat(
         for (const window of appWindows()) window.webContents.send(IPC_CHANNELS.simulatorFrame, { udid, bytes: jpeg });
       },
     },
-    { available: process.platform === 'darwin' }
+    { available: simulatorToolsPresent(environment.platform) }
   );
 
-  const service = new ChatService({
-    store,
-    access,
-    ...(hooks.loopMerge ? { loopMerge: hooks.loopMerge } : {}),
-    ...(hooks.localLoopTickets ? { localLoopTickets: hooks.localLoopTickets } : {}),
-    attachments,
-    composerDrafts,
-    models,
-    modelSettings,
+  const events: HostEventSink = {
+    streamEvent: observeStreamEvent,
+    sessionSummary: summary => logDownstream('session/summaryChanged', summary),
+    sessionStatus: (event, statusChanged) => {
+      logDownstream('session/statusChanged', event);
+      // Only reached once a turn has run, long after pullRequests below exists. A background job
+      // starting or ending can re-send the same status without a new turn, so only a real change settles one.
+      if (statusChanged && (event.status === 'done' || event.unreadReply)) pullRequests.turnSettled(event.sessionId);
+    },
+    queueChanged: event => logDownstream('session/queueChanged', event),
+    taskDecisions: decisions => logDownstream('session/taskDecisionsChanged', decisions),
+  };
+
+  const host = composeHost({
+    environment,
+    auth,
     logger,
-    mintCompletionRun: createCompletionRunMinter(message =>
-      logger.warn(`CHAT: could not mint a completion run: ${message}`)
-    ),
-    turnTiming: TURN_TIMING,
-    preferredModel: PREFERRED_MODEL,
-    modelMemory: modelPreference,
-    approvals,
-    permissions,
-    capabilities: {
-      grant: async input => {
-        await capabilitiesReady;
-        return capabilityLedger.grant(input);
-      },
-      revokeMatching: async match => {
-        await capabilitiesReady;
-        return capabilityLedger.revokeMatching(match);
-      },
+    control: localHostControl({
+      auth,
+      onAuthStateChanged: localHost.onAuthStateChanged,
+      dataDirectory: userData,
+      homeDirectory: home,
+      version: localHost.version,
+      log: message => logger.warn(message),
+    }),
+    shrinkImage,
+    models: { local, changed: () => send(IPC_CHANNELS.chatModelsChanged, null) },
+    events,
+    machine: {
+      browser,
+      model: modelViews,
+      prepareImage: prepareToolImage,
     },
-    approvalLog,
-    background,
-    foreground,
-    dependencies: new DependencyInstaller(background),
-    spareWorktrees,
-    media,
-    videoJobs,
-    activity,
-    sidebarSections,
-    mcp,
-    browser,
-    pullRequests,
-    screen: desktopScreenCapturer(app.getName()),
-    ...(process.platform === 'darwin' ? { simulator: { driver: simulatorDriver, view: simulatorView } } : {}),
-    model: modelViews,
-    prepareImage: prepareToolImage,
-    history,
-    local,
-    artifacts,
-    queue,
+    collaborators: {
+      composerDrafts,
+      modelSettings,
+      spawnLocation,
+      capabilities: {
+        grant: async input => {
+          await capabilitiesReady;
+          return capabilityLedger.grant(input);
+        },
+        revokeMatching: async match => {
+          await capabilitiesReady;
+          return capabilityLedger.revokeMatching(match);
+        },
+      },
+      spareWorktrees,
+      media,
+      videoJobs,
+      sidebarSections,
+      mcp,
+      pullRequests: () => pullRequests,
+      local,
+      artifacts,
+      modelServerNames: async () => new Map((await modelServers.views()).map(server => [server.id, server.name])),
+      discardUnsentWebNotebook: notebookId => claudeImport.discardUnsentWebNotebook(notebookId),
+    },
+    hooks: {
+      sessionClosed: hooks.sessionClosed,
+      releaseSessionTerminals: hooks.releaseSessionTerminals,
+      ...(hooks.loopUnattended ? { loopUnattended: hooks.loopUnattended } : {}),
+      ...(hooks.loopMerge ? { loopMerge: hooks.loopMerge } : {}),
+      ...(hooks.localLoopTickets ? { localLoopTickets: hooks.localLoopTickets } : {}),
+    },
+    optional: {
+      history: changed => new LocalHistory(join(userData, 'local-history.sqlite'), historyScopeKey, changed),
+      simulator: { driver: simulatorDriver, view: simulatorView },
+      resolvePty: nodePtyResolves,
+    },
+  });
+  // The runtime's own sink, so a change main makes outside the runtime reaches the host protocol too.
+  const {
+    runtime,
+    events: runtimeEvents,
+    protection,
+    projectTrust,
     skills,
-    // userData holds the auth vault. Without this a user who shares their home folder would be
-    // one `cat` away from the access token, which breaks the rule that tokens never leave the main process.
-    get protectedPaths() {
-      return toolProtected.paths();
-    },
-    // Attachments sit inside userData but hold only what the user attached, so the agent may be
-    // given a folder of them to hand to another tool; the file tools still refuse every write there.
-    shareableUnderProtected: [attachmentsDir],
-    get unresolvedProtectedPaths() {
-      return toolProtected.unresolved();
-    },
-    get uncoverablePaths() {
-      return permissionProtected.paths();
-    },
-    get deferredTools() {
-      return deferredTools.current();
-    },
+    permissions,
+    attachments,
+    models,
+    history,
+  } = host;
+  const skillMarket = new SkillMarket({
     getApiClient: () => auth.getApiClient(),
-    isDeviceLocal: () => sessionScopeForChat(auth.getState())?.local === true,
     getEnvironmentUrl: () => auth.getState().environment.url,
-    emit: event => {
-      broadcast(event);
-      try {
-        hooks.observeStream?.(event);
-      } catch {
-        logger.warn('FLEET: activity observer failed');
-      }
+    catalog: skills,
+    openExternal: url => shell.openExternal(url),
+    getUserId: () => auth.getState().user?.id ?? null,
+    // The same root listSkills resolves, so only a skill Customize could show is readable.
+    localSkill: async (sessionId, name) => {
+      const session = sessionId ? await store.get(sessionId) : null;
+      return skills.get(session?.project?.workingDirectory ?? null, name);
     },
-    summaryChanged: (summary: ChatSessionSummary) => send(IPC_CHANNELS.chatSessionSummary, summary),
-    taskDecisionsChanged: decisions => send(IPC_CHANNELS.chatTaskDecisions, decisions),
-    loopChanged: (sessionId, state) => send(IPC_CHANNELS.chatLoopChanged, { sessionId, state }),
-    sessionClosed: hooks.sessionClosed,
-    releaseSessionTerminals: hooks.releaseSessionTerminals,
+    writeClipboard: text => clipboard.writeText(text),
+    logger,
+  });
+  const { service, store, access, approvals, approvalLog, background } = runtime;
+  const capabilitiesReady = Promise.all([
+    access.list(),
+    projectTrust.list(),
+    new PermissionRuleStore(permissionRulesPath(userData)).read(),
+  ])
+    .then(async ([roots, trustedProjects, stored]) => {
+      await capabilityLedger.migrate({ roots, trustedProjects, permissions: stored });
+    })
+    .catch(error => logger.warn(`CAPABILITIES: could not migrate grants: ${String(error)}`));
+
+  // Reaches the service only through `chat`, which is first called long after both exist.
+  const pullRequests = registerPullRequests({
+    path: join(userData, 'pull-requests.json'),
+    reviewsPath: join(userData, 'review-targets.json'),
+    autoFixAttemptsPath: join(userData, 'auto-fix-attempts.json'),
+    automationDefaultsPath: join(userData, 'pr-automation-defaults.json'),
+    chat: () => service,
+    store,
+    logger,
+    send,
+    sessionSummary: summary => runtimeEvents.sessionSummary(summary),
   });
 
   const studioIntegration = registerStudio({
@@ -889,15 +690,11 @@ export function registerChat(
     videoJobs: sessionId => videoJobs.list(sessionId),
     changed: event => send(IPC_CHANNELS.studioChanged, event),
   });
+  registerLibrary({ ipc: ipcMain, directory: userData, sessions: store, media, auth });
+  registerProductions({ ipc: ipcMain, sessions: store, media, auth });
   service.studioDisposed = studioIntegration.dispose;
   service.studioWithSessionDeletion = studioIntegration.withSessionDeletion;
 
-  ipcMain.handle(IPC_CHANNELS.chatListModels, (_event, force: unknown) =>
-    service.listModels(force === 'local' ? 'local' : force === true)
-  );
-  ipcMain.handle(IPC_CHANNELS.chatDraftDefaults, async () =>
-    store.defaultsForNewSession(await service.modelForNewSession())
-  );
   registerModelServersIpc(ipcMain, modelServers, async () => {
     const probed = await localHardware.probed();
     return probed && machineView(probed);
@@ -912,13 +709,18 @@ export function registerChat(
     },
     fit: () => local.contextFit(),
   });
+  registerSpawnLocationIpc(ipcMain, {
+    preference: spawnLocation,
+    broadcast: location => send(IPC_CHANNELS.chatSpawnLocation, location),
+  });
   ipcMain.handle(IPC_CHANNELS.chatListCreationTools, (_event, model: string) => service.listCreationTools(model));
-  ipcMain.handle(IPC_CHANNELS.chatSetSessionArchived, (event, sessionId: unknown, archived: unknown) => {
-    if (typeof sessionId !== 'string' || typeof archived !== 'boolean') return null;
-    return archiveFromSidebar(service, store, sessionId, archived, options => {
-      const window = BrowserWindow.fromWebContents(event.sender);
-      return window ? dialog.showMessageBox(window, options) : dialog.showMessageBox(options);
-    });
+  // Archiving itself goes through session/setArchived; only the question is asked here, where
+  // Electron's dialog lives.
+  ipcMain.handle(IPC_CHANNELS.chatConfirmArchive, async (event, raw: unknown): Promise<ArchiveAnswer | null> => {
+    const window = BrowserWindow.fromWebContents(event.sender);
+    return confirmArchiveFromIpc(raw, options =>
+      window ? dialog.showMessageBox(window, options) : dialog.showMessageBox(options)
+    );
   });
   ipcMain.handle(IPC_CHANNELS.chatListSkills, (_event, raw: unknown) => {
     const scope = parseSkillsScope(raw);
@@ -973,23 +775,17 @@ export function registerChat(
     skillMarket.copyShareLink(listingId)
   );
   ipcMain.handle(IPC_CHANNELS.skillMarketOpenSource, (_event, url: string) => skillMarket.openSourceUrl(url));
-  ipcMain.handle(IPC_CHANNELS.chatSetSessionModel, (_event, sessionId: string, model: string) =>
-    service.setSessionModel(sessionId, model)
-  );
   ipcMain.handle(IPC_CHANNELS.chatSettleLocalModel, (_event, sessionId: string) =>
     service.settleSessionModel(sessionId)
   );
-  registerHistoryIpc(ipcMain, service, history);
-  // Validated here rather than trusted, like the approval mode below: an unrecognised value
-  // must not reach the store, where it would be sent verbatim on the next turn.
-  ipcMain.handle(IPC_CHANNELS.chatSetSessionReasoningEffort, (_event, sessionId: string, effort: unknown) => {
-    const setting = storedReasoningEffortSetting(effort);
-    return setting ? service.setSessionReasoningEffort(sessionId, setting) : null;
-  });
-  ipcMain.handle(IPC_CHANNELS.chatSetSessionPromptCacheTtl, (_event, sessionId: string, ttl: unknown) =>
-    isPromptCacheTtl(ttl) ? service.setSessionPromptCacheTtl(sessionId, ttl) : null
+  ipcMain.handle(IPC_CHANNELS.chatGetTurnExtensions, () => runtime.turnExtensions.read());
+  // Coerced by the preference: anything out of range is saved as the default.
+  ipcMain.handle(IPC_CHANNELS.chatSetTurnExtensions, (_event, extensions: unknown) =>
+    runtime.turnExtensions.record(extensions)
   );
-  registerGenerationIpc(ipcMain, service);
+  ipcMain.handle(IPC_CHANNELS.chatGetShellSandbox, () => runtime.shellSandbox.setting());
+  // Anything but `true` is saved as off.
+  ipcMain.handle(IPC_CHANNELS.chatSetShellSandbox, (_event, enabled: unknown) => runtime.shellSandbox.record(enabled));
   registerModelSettingsIpc(ipcMain, modelSettings, {
     offer: (modelId, draftTokens) => local.loadOffer(modelId, draftTokens),
     changed: modelSettingsChanged({
@@ -998,20 +794,23 @@ export function registerChat(
       announce: () => send(IPC_CHANNELS.chatModelsChanged, undefined),
     }),
   });
-  ipcMain.handle(IPC_CHANNELS.chatSetSessionPinned, (_event, sessionId: string, pinned: boolean) =>
-    service.setSessionPinned(sessionId, pinned)
-  );
+  ipcMain.handle(IPC_CHANNELS.chatSetSessionOrchestratorLabel, (_event, sessionId: string, label: unknown) => {
+    if (!isOrchestratorLabel(label)) throw new Error(`Unknown orchestrator label: ${String(label)}`);
+    return service.setSessionOrchestratorLabel(sessionId, label);
+  });
   registerSessionOrchestrateIpc(ipcMain, service);
+  ipcMain.handle(IPC_CHANNELS.chatContinueAsLocalCopy, (_event, sessionId: unknown, attachmentIds: unknown) => {
+    if (typeof sessionId !== 'string') return { ok: false, error: 'That conversation no longer exists.' };
+    const ids = attachmentIds ?? [];
+    if (!Array.isArray(ids) || !ids.every(id => typeof id === 'string')) {
+      return { ok: false, error: 'Those attachments are no longer available.' };
+    }
+    return service.continueAsLocalCopy(sessionId, ids);
+  });
   registerOrchestrationIpc(ipcMain, service);
   // Decisions asked before a restart badge the dock and notify even before a window asks for them.
   void service.listTaskDecisions();
-  // Validated here rather than trusted, for the same reason the folder grant goes through a
-  // native picker: this is the only door to the approval mode, so an unrecognised value must
-  // not reach the store and land as something looser than the user asked for.
-  ipcMain.handle(IPC_CHANNELS.chatSetApprovalMode, (_event, sessionId: string, mode: ChatApprovalMode) =>
-    mode === 'ask' || mode === 'auto' || mode === 'full' ? service.setApprovalMode(sessionId, mode) : null
-  );
-  ipcMain.handle(IPC_CHANNELS.chatListSessions, () => service.listSessions());
+  ipcMain.handle(IPC_CHANNELS.chatListSessions, () => runtime.listSessions());
   ipcMain.handle(IPC_CHANNELS.permissionsGetState, () => permissions.state());
   // Shapes checked here: this is the only door a rule comes in by besides the approval card.
   ipcMain.handle(IPC_CHANNELS.permissionsSetRules, async (_event, scope: unknown, lists: unknown) => {
@@ -1102,75 +901,32 @@ export function registerChat(
   });
   ipcMain.handle(IPC_CHANNELS.capabilitiesGetState, () => capabilityIpc.getState());
   ipcMain.handle(IPC_CHANNELS.capabilitiesRevoke, (_event, grantId: unknown) => capabilityIpc.revoke(grantId));
-  ipcMain.handle(IPC_CHANNELS.chatGetSessionStatuses, () => service.sessionStatuses());
-  const rememberFolder = (directory: string | null): void => {
-    if (!directory) return;
-    recentFolders
-      .record(directory)
-      .catch(error => logger.warn(`CHAT: could not remember recent folder: ${String(error)}`));
-  };
   registerSessionCreateIpc(ipcMain, {
-    createSession: () => service.createSession(),
-    createCodeSession: request => service.createCodeSession(request),
+    createSession: mode => runtime.createSession(mode),
+    createWebSession: async request => {
+      try {
+        return (await service.firstSendStaysLocal(request)) ? null : await claudeImport.createWebChat(request);
+      } catch (error) {
+        logger.warn(`CHAT: starting a local chat, as a web chat could not start: ${String(error)}`);
+        return null;
+      }
+    },
     place: (sessionId, sectionId) =>
       placeNewSession(sidebarSections, sessionId, sectionId, error =>
         logger.warn(`CHAT: could not place new session in its sidebar section: ${String(error)}`)
       ),
-    rememberFolder,
   });
 
   ipcMain.handle(IPC_CHANNELS.chatUpdateProject, async (_event, request: UpdateProjectRequest) => {
     const result = await service.updateProject(request);
-    rememberFolder(folderToRemember(request, result));
+    void runtime.rememberRecentFolder(folderToRemember(request, result));
     return result;
   });
 
   ipcMain.handle(IPC_CHANNELS.chatPickProjectDirectory, (event): Promise<string | null> => pickDirectory(event.sender));
-  ipcMain.handle(IPC_CHANNELS.chatListRecentFolders, () => recentFolders.list());
-  ipcMain.handle(IPC_CHANNELS.chatRemoveRecentFolder, async (_event, directory: unknown) => {
-    if (typeof directory === 'string') {
-      await recentFolders.remove(directory);
-      void spareWorktrees.forget(directory);
-    }
-    return recentFolders.list();
-  });
-
-  // Reading branches is a git call on a path the user just chose in a native dialog, so it is
-  // not gated: nothing here writes, and the alternative is a branch field the user must type
-  // from memory.
-  ipcMain.handle(IPC_CHANNELS.chatInspectProject, async (_event, directory: string): Promise<ProjectInspection> => {
-    const resolved = resolve(directory);
-    if (!(await isGitRepository(resolved))) {
-      const base = {
-        directory: resolved,
-        name: basename(resolved),
-        isRepository: false,
-        branches: [],
-        currentBranch: null,
-      };
-      const refusal = await unusableProjectReason(resolved);
-      return refusal ? { ...base, refusal } : base;
-    }
-    const base = { directory: resolved, name: await projectDisplayName(resolved) };
-    try {
-      // The marks are an aid, not the list: a worktree listing git cannot answer leaves the
-      // branches standing, and a toggle-off pick is still checked against git in main.
-      const [branches, head, checkedOutElsewhere] = await Promise.all([
-        listBranches(resolved),
-        currentBranch(resolved),
-        branchCheckouts(resolved).catch(() => ({})),
-      ]);
-      return { ...base, isRepository: true, branches, currentBranch: head, checkedOutElsewhere };
-    } catch (err) {
-      return {
-        ...base,
-        isRepository: true,
-        branches: [],
-        currentBranch: null,
-        error: err instanceof Error ? err.message : 'Could not read this repository.',
-      };
-    }
-  });
+  ipcMain.handle(IPC_CHANNELS.chatLaunchSignals, () =>
+    detectLaunchSignals({ home: homedir(), recentFolders: () => runtime.listRecentFolders() })
+  );
 
   ipcMain.handle(
     IPC_CHANNELS.chatAddContextDirectory,
@@ -1185,9 +941,6 @@ export function registerChat(
   ipcMain.handle(IPC_CHANNELS.chatRemoveContextDirectory, (_event, sessionId: string, directory: string) =>
     service.removeContextDirectory(sessionId, directory)
   );
-  ipcMain.handle(IPC_CHANNELS.chatGetSession, async (_event, sessionId: string, viewed?: boolean) =>
-    sessionForRenderer(await service.getSession(sessionId, viewed === true))
-  );
   // Keyed by session rather than by a path from the renderer, so this only ever reads the folder
   // the session's own tools run in. A failure is logged, not shown: the bar is a passive readout,
   // and a repository git cannot read already says so on the branch chip beside it.
@@ -1201,24 +954,16 @@ export function registerChat(
       return null;
     }
   });
-  ipcMain.handle(IPC_CHANNELS.chatRenameSession, (_event, sessionId: string, title: string) =>
-    service.renameSession(sessionId, title)
-  );
-  ipcMain.handle(IPC_CHANNELS.chatInspectWorktreeRemoval, (_event, sessionId: unknown) => {
+  const isIdList = (value: unknown): value is string[] =>
+    Array.isArray(value) && value.every(id => typeof id === 'string');
+  ipcMain.handle(IPC_CHANNELS.chatInspectWorktreeRemoval, (_event, sessionId: unknown, alsoDeleting: unknown) => {
     if (typeof sessionId !== 'string') throw new Error('Invalid conversation id');
-    return service.inspectSessionWorktreeRemoval(sessionId);
+    if (alsoDeleting !== undefined && !isIdList(alsoDeleting)) throw new Error('Invalid conversation list');
+    return service.inspectSessionWorktreeRemoval(sessionId, alsoDeleting);
   });
   // Only a repository the user already has a conversation or recent folder for is ever touched.
   const knownRepository = async (directory: string) => {
-    const recent = await recentFolders.list();
-    if (
-      !(await service.isKnownRepository(
-        directory,
-        recent.map(folder => folder.path)
-      ))
-    ) {
-      throw new Error('Unknown project directory');
-    }
+    if (!(await runtime.isKnownRepository(directory))) throw new Error('Unknown project directory');
   };
   ipcMain.handle(IPC_CHANNELS.chatListWorktrees, async (_event, directory: unknown) => {
     if (typeof directory !== 'string') throw new Error('Invalid project directory');
@@ -1238,13 +983,6 @@ export function registerChat(
     await knownRepository(directory);
     return service.revealWorktree(directory, path, listed => shell.showItemInFolder(listed));
   });
-  ipcMain.handle(IPC_CHANNELS.chatDeleteSession, async (_event, sessionId: unknown, removeWorktree: unknown) => {
-    if (typeof sessionId !== 'string' || (removeWorktree !== undefined && typeof removeWorktree !== 'boolean')) {
-      throw new Error('Invalid delete request');
-    }
-    await service.deleteSession(sessionId, removeWorktree === true);
-    await pullRequests.forget(sessionId);
-  });
   const isKnownSession = (sessionId: string) =>
     store.get(sessionId).then(
       session => session !== null,
@@ -1252,45 +990,15 @@ export function registerChat(
     );
   registerSidebarIpc(ipcMain, sidebarSections, isKnownSession);
   registerComposerDraftsIpc(ipcMain, composerDrafts, composerDraftsLoaded, isKnownSession);
-  ipcMain.handle(IPC_CHANNELS.chatSendMessage, (_event, request: SendMessageRequest) =>
-    service.send(request.sessionId, request.text, request.attachments, { notes: rendererNotes(request.notes) })
-  );
-  ipcMain.handle(IPC_CHANNELS.chatStopReply, (_event, sessionId: string) => service.stop(sessionId));
-  ipcMain.handle(IPC_CHANNELS.chatLoopCommand, (_event, sessionId: string, args: string) =>
-    service.loopCommand(sessionId, args)
-  );
-  ipcMain.handle(IPC_CHANNELS.chatGetLoop, (_event, sessionId: string) => service.getLoop(sessionId));
-  ipcMain.handle(IPC_CHANNELS.chatContinueReply, (_event, sessionId: string) => service.continueReply(sessionId));
-  ipcMain.handle(IPC_CHANNELS.chatEditMessage, (_event, request: unknown) => {
-    const parsed = editMessageRequestSchema.safeParse(request);
-    if (!parsed.success) return { ok: false, error: 'That edit could not be read.' };
-    return service.editMessage(parsed.data.sessionId, parsed.data.messageId, parsed.data.text);
-  });
-  ipcMain.handle(IPC_CHANNELS.chatRegenerateReply, (_event, sessionId: unknown) =>
-    typeof sessionId === 'string'
-      ? service.regenerateReply(sessionId)
-      : { ok: false, error: 'That conversation no longer exists.' }
-  );
-  ipcMain.handle(IPC_CHANNELS.chatClearContext, (_event, sessionId: string) => service.clearContext(sessionId));
-  ipcMain.handle(IPC_CHANNELS.chatCompactContext, (_event, sessionId: string, focus?: string) =>
-    service.compactContext(sessionId, focus ?? '')
-  );
   ipcMain.handle(IPC_CHANNELS.chatSuggestNextPrompt, (_event, sessionId: string, model: unknown) =>
     service.suggestNextPrompt(sessionId, typeof model === 'string' && model ? model : null)
   );
   ipcMain.handle(IPC_CHANNELS.chatGetRunSpend, (_event, rootSessionId: unknown) =>
     typeof rootSessionId === 'string' ? service.getRunSpend(rootSessionId) : { status: 'unattributed' }
   );
-  ipcMain.handle(IPC_CHANNELS.chatGetQueued, (_event, sessionId: string) => service.queuedMessages(sessionId));
-  ipcMain.handle(IPC_CHANNELS.chatCancelQueued, (_event, sessionId: string, queuedId: string) =>
-    service.cancelQueued(sessionId, queuedId)
-  );
   ipcMain.handle(IPC_CHANNELS.chatGetHeldRelays, (_event, sessionId: string) => service.heldRelaysFor(sessionId));
   ipcMain.handle(IPC_CHANNELS.chatResolveHeldRelay, (_event, sessionId: string, heldId: string, deliver: boolean) =>
     service.resolveHeldRelay(sessionId, heldId, deliver === true)
-  );
-  ipcMain.handle(IPC_CHANNELS.chatSendQueuedNow, (_event, sessionId: string, queuedId: string) =>
-    service.sendQueuedNow(sessionId, queuedId)
   );
   ipcMain.handle(IPC_CHANNELS.chatStartSpawnSuggestion, (_event, request: StartSpawnSuggestionRequest) =>
     service.startSpawnSuggestion(request)
@@ -1301,57 +1009,10 @@ export function registerChat(
   ipcMain.handle(IPC_CHANNELS.chatDismissSpawnSuggestion, (_event, sessionId: string, suggestionId: string) =>
     service.dismissSpawnSuggestion(sessionId, suggestionId)
   );
-  // The one way an approval is answered: the app's cards (this handler) and the menu-bar item and
-  // mini Tavern (main/watch, via the returned `respondToApproval`) both land here.
-  const respondToApproval = (approvalId: string, answer: ChatApprovalAnswer) => approvals.resolve(approvalId, answer);
-  ipcMain.handle(IPC_CHANNELS.chatRespondToApproval, (_event, approvalId: string, answer: ChatApprovalAnswer) =>
-    respondToApproval(approvalId, answer)
-  );
-
-  // The picker runs in main because that is where Electron's dialog lives, and it is the one
-  // entry path that can name a file the renderer never saw.
-  ipcMain.handle(IPC_CHANNELS.chatPickAttachments, async (event, sessionId: string) => {
-    const window = BrowserWindow.fromWebContents(event.sender);
-    const properties: ('openFile' | 'multiSelections')[] = ['openFile', 'multiSelections'];
-    const options = { properties, defaultPath: pickerStart() };
-    const picked = await (window ? dialog.showOpenDialog(window, options) : dialog.showOpenDialog(options));
-    if (picked.canceled || picked.filePaths.length === 0) return { attachments: [], rejected: [] };
-    return attachments.add(
-      sessionId,
-      picked.filePaths.map(path => ({ source: 'path' as const, path }))
-    );
-  });
-
-  ipcMain.handle(IPC_CHANNELS.chatAddAttachments, (_event, sessionId: string, inputs: ChatAttachmentInput[]) =>
-    attachments.add(sessionId, Array.isArray(inputs) ? inputs : [])
-  );
-
-  // One channel for both kinds, because the renderer wants one thing from each: something it
-  // can put in an <img src> or in a <pre>.
-  // `mediaType` comes from the descriptor the renderer already holds, and is validated against
-  // the image allowlist here rather than trusted: it ends up inside a `data:` URL, and the one
-  // thing that must not be reachable is an attacker-chosen scheme in an <img src>.
-  ipcMain.handle(
-    IPC_CHANNELS.chatReadAttachment,
-    async (_event, sessionId: string, attachmentId: string, mediaType: string) => {
-      const bytes = await attachments.read(sessionId, attachmentId);
-      if (!bytes) return null;
-      return isImageMediaType(mediaType)
-        ? `data:${mediaType};base64,${bytes.toString('base64')}`
-        : bytes.toString('utf8');
-    }
-  );
-
-  ipcMain.handle(IPC_CHANNELS.chatDiscardAttachment, (_event, sessionId: string, attachmentId: string) =>
-    attachments.discard(sessionId, attachmentId)
-  );
-  ipcMain.handle(IPC_CHANNELS.chatCopyDraftAttachments, (_event, draftId: string, sessionId: string, ids: string[]) =>
-    attachments.copyDraft(draftId, sessionId, ids)
-  );
-  ipcMain.handle(IPC_CHANNELS.chatDiscardDraftAttachments, (_event, draftId: string) => {
-    if (!draftId.startsWith('draft-')) throw new Error('Invalid draft id.');
-    return attachments.disposeDraft(draftId);
-  });
+  // The menu-bar item and mini Tavern (main/watch) answer approvals through the returned
+  // `respondToApproval`; the app's own cards go through the host server's request/respond.
+  const respondToApproval = (approvalId: string, answer: ChatApprovalAnswer) =>
+    runtime.respondToApproval(approvalId, answer);
 
   registerImageMenuIpc(ipcMain, {
     media,
@@ -1379,13 +1040,12 @@ export function registerChat(
 
   registerFilePathLinkIpc(ipcMain, {
     scopeFor: sessionId => service.fileLinkScope(sessionId),
-    protectedPaths: () => toolProtected.paths(),
+    protectedPaths: () => protection.tool.paths(),
     home,
     stat: path => stat(path),
     openPath: path => shell.openPath(path),
     reveal: path => shell.showItemInFolder(path),
     copyText: async text => clipboard.writeText(text),
-    attach: (sessionId, path) => attachments.add(sessionId, [{ source: 'path', path }]),
   });
 
   registerSessionExportIpc(ipcMain, {
@@ -1407,23 +1067,20 @@ export function registerChat(
     pickFolder: sender => pickDirectory(sender),
   });
 
-  ipcMain.handle(IPC_CHANNELS.chatListArtifacts, () => artifactLibrary.list());
+  ipcMain.handle(IPC_CHANNELS.chatListArtifacts, (_event, query: unknown) => artifactLibrary.list(query));
+  ipcMain.handle(IPC_CHANNELS.chatArtifactCounts, () => artifactLibrary.counts());
   ipcMain.handle(IPC_CHANNELS.chatReadArtifact, (_event, artifactId: string) => artifactLibrary.read(artifactId));
+  ipcMain.handle(IPC_CHANNELS.chatListArtifactVersions, (_event, artifactId: string) =>
+    artifactLibrary.listVersions(artifactId)
+  );
+  ipcMain.handle(IPC_CHANNELS.chatReadArtifactVersion, (_event, artifactId: string, version: number) =>
+    artifactLibrary.readVersion(artifactId, version)
+  );
   ipcMain.handle(IPC_CHANNELS.chatPublishArtifact, (_event, request: ChatArtifactPublishRequest) =>
     sharePublisher.publish(request)
   );
   ipcMain.handle(IPC_CHANNELS.chatReadArtifactPublishState, (_event, artifactId: string) =>
     sharePublisher.readState(artifactId)
-  );
-  ipcMain.handle(IPC_CHANNELS.chatListBackground, (_event, sessionId: string) => background.list(sessionId));
-  ipcMain.handle(IPC_CHANNELS.chatReadBackground, (_event, sessionId: string, processId: string) =>
-    background.tail(processId, sessionId, PANEL_TAIL_CHARS)
-  );
-  ipcMain.handle(IPC_CHANNELS.chatStopBackground, (_event, sessionId: string, processId: string) =>
-    background.kill(processId, sessionId).then(() => undefined)
-  );
-  ipcMain.handle(IPC_CHANNELS.chatMoveToBackground, (_event, sessionId: string, callId: string) =>
-    foreground.moveToBackground(sessionId, callId)
   );
 
   // Every mutation returns the whole state rather than the one row: a change to one server can
@@ -1644,6 +1301,11 @@ export function registerChat(
       return scope ? sessionScopeKey(scope) : null;
     },
     pickModel: () => service.modelForNewSession().catch(() => undefined),
+    webChatModels: async () => {
+      const catalog = await service.listWebChatModels().catch(() => null);
+      if (!catalog || catalog.error) return null;
+      return catalog.models.filter(model => !model.unavailable).map(model => model.id);
+    },
     listSessions: () => store.list(),
     deleteImported: async (sessionId, scopeKey) => {
       const outcome = await service.deleteImportedSession(sessionId, scopeKey);
@@ -1653,10 +1315,18 @@ export function registerChat(
     send,
     logger,
     webApi: () => auth.getApiClient(),
+    notebookApi: () => auth.getApiClient(),
+    isReplying: sessionId => service.isReplying(sessionId),
+    live: {
+      api: () => auth.getApiClient(),
+      createSocket: openRuntimeSocket,
+      authExpiresAt: () => auth.accessTokenExpiresAt(),
+    },
   });
 
   return {
     service,
+    host: { server: host.server, logger },
     background,
     mcp,
     browser,

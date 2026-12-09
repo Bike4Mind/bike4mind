@@ -172,6 +172,7 @@ public final class StudioCreateViewModel {
 
   /// The summary chip: the changed values, or nil when everything is the model default.
   public var paramsSummary: String? { params.summary(controls: controls) }
+  public var spokenParamsSummary: String? { params.summary(controls: controls, spoken: true) }
 
   /// Credits the selected settings should cost, when the model list prices them.
   public var estimatedCredits: Int? { CreditEstimate.credits(for: selectedModel?.capabilities, params: params) }
@@ -195,10 +196,10 @@ public final class StudioCreateViewModel {
   }
 
   /// What a generation was made with, for its tile: the changed values against its model's controls.
-  public func summary(of handle: GenerationHandle) -> String? {
+  public func summary(of handle: GenerationHandle, spoken: Bool = false) -> String? {
     guard let params = handle.params, !params.isEmpty else { return nil }
     let capabilities = models[handle.kind]?.first { $0.id == handle.modelID }?.capabilities
-    return params.summary(controls: ParamControls.controls(for: capabilities, params: params))
+    return params.summary(controls: ParamControls.controls(for: capabilities, params: params), spoken: spoken)
   }
 
   static func list(_ names: [String]) -> String {
@@ -246,11 +247,11 @@ public final class StudioCreateViewModel {
     error = nil
     defer { isSubmitting = false }
     do {
-      let handle = try await api.generate(
+      let handles = try await api.generate(
         GenerationRequest(
           kind: kind, prompt: trimmedPrompt, modelID: model.id, params: params,
           inputs: videoInputs.map { GenerationInput(role: $0.role.rawValue, fileID: $0.item.id) }))
-      tracker.track(handle)
+      handles.forEach(tracker.track)
       prompt = ""
       if kind == .video { inputs = [] }
       return true
@@ -272,17 +273,12 @@ public final class RegionEditViewModel {
   public private(set) var isSubmitting = false
   public var error: StudioSubmitError?
 
-  /// The notebook edits go to when the image names none.
-  static let fallbackSessionName = "Studio edits"
-
   @ObservationIgnored private let api: any StudioAPI
-  @ObservationIgnored private let media: any MediaAPI
   @ObservationIgnored private let tracker: GenerationTracker
 
-  public init(item: MediaItem, api: any StudioAPI, media: any MediaAPI, tracker: GenerationTracker) {
+  public init(item: MediaItem, api: any StudioAPI, tracker: GenerationTracker) {
     self.item = item
     self.api = api
-    self.media = media
     self.tracker = tracker
   }
 
@@ -313,8 +309,7 @@ public final class RegionEditViewModel {
     if selectedRegionID == id { selectedRegionID = regions.last?.id }
   }
 
-  /// Starts the edit. Re-signs the source URL first: the server reads it when the render runs, and a gallery URL
-  /// may be close to expiring.
+  /// Starts the edit of the image's Files entry.
   @discardableResult
   public func submit() async -> Bool {
     guard canSubmit else { return false }
@@ -322,16 +317,8 @@ public final class RegionEditViewModel {
     error = nil
     defer { isSubmitting = false }
     do {
-      let fresh = try await media.media(id: item.id)
-      guard let url = fresh.url else { throw APIError.notFound }
-      let sessionID: String
-      if let existing = fresh.sessionID ?? item.sessionID {
-        sessionID = existing
-      } else {
-        sessionID = try await api.createSession(name: Self.fallbackSessionName)
-      }
       let handle = try await api.editImage(
-        ImageEditRequest(imageURL: url, sessionID: sessionID, modelID: modelID, regions: regions))
+        ImageEditRequest(sourceFileID: item.id, modelID: modelID, regions: regions))
       tracker.track(handle)
       return true
     } catch {

@@ -1,17 +1,20 @@
-import { TooManyRequestsError } from '@bike4mind/utils';
 import { loadShadowTierSettings } from '@bike4mind/services/llm/shadowTier';
-import { adminSettingsRepository, cacheRepository } from '@bike4mind/database';
-import { RequestHandler } from 'express';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
+import { cacheRepository } from '@bike4mind/database/models/infra/ops/CacheModel';
+import type { Request, RequestHandler } from 'express';
 import {
   checkApiKeyRateLimit,
   rateLimitRefusalInfo,
   type RateLimitCounter,
 } from '@bike4mind/server-utils/utils/apiKeyRateLimitCheck';
 import { emitMetric } from '@bike4mind/server-utils/utils/cloudwatch';
-import { StandardUnit } from '@aws-sdk/client-cloudwatch';
-import { ApiKeyScope, API_KEY_RATE_LIMIT_HEADER_NAMES, isShadowTier } from '@bike4mind/common';
+import { ApiKeyScope, API_KEY_RATE_LIMIT_HEADER_NAMES, isShadowTier, TooManyRequestsError } from '@bike4mind/common';
 import { persistedIsAdmin } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
 import { resolveRouteTemplate } from '@bike4mind/server-utils/utils/resolveRouteTemplate';
+import { Logger } from '@bike4mind/observability';
+import { isInProcessDispatch } from '@server/mcp/hosted/dispatchMarker';
+
+const logger = new Logger({ metadata: { service: 'apiKeyRateLimit' } });
 
 export interface ApiKeyRateLimitOptions {
   /**
@@ -29,6 +32,8 @@ export interface ApiKeyRateLimitOptions {
    * routes that must stay reachable with an exhausted key.
    */
   counter?: RateLimitCounter;
+  /** Requests it returns true for are not charged to the key's counters. The key is still authenticated and scoped. */
+  skip?: (req: Request) => boolean;
 }
 
 /** RFC 7231 safe methods: no state change, so cheap to serve and safe to exempt. */
@@ -54,8 +59,9 @@ const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 export const apiKeyRateLimit =
   (options: ApiKeyRateLimitOptions = {}): RequestHandler =>
   async (req, res, next) => {
-    // Only apply to API key authenticated requests
-    if (!req.apiKeyInfo) {
+    // Only apply to API key authenticated requests. A route the hosted MCP endpoint dispatches in-process was
+    // charged once as the outer tools/call, so it is not charged again here.
+    if (!req.apiKeyInfo || options.skip?.(req) || isInProcessDispatch(req)) {
       return next();
     }
 
@@ -96,7 +102,7 @@ export const apiKeyRateLimit =
             'RateLimitHit',
             1,
             { productId: req.apiKeyInfo.productId },
-            StandardUnit.Count
+            'Count'
           );
         }
         throw new TooManyRequestsError(result.error || 'Rate limit exceeded', rateLimitRefusalInfo(result));
@@ -129,7 +135,7 @@ export const apiKeyRateLimit =
       }
 
       // For other errors (e.g., database connection issues), log and pass through
-      console.error('[API_KEY_RATE_LIMIT] Error checking rate limit:', error);
+      logger.error('Error checking rate limit', { error });
       return next(error);
     }
   };

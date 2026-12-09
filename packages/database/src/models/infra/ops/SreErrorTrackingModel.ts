@@ -8,6 +8,7 @@
  * Source-agnostic: handles both CloudWatch and GitHub issue origins.
  */
 
+import '../../../registerMongoosePlugins';
 import mongoose from 'mongoose';
 import BaseRepository from '@bike4mind/db-core';
 import type { SreMetrics } from '@bike4mind/common';
@@ -26,6 +27,8 @@ export interface ISreErrorTracking {
   id: string;
   /** Source-agnostic normalized hash */
   errorFingerprint: string;
+  accountingExecutionId?: string;
+  completedRevisionAccountingExecutionIds?: string[];
   /** Repository slug (owner/repo) - identifies which repo this error belongs to */
   repoSlug: string;
   /** Origin: CLOUDWATCH or GITHUB_ISSUE */
@@ -155,6 +158,8 @@ export interface ISreErrorTracking {
 const SreErrorTrackingSchema = new mongoose.Schema(
   {
     errorFingerprint: { type: String, required: true },
+    accountingExecutionId: { type: String },
+    completedRevisionAccountingExecutionIds: { type: [String], default: [] },
     repoSlug: { type: String, required: true, default: 'MillionOnMars/lumina5' },
     source: { type: String, required: true, enum: ['CLOUDWATCH', 'GITHUB_ISSUE'] },
     sourceRef: { type: String, required: true },
@@ -459,12 +464,50 @@ class SreErrorTrackingRepository extends BaseRepository<ISreErrorTracking> {
     }
   }
 
+  async hasCompletedRevisionAccounting(id: string, repoSlug: string, executionId: string): Promise<boolean> {
+    return Boolean(
+      await this.model.exists({
+        _id: id,
+        ...repoSlugFilter(repoSlug),
+        completedRevisionAccountingExecutionIds: executionId,
+      })
+    );
+  }
+
+  async completeRevisionAccounting(id: string, repoSlug: string, executionId: string): Promise<void> {
+    const result = await this.model.updateOne(
+      {
+        _id: id,
+        ...repoSlugFilter(repoSlug),
+        $or: [
+          { completedRevisionAccountingExecutionIds: executionId },
+          { $expr: { $lt: [{ $size: { $ifNull: ['$completedRevisionAccountingExecutionIds', []] } }, 16] } },
+        ],
+      },
+      { $addToSet: { completedRevisionAccountingExecutionIds: executionId } },
+      { runValidators: true }
+    );
+    if (result.matchedCount !== 1) throw new Error('SRE revision accounting tracking missing');
+  }
+
   async updateStatus(
     id: string,
     status: ISreErrorTracking['status'],
     updates?: Partial<ISreErrorTracking>
   ): Promise<void> {
     await this.model.updateOne({ _id: id }, { $set: { status, ...updates } });
+  }
+
+  /**
+   * Store an issue number parsed from sourceRef on a doc that has none. Sets only that field, and only
+   * while it is still unset, so a status or number written after the caller's read is never reverted.
+   */
+  async backfillGithubIssueNumber(id: string, issueNumber: number): Promise<void> {
+    await this.model.updateOne(
+      { _id: id, githubIssueNumber: null },
+      { $set: { githubIssueNumber: issueNumber } },
+      { runValidators: true }
+    );
   }
 
   /**

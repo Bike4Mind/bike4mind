@@ -7,6 +7,7 @@ import { AuthStrategy, toSuspensionReasonCategory } from '@bike4mind/common';
 import { authFailLogRepository } from '@bike4mind/database';
 import type { OAuthUser } from '@server/utils/auth/verifyCallback';
 import { issueBrowserSession } from '@server/auth/issueSession';
+import { consumeFirstLandingPath } from '@server/auth/firstLandingPath';
 import { blockedSignInErrorCode } from '@server/auth/blockedSignIn';
 import { verifyStateToken, BaseStatePayload } from '@bike4mind/server-utils/auth/jwtStateStore';
 import { authSuccessRedirectQuery, mfaHandoffFragment } from '@server/auth/authSuccessRedirect';
@@ -18,7 +19,7 @@ import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
 import { BadRequestError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { isPassportStrategyRegistered } from '@server/auth/passportStrategyRegistry';
 import { Request } from 'express';
-import passport from 'passport';
+import passport from '@server/auth/passportProviders';
 import { z } from 'zod';
 import { logEvent } from '@bike4mind/server-utils/utils/analyticsLog';
 import { logAuthAudit } from '@server/utils/authAudit';
@@ -124,7 +125,7 @@ const handler = baseApi({ auth: false })
     // start a new authorization flow from this callback URL instead of completing one.
     const { code, error: providerError } = req.query as { code?: unknown; error?: unknown };
     if (!code && !providerError) {
-      console.warn('OAuth callback without code or error', { strategy });
+      req.logger.warn('OAuth callback without code or error', { strategy });
       return res.redirect('/login?error=missing_code');
     }
 
@@ -149,8 +150,7 @@ const handler = baseApi({ auth: false })
         const email = (info as any)?.email || undefined;
 
         if (err) {
-          const logError = isExpectedOAuthError(err) ? console.warn : console.error;
-          logError('Passport Authenticate Error:', info, err);
+          req.logger[isExpectedOAuthError(err) ? 'warn' : 'error']('Passport authenticate error', { info, error: err });
           try {
             await authFailLogRepository.create({
               strategy,
@@ -162,7 +162,7 @@ const handler = baseApi({ auth: false })
               meta: { path: req.url, status: 500 },
             });
           } catch (logErr) {
-            console.error('Failed to write AuthFailLog (oauth err):', logErr);
+            req.logger.error('Failed to write AuthFailLog (oauth err)', { error: logErr });
           }
           const errorMessage = typeof err === 'string' ? err : 'Authentication failed';
           return res.redirect(`/login?error=${encodeURIComponent(errorMessage)}`);
@@ -178,8 +178,7 @@ const handler = baseApi({ auth: false })
             (req.query as { error?: unknown }).error === 'access_denied'
               ? 'access_denied'
               : resolveOAuthFailureReason((info as { code?: unknown } | undefined)?.code);
-          const logFailure = reason === 'internal' ? console.error : console.warn;
-          logFailure('Passport Authenticate User Not Found Info:', info);
+          req.logger[reason === 'internal' ? 'error' : 'warn']('Passport authenticate user not found', { info });
           // Counted by the OAuthSignupsRefused metric filter in infra/authAbuseAlarms.ts; keep the
           // message in sync with its pattern. Only registration_closed is logged on purpose: the alarm
           // tracks closed-registration waves, while the auto-block runner also counts the other reasons.
@@ -195,7 +194,7 @@ const handler = baseApi({ auth: false })
               meta: { path: req.url, status: 500 },
             });
           } catch (logErr) {
-            console.error('Failed to write AuthFailLog (oauth no user):', logErr);
+            req.logger.error('Failed to write AuthFailLog (oauth no user)', { error: logErr });
           }
           return res.redirect(`/login?error=${oauthFailureLoginErrorCode(reason)}`);
         }
@@ -216,7 +215,7 @@ const handler = baseApi({ auth: false })
               meta: { path: req.url, status: 403 },
             });
           } catch (logErr) {
-            console.error('Failed to write AuthFailLog (oauth banned):', logErr);
+            req.logger.error('Failed to write AuthFailLog (oauth banned)', { error: logErr });
           }
           // The category, never the detection signal, so the login page can name the rule.
           const reason = toSuspensionReasonCategory(user.suspensionReasonCategory);
@@ -259,10 +258,10 @@ const handler = baseApi({ auth: false })
               metadata: { strategy },
             });
           } catch (logError) {
-            console.error('Failed to log OAuth registration:', logError);
+            req.logger.error('Failed to log OAuth registration', { error: logError });
           }
           await stampOAuthSourceTag(user.id, stateResult?.valid ? stateResult.payload.clientId : undefined);
-          await recordSignupNetwork({ req, userId: user.id, method: strategy });
+          await recordSignupNetwork({ req, userId: user.id, method: strategy, clientId: user.signupClientId });
           await recordSignupLanding({ userId: user.id, redirectTo }, req.logger);
           // After recordSignupNetwork so the datacenter signal sees the stored signup network.
           await refreshSignupRiskScore(user.id, req.logger);
@@ -319,7 +318,9 @@ const handler = baseApi({ auth: false })
           }
         }
 
-        const successQuery = authSuccessRedirectQuery(redirectTo);
+        // Built per branch below: an MFA handoff keeps the one-time landing for the client to take
+        // when the second factor completes, so only the session branch consumes it.
+        const handoffQuery = authSuccessRedirectQuery(redirectTo);
 
         // isNewUser/signupMethod ride the redirect fragment: /auth/success reads and
         // clears it exactly once, firing the signup ad conversion for new accounts.
@@ -343,7 +344,7 @@ const handler = baseApi({ auth: false })
             mode: secondFactor.kind === 'challenge' ? 'verify' : 'setup',
             passkeyAvailable: secondFactor.kind === 'challenge' && secondFactor.passkeyAvailable,
           });
-          return res.redirect(`/auth/success${successQuery}${handoff}${signupFragment}`);
+          return res.redirect(`/auth/success${handoffQuery}${handoff}${signupFragment}`);
         }
 
         const { accessToken } = await issueBrowserSession(req, res, user.id, {
@@ -351,6 +352,9 @@ const handler = baseApi({ auth: false })
           tokenVersion: user.tokenVersion ?? 0,
         });
         const tokens = { accessToken };
+        // The landing is spent whether or not an explicit redirectTo wins.
+        const landingPath = await consumeFirstLandingPath(user.id);
+        const successQuery = authSuccessRedirectQuery(redirectTo || landingPath);
 
         try {
           await logEvent({
@@ -359,7 +363,7 @@ const handler = baseApi({ auth: false })
             metadata: { strategy, ip, userAgent },
           });
         } catch (logError) {
-          console.error('Failed to log OAuth login:', logError);
+          req.logger.error('Failed to log OAuth login', { error: logError });
         }
 
         await logSignInSuccess(req, { userId: user.id, strategy, trustedDevice: secondFactor.trustedDevice });
@@ -371,7 +375,7 @@ const handler = baseApi({ auth: false })
         return res.redirect(redirectUrl);
       } catch (callbackError) {
         // Catch any unhandled errors in the callback to prevent unhandled promise rejections
-        console.error('Unhandled error in passport authenticate callback:', callbackError);
+        req.logger.error('Unhandled error in passport authenticate callback', { error: callbackError });
         return res.redirect(`/login?error=${oauthFailureLoginErrorCode('internal')}`);
       }
     })(req, res, next);

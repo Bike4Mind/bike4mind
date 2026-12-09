@@ -12,6 +12,7 @@ import {
   BFLBackend,
   DEPRECATED_MODEL_MAP,
   DeepSeekBackend,
+  REDIRECT_NOT_BEFORE,
   GeminiBackend,
   KimiBackend,
   OpenAIBackend,
@@ -82,7 +83,8 @@ describe('MODEL_ALIASES invariants', () => {
     const drift = Object.entries(SUNSETTING_MODEL_ALIASES)
       .filter(([, { model, retiresOn }]) => {
         const info = byId.get(model);
-        return !info || info.disabled || info.deprecationDate !== retiresOn || model in DEPRECATED_MODEL_MAP;
+        const redirectedEarly = model in DEPRECATED_MODEL_MAP && REDIRECT_NOT_BEFORE[model] !== retiresOn;
+        return !info || info.disabled || info.deprecationDate !== retiresOn || redirectedEarly;
       })
       .map(([alias, { model, retiresOn }]) => `${alias} -> ${model} (retiresOn ${retiresOn})`);
     expect(drift, `sunsetting aliases out of sync with the catalog: ${drift.join(', ')}`).toEqual([]);
@@ -119,7 +121,7 @@ describe('retiring and retired aliases', () => {
     expect(result.model).toBe(DEFAULT_AGENT_MODEL);
     expect(result.warning).toContain('"o4-mini"');
     expect(result.warning).toContain('is retired');
-    expect(result.warning).toContain('model: gpt-5-mini');
+    expect(result.warning).toContain('model: gpt-6-luna');
     expect(getAvailableModelAliases(onDate)).not.toContain('o4-mini');
   });
 
@@ -152,7 +154,7 @@ describe('retiring and retired aliases', () => {
     expect(result.resolved).toBe(false);
     expect(result.model).toBe(DEFAULT_AGENT_MODEL);
     expect(result.warning).toContain('is retired');
-    expect(result.warning).toContain('model: gpt-5-mini');
+    expect(result.warning).toContain('model: gpt-6-luna');
   });
 
   it('a retired alias names its replacement instead of pinning a dead id', () => {
@@ -194,7 +196,7 @@ describe('MODEL_ALIASES', () => {
     });
 
     it('should map version-specific Claude aliases', () => {
-      expect(MODEL_ALIASES['claude-4.5-opus']).toBe('claude-opus-4-5-20251101');
+      expect(MODEL_ALIASES['claude-4.5-opus']).toBe('claude-opus-4-8');
       expect(MODEL_ALIASES['claude-3.5-sonnet']).toBe('claude-sonnet-5-5');
       expect(MODEL_ALIASES['claude-4.8-opus']).toBe('claude-opus-4-8');
       expect(MODEL_ALIASES['claude-3-opus']).toBe('claude-opus-4-8');
@@ -203,20 +205,23 @@ describe('MODEL_ALIASES', () => {
 
   describe('OpenAI aliases', () => {
     it('should map GPT-4 family aliases', () => {
-      expect(MODEL_ALIASES['gpt-4o']).toBe('gpt-4o');
-      expect(MODEL_ALIASES['gpt-4o-mini']).toBe('gpt-4o-mini');
+      expect(MODEL_ALIASES['gpt-4.1']).toBe('gpt-4.1-2025-04-14');
+      expect(SUNSETTING_MODEL_ALIASES['gpt-4o'].model).toBe('gpt-4o');
+      expect(SUNSETTING_MODEL_ALIASES['gpt-4o-mini'].model).toBe('gpt-4o-mini');
     });
 
-    it('should map GPT-5 family aliases', () => {
-      expect(MODEL_ALIASES['gpt-5']).toBe('gpt-5');
-      expect(MODEL_ALIASES['gpt-5-mini']).toBe('gpt-5-mini');
+    it('should map GPT-5 and GPT-6 family aliases', () => {
+      expect(SUNSETTING_MODEL_ALIASES['gpt-5'].model).toBe('gpt-5');
+      expect(SUNSETTING_MODEL_ALIASES['gpt-5-mini'].model).toBe('gpt-5-mini');
+      expect(MODEL_ALIASES['gpt-5.5']).toBe('gpt-5.5');
+      expect(MODEL_ALIASES['gpt-6.2-sol']).toBe('gpt-6.2-sol');
     });
 
     it('keeps o-series aliases out of the live table', () => {
       expect(MODEL_ALIASES['o1']).toBeUndefined();
       expect(MODEL_ALIASES['o3']).toBeUndefined();
       expect(SUNSETTING_MODEL_ALIASES['o3'].model).toBe('o3-2025-04-16');
-      expect(RETIRED_MODEL_ALIASES['o3-mini']).toBe('gpt-5-mini');
+      expect(RETIRED_MODEL_ALIASES['o3-mini']).toBe('gpt-6-luna');
     });
   });
 
@@ -284,7 +289,7 @@ describe('resolveModelAlias', () => {
     });
 
     it('should resolve OpenAI aliases', () => {
-      expect(resolveModelAlias('gpt-4o', testAgent, testPath).model).toBe('gpt-4o');
+      expect(resolveModelAlias('gpt-5.5', testAgent, testPath).model).toBe('gpt-5.5');
       expect(resolveModelAlias('gpt-4.1', testAgent, testPath).model).toBe('gpt-4.1-2025-04-14');
     });
 
@@ -376,7 +381,7 @@ describe('getAvailableModelAliases', () => {
     expect(aliases).toContain('opus');
     expect(aliases).toContain('sonnet');
     expect(aliases).toContain('haiku');
-    expect(aliases).toContain('gpt-4o');
+    expect(aliases).toContain('gpt-5.5');
     expect(aliases).toContain('gemini');
 
     // Verify sorted

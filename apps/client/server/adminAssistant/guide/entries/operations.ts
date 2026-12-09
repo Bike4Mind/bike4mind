@@ -63,30 +63,6 @@ export const OPERATIONS_GUIDE: readonly AdminGuideEntry[] = [
     keywords: ['environment variables', 'env vars', 'secret override', 'gui override', 'sst secret', 'api keys config'],
   },
   {
-    id: 'liveops-triage',
-    title: 'LiveOps Triage',
-    summary:
-      'Manages triage configurations that read error alerts from a Slack channel, use an AI model to prioritize them and file GitHub or Jira issues. Each configuration can be dry-run, run on demand and reviewed in run history.',
-    views: ['admin.liveops_triage'],
-    settings: [],
-    howTo: [
-      'Open LiveOps Triage. The left list shows each configuration with its tracker, interval and an On or Off chip. Click Add for a new one, or select one to edit it.',
-      'Fill in the name, issue tracker Type (GitHub or Jira), Slack workspace, source and output channel, run interval, model and Max Errors Per Run, then click Create or Save.',
-      'Click Dry Run to see what would be filed without creating issues. Click Run Now to create real issues (the tooltip warns it is not a test). Both open the Lookback Period modal, where you pick the period.',
-      'Use the Active Runs section to follow current and recent runs. The System Health card in a configuration shows whether its dependencies are ready.',
-    ],
-    keywords: [
-      'error alerts',
-      'incident triage',
-      'create github issues',
-      'jira issues',
-      'dry run',
-      'run now',
-      'run history',
-      'prompt template',
-    ],
-  },
-  {
     id: 'sre-agent',
     title: 'SRE agent',
     summary:
@@ -123,6 +99,36 @@ export const OPERATIONS_GUIDE: readonly AdminGuideEntry[] = [
       'Click Export CSV to download the history.',
     ],
     keywords: ['uptime', 'outage', 'third-party status', 'circuit breaker', 'probes', 'latency', 'integration down'],
+  },
+  {
+    id: 'status-page',
+    title: 'Status page',
+    summary:
+      'Runs the public status page: draft, publish, update and resolve incidents, add internal notes, and pin or suppress the state a component shows. Open to admins with status:manage; support readers see it read-only.',
+    views: ['admin.status_page'],
+    settings: [],
+    howTo: [
+      'Click New incident to save a draft with a title, the first public update, an impact and the affected components. Nothing is public until you publish it.',
+      'Open an incident row, or its "..." menu, to Publish, Post update, Resolve, Reopen or Add internal note. Public writes ask you to verify your identity once an hour.',
+      'The update text is the public record of why an incident changed; there is no separate reason field for incident updates.',
+      'In Components, Pin state holds a component at a chosen state for up to 7 days; Suppress automatic state stops probe failures changing it for up to 24 hours; Clear override ends either.',
+      'Retracting an incident removes it from every public file and is for full admins only. Publish now republishes the page without probing.',
+      'Open the Ecosystem segment and click Onboard product to add a product. It starts Pending and shows on no public page until you choose Publish product from its row menu.',
+      'A product whose monitoring calls it needs egress first. Only full admins can choose Set egress; Retire product asks you to type the product key.',
+    ],
+    keywords: [
+      'status page',
+      'incident',
+      'outage',
+      'maintenance',
+      'public status',
+      'pin component',
+      'post update',
+      'ecosystem',
+      'product',
+      'onboard product',
+      'egress',
+    ],
   },
   {
     id: 'dead-letters',
@@ -255,7 +261,7 @@ export const OPERATIONS_GUIDE: readonly AdminGuideEntry[] = [
     views: ['admin.slack_metrics'],
     settings: [],
     howTo: [
-      'Open Slack Metrics to see the Slack Event Activity, Agent Usage, Intent Breakdown, Export Formats and Export Success Rate charts.',
+      'Open Slack Metrics to see the Slack event activity, agent usage, intent breakdown, export formats and export success rate charts.',
       'If a filter leaves nothing to show, clear it. A No Slack events yet message means the integration has not recorded any activity.',
     ],
     keywords: ['slack usage', 'message analytics', 'slack stats', 'slack activity', 'agent usage'],
@@ -278,12 +284,12 @@ export const OPERATIONS_GUIDE: readonly AdminGuideEntry[] = [
     id: 'team-directory',
     title: 'Team',
     summary:
-      'An internal contact directory of team members with phone, email, role and department, shown as cards sorted by name.',
+      'An internal contact directory of team members with phone, email, role and department, shown as a table sorted by name.',
     views: ['admin.team'],
     settings: [],
     howTo: [
       'Open Team. Click Create team member and enter Name and Phone (required), plus optional Email, Role and Department.',
-      'Use the Edit member icon on a card to change details, or Remove member to delete the entry.',
+      'Click a row, or choose Edit from its ... menu, to change details. Choose Remove from the menu and confirm to delete the entry.',
     ],
     keywords: ['staff', 'contacts', 'directory', 'phone numbers', 'team members'],
   },

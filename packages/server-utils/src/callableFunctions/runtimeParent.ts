@@ -1,19 +1,39 @@
 import { execFile, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { realpathSync } from 'node:fs';
+import path from 'node:path';
 import { promisify } from 'node:util';
 import {
+  CALLABLE_FUNCTION_CALL_OUTCOMES,
   FUNCTION_CONTRACT_LIMITS,
+  FUNCTION_MCP_LIMITS,
   FUNCTION_RESULT_TOO_LARGE_PREFIX,
+  FUNCTION_TOOL_CALL_OUTSIDE_RUN_MESSAGE,
   PYODIDE_VERSION,
-  canonicalApprovalJson,
+  canonicalJson,
   functionCallGluePy,
   functionJsonBytes,
   parseFunctionContract,
   validateFunctionValue,
+  type CallableFunctionCallOutcome,
   type FunctionContract,
   type FunctionContractProblem,
 } from '@bike4mind/common';
+import {
+  CALLABLE_FUNCTION_DEFAULT_TIMEOUT_MS,
+  CALLABLE_FUNCTION_LIMITS,
+  CALLABLE_FUNCTION_START_BUDGET_MS,
+  runTimeoutAfterDownload,
+  type CallableFunctionLimits,
+} from './runtimeLimits';
+import {
+  CALLABLE_FUNCTION_DATA_DOWNLOAD_BUDGET_MS,
+  prepareRunData,
+  validRunData,
+  type CallableFunctionRunData,
+  type DataFetch,
+} from './runtimeData';
 
 /**
  * The parent half of the server runtime for Python functions: one fresh child process per run,
@@ -21,48 +41,12 @@ import {
  * `apps/workers/src/callableFunctions/child.ts`; the Lambda entry is `handler.ts` beside it.
  */
 
-export interface CallableFunctionLimits {
-  /** The guest's own run (the contract read and `run`), timed from the child's run-start line. */
-  timeoutMs: number;
-  inputBytes: number;
-  outputBytes: number;
-  /** Resident memory of the child, in MB. */
-  memoryMb: number;
-  sourceBytes: number;
-  printedChars: number;
-}
+/** Path of `child.ts` (or its build). */
+export const CALLABLE_FUNCTION_CHILD_PATH_ENV = 'CALLABLE_FUNCTION_CHILD_PATH';
+/** Directory holding pyodide.mjs, the rest of the Pyodide core, pyodide-lock.json and the package wheels. */
+export const CALLABLE_FUNCTION_PYODIDE_DIR_ENV = 'CALLABLE_FUNCTION_PYODIDE_DIR';
 
-const MIB = 1024 * 1024;
-
-/**
- * The runtime's ceilings. A call may ask for a lower `timeoutMs`, `inputBytes`, or `outputBytes` in its
- * `limits`, never a higher one; each surface's default (chat's 256 KB output, for one) is the dispatcher's.
- */
-export const CALLABLE_FUNCTION_LIMITS: CallableFunctionLimits = {
-  timeoutMs: 825_000,
-  inputBytes: 5 * MIB,
-  outputBytes: 5 * MIB,
-  memoryMb: 1536,
-  sourceBytes: 512 * 1024,
-  printedChars: 100_000,
-};
-
-/** A call's time limit when it names none. */
-export const CALLABLE_FUNCTION_DEFAULT_TIMEOUT_MS = 30_000;
-
-/**
- * Spawn to run start: Pyodide's load and the package wheels, outside the call's time limit. Loading all five
- * baked packages took up to 26 s on a heavily loaded host; this is a little over twice that.
- */
-export const CALLABLE_FUNCTION_START_BUDGET_MS = 60_000;
-
-/** The parent's own time around a run: the input checks and the wait for the killed child's reap. */
-export const CALLABLE_FUNCTION_PARENT_MARGIN_MS = 15_000;
-
-/** The runtime Lambda's configured timeout, in seconds; Lambda allows at most 900. */
-export const CALLABLE_FUNCTION_LAMBDA_TIMEOUT_SECONDS = Math.ceil(
-  (CALLABLE_FUNCTION_LIMITS.timeoutMs + CALLABLE_FUNCTION_START_BUDGET_MS + CALLABLE_FUNCTION_PARENT_MARGIN_MS) / 1000
-);
+export * from './runtimeLimits';
 
 const CALL_LIMIT_KEYS = ['timeoutMs', 'inputBytes', 'outputBytes'] as const;
 type CallLimitKey = (typeof CALL_LIMIT_KEYS)[number];
@@ -70,17 +54,8 @@ type CallLimitKey = (typeof CALL_LIMIT_KEYS)[number];
 /** Limits one call asks for; each must be a positive whole number no higher than the runtime's ceiling. */
 export type CallableFunctionCallLimits = Partial<Pick<CallableFunctionLimits, CallLimitKey>>;
 
-export const CALLABLE_FUNCTION_OUTCOMES = [
-  'ok',
-  'input_invalid',
-  'output_invalid',
-  'error',
-  'timeout',
-  'memory',
-  'output_too_large',
-  'refused',
-] as const;
-export type CallableFunctionOutcome = (typeof CALLABLE_FUNCTION_OUTCOMES)[number];
+export const CALLABLE_FUNCTION_OUTCOMES = CALLABLE_FUNCTION_CALL_OUTCOMES;
+export type CallableFunctionOutcome = CallableFunctionCallOutcome;
 
 /** Fixed codes only: nothing the guest prints or raises is returned as text, except `printed`. */
 export const CALLABLE_FUNCTION_REASONS = [
@@ -103,8 +78,35 @@ export const CALLABLE_FUNCTION_REASONS = [
   'result_too_large',
   'limit_above_ceiling',
   'start_timeout',
+  'data_unavailable',
+  'data_hash_mismatch',
+  'tool_call_pending',
+  'tool_call_outside_run',
 ] as const;
 export type CallableFunctionReason = (typeof CALLABLE_FUNCTION_REASONS)[number];
+
+/**
+ * One answered tool request: the request's JSON text as the glue wrote it, and the answer `call_tool` returns, as
+ * JSON.
+ */
+export interface CallableFunctionToolJournalEntry {
+  request: string;
+  answer: string;
+}
+
+/** A call's tool budget and the answers so far, in call order. Tool answers only: never a header or a key. */
+export interface CallableFunctionToolRun {
+  limit: number;
+  journal: CallableFunctionToolJournalEntry[];
+}
+
+/** The request a run stopped on, as the glue wrote it and as parsed here. */
+export interface CallableFunctionToolRequest {
+  request: string;
+  server: string;
+  tool: string;
+  arguments: Record<string, unknown>;
+}
 
 export type CallableFunctionRunPayload =
   | { op: 'read_contract'; code: string; limits?: CallableFunctionCallLimits }
@@ -114,6 +116,10 @@ export type CallableFunctionRunPayload =
       contract: FunctionContract;
       params: Record<string, unknown>;
       limits?: CallableFunctionCallLimits;
+      /** Links signed for this call, never the bytes. */
+      data?: CallableFunctionRunData[];
+      /** Present only when the contract declares MCP tools. */
+      tools?: CallableFunctionToolRun;
     };
 
 export interface CallableFunctionRunResult {
@@ -132,6 +138,17 @@ export interface CallableFunctionRunResult {
   initMs?: number;
   /** Spawn to run start, outside the time limit. */
   startMs?: number;
+  /** What the run loaded, for the stamp; set once the child replied. */
+  runtime?: CallableFunctionRuntimeReport;
+  /** With reason `tool_call_pending`: the tool request the run stopped on. */
+  toolCall?: CallableFunctionToolRequest;
+}
+
+export interface CallableFunctionRuntimeReport {
+  /** sha256 of the runtime's `pyodide-lock.json`. */
+  lockHash: string;
+  /** Sorted by name; versions from the lock file. */
+  packages: { name: string; version: string }[];
 }
 
 /** One request line on the child's stdin. */
@@ -141,6 +158,10 @@ export interface CallableFunctionChildRequest {
   code: string;
   paramsJson: string | null;
   pyodideVersion: string;
+  /** The call's read-only data directory, mounted at `/data`; null when it has no data files. */
+  dataDir: string | null;
+  /** The tool journal as JSON, read by the glue as `_fn_tool_journal_json`; null when there is none. */
+  toolJournalJson: string | null;
 }
 
 /** One reply line on the child's stdout. Its strings come from guest code and are checked here. */
@@ -155,6 +176,10 @@ export type CallableFunctionChildReply =
       error?: string;
       /** The exception's class name from its type, not parsed out of the traceback text. */
       errorClass?: string;
+      /** Pyodide's loaded package names, read before guest code ran. */
+      packages?: string[];
+      /** The tool request the run stopped on, as the glue wrote it. */
+      toolCallJson?: string;
     }
   | { ok: false; failure: 'request' | 'load' | 'version' };
 
@@ -173,6 +198,9 @@ export interface CallableFunctionChildOptions {
   limits?: Partial<CallableFunctionLimits>;
   startBudgetMs?: number;
   nodePath?: string;
+  /** Where data files are cached between calls; a directory under the OS temp directory by default. */
+  dataCacheDir?: string;
+  fetchData?: DataFetch;
 }
 
 // The outputs and the contract travel as JSON strings inside the reply, so escaping can double them; a
@@ -186,11 +214,18 @@ export const CALLABLE_FUNCTION_MAX_REPLY_BYTES =
 const MEMORY_POLL_MS = 100;
 
 /** The node flags every child runs under; the test-only child switches are never among them. */
-export function callableFunctionChildArgs(childPath: string, pyodideDir: string, memoryMb: number): string[] {
+export function callableFunctionChildArgs(
+  childPath: string,
+  pyodideDir: string,
+  memoryMb: number,
+  dataDir: string | null = null
+): string[] {
   return [
     '--permission',
     `--allow-fs-read=${childPath}`,
     `--allow-fs-read=${pyodideDir}`,
+    // Read only: no --allow-fs-write, so the guest cannot change or add a file under /data.
+    ...(dataDir ? [`--allow-fs-read=${dataDir}`] : []),
     '--disallow-code-generation-from-strings',
     `--max-old-space-size=${memoryMb}`,
     childPath,
@@ -277,7 +312,7 @@ async function runChild(
   }
   const child = spawn(
     options.nodePath ?? process.execPath,
-    callableFunctionChildArgs(childPath, pyodideDir, limits.memoryMb),
+    callableFunctionChildArgs(childPath, pyodideDir, limits.memoryMb, request.dataDir),
     {
       // Empty on purpose; the assertion only satisfies Next's ProcessEnv, which makes NODE_ENV required.
       env: {} as NodeJS.ProcessEnv,
@@ -398,7 +433,89 @@ function parseReply(raw: unknown): CallableFunctionChildReply | null {
     printed: raw.printed,
     error: optionalString(raw.error),
     errorClass: optionalString(raw.errorClass),
+    packages: Array.isArray(raw.packages)
+      ? raw.packages
+          .filter((name): name is string => typeof name === 'string' && PACKAGE_NAME.test(name))
+          .slice(0, MAX_PACKAGES)
+      : [],
+    toolCallJson: optionalString(raw.toolCallJson),
   };
+}
+
+const TOOL_REQUEST_KEYS = ['arguments', 'server', 'tool'];
+
+/** A tool request from guest code (or a remote runtime's reply): exactly server, tool and arguments, within the cap. */
+export function parseToolRequest(request: unknown): CallableFunctionToolRequest | null {
+  if (typeof request !== 'string' || functionJsonBytes(request) > FUNCTION_MCP_LIMITS.argumentsBytes) return null;
+  let raw: unknown;
+  try {
+    raw = JSON.parse(request);
+  } catch {
+    return null;
+  }
+  if (!isObject(raw) || Object.keys(raw).sort().join() !== TOOL_REQUEST_KEYS.join()) return null;
+  if (typeof raw.server !== 'string' || typeof raw.tool !== 'string' || !isObject(raw.arguments)) return null;
+  return { request, server: raw.server, tool: raw.tool, arguments: raw.arguments };
+}
+
+/** The journal's bound: one entry per call made, each within the request and answer caps. */
+function validToolRun(tools: unknown): tools is CallableFunctionToolRun {
+  if (!isObject(tools) || !Number.isSafeInteger(tools.limit) || !Array.isArray(tools.journal)) return false;
+  const limit = tools.limit as number;
+  if (limit < 0 || limit > FUNCTION_MCP_LIMITS.callsPerCall || tools.journal.length > limit) return false;
+  return tools.journal.every(
+    entry =>
+      isObject(entry) &&
+      Object.keys(entry).length === 2 &&
+      typeof entry.request === 'string' &&
+      typeof entry.answer === 'string' &&
+      functionJsonBytes(entry.request) <= FUNCTION_MCP_LIMITS.argumentsBytes &&
+      functionJsonBytes(entry.answer) <= FUNCTION_MCP_LIMITS.answerBytes
+  );
+}
+
+const PACKAGE_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;
+const MAX_PACKAGES = 200;
+
+interface PyodideLock {
+  lockHash: string;
+  versions: Map<string, string>;
+}
+
+const locks = new Map<string, Promise<PyodideLock | null>>();
+
+async function readPyodideLock(pyodideDir: string): Promise<PyodideLock | null> {
+  try {
+    const bytes = await readFile(path.join(pyodideDir, 'pyodide-lock.json'));
+    const parsed: unknown = JSON.parse(bytes.toString('utf8'));
+    const packages = isObject(parsed) && isObject(parsed.packages) ? parsed.packages : {};
+    const versions = new Map<string, string>();
+    for (const [name, entry] of Object.entries(packages)) {
+      if (isObject(entry) && typeof entry.version === 'string') versions.set(name, entry.version);
+    }
+    return { lockHash: createHash('sha256').update(bytes).digest('hex'), versions };
+  } catch {
+    return null;
+  }
+}
+
+/** The lock file's hash and the versions of the packages the child loaded; null when the lock is unreadable. */
+async function runtimeReport(pyodideDir: string, names: string[]): Promise<CallableFunctionRuntimeReport | null> {
+  let pending = locks.get(pyodideDir);
+  if (!pending) {
+    pending = readPyodideLock(pyodideDir);
+    locks.set(pyodideDir, pending);
+  }
+  const lock = await pending;
+  if (!lock) {
+    locks.delete(pyodideDir);
+    return null;
+  }
+  const packages = [...new Set(names)].sort().flatMap(name => {
+    const version = lock.versions.get(name);
+    return version === undefined ? [] : [{ name, version }];
+  });
+  return { lockHash: lock.lockHash, packages };
 }
 
 const CHILD_FAILURES = {
@@ -416,9 +533,11 @@ const GLUE_REFUSALS: ReadonlyArray<[string, CallableFunctionReason]> = [
   ['run must return a dict', 'result_not_dict'],
   ['run returned a value that is not valid JSON', 'result_not_json'],
   [FUNCTION_RESULT_TOO_LARGE_PREFIX, 'result_too_large'],
+  [FUNCTION_TOOL_CALL_OUTSIDE_RUN_MESSAGE, 'tool_call_outside_run'],
 ];
 
-const ERROR_CLASS = /^[A-Za-z_][A-Za-z0-9_.]{0,99}$/;
+/** The call log's `errorClass` pattern (`CallableFunctionCallModel`); a remote reply is held to it too. */
+export const CALLABLE_FUNCTION_ERROR_CLASS = /^[A-Za-z_][A-Za-z0-9_.]{0,99}$/;
 
 /** Reduces guest error text to a class name and, for the glue's own refusals, a fixed reason. */
 export function classifyGuestError(
@@ -429,7 +548,9 @@ export function classifyGuestError(
     const refusal = GLUE_REFUSALS.find(([prefix]) => error.startsWith(prefix));
     return { errorClass: 'FunctionCallError', reason: refusal?.[1] };
   }
-  return { errorClass: errorClass !== undefined && ERROR_CLASS.test(errorClass) ? errorClass : 'Exception' };
+  return {
+    errorClass: errorClass !== undefined && CALLABLE_FUNCTION_ERROR_CLASS.test(errorClass) ? errorClass : 'Exception',
+  };
 }
 
 const PROBLEM_PATH = /^[A-Za-z0-9_.]{0,200}$/;
@@ -464,7 +585,7 @@ const safePaths = (problems: FunctionContractProblem[]): FunctionContractProblem
 
 const PAYLOAD_KEYS = {
   read_contract: ['op', 'code', 'limits'],
-  call: ['op', 'code', 'contract', 'params', 'limits'],
+  call: ['op', 'code', 'contract', 'params', 'limits', 'data', 'tools'],
 } as const;
 
 // Only the known keys, so the caps on each one bound the whole request (Lambda takes at most 6 MB).
@@ -473,6 +594,8 @@ function validPayload(payload: unknown): payload is CallableFunctionRunPayload {
   if (payload.op !== 'read_contract' && payload.op !== 'call') return false;
   const keys: readonly string[] = PAYLOAD_KEYS[payload.op];
   if (!Object.keys(payload).every(key => keys.includes(key))) return false;
+  if (payload.data !== undefined && !validRunData(payload.data)) return false;
+  if (payload.tools !== undefined && !validToolRun(payload.tools)) return false;
   return payload.op === 'read_contract' || (isObject(payload.params) && payload.contract !== undefined);
 }
 
@@ -511,7 +634,8 @@ export async function runCallableFunctionInChild(
   const refused = (reason: CallableFunctionReason) => finish({ outcome: 'refused', reason });
 
   if (!validPayload(payload)) return refused('payload_invalid');
-  const limits = callLimits(payload.limits, { ...CALLABLE_FUNCTION_LIMITS, ...options.limits });
+  const ceilings = { ...CALLABLE_FUNCTION_LIMITS, ...options.limits };
+  const limits = callLimits(payload.limits, ceilings);
   if (typeof limits === 'string') return refused(limits);
   // Counted as it travels in the request, escapes included.
   if (functionJsonBytes(JSON.stringify(payload.code)) > limits.sourceBytes) return refused('source_too_large');
@@ -530,29 +654,66 @@ export async function runCallableFunctionInChild(
     if (problems.length > 0) return finish({ outcome: 'input_invalid', problems });
   }
 
-  const run = await runChild(
-    {
-      op: payload.op,
-      glue: functionCallGluePy(limits.outputBytes),
-      code: payload.code,
-      paramsJson,
-      pyodideVersion: PYODIDE_VERSION,
-    },
-    options,
-    limits
-  );
+  const downloadStarted = Date.now();
+  const downloadBudgetMs = Math.min(CALLABLE_FUNCTION_DATA_DOWNLOAD_BUDGET_MS, limits.timeoutMs);
+  const data = await prepareRunData(payload.op === 'call' ? payload.data : undefined, {
+    cacheDir: options.dataCacheDir,
+    fetchData: options.fetchData,
+    budgetMs: downloadBudgetMs,
+  });
+  if (!data.ok) {
+    if (data.reason === 'data_hash_mismatch') return finish({ outcome: 'data_mismatch', reason: data.reason });
+    // The call's own time ran out while downloading: a timeout, ended inside the caller's wait.
+    if (Date.now() - downloadStarted >= limits.timeoutMs) return finish({ outcome: 'timeout' });
+    return finish({ outcome: 'error', reason: data.reason });
+  }
+  const timeoutMs = runTimeoutAfterDownload(limits.timeoutMs, Date.now() - downloadStarted);
+  if (timeoutMs === 0) {
+    await data.release();
+    return finish({ outcome: 'timeout' });
+  }
+  const tools = payload.op === 'call' ? payload.tools : undefined;
+  let run: ChildRun;
+  try {
+    run = await runChild(
+      {
+        op: payload.op,
+        // Every server run defines b4m_tools; with no declared tools each call answers `undeclared_tool`.
+        glue: functionCallGluePy(limits.outputBytes, { toolLimit: tools?.limit ?? 0 }),
+        code: payload.code,
+        paramsJson,
+        pyodideVersion: PYODIDE_VERSION,
+        dataDir: data.dir,
+        toolJournalJson: tools ? JSON.stringify(tools.journal) : null,
+      },
+      options,
+      { ...limits, timeoutMs }
+    );
+  } finally {
+    await data.release();
+  }
   child.startMs = run.startMs;
-  // Never `timeout`: a slow start is the runtime's, not the function's.
-  if (run.kind === 'start_timeout') return finish({ outcome: 'error', reason: 'start_timeout' });
-  if (run.kind === 'timeout') return finish({ outcome: 'timeout' });
-  if (run.kind === 'memory') return finish({ outcome: 'memory' });
-  if (run.kind === 'reply_too_large') return finish({ outcome: 'output_too_large', reason: 'reply_too_large' });
   if (run.kind === 'spawn_failed') return refused('runtime_unavailable');
+  // The lock is the parent's own file, so an outcome with no reply still names it; packages need the reply.
+  const lockOnly = await runtimeReport(options.pyodideDir, []);
+  const noReply = lockOnly ? { runtime: lockOnly } : {};
+  // Never `timeout`: a slow start is the runtime's, not the function's.
+  if (run.kind === 'start_timeout') return finish({ ...noReply, outcome: 'error', reason: 'start_timeout' });
+  if (run.kind === 'timeout') return finish({ ...noReply, outcome: 'timeout' });
+  if (run.kind === 'memory') return finish({ ...noReply, outcome: 'memory' });
+  if (run.kind === 'reply_too_large') {
+    return finish({ ...noReply, outcome: 'output_too_large', reason: 'reply_too_large' });
+  }
   const reply = run.kind === 'reply' ? parseReply(run.reply) : null;
-  if (!reply) return finish({ outcome: 'error', reason: 'no_reply' });
+  if (!reply) return finish({ ...noReply, outcome: 'error', reason: 'no_reply' });
   if (!reply.ok) return refused(CHILD_FAILURES[reply.failure]);
 
-  const after = { initMs: reply.initMs, printed: reply.printed.slice(0, limits.printedChars) };
+  const report = await runtimeReport(options.pyodideDir, reply.packages ?? []);
+  const after = {
+    initMs: reply.initMs,
+    printed: reply.printed.slice(0, limits.printedChars),
+    ...(report ? { runtime: report } : {}),
+  };
   if (reply.error !== undefined) {
     const { errorClass, reason } = classifyGuestError(reply.error, reply.errorClass);
     if (reason === 'result_too_large') return finish({ ...after, outcome: 'output_too_large', reason });
@@ -573,8 +734,16 @@ export async function runCallableFunctionInChild(
       : finish({ ...after, outcome: 'output_invalid', reason: 'contract_invalid', problems: safePaths(read.problems) });
   }
   // Key-sorted JSON: key order does not count, and -0 reads as 0, as the browser saves it.
-  if (!pinned || !read.ok || canonicalApprovalJson(read.contract) !== canonicalApprovalJson(pinned)) {
+  if (!pinned || !read.ok || canonicalJson(read.contract) !== canonicalJson(pinned)) {
     return refused('contract_changed');
+  }
+  if (reply.toolCallJson !== undefined) {
+    // Only a run that still has budget may stop on a request; anything else is not a reply this runtime gives.
+    const toolCall = parseToolRequest(reply.toolCallJson);
+    if (!toolCall || !tools || tools.journal.length >= tools.limit) {
+      return finish({ ...after, outcome: 'error', reason: 'no_reply' });
+    }
+    return finish({ ...after, outcome: 'refused', reason: 'tool_call_pending', toolCall });
   }
 
   const outputsJson = reply.outputsJson ?? '';

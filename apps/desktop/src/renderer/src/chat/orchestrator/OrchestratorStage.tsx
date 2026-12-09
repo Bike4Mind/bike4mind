@@ -1,10 +1,18 @@
 import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
 import Chip from '@mui/joy/Chip';
+import Dropdown from '@mui/joy/Dropdown';
+import IconButton from '@mui/joy/IconButton';
+import Menu from '@mui/joy/Menu';
+import MenuButton from '@mui/joy/MenuButton';
+import MenuItem from '@mui/joy/MenuItem';
 import Typography from '@mui/joy/Typography';
+import type { ColorPaletteProp } from '@mui/joy/styles';
 import { keyframes } from '@mui/system';
 import { useCallback, useEffect, useMemo, useRef, type ReactNode, useState } from 'react';
+import { CaretDownIcon } from '../icons';
 import { AgentPeekDrawer } from './AgentPeekDrawer';
+import { AgentPrLinkContext } from './AgentPrDetails';
 import { AgentPrDialog } from './AgentPrDialog';
 import { playSoundEvent } from './chime';
 import { useAgentSoundEvents } from './soundEvents';
@@ -14,20 +22,35 @@ import { FinaleBanner } from './FinaleBanner';
 import { FocusPanel } from './FocusPanel';
 import { useRunSpend } from './runSpend';
 import { NeedsYouCard } from './NeedsYouCard';
+import { NeedsYouStrip } from './NeedsYouStrip';
+import { toMiniPayload, useOrchestrateMiniWindow, usePublishOrchestrateMini } from './orchestrateMini';
 import { numberAgents, redactForPresenter, restorePresentedAction, type PresentedStage } from './presenter';
 import type { OrchestratorViewId } from './orchestratorPrefs';
-import type { OrchestratorLayout } from './orchestratorLayout';
+import type { OrchestratorLayout, OrchestratorPane } from './orchestratorLayout';
 import { StageLayout } from './StageLayout';
+import { StageDropZones } from './StageDropZones';
+import { pinLabel, resolvePaneSession } from './panePins';
+import { PinnedPane, type PaneSessionSource } from './PinnedPane';
 import { assignPersonas, type AgentPersona } from '@shared/agentPersona';
 import { formatRosterCost, summarizeRoster, type AgentView, type ParentView } from './roster';
 import { TableView } from './TableView';
-import { ORCHESTRATOR_VIEW_INFO, ViewSwitcher } from './ViewSwitcher';
+import {
+  COMPOSER_SHORTCUT,
+  ORCHESTRATOR_VIEW_INFO,
+  ViewSwitcher,
+  isComposerToggle,
+  useSceneStageCopy,
+  useSceneStageInfo,
+} from './ViewSwitcher';
 import { useApplySkin, useSkinTheme } from './skins';
 import { SKIN_STAGE_VARIABLE } from './statePalette';
 import { useQuickApprovals } from './quickApprovals';
 import { runViewAction, toViewSnapshot } from './viewSnapshot';
 import { acceptViewAction, type ViewAction } from '@shared/viewSnapshot';
 import { useAvatarDetailsPosition } from './useAvatarDetailsPosition';
+import type { FillWindow } from './useFillWindow';
+import { ExpandIcon, PanelBottomIcon } from '../icons';
+import { isMac } from '../platform';
 
 export interface AgentActions {
   open(id: string): void;
@@ -64,6 +87,15 @@ export interface OrchestratorViewProps {
    * roster (Presenter mode's placeholder option labels); absent when the props are not redacted.
    */
   restoreAction?(action: ViewAction): ViewAction;
+  /**
+   * The view answers every request in its own scene (the Tavern's dialogue box), so the stage leaves out its
+   * Needs-you strip. Set only for a single unredacted view.
+   */
+  inSceneDecisions?: boolean;
+  /** Bumped when the "N need you" pill asks the in-scene requests to come forward. */
+  needsYouFocusRequest?: number;
+  /** Done agents draw no last-line bubble. */
+  hideDoneBubbles?: boolean;
 }
 
 /** The parent conversation's front door in the scene: one thread, reached from the bar as well as the composer. */
@@ -99,8 +131,33 @@ export interface StageAmbient {
   onToggle(on: boolean): void;
 }
 
+/**
+ * Agent View's opt-in hidden composer (orchestratorPrefs readHideComposer), owned by the shell, which
+ * hides the composer while `tucked` and wires the / shortcut; the stage wires Mod+Shift+M and the header toggle.
+ */
+export interface StageComposer {
+  /** The preference: keep the composer hidden until asked for. */
+  hide: boolean;
+  onToggleHide(on: boolean): void;
+  /** Hidden right now; the stage then offers a Message button to bring it back. */
+  tucked: boolean;
+  onReveal(): void;
+  /** The header button and Mod+Shift+M: reveal when tucked, else tuck (turning the preference on first). */
+  onToggleShown(): void;
+  /** False while the composer region holds something that keeps it shown (a notice, an error, a decision). */
+  canTuck: boolean;
+}
+
+/** An agent archived out of the run; the header and the empty stage list these so they stay one click away. */
+export interface ArchivedAgent {
+  id: string;
+  title: string;
+}
+
 export interface OrchestratorStageProps {
   agents: readonly AgentView[];
+  /** Agents archived out of this run, newest first (archivedAgentsOf): a header menu, or a line on the empty stage. */
+  archivedAgents?: readonly ArchivedAgent[];
   selection?: { id: string | null; onChange(id: string | null): void };
   parent?: ParentView;
   /** Bring the parent's own conversation forward for an attention action. */
@@ -108,6 +165,8 @@ export interface OrchestratorStageProps {
   onParentToggle?(): void;
   /** The orchestrating session; scopes the remembered finale. Without it the finale never plays. */
   rootId?: string;
+  /** The orchestrating session's title, at the head of the path each Needs-you card shows. */
+  rootTitle?: string;
   /** The parent's closing summary, once its transcript ends on one; the finale waits for it. */
   report?: ParentReport;
   /** The finale's "Read the report": show that summary. */
@@ -115,8 +174,11 @@ export interface OrchestratorStageProps {
   /** An agent to open in the peek drawer (a clicked needs-you notice); reported back once opened. */
   focusAgent?: string | null;
   onFocusAgentConsumed?(): void;
-  /** An example quest picked on the empty stage: put its prompt in the composer. */
-  onExampleQuest?(prompt: string): void;
+  /**
+   * Whether this session could start an agent (ChatShell's orchestrateCapable). False when only the
+   * orchestratorLabel override offers Agent View, so the empty stage says why none can start.
+   */
+  canStartAgents?: boolean;
   /** The panes and the view in each (orchestratorLayout.ts); one pane is the stage as a single view. */
   layout: OrchestratorLayout;
   onLayoutChange(layout: OrchestratorLayout): void;
@@ -136,13 +198,26 @@ export interface OrchestratorStageProps {
   /** Showing the parent conversation takes precedence over an agent peek. */
   conversationRequest?: number;
   presenter?: StagePresenter;
+  hideDoneBubbles?: StagePresenter;
+  /**
+   * Fill window (useFillWindow.ts): the shell hides everything around the stage, and the header slims to
+   * the view name, the counts and Exit. Without it the header offers no Fill window button.
+   */
+  fillWindow?: FillWindow;
+  /**
+   * The shell's sessions, so a pane in a split can be pinned to another session (panePins.ts) and draw its
+   * roster. Without it every pane shows this stage's roster.
+   */
+  paneSessions?: PaneSessionSource;
+  /** The hide-composer preference and its Message button; without it the menu offers no Hide composer. */
+  composer?: StageComposer;
 }
 
 const NO_PARENT: ParentView = {};
 const NO_NUMBERS: ReadonlyMap<string, number> = new Map();
 
 /** Presenter mode's agent numbers: given in roster order as agents first show, kept until the mode is turned off. */
-function usePresenterNumbers(on: boolean, agents: readonly AgentView[]): ReadonlyMap<string, number> {
+export function usePresenterNumbers(on: boolean, agents: readonly AgentView[]): ReadonlyMap<string, number> {
   const numbers = useRef(NO_NUMBERS);
   // Written during render on purpose: numberAgents is deterministic and idempotent, so a double render is
   // harmless, and moving it to an effect would flash the real titles for a frame.
@@ -157,11 +232,14 @@ const pulse = keyframes`
 
 export function OrchestratorStage({
   agents: rosterAgents,
+  archivedAgents = NO_ARCHIVED,
+  canStartAgents = true,
   selection,
   parent: rosterParent = NO_PARENT,
   onParentFocus,
   onParentToggle,
   rootId,
+  rootTitle,
   report,
   onReadReport,
   focusAgent = null,
@@ -178,8 +256,13 @@ export function OrchestratorStage({
   focus,
   conversationRequest,
   presenter,
+  hideDoneBubbles,
+  paneSessions,
+  fillWindow,
+  composer,
 }: OrchestratorStageProps) {
   const [prAgentId, setPrAgentId] = useState<string | null>(null);
+  const [needsYouFocusRequest, setNeedsYouFocusRequest] = useState(0);
   const [localSelectedId, setLocalSelectedId] = useState<string | null>(null);
   const selectedId = selection ? selection.id : localSelectedId;
   const onSelectionChange = selection?.onChange;
@@ -193,6 +276,7 @@ export function OrchestratorStage({
   // The one place Presenter mode applies: everything below draws from `agents`, `parent`, `approvals` and
   // `desk`, except the peek drawer, which reads the real roster.
   const presenting = presenter?.on === true;
+  const filling = fillWindow?.on === true;
   const presenterNumbers = usePresenterNumbers(presenting, rosterAgents);
   const shown = useMemo((): PresentedStage => {
     const real = { agents: rosterAgents, parent: rosterParent, approvals: rosterApprovals, desk: rosterDesk };
@@ -204,6 +288,10 @@ export function OrchestratorStage({
     if (!prAgent) setPrAgentId(null);
   }, [prAgent]);
   useEffect(() => setPrAgentId(null), [rootId]);
+  // The shell passes a fresh arrow each render; a stable context value keeps every PR chip from re-rendering.
+  const prLinkRef = useRef(onOpenPrLink);
+  prLinkRef.current = onOpenPrLink;
+  const openPrLink = useCallback((sessionId: string, url: string) => prLinkRef.current?.(sessionId, url), []);
   const openPr = (id: string) => {
     if (!presenting && agents.some(agent => agent.id === id && agent.pr)) setPrAgentId(id);
   };
@@ -224,6 +312,20 @@ export function OrchestratorStage({
   const selected = rosterAgents.find(agent => agent.id === selectedId) ?? null;
   const hasSelection = selected !== null;
   const settled = ambient?.settled === true;
+  // Mod+Shift+M on the window, so it works while typing in the composer it hides. Not while the
+  // composer is out of view for another reason (quiet or Fill window) or cannot be tucked right now.
+  const composerToggle =
+    composer && !settled && !filling && (composer.tucked || composer.canTuck) ? composer.onToggleShown : undefined;
+  useEffect(() => {
+    if (!composerToggle) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.repeat || !isComposerToggle(event)) return;
+      event.preventDefault();
+      composerToggle();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [composerToggle]);
   const handledDetailsClicks = useRef(new WeakSet<Event>());
 
   useEffect(() => {
@@ -273,19 +375,20 @@ export function OrchestratorStage({
   const needsYouPill = needsYou > 0 && (firstNeedsYou !== undefined || onParentFocus !== undefined);
   // Zero counts are noise, and the two that call for action get their own buttons instead. An empty
   // stage says nothing: "0 agents" would only repeat the empty state. An unknown cost is left out.
-  const summary =
+  const rosterCost = formatRosterCost(rosterSummary);
+  const summaryChips: Array<{ id: string; label: string; color: ColorPaletteProp }> =
     total === 0
-      ? ''
+      ? []
       : [
-          `${total} ${total === 1 ? 'agent' : 'agents'}`,
-          counts.working > 0 && `${counts.working} working`,
+          { id: 'total', label: `${total} ${total === 1 ? 'agent' : 'agents'}`, color: 'neutral' as const },
+          counts.working > 0 && { id: 'working', label: `${counts.working} working`, color: 'primary' as const },
           // The ambient line has no pill (its card names only one agent), so it carries the count.
-          needsYou > 0 && (settled || !needsYouPill) && `${needsYou} need you`,
-          counts.done > 0 && `${counts.done} done`,
-          formatRosterCost(rosterSummary),
-        ]
-          .filter(Boolean)
-          .join(' \u00B7 ');
+          needsYou > 0 &&
+            (settled || !needsYouPill) && { id: 'needs-you', label: `${needsYou} need you`, color: 'warning' as const },
+          counts.done > 0 && { id: 'done', label: `${counts.done} done`, color: 'success' as const },
+          rosterCost !== undefined && { id: 'cost', label: rosterCost, color: 'neutral' as const },
+        ].filter(chip => chip !== false);
+  const summary = summaryChips.map(chip => chip.label).join(' \u00B7 ');
 
   const quest = useMemo(() => questAgents(agents, report), [agents, report]);
   const finale = useFinale(rootId, quest, parent, report);
@@ -304,14 +407,18 @@ export function OrchestratorStage({
   }, [finale.shown]);
   useAgentSoundEvents(agents, parentNeedsYou);
 
-  const parentScene = !split && (view === 'tavern' || view === 'office');
+  const sceneInfo = useSceneStageInfo(view);
+  const stageCopy = useSceneStageCopy(view);
+  const parentScene = !split && sceneInfo?.host === true;
   const bannerInScene = parentScene && renderView !== undefined && agents.length > 0 && !focused;
   const banner = finale.shown && report && (
     <FinaleBanner
       agents={quest}
       spend={presenting ? undefined : spend}
       placement={bannerInScene ? 'scene' : 'inline'}
-      look={view === 'office' ? 'office' : 'tavern'}
+      look={sceneInfo?.finale}
+      hostArt={sceneInfo?.hostArt}
+      title={stageCopy.finale}
       onRead={() => {
         finale.dismiss();
         onReadReport?.(report.id);
@@ -320,8 +427,17 @@ export function OrchestratorStage({
     />
   );
 
-  const detailsInScene =
-    (parentScene || (!split && view === 'aquarium')) && renderView !== undefined && agents.length > 0 && !focused;
+  // A scene that answers in place asks its requests in a dialogue box of its own (scene/SceneDialogue.tsx).
+  // Presenter mode keeps the strip off and the bubbles' Open-only answers, since the box would show the real requests.
+  const inSceneDecisions =
+    !split &&
+    sceneInfo?.inSceneDecisions === true &&
+    renderView !== undefined &&
+    agents.length > 0 &&
+    !focused &&
+    !presenting;
+
+  const detailsInScene = !split && sceneInfo !== undefined && renderView !== undefined && agents.length > 0 && !focused;
   const detailsPosition = useAvatarDetailsPosition(selected?.id, detailsInScene && !settled, view);
   const detailsOverlay = selected && (
     // Stay mounted while settled so waking restores the draft and selection.
@@ -356,6 +472,7 @@ export function OrchestratorStage({
         actions={actions}
         skin={detailsInScene ? ORCHESTRATOR_VIEW_INFO[view].detailsSkin : undefined}
         visible={!settled}
+        onOpenPr={openPr}
       />
     </Box>
   );
@@ -376,12 +493,51 @@ export function OrchestratorStage({
     desk,
     settled: ambient?.settled === true,
     restoreAction,
+    inSceneDecisions,
+    needsYouFocusRequest,
+    hideDoneBubbles: hideDoneBubbles?.on,
   };
+
+  // A pane pinned to another session draws that session's roster; the stage's selection, drawer, finale and
+  // desk stay the active session's, so a click there opens the agent's session instead.
+  const renderPane = (pane: OrchestratorPane) => {
+    if (!renderView) return null;
+    const pinned =
+      paneSessions && resolvePaneSession(pane, { activeId: rootId, sessions: paneSessions.sessions, split });
+    if (!paneSessions || !pinned) return renderView(pane.view, viewProps);
+    return (
+      <PinnedPane
+        key={pinned.id}
+        rootId={pinned.id}
+        view={pane.view}
+        label={pinLabel(pinned, rootId, paneSessions.sessions, { presenting })}
+        source={paneSessions}
+        renderView={renderView}
+        onOpenSession={actions.open}
+        presenting={presenting}
+        settled={settled}
+      />
+    );
+  };
+
+  const isListedSession = (id: string) => paneSessions?.sessions.some(session => session.id === id) === true;
 
   const snapshot = useMemo(
     () => (focused && rootId !== undefined ? toViewSnapshot(rootId, agents, parent, approvals) : undefined),
     [focused, rootId, agents, parent, approvals]
   );
+  // The mini window draws from the same (possibly redacted) roster as the views, never the real one.
+  const miniWindow = useOrchestrateMiniWindow();
+  const miniOpen = miniWindow?.on === true;
+  const miniPayload = useMemo(
+    () =>
+      miniOpen && rootId !== undefined && agents.length > 0
+        ? toMiniPayload(toViewSnapshot(rootId, agents, parent), skin, presenting)
+        : null,
+    [miniOpen, rootId, agents, parent, skin, presenting]
+  );
+  usePublishOrchestrateMini(miniPayload, miniOpen);
+
   // Through the same gate a view that does not ship with the app will go through.
   const onViewAction = async (action: ViewAction) => {
     const accepted = snapshot && acceptViewAction(snapshot, action);
@@ -391,22 +547,18 @@ export function OrchestratorStage({
       openPr,
       openRoot: () => onParentFocus?.(),
       stop: actions.stop,
+      sessionOfApproval: approvalId => snapshot?.approvals?.find(entry => entry.id === approvalId)?.sessionId,
     });
   };
 
   // The parent first: it is the one whose answer everything else is waiting behind.
-  const askingAgent = parentNeedsYou ? undefined : firstNeedsYou;
+  // An agent's request is the scene dialogue box's to show; the card keeps the parent's.
+  const askingAgent = parentNeedsYou || inSceneDecisions ? undefined : firstNeedsYou;
   const needsYouCard = settled && (parentNeedsYou || askingAgent) && (
     <NeedsYouCard
       key={askingAgent?.id ?? 'parent'}
       agent={askingAgent}
-      name={
-        askingAgent
-          ? (personas.get(askingAgent.id)?.label ?? askingAgent.title)
-          : view === 'office'
-            ? 'The orchestrator'
-            : 'The Innkeeper'
-      }
+      name={askingAgent ? (personas.get(askingAgent.id)?.label ?? askingAgent.title) : stageCopy.host}
       onOpen={() => {
         ambient?.wake();
         if (askingAgent) setSelectedId(askingAgent.id);
@@ -415,7 +567,7 @@ export function OrchestratorStage({
     />
   );
 
-  return (
+  const stage = (
     <Box
       data-testid="orchestrator-stage"
       data-agent-details-open={hasSelection && !settled ? 'true' : undefined}
@@ -445,28 +597,38 @@ export function OrchestratorStage({
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, px: 1.5, py: 0.5, minWidth: 0 }}>
           {presenting && <PresentingBadge />}
           <Typography level="body-xs" textColor="text.tertiary" noWrap data-testid="orchestrator-ambient-status">
-            {summary || (view === 'office' ? 'The office is quiet' : 'The tavern is quiet')}
+            {summary || stageCopy.quiet}
           </Typography>
         </Box>
       ) : (
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, px: 1.5, py: 1 }}>
-          <ViewSwitcher
-            layout={layout}
-            onLayoutChange={onLayoutChange}
-            ambient={ambient && { on: ambient.on, onToggle: ambient.onToggle }}
-            focus={focus}
-            presenter={presenter}
-          />
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, px: 1.5, py: 1, minWidth: 0 }}>
+          {filling && (
+            <Typography level="title-sm" noWrap data-testid="orchestrator-fill-view-name" sx={{ flexShrink: 0 }}>
+              {ORCHESTRATOR_VIEW_INFO[view].label}
+            </Typography>
+          )}
           {presenting && <PresentingBadge />}
-          <Typography
-            level="body-sm"
-            noWrap
+          <Box
             title={summary}
             data-testid="orchestrator-summary-strip"
-            sx={{ flex: '0 1 auto', minWidth: 0 }}
+            sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flex: '0 1 auto', minWidth: 0, overflow: 'hidden' }}
           >
-            {summary}
-          </Typography>
+            {summaryChips.map(chip => (
+              <Chip
+                key={chip.id}
+                size="sm"
+                variant="soft"
+                color={chip.color}
+                data-testid={`orchestrator-summary-${chip.id}`}
+                sx={{ flexShrink: 0 }}
+              >
+                {chip.label}
+              </Chip>
+            ))}
+          </Box>
+          {agents.length > 0 && archivedAgents.length > 0 && (
+            <ArchivedAgentList archived={archivedAgents} presenting={presenting} onOpen={actions.open} compact />
+          )}
           {firstFailed && (
             <Button
               size="sm"
@@ -485,7 +647,11 @@ export function OrchestratorStage({
               color="warning"
               variant="solid"
               data-testid="orchestrator-needs-you-pill"
-              onClick={() => (firstNeedsYou ? setSelectedId(firstNeedsYou.id) : onParentFocus?.())}
+              onClick={() => {
+                if (inSceneDecisions && firstNeedsYou) setNeedsYouFocusRequest(value => value + 1);
+                else if (firstNeedsYou) setSelectedId(firstNeedsYou.id);
+                else onParentFocus?.();
+              }}
               sx={{
                 flexShrink: 0,
                 animation: `${pulse} 1.6s ease-in-out infinite`,
@@ -496,8 +662,83 @@ export function OrchestratorStage({
             </Button>
           )}
           <Box sx={{ flex: 1 }} />
-          {dockControl}
+          {!filling && (
+            <ViewSwitcher
+              layout={layout}
+              onLayoutChange={onLayoutChange}
+              ambient={ambient && { on: ambient.on, onToggle: ambient.onToggle }}
+              focus={focus}
+              presenter={presenter}
+              hideDoneBubbles={hideDoneBubbles}
+              hideComposer={composer && { on: composer.hide, onToggle: composer.onToggleHide }}
+              miniWindow={miniWindow}
+              paneSessions={paneSessions && { activeId: rootId, sessions: paneSessions.sessions, presenting }}
+            />
+          )}
+          {composer && !filling && (
+            // The title sits on a wrapper because a disabled Joy button takes no pointer events, so its own
+            // title would never show the reason it is disabled.
+            <Box
+              component="span"
+              title={
+                !composer.tucked && !composer.canTuck
+                  ? 'The composer stays shown while it has something to show'
+                  : `${composer.tucked ? 'Show' : 'Hide'} composer (${COMPOSER_SHORTCUT})`
+              }
+              sx={{ display: 'inline-flex', flexShrink: 0 }}
+            >
+              <IconButton
+                size="sm"
+                variant="outlined"
+                color="neutral"
+                disabled={!composer.tucked && !composer.canTuck}
+                aria-label={`${composer.tucked ? 'Show' : 'Hide'} composer`}
+                aria-keyshortcuts={isMac ? 'Meta+Shift+M' : 'Control+Shift+M'}
+                data-testid="orchestrator-composer-toggle-btn"
+                data-composer={composer.tucked ? 'hidden' : 'shown'}
+                onClick={composer.onToggleShown}
+              >
+                <PanelBottomIcon shown={!composer.tucked} />
+              </IconButton>
+            </Box>
+          )}
+          {fillWindow &&
+            (filling ? (
+              <Button
+                size="sm"
+                variant="outlined"
+                color="neutral"
+                title="Exit full window (Esc)"
+                aria-keyshortcuts="Escape"
+                data-testid="orchestrator-fill-exit-btn"
+                data-fill-window-toggle
+                onClick={() => fillWindow.setOn(false)}
+                sx={{ flexShrink: 0 }}
+              >
+                Exit {'\u00b7'} Esc
+              </Button>
+            ) : (
+              <IconButton
+                size="sm"
+                variant="outlined"
+                color="neutral"
+                title="Fill window (F)"
+                aria-label="Fill window"
+                aria-keyshortcuts="F"
+                data-testid="orchestrator-fill-window-btn"
+                data-fill-window-toggle
+                onClick={() => fillWindow.setOn(true)}
+                sx={{ flexShrink: 0 }}
+              >
+                <ExpandIcon expanded={false} />
+              </IconButton>
+            ))}
+          {!filling && dockControl}
         </Box>
+      )}
+      {!settled && !presenting && !inSceneDecisions && (
+        // Off in Presenter mode: its cards would show the real requests the redacted stage hides.
+        <NeedsYouStrip agents={rosterAgents} personas={personas} rootTitle={rootTitle} onOpenDetails={setSelectedId} />
       )}
       <Box
         data-testid="orchestrator-scene-viewport"
@@ -518,21 +759,67 @@ export function OrchestratorStage({
           {agents.length === 0 ? (
             <EmptyStage
               scene={parentScene && renderView ? renderView(view, viewProps) : null}
-              office={view === 'office'}
+              prompt={archivedAgents.length > 0 ? stageCopy.emptyArchived : stageCopy.empty}
+              archived={archivedAgents}
+              canStart={canStartAgents}
+              presenting={presenting}
+              onOpen={actions.open}
             />
           ) : snapshot ? (
             <FocusPanel snapshot={snapshot} onAction={onViewAction} />
-          ) : renderView ? (
-            <StageLayout
+          ) : renderView && paneSessions ? (
+            <StageDropZones
               layout={layout}
               onLayoutChange={onLayoutChange}
-              renderPane={paneView => renderView(paneView, viewProps)}
-            />
+              activeId={rootId}
+              isListed={isListedSession}
+            >
+              <StageLayout layout={layout} onLayoutChange={onLayoutChange} renderPane={renderPane} />
+            </StageDropZones>
+          ) : renderView ? (
+            <StageLayout layout={layout} onLayoutChange={onLayoutChange} renderPane={renderPane} />
           ) : (
             <TableView {...viewProps} />
           )}
           {needsYouCard}
         </Box>
+        {composer?.tucked && !settled && !filling && (
+          <Button
+            size="sm"
+            variant="soft"
+            color="neutral"
+            title="Show the composer (/)"
+            aria-keyshortcuts="/"
+            data-testid="orchestrator-show-composer-btn"
+            onClick={composer.onReveal}
+            endDecorator={
+              <Box
+                component="kbd"
+                sx={{
+                  fontFamily: 'inherit',
+                  fontSize: 'xs',
+                  px: 0.5,
+                  border: '1px solid',
+                  borderColor: 'neutral.outlinedBorder',
+                  borderRadius: 'xs',
+                }}
+              >
+                /
+              </Box>
+            }
+            sx={{
+              position: 'absolute',
+              left: '50%',
+              bottom: 12,
+              transform: 'translateX(-50%)',
+              zIndex: 2,
+              borderRadius: 'xl',
+              boxShadow: 'md',
+            }}
+          >
+            Message
+          </Button>
+        )}
         {!detailsInScene && detailsOverlay}
       </Box>
       {prAgent && (
@@ -545,6 +832,9 @@ export function OrchestratorStage({
         />
       )}
     </Box>
+  );
+  return (
+    <AgentPrLinkContext.Provider value={onOpenPrLink ? openPrLink : undefined}>{stage}</AgentPrLinkContext.Provider>
   );
 }
 
@@ -563,7 +853,32 @@ function PresentingBadge() {
   );
 }
 
-function EmptyStage({ scene, office }: { scene: ReactNode; office: boolean }) {
+const NO_ARCHIVED: readonly ArchivedAgent[] = [];
+
+interface EmptyStageProps {
+  scene: ReactNode;
+  /** The scene's own line under it (its copy.stage.empty, or emptyArchived once agents were archived). */
+  prompt: string;
+  archived: readonly ArchivedAgent[];
+  canStart: boolean;
+  presenting: boolean;
+  onOpen(id: string): void;
+}
+
+const CANNOT_START_HINT =
+  'This session cannot start agents. That needs a project folder, a model that supports tools, and room below the sub-session depth limit.';
+
+/** The wording for a stage with no scene, which has no host to name. */
+function plainEmptyHint(archivedCount: number): string {
+  return archivedCount > 0
+    ? 'Every agent has finished and been archived. Describe more work to start new ones.'
+    : 'No agents yet. Describe the work and it will be split across agents.';
+}
+
+function EmptyStage({ scene, prompt, archived, canStart, presenting, onOpen }: EmptyStageProps) {
+  const archivedList = archived.length > 0 && (
+    <ArchivedAgentList archived={archived} presenting={presenting} onOpen={onOpen} />
+  );
   if (scene) {
     return (
       <Box
@@ -573,10 +888,9 @@ function EmptyStage({ scene, office }: { scene: ReactNode; office: boolean }) {
         {scene}
         <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1.25, p: 2 }}>
           <Typography level="body-sm" textColor="text.secondary" textAlign="center">
-            {office
-              ? 'No agents yet. Describe the work and it will be split across agents.'
-              : 'No quests yet. Describe the work and the Innkeeper will split it across agents.'}
+            {canStart ? prompt : CANNOT_START_HINT}
           </Typography>
+          {archivedList}
         </Box>
       </Box>
     );
@@ -595,8 +909,69 @@ function EmptyStage({ scene, office }: { scene: ReactNode; office: boolean }) {
       }}
     >
       <Typography level="body-sm" textColor="text.tertiary" textAlign="center">
-        No agents yet. Describe the work and it will be split across agents.
+        {canStart ? plainEmptyHint(archived.length) : CANNOT_START_HINT}
       </Typography>
+      {archivedList}
     </Box>
+  );
+}
+
+/**
+ * One line whatever the count, so the stage keeps its height; the titles live in a menu.
+ * Presenter mode hides titles, so it shows the count alone. `compact` is the header's form, beside the counts.
+ */
+function ArchivedAgentList({
+  archived,
+  presenting,
+  onOpen,
+  compact = false,
+}: Pick<EmptyStageProps, 'archived' | 'presenting' | 'onOpen'> & { compact?: boolean }) {
+  const label = compact
+    ? `${archived.length} archived`
+    : archived.length === 1
+      ? '1 archived agent'
+      : `${archived.length} archived agents`;
+  const testId = compact ? 'orchestrator-header-archived-agents' : 'orchestrator-archived-agents';
+  if (presenting) {
+    return (
+      <Typography level="body-xs" textColor="text.tertiary" noWrap data-testid={testId} sx={{ flexShrink: 0 }}>
+        {label}
+      </Typography>
+    );
+  }
+  return (
+    <Dropdown>
+      <MenuButton
+        size="sm"
+        variant="plain"
+        color="neutral"
+        endDecorator={<CaretDownIcon />}
+        aria-label={`${archived.length === 1 ? '1 archived agent' : `${archived.length} archived agents`}. Show them`}
+        data-testid={testId}
+        sx={{ minHeight: 28, px: 1, flexShrink: 0, fontSize: 'xs', fontWeight: 'md', color: 'text.tertiary' }}
+      >
+        {label}
+      </MenuButton>
+      <Menu
+        size="sm"
+        placement={compact ? 'bottom-start' : 'top'}
+        data-testid={`${testId}-menu`}
+        sx={{ width: 320, maxWidth: 'calc(100vw - 32px)', maxHeight: 280, overflowY: 'auto', zIndex: 'popup' }}
+      >
+        {archived.map(agent => (
+          <MenuItem
+            key={agent.id}
+            data-testid="orchestrator-archived-agent-open-btn"
+            title={`Open ${agent.title}`}
+            onClick={() => onOpen(agent.id)}
+            sx={{ minWidth: 0 }}
+          >
+            <Box component="span" sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {agent.title}
+            </Box>
+          </MenuItem>
+        ))}
+      </Menu>
+    </Dropdown>
   );
 }

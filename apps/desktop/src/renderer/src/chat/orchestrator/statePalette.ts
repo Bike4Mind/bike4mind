@@ -1,12 +1,13 @@
 import type { ColorPaletteProp } from '@mui/joy/styles';
 import type { AgentState } from '@shared/agentState';
-import type { SkinSummary, SkinTokens } from '@shared/mods';
+import type { ReviewStatusKind } from '@shared/reviewStatus';
+import type { SceneSkin, SkinSummary, SkinTokens } from '@shared/mods';
 import { NEEDS_YOU_AMBER, contrastRatio, looksLikeNeedsYou } from '@shared/needsYouColor';
 
 /**
  * The one place an agent state gets its colour. `joy` drives chips and tiles; `lamp` is the raw hex for
  * scene lamps, tokens and note pins, which cannot take a Joy palette name. Views import this rather than
- * keep their own map (statePalette.test.ts scans for strays), so a skin overrides the palette in one spot.
+ * keep their own map (skinViews.test.tsx scans for strays), so a skin overrides the palette in one spot.
  */
 export interface StateColor {
   joy: ColorPaletteProp;
@@ -16,10 +17,26 @@ export interface StateColor {
 export const STATE_PALETTE: Readonly<Record<AgentState, StateColor>> = {
   'needs-you': { joy: 'warning', lamp: NEEDS_YOU_AMBER },
   working: { joy: 'primary', lamp: '#ff9d3c' },
+  waiting: { joy: 'primary', lamp: '#6fa8dc' },
   done: { joy: 'success', lamp: '#7ed07a' },
   failed: { joy: 'danger', lamp: '#e5534b' },
+  paused: { joy: 'neutral', lamp: '#c9b27a' },
   stopped: { joy: 'neutral', lamp: '#a89a88' },
   idle: { joy: 'neutral', lamp: '#a89a88' },
+};
+
+/**
+ * A review sub-session's seal (ReviewSeal): its colour, whether it is drawn filled or as a ring, and
+ * its glyph. Borrowed from the state lamps so a skin-free scene keeps one palette; amber is the
+ * needs-you amber because an unposted verdict is something the user has to act on.
+ */
+export const REVIEW_SEAL: Readonly<Record<ReviewStatusKind, { color: string; hollow: boolean; glyph: string }>> = {
+  reviewing: { color: STATE_PALETTE.idle.lamp, hollow: true, glyph: '\u2026' },
+  unposted: { color: NEEDS_YOU_AMBER, hollow: true, glyph: '!' },
+  approved: { color: STATE_PALETTE.done.lamp, hollow: false, glyph: '\u2713' },
+  changes_requested: { color: STATE_PALETTE.failed.lamp, hollow: false, glyph: '\u2715' },
+  commented: { color: STATE_PALETTE.waiting.lamp, hollow: false, glyph: '"' },
+  failed: { color: STATE_PALETTE.failed.lamp, hollow: true, glyph: '!' },
 };
 
 /** "Needs you" is the one signal a user must never lose, so no skin can recolour it, its pulse or its sound. */
@@ -32,8 +49,6 @@ const stateVariable = (state: SkinnableState): string => `--b4m-skin-state-${sta
 const softVariable = (state: SkinnableState): string => `--b4m-skin-state-${state}-soft`;
 export const SKIN_STAGE_VARIABLE = '--b4m-skin-stage';
 export const SKIN_CARD_VARIABLE = '--b4m-skin-card';
-/** Read by name in aquarium/Aquarium.tsx, which builds on the snapshot contract alone. */
-export const SKIN_AQUARIUM_BACKDROP_VARIABLE = '--b4m-skin-aquarium-backdrop';
 
 export const stateJoyColor = (state: AgentState): ColorPaletteProp => STATE_PALETTE[state].joy;
 
@@ -72,12 +87,13 @@ export interface SkinTheme {
   states: Partial<Record<SkinnableState, string>>;
   surfaces: { stage?: string; card?: string };
   fontFamily?: string;
-  sprites: { tavernBackdrop?: string; aquariumBackdrop?: string };
+  /** Keyed by scene id; scene/sceneSkin.ts merges a block over its scene and validates the result. */
+  scenes: Readonly<Record<string, SceneSkin>>;
   /** No `needs-you` key, by construction: that sound stays the built-in chime. */
   sounds: { finale?: string };
 }
 
-export const DEFAULT_SKIN_THEME: SkinTheme = { id: null, states: {}, surfaces: {}, sprites: {}, sounds: {} };
+export const DEFAULT_SKIN_THEME: SkinTheme = { id: null, states: {}, surfaces: {}, scenes: {}, sounds: {} };
 
 /**
  * A skin's tokens over the shared palette. This is where the lock lives: whatever a skin says for
@@ -87,7 +103,7 @@ export const DEFAULT_SKIN_THEME: SkinTheme = { id: null, states: {}, surfaces: {
  */
 export function mergeSkinTheme(skin: SkinSummary | undefined): SkinTheme {
   if (!skin || skin.status !== 'ok') return DEFAULT_SKIN_THEME;
-  const { states = {}, surfaces = {}, type = {}, sprites = {}, sounds = {} } = skin.tokens;
+  const { states = {}, surfaces = {}, type = {}, scenes = {}, sounds = {} } = skin.tokens;
   const skinnedStates: SkinTheme['states'] = {};
   for (const [state, color] of Object.entries(states) as [AgentState, string | undefined][]) {
     if (color !== undefined && isSkinnable(state) && !looksLikeNeedsYou(color)) skinnedStates[state] = color;
@@ -100,7 +116,8 @@ export function mergeSkinTheme(skin: SkinSummary | undefined): SkinTheme {
     states: skinnedStates,
     surfaces: skinnedSurfaces,
     ...(type.family ? { fontFamily: FONT_STACKS[type.family] } : {}),
-    sprites: { ...sprites },
+    // Kept by reference: sceneSkin.ts caches each merged scene on its block, so a re-list re-merges once.
+    scenes,
     sounds: sounds.finale ? { finale: sounds.finale } : {},
   };
 }
@@ -122,8 +139,5 @@ export function skinCssVariables(theme: SkinTheme, mode: 'light' | 'dark'): Reco
   }
   if (theme.surfaces.stage && readable(theme.surfaces.stage)) variables[SKIN_STAGE_VARIABLE] = theme.surfaces.stage;
   if (theme.surfaces.card && readable(theme.surfaces.card)) variables[SKIN_CARD_VARIABLE] = theme.surfaces.card;
-  if (theme.sprites.aquariumBackdrop) {
-    variables[SKIN_AQUARIUM_BACKDROP_VARIABLE] = `url(${JSON.stringify(theme.sprites.aquariumBackdrop)})`;
-  }
   return variables;
 }

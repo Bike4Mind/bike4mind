@@ -10,9 +10,12 @@ vi.mock('@server/utils/callerModelList', () => ({
   getCallerModelList: async () => ({ models: [{ id: 'catalog-model', type: 'text' }], supersededModels: [] }),
 }));
 
-vi.mock('@bike4mind/database', () => ({
-  userRepository: { findById: h.findById },
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ userRepository: { findById: h.findById } }));
+vi.mock('@bike4mind/database/models/ai/AgentModel', () => ({
   agentRepository: { countByUserId: h.countByUserId, create: h.agentCreate },
+}));
+vi.mock('@bike4mind/db-core', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
   withTransaction: (fn: () => Promise<unknown>) => fn(),
 }));
 

@@ -52,7 +52,7 @@ const fabFileDocs = vi.hoisted(
     ] as Array<Record<string, unknown>>
 );
 
-vi.mock('@bike4mind/database', () => {
+const db = vi.hoisted(() => {
   class FabFile {
     static find = (filter: unknown) => {
       mockRefs.findFilters.push(filter);
@@ -119,26 +119,37 @@ vi.mock('@bike4mind/database', () => {
     withTransaction: vi.fn((fn: (session: unknown) => unknown) => fn({ __fakeSession: true })),
   };
 });
+vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({
+  FabFile: db.FabFile,
+  fabFileRepository: db.fabFileRepository,
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ User: db.User, userRepository: db.userRepository }));
+vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({ sessionRepository: db.sessionRepository }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  organizationRepository: db.organizationRepository,
+}));
+vi.mock('@bike4mind/database/models/content/ProjectModel', () => ({ projectRepository: db.projectRepository }));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
+  adminSettingsRepository: db.adminSettingsRepository,
+}));
+vi.mock('@bike4mind/database/models/content/FavoriteModel', () => ({ favoriteRepository: db.favoriteRepository }));
+vi.mock('@bike4mind/db-core', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  withTransaction: db.withTransaction,
+}));
 
-vi.mock('@bike4mind/services', async () => {
-  // The reference cleanup runs for real so the test pins which users and projects it is scoped to.
-  const actual = await vi.importActual<typeof import('@bike4mind/services')>('@bike4mind/services');
-  return {
-    fabFilesService: {
-      deletedFileReferences: actual.fabFilesService.deletedFileReferences,
-      groupDeletedFileReferences: actual.fabFilesService.groupDeletedFileReferences,
-      cleanUpDeletedFileReferences: actual.fabFilesService.cleanUpDeletedFileReferences,
-      search: (...args: unknown[]) => {
-        mockRefs.searchArgs = args;
-        return Promise.resolve({ data: [], total: 0, hasMore: false });
-      },
-      deleteStoredObjects: (...args: unknown[]) => {
-        mockRefs.storedObjectArgs = args;
-        return Promise.resolve();
-      },
-    },
-  };
-});
+vi.mock('@bike4mind/services/fabFileService/search', () => ({
+  search: (...args: unknown[]) => {
+    mockRefs.searchArgs = args;
+    return Promise.resolve({ data: [], total: 0, hasMore: false });
+  },
+}));
+vi.mock('@bike4mind/services/fabFileService/deleteStoredObjects', () => ({
+  deleteStoredObjectsAfterCommit: (...args: unknown[]) => {
+    mockRefs.storedObjectArgs = args;
+    return Promise.resolve();
+  },
+}));
 
 vi.mock('@bike4mind/server-utils/utils/storage/index', () => ({
   getFilesStorage: () => ({ bucket: 'files', getSignedUrl: browserSigner, delete: vi.fn() }),

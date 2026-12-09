@@ -18,8 +18,10 @@ const { loadShadowTierSettingsMock } = vi.hoisted(() => ({
 }));
 vi.mock('@bike4mind/services/llm/shadowTier', () => ({ loadShadowTierSettings: loadShadowTierSettingsMock }));
 
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
   adminSettingsRepository: {},
+}));
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', () => ({
   cacheRepository: {
     tryIncrementWithinLimitFixedWindow: vi.fn(async (key: string, limit: number, ttlMs: number) => {
       const existing = store.get(key);
@@ -105,6 +107,17 @@ describe('apiKeyRateLimit counter selection', () => {
     const err = await run(apiKeyRateLimit(), req, res);
 
     expect(err).toBeInstanceOf(TooManyRequestsError);
+  });
+
+  it('charges nothing for a request the route skips, and still charges the next one', async () => {
+    const { req, res } = patchRequest();
+    const middleware = apiKeyRateLimit({ skip: r => (r as { method: string }).method === 'PATCH' });
+
+    expect(await run(middleware, req, res)).toBeUndefined();
+    expect(cacheRepository.tryIncrementWithinLimitFixedWindow).not.toHaveBeenCalled();
+
+    exhaustDailyQuota();
+    expect(await run(apiKeyRateLimit({ skip: () => false }), req, res)).toBeInstanceOf(TooManyRequestsError);
   });
 
   it('leaves an ordinary route on the key request quota by default', async () => {

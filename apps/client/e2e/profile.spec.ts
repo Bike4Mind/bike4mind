@@ -224,7 +224,7 @@ test.describe('Profile - Agent connect', () => {
 // Every test here mints keys as a throwaway account of its own: the trust cap counts keys per owner,
 // and a key on the spec user would unlock a gear and break the Sidenav - Gears test below.
 test.describe('Profile - API key gates', () => {
-  // installWafBypass adds its header with page.route, which cannot see a request the service worker
+  // installWafBypass adds its header through a context route, which cannot see a request the service worker
   // answers; without the header the edge refuses CI runners on /api/user-api-keys/*.
   test.use({ serviceWorkers: 'block' });
   const KEY_ACCESS_DENIED = 'API keys require an active paid subscription';
@@ -367,9 +367,11 @@ test.describe('Profile - API key gates', () => {
     const testAdmin = getTestUsers().admin;
     const mode = await apiReadApiKeyAccessMode(request, testAdmin.accessToken, testAdmin.userId);
     // No predefined tags (Developer bypasses the switch) and trust-approved, so only the switch decides.
+    // Zero credits: the E2E default balance is over the user credit balance cap, which refuses the plan grant below.
     const owner = await apiCreateThrowawayUser(request, 'keyswitch', {
       includePredefinedTags: false,
       apiKeyTrustApproved: true,
+      initialCredits: 0,
     });
     const admin = await openAdminKeysTab(browser, baseURL, owner.userId);
 
@@ -473,7 +475,8 @@ test.describe('Profile - API key gates', () => {
     const routes = await expandRoutes(scope);
     expect(routes).toHaveLength(total);
     expect(routes).toContain('GET /api/sessions');
-    for (const route of routes) expect(route).toMatch(/^[A-Z|]+ \/api\/\S+$/);
+    // A route may carry a qualifier, e.g. 'POST /api/mcp (MCP keys only)' (MCP_ENDPOINT in apiKeyScopes.ts).
+    for (const route of routes) expect(route).toMatch(/^[A-Z|]+ \/api\/\S+( \([^()]+\))?$/);
     await expect(toggle).toHaveText('Hide routes');
 
     const otherScopeRoute = 'GET /api/projects';

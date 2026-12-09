@@ -47,6 +47,8 @@ export interface DataLakeProposalProvenance {
   producer: string;
   /** The producing run, when the producer has one. The join key back to why this was proposed. */
   runId?: string;
+  /** The research configuration the run executed. Absent on rows proposed before it was recorded. */
+  configId?: string;
   /** The question the run was answering, when it had one. Shown to the reviewer as context. */
   query?: string;
   /** The feed the candidate was read from, when it came from one. Never copied onto an admitted file. */
@@ -161,6 +163,14 @@ export type RestoreDataLakeProposalResult =
   | { restored: false; reason: 'not_declined' | 'pending_exists' };
 
 /**
+ * What `unapprove` reports. `not_approved` means the row is not approved any more; `pending_exists`
+ * means a newer proposal for the same source already holds the lake's one pending slot for it.
+ */
+export type UnapproveDataLakeProposalResult =
+  | { unapproved: true; proposal: IDataLakeProposalDocument; previous: IDataLakeProposalDocument }
+  | { unapproved: false; reason: 'not_approved' | 'pending_exists' };
+
+/**
  * What `createProposal` reports. `created: false` is the LOST side of a create race: a concurrent
  * producer run's pending row for the same source landed first, so this candidate is the duplicate
  * open question the caller already has an outcome for. Not an error - the caller reports it as
@@ -179,7 +189,15 @@ export interface ReviewDataLakeProposalInput {
   autoAdmission?: { configId: string };
 }
 
+/** Human rulings on one lake's research proposals, per source host (www stripped, lowercase). */
+export type DataLakeProposalHostCounts = Record<string, { approved: number; declined: number }>;
+
 export interface IDataLakeProposalRepository extends IBaseRepository<IDataLakeProposalDocument> {
+  /**
+   * Approved and declined research proposals per source host. Rows a trusted-site rule admitted are
+   * left out: no human ruled on them. Bounded to the most-ruled hosts so a huge lake stays cheap.
+   */
+  countDecisionsByHost(dataLakeId: string): Promise<DataLakeProposalHostCounts>;
   /**
    * Insert a candidate, always as `pending` - the status is the server's to set, never a caller's.
    * ATOMIC in the one way that matters: at most one pending row per source per lake, enforced by a
@@ -217,6 +235,14 @@ export interface IDataLakeProposalRepository extends IBaseRepository<IDataLakePr
    * rationale stay gone - a decline stripped them, and restoring does not re-fetch the source.
    */
   restoreDeclined(id: string): Promise<RestoreDataLakeProposalResult>;
+  /**
+   * Atomically move an APPROVED proposal back to pending, clearing the reviewer stamp, the admitted
+   * file pointer and any `autoAdmission`. Conditioned on `status: 'approved'`, so two undoes cannot
+   * both succeed. Reports the row as it stood, so a failed follow-up can `rollbackUnapprove`.
+   */
+  unapprove(id: string): Promise<UnapproveDataLakeProposalResult>;
+  /** Put a row `unapprove` reset back as it was, only while it is still pending. */
+  rollbackUnapprove(previous: IDataLakeProposalDocument): Promise<void>;
   /**
    * Record the file an approval admitted, once the ingestion door has created it. `trustedDomain`
    * is the source-rule entry a rule admission matched on the final URL.

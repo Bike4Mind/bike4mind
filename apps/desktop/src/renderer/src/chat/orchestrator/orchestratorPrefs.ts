@@ -1,4 +1,4 @@
-import { parseStoredLayout, singlePaneLayout, type OrchestratorLayout } from './orchestratorLayout';
+import { parseStoredLayout, singlePaneLayout, withoutPins, type OrchestratorLayout } from './orchestratorLayout';
 import { toViewId, type OrchestratorViewId } from './orchestratorViews';
 
 export { ORCHESTRATOR_VIEWS, type OrchestratorViewId } from './orchestratorViews';
@@ -22,6 +22,8 @@ const FOCUS_KEY = 'b4m.orchestrator.focus';
 const SKIN_KEY = 'b4m.orchestrator.skin';
 const SOUND_PACK_KEY = 'b4m.orchestrator.soundPack';
 const PRESENTER_KEY = 'b4m.orchestrator.presenter';
+const HIDE_COMPOSER_KEY = 'b4m.orchestrator.hideComposer';
+const HIDE_DONE_BUBBLES_KEY = 'b4m.orchestrator.hideDoneBubbles';
 
 /** Storage can be blocked or full; every preference then just falls back to its default. */
 function readItem(key: string): string | null {
@@ -103,13 +105,14 @@ export function readLayout(sessionId: string, projectDirectory?: string): Orches
 
 /**
  * Records the layout wherever writeView records a view. The first pane's view is written as the single view
- * too, so a level whose layout is later unreadable still opens on it.
+ * too, so a level whose layout is later unreadable still opens on it. Session pins are kept at the session
+ * level only: at the project and global levels they would name a session unrelated to the next one opened.
  */
 export function writeLayout(sessionId: string, layout: OrchestratorLayout, projectDirectory?: string): void {
-  const stored = JSON.stringify(layout);
-  writeItem(LAYOUT_KEY + sessionId, stored);
-  if (projectDirectory) writeItem(PROJECT_LAYOUT_KEY + projectDirectory, stored);
-  writeItem(LAST_LAYOUT_KEY, stored);
+  writeItem(LAYOUT_KEY + sessionId, JSON.stringify(layout));
+  const shared = JSON.stringify(withoutPins(layout));
+  if (projectDirectory) writeItem(PROJECT_LAYOUT_KEY + projectDirectory, shared);
+  writeItem(LAST_LAYOUT_KEY, shared);
   writeView(sessionId, layout.panes[0].view, projectDirectory);
 }
 
@@ -246,4 +249,22 @@ export function readPresenter(): boolean {
 
 export function writePresenter(on: boolean): void {
   writeItem(PRESENTER_KEY, on ? '1' : '0');
+}
+
+/** Agent View's composer tucked away until asked for (a button or /). Off unless turned on. */
+export function readHideComposer(): boolean {
+  return readItem(HIDE_COMPOSER_KEY) === '1';
+}
+
+export function writeHideComposer(on: boolean): void {
+  writeItem(HIDE_COMPOSER_KEY, on ? '1' : '0');
+}
+
+/** Done agents' last-line bubbles kept off the scene; on unless turned off. */
+export function readHideDoneBubbles(): boolean {
+  return readItem(HIDE_DONE_BUBBLES_KEY) !== '0';
+}
+
+export function writeHideDoneBubbles(on: boolean): void {
+  writeItem(HIDE_DONE_BUBBLES_KEY, on ? '1' : '0');
 }

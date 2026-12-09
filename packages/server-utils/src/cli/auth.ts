@@ -9,9 +9,11 @@ import {
   type CompletionSource,
   type IEmbedBranding,
   type OAuthClientUnpaidAccountLimits,
+  type ApiKeyExposureCeiling,
   type PayerStanding,
+  isAuthSessionActive,
 } from '@bike4mind/common';
-import { User, userApiKeyRepository, cacheRepository } from '@bike4mind/database';
+import { User, userApiKeyRepository, cacheRepository, authSessionRepository } from '@bike4mind/database';
 import { userApiKeyService, cacheService, isTokenVersionCurrent, isTokenTypeAcceptable } from '@bike4mind/services';
 import { extractApiKeyFromHeaders, checkApiKeyRateLimit, rateLimitRefusalInfo } from '../utils/apiKeyRateLimitCheck';
 import { hasAcceptedPolicy } from '../auth/consentGate';
@@ -76,6 +78,10 @@ export interface ApiKeyInfo {
   createdByUserId?: string;
   /** OAuth client that minted this key, present only for a federated exchange key. */
   oauthExchangeClientId?: string;
+  /** An MCP key: admitted only on routes naming a scope it holds. */
+  explicitScopeOnly?: boolean;
+  /** Widest audience the key may publish or share to before the owner must confirm (MCP keys). */
+  exposureCeiling?: ApiKeyExposureCeiling;
   /** The exchange key owner's paid standing at mint; absent when the mint could not read it. */
   payerStanding?: PayerStanding;
 }
@@ -128,8 +134,16 @@ export async function verifyJwtToken(
       throw new Error('Invalid token type');
     }
 
-    // Fetch the user from database to ensure they still exist
-    const user = await User.findById(decoded.id);
+    // The session read runs alongside the user read. A session lookup failure becomes a 5xx
+    // (toApiKeyAuthError); a user read failure stays unwrapped, and when both fail the first wins.
+    const [user, session] = await Promise.all([
+      User.findById(decoded.id),
+      decoded.sid
+        ? authSessionRepository.findBySid(decoded.sid).catch((error: unknown) => {
+            throw toApiKeyAuthError(error);
+          })
+        : null,
+    ]);
     if (!user) {
       throw new Error('User not found');
     }
@@ -140,6 +154,14 @@ export async function verifyJwtToken(
     // Legacy tokens carry no version and normalize to 0 (no mass logout on deploy).
     if (!isTokenVersionCurrent(decoded.tokenVersion, user.tokenVersion)) {
       throw new Error('Session expired');
+    }
+
+    // A token carrying a sid is only as live as its AuthSession, which logout, per-device sign-out and
+    // reuse detection revoke. Same check as the REST strategy (apps/client/server/auth/verifyJwtPayload.ts).
+    // It runs before assertCliSessionAllowed, whose admin/developer early return must not skip it.
+    // Sid-less tokens have no session to check.
+    if (decoded.sid && (!session || session.userId !== user.id || !isAuthSessionActive(session))) {
+      throw new UnauthorizedError('Session expired');
     }
 
     // P0-B abuse gate: the REST consent middleware (auth.ts) only guards baseApi routes,
@@ -168,10 +190,10 @@ export async function verifyJwtToken(
       throw new ForbiddenError(`${MFA_ENROLLMENT_REQUIRED_MESSAGE} Set it up in the web app to continue.`);
     }
 
-    // Shared web surfaces identify device sessions from trusted server metadata;
+    // Shared web surfaces identify device sessions from the session row loaded above;
     // dedicated CLI/API surfaces apply the policy to every JWT.
     try {
-      await assertCliSessionAllowed(user, decoded.sid, options);
+      await assertCliSessionAllowed(user, session, options);
     } catch (error) {
       throw toApiKeyAuthError(error);
     }
@@ -237,6 +259,8 @@ function toApiKeyInfo(v: {
   currentSpend?: number;
   createdByUserId?: string;
   oauthExchangeClientId?: string;
+  explicitScopeOnly?: boolean;
+  exposureCeiling?: ApiKeyExposureCeiling;
   payerStanding?: PayerStanding;
 }): ApiKeyInfo {
   return {
@@ -254,6 +278,8 @@ function toApiKeyInfo(v: {
     currentSpend: v.currentSpend,
     createdByUserId: v.createdByUserId,
     oauthExchangeClientId: v.oauthExchangeClientId,
+    explicitScopeOnly: v.explicitScopeOnly,
+    exposureCeiling: v.exposureCeiling,
     payerStanding: v.payerStanding,
   };
 }
@@ -357,6 +383,15 @@ export async function verifyApiKey(
         status: 403,
         userId: validation.userId,
         keyId: validation.keyId,
+      });
+      throw new ForbiddenError('This key cannot be used for this endpoint');
+    }
+
+    // An MCP key is confined to the routes that name its scopes; this verifier has no scope-less route to offer.
+    if (validation.explicitScopeOnly) {
+      Logger.globalInstance.warn('API key rejected: MCP key used on a route that does not accept it', {
+        keyId: validation.keyId,
+        userId: validation.userId,
       });
       throw new ForbiddenError('This key cannot be used for this endpoint');
     }
@@ -524,6 +559,8 @@ const JWT_RATE_LIMIT_BY_SOURCE: Record<CompletionSource, number> = {
   // Never applies: a desktop request matches the client bucket below first and gets its cap.
   desktop: 100,
   agent: 1000,
+  // Same as api: a JWT caller sending a b4m-mcp UA was api before and keeps its limit.
+  mcp: 100,
   api: 100,
   web: 100,
   system: 100,

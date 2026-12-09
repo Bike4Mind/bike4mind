@@ -19,14 +19,16 @@ import { toast } from 'sonner';
 import { QueryClient } from '@tanstack/react-query';
 import perfLogger from '../../utils/performanceLogger';
 import { CommandArgExtra } from '@client/app/utils/commands';
-import { classifyQueryComplexity, DAILY_FREE_LIMIT_REACHED_ERROR_CODE } from '@bike4mind/common';
+import {
+  classifyQueryComplexity,
+  DAILY_FREE_LIMIT_REACHED_ERROR_CODE,
+  type SessionRetentionMode,
+} from '@bike4mind/common';
 import { createOptimisticSessionId } from '@client/app/utils/llm';
 import { SEND_REQUEST_TIMEOUT_MS } from '@client/app/utils/requestTimeouts';
 import { blankRapidReplies, terminalQuests } from '@client/app/hooks/chatCompletionState';
 import { getSurfaceChatContext } from '@client/app/utils/surfaceChatContext';
 import { MODEL_CONFIGURATIONS_QUERY_KEY } from '@client/app/hooks/data/modelAccessRevision';
-import { FREE_QUEST_LIMIT_REACHED_ERROR_CODE } from '@bike4mind/common';
-import { useQuestMasterUpgrade } from '../subscription/questMasterUpgrade';
 
 // modelAdmission's refusal of a model the caller's access entry does not admit (b4m-core/services/src/llm/modelAdmission.ts).
 const MODEL_ACCESS_REFUSAL = /^Model ".+" is not accessible\b/;
@@ -46,6 +48,8 @@ export type LLMCommandArgs = {
    * omitted when `currentSession` already exists (see the requestPayload guard).
    */
   agentIds?: string[];
+  /** Asks for a temporary chat; like `agentIds`, sent only on the turn that creates the session. */
+  retentionMode?: SessionRetentionMode;
   sendJsonMessage?: WebsocketContextValue['sendJsonMessage'];
   promptFileIds: string[];
   /** The subset of `promptFileIds` scoped to this message only; the server pins the rest. */
@@ -54,7 +58,6 @@ export type LLMCommandArgs = {
   questId?: string;
   /** Correct-and-retry target: the quest whose answer the user says was wrong. */
   correctsQuestId?: string;
-  enableQuestMaster?: boolean;
   enableMementos?: boolean;
   enableArtifacts?: boolean;
   enableAgents?: boolean;
@@ -63,7 +66,6 @@ export type LLMCommandArgs = {
   tools: B4MLLMTools[];
   projectId?: string;
   organizationId?: string | null;
-  questMaster?: LLMApiRequestBody['questMaster'];
   researchMode?: LLMApiRequestBody['researchMode'];
   /** Suppresses the server's own tool auto-offers for this turn. See LLMContext.skipAutoOffers. */
   skipAutoOffers?: LLMApiRequestBody['skipAutoOffers'];
@@ -145,20 +147,19 @@ export async function handleLLMCommand(
       workBenchFiles,
       currentSession,
       agentIds,
+      retentionMode,
       model,
       dashboardParams,
       promptFileIds,
       messageOnlyFileIds,
       questId,
       correctsQuestId,
-      enableQuestMaster,
       queryClient,
       tools,
       projectId,
       organizationId,
       max_tokens = 2048,
       enableAgents,
-      questMaster,
       researchMode,
       skipAutoOffers,
       skipRapidReply,
@@ -197,7 +198,17 @@ export async function handleLLMCommand(
             queryClient,
             questId,
             currentSession?.id,
-            { replies: [], reply: undefined, prompt: userPrompt, timestamp: new Date(), status: undefined },
+            {
+              replies: [],
+              reply: undefined,
+              prompt: userPrompt,
+              timestamp: new Date(),
+              status: undefined,
+              // The cache merges the server ack over the cached quest, and the ack omits the plan id
+              // the server cleared, so without these the retry would keep showing the legacy plan note.
+              questMasterPlanId: undefined,
+              questMasterReply: undefined,
+            },
             cb
           )
       : currentSession?.id || tmpSessionId
@@ -214,6 +225,7 @@ export async function handleLLMCommand(
     const {
       currentSession: _currentSession,
       agentIds: _omitAgentIds,
+      retentionMode: _omitRetentionMode,
       mcpServers: _omitMcpServers,
       disabledMcpConnections: _omitDisabledMcpConnections,
       enabledPlatformMcpConnections: _omitEnabledPlatformMcpConnections,
@@ -284,13 +296,13 @@ export async function handleLLMCommand(
         // Workbench agents are a session-creation input: only the id-less (new-session) turn may
         // carry them, so an existing session's agents are never re-stamped from stale local state.
         ...(agentIds?.length && !currentSession?.id ? { agentIds } : {}),
+        ...(retentionMode === 'temporary' && !currentSession?.id ? { retentionMode } : {}),
         historyCount,
         clientSubmittedAt: clientPromptSentTime,
         fabFileIds,
         message: userPrompt,
         messageFileIds: promptFileIds,
         ...(messageOnlyFileIds?.length ? { messageOnlyFileIds } : {}),
-        enableQuestMaster,
         enableMementos: args.enableMementos,
         enableArtifacts: args.enableArtifacts,
         enableAgents: args.enableAgents,
@@ -304,7 +316,6 @@ export async function handleLLMCommand(
         tools,
         projectId,
         organizationId,
-        ...(questMaster ? { questMaster } : {}),
         ...(researchMode ? { researchMode } : {}),
         ...(skipAutoOffers ? { skipAutoOffers: true } : {}),
         // Include mcpServers if it's an array (even empty - means user disabled all)
@@ -414,8 +425,6 @@ export async function handleLLMCommand(
 
       if (status === 404) {
         toast.error(i18n.t('session.errors.notebookDeleted'));
-      } else if (status === 403 && error.response?.data?.errorCode === FREE_QUEST_LIMIT_REACHED_ERROR_CODE) {
-        useQuestMasterUpgrade.getState().open();
       } else if (status === 403 && isModelAccessRefusal(error.response?.data)) {
         // An admin turned the model off after this picker loaded; refetch access so the picker drops it now
         // rather than when the access revision reaches this tab.

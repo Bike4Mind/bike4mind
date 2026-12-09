@@ -17,12 +17,15 @@ const read = (rel: string) => readFileSync(path.join(REPO_ROOT, rel), 'utf8');
 // Add a handler here only after tracing that it reaches neither, and record it in the audit doc.
 const OUTSIDE_VPC = [
   'apps/client/server/websocket/heartbeat.func',
+  'apps/workers/src/callableFunctions/sourceFetch.handler',
   'apps/workers/src/cron/providerUsagePoll.handler',
+  'apps/workers/src/cron/statusExternalWatch.handler',
   'apps/workers/src/events/serviceHealthAlarmToSlack.handler',
   'apps/workers/src/events/wafAlarmToSlack.handler',
   'apps/workers/src/mcp/remoteMcpCall.handler',
   'apps/workers/src/media/imageProcessor.handler',
   'apps/workers/src/media/publishThumbnailRenderer.handler',
+  'apps/workers/src/publish/reactArtifactTranspiler.handler',
 ];
 
 /** The object literal a `handler:` key sits in: the Lambda's own declaration. */

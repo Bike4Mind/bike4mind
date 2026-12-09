@@ -4,12 +4,19 @@ import { ISessionDocument } from './SessionTypes';
 import { IRegInviteDocument } from './RegistrationInviteType';
 import { IOrganizationDocument } from './OrganizationTypes';
 import { ICounters } from './CounterTypes';
-import type { PushNotificationPreferences } from '../../schemas/pushNotification';
+import type { InterruptionFeedback, PushNotificationPreferences } from '../../schemas/pushNotification';
 import type { BriefSchedule } from '../../schemas/brief';
 import { IMementoDocument } from './MementoTypes';
-import { ICreditHolder, ICreditHolderFlooredDebit, ICreditHolderMethods } from './CreditHolderTypes';
+import {
+  ICreditHolder,
+  ICreditHolderCappedIncrement,
+  IUserOwnedAgentCredits,
+  ICreditHolderFlooredDebit,
+  ICreditHolderMethods,
+} from './CreditHolderTypes';
 import { PaginatedResponse, UserReasoningEffort } from '../common';
 import type { AuthStrategy } from '../../schemas/user';
+import type { InterventionHold } from '../../schemas/autoContainment';
 import type { SuspensionReasonCategory } from '../../accountSuspensionCategories';
 import type { SignupRiskSignal } from '../../schemas/settings';
 import type { SignupRiskAutoApprovalPolicy } from '../../schemas/signupRiskReview';
@@ -271,6 +278,14 @@ export interface IUserPreferences {
    * the GET route treat a missing or disabled schedule as off.
    */
   briefSchedule?: BriefSchedule;
+  /** Opt-in for a brief after each synced busy block; set through `PUT /api/v1/briefs/busy-blocks`. */
+  busyBlockBrief?: { enabled: boolean };
+  /**
+   * Which block-end brief pushes to hold (see isBlockEndPushHeld). The run summary sent when the block brief
+   * does not cover the runs still goes out. Set through `PUT /api/v1/assistant/interruptions`; a general
+   * preferences write can still revert or clear it.
+   */
+  interruptionFeedback?: InterruptionFeedback;
 }
 
 /**
@@ -318,7 +333,7 @@ export interface IUserModeration {
   hits: IModerationHit[];
   /** Current escalation state. */
   status: UserModerationStatus;
-  /** When `status` last changed. */
+  /** When an admin last set `status`. Automatic escalations leave it alone, so it marks the last human review. */
   statusChangedAt: Date | null;
   /** While `throttled`, the instant the throttle expires. */
   throttledUntil: Date | null;
@@ -326,6 +341,36 @@ export interface IUserModeration {
   appealedAt?: Date | null;
   /** The most recent appeal message the user submitted, surfaced to admins for review. */
   appealText?: string | null;
+}
+
+/**
+ * Moderation categories severe enough that every hit is alerted on and queued for admin review,
+ * whatever the user's escalation status. Matching is exact against `IModerationHit.categories`.
+ */
+export const MODERATION_SEVERE_CATEGORIES: readonly string[] = ['sexual/minors'];
+
+/** Display names for each {@link ModerationHitSource}, shared by the review list and the escalation alert. */
+export const MODERATION_SOURCE_LABELS: Record<ModerationHitSource, string> = {
+  openai: 'OpenAI moderation',
+  bedrock: 'Bedrock guardrail',
+  provider: 'Provider refusal',
+};
+
+/** Statuses the admin moderation review list always shows: they await a human decision. */
+export const MODERATION_REVIEW_STATUSES = [
+  'throttled',
+  'suspend_pending',
+] as const satisfies readonly UserModerationStatus[];
+
+/** One row of the admin text-moderation review list. */
+export interface ModerationReviewUser {
+  id: string;
+  name: string | null;
+  email: string | null;
+  createdAt: Date | null;
+  moderation: IUserModeration;
+  /** Whether a retained hit carries a {@link MODERATION_SEVERE_CATEGORIES} label newer than the last status change. */
+  hasUnreviewedSevereHit: boolean;
 }
 
 export const THROTTLE_TIERS = ['none', 'shadow'] as const;
@@ -444,11 +489,13 @@ export interface IClientUsageEntry {
 
 export interface IUser extends ICreditHolder {
   id: string;
-  /** Durable admission id; deleting a QuestMaster plan never restores the allowance. */
+  /** Stored data only: written by the retired in-chat QuestMaster free start, read by nothing. */
   freeQuestStartId?: string;
   username: string;
   name: string;
   email: string | null;
+  /** Addresses the account has changed away from, normalised; erased with the account. */
+  previousEmails?: string[];
   password: string | null;
   /**
    * Whether `password` is a real, user-known credential usable for authentication
@@ -491,6 +538,11 @@ export interface IUser extends ICreditHolder {
   /** GrantPackage this account redeemed at signup; its grant claims the inbox like the default grant. */
   grantPackageId?: string | null;
   /**
+   * One-time post-sign-in landing path stamped at signup (invite, then grant package). Returned in the
+   * response that issues the first full session, and cleared in the same write.
+   */
+  firstLandingPath?: string | null;
+  /**
    * Canonical inbox (canonicalizeEmail) this account claimed its free-credit grant under. Unset
    * until a grant is claimed; unique across users, so aliases of one inbox share a single grant.
    */
@@ -507,6 +559,8 @@ export interface IUser extends ICreditHolder {
   signupGrantHeldReason?: 'budget_exhausted' | 'risk_review' | null;
   /** When the signup tranche was last held for an exhausted daily budget. */
   signupGrantHeldAt?: Date | null;
+  /** Graduated automated holds (apps/workers/src/security/autoContainment), one per deciding decision. */
+  interventionHolds?: InterventionHold[];
   level: UserLevelType;
   isBanned: boolean;
   /** Why the account is suspended, as told to the user; null when not suspended or suspended without one. */
@@ -535,6 +589,15 @@ export interface IUser extends ICreditHolder {
   deletion?: IUserDeletion | null;
   /** When the next scheduled brief is due; unset while the brief schedule is off. See `preferences.briefSchedule`. */
   nextBriefAt?: Date;
+  /** When the last scheduled or event-triggered brief started; the debounce both paths claim. */
+  lastBriefStartedAt?: Date;
+  /** Busy intervals synced from the device calendar, merged and sorted; see `preferences.busyBlockBrief`. */
+  busyBlocks?: { start: Date; end: Date }[];
+  busyBlocksSyncedAt?: Date;
+  /** End of the earliest stored block not yet briefed; unset when none is pending or the opt-in is off. */
+  nextBlockBriefAt?: Date;
+  /** End of the last block a brief was claimed for, so a re-sync cannot re-arm it. */
+  lastBlockBriefEnd?: Date;
   /** Private erasure retry state, including restored accounts with no deletion schedule. */
   accountFilePurge?: {
     startedAt?: Date;
@@ -548,6 +611,9 @@ export interface IUser extends ICreditHolder {
   /** Server-side lease preventing a data export from racing permanent account cleanup. */
   /** `jobId` names the export job holding it; leases taken before it was recorded have none. */
   accountDataExportLease?: { id: string; jobId?: string; expiresAt: Date };
+  activityInsightsReportAdmissions?: string[];
+  /** Private monotonic write fence serializing analytics with account erasure; never returned by ordinary reads. */
+  activityCounterWriteFence?: number;
   /**
    * Marks a non-human system account (e.g., the Overwatch ingest user).
    * All auth surfaces must call requireNonSystemUser() - system accounts cannot log in.
@@ -614,6 +680,8 @@ export interface IUser extends ICreditHolder {
    * rejected server-side on all verify paths (REST, websocket, refresh).
    */
   tokenVersion: number;
+  /** Bumped only to fence OAuth client role grants against account deletion (oauthClientAdmin.ts). */
+  roleAssignmentVersion?: number;
 
   /**
    * When true, the user must change their password before accessing the application.
@@ -668,7 +736,7 @@ export interface IUser extends ICreditHolder {
     slackTeamId?: string;
     // User access token for user-scoped APIs (e.g., reminders). Protected by select: false in DB schema.
     slackUserToken?: string;
-    // OAuth scopes granted by the user (e.g., ['identity.basic', 'reminders:write'])
+    // OAuth scopes granted by the user (e.g., ['reminders:write'])
     slackUserScopes?: string[];
     defaultNotebookId?: string;
     autoCreateNotebook?: boolean;
@@ -718,6 +786,11 @@ export interface IUser extends ICreditHolder {
   referralCode?: string | null;
   /** The invite this account signed up through; absent for uninvited and pre-existing accounts. */
   signupInvite?: SignupInvite;
+  /**
+   * The active OAuth client whose /oauth/authorize flow this account was created in. Written once at
+   * creation (immutable in UserModel); null for every other signup and for pre-existing accounts.
+   */
+  signupClientId?: string | null;
 
   /**
    * This field is used to store the current selected organization ID.
@@ -870,6 +943,9 @@ export interface IUser extends ICreditHolder {
    * @default []
    */
   authorizedEmailAddresses?: string[];
+
+  /** Platform addresses this user held before; they are never reassigned to another user. */
+  releasedPlatformEmailAddresses?: { address: string; releasedAt: Date }[];
 
   /**
    * User's preferred voice for voice sessions
@@ -1104,7 +1180,12 @@ export interface SignupInvite {
 }
 
 export interface IUserRepository
-  extends IBaseRepository<IUserDocument>, ICreditHolderMethods, ICreditHolderFlooredDebit {
+  extends
+    IBaseRepository<IUserDocument>,
+    ICreditHolderMethods,
+    ICreditHolderFlooredDebit,
+    ICreditHolderCappedIncrement,
+    IUserOwnedAgentCredits {
   findByUsernameOrEmail: (username: string, email?: string | null) => Promise<IUserDocument | null>;
   findByEmail: (email: string) => Promise<IUserDocument | null>;
   /**
@@ -1248,6 +1329,11 @@ export interface IUserRepository
    * override field first gets its legacy-derived override written. False when the user does not exist.
    */
   setPlanStorageLimit: (userId: string, planStorageLimitMb: number) => Promise<boolean>;
+  /**
+   * Clears `planStorageLimit` (to null) and re-derives `storageLimit` the same way, so it falls back to the
+   * override, or to DEFAULT_STORAGE_LIMIT_MB without one. Deletes nothing. False when the user does not exist.
+   */
+  clearPlanStorageLimit: (userId: string) => Promise<boolean>;
   /** The user's `currentStorageSize` (missing counts as 0), or null when the user does not exist. */
   findCurrentStorageSize: (userId: string) => Promise<number | null>;
   /** One keyset page of user ids in `_id` order, starting after `afterId` (null = first page). */
@@ -1272,13 +1358,21 @@ export interface IUserRepository
    */
   recordModerationHit: (userId: string, hit: IModerationHit) => Promise<IUserDocument | null>;
   /**
+   * The admin text-moderation review list: users in a {@link MODERATION_REVIEW_STATUSES} status, plus
+   * users with a severe-category hit newer than their last status change. Most recent hit first.
+   */
+  findModerationReviewQueue: (limit: number) => Promise<ModerationReviewUser[]>;
+  /** How many users {@link findModerationReviewQueue} would list, counting stops at `limit`. */
+  countModerationReviewQueue: (options?: { limit?: number }) => Promise<number>;
+  /**
    * Transition a user's moderation escalation state. Leaves `isModerated` alone. Returns the
-   * updated user.
+   * updated user. `automatic` marks a policy-driven transition: it does not stamp
+   * `statusChangedAt`, which records the last admin decision.
    */
   setModerationStatus: (
     userId: string,
     status: UserModerationStatus,
-    options?: { throttledUntil?: Date | null }
+    options?: { throttledUntil?: Date | null; automatic?: boolean }
   ) => Promise<IUserDocument | null>;
   /**
    * Store a recomputed risk score. Preserve pending holds and approved/banned rulings in the
@@ -1290,6 +1384,11 @@ export interface IUserRepository
    * in id order; pass the last id back as `afterId` for the next page.
    */
   findRiskScoringCandidateIds: (since: Date, options: { afterId?: string; limit: number }) => Promise<string[]>;
+  /**
+   * Non-system users created within [from, to] whose email host is exactly `host` (case-insensitive,
+   * soft-deleted rows included), and how many of them are banned. Feeds the signup risk score.
+   */
+  countSignupsOnEmailHost: (host: string, from: Date, to: Date) => Promise<{ total: number; banned: number }>;
   /** Unbanned users whose risk review is pending, highest score first, at most `limit`. */
   findPendingRiskReviews: (limit: number) => Promise<IUserDocument[]>;
   /** Count of the users findPendingRiskReviews would return; `options.limit` stops counting there. */

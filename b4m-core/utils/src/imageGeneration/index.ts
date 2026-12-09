@@ -1,4 +1,4 @@
-import { ImageGenerationVendor } from '@bike4mind/common';
+import { type ImageProviderUsageObserver, ImageGenerationVendor } from '@bike4mind/common';
 import { OpenAIImageService } from './OpenAIImageService';
 import { TestImageService } from './TestImageService';
 import { BFLImageService } from './BFLImageService';
@@ -49,11 +49,12 @@ export function aiImageService<V extends keyof ImageServiceTypes & ImageGenerati
   vendor: V,
   apiKey: string,
   logger: Logger,
-  imageProcessorLambdaName?: string
+  imageProcessorLambdaName?: string,
+  usageObserver?: ImageProviderUsageObserver
 ): ImageServiceTypes[V] {
   switch (vendor) {
     case 'openai':
-      return new OpenAIImageService(apiKey, logger, imageProcessorLambdaName) as ImageServiceTypes[V];
+      return new OpenAIImageService(apiKey, logger, imageProcessorLambdaName, usageObserver) as ImageServiceTypes[V];
     case 'test':
       // TestImageService inherits from AIImageService, so it accepts imageProcessorLambdaName
       return new TestImageService(apiKey, logger, imageProcessorLambdaName) as ImageServiceTypes[V];

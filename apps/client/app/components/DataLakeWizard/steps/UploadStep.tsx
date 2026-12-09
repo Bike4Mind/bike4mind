@@ -75,8 +75,8 @@ function describeFailures(failedFiles: number, processingFailedFiles: number): s
  * (a fallback lake has none and always serves); reads `servesRetrieval` from the same shared helper
  * the health badge uses, so the two can never disagree.
  *
- * A draft gets a Publish button when the lake id is known. Whoever reached this screen created the
- * lake or could add files to it, so they can publish it; the server checks that again regardless.
+ * A draft gets a Go live button when the lake id is known. Whoever reached this screen created the
+ * lake or could add files to it, so they can take it live; the server checks that again regardless.
  */
 function NonServingLakeNotice({ status, lakeId }: { status: DataLakeStatus | undefined; lakeId: string | undefined }) {
   const promoteLake = usePromoteDataLake();
@@ -90,8 +90,8 @@ function NonServingLakeNotice({ status, lakeId }: { status: DataLakeStatus | und
     : `This ${DATA_LAKE} is not serving retrieval yet (${status}), so it does not ground answers.`;
   const detail = isDraft
     ? lakeId
-      ? `Your files are stored and indexed. Publish the ${DATA_LAKE} to let the assistant search them.`
-      : `Your files are stored and indexed. Publish the ${DATA_LAKE} from the ${DATA_LAKES} list to let the assistant search them.`
+      ? `Your files are stored and indexed. Use Go live on the ${DATA_LAKE} to let the assistant search them.`
+      : `Your files are stored and indexed. Use Go live in the ${DATA_LAKES} list to let the assistant search them.`
     : `The assistant will not search these files while the ${DATA_LAKE} stays in this state.`;
   return (
     <Alert
@@ -123,7 +123,7 @@ function NonServingLakeNotice({ status, lakeId }: { status: DataLakeStatus | und
             }
             sx={{ mt: 1 }}
           >
-            Publish
+            Go live
           </Button>
         )}
       </Box>
@@ -443,8 +443,8 @@ export default function UploadStep() {
           {progress.errorKind === 'validation' && !isAppendMode && (
             <Alert color="warning" variant="soft" sx={{ maxWidth: 400, textAlign: 'left' }}>
               <Typography level="body-xs">
-                <strong>Common fixes:</strong> The {DATA_LAKE} Name needs at least {MIN_DATA_LAKE_SLUG_LENGTH} letters
-                or numbers, and the Tag Prefix must end with &quot;:&quot; (e.g. &quot;legal:&quot;).
+                <strong>Common fixes:</strong> The {DATA_LAKE} Name needs at least {MIN_DATA_LAKE_SLUG_LENGTH} Latin
+                letters (a-z) or digits, and the Tag Prefix must end with &quot;:&quot; (e.g. &quot;legal:&quot;).
               </Typography>
             </Alert>
           )}

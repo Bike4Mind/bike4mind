@@ -1,11 +1,21 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Schema, model, Document, Model } from 'mongoose';
-import { BaseArtifact, ArtifactTypeSchema, RepositoryPatch, RepositoryUpdateOptions } from '@bike4mind/common';
+import {
+  BaseArtifact,
+  ArtifactTypeSchema,
+  RepositoryPatch,
+  RepositoryUpdateOptions,
+  SESSION_RETENTION_MODES,
+  type SessionRetentionMode,
+} from '@bike4mind/common';
 import BaseRepository from '@bike4mind/db-core';
 import { organizationContentPolicyPlugin } from '../../utils/organizationSharingPolicy';
+import { excludeTemporaryReads, isOneId } from '../../utils/temporarySessionPlugin';
 
 // Mongoose document interface - omit 'id' from BaseArtifact to avoid conflict with Document._id
-export interface IArtifactDocument extends Omit<BaseArtifact, 'id'>, Document {
+export interface IArtifactDocument extends Omit<BaseArtifact, 'id'>, Document<string> {
   id: string; // Custom id field
+  retentionMode?: SessionRetentionMode;
   softDelete(): Promise<IArtifactDocument>;
   restore(): Promise<IArtifactDocument>;
 }
@@ -58,6 +68,13 @@ const ArtifactSchema = new Schema(
     versionTag: {
       type: String,
       maxlength: 100,
+    },
+    // Last allocated version number; unset on artifacts that predate it. Written only by
+    // claimNextVersionNumber/seedVersionCounter; select:false keeps it out of reads.
+    lastVersionNumber: {
+      type: Number,
+      min: 1,
+      select: false,
     },
     currentVersionId: {
       type: Schema.Types.ObjectId,
@@ -117,6 +134,14 @@ const ArtifactSchema = new Schema(
     },
     sessionId: {
       type: String,
+    },
+    // 'temporary' when made in a temporary session (stamped on create below). Immutable so no
+    // update can turn it back into an ordinary artifact (a whole-doc replace still drops it; there
+    // are no Artifact replace callers); see b4m-core/common sessionRetention.ts.
+    retentionMode: {
+      type: String,
+      enum: [...SESSION_RETENTION_MODES],
+      immutable: true,
     },
     parentArtifactId: {
       type: String,
@@ -262,6 +287,23 @@ ArtifactSchema.methods.restore = function () {
   return this.save();
 };
 
+// Temporary-session artifacts stay out of every listing and search. A read still sees them when it
+// opens one artifact (`id`/`_id`), reads inside one chat (`sessionId`), or one agent run
+// (`sourceQuestId`: persistAgentArtifacts counts a run's artifacts to avoid writing them twice).
+excludeTemporaryReads(ArtifactSchema, filter =>
+  [filter.id, filter._id, filter.sessionId, filter.sourceQuestId].some(isOneId)
+);
+
+ArtifactSchema.pre('save', async function () {
+  if (!this.isNew || !mongoose.isValidObjectId(this.sessionId) || this.get('retentionMode') === 'temporary') return;
+  // Lazy import, as in organizationContentPolicyPlugin, to keep the model graph free of cycles.
+  const { Session } = await import('../auth/SessionModel');
+  const temporary = await Session.exists({ _id: this.sessionId, retentionMode: 'temporary' })
+    .setOptions({ includeDeleted: true })
+    .session(this.$session() ?? null);
+  if (temporary) this.set('retentionMode', 'temporary');
+});
+
 ArtifactSchema.plugin(organizationContentPolicyPlugin);
 
 export const Artifact: Model<IArtifactDocument> =
@@ -272,6 +314,24 @@ export const Artifact: Model<IArtifactDocument> =
 // Fields the public artifact list and search return; content and sharing state are never loaded.
 const PUBLIC_ARTIFACT_LIST_FIELDS =
   'id type title description version versionTag status tags sessionId projectId visibility createdAt updatedAt';
+
+type PublicArtifactListItem = Pick<
+  IArtifactDocument,
+  | '_id'
+  | 'id'
+  | 'type'
+  | 'title'
+  | 'description'
+  | 'version'
+  | 'versionTag'
+  | 'status'
+  | 'tags'
+  | 'sessionId'
+  | 'projectId'
+  | 'visibility'
+  | 'createdAt'
+  | 'updatedAt'
+>;
 
 export class ArtifactRepository extends BaseRepository<IArtifactDocument> {
   constructor(model: Model<IArtifactDocument>) {
@@ -299,20 +359,51 @@ export class ArtifactRepository extends BaseRepository<IArtifactDocument> {
   }
 
   /**
-   * Partial update that matches only while `userId` still owns the artifact or is in
-   * permissions.canWrite, and it is not deleted; null otherwise. `deletedAt: null` is explicit because
-   * Artifact is not a softDeletePlugin model. Must stay in sync with canUserWriteArtifact in
-   * b4m-core/services/src/artifactService/update.ts.
+   * Matches the artifact only while `userId` owns it or is in permissions.canWrite, and it is not deleted
+   * (`deletedAt: null` is explicit because Artifact is not a softDeletePlugin model).
+   * Must stay in sync with canUserWriteArtifact in b4m-core/services/src/artifactService/update.ts.
    */
+  private writeAccessFilter(userId: string, id: string) {
+    return { id, deletedAt: null, $or: [{ userId }, { 'permissions.canWrite': userId }] };
+  }
+
+  /** Partial update under the write-access filter; null when refused. `extraFilter` narrows the match but cannot widen it. */
   async updateWithWriteAccess(
     userId: string,
-    data: Partial<IArtifactDocument> & { id: string }
+    data: Partial<IArtifactDocument> & { id: string },
+    extraFilter?: Record<string, unknown>
   ): Promise<IArtifactDocument | null> {
     const { id, ...updateData } = data;
     return this._plainUpdate<IArtifactDocument>(
-      { id, deletedAt: null, $or: [{ userId }, { 'permissions.canWrite': userId }] },
+      { ...extraFilter, ...this.writeAccessFilter(userId, id) },
       updateData as Record<string, unknown>
     );
+  }
+
+  /** Atomically allocates the next version number under the write-access filter; null when refused or not yet seeded. */
+  async claimNextVersionNumber(userId: string, id: string): Promise<number | null> {
+    const query = this.model
+      .findOneAndUpdate(
+        { ...this.writeAccessFilter(userId, id), lastVersionNumber: { $exists: true } },
+        { $inc: { lastVersionNumber: 1 }, $set: { updatedAt: new Date() } },
+        { new: true, runValidators: true }
+      )
+      .select('+lastVersionNumber');
+    if (this._txn) query.session(this._txn);
+    const doc = await query;
+    // The counter is schema-only, deliberately absent from IArtifactDocument.
+    return (doc as { lastVersionNumber?: number } | null)?.lastVersionNumber ?? null;
+  }
+
+  /** Seeds the counter (seed = highest existing version) under the write-access filter; no-op when set or access is refused. */
+  async seedVersionCounter(userId: string, id: string, seed: number): Promise<void> {
+    const query = this.model.updateOne(
+      { ...this.writeAccessFilter(userId, id), lastVersionNumber: { $exists: false } },
+      { $set: { lastVersionNumber: seed } },
+      { runValidators: true }
+    );
+    if (this._txn) query.session(this._txn);
+    await query;
   }
 
   /** Keep collaborator grants and flags while replacing the scoped owner's access in one write. */
@@ -358,7 +449,7 @@ export class ArtifactRepository extends BaseRepository<IArtifactDocument> {
       .select(PUBLIC_ARTIFACT_LIST_FIELDS)
       .sort({ _id: -1 })
       .limit(limit + 1)
-      .lean()
+      .lean<PublicArtifactListItem[]>()
       .exec();
 
     const hasMore = result.length > limit;

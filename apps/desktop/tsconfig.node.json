@@ -23,7 +23,11 @@
     "src/main/**/*.ts",
     "src/preload/**/*.ts",
     "src/shared/**/*.ts",
+    "src/host/**/*.ts",
     "electron.vite.config.ts",
+    "vite.host.config.ts",
+    "buildShared.ts",
+    "scripts/exportHostProtocolSchema.ts",
     "vitest.config.ts"
   ]
 }

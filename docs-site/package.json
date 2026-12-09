@@ -23,7 +23,6 @@
     "@docusaurus/preset-classic": "3.10.2",
     "@easyops-cn/docusaurus-search-local": "^0.51.1",
     "@mdx-js/react": "^3.0.0",
-    "clsx": "^2.0.0",
     "prism-react-renderer": "^2.3.0",
     "react": "^18.2.0",
     "react-dom": "^18.2.0"
@@ -32,7 +31,6 @@
     "@docusaurus/module-type-aliases": "3.10.2",
     "@docusaurus/tsconfig": "3.10.2",
     "@docusaurus/types": "3.10.2",
-    "@pulumi/aws": "^7.16.0",
     "@types/node": "^24.0.0",
     "@types/react": "^18.2.42",
     "@types/react-dom": "^18.2.42",
@@ -61,7 +59,15 @@
       "fast-uri@>=3.0.0 <4.0.0": "^3.1.9",
       "postcss-selector-parser@<6.1.5": "^6.1.5",
       "tinypool@<2.1.2": "^2.1.2",
-      "uuid@<11.1.1": "^11.1.1"
+      "uuid@<11.1.1": "^11.1.1",
+      "cross-spawn@>=7.0.0 <7.1.0": "^7.1.0",
+      "websocket-driver@<0.8.2": "^0.8.2",
+      "http-proxy-middleware@>=2.0.0 <2.0.12": "^2.0.12",
+      "terser@>=5.0.0 <5.51.3": "^5.51.3",
+      "ws@>=7.0.0 <7.5.14": "^7.5.14",
+      "ws@>=8.0.0 <8.23.0": "^8.23.0",
+      "joi@>=17.0.0 <17.13.9": "^17.13.9",
+      "follow-redirects@>=1.0.0 <1.16.2": "^1.16.2"
     }
   }
 }

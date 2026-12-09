@@ -44,6 +44,51 @@ describe('DataLakeProposalRepository', () => {
     await DataLakeProposalModel.ensureIndexes();
   });
 
+  it('declares the admitted-file index as partial on a string pointer, not sparse', async () => {
+    const indexes = await DataLakeProposalModel.collection.indexes();
+    const index = indexes.find(i => JSON.stringify(i.key) === JSON.stringify({ dataLakeId: 1, admittedFabFileId: 1 }));
+    expect(index?.partialFilterExpression).toEqual({ admittedFabFileId: { $type: 'string' } });
+    expect(index?.sparse).toBeUndefined();
+  });
+
+  describe('countDecisionsByHost', () => {
+    const rule = async (
+      url: string,
+      status: 'approved' | 'declined',
+      overrides: Partial<CreateDataLakeProposalInput> = {}
+    ) => {
+      const row = await create({ sourceUrl: url, canonicalSourceKey: url, ...overrides });
+      await repo.claimForReview(row.id, review({ status }));
+    };
+
+    it('counts approved and declined research proposals per host, merging www and case', async () => {
+      await rule('https://medium.com/a', 'declined');
+      await rule('https://www.Medium.com/b', 'declined');
+      await rule('https://user:pw@medium.com:8443/c?x=1', 'approved');
+      await rule('https://other.org/a', 'approved');
+
+      expect(await repo.countDecisionsByHost('lake-1')).toEqual({
+        'medium.com': { approved: 1, declined: 2 },
+        'other.org': { approved: 1, declined: 0 },
+      });
+    });
+
+    it('ignores pending rows, other lakes, other producers and rule-admitted rows', async () => {
+      await create({ sourceUrl: 'https://pending.com/a', canonicalSourceKey: 'https://pending.com/a' });
+      await rule('https://elsewhere.com/a', 'declined', { dataLakeId: 'lake-2' });
+      await rule('https://manual.com/a', 'declined', {
+        provenance: { producer: 'manual', retrievedAt: new Date('2026-08-01T00:00:00Z') },
+      });
+      await rule('https://auto.com/a', 'approved', {});
+      await DataLakeProposalModel.updateOne(
+        { sourceUrl: 'https://auto.com/a' },
+        { $set: { autoAdmission: { configId: 'config-1', trustedDomain: 'auto.com' } } }
+      );
+
+      expect(await repo.countDecisionsByHost('lake-1')).toEqual({});
+    });
+  });
+
   it('creates every proposal pending, whatever a caller hoped for', async () => {
     const created = await create();
 
@@ -316,6 +361,53 @@ describe('DataLakeProposalRepository', () => {
 
     expect(await repo.restoreDeclined(declined.id)).toEqual({ restored: false, reason: 'pending_exists' });
     expect((await DataLakeProposalModel.findById(declined.id))?.status).toBe('declined');
+  });
+
+  it('unapproves an approved proposal back to pending, clearing the file and auto-admission', async () => {
+    const created = await create();
+    await repo.claimForReview(created.id, review());
+    await repo.recordAdmission(created.id, 'file-1', 'example.com');
+
+    const result = await repo.unapprove(created.id);
+
+    expect(result.unapproved).toBe(true);
+    const stored = await DataLakeProposalModel.findById(created.id);
+    expect(stored?.status).toBe('pending');
+    expect(stored?.priorDisposition).toBe('approved');
+    expect(stored?.reviewedByUserId).toBeNull();
+    expect(stored?.admittedFabFileId).toBeNull();
+    expect(stored?.autoAdmission ?? null).toBeNull();
+    if (result.unapproved) expect(result.previous.admittedFabFileId).toBe('file-1');
+  });
+
+  it('unapproves only an approved proposal', async () => {
+    const created = await create();
+
+    expect(await repo.unapprove(created.id)).toEqual({ unapproved: false, reason: 'not_approved' });
+  });
+
+  it('refuses to unapprove when a pending row for the same source appeared meanwhile', async () => {
+    const approved = await create();
+    await repo.claimForReview(approved.id, review());
+    await create({ textHash: 'hash-b' });
+
+    expect(await repo.unapprove(approved.id)).toEqual({ unapproved: false, reason: 'pending_exists' });
+    expect((await DataLakeProposalModel.findById(approved.id))?.status).toBe('approved');
+  });
+
+  it('rolls an unapprove back to the approved row it came from', async () => {
+    const created = await create();
+    await repo.claimForReview(created.id, review());
+    await repo.recordAdmission(created.id, 'file-1');
+    const result = await repo.unapprove(created.id);
+    if (!result.unapproved) throw new Error('expected unapprove to apply');
+
+    await repo.rollbackUnapprove(result.previous);
+
+    const stored = await DataLakeProposalModel.findById(created.id);
+    expect(stored?.status).toBe('approved');
+    expect(stored?.admittedFabFileId).toBe('file-1');
+    expect(stored?.reviewedByUserId).toBe('reviewer-1');
   });
 
   it('lists a lake queue newest first, and narrows by status', async () => {

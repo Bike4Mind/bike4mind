@@ -6,7 +6,7 @@ vi.mock('@server/managers/createDocumentInvite', () => ({
   generateInviteLink: (invite: { id: string; token?: string }) => `https://app.test/share/${invite.token ?? invite.id}`,
 }));
 
-import { toSpaceInviteLinkView, toSpaceView } from './spaceAccess';
+import { toAdminSpaceView, toOrgSpaceView, toSpaceInviteLinkView, toSpaceView } from './spaceAccess';
 
 const space = {
   id: 'space1',
@@ -47,12 +47,50 @@ describe('toSpaceView email visibility', () => {
   });
 });
 
+describe('toAdminSpaceView', () => {
+  it('shows every email and carries no viewer role', () => {
+    const v = toAdminSpaceView({ ...space, createdAt: new Date('2026-01-01') } as never, users as never);
+    expect([v.owner, ...v.members].map(p => p.email)).toEqual(['owner@x.com', 'admin@x.com', 'member@x.com']);
+    expect(v).not.toHaveProperty('viewerRole');
+    expect(v.memberCount).toBe(3);
+    expect(v.createdAt).toEqual(new Date('2026-01-01'));
+  });
+});
+
+describe('toOrgSpaceView', () => {
+  const view = (orgMembers: string[]) =>
+    toOrgSpaceView({ ...space, createdAt: new Date('2026-01-01') } as never, users as never, new Set(orgMembers));
+
+  it('shows an email only for people who are members of the org, the owner included', () => {
+    const v = view(['owner', 'member']);
+    expect(v.owner).toMatchObject({ email: 'owner@x.com', inOrg: true });
+    expect(v.members.map(p => [p.userId, p.inOrg, p.email])).toEqual([
+      ['admin', false, undefined],
+      ['member', true, 'member@x.com'],
+    ]);
+    expect(JSON.stringify(v)).not.toContain('admin@x.com');
+  });
+
+  it('hides the owner email when the owner is outside the org', () => {
+    const v = view(['member']);
+    expect(v.owner.inOrg).toBe(false);
+    expect(v.owner.email).toBeUndefined();
+    expect(v.owner.username).toBe('owner');
+  });
+
+  it('counts the owner as a member and counts org members', () => {
+    expect(view(['owner', 'member'])).toMatchObject({ memberCount: 3, orgMemberCount: 2 });
+    expect(view([])).toMatchObject({ memberCount: 3, orgMemberCount: 0 });
+  });
+});
+
 describe('toSpaceInviteLinkView', () => {
   it('carries the redeemable URL and the limits', () => {
     expect(
       toSpaceInviteLinkView({
         id: 'l1',
         token: 't1',
+        createdAt: new Date('2026-01-02T00:00:00Z'),
         remaining: 4,
         recipients: { accepted: ['a@x.com'] },
         allowedDomains: ['x.com'],
@@ -60,6 +98,7 @@ describe('toSpaceInviteLinkView', () => {
     ).toMatchObject({
       id: 'l1',
       link: 'https://app.test/share/t1',
+      createdAt: new Date('2026-01-02T00:00:00Z'),
       remaining: 4,
       accepted: 1,
       allowedDomains: ['x.com'],

@@ -1,7 +1,11 @@
 import type { EventBridgeEvent } from 'aws-lambda';
 import {
+  isBlockEndPushHeld,
+  isHeldDuringBusyBlock,
+  isInBusyBlock,
   isPushCategoryEnabled,
   PENDING_ACTION_DECISIONS,
+  type InterruptionFeedback,
   type LiveActivityContentState,
   type LiveActivityPushEvent,
   type PushNotificationCategory,
@@ -17,6 +21,7 @@ import {
   type PushTokenPlatform,
 } from '@bike4mind/database';
 import { Logger } from '@bike4mind/observability';
+import { TOKEN_EXPIRATION_MS } from '@bike4mind/slack';
 import { withEventContext } from '@workers/utils/eventContext';
 import { NotificationEvents } from '@bike4mind/server-utils/utils/eventBus';
 import { truncateForPush } from '@bike4mind/server-utils/utils/pushNotifications';
@@ -105,6 +110,19 @@ export const REDACTED_PUSH_COPY: Record<PushNotificationCategory, { title: strin
 export type PushRecipient = {
   preferences: PushNotificationPreferences | null | undefined;
   redactContent: boolean;
+  /** Inside a synced calendar busy block now; BUSY_BLOCK_HELD_CATEGORIES are not delivered. */
+  inBusyBlock?: boolean;
+  /** What the user taught the block-end brief push to stay quiet about. */
+  interruptionFeedback?: InterruptionFeedback;
+};
+
+export const APPROVAL_RESOLVED_COPY: Record<
+  NonNullable<PushNotificationEvent['approvalResolved']>,
+  { title: string; body: string }
+> = {
+  approved: { title: 'Approval handled', body: 'This request was approved.' },
+  denied: { title: 'Approval handled', body: 'This request was denied.' },
+  lapsed: { title: 'Approval expired', body: 'This request expired before it was answered.' },
 };
 
 export type SendPushDeps = {
@@ -139,13 +157,17 @@ export type SendPushDeps = {
 };
 
 export type PushDeliveryResult =
-  | { status: 'skipped'; reason: 'no_tokens' | 'no_recipient' | 'category_disabled' }
+  | {
+      status: 'skipped';
+      reason: 'no_tokens' | 'no_recipient' | 'category_disabled' | 'busy_block_hold' | 'interruption_feedback_hold';
+    }
   | { status: 'sent'; delivered: number; pruned: number; failed: number };
 
 export async function deliverPush(
   event: PushNotificationEvent,
   deps: SendPushDeps,
-  logger: Pick<Logger, 'info' | 'warn' | 'error'>
+  logger: Pick<Logger, 'info' | 'warn' | 'error'>,
+  nowMs: number = Date.now()
 ): Promise<PushDeliveryResult> {
   const candidates = await deps.tokens.findByUser(event.userId, 'device');
   const storedTokens =
@@ -170,6 +192,29 @@ export async function deliverPush(
     logger.info('[Push] category disabled by user preference', { category: event.category });
     return { status: 'skipped', reason: 'category_disabled' };
   }
+  // The brief is already ready and listed; only the push announcing it is held. The notifyHeldBlockRuns
+  // summary is never held: it sends only when the block brief does not cover the runs (discarded, failed or
+  // limited to reminders), so it is the one place those runs show up.
+  if (
+    event.category === 'brief_ready' &&
+    event.blockEndCategories &&
+    isBlockEndPushHeld(recipient.interruptionFeedback, event.blockEndCategories)
+  ) {
+    logger.info('[Push] block-end push held by interruption feedback', { categories: event.blockEndCategories });
+    return { status: 'skipped', reason: 'interruption_feedback_hold' };
+  }
+  // Held, not queued: the brief composed when the block ends reports these runs, and when that brief does not
+  // land notifyHeldBlockRuns sends one summary instead. With brief_ready off no block brief is composed
+  // (startBlockBrief returns push_off), so nothing is held.
+  if (
+    !event.busyBlockDigest &&
+    recipient.inBusyBlock &&
+    isHeldDuringBusyBlock(event.category) &&
+    isPushCategoryEnabled(recipient.preferences, 'brief_ready')
+  ) {
+    logger.info('[Push] held during a calendar busy block', { category: event.category });
+    return { status: 'skipped', reason: 'busy_block_hold' };
+  }
 
   const collapseId = collapseIdFor(event);
   const iosTokens = tokens.filter(token => token.platform === 'ios');
@@ -183,6 +228,7 @@ export async function deliverPush(
         'apns-push-type': 'alert',
         'apns-priority': '10',
         'apns-collapse-id': collapseId,
+        ...apnsExpirationHeader(event, nowMs),
       };
       const payload = JSON.stringify(buildPayload(event, recipient.redactContent, deps.appUrl));
       outcomes.push(
@@ -194,7 +240,7 @@ export async function deliverPush(
   }
   if (androidTokens.length > 0) {
     if (deps.fcm) {
-      const message = buildFcmMessage(event, recipient.redactContent, deps.appUrl, collapseId);
+      const message = buildFcmMessage(event, recipient.redactContent, deps.appUrl, collapseId, nowMs);
       outcomes.push(await sendToFcmTokens(androidTokens, message, { ...deps, fcm: deps.fcm }, logger, event.category));
     } else {
       logger.warn('[Push] FCM is not configured; skipping Android device tokens', { skipped: androidTokens.length });
@@ -553,6 +599,31 @@ async function dropTokensOfEndedSessions<T extends { sid: string }>(
   }
 }
 
+/**
+ * An actionable `approval_needed` push expires at the pending action's own deadline,
+ * `pendingActionTs + TOKEN_EXPIRATION_MS`: the executors refuse a confirm older than that, so a phone that
+ * comes back online later would otherwise be handed an approval whose buttons can only fail. Without a
+ * `pendingActionTs` the window starts now. The clearing push gets a fresh window from now instead: a
+ * `lapsed` resolution is only published after the original deadline, so reusing it would send the
+ * replacement already expired and leave the stale notification on the lock screen. Other categories send
+ * no header, leaving APNs' default store-and-forward behaviour. The value is absolute epoch seconds.
+ */
+function apnsExpirationHeader(event: PushNotificationEvent, nowMs: number): Record<string, string> {
+  if (event.category !== 'approval_needed') return {};
+  return { 'apns-expiration': String(Math.floor(approvalDeadlineMs(event, nowMs) / 1000)) };
+}
+
+function approvalDeadlineMs(event: PushNotificationEvent, nowMs: number): number {
+  const startMs = event.approvalResolved ? nowMs : (event.pendingActionTs ?? nowMs);
+  return startMs + TOKEN_EXPIRATION_MS;
+}
+
+function copyFor(event: PushNotificationEvent, redact: boolean): { title: string; body: string } {
+  // Resolution copy names no tool, params or session, so there is nothing to redact.
+  if (event.approvalResolved) return APPROVAL_RESOLVED_COPY[event.approvalResolved];
+  return redact ? REDACTED_PUSH_COPY[event.category] : event;
+}
+
 function collapseIdFor(event: PushNotificationEvent): string {
   const id =
     event.collapseId ?? `${event.category}:${event.questId ?? event.sessionId ?? event.briefId ?? event.userId}`;
@@ -560,9 +631,10 @@ function collapseIdFor(event: PushNotificationEvent): string {
 }
 
 function buildPayload(event: PushNotificationEvent, redact: boolean, appUrl: string | undefined) {
-  const copy = redact ? REDACTED_PUSH_COPY[event.category] : event;
+  const copy = copyFor(event, redact);
   // Identifiers only, so redaction leaves them: the server re-authorizes the user on every answer.
   const approval = approvalActionsFor(event);
+  const resolved = event.approvalResolved !== undefined;
   const briefCategory = briefCategoryFor(event);
   return {
     aps: {
@@ -570,7 +642,8 @@ function buildPayload(event: PushNotificationEvent, redact: boolean, appUrl: str
         title: truncateForPush(copy.title, MAX_TITLE_LENGTH),
         body: truncateForPush(copy.body, MAX_BODY_LENGTH),
       },
-      sound: 'default',
+      // The clearing push only replaces the delivered approval, so it must not buzz or break through Focus.
+      ...(resolved ? { 'interruption-level': 'passive' } : { sound: 'default' }),
       ...(event.sessionId && { 'thread-id': event.sessionId }),
       // Selects the client's registered notification category, whose buttons are PENDING_ACTION_DECISIONS.
       ...(approval && { category: event.category }),
@@ -582,40 +655,85 @@ function buildPayload(event: PushNotificationEvent, redact: boolean, appUrl: str
     ...(event.sessionId && { sessionId: event.sessionId }),
     ...(event.briefId && { briefId: event.briefId }),
     ...(approval && { approval }),
+    ...(resolved && { approvalResolved: event.approvalResolved }),
   };
 }
 
-/** The FCM counterpart of buildPayload: same copy, redaction and deep link, with the metadata as string `data`. */
+/**
+ * The FCM counterpart of buildPayload: same copy, redaction and deep link, with the metadata as string `data`.
+ *
+ * A push the Android app answers from its buttons goes data-only: a notification message reaches a backgrounded
+ * app's tray without passing through the app, so it could carry no buttons. The app draws it from `title`, `body`
+ * and `tag`, with the buttons `actions` names. Must stay in sync with apps/android kit push/PushActions.kt.
+ */
 function buildFcmMessage(
   event: PushNotificationEvent,
   redact: boolean,
   appUrl: string | undefined,
-  collapseId: string
+  collapseId: string,
+  nowMs: number
 ): FcmMessage {
-  const copy = redact ? REDACTED_PUSH_COPY[event.category] : event;
+  const copy = copyFor(event, redact);
+  const title = truncateForPush(copy.title, MAX_TITLE_LENGTH);
+  const body = truncateForPush(copy.body, MAX_BODY_LENGTH);
+  const data = {
+    category: event.category,
+    deepLink: resolveDeepLink(event.deepLink, appUrl),
+    ...(event.questId && { questId: event.questId }),
+    ...(event.sessionId && { sessionId: event.sessionId }),
+    ...(event.briefId && { briefId: event.briefId }),
+    ...(event.approvalResolved && { approvalResolved: event.approvalResolved }),
+  };
+  // A past-deadline approval goes out as a plain notification: its buttons could only fail.
+  const approval = approvalActionsFor(event);
+  const deadlineMs = approvalDeadlineMs(event, nowMs);
+  const live = approval && deadlineMs > nowMs ? approval : undefined;
+  const actions = live ? FCM_APPROVAL_ACTIONS : fcmBriefActionsFor(event);
+  // A resolved approval is data-only too, so the app can keep the answer it already shows from its own button
+  // instead of the tray replacing it and alerting again.
+  const resolved = event.category === 'approval_needed' && event.approvalResolved !== undefined;
+  if (!actions && !resolved) {
+    return {
+      notification: { title, body },
+      data,
+      android: {
+        priority: 'HIGH',
+        collapse_key: collapseId,
+        // The tag makes a redelivery or a second terminal site replace the tray entry instead of stacking.
+        notification: { tag: collapseId },
+      },
+    };
+  }
   return {
-    notification: {
-      title: truncateForPush(copy.title, MAX_TITLE_LENGTH),
-      body: truncateForPush(copy.body, MAX_BODY_LENGTH),
-    },
     data: {
-      category: event.category,
-      deepLink: resolveDeepLink(event.deepLink, appUrl),
-      ...(event.questId && { questId: event.questId }),
-      ...(event.sessionId && { sessionId: event.sessionId }),
-      ...(event.briefId && { briefId: event.briefId }),
+      ...data,
+      title,
+      body,
+      tag: collapseId,
+      ...(actions && { actions }),
+      ...(live && { pendingActionTs: String(live.pendingActionTs) }),
     },
     android: {
       priority: 'HIGH',
       collapse_key: collapseId,
-      // The tag makes a redelivery or a second terminal site replace the tray entry instead of stacking.
-      notification: { tag: collapseId },
+      // Like apns-expiration: an approval delivered after its deadline would offer buttons that can only fail.
+      ...(live && { ttl: `${Math.floor((deadlineMs - nowMs) / 1000)}s` }),
     },
   };
 }
 
+const FCM_APPROVAL_ACTIONS = 'approval';
+const FCM_BRIEF_APPROVAL_ACTIONS = 'brief_approval';
+
+// Android answers a brief's single approval from the notification; reply and listen open the app instead.
+function fcmBriefActionsFor(event: PushNotificationEvent): string | undefined {
+  if (event.category !== 'brief_ready' || !event.briefId || event.briefAction !== 'approval') return undefined;
+  return FCM_BRIEF_APPROVAL_ACTIONS;
+}
+
 function approvalActionsFor(event: PushNotificationEvent) {
-  if (event.category !== 'approval_needed' || !event.questId || !event.pendingActionTs) return undefined;
+  if (event.category !== 'approval_needed' || event.approvalResolved) return undefined;
+  if (!event.questId || !event.pendingActionTs) return undefined;
   return { questId: event.questId, pendingActionTs: event.pendingActionTs, actions: PENDING_ACTION_DECISIONS };
 }
 
@@ -645,6 +763,8 @@ export async function loadPushRecipient(userId: string): Promise<PushRecipient |
   return {
     preferences: user.preferences?.pushNotifications,
     redactContent: organization?.redactPushContent === true,
+    inBusyBlock: isInBusyBlock(user, new Date()),
+    interruptionFeedback: user.preferences?.interruptionFeedback,
   };
 }
 

@@ -64,6 +64,13 @@ describe('ActionDialog', () => {
     expect(confirm).toBeEnabled();
   });
 
+  it('matches the typed value on the whitespace the inline code shows', () => {
+    const confirm = openDialog({ reasonRequired: false, typedConfirm: { expected: 'Fall  release', noun: 'title' } });
+    expect(screen.getByTestId('adjust-dialog-typed-expected')).toHaveTextContent(/^Fall release$/);
+    fireEvent.change(screen.getByTestId('adjust-dialog-typed-input'), { target: { value: 'Fall release' } });
+    expect(confirm).toBeEnabled();
+  });
+
   it('seeds a complete, editable reason from initialReason', async () => {
     const onConfirm = vi.fn();
     expect(isAdminReasonComplete(ACCEPTED_AI_REASON)).toBe(true);
@@ -152,6 +159,23 @@ describe('ActionDialog', () => {
 
     await waitFor(() => expect(onSecondary).toHaveBeenCalledWith('Goodwill credit'));
     expect(onConfirm).not.toHaveBeenCalled();
+  });
+
+  it('lets a secondary commit skip the typed confirmation, never the reason', async () => {
+    const onSecondary = vi.fn();
+    const confirm = openDialog({
+      typedConfirm: { expected: 'I UNDERSTAND', noun: 'phrase' },
+      secondaryAction: { label: 'Grant 70,000 now', onConfirm: onSecondary, skipTypedConfirm: true },
+    });
+    const secondary = screen.getByTestId('adjust-dialog-secondary-btn');
+
+    expect(secondary).toBeDisabled();
+    fireEvent.click(screen.getByTestId('adjust-dialog-reason-input-preset-0'));
+    expect(confirm).toBeDisabled();
+    expect(secondary).toBeEnabled();
+    fireEvent.click(secondary);
+
+    await waitFor(() => expect(onSecondary).toHaveBeenCalledWith('Goodwill credit'));
   });
 
   it('combines a preset and a note as "Preset: note"', async () => {

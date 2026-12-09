@@ -1,0 +1,290 @@
+import { z } from 'zod';
+import {
+  STUDIO_COMPOSITION_TEMPLATES,
+  STUDIO_OUTPUT_ASPECT_RATIOS,
+  STUDIO_SHORT_FILM_LENGTHS_MS,
+  StudioBrandKitSchema,
+  StudioCompositionBriefSchema,
+  type GenerationJobState,
+  type StudioBrandKit,
+  type StudioCompositionBrief,
+  type StudioCompositionTemplate,
+  type StudioOutputAspectRatio,
+} from '@bike4mind/common';
+import {
+  ProductionActionSchema,
+  STUDIO_COMPOSITION_LIMITS,
+  StudioCompositionCreateInputSchema,
+  StudioShotSchema,
+  StudioTimelineSchema,
+  type ProductionActionResponse,
+  type SpeechWordTiming,
+  type StudioCompositionResponse,
+  type StudioFileMediaKind,
+} from '@bike4mind/common';
+
+/**
+ * The Studio place's Productions tab: the account's Studio compositions, read and edited over
+ * `/api/studio/compositions*` with the desktop bearer token (those routes are `jwtOnly`, so the
+ * device-flow token passes; ownership is enforced server-side). Main validates every response
+ * with the shared `@bike4mind/common` schemas and hands the renderer the small view models below.
+ */
+
+/** Composition and FabFile ids are Mongo ObjectIds. */
+export const productionIdSchema = z.string().regex(/^[a-f0-9]{24}$/);
+
+/** Timeline track, clip and output ids, as `StudioTimelineSchema` allows them. */
+const timelineIdSchema = z
+  .string()
+  .min(1)
+  .max(64)
+  .regex(/^[A-Za-z0-9_-]+$/);
+
+export const productionsListRequestSchema = z.object({ skip: z.number().int().min(0).max(10_000).optional() }).strict();
+export type ProductionsListRequest = z.infer<typeof productionsListRequestSchema>;
+
+export const productionRefSchema = z.object({ id: productionIdSchema }).strict();
+export type ProductionRef = z.infer<typeof productionRefSchema>;
+
+/** A short film's chosen length and output sizes; main builds its starting timeline from them. */
+export const productionSizingSchema = z
+  .object({
+    durationMs: z
+      .number()
+      .int()
+      .refine(ms => (STUDIO_SHORT_FILM_LENGTHS_MS as readonly number[]).includes(ms)),
+    aspects: z
+      .array(z.enum(STUDIO_OUTPUT_ASPECT_RATIOS))
+      .min(1)
+      .max(STUDIO_OUTPUT_ASPECT_RATIOS.length)
+      .refine(aspects => new Set(aspects).size === aspects.length),
+  })
+  .strict();
+export type ProductionSizing = z.infer<typeof productionSizingSchema>;
+
+export const productionCreateSchema = z
+  .object({
+    title: z.string().trim().min(1).max(200),
+    template: z.enum(STUDIO_COMPOSITION_TEMPLATES),
+    brief: StudioCompositionBriefSchema.optional(),
+    sizing: productionSizingSchema.optional(),
+  })
+  .strict();
+export type ProductionCreate = z.infer<typeof productionCreateSchema>;
+
+export const productionRenameSchema = z
+  .object({ id: productionIdSchema, title: z.string().trim().min(1).max(200) })
+  .strict();
+export type ProductionRename = z.infer<typeof productionRenameSchema>;
+
+export const productionReorderSchema = z
+  .object({
+    id: productionIdSchema,
+    trackId: timelineIdSchema,
+    /** Every clip id on the track, in the new order. */
+    clipIds: z.array(timelineIdSchema).min(1).max(500),
+  })
+  .strict();
+export type ProductionReorder = z.infer<typeof productionReorderSchema>;
+
+export const productionRenderRequestSchema = z
+  .object({ id: productionIdSchema, outputIds: z.array(timelineIdSchema).min(1).max(8) })
+  .strict();
+export type ProductionRenderRequest = z.infer<typeof productionRenderRequestSchema>;
+
+export const productionFileRefSchema = z.object({ fileId: productionIdSchema }).strict();
+export type ProductionFileRef = z.infer<typeof productionFileRefSchema>;
+
+export interface ProductionSummary {
+  id: string;
+  title: string;
+  template: StudioCompositionTemplate;
+  /** ISO 8601. */
+  updatedAt: string;
+}
+
+export interface ProductionsPage {
+  items: ProductionSummary[];
+  /** The `skip` of the next page, or null once a short page says the list is exhausted. */
+  nextSkip: number | null;
+}
+
+export interface ProductionClip {
+  id: string;
+  /** The shot this clip was cut from, else "Clip N" numbered by clip id, so it stays with the clip when moved. */
+  label: string;
+  startMs: number;
+  durationMs: number;
+}
+
+export interface ProductionVideoTrack {
+  id: string;
+  enabled: boolean;
+  /** Sorted by start time. */
+  clips: ProductionClip[];
+}
+
+export interface ProductionOutput {
+  id: string;
+  aspectRatio: StudioOutputAspectRatio;
+  width: number;
+  height: number;
+}
+
+export interface ProductionDetail extends ProductionSummary {
+  durationMs: number;
+  outputs: ProductionOutput[];
+  videoTracks: ProductionVideoTrack[];
+  /** Voice, music, sfx and caption clips, which this tab shows only as a count. */
+  otherClipCount: number;
+  brief: StudioCompositionBrief;
+  brandKit: StudioBrandKit;
+}
+
+export interface ProductionRenderJob {
+  id: string;
+  groupId: string;
+  state: GenerationJobState;
+  /** 0..1 while running; null when the worker has not reported. */
+  progress: number | null;
+  output: ProductionOutput;
+  errorMessage: string | null;
+  /** The finished MP4's FabFile, once stored. */
+  fileId: string | null;
+  durationSeconds: number | null;
+  /** ISO 8601. */
+  createdAt: string;
+}
+
+export interface ProductionMedia {
+  /** A `b4m-media:` URL; the renderer's CSP admits no remote origin. */
+  url: string;
+  mimeType: string;
+}
+
+/**
+ * Why a call failed, as the tab acts on it:
+ * - `not-enabled`: the Productions rollout gate refused the account (403 FEATURE_DISABLED).
+ * - `not-found`: missing, or another user's (the server answers both with 404).
+ * - `not-ready`: a finished render's file is not downloadable yet; ask again shortly.
+ */
+export type ProductionsErrorKind = 'signed-out' | 'not-enabled' | 'not-found' | 'not-ready' | 'failed';
+
+export type ProductionsResult<T> =
+  { ok: true; value: T } | { ok: false; error: { kind: ProductionsErrorKind; message: string } };
+
+export interface ProductionsApi extends ProductionsPlanningApi {
+  list(request: ProductionsListRequest): Promise<ProductionsResult<ProductionsPage>>;
+  get(ref: ProductionRef): Promise<ProductionsResult<ProductionDetail>>;
+  /** Starts a production from the template's defaults. */
+  create(request: ProductionCreate): Promise<ProductionsResult<ProductionDetail>>;
+  /** Deletes the production; the Library files it uses are kept. */
+  remove(ref: ProductionRef): Promise<ProductionsResult<ProductionRef>>;
+  /** A still image for the list row, or null when the production has none. Cached for the app run. */
+  poster(ref: ProductionRef): Promise<ProductionsResult<ProductionMedia | null>>;
+  rename(request: ProductionRename): Promise<ProductionsResult<ProductionDetail>>;
+  /** Re-reads the production, puts the track's clips in this order back to back, and saves the timeline. */
+  reorder(request: ProductionReorder): Promise<ProductionsResult<ProductionDetail>>;
+  /** The production's recent render jobs, newest first. */
+  renders(ref: ProductionRef): Promise<ProductionsResult<ProductionRenderJob[]>>;
+  /** Start one render job per output, billed to the payer picked in the account switcher. */
+  render(request: ProductionRenderRequest): Promise<ProductionsResult<ProductionRenderJob[]>>;
+  /** Download a finished render into the media folder (cached for the app run). */
+  media(ref: ProductionFileRef): Promise<ProductionsResult<ProductionMedia>>;
+}
+
+export const RENDER_IN_FLIGHT_STATES: readonly GenerationJobState[] = ['pending', 'running', 'storing'];
+
+export const isRenderInFlight = (job: Pick<ProductionRenderJob, 'state'>): boolean =>
+  RENDER_IN_FLIGHT_STATES.includes(job.state);
+
+// Brief, brand kit and the Library image picker.
+
+export const productionBriefUpdateSchema = z
+  .object({ id: productionIdSchema, brief: StudioCompositionBriefSchema })
+  .strict();
+export type ProductionBriefUpdate = z.infer<typeof productionBriefUpdateSchema>;
+
+export const productionBrandKitUpdateSchema = z
+  .object({ id: productionIdSchema, brandKit: StudioBrandKitSchema })
+  .strict();
+export type ProductionBrandKitUpdate = z.infer<typeof productionBrandKitUpdateSchema>;
+
+export const productionLibraryImagesRequestSchema = z
+  .object({ query: z.string().trim().min(1).max(200).optional() })
+  .strict();
+export type ProductionLibraryImagesRequest = z.infer<typeof productionLibraryImagesRequestSchema>;
+
+export interface ProductionLibraryImage {
+  id: string;
+  fileName: string;
+  /** ISO 8601. */
+  createdAt: string;
+}
+
+export interface ProductionsPlanningApi {
+  /** Saves the whole brief (PATCH replaces it). */
+  updateBrief(request: ProductionBriefUpdate): Promise<ProductionsResult<ProductionDetail>>;
+  /** Saves the whole brand kit (PATCH replaces it). */
+  updateBrandKit(request: ProductionBrandKitUpdate): Promise<ProductionsResult<ProductionDetail>>;
+  /** The account's Library images, best matches first when `query` is set. */
+  libraryImages(request: ProductionLibraryImagesRequest): Promise<ProductionsResult<ProductionLibraryImage[]>>;
+  /** A Library image's local copy, or null while it is not downloadable. Cached for the app run. */
+  image(ref: ProductionFileRef): Promise<ProductionsResult<ProductionMedia | null>>;
+}
+
+/* --- Shots board and timeline editing --- */
+
+export const productionSaveTimelineSchema = z
+  .object({ id: productionIdSchema, timeline: StudioTimelineSchema })
+  .strict();
+export type ProductionSaveTimeline = z.infer<typeof productionSaveTimelineSchema>;
+
+export const productionSaveShotsSchema = z
+  .object({ id: productionIdSchema, shots: z.array(StudioShotSchema).max(STUDIO_COMPOSITION_LIMITS.shotsMax) })
+  .strict();
+export type ProductionSaveShots = z.infer<typeof productionSaveShotsSchema>;
+
+export const productionActionRequestSchema = z
+  .object({ id: productionIdSchema, action: ProductionActionSchema, runId: z.string().regex(/^[A-Za-z0-9-]{8,64}$/) })
+  .strict();
+export type ProductionActionCall = z.infer<typeof productionActionRequestSchema>;
+
+export const productionVariationSchema = z.object({ body: StudioCompositionCreateInputSchema }).strict();
+export type ProductionVariation = z.input<typeof productionVariationSchema>;
+
+/** The full production the editor works on; dates as ISO 8601 so it crosses IPC as plain data. */
+export type ProductionEditorState = Omit<StudioCompositionResponse, 'createdAt' | 'updatedAt'> & {
+  createdAt: string;
+  updatedAt: string;
+};
+
+export interface ProductionAsset {
+  id: string;
+  fileName: string;
+  mimeType: string;
+  mediaKind: StudioFileMediaKind;
+  /** A `b4m-media:` URL, or null when it cannot be previewed: blocked, not a playable type, or over the size cap. */
+  url: string | null;
+}
+
+export interface ProductionSpeechScript {
+  text: string;
+  truncated: boolean;
+  wordTimings?: SpeechWordTiming[];
+  durationMs?: number;
+}
+
+export interface ProductionsEditingApi {
+  editor(ref: ProductionRef): Promise<ProductionsResult<ProductionEditorState>>;
+  /** PATCH replaces the stored timeline whole with this one. */
+  saveTimeline(request: ProductionSaveTimeline): Promise<ProductionsResult<ProductionEditorState>>;
+  saveShots(request: ProductionSaveShots): Promise<ProductionsResult<ProductionEditorState>>;
+  /** One call of a one-click AI action; `pending` means call again with the same runId. */
+  action(request: ProductionActionCall): Promise<ProductionsResult<ProductionActionResponse>>;
+  /** Creates the hook-variation copy and answers with it. */
+  variation(request: ProductionVariation): Promise<ProductionsResult<ProductionDetail>>;
+  /** A Library file a clip or take uses, cached locally for preview (for the app run). */
+  asset(ref: ProductionFileRef): Promise<ProductionsResult<ProductionAsset>>;
+  speechScript(ref: ProductionFileRef): Promise<ProductionsResult<ProductionSpeechScript | null>>;
+}

@@ -23,6 +23,7 @@ const { mocks } = vi.hoisted(() => ({
     hearthHasAnyChannel: vi.fn(),
     userFindById: vi.fn(),
     gearMinAgeSetting: vi.fn(),
+    projectCollaboratorQualifies: vi.fn(),
   },
 }));
 
@@ -44,58 +45,104 @@ vi.mock('@server/middlewares/asyncHandler', () => ({
   asyncHandler: (fn: unknown) => fn,
 }));
 
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/content/ProjectModel', () => ({
   Project: {
     exists: (...a: unknown[]) => mocks.projectExists(...a),
     aggregate: (...a: unknown[]) => mocks.projectAggregate(...a),
   },
+}));
+vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({
   FabFile: { exists: (...a: unknown[]) => mocks.fabFileExists(...a) },
+}));
+vi.mock('@bike4mind/database/models/content/PublishedArtifactModel', () => ({
   PublishedArtifact: { exists: (...a: unknown[]) => mocks.publishedExists(...a) },
+}));
+vi.mock('@bike4mind/database/models/content/ArtifactModel', () => ({
   Artifact: { exists: (...a: unknown[]) => mocks.artifactExists(...a) },
+}));
+vi.mock('@bike4mind/database/models/auth/ApiKeyModel', () => ({
   ApiKey: { exists: (...a: unknown[]) => mocks.apiKeyExists(...a) },
+}));
+vi.mock('@bike4mind/database/models/billing/UsageEventModel', () => ({
   UsageEvent: { distinct: (...a: unknown[]) => mocks.usageDistinct(...a) },
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
   User: {
     exists: (...a: unknown[]) => mocks.miscExists(...a),
     findById: (...a: unknown[]) => mocks.userFindById(...a),
   },
+}));
+vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({
   Session: { exists: (...a: unknown[]) => mocks.miscExists(...a) },
+}));
+vi.mock('@bike4mind/database/models/ai/AgentModel', () => ({
   Agent: { exists: (...a: unknown[]) => mocks.miscExists(...a) },
-  Memento: { exists: (...a: unknown[]) => mocks.miscExists(...a) },
-  QuestMasterPlan: { exists: (...a: unknown[]) => mocks.miscExists(...a) },
-  McpServer: { exists: (...a: unknown[]) => mocks.miscExists(...a) },
   agentRepository: { countByUserId: (...a: unknown[]) => mocks.agentCount(...a) },
+}));
+vi.mock('@bike4mind/database/models/content/MementoModel', () => ({
+  Memento: { exists: (...a: unknown[]) => mocks.miscExists(...a) },
+}));
+vi.mock('@bike4mind/database/models/content/QuestMasterPlanModel', () => ({
+  QuestMasterPlan: { exists: (...a: unknown[]) => mocks.miscExists(...a) },
+}));
+vi.mock('@bike4mind/database/models/ai/McpServerModel', () => ({
+  McpServer: { exists: (...a: unknown[]) => mocks.miscExists(...a) },
+}));
+vi.mock('@bike4mind/database/models/ai/DataLakeModel', () => ({
   dataLakeRepository: { findOne: (...a: unknown[]) => mocks.dataLakeFindOne(...a) },
+}));
+vi.mock('@bike4mind/database/models/billing/CreditTransactionModel', () => ({
   creditTransactionRepository: { find: (...a: unknown[]) => mocks.txFind(...a) },
+}));
+vi.mock('@bike4mind/database/models/billing/HeldCreditRewardModel', () => ({
   heldCreditRewardRepository: { findByTransactionIds: (...a: unknown[]) => mocks.heldFind(...a) },
+}));
+vi.mock('@bike4mind/database/models/content/GearStampModel', () => ({
   gearStampRepository: {
     stampedKeys: (...a: unknown[]) => mocks.stampedKeys(...a),
   },
-  gearOverrideRepository: { byKey: (...a: unknown[]) => mocks.overridesByKey(...a) },
-  adminSettingsRepository: { getSettingsValue: (...a: unknown[]) => mocks.gearMinAgeSetting(...a) },
-  hearthRepository: { hasAnyChannelForUser: (...a: unknown[]) => mocks.hearthHasAnyChannel(...a) },
-  importHistoryJobRepository: { findOne: (...a: unknown[]) => mocks.importFindOne(...a) },
-  rapidReplyAuditLogRepository: { findOne: (...a: unknown[]) => mocks.miscFindOne(...a) },
-  researchDataRepository: { findOne: (...a: unknown[]) => mocks.miscFindOne(...a) },
-  userRepository: {},
 }));
-vi.mock('@bike4mind/services', () => ({
-  creditService: {
-    addCredits: (...a: unknown[]) => mocks.addCredits(...a),
-    // Stand-in for the payout gate (the real services bundle cannot load under the common mock below).
-    isRewardRecipientBlocked: (party: {
-      isBanned?: boolean;
-      moderation?: { status?: string };
-      signupGrant?: { blocked?: unknown; unlockForfeited?: unknown };
-    }) =>
-      !!party.isBanned ||
-      party.moderation?.status === 'suspend_pending' ||
-      !!party.signupGrant?.blocked ||
-      !!party.signupGrant?.unlockForfeited,
-  },
+vi.mock('@bike4mind/database/models/content/GearOverrideModel', () => ({
+  gearOverrideRepository: { byKey: (...a: unknown[]) => mocks.overridesByKey(...a) },
+}));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
+  adminSettingsRepository: { getSettingsValue: (...a: unknown[]) => mocks.gearMinAgeSetting(...a) },
+}));
+vi.mock('@bike4mind/database/models/hearth/MongoHearthStore', () => ({
+  hearthRepository: { hasAnyChannelForUser: (...a: unknown[]) => mocks.hearthHasAnyChannel(...a) },
+}));
+vi.mock('@bike4mind/database/models/content/ImportHistoryJobModel', () => ({
+  importHistoryJobRepository: { findOne: (...a: unknown[]) => mocks.importFindOne(...a) },
+}));
+vi.mock('@bike4mind/database/models/ai/RapidReplyAuditLogModel', () => ({
+  rapidReplyAuditLogRepository: { findOne: (...a: unknown[]) => mocks.miscFindOne(...a) },
+}));
+vi.mock('@bike4mind/database/models/content/ResearchDataModel', () => ({
+  researchDataRepository: { findOne: (...a: unknown[]) => mocks.miscFindOne(...a) },
+}));
+// Not on the status path: kept so the read-only assertions below fail if the route ever pays a reward.
+vi.mock('@bike4mind/services/creditService/addCredits', () => ({
+  addCredits: (...a: unknown[]) => mocks.addCredits(...a),
+}));
+vi.mock('@bike4mind/services/creditService/payCreditReward', () => ({
+  // Stand-in for the payout gate (the real services bundle cannot load under the common mock below).
+  isRewardRecipientBlocked: (party: {
+    isBanned?: boolean;
+    moderation?: { status?: string };
+    signupGrant?: { blocked?: unknown; unlockForfeited?: unknown };
+  }) =>
+    !!party.isBanned ||
+    party.moderation?.status === 'suspend_pending' ||
+    !!party.signupGrant?.blocked ||
+    !!party.signupGrant?.unlockForfeited,
 }));
 vi.mock('@bike4mind/common', () => ({
   ApiKeyScope: { ME_READ: 'me:read', ADMIN: 'admin:*' },
   CreditHolderType: { User: 'User' },
+}));
+
+vi.mock('@server/services/gears/socialParty', () => ({
+  hasQualifyingProjectCollaborator: (...a: unknown[]) => mocks.projectCollaboratorQualifies(...a),
 }));
 
 import handler from '../status';
@@ -130,6 +177,7 @@ const lockEverything = () => {
   mocks.hearthHasAnyChannel.mockResolvedValue(false);
   mocks.txFind.mockResolvedValue([]);
   mocks.heldFind.mockResolvedValue([]);
+  mocks.projectCollaboratorQualifies.mockResolvedValue(false);
   // Default: trusted account so existing status tests continue to pass.
   mocks.userFindById.mockReturnValue({
     lean: () => Promise.resolve({ createdAt: new Date(Date.now() - 8 * 24 * 60 * 60 * 1000), emailVerified: true }),
@@ -510,18 +558,39 @@ describe('GET /api/gears/status - reward schedule', () => {
   });
 });
 
-describe('GET /api/gears/status - verified project collaboration', () => {
-  it('reports a verified collaborator as unlocked and claimable', async () => {
-    const friendId = '507f1f77bcf86cd799439011';
-    mocks.projectAggregate.mockResolvedValue([{ _id: 'u1' }, { _id: friendId }]);
-    mocks.miscExists.mockImplementation((q: { emailVerified?: boolean }) =>
-      Promise.resolve(q.emailVerified ? { _id: friendId } : null)
-    );
+describe('GET /api/gears/status - Team Up reward waits for a qualifying collaborator', () => {
+  type Body = {
+    gears: Array<{
+      key: string;
+      unlocked: boolean;
+      rewardPending?: boolean;
+      pendingReason?: string;
+      claimable?: boolean;
+    }>;
+  };
+
+  it('sharing unlocks the gear but the payout stays pending without a qualifying collaborator', async () => {
+    mocks.projectExists.mockResolvedValue({ _id: 'p1' });
     const { res, promise } = run({ id: 'u1' });
     await promise;
-    const body = res._getJSONData() as { gears: Array<{ key: string; unlocked: boolean; claimable?: boolean }> };
-    expect(body.gears.find(g => g.key === 'shareproject')).toMatchObject({ unlocked: true, claimable: true });
-    expect(mocks.miscExists).toHaveBeenCalledWith({ _id: { $in: [friendId] }, emailVerified: true, deletedAt: null });
+
+    const team = (res._getJSONData() as Body).gears.find(g => g.key === 'shareproject')!;
+    expect(mocks.projectCollaboratorQualifies).toHaveBeenCalledWith('u1');
+    expect(team.unlocked).toBe(true);
+    expect(team.rewardPending).toBe(true);
+    expect(team.pendingReason).toBe('reward_check');
+    expect(team.claimable).toBeUndefined();
+  });
+
+  it('becomes claimable once a qualifying collaborator is on a project', async () => {
+    mocks.projectExists.mockResolvedValue({ _id: 'p1' });
+    mocks.projectCollaboratorQualifies.mockResolvedValue(true);
+    const { res, promise } = run({ id: 'u1' });
+    await promise;
+
+    const team = (res._getJSONData() as Body).gears.find(g => g.key === 'shareproject')!;
+    expect(team.claimable).toBe(true);
+    expect(team.rewardPending).toBeUndefined();
   });
 });
 

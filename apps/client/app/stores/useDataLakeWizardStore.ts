@@ -1,12 +1,23 @@
 import { create } from 'zustand';
 import {
   deriveTagPrefixFromLakeName,
+  isCadenceAllowedForSource,
   isReservedTagPrefix,
   MAX_TAG_PREFIX_SUFFIX_ATTEMPTS,
   withTagPrefixSuffix,
 } from '@bike4mind/common';
-import type { DataLakeOrigin, DataLakeStatus, TaxonomyStatus } from '@bike4mind/common';
+import type {
+  DataLakeOrigin,
+  DataLakeStatus,
+  ResearchPresetId,
+  ResearchScheduleCadence,
+  ResearchSource,
+  ResearchUnlistedSources,
+  TaxonomyStatus,
+} from '@bike4mind/common';
 import type { CreateLakeSourceKind } from '../components/datalake/createLakeSourceKinds';
+import { getLakeTopicTemplate } from '../components/datalake/lakeTopicTemplates';
+import type { LakeTopicTemplateId } from '../components/datalake/lakeTopicTemplates';
 import type { FolderTreeNode, WizardFile } from '../utils/folderTreeParser';
 import {
   parseFilesToTree,
@@ -111,6 +122,42 @@ export interface UploadProgress {
   lakeId?: string;
 }
 
+/** What a topic create will set up, seeded from a template and editable before create. */
+export interface TopicDraft {
+  templateId: LakeTopicTemplateId | null;
+  source: ResearchSource;
+  feedUrl: string;
+  query: string;
+  trustedDomains: string[];
+  reviewDomains: string[];
+  blockedDomains: string[];
+  unlistedSources: ResearchUnlistedSources;
+  autoAdmitTrusted: boolean;
+  cadence: ResearchScheduleCadence;
+  presetId: ResearchPresetId;
+  goLive: boolean;
+}
+
+export type TopicCreateStep = 'create' | 'goLive' | 'config' | 'run';
+
+/**
+ * How far a topic create got. Each id is kept as its step lands, so a retry resumes at the step
+ * that failed instead of creating a second lake.
+ */
+export interface TopicCreateProgress {
+  status: 'idle' | 'running' | 'error' | 'complete';
+  lakeId?: string;
+  /** The created lake's real slug; the server may have disambiguated the one asked for. */
+  lakeSlug?: string;
+  lakeStatus?: DataLakeStatus;
+  configId?: string;
+  runStarted?: boolean;
+  /** Identifies the run that owns this progress; a run whose token no longer matches must not write. */
+  runToken?: string;
+  failedStep?: TopicCreateStep;
+  errorMessage?: string;
+}
+
 // ── Defaults ────────────────────────────────────────────────────────────────
 
 const isSuffixedTagPrefixOf = (prefix: string, base: string): boolean =>
@@ -131,6 +178,21 @@ const DEFAULT_CONFIG: DataLakeFormValues = {
   requiredUserTag: '',
   requiredEntitlement: '',
   conflictResolution: 'skip',
+};
+
+const DEFAULT_TOPIC: TopicDraft = {
+  templateId: null,
+  source: 'search',
+  feedUrl: '',
+  query: '',
+  trustedDomains: [],
+  reviewDomains: [],
+  blockedDomains: [],
+  unlistedSources: 'review',
+  autoAdmitTrusted: false,
+  cadence: 'off',
+  presetId: 'quick',
+  goLive: true,
 };
 
 const DEFAULT_UPLOAD_PROGRESS: UploadProgress = {
@@ -164,6 +226,8 @@ const freshSession = () => ({
   createSource: null as CreateLakeSourceKind | null,
   pendingDriveFolder: null as PendingDriveFolder | null,
   recoverableLake: null as RecoverableLake | null,
+  topic: { ...DEFAULT_TOPIC },
+  topicProgress: { status: 'idle' } as TopicCreateProgress,
 });
 
 // ── Store ───────────────────────────────────────────────────────────────────
@@ -305,6 +369,9 @@ interface DataLakeWizardStore {
   pendingDriveFolder: PendingDriveFolder | null;
   /** See RecoverableLake. Non-null only after a create-mode total-upload-failure rollback. */
   recoverableLake: RecoverableLake | null;
+  /** The `topic` source's research setup. Unused by every other source. */
+  topic: TopicDraft;
+  topicProgress: TopicCreateProgress;
   /** Drives the Data Lakes management panel (list + lifecycle), distinct from the wizard. */
   isManagerOpen: boolean;
   /** Which manager tab to show on open: the caller's own lakes, or the public discover catalog. */
@@ -342,6 +409,9 @@ interface DataLakeWizardStore {
   setOptionalStep: (key: keyof OptionalSteps, enabled: boolean) => void;
   setCreateSource: (source: CreateLakeSourceKind | null) => void;
   setPendingDriveFolder: (folder: PendingDriveFolder | null) => void;
+  applyTopicTemplate: (id: LakeTopicTemplateId) => void;
+  setTopic: (topic: Partial<TopicDraft>) => void;
+  updateTopicProgress: (progress: Partial<TopicCreateProgress>) => void;
 
   // Preview step
   toggleFolderExclusion: (path: string) => void;
@@ -388,6 +458,8 @@ export const useDataLakeWizardStore = create<DataLakeWizardStore>((set, get) => 
   createSource: null,
   pendingDriveFolder: null,
   recoverableLake: null,
+  topic: { ...DEFAULT_TOPIC },
+  topicProgress: { status: 'idle' },
   isManagerOpen: false,
   managerTab: 'mine',
   managerLakeId: null,
@@ -460,10 +532,52 @@ export const useDataLakeWizardStore = create<DataLakeWizardStore>((set, get) => 
             recoverableLake: null,
             hashingProgress: { total: 0, completed: 0, status: 'idle' },
             duplicateCheckResults: null,
+            topic: { ...DEFAULT_TOPIC },
+            topicProgress: { status: 'idle' },
           }
     ),
 
   setPendingDriveFolder: folder => set({ pendingDriveFolder: folder }),
+
+  // A template replaces the whole research setup; the go-live choice is the user's and stays. The
+  // lake name is seeded only while it is empty or still the previous template's title.
+  applyTopicTemplate: id =>
+    set(state => {
+      const template = getLakeTopicTemplate(id);
+      if (!template) return state;
+      const previous = getLakeTopicTemplate(state.topic.templateId);
+      const name = state.config.name.trim();
+      const seedName = template.research && (!name || (previous && name === previous.title));
+      const research = template.research;
+      return {
+        topic: {
+          ...DEFAULT_TOPIC,
+          goLive: state.topic.goLive,
+          templateId: id,
+          ...(research
+            ? {
+                query: research.query,
+                trustedDomains: [...research.trustedDomains],
+                reviewDomains: [...research.reviewDomains],
+                blockedDomains: [...research.blockedDomains],
+                unlistedSources: research.unlistedSources,
+                cadence: research.cadence,
+                presetId: research.presetId,
+              }
+            : {}),
+        },
+        ...(seedName ? { config: { ...state.config, name: template.title } } : {}),
+      };
+    }),
+
+  setTopic: topic =>
+    set(state => {
+      const merged = { ...state.topic, ...topic };
+      if (!isCadenceAllowedForSource(merged.source, merged.cadence)) merged.cadence = 'every_6_hours';
+      return { topic: merged };
+    }),
+
+  updateTopicProgress: progress => set(state => ({ topicProgress: { ...state.topicProgress, ...progress } })),
 
   // ── Preview Step ────────────────────────────────────────────────────────
 

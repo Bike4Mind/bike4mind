@@ -62,12 +62,22 @@ describe('origin verification wiring', () => {
       'event.request.headers["${ORIGIN_VERIFY_HEADER}"] = { value: "${originVerifySecret.result}" }'
     );
     expect(router).toMatch(
-      /viewerRequest: \{\s*injection: \$interpolate`\$\{usercontentGateInjection\}\$\{originVerifyInjection\}\$\{userFileMarkerInjection\}`/
+      /viewerRequest: \{\s*injection: \$interpolate`\$\{usercontentGateInjection\}\$\{statusRedirectEdgeInjection\}\$\{originVerifyInjection\}\$\{userFileMarkerInjection\}`/
     );
   });
 
   it('generates an alphanumeric secret so it is safe inside the injected JS string', () => {
     expect(router).toMatch(/new random\.RandomPassword\('OriginVerifySecret', \{[^}]*special: false/);
+  });
+
+  it('rotates the secret only when ORIGIN_VERIFY_SECRET_GENERATION is set', () => {
+    expect(router).toContain(
+      'const originVerifySecretGeneration = process.env.ORIGIN_VERIFY_SECRET_GENERATION || undefined;'
+    );
+    expect(router).toContain(
+      '...(originVerifySecretGeneration ? { keepers: { generation: originVerifySecretGeneration } } : {}),'
+    );
+    expect(read('infra/deploy-contract.json')).toContain('"ORIGIN_VERIFY_SECRET_GENERATION"');
   });
 
   it('passes ORIGIN_VERIFY_SECRET to the server only outside sst dev and unless disabled', () => {

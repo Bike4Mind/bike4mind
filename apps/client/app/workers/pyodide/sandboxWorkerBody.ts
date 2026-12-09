@@ -42,6 +42,18 @@ export function pyodideSandboxWorkerBody(): void {
       set: (name: string, value: unknown) => void;
       delete: (name: string) => void;
     };
+    FS: {
+      analyzePath: (path: string) => { exists: boolean };
+      mkdir: (path: string) => void;
+      readdir: (path: string) => string[];
+      lstat: (path: string) => { mode: number };
+      isDir: (mode: number) => boolean;
+      writeFile: (path: string, data: Uint8Array) => void;
+      chmod: (path: string, mode: number) => void;
+      lchmod: (path: string, mode: number) => void;
+      unlink: (path: string) => void;
+      rmdir: (path: string) => void;
+    };
   }
 
   let pyodideBaseUrl = DEFAULT_PYODIDE_BASE_URL;
@@ -49,7 +61,9 @@ export function pyodideSandboxWorkerBody(): void {
   const loadedPackages = new Set<string>();
   let cancelled = false;
 
-  const post = (response: PyodideWorkerResponse): void => self.postMessage(response);
+  // Bound once at start, so guest code that replaces `self.postMessage` through `js` never sees a call's nonce.
+  const postToParent = self.postMessage.bind(self);
+  const post = (response: PyodideWorkerResponse): void => postToParent(response);
 
   async function initializePyodide(): Promise<void> {
     if (pyodide) {
@@ -293,11 +307,18 @@ _result
    * Load the code as module `b4m_function` (so a `__main__` block does not run), read FUNCTION and, given
    * params, call `run(**params)`. Code and params enter through globals, never interpolation; only strings return.
    */
-  async function callFunction(code: string, packages: string[], paramsJson: string | null): Promise<void> {
+  async function callFunction(
+    code: string,
+    packages: string[],
+    paramsJson: string | null,
+    nonce: string,
+    files: { name: string; bytes: ArrayBuffer }[]
+  ): Promise<void> {
     const startTime = performance.now();
     const fail = (error: string): void =>
       post({
         type: 'call-result',
+        nonce,
         result: { success: false, output: '', error, executionTime: performance.now() - startTime },
       });
     if (!pyodide) {
@@ -317,6 +338,46 @@ _result
         fail('Execution cancelled');
         return;
       }
+      // One Pyodide serves every call, so /data is emptied first; files and directory are then made read-only.
+      const fs = pyodide.FS;
+      // lstat and lchmod so a guest's symlink is removed itself, never followed out of /data.
+      const empty = (dir: string) => {
+        for (const entry of fs.readdir(dir)) {
+          if (entry === '.' || entry === '..') continue;
+          const path = `${dir}/${entry}`;
+          if (fs.isDir(fs.lstat(path).mode)) {
+            fs.lchmod(path, 0o755);
+            empty(path);
+            fs.rmdir(path);
+          } else {
+            fs.lchmod(path, 0o644);
+            fs.unlink(path);
+          }
+        }
+      };
+      const lstatOrNull = (path: string) => {
+        try {
+          return fs.lstat(path);
+        } catch {
+          return null;
+        }
+      };
+      // A guest may have replaced /data with a file or a symlink; the link itself goes, its target is never touched.
+      const existing = lstatOrNull('/data');
+      if (existing && !fs.isDir(existing.mode)) fs.unlink('/data');
+      if (existing && fs.isDir(existing.mode)) {
+        fs.chmod('/data', 0o755);
+        empty('/data');
+      } else if (files.length > 0) {
+        fs.mkdir('/data');
+      }
+      for (const file of files) {
+        // Must stay in sync with CALLABLE_FUNCTION_DATA_PIN_NAME_PATTERN, which this serialized body cannot import.
+        if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(file.name)) throw new Error('Invalid data file name');
+        fs.writeFile(`/data/${file.name}`, new Uint8Array(file.bytes));
+        fs.chmod(`/data/${file.name}`, 0o444);
+      }
+      if (lstatOrNull('/data')) fs.chmod('/data', 0o555);
       post({ type: 'executing', message: 'Running...' });
 
       pyodide.globals.set('_fn_code', code);
@@ -335,7 +396,7 @@ from io import StringIO
 
 _MAX_OUTPUT_CHARS = 100000
 _MAX_CONTRACT_BYTES = 32768
-_MAX_RESULT_BYTES = 262144
+_MAX_RESULT_BYTES = 5242880
 _MAX_PROBLEMS = 50
 
 class _FunctionCallError(Exception):
@@ -351,7 +412,7 @@ def _output_type_problems(field, value, path, problems):
             problems.append({'path': path, 'message': 'must be a number'})
         elif kind == 'integer' and not isinstance(value, int):
             problems.append({'path': path, 'message': 'must be a whole number'})
-    elif kind == 'array' and isinstance(value, list):
+    elif kind == 'array' and isinstance(value, (list, tuple)):
         for index, item in enumerate(value):
             _output_type_problems(field.get('items'), item, path + '.' + str(index) if path else str(index), problems)
     elif kind == 'object' and isinstance(value, dict) and isinstance(field.get('properties'), dict):
@@ -368,6 +429,25 @@ def _error_class(e):
     except Exception:
         return 'Exception'
 
+import types as _b4m_types
+
+class _B4mToolCallOutsideRun(BaseException):
+    pass
+
+def _b4m_install_tool_stub():
+    state = {'in_run': False, 'outside_run': False}
+
+    def call_tool(server, tool, arguments=None):
+        if not state['in_run']:
+            state['outside_run'] = True
+            raise _B4mToolCallOutsideRun()
+        return {'ok': False, 'reason': 'unavailable'}
+
+    module = _b4m_types.ModuleType('b4m_tools')
+    module.call_tool = call_tool
+    sys.modules['b4m_tools'] = module
+    return state
+
 def _b4m_call_function(code, params_json):
     stdout = StringIO()
     stderr = StringIO()
@@ -380,6 +460,7 @@ def _b4m_call_function(code, params_json):
     output_problems = []
     error = None
     error_class = None
+    tool_state = _b4m_install_tool_stub()
     try:
         namespace = {'__name__': 'b4m_function'}
         exec(compile(code, 'function.py', 'exec'), namespace)
@@ -399,6 +480,7 @@ def _b4m_call_function(code, params_json):
                 raise _FunctionCallError('run is not defined as a function')
             if inspect.iscoroutinefunction(run):
                 raise _FunctionCallError('run must be defined with def, not async def')
+            tool_state['in_run'] = True
             value = run(**json.loads(params_json))
             if not isinstance(value, dict):
                 raise _FunctionCallError('run must return a dict')
@@ -407,7 +489,7 @@ def _b4m_call_function(code, params_json):
             except (TypeError, ValueError) as e:
                 raise _FunctionCallError('run returned a value that is not valid JSON: ' + str(e))
             if len(value_text) > _MAX_RESULT_BYTES:
-                raise _FunctionCallError('The function returned a result larger than 256 KB.')
+                raise _FunctionCallError('The function returned a result larger than 5 MB.')
             value_json = value_text
             _output_type_problems(contract.get('outputs'), value, '', output_problems)
     except _FunctionCallError as e:
@@ -418,6 +500,12 @@ def _b4m_call_function(code, params_json):
     finally:
         sys.stdout = original_stdout
         sys.stderr = original_stderr
+    if tool_state['outside_run']:
+        contract_json = None
+        value_json = None
+        output_problems = []
+        error = 'call_tool was called before run started. Move the call inside run, or into a function that run calls.'
+        error_class = None
     return {
         'contract_json': contract_json,
         'value_json': value_json,
@@ -437,6 +525,7 @@ _b4m_call_function(_fn_code, _fn_params_json)
       const error = text(resultObj.error);
       post({
         type: 'call-result',
+        nonce,
         result: {
           success: !error,
           contractJson: text(resultObj.contract_json),
@@ -475,7 +564,7 @@ _b4m_call_function(_fn_code, _fn_params_json)
         break;
 
       case 'call':
-        await callFunction(msg.code, msg.packages, msg.paramsJson);
+        await callFunction(msg.code, msg.packages, msg.paramsJson, msg.nonce, msg.files ?? []);
         break;
 
       case 'cancel':

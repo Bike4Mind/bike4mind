@@ -34,6 +34,13 @@ vi.mock('@server/auth/oauthServer', () => ({
   validateClient: h.validateClient,
   generateAuthCode: h.generateAuthCode,
 }));
+vi.mock('@bike4mind/database/models/auth/OAuthGrantModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    oauthGrantRepository: root.oauthGrantRepository,
+  };
+});
 vi.mock('@bike4mind/database', () => ({
   oauthGrantRepository: { findGrant: h.findGrant, upsertGrant: h.upsertGrant },
 }));
@@ -240,6 +247,40 @@ describe('POST /api/oauth/code relying-party consent gate', () => {
 
     expect(res.body?.code).toBe('the-code');
     expect(h.upsertGrant).toHaveBeenCalledWith(expect.objectContaining({ scopes: ['openid', 'offline_access'] }));
+  });
+
+  it('admits roles for a relying party that defines roles', async () => {
+    (h.validateClient as Mock).mockResolvedValue({ ...relyingParty, roles: [{ key: 'editor', label: 'Editor' }] });
+    (h.findGrant as Mock).mockResolvedValue(null);
+    (h.decideConsent as Mock).mockReturnValue('mint');
+
+    const res = await call({ ...baseBody, scope: 'openid roles', consent: true });
+
+    expect(res.body?.code).toBe('the-code');
+    expect(h.upsertGrant).toHaveBeenCalledWith(expect.objectContaining({ scopes: ['openid', 'roles'] }));
+  });
+
+  it('rejects roles for a relying party that defines none (400 invalid_scope)', async () => {
+    (h.validateClient as Mock).mockResolvedValue({ ...relyingParty, roles: [] });
+
+    const res = await call({ ...baseBody, scope: 'openid roles', consent: true });
+
+    expect(res.statusCode).toBe(400);
+    expect(res.body).toMatchObject({ error: 'invalid_scope' });
+    expect(h.generateAuthCode).not.toHaveBeenCalled();
+  });
+
+  it('rejects roles for a first-party client even when it has roles', async () => {
+    (h.validateClient as Mock).mockResolvedValue({
+      ...relyingParty,
+      clientType: 'first-party',
+      roles: [{ key: 'editor', label: 'Editor' }],
+    });
+
+    const res = await call({ ...baseBody, scope: 'openid roles' });
+
+    expect(res.statusCode).toBe(400);
+    expect(res.body).toMatchObject({ error: 'invalid_scope' });
   });
 
   it('parses prompt as a space-delimited set: "login consent" still forces consent', async () => {

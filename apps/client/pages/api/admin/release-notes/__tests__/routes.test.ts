@@ -47,7 +47,6 @@ vi.mock('@server/middlewares/baseApi', () => ({
 }));
 vi.mock('@bike4mind/database', () => ({
   withTransaction: (fn: () => Promise<unknown>) => fn(),
-  adminSettingsRepository: {},
   releaseNoteRepository: {
     adminList: m.adminList,
     edit: m.edit,
@@ -60,6 +59,7 @@ vi.mock('@bike4mind/database', () => ({
     findOne: m.findOne,
   },
 }));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
 vi.mock('@bike4mind/database/infra', () => ({
   AdminSettings: { findOneAndUpdate: m.upsert, findOne: () => ({ lean: () => m.findSetting() }) },
 }));
@@ -67,7 +67,8 @@ vi.mock('@bike4mind/server-utils/utils/adminAudit', () => ({
   recordAdminActionFromRequest: m.audit,
   definedKeys: (data: Record<string, unknown>) => Object.keys(data).filter(key => data[key] !== undefined),
 }));
-vi.mock('@bike4mind/utils', () => ({ getSettingsByNames: m.getSettings, invalidateSettingsCache: m.invalidate }));
+vi.mock('@bike4mind/utils', () => ({ invalidateSettingsCache: m.invalidate }));
+vi.mock('@bike4mind/utils/settings', () => ({ getSettingsByNames: m.getSettings }));
 
 const { default: listHandler } = await import('@pages/api/admin/release-notes/index');
 const { default: editHandler } = await import('@pages/api/admin/release-notes/[id]');
@@ -613,7 +614,7 @@ describe('/api/admin/release-notes/config', () => {
 
   it('a partial PUT keeps every stored field it does not name', async () => {
     const { body } = await call(configHandler, { method: 'PUT', body: { enabled: false } });
-    const saved = { enabled: false, modelId: 'gpt-4o-mini', embargoHours: 6, denylist: ['Acme Corp'] };
+    const saved = { enabled: false, modelId: 'gpt-6-luna', embargoHours: 6, denylist: ['Acme Corp'] };
     expect(m.upsert).toHaveBeenCalledWith(
       { settingName: 'releaseNotesConfig' },
       { $set: { settingValue: saved } },
@@ -635,7 +636,7 @@ describe('/api/admin/release-notes/config', () => {
   });
 
   it('PUT writes a strict settings.admin_settings.updated entry inside the transaction', async () => {
-    const stored = { enabled: true, modelId: 'gpt-4o-mini', embargoHours: 6, denylist: ['Acme Corp'] };
+    const stored = { enabled: true, modelId: 'gpt-6-luna', embargoHours: 6, denylist: ['Acme Corp'] };
     m.findSetting.mockResolvedValue({ settingValue: stored });
 
     await call(configHandler, { method: 'PUT', body: { embargoHours: 12 } });

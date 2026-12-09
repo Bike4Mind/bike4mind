@@ -1,7 +1,13 @@
-import { secureParameters } from '@bike4mind/utils';
 import { z } from 'zod';
-import { IGroupRepository, IOrganizationRepository, IUserDocument, IUserRepository } from '@bike4mind/common';
-import { BadRequestError, NotFoundError } from '@bike4mind/utils';
+import {
+  BadRequestError,
+  IGroupRepository,
+  IOrganizationRepository,
+  IUserDocument,
+  IUserRepository,
+  NotFoundError,
+  secureParameters,
+} from '@bike4mind/common';
 import { purgeOrgMembershipArtifacts, type PurgeOrgMembershipAdapters } from './purgeOrgMembership';
 
 const organizationLeaveSchema = z.object({
@@ -65,8 +71,9 @@ export const leave = async (
   // hands us a hydrated Mongoose doc where it is an ObjectId (UserModel declares
   // Schema.Types.ObjectId with no stringifying transform), so a strict `===` against the route
   // param is ALWAYS false and the pointer never cleared. The type does not catch this; every other
-  // reader of this field normalizes the same way (revokeAccess.ts, orgAccess.ts).
-  if (user.organizationId?.toString() === id) {
+  // reader of this field normalizes the same way (revokeAccess.ts, orgAccess.ts). Compare against
+  // the loaded org's canonical id, not the route param, whose spelling the lookup does not fix.
+  if (user.organizationId?.toString() === organization.id) {
     await adapters.db.users.update({ id: user.id, organizationId: null });
   }
 

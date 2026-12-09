@@ -15,7 +15,9 @@ vi.mock('@client/server/middlewares/baseApi', () => ({
   }),
 }));
 
-vi.mock('@bike4mind/database', () => ({ agentRepository: { searchAccessible: h.searchAccessible } }));
+vi.mock('@bike4mind/database/models/ai/AgentModel', () => ({
+  agentRepository: { searchAccessible: h.searchAccessible },
+}));
 vi.mock('@server/agents/createAgent', () => ({ createAgent: vi.fn() }));
 vi.mock('@server/utils/refreshAgentAvatarUrls', () => ({ refreshAgentAvatarUrls: h.refreshAgentAvatarUrls }));
 

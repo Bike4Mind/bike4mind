@@ -1,9 +1,10 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
 import { toast } from 'sonner';
-import type { IUser, ThrottleTier } from '@bike4mind/common';
+import type { IUser, ThrottleTier, UserModerationStatus } from '@bike4mind/common';
 import { updateUserToServer } from '@client/app/utils/userAPICalls';
 import { isStepUpCancelled } from '@client/app/utils/stepUpInterceptor';
+import { isApprovalPending, notifyApprovalSubmitted } from '@client/app/hooks/data/adminApprovals';
 
 /**
  * Fields `PUT /api/users/[id]/update` accepts beyond the user document: audit reasons and credit moves.
@@ -12,9 +13,13 @@ import { isStepUpCancelled } from '@client/app/utils/stepUpInterceptor';
 export type AdminUserUpdate = Omit<Partial<IUser>, 'isAdmin'> & {
   creditDelta?: number;
   creditReason?: string;
+  /** Sent after the typed large-grant confirmation; see server/admin/creditGrants/tierCap.ts. */
+  confirmLargeGrant?: boolean;
   throttleTier?: ThrottleTier;
   throttleReason?: string;
   statusChangeReason?: string;
+  /** The text-moderation escalation state; the route applies it via setModerationStatus and audits it. */
+  moderationStatus?: UserModerationStatus;
   /** Marks a reinstatement as the Undo of this admin's suspend: its detection grades are removed, not flipped to legitimate. */
   undoSuspension?: boolean;
 };
@@ -35,7 +40,9 @@ export const useAdminUserUpdate = (userId: string) => {
   const queryClient = useQueryClient();
   const mutation = useMutation({
     mutationFn: (data: AdminUserUpdate) => updateUserToServer(userId, data as Partial<IUser>),
-    onSuccess: () => {
+    onSuccess: data => {
+      // A credit grant to the admin's own account is held for a second admin (PUT /api/users/[id]/update).
+      if (isApprovalPending(data)) return notifyApprovalSubmitted(queryClient);
       void queryClient.invalidateQueries({ queryKey: ['users'] });
       void queryClient.invalidateQueries({ queryKey: ['organizations'] });
       // Activity, credit history, ledger and entitlements all describe the account just written.

@@ -40,7 +40,15 @@ const decrementCounter = vi.hoisted(() => vi.fn());
 const rateLimit = vi.hoisted(() => vi.fn((options: unknown) => ({ rateLimitOptions: options })));
 vi.mock('@bike4mind/server-utils/middlewares/rateLimit', () => ({ rateLimit }));
 
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    organizationRepository: root.organizationRepository,
+  };
+});
 vi.mock('@bike4mind/database', () => ({
+  spaceAuditRepository: { record: vi.fn(async () => undefined) },
   spaceRepository: {},
   cacheRepository: { tryAddWithinLimitFixedWindow, decrementCounter },
   projectRepository: {

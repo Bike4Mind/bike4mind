@@ -2,9 +2,7 @@
 # .env.selfhost additions / changes for PUBLIC exposure via the bundled
 # Caddy proxy (PATH B in SELF_HOST.md).
 #
-# Reminder from the top of .env.selfhost: docker compose reads these values
-# VERBATIM - never put a comment on the same line as a value (it becomes part
-# of the value). The comments below are on their own lines, which is fine.
+# Keep comments on their own lines.
 # =====================================================================
 
 # -- Public domain (required for the Caddy proxy) --
@@ -13,10 +11,8 @@
 # site address and auto-provisions a TLS cert for it.
 B4M_DOMAIN=chat.example.com
 
-# Optional: email for Let's Encrypt expiry notices. If you set this, also add a
-# global options block to selfhost/caddy/Caddyfile (see the note at its top):
+# Optional ACME contact: add a global options block in selfhost/caddy/Caddyfile.
 #   { email you@example.com }
-# B4M_ACME_EMAIL=you@example.com
 
 # -- Public origin the browser hits (required change) --
 # APP_URL is the CSRF origin allow-list (apps/client/server/middlewares/csrfProtection.ts): it must
@@ -86,10 +82,13 @@ MAIL_FROM=bike4mind@chat.example.com
 #   JWT_SECRET, SESSION_SECRET, SECRET_ENCRYPTION_KEY,
 #   INTERNAL_WS_SECRET, INTERNAL_S3_WEBHOOK_SECRET, CHAT_COMPLETION_INTERNAL_SECRET
 # Each: openssl rand -hex 32
-# BACK UP SECRET_ENCRYPTION_KEY somewhere safe - it is write-once and cannot be
-# rotated in place; losing it makes DB-encrypted secrets unrecoverable.
+# Back up SECRET_ENCRYPTION_KEY. To change it, follow the Compose rotation
+# procedure in docs/security/credential-storage.md.
 # =====================================================================
 
 # Persistent master key for memory DEK envelope encryption. Generate once: openssl rand -hex 32
-# Back this up with the other encryption keys; do not replace it during redeploys.
+# Back this up with the other encryption keys; change it only by the rotation procedure in
+# docs/security/credential-storage.md.
 MEMORY_KEY_SECRET=
+# The outgoing MEMORY_KEY_SECRET; set only while rotating, otherwise leave empty.
+MEMORY_KEY_SECRET_PREVIOUS=

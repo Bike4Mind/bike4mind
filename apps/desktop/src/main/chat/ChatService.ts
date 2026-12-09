@@ -1,3 +1,4 @@
+import { ContextNotices } from './ContextNotices';
 import {
   acceptTask,
   assertReportCoversCriteria,
@@ -24,14 +25,23 @@ import {
   type TaskDecisionAnswer,
   type WorkerTask,
 } from '@shared/orchestration';
+import { isAutomaticOrchestrator, settledOrchestratorLabel } from '@shared/orchestratorLabels';
 import { randomUUID } from 'node:crypto';
-import { isUpdateOnlyTask, MISSING_TASK_RESULT_REASON } from '@shared/agentState';
+import { assertEvaluationTool, evaluationContext, filterEvaluationTools } from './evaluationBudget';
+import { isUpdateOnlyTask, MISSING_TASK_RESULT_EVIDENCE, MISSING_TASK_RESULT_REASON } from '@shared/agentState';
 import { LOOP_HELP, parseLoop, type LoopResult, type LoopStart, type LoopState } from '@shared/loop';
 import { LoopScheduler, type LoopOutcome } from './LoopScheduler';
+import { TurnMarkers } from './turnMarkers';
 import { realpath, stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { NotAuthenticatedError, SessionRevokedError, type AuthenticatedApiClient } from '@bike4mind/client-auth';
-import { DEFAULT_PROMPT_CACHE_TTL, type CompletionRunAttribution, type PromptCacheTtl } from '@bike4mind/common';
+import {
+  COMPLETION_RUN_MAX_BUDGET_CREDITS,
+  DEFAULT_PROMPT_CACHE_TTL,
+  type CompletionRunAttribution,
+  type PlanProgress,
+  type PromptCacheTtl,
+} from '@bike4mind/common';
 import { localRunSettlement, type RunSpend } from '@shared/runSpend';
 import { readReplyStats } from '@shared/replyStats';
 import type {
@@ -59,8 +69,11 @@ import type {
   ChatSentRound,
   ChatSettledCharge,
   ChatSession,
+  ChatSessionMode,
   ChatSessionStatusEvent,
   ChatSessionSummary,
+  OrchestratorLabel,
+  RaiseRunBudgetResult,
   ChatSpawnSuggestion,
   ChatStreamEvent,
   ChatRoundTiming,
@@ -84,8 +97,16 @@ import type {
   UpdateProjectRequest,
   UpdateProjectResult,
   WorkspacePreparation,
+  ActiveContextNotice,
   ContextNoticeKind,
+  ChatChildReport,
+  ChatChildWaiting,
+  EventCursor,
+  ContinueAsLocalCopyResult,
+  WebUploadProgress,
 } from '@shared/chat';
+import { pendingCallsIn } from '@shared/needsYou';
+import { approvalSummary } from '@shared/watch';
 import {
   awaitsWorktree,
   branchHolder,
@@ -104,6 +125,7 @@ import {
   orchestratesAgents,
   parseLocalModelId,
   pickLocalModel,
+  RUN_BUDGET_STOP,
   SERVER_CREDENTIALS_STOP,
   SERVER_UNREACHABLE_STOP,
   SESSION_EXPIRED_STOP,
@@ -113,11 +135,12 @@ import { carriedNotes, isTypedPrompt, regenerableReply } from '@shared/threadRew
 import { estimateContextOverhead, type ContextSnapshot } from '@shared/contextBreakdown';
 import { requestGeneration, type GenerationSettings } from '@shared/generation';
 import type { ModelSettings } from '@shared/modelSettings';
-import { applyLiveEvent, startReply } from '@shared/liveReply';
+import { applyLiveEvent, mergeDelta, startReply } from '@shared/liveReply';
+import { SessionEventLog, type EventsSinceResult } from './SessionEventLog';
 import { serverIdOfRuntime } from '@shared/modelServers';
 import { findSessionMentions, mentionTitle } from '@shared/sessionMention';
 import { NO_SKILLS, type SkillsScope, type SkillsState } from '@shared/skills';
-import type { AppWorktree } from '@shared/worktreeRemoval';
+import type { AppWorktree, SessionTreeDeletion } from '@shared/worktreeRemoval';
 import {
   ASK_USER_TOOL_NAME,
   describeAnswer,
@@ -136,10 +159,12 @@ import {
   type McpServerRequestOutcome,
   type McpServerState,
 } from '@shared/mcp';
-import { activeTodos, TODO_TOOL_NAME } from '@shared/todos';
+import { activeTodos, latestTodos, TODO_TOOL_NAME, todoProgress } from '@shared/todos';
 import { autoFixToolRefusal } from '../pr/autoFix';
 import { loopRunnerToolRefusal } from '../loops/guards';
+import { autoReviewToolRefusal } from '../pr/autoReview';
 import type { PrMonitor } from '../pr/PrMonitor';
+import type { PrBinding } from '@shared/pullRequest';
 import type { ArtifactPublisher } from './artifacts/ArtifactPublisher';
 import type { CapabilityLedger } from './capabilities/CapabilityLedger';
 import { capabilityFor, capabilityScope } from './capabilities/approvalCapabilities';
@@ -196,8 +221,19 @@ import type { AttachmentStore } from './AttachmentStore';
 import type { ComposerDraftStore } from './ComposerDraftStore';
 import type { SidebarSectionStore } from './SidebarSectionStore';
 import { childOutcomeDisplay, classifyChildOutcome } from './childOutcome';
+import {
+  type ArchivedChild,
+  archivedChildNotice,
+  childReplyBlock,
+  childReportDetails,
+  cutReply,
+  lastAssistantMessage,
+} from './childReport';
+import { canExtendTurn, TurnClock } from './turnClock';
+import { DEFAULT_TURN_EXTENSIONS, parseTurnExtensions } from '@shared/turnExtensionSetting';
 import { sideChatOpening } from './sideChat';
 import { summarizeSession } from '@shared/agentOutcome';
+import { compareSessionsForPage, pageSessions, type SessionPage, type SessionPageRequest } from '@shared/sessionPage';
 import { createPhaseTracker, RESPONDING, THINKING, WAITING } from './modelPhase';
 import { createRoundProbe, startRoundTimer, type RoundPhases } from './turnTiming';
 import { buildReplyStats } from './replyStats';
@@ -206,20 +242,31 @@ import { CHAT_STREAM_TAG } from './devLogTag';
 import {
   DEFAULT_COMPLETIONS_PATH,
   Bike4MindUnreachableError,
+  payerOption,
   streamCompletion,
   supportsPromptCache,
   withCacheBreakpoints,
   withRunFallback,
+  RunBudgetExhaustedError,
+  RunNotFoundError,
   type CompletionMessage,
   type CompletionRequest,
 } from './completions';
 import { PrefixWarmGate, prefixKey, sharesSiblingPrefix } from './prefixWarmGate';
-import { readCompletionRunUsage, type CompletionRunMinter } from './completionRuns';
+import {
+  RunBudgetNotRaisedError,
+  fetchRunBudget,
+  raiseRunBudget,
+  readCompletionRunUsage,
+  type CompletionRunMinter,
+} from './completionRuns';
+import { runBudgetPausedMessage, runBudgetWarning } from './runBudget';
 import { describeAlways, outsideFoldersReason } from './approvalScope';
 import { ensureScratchDirectory, isScratchDirectory, removeScratchDirectory } from './scratchDirectory';
 import { reasoningEffortFor, requestsThinking } from './reasoningEffort';
 import { auxiliaryGeneration, turnEffortSetting, turnGeneration, turnThinks } from '@shared/modelDefaults';
 import type { ModelSettingsStore } from './ModelSettingsStore';
+import type { SpawnLocationPreference } from './SpawnLocationPreference';
 import { addUsage, foldUsage } from './streamEvents';
 import type { CompletionStreamEvent } from './streamEvents';
 import { LocalModelRemovedError, OllamaLocal, toMessages } from './OllamaLocal';
@@ -238,12 +285,15 @@ import type { LocalHistoryResult } from '@shared/history';
 import { findStaleResults, historyRounds, sentHistory, toolResultContent } from './contextPruning';
 import { stalePlanReminder, unfinishedPlanReminder } from './planReminder';
 import { buildExploreContext, shouldOfferExplore } from './explore';
-import { MediaApiClient } from './media/MediaApiClient';
+import { MediaApiClient, type MediaRun } from './media/MediaApiClient';
+import type { BillingPayer } from '@shared/account';
+import { currentBillingPayer } from '../account/billingPayer';
 import { type MediaStore, parseMediaUrl } from './media/MediaStore';
 import { fitToolImage, MAX_TOOL_IMAGE_INPUT_BYTES, sniffImageType } from './tools/toolImages';
 import type { VideoJobScheduler } from './media/VideoJobScheduler';
 import type { MessageQueue } from './MessageQueue';
 import { resolveDefaultModel, type ModelCatalog } from './ModelCatalog';
+import type { ClientRequestRouter } from '../../host/server/ClientRequestRouter';
 import { PhaseTimer } from './PhaseTimer';
 import type { ModelMemory } from './ModelPreference';
 import { createThinkFilter, type ThinkSplit } from './thinkFilter';
@@ -257,8 +307,35 @@ import {
   suggestionModelChoices,
   suggestionRequestMessages,
 } from './nextPrompt';
-import type { SessionActivity } from './SessionActivity';
-import { deriveTitle, isValidSessionId, type SessionStore } from './SessionStore';
+import { endsUnread, type SessionActivity, type TurnOutcome } from './SessionActivity';
+import {
+  isLinkedChatBusy,
+  isLinkedReplyRunning,
+  isLinkedWebSession,
+  isUnsentWebChat,
+  linkedSendBlocker,
+  type LocalCopyReason,
+  localCopyExplanation,
+  localCopyTitle,
+  type NewWebChatRequest,
+} from '@shared/webLinkedChat';
+import { webQuestMessageId } from '@shared/claudeImport';
+import {
+  LinkedReplySlots,
+  SessionTurnRequestError,
+  sessionTurnsEndpoint,
+  stopSessionTurn,
+  streamSessionTurn,
+} from './webLinkedTurn';
+import { deleteWebFile, uploadWebFile, type WebUploadRefusal, type WebUploadResult } from './webFileUpload';
+import { webChatModelRefusal } from './webChatModels';
+import {
+  deriveTitle,
+  isValidSessionId,
+  type SessionSettingsChange,
+  type SessionStore,
+  unchangedSettingsDropped,
+} from './SessionStore';
 import { expandSkill, parseSkillInvocation } from './skills/expand';
 import { resolveInlineSkills } from './skills/inline';
 import { SkillsPromptCache } from './skills/prompt';
@@ -283,17 +360,41 @@ import { QUEST_COMPLETE_TOOL_NAME, SESSION_SPAWN_TOOL_NAME } from './tools/hostT
 import { isWithin } from './tools/paths';
 import { BackgroundWake } from './backgroundWake';
 import type { ForegroundCommandRegistry } from './tools/ForegroundCommandRegistry';
-import { projectName, relayHoldReason, resolveSessionRef } from './sessionRef';
+import { projectName, relayHoldReason, resolveAgentName, resolveSessionRef } from './sessionRef';
+import { sceneNamesOf } from './agentNames';
 import { findTool, isOfferedEditTool, offeredMediaToolNames, toolsForRequest, usesApplyPatch } from './tools/registry';
 import { webContextFor } from './tools/webTools';
 import { DoomLoopTracker, THRESHOLD as LOOP_THRESHOLD } from './tools/doomLoop';
 import { WEB_SEARCH_TURN_BUDGET, WebSearchLimiter } from './tools/webSearchLimits';
 import { INTERRUPTED_MESSAGE, STOPPED_BEFORE_CHANGE, untilStopped } from './tools/interruptible';
 import type { PermissionScopeKey, PermissionService } from './permissions/PermissionService';
-import { describeRule, everySessionRules, permissionSubject } from './permissions/subject';
-import { summarizeToolInput, type ApprovalLog } from './permissions/ApprovalLog';
+import { describeRule, everySessionRules, permissionSubject, projectRules } from './permissions/subject';
+import { describeToolInput, summarizeToolInput, type ApprovalLog } from './permissions/ApprovalLog';
+import type { ApprovalReasonCode, CodedReason } from './permissions/approvalReasons';
+import type { McpToolHints } from '@bike4mind/mcp';
+import { FLOOR_ASK_PREFIX, hardFloor } from './permissions/hardFloor';
+import {
+  DEFAULT_APPROVAL_JUDGE,
+  JudgeCache,
+  buildJudgeInput,
+  findRootChat,
+  judgeFailed,
+  judgeSeesWholeCall,
+  onlyTheAppMayAnswer,
+  pickJudgeModel,
+  runJudge,
+  type ApprovalJudgeSetting,
+  type JudgeRecord,
+} from './permissions/approvalJudge';
+import { JudgeBreaker, type JudgeEpoch } from './permissions/judgeBreaker';
+import { JudgeConnection, type JudgeRequestOptions } from './permissions/judgeConnection';
 import { resolveSubject } from './permissions/resolveSubject';
-import type { CompiledRule, PermissionRuleSet, PermissionSubject } from './permissions/rules';
+import {
+  CLAUDE_CODE_TOOLS,
+  type CompiledRule,
+  type PermissionRuleSet,
+  type PermissionSubject,
+} from './permissions/rules';
 import {
   capOutput,
   outputCapFor,
@@ -321,6 +422,7 @@ import {
   type ScreenContext,
   type ModelContext,
   type ModelViewPort,
+  type OrchestratorLabelOutcome,
   type SimulatorContext,
   type SimulatorDriver,
   type ToolContext,
@@ -348,11 +450,14 @@ import { importedHistoryNeedsCompaction, importedTurnAsText, isImportedToolTurn 
 /** The fields this client reads from `GET /api/settings/serverConfig`. */
 interface ServerTransportConfig {
   sseCompletionsUrl?: string;
+  approvalJudgeModel?: string;
 }
 
 /** What one serverConfig lookup yields. */
 interface ResolvedServerConfig {
   endpoint: string;
+  /** The server's ApprovalJudgeModel setting; absent from a server without it (pickJudgeModel reads that as `auto`). */
+  approvalJudgeModel?: string;
 }
 
 /**
@@ -405,10 +510,20 @@ type TaskDecisionIndexLoad = {
   ready: Promise<void>;
 };
 
-/** How a turn ended. Only 'completed' lets a queued message go out; see settleQueue. */
-type TurnOutcome = 'completed' | 'aborted' | 'failed' | 'expired';
-type AuxiliaryPurpose = Extract<CompletionRunAttribution['purpose'], 'title' | 'compaction' | 'suggestion'>;
-type AuxiliaryRun = { session: ChatSession; run: CompletionRunAttribution };
+type AuxiliaryPurpose = Extract<
+  CompletionRunAttribution['purpose'],
+  'title' | 'compaction' | 'suggestion' | 'approval'
+>;
+type AuxiliaryRun = { session: ChatSession; run: CompletionRunAttribution; budgeted: boolean; payer: BillingPayer };
+
+/** A server run and the account it was minted for, which pays for every call attached to it. */
+type ServerRun = { runId: string; payer: BillingPayer };
+
+/** The server run a policy recorded, with the payer it was minted for (Personal when none was stored). */
+function recordedServerRun(policy: RootPolicy | undefined): ServerRun | undefined {
+  if (!policy?.serverRunId) return undefined;
+  return { runId: policy.serverRunId, payer: { organization_id: policy.serverRunOrganizationId ?? null } };
+}
 
 /** Rides with a message typed while the turn ran, so the model answers it without dropping the task. */
 const MID_TURN_NOTE =
@@ -423,6 +538,8 @@ const DECISION_ASKED_RESULT =
 
 const AGENT_IDLE_POLL_MS = 100;
 const AGENT_IDLE_WAIT_MS = 60_000;
+/** How long a sidebar listing serves later pages and searches before they list afresh. */
+const SESSION_PAGE_SNAPSHOT_MS = 10_000;
 
 /** The task state a worker's report sets; a decision becomes a question card with an id main mints. */
 function reportedState(report: TaskReport): WorkerTask['state'] {
@@ -440,19 +557,30 @@ function reportedState(report: TaskReport): WorkerTask['state'] {
 const CANCELED_TASK_REFUSAL =
   'This task was canceled, so nothing automatic runs in it any more. Type a message in that conversation to follow up, or start a new task.';
 
+/** Refusal for a turn that reaches its start after ChatService.dispose(). */
+const DISPOSED_REFUSAL = 'The app is shutting down, so this message was not sent.';
+
 /** Rides with a follow-up the user sends after the task was canceled; see isUserFollowUp. */
 const CLOSED_TASK_NOTE =
   'The structured task in this conversation was canceled and is closed. This message is a follow-up from the user, not a new attempt at that task: answer it as an ordinary request. task_report is unavailable and nothing from this turn reports back to the orchestrator.';
 
+async function isDirectory(path: string): Promise<boolean> {
+  try {
+    return (await stat(path)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Whether a turn is the user's own: typed, queued from the composer, run from a suggestion card,
- * or an auto-fix prompt the user enabled for this session's PR. Only these may run after a task
+ * or an auto-fix or auto review prompt the user enabled for this session's PR. Only these may run after a task
  * is canceled; cancellation stays terminal for relays, wakes, loops and spawn seeds.
  */
 function isUserFollowUp(options: SendOptions): boolean {
   const { released } = options;
   if (options.spawnSeed || options.loop || options.seedHops !== undefined || released?.relay) return false;
-  return !released?.automatic || released.automatic.kind === 'auto-fix';
+  return !released?.automatic || released.automatic.kind === 'auto-fix' || released.automatic.kind === 'auto-review';
 }
 
 /** Something that reached a running turn between rounds; see takeArrivals. */
@@ -464,7 +592,13 @@ interface MidTurnArrival {
 }
 
 /** Stored on a turn the session expired under; the thread shows it as paused, not as an error. */
+// Ends a paid tool's result when the run budget refused it; reofferBudgetRefusedTools keys on it.
+const RUN_BUDGET_REFUSAL_NOTE =
+  'The run paused for its credit budget before this call ran; once it resumes, call this tool again.';
 const SESSION_PAUSED_MESSAGE = 'Your session expired before this reply finished. Sign in again, then press Continue.';
+/** A budgeted run the server no longer recognises: it is not resent unattributed, and not re-minted at zero. */
+const RUN_LOST_MESSAGE =
+  'The server no longer recognises this orchestration run, so its budget cannot be enforced and this turn was not sent. Turn Orchestrate off and on to start a new run.';
 
 type SendOptions = {
   loop?: {
@@ -586,6 +720,9 @@ export interface ChatServiceDeps {
   access: AccessStore;
   /** Owns attachment bytes. Absent in tests that never attach anything. */
   attachments?: AttachmentStore;
+  /** Uploads a synced web chat's attachments to the web files store. Replaced in tests. */
+  uploadWebFile?: typeof uploadWebFile;
+  deleteWebFile?: typeof deleteWebFile;
   /** Unsent composer text; a deleted conversation's draft goes with it. Absent in tests. */
   composerDrafts?: Pick<ComposerDraftStore, 'forget'>;
   logger: ChatServiceLogger;
@@ -602,6 +739,11 @@ export interface ChatServiceDeps {
   models?: ModelCatalog;
   /** Per-model defaults from the Models screen. Absent in tests that do not set any. */
   modelSettings?: Pick<ModelSettingsStore, 'get'>;
+  /**
+   * Where a suggested session starts, from Settings. Absent in tests that do not set it, which
+   * then keep the card for every suggestion, as before the setting existed.
+   */
+  spawnLocation?: Pick<SpawnLocationPreference, 'read'>;
   /** This build's default model: what a new conversation prefers when the user has picked nothing it can have. */
   preferredModel?: string;
   /** The user's last pick in the model picker. Absent in tests that do not exercise it. */
@@ -647,8 +789,16 @@ export interface ChatServiceDeps {
   browser?: BrowserProvider;
   /** Each conversation's PR binding. Absent in tests that do not exercise it; set_session_pull_request is then not declared. */
   pullRequests?: Pick<PrMonitor, 'bindForAgent' | 'dismiss'>;
+  /** A conversation's PR binding, read without refreshing it; for the note a parent gets when its child is archived. */
+  pullRequestOf?(sessionId: string): Promise<Pick<PrBinding, 'url' | 'lastState' | 'role'> | null>;
   /** Other apps' windows, for screen_capture. Absent in tests that do not exercise it; the tool is then not declared. */
   screen?: ScreenCapturer;
+  /**
+   * Which tools that need a connected app window (the screen) a turn may offer. Without it every
+   * tool whose dependency is present is offered; with it, one the app does not offer is left out
+   * of the turn, and the user is told once only when a window that served it is gone.
+   */
+  clientTools?: Pick<ClientRequestRouter, 'availability'>;
   /**
    * The iOS Simulator and the user's live view of it. Wired on macOS only, so on any other
    * platform (and in tests that do not exercise it) the simulator tools are not declared.
@@ -667,7 +817,7 @@ export interface ChatServiceDeps {
   history?: LocalHistory;
   /** This computer's Ollama and the saved model servers; see modelServers/LocalModels. */
   local?: LocalChat;
-  /** Paths kept out of reach of shell commands whatever the user granted. Enforced by the file tools, and by the shell only when SANDBOX_SHELL_COMMANDS is on. */
+  /** Paths kept out of reach of shell commands whatever the user granted. Enforced by the file tools, and by the shell when it runs a command in the sandbox (tools/sandboxRouting.ts). */
   protectedPaths?: readonly string[];
   /** Folders within protectedPaths that request_directory may still share, such as chat attachments. */
   shareableUnderProtected?: readonly string[];
@@ -703,11 +853,29 @@ export interface ChatServiceDeps {
    */
   skills?: SkillCatalog;
   /**
+   * Removes the empty web notebook behind a deleted synced chat that never got a message through
+   * (isUnsentWebChat), so a failed first send leaves nothing on the web. See
+   * ClaudeImportService.discardUnsentWebNotebook.
+   */
+  discardUnsentWebNotebook?: (notebookId: string) => Promise<void>;
+  /**
    * Tightens a turn's budget. Only tests set it: exercising a guard whose production values are
    * hundreds of rounds and half an hour of wall clock is not something a unit test can afford
    * to do at full size.
    */
   turnLimits?: Partial<TurnLimits>;
+  /**
+   * The Settings cap on automatic extensions of a productive turn that reached its budget; see
+   * @shared/turnExtensionSetting. Absent in tests, where a budget stop ends the turn as before.
+   */
+  turnExtensions?: () => Promise<number>;
+  /**
+   * The approval judge setting (permissions/approvalJudge.ts), read per call. Absent is `off`: the
+   * judge is never called.
+   */
+  approvalJudge?: () => Promise<ApprovalJudgeSetting>;
+  /** The Settings switch that runs shell commands in the macOS sandbox (tools/sandboxRouting.ts). Absent means off. */
+  shellSandbox?: () => Promise<boolean>;
   /** Diagnosis only: logs each round's phases. See createRoundProbe. */
   turnTiming?: boolean;
   /** Null whenever no session is usable, which is how a signed-out send is refused. */
@@ -721,7 +889,13 @@ export interface ChatServiceDeps {
   isDeviceLocal?(): boolean;
   /** Identifies the cached completions endpoint; changing environments invalidates it. */
   getEnvironmentUrl(): string;
+  /** Every event `emit` receives is already stamped with its `seq` from this log. */
   emit(event: ChatStreamEvent): void;
+  /**
+   * Shared with emitters outside the service (background processes, video jobs) so one session
+   * has one sequence. The service creates its own when absent.
+   */
+  eventLog?: SessionEventLog;
   loopChanged?(sessionId: string, state: LoopState | null): void;
   /**
    * A session's stored summary changed outside any reply, such as its title or worktree binding.
@@ -820,6 +994,21 @@ function childProject(project: ChatProject, worktree: { branch: string; base: st
  * same reason plus a second one - they touch the filesystem, which a sandboxed renderer cannot.
  */
 export type AutomaticTurnResult = { ok: true } | { ok: false; busy: boolean; error: string };
+
+/** What a linked web turn tells the send waiting on it (ChatService.sendLinkedTurn). */
+type LinkedTurnReport =
+  | { kind: 'started'; replyId: string }
+  | { kind: 'refused'; error: string; localCopy?: LocalCopyReason }
+  | { kind: 'text'; text: string };
+
+/** Upper bound on remembered attachment uploads; the oldest is forgotten first. */
+const WEB_FILE_ID_CACHE_LIMIT = 200;
+const RESUMABLE_UPLOAD_REFUSALS: ReadonlySet<WebUploadRefusal> = new Set([
+  'cancelled',
+  'timeout',
+  'offline',
+  'rate-limited',
+]);
 
 export class ChatService {
   studioDisposed?: () => void;
@@ -981,11 +1170,57 @@ export class ChatService {
     }
   }
 
+  /**
+   * The plan progress of each session with a turn in flight, `null` once its thread has no plan.
+   * A reply is stored only when it settles, so a stored summary lags a plan the model updates
+   * mid-turn; every summary pushed, listed or returned by a setter or folder grant goes through withLivePlan, which lays this over it.
+   */
+  private readonly livePlans = new Map<string, PlanProgress | null>();
+
+  /** Sessions already told their client tools are off, so a session says so once per loss of the capability (it resets when a window offers it again). */
+  private readonly clientToolsNoticed = new Set<string>();
+
+  private noteClientTools(sessionId: string, notice: string | null): void {
+    if (!notice) {
+      this.clientToolsNoticed.delete(sessionId);
+      return;
+    }
+    if (this.clientToolsNoticed.has(sessionId)) return;
+    this.clientToolsNoticed.add(sessionId);
+    this.contextNotices.show(sessionId, notice);
+  }
+
+  /** Context notices go out through this, so the ones in force stay readable; see session/get. */
+  private readonly contextNotices = new ContextNotices(event => this.emit(event));
+
+  /** The held context notices in force for a session; see ContextNotices. */
+  contextNoticesOf(sessionId: string): ActiveContextNotice[] {
+    return this.contextNotices.active(sessionId);
+  }
+
+  /** The sorted listing later pages are cut from; see listSessionPage. */
+  private pageSnapshot: { at: number; sessions: ChatSessionSummary[] } | null = null;
+
   /** The events of each reply in flight since its 'start'; see getSession. */
   private readonly live = new Map<string, { messageId: string; startedAt: number; events: ChatStreamEvent[] }>();
+  /** Which reply each session has in flight, on disk, for the startup sweep; see turnMarkers. */
+  private readonly turnMarkers: TurnMarkers;
 
   /** One in-flight reply per session; the value aborts it. */
   private readonly active = new Map<string, AbortController>();
+  /**
+   * `${sessionId}:${attachmentId}` -> web file id, so a send retried after a failure (or after a
+   * refused upload of a sibling file) does not upload the same bytes again. `scanned` is false for
+   * bytes that landed before a Stop or timeout; `offered` once the id went out in a turn request.
+   */
+  private readonly webFileIds = new Map<string, { id: string; scanned: boolean; offered: boolean }>();
+
+  /**
+   * Set by dispose(). dispose() aborts only the replies already in `active`, so a turn that was
+   * still being accepted (awaiting the store, a worktree, the model list) checks this before it
+   * becomes real; otherwise it would start after the abort sweep and nothing would ever stop it.
+   */
+  private disposed = false;
 
   /**
    * Sessions summarising themselves ahead of a turn - see autoCompact. Held apart from `active`
@@ -1043,6 +1278,12 @@ export class ChatService {
    * the end of the conversation. An answer arriving after that describes a state that has gone.
    */
   private readonly suggesting = new Map<string, AbortController>();
+  /** Allow verdicts of the approval judge, per chat; see JudgeCache. */
+  private readonly judgeCache = new JudgeCache();
+  /** Where the judge stops deciding for the rest of a turn; see JudgeBreaker. */
+  private readonly judgeBreaker = new JudgeBreaker();
+  /** The judge's shared keep-alive connection to the completion endpoint; see JudgeConnection. */
+  private readonly judgeConnection = new JudgeConnection();
 
   /**
    * Spawned sessions with an autonomous turn running, and who to tell when it ends.
@@ -1053,6 +1294,15 @@ export class ChatService {
    * reports back.
    */
   private readonly spawnWatch = new Map<string, { parentSessionId: string }>();
+
+  /**
+   * Child id -> its parent, for an agent child whose turn in flight the user typed there.
+   *
+   * Unlike spawnWatch it holds no concurrency slot, but its end still reports to the parent: a user
+   * who answers or steers a child by hand often finishes its work that way, and a parent that never
+   * hears it would wait on that child for good.
+   */
+  private readonly attendedChildTurns = new Map<string, string>();
 
   /**
    * Spawns that have passed the cap check but whose session does not exist yet.
@@ -1069,8 +1319,16 @@ export class ChatService {
   /** Finished children waiting for their parent to be idle, so a report never splits a turn. */
   private readonly childReports = new Map<string, ChildReport[]>();
 
+  /**
+   * Child id -> its parent, for a child whose current wait on the user has been reported. One
+   * notice per wait; '' reserves the slot while the lookup that finds the parent runs.
+   */
+  private readonly waitNoticed = new Map<string, string>();
+
   /** Agent turns that ended since each Orchestrate parent was last woken; see wakeParentForAgents. */
   private readonly agentWakes = new AgentWakeLedger();
+  /** Sessions whose turn just ended on a run-budget pause, read once by settleQueue. */
+  private readonly budgetStoppedTurns = new Set<string>();
 
   /**
    * Agents whose turn has ended but whose report is not recorded yet. A sibling settling in that
@@ -1116,6 +1374,9 @@ export class ChatService {
   private readonly loopRuns = new Map<string, { runId: string; local?: true }>();
   /** The mode setLoopRunApprovalMode gave a run's session, reset to 'ask' when the run ends unless the user changed it. */
   private readonly loopRunApprovalModes = new Map<string, ChatApprovalMode>();
+
+  /** Sessions whose running turn auto review started; their tool calls go through autoReviewToolRefusal. */
+  private readonly autoReviewTurns = new Set<string>();
 
   /**
    * Spawned sessions whose running turn the user typed, so someone is there to answer a card.
@@ -1164,7 +1425,11 @@ export class ChatService {
   /** Background commands that ended on their own, waiting to be told to their conversation. */
   private readonly wake?: BackgroundWake;
 
+  private readonly eventLog: SessionEventLog;
+
   constructor(private readonly deps: ChatServiceDeps) {
+    this.turnMarkers = new TurnMarkers(deps.store, deps.logger);
+    this.eventLog = deps.eventLog ?? new SessionEventLog();
     this.wake = deps.background
       ? new BackgroundWake(
           deps.background,
@@ -1176,8 +1441,40 @@ export class ChatService {
     this.skillsPrompt = deps.skills ? new SkillsPromptCache(deps.skills) : undefined;
   }
 
-  listSessions(): Promise<ChatSessionSummary[]> {
-    return this.deps.store.list();
+  async listSessions(): Promise<ChatSessionSummary[]> {
+    return (await this.deps.store.list()).map(summary => this.withLivePlan(summary));
+  }
+
+  /**
+   * One page of the sidebar list; see shared/sessionPage. A first page always lists afresh, and
+   * later pages and searches reuse that sorted listing while it is younger than
+   * SESSION_PAGE_SNAPSHOT_MS, so scrolling through ten thousand sessions does not stat every
+   * file once per page. A row that changed since reaches the renderer by the next reload.
+   */
+  async listSessionPage(request: SessionPageRequest): Promise<SessionPage> {
+    const fresh = !request.cursor && !request.query;
+    const snapshot = this.pageSnapshot;
+    const sorted =
+      !fresh && snapshot && Date.now() - snapshot.at < SESSION_PAGE_SNAPSHOT_MS
+        ? snapshot.sessions
+        : await this.refreshPageSnapshot();
+    const liveIds = new Set(
+      this.sessionStatuses()
+        .filter(event => event.status !== 'done')
+        .map(event => event.sessionId)
+    );
+    const page = pageSessions(sorted, request, { liveIds });
+    return {
+      ...page,
+      sessions: page.sessions.map(summary => this.withLivePlan(summary)),
+      related: page.related.map(summary => this.withLivePlan(summary)),
+    };
+  }
+
+  private async refreshPageSnapshot(): Promise<ChatSessionSummary[]> {
+    const sessions = (await this.deps.store.list()).sort(compareSessionsForPage);
+    this.pageSnapshot = { at: Date.now(), sessions };
+    return sessions;
   }
 
   /** Every session that is busy right now, for a renderer that has just mounted. */
@@ -1319,15 +1616,36 @@ export class ChatService {
   }
 
   async setSessionArchived(sessionId: string, archived: boolean): Promise<ChatSessionSummary | null> {
+    // Read before the cleanup below clears the live state it is read from.
+    const before = archived ? await this.deps.store.get(sessionId) : null;
+    const lastState = before ? this.childArchiveStatus(before) : 'finished';
     if (archived) this.archiveCleanup(sessionId);
-    const updated = await this.deps.store.setArchived(sessionId, archived);
+    // Read inside the serialized mutation, so of two concurrent archives only one saw it live.
+    let wasLive = false;
+    const updated = await this.deps.store.setArchived(sessionId, archived, session => {
+      wasLive = archived && !session.archived;
+      return true;
+    });
     if (updated && archived) {
       // Delivering to an archived target is what tells each sender it never arrived.
       for (const entry of this.heldRelaysFor(sessionId)) await this.resolveHeldRelay(sessionId, entry.id, true);
       this.dropHeldFrom(sessionId);
       await this.announceSuggestions(sessionId);
+      // Only a session that was live: archiving one already archived tells its parent nothing new.
+      if (wasLive) await this.tellParentArchived(sessionId, lastState);
     }
-    return updated;
+    // Restores the decision card archiving put away; see archiveCleanup.
+    if (updated && !archived) this.syncTaskDecision(updated, this.deps.store.scopeKey());
+    return this.liveSummary(updated);
+  }
+
+  private async tellParentArchived(sessionId: string, lastState: ArchivedChild['lastState']): Promise<void> {
+    try {
+      const child = await this.deps.store.get(sessionId);
+      if (child) await this.reportArchivedAgent(child, lastState);
+    } catch (error) {
+      this.deps.logger.warn(`CHAT: could not tell the parent of ${sessionId} it was archived: ${String(error)}`);
+    }
   }
 
   childArchiveStatus(session: Pick<ChatSessionSummary, 'id' | 'workerTask'>): 'finished' | 'running' | 'waiting' {
@@ -1361,12 +1679,25 @@ export class ChatService {
       for (const entry of this.heldRelaysFor(id)) await this.resolveHeldRelay(id, entry.id, true);
       this.dropHeldFrom(id);
       await this.announceSuggestions(id);
-      this.deps.summaryChanged?.(updated);
+      this.emitSummary(updated);
+      // Checked 'finished' above, so none of these was waiting on the user.
+      await this.tellParentArchived(id, 'finished');
     }
   }
 
   private archiveCleanup(sessionId: string): void {
     this.stopLoop(sessionId);
+    // A turn parked on an approval would never end, leaving its parent waiting on an archived child
+    // (a spawned or user-typed turn it will report); aborting denies the open card and lets the turn
+    // settle. A running turn is left to finish, and so is any session no parent waits on: it stays
+    // parked, ready to approve on unarchive.
+    if (
+      this.parentAwaitsTurnOf(sessionId) &&
+      this.hasTurnInFlight(sessionId) &&
+      this.deps.activity?.runtimeStatusOf(sessionId) === 'needs-action'
+    ) {
+      this.stop(sessionId);
+    }
     this.wake?.forget(sessionId);
     // Stops polling only; opening the conversation again lists its cards, which resumes them.
     this.deps.videoJobs?.stopSession(sessionId);
@@ -1374,10 +1705,20 @@ export class ChatService {
     // Its tabs are live renderer processes; nothing is lost, since tabs never outlive the app either.
     void this.deps.browser?.closeSession(sessionId).catch(() => undefined);
     this.deps.sessionClosed?.(sessionId);
+    // An archived worker's question no longer waits on the user, nor holds its parent's wake
+    // (agentRunningNow); unarchiving it re-reads the task and asks again.
+    if (this.decisionIndex.delete(sessionId)) this.announceTaskDecisions();
+    const waitingScope = this.waitingTasks.get(sessionId);
+    if (waitingScope !== undefined) this.setTaskWaiting(sessionId, false, waitingScope);
   }
 
   listModels(force: boolean | 'local' = false): Promise<ChatModelCatalog> {
     return this.deps.models?.list(force) ?? Promise.resolve({ models: [] });
+  }
+
+  /** The picker's list in a chat synced with the web: what the server runs there. See ModelCatalog.listWebChat. */
+  listWebChatModels(force = false): Promise<ChatModelCatalog> {
+    return this.deps.models?.listWebChat(force) ?? Promise.resolve({ models: [] });
   }
 
   async setSessionHistory(sessionId: string, enabled: boolean): Promise<ChatSessionSummary | null> {
@@ -1411,16 +1752,16 @@ export class ChatService {
           throw error;
         }
       }
-      if (summary && isCurrentOperation()) this.deps.summaryChanged?.(summary);
-      return summary;
+      if (summary && isCurrentOperation()) this.emitSummary(summary);
+      return this.liveSummary(summary);
     } finally {
       if (isCurrentOperation()) this.historySettings.delete(key);
     }
   }
 
-  searchHistory(query: string): LocalHistoryResult[] {
+  searchHistory(query: string, limit?: number): LocalHistoryResult[] {
     if (!this.deps.history) throw new Error('Local history is unavailable. Restart the app and try again.');
-    return this.deps.history.search(query);
+    return this.deps.history.search(query, limit);
   }
 
   /**
@@ -1455,10 +1796,100 @@ export class ChatService {
    * The catalog lookup is awaited rather than skipped: it is one cached round trip on a
    * deliberate click, and starting a thread on a model the server does not have means the
    * user's first message is the thing that discovers it.
+   *
+   * 'studio' starts the Studio place's own conversation; a Code session has createCodeSession.
    */
-  async createSession(): Promise<ChatSessionSummary> {
+  async createSession(mode: Exclude<ChatSessionMode, 'code'> = 'chat'): Promise<ChatSessionSummary> {
     const catalog = await this.listModels();
-    return this.deps.store.create(await this.startModel(catalog.models));
+    return this.deps.store.create(await this.startModel(catalog.models), mode === 'studio' ? { mode } : {});
+  }
+
+  /**
+   * Whether a new chat's first send can only run here (an attachment or a skill, which
+   * linkedSendBlocker would refuse in a synced chat), so the chat cannot start on the web. Read
+   * the way sendMessage reads a typed message; an unknown skill is left for sendMessage to name.
+   */
+  async firstSendStaysLocal(request: Pick<NewWebChatRequest, 'prompt' | 'attachments'>): Promise<boolean> {
+    if (request.attachments > 0) return true;
+    const skills = this.deps.skills;
+    if (!skills) return false;
+    if (parseSkillInvocation(request.prompt)) return true;
+    const inline = await resolveInlineSkills(request.prompt, skills, null);
+    return 'error' in inline || inline.note !== null;
+  }
+
+  /**
+   * Copy a synced web chat into a new local conversation with the same history, for what only
+   * this machine can do (attachments, skills, folders, rewinds). The synced chat is not touched,
+   * so it keeps following its web notebook. Refused while a reply is still being written, which
+   * would otherwise be copied half done. `attachmentIds` are the refused send's files, which belong
+   * to the synced chat and are copied so the copy can send them.
+   */
+  async continueAsLocalCopy(
+    sessionId: string,
+    attachmentIds: readonly string[] = []
+  ): Promise<ContinueAsLocalCopyResult> {
+    if (!isValidSessionId(sessionId)) return { ok: false, error: 'That conversation no longer exists.' };
+    const scope = this.deps.store.scopeKey();
+    const session = await this.deps.store.get(sessionId);
+    if (!session) return { ok: false, error: 'That conversation no longer exists.' };
+    if (!isLinkedWebSession(session)) return { ok: false, error: 'This conversation is not synced with the web.' };
+    if (isLinkedChatBusy(session, this.hasTurnInFlight(sessionId))) {
+      return { ok: false, error: 'Wait for the reply to finish, then try again.' };
+    }
+    // An account switch during the read would otherwise write this history into the other account.
+    if (this.deps.store.scopeKey() !== scope) return { ok: false, error: 'That conversation no longer exists.' };
+    const copy = await this.deps.store.create(session.model, {
+      mode: 'chat',
+      title: localCopyTitle(session.title),
+      messages: session.messages,
+    });
+    try {
+      await this.deps.attachments?.copyToSession(sessionId, copy.id, attachmentIds);
+    } catch (cause) {
+      // No half-made copy left behind for a retry to duplicate.
+      await this.deps.store.delete(copy.id, scope);
+      this.deps.logger.warn(`CHAT: local copy of ${sessionId} could not take its attachments: ${String(cause)}`);
+      return { ok: false, error: 'The attachments could not be copied. Remove them and try again.' };
+    }
+    this.releaseWebUploads(session, attachmentIds, false);
+    return { ok: true, session: copy };
+  }
+
+  /**
+   * A refused synced send can leave some of its files already uploaded; once its files move to a
+   * local copy no retry will reuse them, so they come off the user's web storage. Best effort.
+   */
+  private releaseWebUploads(session: ChatSession, attachmentIds: readonly string[], keepOffered: boolean): void {
+    // A file a stored prompt carries went out with that turn and stays on the web.
+    const sent = new Set(session.messages.flatMap(message => message.attachments?.map(file => file.id) ?? []));
+    for (const attachmentId of attachmentIds) {
+      const key = `${session.id}:${attachmentId}`;
+      const cached = this.webFileIds.get(key);
+      if (!cached || sent.has(attachmentId) || (keepOffered && cached.offered)) continue;
+      this.webFileIds.delete(key);
+      this.removeWebFile(cached.id);
+    }
+  }
+
+  private removeWebFile(fileId: string): void {
+    const api = this.deps.getApiClient();
+    if (!api) return;
+    const remove = this.deps.deleteWebFile ?? deleteWebFile;
+    remove(api.getAxiosInstance(), fileId).catch((err: unknown) =>
+      this.deps.logger.debug(
+        `CHAT: unsent web file cleanup failed: ${err instanceof Error ? err.message : String(err)}`
+      )
+    );
+  }
+
+  private cacheWebFile(key: string, entry: { id: string; scanned: boolean; offered: boolean }): void {
+    this.webFileIds.delete(key);
+    if (this.webFileIds.size >= WEB_FILE_ID_CACHE_LIMIT) {
+      const oldest = this.webFileIds.keys().next().value;
+      if (oldest !== undefined) this.webFileIds.delete(oldest);
+    }
+    this.webFileIds.set(key, entry);
   }
 
   /** The model a new conversation would start on, for a session the Claude importer writes. */
@@ -1765,7 +2196,8 @@ export class ChatService {
     timer?: PhaseTimer
   ): Promise<{ error: string } | null> {
     const project = session.project;
-    if (!project || !awaitsWorktree(project)) return null;
+    if (!project) return null;
+    if (!awaitsWorktree(project)) return this.restoreMissingWorktree(session);
 
     const sessionId = session.id;
     const base = project.branch;
@@ -1792,7 +2224,7 @@ export class ChatService {
       );
       if (!summary) return { error: 'That conversation no longer exists.' };
       // The sidebar row says "Preparing worktree..." off this project until it hears otherwise.
-      this.deps.summaryChanged?.(summary);
+      this.emitSummary(summary);
       // A folder shared while the worktree was being cut lives in the store, not in `project`.
       session.project = summary.project;
       this.startDependencyInstall(session.id, resolved.workingDirectory, resolved.outcome);
@@ -1839,6 +2271,8 @@ export class ChatService {
     // Folders the user clicked "Add folder" for in THIS conversation. A projectless Code session
     // takes these too: unlike the global grants, nobody shared them for some other conversation.
     const own = session.grantedDirectories ?? [];
+    // A Studio session runs nothing locally: no grant, global or its own, ever reaches its tools.
+    if (session.mode === 'studio') return { roots: [], listedRoots: [] };
     const project = await this.repairBareWorkingDirectory(session);
     if (!project) {
       const global = session.mode === 'code' ? [] : await this.deps.access.list();
@@ -1949,6 +2383,63 @@ export class ChatService {
   }
 
   /**
+   * A worktree session whose folder was removed from disk while its branch survived: check that
+   * branch out again and save where it landed, so the conversation carries on rather than
+   * running tools in a folder that is gone. resolveWorkspace derives the path from the branch,
+   * so it comes back where it was, which the session bindings compare against.
+   *
+   * Never cuts a branch: with the branch gone too there is nothing of this session's to
+   * restore, and the turn is refused instead. Free on the common path: one stat of a folder
+   * that exists.
+   */
+  private async restoreMissingWorktree(
+    session: Pick<ChatSession, 'id' | 'project'>
+  ): Promise<{ error: string } | null> {
+    const project = session.project;
+    if (!project?.workspace || project.workingDirectory === project.directory) return null;
+    if (await isDirectory(project.workingDirectory)) return null;
+
+    return this.withWorkspaceBindings(async () => {
+      const current = (await this.deps.store.get(session.id))?.project;
+      if (!current) return { error: 'That conversation no longer exists.' };
+      // Another turn restored it, or re-pointed the session, while this one waited for the lease.
+      if (current.workingDirectory !== project.workingDirectory || (await isDirectory(current.workingDirectory))) {
+        session.project = current;
+        return null;
+      }
+      const missing = current.workingDirectory;
+      const unusable = await this.workspaceBindingReason(current.directory);
+      if (unusable) return { error: unusable };
+      const branch = current.workspaceBranch;
+      if (!branch || !(await branchExists(current.directory, branch))) {
+        const lost = branch ? `its branch ${branch} no longer exists either` : 'no branch was recorded for it';
+        return {
+          error: `This conversation's worktree folder ${missing} was removed, and ${lost}, so there is nothing to restore. Start a new conversation for this project.`,
+        };
+      }
+      try {
+        const resolved = await resolveWorkspace(current.directory, { branch });
+        const summary = await this.deps.store.updateProjectWorkspace(session.id, {
+          workspaceBranch: resolved.branch,
+          workingDirectory: resolved.workingDirectory,
+        });
+        if (!summary) return { error: 'That conversation no longer exists.' };
+        this.deps.logger.warn(`Restored the removed worktree ${missing} at ${resolved.workingDirectory}`);
+        this.emitSummary(summary);
+        session.project = summary.project;
+        // A fresh checkout has none of the folder's ignored files, installed dependencies included.
+        this.startDependencyInstall(session.id, resolved.workingDirectory, resolved.outcome);
+        return null;
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : 'unknown error';
+        return {
+          error: `This conversation's worktree folder ${missing} was removed and could not be restored: ${reason}`,
+        };
+      }
+    });
+  }
+
+  /**
    * Pin this conversation to a model. Not validated against the catalog: see `reconcileModel`.
    *
    * Reached only from a user's pick: the model picker, or Use in chat on the Models screen. That
@@ -1959,18 +2450,12 @@ export class ChatService {
     const scope = this.deps.store.scopeKey();
     const session = await this.deps.store.get(sessionId);
     if (session?.workerSelection) {
-      if (this.hasTurnInFlight(sessionId))
-        throw new Error('Stop the worker attempt before explicitly changing its model.');
-      // An explicit pick is how local work moves to a hosted model, so only device-local mode blocks it.
-      validateWorkerModel(model, (await this.listModels()).models, {
-        localOnly: this.workerLocality(false),
-        ...session.workerSelection?.requirements,
-      });
+      await this.checkWorkerModelPick(session, model);
       const updated = await this.deps.store.setWorkerModel(sessionId, model, scope);
       if (updated) this.markTaskDecisionMutation(sessionId, scope);
       this.syncTaskDecision(updated, scope);
-      if (updated) this.deps.summaryChanged?.(updated);
-      return updated;
+      if (updated) this.emitSummary(updated);
+      return this.liveSummary(updated);
     }
     const updated = await this.deps.store.setModel(sessionId, model);
     if (updated) {
@@ -1979,7 +2464,45 @@ export class ChatService {
         this.deps.logger.warn(`CHAT: could not remember the model pick: ${err instanceof Error ? err.message : err}`);
       });
     }
-    return updated;
+    return this.liveSummary(updated);
+  }
+
+  /** Throws when a worker session may not move to `model` now. */
+  private async checkWorkerModelPick(session: ChatSession, model: string): Promise<void> {
+    if (this.hasTurnInFlight(session.id))
+      throw new Error('Stop the worker attempt before explicitly changing its model.');
+    // An explicit pick is how local work moves to a hosted model, so only device-local mode blocks it.
+    validateWorkerModel(model, (await this.listModels()).models, {
+      localOnly: this.workerLocality(false),
+      ...session.workerSelection?.requirements,
+    });
+  }
+
+  /**
+   * Several session settings in one write, for the host protocol's session/configure: each field
+   * follows the rules of its own setter here (a worker's model as setSessionModel checks it), and
+   * either every field lands or none does. Every connection hears of it through summaryChanged.
+   */
+  async configureSession(sessionId: string, settings: SessionSettingsChange): Promise<ChatSessionSummary | null> {
+    const scope = this.deps.store.scopeKey();
+    const session = await this.deps.store.get(sessionId);
+    if (!session) return null;
+    const changed = unchangedSettingsDropped(session, settings);
+    if (Object.keys(changed).length === 0) return this.withLivePlan(summarizeSession(session));
+    const isWorker = Boolean(session.workerSelection);
+    if (isWorker && changed.model !== undefined) await this.checkWorkerModelPick(session, changed.model);
+    const updated = await this.deps.store.configure(sessionId, changed, scope);
+    if (!updated) return null;
+    if (isWorker && changed.model !== undefined) {
+      this.markTaskDecisionMutation(sessionId, scope);
+      this.syncTaskDecision(updated, scope);
+    } else if (changed.model !== undefined) {
+      await this.deps.modelMemory?.record(changed.model).catch(err => {
+        this.deps.logger.warn(`CHAT: could not remember the model pick: ${err instanceof Error ? err.message : err}`);
+      });
+    }
+    this.emitSummary(updated);
+    return this.liveSummary(updated);
   }
 
   /** A loop run's approval mode, from its loop. Unlike setApprovalMode it is not remembered as the user's pick. */
@@ -1996,31 +2519,68 @@ export class ChatService {
 
   /** Reasoning effort, or thinking On/Off for an Ollama model with a thinking switch. */
   setSessionReasoningEffort(sessionId: string, effort: ReasoningEffortSetting): Promise<ChatSessionSummary | null> {
-    return this.deps.store.setReasoningEffort(sessionId, effort);
+    return this.liveSummary(this.deps.store.setReasoningEffort(sessionId, effort));
   }
 
   setSessionPromptCacheTtl(sessionId: string, ttl: PromptCacheTtl): Promise<ChatSessionSummary | null> {
-    return this.deps.store.setPromptCacheTtl(sessionId, ttl);
+    return this.liveSummary(this.deps.store.setPromptCacheTtl(sessionId, ttl));
   }
 
   /** Replaces this conversation's overrides; an empty set clears them. */
   setSessionGeneration(sessionId: string, generation: GenerationSettings): Promise<ChatSessionSummary | null> {
-    return this.deps.store.setGeneration(sessionId, generation);
+    return this.liveSummary(this.deps.store.setGeneration(sessionId, generation));
   }
 
-  setSessionPinned(sessionId: string, pinned: boolean): Promise<ChatSessionSummary | null> {
-    return this.deps.store.setPinned(sessionId, pinned);
+  /** Emits the summary too, so another window or client attached to the session sees the pin at once. */
+  async setSessionPinned(sessionId: string, pinned: boolean): Promise<ChatSessionSummary | null> {
+    const updated = await this.deps.store.setPinned(sessionId, pinned);
+    if (updated) this.emitSummary(updated);
+    return this.liveSummary(updated);
+  }
+
+  /** Emits the summary too, so an open Code draft and other windows see the change at once. */
+  async setSessionOrchestratorLabel(sessionId: string, label: OrchestratorLabel): Promise<ChatSessionSummary | null> {
+    const updated = await this.deps.store.setOrchestratorLabel(sessionId, label);
+    if (updated) this.emitSummary(updated);
+    return this.liveSummary(updated);
+  }
+
+  /**
+   * The orchestrator_label tool's write. A wanted label that matches the automatic rule is stored
+   * as 'auto', as the row menu does, so it never pins the icon. 'off' is refused while agents run.
+   */
+  private async setOrchestratorLabelForAgent(
+    sessionId: string,
+    wanted: OrchestratorLabel
+  ): Promise<OrchestratorLabelOutcome> {
+    const sessions = await this.deps.store.list();
+    const self = sessions.find(session => session.id === sessionId);
+    if (!self) return { ok: false, reason: 'gone' };
+    const agents = sessions.filter(session => session.origin?.parentSessionId === sessionId && isAgentSession(session));
+    if (wanted === 'off' && agents.some(agent => !agent.archived)) return { ok: false, reason: 'live-agents' };
+    const label = settledOrchestratorLabel(wanted, isAutomaticOrchestrator(self, agents.length > 0));
+    const updated = await this.deps.store.setOrchestratorLabel(sessionId, label);
+    if (!updated) return { ok: false, reason: 'gone' };
+    this.emitSummary(updated);
+    return { ok: true };
   }
 
   /** Read at the start of each turn, so a change applies from the next one. */
-  async setSessionOrchestrate(sessionId: string, orchestrate: boolean): Promise<ChatSessionSummary | null> {
+  async setSessionOrchestrate(
+    sessionId: string,
+    orchestrate: boolean,
+    budgetCredits?: number
+  ): Promise<ChatSessionSummary | null> {
     const scope = this.deps.store.scopeKey();
     const session = await this.deps.store.get(sessionId);
     if (!session || this.deps.store.scopeKey() !== scope) return null;
+    // Orchestration runs here, so a synced web chat takes it only in a local copy.
+    if (orchestrate && isLinkedWebSession(session)) return null;
     if (orchestrate && !session.orchestrationPolicy) {
       const rootPolicy: RootPolicy = {
         rootSessionId: sessionId,
         rootRunId: randomUUID(),
+        ...(budgetCredits !== undefined ? { budgetCredits } : {}),
         policy: await this.deps.store.getRolePolicy(),
       };
       // No server run is minted here: the first orchestrated turn mints one, so a toggle that never
@@ -2030,14 +2590,14 @@ export class ChatService {
     }
     if (!orchestrate && !session.origin) await this.deps.store.setOrchestrationPolicy(sessionId, undefined, scope);
     if (this.deps.store.scopeKey() !== scope) return null;
-    return this.deps.store.setOrchestrate(sessionId, orchestrate);
+    return this.liveSummary(this.deps.store.setOrchestrate(sessionId, orchestrate));
   }
 
   /**
-   * Server run ids by local `rootRunId`, for a worker whose root no longer carries the policy (its
-   * orchestrate flag expired on restart) and whose own copy predates the id.
+   * Server run ids by local `rootRunId`, for a worker whose root no longer carries the policy (the
+   * user turned Orchestrate off) and whose own copy predates the id.
    */
-  private serverRuns = new Map<string, string>();
+  private serverRuns = new Map<string, ServerRun>();
 
   /**
    * Mint the server's run id for an orchestration root and record it on the root's policy and on
@@ -2047,29 +2607,57 @@ export class ChatService {
     requesterId: string,
     policy: RootPolicy,
     scope: string | null
-  ): Promise<string | undefined> {
+  ): Promise<ServerRun | undefined> {
     const api = this.deps.getApiClient();
     if (!api || !this.deps.mintCompletionRun) return undefined;
-    const run = await this.deps.mintCompletionRun(policy.rootRunId, api.getAxiosInstance(), policy.rootSessionId);
+    // Read once: the run is bound to this payer for its whole life, whatever is selected later.
+    const payer = await currentBillingPayer();
+    const run = await this.deps.mintCompletionRun(
+      // Per payer, so a mint shared by concurrent turns never pairs one payer with another's run.
+      `${policy.rootRunId}|${payer.organization_id ?? ''}`,
+      api.getAxiosInstance(),
+      policy.rootSessionId,
+      policy.budgetCredits,
+      payer
+    );
     if (!run) return undefined;
-    this.serverRuns.set(policy.rootRunId, run.runId);
-    await this.recordServerRun(requesterId, policy, run.runId, scope);
-    return run.runId;
+    const minted: ServerRun = { runId: run.runId, payer };
+    this.serverRuns.set(policy.rootRunId, minted);
+    await this.recordServerRun(requesterId, policy, minted, scope);
+    return minted;
   }
 
   private async recordServerRun(
     requesterId: string,
     policy: RootPolicy,
-    serverRunId: string,
+    serverRun: ServerRun,
     scope: string | null
   ): Promise<void> {
     try {
       for (const id of new Set([policy.rootSessionId, requesterId])) {
-        await this.deps.store.setServerRunId(id, policy.rootRunId, serverRunId, scope);
+        await this.deps.store.setServerRunId(
+          id,
+          policy.rootRunId,
+          serverRun.runId,
+          scope,
+          serverRun.payer.organization_id
+        );
       }
     } catch (err) {
       this.deps.logger.warn(`CHAT: could not record run attribution: ${err instanceof Error ? err.message : err}`);
     }
+  }
+
+  /**
+   * The orchestration policy a session's run is governed by: the ROOT's current one when the root
+   * still carries this run, else the session's own copy (taken at spawn).
+   */
+  private async governingPolicy(session: ChatSession): Promise<RootPolicy | undefined> {
+    const policy = session.orchestrationPolicy;
+    if (!policy) return undefined;
+    const root =
+      policy.rootSessionId === session.id ? session : await this.deps.store.get(policy.rootSessionId).catch(() => null);
+    return root?.orchestrationPolicy?.rootRunId === policy.rootRunId ? root.orchestrationPolicy : policy;
   }
 
   /**
@@ -2078,32 +2666,210 @@ export class ChatService {
    * it. Prefers the ROOT's current policy over the session's own copy: a worker copied its policy
    * at spawn, possibly before the root's id arrived. An id found only on the root or in memory is
    * copied onto the session, since after a restart the root's policy and the map are both gone.
+   *
+   * A budgeted run is never sent unattributed: a paused one throws RunBudgetExhaustedError without
+   * a request, and one whose server run could not be minted throws, so no spend escapes the cap.
    */
-  private async runAttribution(session: ChatSession): Promise<CompletionRunAttribution | undefined> {
+  private async runAttribution(
+    session: ChatSession
+  ): Promise<{ run: CompletionRunAttribution; budgeted: boolean; payer: BillingPayer } | undefined> {
     const policy = session.orchestrationPolicy;
     if (!policy || !this.deps.mintCompletionRun) return undefined;
     const scope = this.deps.store.scopeKey();
-    const root =
-      policy.rootSessionId === session.id ? session : await this.deps.store.get(policy.rootSessionId).catch(() => null);
-    const rootPolicy = root?.orchestrationPolicy?.rootRunId === policy.rootRunId ? root.orchestrationPolicy : undefined;
-    const known = rootPolicy?.serverRunId ?? policy.serverRunId ?? this.serverRuns.get(policy.rootRunId);
-    if (known && known !== policy.serverRunId) await this.recordServerRun(session.id, policy, known, scope);
-    const serverRunId = known ?? (await this.mintServerRun(session.id, policy, scope));
-    if (!serverRunId) {
+    const governing = (await this.governingPolicy(session)) ?? policy;
+    const budgeted = governing.budgetCredits !== undefined;
+    if (governing.budgetPaused) throw new RunBudgetExhaustedError(runBudgetPausedMessage(governing.budgetCredits));
+    const rootPolicy = governing === policy && policy.rootSessionId !== session.id ? undefined : governing;
+    const known = recordedServerRun(rootPolicy) ?? recordedServerRun(policy) ?? this.serverRuns.get(policy.rootRunId);
+    if (known && known.runId !== policy.serverRunId) await this.recordServerRun(session.id, policy, known, scope);
+    const serverRun = known ?? (await this.mintServerRun(session.id, governing, scope));
+    if (!serverRun) {
+      if (budgeted) {
+        throw new Error(
+          'Could not start the budgeted run with the server, so this turn was not sent. Try again in a minute.'
+        );
+      }
       this.deps.logger.warn(`CHAT: no server run id for session ${session.id}; sending its turn unattributed`);
       return undefined;
     }
     const attemptId = session.workerTask?.attempts.at(-1)?.id;
     return {
-      runId: serverRunId,
-      role: session.origin ? 'worker' : 'root',
-      purpose: 'turn',
-      // A worker session carries exactly one task, so its id names the task. Sent for a worker with
-      // no contract too, or the server folds every such worker into one id-less attempt.
-      ...(session.origin ? { taskId: session.id } : {}),
-      ...(attemptId ? { attemptId } : {}),
-      ...(session.origin ? { parentSessionId: session.origin.parentSessionId } : {}),
+      budgeted,
+      payer: serverRun.payer,
+      run: {
+        runId: serverRun.runId,
+        role: session.origin ? 'worker' : 'root',
+        purpose: 'turn',
+        // A worker session carries exactly one task, so its id names the task. Sent for a worker with
+        // no contract too, or the server folds every such worker into one id-less attempt.
+        ...(session.origin ? { taskId: session.id } : {}),
+        ...(attemptId ? { attemptId } : {}),
+        ...(session.origin ? { parentSessionId: session.origin.parentSessionId } : {}),
+      },
     };
+  }
+
+  /** Root runs whose usage is being read for the 80% warning, so overlapping rounds read once. */
+  private budgetChecks = new Set<string>();
+
+  /** The server run for a policy: its own record, else the one minted this app run. */
+  private serverRunOf(policy: RootPolicy): ServerRun | undefined {
+    return recordedServerRun(policy) ?? this.serverRuns.get(policy.rootRunId);
+  }
+
+  /** The sessions sharing `rootRunId`: the root and every worker that copied its policy. */
+  private async runSessionIds(rootRunId: string): Promise<string[]> {
+    const summaries = await this.deps.store.list();
+    return summaries.filter(summary => summary.orchestrationPolicy?.rootRunId === rootRunId).map(summary => summary.id);
+  }
+
+  /**
+   * Mark `session`'s run paused after the server refused a completion for its budget, and return
+   * the fixed text the stopped turn stores. Every later turn in the run is refused locally, without
+   * a request, until raiseRunBudget lifts the pause.
+   */
+  private async pauseRunForBudget(session: ChatSession): Promise<string> {
+    const policy = await this.governingPolicy(session);
+    if (!policy) return runBudgetPausedMessage();
+    const scope = this.deps.store.scopeKey();
+    try {
+      for (const id of new Set([policy.rootSessionId, session.id])) {
+        const updated = await this.deps.store.setRunBudget(id, policy.rootRunId, { budgetPaused: true }, scope);
+        if (updated) this.deps.summaryChanged?.(updated);
+      }
+    } catch (err) {
+      this.deps.logger.warn(`CHAT: could not record the run pause: ${err instanceof Error ? err.message : err}`);
+    }
+    const serverRun = this.serverRunOf(policy);
+    const api = this.deps.getApiClient();
+    // Already paused locally: the run's numbers are only detail for the message.
+    const state =
+      serverRun && api
+        ? await fetchRunBudget(api.getAxiosInstance(), serverRun.runId, serverRun.payer).catch((err: unknown) => {
+            this.deps.logger.warn(`CHAT: could not read the run budget: ${err instanceof Error ? err.message : err}`);
+            return undefined;
+          })
+        : undefined;
+    return runBudgetPausedMessage(policy.budgetCredits, state);
+  }
+
+  /**
+   * Read a budgeted run's usage after one of its rounds and, the first time it has committed 80%
+   * of the current budget, show a notice on the session that ran and on the root. A raise re-arms
+   * it, since the warning is recorded against the budget it was shown for.
+   */
+  private async checkRunBudget(session: ChatSession): Promise<void> {
+    const policy = await this.governingPolicy(session);
+    const budget = policy?.budgetCredits;
+    const serverRun = policy ? this.serverRunOf(policy) : undefined;
+    const api = this.deps.getApiClient();
+    if (!policy || budget === undefined || !serverRun || !api || policy.budgetWarnedAt === budget) return;
+    const key = `${policy.rootRunId}:${budget}`;
+    if (this.budgetChecks.has(key)) return;
+    this.budgetChecks.add(key);
+    try {
+      const state = await fetchRunBudget(api.getAxiosInstance(), serverRun.runId, serverRun.payer);
+      const warning = state ? runBudgetWarning(state) : undefined;
+      if (!warning) return;
+      // Recorded only while the budget is still the one read: a raise during the read makes it stale.
+      const recorded = await this.deps.store.setRunBudget(
+        policy.rootSessionId,
+        policy.rootRunId,
+        { budgetWarnedAt: budget },
+        undefined,
+        budget
+      );
+      // Another round of the run may have shown it while this one read.
+      if (!recorded || recorded.orchestrationPolicy?.budgetWarnedAt !== budget) return;
+      for (const id of new Set([session.id, policy.rootSessionId])) {
+        this.contextNotices.show(id, warning, 'run-budget');
+      }
+    } catch (err) {
+      this.deps.logger.warn(`CHAT: could not check the run budget: ${err instanceof Error ? err.message : err}`);
+    } finally {
+      this.budgetChecks.delete(key);
+    }
+  }
+
+  /**
+   * Set or raise the credit budget of the orchestration run `sessionId` belongs to. Before the run
+   * is minted this only records the budget it will be minted with. After, it raises the server's
+   * ceiling (a raise only: anything not above the current budget is refused), lifts the pause, and
+   * continues every session of the run the budget stopped. That raise is the only way a paused run
+   * resumes.
+   */
+  async raiseRunBudget(sessionId: string, budgetCredits: number): Promise<RaiseRunBudgetResult> {
+    if (!Number.isInteger(budgetCredits) || budgetCredits < 1 || budgetCredits > COMPLETION_RUN_MAX_BUDGET_CREDITS) {
+      return { ok: false, error: 'Enter a whole number of credits.' };
+    }
+    const scope = this.deps.store.scopeKey();
+    const session = await this.deps.store.get(sessionId);
+    const policy = session ? await this.governingPolicy(session) : undefined;
+    if (!session || !policy) return { ok: false, error: 'This conversation is not part of an orchestration run.' };
+    const serverRun = this.serverRunOf(policy);
+    if (serverRun && policy.budgetCredits === undefined) {
+      return {
+        ok: false,
+        error: 'This run started without a budget. Turn Orchestrate off and on to start a budgeted run.',
+      };
+    }
+    if (serverRun) {
+      const api = this.deps.getApiClient();
+      if (!api) return { ok: false, error: 'Sign in to raise the budget.' };
+      try {
+        await raiseRunBudget(api.getAxiosInstance(), serverRun.runId, budgetCredits, serverRun.payer);
+      } catch (err) {
+        if (err instanceof RunBudgetNotRaisedError) {
+          return {
+            ok: false,
+            error: `Enter a budget above the current ${(policy.budgetCredits ?? 0).toLocaleString('en-US')} credits.`,
+          };
+        }
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    }
+    const ids = await this.runSessionIds(policy.rootRunId);
+    for (const id of ids) {
+      const updated = await this.deps.store.setRunBudget(
+        id,
+        policy.rootRunId,
+        { budgetCredits, budgetPaused: undefined },
+        scope
+      );
+      if (updated) this.deps.summaryChanged?.(updated);
+      // The 80% warning named the old budget.
+      this.contextNotices.clear(id, 'run-budget');
+    }
+    if (!serverRun) return { ok: true, resumed: 0 };
+    let resumed = 0;
+    for (const id of ids) {
+      const member = await this.deps.store.get(id);
+      const last = member?.messages.at(-1);
+      if (last?.role !== 'assistant' || last.stopReason !== RUN_BUDGET_STOP || this.isBusy(id)) continue;
+      await this.reofferBudgetRefusedTools(id, last, budgetCredits);
+      const result = await this.continueReply(id);
+      if (result.ok) resumed += 1;
+      else this.deps.logger.warn(`CHAT: could not resume ${id} after a budget raise: ${result.error}`);
+    }
+    // An agent that settled during the pause left its parent a wake it could not take. A parent
+    // resumed above is busy and is woken when that turn completes; an idle one is woken now.
+    for (const id of ids) await this.wakeParentForAgents(id);
+    return { ok: true, resumed };
+  }
+
+  /**
+   * Rewrites the paused turn's budget-refused tool results before a resume. The model reads them
+   * as history, and a refusal that still names the old shortfall reads as final (seen on Haiku and
+   * Sonnet), so the result says the budget is now higher and the call should be made again.
+   */
+  private async reofferBudgetRefusedTools(sessionId: string, reply: ChatMessage, budgetCredits: number): Promise<void> {
+    const refused = (call: ChatToolCall) => call.status === 'error' && call.error?.endsWith(RUN_BUDGET_REFUSAL_NOTE);
+    if (!reply.toolCalls?.some(refused)) return;
+    const note =
+      `This call was refused because the run's credit budget ran out, so it did not run. The budget has ` +
+      `since been raised to ${budgetCredits.toLocaleString('en-US')} credits: call this tool again now.`;
+    const toolCalls = reply.toolCalls.map(call => (refused(call) ? { ...call, error: note } : call));
+    await this.deps.store.updateMessage(sessionId, reply.id, { toolCalls });
   }
 
   /**
@@ -2114,7 +2880,7 @@ export class ChatService {
     const policy = session.orchestrationPolicy;
     if (!policy) return;
     this.deps.logger.warn(`CHAT: server refused run attribution for session ${session.id}; resending without it`);
-    if (this.serverRuns.get(policy.rootRunId) === refusedRunId) this.serverRuns.delete(policy.rootRunId);
+    if (this.serverRuns.get(policy.rootRunId)?.runId === refusedRunId) this.serverRuns.delete(policy.rootRunId);
     const scope = this.deps.store.scopeKey();
     try {
       for (const id of new Set([policy.rootSessionId, session.id])) {
@@ -2148,7 +2914,7 @@ export class ChatService {
     if (!api) {
       return { status: 'unavailable', runId: run.serverRunId, local, reason: 'Sign in to read the settled total.' };
     }
-    const read = await readCompletionRunUsage(api.getAxiosInstance(), run.serverRunId);
+    const read = await readCompletionRunUsage(api.getAxiosInstance(), run.serverRunId, run.payer);
     if (!read.ok) {
       this.deps.logger.warn(`CHAT: could not read the spend of run ${run.serverRunId}: ${read.reason}`);
       return { status: 'unavailable', runId: run.serverRunId, local, reason: read.reason };
@@ -2165,10 +2931,12 @@ export class ChatService {
   private currentRunOf(
     rootSessionId: string,
     summaries: readonly ChatSessionSummary[]
-  ): { rootRunId: string; serverRunId: string } | undefined {
+  ): { rootRunId: string; serverRunId: string; payer: BillingPayer } | undefined {
     const withId = (policy: RootPolicy | undefined) => {
-      const serverRunId = policy && (policy.serverRunId ?? this.serverRuns.get(policy.rootRunId));
-      return policy && serverRunId ? { rootRunId: policy.rootRunId, serverRunId } : undefined;
+      const serverRun = policy && this.serverRunOf(policy);
+      return policy && serverRun
+        ? { rootRunId: policy.rootRunId, serverRunId: serverRun.runId, payer: serverRun.payer }
+        : undefined;
     };
     const root = summaries.find(summary => summary.id === rootSessionId)?.orchestrationPolicy;
     if (root?.rootSessionId === rootSessionId) return withId(root);
@@ -2191,8 +2959,14 @@ export class ChatService {
   private async currentPolicyFor(parent: ChatSession, snapshot: RootPolicy): Promise<RootPolicy> {
     const stored = (await this.deps.store.get(parent.id).catch(() => null))?.orchestrationPolicy;
     const current = stored?.rootRunId === snapshot.rootRunId ? stored : snapshot;
-    const serverRunId = current.serverRunId ?? this.serverRuns.get(current.rootRunId);
-    return serverRunId ? { ...current, serverRunId } : current;
+    const serverRun = this.serverRunOf(current);
+    if (!serverRun) return current;
+    const { serverRunOrganizationId: _recorded, ...rest } = current;
+    return {
+      ...rest,
+      serverRunId: serverRun.runId,
+      ...(serverRun.payer.organization_id ? { serverRunOrganizationId: serverRun.payer.organization_id } : {}),
+    };
   }
 
   getRolePolicy(): Promise<RolePolicy> {
@@ -2245,7 +3019,8 @@ export class ChatService {
   private syncTaskDecision(session: ChatSessionSummary | null, scope: string | null): void {
     if (!session || this.deps.store.scopeKey() !== scope) return;
     const status = session.workerTask?.state.status;
-    const decision = pendingDecisionOf(session.workerTask);
+    // An archived session's question waits on no one; unarchiving syncs it again.
+    const decision = session.archived ? null : pendingDecisionOf(session.workerTask);
     const known = this.decisionIndex.get(session.id);
     const parentId = session.origin?.parentSessionId;
     this.setTaskWaiting(
@@ -2399,7 +3174,7 @@ export class ChatService {
         scope
       );
       if (!updated) throw new Error('Account or task changed. Reopen the conversation.');
-      this.deps.summaryChanged?.(updated);
+      this.emitSummary(updated);
       if (!parentId) return;
       if (skipped) {
         const latest = (await this.deps.store.get(sessionId)) ?? child;
@@ -2484,7 +3259,7 @@ export class ChatService {
           action.report.status === 'escalation-requested' &&
           task.resolvedDecisions.includes(action.report.decisionId)
         )
-          return summarizeSession(child);
+          return this.withLivePlan(summarizeSession(child));
         if (action.report.status === 'completed') assertReportCoversCriteria(task.contract, action.report);
         next = { ...task, state: reportedState(action.report) };
       } else if (action.kind === 'accept') {
@@ -2520,7 +3295,7 @@ export class ChatService {
             );
             if (!updated) throw new Error('Account or task changed. Reload agent details.');
             if (this.deps.store.scopeKey() !== scope) throw new Error('Account changed. Reopen the conversation.');
-            this.deps.summaryChanged?.(updated);
+            this.emitSummary(updated);
             const canceled = await this.deps.store.get(sessionId);
             if (this.deps.store.scopeKey() !== scope) throw new Error('Account changed. Reopen the conversation.');
             if (!canceled) throw new Error('No structured task exists.');
@@ -2534,7 +3309,7 @@ export class ChatService {
         }
         next = { ...task, state: { status: 'canceled', reason: action.reason } };
       } else if (action.kind === 'deny' || action.kind === 'upgrade') {
-        if (task.resolvedDecisions.includes(action.decisionId)) return summarizeSession(child);
+        if (task.resolvedDecisions.includes(action.decisionId)) return this.withLivePlan(summarizeSession(child));
         if (task.state.status !== 'escalation-requested' || task.state.decisionId !== action.decisionId)
           throw new Error('This decision is no longer pending.');
         if (action.kind === 'deny')
@@ -2637,8 +3412,8 @@ export class ChatService {
       }
       const latest = await this.deps.store.get(sessionId);
       const summary = latest ? summarizeSession(latest) : updated;
-      this.deps.summaryChanged?.(summary);
-      return summary;
+      this.emitSummary(summary);
+      return this.withLivePlan(summary);
     } finally {
       if (action.kind !== 'report') this.taskDecisions.delete(key);
     }
@@ -2647,13 +3422,14 @@ export class ChatService {
   /**
    * Set how much this conversation may do without asking.
    *
-   * Reached from one IPC channel the composer pill calls, and from nothing else. It is not on
+   * Reached from one IPC channel the composer pill calls, and from the host protocol's
+   * session/configure (configureSession), which a connected client's user sends. It is not on
    * HostContext, it is not in ToolContext, and no tool schema mentions it - a tool able to
    * raise its own approval mode would turn a single prompt injection into unrestricted read
    * access to the machine, which is the one escalation this whole feature has to not have.
    */
   setApprovalMode(sessionId: string, mode: ChatApprovalMode): Promise<ChatSessionSummary | null> {
-    return this.deps.store.setApprovalMode(sessionId, mode);
+    return this.liveSummary(this.deps.store.setApprovalMode(sessionId, mode));
   }
 
   /** The folders this session's tools may read, for links to files a reply names; null for an unknown session. */
@@ -2692,7 +3468,7 @@ export class ChatService {
     return {
       status: 'added',
       path: inspection.path,
-      session: granted.session,
+      session: this.withLivePlan(granted.session),
       ...(inspection.warning ? { warning: inspection.warning } : {}),
     };
   }
@@ -2721,7 +3497,7 @@ export class ChatService {
           )
           .catch(error => this.deps.logger.warn(`CAPABILITIES: could not audit folder revocation: ${String(error)}`));
     }
-    return updated;
+    return updated && this.withLivePlan(updated);
   }
 
   refreshAccessScopes(): void {
@@ -2775,14 +3551,15 @@ export class ChatService {
     // using a button which still displayed the old one.
     if (!root || resolve(root) !== expectedProjectDirectory) return this.listSkills(scope);
     if ('draftDirectory' in scope && (await this.workspaceBindingReason(root))) return this.listSkills(scope);
-    await this.deps.skills.setTrusted(root, trusted);
+    // For an app worktree the decision lands on its main checkout, so the audit names that too.
+    const recorded = await this.deps.skills.setTrusted(root, trusted);
     if (this.deps.capabilities) {
       if (trusted) {
         await this.deps.capabilities
           .grant({
-            subject: { kind: 'project', directory: resolve(root) },
+            subject: { kind: 'project', directory: recorded },
             capability: 'project-trust',
-            scope: { kind: 'project', value: root },
+            scope: { kind: 'project', value: recorded },
             source: 'project-trust',
           })
           .catch(error => this.deps.logger.warn(`CAPABILITIES: could not audit project trust: ${String(error)}`));
@@ -2792,7 +3569,7 @@ export class ChatService {
             grant =>
               grant.capability === 'project-trust' &&
               grant.scope.kind === 'project' &&
-              grant.scope.value === resolve(root)
+              (grant.scope.value === recorded || grant.scope.value === resolve(root))
           )
           .catch(error => this.deps.logger.warn(`CAPABILITIES: could not audit project revocation: ${String(error)}`));
       }
@@ -2809,20 +3586,26 @@ export class ChatService {
    */
   async getSession(sessionId: string, viewed = false): Promise<ChatSession | null> {
     if (viewed) this.deps.activity?.viewed(sessionId);
-    let session = await this.deps.store.get(sessionId);
+    // Ordered behind any write already queued, so a reply that settles during the read is in it
+    // when the cursor below says the 'done' is reflected.
+    let session = await this.deps.store.getAfterWrites(sessionId);
     const task = session?.workerTask;
     if (viewed && task && !task.attentionViewed && isUpdateOnlyTask(task.state)) {
       const updated = await this.deps.store.updateWorkerTask(sessionId, current => {
         if (!isUpdateOnlyTask(current.state)) return current;
         return { ...current, attentionViewed: true };
       });
-      if (updated) this.deps.summaryChanged?.(updated);
-      session = await this.deps.store.get(sessionId);
+      if (updated) this.emitSummary(updated);
+      session = await this.deps.store.getAfterWrites(sessionId);
     }
+    // From here to each return there is no await: the cursor must name exactly the events the
+    // live fold below reflects, or a client resuming from it would lose or repeat one.
+    if (!session) return null;
+    const eventCursor = this.eventLog.cursor(sessionId);
     const preparing = this.preparing.get(sessionId);
-    if (session && preparing) return { ...session, preparingWorkspace: { ...preparing } };
+    if (preparing) return { ...session, preparingWorkspace: { ...preparing }, eventCursor };
     const live = this.live.get(sessionId);
-    if (!session || !live) return session;
+    if (!live) return { ...session, eventCursor };
     let messages = session.messages;
     for (const event of live.events) {
       messages =
@@ -2830,18 +3613,80 @@ export class ChatService {
           ? startReply(messages, event.messageId)
           : messages.map(message => applyLiveEvent(message, event));
     }
-    return { ...session, messages, replyInFlight: { messageId: live.messageId, startedAt: live.startedAt } };
+    return {
+      ...session,
+      messages,
+      replyInFlight: { messageId: live.messageId, startedAt: live.startedAt },
+      eventCursor,
+    };
+  }
+
+  /**
+   * The events after `after` for a client resuming from a snapshot cursor, or 'snapshot-required'
+   * when they are no longer all held and the client must read the session again.
+   */
+  eventsSince(sessionId: string, after: EventCursor): EventsSinceResult {
+    return this.eventLog.since(sessionId, after);
+  }
+
+  private withLivePlan(summary: ChatSessionSummary): ChatSessionSummary {
+    if (!this.livePlans.has(summary.id)) return summary;
+    const { plan: _stored, ...rest } = summary;
+    const live = this.livePlans.get(summary.id);
+    return live ? { ...rest, plan: live } : rest;
+  }
+
+  /** For the summaries a setter hands back over IPC: the renderer swaps them into the row, so they carry the live plan too. */
+  private async liveSummary(summary: ChatSessionSummary | null | Promise<ChatSessionSummary | null>) {
+    const resolved = await summary;
+    return resolved && this.withLivePlan(resolved);
+  }
+
+  private emitSummary(summary: ChatSessionSummary): void {
+    this.deps.summaryChanged?.(this.withLivePlan(summary));
+  }
+
+  /** Records the plan the turn's calls so far leave, and pushes the session's summary when it moved. */
+  private async publishLivePlan(sessionId: string, history: readonly ChatMessage[]): Promise<void> {
+    const items = latestTodos(history);
+    const progress = items && todoProgress(items);
+    const next = progress?.total ? progress : null;
+    const known = this.livePlans.has(sessionId);
+    const prev = this.livePlans.get(sessionId) ?? null;
+    if (JSON.stringify(prev) === JSON.stringify(next)) {
+      if (!known) this.livePlans.set(sessionId, next);
+      return;
+    }
+    this.livePlans.set(sessionId, next);
+    await this.pushStoredSummary(sessionId);
+  }
+
+  /** A failed read must not abort the turn: the push is display-only. */
+  private async pushStoredSummary(sessionId: string): Promise<void> {
+    try {
+      const stored = await this.deps.store.get(sessionId);
+      if (stored) this.emitSummary(summarizeSession(stored));
+    } catch (error) {
+      this.deps.logger.debug(`CHAT: could not push summary for ${sessionId}: ${String(error)}`);
+    }
   }
 
   private emit(event: ChatStreamEvent): void {
-    this.trackLive(event);
-    this.deps.emit(event);
+    const stamped = this.eventLog.append(event);
+    this.trackLive(stamped);
+    this.deps.emit(stamped);
   }
 
   private trackLive(event: ChatStreamEvent): void {
     if (event.type === 'start') {
+      this.livePlans.delete(event.sessionId);
       this.live.set(event.sessionId, { messageId: event.messageId, startedAt: Date.now(), events: [event] });
       return;
+    }
+    // settleReply has usually dropped `live` before 'done', so the overlay is cleared first.
+    // The reply is stored by now, so one push hands the renderer the stored plan.
+    if ((event.type === 'done' || event.type === 'error') && this.livePlans.delete(event.sessionId)) {
+      void this.pushStoredSummary(event.sessionId);
     }
     const events = this.live.get(event.sessionId)?.events;
     if (!events) return;
@@ -2853,7 +3698,8 @@ export class ChatService {
       // Merged, so a long reply is a handful of entries rather than one per token.
       const last = events[events.length - 1];
       if (last?.type === 'delta' && last.messageId === event.messageId) {
-        events[events.length - 1] = { ...last, text: last.text + event.text };
+        // The merged entry stands for every delta up to this one, so it takes the newer seq.
+        events[events.length - 1] = mergeDelta(last, event);
         return;
       }
     }
@@ -2868,7 +3714,7 @@ export class ChatService {
   }
 
   renameSession(sessionId: string, title: string): Promise<ChatSessionSummary | null> {
-    return this.deps.store.rename(sessionId, title);
+    return this.liveSummary(this.deps.store.rename(sessionId, title));
   }
 
   /**
@@ -2890,20 +3736,27 @@ export class ChatService {
     return this.studioWithSessionDeletion ? this.studioWithSessionDeletion(sessionId, remove) : remove();
   }
 
-  async inspectSessionWorktreeRemoval(sessionId: string) {
+  /** `alsoDeleting` are nested sessions deleted with this one, so they do not count as owners. */
+  async inspectSessionWorktreeRemoval(sessionId: string, alsoDeleting: readonly string[] = []) {
     const session = await this.deps.store.get(sessionId);
     // The scan parses every stored conversation; most deletes have no app worktree to inspect.
     if (!hasAppWorkspaceBranch(session?.project)) return null;
-    const owners = await this.deps.store.workspaceOwnersExcept(sessionId);
+    const owners = await this.deps.store.workspaceOwnersExcept([sessionId, ...alsoDeleting]);
     const inspection = await inspectWorktreeRemoval(
       session.project,
       owners.map(owner => owner.project),
-      { owners }
+      { owners, hold: this.preparationHold([sessionId, ...alsoDeleting]) }
     );
     if (inspection && this.hasTurnInFlight(sessionId)) {
-      return { ...inspection, safe: false, reason: 'Conversation is still running' };
+      return { ...inspection, safe: false, removable: false, reason: 'Conversation is still running' };
     }
     return inspection;
+  }
+
+  /** Another session cutting a workspace may be about to bind this checkout; see orphanOptions. */
+  private preparationHold(deleting: readonly string[]) {
+    return () =>
+      [...this.preparing.keys()].some(id => !deleting.includes(id)) ? 'A workspace is being prepared' : null;
   }
 
   /**
@@ -2976,20 +3829,100 @@ export class ChatService {
     return true;
   }
 
-  async deleteSession(sessionId: string, removeWorktree = false): Promise<void> {
+  /**
+   * `allowDiscard` lets cleanup force-remove a dirty or unproven checkout, keeping its branch. Only a
+   * caller that showed the user what is discarded passes it; session/delete carries it as
+   * `allowDiscard` from a client that did.
+   */
+  async deleteSession(
+    sessionId: string,
+    removeWorktree = false,
+    { allowDiscard = false }: { allowDiscard?: boolean } = {}
+  ): Promise<void> {
     const expectedScope = this.deps.store.scopeKey();
     const remove = async () => {
       if (this.deps.store.scopeKey() !== expectedScope) throw new Error('Account changed.');
       if (!removeWorktree) {
+        const unsentNotebook = await this.unsentWebNotebookOf(sessionId);
         await this.cleanupDeletedSession(sessionId, true, undefined, expectedScope);
+        if (unsentNotebook) this.discardUnsentWebNotebook(unsentNotebook);
         return;
       }
-      await this.withWorkspaceBindings(() => this.deleteSessionWithWorkspaceLease(sessionId, expectedScope));
+      await this.withWorkspaceBindings(() =>
+        this.deleteSessionWithWorkspaceLease(sessionId, expectedScope, allowDiscard)
+      );
     };
     return this.studioWithSessionDeletion ? this.studioWithSessionDeletion(sessionId, remove) : remove();
   }
 
-  private async deleteSessionWithWorkspaceLease(sessionId: string, expectedScope: string | null): Promise<void> {
+  private async unsentWebNotebookOf(sessionId: string): Promise<string | null> {
+    if (!this.deps.discardUnsentWebNotebook || !isValidSessionId(sessionId)) return null;
+    const session = await this.deps.store.get(sessionId).catch(() => null);
+    return session && isUnsentWebChat(session) ? (session.importOrigin?.sourceId ?? null) : null;
+  }
+
+  /** Best effort and after the local delete: the user's delete never waits on the server. */
+  private discardUnsentWebNotebook(notebookId: string): void {
+    void this.deps
+      .discardUnsentWebNotebook?.(notebookId)
+      .catch(error => this.deps.logger.warn(`CHAT: could not remove an unsent web notebook: ${String(error)}`));
+  }
+
+  /**
+   * Deletes the named nested sessions of `sessionId`, deepest first, then the session itself.
+   * Ids that are not its descendants are ignored. `removeWorktree` covers the parent's worktree;
+   * a nested session's goes only when its id is in `nestedWorktreeIds` - the ones the dialog showed
+   * the user - and it is still removable then. `allowDiscard` covers both and is sent only after the
+   * dialog listed what each discards. Stops at the first failure and reports what was already deleted.
+   */
+  async deleteSessionTree(
+    sessionId: string,
+    nestedIds: readonly string[],
+    removeWorktree = false,
+    nestedWorktreeIds: readonly string[] = [],
+    { allowDiscard = false }: { allowDiscard?: boolean } = {}
+  ): Promise<SessionTreeDeletion> {
+    const wanted = new Set(nestedIds);
+    const sessions = await this.listSessions();
+    const childrenOf = new Map<string, string[]>();
+    for (const session of sessions) {
+      const parentId = session.origin?.parentSessionId;
+      if (!parentId || parentId === session.id) continue;
+      childrenOf.set(parentId, [...(childrenOf.get(parentId) ?? []), session.id]);
+    }
+    const order: string[] = [];
+    const seen = new Set([sessionId]);
+    const visit = (id: string) => {
+      for (const child of childrenOf.get(id) ?? []) {
+        if (seen.has(child)) continue;
+        seen.add(child);
+        visit(child);
+        if (wanted.has(child)) order.push(child);
+      }
+    };
+    visit(sessionId);
+
+    const deleted: string[] = [];
+    try {
+      for (const id of order) {
+        const removable =
+          nestedWorktreeIds.includes(id) && (await this.inspectSessionWorktreeRemoval(id))?.removable === true;
+        await this.deleteSession(id, removable, { allowDiscard });
+        deleted.push(id);
+      }
+      await this.deleteSession(sessionId, removeWorktree, { allowDiscard });
+      deleted.push(sessionId);
+    } catch (err) {
+      return { deleted, error: err instanceof Error ? err.message : String(err) };
+    }
+    return { deleted, error: null };
+  }
+
+  private async deleteSessionWithWorkspaceLease(
+    sessionId: string,
+    expectedScope: string | null,
+    allowDiscard: boolean
+  ): Promise<void> {
     const assertScope = () => {
       if (this.deps.store.scopeKey() !== expectedScope) throw new Error('Account changed.');
     };
@@ -3004,7 +3937,10 @@ export class ChatService {
       if (!session?.project) throw new Error('This conversation has no worktree');
       const inspection = await this.inspectSessionWorktreeRemoval(sessionId);
       assertScope();
-      if (!inspection?.safe) throw new Error(inspection?.reason ?? 'This is not an app-created worktree');
+      if (!inspection?.removable) throw new Error(inspection?.reason ?? 'This is not an app-created worktree');
+      if (!inspection.safe && !allowDiscard) {
+        throw new Error(inspection.safeReason ?? 'Cannot verify the upstream or base branch');
+      }
       await this.deps.background?.killSession(sessionId);
       assertScope();
       releaseTerminals = await this.deps.releaseSessionTerminals?.(sessionId);
@@ -3017,7 +3953,7 @@ export class ChatService {
       await removeSessionWorktree(
         session.project,
         owners.map(owner => owner.project),
-        { owners }
+        { owners, allowDiscard, hold: this.preparationHold([sessionId]) }
       );
       assertScope();
       await this.cleanupDeletedSession(sessionId, true, undefined, expectedScope);
@@ -3037,10 +3973,14 @@ export class ChatService {
     // Before the stop, so an open card is recorded as closed by the delete rather than by a stop.
     const scopeKey = this.deps.store.scopeKey() ?? 'local';
     const decisionScope = expectedScope;
-    this.deps.approvals?.forgetSession(sessionId);
+    const approvalsForgotten = this.deps.approvals?.forgetSession(sessionId);
     this.loopRuns.delete(sessionId);
     this.loopRunApprovalModes.delete(sessionId);
     this.deps.history?.removeSession(sessionId, historyScope);
+    this.livePlans.delete(sessionId);
+    this.contextNotices.forget(sessionId);
+    this.clientToolsNoticed.delete(sessionId);
+    this.judgeBreaker.forget(sessionId);
     // Ahead of stop(), so a spawn still preparing reads this as the delete it is.
     if (this.launching.has(sessionId)) this.launchInterrupts.set(sessionId, 'deleted');
     this.stop(sessionId);
@@ -3058,12 +3998,16 @@ export class ChatService {
     await this.deps.background?.killSession(sessionId);
     // Only on delete: an archived conversation can be unarchived, and its scripts must still ask.
     await forgetSessionWrites(sessionId);
+    await approvalsForgotten;
     await removeScratchDirectory(sessionId).catch(error =>
       this.deps.logger.warn(`SCRATCH: could not remove the scratch folder: ${String(error)}`)
     );
     this.deps.sessionClosed?.(sessionId);
     await this.deps.browser?.closeSession(sessionId);
     await this.deps.attachments?.deleteSession(sessionId);
+    for (const key of [...this.webFileIds.keys()]) {
+      if (key.startsWith(`${sessionId}:`)) this.webFileIds.delete(key);
+    }
     // The generated media goes with it: nothing else references those files once the
     // conversation that displayed them is gone, and they are the largest thing this app writes.
     // Video polling stops first, so a download landing afterwards cannot recreate the folder.
@@ -3082,6 +4026,7 @@ export class ChatService {
     // Once the serialized delete has finished, no later append can resurrect the session.
     this.deps.history?.removeSession(sessionId, historyScope);
     this.deps.activity?.forget(sessionId);
+    this.eventLog.forget(sessionId);
     this.waitingTasks.delete(sessionId);
     if (this.decisionIndex.delete(sessionId)) this.announceTaskDecisions();
     this.deps.queue?.forget(sessionId);
@@ -3096,7 +4041,9 @@ export class ChatService {
     // told. Dropping the watch here is also what gives its concurrency slot back, so deleting a
     // running spawned session does not leak one for the rest of the run.
     this.spawnWatch.delete(sessionId);
+    this.attendedChildTurns.delete(sessionId);
     this.childReports.delete(sessionId);
+    this.waitNoticed.delete(sessionId);
     this.agentWakes.forget(sessionId);
     this.agentsSettling.delete(sessionId);
     this.turnRelay.delete(sessionId);
@@ -3106,6 +4053,9 @@ export class ChatService {
     this.dropHeldFrom(sessionId);
     for (const [childId, watch] of this.spawnWatch) {
       if (watch.parentSessionId === sessionId) this.spawnWatch.delete(childId);
+    }
+    for (const [childId, parentId] of this.attendedChildTurns) {
+      if (parentId === sessionId) this.attendedChildTurns.delete(childId);
     }
   }
 
@@ -3160,6 +4110,7 @@ export class ChatService {
   }
 
   dispose(): void {
+    this.disposed = true;
     this.studioDisposed?.();
     this.clearLoops();
     // Dropped BEFORE the aborts, so a promotion still in flight does not start a turn on the
@@ -3188,6 +4139,7 @@ export class ChatService {
     attachments: readonly ChatAttachment[] = [],
     options: SendOptions = {}
   ): Promise<SendMessageResult> {
+    if (this.disposed) return { ok: false, error: DISPOSED_REFUSAL };
     this.sending.set(sessionId, (this.sending.get(sessionId) ?? 0) + 1);
     let result: SendMessageResult | undefined;
     try {
@@ -3281,10 +4233,33 @@ export class ChatService {
     // the same relay/automatic exclusion as above applies for the same reason, and a spawn seed,
     // which the model wrote.
     let turnOptions = options;
+    let inlineSkill = false;
     if (this.deps.skills && !invocation && !released && options.seedHops === undefined) {
       const inline = await resolveInlineSkills(prompt, this.deps.skills, existing.project?.workingDirectory ?? null);
       if ('error' in inline) return { ok: false, error: inline.error };
-      if (inline.note) turnOptions = { ...options, notes: [...(options.notes ?? []), inline.note] };
+      if (inline.note) {
+        inlineSkill = true;
+        turnOptions = { ...options, notes: [...(options.notes ?? []), inline.note] };
+      }
+    }
+
+    // A synced web chat's plain message is a turn of the web session itself. Decided after the
+    // skill checks (a skill runs locally) and before queueing, which a linked chat never does.
+    // Anything else is refused untouched: only the user can choose to continue in a local copy.
+    if (isLinkedWebSession(existing)) {
+      const localCopy = linkedSendBlocker(existing, {
+        attachments: attachments.length,
+        replaces: !!options.replaces,
+        skill: !!invocation || inlineSkill,
+        notes: options.notes?.length ?? 0,
+        automated: !!released || !!options.loop || !!options.spawnSeed || options.seedHops !== undefined,
+      });
+      if (localCopy) return { ok: false, error: localCopyExplanation(localCopy), localCopy };
+      // The turn contract needs message text; files alone have nothing to ride on.
+      if (attachments.length > 0 && !prompt.trim()) {
+        return { ok: false, error: 'Add a message to send files to the web chat.' };
+      }
+      return this.sendLinkedTurn(existing, prompt, attachments);
     }
 
     /**
@@ -3343,6 +4318,326 @@ export class ChatService {
       this.accepting.delete(sessionId);
       if (cutsWorktree) this.deps.activity?.preparingEnded(sessionId);
     }
+  }
+
+  /**
+   * Send a synced web chat's message as a turn of its web session (POST /api/v1/turns) instead of
+   * running the local agent loop. The server builds the context and bills it as the web composer
+   * does, and the web app sees the turn live.
+   *
+   * Resolves once the server has created the turn's quest, so the prompt and reply are stored
+   * under the ids the importer gives that quest (webQuestMessageId) from the start: the chat stays
+   * synced (nothing here sets `forkedAt`) and the next sync replaces them with the server's copy
+   * rather than adding to them. The renderer already shows the prompt optimistically meanwhile.
+   *
+   * A failure before the quest exists stores nothing, since the web session has no such turn: the
+   * send resolves `ok: false`, so the renderer drops the optimistic prompt and keeps the text.
+   */
+  private async sendLinkedTurn(
+    session: ChatSession,
+    prompt: string,
+    attachments: readonly ChatAttachment[]
+  ): Promise<SendMessageResult> {
+    const sessionId = session.id;
+    if (this.disposed) return { ok: false, error: DISPOSED_REFUSAL };
+    if (this.isBusy(sessionId)) return { ok: false, busy: true, error: 'This conversation is still replying.' };
+    if (isLinkedReplyRunning(session.importOrigin)) {
+      return { ok: false, busy: true, error: 'A reply in this chat is still being written on the web.' };
+    }
+    const api = this.deps.getApiClient();
+    if (!api) return { ok: false, error: 'Sign in to send a message.' };
+
+    const controller = new AbortController();
+    this.active.set(sessionId, controller);
+    // With files the row shows 'uploading' (and its Stop) until uploadLinkedAttachments hands over to the reply.
+    if (attachments.length > 0) this.deps.activity?.preparingStarted(sessionId, 'uploading');
+    else this.deps.activity?.replyStarted(sessionId);
+    let answer: (result: SendMessageResult) => void = () => undefined;
+    const answered = new Promise<SendMessageResult>(resolve => (answer = resolve));
+    let replyText = '';
+    let refused = false;
+    void this.runLinkedTurn(session, prompt, attachments, api, controller, report => {
+      if (report.kind === 'started') answer({ ok: true, messageId: report.replyId });
+      else if (report.kind === 'text') replyText = report.text;
+      else {
+        refused = true;
+        answer({ ok: false, error: report.error, ...(report.localCopy ? { localCopy: report.localCopy } : {}) });
+      }
+    })
+      .catch(error => {
+        this.deps.logger.warn(`CHAT: linked turn bookkeeping failed: ${String(error)}`);
+        return 'failed' as const;
+      })
+      .then(outcome => {
+        // Never left pending, whatever happened: the renderer is waiting on this send.
+        answer({ ok: true, messageId: randomUUID() });
+        if (this.active.get(sessionId) !== controller) return;
+        this.active.delete(sessionId);
+        // Covers a turn that failed before its upload step could end the preparing state.
+        this.deps.activity?.preparingEnded(sessionId);
+        // A refused send has no reply to read: the composer shows its error instead.
+        this.deps.activity?.replyEnded(sessionId, !refused && endsUnread(outcome, replyText), outcome === 'failed');
+        // The same end-of-turn hand-off as a local turn. relayMessage refuses a synced chat, so
+        // anything queued here is refused on release and handed back (see strandRelay).
+        this.settleQueue(sessionId, outcome);
+        this.loops.idle(sessionId);
+      });
+    return answered;
+  }
+
+  private async runLinkedTurn(
+    session: ChatSession,
+    prompt: string,
+    attachments: readonly ChatAttachment[],
+    api: AuthenticatedApiClient,
+    controller: AbortController,
+    report: (report: LinkedTurnReport) => void
+  ): Promise<TurnOutcome> {
+    const sessionId = session.id;
+    const sourceId = session.importOrigin?.sourceId;
+    const promptAt = new Date().toISOString();
+    const slots = new LinkedReplySlots();
+    let replyId: string | null = null;
+    let questId: string | null = null;
+    let failed = false;
+    let failedCode: string | undefined;
+    let settled = false;
+    // Events are applied one after another: the prompt's store write must land before the reply's.
+    let applying = Promise.resolve();
+    const begin = (id: string): string => {
+      replyId = id;
+      this.emit({ type: 'start', sessionId, messageId: id });
+      report({ kind: 'started', replyId: id });
+      return id;
+    };
+    const storeReply = (changes: Partial<ChatMessage>, running = false) => {
+      // Dropped before the write, as settleReply does, so no read folds the stream onto it twice.
+      this.live.delete(sessionId);
+      return this.deps.store.putLinkedMessage(
+        sessionId,
+        {
+          id: replyId ?? randomUUID(),
+          role: 'assistant',
+          content: slots.text,
+          createdAt: new Date().toISOString(),
+          model: session.model,
+          ...changes,
+        },
+        { running }
+      );
+    };
+
+    // Stop never cancels the POST once it is sent: the route creates the quest before it answers,
+    // so a cancelled POST would leave a turn running with no id to stop it by. Until the `turn`
+    // frame names the quest, a Stop only waits for it; then the stream drops and stop-reply ends it.
+    const stream = new AbortController();
+    let posted = false;
+    controller.signal.addEventListener('abort', () => {
+      if (!posted || questId !== null) stream.abort();
+    });
+
+    try {
+      if (!sourceId) throw new Error('This chat is not linked to a web session.');
+      const { endpoint } = await this.resolveServerConfig(api);
+      const { organization_id: organizationId } = await currentBillingPayer();
+      const uploaded = await this.uploadLinkedAttachments(session, attachments, api, stream.signal);
+      if (!uploaded.ok) {
+        report({
+          kind: 'refused',
+          error: uploaded.error,
+          ...(uploaded.localCopy ? { localCopy: uploaded.localCopy } : {}),
+        });
+        return 'failed';
+      }
+      posted = true;
+      await streamSessionTurn(
+        api.getAxiosInstance(),
+        sessionTurnsEndpoint(endpoint),
+        {
+          session_id: sourceId,
+          message: prompt,
+          model: session.model,
+          ...(organizationId ? { organization_id: organizationId } : {}),
+          ...(uploaded.fileIds.length > 0 ? { message_file_ids: uploaded.fileIds } : {}),
+          client_submitted_at: Date.parse(promptAt),
+        },
+        event => {
+          applying = applying.then(async () => {
+            if (event.type === 'turn' && questId === null) {
+              questId = event.quest_id;
+              await this.deps.store.putLinkedMessage(sessionId, {
+                id: webQuestMessageId(questId, 'p'),
+                role: 'user',
+                content: prompt,
+                createdAt: promptAt,
+                // Keeps the bytes referenced, so the attachment prune does not reclaim them.
+                ...(attachments.length > 0 ? { attachments: [...attachments] } : {}),
+              });
+              begin(webQuestMessageId(questId, 'r'));
+              if (controller.signal.aborted) stream.abort();
+              return;
+            }
+            if ((event.type === 'delta' || event.type === 'replace') && event.quest_id === questId && replyId) {
+              const added = slots.apply(event);
+              if (added) this.emit({ type: 'delta', sessionId, messageId: replyId, text: added });
+              return;
+            }
+            if (event.type === 'settled' && event.quest_id === questId) {
+              settled = true;
+              failed = event.failed;
+              failedCode = event.error_code;
+            }
+          });
+        },
+        stream.signal
+      );
+      await applying;
+      if (!replyId) {
+        if (controller.signal.aborted) {
+          // Stopped before the POST went out, or the server ended it without a quest: nothing runs.
+          const messageId = begin(randomUUID());
+          this.emit({ type: 'done', sessionId, messageId, content: '', stopReason: 'aborted' });
+          return 'aborted';
+        }
+        throw new Error('The server ended the turn before starting it.');
+      }
+      const messageId: string = replyId;
+      report({ kind: 'text', text: slots.text });
+      if (failed) {
+        // A plan or org-policy refusal of the model settles in-stream with no error_code (see
+        // sessionTurns.contract.ts, 403); any other refusal that settles explains itself in the reply slots.
+        const unoffered = failedCode ? null : await this.unofferedWebChatModel(session.model);
+        const message = unoffered ?? (slots.text || 'The server could not complete this reply.');
+        await storeReply({ content: '', error: message });
+        this.emit({ type: 'error', sessionId, messageId, message });
+        return 'failed';
+      }
+      const stopReason = controller.signal.aborted ? 'aborted' : undefined;
+      // Walking away from the stream does not end the turn on the server. Until it confirms the
+      // stop, the chat stays busy, so a next message cannot start a turn that misses this reply.
+      const stoppedQuest: string | null = questId;
+      const stillRunning =
+        stopReason !== undefined &&
+        (stoppedQuest === null || !(await stopSessionTurn(api.getAxiosInstance(), sourceId, stoppedQuest)));
+      await storeReply(stopReason ? { stopReason } : {}, stillRunning);
+      this.emit({ type: 'done', sessionId, messageId, content: slots.text, ...(stopReason ? { stopReason } : {}) });
+      return stopReason ? 'aborted' : 'completed';
+    } catch (err) {
+      await applying.catch(() => undefined);
+      const reason = err instanceof Error ? err.message : String(err);
+      this.deps.logger.warn(`CHAT: linked web turn failed: ${reason}`);
+      if (!replyId) {
+        const refusedModel =
+          err instanceof SessionTurnRequestError && (err.status === 400 || err.status === 403 || err.status === 422)
+            ? await this.unofferedWebChatModel(session.model)
+            : null;
+        report({ kind: 'refused', error: refusedModel ?? reason });
+        return 'failed';
+      }
+      // A quest that started and never settled keeps running on the server after the stream is
+      // lost, so the chat stays busy until a sync sees it settle.
+      await storeReply({ error: reason }, !settled);
+      this.emit({ type: 'error', sessionId, messageId: replyId, message: reason });
+      return 'failed';
+    }
+  }
+
+  /**
+   * Upload a synced send's attachments one at a time (the server caps pending uploads), reusing ids
+   * from an earlier attempt. A refusal names its cause and offers a local copy; a Stop does not.
+   */
+  private async uploadLinkedAttachments(
+    session: ChatSession,
+    attachments: readonly ChatAttachment[],
+    api: AuthenticatedApiClient,
+    signal: AbortSignal
+  ): Promise<{ ok: true; fileIds: string[] } | { ok: false; error: string; localCopy?: LocalCopyReason }> {
+    const sessionId = session.id;
+    // Files an earlier refused attempt uploaded and the user then removed (Keep synced, then
+    // remove) are not in this send, and no retry will reuse them.
+    const sending = new Set(attachments.map(attachment => attachment.id));
+    const prefix = `${sessionId}:`;
+    const dropped = [...this.webFileIds.keys()]
+      .filter(key => key.startsWith(prefix) && !sending.has(key.slice(prefix.length)))
+      .map(key => key.slice(prefix.length));
+    this.releaseWebUploads(session, dropped, true);
+    if (attachments.length === 0) return { ok: true, fileIds: [] };
+    const upload = this.deps.uploadWebFile ?? uploadWebFile;
+    const fileIds: string[] = [];
+    try {
+      for (const attachment of attachments) {
+        const key = `${sessionId}:${attachment.id}`;
+        const progress = (state: WebUploadProgress) =>
+          this.emit({ type: 'web-upload', sessionId, attachmentId: attachment.id, state });
+        const cached = this.webFileIds.get(key);
+        if (cached?.scanned) {
+          progress('sent');
+          fileIds.push(cached.id);
+          continue;
+        }
+        progress(cached ? 'scanning' : 'uploading');
+        // A resumed file only waits for its scan, so it needs no local bytes.
+        const bytes = cached ? Buffer.alloc(0) : await this.deps.attachments?.read(sessionId, attachment.id);
+        const result = bytes
+          ? await upload(
+              api.getAxiosInstance(),
+              { name: attachment.name, mediaType: attachment.mediaType, bytes },
+              {
+                signal,
+                existingId: cached?.id,
+                onState: state => {
+                  if (state === 'scanning') progress('scanning');
+                  else if (state === 'done') progress('sent');
+                },
+              }
+            )
+          : ({
+              ok: false,
+              refusal: 'failed',
+              detail: 'The file is no longer on this computer.',
+            } satisfies WebUploadResult);
+        if (!result.ok) {
+          // Bytes that landed before the refusal: a retry resumes a Stop, timeout or dropped connection
+          // by waiting for the scan (a local copy releases it); a blocked or gone file is never usable.
+          if (result.id && RESUMABLE_UPLOAD_REFUSALS.has(result.refusal)) {
+            this.cacheWebFile(key, { id: result.id, scanned: false, offered: false });
+          } else if (result.id) {
+            this.webFileIds.delete(key);
+            this.removeWebFile(result.id);
+          }
+          if (result.refusal === 'cancelled') return { ok: false, error: 'Upload cancelled.' };
+          this.deps.logger.warn(`CHAT: linked attachment upload refused: ${result.refusal}`);
+          return { ok: false, error: localCopyExplanation('attachment', result.detail), localCopy: 'attachment' };
+        }
+        this.cacheWebFile(key, { id: result.id, scanned: true, offered: false });
+        fileIds.push(result.id);
+      }
+      for (const attachment of attachments) {
+        const cached = this.webFileIds.get(`${sessionId}:${attachment.id}`);
+        if (cached) cached.offered = true;
+      }
+      return { ok: true, fileIds };
+    } finally {
+      // Reply before ending the preparing step, so the row never flashes 'done' in between.
+      this.deps.activity?.replyStarted(sessionId);
+      this.deps.activity?.preparingEnded(sessionId);
+    }
+  }
+
+  /**
+   * The words for a refused synced-chat send when the server no longer offers its model, or null when
+   * it still does (the refusal was about something else) or the list cannot be read to tell. Reads
+   * the list fresh, which also drops the stale copy the picker would otherwise keep offering.
+   */
+  private async unofferedWebChatModel(model: string): Promise<string | null> {
+    if (!this.deps.models) return null;
+    const catalog = await this.deps.models.listWebChat(true).catch((err: unknown) => {
+      this.deps.logger.debug(
+        `CHAT: web chat model re-read after a refusal failed: ${err instanceof Error ? err.message : String(err)}`
+      );
+      return null;
+    });
+    return catalog && !catalog.error ? webChatModelRefusal(model, catalog.models) : null;
   }
 
   /** The rest of acceptTurn, run with the session claimed so nothing else starts a turn in it. */
@@ -3426,6 +4721,9 @@ export class ChatService {
     // Last before the prompt is stored, so the boundary lands above it and the summary covers
     // everything the prompt follows on from. Every refusal above has already had its say: a
     // turn that will not go out must not cost a summary.
+    // Ahead of the task update, the edit's truncation and the summary: a quit must not rewrite
+    // the thread for a turn it then refuses.
+    if (this.disposed) return { ok: false, error: DISPOSED_REFUSAL };
     let taskClosed = reconciled.workerTask?.state.status === 'canceled';
     if (reconciled.workerTask && !options.spawnSeed && !taskClosed) {
       const updated = await this.updateTask(sessionId, task =>
@@ -3444,17 +4742,20 @@ export class ChatService {
       taskClosed = updated.workerTask?.state.status === 'canceled';
       if (taskClosed && !userFollowUp) return { ok: false, error: CANCELED_TASK_REFUSAL };
       if (!taskClosed) {
-        this.deps.summaryChanged?.(updated);
+        this.emitSummary(updated);
         if (reconciled.origin) this.spawnWatch.set(sessionId, { parentSessionId: reconciled.origin.parentSessionId });
       }
     }
     if (taskClosed) notes = [...(notes ?? []), CLOSED_TASK_NOTE];
+    // The task update above awaits a store write; a quit during it must not reach the truncation.
+    if (this.disposed) return { ok: false, error: DISPOSED_REFUSAL };
     // An edit rewinds here: after every refusal (a refused edit leaves the thread as it was) and
     // before autoCompact, which must measure and summarise the thread the edited prompt follows.
     let compactable = reconciled;
     if (options.replaces) {
       const truncated = await this.deps.store.truncateFrom(sessionId, options.replaces, isTypedPrompt);
       if (!truncated) return { ok: false, error: 'That message is no longer in this conversation.' };
+      this.eventLog.rotate(sessionId);
       compactable = { ...reconciled, messages: truncated.messages };
     }
     await this.autoCompact(compactable);
@@ -3466,6 +4767,8 @@ export class ChatService {
     }
     if (options.loop && !(await options.loop.valid(reconciled)))
       return { ok: false, error: 'Loop context changed or stopped.' };
+    // Before the prompt is stored, so a send cut off by quitting leaves no prompt without a reply.
+    if (this.disposed) return { ok: false, error: DISPOSED_REFUSAL };
 
     // A relay carries `role: 'user'` because that is the only role out-of-band text can reach a
     // stateless completions endpoint under - the same compromise the spawned-session report
@@ -3508,6 +4811,8 @@ export class ChatService {
     if (!session) return { ok: false, error: 'That conversation no longer exists.' };
     if (options.loop && !(await options.loop.valid(session)))
       return { ok: false, error: 'Loop context changed or stopped.' };
+    // The last await before startReply. The prompt stays stored, as a reply cut off by a quit does.
+    if (this.disposed) return { ok: false, error: DISPOSED_REFUSAL };
     // A follow-up after a cancel (even one landing during the awaits above) reports nothing to
     // the parent and so never wakes it.
     const closedTask = session.workerTask?.state.status === 'canceled';
@@ -3526,6 +4831,8 @@ export class ChatService {
     if (released?.automatic?.kind === 'loop-runner') this.markLoopRun(sessionId, { runId: released.automatic.runId });
     if (released?.automatic?.kind === 'local-loop')
       this.markLoopRun(sessionId, { runId: released.automatic.runId, local: true });
+    if (released?.automatic?.kind === 'auto-review') this.autoReviewTurns.add(sessionId);
+    else this.autoReviewTurns.delete(sessionId);
     // A relay, an automatic turn and a spawn's seed prompt all start a turn nobody typed here.
     if (!released?.relay && !released?.automatic && !options.loop && seedHops === undefined) {
       this.attendedTurns.add(sessionId);
@@ -3533,8 +4840,10 @@ export class ChatService {
       // The user typing here lifts a hold their stop put on agent wakes, restarts the wake cap,
       // and answers any batch waiting: its reports are already in the transcript this turn reads.
       this.agentWakes.release(sessionId);
+      this.trackAttendedChildTurn(session, closedTask);
     } else {
       this.attendedTurns.delete(sessionId);
+      this.attendedChildTurns.delete(sessionId);
       const parentSessionId = session.origin?.parentSessionId;
       if (parentSessionId && isAgentSession(session) && !closedTask)
         this.spawnWatch.set(sessionId, { parentSessionId });
@@ -3582,8 +4891,22 @@ export class ChatService {
    */
   async continueReply(sessionId: string): Promise<SendMessageResult> {
     const historyScope = this.deps.history?.scopeKey() ?? null;
-    if (this.isBusy(sessionId)) return { ok: false, error: 'This conversation is still replying.' };
+    const refusal = this.rerunRefusal(sessionId);
+    if (refusal) return { ok: false, error: refusal, busy: true };
 
+    // Claimed before the first await, as regenerateReply does: Continue is offered on the
+    // conversation and in the Agent view, and a second click must find this one's claim.
+    this.accepting.add(sessionId);
+    try {
+      return await this.startContinue(sessionId, historyScope);
+    } finally {
+      this.accepting.delete(sessionId);
+      this.flushQueue(sessionId);
+      this.loops.idle(sessionId);
+    }
+  }
+
+  private async startContinue(sessionId: string, historyScope: string | null): Promise<SendMessageResult> {
     const api = this.deps.getApiClient();
     const session = await this.deps.store.get(sessionId);
     if (!session) return { ok: false, error: 'That conversation no longer exists.' };
@@ -3597,8 +4920,10 @@ export class ChatService {
 
     const unready = await this.resumeWorker(sessionId, session);
     if (unready) return { ok: false, error: unready };
+    if (this.disposed) return { ok: false, error: DISPOSED_REFUSAL };
     // Reached only from the Continue button, so whoever clicked it is there to answer a card.
     this.attendedTurns.add(sessionId);
+    this.trackAttendedChildTurn(session, session.workerTask?.state.status === 'canceled');
     // A reply stored before it was stamped still says what it started on in its context snapshot.
     const startedOn = last.model ?? last.contextSnapshot?.model;
     const earlierStats = readReplyStats(last.stats);
@@ -3625,6 +4950,19 @@ export class ChatService {
       ...(earlierStats ? { stats: earlierStats } : {}),
     });
     return { ok: true, messageId: replyId };
+  }
+
+  /**
+   * Why Continue or Retry may not start a turn now, or null. Neither is idempotent and both are
+   * offered from several surfaces (the conversation, the peek drawer, the Needs-you strip), so a
+   * turn already running, being accepted or waiting in the queue refuses the second click.
+   */
+  private rerunRefusal(sessionId: string): string | null {
+    if (this.hasTurnInFlight(sessionId) || this.abandoning.has(sessionId))
+      return 'This conversation is still replying.';
+    if ((this.deps.queue?.list(sessionId).length ?? 0) > 0)
+      return 'This conversation already has a turn waiting to run.';
+    return null;
   }
 
   /**
@@ -3692,14 +5030,15 @@ export class ChatService {
   /**
    * Run the last prompt again and replace the reply it got: the reply is dropped from the
    * stored thread and a new one starts with the conversation's current settings. As with an
-   * edit, what the dropped reply's tools did is not undone.
+   * edit, what the dropped reply's tools did is not undone. With `expectedReplyId`, refused
+   * unless that is still the reply being replaced, so a caller looking at an older thread
+   * cannot drop a reply it never saw.
    */
-  async regenerateReply(sessionId: string): Promise<SendMessageResult> {
+  async regenerateReply(sessionId: string, expectedReplyId?: string): Promise<SendMessageResult> {
     const historyScope = this.deps.history?.scopeKey() ?? null;
     if (!isValidSessionId(sessionId)) return { ok: false, error: 'That conversation no longer exists.' };
-    if (this.hasTurnInFlight(sessionId) || this.abandoning.has(sessionId)) {
-      return { ok: false, error: 'This conversation is still replying.' };
-    }
+    const refusal = this.rerunRefusal(sessionId);
+    if (refusal) return { ok: false, error: refusal, busy: true };
 
     // Claimed with no await since the check above, as acceptTurn does, so a send arriving
     // during the awaits below queues behind this turn instead of racing the truncation.
@@ -3707,14 +5046,22 @@ export class ChatService {
     try {
       const session = await this.deps.store.get(sessionId);
       if (!session) return { ok: false, error: 'That conversation no longer exists.' };
+      if (isLinkedWebSession(session)) {
+        return { ok: false, error: localCopyExplanation('regenerate'), localCopy: 'regenerate' };
+      }
       const api = this.deps.getApiClient();
       if (!api && !isLocalModel(session.model) && !this.deviceLocal()) {
         return { ok: false, error: 'Sign in to regenerate this reply.' };
       }
       const reply = regenerableReply(session.messages);
       if (!reply) return { ok: false, error: 'There is no reply to regenerate.' };
+      if (expectedReplyId !== undefined && reply.id !== expectedReplyId) {
+        return { ok: false, error: 'That reply is no longer the last one in this conversation.' };
+      }
       const unready = await this.resumeWorker(sessionId, session);
       if (unready) return { ok: false, error: unready };
+      // Before the truncation, so quitting never drops a reply it then does not regenerate.
+      if (this.disposed) return { ok: false, error: DISPOSED_REFUSAL };
 
       const truncated = await this.deps.store.truncateFrom(
         sessionId,
@@ -3722,6 +5069,7 @@ export class ChatService {
         (message, stored) => regenerableReply(stored.messages)?.id === message.id
       );
       if (!truncated) return { ok: false, error: 'There is no reply to regenerate.' };
+      this.eventLog.rotate(sessionId);
       void this.pruneAttachments(truncated);
       this.attendedTurns.add(sessionId);
       return { ok: true, messageId: this.startReply(truncated, api, historyScope) };
@@ -3744,6 +5092,7 @@ export class ChatService {
     if (!isValidSessionId(sessionId)) return { ok: false, error: 'That conversation no longer exists.' };
     const session = await this.deps.store.get(sessionId);
     if (!session) return { ok: false, error: 'That conversation no longer exists.' };
+    if (isLinkedWebSession(session)) return { ok: false, error: localCopyExplanation('context'), localCopy: 'context' };
     if (!hasClearableHistory(session.messages)) {
       return { ok: false, error: 'There is nothing in this conversation to clear yet.' };
     }
@@ -3773,6 +5122,9 @@ export class ChatService {
     try {
       const session = await this.deps.store.get(sessionId);
       if (!session) return { ok: false, error: 'That conversation no longer exists.' };
+      if (isLinkedWebSession(session)) {
+        return { ok: false, error: localCopyExplanation('context'), localCopy: 'context' };
+      }
       const result = await this.compact(session, focus, false);
       if (!result.ok) this.loops.pauseWaiting(sessionId);
       return result;
@@ -3835,6 +5187,11 @@ export class ChatService {
     } catch {
       return undefined;
     }
+  }
+
+  /** True while this session has a turn of its own in hand (running, starting or compacting). */
+  isReplying(sessionId: string): boolean {
+    return this.isBusy(sessionId);
   }
 
   private isBusy(sessionId: string, spawnSeed = false): boolean {
@@ -3979,6 +5336,8 @@ export class ChatService {
     const controller = new AbortController();
     this.active.set(sessionId, controller);
     this.deps.activity?.replyStarted(sessionId);
+    // runReply waits for this before the turn stores anything.
+    this.turnMarkers.start(sessionId, { replyId, startedAt: new Date().toISOString() });
     if (hops !== undefined) this.turnRelay.set(sessionId, { hops, sends: 0 });
 
     let finalReply = { content: '' } as { content: string; stopReason?: string };
@@ -4004,13 +5363,18 @@ export class ChatService {
         if (this.active.get(sessionId) !== controller) return;
         this.active.delete(sessionId);
         this.autoFixTurns.delete(sessionId);
+        this.autoReviewTurns.delete(sessionId);
         this.attendedTurns.delete(sessionId);
-        this.deps.activity?.replyEnded(sessionId, outcome === 'completed' && finalReply.content.trim().length > 0);
+        // Backstop for a turn that ended without a 'done'/'error' (its own bookkeeping threw).
+        if (this.livePlans.delete(sessionId)) void this.pushStoredSummary(sessionId);
+        // runReply has stored the turn's final state by now, so the sweep no longer needs to know.
+        this.turnMarkers.end(sessionId);
+        this.deps.activity?.replyEnded(sessionId, endsUnread(outcome, finalReply.content), outcome === 'failed');
         // All three need the session to be idle, and this is the moment it becomes so: a
         // spawned run gives its concurrency slot back and reports to its parent, and a parent
         // that was mid-turn takes delivery of anything that finished while it was busy.
         // Reporting to the PARENT writes a different session's file, so it needs no ordering here.
-        void this.settleSpawnedTurn(sessionId, isLocalModel(session.model));
+        void this.settleChildTurn(sessionId, isLocalModel(session.model));
         // Read now: the queue flush below can start the next turn and reset turnRelay.
         const endedHops = this.turnRelay.get(sessionId)?.hops ?? 0;
         void this.notifySenders(sessionId, outcome, endedHops).catch(error =>
@@ -4056,10 +5420,8 @@ export class ChatService {
     await this.deps.store.setModel(session.id, replacement);
     const name = available.find(model => model.id === replacement)?.name ?? replacement;
     this.deps.logger.warn(`CHAT: ${session.model} is not available here; using ${replacement}`);
-    return {
-      session: { ...session, model: replacement },
-      notice: `${session.model} is not available on this server. Switched this conversation to ${name}.`,
-    };
+    const notice = `${session.model} is not available on this server. Switched this conversation to ${name}.`;
+    return { session: { ...session, model: replacement }, notice };
   }
 
   /**
@@ -4109,7 +5471,7 @@ export class ChatService {
     if (!session) return null;
     const settled = await this.settleDeviceLocal(session, (await this.deps.models?.listLocal?.()) ?? []);
     if ('error' in settled || !settled.summary) return null;
-    return { session: settled.summary, ...(settled.notice ? { notice: settled.notice } : {}) };
+    return { session: this.withLivePlan(settled.summary), ...(settled.notice ? { notice: settled.notice } : {}) };
   }
 
   /**
@@ -4182,6 +5544,30 @@ export class ChatService {
     }
   }
 
+  /** Read per tool call, so turning the sandbox on or off applies to the next command. A failed read is off. */
+  private async shellSandboxOn(): Promise<boolean> {
+    const read = this.deps.shellSandbox;
+    if (!read) return false;
+    try {
+      return (await read()) === true;
+    } catch (error) {
+      this.deps.logger.warn(`CHAT: could not read the shell sandbox setting: ${String(error)}`);
+      return false;
+    }
+  }
+
+  /** Read at each budget stop, so a Settings change applies to a turn already running. */
+  private async turnExtensionCap(): Promise<number> {
+    const read = this.deps.turnExtensions;
+    if (!read) return 0;
+    try {
+      return parseTurnExtensions(await read());
+    } catch (error) {
+      this.deps.logger.warn(`CHAT: could not read the turn extension setting: ${String(error)}`);
+      return DEFAULT_TURN_EXTENSIONS;
+    }
+  }
+
   /** Only reached with `turnTiming` on; see createRoundProbe. */
   private logRoundPhases(sessionId: string, model: string, round: number, phases: RoundPhases): void {
     const line = `CHAT_TIMING ${JSON.stringify({ model, round, ...phases })}`;
@@ -4213,7 +5599,12 @@ export class ChatService {
     let replyId = firstReplyId;
     const limits = { ...TURN_LIMITS, ...this.deps.turnLimits };
     const turnStartedAt = Date.now();
-    const deadline = turnStartedAt + limits.wallClockMs;
+    // Waits on the user and on background processes stop this clock; see TurnClock.
+    const clock = new TurnClock();
+    // Both moved on by each automatic extension; see the budget check after the tools run.
+    let deadline = turnStartedAt + limits.wallClockMs;
+    let roundCeiling = limits.rounds;
+    let extensions = 0;
     // Where the interrupted run had got to, so a consumer can report the resumed run's totals as
     // only what they add; see ChatStreamEvent's `start`.
     this.emit({
@@ -4269,13 +5660,21 @@ export class ChatService {
     try {
       // Read before any await: a folder changed while the config loads must still reach the first refresh.
       let scopeVersion = this.scopeVersion(sessionId);
+      await this.turnMarkers.written(sessionId);
       const localTurn = isLocalModel(session.model);
       if (!api && !localTurn) throw new Error('Sign in to send a message.');
       // A local turn posts nowhere, so it needs no completions endpoint.
       const serverConfig = api && !localTurn ? await this.resolveServerConfig(api) : { endpoint: '' };
       // Once per turn: a worker's attempt cannot change mid-turn. Cleared when the server refuses it.
-      let run = api && !localTurn ? await this.runAttribution(session) : undefined;
+      const attribution = api && !localTurn ? await this.runAttribution(session) : undefined;
+      let run = attribution?.run;
+      // Fixed for the turn, even once `run` is dropped: the server bound the run to this payer.
+      const runPayer = attribution?.payer;
+      // Never resent unattributed, and the refused id is kept: minting a fresh one would restart
+      // the budget at zero. See withRunFallback.
+      const runBudgeted = attribution?.budgeted ?? false;
       const dropRun = async (): Promise<void> => {
+        if (runBudgeted) return;
         const refused = run?.runId;
         run = undefined;
         if (refused) await this.forgetServerRun(session, refused);
@@ -4288,7 +5687,14 @@ export class ChatService {
       // One reading for the tool list, the prompt and the host (buildHostContext), so none disagree.
       const orchestrating = orchestratesAgents(session);
       let { roots, listedRoots, workingDirectory } = await this.resolveToolScope(session);
-      const media = api ? this.buildMediaContext(api) : undefined;
+      // Paid tools draw on the same run as the turn's completions; see MediaApiClient.withRun.
+      const mediaRun: MediaRun | undefined = attribution
+        ? { current: () => run, budgeted: runBudgeted, onRejected: dropRun, payer: attribution.payer }
+        : undefined;
+      const media = api ? this.buildMediaContext(api, mediaRun) : undefined;
+      // Set by a paid tool the run's budget refused. The round still records every call's
+      // result, then the turn stops as a completion refusal would (pauseRunForBudget).
+      const budgetStop: { error?: RunBudgetExhaustedError } = {};
       // A wrapper over the client and nothing more: a turn that never searches makes no request.
       const web = api
         ? webContextFor(api, {
@@ -4366,7 +5772,10 @@ export class ChatService {
           }
         : undefined;
       // A wrapper only: nothing is listed or captured until the model calls the tool.
-      const screenCapturer = this.deps.screen;
+      const clientTools = this.deps.clientTools?.availability(this.deps.screen ? ['screenCapture'] : []);
+      this.noteClientTools(sessionId, clientTools?.notice ?? null);
+      const screenCapturer =
+        clientTools && !clientTools.offered.includes('screenCapture') ? undefined : this.deps.screen;
       const screen: ScreenContext | undefined = screenCapturer
         ? {
             capturer: screenCapturer,
@@ -4407,7 +5816,9 @@ export class ChatService {
               sessionModel: session.model,
               ...(loopRunId ? { loopRunId } : {}),
               run: () => (run ? { ...run, purpose: 'explore' } : undefined),
+              runBudgeted,
               onRunRejected: dropRun,
+              runPayer,
               onUsage: spent => {
                 usage = addUsage(usage, spent);
                 if (usage) this.emit({ type: 'usage', sessionId, messageId: replyId, usage });
@@ -4437,10 +5848,13 @@ export class ChatService {
       const videoModels = await videoModelsRead;
       // Cleared when the server-fixed context cannot hold Desktop's prompt with tools; see toolPromptOverflow.
       let roomForTools = true;
+      // The generation tools alone: toolsForRequest, the prompt below and the per-call check all follow this.
+      const studio = session.mode === 'studio';
       const offeredTools = (granted: readonly string[]) =>
         (localTurn && !modelOption) || !roomForTools
           ? []
           : toolsForRequest({
+              studio,
               modelId: session.model,
               roots: granted,
               media: !!media,
@@ -4470,9 +5884,11 @@ export class ChatService {
               localLoopTickets: !!loopRun?.local && !!this.deps.localLoopTickets,
             });
       const toolsFor = (granted: readonly string[]) =>
-        modelOption?.supportsTools === false ? [] : offeredTools(granted);
+        modelOption?.supportsTools === false ? [] : filterEvaluationTools(offeredTools(granted));
       let tools = toolsFor(roots);
       this.deps.approvals?.setParent(session.id, session.origin?.parentSessionId);
+      // Before any tool runs: a browser tool checks its standing consent without going through awaitApproval.
+      await this.deps.approvals?.ready(session.id);
       const directoryTurn: DirectoryTurn = {
         declined: [],
         granted: [],
@@ -4574,27 +5990,30 @@ export class ChatService {
         // Replayed images exist only on this turn's wire, so next turn the cached prefix changes at this user message and the rest is re-written to the cache once (accepted).
         prependToPrompt(wire, await this.previousReplyImages(session, images));
       }
+      // A Studio session is offered the generation tools alone (see toolsForRequest), so the prompt
+      // describes only those: naming a family it cannot call teaches the model to keep trying it.
+      const offersMore = toolsSupported && !studio;
       const systemMessage = () =>
         buildSystemMessage(
-          toolsSupported ? listedRoots : [],
+          offersMore ? listedRoots : [],
           toolsSupported && !!media,
-          toolsSupported && !!host,
-          toolsSupported && !!explore,
-          toolsSupported && this.deps.mcp ? mcpServers : null,
+          offersMore && !!host,
+          offersMore && !!explore,
+          offersMore && this.deps.mcp ? mcpServers : null,
           session.project,
           this.deps.dependencies?.promptLines(session.id, { spawned: !!session.origin }) ?? [],
           projectContext,
-          toolsSupported && !!browser,
+          offersMore && !!browser,
           patchEdits,
-          toolsSupported && !!memory,
-          toolsSupported ? skillsSection : '',
-          toolsSupported && ask,
+          offersMore && !!memory,
+          offersMore ? skillsSection : '',
+          offersMore && ask,
           session.model,
-          toolsSupported && !!web,
-          toolsSupported && !!screen,
-          toolsSupported && !!simulator,
+          offersMore && !!web,
+          offersMore && !!screen,
+          offersMore && !!simulator,
           orchestrating,
-          toolsSupported
+          offersMore
         );
       wire.unshift(
         deferred ? buildDeferredSystemMessage(session.project, projectContext, skillsSection) : systemMessage()
@@ -4699,7 +6118,7 @@ export class ChatService {
       // Wire positions of the screenshot messages this turn added, oldest first; see pruneScreenshots.
       const screenshotTurns: number[] = [];
 
-      for (let roundIndex = 0; roundIndex < limits.rounds; roundIndex++) {
+      for (let roundIndex = 0; roundIndex < roundCeiling; roundIndex++) {
         if (controller.signal.aborted) break;
         if (liveState && roundIndex > 0) {
           const next = toolState();
@@ -4834,7 +6253,7 @@ export class ChatService {
               onCompletionEvent,
               controller.signal,
               dropped => this.emit({ type: 'context-trimmed', sessionId, dropped }),
-              (message, kind) => this.emit({ type: 'context-notice', sessionId, message, ...(kind ? { kind } : {}) })
+              (message, kind) => this.contextNotices.show(sessionId, message, kind)
             )
           : await this.withPrefixWarm(
               warmsWithSiblings && roundIndex === 0 ? prefixKey(session.model, tools, wire[0]) : null,
@@ -4866,14 +6285,17 @@ export class ChatService {
                           ...(maxTokens ? { maxTokens } : {}),
                         },
                         onCompletionEvent,
-                        controller.signal
+                        controller.signal,
+                        payerOption(runPayer)
                       ),
-                    dropRun
+                    dropRun,
+                    { budgeted: runBudgeted }
                   )
                 )
             );
         append(splitThinking.flush());
         const timing = timer.end();
+        if (runBudgeted) void this.checkRunBudget(session);
         if (probe) this.logRoundPhases(sessionId, session.model, roundIndex, probe.end());
 
         // Recorded before the exits below, so the round that ENDS a turn - the one carrying the
@@ -4999,9 +6421,12 @@ export class ChatService {
                 ask,
                 attended,
                 isLoopTurn,
+                clock,
                 title: session.title,
                 directories: directoryTurn,
-                ...(deferred ? { offered: new Set(toolsFor(roots).map(tool => tool.toolSchema.name)) } : {}),
+                budgetStop,
+                // A Studio session checks too: a call to a tool it was never offered must not run.
+                ...(deferred || studio ? { offered: new Set(toolsFor(roots).map(tool => tool.toolSchema.name)) } : {}),
                 permissions: {
                   project: session.project?.directory ?? null,
                   workingDirectory: session.project ? (workingDirectory ?? session.project.workingDirectory) : null,
@@ -5056,6 +6481,8 @@ export class ChatService {
         roundsSincePlanUpdate = settled.some(call => call.name === TODO_TOOL_NAME && call.status === 'done')
           ? 0
           : roundsSincePlanUpdate + 1;
+        // The whole thread, as summarizeSession reads it, so live and stored agree after a boundary.
+        await this.publishLivePlan(sessionId, [...session.messages, replySoFar(toolCalls)]);
         // Appended HERE and nowhere else. toolResultContent is also what the two history
         // rebuilds send, so folding this into it would rewrite the text of already-sent
         // messages and break the prompt-cache prefix on every later turn (see contextPruning).
@@ -5105,15 +6532,29 @@ export class ChatService {
           pruneScreenshots(wire, screenshotTurns);
         }
 
+        if (budgetStop.error) throw budgetStop.error;
         // Checked after a round rather than before one, so a turn is never cut between asking
         // for a tool and reporting what it returned.
-        if (Date.now() >= deadline) {
-          stopReason = 'turn_time_limit';
-          break;
-        }
-        if (roundIndex === limits.rounds - 1) {
-          stopReason = 'tool_turn_limit';
-          break;
+        const outOfTime = Date.now() - clock.idleMs() >= deadline;
+        const outOfRounds = roundIndex === roundCeiling - 1;
+        if (outOfTime || outOfRounds) {
+          // A turn still making progress is carried on rather than handed back for a human to type
+          // "continue"; a stalled one is not (the stall check above already ended a looping one).
+          const allowed = controller.signal.aborted ? 0 : await this.turnExtensionCap();
+          if (!canExtendTurn({ extensions, allowed, stalled })) {
+            stopReason = outOfTime ? 'turn_time_limit' : 'tool_turn_limit';
+            break;
+          }
+          extensions += 1;
+          deadline = Date.now() - clock.idleMs() + limits.wallClockMs;
+          roundCeiling = roundIndex + 1 + limits.rounds;
+          this.deps.logger.debug(`CHAT: turn budget extended automatically (${extensions} of ${allowed})`);
+          // Carried the same way as the plan nudge, so later turns replay it where this one sent it.
+          const extendNote = `[The turn budget was extended automatically (${extensions} of ${allowed}) because you are making progress. Carry on; finish the task or say where you got to.]`;
+          if (lastResult && typeof resultBase === 'string' && typeof lastResult.content === 'string') {
+            lastResult.content = `${lastResult.content}\n\n${extendNote}`;
+            round.sent.resultNote = lastResult.content.slice(resultBase.length);
+          }
         }
 
         // Only where another request is certain to follow, so nothing taken here waits on a turn
@@ -5121,6 +6562,10 @@ export class ChatService {
         const arrivals = controller.signal.aborted ? [] : await this.takeArrivals(sessionId, session.model);
         if (arrivals.length > 0) {
           const unaccepted = [...arrivals];
+          // Moved first, so a stop anywhere below leaves a marker naming a reply that is not stored.
+          const nextReplyId = randomUUID();
+          this.turnMarkers.start(sessionId, { replyId: nextReplyId, startedAt: new Date().toISOString() });
+          await this.turnMarkers.written(sessionId);
           try {
             await settleSegment();
             segmentSettled = true;
@@ -5141,7 +6586,7 @@ export class ChatService {
           // The rest of the turn is a new reply under the new messages. The resumed message, if
           // any, was just written back whole, so nothing more carries over from it.
           resume = undefined;
-          replyId = randomUUID();
+          replyId = nextReplyId;
           segmentSettled = false;
           content = '';
           toolCalls = [];
@@ -5195,15 +6640,34 @@ export class ChatService {
       // The client already refreshed and retried; what is left is a session only signing in
       // again can fix, and AuthService is showing the one notice that says so.
       const expired = err instanceof SessionRevokedError || err instanceof NotAuthenticatedError;
-      const message = expired ? SESSION_PAUSED_MESSAGE : err instanceof Error ? err.message : String(err);
-      this.deps.logger.warn(expired ? 'CHAT: reply paused: the session expired' : `CHAT: reply failed: ${message}`);
+      const budgetStopped = err instanceof RunBudgetExhaustedError;
+      if (budgetStopped) this.budgetStoppedTurns.add(sessionId);
+      // Written here, never by the model: the run has no budget left to explain itself with.
+      const message = expired
+        ? SESSION_PAUSED_MESSAGE
+        : budgetStopped
+          ? await this.pauseRunForBudget(session)
+          : err instanceof RunNotFoundError && session.orchestrationPolicy
+            ? RUN_LOST_MESSAGE
+            : err instanceof Error
+              ? err.message
+              : String(err);
+      this.deps.logger.warn(
+        expired
+          ? 'CHAT: reply paused: the session expired'
+          : budgetStopped
+            ? 'CHAT: reply paused: the run budget is used up'
+            : `CHAT: reply failed: ${message}`
+      );
       const stop = expired
         ? { stopReason: SESSION_EXPIRED_STOP }
-        : err instanceof ServerCredentialsError
-          ? { stopReason: SERVER_CREDENTIALS_STOP }
-          : err instanceof Bike4MindUnreachableError
-            ? { stopReason: SERVER_UNREACHABLE_STOP }
-            : {};
+        : budgetStopped
+          ? { stopReason: RUN_BUDGET_STOP }
+          : err instanceof ServerCredentialsError
+            ? { stopReason: SERVER_CREDENTIALS_STOP }
+            : err instanceof Bike4MindUnreachableError
+              ? { stopReason: SERVER_UNREACHABLE_STOP }
+              : {};
 
       if (segmentSettled) {
         // settleSegment already stored this reply whole, rounds and artifacts included; a
@@ -5372,6 +6836,7 @@ export class ChatService {
    * to the composer, where the user decides whether it still says what they meant.
    */
   private settleQueue(sessionId: string, outcome: TurnOutcome): void {
+    const budgetStopped = this.budgetStoppedTurns.delete(sessionId);
     if (outcome !== 'completed') this.loops.pauseWaiting(sessionId);
     // A promotion outranks the outcome, and is checked before it rather than under 'aborted',
     // because the turn may equally have finished by itself in the moment between the click and
@@ -5393,7 +6858,9 @@ export class ChatService {
     }
     // A stopped or failed turn is not followed by an automatic one. Exits after this still wake.
     this.wake?.discard(sessionId);
-    this.agentWakes.hold(sessionId);
+    // A budget pause is not the user saying "not now": the agents' news waits for the raise,
+    // which wakes the parent with it (raiseRunBudget). wakeParentForAgents skips a paused run.
+    if (!budgetStopped) this.agentWakes.hold(sessionId);
     const reason = outcome === 'aborted' ? 'stopped' : outcome === 'expired' ? 'session-expired' : 'failed';
     const stranded = this.deps.queue?.releaseAll(sessionId, reason) ?? [];
     void this.strandRelay(sessionId, stranded).catch(() => undefined);
@@ -5544,7 +7011,8 @@ export class ChatService {
     // A newer turn is already running or being accepted (the user sent one by hand in the gap):
     // its own ending, or its send settling, flushes this, so taking a message out now would only
     // put it behind that turn again.
-    if (!queue || this.hasTurnInFlight(sessionId)) return;
+    // Disposed, the message stays queued rather than being taken out for a send that is refused.
+    if (!queue || this.disposed || this.hasTurnInFlight(sessionId)) return;
 
     const next = queue.takeNext(sessionId);
     if (!next) return;
@@ -5571,7 +7039,9 @@ export class ChatService {
     const queue = this.deps.queue;
     if (!queue) return;
     void this.send(sessionId, next.text, next.attachments ?? [], { released: next }).then(result => {
-      if (result.ok) return;
+      // Refused by the quit: nothing is left to hand it back to, and stranding a relay would write
+      // a thread after dispose.
+      if (result.ok || this.disposed) return;
       // Its turn came and main refused it - signed out since, or a model reconciled to one that
       // cannot read the image it carries. It is out of the queue by now, so it is handed back
       // explicitly, ahead of anything still waiting behind it.
@@ -5698,10 +7168,14 @@ export class ChatService {
       attended: boolean;
       /** Captured when the reply starts; stopping its schedule does not change its origin. */
       isLoopTurn: boolean;
+      /** The turn's budget clock, stopped while a call waits on the user or a background process. */
+      clock?: TurnClock;
       /** The conversation's title, so a cross-session approval names it rather than its id. */
       title: string;
       /** Absent outside a reply's own loop, where request_directory then has no turn to track. */
       directories?: DirectoryTurn;
+      /** Receives a paid tool's run-budget refusal; absent outside a reply's own loop. */
+      budgetStop?: { error?: RunBudgetExhaustedError };
       /**
        * The tool names this round offers, on a deferred-tools turn. The request also declares tools
        * it no longer offers (see declareDeferredTools), and those must not run.
@@ -5746,7 +7220,9 @@ export class ChatService {
         };
         // A question changes nothing, so asking it again is not a risky repeat.
         const interactive = findTool(request.name)?.interactive === true;
-        const looping = interactive ? false : this.doomLoop.record(sessionId, call.name, call.input);
+        // Kept as recorded: the approval may change `call.input` before the call runs.
+        const recordedInput = call.input;
+        const looping = interactive ? false : this.doomLoop.record(sessionId, call.name, recordedInput);
 
         // Built-ins are resolved FIRST and MCP tools only after, so no server can shadow one
         // even if the `mcp__` namespacing in mcp/names.ts were ever to let a name through.
@@ -5791,7 +7267,9 @@ export class ChatService {
           ? autoFixToolRefusal(request.name, call.input)
           : this.loopRuns.has(sessionId)
             ? loopRunnerToolRefusal(request.name, call.input)
-            : null;
+            : this.autoReviewTurns.has(sessionId)
+              ? autoReviewToolRefusal(request.name, call.input)
+              : null;
         if (refusal) {
           const refused: ChatToolCall = { ...call, status: 'denied', error: refusal };
           this.emit({ type: 'tool-start', sessionId, messageId, call });
@@ -5875,10 +7353,12 @@ export class ChatService {
           shareableUnderProtected: this.deps.shareableUnderProtected,
           protectedPaths: this.deps.protectedPaths,
           uncoverablePaths: this.deps.uncoverablePaths,
+          shellSandbox: await this.shellSandboxOn(),
           sessionId,
           callId: call.id,
           background: this.deps.background,
           foreground: this.deps.foreground,
+          ...(scope.clock ? { pauseTurnClock: scope.clock.pause } : {}),
           ...(media ? { media } : {}),
           ...(host ? { host } : {}),
           ...(explore ? { explore } : {}),
@@ -5905,8 +7385,16 @@ export class ChatService {
           ...(pullRequests && attended
             ? {
                 pullRequests: {
-                  bind: (target: string) => pullRequests.bindForAgent(sessionId, target),
+                  bind: (target, role) => pullRequests.bindForAgent(sessionId, target, role),
                   clear: () => pullRequests.dismiss(sessionId),
+                },
+              }
+            : {}),
+          // Attended only, like pullRequests: 'off' hides the Agents button even while agents run.
+          ...(attended
+            ? {
+                orchestratorLabel: {
+                  set: (label: OrchestratorLabel) => this.setOrchestratorLabelForAgent(sessionId, label),
                 },
               }
             : {}),
@@ -5927,6 +7415,8 @@ export class ChatService {
 
         // Asked BEFORE 'running' is announced, so the UI never shows a command as under way
         // while it is still waiting on the user, and nothing has run if they say no.
+        // A card waits on the user, which is not the agent working; see TurnClock.
+        const resumeClock = scope.clock?.pause();
         const gated = await this.awaitApproval(
           tool,
           call,
@@ -5937,19 +7427,21 @@ export class ChatService {
           looping,
           scope.directories,
           scope.permissions
-        );
+        ).finally(() => resumeClock?.());
         // Logged from the input the call settled with: an MCP config call's is masked by then.
         if (gated.approval) {
           // The mode the gate decided under, or - on a path no mode can answer - the one in force now.
           const mode = gated.mode ?? (await this.currentApprovalMode(sessionId));
-          this.logApproval(
-            sessionId,
-            call.name,
-            gated.settled?.input ?? gated.input,
-            gated.approval,
+          this.logApproval(sessionId, call.name, gated.settled?.input ?? gated.input, gated.approval, {
             mode,
-            gated.patterns
-          );
+            patterns: gated.patterns,
+            askedFor: gated.askedFor ?? (tool.interactive ? ['interactive'] : undefined),
+            reasonCodes: gated.reasonCodes,
+            mcpHints: tool.mcpHints,
+            judgeShadow: gated.judgeShadow,
+            sandboxed: gated.sandboxed,
+            judge: gated.judge,
+          });
         }
         if (gated.settled) return gated.settled;
         // The user's choice becomes part of the call, so every later reader of this row - the
@@ -5963,13 +7455,23 @@ export class ChatService {
 
         // Raced against the stop rather than awaited outright: a tool that ignores the signal would
         // otherwise hold Stop and "send now" until it finished. See untilStopped.
-        const outcome = await untilStopped((async () => tool.run(call.input, context))(), signal, () => writing);
+        const outcome = await untilStopped(
+          (async () => {
+            assertEvaluationTool(request.name);
+            return tool.run(call.input, context);
+          })(),
+          signal,
+          () => writing
+        );
         let settled: ChatToolCall;
         if (outcome.kind === 'abandoned') {
           abandoned = true;
           this.deps.logger.debug(`CHAT: stopped waiting on ${request.name}; anything it returns now is dropped`);
           settled = decorate({ ...call, status: 'error', error: INTERRUPTED_MESSAGE });
         } else if (outcome.kind === 'returned') {
+          if (!interactive && ranCleanly(request.name, outcome.value)) {
+            this.doomLoop.settle(sessionId, call.name, recordedInput, true);
+          }
           settled = decorate({
             ...call,
             // 'moved' is not a quieter 'done': the command is still running in the task panel,
@@ -5981,11 +7483,14 @@ export class ChatService {
           const err = outcome.error;
           const message = err instanceof Error ? err.message : String(err);
           this.deps.logger.debug(`CHAT: tool ${request.name} failed: ${message}`);
+          if (err instanceof RunBudgetExhaustedError && scope.budgetStop) scope.budgetStop.error ??= err;
+          // The model reads this after a raise resumes the turn; without it, it takes the refusal as final.
+          const stored = err instanceof RunBudgetExhaustedError ? `${message} ${RUN_BUDGET_REFUSAL_NOTE}` : message;
           settled = decorate({
             ...call,
             // A refusal is its own state: the UI says "denied", not "something broke".
             status: err instanceof Error && err.name === 'PathAccessDenied' ? 'denied' : 'error',
-            error: message,
+            error: stored,
           });
         }
 
@@ -6027,7 +7532,21 @@ export class ChatService {
     // A ref is matched against the caller's own project first, so a title another project happens
     // to share cannot make it ambiguous; only a miss widens to every project.
     const resolveAnywhere = async (ref: string) => {
-      const all = (await this.deps.store.list()).map(entry => ({ ...entry, title: visibleTitle(entry) }));
+      const stored = await this.deps.store.list();
+      const all = stored
+        .filter(entry => entry.mode !== 'studio')
+        .map(entry => ({ ...entry, title: visibleTitle(entry) }));
+      // Names come from the stored titles, as the stage computes them; only the caller's own agents count.
+      const names = sceneNamesOf(stored, session.id);
+      const named =
+        names.size > 0
+          ? resolveAgentName(
+              ref,
+              all.filter(entry => names.has(entry.id)),
+              names
+            )
+          : null;
+      if (named) return named;
       const inProject = resolveSessionRef(
         ref,
         all.filter(entry => entry.project?.directory === project.directory)
@@ -6060,12 +7579,34 @@ export class ChatService {
         return base;
       },
 
-      listSessions: async ({ includeArchived, scope }) => {
+      sceneName: async sessionId => sceneNamesOf(await this.deps.store.list(), session.id).get(sessionId),
+
+      listSessions: async ({ includeArchived, scope, childrenOnly }) => {
         const all = await this.deps.store.list();
-        return all
-          .filter(entry => scope === 'all' || entry.project?.directory === project.directory)
-          .filter(entry => includeArchived || !entry.archived)
-          .map(entry => ({ ...this.toHostView(entry), title: visibleTitle(entry) }));
+        const rows = all
+          .filter(entry => entry.mode !== 'studio')
+          .filter(entry =>
+            childrenOnly
+              ? entry.origin?.parentSessionId === session.id
+              : scope === 'all' || entry.project?.directory === project.directory
+          )
+          .filter(entry => includeArchived || !entry.archived);
+        // A reply excerpt is transcript content, so it follows readSession's rule for other projects.
+        const known = rows.some(entry => entry.project?.directory !== project.directory)
+          ? await this.knownSessionIds(session.id)
+          : new Set<string>();
+        const names = sceneNamesOf(all, session.id);
+        return rows.map(entry => {
+          const { lastSnippet, ...view } = this.toHostView(entry);
+          const readable = entry.project?.directory === project.directory || known.has(entry.id);
+          const sceneName = names.get(entry.id);
+          return {
+            ...view,
+            ...(sceneName ? { sceneName } : {}),
+            ...(readable && lastSnippet ? { lastSnippet } : {}),
+            title: visibleTitle(entry),
+          };
+        });
       },
 
       readSession: async ref => {
@@ -6093,6 +7634,18 @@ export class ChatService {
         if (!(await addressable(sessionId))) return null;
         const updated = await this.setSessionArchived(sessionId, archived);
         return updated ? { ...this.toHostView(updated), title: visibleTitle(updated) } : null;
+      },
+
+      // Narrower than archive: only the caller itself and the sessions it started.
+      renameSession: async (sessionId, title) => {
+        const target = await addressable(sessionId);
+        if (!target || (target.id !== session.id && target.origin?.parentSessionId !== session.id)) {
+          return { ok: false, reason: 'out-of-scope' };
+        }
+        const outcome = await this.deps.store.renameByAgent(sessionId, title);
+        if (!outcome.ok) return { ok: false, reason: outcome.reason === 'missing' ? 'out-of-scope' : outcome.reason };
+        this.deps.summaryChanged?.(outcome.summary);
+        return { ok: true, session: { ...this.toHostView(outcome.summary), title: visibleTitle(outcome.summary) } };
       },
 
       deleteSession: async sessionId => {
@@ -6192,7 +7745,7 @@ export class ChatService {
         const stored = await this.deps.store.changeSpawnSuggestions(sessionId, current => [...current, suggestion]);
         if (!stored) throw new Error('This conversation no longer exists.');
         this.emitSuggestions(sessionId, stored);
-        return suggestion;
+        return (await this.autoStartSuggestion(sessionId, project, suggestion)) ?? suggestion;
       },
 
       update: (id, changes) =>
@@ -6225,6 +7778,59 @@ export class ChatService {
    * queues behind a live reply exactly as typing it would. See runSuggestionHere.
    */
   async startSpawnSuggestion(request: StartSpawnSuggestionRequest): Promise<SpawnSuggestionResult> {
+    return this.startSuggestion(request, null, false);
+  }
+
+  /**
+   * Start a fresh suggestion without its card, where Settings names a location and the session's
+   * approval mode already lets tools act without asking. Null leaves the card to the user: in Ask
+   * mode, for 'ask', for a worktree outside a git repository, and after a failed start, whose
+   * reason goes on the card. It never falls back to this working directory.
+   */
+  private async autoStartSuggestion(
+    sessionId: string,
+    project: ChatProject,
+    suggestion: ChatSpawnSuggestion
+  ): Promise<ChatSpawnSuggestion | null> {
+    const location = await this.deps.spawnLocation?.read();
+    if (!location || location === 'ask') return null;
+    if (location === 'worktree' && suggestion.repository === false) return null;
+    if ((await this.deps.store.approvalMode(sessionId)) === 'ask') return null;
+    // App-picked, so a leftover branch from an earlier attempt gets -2 rather than a refusal.
+    const picked = location === 'worktree' ? await unusedBranchName(project.directory, suggestion.branch) : null;
+    const result = await this.startSuggestion(
+      {
+        sessionId,
+        suggestionId: suggestion.id,
+        placement: location,
+        prompt: suggestion.prompt,
+        title: suggestion.title,
+        ...(picked ? { branch: picked.branch } : {}),
+      },
+      picked?.reservation ?? null,
+      true
+    );
+    if (result.ok) return result.suggestion;
+    // Released only on failure: a launched spawn owns the reservation. A no-op once released.
+    if (picked?.reservation) releaseBranchName(picked.reservation);
+    const stored = await this.deps.store.changeSpawnSuggestions(sessionId, current =>
+      current.map(entry =>
+        entry.id === suggestion.id && entry.status === 'pending' ? { ...entry, autoStartError: result.error } : entry
+      )
+    );
+    if (stored) this.emitSuggestions(sessionId, stored);
+    return null;
+  }
+
+  /**
+   * `reservation` is the branch an automatic start already holds; `auto` marks a start the model
+   * is told about in its own tool result, so no later turn reports it again.
+   */
+  private async startSuggestion(
+    request: StartSpawnSuggestionRequest,
+    reservation: BranchReservation | null,
+    auto: boolean
+  ): Promise<SpawnSuggestionResult> {
     const { sessionId, suggestionId } = request;
     if (!isValidSessionId(sessionId)) return { ok: false, error: 'That conversation no longer exists.' };
     const key = `${sessionId}:${suggestionId}`;
@@ -6248,12 +7854,15 @@ export class ChatService {
       const branch = typeof request.branch === 'string' ? request.branch.trim() : '';
       if (request.placement === 'worktree' && !branch) return { ok: false, error: 'Name a branch for the worktree.' };
       const placement: SpawnPlacement =
-        request.placement === 'worktree' ? { kind: 'worktree', branch, base: suggestion.base } : { kind: 'local' };
+        request.placement === 'worktree'
+          ? { kind: 'worktree', branch, base: suggestion.base, ...(reservation ? { reservation } : {}) }
+          : { kind: 'local' };
 
       const named = suggestion.derivedTitle && title === suggestion.title ? undefined : title;
-      const outcome = await this.spawnSession(parent, prompt, named, placement, async () => {
+      const outcome = await this.spawnSession(parent, prompt, named, placement, async message => {
         await markedStarted;
-        await this.reopenSuggestion(sessionId, suggestionId);
+        // An automatic start already told the model it started, so the failure has to reach it too.
+        await this.reopenSuggestion(sessionId, suggestionId, auto ? message : undefined);
       });
       if (!outcome.ok) return { ok: false, error: outcome.message };
 
@@ -6261,13 +7870,15 @@ export class ChatService {
       const stored = await this.deps.store.changeSpawnSuggestions(sessionId, current =>
         current.map(entry => {
           if (entry.id !== suggestionId) return entry;
+          const { autoStartError: _error, ...rest } = entry;
           started = {
-            ...entry,
+            ...rest,
             title,
             prompt,
             status: 'started',
-            unreported: true,
+            ...(auto ? {} : { unreported: true }),
             started: {
+              ...(auto ? { auto: true } : {}),
               sessionId: outcome.session.id,
               title: outcome.session.title,
               placement: placement.kind,
@@ -6327,8 +7938,8 @@ export class ChatService {
         ...(project ? { project: childProject(project, null) } : {}),
         ...(parent.grantedDirectories?.length ? { grantedDirectories: [...parent.grantedDirectories] } : {}),
         origin: { parentSessionId: parent.id, depth, seedPrompt: opening.selection, kind: 'side-chat' },
-        // The same ceiling a spawn gets; see spawnSessionWithWorkspaceLease.
-        approvalMode: parent.approvalMode === 'full' ? 'auto' : parent.approvalMode,
+        // Inherited as a spawn inherits it; see spawnSessionWithWorkspaceLease.
+        approvalMode: parent.approvalMode,
       });
       const stored = await this.deps.store.appendMessage(child.id, {
         id: randomUUID(),
@@ -6344,12 +7955,14 @@ export class ChatService {
   }
 
   /** Put a card whose session could not start back as it was, as the user edited it, to try again. */
-  private async reopenSuggestion(sessionId: string, suggestionId: string): Promise<void> {
+  private async reopenSuggestion(sessionId: string, suggestionId: string, autoStartError?: string): Promise<void> {
     const stored = await this.deps.store.changeSpawnSuggestions(sessionId, current =>
       current.map(entry => {
         if (entry.id !== suggestionId || entry.status !== 'started') return entry;
         const { started: _started, unreported: _unreported, ...rest } = entry;
-        return { ...rest, status: 'pending' };
+        return autoStartError
+          ? { ...rest, status: 'pending', autoStartError, unreported: true }
+          : { ...rest, status: 'pending' };
       })
     );
     if (stored) this.emitSuggestions(sessionId, stored);
@@ -6526,6 +8139,13 @@ export class ChatService {
       };
     }
     const title = !isLocalModel(from.model) && isLocalModel(target.model) ? 'Local conversation' : target.title;
+    if (isLinkedWebSession(target)) {
+      return {
+        ok: false,
+        reason: 'unavailable',
+        message: `"${title}" is synced with a web chat and only takes messages its user types. Choose a local conversation instead.`,
+      };
+    }
     if (target.archived === true) {
       return {
         ok: false,
@@ -6659,13 +8279,16 @@ export class ChatService {
 
     const target = await this.deps.store.get(sessionId);
     const title = mentionTitle(target?.title ?? 'That conversation');
-    if (deliver && target && !target.archived && !this.abandoning.has(sessionId) && this.deps.queue) {
+    const linked = !!target && isLinkedWebSession(target);
+    if (deliver && target && !linked && !target.archived && !this.abandoning.has(sessionId) && this.deps.queue) {
       this.deps.queue.enqueueRelay(sessionId, entry.text, entry.relay);
       this.flushQueue(sessionId);
       return;
     }
     const notice = deliver
-      ? `[Your message to "${title}" (${sessionId}) could not be delivered: that conversation is gone or archived.]`
+      ? linked
+        ? `[Your message to "${title}" (${sessionId}) could not be delivered: that conversation is synced with a web chat and only takes messages its user types.]`
+        : `[Your message to "${title}" (${sessionId}) could not be delivered: that conversation is gone or archived.]`
       : `[The user of "${title}" (${sessionId}) declined your message. It was not delivered and nothing ran there.]`;
     await this.deliverChildReport(entry.relay.fromSessionId, {
       localOnly: false,
@@ -6714,6 +8337,7 @@ export class ChatService {
     const hops = endedHops + 1;
     const ended = outcome === 'completed' ? 'finished' : outcome === 'aborted' ? 'was stopped' : 'failed';
     const title = mentionTitle(target.title);
+    const replyBlock = childReplyBlock(target, {});
 
     for (const relay of pending) {
       await this.notifySender(
@@ -6723,7 +8347,8 @@ export class ChatService {
         hops,
         `[App notice: ${JSON.stringify(title)} (${sessionId}) ${ended} the turn your message started. ` +
           'Use session_read on that id to see what it said.]',
-        `${title} ${ended} the turn your message started`
+        `${title} ${ended} the turn your message started`,
+        { replyBlock, targetLocal: isLocalModel(target.model) }
       );
     }
   }
@@ -6735,17 +8360,28 @@ export class ChatService {
     targetTitle: string,
     hops: number,
     content: string,
-    display: string
+    display: string,
+    reply: { replyBlock: string; targetLocal: boolean } = { replyBlock: '', targetLocal: false }
   ): Promise<void> {
     const sender = await this.deps.store.get(relay.fromSessionId);
     if (!sender || sender.archived) return;
+    // A device-local conversation's words never reach a hosted one; see flushChildReports.
+    const replyBlock = reply.targetLocal && !isLocalModel(sender.model) ? '' : reply.replyBlock;
+    const withReply = (notice: string) =>
+      replyBlock
+        ? `${notice.replace(/Use session_read on that id[^\]]*\]$/, 'Its last reply is quoted below; use session_read on that id only if you need more.]')}\n${replyBlock}`
+        : notice;
     if (hops >= MAX_MESSAGE_HOPS || !this.deps.queue || this.abandoning.has(sender.id)) {
       // No relay origin lands with this notice, so the sender cannot read the conversation back.
       const unreadable = content.replace(/Use session_read on that id[^\]]*\]$/, 'Open that conversation to see it.]');
-      await this.deliverChildReport(sender.id, { localOnly: false, content: unreadable, display });
+      await this.deliverChildReport(sender.id, {
+        localOnly: false,
+        content: replyBlock ? `${unreadable}\n${replyBlock}` : unreadable,
+        display,
+      });
       return;
     }
-    this.deps.queue.enqueueRelay(sender.id, content, {
+    this.deps.queue.enqueueRelay(sender.id, withReply(content), {
       fromSessionId: targetId,
       fromTitle: targetTitle,
       hops,
@@ -6764,8 +8400,16 @@ export class ChatService {
    * finished spawned session's report already does.
    */
   private async strandRelay(sessionId: string, messages: readonly ChatQueuedMessage[]): Promise<void> {
+    // A synced web chat's thread mirrors its notebook, so a refused relay waits only in the
+    // handed-back row above the composer; writing it in would stop the chat syncing.
+    const target = await this.deps.store.get(sessionId);
+    const linked = !!target && isLinkedWebSession(target);
     for (const queued of messages) {
       if (!queued.relay) continue;
+      if (linked) {
+        await this.notifyStranded(queued.relay, sessionId, target.title);
+        continue;
+      }
       const message: ChatMessage = {
         id: randomUUID(),
         role: 'user',
@@ -6780,19 +8424,22 @@ export class ChatService {
         return;
       }
       this.emit({ type: 'message', sessionId, message });
-      if (queued.relay.notify && queued.relay.kind !== 'done') {
-        const title = mentionTitle(updated.title);
-        await this.notifySender(
-          queued.relay,
-          sessionId,
-          title,
-          queued.relay.hops + 1,
-          `[App notice: ${JSON.stringify(title)} (${sessionId}) did not run your message; it was not started as a turn there. ` +
-            'Use session_read on that id to see where it landed.]',
-          `${title} did not run your message`
-        );
-      }
+      await this.notifyStranded(queued.relay, sessionId, updated.title);
     }
+  }
+
+  private async notifyStranded(relay: ChatRelayOrigin, sessionId: string, targetTitle: string): Promise<void> {
+    if (!relay.notify || relay.kind === 'done') return;
+    const title = mentionTitle(targetTitle);
+    await this.notifySender(
+      relay,
+      sessionId,
+      title,
+      relay.hops + 1,
+      `[App notice: ${JSON.stringify(title)} (${sessionId}) did not run your message; it was not started as a turn there. ` +
+        'Use session_read on that id to see where it landed.]',
+      `${title} did not run your message`
+    );
   }
 
   /** Whether an orchestrating parent's job can be declared complete; see quest_complete. */
@@ -6857,6 +8504,9 @@ export class ChatService {
   }
 
   private toHostView(entry: ChatSessionSummary): HostSessionView {
+    const status = this.deps.activity?.runtimeStatusOf(entry.id) ?? 'done';
+    const waitingOn = status === 'needs-action' ? this.deps.activity?.waitingReason(entry.id) : undefined;
+    const branch = entry.project?.workspace ? entry.project.workspaceBranch : undefined;
     return {
       id: entry.id,
       title: entry.title,
@@ -6864,8 +8514,13 @@ export class ChatService {
       updatedAt: entry.updatedAt,
       archived: entry.archived === true,
       ...(entry.origin ? { spawnedBy: entry.origin.parentSessionId } : {}),
-      status: this.deps.activity?.runtimeStatusOf(entry.id) ?? 'done',
+      status,
+      ...(waitingOn ? { waitingOn } : {}),
       ...(entry.project ? { project: projectName(entry) } : {}),
+      ...(branch ? { branch } : {}),
+      ...(entry.lastOutcome ? { lastOutcome: entry.lastOutcome } : {}),
+      // A device-local session's words stay out of a listing a hosted model reads.
+      ...(entry.lastSnippet && !isLocalModel(entry.model) ? { lastSnippet: entry.lastSnippet } : {}),
     };
   }
 
@@ -6877,18 +8532,27 @@ export class ChatService {
    * turn asking about it.
    */
   private async knownTo(callerId: string, targetId: string): Promise<boolean> {
+    return (await this.knownSessionIds(callerId)).has(targetId);
+  }
+
+  /** Every session knownTo would admit for `callerId`, read from one load of its transcript. */
+  private async knownSessionIds(callerId: string): Promise<Set<string>> {
     const caller = await this.deps.store.get(callerId);
-    return (caller?.messages ?? []).some(
-      message =>
-        message.relay?.fromSessionId === targetId ||
-        (message.role === 'user' &&
-          !message.system &&
-          !message.seed &&
-          !message.skill &&
-          // Content, not a flag: a run-here task can merge into a queued typed message on its way in.
-          !message.content.includes(RUN_HERE_PREAMBLE) &&
-          findSessionMentions(message.content).some(mention => mention.sessionId === targetId))
-    );
+    const known = new Set<string>();
+    for (const message of caller?.messages ?? []) {
+      if (message.relay?.fromSessionId) known.add(message.relay.fromSessionId);
+      if (
+        message.role === 'user' &&
+        !message.system &&
+        !message.seed &&
+        !message.skill &&
+        // Content, not a flag: a run-here task can merge into a queued typed message on its way in.
+        !message.content.includes(RUN_HERE_PREAMBLE)
+      ) {
+        for (const mention of findSessionMentions(message.content)) known.add(mention.sessionId);
+      }
+    }
+    return known;
   }
 
   /**
@@ -6908,6 +8572,16 @@ export class ChatService {
    * instead keeps its session for retry. The slot passes to `spawnWatch` before this returns,
    * which releases it when the seeded run ends.
    */
+  async startEvaluationWorker(parentId: string, prompt: string): Promise<string> {
+    if (!evaluationContext.getStore()) throw new Error('Evaluation context is required.');
+    assertEvaluationTool('session_spawn');
+    const parent = await this.deps.store.get(parentId);
+    if (!parent) throw new Error('Evaluation parent is unavailable.');
+    const result = await this.spawnSession(parent, prompt, 'Evaluation worker', { kind: 'local' });
+    if (!result.ok) throw new Error('Evaluation worker could not start.');
+    return result.session.id;
+  }
+
   private async spawnSession(
     parent: ChatSession,
     prompt: string,
@@ -7071,13 +8745,13 @@ export class ChatService {
         // continued, and never holds a folder the parent did not.
         ...(parent.grantedDirectories?.length ? { grantedDirectories: [...parent.grantedDirectories] } : {}),
         origin: { parentSessionId: parent.id, depth, seedPrompt: brief },
-        // Inherit, never widen - the rule the folder grants above already follow - with one
-        // ceiling on top of it: 'full' does not cross into a session nobody is watching. It
-        // is the mode where a command may read any file on the machine, and it is already
-        // scoped to the run of the app the user chose it in; handing it to an autonomous
-        // child would make it outlive both the choice and the person who made it. There is
-        // deliberately no argument on session_spawn through which a mode could be named.
-        approvalMode: parent.approvalMode === 'full' ? 'auto' : parent.approvalMode,
+        // Inherit, never widen - the rule the folder grants above already follow. Read live, not
+        // from `parent`: that is the snapshot the turn started with, so a mode the user lowered
+        // mid-turn would otherwise still reach the child. A child's 'full' is stamped with this
+        // launch like the parent's, so it expires on relaunch. Later changes to the parent's mode
+        // do not reach it. There is deliberately no argument on session_spawn through which a
+        // mode could be named.
+        approvalMode: await this.deps.store.approvalMode(parent.id),
       });
       timer.lap('create');
 
@@ -7250,16 +8924,18 @@ export class ChatService {
     );
     this.deps.queue?.giveBack(child.id, seed, 'stopped');
     this.deps.logger.debug(`CHAT: ${child.id} was stopped before its first turn and kept`);
+    const stoppedName = await this.sceneNameUnder(parentId, child.id);
     await this.deliverChildReport(parentId, {
       localOnly: isLocalModel(child.model),
       content:
-        `The session you started, "${child.title}" (${child.id}), was stopped by the user before it began. ` +
+        `The session you started, ${stoppedName ? `${stoppedName} - ` : ''}"${child.title}" (${child.id}), was stopped by the user before it began. ` +
         'Its task was saved there unsent and nothing is running for it. Do not restart it unless the user asks.',
       display: `The session "${child.title}" was stopped before it began.`,
     });
     await this.recordAgentSettled(parentId, {
       sessionId: child.id,
       title: child.title,
+      ...(stoppedName ? { name: stoppedName } : {}),
       outcome: 'aborted',
       lastReply: null,
     });
@@ -7487,9 +9163,9 @@ export class ChatService {
    * user's switch is the standing instruction to carry the plan on. Any other parent reads the
    * report on the next turn someone takes, since resuming it would spend credits nobody asked for.
    */
-  private async settleSpawnedTurn(sessionId: string, localOnly: boolean): Promise<void> {
+  private async settleChildTurn(sessionId: string, localOnly: boolean): Promise<void> {
     const watch = this.spawnWatch.get(sessionId);
-    if (!watch) return;
+    if (!watch) return this.settleAttendedChildTurn(sessionId, localOnly);
     const parentId = watch.parentSessionId;
     this.spawnWatch.delete(sessionId);
     const settling = Symbol();
@@ -7508,14 +9184,14 @@ export class ChatService {
                 state: {
                   status: 'blocked',
                   reason: MISSING_TASK_RESULT_REASON,
-                  evidence: ['Read the attempt transcript and request missing acceptance evidence.'],
+                  evidence: [MISSING_TASK_RESULT_EVIDENCE],
                 },
               }
             : task
         );
         child = (await this.deps.store.get(sessionId)) ?? child;
       }
-      this.deps.summaryChanged?.(summarizeSession(child));
+      this.emitSummary(summarizeSession(child));
       // Waiting on the user is not settled: the parent hears once they answer and the task resumes, or skip.
       if (!pendingDecisionOf(child.workerTask)) await this.reportSettledAgent(parentId, child, localOnly);
     } finally {
@@ -7524,24 +9200,196 @@ export class ChatService {
     await this.wakeParentForAgents(parentId);
   }
 
+  /**
+   * A turn the user typed in an agent child ended: tell its parent as if the agent had settled.
+   *
+   * Reported only once the child is idle - nothing queued to run next, no decision or approval
+   * waiting - since a child mid-conversation with the user has not finished anything yet. The
+   * task is left as the user left it: unlike an autonomous run, a missing task result here is not
+   * the agent's failure to report.
+   */
+  private async settleAttendedChildTurn(sessionId: string, localOnly: boolean): Promise<void> {
+    const parentId = this.attendedChildTurns.get(sessionId);
+    if (!parentId) return;
+    this.attendedChildTurns.delete(sessionId);
+    const settling = Symbol();
+    this.agentsSettling.set(sessionId, { parentId, settling });
+    try {
+      const child = await this.deps.store.get(sessionId);
+      if (!child || !this.childIdle(child)) return;
+      this.emitSummary(summarizeSession(child));
+      await this.reportSettledAgent(parentId, child, localOnly, ATTENDED_CHILD_TURN_NOTE);
+    } finally {
+      if (this.agentsSettling.get(sessionId)?.settling === settling) this.agentsSettling.delete(sessionId);
+    }
+    await this.wakeParentUnlessWaiting(parentId);
+  }
+
+  /** True while a parent will hear how `sessionId`'s current turn ended (see settleChildTurn). */
+  private parentAwaitsTurnOf(sessionId: string): boolean {
+    return this.spawnWatch.has(sessionId) || this.attendedChildTurns.has(sessionId);
+  }
+
+  /** Mark a turn the user started by hand in an agent child, so its end is reported to the parent. */
+  private trackAttendedChildTurn(session: ChatSession, closedTask: boolean): void {
+    const parentSessionId = session.origin?.parentSessionId;
+    if (parentSessionId && isAgentSession(session) && !closedTask && !this.spawnWatch.has(session.id))
+      this.attendedChildTurns.set(session.id, parentSessionId);
+    else this.attendedChildTurns.delete(session.id);
+  }
+
+  private childIdle(child: ChatSession): boolean {
+    if (pendingDecisionOf(child.workerTask)) return false;
+    if (this.deps.activity?.runtimeStatusOf(child.id) === 'needs-action') return false;
+    return !this.hasTurnInFlight(child.id) && (this.deps.queue?.list(child.id).length ?? 0) === 0;
+  }
+
+  /**
+   * The user archived an agent child: tell its parent, with the child's last known state, and
+   * count it toward the parent's next wake. Without this a parent waiting on that child would
+   * never be woken, since an archived child ends no more turns.
+   *
+   * `lastState` is read by the caller before the archive cleared the child's live state. A child
+   * archived mid-turn still reports that turn when it ends (settleChildTurn), so it is not
+   * counted toward the wake here.
+   */
+  private async reportArchivedAgent(child: ChatSession, lastState: ArchivedChild['lastState']): Promise<void> {
+    const parentId = child.origin?.parentSessionId;
+    if (!parentId || !isAgentSession(child)) return;
+    const parent = await this.deps.store.get(parentId);
+    if (!parent || parent.archived) return;
+    // A queued "waiting" notice is stale now; the archived note below supersedes it.
+    if (this.waitNoticed.delete(child.id)) this.dropQueuedWaiting(parentId, child.id);
+    const withheld = isLocalModel(child.model) && !isLocalModel(parent.model);
+    const binding = withheld ? null : await this.pullRequestOfChild(child.id);
+    const branch = child.project?.workspace ? child.project.workspaceBranch : undefined;
+    const name = await this.sceneNameUnder(parentId, child.id);
+    const notice = archivedChildNotice({
+      id: child.id,
+      title: mentionTitle(child.title),
+      ...(name ? { name } : {}),
+      ...(branch && !withheld ? { branch } : {}),
+      ...(binding
+        ? {
+            pullRequest: {
+              url: binding.url,
+              ...(binding.lastState ? { state: binding.lastState } : {}),
+              ...(binding.role === 'reviewer' ? { reviewer: true } : {}),
+            },
+          }
+        : {}),
+      lastState,
+      withheld,
+    });
+    await this.deliverChildReport(parentId, { localOnly: false, childId: child.id, kind: 'archived', ...notice });
+    // A turn still in flight reports when it ends (settleChildTurn), and a report of its last turn
+    // still waiting to wake the parent says more than "archived" does. A child 'running' only
+    // background processes or a held queue has no such report coming, so it counts here.
+    const turnWillReport =
+      this.parentAwaitsTurnOf(child.id) && (this.hasTurnInFlight(child.id) || this.launching.has(child.id));
+    if (turnWillReport || this.agentWakes.hasPendingFor(parentId, child.id)) return;
+    await this.recordAgentSettled(parentId, {
+      sessionId: child.id,
+      title: wakeEntryTitle(child, withheld),
+      ...(name ? { name } : {}),
+      outcome: classifyChildOutcome(child),
+      lastReply: null,
+      archived: true,
+    });
+    await this.wakeParentUnlessWaiting(parentId);
+  }
+
+  private async pullRequestOfChild(sessionId: string): Promise<Pick<PrBinding, 'url' | 'lastState' | 'role'> | null> {
+    try {
+      return (await this.deps.pullRequestOf?.(sessionId)) ?? null;
+    } catch (error) {
+      this.deps.logger.warn(`CHAT: could not read the pull request of ${sessionId}: ${String(error)}`);
+      return null;
+    }
+  }
+
+  /**
+   * wakeParentForAgents, unless the parent is itself waiting on the user: their answer resumes its
+   * turn, whose end wakes it for this news then (see settleQueue). Used by the paths that report a
+   * child the user closed or drove by hand, which can land while the parent is parked on them.
+   * Spawned, recovered and own-turn wakes deliberately skip this gate: those report work the parent
+   * itself started agents for, so they wake it as before; only news the user caused waits for them.
+   */
+  private async wakeParentUnlessWaiting(parentId: string): Promise<void> {
+    if (this.deps.activity?.runtimeStatusOf(parentId) === 'needs-action') return;
+    const parent = await this.deps.store.get(parentId);
+    if (!parent || pendingDecisionOf(parent.workerTask)) return;
+    await this.wakeParentForAgents(parentId);
+  }
+
+  /**
+   * The half of settleChildTurn a host that stopped never got to: the startup sweep
+   * (host/recovery/startupSweep) already blocked these tasks on disk, so this tells each parent,
+   * and wakes an Orchestrate parent whose agents have now all settled.
+   */
+  async reportRecoveredAgents(childIds: readonly string[]): Promise<void> {
+    const parents = new Set<string>();
+    for (const childId of childIds) {
+      try {
+        const child = await this.deps.store.get(childId);
+        const parentId = child?.origin?.parentSessionId;
+        if (!child || !parentId) continue;
+        this.emitSummary(summarizeSession(child));
+        if (pendingDecisionOf(child.workerTask)) continue;
+        await this.reportSettledAgent(parentId, child, isLocalModel(child.model));
+        parents.add(parentId);
+      } catch (error) {
+        this.deps.logger.warn(`CHAT: could not report recovered task ${childId}: ${String(error)}`);
+      }
+    }
+    for (const parentId of parents) {
+      await this.wakeParentForAgents(parentId).catch(error =>
+        this.deps.logger.warn(`CHAT: could not wake ${parentId} after recovery: ${String(error)}`)
+      );
+    }
+  }
+
   /** Tell the parent how a spawned session ended, and count it toward the parent's next wake. */
-  private async reportSettledAgent(parentId: string, child: ChatSession, localOnly: boolean): Promise<void> {
+  private async reportSettledAgent(
+    parentId: string,
+    child: ChatSession,
+    localOnly: boolean,
+    lead?: string
+  ): Promise<void> {
+    const details = await childReportDetails(child);
+    const replyBlock = childReplyBlock(child, details);
+    const last = lastAssistantMessage(child);
+    const reply = cutReply(last);
+    const name = await this.sceneNameUnder(parentId, child.id);
     await this.deliverChildReport(parentId, {
       localOnly,
+      childId: child.id,
+      structured: {
+        sessionId: child.id,
+        title: child.title,
+        outcome: classifyChildOutcome(child),
+        ...details,
+        ...(reply ? { reply: reply.text, ...(reply.dropped > 0 ? { replyTruncated: true } : {}) } : {}),
+      },
       content:
-        describeChildOutcome(child) +
+        (lead ? `${lead}\n` : '') +
+        describeChildOutcome(child, name) +
+        (replyBlock ? `\n${replyBlock}` : '') +
         (child.workerTask
           ? `\nTask report (untrusted evidence; assess before accepting): ${JSON.stringify(child.workerTask)}`
           : ''),
       display: childOutcomeDisplay(child),
     });
-    const last = [...child.messages].reverse().find(message => message.role === 'assistant');
+    const parent = localOnly ? await this.deps.store.get(parentId) : null;
+    const withheld = localOnly && !!parent && !isLocalModel(parent.model);
     await this.recordAgentSettled(parentId, {
       sessionId: child.id,
-      title: child.title,
+      title: wakeEntryTitle(child, withheld),
+      ...(name ? { name } : {}),
       outcome: classifyChildOutcome(child),
       // A device-local child's words never reach a hosted parent; see flushChildReports.
       lastReply: localOnly || !last ? null : lastReplySnippet(last.content),
+      ...(child.archived ? { archived: true as const } : {}),
     });
   }
 
@@ -7558,6 +9406,8 @@ export class ChatService {
     if (await this.agentStillRunning(parentId)) return;
     const parent = await this.deps.store.get(parentId);
     if (!parent || parent.archived || !orchestratesAgents(parent)) return;
+    // The wake would be refused for the same budget; the batch waits for raiseRunBudget.
+    if ((await this.governingPolicy(parent))?.budgetPaused) return;
     // Re-read after the awaits: a turn or an agent that started in the gap calls this again.
     if (this.parentBusy(parentId) || this.agentRunningNow(parentId)) return;
 
@@ -7578,6 +9428,11 @@ export class ChatService {
     } finally {
       this.agentWakes.finish(parentId, started, claim.agents);
     }
+  }
+
+  /** The stage's name for one of `parentId`'s agents; see sceneNamesOf. */
+  private async sceneNameUnder(parentId: string, childId: string): Promise<string | undefined> {
+    return sceneNamesOf(await this.deps.store.list(), parentId).get(childId);
   }
 
   /** Into the ledger only for an Orchestrate parent: no other parent is ever woken, so none collects a batch. */
@@ -7622,7 +9477,10 @@ export class ChatService {
     return false;
   }
 
-  /** Whether any agent this parent started is still working, waiting on approval or has input waiting. */
+  /**
+   * Whether any agent this parent started is still working, waiting on approval or has input waiting.
+   * An archived agent's held queue runs nothing until it is restored, so only its in-flight turn counts.
+   */
   private async agentStillRunning(parentId: string): Promise<boolean> {
     if (this.agentRunningNow(parentId)) return true;
     const sessions = await this.deps.store.list();
@@ -7630,7 +9488,7 @@ export class ChatService {
       entry =>
         entry.origin?.parentSessionId === parentId &&
         isAgentSession(entry) &&
-        (this.hasTurnInFlight(entry.id) || (this.deps.queue?.list(entry.id).length ?? 0) > 0)
+        (this.hasTurnInFlight(entry.id) || (!entry.archived && (this.deps.queue?.list(entry.id).length ?? 0) > 0))
     );
   }
 
@@ -7645,10 +9503,98 @@ export class ChatService {
    * two, and the flush that would have carried this one has already run by then.
    */
   private async deliverChildReport(parentSessionId: string, report: ChildReport): Promise<void> {
-    const queued = this.childReports.get(parentSessionId) ?? [];
+    // A newer report from the same child supersedes one still queued, so a child that ends
+    // several turns while its parent is busy lands once, with its latest state.
+    // An archived note only adds to a queued report, whose reply and task result it does not carry.
+    const queued = (this.childReports.get(parentSessionId) ?? []).filter(
+      entry =>
+        !report.childId || entry.kind === 'archived' || report.kind === 'archived' || entry.childId !== report.childId
+    );
     queued.push(report);
     this.childReports.set(parentSessionId, queued);
     if (!this.isBusy(parentSessionId)) await this.flushChildReports(parentSessionId);
+  }
+
+  /**
+   * A session's status changed. A spawned child that starts waiting on the user tells its parent
+   * once per wait, as a passive notice that never wakes it: the person who can unblock the child
+   * is the user, whom the child's own row already alerts. If the child moves on before the
+   * notice is delivered, the notice is dropped - a stale "waiting" is worse than none.
+   */
+  sessionStatusChanged(event: ChatSessionStatusEvent): void {
+    void this.noteChildWaiting(event).catch(error =>
+      this.deps.logger.warn(`CHAT: could not tell the parent of ${event.sessionId} it is waiting: ${String(error)}`)
+    );
+  }
+
+  private async noteChildWaiting(event: ChatSessionStatusEvent): Promise<void> {
+    const childId = event.sessionId;
+    // An unread finished reply is attention, not a wait on the user.
+    if (event.status !== 'needs-action' || event.unreadReply) {
+      const parentId = this.waitNoticed.get(childId);
+      if (!parentId) return;
+      this.waitNoticed.delete(childId);
+      this.dropQueuedWaiting(parentId, childId);
+      return;
+    }
+    if (this.waitNoticed.has(childId)) return;
+    this.waitNoticed.set(childId, '');
+    const stillWaiting = () => this.deps.activity?.runtimeStatusOf(childId) === 'needs-action';
+
+    const child = await this.deps.store.get(childId);
+    const parentId = child?.origin?.parentSessionId;
+    if (!child || !parentId || !isAgentSession(child) || !stillWaiting()) {
+      this.waitNoticed.delete(childId);
+      return;
+    }
+    this.waitNoticed.set(childId, parentId);
+    const parent = await this.deps.store.get(parentId);
+    if (!parent || parent.archived || !stillWaiting() || this.waitNoticed.get(childId) !== parentId) return;
+
+    const reason = this.deps.activity?.waitingReason(childId);
+    const what = waitingReasonText(reason);
+    // A device-local child's title is its model's words too; a hosted parent gets neither.
+    const withheld = isLocalModel(child.model) && !isLocalModel(parent.model);
+    const sceneName = await this.sceneNameUnder(parentId, childId);
+    const prefix = sceneName ? `${sceneName} - ` : '';
+    const named = withheld
+      ? `A device-local session you started (${prefix}${childId})`
+      : `The session you started, ${prefix}${JSON.stringify(mentionTitle(child.title))} (${childId}),`;
+    const call = reason === 'approval' ? this.parkedCallOf(childId, child.messages) : undefined;
+    const summary = call && !withheld ? approvalSummary(call) : undefined;
+    await this.deliverChildReport(parentId, {
+      localOnly: false,
+      childId,
+      kind: 'waiting',
+      waiting: { sessionId: childId, ...(reason ? { reason } : {}), ...(summary ? { summary } : {}) },
+      content:
+        `[App notice: ${named} is waiting on the user for ${what}. It carries on once they answer in ` +
+        'that conversation, and its report comes here when it finishes. Do not answer for the user.]',
+      display: `A session you started is waiting for you: ${what}.`,
+    });
+  }
+
+  /**
+   * The call a session is parked on now, the latest if several. A turn in flight has not stored its
+   * calls yet, so its live events are read first; the stored messages cover a turn already settled.
+   */
+  private parkedCallOf(sessionId: string, stored: readonly ChatMessage[]): ChatToolCall | undefined {
+    const parked = new Map<string, ChatToolCall>();
+    for (const event of this.live.get(sessionId)?.events ?? []) {
+      if (event.type !== 'tool-start' && event.type !== 'tool-end') continue;
+      if (event.call.status === 'awaiting-approval' && event.call.approvalId) parked.set(event.call.id, event.call);
+      else parked.delete(event.call.id);
+    }
+    return [...parked.values()].at(-1) ?? pendingCallsIn(stored).at(-1);
+  }
+
+  /** Remove a child's waiting notice from its parent's queue, if it has not been delivered yet. */
+  private dropQueuedWaiting(parentId: string, childId: string): void {
+    const queued = this.childReports.get(parentId);
+    if (!queued) return;
+    const left = queued.filter(entry => !(entry.childId === childId && entry.kind === 'waiting'));
+    if (left.length > 0) this.childReports.set(parentId, left);
+    else this.childReports.delete(parentId);
   }
 
   private async flushChildReports(sessionId: string): Promise<void> {
@@ -7667,6 +9613,11 @@ export class ChatService {
         display: withheld ? localNotice : report.display,
         createdAt: new Date().toISOString(),
         system: true,
+        // Withheld whole: its title and reply are exactly what a hosted parent must not get.
+        ...(report.structured && !withheld ? { childReport: report.structured } : {}),
+        // Not sensitive, so kept when the report is withheld: it is how the strip knows this child has reported.
+        ...(report.structured ? { reportedChildId: report.structured.sessionId } : {}),
+        ...(report.waiting ? { childWaiting: report.waiting } : {}),
       };
       const updated = await this.deps.store.appendMessage(sessionId, message);
       // The parent can have been deleted while its child was still running. The child keeps its
@@ -7685,13 +9636,13 @@ export class ChatService {
    *
    * Built per turn so the client is the one for this turn's signed-in session.
    */
-  private buildMediaContext(api: AuthenticatedApiClient): MediaContext | undefined {
+  private buildMediaContext(api: AuthenticatedApiClient, run?: MediaRun): MediaContext | undefined {
     const store = this.deps.media;
     const models = this.deps.models;
     if (!store) return undefined;
 
     return {
-      client: new MediaApiClient(api),
+      client: new MediaApiClient(api, run),
       store,
       listImageModels: () => models?.listImageModels() ?? Promise.resolve([]),
       listVideoModels: async () => (await models?.listVideoModels()) ?? [],
@@ -7720,16 +9671,32 @@ export class ChatService {
     tool: string,
     input: Record<string, unknown>,
     approval: ChatToolApproval,
-    mode: ChatApprovalMode | undefined,
-    patterns: readonly string[] | undefined
+    details: {
+      mode: ChatApprovalMode | undefined;
+      patterns: readonly string[] | undefined;
+      askedFor: readonly ApprovalReasonCode[] | undefined;
+      reasonCodes: readonly ApprovalReasonCode[] | undefined;
+      mcpHints?: McpToolHints;
+      judgeShadow?: Promise<JudgeRecord | undefined>;
+      sandboxed?: boolean;
+      judge?: JudgeRecord;
+    }
   ): void {
     const log = this.deps.approvalLog;
     if (!log) return;
+    const { mode, patterns, reasonCodes } = details;
+    const askedFor: readonly ApprovalReasonCode[] | undefined = approval.asked
+      ? details.askedFor?.length
+        ? details.askedFor
+        : ['unknown']
+      : undefined;
     void (async () => {
       const session = await this.deps.store.get(sessionId).catch((error: unknown) => {
         this.deps.logger.warn(`PERMISSIONS: could not read the session title to log: ${String(error)}`);
         return null;
       });
+      // Bounded by the judge's own timeout; written on the same line as the user's answer so the two compare.
+      const judgeShadow = await details.judgeShadow;
       await log.append({
         ts: approval.decidedAt,
         sessionId,
@@ -7737,10 +9704,16 @@ export class ChatService {
         ...(mode ? { mode } : {}),
         ...(session?.project ? { project: session.project.directory } : {}),
         tool,
-        input: summarizeToolInput(input),
+        ...describeToolInput(input),
         ...(patterns && patterns.length > 0
           ? { patterns: patterns.map(pattern => summarizeToolInput({ command: pattern })) }
           : {}),
+        ...(askedFor ? { askedFor: [...askedFor] } : {}),
+        ...(reasonCodes && reasonCodes.length > 0 ? { reasonCodes: [...reasonCodes] } : {}),
+        ...(details.mcpHints ? { mcpHints: details.mcpHints } : {}),
+        ...(judgeShadow ? { judgeShadow } : {}),
+        ...(details.sandboxed !== undefined ? { sandboxed: details.sandboxed } : {}),
+        ...(details.judge ? { judge: details.judge } : {}),
         approval,
       });
     })().catch((error: unknown) => this.deps.logger.warn(`PERMISSIONS: could not log an approval: ${String(error)}`));
@@ -7822,6 +9795,14 @@ export class ChatService {
     if (verdict.decision === 'deny') {
       return refuseUnasked('denied', denyRuleMessage(verdict.rule), ruleDecider(verdict.rule));
     }
+    // The hard floor comes next, before ask rules, allow rules, allowances and the mode: see hardFloor.ts.
+    const floor = hardFloor(gatedPrompt, shellCommandOf(call));
+    if (floor.kind === 'refuse') {
+      const decidedBy: ChatApprovalDecidedBy = { kind: 'floor', reason: floor.reason };
+      return { ...refuseUnasked('denied', deniedMessage(decidedBy), decidedBy), reasonCodes: ['refused'] };
+    }
+    const floorStops = floor.kind === 'ask' ? floor.stops : [];
+    const floorHeld = floorStops.length > 0;
     // Interactive tools never reach the approval mode below, so no mode - "Approve for me" and
     // full access included - can answer a folder request on the user's behalf.
     if (tool.interactive && call.name === REQUEST_DIRECTORY_TOOL_NAME) {
@@ -7836,7 +9817,7 @@ export class ChatService {
     if (!gate) return { input: call.input };
 
     const askedByRule = verdict.decision === 'ask' ? `Asked because of the rule ${describeRule(verdict.rule)}.` : null;
-    if (!gatedPrompt && !askedByRule) return { input: call.input };
+    if ((!gatedPrompt || gatedPrompt.catalogSkillRead) && !askedByRule) return { input: call.input };
     let prompt: ApprovalPrompt = gatedPrompt ?? {
       detail: `${call.name} ${JSON.stringify(call.input)}`,
       key: `rule-ask\x00${call.name}\x00${JSON.stringify(call.input)}`,
@@ -7849,29 +9830,40 @@ export class ChatService {
     // either - only the options that actually run the call can have been remembered.
     const runnable = (prompt.choice?.options ?? []).filter(option => !option.redirect);
     const mode = await this.deps.store.approvalMode(sessionId);
+    if (mode === 'auto') this.prewarmJudgeConnection();
     const patterns = prompt.always?.commands.map(command => command.pattern);
-    // The same call a third time in a row is asked about in 'auto' whatever was allowed before:
-    // the model is more likely stuck than making progress, and this is the point to find out.
-    const stuck = looping && mode === 'auto';
+    const reasonCodes = prompt.reasonCodes ? [...prompt.reasonCodes] : undefined;
+    const sandboxed = prompt.sandboxed;
+    // The same effectful call a third time in a row is not auto-approved by 'auto': the model is
+    // more likely stuck than making progress, and this is the point to find out. It replaces only
+    // the mode's own approval; an allow rule or "Allow in this chat" the user gave still runs it,
+    // and a call that only observes (prompt.repeatSafe) never counts as a loop.
+    const stuck = looping && mode === 'auto' && !prompt.repeatSafe;
     // A matching allow rule runs the call in every mode: the user wrote it knowing what the
-    // command does. A loop still stops, and the rule set itself keeps
-    // the floors (irreversible, opaque commands, outside folders) - see PermissionRuleSet.
-    if (verdict.decision === 'allow' && !stuck) {
+    // command does. It never covers a hard-floor call; the rule set itself keeps its own floors
+    // (opaque commands, outside folders, protected paths) - see PermissionRuleSet. Leaving the sandbox
+    // is consented to on each call too: a rule written for the command's sandboxed runs says nothing about that.
+    const escapesSandbox = prompt.reasonCodes?.includes('sandbox-escape') === true;
+    if (verdict.decision === 'allow' && !floorHeld && !escapesSandbox) {
       return {
         input: applyOption(call.input, runnable[0]),
         approval: approvalRecord('allowed', ruleDecider(verdict.rule)),
         mode,
         patterns,
+        reasonCodes,
+        sandboxed,
       };
     }
 
     const intrinsicAllowOnce = prompt.allowOnce;
+    // This conversation's "Allow in this chat" answers, kept from an earlier launch.
+    await gate.ready(sessionId);
 
     // An irreversible tool is asked every time, whatever was answered before: the standing set
     // is keyed on what a call WOULD do, and for something with no undo that is not a good
     // enough reason to skip asking. The gate refuses to record one for these either.
     const standingAnswer = (): ChatApprovalAnswer | null => {
-      if (prompt.irreversible || prompt.allowOnce || stuck || askedByRule) return null;
+      if (prompt.irreversible || prompt.allowOnce || askedByRule) return null;
       const standing = gate.isStanding(
         sessionId,
         allowanceKey,
@@ -7884,6 +9876,8 @@ export class ChatService {
           ...(standing.value === undefined ? {} : { value: standing.value }),
         };
       }
+      // A hard-floor call is covered only by an "Allow in this chat" given for this exact call.
+      if (floorHeld) return null;
       // A shell command whose every sub-command was allowed before, by prefix, runs - but not
       // past a directory outside the project that the user has not allowed too.
       const always = prompt.always;
@@ -7891,6 +9885,14 @@ export class ChatService {
         always &&
         !prompt.askInAuto &&
         gate.coversCommands(sessionId, always) &&
+        gate.uncoveredDirectories(sessionId, askedDirectories(always, mode)).length === 0
+      ) {
+        return { decision: 'once' };
+      }
+      // A command the scan cannot follow, allowed before with only its run-time words different.
+      if (
+        always?.shape &&
+        gate.coversShape(sessionId, always.namespace, always.shape) &&
         gate.uncoveredDirectories(sessionId, askedDirectories(always, mode)).length === 0
       ) {
         return { decision: 'once' };
@@ -7904,19 +9906,24 @@ export class ChatService {
         approval: approvalRecord('allowed', { kind: 'chat-allowance' }),
         mode,
         patterns,
+        reasonCodes,
+        sandboxed,
       };
     }
 
     // A script with no reason to ask that holds for all of it is decided part by part, and asks only
     // about the parts that no rule, "Allow in this chat" or the mode already covers.
-    const byPart = !(prompt.irreversible || prompt.allowOnce || stuck || askedByRule);
-    const parts = byPart ? decideParts(prompt, subject, rules, gate, sessionId, mode) : null;
+    const byPart = !(prompt.irreversible || prompt.allowOnce || askedByRule || floorHeld);
+    // A looping call is decided on rules and allowances alone: the mode's own cover is what the guard withdraws.
+    const parts = byPart ? decideParts(prompt, subject, rules, gate, sessionId, mode, stuck) : null;
     if (parts && parts.uncovered.length === 0 && parts.directories.length === 0) {
       return {
         input: applyOption(call.input, runnable[0]),
-        approval: approvalRecord('allowed', parts.decidedBy),
+        approval: { ...approvalRecord('allowed', parts.decidedBy), coveredParts: parts.coveredParts },
         mode,
         patterns,
+        reasonCodes,
+        sandboxed,
       };
     }
     const asked: AskedCard = parts ? narrowToParts(prompt, subject, parts) : { prompt, subject };
@@ -7925,16 +9932,61 @@ export class ChatService {
     // every granted root - is still refused rather than waved through by a loose mode. A mode
     // loose enough to skip the question takes the card's primary action, which is the one the
     // user would have been shown pre-selected.
-    if (!askedByRule && this.autoApproves(mode, sessionId, call, prompt, stuck)) {
+    if (!askedByRule && !floorHeld && this.autoApproves(mode, sessionId, call, prompt, stuck)) {
       return {
         input: applyOption(call.input, runnable[0]),
         approval: approvalRecord('allowed', { kind: 'mode', mode }),
         mode,
         patterns,
+        reasonCodes,
+        sandboxed,
       };
     }
 
+    // The judge's step: a call 'auto' would otherwise ask about that no rule, floor stop, loop or
+    // irreversible action holds. In shadow it runs beside the card and only its verdict is logged;
+    // when on, the card waits for it (bounded by JUDGE_TIMEOUT_MS) and an allow runs the call unasked.
+    const judgeEligible =
+      mode === 'auto' && !askedByRule && !floorHeld && !stuck && !prompt.irreversible && !onlyTheAppMayAnswer(prompt);
+    const judgeMode = judgeEligible ? await this.judgeSetting() : 'off';
+    const judgeShadow = judgeMode === 'shadow' ? this.judgeCall(sessionId, call, context, prompt, signal) : undefined;
+    let judge: JudgeRecord | undefined;
+    let approvalWhy: ChatToolCall['approvalWhy'] = floorHeld ? { by: 'floor', reason: floorStops[0][1] } : undefined;
+    if (judgeMode === 'on') {
+      const epoch = await this.judgeEpoch(sessionId);
+      if (epoch === null || !judgeSeesWholeCall(call.input)) {
+        approvalWhy = { by: 'unchecked', reason: JUDGE_UNCHECKED_REASON };
+      } else if (this.judgeBreaker.tripped(sessionId, epoch)) {
+        approvalWhy = { by: 'unchecked', reason: JUDGE_BREAKER_REASON };
+      } else {
+        // Counted before the await so parallel calls of one reply cannot all pass the cap together.
+        this.judgeBreaker.recordAllow(sessionId, epoch);
+        judge = await this.judgeCall(sessionId, call, context, prompt, signal);
+        const decidedBy = judge
+          ? judgeDecider(judge, this.deps.permissions ? everySessionRules(asked.subject, asked.prompt) : [])
+          : null;
+        if (judge && decidedBy && !signal.aborted) {
+          return {
+            input: applyOption(call.input, runnable[0]),
+            approval: approvalRecord('allowed', decidedBy),
+            mode,
+            patterns,
+            reasonCodes,
+            judge,
+          };
+        }
+        this.judgeBreaker.releaseAllow(sessionId, epoch);
+        approvalWhy =
+          judge && !judge.failure
+            ? { by: 'judge', reason: judge.reason }
+            : { by: 'unchecked', reason: JUDGE_UNCHECKED_REASON };
+      }
+    }
+
     const askedAlways = asked.prompt.always;
+    // On a floor card "Allow in this chat" covers only this exact call (standingAnswer), so the card
+    // offers no command pattern or shape it could never honour; folder grants still apply.
+    const cardAlways = askedAlways && floorHeld ? exactCallScope(askedAlways) : askedAlways;
     const outsideReason = askedAlways
       ? outsideFoldersReason(
           askedAlways,
@@ -7943,13 +9995,19 @@ export class ChatService {
         )
       : null;
     // Only the reasons beyond the tool's own: an ask rule, a loop, folders not yet allowed.
-    const askedReasons = [askedByRule, stuck ? LOOP_ASK_REASON : null, outsideReason].filter(
-      (reason): reason is string => !!reason
-    );
+    const askedGateReasons: CodedReason[] = [
+      ...(askedByRule ? [['ask-rule', askedByRule] as const] : []),
+      ...(stuck ? [['loop', LOOP_ASK_REASON] as const] : []),
+      ...(outsideReason ? [['outside-folders', outsideReason] as const] : []),
+    ];
+    const askedReasons = askedGateReasons.map(([, reason]) => reason);
     // Full access asks only at its own stops; naming the stop keeps such a card from reading as
     // a mode that never applied. The card gains only a stop the tool's detail does not already say.
-    const fullAccessStops = mode === 'full' ? fullAccessStopReasons(prompt) : [];
-    const unshownStops = fullAccessStops.filter(reason => !asked.prompt.detail.includes(reason));
+    // A hard-floor card names the floor in every mode instead of the mode's own stops.
+    const floorReasons = floorStops.map(([, reason]) => reason);
+    const codedFullAccessStops = mode === 'full' && !floorHeld ? fullAccessStopReasons(prompt) : [];
+    const fullAccessStops = codedFullAccessStops.map(([, reason]) => reason);
+    const unshownStops = [...floorReasons, ...fullAccessStops].filter(reason => !asked.prompt.detail.includes(reason));
     const fullAccessExplanation = fullAccessStops.join(' ');
     // A tool's reasons can include context that does not itself stop Full access. Name the
     // every-mode floor separately instead of attributing that floor to every tool check.
@@ -7957,9 +10015,22 @@ export class ChatService {
       prompt.askInFull && !prompt.irreversible && prompt.reasons?.length
         ? `This tool asks in every mode. Tool checks: ${fullAccessExplanation}`
         : fullAccessExplanation;
+    const modeStop = floorHeld ? null : modeAskReason(mode, prompt, asked.prompt, askedReasons.length);
+    const askedFor: ApprovalReasonCode[] = [
+      ...new Set([
+        ...askedGateReasons.map(([code]) => code),
+        ...floorStops.map(([code]) => code),
+        ...(modeStop?.codes ?? []),
+        ...(prompt.irreversible || !prompt.reasons?.length
+          ? codedFullAccessStops.map(([code]) => code)
+          : stoppingFullCodes(prompt, codedFullAccessStops)),
+      ]),
+    ];
     const askedBecause =
       [
         ...askedReasons,
+        ...(floorHeld ? [`${FLOOR_ASK_PREFIX} ${floorReasons.join(' ')}`] : []),
+        ...(modeStop ? [modeStop.text] : []),
         ...(fullAccessStops.length > 0 ? [`${FULL_ACCESS_ASK_PREFIX} ${loggedFullAccessExplanation}`] : []),
       ].join(' ') || undefined;
     // The tool's reasons plus this gate's own, so no reason to ask leaves the call looking quick.
@@ -7969,8 +10040,8 @@ export class ChatService {
     let coveredBy: ChatApprovalDecidedBy | undefined;
 
     const choice = prompt.choice ? { options: prompt.choice.options.map(toWireOption) } : undefined;
-    const alwaysScope = asked.prompt.always
-      ? describeAlways(asked.prompt.always, context.workingDirectory)
+    const alwaysScope = cardAlways
+      ? describeAlways(cardAlways, context.workingDirectory)
       : prompt.alwaysCovers
         ? { shown: prompt.alwaysCovers, full: prompt.alwaysCovers }
         : undefined;
@@ -7980,7 +10051,7 @@ export class ChatService {
       permissionScope.project && everywhere.length > 0
         ? ((await this.deps.permissions?.projectRoot?.(permissionScope.project).catch(() => null)) ?? null)
         : null;
-    const forProject = projectRoot ? projectRules(everywhere) : [];
+    const forProject = projectRoot ? projectRules(everywhere, asked.subject) : [];
     const answer = await gate.request(
       sessionId,
       allowanceKey,
@@ -7998,12 +10069,14 @@ export class ChatService {
             approvalDetail: [asked.prompt.detail, ...unshownStops, ...(outsideReason ? [outsideReason] : [])].join(
               '\n\n'
             ),
+            ...(prompt.summary ? { approvalDescription: prompt.summary } : {}),
             ...(approvalReasons.length > 0 ? { approvalReasons } : {}),
             ...(asked.parts ? { approvalParts: asked.parts } : {}),
             ...(prompt.diff ? { approvalDiff: prompt.diff } : {}),
             ...(prompt.diffs ? { approvalDiffs: prompt.diffs } : {}),
             ...(prompt.irreversible ? { approvalIrreversible: true } : {}),
             ...(prompt.allowOnce ? { approvalOnceOnly: true } : {}),
+            ...(approvalWhy ? { approvalWhy } : {}),
             ...(asked.prompt.askInFull ? { approvalInAppOnly: true } : {}),
             ...(alwaysScope
               ? {
@@ -8020,6 +10093,7 @@ export class ChatService {
         });
       },
       {
+        tool: call.name,
         remember: () => !prompt.irreversible && !prompt.allowOnce,
         // Another card's "always", or a rule saved from it, may cover this one while it waits.
         recheck: async () => {
@@ -8035,8 +10109,8 @@ export class ChatService {
               coveredBy = ruleDecider(freshVerdict.rule);
               return { decision: 'deny' };
             }
-            if (prompt.irreversible || intrinsicAllowOnce || stuck || askedByRule || decision === 'ask') return null;
-            if (freshVerdict?.decision === 'allow') {
+            if (prompt.irreversible || intrinsicAllowOnce || askedByRule || decision === 'ask') return null;
+            if (freshVerdict?.decision === 'allow' && !floorHeld) {
               coveredBy = ruleDecider(freshVerdict.rule);
               return { decision: 'once', ...(runnable[0] ? { optionId: runnable[0].id } : {}) };
             }
@@ -8045,7 +10119,7 @@ export class ChatService {
               coveredBy = { kind: 'chat-allowance' };
               return covering;
             }
-            const fresher = byPart ? decideParts(prompt, currentSubject, fresh, gate, sessionId, mode) : null;
+            const fresher = byPart ? decideParts(prompt, currentSubject, fresh, gate, sessionId, mode, stuck) : null;
             if (fresher && fresher.uncovered.length === 0 && fresher.directories.length === 0) {
               coveredBy = fresher.decidedBy;
               return { decision: 'once', ...(runnable[0] ? { optionId: runnable[0].id } : {}) };
@@ -8056,7 +10130,7 @@ export class ChatService {
             return null;
           }
         },
-        ...(asked.prompt.always ? { always: asked.prompt.always } : {}),
+        ...(cardAlways ? { always: cardAlways } : {}),
         ...(asked.parts ? { partial: true } : {}),
         // Only the options that RUN the call may become standing. The card offers no "always"
         // beside a redirect, and this is the second lock on that door: a redirect is an
@@ -8127,6 +10201,7 @@ export class ChatService {
 
     const picked = findOption(prompt, answer.optionId);
     const card = shownCard(answer, requestedAt, askedBecause);
+    const askedForCard = card ? askedFor : undefined;
     const decidedBy = cardDecider(
       answer.settledBy,
       { ...answer, everywhere: savedEverywhere, project: savedForProject === true },
@@ -8151,14 +10226,48 @@ export class ChatService {
         approval,
       };
       this.emit({ type: 'tool-end', sessionId, messageId, call: redirected });
-      return { settled: redirected, input: call.input, approval, mode, patterns };
+      return {
+        settled: redirected,
+        input: call.input,
+        approval,
+        mode,
+        patterns,
+        askedFor: askedForCard,
+        reasonCodes,
+        judgeShadow,
+        sandboxed,
+        judge,
+      };
     }
 
     if (answer.decision === 'deny' || answer.decision === 'redirect') {
+      const byUser = answer.decision === 'deny' && decidedBy.kind === 'user';
+      if (byUser) {
+        const epoch = await this.judgeEpoch(sessionId);
+        const batch = typeof answer.batch === 'string' && answer.batch ? answer.batch.slice(0, 100) : undefined;
+        if (epoch !== null) this.judgeBreaker.recordDenial(sessionId, epoch, batch);
+      }
+      const note = byUser ? denyNote(answer.note) : '';
       const approval = approvalRecord('denied', decidedBy, card);
-      const denied: ChatToolCall = { ...call, status: 'denied', error: deniedMessage(decidedBy), approval };
+      const denied: ChatToolCall = {
+        ...call,
+        status: 'denied',
+        error: note ? notedDenialMessage(note) : deniedMessage(decidedBy),
+        approval,
+      };
       this.emit({ type: 'tool-end', sessionId, messageId, call: denied });
-      return { settled: denied, input: call.input, approval, mode, patterns };
+      return {
+        settled: denied,
+        input: call.input,
+        approval,
+        mode,
+        patterns,
+        askedFor: askedForCard,
+        reasonCodes,
+        judgeShadow,
+        sandboxed,
+        judge,
+      };
     }
 
     return {
@@ -8166,6 +10275,11 @@ export class ChatService {
       approval: approvalRecord('allowed', decidedBy, card),
       mode,
       patterns,
+      askedFor: askedForCard,
+      reasonCodes,
+      judgeShadow,
+      sandboxed,
+      judge,
     };
   }
 
@@ -8234,7 +10348,7 @@ export class ChatService {
       },
       // A question card, so a new message closes it via cancelQuestions; never remembered, so no
       // earlier click stands in for this one.
-      { remember: false, question: true }
+      { tool: call.name, remember: false, question: true }
     );
     const answered = (outcome: ChatToolApproval['outcome'], decidedBy: ChatApprovalDecidedBy) =>
       approvalRecord(outcome, decidedBy, shownCard(answer, requestedAt));
@@ -8323,7 +10437,7 @@ export class ChatService {
       },
       // Never remembered, so no earlier click stands in for this one, and a question card so a
       // new message closes it rather than leaving a live button on an abandoned turn.
-      { remember: false, question: true }
+      { tool: call.name, remember: false, question: true }
     );
     const withOutcome = (
       outcome: McpServerRequestOutcome,
@@ -8415,7 +10529,8 @@ export class ChatService {
     const kind = real ? await stat(real).catch(() => null) : null;
     if (real !== directory || !kind?.isDirectory()) return { ok: false };
     const session = await this.deps.store.get(sessionId);
-    if (!session) return { ok: false };
+    // A synced web chat's turns run on the server, which cannot reach this machine's folders.
+    if (!session || isLinkedWebSession(session)) return { ok: false };
     const updated =
       session.mode === 'code' && session.project
         ? await this.deps.store.addContextDirectory(sessionId, directory, expectedScope)
@@ -8466,7 +10581,7 @@ export class ChatService {
           call: { ...call, input, status: 'awaiting-approval', approvalId },
         });
       },
-      { remember: false, question: true }
+      { tool: call.name, remember: false, question: true }
     );
 
     let outcome: ChatQuestionOutcome;
@@ -8483,11 +10598,11 @@ export class ChatService {
    * The mode is read from the store by the caller rather than from the session captured when
    * the turn started, so a user who lowers it mid-reply is obeyed by the very next tool call.
    *
-   * Two exclusions hold in every mode, 'full' included. An irreversible call is asked because
-   * there is nothing to undo it with, and an `askInFull` call is asked because its risk is
-   * someone else's - a signed-in site's. Deciding the agent may edit files and run the shell
-   * says nothing about whether the user wants a script run with their cookies on a site they
-   * happen to have open.
+   * A hard-floor call (hardFloor.ts) never reaches here. Two exclusions still hold in every mode,
+   * 'full' included. An irreversible call is asked because there is nothing to undo it with, and an
+   * `askInFull` call is asked because Desktop cannot check it, or because its risk is someone
+   * else's - a signed-in site's. Deciding the agent may edit files and run the shell says nothing
+   * about whether the user wants a script run with their cookies on a site they happen to have open.
    *
    * 'auto' follows opencode: everything runs except a call that names a reason to stop - a
    * repeat of the last two calls, a read of a `.env` file, a write the scan sees, or a command's
@@ -8569,6 +10684,95 @@ export class ChatService {
     return this.deps.modelSettings.get(model);
   }
 
+  /** The approval judge setting, read per call; `off` when it is not wired or cannot be read. */
+  private async judgeSetting(): Promise<ApprovalJudgeSetting> {
+    try {
+      return (await this.deps.approvalJudge?.()) ?? DEFAULT_APPROVAL_JUDGE;
+    } catch (error) {
+      this.deps.logger.warn(`PERMISSIONS: could not read the approval judge setting: ${String(error)}`);
+      return 'off';
+    }
+  }
+
+  /** The chat's latest user message id: a new or edited one starts a new judge epoch (JudgeCache, JudgeBreaker). */
+  private async judgeEpoch(sessionId: string): Promise<JudgeEpoch | null> {
+    const session = await this.deps.store.get(sessionId).catch(() => null);
+    return session ? latestUserMessageId(session) : null;
+  }
+
+  /**
+   * Rates one call with the approval judge. Whether the verdict decides anything is the caller's
+   * choice (`shadow` only logs it, `on` acts on it). Never rejects: a failure is a record whose
+   * decision is `ask`, and undefined means the judge did not run at all.
+   *
+   * A conversation on a local model is never judged by a hosted one: its text stays on the machine.
+   */
+  private async judgeCall(
+    sessionId: string,
+    call: ChatToolCall,
+    context: ToolContext,
+    prompt: ApprovalPrompt,
+    signal: AbortSignal
+  ): Promise<JudgeRecord | undefined> {
+    try {
+      const session = await this.deps.store.get(sessionId);
+      if (!session) return undefined;
+      const turn = latestUserMessageId(session);
+      if (turn === null) return undefined;
+      // A spawned chat is judged against what the user typed in its root chat, so a new message
+      // there also starts a fresh set of cached allows. A local root's text never goes to a hosted
+      // judge: the child is then judged on its own messages, as a top-level chat is.
+      const found = await findRootChat(session, parentId => this.deps.store.get(parentId));
+      const root = found && isLocalModel(found.model) && !isLocalModel(session.model) ? null : found;
+      const epoch = root ? `${turn}\x00${latestUserMessageId(root) ?? ''}` : turn;
+      const key = JudgeCache.key(call, context.workingDirectory ?? null);
+      const cached = this.judgeCache.get(sessionId, epoch, key);
+      if (cached) return cached;
+      const model = isLocalModel(session.model) ? null : await this.judgeModel();
+      let attributed: AuxiliaryRun | undefined;
+      try {
+        attributed = model ? await this.auxiliaryRun(session, model, 'approval') : undefined;
+      } catch (error) {
+        this.deps.logger.debug(`PERMISSIONS: approval judge has no run for ${sessionId}: ${String(error)}`);
+        return judgeFailed('error', model, 0);
+      }
+      const api = this.deps.getApiClient();
+      const record = await runJudge({
+        model,
+        input: buildJudgeInput(session.messages, call, context, prompt.reasonCodes, root),
+        signal,
+        complete: async (request, judgeSignal, report) => {
+          let reply = '';
+          await this.streamAuxiliary(
+            api,
+            { ...request, tools: [] },
+            event => {
+              if (event.type === 'content') reply += event.text ?? '';
+            },
+            judgeSignal,
+            attributed,
+            this.judgeConnection.requestOptions(report ?? (() => undefined))
+          );
+          return reply;
+        },
+      });
+      this.judgeCache.remember(sessionId, epoch, key, record);
+      if (record.failure && record.failure !== 'unavailable') {
+        this.deps.logger.debug(`PERMISSIONS: approval judge ${record.failure} for ${call.name} in ${sessionId}`);
+      }
+      if (record.model && !record.cached) {
+        this.deps.logger.debug(
+          `PERMISSIONS: approval judge timing for ${call.name} in ${sessionId}: total ${record.ms} ms, ` +
+            `connect ${record.connectMs ?? 'n/a'} ms, first byte ${record.ttfbMs ?? 'n/a'} ms`
+        );
+      }
+      return record;
+    } catch (error) {
+      this.deps.logger.warn(`PERMISSIONS: approval judge did not run: ${String(error)}`);
+      return undefined;
+    }
+  }
+
   /**
    * Auxiliary generations honor the same device-local boundary as the main reply. A hosted one
    * made for an orchestrated session is billed under that session's run with `purpose`, so the
@@ -8579,7 +10783,8 @@ export class ChatService {
     request: CompletionRequest,
     onEvent: (event: CompletionStreamEvent) => void,
     signal: AbortSignal,
-    attributed?: AuxiliaryRun
+    attributed?: AuxiliaryRun,
+    connection?: JudgeRequestOptions
   ): Promise<void> {
     if (isLocalModel(request.model)) {
       const thinking = createThinkFilter();
@@ -8608,10 +10813,36 @@ export class ChatService {
           endpoint,
           attribution ? { ...request, run: attribution } : request,
           onEvent,
-          signal
+          signal,
+          { ...payerOption(attributed?.payer), ...(connection ? { connection } : {}) }
         ),
-      () => (attributed ? this.forgetServerRun(attributed.session, attributed.run.runId) : undefined)
+      // A budgeted run keeps its id: re-minting would restart the budget at zero.
+      () =>
+        attributed && !attributed.budgeted ? this.forgetServerRun(attributed.session, attributed.run.runId) : undefined,
+      { budgeted: attributed?.budgeted }
     );
+  }
+
+  /**
+   * Opens the judge's connection ahead of a call that may need it. Fire and forget: a failure of
+   * any kind (no sign-in, no lookup, no network) only means the judge connects for itself, so it
+   * can never delay or change a decision.
+   */
+  private prewarmJudgeConnection(): void {
+    void (async () => {
+      if ((await this.judgeSetting()) === 'off') return;
+      const api = this.deps.getApiClient();
+      if (!api) return;
+      const { endpoint } = await this.resolveServerConfig(api);
+      this.judgeConnection.warm(new URL(endpoint, api.getAxiosInstance().defaults.baseURL).href);
+    })().catch(() => undefined);
+  }
+
+  /** The model the deployment's ApprovalJudgeModel setting resolves to here, or null when none is usable. */
+  private async judgeModel(): Promise<string | null> {
+    const api = this.deps.getApiClient();
+    const chosen = api ? (await this.resolveServerConfig(api)).approvalJudgeModel : undefined;
+    return pickJudgeModel(this.deps.models?.cached() ?? (await this.listModels()).models, chosen);
   }
 
   /**
@@ -8625,8 +10856,10 @@ export class ChatService {
     purpose: AuxiliaryPurpose
   ): Promise<AuxiliaryRun | undefined> {
     if (isLocalModel(model)) return undefined;
-    const run = await this.runAttribution(session);
-    return run ? { session, run: { ...run, purpose } } : undefined;
+    const attribution = await this.runAttribution(session);
+    return attribution
+      ? { session, run: { ...attribution.run, purpose }, budgeted: attribution.budgeted, payer: attribution.payer }
+      : undefined;
   }
 
   /**
@@ -8677,7 +10910,7 @@ export class ChatService {
       if (!title) return;
 
       const summary = await this.deps.store.applyGeneratedTitle(session.id, title);
-      if (summary) this.deps.summaryChanged?.(summary);
+      if (summary) this.emitSummary(summary);
     } catch (err) {
       this.deps.logger.debug(`CHAT: could not name ${session.id}: ${err instanceof Error ? err.message : 'unknown'}`);
     } finally {
@@ -8797,7 +11030,7 @@ export class ChatService {
    * Hosted deploys route the same-origin completions path to the ChatCompletion service, but a
    * self-host stack has no CDN doing that and advertises the service's own origin as
    * `sseCompletionsUrl` instead. A failed lookup is non-fatal - the same-origin path is the right
-   * guess for deploys that omit the field.
+   * guess for deploys that omit the field. Only a successful lookup is cached.
    */
   private async resolveServerConfig(api: AuthenticatedApiClient): Promise<ResolvedServerConfig> {
     const environmentUrl = this.deps.getEnvironmentUrl();
@@ -8807,12 +11040,16 @@ export class ChatService {
     try {
       const served = await api.get<ServerTransportConfig>('/api/settings/serverConfig');
       if (served?.sseCompletionsUrl) config.endpoint = served.sseCompletionsUrl;
+      if (typeof served?.approvalJudgeModel === 'string') config.approvalJudgeModel = served.approvalJudgeModel;
     } catch (err) {
       this.deps.logger.debug(
         `CHAT: serverConfig lookup failed, using ${DEFAULT_COMPLETIONS_PATH}: ${
           err instanceof Error ? err.message : 'unknown'
         }`
       );
+      // Uncached so the next call retries. '' names no judge model, so the judge asks instead of
+      // falling back to auto while the admin's choice is unknown.
+      return { ...config, approvalJudgeModel: '' };
     }
 
     this.serverConfigCache = { environmentUrl, config };
@@ -9315,8 +11552,13 @@ const SCREEN_GUIDANCE: readonly string[] = [
   'screen_capture looks at other apps on this computer: without a target it lists the open',
   'windows, and with a window title or id it captures that window as an image you and the user',
   'see. To check a desktop app - an Electron dev build you started with bash_background, say -',
-  'wait for its window to open, then capture it by title instead of guessing how it looks. Each',
-  'capture asks the user first. For web pages use the browser tools.',
+  'wait for its window to open, then capture it by title instead of guessing how it looks. A',
+  'whole-screen capture asks the user first. For web pages use the browser tools.',
+  'To use an Electron app rather than only look at it, start it with app_launch instead of',
+  'bash_background (in a session with a folder), then app_snapshot and click and type by ref with',
+  'app_click and app_type, and check the result with app_screenshot. Drive the flow yourself instead',
+  'of asking the user to click through it. Only apps started that way can be driven; the user fills',
+  "password and one-time-code fields and decides the app's own permission prompts.",
 ];
 
 const SIMULATOR_GUIDANCE: readonly string[] = [
@@ -9324,8 +11566,8 @@ const SIMULATOR_GUIDANCE: readonly string[] = [
   'wants to see or try their iOS app, call simulator_view to open their live panel first, then',
   'simulator_build (xcodebuild for a scheme) and simulator_launch with the .app it returns. Check',
   'the app with simulator_screenshot rather than predicting it from the code: the image is in',
-  'points, so read tap coordinates straight off it for simulator_input. Each device asks the user',
-  'once. A failure that names a Fix (no Xcode, an unaccepted license, the wrong xcode-select, a',
+  'points, so read tap coordinates straight off it for simulator_input. Whether it asks the user',
+  'first follows their approval mode. A failure that names a Fix (no Xcode, an unaccepted license, the wrong xcode-select, a',
   'missing runtime or AXe) is for the user to run: tell them the exact fix and do not retry.',
 ];
 
@@ -9429,9 +11671,11 @@ const MEMORY_GUIDANCE: readonly string[] = [
 const HOST_GUIDANCE: readonly string[] = [
   'You can also work with the conversations in this project: session_list and session_read see',
   'them, session_spawn hands work to a new one, session_send speaks to one that already exists,',
-  'session_archive tidies one away and session_delete removes one permanently. Spawning,',
+  'session_archive tidies one away and session_delete removes them permanently. Spawning,',
   'archiving and deleting reach this project only, and a spawned session can read and change',
   'exactly the folders you can - it cannot be given others.',
+  'session_rename names this conversation or one you started once its work is known (the issue',
+  'or PR); a title the user chose by hand is left alone.',
   "session_send also reaches the user's conversations in other projects: session_list with scope",
   '"all" finds them. A message to another project, or to a conversation allowed to do more without',
   'asking than this one, waits until ITS user lets it in. Never try to get another conversation',
@@ -9444,9 +11688,10 @@ const HOST_GUIDANCE: readonly string[] = [
   'it with session_suggestion_update; if they decline it or say to do it here, withdraw it with',
   'session_suggestion_dismiss and do the work yourself. Never suggest the same work twice. A',
   'system reminder on a later turn tells you when they start or dismiss one.',
-  'A session that has started runs on its own and does NOT report back into this turn. Finish your',
-  'answer without it. Later, this conversation is told THAT it finished - never what it said,',
-  'so use session_read on its id when you need that. Never start a second session because the',
+  'A session that has started runs on its own; its report arrives in a later turn, not this one.',
+  'Finish your answer without it. When it finishes, its last reply (capped), branch and head land',
+  'here as an app notice, and you are told if it is waiting on the user; session_read is only for',
+  'more than that excerpt. session_list with children: true shows them all at a glance. Never start a second session because the',
   'first has not answered yet, and never start several to try',
   'variations of one task - each one spends the user credits and each one asks them to approve',
   'it first.',
@@ -9462,9 +11707,10 @@ const HOST_GUIDANCE: readonly string[] = [
   'Messages between sessions are capped: a few hops from whatever the user typed and a couple',
   'per turn. That cap is what stops two sessions messaging each other forever, so a refusal',
   'mentioning it is final - say what you have in this conversation and let the user carry it on.',
-  'Prefer session_archive over session_delete. Deleting cannot be undone, the user is asked every',
-  'single time, and you should only ever reach for it when they have asked for that particular',
-  'conversation to be deleted.',
+  'Prefer session_archive over session_delete. Deleting cannot be undone, the user is asked on',
+  'every call, and you should only ever reach for it when they have asked for those particular',
+  'conversations to be deleted. To delete several, name them all in one session_delete call (up',
+  'to 25) so the user answers once; never call it once per conversation.',
 ];
 
 /** The prompt carries the task, so a contract only has to add the outcome, role and acceptance criteria. */
@@ -9516,6 +11762,7 @@ const ORCHESTRATOR_GUIDANCE: readonly string[] = [
   "repository, so one agent's pop can take another's changes. Set work aside with a commit.",
   `At most ${MAX_CONCURRENT_SPAWNED} agents run at once; plan within that, and if a start is refused for`,
   'the limit, wait for one to finish before starting another.',
+  'Agents also go by the scene name the user sees (e.g. "Halvard"), usable as a session id.',
   'Track them with session_list and session_read if you need to. Once every agent you started',
   'has stopped running, the app wakes this conversation with how each one ended, so end your',
   'turn after starting them rather than polling or sleeping. When woken, review their results',
@@ -9721,34 +11968,59 @@ function renderTranscript(session: ChatSession): string {
  */
 type ChildReport = {
   localOnly?: boolean;
+  /** The reporting child, so a newer report from it replaces an older one still queued. */
+  childId?: string;
+  /**
+   * 'waiting' for a child blocked on the user, dropped from the queue once it moves on;
+   * 'archived' for one the user archived, which never supersedes a report still queued.
+   */
+  kind?: 'waiting' | 'archived';
   content: string;
   display: string;
+  /** The thread card's data; becomes ChatMessage.childReport unless the report is withheld. */
+  structured?: ChatChildReport;
+  /** Set on a 'waiting' notice; becomes ChatMessage.childWaiting. */
+  waiting?: ChatChildWaiting;
 };
 
+/** A child's title in its parent's wake entry; a device-local child's title stays off a hosted parent. */
+function wakeEntryTitle(child: Pick<ChatSession, 'title'>, withheld: boolean): string {
+  return withheld ? 'a device-local session' : child.title;
+}
+
+/** Heads the report of a child turn the user typed, so the parent does not take it for its own agent's run. */
+const ATTENDED_CHILD_TURN_NOTE =
+  '[App notice: the user took this turn in that conversation themselves, not at your request.]';
+
 /**
- * What a finished spawned session tells its parent.
+ * The header of what a finished spawned session tells its parent.
  *
- * The child's own output is NOT carried across. A spawned session runs on a prompt the parent
- * wrote, and piping its reply straight back in would put text the parent never read - produced
- * by a model the user was not watching - into the next request as though the user had typed it.
- * `stopReason` is stated when it means the run did not simply finish, because "it stopped after
- * too many tool calls" and "it answered" are very different things to build a next step on.
- *
- * `session_read` is how the parent gets the content, deliberately: one more tool call, held to
- * the same project scope, and visible in the transcript as a thing that was asked for.
+ * The child's last reply follows it, capped and framed as quoted data (see childReplyBlock), so
+ * the parent learns the outcome without reading the whole transcript; session_read stays for
+ * when the cap cut something it needs. `stopReason` is stated when the run did not simply
+ * finish, because "it stopped after too many tool calls" and "it answered" are very different
+ * things to build a next step on.
  */
-function describeChildOutcome(child: ChatSession): string {
+function waitingReasonText(reason: 'approval' | 'decision' | 'message' | undefined): string {
+  if (reason === 'approval') return 'an approval';
+  if (reason === 'decision') return 'a decision on its task';
+  if (reason === 'message') return 'a held message to be let in';
+  return 'their input';
+}
+
+function describeChildOutcome(child: ChatSession, name?: string): string {
   const last = [...child.messages].reverse().find(message => message.role === 'assistant');
-  const header = `The session you started, "${child.title}" (${child.id}), has finished.`;
-  const read = `Read it with session_read (${child.id}) if you need what it produced.`;
+  const who = `The session you started, ${name ? `${name} - ` : ''}"${child.title}" (${child.id})`;
+  const header = `${who}, has finished.`;
+  const read = `Its last reply is quoted below; use session_read (${child.id}) only if you need more than that.`;
 
   switch (classifyChildOutcome(child)) {
     case 'no-reply':
-      return `${header}\nIt produced no reply. ${read}`;
+      return `${header}\nIt produced no reply. Use session_read (${child.id}) to see what it did.`;
     case 'failed':
       return `${header}\nIt failed: ${last?.error ?? 'no reason was given'}`;
     case 'turn-budget':
-      return `${header} It ran out of its turn budget rather than finishing, so its work may be incomplete.\n${read}`;
+      return `${who}, paused at its turn budget before finishing, so its work is incomplete. Its last step is in its transcript; send it a message if it should carry on.\n${read}`;
     case 'context-limit':
       return `${header} It filled the model context and stopped, so its work may be incomplete.\n${read}`;
     case 'max-tokens':
@@ -9851,6 +12123,34 @@ interface ApprovalOutcome {
   mode?: ChatApprovalMode;
   /** What "always allow" would remember for each sub-command, e.g. `git commit *`; for the approval log. */
   patterns?: string[];
+  /** Why a card was shown, as codes; only set when one was. For the approval log. */
+  askedFor?: ApprovalReasonCode[];
+  /** Every reason code the tool's prompt carried, whether or not it stopped the call. For the approval log. */
+  reasonCodes?: ApprovalReasonCode[];
+  /** The judge's verdict on a call it rated in shadow; logged only, it decides nothing. Never rejects. */
+  judgeShadow?: Promise<JudgeRecord | undefined>;
+  /** Set for a shell command when the sandbox setting is on: whether it was routed into the sandbox. For the approval log. */
+  sandboxed?: boolean;
+  /** The judge's verdict when it was on: it ran the call (decidedBy `judge`) or the card asked. */
+  judge?: JudgeRecord;
+}
+
+/** approvalWhy on a card the judge would have rated, had the breaker not stopped it for this turn. */
+const JUDGE_BREAKER_REASON = 'Asking for the rest of this turn.';
+const JUDGE_UNCHECKED_REASON = "Couldn't check this automatically.";
+/** A status line bash_execute appends after the command's output (shellTools.ts `formatSections`). */
+const SHELL_STATUS_LINE = /^\[(exit [^\]\n]*|timed out [^\n]*|killed by [^\n]*)\]$/gm;
+
+/**
+ * Whether a call that returned did what it was asked, for the loop guard: a shell command whose
+ * last status line is `[exit 0]`, and any other tool that did not throw. A background start
+ * reports no result yet, so it never counts.
+ */
+function ranCleanly(tool: string, value: unknown): boolean {
+  if (tool === 'bash_background') return false;
+  if (tool !== 'bash_execute') return true;
+  if (typeof value !== 'string') return false;
+  return [...value.matchAll(SHELL_STATUS_LINE)].at(-1)?.[0] === '[exit 0]';
 }
 
 const LOOP_ASK_REASON = `Asked because the same call was repeated ${LOOP_THRESHOLD} times in a row.`;
@@ -9858,14 +12158,87 @@ const LOOP_ASK_REASON = `Asked because the same call was repeated ${LOOP_THRESHO
 /** Leads `askedBecause` for a card Full access showed; approvalSummary's reasonLabel matches on it. */
 const FULL_ACCESS_ASK_PREFIX = 'Asked in Full access because:';
 
+/** Leads `askedBecause` for a card Approve for me showed for the tool's own check; approvalSummary's reasonLabel matches on it. */
+const AUTO_ASK_PREFIX = 'Asked in Approve for me because:';
+
+const ASK_MODE_REASON = 'Asked because the conversation is in Ask mode, which asks before every call.';
+
 /**
- * Why Full access stops for a call it would otherwise run: the same two flags `autoApproves`
- * checks before any mode, with the tool's own words for them.
+ * Why 'auto' or 'ask' showed a card beyond the gate's own reasons, so every recorded ask names one.
+ * 'auto' names the tool's checks whenever the tool stopped the mode; with no gate reason and no tool
+ * flag it still names what is left (a part the mode does not cover). Null in Full access, which
+ * `fullAccessStopReasons` explains.
  */
-function fullAccessStopReasons(prompt: ApprovalPrompt): string[] {
-  if (prompt.irreversible) return ['It cannot be undone, so it is asked every time.'];
+function modeAskReason(
+  mode: ChatApprovalMode,
+  prompt: ApprovalPrompt,
+  shown: ApprovalPrompt,
+  gateReasons: number
+): { text: string; codes: ApprovalReasonCode[] } | null {
+  if (mode === 'full') return null;
+  if (mode === 'ask') return gateReasons > 0 ? null : { text: ASK_MODE_REASON, codes: ['ask-mode'] };
+  const toolStopped = prompt.irreversible || prompt.askInFull || prompt.askInAuto;
+  if (!toolStopped && gateReasons > 0) return null;
+  const source = shown.reasons?.length ? shown : prompt;
+  const reasons = source.reasons ?? [];
+  if (reasons.length > 0) {
+    const stopping = stoppingCodes(source, 'auto');
+    const fallback: ApprovalReasonCode = toolStopped ? 'tool-asks-in-auto' : 'part-undecided';
+    return {
+      text: `${AUTO_ASK_PREFIX} ${reasons.join(' ')}`,
+      codes: stopping.length > 0 ? stopping : [fallback],
+    };
+  }
+  return toolStopped
+    ? { text: `${AUTO_ASK_PREFIX} this tool asks before each run in this mode.`, codes: ['tool-asks-in-auto'] }
+    : { text: `${AUTO_ASK_PREFIX} a part of this call needs a decision of its own.`, codes: ['part-undecided'] };
+}
+
+/** One code per entry of `prompt.reasons`; a reason a tool left uncoded counts as `unknown`. */
+function reasonCodesOf(prompt: ApprovalPrompt): ApprovalReasonCode[] {
+  return (prompt.reasons ?? []).map((_, index) => prompt.reasonCodes?.[index] ?? 'unknown');
+}
+
+/**
+ * The codes among a prompt's reasons that stop the mode, for `askedFor`; the rest is card context.
+ * A prompt that does not say which stop (`stopCodes` unset) has every reason code count.
+ */
+function stoppingCodes(prompt: ApprovalPrompt, mode: 'auto' | 'full'): ApprovalReasonCode[] {
+  const codes = reasonCodesOf(prompt);
+  const stops = prompt.stopCodes?.[mode];
+  return stops ? codes.filter(code => stops.includes(code)) : codes;
+}
+
+/**
+ * Why Full access stops for a call that is not a hard-floor item: the same `askInFull` flag
+ * `autoApproves` checks, with the tool's own words for it.
+ */
+function fullAccessStopReasons(prompt: ApprovalPrompt): CodedReason[] {
   if (!prompt.askInFull) return [];
-  return prompt.reasons?.length ? [...prompt.reasons] : ['This tool asks in every mode, Full access included.'];
+  if (!prompt.reasons?.length) return [['tool-asks-in-full', 'This tool asks in every mode, Full access included.']];
+  const codes = reasonCodesOf(prompt);
+  return prompt.reasons.map((reason, index) => [codes[index], reason]);
+}
+
+/** The Full access stop codes that name a reason the tool says stops Full access; the generic code when none does. */
+function stoppingFullCodes(prompt: ApprovalPrompt, stops: readonly CodedReason[]): ApprovalReasonCode[] {
+  if (stops.length === 0) return [];
+  const stopping = stoppingCodes(prompt, 'full');
+  return stopping.length > 0 ? stopping : ['tool-asks-in-full'];
+}
+
+/** An "always" scope without its command patterns or shape: what a floor card may still remember. */
+function exactCallScope(always: ApprovalAlways): ApprovalAlways {
+  const { shape: _shape, ...rest } = always;
+  return { ...rest, commands: [] };
+}
+
+const SHELL_TOOL_NAMES: ReadonlySet<string> = new Set(CLAUDE_CODE_TOOLS.Bash.tools);
+
+/** The command of a shell tool call, which the hard floor reads for its refusals. */
+function shellCommandOf(call: ChatToolCall): string | undefined {
+  const command = call.input.command;
+  return SHELL_TOOL_NAMES.has(call.name) && typeof command === 'string' ? command : undefined;
 }
 
 function approvalRecord(
@@ -9891,6 +12264,25 @@ function shownCard(
 ): { requestedAt: string; askedBecause?: string } | undefined {
   if (!answer.asked || !requestedAt) return undefined;
   return { requestedAt, ...(askedBecause ? { askedBecause } : {}) };
+}
+
+/** The decider for a judge allow, or null when the record does not allow the call. */
+function judgeDecider(record: JudgeRecord, rules: readonly string[]): ChatApprovalDecidedBy | null {
+  if (record.decision !== 'allow' || !record.model || !record.risk || !record.authorized) return null;
+  return {
+    kind: 'judge',
+    model: record.model,
+    risk: record.risk,
+    authorized: record.authorized,
+    reason: record.reason,
+    ms: record.ms,
+    cached: record.cached,
+    ...(rules.length > 0 ? { rules: [...rules] } : {}),
+  };
+}
+
+function latestUserMessageId(session: ChatSession): string | null {
+  return session.messages.findLast(message => message.role === 'user' && !message.system)?.id ?? null;
 }
 
 function ruleDecider(rule: CompiledRule): ChatApprovalDecidedBy {
@@ -9935,6 +12327,8 @@ interface PartDecision {
   directories: string[];
   /** What covered the call, once nothing is left uncovered. */
   decidedBy: ChatApprovalDecidedBy;
+  /** Which parts each kind of cover settled, by index into the prompt's parts; see ChatToolApproval.coveredParts. */
+  coveredParts: NonNullable<ChatToolApproval['coveredParts']>;
 }
 
 /** The folders outside the shared ones a mode asks about: 'auto' only the ones the command may write in. */
@@ -9950,7 +12344,8 @@ function modeCovers(mode: ChatApprovalMode, part: ApprovalPart): boolean {
 
 /**
  * Each part of a `byPart` shell prompt, decided on its own: by an allow rule, an "Allow in this chat" given here
- * or in a session that spawned this one, or the mode. Null for any other prompt, which is decided whole.
+ * or in a session that spawned this one, or the mode. A `byPartWithRules` prompt the same, except that a part
+ * marked `needsRule` is covered by an allow rule alone. Null for any other prompt, which is decided whole.
  */
 function decideParts(
   prompt: ApprovalPrompt,
@@ -9958,20 +12353,37 @@ function decideParts(
   rules: PermissionRuleSet | undefined,
   gate: ApprovalGate,
   sessionId: string,
-  mode: ChatApprovalMode
+  mode: ChatApprovalMode,
+  // The repeat-call guard: the mode's own cover is withdrawn, rules and allowances still count.
+  withoutModeCover = false
 ): PartDecision | null {
   const always = prompt.always;
-  if (!prompt.byPart || !always || always.commands.length === 0 || always.ungranted?.length) return null;
+  if (
+    !(prompt.byPart || prompt.byPartWithRules) ||
+    !always ||
+    always.commands.length === 0 ||
+    always.ungranted?.length
+  ) {
+    return null;
+  }
+  // Null when any part is one the rule set never covers (unreadable, a protected path): see shellParts.
   const byRule = rules?.size ? rules.shellParts(subject) : null;
   const allowed = gate.allowedPatterns(sessionId, always.namespace);
   let rule: CompiledRule | null = null;
   let allowance = false;
   const uncovered: ApprovalPart[] = [];
+  const coveredParts: PartDecision['coveredParts'] = { rule: [], chat: [], mode: [] };
   always.commands.forEach((part, index) => {
     const covering = byRule?.[index] ?? null;
-    if (covering) rule ??= covering;
-    else if (partAllowed(allowed, part)) allowance = true;
-    else if (!modeCovers(mode, part)) uncovered.push(part);
+    if (covering) {
+      rule ??= covering;
+      coveredParts.rule.push(index);
+    } else if (part.needsRule) uncovered.push(part);
+    else if (partAllowed(allowed, part)) {
+      allowance = true;
+      coveredParts.chat.push(index);
+    } else if (withoutModeCover || !modeCovers(mode, part)) uncovered.push(part);
+    else coveredParts.mode.push(index);
   });
   // A Read or Edit rule clears a folder only for a call that rules allow whole, as PermissionRuleSet.allowing does.
   const allByRule = always.commands.every((_, index) => byRule?.[index]);
@@ -9983,7 +12395,7 @@ function decideParts(
     : rule
       ? ruleDecider(rule)
       : { kind: 'mode', mode };
-  return { uncovered, directories, decidedBy };
+  return { uncovered, directories, decidedBy, coveredParts };
 }
 
 interface AskedCard {
@@ -10018,18 +12430,21 @@ function narrowToParts(prompt: ApprovalPrompt, subject: PermissionSubject, parts
   };
 }
 
-/**
- * The rules "Allow in this project" saves: only when every rule is a prefix, so a one-off command with a
- * SHA or an id in it is never saved where it would never match again.
- */
-function projectRules(rules: readonly string[]): string[] {
-  return rules.every(rule => /^Bash\(.+:\*\)$/s.test(rule)) ? [...rules] : [];
-}
-
 /** Why a question-style card was closed unanswered; a racing click or recheck counts as the close. */
 function closedBy(settledBy: ApprovalSettledBy, aborted: boolean): ChatApprovalSystemReason {
   if (settledBy === 'user' || settledBy === 'covered') return aborted ? 'stopped' : 'moved-on';
   return settledBy;
+}
+
+const MAX_DENY_NOTE_CHARS = 500;
+
+/** A deny answer's note, trimmed and capped; '' when there is none. The answer comes over IPC, so its type is checked. */
+function denyNote(note: unknown): string {
+  return typeof note === 'string' ? note.trim().slice(0, MAX_DENY_NOTE_CHARS).trim() : '';
+}
+
+function notedDenialMessage(note: string): string {
+  return `The user declined to run this and said: ${note}\nDo not run it again; follow their note.`;
 }
 
 /** What the model is told about a call that did not run. Only a user's own click is a refusal. */
@@ -10037,6 +12452,9 @@ function deniedMessage(decidedBy: ChatApprovalDecidedBy): string {
   if (decidedBy.kind === 'rule') {
     const where = decidedBy.source ? ` in ${decidedBy.source}` : '';
     return `Refused by the user's deny rule ${decidedBy.rule}${where}. Do not try to run it again or work around it; tell the user what you wanted to do.`;
+  }
+  if (decidedBy.kind === 'floor') {
+    return `Refused: ${decidedBy.reason} It was not run. Do not try to run it again or work around it.`;
   }
   if (decidedBy.kind !== 'system') {
     return 'The user declined to run this. Do not try to run it again; ask them what to do instead.';
@@ -10142,6 +12560,9 @@ async function toCompletionMessages(
   deferredReplies?: Set<number>
 ): Promise<CompletionMessage[]> {
   const wire: CompletionMessage[] = [];
+  // A record whose guidance matches the last one sent changes only tools, which its tool change
+  // message carries; re-sending the guidance would add its full length to the cache write.
+  let sentGuidance: string | undefined;
 
   // Not `session.messages`: everything before the last `/clear` or `/compact` is deliberately
   // not sent. See contextPruning.sentHistory, including what it costs the prompt cache.
@@ -10151,13 +12572,14 @@ async function toCompletionMessages(
     // that cannot see the artifact it just wrote cannot revise it.
     const noted = withNotes(message, frameBoundary(message, frameRelay(message, restoreArtifactMarkup(message))));
     const toolState = toolStateMarks && message.role === 'user' ? message.toolState : undefined;
-    const text = toolState
-      ? noted
-        ? `${noted}\n\n${toolStateReminder(toolState)}`
-        : toolStateReminder(toolState)
-      : noted;
+    // An empty turn still carries its record, or the turn is not sent and its tool change is lost.
+    const guidance =
+      toolState && (toolState.text !== sentGuidance || !noted) ? toolStateReminder(toolState) : undefined;
+    const text = guidance ? (noted ? `${noted}\n\n${guidance}` : guidance) : noted;
     const markToolState = () => {
-      if (toolState) toolStateMarks?.push({ index: wire.length - 1, tools: toolState.tools });
+      if (!toolState) return;
+      toolStateMarks?.push({ index: wire.length - 1, tools: toolState.tools });
+      sentGuidance = toolState.text;
     };
 
     if (isImportedToolTurn(message)) {
@@ -10358,6 +12780,12 @@ export const RUN_HERE_PREAMBLE =
 /** The note the model gets about one suggestion the user acted on. See reportSuggestionOutcomes. */
 export function describeSuggestionOutcome(suggestion: ChatSpawnSuggestion): string {
   const name = `suggestion ${suggestion.id} ("${suggestion.title}")`;
+  if (suggestion.status === 'pending' && suggestion.autoStartError) {
+    return (
+      `The automatic start of ${name} failed after you were told it started: ${suggestion.autoStartError} ` +
+      'Nothing is running for it. It is back on the card for the user to start or dismiss; tell them.'
+    );
+  }
   const started = suggestion.started;
   if (suggestion.status !== 'started' || !started) {
     return `The user dismissed ${name}. Nothing was started; do not suggest it again unless they ask.`;
@@ -10380,7 +12808,9 @@ export function describeSuggestionOutcome(suggestion: ChatSpawnSuggestion): stri
         : suggestion.prompt;
     lines.push(`They edited it before starting. It was started with this prompt:\n${quoted}`);
   }
-  lines.push('This conversation is told when it finishes; use session_read on its id for what it said.');
+  lines.push(
+    'It reports back here when it finishes, with its last reply, branch and head; session_read on its id only if you need more.'
+  );
   return lines.join('\n');
 }
 
@@ -10440,6 +12870,8 @@ function automaticDisplay(automatic: ChatAutomaticOrigin): string {
       return `Loop: ${automatic.summary}`;
     case 'auto-fix':
       return `Auto-fix: ${automatic.summary}`;
+    case 'auto-review':
+      return `Auto review: ${automatic.summary}`;
   }
 }
 

@@ -59,6 +59,7 @@ export { CommandHandler } from './CommandHandler';
 export {
   AGENT_REGISTRY,
   buildSystemPrompt,
+  buildUntrustedSlackHistory,
   parseImageModelOverride,
   parseDataLakeCommand,
   isDataLakeCommand,
@@ -85,8 +86,13 @@ export type { PendingActionDeps, PendingActionResult } from './tools/pendingActi
 export { customAgentToPersona } from './custom-agent-adapter';
 
 // ─── Installer / OAuth ───────────────────────────────────────────────────────
-export { createInstallProvider, getDefaultInstallUrlOptions, getInstallUrlOptionsForWorkspace } from './installer';
-export type { InstallationMetadata, StateBinding } from './installer';
+export {
+  createInstallProvider,
+  getDefaultInstallUrlOptions,
+  getInstallUrlOptionsForWorkspace,
+  getWorkspaceIdFromInstallState,
+} from './installer';
+export type { InstallationMetadata, InstallCallbackOptions, StateBinding } from './installer';
 
 // ─── Org Slack Helpers ───────────────────────────────────────────────────────
 export {
@@ -327,6 +333,8 @@ export {
   isSlackUserValidationError,
   isSlackUserValidationErrorCode,
   isSlackUserValidationErrorByMessage,
+  getSlackApiErrorCode,
+  isExpectedSlackWorkspaceError,
   SLACK_USER_ERROR_MESSAGE_PATTERNS,
 } from './slack-export-errors';
 export type { SlackUserValidationError, SlackErrorType, SlackErrorMetadata } from './slack-export-errors';

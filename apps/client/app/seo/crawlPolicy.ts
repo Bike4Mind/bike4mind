@@ -54,12 +54,15 @@ export const CORE_DISALLOWED_PATHS: readonly string[] = [
   '/login',
   '/register',
   '/activate',
+  '/confirm/',
   '/accept-policies',
   '/verify-',
   '/auth',
   '/oauth',
   // Share links: a referral code is public by design and grants nothing, and the path only redirects to /register.
   '/r/',
+  // Public, but not for search results: the live status page.
+  '/status',
   // Authenticated product surfaces.
   '/admin',
   '/agent',
@@ -77,7 +80,6 @@ export const CORE_DISALLOWED_PATHS: readonly string[] = [
   '/profile',
   '/projects',
   '/skills',
-  '/status',
   '/studio',
   '/subscribe',
   '/subscriptions',
@@ -157,19 +159,53 @@ export function buildSitemapPaths(overlays: readonly PremiumRouteIndexing[]): st
   );
 }
 
+/**
+ * Whether a build for this SST stage publishes the crawl policy above. Production does,
+ * and so does a build with no stage at all (self-host, a plain `next build`), which keeps
+ * the operator's own host crawlable. Every other stage is a preview, staging or personal
+ * deploy whose robots.txt disallows everything.
+ *
+ * Must stay in step with noindexResponseInjection in infra/routerFunctionCode.ts, which
+ * sets `X-Robots-Tag: noindex, nofollow` on the same stages.
+ */
+export function isCrawlableStage(stage: string): boolean {
+  return stage === '' || stage === 'production';
+}
+
 /** Trailing slashes would double up when a path is appended. */
 export function normalizeOrigin(canonicalOrigin: string): string {
   return canonicalOrigin.replace(/\/+$/, '');
 }
 
+/** Root path, because robots.txt disallows /api/; rewritten to the handler in next.config.mjs. */
+export const PUBLISHED_SITEMAP_PATH = '/sitemap-published.xml';
+
 /**
- * The absolute `Sitemap:` URL for robots.txt, or undefined when there should be no
- * such line at all: with no configured origin it cannot be written absolutely (which
- * the spec requires), and with nothing to list it would point crawlers at an empty
- * file for no reason.
+ * Absolute `Sitemap:` URLs for robots.txt; empty without a configured origin, since the
+ * spec requires absolute URLs. The static sitemap is listed only when it has entries.
  */
-export function buildSitemapUrl(canonicalOrigin: string, sitemapPaths: readonly string[]): string | undefined {
+export function buildSitemapUrls(canonicalOrigin: string, sitemapPaths: readonly string[]): string[] {
   const origin = normalizeOrigin(canonicalOrigin);
-  if (!origin || sitemapPaths.length === 0) return undefined;
-  return `${origin}/sitemap.xml`;
+  if (!origin) return [];
+  return [...(sitemapPaths.length > 0 ? [`${origin}/sitemap.xml`] : []), `${origin}${PUBLISHED_SITEMAP_PATH}`];
+}
+
+const XML_ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' };
+
+function escapeXml(value: string): string {
+  return value.replace(/[&<>"']/g, ch => XML_ESCAPES[ch]);
+}
+
+export function buildPublishedSitemapXml(
+  canonicalOrigin: string,
+  entries: ReadonlyArray<{ path: string; lastmod: Date }>
+): string {
+  const origin = normalizeOrigin(canonicalOrigin);
+  const urls = origin
+    ? entries.map(({ path, lastmod }) => {
+        const mod = Number.isNaN(lastmod.getTime()) ? '' : `<lastmod>${lastmod.toISOString()}</lastmod>`;
+        return `<url><loc>${escapeXml(origin + path)}</loc>${mod}</url>\n`;
+      })
+    : [];
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.join('')}</urlset>\n`;
 }

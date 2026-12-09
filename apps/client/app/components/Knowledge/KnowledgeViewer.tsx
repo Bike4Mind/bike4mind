@@ -1,11 +1,11 @@
 /*
 Renders knowledge items by type: files (PDF, markdown, DOCX, CSV/JSON, text, code)
-and AI-reply artifacts (QuestMaster quest chains, Mermaid, Recharts, React/HTML/SVG,
-chess, lattice, Python). Each type has a dedicated viewer.
+and AI-reply artifacts (Mermaid, Recharts, React/HTML/SVG, chess, lattice, Python). Each type
+has a dedicated viewer; a retired in-chat QuestMaster plan tab shows the legacy plan note.
 */
 
 import HighlightedCode from '@client/app/components/common/HighlightedCode';
-import React, { useEffect, useMemo, useState, useCallback, useRef } from 'react';
+import React, { useEffect, useMemo, useState, useCallback, useRef, useSyncExternalStore } from 'react';
 import { downloadData } from '@client/app/utils/download';
 import { inlineBlessedScripts } from '@client/app/utils/inlineBlessedScripts';
 import {
@@ -41,8 +41,7 @@ import MarkdownViewer, { UnmarkedCitedPassage } from './MarkdownViewer';
 import { citedPassageForFile } from './citedPassage';
 import DocxViewer from './DOCXViewer';
 import CSVViewer from './CSVViewer';
-import QuestMasterReply from '../GenAI/QuestMasterReply';
-import { QuestMasterData } from '@bike4mind/common';
+import LegacyQuestMasterNote from '../GenAI/LegacyQuestMasterNote';
 import type { ArtifactType } from '@bike4mind/common';
 import PictureInPictureIcon from '@mui/icons-material/PictureInPicture';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
@@ -102,20 +101,22 @@ import JSONViewer from './JSONViewer';
 import { api } from '@client/app/contexts/ApiContext';
 import { findArtifactSaveTarget } from '@client/app/utils/artifactPersistence';
 import { useRefreshArtifactOnNewVersion } from '@client/app/hooks/useRefreshArtifactOnNewVersion';
+import { useOpenArtifactFollowsReplies } from '@client/app/hooks/useOpenArtifactFollowsReplies';
 import { useQueryClient } from '@tanstack/react-query';
+import { fabFileKeys } from '@client/app/hooks/data/fabFileKeys';
 import { useArtifact } from '@client/app/hooks/data/artifacts';
 import { useArtifactPersistence } from '@client/app/hooks/useArtifactPersistence';
 import ContentPreviewModal from '@client/app/components/ProfileModal/ContentPreviewModal';
 import { useAdminTools } from '@client/app/hooks/useAdminTools';
 import { useMessageFiles } from '@client/app/hooks/useMessageFiles';
 import { useIsMobile } from '@client/app/hooks/useIsMobile';
-import { useQuestExport } from '@client/app/hooks/data/useQuestExport';
 import ErrorBoundary from '@client/app/components/common/ErrorBoundary';
 import { extractMermaidFence } from '@client/app/utils/mermaidFence';
 import { serverStorageLimitMessage } from '@client/app/utils/storageQuota';
 import { getInsufficientCreditsMessage } from '@client/app/utils/error';
 import type { ReactArtifactGroupRole } from '@client/app/utils/reactArtifactGroup';
 import { reactPublishFiles } from '@client/app/utils/reactArtifactPublish';
+import { useSessionExportActionsDisabled } from '@client/app/components/Session/SessionExportActionsContext';
 
 // Dynamic imports for artifact viewers
 const ReactArtifactViewer = dynamic(() => import('./ReactArtifactViewer'), {
@@ -217,6 +218,7 @@ interface IFileKnowledgeItem extends IBaseKnowledgeItem {
   type: 'file';
   content: IFabFileDocument;
 }
+/** A retired in-chat QuestMaster plan; `content` is the legacy plan id and is never fetched. */
 interface IQuestMasterKnowledgeItem extends IBaseKnowledgeItem {
   type: 'questmaster';
   content: string;
@@ -462,12 +464,23 @@ interface KnowledgeViewerProps {
 const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({ autoHideOnEmpty = true, showLayoutControls = true }) => {
   const { currentSession, currentSessionId } = useSessions();
   const workBenchFiles = useWorkBenchFiles(currentSessionId);
-  const { systemFiles } = useSystemPromptFiles();
+  const { systemFiles, isLoading: systemFilesLoading } = useSystemPromptFiles();
   const { subscribeToAction } = useWebsocket();
   const { setWorkBenchFiles } = useWorkBenchActions();
 
   // Files attached to individual messages
   const messageFiles = useMessageFiles(currentSessionId);
+  // Whether the query useMessageFiles runs has answered (data or error, as isFetched), read from
+  // the cache rather than through a second observer, whose options would overwrite that query's.
+  const queryClient = useQueryClient();
+  const subscribeToQueryCache = useCallback(
+    (onChange: () => void) => queryClient.getQueryCache().subscribe(onChange),
+    [queryClient]
+  );
+  const messageFilesFetched = useSyncExternalStore(subscribeToQueryCache, () => {
+    const state = queryClient.getQueryState(fabFileKeys.ownBySession(currentSessionId ?? ''));
+    return !!state && (state.dataUpdateCount > 0 || state.errorUpdateCount > 0);
+  });
 
   const pendingMessageFilesRaw = useSessionLayout(s => s.pendingMessageFiles);
   const pendingMessageFiles = useMemo(() => pendingMessageFilesRaw || [], [pendingMessageFilesRaw]);
@@ -501,10 +514,11 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({ autoHideOnEmpty = tru
   const selectedArtifactId = useSessionLayout(s => s.selectedArtifactId);
   const previewFile = useSessionLayout(s => s.previewFile);
   const { canUseAdminTools } = useAdminTools();
+  const exportActionsDisabled = useSessionExportActionsDisabled();
   const isMobile = useIsMobile();
   const { selectedTabIndex, showLineNumbers } = useKnowledgeViewer();
   const layout = useSessionLayout(s => s.layout);
-  const questExport = useQuestExport();
+  const layoutRestoredOnLoad = useSessionLayout(s => s.layoutRestoredOnLoad);
   const [markdownContent, setMarkdownContent] = useState<string | null>(null);
   const [migratedArtifactIds] = useState<Set<string>>(new Set());
 
@@ -780,8 +794,8 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({ autoHideOnEmpty = tru
           items.push({
             id: artifact.id,
             type: 'questmaster',
-            content: artifact.content as string,
-            title: (artifact.content as QuestMasterData).title || 'Quest Plan',
+            content: typeof artifact.content === 'string' ? artifact.content : '',
+            title: 'Quest Plan',
             timestamp: artifactTimestamp,
           });
           break;
@@ -952,6 +966,31 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({ autoHideOnEmpty = tru
     }
   }, [knowledgeItems.length, recentArtifacts.length, trustedItemCount, autoHideOnEmpty, currentSessionId]); // Also watch recentArtifacts to prevent hiding during state updates
 
+  // A pane restored open on page load comes back without its artifact tabs (recentArtifacts is
+  // not persisted), so once the notebook's own sources have settled with nothing to show, close it
+  // rather than tell the user the notebook is empty. Decided once per load; a pane opened by hand
+  // never carries the marker and keeps the empty state. knowledgeIds stands in for the workbench
+  // files, which load a round-trip after the session doc.
+  const knowledgeIds = currentSession?.id === currentSessionId ? currentSession?.knowledgeIds : undefined;
+  useEffect(() => {
+    if (!layoutRestoredOnLoad || !autoHideOnEmpty) return;
+    if (!Array.isArray(knowledgeIds) || !messageFilesFetched || systemFilesLoading) return;
+    const hasContent = knowledgeItems.length > 0 || recentArtifacts.length > 0 || knowledgeIds.length > 0;
+    if (hasContent) {
+      useSessionLayout.setState({ layoutRestoredOnLoad: false });
+    } else {
+      setSessionLayout({ layout: 'hide' });
+    }
+  }, [
+    layoutRestoredOnLoad,
+    autoHideOnEmpty,
+    knowledgeIds,
+    messageFilesFetched,
+    systemFilesLoading,
+    knowledgeItems.length,
+    recentArtifacts.length,
+  ]);
+
   // Effect: Auto-switch tab when selectedArtifactId changes.
   useEffect(() => {
     if (!selectedArtifactId) return;
@@ -994,9 +1033,6 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({ autoHideOnEmpty = tru
       const streamedMsg = msg as z.infer<typeof StreamedChatCompletionAction>;
       setIsLoading(!!streamedMsg.statusMessage);
 
-      // A questmaster item's content is its plan id, which QuestMasterReply fetches and
-      // subscribes by, so a streamed reply must never rewrite it.
-
       if (currentArtifactData.type === 'code' && currentArtifactData.id) {
         // Code artifacts need no update during streaming; a no-op here avoids a loop.
       }
@@ -1026,6 +1062,7 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({ autoHideOnEmpty = tru
     [currentItem]
   );
   useRefreshArtifactOnNewVersion(restoreOpenArtifact);
+  useOpenArtifactFollowsReplies({ sessionId: currentSessionId, shownItemId: currentItem?.id, subscribeToAction });
 
   // Keyed on primitive item props so it does not depend on the whole array.
   useEffect(() => {
@@ -1181,9 +1218,6 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({ autoHideOnEmpty = tru
       case 'svg':
         contentToPublish = currentItem.content.content;
         break;
-      case 'questmaster':
-        contentToPublish = currentItem.content;
-        break;
       case 'python':
         contentToPublish = `\`\`\`python\n${currentItem.content.content}\n\`\`\``;
         break;
@@ -1223,7 +1257,7 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({ autoHideOnEmpty = tru
     // publish wiring runs the elision detector, whose JS-bearing scans are gated on this value. A
     // widened `string` compiled fine and silently disabled those scans - narrow so a new unhandled
     // kind is a compile error here instead.
-    let type: ArtifactType = item.type;
+    const type: ArtifactType = item.type;
     let content = '';
     // ArtifactData is a union with no top-level `title`; each case below sets it
     // from the per-type content. Fall back to a generic title.
@@ -1247,10 +1281,6 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({ autoHideOnEmpty = tru
       case 'python':
         content = item.content.content;
         title = (item.content as { title?: string }).title || title;
-        break;
-      case 'questmaster':
-        type = 'code';
-        content = typeof item.content === 'string' ? item.content : '';
         break;
       default:
         toast.error("This artifact type can't be published yet");
@@ -1348,10 +1378,6 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({ autoHideOnEmpty = tru
             }
           }
           break;
-        case 'questmaster':
-          await copyToClipboard(currentItem.content);
-          toast.success('Content copied to clipboard');
-          break;
         case 'code':
           await copyToClipboard(currentItem.content.code);
           toast.success('Content copied to clipboard');
@@ -1445,9 +1471,6 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({ autoHideOnEmpty = tru
             if (isHtmlFile) setIsPreparingDownload(false);
           }
         }
-        break;
-      case 'questmaster':
-        questExport.startExport(currentItem.id);
         break;
       case 'code':
         downloadFile(
@@ -1759,7 +1782,7 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({ autoHideOnEmpty = tru
                   </span>
                 </Tooltip>
               )}
-              {canUseAdminTools && (
+              {canUseAdminTools && !exportActionsDisabled && (
                 <Tooltip title="Publish" disableInteractive>
                   <IconButton
                     size="sm"
@@ -1776,7 +1799,7 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({ autoHideOnEmpty = tru
               <Tooltip
                 title={
                   knowledgeItems[selectedTabIndex]?.type === 'questmaster'
-                    ? 'Use Export for Quest Plans'
+                    ? 'Nothing to copy'
                     : isCopying
                       ? 'Copied!'
                       : 'Copy Content'
@@ -1818,9 +1841,7 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({ autoHideOnEmpty = tru
                     isPreparingDownload
                       ? 'Preparing download...'
                       : knowledgeItems[selectedTabIndex]?.type === 'questmaster'
-                        ? questExport.isExporting
-                          ? `Exporting... ${questExport.progress}%`
-                          : 'Export Quest Plan'
+                        ? 'Nothing to download'
                         : 'Download Content'
                   }
                   disableInteractive
@@ -1828,13 +1849,13 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({ autoHideOnEmpty = tru
                   <IconButton
                     size="sm"
                     onClick={handleDownload}
-                    disabled={questExport.isExporting || questExport.isStarting || isPreparingDownload}
+                    disabled={isPreparingDownload || knowledgeItems[selectedTabIndex]?.type === 'questmaster'}
                     sx={(theme: Theme) => ({
                       borderColor: theme.palette.divider,
                     })}
                     data-testid="knowledgeviewer-download-btn"
                   >
-                    {questExport.isExporting || isPreparingDownload ? (
+                    {isPreparingDownload ? (
                       <CircularProgress size="sm" sx={{ '--CircularProgress-size': '16px' }} />
                     ) : (
                       <FileDownloadOutlinedIcon sx={{ fontSize: 16 }} />
@@ -1844,27 +1865,29 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({ autoHideOnEmpty = tru
               )}
             </ButtonGroup>
 
-            {knowledgeItems[selectedTabIndex]?.type !== 'file' && (
-              <Button
-                size="sm"
-                variant="solid"
-                startDecorator={<ShareIcon sx={{ fontSize: 16 }} />}
-                onClick={handleShareArtifact}
-                data-testid="artifact-viewer-share"
-                sx={{
-                  backgroundColor: brand[800],
-                  color: '#fff',
-                  fontWeight: 600,
-                  // Colour alone on hover, matching the card's Share button.
-                  transition: 'background-color 0.15s ease',
-                  '&:hover': {
-                    backgroundColor: brand[900],
-                  },
-                }}
-              >
-                Share
-              </Button>
-            )}
+            {!exportActionsDisabled &&
+              knowledgeItems[selectedTabIndex]?.type !== 'file' &&
+              knowledgeItems[selectedTabIndex]?.type !== 'questmaster' && (
+                <Button
+                  size="sm"
+                  variant="solid"
+                  startDecorator={<ShareIcon sx={{ fontSize: 16 }} />}
+                  onClick={handleShareArtifact}
+                  data-testid="artifact-viewer-share"
+                  sx={{
+                    backgroundColor: brand[800],
+                    color: '#fff',
+                    fontWeight: 600,
+                    // Colour alone on hover, matching the card's Share button.
+                    transition: 'background-color 0.15s ease',
+                    '&:hover': {
+                      backgroundColor: brand[900],
+                    },
+                  }}
+                >
+                  Share
+                </Button>
+              )}
             {artifactShareModal}
 
             <Tooltip title="Close Knowledge Preview" disableInteractive>
@@ -1963,6 +1986,8 @@ const KnowledgeContent: React.FC<{
   refreshKey?: number;
   showLineNumbers?: boolean;
 }> = ({ item, isLoading, currentSession, refreshKey, showLineNumbers = false }) => {
+  // Saving persists the artifact to the library and can promote it to a tool, so it is an export.
+  const exportActionsDisabled = useSessionExportActionsDisabled();
   // Lazy loading state for large code blocks
   const [isCodeContentReady, setIsCodeContentReady] = React.useState(true);
   // Lazy loading effect for large code blocks to prevent UI freeze
@@ -2233,25 +2258,8 @@ const KnowledgeContent: React.FC<{
           key={refreshKey}
         />
       );
-    case 'questmaster': {
-      const questMasterPlanId = item.content;
-      if (!currentSession) {
-        return (
-          <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
-            <Typography level="body-lg">
-              Send a message to the AI to begin your session and view this content.
-            </Typography>
-          </Box>
-        );
-      }
-      return (
-        <QuestMasterReply
-          questMasterPlanId={questMasterPlanId}
-          isInKnowledgeViewer={true}
-          currentSession={currentSession}
-        />
-      );
-    }
+    case 'questmaster':
+      return <LegacyQuestMasterNote />;
     case 'code': {
       const codeData = item.content;
 
@@ -2371,7 +2379,11 @@ const KnowledgeContent: React.FC<{
       const reactData = item.content;
       return (
         <Box sx={{ width: '100%', height: '100%' }}>
-          <ReactArtifactViewer artifact={reactData} group={item.reactGroup} onSave={handleSaveReactArtifact} />
+          <ReactArtifactViewer
+            artifact={reactData}
+            group={item.reactGroup}
+            onSave={exportActionsDisabled ? undefined : handleSaveReactArtifact}
+          />
         </Box>
       );
     }
@@ -2426,7 +2438,10 @@ const KnowledgeContent: React.FC<{
           }
         >
           <Box sx={{ width: '100%', height: '100%' }}>
-            <PythonArtifactViewer artifact={pythonData} onSave={handleSavePythonArtifact} />
+            <PythonArtifactViewer
+              artifact={pythonData}
+              onSave={exportActionsDisabled ? undefined : handleSavePythonArtifact}
+            />
           </Box>
         </ErrorBoundary>
       );

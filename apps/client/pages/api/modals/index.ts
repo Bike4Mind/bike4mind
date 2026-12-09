@@ -1,11 +1,11 @@
-import { ModalModel } from '@bike4mind/database/social';
+import { ModalModel } from '@bike4mind/database/models/social/ModalModel';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
 import { ForbiddenError } from '@bike4mind/server-utils/utils/errors';
 import { FilterQuery } from 'mongoose';
 import { IModalDocument, hasAdminPermission } from '@bike4mind/common';
 import { withSignedModalImage } from '@client/server/tools/modalImageUrls';
-import { extractVariantForViewer, viewerClassifier } from '@bike4mind/services';
+import { extractVariantForViewer, viewerClassifier } from '@bike4mind/services/audienceVariants';
 
 const WHATS_NEW_TAG = 'whats-new';
 
@@ -67,7 +67,7 @@ const handler = baseApi().get(
       // customer). Surface it so a sustained rate is detectable. The classifier
       // is a synchronous in-memory tag check, so this should effectively never
       // fire; wire a counter/alert here if it ever becomes I/O-bound.
-      console.warn('[modals] viewer classification failed; fell back to safe default', {
+      req.logger.warn('Viewer classification failed; fell back to safe default', {
         safeDefaultKey: audienceKey,
         userId: req.user?.id,
         error: error instanceof Error ? error.message : String(error),

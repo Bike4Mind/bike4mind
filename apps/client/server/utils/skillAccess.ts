@@ -1,5 +1,5 @@
 // apps/client/server/utils/skillAccess.ts
-import { organizationRepository } from '@bike4mind/database/infra';
+import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
 import { ISkill, IUserShare, IGroupShare, Permission, canAdministerOrganization } from '@bike4mind/common';
 import { skillContentHash } from '@bike4mind/server-utils/skillMarket/contentHash';
 

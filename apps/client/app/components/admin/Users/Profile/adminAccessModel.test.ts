@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { describeProvenance, permissionProvenance, roleGrantBlockedReason } from './adminAccessModel';
+import {
+  UNHELD_HOLDER_GRANTED_HINT,
+  describeProvenance,
+  permissionProvenance,
+  roleGrantBlockedReason,
+  roleRemovalBlockedReason,
+} from './adminAccessModel';
 
 const SUPPORT_AGENT = {
   id: 'aaaaaaaaaaaaaaaaaaaaaaaa',
@@ -49,13 +55,43 @@ describe('describeProvenance', () => {
 });
 
 describe('roleGrantBlockedReason', () => {
-  it('never blocks a full admin', () => {
+  it('does not block a full admin from a role of ordinary permissions', () => {
     expect(roleGrantBlockedReason({ isAdmin: true }, ROLES[1])).toBeNull();
+  });
+
+  it('blocks a delegate from a role carrying a holder-granted permission they lack, but not a full admin', () => {
+    const approvers = { permissions: ['support:read', 'credits:approve_self_grant'] as const };
+    const delegate = { adminPermissions: ['support:read'] };
+    expect(roleGrantBlockedReason(delegate, approvers)).toBe('You do not hold Approve self-grants');
+    expect(
+      roleGrantBlockedReason({ adminPermissions: ['support:read', 'credits:approve_self_grant'] }, approvers)
+    ).toBeNull();
+    expect(roleGrantBlockedReason({ isAdmin: true }, approvers)).toBeNull();
   });
 
   it('blocks a delegate from a role carrying a permission they lack, counting their own roles', () => {
     const delegate = { adminPermissions: ['support:read'], roleAdminPermissions: ['users:moderate'] };
     expect(roleGrantBlockedReason(delegate, ROLES[0])).toBeNull();
     expect(roleGrantBlockedReason(delegate, ROLES[1])).toBe('You do not hold Adjust credits');
+  });
+});
+
+describe('roleRemovalBlockedReason', () => {
+  const role = { permissions: ['support:read', 'credits:approve_self_grant'] };
+
+  const delegate = { adminPermissions: ['support:read'] };
+
+  it('blocks removing a role whose holder-granted permission the actor lacks', () => {
+    expect(roleRemovalBlockedReason(delegate, role, [])).toBe(UNHELD_HOLDER_GRANTED_HINT);
+  });
+
+  it('allows it for a holder or full admin, or when the permission stays through another source', () => {
+    expect(roleRemovalBlockedReason({ adminPermissions: ['credits:approve_self_grant'] }, role, [])).toBeNull();
+    expect(roleRemovalBlockedReason({ isAdmin: true }, role, [])).toBeNull();
+    expect(roleRemovalBlockedReason(delegate, role, ['credits:approve_self_grant'])).toBeNull();
+  });
+
+  it('never blocks removing a role of ordinary permissions', () => {
+    expect(roleRemovalBlockedReason({ isAdmin: true }, ROLES[1], [])).toBeNull();
   });
 });

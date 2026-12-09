@@ -170,6 +170,10 @@ interface ModelSelectionProps {
   onSettingsClick?: (model: ModelInfo) => void;
   /** Rendered inside the sticky header, above the search/filter row, so it pins with it. */
   stickyHeader?: React.ReactNode;
+  /** Hides (rather than locks) every model it rejects, in the main list, pinned sections and locked group. */
+  isModelSelectable?: (model: ModelInfo) => boolean;
+  /** Hides the admin "Manage models" button, for embedded pickers whose host modal would stay open over /admin. */
+  hideManageModels?: boolean;
 }
 
 export const SELF_HOSTED_BACKEND = SELF_HOSTED_PICKER_GROUP;
@@ -627,6 +631,8 @@ const ModelSelection: React.FC<ModelSelectionProps> = ({
   onModelFilterChange,
   onSettingsClick,
   stickyHeader,
+  isModelSelectable,
+  hideManageModels,
 }) => {
   const { isLoading, error } = useModelInfo();
   const {
@@ -650,6 +656,8 @@ const ModelSelection: React.FC<ModelSelectionProps> = ({
     debouncedValue: debouncedSearchQuery,
     setValue: setSearchQuery,
   } = useDebounceValue('', 500);
+  // Padded or pasted queries ("  haiku  ", "claude  sonnet") match like the typed form; spaces alone are no search.
+  const searchTerm = debouncedSearchQuery.trim().replace(/\s+/g, ' ');
   const searchRef = useRef<HTMLInputElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const hasScrolledRef = useRef(false);
@@ -730,7 +738,9 @@ const ModelSelection: React.FC<ModelSelectionProps> = ({
     }
 
     // Filter out excluded models
-    const withoutExcluded = availableModels.filter(m => !EXCLUDED_MODEL_IDS.includes(m.id));
+    const withoutExcluded = availableModels.filter(
+      m => !EXCLUDED_MODEL_IDS.includes(m.id) && (!isModelSelectable || isModelSelectable(m))
+    );
 
     // Filter out deprecated models (e.g., models with deprecationDate in the past)
     const withoutDeprecated = withoutExcluded.filter(m => !isModelDeprecated(m));
@@ -738,7 +748,7 @@ const ModelSelection: React.FC<ModelSelectionProps> = ({
     // Bedrock profiles, dated snapshots and unavailable rows collapse to one usable row per model.
     const deduped = dedupeModelsForPicker(withoutDeprecated, preferredModelIds, model);
 
-    const searchLower = debouncedSearchQuery.toLowerCase();
+    const searchLower = searchTerm.toLowerCase();
     const matchesSearch = (candidate: ModelInfo) => modelMatchesSearch(candidate, searchLower);
     const searchFiltered = deduped.filter(matchesSearch);
 
@@ -796,10 +806,11 @@ const ModelSelection: React.FC<ModelSelectionProps> = ({
     accessibleImageModels,
     accessibleVideoModels,
     modelFilter,
-    debouncedSearchQuery,
+    searchTerm,
     showAllModels,
     preferredModelIds,
     model,
+    isModelSelectable,
   ]);
 
   // Auto-expand the selected model's backend when it changes
@@ -840,7 +851,7 @@ const ModelSelection: React.FC<ModelSelectionProps> = ({
 
   // Derive effective expanded backends from user toggles and search state
   const expandedBackends = useMemo(() => {
-    if (debouncedSearchQuery) {
+    if (searchTerm) {
       // Expand all backends (including Favorites) when searching
       const all = new Set(Object.keys(modelsByBackend));
       all.add('Recommended');
@@ -848,7 +859,7 @@ const ModelSelection: React.FC<ModelSelectionProps> = ({
       return all;
     }
     return userToggledBackends;
-  }, [debouncedSearchQuery, modelsByBackend, userToggledBackends]);
+  }, [searchTerm, modelsByBackend, userToggledBackends]);
 
   // lastUsedTextModel / lastUsedImageModel now ride along in buildModelSelectionPatch, which
   // setModel applies - see aiSettingsUtils.
@@ -868,17 +879,18 @@ const ModelSelection: React.FC<ModelSelectionProps> = ({
         : 'text';
   const lockedPickerModels = useMemo(() => {
     if (!lockedModels) return [];
-    const searchLower = debouncedSearchQuery.toLowerCase();
+    const searchLower = searchTerm.toLowerCase();
     const shown = lockedModels.filter(
       candidate =>
         (shownLockedType === null || candidate.type === shownLockedType) &&
         !isModelDeprecated(candidate) &&
         !EXCLUDED_MODEL_IDS.includes(candidate.id) &&
+        (!isModelSelectable || isModelSelectable(candidate)) &&
         modelMatchesSearch(candidate, searchLower)
     );
     // Same dedupe as the main list: drops disabled models (no plan unlocks them) and collapses twins.
     return sortModelsForPicker(dedupeModelsForPicker(shown, new Set(), model));
-  }, [shownLockedType, lockedModels, debouncedSearchQuery, model]);
+  }, [shownLockedType, lockedModels, searchTerm, model, isModelSelectable]);
 
   const handleModelSelect = useCallback(
     (selectedModel: ModelInfo) => {
@@ -1136,7 +1148,7 @@ const ModelSelection: React.FC<ModelSelectionProps> = ({
     const cards = modelsByBackend[backend];
     const currentModels = cards.filter(candidate => !candidate.isSuperseded);
     const olderModels = cards.filter(candidate => candidate.isSuperseded);
-    const olderExpanded = !!debouncedSearchQuery || expandedOlderBackends.has(backend);
+    const olderExpanded = !!searchTerm || expandedOlderBackends.has(backend);
     const selectedOlderModels = olderModels.filter(candidate => candidate.id === model);
     return (
       <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
@@ -1147,7 +1159,7 @@ const ModelSelection: React.FC<ModelSelectionProps> = ({
               variant="plain"
               color="neutral"
               data-testid={`older-models-toggle-${backend}`}
-              disabled={!!debouncedSearchQuery}
+              disabled={!!searchTerm}
               aria-expanded={olderExpanded}
               aria-controls={`older-models-content-${backend}`}
               endDecorator={<ExpandMoreIcon sx={{ transform: olderExpanded ? 'rotate(180deg)' : 'none' }} />}
@@ -1421,7 +1433,7 @@ const ModelSelection: React.FC<ModelSelectionProps> = ({
             </IconButton>
           </Tooltip>
 
-          {isAdmin && (
+          {isAdmin && !hideManageModels && (
             <Tooltip title="Manage models in Admin > Models">
               <IconButton
                 data-testid="model-selection-manage-models-btn"
@@ -1451,7 +1463,7 @@ const ModelSelection: React.FC<ModelSelectionProps> = ({
 
       {/* Models Grid */}
       {/* No access to any models */}
-      {!hasVisibleModels && lockedPickerModels.length === 0 && !debouncedSearchQuery && (
+      {!hasVisibleModels && lockedPickerModels.length === 0 && !searchTerm && (
         <Box data-testid="model-selection-no-access" sx={{ padding: '32px', textAlign: 'center' }}>
           <Typography level="body-md" sx={{ color: 'text.primary', fontWeight: 500, mb: 1 }}>
             You don&apos;t have access to any AI models.
@@ -1463,10 +1475,10 @@ const ModelSelection: React.FC<ModelSelectionProps> = ({
       )}
 
       {/* No models found for search query */}
-      {!hasVisibleModels && lockedPickerModels.length === 0 && debouncedSearchQuery && (
+      {!hasVisibleModels && lockedPickerModels.length === 0 && searchTerm && (
         <Box data-testid="model-selection-no-results" sx={{ padding: '32px', textAlign: 'center' }}>
           <Typography level="body-sm" sx={{ color: 'neutral.500' }}>
-            No models found for &quot;{searchQuery}&quot;
+            No models found for &quot;{searchTerm}&quot;
           </Typography>
         </Box>
       )}

@@ -21,6 +21,7 @@ vi.mock('next/server', () => {
 });
 
 import { proxy } from './proxy';
+import { bypassesServiceWorker } from './app/swRoutes';
 import type { NextRequest } from 'next/server';
 
 function makeRequest(url: string, headers: Record<string, string> = {}): NextRequest {
@@ -85,6 +86,27 @@ describe('proxy CSP header', () => {
     for (const directive of ['script-src', 'frame-src', 'connect-src']) {
       expect(sources(directive)).toContain('https://challenges.cloudflare.com');
     }
+  });
+
+  // The service worker re-fetches cross-origin requests, and a worker fetch is checked against
+  // connect-src, not script-src: a host on script-src alone loads on a first visit, then fails with
+  // no CSP report on every page the worker controls (see bypassesServiceWorker in app/swRoutes.ts).
+  it('lets every script-src host load on a page the service worker controls', () => {
+    const csp = proxy(makeRequest('https://app.bike4mind.com/new')).headers.get('Content-Security-Policy') ?? '';
+    const sources = (name: string) => (csp.match(new RegExp(`${name} ([^;]*)`))?.[1] ?? '').split(/\s+/);
+    const connectSrc = sources('connect-src');
+    const workerMayFetch = (origin: string) => {
+      const { hostname } = new URL(origin);
+      return connectSrc.some(
+        src => src === origin || (src.startsWith('https://*.') && hostname.endsWith(src.slice('https://*'.length)))
+      );
+    };
+
+    const scriptHosts = sources('script-src').filter(src => src.startsWith('https://'));
+    expect(scriptHosts).toContain('https://connect.facebook.net');
+    expect(scriptHosts.filter(origin => !workerMayFetch(origin) && !bypassesServiceWorker(new URL(origin)))).toEqual(
+      []
+    );
   });
 
   // connect-src too: the service worker's image cache re-fetches tiles, and a worker fetch is
@@ -661,7 +683,11 @@ describe('proxy configured object-store origin', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.stubEnv('S3_PRESIGN_ENDPOINT', configured);
     expect(policy()).toBe(baseline);
-    expect(warn).toHaveBeenCalledExactlyOnceWith('[csp] ignoring invalid S3_PRESIGN_ENDPOINT');
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(warn.mock.calls[0][0]))).toMatchObject({
+      name: 'S3_PRESIGN_ENDPOINT',
+      message: '[csp] ignoring invalid deployment media origin',
+    });
   });
 
   it.each(['/api/files', '/p/example', '/embed/chat'])('preserves policy exclusions for %s', path => {

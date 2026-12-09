@@ -1,9 +1,9 @@
-import { assignPersonas } from './agentPersona';
 import { DEFAULT_NOTIFY_SCOPE, type NotifyScope } from './attention';
 import { deriveTaskAgentState } from './agentState';
 import type { ChatMessage, ChatSessionStatus, ChatSessionSummary, ChatToolCall } from './chat';
 import type { LocalLoopDetail, LocalLoopSummary } from './localLoops';
 import { descendantsOf } from './spawnTree';
+import { personasUnder } from './stagePersonas';
 import { describeToolInput } from './toolDetail';
 
 /*
@@ -89,6 +89,18 @@ export function needsYouCount(
   ).length;
 }
 
+/**
+ * The dock badge: every session waiting on the user, whatever the notify scope. The scope decides
+ * who may interrupt (notices, the chime); the badge answers whether anything is waiting at all, so a
+ * plain session parked on an approval must show on it too. Archived and deleted sessions still never count.
+ */
+export function needsYouBadgeCount(
+  statuses: ReadonlyMap<string, ChatSessionStatus>,
+  sessions: readonly ChatSessionSummary[]
+): number {
+  return needsYouCount(statuses, sessions, 'all');
+}
+
 /** The top of `sessionId`'s spawn chain among the listed sessions; itself when it was not spawned. */
 export function rootSessionOf(sessions: readonly ChatSessionSummary[], sessionId: string): string {
   const byId = new Map(sessions.map(session => [session.id, session]));
@@ -108,14 +120,7 @@ export function needsYouTitle(sessions: readonly ChatSessionSummary[], sessionId
   const session = sessions.find(candidate => candidate.id === sessionId);
   if (!session) return 'A session needs you';
   if (sessionId !== rootId) {
-    // The same subjects the roster hands the Tavern, so the notice and the stage agree on the name.
-    const agents = descendantsOf(sessions, rootId).map(({ session: agent }) => ({
-      id: agent.id,
-      createdAt: agent.createdAt,
-      title: agent.title.trim() || 'Untitled agent',
-      seedPrompt: agent.origin.seedPrompt,
-    }));
-    const persona = assignPersonas(agents).get(sessionId);
+    const persona = personasUnder(sessions, rootId).get(sessionId);
     if (persona) return `${persona.label} needs you`;
   }
   return `${session.title.trim() || 'Untitled session'} needs you`;

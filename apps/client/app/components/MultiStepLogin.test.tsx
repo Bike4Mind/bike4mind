@@ -34,6 +34,7 @@ const mocks = vi.hoisted(() => ({
   trackSignupConversion: vi.fn(),
   applyRedirect: vi.fn(),
   navigate: vi.fn(),
+  routerState: { pathname: '/login' },
   // Mutable so the "already logged in" tests can vary the session state. Not reset by
   // vi.clearAllMocks() (it only touches mock fns) - each describe's beforeEach resets these.
   userState: { currentUser: null as unknown },
@@ -62,10 +63,27 @@ vi.mock('@client/app/hooks/data/auth', async () => {
       };
     },
     useSendOTC: () => ({ mutateAsync: mocks.sendOTC, isPending: false }),
-    useVerifyOTC: () => ({ mutateAsync: mocks.verifyOTC, isPending: false }),
+    // Mirrors the real mutation: isPending is true while the call is in flight, so the code input is disabled then.
+    useVerifyOTC: () => {
+      const [isPending, setIsPending] = useState(false);
+      const mutateAsync = async (...args: unknown[]) => {
+        setIsPending(true);
+        try {
+          return await mocks.verifyOTC(...args);
+        } finally {
+          setIsPending(false);
+        }
+      };
+      return { mutateAsync, isPending };
+    },
     useStartOAuthSignIn: () => mocks.startOAuthSignIn,
   };
 });
+vi.mock('./AccountSuspendedNotice', () => ({
+  AccountSuspendedNotice: ({ category }: { category: string }) => (
+    <div data-testid="account-suspended-notice">{category}</div>
+  ),
+}));
 vi.mock('@client/app/contexts/UserContext', () => ({
   useUser: () => ({ setCurrentUser: mocks.setCurrentUser, currentUser: mocks.userState.currentUser }),
 }));
@@ -97,7 +115,7 @@ vi.mock('@client/app/hooks/data/passkeys', () => ({
 }));
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => mocks.navigate,
-  useRouter: () => ({ history: {} }),
+  useRouter: () => ({ history: { location: { pathname: mocks.routerState.pathname } } }),
 }));
 // finishLogin calls applyRedirect(router.history, ...); stub it so the empty history is inert.
 vi.mock('@client/app/utils/authRedirect', async importOriginal => ({
@@ -143,36 +161,44 @@ const loginTree = (props: React.ComponentProps<typeof MultiStepLogin> = {}) => (
 );
 const renderLogin = (props: React.ComponentProps<typeof MultiStepLogin> = {}) => render(loginTree(props));
 
+type User = ReturnType<typeof userEvent.setup>;
+
 const textboxIn = (testId: string) => within(screen.getByTestId(testId)).getByRole('textbox');
 const checkboxIn = (testId: string) => within(screen.getByTestId(testId)).getByRole('checkbox');
+
+// Per-keystroke typing re-renders the whole login tree; no test here asserts per-keystroke behaviour.
+const enterText = async (user: User, element: Element, text: string) => {
+  await user.click(element);
+  await user.paste(text);
+};
 
 // useJoinWaitlist passes the email as a history-state updater, never in the query string.
 const expectWaitlistNavigation = (source: string, email: string | undefined) => {
   expect(mocks.navigate).toHaveBeenCalledWith(
     expect.objectContaining({ to: '/subscribe', search: { source }, state: expect.any(Function) })
   );
-  const { state } = mocks.navigate.mock.calls.at(-1)[0];
+  const [{ state }] = mocks.navigate.mock.lastCall as [{ state: (prev: { key: string }) => unknown }];
   expect(state({ key: 'k' })).toEqual({ key: 'k', waitlistEmail: email });
 };
 
 // Drives the flow from the email step to the register-username step (email -> code ->
 // registrationRequired). Assumes mocks.verifyOTC's FIRST call resolves registrationRequired.
-const advanceToUsernameStep = async (user: ReturnType<typeof userEvent.setup>, email = 'new@test.com') => {
-  await user.type(textboxIn('login-email-input'), email);
+const advanceToUsernameStep = async (user: User, email = 'new@test.com') => {
+  await enterText(user, textboxIn('login-email-input'), email);
   await user.click(screen.getByTestId('login-continue-btn'));
   const otcInput = within(await screen.findByTestId('login-otc-input')).getByRole('textbox');
-  await user.type(otcInput, '12345678');
+  await enterText(user, otcInput, '12345678');
   await user.click(screen.getByTestId('login-verify-btn'));
   await screen.findByTestId('login-register-username-input');
 };
 
 // The AUP/ToS + 18+ checkboxes gate the Create account button.
-const acceptInlinePolicies = async (user: ReturnType<typeof userEvent.setup>) => {
+const acceptInlinePolicies = async (user: User) => {
   await user.click(checkboxIn('login-register-aup-tos-checkbox'));
   await user.click(checkboxIn('login-register-age-checkbox'));
 };
 
-describe('MultiStepLogin — inline registration (new-user branch)', () => {
+describe('MultiStepLogin \u2014 inline registration (new-user branch)', () => {
   beforeEach(() => {
     localStorage.clear();
     vi.clearAllMocks();
@@ -197,7 +223,7 @@ describe('MultiStepLogin — inline registration (new-user branch)', () => {
     const user = userEvent.setup();
     renderLogin({ enableRegister: false });
 
-    await user.type(textboxIn('login-email-input'), ' new@test.com ');
+    await enterText(user, textboxIn('login-email-input'), ' new@test.com ');
     await user.click(screen.getByTestId('login-join-waitlist-link'));
 
     expectWaitlistNavigation('login_signup_closed', 'new@test.com');
@@ -218,9 +244,9 @@ describe('MultiStepLogin — inline registration (new-user branch)', () => {
     });
     renderLogin({ enableRegister: false });
 
-    await user.type(textboxIn('login-email-input'), 'new@test.com');
+    await enterText(user, textboxIn('login-email-input'), 'new@test.com');
     await user.click(screen.getByTestId('login-continue-btn'));
-    await user.type(within(await screen.findByTestId('login-otc-input')).getByRole('textbox'), '12345678');
+    await enterText(user, within(await screen.findByTestId('login-otc-input')).getByRole('textbox'), '12345678');
     await user.click(screen.getByTestId('login-verify-btn'));
 
     await waitFor(() => expect(mocks.toast.error).toHaveBeenCalledWith('auth.registrationClosed', expect.anything()));
@@ -261,7 +287,7 @@ describe('MultiStepLogin — inline registration (new-user branch)', () => {
 
     // Steps 1-2: email -> code -> registrationRequired; step 3: username + acceptance -> create
     await advanceToUsernameStep(user);
-    await user.type(textboxIn('login-register-username-input'), 'newbie');
+    await enterText(user, textboxIn('login-register-username-input'), 'newbie');
     await acceptInlinePolicies(user);
     await user.click(screen.getByTestId('login-register-username-btn'));
 
@@ -303,7 +329,7 @@ describe('MultiStepLogin — inline registration (new-user branch)', () => {
 
     renderLogin();
     await advanceToUsernameStep(user);
-    await user.type(textboxIn('login-register-username-input'), 'newbie');
+    await enterText(user, textboxIn('login-register-username-input'), 'newbie');
 
     const createBtn = screen.getByTestId('login-register-username-btn');
     expect(createBtn).toBeDisabled();
@@ -326,7 +352,7 @@ describe('MultiStepLogin — inline registration (new-user branch)', () => {
     renderLogin();
     await advanceToUsernameStep(user);
     const usernameInput = textboxIn('login-register-username-input');
-    await user.type(usernameInput, 'newbie');
+    await enterText(user, usernameInput, 'newbie');
 
     // Enter-key implicit submission can bypass a disabled submit button in some browsers,
     // and acceptedPolicyVersion is sent unconditionally - submit the form directly to
@@ -349,7 +375,7 @@ describe('MultiStepLogin — inline registration (new-user branch)', () => {
 
     renderLogin();
     await advanceToUsernameStep(user);
-    await user.type(textboxIn('login-register-username-input'), '---');
+    await enterText(user, textboxIn('login-register-username-input'), '---');
     await user.click(checkboxIn('login-register-aup-tos-checkbox'));
     await user.click(checkboxIn('login-register-age-checkbox'));
     await user.click(screen.getByTestId('login-register-username-btn'));
@@ -373,7 +399,7 @@ describe('MultiStepLogin — inline registration (new-user branch)', () => {
 
     renderLogin();
     await advanceToUsernameStep(user);
-    await user.type(textboxIn('login-register-username-input'), 'newbie');
+    await enterText(user, textboxIn('login-register-username-input'), 'newbie');
     await acceptInlinePolicies(user);
     await user.click(screen.getByTestId('login-register-username-btn'));
 
@@ -384,7 +410,7 @@ describe('MultiStepLogin — inline registration (new-user branch)', () => {
     // no longer matches the rotated server-side nonce and would fail as "Invalid code."
     const usernameInput = textboxIn('login-register-username-input');
     await user.clear(usernameInput);
-    await user.type(usernameInput, 'newbie2');
+    await enterText(user, usernameInput, 'newbie2');
     await user.click(screen.getByTestId('login-register-username-btn'));
 
     await waitFor(() => expect(mocks.setCurrentUser).toHaveBeenCalled());
@@ -426,7 +452,7 @@ describe('MultiStepLogin — inline registration (new-user branch)', () => {
     const user = userEvent.setup();
     renderLogin();
 
-    await user.type(textboxIn('login-email-input'), 'new@test.com');
+    await enterText(user, textboxIn('login-email-input'), 'new@test.com');
     await user.click(screen.getByTestId('login-continue-btn'));
 
     const otcInput = within(await screen.findByTestId('login-otc-input')).getByRole('textbox');
@@ -443,7 +469,7 @@ describe('MultiStepLogin — inline registration (new-user branch)', () => {
     });
     renderLogin();
 
-    await user.type(textboxIn('login-email-input'), 'new@test.com');
+    await enterText(user, textboxIn('login-email-input'), 'new@test.com');
     await user.click(screen.getByTestId('login-continue-btn'));
 
     const otcInput = within(await screen.findByTestId('login-otc-input')).getByRole('textbox');
@@ -480,7 +506,7 @@ describe('MultiStepLogin — inline registration (new-user branch)', () => {
 
     renderLogin({ enableRegister: false });
     await advanceToUsernameStep(user, email);
-    await user.type(textboxIn('login-register-username-input'), 'partner-user');
+    await enterText(user, textboxIn('login-register-username-input'), 'partner-user');
     await acceptInlinePolicies(user);
     await user.click(screen.getByTestId('login-register-username-btn'));
 
@@ -515,9 +541,9 @@ describe('MultiStepLogin — inline registration (new-user branch)', () => {
       });
     renderLogin({ enableRegister: false });
 
-    await user.type(textboxIn('login-email-input'), 'new@partner.example');
+    await enterText(user, textboxIn('login-email-input'), 'new@partner.example');
     await user.click(screen.getByTestId('login-continue-btn'));
-    await user.type(within(await screen.findByTestId('login-otc-input')).getByRole('textbox'), '12345678');
+    await enterText(user, within(await screen.findByTestId('login-otc-input')).getByRole('textbox'), '12345678');
     await user.click(screen.getByTestId('login-verify-btn'));
     await waitFor(() => expect(mocks.toast.error).toHaveBeenCalledWith('auth.registrationClosed', expect.anything()));
 
@@ -544,11 +570,11 @@ describe('MultiStepLogin — inline registration (new-user branch)', () => {
 
       renderLogin({ enableRegister });
 
-      await user.type(textboxIn('login-email-input'), 'new@test.com');
+      await enterText(user, textboxIn('login-email-input'), 'new@test.com');
       await user.click(screen.getByTestId('login-continue-btn'));
 
       const otcInput = within(await screen.findByTestId('login-otc-input')).getByRole('textbox');
-      await user.type(otcInput, '12345678');
+      await enterText(user, otcInput, '12345678');
       await user.click(screen.getByTestId('login-verify-btn'));
 
       await waitFor(() => expect(mocks.toast.error).toHaveBeenCalledWith('auth.registrationClosed', expect.anything()));
@@ -562,6 +588,150 @@ describe('MultiStepLogin — inline registration (new-user branch)', () => {
 
 // /login passes `allowOpenRegistration ?? false` before the public config loads, so on an open
 // instance the invite/waitlist line flashed before "Register now" on a cold load.
+describe('MultiStepLogin - code input focus after a failed verify', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    vi.clearAllMocks();
+    mocks.userState.currentUser = null;
+    mocks.accessTokenState.accessToken = null;
+    mocks.sendOTC.mockResolvedValue({ pendingToken: 'ptok-1' });
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ requiresRedirect: false }),
+    }) as unknown as typeof fetch;
+  });
+
+  // A failing assertion must not leave queued rejections for the tests that follow.
+  afterEach(() => {
+    mocks.verifyOTC.mockReset();
+  });
+
+  const WRONG_CODE = '12345678';
+
+  const reachCodeStep = async (user: User) => {
+    await enterText(user, textboxIn('login-email-input'), 'person@test.com');
+    await user.click(screen.getByTestId('login-continue-btn'));
+    const input = within(await screen.findByTestId('login-otc-input')).getByRole('textbox') as HTMLInputElement;
+    await enterText(user, input, WRONG_CODE);
+    return input;
+  };
+
+  const expectCodeSelectedAndFocused = async (input: HTMLInputElement) => {
+    await waitFor(() => expect(input).toHaveFocus());
+    expect(input).toBeEnabled();
+    expect(input.selectionStart).toBe(0);
+    expect(input.selectionEnd).toBe(WRONG_CODE.length);
+  };
+
+  it('puts focus back on the code and selects it after a wrong code submitted with the button', async () => {
+    const user = userEvent.setup();
+    mocks.verifyOTC.mockRejectedValueOnce({ message: 'Invalid code. 2 attempts remaining.', pendingToken: 'ptok-2' });
+    renderLogin();
+    const input = await reachCodeStep(user);
+
+    await user.click(screen.getByTestId('login-verify-btn'));
+
+    await waitFor(() => expect(mocks.toast.error).toHaveBeenCalledWith('Invalid code. 2 attempts remaining.'));
+    await expectCodeSelectedAndFocused(input);
+    expect(screen.getByTestId('login-otc-input')).toBeInTheDocument();
+  });
+
+  it('puts focus back on the code and selects it after a wrong code submitted with Enter', async () => {
+    const user = userEvent.setup();
+    mocks.verifyOTC.mockRejectedValueOnce({ message: 'Invalid code. 1 attempt remaining.', pendingToken: 'ptok-2' });
+    renderLogin();
+    const input = await reachCodeStep(user);
+
+    await user.keyboard('{Enter}');
+
+    await waitFor(() => expect(mocks.toast.error).toHaveBeenCalledWith('Invalid code. 1 attempt remaining.'));
+    await expectCodeSelectedAndFocused(input);
+  });
+
+  it('waits for the code input to be enabled again before refocusing it', async () => {
+    const user = userEvent.setup();
+    let rejectVerify: (reason: unknown) => void = () => {};
+    mocks.verifyOTC.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectVerify = reject;
+        })
+    );
+    renderLogin();
+    const input = await reachCodeStep(user);
+
+    await user.click(screen.getByTestId('login-verify-btn'));
+    await waitFor(() => expect(input).toBeDisabled());
+    expect(input).not.toHaveFocus();
+
+    await act(async () => {
+      rejectVerify({ message: 'Invalid code. 2 attempts remaining.' });
+    });
+
+    await expectCodeSelectedAndFocused(input);
+  });
+
+  it('refocuses the code again on every wrong attempt', async () => {
+    const user = userEvent.setup();
+    mocks.verifyOTC
+      .mockRejectedValueOnce({ message: 'Invalid code. 2 attempts remaining.', pendingToken: 'ptok-2' })
+      .mockRejectedValueOnce({ message: 'Invalid code. 1 attempt remaining.', pendingToken: 'ptok-3' });
+    renderLogin();
+    const input = await reachCodeStep(user);
+
+    await user.click(screen.getByTestId('login-verify-btn'));
+    await expectCodeSelectedAndFocused(input);
+    await user.keyboard('87654321');
+    await user.click(screen.getByTestId('login-verify-btn'));
+
+    await waitFor(() => expect(mocks.verifyOTC).toHaveBeenCalledTimes(2));
+    await expectCodeSelectedAndFocused(input);
+  });
+
+  it('keeps the code focused when the sign-in is refused for a suspension', async () => {
+    const user = userEvent.setup();
+    mocks.verifyOTC.mockRejectedValueOnce({ message: 'Account suspended', suspensionCategory: 'abuse' });
+    renderLogin();
+    const input = await reachCodeStep(user);
+
+    await user.click(screen.getByTestId('login-verify-btn'));
+
+    expect(await screen.findByTestId('account-suspended-notice')).toBeInTheDocument();
+    await expectCodeSelectedAndFocused(input);
+  });
+
+  it('does not move focus to the code after a successful verify', async () => {
+    const user = userEvent.setup();
+    mocks.verifyOTC.mockResolvedValueOnce({
+      id: 'u1',
+      email: 'person@test.com',
+      accessToken: 'atk',
+      refreshToken: 'rtk',
+    });
+    renderLogin();
+    const input = await reachCodeStep(user);
+
+    await user.click(screen.getByTestId('login-verify-btn'));
+
+    await waitFor(() => expect(mocks.setCurrentUser).toHaveBeenCalled());
+    await waitFor(() => expect(input).toBeEnabled());
+    expect(input).not.toHaveFocus();
+    expect(mocks.toast.error).not.toHaveBeenCalled();
+  });
+
+  it('moves on to the username step without touching the unmounted code input', async () => {
+    const user = userEvent.setup();
+    mocks.verifyOTC.mockResolvedValueOnce({ registrationRequired: true, email: 'person@test.com', pendingToken: 'p2' });
+    renderLogin();
+    await reachCodeStep(user);
+
+    await user.click(screen.getByTestId('login-verify-btn'));
+
+    expect(await screen.findByTestId('login-register-username-input')).toBeInTheDocument();
+    expect(screen.queryByTestId('login-otc-input')).not.toBeInTheDocument();
+  });
+});
+
 describe('MultiStepLogin - sign-up line while the public config loads', () => {
   const loadedConfig = { allowTrustedDevices: true };
   // A pending query has no data yet; a settled one has the config (or none, on a failed request).
@@ -684,7 +854,7 @@ describe('MultiStepLogin - OAuth sign-in start', () => {
       })
     );
     renderLogin();
-    await user.type(textboxIn('login-email-input'), 'dev@test.com');
+    await enterText(user, textboxIn('login-email-input'), 'dev@test.com');
     await user.click(screen.getByTestId('login-continue-btn'));
     await waitFor(() => expect(mocks.startOAuthSignIn).toHaveBeenCalledWith('/api/auth/github'));
     expect(mocks.sendOTC).not.toHaveBeenCalled();
@@ -710,7 +880,7 @@ describe('MultiStepLogin - OAuth sign-in start', () => {
     );
     mocks.startOAuthSignIn.mockRejectedValue(new Error('Could not complete the verification check.'));
     renderLogin();
-    await user.type(textboxIn('login-email-input'), 'dev@test.com');
+    await enterText(user, textboxIn('login-email-input'), 'dev@test.com');
     await user.click(screen.getByTestId('login-continue-btn'));
     await waitFor(() => expect(mocks.toast.error).toHaveBeenCalledWith('Could not complete the verification check.'));
     expect(screen.getByTestId('login-continue-btn')).toBeInTheDocument();
@@ -721,12 +891,13 @@ describe('MultiStepLogin - OAuth sign-in start', () => {
 // The "already logged in" bounce must gate on a LIVE session (currentUser + token), not on a
 // stale persisted currentUser alone - otherwise a broken session is trapped in a /login <->
 // /accept-policies loop (issue #386). See the isLoggedIn guard in MultiStepLogin.
-describe('MultiStepLogin — already-logged-in redirect guard', () => {
+describe('MultiStepLogin \u2014 already-logged-in redirect guard', () => {
   beforeEach(() => {
     localStorage.clear();
     vi.clearAllMocks();
     mocks.userState.currentUser = null;
     mocks.accessTokenState.accessToken = null;
+    mocks.routerState.pathname = '/login';
   });
 
   it('renders the login form and does NOT redirect when currentUser is a stale stub with no access token', () => {
@@ -749,7 +920,17 @@ describe('MultiStepLogin — already-logged-in redirect guard', () => {
 
     // isLoggedIn short-circuits the render to null and the effect bounces to the app shell.
     expect(screen.queryByTestId('login-email-input')).not.toBeInTheDocument();
-    expect(mocks.applyRedirect).toHaveBeenCalledWith(expect.anything(), null, '/new', true);
+    expect(mocks.applyRedirect).toHaveBeenCalledWith(expect.anything(), undefined, '/new', true);
+  });
+
+  it('redirects from /Login too, since route matching is case-insensitive', () => {
+    mocks.routerState.pathname = '/Login';
+    mocks.userState.currentUser = { id: 'real-user' };
+    mocks.accessTokenState.accessToken = 'live-token';
+
+    renderLogin();
+
+    expect(mocks.applyRedirect).toHaveBeenCalledWith(expect.anything(), undefined, '/new', true);
   });
 });
 
@@ -858,7 +1039,7 @@ describe('MultiStepLogin - email step guidance and code-request errors', () => {
     renderLogin();
 
     const input = textboxIn('login-email-input');
-    await user.type(input, 'not-an-email');
+    await enterText(user, input, 'not-an-email');
     fireEvent.submit(input.closest('form')!);
 
     const alert = await screen.findByTestId('login-email-error');
@@ -873,7 +1054,7 @@ describe('MultiStepLogin - email step guidance and code-request errors', () => {
     renderLogin();
 
     const input = textboxIn('login-email-input');
-    await user.type(input, 'not-an-email');
+    await enterText(user, input, 'not-an-email');
     fireEvent.submit(input.closest('form')!);
     await screen.findByTestId('login-email-error');
 
@@ -891,7 +1072,7 @@ describe('MultiStepLogin - email step guidance and code-request errors', () => {
     });
     renderLogin();
 
-    await user.type(textboxIn('login-email-input'), 'someone@test.com');
+    await enterText(user, textboxIn('login-email-input'), 'someone@test.com');
     await user.click(screen.getByTestId('login-continue-btn'));
 
     const alert = await screen.findByTestId('login-rate-limit-alert');
@@ -913,7 +1094,7 @@ describe('MultiStepLogin - email step guidance and code-request errors', () => {
       });
       renderLogin();
 
-      await user.type(textboxIn('login-email-input'), 'someone@test.com');
+      await enterText(user, textboxIn('login-email-input'), 'someone@test.com');
       await user.click(screen.getByTestId('login-continue-btn'));
       await screen.findByTestId('login-resend-btn');
       await act(async () => {
@@ -933,6 +1114,30 @@ describe('MultiStepLogin - email step guidance and code-request errors', () => {
     }
   });
 
+  it('renders Back to email and Resend code as keyboard-operable buttons on the code step', async () => {
+    const user = userEvent.setup();
+    mocks.sendOTC.mockResolvedValueOnce({ pendingToken: 'ptok-1' });
+    renderLogin();
+
+    await enterText(user, textboxIn('login-email-input'), 'someone@test.com');
+    await user.click(screen.getByTestId('login-continue-btn'));
+
+    const back = await screen.findByTestId('login-back-btn');
+    const resend = screen.getByTestId('login-resend-btn');
+    expect(back.tagName).toBe('BUTTON');
+    expect(back).toHaveAttribute('type', 'button');
+    expect(resend.tagName).toBe('BUTTON');
+    expect(resend).toHaveAttribute('type', 'button');
+    expect(resend).toHaveAttribute('aria-disabled', 'true');
+
+    await user.click(resend);
+    expect(mocks.sendOTC).toHaveBeenCalledTimes(1);
+
+    back.focus();
+    await user.keyboard('{Enter}');
+    expect(await screen.findByTestId('login-email-input')).toBeInTheDocument();
+  });
+
   it('ignores a second Resend click while a resend is still in flight', async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -943,7 +1148,7 @@ describe('MultiStepLogin - email step guidance and code-request errors', () => {
         .mockReturnValueOnce(new Promise(resolve => (finishResend = resolve)));
       renderLogin();
 
-      await user.type(textboxIn('login-email-input'), 'someone@test.com');
+      await enterText(user, textboxIn('login-email-input'), 'someone@test.com');
       await user.click(screen.getByTestId('login-continue-btn'));
       await screen.findByTestId('login-resend-btn');
       await act(async () => {
@@ -979,12 +1184,37 @@ describe('MultiStepLogin - second-factor handoff', () => {
   });
 
   const submitCode = async (user: ReturnType<typeof userEvent.setup>) => {
-    await user.type(textboxIn('login-email-input'), 'a@test.com');
+    await enterText(user, textboxIn('login-email-input'), 'a@test.com');
     await user.click(screen.getByTestId('login-continue-btn'));
     const otcInput = within(await screen.findByTestId('login-otc-input')).getByRole('textbox');
-    await user.type(otcInput, '12345678');
+    await enterText(user, otcInput, '12345678');
     await user.click(screen.getByTestId('login-verify-btn'));
   };
+
+  describe('first landing', () => {
+    afterEach(() => window.history.replaceState({}, '', '/'));
+
+    it('lands on the one-time first landing when the URL carries no redirectTo', async () => {
+      mocks.verifyOTC.mockResolvedValueOnce({ id: 'u1', accessToken: 'atk', firstLandingPath: '/some/route' });
+      renderLogin();
+
+      await submitCode(userEvent.setup());
+
+      await waitFor(() => expect(mocks.applyRedirect).toHaveBeenCalled());
+      expect(mocks.applyRedirect).toHaveBeenCalledWith(expect.anything(), '/some/route');
+    });
+
+    it('keeps an explicit redirectTo ahead of the first landing', async () => {
+      window.history.replaceState({}, '', '/login?redirectTo=%2Fprojects%2Fp1');
+      mocks.verifyOTC.mockResolvedValueOnce({ id: 'u1', accessToken: 'atk', firstLandingPath: '/some/route' });
+      renderLogin();
+
+      await submitCode(userEvent.setup());
+
+      await waitFor(() => expect(mocks.applyRedirect).toHaveBeenCalled());
+      expect(mocks.applyRedirect).toHaveBeenCalledWith(expect.anything(), '/projects/p1');
+    });
+  });
 
   it('begins a verify challenge when the code step answers mfaRequired', async () => {
     mocks.verifyOTC.mockResolvedValueOnce({
@@ -1025,7 +1255,7 @@ describe('MultiStepLogin - second-factor handoff', () => {
     renderLogin();
 
     await advanceToUsernameStep(user);
-    await user.type(textboxIn('login-register-username-input'), 'newbie');
+    await enterText(user, textboxIn('login-register-username-input'), 'newbie');
     await acceptInlinePolicies(user);
     await user.click(screen.getByTestId('login-register-username-btn'));
 
@@ -1045,6 +1275,24 @@ describe('MultiStepLogin - second-factor handoff', () => {
     mocks.mfa.options!.onComplete({ accessToken: 'full', user: { id: 'u1' } });
 
     expect(mocks.setCurrentUser).toHaveBeenCalledWith({ id: 'u1' });
+  });
+
+  it('navigates to the first landing from the completed challenge', () => {
+    renderLogin();
+
+    mocks.mfa.options!.onComplete({ accessToken: 'full', user: { id: 'u1', firstLandingPath: '/some/route' } });
+
+    expect(mocks.applyRedirect).toHaveBeenCalledWith(expect.anything(), '/some/route');
+  });
+
+  it('lets an explicit redirectTo win over the first landing after the challenge', () => {
+    window.history.replaceState({}, '', '/login?redirectTo=%2Fprojects%2Fp1');
+    renderLogin();
+
+    mocks.mfa.options!.onComplete({ accessToken: 'full', user: { id: 'u1', firstLandingPath: '/some/route' } });
+
+    expect(mocks.applyRedirect).toHaveBeenCalledWith(expect.anything(), '/projects/p1');
+    window.history.replaceState({}, '', '/');
   });
 
   it.each([
@@ -1163,7 +1411,7 @@ describe('MultiStepLogin - signup bot checks', () => {
   });
 
   const submitEmail = async (user: ReturnType<typeof userEvent.setup>) => {
-    await user.type(textboxIn('login-email-input'), 'new@test.com');
+    await enterText(user, textboxIn('login-email-input'), 'new@test.com');
     await user.click(screen.getByTestId('login-continue-btn'));
     await screen.findByTestId('login-otc-input');
   };
@@ -1177,7 +1425,7 @@ describe('MultiStepLogin - signup bot checks', () => {
   it('sends the honeypot value when it was filled', async () => {
     const user = userEvent.setup();
     renderLogin();
-    await user.type(screen.getByTestId('signup-honeypot-input'), 'spam');
+    await enterText(user, screen.getByTestId('signup-honeypot-input'), 'spam');
     await submitEmail(user);
     expect(mocks.sendOTC).toHaveBeenCalledWith(expect.objectContaining({ formExtra: 'spam' }));
   });
@@ -1208,7 +1456,7 @@ describe('MultiStepLogin - product hint from redirectTo', () => {
     const user = userEvent.setup();
     renderLogin();
     expect(screen.getByTestId('auth-redirect-product-hint')).toHaveTextContent('auth.signInToContinueTo');
-    await user.type(textboxIn('login-email-input'), 'someone@test.com');
+    await enterText(user, textboxIn('login-email-input'), 'someone@test.com');
     await user.click(screen.getByTestId('login-continue-btn'));
     await screen.findByTestId('login-otc-input');
     expect(screen.queryByTestId('auth-redirect-product-hint')).toBeNull();

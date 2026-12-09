@@ -5,6 +5,7 @@ import {
   adapterModelIds,
   adapterPriceLadders,
   adapterPriceTiers,
+  adapterScheduledModelIds,
   staticPriceBackends,
 } from './adapterPriceLiterals';
 
@@ -23,7 +24,7 @@ describe('adapterPriceTiers', () => {
 
     for (const id of [
       ChatModels.GPT5_2,
-      ChatModels.CLAUDE_4_5_OPUS,
+      ChatModels.CLAUDE_4_8_OPUS,
       ChatModels.GEMINI_3_1_PRO_PREVIEW,
       ChatModels.GROK_4_5,
       ChatModels.KIMI_K3,
@@ -164,5 +165,14 @@ describe('adapterBuildPricedModelIds', () => {
 
   it('leaves out a model the build ships no price for', async () => {
     expect((await adapterBuildPricedModelIds()).has('no-such-model')).toBe(false);
+  });
+});
+
+describe('adapterScheduledModelIds', () => {
+  it('holds exactly the models whose literal carries an off-peak schedule', async () => {
+    expect([...(await adapterScheduledModelIds())].sort()).toEqual([
+      ChatModels.DEEPSEEK_FLASH,
+      ChatModels.DEEPSEEK_V4_PRO,
+    ]);
   });
 });

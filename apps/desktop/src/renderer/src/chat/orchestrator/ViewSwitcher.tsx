@@ -2,17 +2,18 @@ import Box from '@mui/joy/Box';
 import Dropdown from '@mui/joy/Dropdown';
 import ListDivider from '@mui/joy/ListDivider';
 import ListItemDecorator from '@mui/joy/ListItemDecorator';
-import Menu from '@mui/joy/Menu';
+import Menu, { type MenuProps } from '@mui/joy/Menu';
 import MenuButton from '@mui/joy/MenuButton';
 import MenuItem from '@mui/joy/MenuItem';
 import Typography from '@mui/joy/Typography';
-import { Fragment, useEffect, useRef, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useRef, type ReactNode } from 'react';
 import {
   AquariumIcon,
   BoardIcon,
   CaretDownIcon,
   CheckIcon,
   ConstellationIcon,
+  PlanIcon,
   SwimlanesIcon,
   TableIcon,
   TavernIcon,
@@ -25,6 +26,7 @@ import {
   LAYOUT_PRESETS,
   applyPreset,
   presetOf,
+  setPaneSession,
   setPaneView,
   singlePaneLayout,
   type LayoutPresetId,
@@ -34,8 +36,43 @@ import { AMBIENT_IDLE_MS } from './ambient';
 import type { AgentDetailsSkin } from './AgentPeekDrawer';
 import { SkinMenuSection } from './SkinMenuSection';
 import { SoundPackMenuSection } from './SoundPackMenuSection';
+import { PaneSessionMenu, type PaneSessionChoices } from './PaneSessionMenu';
+import type { FinaleHostArt, FinaleLook } from './FinaleBanner';
+import type { SceneDefinition } from './scene/sceneDefinition';
+import { skinScene } from './scene/sceneSkin';
+import { useSkinTheme } from './skins';
+import { OFFICE_SCENE } from './office/officeScene';
+import { TAVERN_SCENE } from './tavern/tavernScene';
+import { AQUARIUM_SCENE } from './aquarium/aquariumScene';
 
 type ViewGroup = 'scene' | 'layout';
+
+/** What the stage and shell need to know about a scene view, so neither checks a view id. */
+export interface SceneStageInfo {
+  /** Draws the parent as a host character, so the finale banner and the empty prompt sit in the scene. */
+  host: boolean;
+  /** Answers every agent request in its own dialogue box, so the stage and composer leave theirs out. */
+  inSceneDecisions: boolean;
+  finale: FinaleLook;
+  /** The host's portrait on the finale banner; the Innkeeper if unset. */
+  hostArt?: FinaleHostArt;
+  /** The scene's lines for the settled Needs-you card, quiet header, talk button, empty stage and finale. */
+  copy: SceneDefinition['copy']['stage'];
+  /** The scene as it ships; useSceneStageInfo reads the active skin's version of it. */
+  definition: SceneDefinition;
+}
+
+/** A scene on the framework (scene/SceneStage) has every feature, so its info is read off its definition. */
+const frameworkScene = (scene: SceneDefinition): SceneStageInfo => ({
+  host: true,
+  inSceneDecisions: true,
+  finale: scene.look.finale,
+  hostArt: scene.cast.host.sprites,
+  copy: scene.copy.stage,
+  definition: scene,
+});
+
+const TAVERN_STAGE_COPY = TAVERN_SCENE.copy.stage;
 
 interface ViewInfo {
   label: string;
@@ -45,6 +82,8 @@ interface ViewInfo {
   /** Settles into a quiet scene when idle (ambient.ts), so the menu offers "Quiet when idle". */
   ambient: boolean;
   detailsSkin?: AgentDetailsSkin;
+  /** Set for every `scene` view. */
+  scene?: SceneStageInfo;
 }
 
 /** Every view's menu entry; typed by id so adding a view to ORCHESTRATOR_VIEWS fails until it has one. */
@@ -59,6 +98,7 @@ export const ORCHESTRATOR_VIEW_INFO: Record<OrchestratorViewId, ViewInfo> = {
       light: { background: '#f2ece1', border: '#c4b8a5' },
       dark: { background: '#29251f', border: '#5d5345' },
     },
+    scene: frameworkScene(TAVERN_SCENE),
   },
   aquarium: {
     label: 'Aquarium',
@@ -70,6 +110,7 @@ export const ORCHESTRATOR_VIEW_INFO: Record<OrchestratorViewId, ViewInfo> = {
       light: { background: '#e7eff0', border: '#a9bec3' },
       dark: { background: '#1d2c31', border: '#49616a' },
     },
+    scene: frameworkScene(AQUARIUM_SCENE),
   },
   office: {
     label: 'Office',
@@ -82,6 +123,7 @@ export const ORCHESTRATOR_VIEW_INFO: Record<OrchestratorViewId, ViewInfo> = {
       dark: { background: '#222d2a', border: '#4c5f58' },
       radius: '2px',
     },
+    scene: frameworkScene(OFFICE_SCENE),
   },
   board: {
     label: 'Board',
@@ -95,6 +137,13 @@ export const ORCHESTRATOR_VIEW_INFO: Record<OrchestratorViewId, ViewInfo> = {
     description: 'Every agent in sortable rows',
     group: 'layout',
     icon: <TableIcon />,
+    ambient: false,
+  },
+  plan: {
+    label: 'Plan',
+    description: 'Done, working on and next for every agent',
+    group: 'layout',
+    icon: <PlanIcon />,
     ambient: false,
   },
   'tile-wall': {
@@ -151,6 +200,12 @@ export function isFocusToggle(event: Pick<KeyboardEvent, 'metaKey' | 'ctrlKey' |
   return mod && event.shiftKey && !event.altKey && event.code === 'KeyF';
 }
 
+/** Mod+Shift+M ("message"), matched by `code` like the others: shows or hides Agent View's composer. */
+export function isComposerToggle(event: Pick<KeyboardEvent, 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'code'>) {
+  const mod = isMac ? event.metaKey : event.ctrlKey;
+  return mod && event.shiftKey && !event.altKey && event.code === 'KeyM';
+}
+
 /** Mod+Shift+Esc, matched by `code` like the others: the reserved way back to a known layout. */
 export function isViewReset(event: Pick<KeyboardEvent, 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'code'>) {
   const mod = isMac ? event.metaKey : event.ctrlKey;
@@ -179,6 +234,36 @@ function focusedPane(layout: OrchestratorLayout): number {
 const SHORTCUT_HINT = isMac ? '\u2318\u21E7[ ]' : 'Ctrl+Shift+[ ]';
 const FOCUS_SHORTCUT = isMac ? '\u2318\u21E7F' : 'Ctrl+Shift+F';
 const RESET_SHORTCUT = isMac ? '\u2318\u21E7Esc' : 'Ctrl+Shift+Esc';
+export const COMPOSER_SHORTCUT = isMac ? '\u2318\u21E7M' : 'Ctrl+Shift+M';
+
+/** Window space a menu leaves free, in px; Joy Menu's 4px offset comes out of it, leaving a 4px gap. */
+const MENU_VIEWPORT_MARGIN = 8;
+/** Below this many px the menu stops shrinking, so a button at the very bottom still shows a few items. */
+const MENU_MIN_HEIGHT = 120;
+
+/** The tallest a menu may be and still fit `space` px of window between its anchor and the window edge. */
+export function menuMaxHeight(space: number): number {
+  return Math.max(MENU_MIN_HEIGHT, Math.floor(space - MENU_VIEWPORT_MARGIN));
+}
+
+type MenuModifier = NonNullable<MenuProps['modifiers']>[number];
+
+/**
+ * Caps the menu to the window space on its side of the button (below, or above when Popper flips it)
+ * so a long menu scrolls instead of running off a laptop screen with its last items unreachable.
+ */
+export const fitMenuToViewport: MenuModifier = {
+  name: 'fitMenuToViewport',
+  enabled: true,
+  phase: 'beforeWrite',
+  requires: ['computeStyles'],
+  fn: ({ state }) => {
+    const anchor = state.elements.reference.getBoundingClientRect();
+    const space = state.placement.startsWith('top') ? anchor.top : window.innerHeight - anchor.bottom;
+    state.styles.popper = { ...state.styles.popper, maxHeight: `${menuMaxHeight(space)}px` };
+  },
+};
+const MENU_MODIFIERS = [fitMenuToViewport];
 
 interface Toggle {
   on: boolean;
@@ -191,6 +276,10 @@ export function ViewSwitcher({
   ambient,
   focus,
   presenter,
+  hideDoneBubbles,
+  hideComposer,
+  miniWindow,
+  paneSessions,
 }: {
   layout: OrchestratorLayout;
   onLayoutChange(layout: OrchestratorLayout): void;
@@ -200,6 +289,14 @@ export function ViewSwitcher({
   focus?: Toggle;
   /** Presenter mode (presenter.ts), on top of whichever view is chosen; Reset leaves it as it is. */
   presenter?: Toggle;
+  /** Done agents' last-line bubbles kept off the scene; install-wide, on by default. */
+  hideDoneBubbles?: Toggle;
+  /** Agent View's composer kept out of the way until asked for (button, / or Mod+Shift+M); install-wide, off by default. */
+  hideComposer?: Toggle;
+  /** The always-on-top Orchestrate mini window (orchestrateMini.ts); absent without the desktop bridge. */
+  miniWindow?: Toggle;
+  /** Lets each pane in a split be pinned to another session (panePins.ts); without it every pane follows. */
+  paneSessions?: PaneSessionChoices;
 }) {
   const view = layout.panes[0].view;
   const current = ORCHESTRATOR_VIEW_INFO[view];
@@ -252,7 +349,7 @@ export function ViewSwitcher({
   }, []);
 
   return (
-    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexShrink: 0 }}>
+    <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 0.75, minWidth: 0 }}>
       <Dropdown>
         <MenuButton
           size="sm"
@@ -268,7 +365,13 @@ export function ViewSwitcher({
         >
           {focus?.on ? `${menuLabel} \u00B7 Focus` : menuLabel}
         </MenuButton>
-        <Menu size="sm" placement="bottom-start" sx={{ minWidth: 260 }} data-testid="orchestrator-view-menu">
+        <Menu
+          size="sm"
+          placement="bottom-end"
+          modifiers={MENU_MODIFIERS}
+          sx={{ minWidth: 260, overflowY: 'auto' }}
+          data-testid="orchestrator-view-menu"
+        >
           <Typography level="body-xs" textColor="text.tertiary" sx={{ px: 1.5, pt: 0.75, pb: 0.25 }}>
             Panes
           </Typography>
@@ -349,6 +452,57 @@ export function ViewSwitcher({
               </MenuItem>
             </>
           )}
+          {hideDoneBubbles && (
+            <MenuItem
+              role="menuitemcheckbox"
+              aria-checked={hideDoneBubbles.on}
+              onClick={() => hideDoneBubbles.onToggle(!hideDoneBubbles.on)}
+              data-testid="orchestrator-hide-done-bubbles-toggle"
+            >
+              <Box sx={{ flex: 1, minWidth: 0 }}>
+                <Typography level="body-sm">Hide chat bubbles for done agents</Typography>
+              </Box>
+              {hideDoneBubbles.on && <CheckIcon />}
+            </MenuItem>
+          )}
+          {hideComposer && (
+            <>
+              <ListDivider />
+              <MenuItem
+                role="menuitemcheckbox"
+                aria-checked={hideComposer.on}
+                onClick={() => hideComposer.onToggle(!hideComposer.on)}
+                data-testid="orchestrator-hide-composer-toggle"
+              >
+                <Box sx={{ flex: 1, minWidth: 0 }}>
+                  <Typography level="body-sm">Hide composer</Typography>
+                  <Typography level="body-xs" textColor="text.tertiary">
+                    {`Give the stage the room; ${COMPOSER_SHORTCUT}, Message or / brings it back`}
+                  </Typography>
+                </Box>
+                {hideComposer.on && <CheckIcon />}
+              </MenuItem>
+            </>
+          )}
+          {miniWindow && (
+            <>
+              <ListDivider />
+              <MenuItem
+                role="menuitemcheckbox"
+                aria-checked={miniWindow.on}
+                onClick={() => miniWindow.onToggle(!miniWindow.on)}
+                data-testid="orchestrator-mini-window-toggle"
+              >
+                <Box sx={{ flex: 1, minWidth: 0 }}>
+                  <Typography level="body-sm">Mini window</Typography>
+                  <Typography level="body-xs" textColor="text.tertiary">
+                    Keep what needs you in a small window on top of other apps
+                  </Typography>
+                </Box>
+                {miniWindow.on && <CheckIcon />}
+              </MenuItem>
+            </>
+          )}
           {ambient && current.ambient && !split && (
             <>
               <ListDivider />
@@ -378,7 +532,17 @@ export function ViewSwitcher({
       </Dropdown>
       {split &&
         layout.panes.map((pane, index) => (
-          <PaneViewMenu key={index} index={index} view={pane.view} onPick={id => changePaneView(index, id)} />
+          <Box key={index} sx={{ display: 'flex', alignItems: 'center', gap: 0.25, minWidth: 0 }}>
+            <PaneViewMenu index={index} view={pane.view} onPick={id => changePaneView(index, id)} />
+            {paneSessions && (
+              <PaneSessionMenu
+                index={index}
+                sessionId={pane.sessionId}
+                choices={paneSessions}
+                onPick={sessionId => onLayoutChange(setPaneSession(layout, index, sessionId))}
+              />
+            )}
+          </Box>
         ))}
     </Box>
   );
@@ -448,7 +612,8 @@ function PaneViewMenu({
       <Menu
         size="sm"
         placement="bottom-start"
-        sx={{ minWidth: 260 }}
+        modifiers={MENU_MODIFIERS}
+        sx={{ minWidth: 260, overflowY: 'auto' }}
         data-testid={`orchestrator-pane-view-menu-${index}`}
       >
         <ViewOptions selected={view} onPick={onPick} testIdPrefix={`orchestrator-pane-${index}-view-option`} />
@@ -476,4 +641,24 @@ function LayoutIcon({ split, panes = 2 }: { split: 'row' | 'column'; panes?: num
       ))}
     </Box>
   );
+}
+
+/**
+ * A scene view's info as the active skin dresses it (copy, host art); undefined for a layout. The feature
+ * flags and `definition` stay the view's own, so a skinned scene has exactly the features of the bare one.
+ */
+export function useSceneStageInfo(view: OrchestratorViewId): SceneStageInfo | undefined {
+  const theme = useSkinTheme();
+  const info = ORCHESTRATOR_VIEW_INFO[view].scene;
+  const block = info && theme.scenes[info.definition.id];
+  return useMemo(() => {
+    if (!info || !block) return info;
+    const skinned = skinScene(info.definition, block, theme.id);
+    return { ...info, hostArt: skinned.cast.host.sprites, copy: skinned.copy.stage };
+  }, [info, block, theme.id]);
+}
+
+/** A view's stage lines under the active skin; a layout, which never settles or hosts, falls back to the Tavern's. */
+export function useSceneStageCopy(view: OrchestratorViewId): SceneStageInfo['copy'] {
+  return useSceneStageInfo(view)?.copy ?? TAVERN_STAGE_COPY;
 }

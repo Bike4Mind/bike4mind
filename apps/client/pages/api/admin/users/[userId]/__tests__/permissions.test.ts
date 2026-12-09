@@ -201,13 +201,54 @@ describe('PUT /api/admin/users/:userId/permissions', () => {
     expect(mocks.update).not.toHaveBeenCalled();
   });
 
-  it('never edits a full admin, so the last full admin cannot be demoted here', async () => {
+  it('never grants a full admin a permission their flag implies, so the last full admin cannot be demoted here', async () => {
     target({ isAdmin: true, adminPermissions: [] });
-    await expect(call({ before: [], adminPermissions: [], reason: REASON })).rejects.toMatchObject({
+    await expect(call({ before: [], adminPermissions: ['support:read'], reason: REASON })).rejects.toMatchObject({
       statusCode: 400,
     });
     expect(mocks.update).not.toHaveBeenCalled();
     expect(mocks.audit).not.toHaveBeenCalled();
+  });
+
+  it('refuses granting credits:self_grant or credits:approve_self_grant to a full admin, who already holds them', async () => {
+    target({ isAdmin: true, adminPermissions: [] });
+    for (const permission of ['credits:self_grant', 'credits:approve_self_grant']) {
+      await expect(call({ before: [], adminPermissions: [permission], reason: REASON })).rejects.toMatchObject({
+        statusCode: 400,
+      });
+    }
+    expect(mocks.update).not.toHaveBeenCalled();
+  });
+
+  it('lets a full admin clear a stored credits:self_grant from another full admin', async () => {
+    target({ isAdmin: true, adminPermissions: ['credits:self_grant'] });
+    const revoked = await call({ before: ['credits:self_grant'], adminPermissions: [], reason: REASON });
+    expect(revoked._getJSONData()).toEqual({ adminPermissions: [], adminRoleIds: [] });
+    expect(mocks.stepUp).toHaveBeenCalledOnce();
+  });
+
+  it('still refuses adding a permission the flag implies to a Super Admin who stores other ids', async () => {
+    target({ isAdmin: true, adminPermissions: ['support:read'] });
+    await expect(
+      call({ before: ['support:read'], adminPermissions: ['support:read', 'users:moderate'], reason: REASON })
+    ).rejects.toMatchObject({ statusCode: 400 });
+    expect(mocks.update).not.toHaveBeenCalled();
+  });
+
+  it('lets a full admin grant credits:approve_self_grant to a delegated admin without holding it directly', async () => {
+    const res = await call({ before: [], adminPermissions: ['credits:approve_self_grant'], reason: REASON });
+    expect(res._getJSONData()).toEqual({ adminPermissions: ['credits:approve_self_grant'], adminRoleIds: [] });
+    expect(mocks.audit).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ details: expect.objectContaining({ granted: ['credits:approve_self_grant'] }) })
+    );
+  });
+
+  it('still blocks an admin from granting themselves credits:self_grant', async () => {
+    await expect(
+      call({ before: [], adminPermissions: ['credits:self_grant'], reason: REASON }, { userId: ADMIN })
+    ).rejects.toMatchObject({ statusCode: 403 });
+    expect(mocks.update).not.toHaveBeenCalled();
   });
 
   it('refuses to touch the full-admin flag', async () => {
@@ -312,6 +353,20 @@ describe('PUT /api/admin/users/:userId/permissions', () => {
           details: { granted: [], revoked: [], rolesAdded: ['Support'], rolesRemoved: [] },
         })
       );
+    });
+
+    it('lets a full admin assign and remove a role carrying credits:approve_self_grant', async () => {
+      const APPROVERS = '660000000000000000000003';
+      ROLES[APPROVERS] = { name: 'Approvers', permissions: ['credits:approve_self_grant'] };
+      try {
+        await call(roles([], [APPROVERS]));
+        expect(mocks.update).toHaveBeenCalledOnce();
+        target({ isAdmin: false, adminPermissions: [], adminRoleIds: [APPROVERS] });
+        await call(roles([APPROVERS], []));
+        expect(mocks.update).toHaveBeenCalledTimes(2);
+      } finally {
+        delete ROLES[APPROVERS];
+      }
     });
 
     it('removes a role, matching the stored membership', async () => {

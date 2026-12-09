@@ -204,7 +204,12 @@ const LeverRequestFields = {
     .optional(),
   proposed_tags: z.array(z.string()).optional(),
   item_rules: z.array(ItemRuleSchema).optional(),
-  cadence: z.enum(RESEARCH_SCHEDULE_CADENCES).optional(),
+  cadence: z
+    .enum(RESEARCH_SCHEDULE_CADENCES)
+    .describe(
+      'How often the config runs on its own. Web search configs can run every_6_hours or slower; hourly and every_4_hours need a feed source.'
+    )
+    .optional(),
   review_backlog_limit: z
     .number()
     .int()
@@ -401,6 +406,15 @@ const ConfigHistoryEntryBaseShape = {
   changed_at: z.string(),
   principal_kind: z.enum(LAKE_ACCESS_PRINCIPAL_KINDS),
   principal_name: z.string().nullable(),
+  undoable: z
+    .boolean()
+    .describe('True when POST .../config-history/{event_id}/undo can reverse this row: not yet undone, and supported.'),
+  undone_by_event_id: z
+    .string()
+    .nullable()
+    .describe(
+      'The row that undid this one. Null when this row was not undone, or the undoing row is outside the window.'
+    ),
 };
 
 const ConfigHistoryConfigEntrySchema = z.object({
@@ -418,6 +432,7 @@ const ConfigHistoryFileEntrySchema = z.object({
   kind: z.literal('file'),
   ...ConfigHistoryEntryBaseShape,
   target: ConfigHistoryTargetSchema.describe('The file the row is about.'),
+  file_name: z.string().nullable().describe('The name of the file. Null when the file no longer exists.'),
   action: z.enum(LAKE_CONFIG_HISTORY_FILE_ACTIONS),
   origin: z.enum(LAKE_MEMBERSHIP_CHANGE_ORIGINS),
   undoes_event_id: z.string().optional(),
@@ -457,8 +472,32 @@ export const ConfigHistoryResponseSchema = z.object({
 });
 export type ConfigHistoryResponse = z.infer<typeof ConfigHistoryResponseSchema>;
 
+export const ConfigHistoryEventParamSchema = z.object({ id: z.string().min(1), event_id: z.string().min(1) });
+
+export const UndoConfigChangeResponseSchema = z.object({
+  data: ConfigHistoryEntrySchema.nullable().describe(
+    'The History row the undo wrote. Null when that best-effort write did not persist; the undo still happened.'
+  ),
+  notes: z.array(z.string()).describe('Consequences of the undo in words, for example a schedule put on hold.'),
+});
+export type UndoConfigChangeResponse = z.infer<typeof UndoConfigChangeResponseSchema>;
+
 // -- Path params -------------------------------------------------------------------------------
 
 export const ResearchConfigParamSchema = z.object({ id: z.string().min(1), config_id: z.string().min(1) });
+
+export const RESEARCH_SITE_LISTS = ['trusted', 'review', 'blocked', 'none'] as const;
+
+export const MoveResearchSiteRequestSchema = z
+  .object({
+    domain: z.string().min(1).max(2048).describe('A site host or address, such as `example.com`.'),
+    list: z
+      .enum(RESEARCH_SITE_LISTS)
+      .describe(
+        '`trusted` (Always use), `review` (Ask me first), `blocked` (Never use), or `none` to take it off all three.'
+      ),
+  })
+  .strict();
+export type MoveResearchSiteRequest = z.infer<typeof MoveResearchSiteRequestSchema>;
 export const ResearchRunParamSchema = z.object({ id: z.string().min(1), run_id: z.string().min(1) });
 export const ProposalParamSchema = z.object({ id: z.string().min(1), proposal_id: z.string().min(1) });

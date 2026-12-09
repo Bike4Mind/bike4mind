@@ -17,6 +17,7 @@ import {
   Typography,
 } from '@mui/joy';
 import AddIcon from '@mui/icons-material/Add';
+import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import FolderOutlinedIcon from '@mui/icons-material/FolderOutlined';
 import RefreshIcon from '@mui/icons-material/Refresh';
@@ -26,6 +27,9 @@ import { menuItemListSx, menuSurfaceSx } from '@client/app/components/layouts/No
 import { useDataLakeSurface } from '@client/app/components/datalake/surfaceTokens';
 import { isDraftLake, lakeVisibilityLabelShort } from '@client/app/components/datalake/lakeVisibility';
 import LakeOwnerIcon from '@client/app/components/datalake/LakeOwnerIcon';
+import { useFeatureFlags } from '@client/app/hooks/useAdminSettingsCache';
+import { groupLakesByAccess } from '@client/app/components/datalake/lakeAccessGroups';
+import { useConfigureLake } from '@client/app/components/datalake/useConfigureLake';
 import LakeDraftChip from '@client/app/components/datalake/LakeDraftChip';
 import { isUnsearchable, UnsearchableLakeIcon } from '@client/app/components/datalake/lakeRetrievability';
 import type { RetrievabilityLabeledDataLake } from '@bike4mind/common';
@@ -79,6 +83,8 @@ export interface DataLakeLakePickerProps {
   onCreate?: () => void;
   /** Opens the public-lake browse catalog (the manager's Discover tab). */
   onDiscover?: () => void;
+  /** Overrides the row's Open page button. Default: open the lake page (the manager for a built-in lake). */
+  onConfigureLake?: (lake: RetrievabilityLabeledDataLake) => void;
   /** Called each time the list opens, so the host can refresh names and counts a background sync changed. */
   onOpen?: () => void;
 }
@@ -168,6 +174,7 @@ interface LakeRowProps {
   count: number | undefined;
   isSelected: boolean;
   onToggle: (lakeId: string) => void;
+  onOpenPage: (lake: RetrievabilityLabeledDataLake) => void;
 }
 
 /**
@@ -175,7 +182,7 @@ interface LakeRowProps {
  * filter re-renders the rows that changed rather than every row: the list holds each lake the
  * caller can reach, which for an admin is every tenant's.
  */
-const LakeRow = memo(function LakeRow({ lake, count, isSelected, onToggle }: LakeRowProps) {
+const LakeRow = memo(function LakeRow({ lake, count, isSelected, onToggle, onOpenPage }: LakeRowProps) {
   return (
     <MenuItem
       selected={isSelected}
@@ -223,6 +230,23 @@ const LakeRow = memo(function LakeRow({ lake, count, isSelected, onToggle }: Lak
           {count}
         </Typography>
       )}
+      <Tooltip title="Open page" disableInteractive>
+        <IconButton
+          size="sm"
+          variant="plain"
+          color="neutral"
+          aria-label="Open lake page"
+          data-testid={`datalake-picker-open-page-${lake.id}`}
+          // A row click toggles the scope; this button must not.
+          onClick={e => {
+            e.stopPropagation();
+            onOpenPage(lake);
+          }}
+          sx={{ flexShrink: 0, minHeight: 0, minWidth: 0, p: '2px' }}
+        >
+          <ArrowForwardIcon sx={{ fontSize: 16 }} />
+        </IconButton>
+      </Tooltip>
     </MenuItem>
   );
 });
@@ -239,8 +263,10 @@ export default function DataLakeLakePicker({
   totalFileCount,
   onCreate,
   onDiscover,
+  onConfigureLake,
   onOpen,
 }: DataLakeLakePickerProps) {
+  const openLakePage = useConfigureLake(onConfigureLake, { openSettings: false });
   const { copy } = useDataLakeSurface();
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
@@ -263,7 +289,12 @@ export default function DataLakeLakePicker({
     return lakes.filter(l => l.name.toLowerCase().includes(q) || l.fileTagPrefix.toLowerCase().includes(q));
   }, [lakes, deferredQuery]);
 
-  const groups = useMemo(() => groupLakesByOwner(filtered), [filtered]);
+  const { EnableLakeFollow: followEnabled } = useFeatureFlags(['EnableLakeFollow']);
+  // Access groups only with the setting on; the admin list carries no accessReason and keeps owner groups.
+  const groups = useMemo<LakeGroup[]>(
+    () => (followEnabled ? groupLakesByAccess(filtered) : null) ?? groupLakesByOwner(filtered),
+    [followEnabled, filtered]
+  );
 
   const showSearch = (lakes?.length ?? 0) >= SEARCH_THRESHOLD || !!onCreate || !!onDiscover;
   const leaveFor = (action: () => void) => {
@@ -271,6 +302,14 @@ export default function DataLakeLakePicker({
     setQuery('');
     action();
   };
+  const openFromRow = useCallback(
+    (lake: RetrievabilityLabeledDataLake) => {
+      setOpen(false);
+      setQuery('');
+      openLakePage(lake);
+    },
+    [openLakePage]
+  );
 
   // Only the two scopes with an HONEST figure print one. The per-lake counts are distinct live
   // files per lake, so a multi-lake scope would have to sum them - and a file that sits in two
@@ -495,6 +534,7 @@ export default function DataLakeLakePicker({
                       count={lakeFileCounts?.[lake.datalakeTag]}
                       isSelected={selectedIdSet.has(lake.id)}
                       onToggle={toggleLake}
+                      onOpenPage={openFromRow}
                     />
                   )),
                 ])

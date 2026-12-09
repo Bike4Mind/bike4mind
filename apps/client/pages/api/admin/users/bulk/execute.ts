@@ -8,6 +8,8 @@ import { usersBulkExecuteDeps } from '@bike4mind/server-utils/admin/usersBulk/ad
 import { assertCanRunUsersBulkAction, tagsAddedBy } from '@server/admin/usersBulk/authorize';
 import { requestUsersBulkApprovalIfNeeded } from '@server/admin/usersBulk/approvalGate';
 import { executeAdminUsersBulk } from '@bike4mind/server-utils/admin/usersBulk/execute';
+import { requestAuditWriter } from '@bike4mind/server-utils/utils/adminAudit';
+import { usersBulkCreditGrantCap } from '@server/admin/creditGrants/tierCap';
 import {
   ADMIN_USERS_BULK_ROUTE_PERMISSIONS,
   AdminUsersBulkExecuteRequestSchema,
@@ -33,9 +35,10 @@ const handler = adminApi({
   .post(
     asyncHandler(async (req, res) => {
       const request = AdminUsersBulkExecuteRequestSchema.parse(req.body);
-      assertCanRunUsersBulkAction(req, request.action.type, {
+      await assertCanRunUsersBulkAction(req, request.action.type, {
         blocks: blocksEmailDomains(request.action),
         tags: tagsAddedBy(request.action),
+        target: request.target,
       });
       const gate = await requestUsersBulkApprovalIfNeeded(req as unknown as Request, request);
       if (gate.pending) return res.status(202).json(gate.pending);
@@ -48,7 +51,10 @@ const handler = adminApi({
             fullAdmin: isFullAdmin(req.user),
             ...(gate.creditBalances ? { creditBalances: gate.creditBalances } : {}),
           },
-          usersBulkExecuteDeps(req, request.reason, req.logger)
+          {
+            ...usersBulkExecuteDeps(req, request.reason, req.logger),
+            capCreditGrant: usersBulkCreditGrantCap(req.user, requestAuditWriter(req), request.reason),
+          }
         );
         return res.json(result);
       } finally {

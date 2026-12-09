@@ -117,12 +117,13 @@ value to 0 stops managing that threshold: its current value, including a previou
 until a deploy restores the deployed default. A deploy that
 changes the env default rewrites the threshold until the next hourly run re-applies the override.
 
-A breached run also records one shadow detection per listed account (detector
-`youngAccountSpend`, would-action `contain`) for grading on the admin Detections
-page, before the Slack step, and logs `young-account-spend-shadow-detections` with
-the count. Recording never acts on an account and never fails the run. It is
-claimed per account and window, so a retry or replay of the same hour records
-nothing twice. The `shadowDetectionRecordingEnabled` admin setting turns it off.
+The same run applies `providerSpendOpenaiUsdPerHour` and `providerSpendAnthropicUsdPerHour` to the
+hourly `provider-reported-spend-hourly-<provider>` alarms from `infra/providerSpend.ts`, with the same
+0-means-unmanaged rule (`apps/workers/src/cron/providerSpendAlarmThresholds.ts`).
+
+The card is a spend signal for people only: the run records no shadow detection, so it never
+feeds the auto-containment chain. Existing `youngAccountSpend` detections stay listed and gradable
+on the admin Detections page.
 
 Both EventBridge delivery failures and exhausted Lambda retries (2, the default)
 reach a monitored 14-day DLQ. Each message is one failed hour, and its body is the

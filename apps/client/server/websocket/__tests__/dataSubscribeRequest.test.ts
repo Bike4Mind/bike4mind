@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
   CHAT_MESSAGE_WITHHELD_FIELDS,
+  OWNER_ONLY_CHAT_MESSAGE_FIELDS,
   OWNER_ONLY_PROMPT_META_PROJECTION_PATHS,
   SERVER_OWNED_SESSION_FIELDS,
   SERVER_OWNED_SESSION_ORIGIN_FIELDS,
@@ -36,7 +37,9 @@ vi.mock('@bike4mind/common', async importOriginal => ({
 const serverOnlyQuestExclusions = Object.fromEntries(CHAT_MESSAGE_WITHHELD_FIELDS.map(field => [field, false]));
 
 const expectedQuestExclusions = {
-  ...Object.fromEntries(OWNER_ONLY_PROMPT_META_PROJECTION_PATHS.map(path => [path, false])),
+  ...Object.fromEntries(
+    [...OWNER_ONLY_PROMPT_META_PROJECTION_PATHS, ...OWNER_ONLY_CHAT_MESSAGE_FIELDS].map(path => [path, false])
+  ),
   ...serverOnlyQuestExclusions,
 };
 
@@ -71,12 +74,20 @@ vi.mock('@bike4mind/database', () => ({
   Organization: { collection: { collectionName: 'organizations' }, findById: vi.fn() },
   Project: { collection: { collectionName: 'projects' } },
   Quest: { collection: { collectionName: 'quests' } },
-  QuestMasterPlan: { collection: { collectionName: 'questMasterPlans' } },
   realtimeConnectionRepository: {
     upsertSubscriber: (...args: unknown[]) => mockUpsertSubscriber(...args),
     removeConnectionSubscribers: (...args: unknown[]) => mockRemoveConnectionSubscribers(...args),
   },
   User: { findById: vi.fn(), collection: { collectionName: 'users' } },
+  adminRoleRepository: { findByIds: (...args: unknown[]) => mockFindRoles(...args) },
+}));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  Organization: { collection: { collectionName: 'organizations' }, findById: vi.fn() },
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
+  User: { findById: vi.fn(), collection: { collectionName: 'users' } },
+}));
+vi.mock('@bike4mind/database/models/infra/admin/AdminRoleModel', () => ({
   adminRoleRepository: { findByIds: (...args: unknown[]) => mockFindRoles(...args) },
 }));
 
@@ -97,7 +108,6 @@ vi.mock('@bike4mind/server-utils/models/Subscription', () => ({
 
 vi.mock('@server/websocket/subscriptionScopes', () => ({
   adminSettingsSubscriptionScope: vi.fn(),
-  questMasterPlanSubscriptionScope: vi.fn(),
   inviteSubscriptionScope: vi.fn(),
 }));
 
@@ -119,7 +129,7 @@ vi.mock('@bike4mind/server-utils/auth/ability', () => ({
 }));
 
 const mockFindByKeyName = vi.fn();
-vi.mock('@bike4mind/database/infra', () => ({
+vi.mock('@bike4mind/database/models/infra/security/SecretRotationModel', () => ({
   secretRotationRepository: { findByKeyNameWithSecret: (...args: unknown[]) => mockFindByKeyName(...args) },
 }));
 
@@ -225,6 +235,24 @@ describe('catalog signal initial delivery ordering', () => {
     mockCloseConnection.mockResolvedValue(undefined);
   });
 
+  it.each([false, true])(
+    'does not expose an internal activity report collection through registration (admin=%s)',
+    async isAdmin => {
+      vi.mocked(User.findById).mockResolvedValue({
+        _id: 'caller-1',
+        id: 'caller-1',
+        isAdmin,
+        tokenVersion: undefined,
+      } as never);
+      await expect(
+        invoke({ collectionName: 'activityinsightsreports', query: {}, initialDataAfterSubscribe: false })
+      ).rejects.toThrow('Invalid collectionName: activityinsightsreports');
+      expect(mockFindModelByCollectionName).not.toHaveBeenCalled();
+      expect(mockUpsertSubscriber).not.toHaveBeenCalled();
+      expect(find).not.toHaveBeenCalled();
+    }
+  );
+
   it.each([false, true])('preserves generic order and opts signal delivery in explicitly (flag=%s)', async flag => {
     await invoke({ initialDataAfterSubscribe: flag });
     expect(trace).toEqual(flag ? ['find', 'upsert', 'send'] : ['find', 'send', 'upsert']);
@@ -247,19 +275,88 @@ describe('catalog signal initial delivery ordering', () => {
     );
   });
 
-  it('does not register or deliver when the connection ends during the initial read', async () => {
-    let resolve: ((value: Array<typeof row>) => void) | undefined;
-    rows = new Promise(resolveRows => {
-      resolve = resolveRows;
+  it.each([false, true])(
+    'does not deliver after the connection ends during the initial read (signal order: %s)',
+    async flag => {
+      let resolve: ((value: Array<typeof row>) => void) | undefined;
+      rows = new Promise(resolveRows => {
+        resolve = resolveRows;
+      });
+      const pending = invoke({ initialDataAfterSubscribe: flag });
+      await vi.waitFor(() => expect(trace).toContain('find'));
+      connectionRow = null;
+      resolve?.([row]);
+      await expect(pending).rejects.toBeInstanceOf(UnauthorizedError);
+      expect(mockUpsertSubscriber).not.toHaveBeenCalled();
+      expect(sendToConnection).not.toHaveBeenCalled();
+      expect(mockRemoveConnectionSubscribers).toHaveBeenCalledWith('conn-1');
+    }
+  );
+
+  it('checks a queued initial send before it enters the transport', async () => {
+    rows = Promise.resolve(
+      Array.from({ length: 51 }, (_, index) => {
+        const id = index.toString(16).padStart(24, '0');
+        return { _id: id, id, toJSON: () => ({ _id: id, id, modelPolicy: null }) };
+      })
+    );
+    let release!: () => void;
+    const held = new Promise<void>(resolve => {
+      release = resolve;
     });
-    const pending = invoke();
-    await vi.waitFor(() => expect(trace).toContain('find'));
-    connectionRow = null;
-    resolve?.([row]);
+    vi.mocked(sendToConnection).mockImplementation(async () => {
+      await held;
+    });
+    const pending = invoke({ collectionName: 'projects', query: {}, initialDataAfterSubscribe: false });
+    try {
+      await vi.waitFor(() => expect(sendToConnection).toHaveBeenCalledTimes(50));
+      connectionRow = null;
+    } finally {
+      release();
+    }
     await expect(pending).rejects.toBeInstanceOf(UnauthorizedError);
+    expect(sendToConnection).toHaveBeenCalledTimes(50);
     expect(mockUpsertSubscriber).not.toHaveBeenCalled();
-    expect(sendToConnection).not.toHaveBeenCalled();
-    expect(mockRemoveConnectionSubscribers).toHaveBeenCalledWith('conn-1');
+    // One failed check ends the delivery: the rows still queued are not each checked and backed out.
+    expect(mockRemoveConnectionSubscribers).toHaveBeenCalledTimes(1);
+    expect(mockCloseConnection).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { rowCount: 0, batchChecks: 0 },
+    { rowCount: 50, batchChecks: 0 },
+    { rowCount: 51, batchChecks: 1 },
+    { rowCount: 200, batchChecks: 3 },
+  ])(
+    'checks the connection per batch of initial rows, not per row: $rowCount rows',
+    async ({ rowCount, batchChecks }) => {
+      rows = Promise.resolve(
+        Array.from({ length: rowCount }, (_, index) => {
+          const id = index.toString(16).padStart(24, '0');
+          return { _id: id, id, toJSON: () => ({ _id: id, id, modelPolicy: null }) };
+        })
+      );
+      await invoke({ collectionName: 'projects', query: {}, initialDataAfterSubscribe: false });
+      expect(sendToConnection).toHaveBeenCalledTimes(rowCount);
+      // On entry, after the initial read, then before and after the registration write.
+      expect(mockConnectionFindOne).toHaveBeenCalledTimes(4 + batchChecks);
+      expect(mockUpsertSubscriber).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it('delivers every initial row when one send fails', async () => {
+    rows = Promise.resolve(
+      Array.from({ length: 120 }, (_, index) => {
+        const id = index.toString(16).padStart(24, '0');
+        return { _id: id, id, toJSON: () => ({ _id: id, id, modelPolicy: null }) };
+      })
+    );
+    vi.mocked(sendToConnection).mockImplementationOnce(async () => {
+      throw new Error('transport unavailable');
+    });
+    await invoke({ collectionName: 'projects', query: {}, initialDataAfterSubscribe: false });
+    expect(sendToConnection).toHaveBeenCalledTimes(120);
+    expect(mockUpsertSubscriber).toHaveBeenCalledTimes(1);
   });
 
   it('removes a registration that raced revocation before sending the initial signal', async () => {
@@ -703,10 +800,9 @@ describe('dataSubscribeRequest - connection ended mid-subscribe', () => {
   });
 
   it('backs out the entry it wrote and closes the socket when the row was ended after the write', async () => {
-    // First read (registration check) sees the live row; the re-read after the write does not.
-    mockConnectionFindOne
-      .mockImplementationOnce(() => ({ lean: async () => ({ userId: 'caller-1' }) }))
-      .mockImplementationOnce(() => ({ lean: async () => null }));
+    mockUpsertSubscriber.mockImplementationOnce(async () => {
+      connectionRow = null;
+    });
 
     await expect(func(inviteEvent() as any, {} as any, noopLogger as any)).rejects.toBeInstanceOf(UnauthorizedError);
 
@@ -716,9 +812,9 @@ describe('dataSubscribeRequest - connection ended mid-subscribe', () => {
   });
 
   const endAfterWrite = () =>
-    mockConnectionFindOne
-      .mockImplementationOnce(() => ({ lean: async () => ({ userId: 'caller-1' }) }))
-      .mockImplementationOnce(() => ({ lean: async () => null }));
+    mockUpsertSubscriber.mockImplementationOnce(async () => {
+      connectionRow = null;
+    });
 
   it('still refuses with UnauthorizedError when the close fails', async () => {
     endAfterWrite();
@@ -824,6 +920,29 @@ describe('dataSubscribeRequest WS handler - admin settings scope', () => {
       expect.objectContaining({ collectionName: 'adminsettings', query: scoped }),
       expect.anything()
     );
+  });
+
+  it('refuses a subscription to the retired questmasterplans collection', async () => {
+    await expect(
+      func(
+        {
+          requestContext: { connectionId: 'conn-1' },
+          body: JSON.stringify({
+            action: 'subscribe_query',
+            accessToken: 'token-123',
+            subscriptionId: 'sub-1',
+            collectionName: 'questmasterplans',
+            query: {},
+            fields: {},
+            fetchInitialData: false,
+          }),
+        } as never,
+        {} as never,
+        noopLogger as never
+      )
+    ).rejects.toThrow('Invalid collectionName: questmasterplans');
+    expect(mockFindModelByCollectionName).not.toHaveBeenCalled();
+    expect(mockUpsertSubscriber).not.toHaveBeenCalled();
   });
 });
 

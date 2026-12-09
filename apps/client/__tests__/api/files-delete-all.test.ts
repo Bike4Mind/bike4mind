@@ -9,30 +9,37 @@ const cleanup = vi.hoisted(() => ({
   pullFileReferences: vi.fn(),
 }));
 
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({
   FabFile: { find: vi.fn(), deleteMany: vi.fn(), updateMany: vi.fn() },
-  User: { findById: vi.fn() },
-  adminSettingsRepository: {},
   fabFileRepository: {},
-  projectRepository: { pullFileReferences: cleanup.pullFileReferences },
-  sessionRepository: { pullKnowledgeIdsForUsers: cleanup.pullKnowledgeIdsForUsers },
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
+  User: { findById: vi.fn() },
   userRepository: { pullSystemFilesForUsers: cleanup.pullSystemFilesForUsers },
+}));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
+vi.mock('@bike4mind/database/models/content/ProjectModel', () => ({
+  projectRepository: { pullFileReferences: cleanup.pullFileReferences },
+}));
+vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({
+  sessionRepository: { pullKnowledgeIdsForUsers: cleanup.pullKnowledgeIdsForUsers },
+}));
+vi.mock('@bike4mind/db-core', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
   withTransaction: vi.fn(async (fn: (s: unknown) => Promise<unknown>) => fn('txn')),
 }));
 
-// The real stored-object delete, so the legal-hold and generated-copy rules run against this route's
-// projection; the real reference cleanup too, behind spies a test can make fail.
-vi.mock('@bike4mind/services', async importOriginal => {
-  const { fabFilesService } = await importOriginal<typeof import('@bike4mind/services')>();
-  cleanup.groupDeletedFileReferences.mockImplementation(fabFilesService.groupDeletedFileReferences);
-  cleanup.cleanUpDeletedFileReferences.mockImplementation(fabFilesService.cleanUpDeletedFileReferences);
+// The stored-object delete is left real so the legal-hold and generated-copy rules run against this
+// route's projection; the reference cleanup runs for real too, behind spies a test can make fail.
+vi.mock('@bike4mind/services/fabFileService/cleanUpDeletedFileReferences', async importOriginal => {
+  const actual =
+    await importOriginal<typeof import('@bike4mind/services/fabFileService/cleanUpDeletedFileReferences')>();
+  cleanup.groupDeletedFileReferences.mockImplementation(actual.groupDeletedFileReferences);
+  cleanup.cleanUpDeletedFileReferences.mockImplementation(actual.cleanUpDeletedFileReferences);
   return {
-    fabFilesService: {
-      deleteStoredObjects: fabFilesService.deleteStoredObjects,
-      deletedFileReferences: fabFilesService.deletedFileReferences,
-      groupDeletedFileReferences: cleanup.groupDeletedFileReferences,
-      cleanUpDeletedFileReferences: cleanup.cleanUpDeletedFileReferences,
-    },
+    ...actual,
+    groupDeletedFileReferences: cleanup.groupDeletedFileReferences,
+    cleanUpDeletedFileReferences: cleanup.cleanUpDeletedFileReferences,
   };
 });
 vi.mock('@bike4mind/server-utils/files/generatedCopyStore', () => ({
@@ -101,7 +108,8 @@ const { storageDelete, generatedDelete, selectProjections } = vi.hoisted(() => (
 }));
 
 import '../../pages/api/files/index';
-import { FabFile, User } from '@bike4mind/database';
+import { FabFile } from '@bike4mind/database/models/content/FabFileModel';
+import { User } from '@bike4mind/database/models/auth/UserModel';
 
 const CALLER = 'user-caller';
 

@@ -2,12 +2,14 @@ import { useAccessToken } from '@client/app/hooks/useAccessToken';
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { type QueryClient, useQueryClient } from '@tanstack/react-query';
 import { ReadyState, useBaseWebsocket } from 'react-use-websocket';
-import { HeartbeatAction, IMessageDataToClient, IMessageDataToServer } from '@bike4mind/common';
+import { HeartbeatAction, IMessageDataToClient, IMessageDataToServer, randomUuid } from '@bike4mind/common';
 import { create } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
 import { api, isPublicPath } from '@client/app/contexts/ApiContext';
+import { refreshSession } from '@client/app/utils/refreshCoordinator';
 import { probeIdentity } from '@client/app/utils/sessionBootstrap';
 import { WEBSOCKET_TICKET_TIMEOUT_MS } from '@client/app/utils/requestTimeouts';
+import { createReauthScheduler, type ReauthScheduler } from '@client/app/utils/wsReauthScheduler';
 import {
   ALREADY_FINISHED,
   isWsChunkEnvelope,
@@ -121,6 +123,9 @@ export const LIVENESS_PROBE_DEBOUNCE_MS = 2_000;
 /** Cadence of the sleep detector, and how far past it the wall clock must jump to count. */
 export const SLEEP_CHECK_INTERVAL_MS = 10_000;
 export const SLEEP_GAP_THRESHOLD_MS = 30_000;
+/** Each subscription re-sent after a reauth waits a random time up to this, the same spread
+ *  useCollection gives its re-sends after a reconnect, so they do not reach the server at once. */
+export const RESUBSCRIBE_JITTER_MS = 2_400;
 
 interface Props {
   children: React.ReactNode;
@@ -172,16 +177,23 @@ export const WebsocketProvider = ({ children, url }: Props) => {
   // effect does not run; this replay is the only resubscribe on that path. A reconnect is the
   // opposite: the hooks resubscribe themselves, so onClose clears this map.
   const subscribePayloadsRef = useRef(new Map<string, IMessageDataToServer>());
+  // Pending timers of a replay in progress (see the resubscribe_required handler).
+  const resubscribeTimersRef = useRef(new Set<ReturnType<typeof setTimeout>>());
+  const clearResubscribeTimers = useCallback(() => {
+    for (const timer of resubscribeTimersRef.current) clearTimeout(timer);
+    resubscribeTimersRef.current.clear();
+  }, []);
+  const reauthSchedulerRef = useRef<ReauthScheduler | null>(null);
   const accessTokenRef = useRef(accessToken);
   // Layout effect: runs before any child's passive effect in the same commit, so a subscribe sent
   // by a hook mounting alongside a refresh carries the new token.
   useLayoutEffect(() => {
     accessTokenRef.current = accessToken;
   }, [accessToken]);
-  // The token the current connect ticket was minted with; a refresh that lands while the socket
-  // is still CONNECTING is reconciled on open (see onOpen).
+  // The token the current connect ticket was minted with, which is the credential the connection
+  // opens under; the reauth scheduler measures from it.
   const ticketTokenRef = useRef<string | null>(null);
-  const [clientId] = useState(() => crypto.randomUUID().slice(0, 8));
+  const [clientId] = useState(() => randomUuid().slice(0, 8));
 
   // Pulsed true-then-false to force react-use-websocket to tear down and reconnect with a
   // fresh backoff budget (see the visibilitychange effect below). react-use-websocket only
@@ -239,13 +251,7 @@ export const WebsocketProvider = ({ children, url }: Props) => {
       openedThisAttemptRef.current = true;
       reconnectExhaustedRef.current = false;
       chunkReassemblerRef.current?.clear();
-      // The token refreshed while this socket was connecting: the connection was opened under the
-      // older token, and the refresh effect below skipped it because the socket was not OPEN yet.
-      const currentToken = accessTokenRef.current;
-      if (currentToken && ticketTokenRef.current && currentToken !== ticketTokenRef.current) {
-        ticketTokenRef.current = currentToken;
-        sendJsonMessage({ action: 'reauth_connection', accessToken: currentToken });
-      }
+      reauthSchedulerRef.current?.opened(ticketTokenRef.current ?? accessTokenRef.current);
     },
     onClose(event: CloseEvent) {
       console.log('ws disconnected', event.code, event.reason);
@@ -256,6 +262,9 @@ export const WebsocketProvider = ({ children, url }: Props) => {
       // coming back), which re-tracks it. Keeping the old entries would replay them a second time
       // on a resubscribe_required that follows the reconnect.
       subscribePayloadsRef.current.clear();
+      clearResubscribeTimers();
+      // Now, not on the next render: a reauth sent after this would be queued for the next socket.
+      reauthSchedulerRef.current?.closed();
 
       if (
         shouldProbeOnFailedWsConnect({
@@ -364,8 +373,18 @@ export const WebsocketProvider = ({ children, url }: Props) => {
     return () => {
       didUnmount.current = true;
       if (chunkSweepTimerRef.current) clearTimeout(chunkSweepTimerRef.current);
+      clearResubscribeTimers();
     };
-  }, []);
+  }, [clearResubscribeTimers]);
+
+  reauthSchedulerRef.current ??= createReauthScheduler(
+    token => sendJsonMessage({ action: 'reauth_connection', accessToken: token }),
+    async () => {
+      const { mfaPending, expired } = useAccessToken.getState();
+      // A renewal that fails here is left to the session's own handling at expiry.
+      if (!mfaPending && !expired) await refreshSession().catch(() => undefined);
+    }
+  );
 
   // Pulse forceDisconnected to force a fresh reconnect attempt with a reset backoff budget -
   // but ONLY once reconnectExhaustedRef is set (onReconnectStop already fired, so there is no
@@ -484,18 +503,29 @@ export const WebsocketProvider = ({ children, url }: Props) => {
   // fires. Treat a post-exhaustion token change as the second trigger for the same pulse.
   // prevAccessTokenRef skips the mount's own token (nothing has exhausted yet at mount).
   //
-  // An open socket also re-authenticates with every refreshed token: the server extends the
-  // connection's lifetime to the new token's expiry and answers resubscribe_required.
+  // An open socket also re-authenticates with a refreshed token: the server extends the
+  // connection's lifetime to the new token's expiry and answers resubscribe_required. The
+  // scheduler decides when; it does not send one for every token. It is told the mount's token
+  // too, which it needs to renew a token that never changes on its own.
   const prevAccessTokenRef = useRef(accessToken);
   useEffect(() => {
     const previous = prevAccessTokenRef.current;
     prevAccessTokenRef.current = accessToken;
+    reauthSchedulerRef.current?.tokenChanged(accessToken);
     if (previous === accessToken) return;
     pulseReconnect();
-    if (previous && accessToken && readyStateRef.current === ReadyState.OPEN) {
-      sendJsonMessage({ action: 'reauth_connection', accessToken });
-    }
-  }, [accessToken, pulseReconnect, sendJsonMessage]);
+  }, [accessToken, pulseReconnect]);
+
+  // The scheduler follows the connection: a refresh that landed while the socket was still
+  // connecting is picked up on open, since the connection then opened under the older ticket
+  // token. onOpen and onClose report the same; this also covers a provider that mounts onto a
+  // shared socket that is already open, where onOpen never fires.
+  useEffect(() => {
+    if (readyState !== ReadyState.OPEN) return;
+    const scheduler = reauthSchedulerRef.current;
+    scheduler?.opened(ticketTokenRef.current ?? accessTokenRef.current);
+    return () => scheduler?.closed();
+  }, [readyState]);
 
   // Third trigger, and the only self-armed one. Both triggers above are external events, and a
   // tab that stays focused while its access token is still valid produces neither: no
@@ -540,16 +570,35 @@ export const WebsocketProvider = ({ children, url }: Props) => {
   );
 
   // A reauth dropped this connection's subscriptions server-side: re-send each tracked one with
-  // the current token, and refetch what may have changed while it was unsubscribed.
+  // the current token, each after its own random delay, then refetch what may have changed while
+  // they were unsubscribed.
   useEffect(
     () =>
       subscribeToAction('resubscribe_required', async () => {
-        for (const payload of subscribePayloadsRef.current.values()) {
-          sendJsonMessage({ ...payload, accessToken: accessTokenRef.current } as IMessageDataToServer);
+        reauthSchedulerRef.current?.confirmed();
+        // A second answer replays everything again, so the first replay's leftovers are dropped.
+        clearResubscribeTimers();
+        const timers = resubscribeTimersRef.current;
+        const after = (delay: number, run: () => void) => {
+          const timer = setTimeout(() => {
+            timers.delete(timer);
+            run();
+          }, delay);
+          timers.add(timer);
+        };
+        let lastDelay = 0;
+        for (const [subscriptionId, payload] of subscribePayloadsRef.current) {
+          const delay = Math.random() * RESUBSCRIBE_JITTER_MS;
+          lastDelay = Math.max(lastDelay, delay);
+          after(delay, () => {
+            // Unsubscribed, or re-sent by its own hook, while it waited.
+            if (subscribePayloadsRef.current.get(subscriptionId) !== payload) return;
+            sendJsonMessage({ ...payload, accessToken: accessTokenRef.current } as IMessageDataToServer);
+          });
         }
-        catchUpAfterGap(queryClient);
+        after(lastDelay, () => catchUpAfterGap(queryClient));
       }),
-    [subscribeToAction, sendJsonMessage, queryClient]
+    [subscribeToAction, sendJsonMessage, queryClient, clearResubscribeTimers]
   );
 
   const trackedSendJsonMessage = useCallback(

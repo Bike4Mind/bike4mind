@@ -11,6 +11,11 @@ vi.mock('@bike4mind/common', async importOriginal => ({
   estimateFit: (await import('./fitStub.testHelper')).stubEstimateFit,
 }));
 
+// Conditions here hold a few promise turns in; vi.waitFor's default 50ms poll would wait each one out.
+// Under fake timers each poll also advances the clock by its interval, so those keep the default.
+const waitFor = <T>(check: () => T | Promise<T>, options: { timeout?: number; interval?: number } = {}) =>
+  vi.waitFor(check, { ...(vi.isFakeTimers() ? {} : { interval: 1 }), ...options });
+
 function wireModel(overrides: Record<string, unknown> = {}) {
   return {
     id: 'claude-sonnet-4-5-20250929',
@@ -52,6 +57,30 @@ describe('selectUsableModels', () => {
     expect(selectUsableModels([wireModel({ pricing: { flat: { input: 1, output: 1 } } })])[0]).not.toHaveProperty(
       'pricing'
     );
+  });
+
+  it('carries a well-formed off-peak schedule with the pricing it qualifies', () => {
+    const pricing = { 1000000: { input: 3e-7, output: 1.2e-6 } };
+    const offPeak = { multiplier: 0.5, peakWindows: [{ days: [1, 2, 3, 4, 5], start: '01:00', end: '04:00' }] };
+
+    expect(selectUsableModels([wireModel({ pricing, offPeak })])[0]).toMatchObject({ pricing, offPeak });
+    expect(
+      selectUsableModels([wireModel({ pricing, offPeak: { multiplier: '0.5', peakWindows: [] } })])[0]
+    ).not.toHaveProperty('offPeak');
+    expect(selectUsableModels([wireModel({ offPeak })])[0]).not.toHaveProperty('offPeak');
+  });
+
+  it.each([
+    ['a surcharge multiplier', { multiplier: 1.5, peakWindows: [{ start: '01:00', end: '04:00' }] }],
+    ['no peak windows', { multiplier: 0.5, peakWindows: [] }],
+    ['an unparseable time', { multiplier: 0.5, peakWindows: [{ start: '1:00', end: '04:00' }] }],
+    [
+      'a weekday list that is not an array',
+      { multiplier: 0.5, peakWindows: [{ days: '1-5', start: '01:00', end: '04:00' }] },
+    ],
+  ])('drops a malformed off-peak schedule so the model prices at its list rate (%s)', (_label, offPeak) => {
+    const pricing = { 1000000: { input: 3e-7, output: 1.2e-6 } };
+    expect(selectUsableModels([wireModel({ pricing, offPeak })])[0]).not.toHaveProperty('offPeak');
   });
 
   it('marks a model the server lists as disabled, and only on an explicit true', () => {
@@ -391,7 +420,7 @@ describe('ModelCatalog', () => {
       local as never
     );
     const listed = catalog.list();
-    await vi.waitFor(() => expect(catalog.lastLocal()).not.toBeNull(), { timeout: 5_000 });
+    await waitFor(() => expect(catalog.lastLocal()).not.toBeNull(), { timeout: 5_000 });
     catalog.forgetLocal();
     finishHosted({ models: [wireModel()] });
     expect((await listed).models.map(model => model.id)).toEqual(['claude-sonnet-4-5-20250929', 'local:ollama:qwen']);
@@ -436,7 +465,7 @@ describe('ModelCatalog', () => {
       local as never
     );
     const listed = catalog.list();
-    await vi.waitFor(() => expect(get).toHaveBeenCalledOnce(), { timeout: 5_000 });
+    await waitFor(() => expect(get).toHaveBeenCalledOnce(), { timeout: 5_000 });
     finishLocal([{ id: 'local:ollama:qwen', name: 'qwen' }]);
     expect((await listed).models.map(model => model.id)).toEqual(['claude-sonnet-4-5-20250929', 'local:ollama:qwen']);
   });
@@ -598,9 +627,13 @@ describe('ModelCatalog', () => {
       .mockResolvedValueOnce({ data: [{ id: 'second', reasoning_efforts: ['xhigh'] }], next_cursor: null });
 
     await catalog.list();
-    await vi.waitFor(() => expect(effortsPage).toHaveBeenCalledTimes(2));
-    const levels = (await catalog.list()).models.map(model => model.controls?.effort?.levels);
-    expect(levels).toEqual([['none', 'high'], ['xhigh']]);
+    await waitFor(async () =>
+      expect((await catalog.list()).models.map(model => model.controls?.effort?.levels)).toEqual([
+        ['none', 'high'],
+        ['xhigh'],
+      ])
+    );
+    expect(effortsPage).toHaveBeenCalledTimes(2);
     expect(effortsPage.mock.calls[1]?.[0]).toMatchObject({
       params: { limit: 100, cursor: 'page-2' },
       timeout: 5_000,
@@ -615,7 +648,7 @@ describe('ModelCatalog', () => {
     );
     effortsPage.mockResolvedValue({ data: [], next_cursor: 'more' });
     await catalog.list();
-    await vi.waitFor(() => expect(warn).toHaveBeenCalledWith(expect.stringContaining('stopped at 5 pages')));
+    await waitFor(() => expect(warn).toHaveBeenCalledWith(expect.stringContaining('stopped at 5 pages')));
     expect(effortsPage).toHaveBeenCalledTimes(5);
   });
 
@@ -639,7 +672,7 @@ describe('ModelCatalog', () => {
     expect(changed).not.toHaveBeenCalled();
 
     land({ data: [{ id: ChatModels.GPT5, reasoning_efforts: ['low', 'medium', 'high'] }], next_cursor: null });
-    await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(changed).toHaveBeenCalledTimes(1));
     expect(catalog.cached()?.[0]?.controls?.effort?.levels).toEqual(['low', 'medium', 'high']);
 
     // A later refresh lists with what is known at once, and says nothing when the read brings no change.
@@ -648,7 +681,7 @@ describe('ModelCatalog', () => {
       next_cursor: null,
     });
     expect((await catalog.list(true)).models[0]?.controls?.effort?.levels).toEqual(['low', 'medium', 'high']);
-    await vi.waitFor(() => expect(effortsPage).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(effortsPage).toHaveBeenCalledTimes(2));
     await Promise.resolve();
     expect(changed).toHaveBeenCalledTimes(1);
   });
@@ -669,12 +702,12 @@ describe('ModelCatalog', () => {
     const second = { id: 'other', reasoning_efforts: ['medium'] };
     effortsPage.mockResolvedValueOnce({ data: [first, second], next_cursor: null });
     await catalog.list();
-    await vi.waitFor(() => expect(catalog.cached()?.[0]?.controls?.effort?.levels).toEqual(['low', 'high']));
+    await waitFor(() => expect(catalog.cached()?.[0]?.controls?.effort?.levels).toEqual(['low', 'high']));
     const before = changed.mock.calls.length;
 
     effortsPage.mockResolvedValueOnce({ data: [second, first], next_cursor: null });
     await catalog.list(true);
-    await vi.waitFor(() => expect(effortsPage).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(effortsPage).toHaveBeenCalledTimes(2));
     await Promise.resolve();
     expect(changed).toHaveBeenCalledTimes(before);
   });
@@ -688,7 +721,7 @@ describe('ModelCatalog', () => {
     expect(effortsPage).toHaveBeenCalledTimes(1);
 
     land({ data: [], next_cursor: null });
-    await vi.waitFor(async () => {
+    await waitFor(async () => {
       await catalog.list(true);
       expect(effortsPage).toHaveBeenCalledTimes(2);
     });
@@ -758,5 +791,183 @@ describe('ModelCatalog.listVideoModels', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('ModelCatalog.listWebChat', () => {
+  const textRow = (id: string, extra: Record<string, unknown> = {}) => ({ id, name: id, type: 'text', ...extra });
+  let environmentUrl: string;
+  let signedIn: boolean;
+  let userId: string;
+  let payerOrgId: string | null;
+  let get: Mock<
+    (path: string, config?: { params?: { cursor?: string; organization_id?: string } }) => Promise<unknown>
+  >;
+  let local: { models: Mock<() => Promise<{ id: string; name: string }[]>> };
+  let catalog: ModelCatalog;
+
+  beforeEach(() => {
+    environmentUrl = 'http://localhost:3000';
+    signedIn = true;
+    userId = 'user-a';
+    payerOrgId = null;
+    get = vi.fn().mockResolvedValue({
+      data: [textRow('gpt-5'), textRow('o3-mini', { supports_tools: false })],
+      next_cursor: null,
+    });
+    local = { models: vi.fn().mockResolvedValue([{ id: 'local:ollama:qwen', name: 'qwen' }]) };
+    catalog = new ModelCatalog(
+      {
+        logger: { debug: vi.fn(), warn: vi.fn() },
+        getApiClient: () => (signedIn ? ({ get } as unknown as AuthenticatedApiClient) : null),
+        getEnvironmentUrl: () => environmentUrl,
+        getUserId: () => (signedIn ? userId : null),
+        getBillingOrgId: async () => payerOrgId,
+      },
+      local as never
+    );
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("lists the server's text models, then this device's as unavailable", async () => {
+    const { models, error } = await catalog.listWebChat();
+    expect(error).toBeUndefined();
+    expect(models.map(model => [model.id, model.unavailable])).toEqual([
+      ['gpt-5', undefined],
+      ['o3-mini', undefined],
+      ['local:ollama:qwen', 'Runs on this device. Synced chats reply from Bike4Mind.'],
+    ]);
+    expect(get).toHaveBeenCalledWith('/api/v1/models', expect.objectContaining({ params: { limit: 100 } }));
+  });
+
+  it('reads every page', async () => {
+    get.mockImplementation(async (_path, config) =>
+      config?.params?.cursor
+        ? { data: [textRow('b')], next_cursor: null }
+        : { data: [textRow('a')], next_cursor: 'page-2' }
+    );
+    expect((await catalog.listWebChat()).models.map(model => model.id)).toEqual(['a', 'b', 'local:ollama:qwen']);
+  });
+
+  it('serves a read within a minute from cache, and reads again after it or when forced', async () => {
+    await catalog.listWebChat();
+    await catalog.listWebChat();
+    expect(get).toHaveBeenCalledTimes(1);
+    await catalog.listWebChat(true);
+    expect(get).toHaveBeenCalledTimes(2);
+    const now = Date.now();
+    vi.spyOn(Date, 'now').mockReturnValue(now + 60_001);
+    await catalog.listWebChat();
+    expect(get).toHaveBeenCalledTimes(3);
+  });
+
+  it('does not serve another environment its list', async () => {
+    await catalog.listWebChat();
+    environmentUrl = 'https://other.test';
+    await catalog.listWebChat();
+    expect(get).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not serve another account on the same server its list', async () => {
+    await catalog.listWebChat();
+    get.mockResolvedValue({ data: [textRow('claude-opus')], next_cursor: null });
+    userId = 'user-b';
+    const { models } = await catalog.listWebChat();
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(models.map(model => model.id)).toEqual(['claude-opus', 'local:ollama:qwen']);
+  });
+
+  it('does not join a read another account started', async () => {
+    let finishFirst!: (page: unknown) => void;
+    get.mockReturnValueOnce(new Promise(done => (finishFirst = done)));
+    const first = catalog.listWebChat();
+    userId = 'user-b';
+    get.mockResolvedValue({ data: [textRow('claude-opus')], next_cursor: null });
+    const second = await catalog.listWebChat();
+    finishFirst({ data: [textRow('gpt-5')], next_cursor: null });
+    await first;
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(second.models.map(model => model.id)).toEqual(['claude-opus', 'local:ollama:qwen']);
+    // The first account's read landed after the switch, so it is not what the next read is served.
+    expect((await catalog.listWebChat()).models.map(model => model.id)).toEqual(['claude-opus', 'local:ollama:qwen']);
+  });
+
+  it('asks the user to sign in, rather than serving the cached list, once signed out', async () => {
+    await catalog.listWebChat();
+    signedIn = false;
+    const { models, error } = await catalog.listWebChat();
+    expect(error).toBe('Sign in to see the models this chat can use.');
+    expect(models.map(model => model.id)).toEqual(['local:ollama:qwen']);
+  });
+
+  it('reads the list for the payer a linked turn names, and only then names one', async () => {
+    await catalog.listWebChat();
+    expect(get.mock.calls[0]?.[1]?.params).not.toHaveProperty('organization_id');
+    payerOrgId = 'org-b';
+    await catalog.listWebChat();
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(get.mock.calls[1]?.[1]?.params?.organization_id).toBe('org-b');
+  });
+
+  it('starts a new read when forced, rather than joining one already in flight', async () => {
+    let finishFirst!: (page: unknown) => void;
+    get.mockReturnValueOnce(new Promise(done => (finishFirst = done)));
+    const first = catalog.listWebChat();
+    get.mockResolvedValue({ data: [textRow('claude-opus')], next_cursor: null });
+    const forced = await catalog.listWebChat(true);
+    finishFirst({ data: [textRow('gpt-5')], next_cursor: null });
+    await first;
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(forced.models.map(model => model.id)).toEqual(['claude-opus', 'local:ollama:qwen']);
+  });
+
+  it.each([
+    ['fails', () => get.mockRejectedValue(new Error('offline')), 'Could not load the model list from this server.'],
+    ['is not a page', () => get.mockResolvedValue({ models: [] }), 'Could not load the model list from this server.'],
+    [
+      'lists no text model',
+      () => get.mockResolvedValue({ data: [], next_cursor: null }),
+      'This server offers no models for this chat.',
+    ],
+  ])('says so, keeps the device rows and caches nothing when the read %s', async (_, arrange, message) => {
+    arrange();
+    const { models, error } = await catalog.listWebChat();
+    expect(error).toBe(message);
+    expect(models.map(model => model.id)).toEqual(['local:ollama:qwen']);
+    await catalog.listWebChat();
+    expect(get).toHaveBeenCalledTimes(2);
+  });
+
+  it('asks to sign in when signed out, without a request', async () => {
+    signedIn = false;
+    const { error } = await catalog.listWebChat();
+    expect(error).toBe('Sign in to see the models this chat can use.');
+    expect(get).not.toHaveBeenCalled();
+  });
+});
+
+describe('ModelCatalog public list reads', () => {
+  it('joins one /api/v1/models read when the catalog and the synced chat list ask at once', async () => {
+    const effortsPage = vi
+      .fn()
+      .mockResolvedValue({ data: [{ id: 'gpt-5', name: 'GPT-5', type: 'text' }], next_cursor: null });
+    const get = vi.fn((path: string) => (path === '/api/v1/models' ? effortsPage() : Promise.resolve({ models: [] })));
+    const catalog = new ModelCatalog(
+      {
+        logger: { debug: vi.fn(), warn: vi.fn() },
+        getApiClient: () => ({ get }) as unknown as AuthenticatedApiClient,
+        getEnvironmentUrl: () => 'http://localhost:3000',
+      },
+      { models: async () => [] } as never
+    );
+    const [, web] = await Promise.all([catalog.list(), catalog.listWebChat()]);
+    expect(web.models.map(model => model.id)).toEqual(['gpt-5']);
+    expect(effortsPage).toHaveBeenCalledTimes(1);
+
+    await catalog.listWebChat(true);
+    expect(effortsPage).toHaveBeenCalledTimes(2);
   });
 });

@@ -1,8 +1,9 @@
 import { z } from 'zod';
 import { ForbiddenError, type SettingKey } from '@bike4mind/common';
-import { AdminSettings, withTransaction } from '@bike4mind/database';
+import { AdminSettings } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
+import { withTransaction } from '@bike4mind/db-core';
 import { isFeatureEnabled } from '../../middlewares/featureFlag';
-import { invalidateSettingsCache } from '@bike4mind/utils';
+import { invalidateSettingsCache } from '@bike4mind/utils/settings';
 import { recordAdminSettingChange } from '../../utils/adminSettingsAudit';
 import type { AdminCheck, ApiBuilder } from './types';
 
@@ -26,7 +27,9 @@ export function settingsRoute({ api, settingName, isAdmin }: SettingsRouteOption
   return api()
     .get(async (req, res) => {
       await requireAdmin(req);
-      return res.json({ enabled: await isFeatureEnabled(settingName) });
+      // Uncached: the PUT only invalidates the cache on the instance that served it, so a cached read on
+      // another warm instance would show the admin the previous value until the TTL expires.
+      return res.json({ enabled: await isFeatureEnabled(settingName, { skipCache: true }) });
     })
     .put(async (req, res) => {
       await requireAdmin(req);

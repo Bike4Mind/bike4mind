@@ -4,9 +4,10 @@ import {
   hasDeveloperUserTag,
   type AdminApiKeyAccess,
 } from '@bike4mind/common';
-import { adminSettingsRepository, authSessionRepository, oauthClientRepository } from '@bike4mind/database';
-import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
-import { ForbiddenError, UnauthorizedError } from './errors';
+import { oauthClientRepository } from '@bike4mind/database/models/auth/OAuthClientModel';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
+import { getSettingsMap, getSettingsValue } from '@bike4mind/utils/settings';
+import { ForbiddenError } from './errors';
 import { SubscriptionOwnerType } from '../lib/subscriptions/types';
 import { subscriptionRepository } from '../models/Subscription';
 import { getActiveSubscriptionsForUser, type ActiveSubscriptionsRequest } from '../entitlements/activeSubscriptions';
@@ -138,8 +139,8 @@ async function hasPaidApiKeyAccess(
 /**
  * Admins, developers and trusted admin-provisioned keys bypass the switch. Paid mode admits paid
  * standing (`packages/server-utils/src/entitlements/paidStanding.ts`), a key billed to an org on a paid plan, or a
- * federated exchange key whose OAuth client has not opted out of unpaid accounts. Read
- * failures propagate so clients get a retryable 5xx.
+ * federated exchange key whose OAuth client has not opted out of unpaid accounts. That opt-out also
+ * applies in open mode. Read failures propagate so clients get a retryable 5xx.
  */
 export async function isApiKeyAccessAllowed(
   user: ApiKeyAccessUser,
@@ -149,8 +150,15 @@ export async function isApiKeyAccessAllowed(
   if (user.isAdmin || hasDeveloperUserTag(user.tags) || billing?.createdByUserId) return true;
 
   const mode = await readMode();
-  if (mode === 'all') return true;
   if (mode === 'disabled') return false;
+
+  if (mode === 'all') {
+    // Client first, so an admitting client skips the subscription read. The paid path below
+    // orders the checks the other way on purpose.
+    const clientId = billing?.oauthExchangeClientId;
+    if (!clientId || (await exchangeClientAdmitsUnpaid(clientId))) return true;
+    return hasPurchasedCredits(user) || (await hasPaidApiKeyAccess(user, billing, req));
+  }
 
   if (hasPurchasedCredits(user) || (await hasPaidApiKeyAccess(user, billing, req))) return true;
 
@@ -195,21 +203,18 @@ function isDeviceClientSession(session: { createdVia?: string; clientId?: string
 
 /**
  * Shared web surfaces gate device sessions; dedicated API/CLI surfaces gate every JWT,
- * including browser tokens and legacy sidless tokens. Session metadata comes from the server.
+ * including browser tokens and legacy sidless tokens. `session` is the token's AuthSession row,
+ * already loaded and liveness-checked by the caller (cli/auth.ts verifyJwtToken); null for a
+ * sid-less token.
  */
 export async function assertCliSessionAllowed(
   user: ApiKeyAccessUser,
-  sid: string | undefined,
+  session: { createdVia?: string; clientId?: string | null } | null,
   options: { requireApiAccess?: boolean } = {}
 ): Promise<void> {
   if (user.isAdmin || hasDeveloperUserTag(user.tags)) return;
 
-  if (!options.requireApiAccess) {
-    if (!sid) return;
-    const session = await authSessionRepository.findBySid(sid);
-    if (!session) throw new UnauthorizedError('Session expired');
-    if (!isDeviceClientSession(session)) return;
-  }
+  if (!options.requireApiAccess && !isDeviceClientSession(session)) return;
 
   if (!(await isApiKeyAccessAllowed(user))) {
     throw new ForbiddenError(CLI_ACCESS_DENIED_MESSAGE);

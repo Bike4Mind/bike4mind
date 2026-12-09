@@ -13,6 +13,7 @@ import {
   createMongoServer,
   MONGO_TEST_TIMEOUT_MS,
 } from '../../../../../packages/database/src/__test__/createMongoServer';
+import { classifyHealthRow } from '@bike4mind/server-utils/sideApps/health/rows';
 import { collectHealthRows } from './collect';
 import { reconcileAlerts, type ReconcileContext } from './reconcile';
 
@@ -259,6 +260,14 @@ describe('side app health state and delivery', () => {
     expect(after?.lastNotifiedAt?.getTime()).toBe(cleared.getTime());
   });
 
+  it('links a per-client alert to its app on the board and leaves the platform alert unlinked', async () => {
+    const platform: DesiredAlert = { scope: PLATFORM_SCOPE, rule: PLATFORM_RULE, muted: false };
+    await reconcileAlerts([failing('a:b'), platform], ctxAt(t0));
+    const messages = post.mock.calls.map(([m]) => JSON.stringify(m));
+    expect(messages.filter(m => m.includes('sideApp=a%3Ab'))).toHaveLength(1);
+    expect(messages.filter(m => m.includes('all connected apps are down') && !m.includes('sideApp='))).toHaveLength(1);
+  });
+
   it('never carries user identifiers in a message', async () => {
     await reconcileAlerts([failing('a')], ctxAt(t0));
     expect(JSON.stringify(post.mock.calls[0][0])).not.toMatch(/userId|email/i);
@@ -313,5 +322,39 @@ describe('collectHealthRows against MongoDB', () => {
     const flat = await collectHealthRows(from, to, false);
     expect(flat.every(row => row.hourStart === 0)).toBe(true);
     expect(await collectHealthRows(new Date(hour.getTime() + 3 * 60 * 60 * 1000), to, true)).toEqual([]);
+  });
+
+  it('carries the failure code of a failed completion into the row and its failure reason', async () => {
+    const codedHour = new Date('2026-11-19T09:00:00.000Z');
+    const observation = (outcome: string, failureCode?: string) => ({
+      requestId: 'r',
+      requestedModel: 'm',
+      startedAt: 's',
+      outcome,
+      failureCode,
+    });
+    await ApiKeyUsageLog.collection.insertMany([
+      {
+        oauthClientId: 'coded',
+        timestamp: new Date(codedHour.getTime() + 60_000),
+        endpoint: '/api/chat',
+        statusCode: 202,
+        completionObservation: observation('failed', 'some_code'),
+      },
+      {
+        oauthClientId: 'coded',
+        timestamp: new Date(codedHour.getTime() + 120_000),
+        endpoint: '/api/chat',
+        statusCode: 202,
+        completionObservation: observation('failed', 'other_code'),
+      },
+    ]);
+
+    const rows = await collectHealthRows(codedHour, new Date(codedHour.getTime() + 60 * 60 * 1000), true);
+    const reasons = rows
+      .map(row => classifyHealthRow(row))
+      .map(event => (event?.kind === 'failure' ? event.reason : ''));
+    expect(rows).toHaveLength(2);
+    expect(reasons.sort()).toEqual(['completion_failed other_code', 'completion_failed some_code']);
   });
 });

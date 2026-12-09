@@ -1,10 +1,13 @@
 import {
+  API_KEY_EXPOSURE_CEILINGS,
   API_KEY_USER_CAP_ERROR_CODE,
+  type ApiKeyExposureCeiling,
   ApiKeyBillingOwnerType,
   ApiKeyScope,
   ApiKeyScopeValue,
   ApiKeyStatus,
   CONFINED_API_KEY_SCOPES,
+  CONFINED_API_KEY_SCOPE_FAMILIES,
   CreditHolderType,
   EmbedBrandingSchema,
   EmbedOriginsSchema,
@@ -13,15 +16,21 @@ import {
   isAgentOwnedByEmbedKey,
   IUserApiKeyDocument,
   isBuiltInApiKeyScope,
+  isMintableConfinedScopeSet,
+  MCP_API_KEY_DEFAULT_TTL_DAYS,
+  MCP_API_KEY_RATE_LIMIT_DEFAULTS,
+  MCP_API_KEY_SCOPES,
   isWellFormedApiKeyScope,
   IUserApiKeyRepository,
   OrgApiKeyGrant,
   OrgApiKeyGrantsSchema,
   PAYER_STANDINGS,
   type PayerStanding,
+  secureParameters,
+  BadRequestError,
+  ForbiddenError,
 } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
-import { secureParameters, BadRequestError, ForbiddenError } from '@bike4mind/utils';
 import { encryptAtRest } from '@bike4mind/utils/security';
 import { randomBytes } from 'crypto';
 import { z } from 'zod';
@@ -101,6 +110,9 @@ const createUserApiKeySchema = z.object({
   preauthorizedLakeIds: z.array(z.string().min(1)).max(25).optional(),
   // Org-owned key (IUserApiKey.orgOwned): held by the org's service account, never a member.
   orgOwned: z.object({ createdByUserId: z.string().min(1), grants: OrgApiKeyGrantsSchema.optional() }).optional(),
+  // MCP key (IUserApiKey.explicitScopeOnly). `literal(true)`: the flag is chosen to be set, never to be false.
+  explicitScopeOnly: z.literal(true).optional(),
+  exposureCeiling: z.enum(API_KEY_EXPOSURE_CEILINGS).optional(),
 });
 
 type MintUserApiKeyParameters = z.infer<typeof createUserApiKeySchema>;
@@ -115,7 +127,7 @@ export type CreateUserApiKeyParameters = Omit<MintUserApiKeyParameters, 'metadat
 /** Parameters for the federated AI-token exchange mint; createdFrom is fixed by the entry point. */
 export type CreateExchangeUserApiKeyParameters = Omit<
   MintUserApiKeyParameters,
-  'metadata' | 'expiresAt' | 'orgOwned'
+  'metadata' | 'expiresAt' | 'orgOwned' | 'explicitScopeOnly' | 'exposureCeiling'
 > & {
   expiresAt: Date;
   metadata: { clientIP?: string; userAgent?: string; oauthClientId: string; payerStanding?: PayerStanding };
@@ -188,6 +200,8 @@ export interface CreateUserApiKeyResult {
   spendCap?: number;
   preauthorizedLakeIds?: string[];
   orgOwned?: { createdByUserId: string; grants?: OrgApiKeyGrant[] };
+  explicitScopeOnly?: boolean;
+  exposureCeiling?: ApiKeyExposureCeiling;
   createdAt: Date;
 }
 
@@ -227,6 +241,8 @@ export const createExchangeUserApiKey = async (
     adapters
   );
 
+const mcpDefaultExpiry = () => new Date(Date.now() + MCP_API_KEY_DEFAULT_TTL_DAYS * 24 * 60 * 60 * 1000);
+
 const mintUserApiKey = async (
   userId: string,
   parameters: MintUserApiKeyParameters,
@@ -253,6 +269,34 @@ const mintUserApiKey = async (
     throw new ForbiddenError('Cannot create a key that outlives the calling key');
   }
 
+  // An MCP key is confined to routes naming a scope it holds, so what it may hold is an allowlist. Only a human
+  // session sets the ceiling or the flag (a key minting a key would widen its own reach), and a key that
+  // never expires would outlive every review, so one is given the default lifetime.
+  const explicitScopeOnly = params.explicitScopeOnly === true;
+  if (!explicitScopeOnly && params.exposureCeiling !== undefined) {
+    throw new BadRequestError('exposureCeiling requires an MCP key (explicitScopeOnly)');
+  }
+  if (explicitScopeOnly) {
+    if (params.organizationId !== undefined || params.billingOwnerType === CreditHolderType.Organization) {
+      throw new BadRequestError('An MCP key must use personal billing');
+    }
+    if (adapters.callerScopes) {
+      throw new ForbiddenError('An MCP key can only be created from a signed-in session');
+    }
+    if (params.orgOwned || params.productId !== undefined || params.agentId !== undefined) {
+      throw new BadRequestError('An MCP key cannot be org-owned, product-bound or agent-bound');
+    }
+    const allowed = MCP_API_KEY_SCOPES as readonly string[];
+    const disallowed = params.scopes.filter(scope => !allowed.includes(scope));
+    if (disallowed.length > 0) {
+      throw new BadRequestError(
+        `An MCP key cannot hold ${disallowed.join(', ')}; it may hold only ${MCP_API_KEY_SCOPES.join(', ')}`
+      );
+    }
+  }
+  const exposureCeiling = explicitScopeOnly ? (params.exposureCeiling ?? 'private') : undefined;
+  const expiresAt = params.expiresAt ?? (explicitScopeOnly ? mcpDefaultExpiry() : undefined);
+
   // OVERWATCH_INGEST_WRITE requires a productId
   if (params.scopes.includes(ApiKeyScope.OVERWATCH_INGEST_WRITE) && !params.productId) {
     throw new BadRequestError('productId is required for overwatch-ingest:write scope');
@@ -264,12 +308,12 @@ const mintUserApiKey = async (
   // but risk. Checked before the embed-specific rules below so a mixed request like
   // ['embed:chat','notebooks:read'] reports this real reason, not a downstream missing
   // agentId. Same constant the runtime gate reads, so mint and runtime state one rule.
-  if (
-    params.scopes.length > 1 &&
-    params.scopes.some(scope => CONFINED_API_KEY_SCOPES.some(confined => confined === scope))
-  ) {
+  // The one exception is a family of confined scopes that serve one flow (CONFINED_API_KEY_SCOPE_FAMILIES), and
+  // on an exchange key, which the gate confines whatever it holds, the functions scopes beside the chat ones.
+  const isExchangeKey = params.metadata.createdFrom === 'oauth-exchange';
+  if (!isMintableConfinedScopeSet(params.scopes, { exchangeKey: isExchangeKey, explicitScopeOnly })) {
     throw new BadRequestError(
-      `A confined scope (${CONFINED_API_KEY_SCOPES.join(', ')}) must be the only scope on a key`
+      `A confined scope (${CONFINED_API_KEY_SCOPES.join(', ')}) must be the only scope on a key, except ${CONFINED_API_KEY_SCOPE_FAMILIES.map(family => family.join(' with ')).join('; ')}`
     );
   }
 
@@ -340,7 +384,6 @@ const mintUserApiKey = async (
   // Exchange keys sit outside the standard cap only because they are short-lived and
   // tagged to one relying party (pages/api/oauth/ai-token.ts keeps one per (user, client)).
   // Refuse one that is neither, so the separate pool can't mint an unbounded long-lived key.
-  const isExchangeKey = params.metadata.createdFrom === 'oauth-exchange';
   if (isExchangeKey && (!params.expiresAt || !params.metadata.oauthClientId)) {
     throw new BadRequestError('An oauth-exchange key requires expiresAt and metadata.oauthClientId');
   }
@@ -371,7 +414,11 @@ const mintUserApiKey = async (
   const { key, keyPrefix, keyDigest } = generateApiKey();
   const callbackSigningSecret = generateCallbackSigningSecret();
 
-  const rateLimit = params.rateLimit || API_KEY_RATE_LIMIT_DEFAULTS;
+  const rateLimitDefaults = explicitScopeOnly ? MCP_API_KEY_RATE_LIMIT_DEFAULTS : API_KEY_RATE_LIMIT_DEFAULTS;
+  const rateLimit = {
+    requestsPerMinute: params.rateLimit?.requestsPerMinute ?? rateLimitDefaults.requestsPerMinute,
+    requestsPerDay: params.rateLimit?.requestsPerDay ?? rateLimitDefaults.requestsPerDay,
+  };
 
   const docToCreate = {
     userId,
@@ -382,7 +429,7 @@ const mintUserApiKey = async (
     callbackSigningSecretCreatedAt: new Date(),
     scopes: params.scopes,
     status: ApiKeyStatus.ACTIVE,
-    expiresAt: params.expiresAt,
+    expiresAt,
     rateLimit,
     usage: {
       totalRequests: 0,
@@ -402,6 +449,7 @@ const mintUserApiKey = async (
     spendCap: params.spendCap,
     preauthorizedLakeIds: params.preauthorizedLakeIds,
     orgOwned: params.orgOwned,
+    ...(explicitScopeOnly ? { explicitScopeOnly, exposureCeiling } : {}),
   };
 
   let apiKeyDocument: IUserApiKeyDocument;
@@ -424,8 +472,13 @@ const mintUserApiKey = async (
 
   // Count committed mints from every surface, without inheriting request identity or secrets.
   // Rotation keeps the same record and is deliberately not a creation event.
+  // The message must stay exact: the apiKeyCreationsFilter metric filter in infra/signupAlarms.ts matches it.
+  // Metadata is the owner id and mint source only, never email, IP or key material.
   try {
-    new Logger({ logInJson: true, prettyPrint: false, minLevel: 'info' }).info('user-api-key-created');
+    new Logger({ logInJson: true, prettyPrint: false, minLevel: 'info' }).info(
+      { userId, createdFrom: params.metadata.createdFrom },
+      'user-api-key-created'
+    );
   } catch {
     // A metric output failure must not turn a successfully minted key into a failed request.
   }
@@ -451,6 +504,8 @@ const mintUserApiKey = async (
     spendCap: apiKeyDocument.spendCap,
     preauthorizedLakeIds: apiKeyDocument.preauthorizedLakeIds,
     orgOwned: apiKeyDocument.orgOwned,
+    explicitScopeOnly: apiKeyDocument.explicitScopeOnly,
+    exposureCeiling: apiKeyDocument.exposureCeiling,
     createdAt: apiKeyDocument.createdAt,
   };
 };

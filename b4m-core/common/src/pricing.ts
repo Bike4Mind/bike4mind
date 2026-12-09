@@ -7,6 +7,7 @@ import {
   type ModelInfo,
 } from './models';
 import { stripBedrockRegionPrefix } from './modelCatalog';
+import { offPeakMultiplierAt } from './offPeakPricing';
 
 const DEFAULT_PRICE_MARGIN = 1.2;
 const DEFAULT_USD_TO_CREDITS_RATE = 0.0006;
@@ -20,6 +21,7 @@ const envNumber = (name: string, raw: string | undefined, fallback: number): num
   if (raw === undefined || raw === '') return fallback;
   const parsed = Number(raw);
   if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  // eslint-disable-next-line no-console -- shared with the browser bundle, which cannot take a server logger
   console.warn(`[pricing] Ignoring invalid ${name}="${raw}"; using default ${fallback}`);
   return fallback;
 };
@@ -72,6 +74,7 @@ const USD_TO_CREDITS_RATE = envNumber(
 export const CREDITS_PER_USD_COST = (() => {
   const derived = Math.round(PRICE_MARGIN / USD_TO_CREDITS_RATE);
   if (Number.isFinite(derived) && derived >= 1) return derived;
+  // eslint-disable-next-line no-console -- shared with the browser bundle, which cannot take a server logger
   console.warn(`[pricing] Env-configured margin/rate derive ${derived} credits per USD cost; using defaults`);
   return Math.round(DEFAULT_PRICE_MARGIN / DEFAULT_USD_TO_CREDITS_RATE);
 })();
@@ -155,6 +158,7 @@ const cryptoUniform = (): number => {
   }
   if (!warnedNonCryptoRng) {
     warnedNonCryptoRng = true;
+    // eslint-disable-next-line no-console -- shared with the browser bundle, which cannot take a server logger
     console.warn('[pricing] globalThis.crypto unavailable; billing rounding falls back to Math.random');
   }
   return Math.random();
@@ -287,6 +291,14 @@ export function nextIterationCredits(modelInfo: ModelInfo, inputTokens: number):
   return usdToCredits(getTurnsCost(modelInfo, [{ inputTokens, outputTokens }]));
 }
 
+/**
+ * Upper bound, in serialized characters, on the tool schemas every in-app chat turn carries before the
+ * user enables anything (navigate_view and current_model_details, auto-added by ChatCompletionProcess).
+ * The server counts them into the admission hold; the client's credit estimate cannot import the
+ * schemas, so it counts this instead. autoAddedToolSchemaBudget.test.ts in services fails when they outgrow it.
+ */
+export const AUTO_ADDED_TOOL_SCHEMA_CHARS = 1_600;
+
 const TOKENS_PER_MILLION = 1_000_000;
 
 /**
@@ -338,19 +350,21 @@ const settlesCacheReads = (model: ModelInfo): boolean =>
  * A text model's base-tier rates in credits per 1M tokens, priced exactly as getTextModelCost
  * and the credit settlement charge them. Null for non-text models and for a text model with no
  * usable price (missing or all-zero map), so "unpriced" never reads as "free"; a `freeToRun`
- * model is genuinely free and reports zeros.
+ * model is genuinely free and reports zeros. Given `at`, the rates in effect then (ModelInfo.offPeak
+ * applied); without it, the list rates, which for a scheduled model are its peak rates.
  */
-export function getTextModelCreditsPer1M(model: ModelInfo): TextModelCreditsPer1M | null {
+export function getTextModelCreditsPer1M(model: ModelInfo, at?: Date): TextModelCreditsPer1M | null {
   if (model.type !== 'text' || !model.pricing) return null;
   const tier = pricingTierForTokens(model, 0);
   const tierPricing = tier === null ? undefined : model.pricing[tier];
   if (!tierPricing || !Number.isFinite(tierPricing.input) || !Number.isFinite(tierPricing.output)) return null;
   if (!model.freeToRun && tierPricing.input === 0 && tierPricing.output === 0) return null;
+  const scale = at === undefined ? 1 : offPeakMultiplierAt(model.offPeak, at);
   return {
-    input: usdPerTokenToCreditsPer1M(tierPricing.input),
-    output: usdPerTokenToCreditsPer1M(tierPricing.output),
+    input: usdPerTokenToCreditsPer1M(tierPricing.input * scale),
+    output: usdPerTokenToCreditsPer1M(tierPricing.output * scale),
     cachedInput: settlesCacheReads(model)
-      ? usdPerTokenToCreditsPer1M(tierPricing.cache_read ?? tierPricing.input * CACHE_READ_MULTIPLIER)
+      ? usdPerTokenToCreditsPer1M((tierPricing.cache_read ?? tierPricing.input * CACHE_READ_MULTIPLIER) * scale)
       : null,
   };
 }

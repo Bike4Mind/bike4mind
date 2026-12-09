@@ -204,7 +204,7 @@ export function grantChange(
  */
 export function proposalReviewChange(
   proposal: { title?: string; sourceUrl: string },
-  decision: 'approved' | 'declined' | 'restored'
+  decision: 'approved' | 'declined' | 'restored' | 'unapproved'
 ): ILakeConfigLiteralChange {
   const title = proposal.title?.trim();
   const label = title ? `${title} (${proposal.sourceUrl})` : proposal.sourceUrl;
@@ -262,13 +262,33 @@ export function researchSchedulePausedChange(configName: string, paused: boolean
   );
 }
 
+/** One site moved between the Always use, Ask me first and Never use lists (or off every list). */
+export function researchSiteMovedChange(
+  configName: string,
+  domain: string,
+  listLabel: string
+): ILakeConfigLiteralChange {
+  return literalChange('researchConfig', undefined, `moved ${domain} to ${listLabel}: ${configName}`);
+}
+
+const CADENCE_HISTORY_LABEL: Record<string, string> = {
+  every_4_hours: 'every 4 hours',
+  every_6_hours: 'every 6 hours',
+  every_8_hours: 'every 8 hours',
+};
+
 /** A research config's cadence changing, naming both values (for example weekly to off). */
 export function researchScheduleCadenceChange(
   configName: string,
   before: string,
   after: string
 ): ILakeConfigLiteralChange {
-  return literalChange('researchConfig', undefined, `research schedule ${before} -> ${after}: ${configName}`);
+  const label = (cadence: string): string => CADENCE_HISTORY_LABEL[cadence] ?? cadence;
+  return literalChange(
+    'researchConfig',
+    undefined,
+    `research schedule ${label(before)} -> ${label(after)}: ${configName}`
+  );
 }
 
 /** A research config's review backlog limit changing, naming both values. */

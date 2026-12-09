@@ -10,7 +10,7 @@ export const USERS_AND_BILLING_GUIDE: readonly AdminGuideEntry[] = [
     settings: [],
     howTo: [
       'Full admins click "Create role" and can start from a template (Support (read-only), Support agent, Billing, Trust & Safety, Platform settings). A template pre-fills the name and permissions, and the result is an ordinary role you can edit.',
-      'Click a role to edit its name, description and permissions. Changing permissions shows how many users it affects and asks for a reason. Adding delete, impersonate or export user data asks for one more confirmation.',
+      'Click a role to edit its name, description and permissions. Changing permissions shows how many users it affects and asks for a reason. Adding delete, impersonate, export user data or manage organizations asks for one more confirmation.',
       'A role can only be deleted once nobody holds it. Remove it from its members first.',
       'Delegated admins with support:read see the list read-only. Only full admins can create, edit or delete roles.',
     ],
@@ -175,12 +175,13 @@ export const USERS_AND_BILLING_GUIDE: readonly AdminGuideEntry[] = [
     id: 'credit-analytics-overview',
     title: 'Credit Analytics',
     summary:
-      'Credit Analytics groups the credit tools in tabs: Economy, User Credits, Margins, Org Usage, API Usage, Ledger and Adjustments. Model prices are in the Prices section of the Models page.',
+      'Credit Analytics groups the credit tools in tabs: Economy, User Credits, Margins, Org Usage, API Usage, Side apps, ElevenLabs, Ledger and Adjustments. Model prices are in the Prices section of the Models page.',
     views: ['admin.credit_analytics'],
     settings: [],
     howTo: [
       'User Credits lists users with balance, last login and status; use "Search users" and "Sort by Credits", then "Adjust Credits" or "Credits" on a row.',
       'Org Usage and API Usage show credit consumption by organization and by API use.',
+      'ElevenLabs estimates ElevenLabs plan credits and agent minutes used in a billing cycle on the platform key, by product, model, user and day, against the plan allowance; "Edit plan settings" opens the allowance and cycle start day in Admin Settings.',
       'Ledger lists credit transactions; Adjustments lists manual credit changes newest first with actor, delta, resulting balance and reason.',
       'Economy shows selected-period issuance, consumption, expiry, clawbacks, adjustments, refunds and transfers, with ownership/date filters, paginated transaction drill-downs and a JSON report export.',
       'Economy separates recorded usage funding and current lot remainder estimates. Historical opening/closing, held balances, reconciliation and 7/30-day cohort consumption are unavailable without immutable records; coverage is shown rather than inventing zeros.',
@@ -225,7 +226,7 @@ export const USERS_AND_BILLING_GUIDE: readonly AdminGuideEntry[] = [
     settings: [],
     howTo: [
       'Open Models, then Prices. Use the filter box to find a model id; each row shows input, output and audio rates, the date effective and the source.',
-      'Click Reprice on a row to add a new price taking effect now, with a note saying where it came from. Add price adds the first price for a model that has none.',
+      'Click Reprice on a row to add a new price taking effect now, with a note saying where it came from. Add price adds a price for a model that has none, or corrects a row whose tiers were keyed as lower bounds; enter a base rate and tiers as Above N tokens.',
       'Click History to see every past price for the model; Revert returns a row set by an admin or by discovery to the built-in rates.',
     ],
     keywords: ['model prices', 'reprice', 'token rates', 'provider cost', 'price history', 'seed pricing'],
@@ -248,7 +249,7 @@ export const USERS_AND_BILLING_GUIDE: readonly AdminGuideEntry[] = [
     id: 'organizations-list',
     title: 'Organizations list',
     summary:
-      'List, search, create and edit organizations and personal workspaces. Each row shows type, users, billing contact and credits, with Edit, Members and a menu of billing actions.',
+      'List, search, create and edit organizations and personal workspaces. Each row shows type, users, billing contact and credits, with Edit, Members and a menu of billing actions. Opens with the orgs:manage permission; the billing, credit and profile edit actions need their own permissions or a full admin.',
     views: ['admin.organizations'],
     settings: [],
     howTo: [
@@ -257,6 +258,20 @@ export const USERS_AND_BILLING_GUIDE: readonly AdminGuideEntry[] = [
       'Click "Create Organization" to add one; the row menu holds Top up credits, View subscription, Adjust seats, Sync from Stripe, Convert to paid and Revoke grant where they apply.',
     ],
     keywords: ['teams', 'tenants', 'companies', 'create organization', 'org members', 'edit organization', 'seats'],
+  },
+  {
+    id: 'spaces-list',
+    title: 'Spaces list',
+    summary:
+      'Find any Space across every owner. Each row shows owner, member count, domains and created date. Open one to see members with email and role, and its domains. Needs the orgs:manage permission.',
+    views: ['admin.spaces'],
+    settings: [],
+    howTo: [
+      'Use "Search by name, exact owner email or username" to find a Space; sort by name or created date.',
+      'Click a row to open it. The members table has a row menu with "Remove from Space"; the header menu has "Delete Space".',
+      'Both actions need a reason. Deleting also needs the Space name typed, revokes its invites and links, releases its verified domains and tells the owner. The owner cannot be removed.',
+    ],
+    keywords: ['spaces', 'delete space', 'remove space member', 'space owner', 'space domains'],
   },
   {
     id: 'organization-credit-top-up',

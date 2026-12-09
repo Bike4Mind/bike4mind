@@ -47,7 +47,6 @@ const GeneralSettingsTab = () => {
   const hasExperimentalFeatures =
     experimentalSettingsWithDefaults?.some(setting => {
       const isExperimentalSetting = [
-        'EnableQuestMaster',
         'EnableMementos',
         'EnableArtifacts',
         'EnableAgents',
@@ -173,6 +172,7 @@ const GeneralSettingsTab = () => {
                   opacity: 0.5,
                 },
               }}
+              data-testid="settings-import-history-btn"
               onClick={() => toggleImportHistoryModal()}
             >
               {t('importLLMHistory', { name: t('tools.title') })}

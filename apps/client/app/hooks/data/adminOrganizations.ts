@@ -7,6 +7,7 @@ import {
   notifyApprovalSubmitted,
   type ApprovalPendingResponse,
 } from '@client/app/hooks/data/adminApprovals';
+import { randomUuid } from '@bike4mind/common';
 
 export const ADMIN_GRANTS_KEY = ['admin', 'organizations', 'grants'] as const;
 
@@ -35,13 +36,33 @@ type GrantSummary = {
  * Active admin_grant Subscriptions across all Organizations. Used by the
  * admin UI to render a "Granted" badge per org row.
  */
-export function useAdminOrgGrants() {
+export function useAdminOrgGrants({ enabled = true }: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: ADMIN_GRANTS_KEY,
     queryFn: async () => {
       const res = await api.get<{ grants: GrantSummary[] }>('/api/admin/organizations/grants');
       return res.data.grants;
     },
+    staleTime: 1000 * 30,
+    enabled,
+  });
+}
+
+/**
+ * Team organizations as id + name for the Credits tab's pickers. Served by a route that
+ * `analytics:read` and `credits:adjust` delegates can call, unlike the full organization search.
+ */
+export function useAdminOrgPicker(params: { search: string; limit?: number }, options?: { enabled?: boolean }) {
+  return useQuery({
+    queryKey: ['admin', 'organizations', 'picker', params],
+    queryFn: async ({ signal }) => {
+      const res = await api.get<{ data: { id: string; name: string }[]; hasMore: boolean }>(
+        '/api/admin/organizations/picker',
+        { signal, params: { query: params.search || undefined, limit: params.limit ?? 20 } }
+      );
+      return res.data;
+    },
+    enabled: options?.enabled ?? true,
     staleTime: 1000 * 30,
   });
 }
@@ -79,10 +100,7 @@ export function useTopUpOrganization() {
       const { organizationId, ...body } = params;
       // Generate a fresh idempotency key for each mutation so the API can
       // safely no-op on double-clicks / retries.
-      const idempotencyKey =
-        typeof crypto !== 'undefined' && 'randomUUID' in crypto
-          ? crypto.randomUUID()
-          : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      const idempotencyKey = randomUuid();
       const res = await api.post(`/api/admin/organizations/${organizationId}/top-up`, {
         ...body,
         idempotencyKey,

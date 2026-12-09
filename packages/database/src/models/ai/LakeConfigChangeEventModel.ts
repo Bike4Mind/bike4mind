@@ -1,7 +1,9 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Model, Schema } from 'mongoose';
 import type {
   ILakeConfigChangeEventDocument,
   ILakeConfigChangeEventRepository,
+  LakeEventPageBefore,
   RecordLakeConfigChangeInput,
 } from '@bike4mind/common';
 import {
@@ -20,6 +22,7 @@ import {
   resolveLakeConfigAuditRetentionDays,
 } from '@bike4mind/common';
 import BaseRepository from '@bike4mind/db-core';
+import { keysetFilter } from './DataLakeResearchConfigModel';
 
 const ModelName = 'LakeConfigChangeEvent';
 
@@ -132,6 +135,7 @@ const LakeConfigChangeEventSchema = new Schema<ILakeConfigChangeEventDocument>(
     target: { type: LakeConfigEventTargetSchema },
     leverChanges: { type: [LakeConfigLeverChangeSchema], default: undefined },
     admittedFabFileId: { type: String },
+    undoesEventId: { type: String },
     // Computed at write time from the floor-clamped retention. `immutable` blocks the ordinary
     // updateOne/updateMany/findOneAndUpdate paths (Mongoose strips immutable fields from a query
     // update's cast unless the caller passes `overwriteImmutable: true`) - a backstop against an
@@ -150,7 +154,7 @@ const LakeConfigChangeEventSchema = new Schema<ILakeConfigChangeEventDocument>(
 LakeConfigChangeEventSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 // "What changed on this lake, newest first?" - the owner-facing history query, and the reason
 // this collection exists. The only query index carried, because it is the only one with a reader:
-// the repository exposes `record` and `listByLake` and nothing else.
+// History (`listByLake`) and the lake feed (`listAdmissionsBefore`) both page on it.
 //
 // Deliberately NOT carried: by-principal and by-organization compounds. Both were speculative -
 // an org-wide admin audit browser is out of scope for this issue by design, and no by-principal
@@ -189,6 +193,7 @@ class LakeConfigChangeEventRepository
     const retentionDays = resolveLakeConfigAuditRetentionDays(input.retentionDays);
 
     const created = await this.eventModel.create({
+      ...(input.eventId ? { _id: input.eventId } : {}),
       principalKind: input.principalKind,
       principalId: input.principalId,
       onBehalfOfUserId: input.onBehalfOfUserId,
@@ -200,6 +205,7 @@ class LakeConfigChangeEventRepository
       target: input.target,
       leverChanges: input.leverChanges?.slice(0, LAKE_CONFIG_MAX_LEVER_CHANGES),
       admittedFabFileId: input.admittedFabFileId,
+      undoesEventId: input.undoesEventId,
       expiresAt: lakeConfigExpiresAt(now, retentionDays),
     });
     return created.toJSON() as unknown as ILakeConfigChangeEventDocument;
@@ -213,6 +219,18 @@ class LakeConfigChangeEventRepository
     const query = this.eventModel.find({ dataLakeId: lakeId }).sort({ createdAt: -1, _id: -1 });
     if (opts?.limit) query.limit(opts.limit);
     const docs = await query;
+    return docs.map(d => d.toJSON() as unknown as ILakeConfigChangeEventDocument);
+  }
+
+  async listAdmissionsBefore(lakeId: string, page: LakeEventPageBefore): Promise<ILakeConfigChangeEventDocument[]> {
+    const docs = await this.eventModel
+      .find({
+        dataLakeId: lakeId,
+        action: { $in: ['approve-proposal', 'auto-approve-proposal'] },
+        ...keysetFilter(page.before),
+      })
+      .sort({ createdAt: -1, _id: -1 })
+      .limit(page.limit);
     return docs.map(d => d.toJSON() as unknown as ILakeConfigChangeEventDocument);
   }
 }

@@ -8,7 +8,7 @@ import {
   createMongoServer,
   MONGO_TEST_TIMEOUT_MS,
 } from '../../../../../../packages/database/src/__test__/createMongoServer';
-import { Quest, AdminSupportAccessAuditLog, adminSupportAccessAuditLogRepository } from '@bike4mind/database';
+import { Quest, User, AdminSupportAccessAuditLog, adminSupportAccessAuditLogRepository } from '@bike4mind/database';
 import { AdminSupportAccessAction } from '@bike4mind/common';
 
 // This route's fix is a MongoDB query-semantics question (does $elemMatch actually match an
@@ -56,6 +56,7 @@ const run = (query: Record<string, string | null> = {}, isAdmin = true) => {
   >;
   const { req, res } = createMocks({ method: 'GET', query: sent });
   (req as Record<string, unknown>).user = { id: 'admin1', isAdmin };
+  (req as Record<string, unknown>).logger = { error: vi.fn(), warn: vi.fn(), info: vi.fn() };
   return { req, res };
 };
 
@@ -354,6 +355,43 @@ describe('GET /api/admin/model-logs', () => {
     countSpy.mockRestore();
   });
 
+  it('lets a logs:read_restricted delegate browse, and still requires a case to search', async () => {
+    const asDelegate = (query: Record<string, string | null>) => {
+      const call = run(query);
+      (call.req as Record<string, unknown>).user = {
+        id: 'delegate1',
+        isAdmin: false,
+        adminPermissions: ['logs:read_restricted'],
+      };
+      return call;
+    };
+    const browse = asDelegate({ model: 'no-such-model' });
+    await handler(browse.req, browse.res);
+    expect(browse.res._getStatusCode()).toBe(200);
+
+    const search = asDelegate({ search: 'claude-sonnet-5', supportCase: null });
+    await expect(handler(search.req, search.res)).rejects.toMatchObject({ name: 'ZodError' });
+  });
+
+  it('does not match prompt text for a support:read delegate, who still searches by model name', async () => {
+    const asSupport = (query: Record<string, string | null>) => {
+      const call = run(query);
+      (call.req as Record<string, unknown>).user = {
+        id: 'support1',
+        isAdmin: false,
+        adminPermissions: ['support:read'],
+      };
+      return call;
+    };
+    const byPrompt = asSupport({ search: 'golden retriever companion' });
+    await handler(byPrompt.req, byPrompt.res);
+    expect(byPrompt.res._getJSONData().total).toBe(0);
+
+    const byModel = asSupport({ search: 'gemini-2.5-flash' });
+    await handler(byModel.req, byModel.res);
+    expect(byModel.res._getJSONData().total).toBe(1);
+  });
+
   it('answers an empty page and a zero total when nothing matches', async () => {
     const { req, res } = run({ model: 'no-such-model' });
     await handler(req, res);
@@ -449,6 +487,74 @@ describe('GET /api/admin/model-logs', () => {
       expect(res._getStatusCode()).toBe(200);
       expect(res._getJSONData().total).toBe(1);
       expect(await AdminSupportAccessAuditLog.countDocuments()).toBe(0);
+    });
+  });
+
+  describe('search scope for a delegate', () => {
+    const TERM = 'scoped search term';
+    let customerId: string;
+    let adminOwnerIds: string[];
+
+    const seedLog = (userId: string | undefined, model: string) =>
+      Quest.create({
+        sessionId: `session-${model}`,
+        type: 'message',
+        timestamp: new Date(),
+        prompt: 'scoped',
+        promptMeta: {
+          ...(userId ? { session: { id: `session-${model}`, userId } } : {}),
+          model: { name: model },
+          prompt: `a prompt with the ${TERM}`,
+        },
+      });
+
+    const runAs = (user: Record<string, unknown>) => {
+      const { req, res } = run({ search: TERM });
+      (req as Record<string, unknown>).user = user;
+      return { req, res };
+    };
+
+    beforeEach(async () => {
+      const makeUser = (name: string, admin: Record<string, unknown> = {}) =>
+        User.create({ username: name, name, email: `${name}@example.com`, aupAcceptedVersion: '2026-01-01', ...admin });
+      customerId = (await makeUser('customer')).id;
+      adminOwnerIds = [
+        (await makeUser('fulladmin', { isAdmin: true })).id,
+        (await makeUser('delegated', { adminPermissions: ['support:read'] })).id,
+        (await makeUser('roled', { adminRoleIds: [new mongoose.Types.ObjectId()] })).id,
+      ];
+      await seedLog(customerId, 'customer-model');
+      for (const [i, ownerId] of adminOwnerIds.entries()) await seedLog(ownerId, `admin-model-${i}`);
+      // Written past the schema, which requires the recorded owner that older logs lack.
+      await Quest.collection.insertOne({
+        sessionId: 'session-ownerless',
+        type: 'message',
+        timestamp: new Date(),
+        deletedAt: null,
+        promptMeta: { model: { name: 'ownerless-model' }, prompt: `a prompt with the ${TERM}` },
+      });
+    });
+
+    it('leaves logs owned by accounts with admin access, and owner-less logs, out of the page and the total', async () => {
+      const { req, res } = runAs({ id: 'delegate1', isAdmin: false, adminPermissions: ['logs:read_restricted'] });
+      await handler(req, res);
+      const body = res._getJSONData();
+      expect(body.total).toBe(1);
+      expect(body.logs.map((log: { modelName: string }) => log.modelName)).toEqual(['customer-model']);
+    });
+
+    it('serves a full admin every matching log', async () => {
+      const { req, res } = runAs({ id: 'admin1', isAdmin: true });
+      await handler(req, res);
+      expect(res._getJSONData().total).toBe(adminOwnerIds.length + 2);
+    });
+
+    it('keeps browsing without a search unscoped for a delegate', async () => {
+      const { req, res } = createMocks({ method: 'GET', query: { model: 'admin-model-0' } });
+      (req as Record<string, unknown>).user = { id: 'delegate1', isAdmin: false, adminPermissions: ['support:read'] };
+      (req as Record<string, unknown>).logger = { error: vi.fn() };
+      await handler(req, res);
+      expect(res._getJSONData().total).toBe(1);
     });
   });
 });

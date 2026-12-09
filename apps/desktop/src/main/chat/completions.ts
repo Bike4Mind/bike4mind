@@ -1,20 +1,24 @@
 import { randomUUID } from 'node:crypto';
-import { StringDecoder } from 'node:string_decoder';
-import { LOOP_RUN_HEADER } from '@bike4mind/common';
-import type { Readable } from 'node:stream';
-import { createParser } from 'eventsource-parser';
 import { isAxiosError, type AxiosInstance, type AxiosResponse } from 'axios';
 import {
   isToolChangeMessage,
+  LOOP_RUN_HEADER,
+  RUN_BUDGET_EXHAUSTED_ERROR_CODE,
   type CompletionRunAttribution,
   type PromptCacheTtl,
   type ReasoningEffort,
 } from '@bike4mind/common';
+import type { BillingPayer } from '@shared/account';
 import type { ChatModelOption, ChatRole } from '@shared/chat';
 import type { GenerationSettings } from '@shared/generation';
+import { currentBillingPayer, PERSONAL_PAYER } from '../account/billingPayer';
 import { devLog } from '../devlog/DevLogSink';
+import { ERRORS_TAG } from '../devlog/tags';
 import { CHAT_STREAM_TAG } from './devLogTag';
 import { parseStreamEvent, type CompletionStreamEvent } from './streamEvents';
+import { evaluationContext } from './evaluationBudget';
+import type { JudgeRequestOptions } from './permissions/judgeConnection';
+import { isConnectionDrop, readErrorBody, readSseResponse, releaseRequestTimeout, type ErrorBody } from './sseResponse';
 
 /** Same-origin default; a self-host stack overrides it with `sseCompletionsUrl` from serverConfig. */
 export const DEFAULT_COMPLETIONS_PATH = '/api/ai/v1/completions';
@@ -204,7 +208,10 @@ export async function streamCompletion(
   options: StreamOptions = {}
 ): Promise<void> {
   try {
-    await streamOnce(axiosInstance, endpoint, request, onEvent, signal, options);
+    const evaluation = evaluationContext.getStore();
+    const send = () => streamOnce(axiosInstance, endpoint, request, onEvent, signal, options);
+    if (evaluation) await evaluation.serialize(send);
+    else await send();
   } catch (err) {
     if (!isConnectionDrop(err)) throw err;
     if (signal?.aborted) return;
@@ -212,9 +219,22 @@ export async function streamCompletion(
   }
 }
 
+/** Stream options that bill a run's own payer; none outside a run, so the selection is read. */
+export function payerOption(payer: BillingPayer | undefined): StreamOptions {
+  return payer ? { billingPayer: () => payer } : {};
+}
+
 export interface StreamOptions {
   /** How long the open stream may go without a byte before it is treated as dropped. In ms. */
   idleTimeoutMs?: number;
+  /**
+   * Read once per HTTP request. Defaults to the payer the user picked in the account menu. A call
+   * attached to a run passes the run's payer instead: the server refuses a completion billed to
+   * anyone but its run's payer (404 run_not_found), so a mid-run switch must not reach it.
+   */
+  billingPayer?: () => BillingPayer | Promise<BillingPayer>;
+  /** Sends this request over a caller-owned keep-alive agent that also measures it; see JudgeConnection. */
+  connection?: JudgeRequestOptions;
 }
 
 /**
@@ -223,22 +243,6 @@ export interface StreamOptions {
  * event loop long enough that bytes already received look late.
  */
 export const STREAM_IDLE_TIMEOUT_MS = 120_000;
-
-class StreamIdleError extends Error {
-  readonly code = 'ESTREAMIDLE';
-  constructor(ms: number) {
-    super(`no data for ${Math.round(ms / 1000)}s`);
-  }
-}
-
-const DROP_CODES = new Set(['ECONNRESET', 'EPIPE', 'ETIMEDOUT', 'ESTREAMIDLE']);
-
-/** A transport failure of an open stream, as opposed to anything the server said. */
-function isConnectionDrop(err: unknown): err is Error {
-  if (!(err instanceof Error)) return false;
-  const code = (err as { code?: unknown }).code;
-  return typeof code === 'string' && DROP_CODES.has(code);
-}
 
 async function streamOnce(
   axiosInstance: AxiosInstance,
@@ -250,79 +254,130 @@ async function streamOnce(
 ): Promise<void> {
   if (signal?.aborted) return;
 
-  let response: AxiosResponse;
-  try {
-    response = await axiosInstance.post(
-      endpoint,
-      {
-        model: request.model,
-        messages: wireMessages(request.messages),
-        ...(request.maxTokens ? { max_tokens: request.maxTokens } : {}),
-        ...(request.sessionId ? { sessionId: request.sessionId } : {}),
-        ...(request.run ? { run: request.run } : {}),
-        // The tool loop on this endpoint belongs to the CALLER: the model emits tool_use and
-        // this client executes it locally, then sends the result back as another turn.
-        options: {
-          stream: true,
-          tools: request.tools ?? [],
-          ...(request.generation?.temperature !== undefined ? { temperature: request.generation.temperature } : {}),
-          ...(request.thinking
-            ? {
-                thinking: {
-                  enabled: true,
-                  ...(request.generation?.thinkingBudgetTokens !== undefined
-                    ? { budget_tokens: request.generation.thinkingBudgetTokens }
-                    : {}),
-                },
-              }
-            : {}),
-          ...(request.reasoningEffort ? { reasoningEffort: request.reasoningEffort } : {}),
-          ...(request.cacheTtl ? { cacheTtl: request.cacheTtl } : {}),
-        },
-      },
-      {
-        responseType: 'stream',
-        signal,
-        timeout: COMPLETION_HEADER_TIMEOUT_MS,
-        // Fresh per HTTP request, never reused: the server keys the request's ledger charge on it,
-        // so a resend under the same id would read as the same charge.
-        headers: {
-          'X-Request-ID': randomUUID(),
-          ...(request.loopRunId ? { [LOOP_RUN_HEADER]: request.loopRunId } : {}),
-        },
-      }
-    );
-  } catch (err) {
-    if (signal?.aborted || (isAxiosError(err) && err.code === 'ERR_CANCELED')) return;
-    const body = await readErrorBody(err);
-    if (isRunNotFound(err, body)) throw new RunNotFoundError(body?.message);
-    throw toRequestError(err, body?.message);
-  }
-
-  releaseRequestTimeout(response);
-  await readSseStream(response, onEvent, signal, {
+  // Fresh per HTTP request, never reused: the server keys the request's ledger charge on it,
+  // so a resend under the same id would read as the same charge.
+  const context: StreamContext = {
     model: request.model,
     sessionId: request.sessionId,
     idleTimeoutMs: options.idleTimeoutMs ?? STREAM_IDLE_TIMEOUT_MS,
-  });
+    requestId: randomUUID(),
+  };
+  const requestId = context.requestId;
+  const evaluation = evaluationContext.getStore();
+  evaluation?.assertTransportOpen();
+  await evaluation?.reconcile();
+  const events: CompletionStreamEvent[] = [];
+  const release = evaluation?.reserve(requestId, request, evaluationModel(axiosInstance, request.model));
+  let failed = true;
+  try {
+    const evaluationWire = evaluation?.wire(requestId);
+    evaluation?.measure(requestId, request);
+    // An evaluation run is minted without a payer, so it is Personal and its completions must be too.
+    const { organization_id: organizationId } = evaluationWire
+      ? PERSONAL_PAYER
+      : await (options.billingPayer ?? currentBillingPayer)();
+    let response: AxiosResponse;
+    try {
+      response = await axiosInstance.post(
+        endpoint,
+        {
+          model: request.model,
+          // Omitted for Personal: the route already bills the caller there, and an older server ignores it.
+          ...(organizationId ? { organization_id: organizationId } : {}),
+          messages: wireMessages(request.messages),
+          ...(request.maxTokens ? { max_tokens: request.maxTokens } : {}),
+          ...(request.sessionId ? { sessionId: request.sessionId } : {}),
+          ...(request.run ? { run: request.run } : {}),
+          ...(evaluationWire
+            ? {
+                evaluation: evaluationWire.evaluation,
+                run: {
+                  ...request.run,
+                  ...evaluationWire.run,
+                  role: request.run?.role ?? 'root',
+                  purpose: request.run?.purpose ?? 'turn',
+                },
+              }
+            : {}),
+          // The tool loop on this endpoint belongs to the CALLER: the model emits tool_use and
+          // this client executes it locally, then sends the result back as another turn.
+          options: {
+            stream: true,
+            tools: request.tools ?? [],
+            ...(request.generation?.temperature !== undefined ? { temperature: request.generation.temperature } : {}),
+            ...(request.thinking
+              ? {
+                  thinking: {
+                    enabled: true,
+                    ...(request.generation?.thinkingBudgetTokens !== undefined
+                      ? { budget_tokens: request.generation.thinkingBudgetTokens }
+                      : {}),
+                  },
+                }
+              : {}),
+            ...(request.reasoningEffort ? { reasoningEffort: request.reasoningEffort } : {}),
+            ...(request.cacheTtl ? { cacheTtl: request.cacheTtl } : {}),
+          },
+        },
+        {
+          responseType: 'stream',
+          signal,
+          timeout: COMPLETION_HEADER_TIMEOUT_MS,
+          headers: {
+            'X-Request-ID': requestId,
+            ...(request.loopRunId ? { [LOOP_RUN_HEADER]: request.loopRunId } : {}),
+          },
+          ...options.connection,
+        }
+      );
+    } catch (err) {
+      if (signal?.aborted || (isAxiosError(err) && err.code === 'ERR_CANCELED')) return;
+      const body = await readErrorBody(err);
+      if (isRunNotFound(err, body)) throw new RunNotFoundError(body?.message);
+      if (isRunBudgetExhausted(err, body)) throw new RunBudgetExhaustedError(body?.message);
+      const failure = toRequestError(err, body?.message);
+      logError(failure, 'request', context, {
+        ...(isAxiosError(err) && err.response?.status ? { status: err.response.status } : {}),
+        ...(isAxiosError(err) && !err.response?.status && err.code ? { code: err.code } : {}),
+        ...(body?.errorCode ? { errorCode: body.errorCode } : {}),
+      });
+      throw failure;
+    }
+
+    releaseRequestTimeout(response);
+    await readSseStream(
+      response,
+      event => {
+        if (evaluation) {
+          if (event.type === 'meta' || event.type === 'settled') events.push(event);
+          else if ('usage' in event && event.usage) events.push({ type: 'content', usage: event.usage });
+        }
+        onEvent(event);
+      },
+      signal,
+      context
+    );
+    failed = signal?.aborted ?? false;
+  } finally {
+    try {
+      evaluation?.record(requestId, events, failed);
+      await evaluation?.reconcile();
+    } finally {
+      release?.();
+    }
+  }
 }
 
-/**
- * Lift the client's request timeout off the socket once the stream is open.
- *
- * axios hands its `timeout` to follow-redirects, which sets it as the SOCKET's idle timeout with
- * `socket.destroy` as the handler, and clears only its own wall-clock timer when the response
- * arrives. Left alone, any gap that long between bytes of a reply - or an event loop held that
- * long - destroys the socket, and the stream fails with Node's bare "aborted". readSseStream's
- * idle guard bounds the stream instead.
- */
-function releaseRequestTimeout(response: AxiosResponse): void {
-  const request: unknown = response.request;
-  if (!request || typeof request !== 'object' || !('socket' in request)) return;
-  const socket: unknown = request.socket;
-  if (socket && typeof socket === 'object' && 'setTimeout' in socket && typeof socket.setTimeout === 'function') {
-    socket.setTimeout(0);
-  }
+const evaluationModels = new WeakMap<AxiosInstance, Map<string, ChatModelOption>>();
+
+export function bindEvaluationModel(axios: AxiosInstance, model: ChatModelOption): void {
+  const models = evaluationModels.get(axios) ?? new Map<string, ChatModelOption>();
+  models.set(model.id, model);
+  evaluationModels.set(axios, models);
+}
+
+function evaluationModel(axios: AxiosInstance, id: string): ChatModelOption {
+  return evaluationModels.get(axios)?.get(id) ?? { id, name: id };
 }
 
 /** What the dev log tags this request's frames with. See logUpstream. */
@@ -331,6 +386,34 @@ interface StreamContext {
   sessionId?: string;
   /** See STREAM_IDLE_TIMEOUT_MS. In ms. */
   idleTimeoutMs: number;
+  /** The X-Request-ID sent with the POST; the key the server's own logs use. */
+  requestId: string;
+}
+
+/**
+ * Publish one failure to the developer log, retained even with the window closed.
+ *
+ * `message` is the text the user sees (never a response body: readErrorBody already reduced that
+ * to `message` and `errorCode`). `extra` is named by the caller, never spread from a response.
+ */
+function logError(
+  error: Error,
+  source: 'request' | 'stream' | 'transport',
+  context: StreamContext,
+  extra: Readonly<Record<string, string | number>> = {}
+): void {
+  devLog.publishError(() => ({
+    tags: [CHAT_STREAM_TAG, ERRORS_TAG],
+    message: error.message,
+    fields: {
+      source,
+      operation: 'completion',
+      ...extra,
+      requestId: context.requestId,
+      model: context.model,
+      ...(context.sessionId ? { session: context.sessionId } : {}),
+    },
+  }));
 }
 
 /**
@@ -344,7 +427,9 @@ interface StreamContext {
  * truncated one.
  */
 function logUpstream(event: CompletionStreamEvent, context: StreamContext): void {
-  devLog.publish(() => {
+  // A provider failure delivered inside a 200 stream: kept even with the window closed.
+  const publish = event.type === 'error' ? devLog.publishError.bind(devLog) : devLog.publish.bind(devLog);
+  publish(() => {
     const text = 'text' in event ? (event.text ?? '') : '';
     const detail =
       event.type === 'tool_use'
@@ -353,10 +438,12 @@ function logUpstream(event: CompletionStreamEvent, context: StreamContext): void
           ? (event.message ?? 'no message')
           : text;
     return {
-      tags: [CHAT_STREAM_TAG],
+      tags: event.type === 'error' ? [CHAT_STREAM_TAG, ERRORS_TAG] : [CHAT_STREAM_TAG],
       message: `upstream ${event.type}${detail ? `: ${detail}` : ''}`,
       fields: {
         model: context.model,
+        requestId: context.requestId,
+        ...(event.type === 'error' ? { source: 'stream', operation: 'completion' } : {}),
         ...(text ? { chars: text.length } : {}),
         ...(context.sessionId ? { session: context.sessionId } : {}),
         ...('stopReason' in event && event.stopReason ? { stopReason: event.stopReason } : {}),
@@ -374,94 +461,25 @@ function readSseStream(
   signal: AbortSignal | undefined,
   context: StreamContext
 ): Promise<void> {
-  return new Promise<void>((resolve, reject) => {
-    const stream = response.data as NodeJS.ReadableStream & { destroy(): void };
-    let settled = false;
-
-    let lastByteAt = Date.now();
-    let idleTimer: NodeJS.Timeout | undefined;
-    // Checked from setImmediate, after the poll phase: bytes that arrived while the event loop
-    // was busy are read (and refresh lastByteAt) before the stream is judged idle.
-    const armIdle = (delay: number) => {
-      idleTimer = setTimeout(
-        () =>
-          setImmediate(() => {
-            if (settled) return;
-            const quiet = Date.now() - lastByteAt;
-            if (quiet >= context.idleTimeoutMs) fail(new StreamIdleError(quiet));
-            else armIdle(context.idleTimeoutMs - quiet);
-          }),
-        delay
-      );
-    };
-    const cleanup = () => {
-      clearTimeout(idleTimer);
-      signal?.removeEventListener('abort', onAbort);
-      stream.off('data', onData);
-      stream.off('end', onEnd);
-      stream.off('error', onError);
-    };
-    const finish = () => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      stream.destroy();
-      resolve();
-    };
-    const fail = (error: Error) => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      stream.destroy();
-      reject(error);
-    };
-
-    const parser = createParser({
-      onEvent: sse => {
-        if (sse.data === '[DONE]') {
-          finish();
-          return;
-        }
-        let decoded: unknown;
-        try {
-          decoded = JSON.parse(sse.data);
-        } catch {
-          // A malformed frame is skipped rather than fatal: the rest of the reply is still good.
-          return;
-        }
-        const event = parseStreamEvent(decoded);
-        if (!event) return;
-        logUpstream(event, context);
-        if (event.type === 'error') {
-          fail(new Error(event.message || 'The server reported an error mid-reply.'));
-          return;
-        }
-        onEvent(event);
-      },
-    });
-
-    // A chunk boundary can land inside a multi-byte character; decoding each chunk alone would
-    // turn both halves into U+FFFD.
-    const decoder = new StringDecoder('utf8');
-    const onData = (chunk: Buffer) => {
-      lastByteAt = Date.now();
-      if (signal?.aborted) return;
-      parser.feed(decoder.write(chunk));
-    };
-    // Ending without [DONE] is still an end: the caller keeps whatever text arrived.
-    const onEnd = () => finish();
-    // A socket error caused by our own abort is benign; anything else is a real failure.
-    const onError = (error: Error) => (signal?.aborted ? finish() : fail(error));
-    const onAbort = () => finish();
-
-    stream.on('data', onData);
-    stream.on('end', onEnd);
-    stream.on('error', onError);
-    armIdle(context.idleTimeoutMs);
-    if (signal) {
-      if (signal.aborted) onAbort();
-      else signal.addEventListener('abort', onAbort, { once: true });
-    }
+  return readSseResponse(response, {
+    signal,
+    idleTimeoutMs: context.idleTimeoutMs,
+    onTransportError: error => logError(error, 'transport', context),
+    onData: data => {
+      if (data === '[DONE]') return 'done';
+      let decoded: unknown;
+      try {
+        decoded = JSON.parse(data);
+      } catch {
+        // A malformed frame is skipped rather than fatal: the rest of the reply is still good.
+        return;
+      }
+      const event = parseStreamEvent(decoded);
+      if (!event) return;
+      logUpstream(event, context);
+      if (event.type === 'error') return new Error(event.message || 'The server reported an error mid-reply.');
+      onEvent(event);
+    },
   });
 }
 
@@ -485,25 +503,46 @@ export class Bike4MindUnreachableError extends Error {
 /** Connect-phase codes only: a reset or timeout may have reached the server, so those stay ordinary failures. */
 const UNREACHABLE_CODES = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH']);
 
-function isRunNotFound(error: unknown, body: ErrorBody | undefined): boolean {
+export function isRunNotFound(error: unknown, body: ErrorBody | undefined): boolean {
   return isAxiosError(error) && error.response?.status === 404 && body?.errorCode === 'run_not_found';
+}
+
+/**
+ * The request's `run` has no budget left (422 run_budget_exhausted). Refused before the provider
+ * was called, so nothing was charged; the run resumes once its budget is raised.
+ */
+export class RunBudgetExhaustedError extends Error {
+  readonly errorCode = RUN_BUDGET_EXHAUSTED_ERROR_CODE;
+  constructor(message?: string) {
+    super(message || 'This orchestration run has used its credit budget.');
+    this.name = 'RunBudgetExhaustedError';
+  }
+}
+
+export function isRunBudgetExhausted(error: unknown, body: ErrorBody | undefined): boolean {
+  return isAxiosError(error) && error.response?.status === 422 && body?.errorCode === RUN_BUDGET_EXHAUSTED_ERROR_CODE;
 }
 
 /**
  * Send `request` with `run`, and once more without it if the server refuses the run, so a stale
  * or foreign run id costs the turn nothing. `onRejected` runs before the resend, to forget the id.
  * Safe to resend: a refused run fails before the provider is called, so nothing was billed.
+ *
+ * A `budgeted` run is never resent without `run`: that would spend outside the cap the user set.
+ * Its refusal still runs `onRejected` and then rethrows.
  */
 export async function withRunFallback<T>(
   run: CompletionRunAttribution | undefined,
   send: (run: CompletionRunAttribution | undefined) => Promise<T>,
-  onRejected: (error: RunNotFoundError) => void | Promise<void>
+  onRejected: (error: RunNotFoundError) => void | Promise<void>,
+  options: { budgeted?: boolean } = {}
 ): Promise<T> {
   try {
     return await send(run);
   } catch (err) {
     if (!run || !(err instanceof RunNotFoundError)) throw err;
     await onRejected(err);
+    if (options.budgeted) throw err;
     return send(undefined);
   }
 }
@@ -538,77 +577,3 @@ function toRequestError(error: unknown, body?: string): Error {
   }
   return error instanceof Error ? error : new Error(String(error));
 }
-
-/**
- * The failure response's own words, when it has any.
- *
- * `responseType: 'stream'` means a REJECTED request hands back a stream too, so without reading
- * it a 400 is only ever "status 400" - and the one thing a caller most needs to tell apart, a
- * context window that has run out, is only distinguishable from what the provider wrote.
- */
-async function readErrorBody(error: unknown): Promise<ErrorBody | undefined> {
-  const text = await readErrorText(error);
-  if (!text) return undefined;
-  return { message: messageOf(text), errorCode: errorCodeOf(text) };
-}
-
-interface ErrorBody {
-  message?: string;
-  /** The envelope's machine-readable classifier, when it carries one. */
-  errorCode?: string;
-}
-
-async function readErrorText(error: unknown): Promise<string | undefined> {
-  if (!isAxiosError(error)) return undefined;
-  const data = error.response?.data;
-  if (typeof data === 'string') return data.slice(0, ERROR_BODY_LIMIT).trim();
-  if (!data || typeof (data as Readable).on !== 'function') return undefined;
-
-  try {
-    const chunks: Buffer[] = [];
-    let size = 0;
-    for await (const chunk of data as Readable) {
-      chunks.push(Buffer.from(chunk));
-      size += chunk.length;
-      if (size >= ERROR_BODY_LIMIT) break;
-    }
-    return Buffer.concat(chunks).toString('utf8').slice(0, ERROR_BODY_LIMIT).trim();
-  } catch {
-    return undefined;
-  }
-}
-
-function errorCodeOf(text: string): string | undefined {
-  try {
-    const parsed: unknown = JSON.parse(text);
-    if (!parsed || typeof parsed !== 'object' || !('errorCode' in parsed)) return undefined;
-    return typeof parsed.errorCode === 'string' ? parsed.errorCode : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/**
- * The server wraps a provider failure in its own envelope; either shape may show up, and a body
- * that parses as neither is returned as written rather than dropped.
- */
-function messageOf(text: string): string | undefined {
-  if (!text) return undefined;
-  try {
-    const parsed = JSON.parse(text) as { message?: unknown; error?: { message?: unknown } | string };
-    const message =
-      typeof parsed.message === 'string'
-        ? parsed.message
-        : typeof parsed.error === 'string'
-          ? parsed.error
-          : typeof parsed.error?.message === 'string'
-            ? parsed.error.message
-            : undefined;
-    return message ?? text;
-  } catch {
-    return text;
-  }
-}
-
-/** Enough of a failure body to name the cause, and not enough to paste a page into a message. */
-const ERROR_BODY_LIMIT = 2000;

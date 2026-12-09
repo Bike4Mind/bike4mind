@@ -2,11 +2,13 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider } from '@mui/joy/styles';
-import type { ChatSessionSummary } from '@shared/chat';
+import type { ChatSessionSummary, OrchestratorLabel } from '@shared/chat';
+import type { SessionCopyKind } from './useSessionCopy';
 import { EMPTY_SIDEBAR_SECTIONS } from '@shared/sidebarSections';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { desktopTheme } from '../theme';
 import { SessionList } from './SessionList';
+import { chatBackedHostBridge } from '../__fixtures__/chatBackedHostBridge';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -43,8 +45,11 @@ const summary = (id: string, title: string, extra: Partial<ChatSessionSummary> =
 interface Handlers {
   onTogglePin: (s: ChatSessionSummary) => void;
   onToggleArchived: (s: ChatSessionSummary) => void;
+  onSetOrchestratorLabel: (s: ChatSessionSummary, label: OrchestratorLabel) => void;
   onDelete: (id: string) => void;
   onDownload: (s: ChatSessionSummary) => void;
+  onCopySession: (s: ChatSessionSummary, kind: SessionCopyKind) => void;
+  downloadError: string;
 }
 
 let host: HTMLDivElement | null = null;
@@ -60,7 +65,6 @@ async function mount(sessions: ChatSessionSummary[], handlers: Partial<Handlers>
         <SessionList
           sessions={sessions}
           mode="chat"
-          onModeChange={() => {}}
           loading={false}
           activeId={null}
           statuses={new Map()}
@@ -69,14 +73,16 @@ async function mount(sessions: ChatSessionSummary[], handlers: Partial<Handlers>
           onToggleCollapsed={() => {}}
           onSelect={() => {}}
           onCreate={() => {}}
-          onOpenArtifacts={() => {}}
           onCreateInProject={() => {}}
           onCreateInSection={() => {}}
           onDelete={handlers.onDelete ?? (() => {})}
           onTogglePin={handlers.onTogglePin ?? (() => {})}
           onToggleArchived={handlers.onToggleArchived ?? (() => {})}
+          onSetOrchestratorLabel={handlers.onSetOrchestratorLabel ?? (() => {})}
           onRename={() => {}}
           onDownload={handlers.onDownload ?? (() => {})}
+          onCopySession={handlers.onCopySession}
+          downloadError={handlers.downloadError}
           userSections={EMPTY_SIDEBAR_SECTIONS}
           sectionActions={{ create: () => {}, rename: () => {}, remove: () => {}, move: () => {} }}
         />
@@ -105,6 +111,10 @@ const press = async (key: string, init: KeyboardEventInit = {}) => {
   await settle();
 };
 
+beforeEach(() => {
+  Object.assign(window, { b4m: { host: chatBackedHostBridge() } });
+});
+
 afterEach(() => {
   act(() => root?.unmount());
   host?.remove();
@@ -122,20 +132,34 @@ describe('SessionList row menu shortcuts', () => {
     expect(query('chat-rename-session-btn')?.getAttribute('aria-keyshortcuts')).toBe('R');
     expect(query('session-row-message-action')?.getAttribute('aria-keyshortcuts')).toBe('M');
     expect(query('chat-download-session-btn')?.getAttribute('aria-keyshortcuts')).toBe('L');
+    expect(query('chat-session-orchestrator-label-btn')?.getAttribute('aria-keyshortcuts')).toBe('O');
     expect(query('chat-archive-session-btn')?.getAttribute('aria-keyshortcuts')).toBe('A');
     expect(query('chat-delete-session-btn')?.getAttribute('aria-keyshortcuts')).toBe('D');
     expect(query('chat-move-session-btn')?.textContent).toBe('Move to section');
   });
 
-  it('runs Pin on P', async () => {
+  it('runs Pin on P, but not with a modifier held', async () => {
     const onTogglePin = vi.fn();
     const session = summary('a', 'Alpha');
     await mount([session], { onTogglePin });
     await openMenu();
 
-    await press('p');
+    await press('p', { metaKey: true });
+    await press('p', { ctrlKey: true });
+    expect(onTogglePin).not.toHaveBeenCalled();
 
+    await press('p');
     expect(onTogglePin).toHaveBeenCalledWith(session);
+  });
+
+  it('runs the orchestrator label toggle on O', async () => {
+    const onSetOrchestratorLabel = vi.fn();
+    const session = summary('a', 'Alpha');
+    await mount([session], { onSetOrchestratorLabel });
+    await openMenu();
+
+    await press('o');
+    expect(onSetOrchestratorLabel).toHaveBeenCalledWith(session, 'on');
   });
 
   it('runs Archive on A and Delete on D', async () => {
@@ -153,7 +177,7 @@ describe('SessionList row menu shortcuts', () => {
     expect(onDelete).toHaveBeenCalledWith('a');
   });
 
-  it('leaves no focus ring on the row once a rename from the menu is cancelled', async () => {
+  it('leaves no focus ring on the row once a rename from the menu is cancelled, and R reopens it', async () => {
     await mount([summary('a', 'Alpha')]);
     await openMenu();
     await click(query('chat-rename-session-btn') as HTMLElement);
@@ -168,14 +192,9 @@ describe('SessionList row menu shortcuts', () => {
     expect(query('chat-session-rename-input')).toBeNull();
     expect(query('chat-session-item')?.className).not.toContain('Mui-focusVisible');
     expect(query('chat-session-menu-btn')).not.toBeNull();
-  });
 
-  it('opens the rename input on R', async () => {
-    await mount([summary('a', 'Alpha')]);
     await openMenu();
-
     await press('r');
-
     expect(query('chat-session-rename-input')).not.toBeNull();
   });
 
@@ -193,24 +212,68 @@ describe('SessionList row menu shortcuts', () => {
     expect(query('message-session-dialog')).not.toBeNull();
   });
 
-  it('ignores a letter with a modifier held', async () => {
-    const onTogglePin = vi.fn();
-    await mount([summary('a', 'Alpha')], { onTogglePin });
-    await openMenu();
-
-    await press('p', { metaKey: true });
-    await press('p', { ctrlKey: true });
-
-    expect(onTogglePin).not.toHaveBeenCalled();
-  });
-
-  it('does not run a disabled item', async () => {
+  it('offers Download on an archived session, and does not run a disabled item', async () => {
     await mount([summary('a', 'Alpha', { archived: true })]);
     await click(query('sidebar-archived-btn') as HTMLElement);
     await openMenu();
+    expect(query('chat-download-session-btn')).not.toBeNull();
 
     await press('m');
 
     expect(query('message-session-dialog')).toBeNull();
+  });
+});
+
+describe('SessionList Download', () => {
+  it('passes the session to the action from the row menu', async () => {
+    const onDownload = vi.fn();
+    const session = summary('a', 'Alpha');
+    await mount([session], { onDownload });
+
+    await openMenu();
+    await click(query('chat-download-session-btn') as HTMLElement);
+
+    expect(onDownload).toHaveBeenCalledWith(session);
+  });
+
+  it('shows a download failure', async () => {
+    await mount([summary('a', 'Alpha')], { downloadError: 'Could not download "Alpha".' });
+    expect(query('chat-download-error')?.textContent).toBe('Could not download "Alpha".');
+  });
+});
+
+describe('SessionList Copy items', () => {
+  it('copies the session ID on C and the debug info on I', async () => {
+    const onCopySession = vi.fn();
+    const session = summary('a', 'Alpha');
+    await mount([session], { onCopySession });
+
+    await openMenu();
+    expect(query('chat-copy-session-id-btn')?.textContent).toBe('Copy session IDC');
+    expect(query('chat-copy-session-debug-btn')?.textContent).toBe('Copy debug infoI');
+    await press('c');
+    expect(onCopySession).toHaveBeenLastCalledWith(session, 'id');
+
+    await openMenu();
+    await press('i');
+    expect(onCopySession).toHaveBeenLastCalledWith(session, 'debug');
+  });
+
+  it('offers the Copy items on an archived session too', async () => {
+    const onCopySession = vi.fn();
+    const session = summary('a', 'Alpha', { archived: true });
+    await mount([session], { onCopySession });
+    await click(query('sidebar-archived-btn') as HTMLElement);
+    await openMenu();
+
+    await click(query('chat-copy-session-id-btn') as HTMLElement);
+    expect(onCopySession).toHaveBeenCalledWith(session, 'id');
+  });
+
+  it('leaves the Copy items out when nothing handles them', async () => {
+    await mount([summary('a', 'Alpha')]);
+    await openMenu();
+    expect(query('chat-copy-session-id-btn')).toBeNull();
+    expect(query('chat-copy-session-debug-btn')).toBeNull();
   });
 });

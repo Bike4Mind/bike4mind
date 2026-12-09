@@ -7,7 +7,10 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
  * reaching the request body, or starts riding `params` instead of the top level.
  */
 
-const { post } = vi.hoisted(() => ({ post: vi.fn() }));
+const { post, updateOptimisticQuest } = vi.hoisted(() => ({
+  post: vi.fn(),
+  updateOptimisticQuest: vi.fn((_qc: unknown, _q: unknown, _s: unknown, _d: unknown, cb: () => unknown) => cb()),
+}));
 
 vi.mock('@client/app/contexts/ApiContext', () => ({ api: { post } }));
 
@@ -15,7 +18,7 @@ vi.mock('@client/app/contexts/ApiContext', () => ({ api: { post } }));
 // so the payload assertion sees the real post.
 vi.mock('@client/app/utils/llm', () => ({
   createOptimisticQuest: (_qc: unknown, _sid: unknown, _prompt: unknown, cb: () => unknown) => cb(),
-  updateOptimisticQuest: (_qc: unknown, _q: unknown, _s: unknown, _d: unknown, cb: () => unknown) => cb(),
+  updateOptimisticQuest,
   createOptimisticSessionId: () => 'tmp-session-1',
 }));
 
@@ -165,6 +168,16 @@ describe('handleLLMCommand - workbench agentIds on a new-session turn (GH #2600)
     expect(llmRequestBody()).not.toHaveProperty('agentIds');
   });
 
+  it('sends a temporary retentionMode only on the turn that creates the session', async () => {
+    await handleLLMCommand({ ...baseArgs(), currentSession: null, retentionMode: 'temporary' });
+    expect(llmRequestBody().retentionMode).toBe('temporary');
+    expect(llmRequestBody().params).not.toHaveProperty('retentionMode');
+
+    post.mockClear();
+    await handleLLMCommand({ ...baseArgs(), currentSession: { id: 'session-1' }, retentionMode: 'temporary' });
+    expect(llmRequestBody()).not.toHaveProperty('retentionMode');
+  });
+
   it('omits an empty agentIds list rather than sending []', async () => {
     await handleLLMCommand({ ...baseArgs(), currentSession: null, agentIds: [] });
 
@@ -274,5 +287,22 @@ describe('handleLLMCommand - per-turn context placement', () => {
     await handleLLMCommand({ ...baseArgs(), systemContext: 'Extra instructions for this send.' });
 
     expect(messages().find(m => m.content === 'Extra instructions for this send.')).not.toHaveProperty('perTurn');
+  });
+});
+
+describe('handleLLMCommand - retrying a legacy QuestMaster turn', () => {
+  beforeEach(() => {
+    post.mockReset();
+    updateOptimisticQuest.mockClear();
+    post.mockResolvedValue({ data: { quest: { id: 'quest-1' }, session: { id: 'session-1' } } });
+  });
+
+  it('clears the plan fields in the optimistic retry write so the new reply renders', async () => {
+    await handleLLMCommand({ ...baseArgs(), questId: 'quest-1' });
+
+    const updates = updateOptimisticQuest.mock.calls[0][3] as Record<string, unknown>;
+    expect(Object.keys(updates)).toEqual(expect.arrayContaining(['questMasterPlanId', 'questMasterReply']));
+    expect(updates.questMasterPlanId).toBeUndefined();
+    expect(updates.questMasterReply).toBeUndefined();
   });
 });

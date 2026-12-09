@@ -4,11 +4,15 @@ import {
   ORGANIZATION_AUDIT_ACTIONS,
   OrganizationAuditEventModel,
   type OrganizationAuditAction,
-} from '@bike4mind/database/infra';
+} from '@bike4mind/database/models/infra/admin/OrganizationAuditEventModel';
+
+// Readers match organizationId by exact string, so an ObjectId spelled in upper-case hex would file
+// the event where the org's own audit view never looks.
+const canonicalOrganizationId = (id: string) => (/^[0-9a-f]{24}$/i.test(id) ? id.toLowerCase() : id);
 
 export const organizationAuditInputSchema = z
   .object({
-    organizationId: z.string().min(1).max(128),
+    organizationId: z.string().min(1).max(128).transform(canonicalOrganizationId),
     actorUserId: z.string().min(1).max(128),
     action: z.enum(ORGANIZATION_AUDIT_ACTIONS),
     targetId: z.string().min(1).max(128).optional(),
@@ -41,6 +45,7 @@ export const organizationLifecycleAuditActions: Readonly<Record<string, Organiza
   'org.member_budget.updated': 'policy.updated',
   'org.custom_mcp_policy.updated': 'policy.updated',
   'org.slack_channel_api_posting.updated': 'policy.updated',
+  'org.slack_channel_app_read.updated': 'policy.updated',
   'org.settings.updated': 'settings.updated',
   'org.logo.updated': 'settings.updated',
   'org.webhook.created': 'connector.connected',

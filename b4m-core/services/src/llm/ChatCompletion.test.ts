@@ -21,11 +21,14 @@ import {
   FORCE_STREAM_STALL_TEST_MARKER,
   SLOW_MODEL_ERROR_REPLY,
   PROVIDER_SPEND_LIMIT_REPLY,
+  EMPTY_CONVERSATION_REPLY,
   MODEL_UNAVAILABLE_ERROR_REPLY,
   OUTPUT_BUDGET_EXHAUSTED_REPLY,
+  HIDDEN_REASONING_ONLY_EMPTY_REPLY,
   OUTPUT_BUDGET_EXHAUSTED_SERVER_REPLY,
 } from './ChatCompletionProcess';
 import { outOfCreditsNotice } from './chatCreditCap';
+import { resolveChatPayer, type ChatPayer } from './chatPayer';
 import {
   buildAndSortMessages,
   calculateTotalTokenLength,
@@ -60,6 +63,7 @@ import {
   createAnthropicStreamTimeoutError,
   OutputBudgetExhaustedError,
   StreamEndedWithoutFinishError,
+  HiddenReasoningOnlyEmptyError,
   bedrockEmptyResponseMessage,
   type ICompletionBackend,
   type ICompletionOptions,
@@ -67,9 +71,11 @@ import {
 } from '@bike4mind/llm-adapters';
 import {
   ADAPTIVE_THINKING_MAX_TOKENS_FLOOR,
+  ADMIN_ASSISTANT_SURFACE,
   ADMIN_ASSISTANT_TOOL_NAMES,
   CALLABLE_FUNCTIONS_PROMPT_NOTE,
   ChatModels,
+  B4MLLMToolsList,
   CreditHolderType,
   DATA_LAKE_TOOL_NAMES,
   DATA_LAKE_WRITE_TOOL_NAMES,
@@ -95,23 +101,29 @@ import {
   type BuildToolPromptArgs,
   type BuildToolsArgs,
 } from './tools/ToolBuilder';
+import type { ToolDefinition } from './tools/base/types';
 import type { VideoToolConfig } from './tools/implementation/videoGeneration';
 import type { MusicToolConfig } from './tools/implementation/musicGeneration';
 import { SYSTEM_PROMPT_PRIORITY, TURN_CONTEXT_END, TURN_CONTEXT_HEADER } from './systemPromptSources';
 import { SkillsFeature } from './features/SkillsFeature';
-import { LakeMemoryFeature } from './ChatCompletionFeatures';
-import type { ISkill, IDataLakeDocument } from '@bike4mind/common';
+import { LakeMemoryFeature, KnowledgeRetrievalFeature } from './ChatCompletionFeatures';
+import type { ISkill, IDataLakeDocument, IUserDocument } from '@bike4mind/common';
 import { runWithFakeTimers } from './__tests__/helpers/fakeTimers';
 import { INCOMPLETE_ANSWER_NOTICE, TRUNCATED_ANSWER_NOTICE } from './earlyStopStamp';
-import { AiAccessRefusedError, insufficientCreditsError } from '@bike4mind/common';
+import { AiAccessRefusedError, EmptyConversationError, insufficientCreditsError } from '@bike4mind/common';
 import { FlaggedContentError, BedrockGuardrailsService, OpenaiModerationsService } from '@bike4mind/utils';
 import { applyModerationHit } from '../userService/moderationPolicy';
 
-vi.mock('../userService/moderationPolicy', () => ({
-  applyModerationHit: vi.fn().mockResolvedValue({ hitsInWindow: 1, status: 'active' }),
-  MODERATION_POLICY: {},
-  moderationThrottleKey: vi.fn(),
-}));
+vi.mock('../userService/moderationPolicy', async importOriginal => {
+  const actual = await importOriginal<typeof import('../userService/moderationPolicy')>();
+  return {
+    applyModerationHit: vi.fn().mockResolvedValue({ hitsInWindow: 1, status: 'active', transitionedTo: null }),
+    MODERATION_POLICY: {},
+    moderationThrottleKey: vi.fn(),
+    // Real: the alert decision is pure, and these tests assert which hits raise one.
+    moderationEscalationAlert: actual.moderationEscalationAlert,
+  };
+});
 
 vi.mock('@bike4mind/llm-adapters', async importOriginal => {
   const actual = await importOriginal<typeof import('@bike4mind/llm-adapters')>();
@@ -195,10 +207,12 @@ vi.mock('@bike4mind/utils', async importOriginal => ({
   }),
   getSettingsByNames: vi.fn().mockResolvedValue({}),
 }));
+vi.mock('@bike4mind/utils/settings', () => import('@bike4mind/utils'));
 vi.mock('../apiKeyService', () => ({
   getEffectiveApiKey: vi.fn(),
   getEffectiveLLMApiKeys: vi.fn(),
   sharedAdminKeyProviders: vi.fn(),
+  userKeyProviders: vi.fn(() => new Set()),
   // Consumed by resolveToolAvailability (toolAvailability.ts), threaded through
   // ChatCompletionProcess into ToolBuilder.buildTools - default to "not configured" so
   // resolveToolAvailability computes real (all-false) values instead of hitting its
@@ -222,6 +236,18 @@ const mockedUsdToCredits = vi.mocked(usdToCredits);
 const mockedUsdToCreditsStochastic = vi.mocked(usdToCreditsStochastic);
 const mockedGetSettingsValue = vi.mocked(getSettingsValue);
 const mockedGetSettingsMap = vi.mocked(getSettingsMap);
+// Capture before collected fixtures install their shared no-tools prototype spy.
+const actualBuildTools = ToolBuilder.prototype.buildTools;
+// Sets string admin settings read through getSettingsValue, keeping other keys' wiring; restored after the test.
+const setAdminSettingValues = (values: Record<string, string>) => {
+  const prev = mockedGetSettingsValue.getMockImplementation();
+  mockedGetSettingsValue.mockImplementation(((key: string, settings: Record<string, string>) =>
+    key in values ? values[key] : prev?.(key as never, settings)) as typeof getSettingsValue);
+  onTestFinished(() => {
+    if (prev) mockedGetSettingsValue.mockImplementation(prev);
+    else mockedGetSettingsValue.mockReset();
+  });
+};
 // Turns on boolean admin flags that ChatCompletionProcess reads through getSettingsValue, keeping
 // whatever the test already wired for other keys; restored when the test finishes.
 const enableAdminFlags = (...keys: string[]) => {
@@ -338,11 +364,14 @@ describe('ChatCompletionProcess', () => {
         create: vi.fn(),
       },
       mcpServers: { find: vi.fn().mockResolvedValue([]) },
-      users: { update: vi.fn() },
+      users: { update: vi.fn(), findById: vi.fn().mockResolvedValue(mockUser) },
+      newAccountSpendCap: {
+        adminSettings: { findAll: async () => [], findBySettingNames: async () => [] },
+        personalSpendSince: async () => [],
+      },
       fabfiles: {},
       fabfilechunks: {},
       adminSettings: {},
-      questMasterPlans: {},
       connections: {},
       creditTransactions: {},
       agents: {},
@@ -1605,6 +1634,36 @@ describe('ChatCompletionProcess', () => {
           executedModel: 'cheap-model',
         });
         expect(usageEventsRecord.mock.calls[0][0].costUsd).toBeCloseTo(0.00025, 9);
+      });
+
+      const offPeakStart = { startedAt: Date.parse('2026-12-05T12:00:00Z') };
+      // listUsd: 50 output tokens and the larger of the reported input and the 80-token estimate, at the list rate.
+      it.each([
+        ['at the off-peak instants its reported turn ran', 100, offPeakStart, 0.0025, 0.5],
+        ['at the list rate when its reported turn is untimed', 100, {}, 0.0025, 1],
+        ['off-peak when it reports no more input than the estimate', 40, offPeakStart, 0.0023, 0.5],
+      ])('prices an aborted turn %s', async (_label, reportedInput, timing, listUsd, multiplier) => {
+        const { body, usageEventsRecord } = await arrange(false);
+        const [requested] = (await mockedGetAvailableModels()) as unknown as ModelInfo[];
+        const offPeak = { multiplier: 0.5, peakWindows: [{ days: [1, 2, 3, 4, 5], start: '01:00', end: '04:00' }] };
+        mockedGetAvailableModels.mockResolvedValue([{ ...requested, offPeak }] as never);
+        mockedGetLlmByModel.mockReturnValue({
+          complete: vi.fn().mockImplementation(async (_model, _messages, _opts, cb) => {
+            const turnUsage = [{ inputTokens: reportedInput, outputTokens: 50, ...timing }];
+            await cb(['Hi!'], { inputTokens: reportedInput, outputTokens: 50, turnUsage });
+            const abort = new Error('The operation was aborted');
+            abort.name = 'AbortError';
+            throw abort;
+          }),
+          getModelInfo: vi.fn(),
+          currentModel: '',
+        } as never);
+
+        await service.process({ body, logger: mockLogger });
+
+        expect(usageEventsRecord).toHaveBeenCalledTimes(1);
+        expect(usageEventsRecord.mock.calls[0][0].costUsd).toBeCloseTo(listUsd * multiplier, 9);
+        expect(usageEventsRecord.mock.calls[0][0].rates).toMatchObject({ offPeakMultiplier: multiplier });
       });
 
       it('holds credits at the same amount an unrestricted caller of the requested model is held', async () => {
@@ -3602,12 +3661,20 @@ describe('ChatCompletionProcess', () => {
     });
 
     describe('releaseReservedCredits', () => {
-      type ReservationFields = { reservedCredits: number; reservedCreditsOwnerId: string };
+      type ReservationFields = { reservedCredits: number; reservedPayer: ChatPayer | null };
+      // A user payer on the current mockDb.users, as the turn's reservation would leave it.
+      const holdAgainst = (fields: ReservationFields, ownerId: string) => {
+        fields.reservedPayer = resolveChatPayer({
+          user: { id: ownerId } as IUserDocument,
+          organization: null,
+          db: mockDb,
+          logger: mockLogger,
+        });
+      };
 
       it('refunds once under concurrent calls', async () => {
         const fields = service as unknown as ReservationFields;
         fields.reservedCredits = 50;
-        fields.reservedCreditsOwnerId = 'owner-id';
         let release: (value: unknown) => void = () => {};
         const incrementCredits = vi.fn().mockReturnValue(
           new Promise(resolve => {
@@ -3615,9 +3682,10 @@ describe('ChatCompletionProcess', () => {
           })
         );
         mockDb.users = { ...mockDb.users, incrementCredits };
+        holdAgainst(fields, 'owner-id');
 
-        const first = service.releaseReservedCredits('q1', mockLogger);
-        const second = service.releaseReservedCredits('q1', mockLogger);
+        const first = service.releaseReservedCredits('q1', mockLogger, 'abandoned');
+        const second = service.releaseReservedCredits('q1', mockLogger, 'abandoned');
         release({ id: 'owner-id', currentCredits: 50 });
         await Promise.all([first, second]);
 
@@ -3629,7 +3697,7 @@ describe('ChatCompletionProcess', () => {
         const incrementCredits = vi.fn();
         mockDb.users = { ...mockDb.users, incrementCredits };
 
-        await service.releaseReservedCredits('q1', mockLogger);
+        await service.releaseReservedCredits('q1', mockLogger, 'abandoned');
 
         expect(incrementCredits).not.toHaveBeenCalled();
       });
@@ -3639,13 +3707,13 @@ describe('ChatCompletionProcess', () => {
           reservedCreditHolder: { currentCredits: number } | null;
         };
         fields.reservedCredits = 50;
-        fields.reservedCreditsOwnerId = 'owner-id';
         // The balance the reservation held it at: 50 had already come out of a 60 balance.
         fields.reservedCreditHolder = { currentCredits: 10 };
         const incrementCredits = vi.fn().mockResolvedValue({ id: 'owner-id', currentCredits: 60 });
         mockDb.users = { ...mockDb.users, incrementCredits };
+        holdAgainst(fields, 'owner-id');
 
-        await service.releaseReservedCredits('q1', mockLogger);
+        await service.releaseReservedCredits('q1', mockLogger, 'abandoned');
 
         expect(incrementCredits).toHaveBeenCalledWith('owner-id', 50);
         expect(fields.reservedCreditHolder?.currentCredits).toBe(60);
@@ -3665,13 +3733,13 @@ describe('ChatCompletionProcess', () => {
       it('resolves and logs CRITICAL when the refund fails, without refunding twice', async () => {
         const fields = service as unknown as ReservationFields;
         fields.reservedCredits = 50;
-        fields.reservedCreditsOwnerId = 'owner-id';
         const incrementCredits = vi.fn().mockRejectedValue(new Error('db down'));
         mockDb.users = { ...mockDb.users, incrementCredits };
+        holdAgainst(fields, 'owner-id');
 
-        await expect(service.releaseReservedCredits('q1', mockLogger)).resolves.toBeUndefined();
+        await expect(service.releaseReservedCredits('q1', mockLogger, 'abandoned')).resolves.toBeUndefined();
         // The claim zeroed the counter even though the write failed, so a retry cannot double-refund.
-        await service.releaseReservedCredits('q1', mockLogger);
+        await service.releaseReservedCredits('q1', mockLogger, 'abandoned');
 
         expect(mockLogger.error).toHaveBeenCalledWith(expect.stringContaining('CRITICAL'), expect.anything());
         expect(incrementCredits).toHaveBeenCalledTimes(1);
@@ -3682,11 +3750,11 @@ describe('ChatCompletionProcess', () => {
           reservedCreditHolder: { currentCredits: number } | null;
         };
         fields.reservedCredits = 50;
-        fields.reservedCreditsOwnerId = 'owner-id';
         fields.reservedCreditHolder = { currentCredits: 10 };
         mockDb.users = { ...mockDb.users, incrementCredits: vi.fn().mockRejectedValue(new Error('db down')) };
+        holdAgainst(fields, 'owner-id');
 
-        await service.releaseReservedCredits('q1', mockLogger);
+        await service.releaseReservedCredits('q1', mockLogger, 'abandoned');
 
         expect(fields.reservedCreditHolder?.currentCredits).toBe(10);
       });
@@ -4519,6 +4587,51 @@ describe('ChatCompletionProcess', () => {
           expect(offered()).not.toContain('current_model_details');
           expect(lastCompleteOpts().identityViaTool).toBe(false);
           expect(lastCompleteOpts().omitIdentityReminder).toBe(false);
+        });
+
+        it.each([true, false])('MCP tools-off contract reaches the final adapter (toolsOff=%s)', async toolsOff => {
+          setModel({ supportsTools: true });
+          const toolBuildSpy = vi.spyOn(ToolBuilder.prototype, 'buildTools');
+          const previousBuildTools = toolBuildSpy.getMockImplementation();
+          toolBuildSpy.mockClear();
+          toolBuildSpy.mockImplementation(actualBuildTools);
+          onTestFinished(() => {
+            if (previousBuildTools) toolBuildSpy.mockImplementation(previousBuildTools);
+            else toolBuildSpy.mockReset();
+            toolBuildSpy.mockClear();
+          });
+          mockSession.userId = 'user1';
+          mockSession.enabledTools = ['math_evaluate', 'blog_draft'];
+          const contributedToolCall = vi.fn(async () => 'unused');
+          const contributedTool = {
+            name: 'blog_draft',
+            implementation: () => ({
+              toolFn: contributedToolCall,
+              toolSchema: {
+                name: 'blog_draft',
+                description: 'Contributed fixture',
+                parameters: { type: 'object', properties: {} },
+              },
+            }),
+          } satisfies ToolDefinition;
+
+          // These are the trusted fast-turn fields asserted at the real chat route boundary.
+          const body = turnBody({
+            skipAutoOffers: true,
+            disableUserIntegrations: true,
+            ...(toolsOff ? { deniedTools: [...B4MLLMToolsList, 'blog_draft'] } : {}),
+          });
+          await service.process({
+            body,
+            logger: mockLogger,
+            prefetchedSession: mockSession,
+            externalTools: { blog_draft: contributedTool },
+            contributedToolNames: new Set(['blog_draft']),
+          });
+
+          if (toolsOff) expect(offered()).toEqual([]);
+          else expect(offered()).toEqual(expect.arrayContaining(['math_evaluate', 'blog_draft']));
+          expect(contributedToolCall).not.toHaveBeenCalled();
         });
 
         it('keeps the identity line on an Ollama model', async () => {
@@ -6107,7 +6220,7 @@ describe('ChatCompletionProcess', () => {
       let calls = 0;
       mockDb.organizations.incrementCredits = vi.fn().mockImplementation(async () => {
         calls++;
-        if (calls === 2) await service.releaseReservedCredits('quest1', mockLogger);
+        if (calls === 2) await service.releaseReservedCredits('quest1', mockLogger, 'abandoned');
         return { id: 'org1', currentCredits: 50_000 };
       });
 
@@ -6142,7 +6255,7 @@ describe('ChatCompletionProcess', () => {
       const { complete } = reservationOrgSetup();
       complete.mockImplementation(async (_model: string, _messages: unknown, _opts: unknown, cb: any) => {
         await cb(['x'], { inputTokens: 10, outputTokens: 1000 });
-        await service.releaseReservedCredits('quest1', mockLogger);
+        await service.releaseReservedCredits('quest1', mockLogger, 'abandoned');
         throw abortError();
       });
       fundedOrg();
@@ -7868,6 +7981,171 @@ describe('ChatCompletionProcess', () => {
       );
     });
 
+    // An admin on their own admin assistant session runs on the platform's budget plan (chatPayer.ts
+    // platformPayer) instead of their own credits; the plan's model replaces the requested one.
+    describe('admin assistant platform payer', () => {
+      const arrangePlatformPlan = () => {
+        const hold = {
+          refused: false as const,
+          holdUsd: 5,
+          settle: vi.fn().mockResolvedValue(undefined),
+          release: vi.fn().mockResolvedValue(undefined),
+          abandon: vi.fn().mockResolvedValue(undefined),
+        };
+        const plan = { model: ChatModels.GPT4, reserve: vi.fn().mockResolvedValue(hold) };
+        const open = vi.fn().mockResolvedValue(plan);
+        (service as unknown as { adminAssistantBudget: unknown }).adminAssistantBudget = { open };
+        (service as unknown as { user: unknown }).user = { ...mockUser, isAdmin: true };
+        mockSession.surface = ADMIN_ASSISTANT_SURFACE;
+        mockSession.userId = 'user1';
+        return { hold, plan, open };
+      };
+      const platformBody = (extra: Record<string, unknown> = {}) => ({
+        ...startQuestParams,
+        params: { ...startQuestParams.params, model: ChatModels.GPT4_1 },
+        tools: [],
+        projectId: undefined,
+        organizationId: undefined,
+        ...extra,
+      });
+      type StreamCallback = (texts: string[], info?: { inputTokens: number; outputTokens: number }) => Promise<void>;
+      const toolBilling = () =>
+        service as unknown as { toolCreditsMap: Map<string, number[]>; toolCreditModels: Set<string> };
+      const answers = async (_m: unknown, _ms: unknown, _o: unknown, cb: StreamCallback) => {
+        await cb(['Hello'], { inputTokens: 100, outputTokens: 50 });
+      };
+
+      it('runs on the plan model without reserving the platform budget when enforceCredits is off', async () => {
+        arrangeUsageEventScenario({ enforceCredits: false, primaryComplete: answers });
+        const { hold, plan, open } = arrangePlatformPlan();
+
+        await service.process({ body: platformBody(), logger: mockLogger });
+
+        expect(open).toHaveBeenCalledWith({ userId: 'user1' });
+        expect(plan.reserve).not.toHaveBeenCalled();
+        expect(hold.settle).not.toHaveBeenCalled();
+        expect(mockedGetLlmByModel.mock.calls[0][1]).toEqual(
+          expect.objectContaining({ modelInfo: expect.objectContaining({ id: ChatModels.GPT4 }) })
+        );
+      });
+
+      it('reserves the platform budget and settles the turn on the hold when enforceCredits is on', async () => {
+        const { usageEventsRecord } = arrangeUsageEventScenario({ enforceCredits: true, primaryComplete: answers });
+        const { hold, plan } = arrangePlatformPlan();
+
+        await service.process({ body: platformBody(), logger: mockLogger });
+
+        expect(plan.reserve).toHaveBeenCalledTimes(1);
+        expect(hold.settle).toHaveBeenCalledTimes(1);
+        expect(hold.settle).toHaveBeenCalledWith(
+          expect.objectContaining({ model: ChatModels.GPT4, costUsd: expect.any(Number), questId: 'quest1' })
+        );
+        expect(hold.release).not.toHaveBeenCalled();
+        expect(hold.abandon).not.toHaveBeenCalled();
+        expect(mockDb.users.incrementCredits).not.toHaveBeenCalled();
+        expect(usageEventsRecord).toHaveBeenCalledWith(expect.objectContaining({ model: ChatModels.GPT4 }));
+      });
+
+      it('labels the reply with the configured model and the 0 credits the admin was charged', async () => {
+        arrangeUsageEventScenario({ enforceCredits: true, primaryComplete: answers });
+        arrangePlatformPlan();
+        // What ChatCompletionInvoke stamps for the client's pick, before the platform override.
+        mockQuest.promptMeta.model = { name: ChatModels.GPT4_1, backend: ModelBackend.OpenAI };
+
+        await service.process({ body: platformBody(), logger: mockLogger });
+
+        expect(mockQuest.promptMeta.model.name).toBe(ChatModels.GPT4);
+        expect(mockQuest.promptMeta.redirectedFrom).toBeUndefined();
+        expect(mockQuest.creditsUsed).toBe(0);
+      });
+
+      const failingPrimary = async () => {
+        throw new Error('Model overloaded');
+      };
+
+      it("ignores the client's fallback model on a platform-paid turn", async () => {
+        arrangeUsageEventScenario({ enforceCredits: true, primaryComplete: failingPrimary });
+        arrangePlatformPlan();
+
+        await service.process({ body: platformBody({ fallbackModel: ChatModels.GPT4_1 }), logger: mockLogger });
+
+        expect(mockedGetLlmWithFallback).toHaveBeenCalled();
+        expect(mockedGetLlmWithFallback.mock.calls[0][1]).toBeUndefined();
+      });
+
+      it("passes the client's fallback model through on a user-paid turn", async () => {
+        arrangeUsageEventScenario({ enforceCredits: true, primaryComplete: failingPrimary });
+
+        await service.process({
+          body: { ...platformBody({ fallbackModel: ChatModels.GPT4_1 }), params: startQuestParams.params },
+          logger: mockLogger,
+        });
+
+        expect(mockedGetLlmWithFallback.mock.calls[0][1]).toBe(ChatModels.GPT4_1);
+      });
+
+      // The abort settlement records tool usage before the text row, and the platform payer records a
+      // zero-credit text row, so the hold settles once with the tool charges in its cost.
+      it("settles a thrown abort's reserved tool charges on the platform hold", async () => {
+        const { complete } = reservationOrgSetup();
+        complete.mockImplementation(async () => {
+          toolBilling().toolCreditsMap.set('image_generation', [300, 200]);
+          toolBilling().toolCreditModels.add('image-model');
+          throw abortError();
+        });
+        fundedOrg();
+        mockQuest.sessionId = 'session1';
+        const { hold, plan } = arrangePlatformPlan();
+
+        await service.process({ body: platformBody({ params: reservationBody().params }), logger: mockLogger });
+
+        expect(plan.reserve).toHaveBeenCalledTimes(1);
+        expect(hold.settle).toHaveBeenCalledTimes(1);
+        expect(hold.settle.mock.calls[0][0].costUsd).toBeCloseTo(500 / CREDITS_PER_USD_COST, 10);
+        expect(hold.release).not.toHaveBeenCalled();
+        expect(hold.abandon).not.toHaveBeenCalled();
+      });
+
+      it('abandons, rather than releases, the platform hold of a turn given up as stuck', async () => {
+        const { complete } = reservationOrgSetup();
+        complete.mockImplementation(async (_model: string, _messages: unknown, _opts: unknown, cb: StreamCallback) => {
+          await cb(['x'], { inputTokens: 10, outputTokens: 1000 });
+          await service.releaseReservedCredits('quest1', mockLogger, 'abandoned');
+          throw abortError();
+        });
+        fundedOrg();
+        mockQuest.sessionId = 'session1';
+        const { hold } = arrangePlatformPlan();
+
+        await service.process({ body: platformBody({ params: reservationBody().params }), logger: mockLogger });
+
+        expect(hold.abandon).toHaveBeenCalledTimes(1);
+        expect(hold.release).not.toHaveBeenCalled();
+        expect(hold.settle).not.toHaveBeenCalled();
+      });
+
+      it('releases the platform hold of a turn that throws before any provider call', async () => {
+        const { complete } = reservationOrgSetup();
+        fundedOrg();
+        mockQuest.sessionId = 'session1';
+        const { hold, plan } = arrangePlatformPlan();
+        vi.spyOn(service, 'resolveThinkingVisibility').mockImplementation(async () => {
+          if (plan.reserve.mock.calls.length > 0) throw new Error('settings unavailable');
+          return 'none' as never;
+        });
+
+        await expect(
+          service.process({ body: platformBody({ params: reservationBody().params }), logger: mockLogger })
+        ).rejects.toThrow('settings unavailable');
+
+        expect(plan.reserve).toHaveBeenCalledTimes(1);
+        expect(complete).not.toHaveBeenCalled();
+        expect(hold.release).toHaveBeenCalledTimes(1);
+        expect(hold.abandon).not.toHaveBeenCalled();
+        expect(hold.settle).not.toHaveBeenCalled();
+      });
+    });
+
     // A personal turn that costs more than its hold plus the balance behind it is charged in full:
     // the balance goes negative instead of the excess being written off, and that debt is what the
     // next turn's pre-flight hold refuses on.
@@ -8732,6 +9010,115 @@ describe('ChatCompletionProcess', () => {
           .mocked(mockLogger.error)
           .mock.calls.filter(args => args.some(arg => String(arg).includes(SPEND_LIMIT_MESSAGE)));
         expect(spendLimitErrors).toHaveLength(1);
+      });
+    });
+
+    describe('a conversation with nothing readable', () => {
+      const setupTurn = (builtMessages: IMessage[], complete: ReturnType<typeof vi.fn>) => {
+        mockedGetLlmByModel.mockReturnValue({
+          complete,
+          getModelInfo: vi.fn().mockResolvedValue([]),
+          currentModel: ChatModels.GPT4,
+        });
+        mockedGetAvailableModels.mockResolvedValue([
+          {
+            id: ChatModels.GPT4,
+            type: 'text',
+            name: 'GPT-4',
+            backend: ModelBackend.OpenAI,
+            max_tokens: 100,
+            contextWindow: 1000,
+            can_stream: false,
+            pricing: {},
+            supportsImageVariation: false,
+          },
+        ]);
+        mockedBuildAndSortMessages.mockResolvedValue({ messages: builtMessages, messageTruncation: null });
+        mockedFetchAndProcessPreviousMessages.mockResolvedValue([[], 0, {}]);
+        mockedProcessUrlsFromPrompt.mockResolvedValue({ userMessages: [], remainingPrompt: '' });
+      };
+      const body = () => ({
+        ...startQuestParams,
+        message: '   ',
+        tools: [],
+        projectId: undefined,
+        organizationId: undefined,
+      });
+      const emptyConversationErrorLogs = () =>
+        vi
+          .mocked(mockLogger.error)
+          .mock.calls.filter(args => args.some(arg => String(arg).includes('non-empty user or assistant message')));
+
+      // The prod shape: a blank prompt on a turn with no history and no attachments leaves only
+      // system context, which every backend sanitizer drops down to nothing.
+      it('refuses a blank prompt before the model call, at warn, with a readable reply', async () => {
+        const complete = vi.fn();
+        setupTurn(
+          [
+            { role: 'system', content: 'You are helpful.' },
+            { role: 'user', content: '   ' },
+          ],
+          complete
+        );
+        // enforceCredits refuses an unpriced model at admission, so price it to reach the credit hold.
+        mockedGetAvailableModels.mockResolvedValue([
+          { ...(await mockedGetAvailableModels())[0], pricing: { 200_000: { input: 1e-6, output: 2e-6 } } },
+        ]);
+        enableAdminFlags('enforceCredits');
+        mockedUsdToCredits.mockReturnValue(50);
+        const incrementCredits = vi.fn().mockResolvedValue({ id: 'user1', currentCredits: 500 });
+        mockDb.users = { ...mockDb.users, incrementCredits };
+
+        await expect(service.process({ body: body(), logger: mockLogger })).resolves.toBeUndefined();
+
+        expect(complete).not.toHaveBeenCalled();
+        expect(incrementCredits).not.toHaveBeenCalled();
+        expect(mockDb.quests.update).toHaveBeenCalledWith(
+          expect.objectContaining({ reply: EMPTY_CONVERSATION_REPLY, type: 'error', status: 'done' })
+        );
+        expect(mockLogger.warn).toHaveBeenCalledWith(
+          '[Empty Conversation] Request refused: no readable user or assistant message',
+          expect.objectContaining({ questId: expect.anything() })
+        );
+        expect(emptyConversationErrorLogs()).toHaveLength(0);
+      });
+
+      it('settles the same way when a backend sanitizer refuses the conversation', async () => {
+        const complete = vi.fn().mockRejectedValue(new EmptyConversationError());
+        setupTurn(
+          [{ role: 'user', content: [{ type: 'tool_result', tool_use_id: 'orphan', content: 'x' }] }],
+          complete
+        );
+        const releaseSpy = vi.spyOn(service, 'releaseReservedCredits');
+
+        await expect(service.process({ body: body(), logger: mockLogger })).resolves.toBeUndefined();
+
+        expect(complete).toHaveBeenCalledTimes(1);
+        expect(mockDb.quests.update).toHaveBeenCalledWith(
+          expect.objectContaining({ reply: EMPTY_CONVERSATION_REPLY, type: 'error', status: 'done' })
+        );
+        expect(emptyConversationErrorLogs()).toHaveLength(0);
+        expect(releaseSpy).toHaveBeenCalled();
+      });
+
+      it('still sends a blank prompt that carries an attached file', async () => {
+        const complete = vi.fn().mockImplementation(async (_model, _messages, _opts, cb) => {
+          await cb(['Summary of the file']);
+        });
+        setupTurn(
+          [
+            { role: 'user', content: 'Attached file contents' },
+            { role: 'user', content: '' },
+          ],
+          complete
+        );
+
+        await service.process({ body: body(), logger: mockLogger });
+
+        expect(complete).toHaveBeenCalledTimes(1);
+        expect(mockDb.quests.update).not.toHaveBeenCalledWith(
+          expect.objectContaining({ reply: EMPTY_CONVERSATION_REPLY })
+        );
       });
     });
 
@@ -10204,6 +10591,13 @@ describe('ChatCompletionProcess', () => {
     // so `enabledToolsArg` below is exactly what the model would actually be offered.
     const runKnowledgeGatingCase = async (opts: {
       knowledgeIds?: string[];
+      turn?: { authOrigin: 'apiKey' | 'session' | 'internal'; apiKeyId?: string; fileInputsAllowed?: boolean };
+      realFileLoader?: boolean;
+      realFeatureBuild?: boolean;
+      projectSummaryLookup?: () => Promise<Array<{ id: string }>>;
+      projectId?: string;
+      messageFileIds?: string[];
+      sessionFabFileIds?: string[];
       files?: Array<Partial<{ id: string; fileName: string; vectorized: boolean; chunkCount: number }>>;
       getAccessibleFilesImpl?: () => Promise<unknown>;
       dataLakeTags?: string[];
@@ -10239,13 +10633,20 @@ describe('ChatCompletionProcess', () => {
       // Lakes the draft-inclusive ATTACHMENT scope reaches. Unset leaves that memo unseeded, so it
       // resolves no lake beyond the retrieval scope and the offer gate never re-reads.
       attachmentLakes?: unknown[];
+      // Resolved lake entries for the access memo (empty by default).
+      lakes?: unknown[];
+      // Seeds the per-turn follow memo; unset leaves the resolver to run against mockDb.
+      followedLakeIds?: string[];
     }) => {
       mockSession.knowledgeIds = opts.knowledgeIds ?? [];
       mockSession.retrievalTags = opts.retrievalTags ?? [];
       const getAccessibleFiles = opts.getAccessibleFilesImpl
         ? vi.fn().mockImplementation(opts.getAccessibleFilesImpl)
         : vi.fn().mockResolvedValue(opts.files ?? []);
-      mockDb.fabfiles = { getAccessibleFiles };
+      mockDb.fabfiles = {
+        getAccessibleFiles,
+        ...(opts.projectSummaryLookup ? { find: opts.projectSummaryLookup } : {}),
+      };
       (service as any).user.isAdmin = opts.userIsAdmin;
       if (opts.countGateExcludedLakesImpl || opts.lakesByTag) {
         mockDb.dataLakes = {
@@ -10267,7 +10668,7 @@ describe('ChatCompletionProcess', () => {
         dataLakeTags: opts.dataLakeTags ?? [],
         dataLakeTagPrefixes: [],
         scopedTagPrefixes: [],
-        lakes: [],
+        lakes: opts.lakes ?? [],
         admittedPreauthorizedTags: new Set(opts.admittedPreauthorizedTags ?? []),
         ...(opts.excludedByAccessCount !== undefined ? { excludedByAccessCount: opts.excludedByAccessCount } : {}),
       };
@@ -10280,6 +10681,8 @@ describe('ChatCompletionProcess', () => {
           admittedPreauthorizedTags: new Set(),
         };
       }
+      (service as unknown as { followedLakeIdsPromise?: Promise<string[] | undefined> }).followedLakeIdsPromise =
+        'followedLakeIds' in opts ? Promise.resolve(opts.followedLakeIds) : undefined;
       (service as any).getScopeFilter = vi.fn().mockReturnValue({});
 
       if (opts.fabPromptMessages || opts.fabFileNotices) {
@@ -10328,12 +10731,33 @@ describe('ChatCompletionProcess', () => {
       mockedFetchAndProcessPreviousMessages.mockResolvedValue([[], 0, {}] as any);
       mockedProcessUrlsFromPrompt.mockResolvedValue({ userMessages: [], remainingPrompt: 'Hello' } as any);
 
+      if (opts.realFeatureBuild) {
+        const internals = service as unknown as { buildOptimizedFeatures: () => Promise<void> };
+        if (vi.isMockFunction(internals.buildOptimizedFeatures))
+          vi.mocked(internals.buildOptimizedFeatures).mockRestore();
+      }
+      if (opts.realFileLoader) {
+        if (vi.isMockFunction(service.fabFilesToMessages)) vi.mocked(service.fabFilesToMessages).mockRestore();
+        mockedFetchAndConvertFabFiles.mockClear();
+        mockedProcessFabFilesServer.mockImplementation(async () => ({
+          userMessages: (mockedFetchAndConvertFabFiles.mock.calls.at(-1)?.[0] ?? []).map(id => ({
+            role: 'user' as const,
+            content: `FILE_CONTENT_${id}`,
+          })),
+          fileNotices: [],
+          deliveredFileIds: [],
+          fullyDeliveredFileIds: [],
+        }));
+      }
       const body = {
         ...startQuestParams,
+        ...opts.turn,
+        messageFileIds: opts.messageFileIds ?? [],
+        fabFileIds: opts.sessionFabFileIds ?? [],
         ...(opts.promptMode ? { promptMode: opts.promptMode } : {}),
         ...(opts.skipAutoOffers ? { skipAutoOffers: true } : {}),
         tools: opts.requestTools ?? [],
-        projectId: undefined,
+        projectId: opts.projectId,
         organizationId: undefined,
       };
 
@@ -10342,6 +10766,12 @@ describe('ChatCompletionProcess', () => {
       // Read the recorded call BEFORE restoring - mockRestore() also clears mock.calls.
       const enabledToolsArg: string[] = (buildToolsSpy.mock.calls[0]?.[0] as any)?.enabledTools ?? [];
       const contextAndSystemMessages: IMessage[] = mockedBuildAndSortMessages.mock.calls.at(-1)?.[1] ?? [];
+      const attachedFileIds =
+        (buildToolsSpy.mock.instances[0] as unknown as { deps: { attachedFileIds?: string[] } })?.deps
+          .attachedFileIds ?? [];
+      const followedLakeIdsDep = (
+        buildToolsSpy.mock.instances[0] as unknown as { deps?: { followedLakeIds?: string[] } } | undefined
+      )?.deps?.followedLakeIds;
       const savedQuest = vi.mocked(mockDb.quests.update).mock.calls.at(-1)?.[0] as {
         promptMeta?: { retrieval?: unknown; offeredTools?: string[] };
       };
@@ -10350,6 +10780,8 @@ describe('ChatCompletionProcess', () => {
       buildToolPromptSpy.mockRestore();
 
       return {
+        attachedFileIds,
+        followedLakeIdsDep,
         enabledToolsArg,
         getAccessibleFiles,
         contextAndSystemMessages,
@@ -10357,6 +10789,103 @@ describe('ChatCompletionProcess', () => {
         offeredTools: savedQuest?.promptMeta?.offeredTools,
       };
     };
+
+    it.each([
+      ['denied key', { authOrigin: 'apiKey' as const, apiKeyId: 'key1', fileInputsAllowed: false }, false],
+      ['legacy key', { authOrigin: 'apiKey' as const, apiKeyId: 'key1' }, false],
+      ['inconsistent key origin', { authOrigin: 'session' as const, apiKeyId: 'key1' }, false],
+      ['read-capable key', { authOrigin: 'apiKey' as const, apiKeyId: 'key1', fileInputsAllowed: true }, true],
+      ['session without new metadata', { authOrigin: 'session' as const }, true],
+    ])('admits pinned file content only for an authorized %s', async (_name, turn, allowed) => {
+      const { contextAndSystemMessages, getAccessibleFiles, attachedFileIds } = await runKnowledgeGatingCase({
+        knowledgeIds: ['private-canary'],
+        promptMode: 'raw',
+        turn,
+        realFileLoader: true,
+      });
+      const assembled = JSON.stringify(contextAndSystemMessages);
+      expect(assembled.includes('FILE_CONTENT_private-canary')).toBe(allowed);
+      const fetchedIds = mockedFetchAndConvertFabFiles.mock.calls.flatMap(call => call[0]);
+      expect(fetchedIds.includes('private-canary')).toBe(allowed);
+      expect(attachedFileIds.includes('private-canary')).toBe(allowed);
+      if (!allowed) expect(getAccessibleFiles).not.toHaveBeenCalled();
+      expect(mockSession.knowledgeIds).toEqual(['private-canary']);
+    });
+
+    it('keeps global files while filtering private inputs across allowed-denied-allowed cached turns', async () => {
+      const user = (service as unknown as { user: { systemFiles?: Array<{ fileId: string; enabled: boolean }> } }).user;
+      user.systemFiles = [{ fileId: 'user-canary', enabled: true }];
+      mockedGetSettingsValue.mockImplementation(((key: string) =>
+        key === 'SystemFiles' ? 'global-canary' : undefined) as typeof getSettingsValue);
+      onTestFinished(() => {
+        delete user.systemFiles;
+        mockedGetSettingsValue.mockReset();
+      });
+      for (const allowed of [true, false, true]) {
+        const { contextAndSystemMessages } = await runKnowledgeGatingCase({
+          knowledgeIds: ['pinned-canary'],
+          messageFileIds: ['message-canary'],
+          sessionFabFileIds: ['session-canary'],
+          promptMode: 'raw',
+          realFileLoader: true,
+          turn: { authOrigin: 'apiKey', apiKeyId: 'key1', fileInputsAllowed: allowed },
+        });
+        const assembled = JSON.stringify(contextAndSystemMessages);
+        expect(assembled).toContain('FILE_CONTENT_global-canary');
+        for (const id of ['user-canary', 'pinned-canary', 'message-canary', 'session-canary']) {
+          expect(assembled.includes(`FILE_CONTENT_${id}`)).toBe(allowed);
+        }
+        expect(user.systemFiles).toEqual([{ fileId: 'user-canary', enabled: true }]);
+        expect(mockSession.knowledgeIds).toEqual(['pinned-canary']);
+      }
+    });
+
+    it.each([false, true])(
+      'gates secondary project notebook and summary file reads with admission %s',
+      async allowed => {
+        const findNotebooks = vi
+          .fn()
+          .mockResolvedValue([{ id: 'other-notebook', knowledgeIds: ['project-pinned-canary'] }]);
+        const findSummaries = vi.fn().mockResolvedValue([{ id: 'summary-canary' }]);
+        mockDb.sessions.findAllByIds = findNotebooks;
+        mockDb.projects.shareable = {
+          findAccessibleById: vi.fn().mockResolvedValue({
+            id: 'project1',
+            sessionIds: ['session1', 'other-notebook'],
+            systemPrompts: [],
+            fileIds: [],
+          }),
+        };
+        // runKnowledgeGatingCase resets the attachment repository; retain the project-summary edge there.
+        const { contextAndSystemMessages } = await runKnowledgeGatingCase({
+          skipAutoOffers: true,
+          projectId: 'project1',
+          realFeatureBuild: true,
+          realFileLoader: true,
+          turn: { authOrigin: 'apiKey', apiKeyId: 'key1', fileInputsAllowed: allowed },
+          projectSummaryLookup: findSummaries,
+        });
+        expect(findNotebooks.mock.calls.length > 0).toBe(allowed);
+        expect(findSummaries.mock.calls.length > 0).toBe(allowed);
+        const assembled = JSON.stringify(contextAndSystemMessages);
+        expect(assembled.includes('FILE_CONTENT_project-pinned-canary')).toBe(allowed);
+        expect(assembled.includes('FILE_CONTENT_summary-canary')).toBe(allowed);
+      }
+    );
+
+    it.each([false, true])('gates forced file retrieval before its producer with admission %s', async allowed => {
+      mockSession.forceKnowledgeRetrieval = true;
+      const retrieval = vi
+        .spyOn(KnowledgeRetrievalFeature.prototype, 'getContextMessages')
+        .mockResolvedValue([{ role: 'system', content: 'FORCED_PRIVATE_CANARY' }]);
+      onTestFinished(() => retrieval.mockRestore());
+      const { contextAndSystemMessages } = await runKnowledgeGatingCase({
+        realFeatureBuild: true,
+        turn: { authOrigin: 'apiKey', apiKeyId: 'key1', fileInputsAllowed: allowed },
+      });
+      expect(retrieval.mock.calls.length > 0).toBe(allowed);
+      expect(JSON.stringify(contextAndSystemMessages).includes('FORCED_PRIVATE_CANARY')).toBe(allowed);
+    });
 
     // #2228: a file that never reached the model used to leave no trace at all - the model answered
     // as though it had the content and the user saw nothing. Both halves of the fix are asserted
@@ -10682,6 +11211,52 @@ describe('ChatCompletionProcess', () => {
             retrievalTags: ['datalake:not-mine'],
           });
           expect(retrieval).toMatchObject({ mode: 'optional', lakeScope: [] });
+        });
+
+        describe('unfollowed public lakes', () => {
+          const lakeEntry = (id: string, publicOnlyReach?: true) => ({
+            id,
+            name: id,
+            slug: id,
+            datalakeTag: `datalake:${id}`,
+            fileTagPrefix: `${id}:`,
+            membership: { kind: 'owned', datalakeTag: `datalake:${id}`, fileTagPrefix: `${id}:`, creatorUserId: 'x' },
+            source: 'dynamic',
+            ...(publicOnlyReach ? { publicOnlyReach } : {}),
+          });
+          const access = {
+            dataLakeTags: ['datalake:mine', 'datalake:pub'],
+            lakes: [lakeEntry('mine'), lakeEntry('pub', true)],
+          };
+
+          it('leaves an unfollowed public lake out of the seed when the session names no lake', async () => {
+            const { retrieval, followedLakeIdsDep } = await runKnowledgeGatingCase({
+              ...access,
+              retrievalTags: [],
+              followedLakeIds: [],
+            });
+            expect(retrieval).toMatchObject({ mode: 'optional', lakeScope: ['datalake:mine'] });
+            expect(followedLakeIdsDep).toEqual([]);
+          });
+
+          it('keeps an unfollowed public lake the session names', async () => {
+            const { retrieval } = await runKnowledgeGatingCase({
+              ...access,
+              retrievalTags: ['datalake:pub'],
+              followedLakeIds: [],
+            });
+            expect(retrieval).toMatchObject({ mode: 'optional', lakeScope: ['datalake:pub'] });
+          });
+
+          it('records every lake and hands the tools no follow set when the gate is off', async () => {
+            const { retrieval, followedLakeIdsDep } = await runKnowledgeGatingCase({
+              ...access,
+              retrievalTags: [],
+              followedLakeIds: undefined,
+            });
+            expect(retrieval).toMatchObject({ mode: 'optional', lakeScope: ['datalake:mine', 'datalake:pub'] });
+            expect(followedLakeIdsDep).toBeUndefined();
+          });
         });
 
         // #3055: excludedLakes travels with the same seed as lakeScope. These pin the presence
@@ -12087,8 +12662,8 @@ describe('ChatCompletionProcess', () => {
           processError,
           modelCalled: complete.mock.calls.length > 0,
           requestedMcpServers: buildMcpToolsSpy.mock.calls[0]?.[0]?.requestedMcpServers,
-          // buildOptimizedFeatures is stubbed in beforeEach; its eighth argument is the session prompt.
-          sessionPrompt: (service as any).buildOptimizedFeatures.mock.calls[0]?.[7] as string | undefined,
+          // buildOptimizedFeatures is stubbed in beforeEach; its seventh argument is the session prompt.
+          sessionPrompt: (service as any).buildOptimizedFeatures.mock.calls[0]?.[6] as string | undefined,
           temperature: completeOptions?.temperature,
           maxToolCalls: completeOptions?._internal?.maxToolCalls,
           enabledTools: (buildToolsSpy.mock.calls[0]?.[0] as BuildToolsArgs | undefined)?.enabledTools,
@@ -12162,7 +12737,13 @@ describe('ChatCompletionProcess', () => {
 
     it('leaves the session untouched with an empty table', async () => {
       const turn = await runTurn(
-        { surface: 'settings-surface', systemPromptText: 'SESSION PROMPT', temperature: 0.4, maxToolCalls: 5 },
+        {
+          userId: 'user1',
+          surface: 'settings-surface',
+          systemPromptText: 'SESSION PROMPT',
+          temperature: 0.4,
+          maxToolCalls: 5,
+        },
         {}
       );
 
@@ -12170,6 +12751,33 @@ describe('ChatCompletionProcess', () => {
       expect(turn.sessionPrompt).toBe('SESSION PROMPT');
       expect(turn.temperature).toBe(0.4);
       expect(turn.maxToolCalls).toBe(5);
+    });
+
+    it("withholds the owner's own prompt and forced tools from a collaborator's turn", async () => {
+      const turn = await runTurn(
+        {
+          userId: 'owner-2',
+          systemPromptText: 'OWNER PROMPT',
+          enabledTools: ['current_datetime'],
+          temperature: 0.4,
+        },
+        {}
+      );
+
+      expect(turn.sessionPrompt).toBeUndefined();
+      expect(turn.enabledTools).not.toContain('current_datetime');
+      expect(turn.temperature).toBe(0.4);
+    });
+
+    it('keeps the workspace-resolved prompt and tools on a collaborator turn', async () => {
+      resolve.mockResolvedValue({ systemPromptText: 'RESOLVED WORKSPACE PROMPT', enabledTools: ['current_datetime'] });
+      const turn = await runTurn(
+        { userId: 'owner-2', surface: 'settings-surface', systemPromptText: 'OWNER PROMPT' },
+        table
+      );
+
+      expect(turn.sessionPrompt).toBe('RESOLVED WORKSPACE PROMPT');
+      expect(turn.enabledTools).toContain('current_datetime');
     });
 
     describe('with a turn responder', () => {
@@ -12185,7 +12793,23 @@ describe('ChatCompletionProcess', () => {
         const uiSideEffects = [{ type: 'example', payload: {} }];
         const structuredReplies = [{ type: 'text', text: 'Scripted answer' }];
         const toolResults = [{ toolName: 'example', result: 'ok' }];
-        respond.mockResolvedValue({ replies: ['Scripted ', 'answer'], uiSideEffects, structuredReplies, toolResults });
+        const deepResearchState = {
+          findings: [],
+          activities: [],
+          sources: [],
+          depth: 1,
+          completed: true,
+          nextSearchQueries: [],
+          completedSteps: 1,
+          totalExpectedSteps: 1,
+        };
+        respond.mockResolvedValue({
+          replies: ['Scripted ', 'answer'],
+          uiSideEffects,
+          structuredReplies,
+          toolResults,
+          deepResearchState,
+        });
 
         const turn = await runTurn({ surface: 'settings-surface' }, respondingTable);
 
@@ -12204,6 +12828,7 @@ describe('ChatCompletionProcess', () => {
           uiSideEffects,
           structuredReplies,
           toolResults,
+          deepResearchState,
         });
         expect(mockDb.quests.update.mock.calls.at(-1)?.[0].promptMeta?.model).toBeUndefined();
       });
@@ -13071,6 +13696,21 @@ describe('ChatCompletionProcess', () => {
 
       expect(systemText).toContain('The X-200 pump has a 5-year warranty.');
       expect(retrieval).toMatchObject({ outcome: 'ok', dataLakeTags: ['datalake:corpus'] });
+    });
+
+    it('recalls only trusted lakes unless the session names its lakes', async () => {
+      const recall = vi.fn().mockResolvedValue([]);
+      await runAndCaptureSystemText({ message: 'What is the warranty?', recallLakeMemory: recall, retrievalTags: [] });
+      expect(recall).toHaveBeenCalledWith(expect.objectContaining({ trustedLakesOnly: true }));
+
+      recall.mockClear();
+      mockedBuildAndSortMessages.mockClear();
+      await runAndCaptureSystemText({
+        message: 'What is the warranty?',
+        recallLakeMemory: recall,
+        retrievalTags: ['datalake:corpus'],
+      });
+      expect(recall).toHaveBeenCalledWith(expect.objectContaining({ trustedLakesOnly: false }));
     });
   });
 
@@ -14416,6 +15056,96 @@ describe('ChatCompletionProcess', () => {
       );
     });
 
+    describe('a turn that finished after hidden reasoning only', () => {
+      const hiddenOnly = () => new HiddenReasoningOnlyEmptyError('Bedrock', 'test-model', 'empty after thinking');
+      const body = { ...startQuestParams, tools: [], projectId: undefined, organizationId: undefined };
+
+      it('retries once on the same model and succeeds when the second attempt answers', async () => {
+        setupStreamIdleTimeoutMocks();
+        let callCount = 0;
+        const complete = vi
+          .fn()
+          .mockImplementation(
+            async (_model: unknown, _messages: unknown, _opts: unknown, cb: (chunks: string[]) => Promise<void>) => {
+              callCount++;
+              if (callCount === 1) throw hiddenOnly();
+              await cb(['Recovered']);
+            }
+          );
+        mockedGetLlmByModel.mockReturnValue({
+          complete,
+          getModelInfo: vi.fn().mockResolvedValue([]),
+          currentModel: ChatModels.GPT4,
+        });
+
+        await runWithFakeTimers(service.process({ body, logger: mockLogger }));
+
+        expect(complete).toHaveBeenCalledTimes(2);
+        expect(complete.mock.calls[1][0]).toBe(complete.mock.calls[0][0]);
+        expect(mockLogger.error).not.toHaveBeenCalledWith(expect.any(HiddenReasoningOnlyEmptyError));
+        expect(mockDb.quests.update).toHaveBeenCalledWith(
+          expect.objectContaining({ replies: ['Recovered'], status: 'done', type: 'message' })
+        );
+      });
+
+      it('moves to the fallback model after the same-model retry fails too', async () => {
+        setupStreamIdleTimeoutMocks();
+        mockQuest.promptMeta.model = { name: modelInfo.id, backend: modelInfo.backend };
+        const primaryComplete = vi.fn().mockRejectedValue(hiddenOnly());
+        const fallbackComplete = vi
+          .fn()
+          .mockImplementation(
+            async (_model: unknown, _messages: unknown, _opts: unknown, cb: (chunks: string[]) => Promise<void>) => {
+              await cb(['From fallback']);
+            }
+          );
+        const fallbackModel = { ...modelInfo, id: 'fallback-model', name: 'Fallback Model' };
+        mockedGetLlmByModel.mockReturnValue({
+          complete: primaryComplete,
+          getModelInfo: vi.fn().mockResolvedValue([]),
+          currentModel: ChatModels.GPT4,
+        });
+        mockedGetLlmWithFallback
+          .mockResolvedValueOnce({
+            model: fallbackModel,
+            backend: {
+              complete: fallbackComplete,
+              getModelInfo: vi.fn().mockResolvedValue([]),
+              currentModel: fallbackModel.id,
+            },
+            attempt: 1,
+          })
+          .mockResolvedValue(null);
+
+        await runWithFakeTimers(service.process({ body, logger: mockLogger }));
+
+        expect(primaryComplete).toHaveBeenCalledTimes(2);
+        expect(fallbackComplete).toHaveBeenCalledTimes(1);
+        expect(fallbackComplete.mock.calls[0][0]).toBe('fallback-model');
+        expect(mockDb.quests.update).toHaveBeenCalledWith(
+          expect.objectContaining({ replies: ['From fallback'], status: 'done', type: 'message' })
+        );
+      });
+
+      it('settles with the dedicated reply when every attempt returns only hidden reasoning', async () => {
+        setupStreamIdleTimeoutMocks();
+        const complete = vi.fn().mockRejectedValue(hiddenOnly());
+        mockedGetLlmByModel.mockReturnValue({
+          complete,
+          getModelInfo: vi.fn().mockResolvedValue([]),
+          currentModel: ChatModels.GPT4,
+        });
+
+        await runWithFakeTimers(service.process({ body, logger: mockLogger }));
+
+        expect(complete).toHaveBeenCalledTimes(2);
+        expect(mockDb.quests.update).toHaveBeenCalledWith(
+          expect.objectContaining({ reply: HIDDEN_REASONING_ONLY_EMPTY_REPLY, type: 'error', status: 'done' })
+        );
+        expect(mockLogger.error).toHaveBeenCalledWith(expect.stringContaining('[Hidden Reasoning Only]'));
+      });
+    });
+
     it('should succeed on stream idle timeout retry if second attempt works', async () => {
       setupStreamIdleTimeoutMocks();
 
@@ -15665,7 +16395,6 @@ describe('prompt moderation', () => {
       fabfiles: {},
       fabfilechunks: {},
       adminSettings: {},
-      questMasterPlans: {},
       connections: {},
       creditTransactions: {},
       agents: {},
@@ -15729,6 +16458,7 @@ describe('prompt moderation', () => {
     mockedGetEffectiveLLMApiKeys.mockResolvedValue(effectiveKeys);
     vi.mocked(sharedAdminKeyProviders).mockReturnValue({ openai: true, anthropic: false });
     vi.stubEnv('B4M_PROVIDER_AUTH', 'federated');
+    setAdminSettingValues({ openaiCredentialMode: 'federated' });
     enableAdminFlags('ModerationEnabled');
 
     await service.process({ body: startParams, logger: mockLogger });
@@ -15741,12 +16471,45 @@ describe('prompt moderation', () => {
     expect(federatedSharedKeyProviders(chatKeys!)).toEqual({ openai: true, anthropic: false });
   });
 
+  it('keeps chat on the static key while openaiCredentialMode is static, even with the capability deployed', async () => {
+    wireModMocks({ openaiKey: 'demo-key', guardrailId: null });
+    const effectiveKeys = { openai: 'demo-key' };
+    mockedGetEffectiveLLMApiKeys.mockResolvedValue(effectiveKeys);
+    vi.mocked(sharedAdminKeyProviders).mockReturnValue({ openai: true, anthropic: false });
+    vi.stubEnv('B4M_PROVIDER_AUTH', 'federated');
+    setAdminSettingValues({ openaiCredentialMode: 'static' });
+
+    await service.process({ body: startParams, logger: mockLogger });
+
+    const chatKeys = mockedGetLlmByModel.mock.calls.at(-1)?.[0];
+    expect(chatKeys).toEqual(effectiveKeys);
+    expect(federatedSharedKeyProviders(chatKeys!)).toEqual({ openai: false, anthropic: false });
+  });
+
+  it.each([
+    ['federated', { openai: false, anthropic: true }],
+    ['static', { openai: false, anthropic: false }],
+  ] as const)('wires anthropicCredentialMode=%s to the anthropic key only', async (mode, expected) => {
+    wireModMocks({ openaiKey: 'demo-key', guardrailId: null });
+    const effectiveKeys = { openai: 'demo-key', anthropic: 'demo-anthropic-key' };
+    mockedGetEffectiveLLMApiKeys.mockResolvedValue(effectiveKeys);
+    vi.mocked(sharedAdminKeyProviders).mockReturnValue({ openai: true, anthropic: true });
+    vi.stubEnv('B4M_PROVIDER_AUTH', 'federated');
+    setAdminSettingValues({ anthropicCredentialMode: mode, openaiCredentialMode: 'static' });
+
+    await service.process({ body: startParams, logger: mockLogger });
+
+    const chatKeys = mockedGetLlmByModel.mock.calls.at(-1)?.[0];
+    expect(federatedSharedKeyProviders(chatKeys!)).toEqual(expected);
+  });
+
   it('retains the primary chat federation provenance when attempting a fallback', async () => {
     wireModMocks({ openaiKey: 'demo-key', guardrailId: null });
     const effectiveKeys = { openai: 'demo-key' };
     mockedGetEffectiveLLMApiKeys.mockResolvedValue(effectiveKeys);
     vi.mocked(sharedAdminKeyProviders).mockReturnValue({ openai: true, anthropic: false });
     vi.stubEnv('B4M_PROVIDER_AUTH', 'federated');
+    setAdminSettingValues({ openaiCredentialMode: 'federated' });
     mockedShouldTriggerFallback.mockReturnValue(true);
     mockedIsOverloadedError.mockReturnValue(false);
     const backend = mockedGetLlmByModel.getMockImplementation()?.(effectiveKeys, { logger: mockLogger });
@@ -15977,6 +16740,110 @@ describe('prompt moderation', () => {
     expect(quest?.type).toBe('error');
     expect(quest?.errorCode).toBeUndefined();
     expect(applyModerationHit).not.toHaveBeenCalled();
+  });
+
+  describe('escalation alerts', () => {
+    const blockWith = (categories: string[]) => {
+      wireModMocks({ openaiKey: null, guardrailId: 'my-guardrail' });
+      enableAdminFlags('ModerationEnabled');
+      vi.mocked(BedrockGuardrailsService).mockImplementation(function (this: { checkPrompt: unknown }) {
+        this.checkPrompt = vi.fn().mockRejectedValue(new FlaggedContentError('blocked', categories));
+      } as unknown as typeof BedrockGuardrailsService);
+    };
+
+    it('sends an alert for a severe-category hit', async () => {
+      blockWith(['sexual/minors']);
+      const notify = vi.fn().mockResolvedValue(undefined);
+      service.notifyModerationEscalation = notify;
+
+      await service.process({ body: startParams, logger: mockLogger });
+
+      await vi.waitFor(() =>
+        expect(notify).toHaveBeenCalledWith(
+          expect.objectContaining({ reasons: ['severe_category'], categories: ['sexual/minors'], source: 'bedrock' })
+        )
+      );
+    });
+
+    it('sends an alert when the hit moves the user into suspend_pending', async () => {
+      blockWith(['violence']);
+      vi.mocked(applyModerationHit).mockResolvedValueOnce({
+        hitsInWindow: 5,
+        action: 'suspend_pending',
+        status: 'suspend_pending',
+        transitionedTo: 'suspend_pending',
+      });
+      const notify = vi.fn().mockResolvedValue(undefined);
+      service.notifyModerationEscalation = notify;
+
+      await service.process({ body: startParams, logger: mockLogger });
+
+      await vi.waitFor(() =>
+        expect(notify).toHaveBeenCalledWith(expect.objectContaining({ reasons: ['suspend_pending'], hitsInWindow: 5 }))
+      );
+    });
+
+    it('sends nothing for an ordinary hit', async () => {
+      blockWith(['violence']);
+      const notify = vi.fn().mockResolvedValue(undefined);
+      service.notifyModerationEscalation = notify;
+
+      await service.process({ body: startParams, logger: mockLogger });
+
+      expect(applyModerationHit).toHaveBeenCalled();
+      expect(notify).not.toHaveBeenCalled();
+    });
+
+    it('keeps the request outcome when the alert fails, and warns', async () => {
+      blockWith(['sexual/minors']);
+      const notify = vi.fn().mockRejectedValue(new Error('event bus down'));
+      service.notifyModerationEscalation = notify;
+
+      await service.process({ body: startParams, logger: mockLogger });
+
+      await vi.waitFor(() =>
+        expect(mockLogger.warn).toHaveBeenCalledWith(
+          expect.stringContaining('Failed to send the escalation alert'),
+          expect.any(Error)
+        )
+      );
+    });
+
+    it('keeps the request outcome when the notifier throws synchronously', async () => {
+      blockWith(['sexual/minors']);
+      service.notifyModerationEscalation = () => {
+        throw new Error('not wired');
+      };
+
+      await service.process({ body: startParams, logger: mockLogger });
+
+      await vi.waitFor(() =>
+        expect(mockLogger.warn).toHaveBeenCalledWith(
+          expect.stringContaining('Failed to send the escalation alert'),
+          expect.objectContaining({ message: 'not wired' })
+        )
+      );
+    });
+
+    it('does not wait for a notifier that never settles', async () => {
+      blockWith(['sexual/minors']);
+      const notify = vi.fn().mockReturnValue(new Promise(() => undefined));
+      service.notifyModerationEscalation = notify;
+
+      await service.process({ body: startParams, logger: mockLogger });
+
+      expect(notify).toHaveBeenCalledTimes(1);
+    });
+
+    it('runs without a notifier and does not warn about one', async () => {
+      blockWith(['sexual/minors']);
+      service.notifyModerationEscalation = undefined;
+
+      await service.process({ body: startParams, logger: mockLogger });
+
+      expect(applyModerationHit).toHaveBeenCalled();
+      expect(mockLogger.warn).not.toHaveBeenCalledWith(expect.stringContaining('escalation alert'), expect.anything());
+    });
   });
 
   it('records a provider moderation hit (Hook A) when the Anthropic safety classifier throws', async () => {

@@ -11,9 +11,10 @@ struct RegionEditView: View {
   @State private var dragRect: CGRect?
   @FocusState private var focusedRegion: UUID?
   @Environment(\.dismiss) private var dismiss
+  @ScaledMetric(relativeTo: .caption) private var badgeSize: CGFloat = 24
 
-  init(item: MediaItem, api: any StudioAPI, media: any MediaAPI, tracker: GenerationTracker) {
-    _model = State(initialValue: RegionEditViewModel(item: item, api: api, media: media, tracker: tracker))
+  init(item: MediaItem, api: any StudioAPI, tracker: GenerationTracker) {
+    _model = State(initialValue: RegionEditViewModel(item: item, api: api, tracker: tracker))
   }
 
   var body: some View {
@@ -21,6 +22,7 @@ struct RegionEditView: View {
       VStack(spacing: 0) {
         canvas
           .frame(maxWidth: .infinity, maxHeight: .infinity)
+          // Media canvas: black in both appearances so frames and region outlines keep their contrast.
           .background(Color.black)
         regionList
       }
@@ -171,14 +173,16 @@ struct RegionEditView: View {
     HStack(spacing: Tokens.Spacing.s) {
       Text("\(index + 1)")
         .font(.caption.weight(.bold))
-        .frame(width: 24, height: 24)
+        .frame(minWidth: min(badgeSize, 48), minHeight: min(badgeSize, 48))
         .background(Tokens.Palette.groupedBackground, in: Circle())
+        .accessibilityHidden(true)
       TextField(
         "What should change here?",
         text: Binding(get: { region.prompt }, set: { model.setPrompt($0, for: region.id) })
       )
       .focused($focusedRegion, equals: region.id)
       .textFieldStyle(.roundedBorder)
+      .accessibilityLabel("What should change in region \(index + 1)")
       .accessibilityIdentifier("region-edit-prompt-\(index + 1)")
       Button(role: .destructive) {
         model.removeRegion(region.id)

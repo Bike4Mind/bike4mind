@@ -18,6 +18,7 @@ vi.mock('@bike4mind/server-utils/queueHandlers/utils', () => ({
 }));
 
 const h = vi.hoisted(() => ({
+  canStillManage: vi.fn(),
   // repos + collaborators
   connFindById: vi.fn(),
   updateHealth: vi.fn(),
@@ -87,9 +88,11 @@ const h = vi.hoisted(() => ({
   timeline: [] as string[],
 }));
 
+vi.mock('@bike4mind/database/models/infra/admin/AdminRoleModel', () => ({
+  adminRoleRepository: { findByIds: (ids: string[]) => h.findAdminRoles(ids) },
+}));
 vi.mock('@bike4mind/database', () => ({
   memoryLedgerRepository: { markSourceShredded: vi.fn().mockResolvedValue(0) },
-  adminRoleRepository: { findByIds: (ids: string[]) => h.findAdminRoles(ids) },
   organizationRepository: {
     findById: (id: string) => h.orgFindById(id),
     incrementCurrentStorage: h.incrementCurrentStorage,
@@ -180,6 +183,22 @@ vi.mock('@bike4mind/fab-pipeline', async importOriginal => ({
   FabFileChunkSearchIndex: {},
   acceptDocumentDate: (await importOriginal<typeof import('@bike4mind/fab-pipeline')>()).acceptDocumentDate,
 }));
+// storageCharge reads these through their model subpaths; it gets the same stand-ins.
+// lakeMembershipAuditDb imports these by subpath, so the root mock above does not cover them.
+vi.mock('@bike4mind/database/models/ai/LakeMembershipChangeEventModel', () => ({
+  lakeMembershipChangeEventRepository: { create: vi.fn() },
+}));
+vi.mock('@bike4mind/database/models/ai/MemoryLedgerEventModel', async () => ({
+  memoryLedgerRepository: (await import('@bike4mind/database')).memoryLedgerRepository,
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async () => {
+  const db = await import('@bike4mind/database');
+  return { User: db.User, changeStorageSize: db.changeStorageSize };
+});
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async () => ({
+  organizationRepository: (await import('@bike4mind/database')).organizationRepository,
+}));
+vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({ FabFile: {} }));
 vi.mock('@bike4mind/db-core', () => ({ selfHostOpenSearchEnabled: () => false }));
 vi.mock('@bike4mind/server-utils/managers/fabFileManager', () => ({ createFabFile: h.createFabFile }));
 vi.mock('@bike4mind/server-utils/auth/ability', () => ({
@@ -230,6 +249,9 @@ vi.mock('@bike4mind/server-utils/dataLakes/dataLakeBatchProgress', () => ({
   finalizeBatchIfComplete: h.finalizeBatchIfComplete,
 }));
 vi.mock('@bike4mind/server-utils/utils/sqs', () => ({ sendToQueue: h.sendToQueue }));
+vi.mock('@bike4mind/server-utils/dataLakes/authorizeLakeConnectorAccess', () => ({
+  connectingUserCanStillManage: h.canStillManage,
+}));
 vi.mock('sst', () => ({ Resource: { driveLakeIngestQueue: { url: 'ingest-queue-url' } } }));
 
 import {
@@ -291,6 +313,7 @@ describe('driveLakeIngest consumer', () => {
     // claimForSync/adoptSyncClaim/renewSyncClaim all return the freshly-minted or -rotated claim
     // token (or null on failure) rather than a bare boolean - see
     // OrgGoogleDriveConnection.ingestClaimToken.
+    h.canStillManage.mockResolvedValue(true);
     h.claimForSync.mockResolvedValue('token-claim');
     h.adoptSyncClaim.mockResolvedValue('token-adopt');
     h.renewSyncClaim.mockResolvedValue('token-renew');
@@ -1943,6 +1966,16 @@ describe('driveLakeIngest consumer', () => {
       // either release leaves the suite green.
       if (releases) expect(h.releaseSyncClaim).toHaveBeenCalledWith('conn1', 'token-adopt', null);
       else expect(h.releaseSyncClaim).not.toHaveBeenCalled();
+    });
+
+    it('stops syncing when the connecting user can no longer manage the lake', async () => {
+      h.canStillManage.mockResolvedValue(false);
+
+      await run({ connectionId: 'conn1' });
+
+      expect(h.canStillManage).toHaveBeenCalledWith(expect.objectContaining({ id: 'user1' }), expect.anything());
+      expect(h.releaseSyncClaim).toHaveBeenCalledWith('conn1', 'token-claim', expect.stringContaining('Reconnect'));
+      expect(h.createFabFile).not.toHaveBeenCalled();
     });
 
     it('settles an adopted batch when the target lake is archived mid-chain', async () => {

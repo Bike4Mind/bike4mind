@@ -74,6 +74,12 @@ vi.mock('@bike4mind/database', () => ({
   cacheRepository: { tryIncrementWithinLimitFixedWindow: h.tryIncrementWithinLimitFixedWindow },
   memoryLedgerRepository: {},
 }));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
+  adminSettingsRepository: h.adminSettings,
+}));
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', () => ({
+  cacheRepository: { tryIncrementWithinLimitFixedWindow: h.tryIncrementWithinLimitFixedWindow },
+}));
 vi.mock('@bike4mind/common', async importOriginal => {
   const actual = await importOriginal<Record<string, unknown>>();
   return actual;

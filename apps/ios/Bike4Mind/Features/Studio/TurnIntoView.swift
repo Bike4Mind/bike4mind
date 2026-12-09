@@ -82,7 +82,7 @@ private struct TurnIntoFlow: ViewModifier {
       }
       .fullScreenCover(item: $editing) { frame in
         if let context {
-          RegionEditView(item: frame, api: context.api, media: context.media, tracker: context.tracker)
+          RegionEditView(item: frame, api: context.api, tracker: context.tracker)
         }
       }
   }
@@ -163,6 +163,7 @@ private struct FrameGrabView: View {
     NavigationStack {
       VStack(spacing: Tokens.Spacing.m) {
         ZStack {
+          // Media canvas: black in both appearances so the frame is shown as captured.
           Color.black
           if let frame {
             Image(uiImage: frame).resizable().scaledToFit()
@@ -174,6 +175,7 @@ private struct FrameGrabView: View {
         if duration > 0 {
           Slider(value: $position, in: 0...duration)
             .accessibilityLabel("Frame position")
+            .accessibilityValue(MediaAccessibility.positionValue(seconds: position, duration: duration))
             .accessibilityIdentifier("frame-grab-slider")
             .padding(.horizontal, Tokens.Spacing.m)
         }

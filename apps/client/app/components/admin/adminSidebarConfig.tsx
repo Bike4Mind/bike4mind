@@ -1,5 +1,5 @@
 import type { ElementType } from 'react';
-import type { AdminActionCountKey } from './adminActionCounts';
+import type { AdminActionCountKey } from '@bike4mind/server-utils/app/components/admin/adminActionCounts';
 import {
   Activity,
   AppWindow,
@@ -9,6 +9,7 @@ import {
   Brain,
   BookMarked,
   BookOpen,
+  Boxes,
   Building2,
   ChartColumn,
   ChartLine,
@@ -32,6 +33,7 @@ import {
   Handshake,
   Hash,
   ImageOff,
+  MessageSquareWarning,
   HeartPulse,
   Inbox,
   Key,
@@ -50,13 +52,13 @@ import {
   Package,
   Plug,
   Radar,
+  RadioTower,
   Scale,
   ScanSearch,
   ScrollText,
   ClipboardCheck,
   Settings,
   ShieldCheck,
-  Siren,
   Sparkles,
   SquareTerminal,
   Tag,
@@ -77,7 +79,7 @@ export enum AdminTab {
   AdminSettings = 1,
   Feedback = 2,
   Analytics = 3,
-  // 4, 11, 16 and 17 were tabs that no longer exist; never reuse them.
+  // 4, 11, 16, 17 and 35 were tabs that no longer exist; never reuse them.
   /** Retired page; keep the persisted value and URL redirect. */
   RegistrationInvites = 5,
   Migrate = 6,
@@ -106,7 +108,6 @@ export enum AdminTab {
   WhatsNewModals = 32,
   SlackMetrics = 33,
   SystemSecrets = 34,
-  LiveOpsTriage = 35,
   EmailMarketing = 36,
   WebhookAuditLogs = 37,
   GitHubConnection = 38,
@@ -157,13 +158,16 @@ export enum AdminTab {
   AccessReview = 81,
   SpendExplorer = 82,
   SpendMonitor = 83,
+  TextModerationReview = 84,
+  Spaces = 85,
+  StatusPage = 86,
 }
 
 /**
  * Conditional-visibility gate keys. An item with a `gate` only renders when the
  * matching boolean (derived from SidebarNav props) is true.
  */
-export type SidebarGate = 'userMigration' | 'liveOpsTriage';
+export type SidebarGate = 'userMigration';
 
 /**
  * An item's end marker: the count of its queue (an AdminActionCountKey), or the Subscriptions
@@ -184,6 +188,8 @@ export type SidebarItem = {
   badge?: SidebarBadge;
   /** The count a delegated admin sees in place of `badge`. */
   delegateBadge?: AdminActionCountKey;
+  /** A copy shown in the Pinned group: it never renders active or carries a badge, its home row does. */
+  pinned?: boolean;
 };
 
 /** A link to a contributed admin page (a premium route that is not an `AdminTab`); see adminContributedPages.ts. */
@@ -248,6 +254,7 @@ export const SIDEBAR_SECTIONS: SidebarSection[] = [
     items: [
       { Icon: Users, tab: AdminTab.Users, label: 'Users', testid: 'admin-users-tab-btn' },
       { Icon: Building2, tab: AdminTab.Organizations, label: 'Organizations', testid: 'admin-organizations-tab-btn' },
+      { Icon: Boxes, tab: AdminTab.Spaces, label: 'Spaces', testid: 'admin-spaces-tab-btn' },
       {
         Icon: Inbox,
         tab: AdminTab.Waitlist,
@@ -275,6 +282,7 @@ export const SIDEBAR_SECTIONS: SidebarSection[] = [
         tab: AdminTab.ShadowDetections,
         label: 'Detections',
         testid: 'admin-shadow-detections-btn',
+        badge: 'likelyAbuseDetections',
       },
       {
         Icon: Gavel,
@@ -316,6 +324,13 @@ export const SIDEBAR_SECTIONS: SidebarSection[] = [
         label: 'Moderation review',
         testid: 'admin-moderation-incidents-btn',
         badge: 'moderationReview',
+      },
+      {
+        Icon: MessageSquareWarning,
+        tab: AdminTab.TextModerationReview,
+        label: 'Text moderation review',
+        testid: 'admin-text-moderation-review-btn',
+        badge: 'textModerationReview',
       },
       {
         Icon: ScrollText,
@@ -384,8 +399,8 @@ export const SIDEBAR_SECTIONS: SidebarSection[] = [
     Icon: Workflow,
     label: 'Platform',
     items: [
-      { Icon: Siren, tab: AdminTab.LiveOpsTriage, label: 'LiveOps triage', gate: 'liveOpsTriage' },
       { Icon: Radar, tab: AdminTab.SreAgent, label: 'SRE agent', testid: 'admin-sre-agent-btn', badge: 'sreAgent' },
+      { Icon: RadioTower, tab: AdminTab.StatusPage, label: 'Status page', testid: 'admin-status-page-btn' },
       { Icon: Plug, tab: AdminTab.IntegrationHealth, label: 'Integrations', testid: 'admin-integration-health-btn' },
       {
         Icon: Database,

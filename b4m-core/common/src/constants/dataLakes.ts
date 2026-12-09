@@ -447,7 +447,13 @@ export type RetrievabilityLabeledDataLake = ManageableDataLakeConfig & DataLakeR
  * invariant that keeps the prompt text out of every actor-less projection (see
  * getAccessibleDataLakePrompts, which reads it off the raw documents for the same reason).
  */
+/** Why a lake is on the caller's list (GET /api/data-lakes), in precedence order. */
+export const LAKE_ACCESS_REASONS = ['owner', 'manager', 'organization', 'shared', 'tag', 'followed', 'public'] as const;
+export type LakeAccessReason = (typeof LAKE_ACCESS_REASONS)[number];
+
 export interface ManageableDataLakeConfig extends DataLakeConfig {
+  /** Why the caller sees this lake. Set by the non-admin list route only; absent on the admin list. */
+  accessReason?: LakeAccessReason;
   /**
    * Per-lake system prompt (see IDataLake.systemPrompt). EDITOR-ONLY: a user who can merely
    * read the lake must never receive the wording, only its effect on answers. Present only
@@ -652,6 +658,14 @@ export interface PublicDataLakeSummary {
   isOwn: boolean;
   /** True when the caller may manage the lake (admin or owner) - gates management affordances. */
   canManage: boolean;
+  /** When the lake's content last changed: its last stats sync, else its last write. */
+  lastUpdatedAt?: Date | string;
+  /** Up to 3 trusted sites from the lake's research configs; empty when it has none. */
+  trustedSites?: string[];
+  /** How many users follow the lake. Present only while EnableLakeFollow is on. */
+  followerCount?: number;
+  /** Whether the caller follows the lake. Present only while EnableLakeFollow is on. */
+  isFollowed?: boolean;
 }
 
 /** One page of public-lake browse results plus the unpaged total for "showing X of Y". */
@@ -706,6 +720,22 @@ export const DATA_LAKES: DataLakeConfig[] = [
 
 /** Static-registry lake ids - see `openLakeTagPrefix`'s doc comment for what this set decides. */
 export const STATIC_LAKE_IDS = new Set(DATA_LAKES.map(l => l.id));
+
+const REGISTRY_LAKE_KEYS = new Set(DATA_LAKES.flatMap(l => [l.id, l.slug]));
+
+/**
+ * True when `value` is a static-registry lake's id or slug. Lookups by id-or-slug resolve the
+ * registry lake for such a key ahead of any org-less DB lake, and no DB lake may be created at,
+ * or moved org-less with, such a slug (createDataLake, setLakeVisibility).
+ */
+export const isRegistryLakeKey = (value: string): boolean => REGISTRY_LAKE_KEYS.has(value);
+
+/**
+ * The slugs under which DB lakes replace a same-keyed registry lake in a merged list. Only an
+ * org-scoped lake does, matching `findBySlug`; an org-less row never stands in for a registry lake.
+ */
+export const registryOverridingSlugs = (lakes: readonly { slug: string; organizationId?: unknown }[]): Set<string> =>
+  new Set(lakes.filter(lake => !!lake.organizationId).map(lake => lake.slug));
 
 /**
  * A lake's normalized file-tag prefix, but ONLY if the lake is in the static registry
@@ -767,6 +797,66 @@ export function lakeMatchesAccess(
   const entMatch =
     !!lake.requiredEntitlement && normalizedKeys.includes(normalizeEntitlementKey(lake.requiredEntitlement));
   return tagMatch || entMatch;
+}
+
+/** The caller half of `lakeAccessReason`, resolved once per request. */
+export interface LakeAccessReasonCaller {
+  organizationIds: string[];
+  userTags: string[];
+  entitlementKeys: string[];
+  /** User-principal grant reach, plus the org-principal buckets, from `grantedLakeReachFor`. */
+  grantedLakeIds: string[];
+  orgGrantedLakes: Record<string, string[]>;
+  followedLakeIds: ReadonlySet<string>;
+}
+
+/**
+ * Why a lake is on the caller's list, in precedence order. A Mongo `$or` cannot report which arm
+ * matched and several usually do, so the label is derived from the row and the caller instead.
+ */
+export function lakeAccessReason(
+  row: Pick<
+    ManageableDataLakeConfig,
+    'id' | 'isOwn' | 'canManage' | 'organizationId' | 'requiredUserTag' | 'requiredEntitlement'
+  >,
+  caller: LakeAccessReasonCaller
+): LakeAccessReason {
+  if (row.isOwn) return 'owner';
+  if (row.canManage) return 'manager';
+  if (row.organizationId && caller.organizationIds.includes(row.organizationId)) return 'organization';
+  if (
+    caller.grantedLakeIds.includes(row.id) ||
+    Object.values(caller.orgGrantedLakes).some(ids => ids.includes(row.id))
+  ) {
+    return 'shared';
+  }
+  const heldTags = caller.userTags.map(t => t.toLowerCase());
+  const heldKeys = caller.entitlementKeys.map(normalizeEntitlementKey);
+  if (
+    (row.requiredUserTag && heldTags.includes(row.requiredUserTag.toLowerCase())) ||
+    (row.requiredEntitlement && heldKeys.includes(normalizeEntitlementKey(row.requiredEntitlement)))
+  ) {
+    return 'tag';
+  }
+  if (caller.followedLakeIds.has(row.id)) return 'followed';
+  return 'public';
+}
+
+/**
+ * The caller's rights on one lake, as `describeLakeForViewer` (b4m-core services) computes them for
+ * the lake list rows and both single-lake GETs. Returned by GET /api/data-lakes/:id as `viewer`.
+ */
+export interface DataLakeViewer {
+  canManage: boolean;
+  canManageSettings: boolean;
+  canRebuild: boolean;
+  isOwn: boolean;
+  /** Present only when the caller can manage the lake and the count is non-zero. */
+  pendingProposalCount?: number;
+  /** Absent for a platform admin, matching the admin list. */
+  accessReason?: LakeAccessReason;
+  /** Absent while EnableLakeFollow is off. */
+  isFollowed?: boolean;
 }
 
 /**

@@ -6,8 +6,7 @@
 import { mongoose } from '@bike4mind/database';
 import BaseRepository from '@bike4mind/database';
 import { IUserSubscriptionRepository, IUserSubscription } from '../lib/userSubscriptions/types';
-import escapeStringRegexp from 'escape-string-regexp';
-import { executeFacetCompatible, convertPipelineForDocumentDB } from '@bike4mind/database';
+import { escapeRegex } from '@bike4mind/utils/escapeRegex';
 
 const UserSubscriptionSchema = new mongoose.Schema<IUserSubscription>(
   {
@@ -128,7 +127,7 @@ class UserSubscriptionRepository extends BaseRepository<IUserSubscription> imple
     if (search && search.trim() !== '') {
       const MAX_SEARCH_LENGTH = 100; // Prevent extremely long search patterns
       const safeSearch = search.slice(0, MAX_SEARCH_LENGTH);
-      const searchRegex = new RegExp(escapeStringRegexp(safeSearch), 'i');
+      const searchRegex = new RegExp(escapeRegex(safeSearch), 'i');
       pipeline.splice(2, 0, {
         $match: {
           $or: [{ 'user.email': { $regex: searchRegex } }, { 'user.name': { $regex: searchRegex } }],
@@ -136,13 +135,15 @@ class UserSubscriptionRepository extends BaseRepository<IUserSubscription> imple
       });
     }
 
-    // Use DocumentDB compatible aggregation
-    const convertedPipeline = convertPipelineForDocumentDB(pipeline);
-
-    const results = await executeFacetCompatible(this.model, convertedPipeline, {
-      metadata: [{ $count: 'total' }],
-      data: [{ $skip: skip }, { $limit: limit }],
-    });
+    const results = await this.model.aggregate([
+      ...pipeline,
+      {
+        $facet: {
+          metadata: [{ $count: 'total' }],
+          data: [{ $skip: skip }, { $limit: limit }],
+        },
+      },
+    ]);
 
     // Extract and format the results
     const subscriptions = results[0].data || [];
@@ -168,31 +169,31 @@ class UserSubscriptionRepository extends BaseRepository<IUserSubscription> imple
     const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
     const endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
 
-    const stats = await executeFacetCompatible(
-      this.model,
-      [], // No base pipeline
+    const stats = await this.model.aggregate([
       {
-        // Total subscriptions
-        total: [{ $count: 'count' }],
+        $facet: {
+          // Total subscriptions
+          total: [{ $count: 'count' }],
 
-        // Active subscriptions
-        active: [{ $match: { status: 'active' } }, { $count: 'count' }],
+          // Active subscriptions
+          active: [{ $match: { status: 'active' } }, { $count: 'count' }],
 
-        // Subscriptions expiring this month
-        expiringThisMonth: [
-          {
-            $match: {
-              status: 'active',
-              periodEndsAt: { $gte: startOfMonth, $lte: endOfMonth },
+          // Subscriptions expiring this month
+          expiringThisMonth: [
+            {
+              $match: {
+                status: 'active',
+                periodEndsAt: { $gte: startOfMonth, $lte: endOfMonth },
+              },
             },
-          },
-          { $count: 'count' },
-        ],
+            { $count: 'count' },
+          ],
 
-        // Canceled subscriptions
-        canceled: [{ $match: { canceledAt: { $ne: null } } }, { $count: 'count' }],
-      }
-    );
+          // Canceled subscriptions
+          canceled: [{ $match: { canceledAt: { $ne: null } } }, { $count: 'count' }],
+        },
+      },
+    ]);
 
     const facetResult = stats[0] || {};
 

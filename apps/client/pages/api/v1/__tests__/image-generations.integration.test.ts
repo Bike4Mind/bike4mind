@@ -29,6 +29,7 @@ const {
   mockClaimCallbackDispatch,
   mockOrgFindById,
   mockOrgFindAccessibleById,
+  mockRunFindById,
 } = vi.hoisted(() => ({
   mockValidate: vi.fn(),
   mockUserFindById: vi.fn(),
@@ -44,6 +45,7 @@ const {
   mockClaimCallbackDispatch: vi.fn(),
   mockOrgFindById: vi.fn(),
   mockOrgFindAccessibleById: vi.fn(),
+  mockRunFindById: vi.fn(),
 }));
 
 const RATE_LIMIT_HEADERS = {
@@ -67,18 +69,22 @@ vi.mock('@bike4mind/server-utils/utils/apiKeyRateLimitCheck', async orig => ({
   ...(await orig<Record<string, unknown>>()),
   checkApiKeyRateLimit: (...a: unknown[]) => mockRateLimit(...a),
 }));
-vi.mock('@bike4mind/server-utils/utils/analyticsLog', () => ({ logEvent: vi.fn().mockResolvedValue(undefined) }));
-
-vi.mock('@bike4mind/services', async orig => {
+// Spy on the redaction call itself: the contract response boundary strips owner-only quest
+// fields for every caller outside production, so the response body cannot prove the wiring.
+vi.mock('@bike4mind/common', async orig => {
   const actual = await orig<Record<string, unknown>>();
   return {
     ...actual,
-    userApiKeyService: {
-      ...(actual.userApiKeyService as object),
-      validateUserApiKey: (...a: unknown[]) => mockValidate(...a),
-    },
+    redactChatMessageForViewer: vi.fn(actual.redactChatMessageForViewer as (...a: unknown[]) => unknown),
   };
 });
+
+vi.mock('@bike4mind/server-utils/utils/analyticsLog', () => ({ logEvent: vi.fn().mockResolvedValue(undefined) }));
+
+vi.mock('@bike4mind/services/userApiKeyService/validate', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  validateUserApiKey: (...a: unknown[]) => mockValidate(...a),
+}));
 
 vi.mock('@bike4mind/database', async orig => {
   const actual = await orig<Record<string, unknown>>();
@@ -96,10 +102,75 @@ vi.mock('@bike4mind/database', async orig => {
       // reaches SQS/sst - dispatch mechanics are covered by dispatchQuestCallback.test.ts.
       claimCallbackDispatch: (...a: unknown[]) => mockClaimCallbackDispatch(...a),
     },
+    completionRunRepository: {
+      ...(actual.completionRunRepository as object),
+      findById: (...a: unknown[]) => mockRunFindById(...a),
+    },
     userApiKeyRepository: {
       ...(actual.userApiKeyRepository as object),
       findCallbackSigningSecret: (...a: unknown[]) => mockFindCallbackSigningSecret(...a),
     },
+    organizationRepository: {
+      ...(actual.organizationRepository as object),
+      findById: (...a: unknown[]) => mockOrgFindById(...a),
+      shareable: {
+        ...((actual.organizationRepository as { shareable?: object })?.shareable ?? {}),
+        findAccessibleById: (...a: unknown[]) => mockOrgFindAccessibleById(...a),
+      },
+    },
+  };
+});
+// Modules that import these from the subpath have to see the same mocks as the root importers.
+vi.mock('@bike4mind/database/models/content/QuestModel', async importOriginal => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return {
+    ...actual,
+    questRepository: {
+      ...(actual.questRepository as object),
+      getMostRecentChatHistory: (...a: unknown[]) => mockGetRecentHistory(...a),
+      armCallback: (...a: unknown[]) => mockArmCallback(...a),
+      findCallbackById: (...a: unknown[]) => mockFindCallbackById(...a),
+      // Short-circuits dispatchQuestCallback (called from armGenerationCallback) so it never
+      // reaches SQS/sst - dispatch mechanics are covered by dispatchQuestCallback.test.ts.
+      claimCallbackDispatch: (...a: unknown[]) => mockClaimCallbackDispatch(...a),
+    },
+  };
+});
+vi.mock('@bike4mind/database/models/billing/CompletionRunModel', async importOriginal => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return {
+    ...actual,
+    completionRunRepository: {
+      ...(actual.completionRunRepository as object),
+      findById: (...a: unknown[]) => mockRunFindById(...a),
+    },
+  };
+});
+vi.mock('@bike4mind/database/connect', () => ({
+  connectDB: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  const RealUser = actual.User as Record<string, unknown>;
+  return {
+    ...actual,
+    User: Object.assign(Object.create(RealUser), { findById: (...a: unknown[]) => mockUserFindById(...a) }),
+  };
+});
+vi.mock('@bike4mind/database/models/auth/UserApiKeyModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
+    userApiKeyRepository: {
+      ...(actual.userApiKeyRepository as object),
+      findCallbackSigningSecret: (...a: unknown[]) => mockFindCallbackSigningSecret(...a),
+    },
+  };
+});
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
     organizationRepository: {
       ...(actual.organizationRepository as object),
       findById: (...a: unknown[]) => mockOrgFindById(...a),
@@ -160,6 +231,7 @@ import {
   CreditHolderType,
   GenerateImageResponseSchema,
   MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE,
+  redactChatMessageForViewer,
 } from '@bike4mind/common';
 import { ForbiddenError } from '@bike4mind/utils';
 
@@ -222,6 +294,46 @@ describe('POST /api/v1/image-generations (integration - contract auth + validati
     mockFindCallbackById.mockResolvedValue(null);
   });
 
+  it.each([true, false])(
+    'threads a fresh server resolver intent for API-key auth=%s without changing image billing',
+    async useKey => {
+      validateWithScopes([ApiKeyScope.AI_GENERATE], {
+        billingOwnerType: CreditHolderType.Organization,
+        organizationId: HOME_ORG,
+      });
+      const options = { apiKey: useKey ? VALID_KEY : null };
+      const first = fire(options);
+      await handler(first.req, first.res);
+      const a = mockResolveImagePrompt.mock.calls[0][0];
+      const second = fire(options);
+      await handler(second.req, second.res);
+      const b = mockResolveImagePrompt.mock.calls[1][0];
+      expect(first.res._getStatusCode()).toBe(200);
+      expect(second.res._getStatusCode()).toBe(200);
+      expect(a).toMatchObject({
+        endUserId: useKey ? USER.id : JWT_USER.id,
+        execution: { id: expect.any(String), stage: expect.any(String) },
+      });
+      expect(a.execution.id).not.toBe(b.execution.id);
+      expect(mockInvoke.mock.calls[0][0].body.organizationId).toBe(useKey ? HOME_ORG : null);
+    }
+  );
+
+  it.each(['settlement_failed', 'unresolved_persistence_failed', 'recovery_pending'])(
+    'does not enqueue or charge the image after resolver %s',
+    async reason => {
+      validateWithScopes([ApiKeyScope.AI_GENERATE]);
+      mockResolveImagePrompt.mockRejectedValueOnce(
+        Object.assign(new Error('Image prompt accounting failed'), { reason })
+      );
+      const { req, res } = fire();
+      await handler(req, res);
+      expect(res._getStatusCode()).toBe(500);
+      expect(mockInvoke).not.toHaveBeenCalled();
+      expect(mockArmCallback).not.toHaveBeenCalled();
+    }
+  );
+
   it('rejects a key lacking ai:generate (403) before enqueuing generation', async () => {
     validateWithScopes([ApiKeyScope.READ_FILES]);
     const { req, res } = fire();
@@ -264,6 +376,33 @@ describe('POST /api/v1/image-generations (integration - contract auth + validati
     expect(session).not.toHaveProperty('systemPromptText');
     expect(session).not.toHaveProperty('preauthorizedLakeIds');
     expect(session.origin).not.toHaveProperty('apiKeyId');
+  });
+
+  describe('viewer redaction of the returned quest', () => {
+    const questWithOwnerOnlyFields = {
+      id: 'quest-1',
+      sessionId: 'sess-1',
+      type: 'message',
+      pendingAction: { tool: 'send_email', params: { to: 'x' }, ts: 1 },
+      promptMeta: { functionCalls: [{ name: 'search', parameters: {}, returnValue: 'tool output' }] },
+    };
+
+    it.each([
+      { who: 'a non-owner', sessionUserId: 'someone-else', isOwner: false },
+      { who: 'the owner', sessionUserId: 'user-1', isOwner: true },
+    ])('redacts the returned quest for the viewer role ($who)', async ({ sessionUserId, isOwner }) => {
+      mockGetOrCreateSession.mockResolvedValue({
+        sessionId: 'sess-1',
+        asyncPromises: [],
+        session: { id: 'sess-1', userId: sessionUserId },
+      });
+      mockInvoke.mockResolvedValue(questWithOwnerOnlyFields);
+      validateWithScopes([ApiKeyScope.AI_GENERATE]);
+      const { req, res } = fire();
+      await handler(req, res);
+      expect(res._getStatusCode()).toBe(200);
+      expect(redactChatMessageForViewer).toHaveBeenCalledWith(questWithOwnerOnlyFields, isOwner);
+    });
   });
 
   it('sends a response the contract declares in full, session document included', async () => {
@@ -796,6 +935,81 @@ describe('POST /api/v1/image-generations (integration - contract auth + validati
       withHomeOrg(b.req);
       await handler(b.req, b.res);
       expect(queued[1]).toHaveProperty('organizationId', HOME_ORG);
+    });
+  });
+
+  describe('run (completion run budget)', () => {
+    const RUN_ID = '0b6f3c2e-7d4a-4f51-9a8e-2c1d5e6f7a80';
+    const base = { prompt: 'a red bicycle', model: 'gpt-image-1', run: { runId: RUN_ID, role: 'worker' } };
+    const storedRun = (fields: Record<string, unknown> = {}) => ({
+      runId: RUN_ID,
+      userId: JWT_USER.id,
+      ownerType: CreditHolderType.User,
+      ownerId: JWT_USER.id,
+      ...fields,
+    });
+    const invoked = () => mockInvoke.mock.calls[0][0];
+    // Stands in for ImageGeneration.invoke's headroom check with a fixed render price.
+    const invokeCheckingHeadroom = (credits: number) =>
+      mockInvoke.mockImplementation(async (args: { run?: { assertHeadroom(c: number): Promise<void> } }) => {
+        await args.run?.assertHeadroom(credits);
+        return { id: 'quest-1', sessionId: 'sess-1', type: 'message' };
+      });
+
+    it("passes the run to the generation as a tool call and bills the run's account over the home org", async () => {
+      mockRunFindById.mockResolvedValue(storedRun());
+      const { req, res } = fire({ apiKey: null, body: base });
+      req.user = { ...JWT_USER, organizationId: HOME_ORG };
+      await handler(req, res);
+      expect(res._getStatusCode()).toBe(200);
+      expect(invoked().run.attribution).toEqual({ runId: RUN_ID, role: 'worker', purpose: 'tool' });
+      expect(invoked().body.organizationId).toBeNull();
+      expect(invoked().body).not.toHaveProperty('run');
+    });
+
+    it("refuses another caller's run (404 run_not_found) before creating a session or enqueuing", async () => {
+      mockRunFindById.mockResolvedValue(storedRun({ userId: 'someone-else', ownerId: 'someone-else' }));
+      const { req, res } = fire({ apiKey: null, body: base });
+      await handler(req, res);
+      expect(res._getStatusCode()).toBe(404);
+      expect(res._getJSONData()).toMatchObject({ errorCode: 'run_not_found' });
+      expect(mockInvoke).not.toHaveBeenCalled();
+      expect(mockGetOrCreateSession).not.toHaveBeenCalled();
+    });
+
+    it('refuses a billing organization other than the account the run bills (403)', async () => {
+      mockRunFindById.mockResolvedValue(storedRun());
+      const { req, res } = fire({ apiKey: null, body: { ...base, organizationId: HOME_ORG } });
+      await handler(req, res);
+      expect(res._getStatusCode()).toBe(403);
+      expect(res._getJSONData()).toMatchObject({ errorCode: 'billing_organization_mismatch' });
+      expect(mockInvoke).not.toHaveBeenCalled();
+    });
+
+    it('answers 422 run_budget_exhausted when the run has too little left for the render', async () => {
+      mockRunFindById.mockResolvedValue(storedRun({ budgetCredits: 100, committedCredits: 70 }));
+      invokeCheckingHeadroom(40);
+      const { req, res } = fire({ apiKey: null, body: base });
+      await handler(req, res);
+      expect(res._getStatusCode()).toBe(422);
+      expect(res._getJSONData()).toMatchObject({ errorCode: 'run_budget_exhausted' });
+    });
+
+    it('queues the render when the run has room, without claiming any of it', async () => {
+      mockRunFindById.mockResolvedValue(storedRun({ budgetCredits: 100, committedCredits: 60 }));
+      invokeCheckingHeadroom(40);
+      const { req, res } = fire({ apiKey: null, body: base });
+      await handler(req, res);
+      expect(res._getStatusCode()).toBe(200);
+      expect(mockRunFindById).toHaveBeenCalledTimes(2);
+    });
+
+    it('passes no run and reads none without one', async () => {
+      const { req, res } = fire({ apiKey: null, body: { prompt: 'a red bicycle', model: 'gpt-image-1' } });
+      await handler(req, res);
+      expect(res._getStatusCode()).toBe(200);
+      expect(invoked().run).toBeUndefined();
+      expect(mockRunFindById).not.toHaveBeenCalled();
     });
   });
 });

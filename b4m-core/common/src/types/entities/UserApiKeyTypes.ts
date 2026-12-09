@@ -230,6 +230,18 @@ export enum ApiKeyScope {
    * grants it. Holding it does not let the key read artifacts; that stays `notebooks:read`. Not confined.
    */
   ARTIFACTS_PUBLISH = 'artifacts:publish',
+  /**
+   * List, read, and call the key owner's own live functions (`/api/v1/functions/*`). Confined, so the key
+   * holds no other scope but `functions:author` and reaches no other route; that one scope also opens the list and
+   * the read. Calls are refused unless callable functions are on for the owner.
+   */
+  FUNCTIONS_INVOKE = 'functions:invoke',
+  /**
+   * Write, test, pin data to, promote, share, and delete the key owner's own functions over `/api/v1/functions`
+   * (functionsAuthoring.contract.ts). Calls nothing: calling stays `functions:invoke`. Confined, like it, and the
+   * two may share a key ({@link CONFINED_API_KEY_SCOPE_FAMILIES}).
+   */
+  FUNCTIONS_AUTHOR = 'functions:author',
 }
 
 /**
@@ -259,7 +271,7 @@ export const isWellFormedApiKeyScope = (value: unknown): value is ApiKeyScopeVal
 
 /**
  * Scopes bound to a single dedicated flow: bridge pairing, the embed widget,
- * Overwatch ingest, QA run ingest, release-note automation, skill reads, Slack posting. A key carrying ANY of these is *confined* and
+ * Overwatch ingest, QA run ingest, release-note automation, skill reads, Slack posting, function calls. A key carrying ANY of these is *confined* and
  * both ends of the system say the same thing about it in the same words:
  *  - at mint (createUserApiKey): a confined scope must be the key's only scope, so
  *    a confined key is never persisted alongside reach it would then lose;
@@ -277,14 +289,95 @@ export const CONFINED_API_KEY_SCOPES: readonly ApiKeyScope[] = [
   ApiKeyScope.RELEASE_NOTES_WRITE,
   ApiKeyScope.REWARDS_GRANT,
   ApiKeyScope.SLACK_POST,
+  ApiKeyScope.FUNCTIONS_INVOKE,
+  ApiKeyScope.FUNCTIONS_AUTHOR,
 ];
 
+/**
+ * Confined scopes that may share one key, because their routes are one flow. Any other confined scope stays the
+ * key's only scope. The runtime gate needs no change: each route still names the one scope it accepts.
+ */
+export const CONFINED_API_KEY_SCOPE_FAMILIES: readonly (readonly ApiKeyScope[])[] = [
+  [ApiKeyScope.FUNCTIONS_INVOKE, ApiKeyScope.FUNCTIONS_AUTHOR],
+];
+
+/**
+ * Confined scopes an OAuth exchange key may hold beside its other scopes. The runtime gate confines every exchange
+ * key whatever it holds (`decideScopeGate`'s `explicitScopeOnly`), so these add only the routes that name them.
+ */
+export const EXCHANGE_KEY_COMBINABLE_CONFINED_SCOPES: readonly ApiKeyScope[] = [
+  ApiKeyScope.FUNCTIONS_INVOKE,
+  ApiKeyScope.FUNCTIONS_AUTHOR,
+];
+
+/**
+ * Scopes an MCP key (`explicitScopeOnly`) may hold: an allowlist, so a scope added later is refused until it is
+ * added here on purpose. Includes the confined `functions:*` scopes, which an MCP key may hold beside the
+ * ordinary ones, and {@link MCP_OPT_IN_API_KEY_SCOPES}.
+ */
+export const MCP_API_KEY_SCOPES: readonly ApiKeyScope[] = [
+  ApiKeyScope.ME_READ,
+  ApiKeyScope.READ_NOTEBOOKS,
+  ApiKeyScope.READ_FILES,
+  ApiKeyScope.ARTIFACTS_PUBLISH,
+  ApiKeyScope.FUNCTIONS_INVOKE,
+  ApiKeyScope.FUNCTIONS_AUTHOR,
+  ApiKeyScope.AI_CHAT,
+  ApiKeyScope.AI_GENERATE,
+];
+
+/** MCP scopes that spend credits, so the mint form leaves them unchecked until the minter opts in. */
+export const MCP_OPT_IN_API_KEY_SCOPES: readonly ApiKeyScope[] = [ApiKeyScope.AI_CHAT, ApiKeyScope.AI_GENERATE];
+
+/** Scopes an MCP key must never hold. Documents intent and is asserted disjoint from {@link MCP_API_KEY_SCOPES}. */
+export const MCP_FORBIDDEN_API_KEY_SCOPES: readonly ApiKeyScope[] = [
+  ApiKeyScope.ADMIN,
+  ApiKeyScope.API_KEYS_MANAGE,
+  ApiKeyScope.PERSONAS_MINT,
+  ApiKeyScope.DATALAKE_SHARE,
+];
+
+/** Default lifetime of an MCP key when the minter sets no expiry. */
+export const MCP_API_KEY_DEFAULT_TTL_DAYS = 180;
+
+/** Widest audience an MCP key may publish or share to. Set by a human at mint and never changed by a key. */
+export const API_KEY_EXPOSURE_CEILINGS = ['private', 'organization', 'public'] as const;
+export type ApiKeyExposureCeiling = (typeof API_KEY_EXPOSURE_CEILINGS)[number];
+
+/**
+ * The mint half of confinement: a key holding a confined scope holds nothing else, or only scopes of that one
+ * {@link CONFINED_API_KEY_SCOPE_FAMILIES} entry. An exchange key or an `explicitScopeOnly` (MCP) key may also hold
+ * {@link EXCHANGE_KEY_COMBINABLE_CONFINED_SCOPES} beside unconfined scopes.
+ */
+export function isMintableConfinedScopeSet(
+  scopes: readonly string[],
+  options: { exchangeKey?: boolean; explicitScopeOnly?: boolean } = {}
+): boolean {
+  const isConfined = (scope: string) => (CONFINED_API_KEY_SCOPES as readonly string[]).includes(scope);
+  if (options.exchangeKey || options.explicitScopeOnly) {
+    const rest = scopes.filter(
+      scope => !(EXCHANGE_KEY_COMBINABLE_CONFINED_SCOPES as readonly string[]).includes(scope)
+    );
+    if (rest.length < scopes.length) return !rest.some(isConfined);
+  }
+  const confined = scopes.some(isConfined);
+  if (!confined || scopes.length <= 1) return true;
+  return CONFINED_API_KEY_SCOPE_FAMILIES.some(family =>
+    scopes.every(scope => (family as readonly string[]).includes(scope))
+  );
+}
+
 /** Confined scopes customers mint themselves, so the public API reference documents them. */
-const CUSTOMER_MINTED_CONFINED_SCOPES: readonly ApiKeyScope[] = [ApiKeyScope.SKILLS_READ, ApiKeyScope.SLACK_POST];
+const CUSTOMER_MINTED_CONFINED_SCOPES: readonly ApiKeyScope[] = [
+  ApiKeyScope.SKILLS_READ,
+  ApiKeyScope.SLACK_POST,
+  ApiKeyScope.FUNCTIONS_INVOKE,
+  ApiKeyScope.FUNCTIONS_AUTHOR,
+];
 
 /**
  * Built-in scopes left out of the public API reference. An explicit list, not a rule: `admin:*`, the
- * confined integration scopes except the customer-minted `skills:read` and `slack:post`, and the `optihashi:*` family. Documentation only -
+ * confined integration scopes except the customer-minted `skills:read`, `slack:post`, `functions:invoke` and `functions:author`, and the `optihashi:*` family. Documentation only -
  * it never affects which scopes a key may hold or what the runtime accepts.
  */
 export const UNDOCUMENTED_API_KEY_SCOPES: readonly ApiKeyScope[] = [
@@ -443,6 +536,12 @@ export const API_KEY_RATE_LIMIT_DEFAULTS: Readonly<IUserApiKeyRateLimit> = Objec
   requestsPerDay: 1000,
 });
 
+/** Ceilings an MCP key (`explicitScopeOnly`) gets when minted without explicit ones: one per tools/call. */
+export const MCP_API_KEY_RATE_LIMIT_DEFAULTS: Readonly<IUserApiKeyRateLimit> = Object.freeze({
+  requestsPerMinute: 240,
+  requestsPerDay: 5000,
+});
+
 /**
  * White-label config for an embed key (epic #41), rendered by the widget serve
  * route. Writes are validated by EmbedBrandingSchema (schemas/embedKey.ts);
@@ -573,6 +672,15 @@ export interface IUserApiKey {
    * Absent or empty = default deny: the key reaches only what the service account itself created.
    */
   orgOwned?: { createdByUserId: string; grants?: OrgApiKeyGrant[] };
+  /**
+   * An MCP key: admitted only on routes that name a scope it holds, never on a route that declares none, whatever
+   * scopes it holds. Chosen at mint (never inferred from the scope set) and not updatable.
+   */
+  explicitScopeOnly?: boolean;
+  /** When the expiry reminder for this key was claimed; set once so a re-run never emails twice. */
+  expiryReminderSentAt?: Date;
+  /** Widest audience an `explicitScopeOnly` key may publish or share to. Set at mint by a session caller, never updatable. */
+  exposureCeiling?: ApiKeyExposureCeiling;
   /** Optional white-label config for an embed key (see {@link IEmbedBranding}). */
   branding?: IEmbedBranding;
   /**
@@ -697,6 +805,19 @@ export interface IUserApiKeyRepository extends IBaseRepository<IUserApiKeyDocume
    * revokeIfNotDisabled.
    */
   findDisabledByKeyPrefix?: (keyPrefix: string) => Promise<IUserApiKeyDocument[]>;
+  /** ACTIVE MCP keys whose `expiresAt` is after `now` and no later than `until` and that have no reminder claimed. */
+  findExpiringExplicitScopeOnly: (now: Date, until: Date) => Promise<IUserApiKeyDocument[]>;
+  /** Marks the expiry reminder claimed. True only for the one call that claimed it, so overlapping runs send once. */
+  claimExpiryReminder: (
+    id: string,
+    claimedAt: Date,
+    expectedExpiresAt: Date,
+    expectedUserId: string
+  ) => Promise<boolean>;
+  /** Undoes a claim after a failed send, only if it is still the one stamped `claimedAt`, so the next run retries. */
+  releaseExpiryReminder: (id: string, claimedAt: Date) => Promise<void>;
+  /** ACTIVE MCP keys under a prefix whose `expiresAt` has passed, so an expired key can be told how to renew. */
+  findExpiredExplicitScopeOnlyByKeyPrefix: (keyPrefix: string) => Promise<IUserApiKeyDocument[]>;
   deactivateAllByUserId: (userId: string) => Promise<void>;
   /**
    * Disables the key and stamps revokedAt/revokedBy/revokedReason, only if it is not already DISABLED.
@@ -721,6 +842,15 @@ export interface IUserApiKeyRepository extends IBaseRepository<IUserApiKeyDocume
     organizationId: string,
     stamp: { revokedBy: string; revokedReason: string }
   ) => Promise<string[]>;
+  /**
+   * Disables every not-yet-DISABLED exchange key minted for the OAuth client, stamping the revoke.
+   * Resolves the count and ids of the keys it disabled. Also clears `revokedBatchId` on the client's
+   * exchange keys already disabled by a bulk suspend, so that suspend's undo cannot restore them.
+   */
+  revokeLiveExchangeKeysByOAuthClientId: (
+    oauthClientId: string,
+    stamp: { revokedBy: string; revokedReason: string }
+  ) => Promise<{ revokedCount: number; keyIds: string[] }>;
   findExpiredKeys: () => Promise<IUserApiKeyDocument[]>;
   /**
    * Counts the user's ACTIVE keys that have not expired - an expired key cannot authenticate and must not consume a cap slot.

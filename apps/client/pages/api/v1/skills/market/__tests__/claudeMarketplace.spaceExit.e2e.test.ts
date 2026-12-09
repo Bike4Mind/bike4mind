@@ -24,6 +24,7 @@ import {
   UserApiKey,
   inviteRepository,
   orgDomainClaimRepository,
+  spaceAuditRepository,
   spaceRepository,
 } from '@bike4mind/database';
 import { userRepository } from '@bike4mind/database/auth';
@@ -70,7 +71,7 @@ const { default: reviewQueueHandler } = await import('@pages/api/v1/skills/marke
 
 const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
 const exitAdapters = {
-  db: { spaces: spaceRepository, invites: inviteRepository, users: userRepository },
+  db: { spaces: spaceRepository, spaceAudit: spaceAuditRepository, invites: inviteRepository, users: userRepository },
 };
 const removeAdapters = {
   db: { spaces: spaceRepository, invites: inviteRepository, orgDomainClaims: orgDomainClaimRepository },
@@ -246,12 +247,26 @@ describe('skills:read key after its owner exits a Space', () => {
     [
       'leaves',
       async (_owner: unknown, memberId: string, spaceId: string) =>
-        spaceService.leave((await User.findById(memberId))!, { spaceId }, { db: { spaces: spaceRepository } }),
+        spaceService.leave(
+          (await User.findById(memberId))!,
+          { spaceId },
+          { db: { spaces: spaceRepository, spaceAudit: spaceAuditRepository } }
+        ),
     ],
     [
       'loses the Space to deletion',
       (owner: { id: string }, _memberId: string, spaceId: string) =>
         spaceService.remove(owner as never, { spaceId }, removeAdapters),
+    ],
+    [
+      'is removed by a platform admin who is not in the Space',
+      (_owner: unknown, memberId: string, spaceId: string) =>
+        spaceService.adminRemoveMember({ id: 'platform-admin' } as never, { spaceId, userId: memberId }, exitAdapters),
+    ],
+    [
+      'loses the Space to a platform admin delete',
+      (_owner: unknown, _memberId: string, spaceId: string) =>
+        spaceService.adminRemove({ id: 'platform-admin' } as never, { spaceId }, removeAdapters),
     ],
   ])("stays active but loses the Space's feed, zips, search and detail when the member %s", async (_l, depart) => {
     const { owner, memberId, a } = await seed();
@@ -260,6 +275,19 @@ describe('skills:read key after its owner exits a Space', () => {
     await depart(owner, memberId, a.spaceId);
 
     await expectCutOff(memberId, a);
+  });
+
+  it('blocks a member removed by a platform admin from rejoining by link', async () => {
+    const { memberId, a } = await seed();
+
+    await spaceService.adminRemoveMember(
+      { id: 'platform-admin' } as never,
+      { spaceId: a.spaceId, userId: memberId },
+      exitAdapters
+    );
+
+    const space = await Space.findById(a.spaceId);
+    expect(space?.removedUserIds).toContain(memberId);
   });
 
   it("keeps serving the user's other Space and their org", async () => {

@@ -31,6 +31,20 @@ const {
   mockFindActiveFreeze: vi.fn(),
 }));
 
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    adminSettingsRepository: root.adminSettingsRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    organizationRepository: root.organizationRepository,
+  };
+});
 vi.mock('@bike4mind/database', () => ({
   fabFileRepository: {},
   fabFileChunkRepository: {},
@@ -50,7 +64,6 @@ vi.mock('@bike4mind/services', () => ({
   memoizeOperationalBillingCheck: (db: unknown, logger: unknown) => (holder?: unknown) =>
     mockBillingEnabled(db, logger, holder),
   recordOperationalUsage: mockRecordOperationalUsage,
-  organizationService: { isCurrentOrgMember: mockIsCurrentOrgMember },
   creditService: { isMemberCreditCapExceeded: () => false },
   dataLakeService: {
     semanticDataLakeSearch: mockSemanticSearch,
@@ -62,6 +75,7 @@ vi.mock('@bike4mind/services', () => ({
     openSearchChunkAdapter: undefined,
   },
 }));
+vi.mock('@bike4mind/services/organizationService/orgAuthority', () => ({ isCurrentOrgMember: mockIsCurrentOrgMember }));
 const mockCreateTokenizer = vi.hoisted(() => vi.fn(() => ({ countTokens: async () => 3 })));
 vi.mock('@bike4mind/utils', () => ({
   createTokenizer: mockCreateTokenizer,

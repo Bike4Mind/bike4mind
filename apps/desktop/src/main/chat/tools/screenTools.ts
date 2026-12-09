@@ -1,5 +1,5 @@
-import { showImage, TOOL_IMAGE_MAX_EDGE } from './toolImages';
-import type { ApprovalPrompt, ScreenContext, ScreenSource, ToolContext, ToolDefinition } from './types';
+import { showImage } from './toolImages';
+import type { ApprovalPrompt, ScreenAccess, ScreenContext, ScreenSource, ToolContext, ToolDefinition } from './types';
 
 export const SCREEN_CAPTURE_TOOL_NAME = 'screen_capture';
 
@@ -16,8 +16,7 @@ function targetOf(input: Record<string, unknown>): string | undefined {
 }
 
 /** Throws the capturer's own words for a denied or unsupported platform, which name where to change it. */
-function assertUsable(screen: ScreenContext): void {
-  const access = screen.capturer.access();
+function assertUsable(access: ScreenAccess): void {
   if (access.state === 'denied' || access.state === 'unsupported') throw new Error(access.message);
 }
 
@@ -80,7 +79,7 @@ export const screenCapture: ToolDefinition = {
   schema: {
     name: SCREEN_CAPTURE_TOOL_NAME,
     description:
-      "Look at a window of another app on this computer, or a whole screen. Without a target it lists the open windows and screens with their ids. With one it captures that window as an image you see (when the model accepts images) and the user sees in the conversation. Use it to check a desktop app's UI - an Electron or native build you started with bash_background, for example - after its window has opened. Each capture asks the user first. For a web page, use the browser tools instead.",
+      "Look at a window of another app on this computer, or a whole screen. Without a target it lists the open windows and screens with their ids. With one it captures that window as an image you see (when the model accepts images) and the user sees in the conversation. Use it to check a desktop app's UI - an Electron or native build you started with bash_background, for example - after its window has opened. A whole-screen capture asks the user first. For a web page, use the browser tools instead.",
     parameters: {
       type: 'object',
       properties: {
@@ -95,7 +94,8 @@ export const screenCapture: ToolDefinition = {
   },
   async approval(input, context): Promise<ApprovalPrompt> {
     const screen = requireScreen(context);
-    assertUsable(screen);
+    const { access, sources } = await screen.capturer.inspect();
+    assertUsable(access);
     const target = targetOf(input);
     if (!target) {
       return {
@@ -105,32 +105,31 @@ export const screenCapture: ToolDefinition = {
       };
     }
     // Listing here before macOS has asked would raise its permission prompt behind the card.
-    if (screen.capturer.access().state === 'not-determined') {
+    if (access.state === 'not-determined') {
       return {
         detail: `Capture "${target}" on your screen\n\n${READ_AS_YOU} macOS asks for Screen Recording permission first.`,
         key: `${SCREEN_CAPTURE_TOOL_NAME}\x00${target}`,
         askInAuto: true,
       };
     }
-    const source = resolveScreenTarget(target, await screen.capturer.list());
+    const source = resolveScreenTarget(target, sources);
     return {
       detail: `Capture ${describeSource(source)}\n\n${READ_AS_YOU}`,
       key: `${SCREEN_CAPTURE_TOOL_NAME}\x00${source.id}`,
-      askInAuto: true,
+      // One app's window follows the approval mode; a whole screen can show other apps, so it asks.
+      ...(source.kind === 'screen' ? { askInAuto: true as const } : { repeatSafe: true as const }),
     };
   },
   async run(input, context) {
     const screen = requireScreen(context);
-    assertUsable(screen);
     const target = targetOf(input);
-    const sources = await screen.capturer.list();
-    const blocked = screen.capturer.access();
+    const { access, sources } = await screen.capturer.inspect();
+    assertUsable(access);
     // Asked for the first time just now; macOS applies the answer only after a relaunch.
-    if (blocked.state !== 'granted') {
+    if (access.state === 'not-determined') {
+      await screen.capturer.requestAccess();
       throw new Error(
-        blocked.state === 'not-determined'
-          ? 'macOS has not allowed Screen Recording for this app yet. Ask the user to allow it in the prompt, or in System Settings > Privacy & Security > Screen & System Audio Recording, then quit and reopen the app. Do not try to change the setting yourself.'
-          : blocked.message
+        'macOS has not allowed Screen Recording for this app yet. Ask the user to allow it in the prompt, or in System Settings > Privacy & Security > Screen & System Audio Recording, then quit and reopen the app. Do not try to change the setting yourself.'
       );
     }
 
@@ -150,7 +149,7 @@ export const screenCapture: ToolDefinition = {
       );
     }
     context.report?.label(`Captured ${describeSource(source)}`);
-    const bytes = await screen.capturer.capture(source.id, TOOL_IMAGE_MAX_EDGE);
+    const bytes = await screen.capturer.capture(source.id);
     if (!bytes) {
       throw new Error(
         `Could not capture ${describeSource(source)}: it closed, or it is minimized or on another desktop. List the windows again and retry.`

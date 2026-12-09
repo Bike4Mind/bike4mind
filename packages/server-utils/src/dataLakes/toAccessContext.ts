@@ -1,5 +1,5 @@
 import { buildDataLakeAccessContext, type AccessContext, type AccessContextOptions } from '@bike4mind/common';
-import { organizationRepository } from '@bike4mind/database';
+import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
 import { getCompleteRequestEntitlements, getRequestEntitlements, type EntitlementRequest } from '../entitlements/index';
 import { getRequestMembershipOrgIds } from './requestMembership';
 

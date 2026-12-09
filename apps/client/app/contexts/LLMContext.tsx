@@ -75,7 +75,6 @@ export interface LLMContextProps {
   organizationId: string | null;
   resetSettings: () => void;
   updateLLMParams: () => void;
-  isQuestMasterEnabled: boolean;
   /**
    * Tri-state request flag for user memory (#1319). `true` = V1 mementos explicitly on;
    * `undefined` = no V1 intent, defer to the server-side Mementos V2 account opt-in
@@ -190,7 +189,6 @@ const DEFAULTS = {
     maxDepth: 7, // iterations
   },
   organizationId: null,
-  isQuestMasterEnabled: false,
   // undefined pre-hydration for the same reason as isArtifactsEnabled below: an explicit
   // false would opt a cold-load first prompt out of V2 memory before prefs have loaded.
   isMementosEnabled: undefined,
@@ -454,7 +452,6 @@ export const useLLM = create(
           ...sessionModelOverride,
           sessionModelOverride: null,
           hasExplicitSessionModelSelection: false,
-          isQuestMasterEnabled: false,
           disableAutoRouteForThisSession: false,
           agentMode: { enabled: rest.agentMode?.enabled ?? false, source: 'toggle' as const },
         } as LLMContextProps;
@@ -490,7 +487,7 @@ export const LLMProvider: React.FC = () => {
   // so the fallback works even where no Anthropic API key is configured. Mirrors the server-side
   // `DefaultAPIModel` default. Opus/Fable are an explicit opt-in via the model picker.
   // An admin-configured 'DefaultAPIModel' setting still overrides this in-code fallback.
-  const adminDefaultTextModel = getSetting('DefaultAPIModel', ChatModels.CLAUDE_5_SONNET_BEDROCK);
+  const adminDefaultTextModel = getSetting('DefaultAPIModel', ChatModels.CLAUDE_5_5_SONNET_BEDROCK);
 
   // Extract primitive booleans so the effect dep array contains stable values
   // rather than the experimentalFeatures object reference (recreated on every settings update)
@@ -614,7 +611,6 @@ export const LLMProvider: React.FC = () => {
                 model: fallback.id,
                 defaultTextModel: fallback.id,
                 max_tokens: refitMaxTokensForModel(state.max_tokens, liveFallbackInfo, { allowRaise: false }),
-                isQuestMasterEnabled: false,
                 isAgentsEnabled: false,
               };
             }
@@ -659,7 +655,6 @@ export const LLMProvider: React.FC = () => {
             model: modelToUse.id,
             defaultTextModel: modelToUse.id,
             max_tokens: nextMaxTokens,
-            isQuestMasterEnabled: false,
             isAgentsEnabled: false,
           };
         }

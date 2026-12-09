@@ -11,6 +11,17 @@ import {
 import * as creditService from '../creditService';
 import { callerTransactionSession } from './callerTransaction';
 
+// Lets a test pin the release outcome; every other test runs the real release.
+const releaseOverride = vi.hoisted(() => ({ result: null as null | Record<string, unknown> }));
+vi.mock('./freeCredits', async importOriginal => {
+  const actual = await importOriginal<typeof import('./freeCredits')>();
+  return {
+    ...actual,
+    releasePendingFreeCredits: (...args: Parameters<typeof actual.releasePendingFreeCredits>) =>
+      releaseOverride.result ? Promise.resolve(releaseOverride.result) : actual.releasePendingFreeCredits(...args),
+  };
+});
+
 vi.mock('./callerTransaction', async importOriginal => ({
   ...(await importOriginal<typeof import('./callerTransaction')>()),
   callerTransactionSession: vi.fn(() => undefined),
@@ -59,8 +70,12 @@ describe('registerUser', () => {
     };
     mockSettings = { settingValue: 'tag1,tag2' };
 
-    mockAddCredits = vi.fn().mockResolvedValue({ id: 'newUserId', currentCredits: 10 });
-    vi.spyOn(creditService, 'addCredits').mockImplementation(mockAddCredits);
+    mockAddCredits = vi.fn(async ({ credits }: { credits: number }) => ({
+      creditHolder: { id: 'newUserId', currentCredits: 10 },
+      creditTransactionId: 'tx-1',
+      creditsAdded: credits,
+    }));
+    vi.spyOn(creditService, 'addCreditsWithLedgerRow').mockImplementation(mockAddCredits);
 
     mockAdapters = {
       db: {
@@ -111,6 +126,69 @@ describe('registerUser', () => {
     const result = await registerUser(baseParams, mockAdapters);
     expect(result.storageLimit).toBe(1000);
     expect(result.storageLimitOverride).toBeNull();
+  });
+
+  it.each([
+    ['username', { username: baseParams.username, email: 'other@example.com' }],
+    ['email', { username: 'someone-else', email: baseParams.email }],
+  ])('names the taken %s', async (field, existing) => {
+    mockAdapters.db.users.findByUsernameOrEmail.mockResolvedValue(existing);
+    await expect(registerUser(baseParams, mockAdapters)).rejects.toThrow(`This ${field} is already registered`);
+  });
+
+  it('treats an unreadable open-registration setting as closed', async () => {
+    mockAdapters.db.adminSettings.findBySettingName.mockImplementation(async (name: string) =>
+      name === 'allowOpenRegistration' ? { settingValue: { not: 'a flag' } } : null
+    );
+    await expect(registerUser({ ...baseParams, inviteCode: undefined }, mockAdapters)).rejects.toMatchObject({
+      message: 'An invite code is required to register',
+      additionalInfo: { field: 'inviteCode' },
+    });
+  });
+
+  it('keeps the invite allocation when no subscriber matches the invite email', async () => {
+    mockInvite.email = baseParams.email;
+    mockInvite.startingStorage = 2500;
+    mockAdapters.db.subscribers = { findByEmail: vi.fn().mockResolvedValue(null) };
+    const result = await registerUser(baseParams, mockAdapters);
+    expect(result.storageLimitOverride).toBe(2500);
+  });
+
+  it('takes the credits of a matched subscriber', async () => {
+    mockInvite.email = baseParams.email;
+    mockInvite.startingCredits = 5;
+    mockAdapters.db.subscribers = {
+      findByEmail: vi.fn().mockResolvedValue({ inviteCode: baseParams.inviteCode, startingCredits: 300 }),
+    };
+    await registerUser(baseParams, mockAdapters);
+    expect(mockAdapters.db.users.create.mock.calls[0][0].pendingCreditGrant).toBe(300);
+  });
+
+  it('stores the signup network it is given', async () => {
+    const signupMeta = { ip: '203.0.113.7', capturedAt: new Date() };
+    await registerUser(baseParams, { ...mockAdapters, signupMeta });
+    expect(mockAdapters.db.users.create.mock.calls[0][0].signupMeta).toBe(signupMeta);
+  });
+
+  it('rethrows a failed invite redemption when no package redemption needs releasing', async () => {
+    mockAdapters.db.registrationInvites.update.mockRejectedValue(new Error('write failed'));
+    await expect(registerUser(baseParams, mockAdapters)).rejects.toThrow('write failed');
+  });
+
+  it('adds the invite code tags to the default tags', async () => {
+    mockInvite.tags = ['invite-tag', 'tag1'];
+    const result = await registerUser(baseParams, mockAdapters);
+    expect(result.tags).toEqual(expect.arrayContaining(['tag1', 'tag2', 'invite-tag']));
+    expect(result.tags!.filter(t => t === 'tag1')).toHaveLength(1);
+  });
+
+  it('keeps the invite allocation when the subscriber lookup fails', async () => {
+    mockInvite.email = baseParams.email;
+    mockInvite.startingStorage = 2500;
+    mockAdapters.db.subscribers = { findByEmail: vi.fn().mockRejectedValue(new Error('db down')) };
+    const result = await registerUser(baseParams, mockAdapters);
+    expect(result.storageLimitOverride).toBe(2500);
+    expect(mockAdapters.logger.warn).toHaveBeenCalledWith(expect.stringContaining('subscriber allocations'));
   });
 
   it('registers a new user with valid data and invite, deferring credits until email is proven', async () => {
@@ -184,6 +262,24 @@ describe('registerUser', () => {
       expect(grantPackages.isInboxClaimed).toHaveBeenCalledWith('test@example.com');
     });
 
+    it('stamps the package landing as the one-time first landing', async () => {
+      grantPackages.findById.mockResolvedValue({ ...pkg, landingPath: '/from/package' });
+      await registerUser(baseParams, mockAdapters);
+      expect(mockAdapters.db.users.create.mock.calls[0][0].firstLandingPath).toBe('/from/package');
+    });
+
+    it('lets the invite landing win over the package landing', async () => {
+      grantPackages.findById.mockResolvedValue({ ...pkg, landingPath: '/from/package' });
+      mockInvite.landingPath = '/from/invite';
+      await registerUser(baseParams, mockAdapters);
+      expect(mockAdapters.db.users.create.mock.calls[0][0].firstLandingPath).toBe('/from/invite');
+    });
+
+    it('stamps no landing when neither the invite nor the package sets one', async () => {
+      await registerUser(baseParams, mockAdapters);
+      expect(mockAdapters.db.users.create.mock.calls[0][0]).not.toHaveProperty('firstLandingPath');
+    });
+
     it('stores a 0-credit package amount instead of leaving it to the default grant', async () => {
       grantPackages.findById.mockResolvedValue({ ...pkg, credits: 0 });
       await registerUser(baseParams, mockAdapters);
@@ -218,7 +314,9 @@ describe('registerUser', () => {
       ['daily_cap', 'This invite code has reached its signup limit for today, please try again tomorrow'],
     ])('refuses the signup naming the %s cap and leaves the invite unused', async (reason, message) => {
       grantPackages.reserveRedemption.mockResolvedValue({ outcome: 'refused', reason });
-      await expect(registerUser(baseParams, mockAdapters)).rejects.toThrow(new BadRequestError(message));
+      await expect(registerUser(baseParams, mockAdapters)).rejects.toThrow(
+        new BadRequestError(message, { field: 'inviteCode' })
+      );
       expect(mockAdapters.db.registrationInvites.update).not.toHaveBeenCalled();
       const [[claimedId, claimedAt]] = mockAdapters.db.registrationInvites.claimUnused.mock.calls;
       expect(mockAdapters.db.registrationInvites.releaseClaim).toHaveBeenCalledWith(
@@ -230,9 +328,10 @@ describe('registerUser', () => {
 
     it('refuses an alias of an inbox that already took a signup grant before creating the account', async () => {
       grantPackages.isInboxClaimed.mockResolvedValue(true);
-      await expect(registerUser({ ...baseParams, email: 'Te.St+x@gmail.com' }, mockAdapters)).rejects.toThrow(
-        'This inbox has already received a signup grant'
-      );
+      const refusal = registerUser({ ...baseParams, email: 'Te.St+x@gmail.com' }, mockAdapters);
+      await expect(refusal).rejects.toThrow('This inbox has already received a signup grant');
+      // About the email, not the code, so the register form must not pin it on the invite field.
+      await expect(refusal).rejects.toMatchObject({ additionalInfo: undefined });
       expect(grantPackages.isInboxClaimed).toHaveBeenCalledWith('test@gmail.com');
       expect(mockAdapters.db.users.create).not.toHaveBeenCalled();
     });
@@ -243,9 +342,27 @@ describe('registerUser', () => {
       expect(mockAdapters.db.users.create).not.toHaveBeenCalled();
     });
 
+    it('rejects a package invite when no package lookup is available', async () => {
+      delete mockAdapters.db.grantPackages;
+      await expect(registerUser(baseParams, mockAdapters)).rejects.toThrow('Invalid invite code');
+    });
+
+    it('rejects an invite whose package has expired', async () => {
+      grantPackages.findById.mockResolvedValue({ ...pkg, expiresAt: new Date(Date.now() - 1000) });
+      await expect(registerUser(baseParams, mockAdapters)).rejects.toThrow('expired');
+    });
+
+    it('adds no tags for a package without any', async () => {
+      grantPackages.findById.mockResolvedValue({ ...pkg, tags: undefined });
+      await registerUser(baseParams, mockAdapters);
+      expect(mockAdapters.db.users.create.mock.calls[0][0].tags).not.toContain('pkg-tag');
+    });
+
     it('rejects an invite whose package was deactivated', async () => {
       grantPackages.findById.mockResolvedValue({ ...pkg, active: false });
-      await expect(registerUser(baseParams, mockAdapters)).rejects.toThrow('This invite code is no longer active');
+      await expect(registerUser(baseParams, mockAdapters)).rejects.toThrow(
+        new BadRequestError('This invite code is no longer active', { field: 'inviteCode' })
+      );
     });
 
     it('ignores a package id on a referral invite', async () => {
@@ -989,8 +1106,12 @@ describe('registerViaOTC', () => {
 
   beforeEach(() => {
     vi.resetAllMocks();
-    mockAddCredits = vi.fn().mockResolvedValue({ id: 'newUserId', currentCredits: 100 });
-    vi.spyOn(creditService, 'addCredits').mockImplementation(mockAddCredits);
+    mockAddCredits = vi.fn(async ({ credits }: { credits: number }) => ({
+      creditHolder: { id: 'newUserId', currentCredits: 100 },
+      creditTransactionId: 'tx-1',
+      creditsAdded: credits,
+    }));
+    vi.spyOn(creditService, 'addCreditsWithLedgerRow').mockImplementation(mockAddCredits);
 
     mockAdapters = {
       db: {
@@ -1110,6 +1231,28 @@ describe('registerViaOTC', () => {
     expect(mockAdapters.db.registrationInvites.findByCode).not.toHaveBeenCalled();
   });
 
+  it('tags a created account that came back without tags', async () => {
+    mockAdapters.db.users.create.mockImplementation(async (user: Record<string, unknown>) => ({
+      ...user,
+      id: 'newUserId',
+      tags: null,
+    }));
+    mockAdapters.db.creditTransactions = undefined;
+    const result = await registerViaOTC(otcParams, mockAdapters);
+    expect(result.tags).toEqual(['Customer']);
+  });
+
+  it('keeps the tags when a released grant patches none', async () => {
+    releaseOverride.result = { released: true, creditsGranted: 0, currentCredits: null, patch: {} };
+    try {
+      const result = await registerViaOTC(otcParams, mockAdapters);
+      expect(result.tags).toEqual(expect.arrayContaining(['Customer']));
+      expect(result.pendingCreditGrant).toBeNull();
+    } finally {
+      releaseOverride.result = null;
+    }
+  });
+
   it('keeps the pending tag (still verifies) when the credit grant throws', async () => {
     mockAddCredits.mockRejectedValueOnce(new Error('credit service down'));
     const result = await registerViaOTC(otcParams, mockAdapters);
@@ -1191,6 +1334,7 @@ describe('registerViaOTC', () => {
     const taggedUpdate = () =>
       mockAdapters.db.users.update.mock.calls.map((call: [{ tags?: string[] }]) => call[0]).find(u => u.tags);
     const sourceTagsOf = () => (taggedUpdate().tags as string[]).filter(t => t.startsWith('source:'));
+    const createdSignupClientId = () => mockAdapters.db.users.create.mock.calls[0][0].signupClientId;
 
     it('stamps source:<slug> for an active client and keeps it through the OTC tag rewrite', async () => {
       mockAdapters.db.oauthClients = { findByClientId: vi.fn().mockResolvedValue(activeClient) };
@@ -1198,6 +1342,13 @@ describe('registerViaOTC', () => {
       expect(mockAdapters.db.oauthClients.findByClientId).toHaveBeenCalledWith(activeClient.clientId);
       expect(sourceTagsOf()).toEqual(['source:acme_app']);
       expect(taggedUpdate().tags).toContain('Customer');
+      expect(createdSignupClientId()).toBe(activeClient.clientId);
+    });
+
+    it('records the stored client id, not the requested one', async () => {
+      mockAdapters.db.oauthClients = { findByClientId: vi.fn().mockResolvedValue(activeClient) };
+      await registerViaOTC({ ...otcParams, sourceClientId: 'b4m_spoofed_0a1b2c3d' }, mockAdapters);
+      expect(createdSignupClientId()).toBe(activeClient.clientId);
     });
 
     it('stamps nothing for an inactive client', async () => {
@@ -1206,12 +1357,14 @@ describe('registerViaOTC', () => {
       };
       await registerViaOTC({ ...otcParams, sourceClientId: activeClient.clientId }, mockAdapters);
       expect(sourceTagsOf()).toEqual([]);
+      expect(createdSignupClientId()).toBeUndefined();
     });
 
     it('stamps nothing for an unknown client', async () => {
       mockAdapters.db.oauthClients = { findByClientId: vi.fn().mockResolvedValue(null) };
       await registerViaOTC({ ...otcParams, sourceClientId: 'b4m_nope_0a1b2c3d' }, mockAdapters);
       expect(sourceTagsOf()).toEqual([]);
+      expect(createdSignupClientId()).toBeUndefined();
     });
 
     it('skips the lookup when no client id is supplied', async () => {
@@ -1219,6 +1372,7 @@ describe('registerViaOTC', () => {
       await registerViaOTC(otcParams, mockAdapters);
       expect(mockAdapters.db.oauthClients.findByClientId).not.toHaveBeenCalled();
       expect(sourceTagsOf()).toEqual([]);
+      expect(createdSignupClientId()).toBeUndefined();
     });
 
     it('stamps nothing when the caller passes no client lookup', async () => {
@@ -1232,6 +1386,7 @@ describe('registerViaOTC', () => {
       expect(result).toBeDefined();
       expect(mockAdapters.db.users.create).toHaveBeenCalledTimes(1);
       expect(sourceTagsOf()).toEqual([]);
+      expect(createdSignupClientId()).toBeUndefined();
       expect(mockAdapters.logger.warn).toHaveBeenCalledWith(expect.stringContaining(activeClient.clientId));
     });
   });

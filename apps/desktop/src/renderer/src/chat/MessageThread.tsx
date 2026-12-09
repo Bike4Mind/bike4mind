@@ -15,18 +15,23 @@ import Alert from '@mui/joy/Alert';
 import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
 import Chip from '@mui/joy/Chip';
+import Link from '@mui/joy/Link';
 import Sheet from '@mui/joy/Sheet';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
 import { useNavigate } from '@tanstack/react-router';
 import {
+  HOST_STOPPED_LABEL,
+  HOST_STOPPED_STOP,
   isTurnBudgetStop,
   lastBoundaryIndex,
+  RUN_BUDGET_STOP,
   SERVER_CREDENTIALS_STOP,
   SESSION_EXPIRED_STOP,
   type ChatMessage,
 } from '@shared/chat';
 import { modelEditSummary } from '@shared/modelEdit';
+import { splitTaskPreamble } from '@shared/taskPreamble';
 import {
   editWarnings,
   regenerableReply,
@@ -41,6 +46,8 @@ import { LinkifiedText } from './ExternalLink';
 import { ReasoningRow } from './ReasoningRow';
 import { EditMessageButton, PromptEditor, RegenerateButton } from './RewindControls';
 import { OPTIMISTIC_ID_PREFIX } from './arrivedMessage';
+import { failureAnchor, type AutoCompaction } from './autoCompaction';
+import { TurnStatus } from './TurnStatus';
 import { AttachmentRow } from './Attachments';
 import { ChevronIcon } from './icons';
 import { contentColumnSx, scrollingColumnHostSx } from './layout';
@@ -53,6 +60,9 @@ import { useThreadFind } from './useThreadFind';
 import { SelectionActions } from './SelectionActions';
 import { automaticSummary, displayText, relaySummaryParts } from './relayRows';
 import { MentionedText, SessionLink } from './SessionLink';
+import { ChildReportCard } from './ChildReportCard';
+import { childCardLayout, type ChildCardsLive } from './childCardLayout';
+import { ChildSessionCards } from './ChildSessionCards';
 import { callsIn, roundsOf } from './replyRounds';
 import { skillChipColor, skillSourceLabel } from './skillMenu';
 import { useShowDollarCosts } from './costDisplay';
@@ -63,6 +73,7 @@ import { railGroupId, ReplyStatsRail, turnGridSx, useRailDrawn } from './ReplySt
 import { clampWindow, extendWindow, initialWindow, WINDOW_STEP, type ThreadWindow } from './threadWindow';
 import { ToolCallList, type MoveCallToBackground, type RespondToApproval } from './ToolCallList';
 import { OrphanVideoJobs } from './VideoJobCard';
+import { RunBudgetRaiseRow } from './orchestrator/RunBudgetRaiseRow';
 
 /** What each budget the agent loop enforces is called in the thread. See isTurnBudgetStop. */
 const BUDGET_STOP_LABELS: Record<string, string> = {
@@ -78,7 +89,32 @@ const BUDGET_STOP_LABELS: Record<string, string> = {
  * happened and here is what to do about it" - the chip alone read as a dead end, which is
  * exactly what it no longer is.
  */
-function StopReasonRow({ reason, onContinue }: { reason?: string; onContinue?: () => void }) {
+/**
+ * The reply a run-budget pause stopped, when only app notices (an agent's report, a waiting
+ * notice) landed under it: its raise row is still the way the run resumes, so it stays on offer.
+ */
+export function budgetPausedReplyIndex(messages: readonly ChatMessage[]): number {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (message.role === 'assistant') return message.stopReason === RUN_BUDGET_STOP ? index : -1;
+    if (!message.system) return -1;
+  }
+  return -1;
+}
+
+function StopReasonRow({
+  reason,
+  onContinue,
+  sessionId,
+}: {
+  reason?: string;
+  onContinue?: () => void;
+  sessionId?: string | null;
+}) {
+  // Continue alone would be refused again: only a raise resumes the run. Offered on the last turn only.
+  if (reason === RUN_BUDGET_STOP) {
+    return onContinue && sessionId ? <RunBudgetRaiseRow sessionId={sessionId} /> : null;
+  }
   if (reason === 'max_tokens') {
     return (
       <Chip size="sm" color="warning" variant="soft" sx={{ mt: 1 }} data-testid="chat-truncated-chip">
@@ -123,6 +159,20 @@ function StopReasonRow({ reason, onContinue }: { reason?: string; onContinue?: (
       </Stack>
     );
   }
+  if (reason === HOST_STOPPED_STOP) {
+    return (
+      <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 1 }} flexWrap="wrap" useFlexGap>
+        <Chip size="sm" color="warning" variant="soft" data-testid="chat-host-stopped-chip">
+          {HOST_STOPPED_LABEL}
+        </Chip>
+        {onContinue && (
+          <Button size="sm" variant="soft" color="primary" onClick={onContinue} data-testid="chat-continue-reply-btn">
+            Continue
+          </Button>
+        )}
+      </Stack>
+    );
+  }
   if (reason === SERVER_CREDENTIALS_STOP) return <ServerCredentialsRow />;
   if (reason === 'aborted') {
     return (
@@ -145,7 +195,7 @@ function ServerCredentialsRow() {
         size="sm"
         variant="soft"
         color="primary"
-        onClick={() => void navigate({ to: '/settings', search: { section: 'servers' } })}
+        onClick={() => void navigate({ to: '/settings', search: { section: 'models', setting: 'model-servers' } })}
         data-testid="chat-server-credentials-btn"
       >
         Open Model servers
@@ -174,6 +224,80 @@ function showMessageTime(event: MouseEvent<HTMLElement>, createdAt: string) {
       : 'just now';
 }
 
+const COMPACT_CLAMP_LINES = 6;
+const COMPACT_CLAMP_CHARS = 360;
+
+/**
+ * A prompt in a narrow thread (the agent drawer): the injected task preamble is folded behind a toggle,
+ * and a long prompt is clamped to a few lines with Show more.
+ */
+function CompactUserText({ message }: { message: ChatMessage }) {
+  const split = splitTaskPreamble(message.content);
+  const text = split ? split.task : message.content;
+  const long = text.length > COMPACT_CLAMP_CHARS || text.split('\n').length > COMPACT_CLAMP_LINES;
+  const [expanded, setExpanded] = useState(false);
+  const [preambleShown, setPreambleShown] = useState(false);
+  return (
+    <Stack spacing={0.5} sx={{ minWidth: 0 }}>
+      {split && (
+        <Box>
+          <Link
+            component="button"
+            level="body-xs"
+            color="neutral"
+            aria-expanded={preambleShown}
+            onClick={() => setPreambleShown(current => !current)}
+            data-testid="chat-message-user-preamble-toggle"
+          >
+            {preambleShown ? 'Hide workspace note' : 'Workspace note'}
+          </Link>
+          {preambleShown && (
+            <Typography
+              level="body-xs"
+              textColor="text.tertiary"
+              sx={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', mt: 0.25 }}
+              data-testid="chat-message-user-preamble"
+            >
+              {split.preamble}
+            </Typography>
+          )}
+        </Box>
+      )}
+      <Typography
+        level="body-sm"
+        sx={{
+          whiteSpace: 'pre-wrap',
+          wordBreak: 'break-word',
+          ...(long && !expanded
+            ? {
+                display: '-webkit-box',
+                WebkitLineClamp: COMPACT_CLAMP_LINES,
+                WebkitBoxOrient: 'vertical',
+                overflow: 'hidden',
+              }
+            : {}),
+        }}
+        data-testid="chat-message-user-text"
+        data-find-scope={messageScope(message.id)}
+      >
+        <MentionedText text={text} />
+      </Typography>
+      {long && (
+        <Link
+          component="button"
+          level="body-xs"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(current => !current)}
+          sx={{ alignSelf: 'flex-start' }}
+          data-testid="chat-message-user-more-btn"
+        >
+          {expanded ? 'Show less' : 'Show more'}
+        </Link>
+      )}
+    </Stack>
+  );
+}
+
 /**
  * The user's own turn: a right-aligned bubble, narrower than the column so the alignment
  * reads as "mine" at a glance even when the text is long.
@@ -187,9 +311,12 @@ const UserTurn = memo(function UserTurn({
   editWarning,
   editDisabled = false,
   onEdit,
+  compact = false,
 }: {
   message: ChatMessage;
   sessionId: string | null;
+  /** A narrow thread: fold the task preamble and clamp a long prompt. */
+  compact?: boolean;
   /** Set on a prompt the user typed and main has stored; absent, there is no Edit. */
   editWarning?: RewindWarning;
   /** A turn is running; Edit waits for it. */
@@ -293,7 +420,10 @@ const UserTurn = memo(function UserTurn({
              some_file_name would come back as some<em>file</em>name with the underscores eaten.
              A reply is a model writing markdown on purpose; this is not. Urls are the one
              thing picked out of it, and only to be made clickable. */
-          message.content && (
+          message.content &&
+          (compact ? (
+            <CompactUserText message={message} />
+          ) : (
             <Typography
               level="body-sm"
               sx={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}
@@ -302,7 +432,7 @@ const UserTurn = memo(function UserTurn({
             >
               <MentionedText text={message.content} />
             </Typography>
-          )
+          ))
         )}
       </Sheet>
     </Stack>
@@ -414,6 +544,7 @@ const AssistantTurn = memo(function AssistantTurn({
   onContinue,
   onRegenerate,
   regenerateWarns = false,
+  sessionId,
   status,
   live = false,
   skipRounds = 0,
@@ -424,6 +555,8 @@ const AssistantTurn = memo(function AssistantTurn({
   onRegenerate?: () => void;
   /** The reply's tools changed things, so Regenerate asks first. */
   regenerateWarns?: boolean;
+  /** The open conversation, for the controls a stopped turn offers; absent with none open. */
+  sessionId?: string | null;
   onRespond: RespondToApproval;
   /** Absent with no conversation open; the running-command control is then not drawn. */
   onMove?: MoveCallToBackground;
@@ -517,7 +650,7 @@ const AssistantTurn = memo(function AssistantTurn({
         </Alert>
       )}
 
-      <StopReasonRow reason={message.stopReason} onContinue={onContinue} />
+      <StopReasonRow reason={message.stopReason} onContinue={onContinue} sessionId={sessionId} />
 
       {/* Last, under the reply it describes, which is where the eye already is while a turn
           runs. It lived in the composer before and read as a property of the input box rather
@@ -540,7 +673,7 @@ const AssistantTurn = memo(function AssistantTurn({
 
 /**
  * A message the app put in the thread rather than either speaker: a spawned session reporting
- * back to the conversation that started it.
+ * back to the conversation that started it, or a notice about work the host stopped under.
  *
  * Centred and quiet, on neither side of the conversation, because it is neither: drawn as a
  * user bubble it would read as something the user typed, and as an assistant turn as something
@@ -548,6 +681,7 @@ const AssistantTurn = memo(function AssistantTurn({
  */
 const SystemTurn = memo(function SystemTurn({ message }: { message: ChatMessage }) {
   if (message.sideChatOf) return <SideChatOpening message={message} from={message.sideChatOf} />;
+  if (message.childReport) return <ChildReportCard message={message} report={message.childReport} />;
   return (
     <Sheet
       variant="soft"
@@ -556,7 +690,7 @@ const SystemTurn = memo(function SystemTurn({ message }: { message: ChatMessage 
       data-testid="chat-message-system"
     >
       <Typography level="body-xs" textColor="text.tertiary" sx={{ fontWeight: 'lg', mb: 0.5 }}>
-        From a session you started
+        {message.hostStopped ? 'After the host stopped' : 'From a session you started'}
       </Typography>
       <Typography
         level="body-sm"
@@ -691,6 +825,60 @@ function CollapsedTurn({
         </Typography>
       </Box>
     </Box>
+  );
+}
+
+const COMPACTING_LABEL = 'Compacting conversation - context limit reached';
+
+/**
+ * Where the turn line will appear once the reply starts, so the wait before it has a clock too.
+ * Reports whether it is in view: the composer offers a way back to it when it is not.
+ */
+function CompactingRow({
+  startedAt,
+  host,
+  onInView,
+}: {
+  startedAt: number;
+  host: RefObject<HTMLDivElement | null>;
+  onInView: ((inView: boolean) => void) | undefined;
+}) {
+  const row = useRef<HTMLDivElement>(null);
+  const report = useRef(onInView);
+  report.current = onInView;
+
+  useEffect(() => {
+    const target = row.current;
+    const root = host.current;
+    if (!target || !root || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      entries => {
+        const entry = entries[entries.length - 1];
+        if (entry) report.current?.(entry.isIntersecting);
+      },
+      { root }
+    );
+    observer.observe(target);
+    return () => {
+      observer.disconnect();
+      // Nothing is out of view once the row is gone.
+      report.current?.(true);
+    };
+  }, [host]);
+
+  return (
+    <Box ref={row} data-testid="chat-compact-status">
+      <TurnStatus turn={{ startedAt, tokens: null }} activity={{ kind: 'tool', label: COMPACTING_LABEL }} />
+    </Box>
+  );
+}
+
+/** The turn went out uncompacted; said under the prompt it was for, where the user is looking. */
+function CompactFailedRow({ error }: { error: string }) {
+  return (
+    <Alert size="sm" color="warning" variant="soft" sx={{ whiteSpace: 'pre-line' }} data-testid="chat-compact-failed">
+      {`Couldn't compact, so this went out with the whole conversation. ${error}`}
+    </Alert>
   );
 }
 
@@ -834,9 +1022,17 @@ function isReplyTurn(message: ChatMessage): boolean {
  * How many grid rows the rail of the reply at `index` runs down: its own, and the one group of
  * turns after it in the same list, if any come before the next reply. See turnGridSx.
  */
-export function railRows(messages: readonly ChatMessage[], index: number, end: number): number {
-  const after = messages[index + 1];
-  return index + 1 < end && after && !isReplyTurn(after) ? 2 : 1;
+export function railRows(
+  messages: readonly ChatMessage[],
+  index: number,
+  end: number,
+  drawn: (index: number) => boolean = () => true
+): number {
+  // Skips what turn() draws nothing for (a notice folded into a card drawn elsewhere), so the rail never claims a row no group fills.
+  let next = index + 1;
+  while (next < end && !drawn(next)) next += 1;
+  const after = messages[next];
+  return next < end && after && !isReplyTurn(after) ? 2 : 1;
 }
 
 /** The turns between two replies, one grid item so that their gap is theirs and not the rows'. */
@@ -947,6 +1143,7 @@ function WindowedTurns({
   for (let index = start; index < to; index++) {
     const message = messages[index]!;
     const node = turn(message, index, index === start ? skip : 0, to);
+    if (node === null) continue;
     if (isReplyTurn(message)) {
       closeRun();
       items.push(node);
@@ -976,6 +1173,7 @@ export function MessageThread({
   onContinue,
   status,
   footer,
+  queuedMessages,
   onReplyToSelection,
   onSideChatFromSelection,
   statsRail = false,
@@ -983,6 +1181,11 @@ export function MessageThread({
   onEditMessage,
   onRegenerate,
   findable = false,
+  childSessions,
+  compact = false,
+  autoCompaction = null,
+  onCompactStatusInView,
+  scrollToLatest = 0,
 }: {
   messages: ChatMessage[];
   /** Needed to read attachment bytes back; they are stored per conversation. */
@@ -1003,7 +1206,8 @@ export function MessageThread({
   onRespond: RespondToApproval;
   /** Moves a command still running in the foreground into the background task panel. */
   onMove?: MoveCallToBackground;
-  onContinue: () => void;
+  /** Ask a stopped reply to go on; absent, a stopped reply has no Continue. */
+  onContinue?: () => void;
   /**
    * The live turn line, drawn at the foot of the reply in flight. Null when no turn is running,
    * which is the same condition `streaming` reports - so the two can never say different things.
@@ -1015,6 +1219,8 @@ export function MessageThread({
    * what this conversation set going, so it reads as the last thing that happened in it.
    */
   footer?: ReactNode;
+  /** Waiting to be sent; drawn after the footer, and keeps a queue-only session out of the empty state. */
+  queuedMessages?: ReactNode;
   /** Quote text the user highlighted in one message into the composer. Both or neither. */
   onReplyToSelection?: (text: string) => void;
   /** Branch a side chat about text the user highlighted in one message. */
@@ -1029,6 +1235,16 @@ export function MessageThread({
   onRegenerate?: () => void;
   /** Mod+F opens a find bar over this thread. Only one thread on screen should take it. */
   findable?: boolean;
+  /** Live state of the sessions this one started, for their cards; without it a card goes by its latest notice. */
+  childSessions?: ChildCardsLive;
+  /** A narrow panel (the agent drawer): prompts fold their task preamble and clamp when long. */
+  compact?: boolean;
+  /** An automatic compaction: its live row in the turn line's slot, or its failure under the prompt. */
+  autoCompaction?: AutoCompaction | null;
+  /** Whether the compaction's live row is scrolled into view. Not called where nothing can tell. */
+  onCompactStatusInView?: (inView: boolean) => void;
+  /** Bumped to bring the foot of the thread into view and follow it again. */
+  scrollToLatest?: number;
 }) {
   const bottom = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
@@ -1037,7 +1253,7 @@ export function MessageThread({
   const last = messages[messages.length - 1];
   const lastContent = (last?.content.length ?? 0) + (last?.toolCalls?.length ?? 0);
   const awaiting = awaitingApprovalKey(last);
-  const empty = messages.length === 0;
+  const empty = messages.length === 0 && !queuedMessages;
   // Only the LAST boundary divides the thread. Earlier ones fall inside the folded section and
   // draw their own divider there, which is what a conversation compacted twice should look like.
   const boundary = lastBoundaryIndex(messages);
@@ -1045,7 +1261,14 @@ export function MessageThread({
   const liveReplyId = streaming ? (liveTurn?.messageId ?? last?.id) : undefined;
   const warnings = useMemo(() => editWarnings(messages), [messages]);
   const regenerable = !streaming && onRegenerate ? regenerableReply(messages) : null;
+  const budgetPaused = useMemo(() => budgetPausedReplyIndex(messages), [messages]);
   const regenerateWarns = useMemo(() => (regenerable ? turnsChangedThings([regenerable]) : false), [regenerable]);
+  const childCards = useMemo(() => childCardLayout(messages, childSessions), [messages, childSessions]);
+  const compactFailedAfter = useMemo(() => failureAnchor(autoCompaction, messages), [autoCompaction, messages]);
+  const drawnAt = (index: number) => {
+    const message = messages[index];
+    return !message || !childCards.folded.has(message.id) || index === childCards.anchor;
+  };
   // Through a ref so UserTurn's memo holds: the callback changes with every thread update.
   const editRef = useRef(onEditMessage);
   editRef.current = onEditMessage;
@@ -1061,17 +1284,28 @@ export function MessageThread({
     if (message.boundary) return <BoundaryRow key={message.id} message={message} />;
     if (message.automatic) return <AutomaticTurn key={message.id} message={message} />;
     if (message.relay) return <RelayTurn key={message.id} message={message} />;
+    if (childCards.folded.has(message.id)) {
+      return index === childCards.anchor ? (
+        <ChildSessionCards key="child-session-cards" cards={childCards.cards} />
+      ) : null;
+    }
     if (message.system) return <SystemTurn key={message.id} message={message} />;
     if (message.role === 'user') {
       // An optimistic prompt has no stored id yet for main to rewind to.
       const editWarning = message.id.startsWith(OPTIMISTIC_ID_PREFIX) ? undefined : warnings.get(message.id);
+      // Always a fragment, so the prompt is not remounted when the failure row comes and goes.
       return (
-        <UserTurn
-          key={message.id}
-          message={message}
-          sessionId={sessionId}
-          {...(onEditMessage && editWarning ? { editWarning, editDisabled: streaming, onEdit } : {})}
-        />
+        <Fragment key={message.id}>
+          <UserTurn
+            message={message}
+            sessionId={sessionId}
+            compact={compact}
+            {...(onEditMessage && editWarning ? { editWarning, editDisabled: streaming, onEdit } : {})}
+          />
+          {autoCompaction?.status === 'failed' && compactFailedAfter === message.id && (
+            <CompactFailedRow error={autoCompaction.error} />
+          )}
+        </Fragment>
       );
     }
     // One fragment whether or not the rail is drawn, so the reply keeps its state across the breakpoint.
@@ -1081,7 +1315,7 @@ export function MessageThread({
           <ReplyStatsRail
             message={message}
             {...(message.id === liveReplyId ? { turn: liveTurn } : {})}
-            span={railRows(messages, index, end)}
+            span={railRows(messages, index, end, drawnAt)}
           />
         )}
         <AssistantTurn
@@ -1089,8 +1323,11 @@ export function MessageThread({
           onRespond={onRespond}
           {...(onMove ? { onMove } : {})}
           // Only the last turn, and only while nothing is running: resuming writes back
-          // into its own message, so a Continue on an older one would edit history.
-          {...(index === messages.length - 1 && !streaming ? { onContinue } : {})}
+          // into its own message, so a Continue on an older one would edit history. A budget
+          // pause is the exception: its raise row resumes the run, not this message.
+          {...((index === messages.length - 1 || index === budgetPaused) && !streaming
+            ? { onContinue, sessionId }
+            : {})}
           {...(regenerable?.id === message.id && onRegenerate ? { onRegenerate, regenerateWarns } : {})}
           {...(index === messages.length - 1 && streaming ? { status, live: true } : {})}
           {...(skipRounds > 0 ? { skipRounds } : {})}
@@ -1111,7 +1348,13 @@ export function MessageThread({
   useLayoutEffect(() => {
     if (last?.role === 'user') pinned.current = true;
     if (pinned.current) bottom.current?.scrollIntoView({ block: 'end' });
-  }, [messages.length, lastContent]);
+  }, [messages.length, lastContent, empty]);
+
+  useLayoutEffect(() => {
+    if (scrollToLatest === 0) return;
+    pinned.current = true;
+    bottom.current?.scrollIntoView({ block: 'end' });
+  }, [scrollToLatest]);
 
   // A turn parked on a prompt shows nothing else until it is answered, so the prompt is brought
   // into view however far up the reader was. Its own key because a call turning into a prompt
@@ -1122,8 +1365,8 @@ export function MessageThread({
     bottom.current?.scrollIntoView({ block: 'end' });
   }, [awaiting]);
 
-  // Content that grows or a viewport that shrinks with no new text (a plan panel, a queued
-  // banner, a taller composer) would otherwise leave the foot of the reply behind the composer.
+  // Content that grows or a viewport that shrinks with no new text (a plan panel, a taller
+  // composer) would otherwise leave the foot of the reply behind the composer.
   useEffect(() => {
     const el = host.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
@@ -1196,8 +1439,15 @@ export function MessageThread({
             {streaming && status && last && !(last.role === 'assistant' && !last.relay && !last.system) && (
               <Box>{status}</Box>
             )}
+            {autoCompaction?.status === 'running' && (
+              <CompactingRow startedAt={autoCompaction.startedAt} host={host} onInView={onCompactStatusInView} />
+            )}
+            {autoCompaction?.status === 'failed' && compactFailedAfter === null && (
+              <CompactFailedRow error={autoCompaction.error} />
+            )}
             <OrphanVideoJobs messages={messages} />
             {footer}
+            {queuedMessages}
             {/* Stays the LAST child: the auto-scroll targets it, so anything below it would be
             scrolled past rather than brought into view. */}
             <div ref={bottom} />

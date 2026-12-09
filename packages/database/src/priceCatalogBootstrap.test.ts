@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 // Mock every collaborator so the module-level wiring latch is the only thing
 // under test; no mongoose or real backend is touched.
@@ -11,24 +11,33 @@ const priceRowsInForce = vi.fn();
 const catalogRowsInForce = vi.fn();
 const seedModelPrices = vi.fn();
 const seedModelCatalog = vi.fn();
-const catalogInit = vi.fn();
-const discoveryStateInit = vi.fn();
-const dataLakeInit = vi.fn();
+const assertUniqueIndexes = vi.fn();
+const ModelCatalog = { modelName: 'ModelCatalog' };
+const ModelDiscoveryState = { modelName: 'ModelDiscoveryState' };
+const DataLakeModel = { modelName: 'DataLake' };
+const ModelPrice = { modelName: 'ModelPrice' };
 
+// vi.resetModules() in freshConnectDB gives the module under test its own Logger, so mock it rather than spy on it.
+const logWarn = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/observability', () => ({ Logger: { warn: logWarn, info: vi.fn() } }));
 vi.mock('@bike4mind/db-core', () => ({ connectDB: baseConnectDB }));
-vi.mock('@bike4mind/llm-adapters', () => ({
+vi.mock('@bike4mind/llm-adapters/modelDataProviders', () => ({
   setModelPriceRowsProvider,
   setModelCatalogProvider,
   setModelListRevisionProvider,
 }));
 vi.mock('./modelListRevision', () => ({ readModelListRevision }));
-vi.mock('./models/billing/ModelPriceModel', () => ({ modelPriceRepository: { rowsInForce: priceRowsInForce } }));
+vi.mock('./models/billing/ModelPriceModel', () => ({
+  modelPriceRepository: { rowsInForce: priceRowsInForce },
+  ModelPrice,
+}));
 vi.mock('./models/ai/ModelCatalogModel', () => ({
   modelCatalogRepository: { rowsInForce: catalogRowsInForce },
-  ModelCatalog: { init: catalogInit },
+  ModelCatalog,
 }));
-vi.mock('./models/ai/ModelDiscoveryStateModel', () => ({ ModelDiscoveryState: { init: discoveryStateInit } }));
-vi.mock('./models/ai/DataLakeModel', () => ({ DataLakeModel: { init: dataLakeInit } }));
+vi.mock('./models/ai/ModelDiscoveryStateModel', () => ({ ModelDiscoveryState }));
+vi.mock('./models/ai/DataLakeModel', () => ({ DataLakeModel }));
+vi.mock('./utils/uniqueIndexes', () => ({ assertUniqueIndexes }));
 vi.mock('./seeds/seedModelPrices', () => ({ seedModelPrices }));
 vi.mock('./seeds/seedModelCatalog', () => ({ seedModelCatalog }));
 
@@ -48,9 +57,10 @@ describe('priceCatalogBootstrap.connectDB', () => {
     baseConnectDB.mockResolvedValue('connection');
     seedModelPrices.mockResolvedValue({ inserted: 0, skipped: 0 });
     seedModelCatalog.mockResolvedValue({ inserted: 0, skipped: 0 });
-    catalogInit.mockResolvedValue(undefined);
-    discoveryStateInit.mockResolvedValue(undefined);
-    dataLakeInit.mockResolvedValue(undefined);
+    assertUniqueIndexes.mockResolvedValue(undefined);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it('wires both providers and seeds exactly once across repeated connects', async () => {
@@ -73,6 +83,13 @@ describe('priceCatalogBootstrap.connectDB', () => {
     expect(priceRowsInForce).toHaveBeenCalledTimes(1);
   });
 
+  it('passes connect option overrides through to db-core', async () => {
+    const connectDB = await freshConnectDB();
+    await connectDB('mongodb://x', undefined, { autoIndex: false, autoCreate: false });
+
+    expect(baseConnectDB).toHaveBeenCalledWith('mongodb://x', undefined, { autoIndex: false, autoCreate: false });
+  });
+
   it('seeds the catalog before prices, so a model row exists before a price row references it', async () => {
     const order: string[] = [];
     seedModelCatalog.mockImplementation(async () => {
@@ -91,17 +108,9 @@ describe('priceCatalogBootstrap.connectDB', () => {
     expect(order).toEqual(['catalog', 'prices']);
   });
 
-  it('awaits all three unique-index builds before the first write', async () => {
-    // autoIndex is fire-and-forget: seeding a fresh collection first lets the
-    // duplicates land, and createIndexes then fails on them permanently. The
-    // discovery drivers gate on whenCatalogSeeded, so the discovery-state index
-    // has to be built here too, ahead of the first recordSighting upsert.
-    // DataLakeModel's index build is awaited for a different reason (see
-    // ensureUniqueIndex's docstring): its collection is pre-existing, not fresh.
+  it('checks every unique index the seeds and discovery rely on before the first write', async () => {
     const order: string[] = [];
-    catalogInit.mockImplementation(async () => order.push('catalog-index'));
-    discoveryStateInit.mockImplementation(async () => order.push('discovery-index'));
-    dataLakeInit.mockImplementation(async () => order.push('dataLake-index'));
+    assertUniqueIndexes.mockImplementation(async (model: { modelName: string }) => order.push(model.modelName));
     seedModelCatalog.mockImplementation(async () => {
       order.push('catalog-seed');
       return { inserted: 0, skipped: 0 };
@@ -111,52 +120,145 @@ describe('priceCatalogBootstrap.connectDB', () => {
     await connectDB('mongodb://x');
     await flushSeeding();
 
-    expect(order).toEqual(['catalog-index', 'discovery-index', 'dataLake-index', 'catalog-seed']);
+    expect(order).toEqual(['ModelCatalog', 'ModelDiscoveryState', 'DataLake', 'ModelPrice', 'catalog-seed']);
+    expect(assertUniqueIndexes).toHaveBeenCalledWith(ModelCatalog, [{ modelId: 1, effectiveFrom: -1 }]);
+    expect(assertUniqueIndexes).toHaveBeenCalledWith(ModelPrice, [{ modelId: 1, unit: 1, effectiveFrom: -1 }]);
   });
 
-  it('still seeds when an index build fails, so an already-duplicated collection is not left empty', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    catalogInit.mockRejectedValue(new Error('E11000 duplicate key'));
+  const missingFor = (missing: object) => async (model: object) => {
+    if (model === missing) throw new Error('unique index is not built yet');
+  };
+
+  it('skips the catalog seed without its unique index, and reports the catalog as unseeded', async () => {
+    assertUniqueIndexes.mockImplementation(missingFor(ModelCatalog));
+
+    vi.resetModules();
+    const bootstrap = await import('./priceCatalogBootstrap');
+    await bootstrap.connectDB('mongodb://x');
+    await flushSeeding();
+
+    expect(seedModelCatalog).not.toHaveBeenCalled();
+    expect(seedModelPrices).toHaveBeenCalledTimes(1);
+    await expect(bootstrap.whenCatalogSeeded()).resolves.toBe(false);
+    expect(logWarn).toHaveBeenCalledWith(
+      '[modelCatalog] unique index is missing; skipping the catalog seed',
+      expect.objectContaining({ error: expect.any(Error) })
+    );
+  });
+
+  it('retries a skipped seed on a connect a minute later, warning once while the index stays missing', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    assertUniqueIndexes.mockImplementation(missingFor(ModelCatalog));
+    const catalogChecks = () => assertUniqueIndexes.mock.calls.filter(([model]) => model === ModelCatalog).length;
+    const minuteLater = () => vi.setSystemTime(Date.now() + 60_000);
+
+    vi.resetModules();
+    const bootstrap = await import('./priceCatalogBootstrap');
+    await bootstrap.connectDB('mongodb://x');
+    await flushSeeding();
+    await bootstrap.connectDB('mongodb://x');
+    await flushSeeding();
+    expect(catalogChecks()).toBe(1);
+
+    minuteLater();
+    await bootstrap.connectDB('mongodb://x');
+    await flushSeeding();
+
+    expect(catalogChecks()).toBe(2);
+    expect(logWarn).toHaveBeenCalledTimes(1);
+    await expect(bootstrap.whenCatalogSeeded()).resolves.toBe(false);
+
+    assertUniqueIndexes.mockResolvedValue(undefined);
+    minuteLater();
+    await bootstrap.connectDB('mongodb://x');
+    await flushSeeding();
+
+    expect(seedModelCatalog).toHaveBeenCalledTimes(1);
+    expect(seedModelPrices).toHaveBeenCalledTimes(3);
+    await expect(bootstrap.whenCatalogSeeded()).resolves.toBe(true);
+
+    minuteLater();
+    await bootstrap.connectDB('mongodb://x');
+    await flushSeeding();
+    expect(seedModelCatalog).toHaveBeenCalledTimes(1);
+  });
+
+  it('seedModelCatalogs starts only once the attempt in flight settles, and resolves to the catalog result', async () => {
+    let release!: () => void;
+    seedModelCatalog.mockImplementationOnce(
+      () => new Promise(resolve => (release = () => resolve({ inserted: 0, skipped: 0 })))
+    );
+
+    vi.resetModules();
+    const bootstrap = await import('./priceCatalogBootstrap');
+    await bootstrap.connectDB('mongodb://x');
+    await flushSeeding();
+    const seeded = bootstrap.seedModelCatalogs();
+    await flushSeeding();
+
+    expect(assertUniqueIndexes).toHaveBeenCalledTimes(4);
+    expect(seedModelCatalog).toHaveBeenCalledTimes(1);
+
+    release();
+    await expect(seeded).resolves.toBe(true);
+    expect(assertUniqueIndexes).toHaveBeenCalledTimes(8);
+    expect(seedModelCatalog).toHaveBeenCalledTimes(2);
+    await expect(bootstrap.whenCatalogSeeded()).resolves.toBe(true);
+  });
+
+  it('skips the price seed without its unique index', async () => {
+    assertUniqueIndexes.mockImplementation(missingFor(ModelPrice));
 
     const connectDB = await freshConnectDB();
     await connectDB('mongodb://x');
     await flushSeeding();
 
     expect(seedModelCatalog).toHaveBeenCalledTimes(1);
-    expect(seedModelPrices).toHaveBeenCalledTimes(1);
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('unique index build failed'), expect.any(Error));
-    warn.mockRestore();
+    expect(seedModelPrices).not.toHaveBeenCalled();
+    expect(logWarn).toHaveBeenCalledWith(
+      '[modelPriceCatalog] unique index is missing; skipping the price seed',
+      expect.objectContaining({ error: expect.any(Error) })
+    );
   });
 
-  it('warns (does not throw or block seeding) when the DataLake index build fails on legacy duplicates', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    dataLakeInit.mockRejectedValue(Object.assign(new Error('E11000 duplicate key'), { code: 11000 }));
+  it('warns without blocking either seed when the DataLake unique index is missing', async () => {
+    assertUniqueIndexes.mockImplementation(missingFor(DataLakeModel));
 
     const connectDB = await freshConnectDB();
     await expect(connectDB('mongodb://x')).resolves.toBe('connection');
     await flushSeeding();
 
     expect(seedModelCatalog).toHaveBeenCalledTimes(1);
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('[dataLake]'), expect.any(Error));
-    warn.mockRestore();
+    expect(seedModelPrices).toHaveBeenCalledTimes(1);
+    expect(logWarn).toHaveBeenCalledWith(
+      expect.stringContaining('[dataLake] unique index is missing; concurrent lake creates'),
+      expect.objectContaining({ error: expect.any(Error) })
+    );
+    expect(logWarn).not.toHaveBeenCalledWith(expect.stringContaining('skipping'), expect.anything());
+
+    await connectDB('mongodb://x');
+    await flushSeeding();
+    expect(seedModelCatalog).toHaveBeenCalledTimes(1);
   });
 
   it('does not reject the connect when fire-and-forget seeding fails', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const warn = logWarn;
     seedModelPrices.mockRejectedValue(new Error('mongo down'));
 
     const connectDB = await freshConnectDB();
     await expect(connectDB('mongodb://x')).resolves.toBe('connection');
     await flushSeeding();
 
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('seeding failed'), expect.any(Error));
-    warn.mockRestore();
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('seeding failed'),
+      expect.objectContaining({ error: expect.any(Error) })
+    );
   });
 
   it('still seeds prices when the catalog seed fails, and reports the catalog as unseeded', async () => {
     // The two collections have independent fallback tiers: a catalog write error
     // must not cost the whole process its price rows.
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const warn = logWarn;
     seedModelCatalog.mockRejectedValue(new Error('mongo down'));
 
     vi.resetModules();
@@ -166,8 +268,10 @@ describe('priceCatalogBootstrap.connectDB', () => {
 
     expect(seedModelPrices).toHaveBeenCalledTimes(1);
     await expect(bootstrap.whenCatalogSeeded()).resolves.toBe(false);
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('seeding failed'), expect.any(Error));
-    warn.mockRestore();
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('seeding failed'),
+      expect.objectContaining({ error: expect.any(Error) })
+    );
   });
 
   it('reports the catalog as seeded only when its seed actually completed', async () => {
@@ -180,7 +284,6 @@ describe('priceCatalogBootstrap.connectDB', () => {
   });
 
   it('reports the catalog as seeded when only the price seed fails', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     seedModelPrices.mockRejectedValue(new Error('mongo down'));
 
     vi.resetModules();
@@ -189,7 +292,6 @@ describe('priceCatalogBootstrap.connectDB', () => {
     await flushSeeding();
 
     await expect(bootstrap.whenCatalogSeeded()).resolves.toBe(true);
-    warn.mockRestore();
   });
 
   it('leaves the latch open when the underlying connect fails, so a retry still wires', async () => {

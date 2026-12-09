@@ -1,7 +1,9 @@
 import { Octokit } from '@octokit/rest';
 import { createAppAuth } from '@octokit/auth-app';
 import { parseRateLimitHeaders, resolveRetryAfterDelayMs } from '@bike4mind/common';
+import { Logger } from '@bike4mind/observability';
 import { Config } from '../../../utils/config';
+import { createOctokitLog } from '../octokitLog';
 import type { GitHubTreeEntry } from './lakeFileFilter';
 
 /**
@@ -54,6 +56,10 @@ export function getGitHubLakeAppConfig(): GitHubLakeAppConfig | null {
   return { appId, slug, privateKey: privateKey.replace(/\\n/g, '\n'), clientId, clientSecret };
 }
 
+let cachedOctokitLog: ReturnType<typeof createOctokitLog> | undefined;
+const octokitLog = () =>
+  (cachedOctokitLog ??= createOctokitLog(new Logger({ metadata: { component: 'github-lake-app-client' } })));
+
 const isNotFound = (error: unknown): boolean => gitHubErrorStatus(error) === 404;
 
 function appOctokit(config: GitHubLakeAppConfig): Octokit {
@@ -66,12 +72,18 @@ function appOctokit(config: GitHubLakeAppConfig): Octokit {
       clientSecret: config.clientSecret,
     },
     userAgent: USER_AGENT,
+    log: octokitLog(),
     request: { timeout: GITHUB_REQUEST_TIMEOUT_MS },
   });
 }
 
 function tokenOctokit(token: string): Octokit {
-  return new Octokit({ auth: token, userAgent: USER_AGENT, request: { timeout: GITHUB_REQUEST_TIMEOUT_MS } });
+  return new Octokit({
+    auth: token,
+    userAgent: USER_AGENT,
+    log: octokitLog(),
+    request: { timeout: GITHUB_REQUEST_TIMEOUT_MS },
+  });
 }
 
 /** Exchanges the `code` GitHub returns from the App's OAuth authorize (or user authorization on install) for a user token. */
@@ -133,6 +145,14 @@ export async function listUserInstallations(userToken: string): Promise<GitHubLa
   });
 }
 
+export type GitHubLakeUserIdentity = { id: number; login: string };
+
+/** The token's own GitHub account, recorded on a binding so each sync can re-check its repository access. */
+export async function getTokenUser(userToken: string): Promise<GitHubLakeUserIdentity> {
+  const { data } = await tokenOctokit(userToken).request('GET /user');
+  return { id: data.id, login: data.login };
+}
+
 /** Revokes a user token once its flow is done with it; only its ciphertext is ever stored (GitHubLakeAuthGrant). */
 export async function revokeInstallerToken(config: GitHubLakeAppConfig, userToken: string): Promise<void> {
   await appOctokit(config).request('DELETE /applications/{client_id}/token', {
@@ -188,6 +208,38 @@ export async function getInstallationOctokit(
   const auth = createAppAuth({ appId: config.appId, privateKey: config.privateKey });
   const { token } = await auth({ type: 'installation', installationId, repositoryIds: [repositoryId] });
   return tokenOctokit(token);
+}
+
+/**
+ * Whether the GitHub account that bound the repository can still read it. Syncs authenticate as the
+ * installation, whose access does not depend on that person, so this is what ends a binding once they
+ * lose access. Resolved by the immutable account id because logins can be renamed; needs only metadata:read.
+ */
+export async function connectingAccountCanRead(
+  octokit: Octokit,
+  fullName: string,
+  accountId: number
+): Promise<boolean> {
+  let login: string;
+  try {
+    const { data } = await octokit.request('GET /user/{account_id}', { account_id: accountId });
+    login = data.login;
+  } catch (error) {
+    if (isNotFound(error)) return false;
+    throw error;
+  }
+  const { owner, repo } = splitFullName(fullName);
+  try {
+    const { data } = await octokit.request('GET /repos/{owner}/{repo}/collaborators/{username}/permission', {
+      owner,
+      repo,
+      username: login,
+    });
+    return data.permission !== 'none';
+  } catch (error) {
+    if (isNotFound(error)) return false;
+    throw error;
+  }
 }
 
 /** GitHub redirects a renamed or transferred repository, so the stored name still resolves; the id check is the guard. */

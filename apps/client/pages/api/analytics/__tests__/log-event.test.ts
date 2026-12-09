@@ -4,12 +4,13 @@ import { createMocks } from 'node-mocks-http';
 import {
   AiEvents,
   CreditPurchaseEvents,
+  DesktopEvents,
   FirstRunEvents,
   MfaEnrollmentEvents,
   OrganizationEvents,
 } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
-import { ForbiddenError } from '@bike4mind/server-utils/utils/errors';
+import { BadRequestError, ForbiddenError } from '@bike4mind/server-utils/utils/errors';
 
 vi.mock('@server/middlewares/baseApi', () => ({
   baseApi: () => ({ post: (fn: (req: unknown, res: unknown) => unknown) => fn }),
@@ -76,6 +77,27 @@ describe('POST /api/analytics/log-event', () => {
     );
   });
 
+  it.each(['Not A Type', undefined, 42])('answers 400 for the unregistered type %s', async type => {
+    const { run } = call({ type, metadata: {} }, { user: roundsPlayer });
+
+    await expect(run()).rejects.toBeInstanceOf(BadRequestError);
+    expect(mockLogEvent).not.toHaveBeenCalled();
+    expect(mockEmitProductEvent).not.toHaveBeenCalled();
+  });
+
+  it('records a desktop event', async () => {
+    const metadata = { enabled: false, source: 'settings' };
+    const { res, run } = call({ type: DesktopEvents.AMBIENT_GLOW_CHOICE, metadata });
+
+    await run();
+
+    expect(mockLogEvent).toHaveBeenCalledWith(
+      { type: DesktopEvents.AMBIENT_GLOW_CHOICE, metadata, userId: 'user_1' },
+      expect.anything()
+    );
+    expect(res.statusCode).toBe(204);
+  });
+
   it.each([
     CreditPurchaseEvents.CHECKOUT_STARTED,
     CreditPurchaseEvents.CREDITS_GRANTED,
@@ -138,8 +160,8 @@ describe('POST /api/analytics/log-event', () => {
     });
 
     it('forwards nothing for an event the log refuses', async () => {
-      mockLogEvent.mockRejectedValueOnce(new Error('Invalid counter event: Not A Type'));
-      const { run } = call({ type: 'Not A Type', metadata: {} }, { user: roundsPlayer });
+      mockLogEvent.mockRejectedValueOnce(new Error('Invalid counter event'));
+      const { run } = call({ type: AiEvents.AI_GENERATE_IMAGE, metadata: {} }, { user: roundsPlayer });
 
       await expect(run()).rejects.toThrow('Invalid counter event');
       expect(mockEmitProductEvent).not.toHaveBeenCalled();

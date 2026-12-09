@@ -32,6 +32,16 @@ vi.mock('@bike4mind/database', () => ({
   adminSettingsRepository: { getSettingsValue: async () => undefined },
   cacheRepository: { tryIncrementWithinLimitFixedWindow: (...a: unknown[]) => mockRateLimit(...a) },
 }));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
+  adminSettingsRepository: { getSettingsValue: async () => undefined },
+}));
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', () => ({
+  cacheRepository: { tryIncrementWithinLimitFixedWindow: (...a: unknown[]) => mockRateLimit(...a) },
+}));
+// skillWrite imports the repository from the model subpath; it has to see the same mock as the route.
+vi.mock('@bike4mind/database/models/ai/SkillModel', async () => ({
+  skillRepository: (await import('@bike4mind/database')).skillRepository,
+}));
 
 const mockWithdrawSkillListings = vi.fn();
 vi.mock('@bike4mind/server-utils/skillMarket/market', async importOriginal => ({
@@ -51,6 +61,9 @@ vi.mock('@server/skillMarket/classifySkill', () => ({
 // here is org-scoped, so findById is never reached, but the import must resolve.
 const mockOrgFindById = vi.fn().mockResolvedValue(null);
 vi.mock('@bike4mind/database/infra', () => ({
+  organizationRepository: { findById: (...a: unknown[]) => mockOrgFindById(...a) },
+}));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
   organizationRepository: { findById: (...a: unknown[]) => mockOrgFindById(...a) },
 }));
 
@@ -470,6 +483,26 @@ describe('/api/skills/[id] PUT - global skill content changes go through the Ski
         new: true,
       }
     );
+  });
+
+  it('loads the scan again on the next global-skill update after a failed load', async () => {
+    vi.resetModules();
+    vi.doMock('@server/skillMarket/globalSkillUpdate', () => {
+      throw new Error('scan failed to load');
+    });
+    const { default: freshHandler } = await import('@pages/api/skills/[id]/index');
+    mockFindById.mockResolvedValue(skillDoc({ isGlobalRead: true }));
+
+    const first = makeReqRes('PUT', OWNER, { body: 'changed' });
+    await expect(freshHandler(first.req, first.res)).rejects.toThrow();
+    expect(mockClassify).not.toHaveBeenCalled();
+    expect(mockUpdateGuarded).not.toHaveBeenCalled();
+
+    vi.doUnmock('@server/skillMarket/globalSkillUpdate');
+    const second = makeReqRes('PUT', OWNER, { body: 'changed' });
+    await freshHandler(second.req, second.res);
+    expect(mockClassify).toHaveBeenCalledTimes(1);
+    expect(mockUpdateGuarded).toHaveBeenCalledWith(expect.objectContaining({ body: 'changed' }), { new: true });
   });
 });
 

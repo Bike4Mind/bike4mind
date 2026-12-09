@@ -4,6 +4,7 @@ import {
   IFileTagRepository,
   IAdminSettingsRepository,
   IScopedSettingsRepository,
+  IDataLakeAccessGrantRepository,
   IDataLakeRepository,
   IResearchDataRepository,
   IResearchTaskRepository,
@@ -14,11 +15,11 @@ import {
   KnowledgeType,
   ResearchTaskStatus,
   ResearchTaskType,
+  limitConcurrency,
 } from '@bike4mind/common';
 import { NotFoundError, secureParameters, UnprocessableEntityError, FunctionQueueRunner } from '@bike4mind/utils';
 import { createSendStatusUpdate } from './utils';
 import { z } from 'zod';
-import plimit from 'p-limit';
 import { ssrfSafeDownload } from '@bike4mind/fab-pipeline';
 import { fileTypeFromBuffer } from 'file-type';
 import { SupportedFabFileMimeTypes } from '@bike4mind/common';
@@ -47,6 +48,8 @@ interface IResearchTaskDownloadRelevantLinksAdapters {
     scopedSettings?: Pick<IScopedSettingsRepository, 'findOverrides'>;
     // 'find' is forwarded straight to createFabFile, for its fallback tagger's prefix-overlap check.
     dataLakes: Pick<IDataLakeRepository, 'findByDatalakeTag' | 'find'>;
+    // Forwarded to createFabFile: a research tag under a lake's prefix is refused without it.
+    dataLakeAccessGrants?: Pick<IDataLakeAccessGrantRepository, 'listByLake' | 'listActiveByLakes'>;
   };
   storage: CreateFabFileAdapters['storage'];
   logger?: {
@@ -117,7 +120,7 @@ export const downloadRelevantLinks = async (
     currentProgress: currentProgressTracker,
   });
 
-  const limit = plimit(BATCH_SIZE);
+  const limit = limitConcurrency(BATCH_SIZE);
   function getIndex(url: string) {
     return (researchTask as IResearchTaskScrape).urls.findIndex(url => url === url);
   }
@@ -230,7 +233,14 @@ export const downloadRelevantLinks = async (
             downloadedFile = await fabFilesService.createFabFile(user.id, downloadedFileData, {
               db: adapters.db,
               storage: adapters.storage,
+              dropRefusedPrefixArmJoins: true,
             });
+            if (existingDownloadResult) {
+              await db.researchDatas.update({
+                id: existingDownloadResult.researchData.id,
+                fabFileId: downloadedFile.id,
+              });
+            }
             logger?.info(
               `✅ [DOWNLOAD_${index + 1}] File created: ${downloadedFile.id} ${
                 downloadedFile.mimeType

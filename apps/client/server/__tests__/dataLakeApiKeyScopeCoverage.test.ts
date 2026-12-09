@@ -24,6 +24,11 @@ import {
   listDataLakeProposalsContract,
   decideDataLakeProposalContract,
   getDataLakeConfigHistoryContract,
+  undoDataLakeConfigChangeContract,
+  followDataLakeContract,
+  unfollowDataLakeContract,
+  moveDataLakeResearchSiteContract,
+  listPublicDataLakesContract,
 } from '@bike4mind/common';
 import { methodBlocks } from './scopeCoverageHelpers';
 
@@ -64,7 +69,20 @@ const READ_ONLY_POST_ROUTES = new Set(['semantic-search.ts', 'rlm-answer.ts', 'c
  * - listed by hand (not inferred from `auth: 'jwtOnly'`) so each exemption is a reviewed claim
  * rather than something a route silently opts into by omission.
  */
-const JWT_ONLY_ROUTES = new Set(['[id]/membership-diff.ts']);
+const JWT_ONLY_ROUTES = new Set([
+  '[id]/membership-diff.ts',
+  '[id]/config-history/[eventId]/undo.ts',
+  '[id]/proposals/host-counts.ts',
+  '[id]/research/configs/[configId]/sites.ts',
+  '[id]/follow.ts',
+  '[id]/feed.ts',
+  '[id]/grant-offers.ts',
+  '[id]/my-grant.ts',
+  'grant-offers/index.ts',
+  'grant-offers/[offerId]/accept.ts',
+  'grant-offers/[offerId]/decline.ts',
+  'research-assist.ts',
+]);
 
 /**
  * Routes whose gate must be pinned to a SPECIFIC constant, not merely "some DATA_LAKE_ constant".
@@ -112,6 +130,10 @@ const V1_EXPECTED_SCOPES = [
   [listDataLakeProposalsContract, DATA_LAKE_READ_API_KEY_SCOPES] as const,
   [decideDataLakeProposalContract, DATA_LAKE_WRITE_API_KEY_SCOPES] as const,
   [getDataLakeConfigHistoryContract, DATA_LAKE_READ_API_KEY_SCOPES] as const,
+  [undoDataLakeConfigChangeContract, DATA_LAKE_WRITE_API_KEY_SCOPES] as const,
+  [followDataLakeContract, DATA_LAKE_WRITE_API_KEY_SCOPES] as const,
+  [unfollowDataLakeContract, DATA_LAKE_WRITE_API_KEY_SCOPES] as const,
+  [moveDataLakeResearchSiteContract, DATA_LAKE_WRITE_API_KEY_SCOPES] as const,
 ];
 
 // Keyed by the identifier a route passes to nextRouteForContract(), so the source scan can tie
@@ -134,6 +156,10 @@ const V1_CONTRACTS_BY_IDENTIFIER = {
   listDataLakeProposalsContract,
   decideDataLakeProposalContract,
   getDataLakeConfigHistoryContract,
+  undoDataLakeConfigChangeContract,
+  followDataLakeContract,
+  unfollowDataLakeContract,
+  moveDataLakeResearchSiteContract,
 };
 
 describe('data-lake routes declare an API-key scope gate', () => {
@@ -227,6 +253,16 @@ describe('public /api/v1/data-lakes routes gate scopes through their contract', 
       expect(c.scopes).toBe(expectedScopes);
     }
   );
+});
+
+// The catalog sits outside /api/v1/data-lakes so a lake slugged "public" keeps its own URL.
+describe('GET /api/v1/public-data-lakes gates scopes through its contract', () => {
+  it('is pinned to the read scopes and built by nextRouteForContract', () => {
+    expect(listPublicDataLakesContract.scopes).toBe(DATA_LAKE_READ_API_KEY_SCOPES);
+    const source = readFileSync(path.join(V1_ROUTES_DIR, '..', 'public-data-lakes.ts'), 'utf8');
+    expect(source).not.toContain('baseApi(');
+    expect(source).toMatch(/nextRouteForContract\(\s*listPublicDataLakesContract/);
+  });
 });
 
 describe('methodBlocks splitter', () => {

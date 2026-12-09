@@ -3,6 +3,7 @@ import {
   fabFileRepository,
   Group,
   spaceRepository,
+  spaceAuditRepository,
   inviteRepository,
   organizationRepository,
   Project,
@@ -24,6 +25,7 @@ import { cleanUpRevokedFileReferences, projectRevokeCleanupTargets } from '@serv
 import { getInviteTypeName } from '@server/utils/mailer/inviteNotificationEmail';
 import { notifyInvitees, reserveInviteSendBudget } from '@server/utils/inviteSendLimits';
 import type { ProjectMutationContext } from './attachSessionsToProject';
+import { rescopeUserSubscriptions } from '@server/websocket/rescopeUserSubscriptions';
 
 /**
  * The member, invite and system-prompt writes behind /api/projects/[id]/(members|invites|systemPrompts)
@@ -44,7 +46,8 @@ export async function removeProjectMember(
   // Read before the leave: its cascade prunes the project's file list.
   const cleanUpTargets = await projectRevokeCleanupTargets(projectId, memberId || user.id, logger);
 
-  const project = await withTransaction(async () => {
+  const committed = await withTransaction(async () => {
+    const affected = new Set<string>();
     const left = await projectService.leaveProject(
       user,
       { id: projectId, userIdToRemove: memberId },
@@ -55,6 +58,7 @@ export async function removeProjectMember(
           fabFiles: fabFileRepository,
           users: userRepository,
         },
+        onAccessRemoved: ids => ids.forEach(id => affected.add(id)),
       }
     );
 
@@ -83,8 +87,10 @@ export async function removeProjectMember(
       );
     }
 
-    return left;
+    return { project: left, affectedUserIds: [...affected] };
   });
+  const { project } = committed;
+  await rescopeUserSubscriptions(committed.affectedUserIds, logger);
 
   // After the commit, outside its session (see cleanUpDeletedFileReferences).
   await cleanUpRevokedFileReferences(cleanUpTargets, logger);
@@ -92,11 +98,15 @@ export async function removeProjectMember(
   return project;
 }
 
-const systemPromptAdapters = { db: { fabFiles: fabFileRepository, projects: projectRepository } };
+// Built per call, not at module load: route tests mock @bike4mind/database with only the
+// repositories they use, and reading one missing from that mock at import fails the whole file.
+const systemPromptAdapters = () => ({
+  db: { fabFiles: fabFileRepository, projects: projectRepository, users: userRepository, invites: inviteRepository },
+});
 
 export async function addProjectSystemPrompts(ctx: Ctx, projectId: string, fileIds: string[]) {
   const project = await withTransaction(() =>
-    projectService.addSystemPrompts(ctx.user, { projectId, fileIds }, systemPromptAdapters)
+    projectService.addSystemPrompts(ctx.user, { projectId, fileIds }, systemPromptAdapters())
   );
 
   await Promise.all(
@@ -116,9 +126,19 @@ export async function addProjectSystemPrompts(ctx: Ctx, projectId: string, fileI
 }
 
 export async function removeProjectSystemPrompts(ctx: Ctx, projectId: string, fileIds: string[]) {
-  const project = await withTransaction(() =>
-    projectService.removeSystemPrompts(ctx.user, { projectId, fileIds }, systemPromptAdapters)
-  );
+  const { project, affectedUserIds } = await withTransaction(async () => {
+    const affected = new Set<string>();
+    const project = await projectService.removeSystemPrompts(
+      ctx.user,
+      { projectId, fileIds },
+      {
+        ...systemPromptAdapters(),
+        onAccessRemoved: ids => ids.forEach(id => affected.add(id)),
+      }
+    );
+    return { project, affectedUserIds: [...affected] };
+  });
+  await rescopeUserSubscriptions(affectedUserIds, ctx.logger);
 
   await Promise.all(
     fileIds.map(promptId =>
@@ -139,7 +159,7 @@ export async function removeProjectSystemPrompts(ctx: Ctx, projectId: string, fi
 /** Flips the prompt when `enabled` is omitted (the SPA toggle), otherwise sets it. */
 export async function setProjectSystemPrompt(ctx: Ctx, projectId: string, fileId: string, enabled?: boolean) {
   return withTransaction(() =>
-    projectService.toggleSystemPrompt(ctx.user, { projectId, fileId, enabled }, systemPromptAdapters)
+    projectService.toggleSystemPrompt(ctx.user, { projectId, fileId, enabled }, systemPromptAdapters())
   );
 }
 
@@ -182,6 +202,7 @@ export async function createProjectInvite(ctx: Ctx, requestedProjectId: string, 
           organizations: organizationRepository,
           groups: Group,
           spaces: spaceRepository,
+          spaceAudit: spaceAuditRepository,
         },
       }
     )

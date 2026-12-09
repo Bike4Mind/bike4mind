@@ -24,7 +24,16 @@ private struct GalleryContent: View {
   @Environment(AppServices.self) private var services
   private let tracker: GenerationTracker
 
-  private let columns = [GridItem(.adaptive(minimum: 110), spacing: 2)]
+  private static let tileMinimum: CGFloat = 110
+  private let columns = [GridItem(.adaptive(minimum: Self.tileMinimum), spacing: 2)]
+
+  /// Overfills `size` by at least one row whatever column count the adaptive grid picks, so the
+  /// clipped skeleton never ends in a ragged row.
+  private static func skeletonTileCount(filling size: CGSize) -> Int {
+    let columns = Int((size.width / tileMinimum).rounded(.up))
+    let rows = Int((size.height / tileMinimum).rounded(.up)) + 1
+    return max(0, columns * rows)
+  }
 
   init(
     api: any MediaAPI, firstPages: MediaFirstPageStore,
@@ -40,6 +49,7 @@ private struct GalleryContent: View {
 
   var body: some View {
     content
+      .readablePageWidth()
       .safeAreaInset(edge: .bottom, spacing: 0) {
         VStack(spacing: 0) {
           GenerationTilesView(
@@ -51,7 +61,20 @@ private struct GalleryContent: View {
       .onChange(of: tracker.succeededCount) { Task { await model.refresh() } }
       .background(Tokens.Palette.background)
       .navigationTitle("Studio")
-      .navigationBarTitleDisplayMode(.large)
+      // A system large title takes its leading margin from the window edge, so beside the iPad sidebar it sat
+      // flush against the divider; there the title is drawn here instead, with the page's own margin.
+      .navigationBarTitleDisplayMode(services.navigator.usesSidebarLayout ? .inline : .large)
+      .safeAreaInset(edge: .top, spacing: 0) {
+        if services.navigator.usesSidebarLayout {
+          Text("Studio")
+            .font(.largeTitle.bold())
+            .accessibilityAddTraits(.isHeader)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, Tokens.Spacing.l)
+            .padding(.bottom, Tokens.Spacing.s)
+            .background(Tokens.Palette.background)
+        }
+      }
       .toolbar { ToolbarItem(placement: .principal) { filter } }
       .navigationDestination(item: $openItem) { item in
         MediaDetailView(item: item, api: services.media)
@@ -103,9 +126,17 @@ private struct GalleryContent: View {
   private var content: some View {
     switch (model.state, model.items.isEmpty) {
     case (.idle, true), (.loading, true):
-      ProgressView("Loading media")
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityIdentifier("media-loading")
+      GeometryReader { proxy in
+        SkeletonContainer(label: "Loading media") {
+          LazyVGrid(columns: columns, spacing: 2) {
+            ForEach(0..<Self.skeletonTileCount(filling: proxy.size), id: \.self) { _ in SkeletonTile() }
+          }
+        }
+      }
+      // The grid below is not a scroll view, so `readablePageWidth()` misses it; cap it to the same column.
+      .frame(maxWidth: Tokens.Layout.pageMaxWidth)
+      .frame(maxWidth: .infinity)
+      .accessibilityIdentifier("media-loading")
     case (.failed(let error), true):
       ContentUnavailableView {
         Label("Couldn't load your media", systemImage: "wifi.exclamationmark")

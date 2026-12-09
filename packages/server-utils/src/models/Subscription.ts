@@ -1,16 +1,17 @@
-import { mongoose } from '@bike4mind/database';
+import mongoose from 'mongoose';
+import mongooseLeanVirtuals from 'mongoose-lean-virtuals';
 import {
   ISubscription,
   ISubscriptionRepository,
+  PLAN_STORAGE_GRANTING_STATUSES,
   SubscriptionOwnerType,
   SubscriptionSource,
   TERMINAL_SUBSCRIPTION_STATUSES,
   pickDisplayedSubscription,
   resolveSubscriptionSource,
 } from '../lib/subscriptions/types';
-import BaseRepository from '@bike4mind/database';
+import BaseRepository from '@bike4mind/db-core';
 import { IMongoDocument } from '@bike4mind/common';
-import { executeFacetCompatible } from '@bike4mind/database';
 
 // One campaign touch (see SubscriptionAcquisition). Subdocument with no _id: it is a value.
 const TouchSchema = new mongoose.Schema(
@@ -94,6 +95,10 @@ const SubscriptionSchema = new mongoose.Schema<ISubscription>(
       type: Date,
       required: false,
     },
+    billingNoticeKeys: {
+      type: [String],
+      default: undefined,
+    },
     acquisition: {
       type: new mongoose.Schema(
         {
@@ -143,6 +148,10 @@ SubscriptionSchema.index({ status: 1, createdAt: -1, _id: -1 });
 // 20260921236300_ensure-subscription-mirror-indexes migration; keep the two in sync.
 SubscriptionSchema.index({ source: 1, status: 1, periodEndsAt: 1 });
 SubscriptionSchema.index({ cancelAtPeriodEnd: 1, status: 1 });
+
+// The database root registers this plugin globally, but only models compiled after the root loads
+// get it; applied here so lean({ virtuals: true }) keeps `id` on routes that never load the root.
+SubscriptionSchema.plugin(mongooseLeanVirtuals);
 
 // Invoices remembered per row for the payment-failed claim. Only invoices still inside Stripe's
 // retry window can fire again, so a short history is enough and keeps the row bounded.
@@ -194,6 +203,21 @@ class SubscriptionRepository extends BaseRepository<ISubscription & IMongoDocume
         status: 'active',
       })
       .lean({ virtuals: true });
+  }
+
+  /**
+   * Whether the user still has an active or trialing subscription other than `excludeSubscriptionId`
+   * (any source, admin grants included). An ended subscription must not take away a storage allowance
+   * another live subscription still grants.
+   */
+  async hasOtherGrantingUserSubscription(userId: string, excludeSubscriptionId: string): Promise<boolean> {
+    const row = await this.model.exists({
+      ownerType: SubscriptionOwnerType.User,
+      ownerId: userId,
+      status: { $in: [...PLAN_STORAGE_GRANTING_STATUSES] },
+      subscriptionId: { $ne: excludeSubscriptionId },
+    });
+    return row !== null;
   }
 
   /** Active subscriptions of any of `ownerIds`, in one `$in` read on the {ownerType, ownerId, status} index. */
@@ -368,6 +392,21 @@ class SubscriptionRepository extends BaseRepository<ISubscription & IMongoDocume
     await this.model.updateOne({ subscriptionId }, { $unset: { nonPaymentCancelNotifiedAt: '' } });
   }
 
+  async claimBillingNotice(subscriptionId: string, key: string): Promise<boolean> {
+    if (!subscriptionId) return false;
+    const { modifiedCount } = await this.model.updateOne(
+      { subscriptionId, billingNoticeKeys: { $ne: key } },
+      { $push: { billingNoticeKeys: { $each: [key], $slice: -PAYMENT_FAILURE_NOTICE_HISTORY } } },
+      { runValidators: true }
+    );
+    return modifiedCount === 1;
+  }
+
+  async releaseBillingNotice(subscriptionId: string, key: string): Promise<void> {
+    if (!subscriptionId) return;
+    await this.model.updateOne({ subscriptionId }, { $pull: { billingNoticeKeys: key } }, { runValidators: true });
+  }
+
   /**
    * Find all subscriptions with owner details (User or Organization)
    * @param search Optional search term for owner email or name
@@ -497,14 +536,15 @@ class SubscriptionRepository extends BaseRepository<ISubscription & IMongoDocume
       });
     }
 
-    // Use DocumentDB compatible aggregation
-    const { convertPipelineForDocumentDB } = await import('@bike4mind/database');
-    const convertedPipeline = convertPipelineForDocumentDB(pipeline);
-
-    const results = await executeFacetCompatible(this.model, convertedPipeline, {
-      metadata: [{ $count: 'total' }],
-      data: [{ $skip: skip }, { $limit: limit }],
-    });
+    const results = await this.model.aggregate([
+      ...pipeline,
+      {
+        $facet: {
+          metadata: [{ $count: 'total' }],
+          data: [{ $skip: skip }, { $limit: limit }],
+        },
+      },
+    ]);
 
     const subscriptions = results[0].data || [];
     const total = results[0].metadata[0]?.total || 0;
@@ -653,34 +693,38 @@ class SubscriptionRepository extends BaseRepository<ISubscription & IMongoDocume
     // Base pipeline to filter by ownerType if specified
     const basePipeline = ownerType ? [{ $match: { ownerType } }] : [];
 
-    // Execute with DocumentDB compatibility
-    const stats = await executeFacetCompatible(this.model, basePipeline, {
-      // Total subscriptions
-      total: [{ $count: 'count' }],
+    const stats = await this.model.aggregate([
+      ...basePipeline,
+      {
+        $facet: {
+          // Total subscriptions
+          total: [{ $count: 'count' }],
 
-      // Active subscriptions
-      // NOTE: "live subscriber" here = `status: 'active'` on User-owned subs.
-      // This exact definition is mirrored (hand-transcribed, raw collection)
-      // by the Overwatch product-stats self-report cron in the premium
-      // overlay, which cannot import this model. If the live-status set ever
-      // changes (e.g. counting `trialing`), update that mirror in the same
-      // change or the dashboard's subscriber count silently diverges.
-      active: [{ $match: { status: 'active' } }, { $count: 'count' }],
+          // Active subscriptions
+          // NOTE: "live subscriber" here = `status: 'active'` on User-owned subs.
+          // This exact definition is mirrored (hand-transcribed, raw collection)
+          // by the Overwatch product-stats self-report cron in the premium
+          // overlay, which cannot import this model. If the live-status set ever
+          // changes (e.g. counting `trialing`), update that mirror in the same
+          // change or the dashboard's subscriber count silently diverges.
+          active: [{ $match: { status: 'active' } }, { $count: 'count' }],
 
-      // Subscriptions expiring this month
-      expiringThisMonth: [
-        {
-          $match: {
-            status: 'active',
-            periodEndsAt: { $gte: startOfMonth, $lte: endOfMonth },
-          },
+          // Subscriptions expiring this month
+          expiringThisMonth: [
+            {
+              $match: {
+                status: 'active',
+                periodEndsAt: { $gte: startOfMonth, $lte: endOfMonth },
+              },
+            },
+            { $count: 'count' },
+          ],
+
+          // Canceled subscriptions
+          canceled: [{ $match: { canceledAt: { $ne: null } } }, { $count: 'count' }],
         },
-        { $count: 'count' },
-      ],
-
-      // Canceled subscriptions
-      canceled: [{ $match: { canceledAt: { $ne: null } } }, { $count: 'count' }],
-    });
+      },
+    ]);
 
     // Handle case where counts might be null (no documents)
     const result = stats[0] || {};

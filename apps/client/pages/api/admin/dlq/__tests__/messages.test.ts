@@ -11,6 +11,7 @@ const h = vi.hoisted(() => ({
   resolveConsumerLogsForSourceQueue: vi.fn(),
   findForMessages: vi.fn(),
   countAttempts: vi.fn(),
+  findUsersByEmail: vi.fn(),
   sourceQueue: 'webhookDeliveryQueue' as string | null,
   replaySafety: 'unsafe',
   staleWhen: undefined as string | undefined,
@@ -28,7 +29,11 @@ vi.mock('@server/middlewares/adminApi', () => ({
 }));
 vi.mock('@bike4mind/server-utils/utils/dlqRegistry', () => ({
   getDlqByLabel: (label: string) =>
-    label === 'q1' ? { label, sourceQueue: h.sourceQueue, replay: h.replaySafety, staleWhen: h.staleWhen } : undefined,
+    label === 'q1'
+      ? { label, sourceQueue: h.sourceQueue, replay: h.replaySafety, staleWhen: h.staleWhen }
+      : label === 'restricted'
+        ? { label, sourceQueue: null, replay: 'unsafe', restrictedBody: true }
+        : undefined,
   getDlqUrl: () => 'https://sqs.example/dlq',
   getSourceQueueUrl: () => 'https://sqs.example/physical-source',
   describeDlqMessage: () => null,
@@ -44,6 +49,9 @@ vi.mock('@bike4mind/server-utils/utils/sqs', () => ({
 vi.mock('@bike4mind/database', () => ({
   dlqFailureRepository: { findForMessages: h.findForMessages },
   dlqReplayLogRepository: { countAttemptsByMessage: h.countAttempts },
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
+  userRepository: { findAllByEmailsOrUsernames: h.findUsersByEmail },
 }));
 vi.mock('@aws-sdk/client-eventbridge', () => ({
   EventBridgeClient: vi.fn().mockImplementation(function () {
@@ -323,6 +331,115 @@ describe('GET /api/admin/dlq/messages', () => {
 
     expect(h.receiveFromQueue).toHaveBeenCalledWith('https://sqs.example/dlq', 10, 0, 2, ['All']);
     expect(body.messages[0].receiptHandle).toBeUndefined();
+  });
+
+  it('withholds a restricted queue body without logs:read_restricted and shows it to a holder or full admin', async () => {
+    h.findUsersByEmail.mockResolvedValue([{ email: 'A@example.com' }]);
+    h.receiveFromQueue.mockResolvedValue([
+      { ...message, Body: '{"detail":{"to":"a@example.com","body":"code 123456"}}' },
+    ]);
+    for (const adminPermissions of [['support:read'], ['support:read', 'settings:manage']]) {
+      const row = (await peek(adminPermissions, 'restricted')).messages[0];
+      expect(row).toMatchObject({ body: '', bodyWithheld: true });
+      expect(JSON.stringify(row)).not.toContain('123456');
+    }
+
+    const res = { json: vi.fn() };
+    await h.handler!({ query: { queue: 'restricted' }, user: { id: 'u1', isAdmin: true } }, res);
+    const row = res.json.mock.calls[0][0].messages[0];
+    expect(row.body).toContain('123456');
+    expect(row).not.toHaveProperty('bodyWithheld');
+
+    const delegateRow = (await peek(['support:read', 'logs:read_restricted'], 'restricted')).messages[0];
+    expect(delegateRow.body).toContain('123456');
+    expect(delegateRow).not.toHaveProperty('bodyWithheld');
+  });
+
+  it.each([
+    ['addressed to an account with admin access', [{ email: 'a@example.com', adminPermissions: ['support:read'] }]],
+    ['addressed to a full admin', [{ email: 'a@example.com', isAdmin: true }]],
+    [
+      'addressed to an account scheduled for deletion',
+      [{ email: 'a@example.com', deletion: { requestedAt: new Date() } }],
+    ],
+  ])('withholds a restricted body %s from a logs:read_restricted delegate', async (_label, users) => {
+    h.findUsersByEmail.mockResolvedValue(users);
+    h.receiveFromQueue.mockResolvedValue([
+      { ...message, Body: '{"detail":{"to":"b@example.com, a@example.com","body":"code 123456"}}' },
+    ]);
+    const row = (await peek(['support:read', 'logs:read_restricted'], 'restricted')).messages[0];
+    expect(row).toMatchObject({ body: '', bodyWithheld: true });
+    expect(JSON.stringify(row)).not.toContain('123456');
+  });
+
+  it.each([
+    ['no recipients resolve', []],
+    ['only one recipient resolves', [{ email: 'a@example.com' }]],
+    [
+      'a case-insensitive account collision includes an admin',
+      [{ email: 'a@example.com' }, { email: 'A@example.com', isAdmin: true }, { email: 'b@example.com' }],
+    ],
+  ])('withholds a restricted body when %s', async (_label, users) => {
+    h.findUsersByEmail.mockResolvedValue(users);
+    h.receiveFromQueue.mockResolvedValue([
+      { ...message, Body: '{"detail":{"to":"a@example.com, b@example.com","body":"code 123456"}}' },
+    ]);
+    const row = (await peek(['support:read', 'logs:read_restricted'], 'restricted')).messages[0];
+    expect(row).toMatchObject({ body: '', bodyWithheld: true });
+    expect(JSON.stringify(row)).not.toContain('123456');
+  });
+
+  it('reveals a restricted body when every recipient resolves to an ordinary account', async () => {
+    h.findUsersByEmail.mockResolvedValue([{ email: 'A@example.com' }, { email: 'b@example.com' }]);
+    h.receiveFromQueue.mockResolvedValue([
+      { ...message, Body: '{"detail":{"to":"a@example.com, B@example.com","body":"code 123456"}}' },
+    ]);
+    const row = (await peek(['support:read', 'logs:read_restricted'], 'restricted')).messages[0];
+    expect(row.body).toContain('123456');
+    expect(row).not.toHaveProperty('bodyWithheld');
+  });
+
+  it('resolves a display-name recipient to its address and withholds a body with an unparseable recipient', async () => {
+    h.findUsersByEmail.mockResolvedValue([{ email: 'a@example.com', isAdmin: true }]);
+    h.receiveFromQueue.mockResolvedValue([
+      { ...message, Body: '{"detail":{"to":"Admin Person <A@example.com>","body":"code 123456"}}' },
+    ]);
+    expect((await peek(['logs:read_restricted'], 'restricted')).messages[0]).toMatchObject({ bodyWithheld: true });
+    expect(h.findUsersByEmail).toHaveBeenLastCalledWith(['a@example.com'], []);
+
+    h.findUsersByEmail.mockClear();
+    h.receiveFromQueue.mockResolvedValue([
+      { ...message, Body: '{"detail":{"to":"b@example.com, undisclosed-recipients:;","body":"code 123456"}}' },
+    ]);
+    expect((await peek(['logs:read_restricted'], 'restricted')).messages[0]).toMatchObject({ bodyWithheld: true });
+    expect(h.findUsersByEmail).not.toHaveBeenCalled();
+  });
+
+  it('withholds a restricted body from a delegate calling with an API key, but not from a full admin', async () => {
+    h.findUsersByEmail.mockResolvedValue([]);
+    h.receiveFromQueue.mockResolvedValue([
+      { ...message, Body: '{"detail":{"to":"a@example.com","body":"code 123456"}}' },
+    ]);
+    const viaKey = async (user: Record<string, unknown>) => {
+      const res = { json: vi.fn() };
+      await h.handler!({ query: { queue: 'restricted' }, user, apiKeyInfo: { keyId: 'k1', scopes: [] } }, res);
+      return res.json.mock.calls[0][0].messages[0];
+    };
+    expect(await viaKey({ id: 'u1', isAdmin: false, adminPermissions: ['logs:read_restricted'] })).toMatchObject({
+      bodyWithheld: true,
+    });
+    expect((await viaKey({ id: 'u1', isAdmin: true })).body).toContain('123456');
+  });
+
+  it('withholds a restricted body naming no recipient, or when recipients cannot be resolved', async () => {
+    h.receiveFromQueue.mockResolvedValue([{ ...message, Body: '{"detail":{"body":"code 123456"}}' }]);
+    expect((await peek(['logs:read_restricted'], 'restricted')).messages[0]).toMatchObject({ bodyWithheld: true });
+
+    h.findUsersByEmail.mockRejectedValue(new Error('db down'));
+    h.receiveFromQueue.mockResolvedValue([
+      { ...message, Body: '{"detail":{"to":"a@example.com","body":"code 123456"}}' },
+    ]);
+    expect((await peek(['logs:read_restricted'], 'restricted')).messages[0]).toMatchObject({ bodyWithheld: true });
   });
 
   it('returns one row per message id, keeping the copy with the highest receive count', async () => {

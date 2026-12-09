@@ -1,4 +1,5 @@
 import B4MKit
+import EventKit
 import SwiftUI
 
 /// Routes between sign-in, the locked screen and the signed-in shell purely from `AuthController.state`;
@@ -61,9 +62,19 @@ struct RootView: View {
     }
     .onChange(of: scenePhase, initial: true) { _, phase in
       // Lock on the way out so the app-switcher snapshot never shows content.
-      if phase == .background { auth.lockIfNeeded() }
+      if phase == .background {
+        if auth.state == .signedIn || auth.state == .locked {
+          services.busyBlockRefresh.scheduleNext(after: services.busyBlockSyncer.lastOutcome)
+        }
+        auth.lockIfNeeded()
+      }
       guard phase == .active else { return }
       appDidBecomeActive()
+    }
+    .onReceive(NotificationCenter.default.publisher(for: .EKEventStoreChanged)) { _ in
+      guard auth.state == .signedIn else { return }
+      let syncer = services.busyBlockSyncer
+      syncer.scheduleSync(force: true)
     }
   }
 
@@ -105,6 +116,7 @@ struct RootView: View {
     let upgrade = services.clientUpgrade
     Task { await upgrade.recheck() }
     Task { await services.push.appDidBecomeActive() }
+    Task { await auth.retryPendingRevocations() }
     services.resumeCapture()
     // A socket that gave up reconnecting while backgrounded gets a fresh start.
     if auth.state == .signedIn {
@@ -112,6 +124,8 @@ struct RootView: View {
       Task { await realtime.resume() }
       services.refreshWidgetCredits()
       services.refreshWidgetPendingDecisions()
+      let syncer = services.busyBlockSyncer
+      syncer.scheduleSync()
     }
   }
 
@@ -125,6 +139,7 @@ struct RootView: View {
       // First sign-in (or a restored launch) is the moment to ask for quiet push authorization.
       Task { await services.push.sessionDidStart() }
       services.questActivities.sessionDidStart()
+      services.busyBlockSyncer.sessionDidStart()
     }
     if plan.releasesPendingRoute {
       services.navigator.releasePendingRoute()
@@ -141,6 +156,7 @@ struct RootView: View {
   private func endSession() {
     hasShownShell = false
     services.accountStatus.reset()
+    services.busyBlockRefresh.cancelPending()
     services.credits.invalidate()
     // The profile belongs to the account that fetched it; the next sign-in must not see it.
     services.accountProfiles.invalidate()
@@ -153,9 +169,11 @@ struct RootView: View {
     // Cached rows belong to the account that fetched them.
     let realtime = services.realtime
     Task { await realtime.stop() }
+    services.sessionsModel.reset()
     Task { await services.sessionListCache.clear() }
     let mediaFirstPages = services.mediaFirstPages
     Task { await mediaFirstPages.invalidate() }
+    Task { await services.discardAccountContent() }
     services.push.sessionDidEnd()
     services.voiceCatalog.reset()
     // A session that ended on its own cannot unregister tokens; the activities still must not linger.

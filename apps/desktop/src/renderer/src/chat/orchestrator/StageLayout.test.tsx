@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import type { HostBridgeApi } from '@shared/hostBridge';
+import { chatBackedHostBridge } from '../../__fixtures__/chatBackedHostBridge';
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ViewSnapshot } from '@shared/viewSnapshot';
@@ -8,6 +10,7 @@ import { snapshotView, type SnapshotViewProps } from './snapshotView';
 import { presenterAgentTitle } from './presenter';
 import { RESIZE_KEY_STEP } from './StageLayout';
 import { agentFixture, createThemedMount, el, query } from './testUtils';
+import { sessionFixture } from './sessionFixture';
 
 const chime = vi.hoisted(() => ({ playChime: vi.fn() }));
 vi.mock('./chime', () => chime);
@@ -71,9 +74,12 @@ const renderStage = (layout: OrchestratorLayout) =>
 beforeEach(() => {
   Element.prototype.scrollIntoView = vi.fn();
   (window as unknown as { b4m: unknown }).b4m = {
+    host: chatBackedHostBridge(),
     chat: {
       getSession: vi.fn().mockResolvedValue(null),
+      getHeldRelays: vi.fn().mockResolvedValue([]),
       onStreamEvent: vi.fn(() => () => undefined),
+      onAttachmentUploadProgress: vi.fn(() => () => undefined),
       onQueueChanged: vi.fn(() => () => undefined),
       getRunSpend: vi.fn().mockResolvedValue({ status: 'unattributed' }),
     },
@@ -231,5 +237,124 @@ describe('StageLayout in the stage', () => {
     await renderStage({ ...SIDE_BY_SIDE, split: 'column' });
     expect(el('orchestrator-layout').dataset.split).toBe('column');
     expect(el('orchestrator-pane-handle-0').getAttribute('aria-orientation')).toBe('horizontal');
+  });
+});
+
+describe('panes pinned to another session', () => {
+  // root (the active session) has the stage's agents; other is a separate orchestration with one agent.
+  const SESSIONS = [
+    sessionFixture('root'),
+    sessionFixture('a1', 'root'),
+    sessionFixture('other', undefined, { orchestrate: true, title: 'Other run' }),
+    sessionFixture('o1', 'other', { title: 'Secret other agent' }),
+  ];
+  const paneSessions = { sessions: SESSIONS, statuses: new Map(), prSummaries: new Map() };
+  const pinnedSplit = (sessionId: string): OrchestratorLayout => ({
+    split: 'row',
+    panes: [
+      { view: 'board', size: 0.5 },
+      { view: 'transit', size: 0.5, sessionId },
+    ],
+  });
+  const renderPinned = (layout: OrchestratorLayout, presenting = false) =>
+    themed.render(
+      <OrchestratorStage
+        agents={AGENTS}
+        rootId="root"
+        layout={layout}
+        onLayoutChange={onLayoutChange}
+        actions={actions}
+        introPlaying={false}
+        renderView={renderProbeView}
+        paneSessions={paneSessions}
+        presenter={presenting ? { on: true, onToggle: vi.fn() } : undefined}
+      />
+    );
+
+  it("draws the pinned session's roster in its pane and the active roster in the others", async () => {
+    await renderPinned(pinnedSplit('other'));
+    expect(
+      snapshotsByView
+        .get('board')
+        ?.agents.map(agent => agent.id)
+        .sort()
+    ).toEqual(['a1', 'a2']);
+    expect(snapshotsByView.get('transit')?.root.id).toBe('other');
+    expect(snapshotsByView.get('transit')?.agents.map(agent => agent.id)).toEqual(['o1']);
+    const pane = el('orchestrator-pane-1');
+    expect(pane.contains(el('orchestrator-pinned-pane'))).toBe(true);
+    expect(el('orchestrator-pinned-pane-label').textContent).toBe('Other run');
+  });
+
+  it("opens a clicked agent's session instead of selecting it on the active stage", async () => {
+    await renderPinned(pinnedSplit('other'));
+    act(() => el('probe-transit-open-o1').click());
+    expect(actions.open).toHaveBeenCalledWith('o1');
+    expect(query('orchestrator-peek-drawer-region')).toBeNull();
+  });
+
+  it.each([
+    ['a session no longer listed', 'deleted'],
+    ['the active session itself', 'root'],
+  ])('falls back to the active roster for a pin to %s', async (_label, sessionId) => {
+    await renderPinned(pinnedSplit(sessionId));
+    expect(query('orchestrator-pinned-pane')).toBeNull();
+    expect(snapshotsByView.get('transit')).toEqual(snapshotsByView.get('board'));
+  });
+
+  it('ignores the pin on a single pane', async () => {
+    await renderPinned({ split: 'row', panes: [{ view: 'transit', size: 1, sessionId: 'other' }] });
+    expect(query('orchestrator-pinned-pane')).toBeNull();
+    expect(snapshotsByView.get('transit')?.root.id).toBe('root');
+  });
+
+  it('redacts the pinned pane in Presenter mode too', async () => {
+    await renderPinned(pinnedSplit('other'), true);
+    const titles = snapshotsByView.get('transit')?.agents.map(agent => agent.title);
+    expect(titles).toEqual([presenterAgentTitle(1)]);
+    expect(el('orchestrator-pinned-pane-label').textContent).toBe('Session 1');
+    expect(document.body.textContent).not.toMatch(/Secret other agent|Other run/);
+  });
+
+  it('subscribes to activity only while a pane is pinned, and re-subscribes when the pin moves', async () => {
+    const bridge = (window as unknown as { b4m: { host: HostBridgeApi } }).b4m.host;
+    const request = vi.spyOn(bridge, 'request');
+    // The sessions this window holds a subscription to, from the subscribe and unsubscribe requests.
+    const live = () => {
+      const held = new Set<string>();
+      for (const [, method, params] of request.mock.calls) {
+        const sessionId = (params as { sessionId: string }).sessionId;
+        if (method === 'session/subscribe') held.add(sessionId);
+        if (method === 'session/unsubscribe') held.delete(sessionId);
+      }
+      return held;
+    };
+
+    await renderPinned(pinnedSplit('follow-active'));
+    expect(query('orchestrator-pinned-pane')).toBeNull();
+    const baseline = live();
+
+    await renderPinned(pinnedSplit('other'));
+    const pinnedOther = live();
+    expect(pinnedOther.size).toBeGreaterThan(baseline.size);
+
+    const sessions = [...SESSIONS, sessionFixture('third', undefined, { orchestrate: true, title: 'Third run' })];
+    await themed.render(
+      <OrchestratorStage
+        agents={AGENTS}
+        rootId="root"
+        layout={pinnedSplit('third')}
+        onLayoutChange={onLayoutChange}
+        actions={actions}
+        introPlaying={false}
+        renderView={renderProbeView}
+        paneSessions={{ ...paneSessions, sessions }}
+      />
+    );
+    expect(live()).not.toEqual(pinnedOther);
+    expect(live().has('third')).toBe(true);
+
+    await renderPinned({ ...SIDE_BY_SIDE });
+    expect(live()).toEqual(baseline);
   });
 });

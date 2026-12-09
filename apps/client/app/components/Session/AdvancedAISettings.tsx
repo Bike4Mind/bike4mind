@@ -16,6 +16,7 @@ import { useFeatureEnabled } from '@client/app/hooks/useFeatureEnabled';
 import ToolsButton from './AISettings/ToolsButton';
 import AgentsButton from './AISettings/AgentsButton';
 import StaleModelPrompt from './AISettings/StaleModelPrompt';
+import { isModelLocked, useAdminAssistantPlatformPays } from './AISettings/modelLock';
 import { PromptBuilderModal } from './PromptBuilder/PromptBuilderModal';
 
 // Re-export store for consumers that import from this file
@@ -83,12 +84,8 @@ const AISettings: FC<AISettingsProps> = ({
     onCompactChange?.(composerCompact);
   }, [composerCompact, onCompactChange]);
   const { data: modelInfoRepo } = useModelInfo();
+  const modelLocked = isModelLocked(currentSession, useAdminAssistantPlatformPays());
   const modelInfo = modelInfoRepo?.find(m => m.id === model);
-
-  // Reset QuestMaster to disabled when model changes
-  useEffect(() => {
-    setLLM({ isQuestMasterEnabled: false });
-  }, [model, setLLM]);
 
   // Reset quality to default when switching between image models
   useEffect(() => {
@@ -121,15 +118,18 @@ const AISettings: FC<AISettingsProps> = ({
           overflowY: 'visible',
         }}
       >
-        {/* AI Model Picker */}
-        <InspectableSettingsButton
-          onClick={() => setShowAdvancedSettings(true)}
-          modelName={modelInfo?.name}
-          // Phones keep the name: Tools and Agents live in the plus menu there, so the model has
-          // the row to itself.
-          hideModelName={composerCompact && !isMobile}
-          fluid={isMobile}
-        />
+        {/* AI Model Picker. Hidden where the server picks the model: the panel's own model would be
+            the wrong name, and the configured one is an admin setting the chat does not load. */}
+        {!modelLocked && (
+          <InspectableSettingsButton
+            onClick={() => setShowAdvancedSettings(true)}
+            modelName={modelInfo?.name}
+            // Phones keep the name: Tools and Agents live in the plus menu there, so the model has
+            // the row to itself.
+            hideModelName={composerCompact && !isMobile}
+            fluid={isMobile}
+          />
+        )}
 
         {/* Tools and Agents: on phones these render only their panels, opened from the plus menu. */}
         <ToolsButton
@@ -175,7 +175,7 @@ const AISettings: FC<AISettingsProps> = ({
       {isPromptBuilderEnabled && <PromptBuilderModal />}
 
       {/* Offers an upgrade when the session resumed on a superseded pin (#951) */}
-      <StaleModelPrompt sessionId={currentSessionId} pinnedModel={currentSession?.lastUsedModel} />
+      {!modelLocked && <StaleModelPrompt sessionId={currentSessionId} pinnedModel={currentSession?.lastUsedModel} />}
     </>
   );
 };

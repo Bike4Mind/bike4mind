@@ -56,14 +56,12 @@ vi.mock('@bike4mind/server-utils/utils/config', () => ({
 // `cacheRepository` stays real against the in-memory server - it is the limiter's counter and the
 // whole point of the file. The activity aggregate is stubbed: filling a window means running the
 // allowed request count for real, and the pipeline has its own tests.
-vi.mock('@bike4mind/database', async importOriginal => ({
-  ...(await importOriginal<typeof import('@bike4mind/database')>()),
-  connectDB: vi.fn().mockResolvedValue(undefined),
-  executeFacetCompatible: vi.fn().mockResolvedValue([]),
-}));
+vi.mock('@bike4mind/database/connect', () => ({ connectDB: vi.fn().mockResolvedValue(undefined) }));
 
-import { Cache, executeFacetCompatible } from '@bike4mind/database';
+import { Cache, CounterLog } from '@bike4mind/database';
 import handler, { COUNTER_LOGS_RATE_LIMIT as ROUTE_LIMIT } from '@pages/api/users/counterLogs';
+
+const aggregate = vi.spyOn(CounterLog, 'aggregate').mockResolvedValue([] as never);
 
 // The route's own window, and the ceiling Retry-After has to fall under.
 const ONE_MINUTE_MS = 60 * 1000;
@@ -155,18 +153,18 @@ describe('GET /api/users/counterLogs - per-principal rate limit', () => {
     // that refused early, or an off-by-one, fails here rather than passing quietly.
     await fillWindow(EXHAUSTED_USER, ROUTE_LIMIT - 1);
 
-    vi.mocked(executeFacetCompatible).mockClear();
+    aggregate.mockClear();
     expect((await callAs(EXHAUSTED_USER))._getStatusCode()).toBe(200);
     // Establishes that an allowed request does reach the aggregate, so the assertion below is
     // about the refusal rather than about the stub never being reachable.
-    expect(executeFacetCompatible).toHaveBeenCalledTimes(1);
+    expect(aggregate).toHaveBeenCalledTimes(1);
 
-    vi.mocked(executeFacetCompatible).mockClear();
+    aggregate.mockClear();
     const limited = await callAs(EXHAUSTED_USER);
     expect(limited._getStatusCode()).toBe(429);
     // The refusal has to come before the aggregate: a limiter that ran the pipeline and then
     // answered 429 would leave the work this route is being bounded for unbounded.
-    expect(executeFacetCompatible).not.toHaveBeenCalled();
+    expect(aggregate).not.toHaveBeenCalled();
 
     // Pinned against how much of the window has actually elapsed, not just `> 0`: Math.max(1, ...)
     // in the middleware makes a bare `> 0` pass for a mistyped windowMs too. Measuring elapsed

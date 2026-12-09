@@ -20,13 +20,18 @@ import {
   recordOperationalUsage,
   spendFreezeService,
 } from '@bike4mind/services';
-import { resolveWebSearchProviders, safeHostname, searchWithHedge } from '@bike4mind/services/llm';
+import { resolveWebSearchProviders, safeHostname, searchResearchPages } from '@bike4mind/services/llm';
 import { getAvailableModels, type ApiKeyTable } from '@bike4mind/llm-adapters';
 import { fetchAndParseURL, ssrfSafeDownload } from '@bike4mind/fab-pipeline';
 import { getSettingsByNames } from '@bike4mind/utils';
 import type { Logger } from '@bike4mind/observability';
 import { isSpendFrozenError, RESEARCH_FEED_MAX_BYTES, researchFeedFingerprint } from '@bike4mind/common';
-import type { ResearchFeedCursor, ResearchRunTotals, SettleResearchRunInput } from '@bike4mind/common';
+import type {
+  IDataLakeResearchConfigDocument,
+  ResearchFeedCursor,
+  ResearchRunTotals,
+  SettleResearchRunInput,
+} from '@bike4mind/common';
 import { aiAccessDeniedMessage } from '@bike4mind/services/userService/accountState';
 import { spendFreezeSubjectForRequest } from '@bike4mind/server-utils/billing/spendFreezeSubject';
 import { lakeConfigAuditDb } from '@bike4mind/server-utils/dataLakes/lakeConfigAuditDb';
@@ -76,7 +81,13 @@ export interface ResearchRunOutcome {
  */
 async function fetchSourceForProposal(url: string, logger: Logger) {
   try {
-    const { title, textContent, mimeType, finalUrl } = await fetchAndParseURL(url, { logger });
+    const { title, textContent, mimeType, finalUrl, chromeOnly } = await fetchAndParseURL(url, { logger });
+    // Only navigation survived pruning: the judge scored the search snippet, not this text, so a
+    // proposal built from it would carry site chrome as its excerpt. Counted as `fetchFailed`.
+    if (chromeOnly) {
+      logger.info('[lakeResearch] fetched page held only site chrome', { url });
+      return { unreadable: true as const };
+    }
     const isExtractableText = typeof textContent === 'string' && mimeType.startsWith('text/');
     return { title, finalUrl, text: isExtractableText ? textContent : undefined };
   } catch (error) {
@@ -423,10 +434,20 @@ export async function runLakeResearch(
     // Resolved once, against the live catalog: a config naming a model this deployment has since
     // retired or disabled falls back rather than failing the whole run. Disabled counts because the
     // picker drops disabled models, but a config saved before the model was disabled still names it.
+    // The fallback is the admin's ResearchJudgeDefaultModel, then the code default.
+    const offered = (id: string | null | undefined): id is string =>
+      !!id && models.some(m => m.id === id && !m.disabled);
+    const judgeSettings = await getSettingsByNames(
+      ['ResearchJudgeDefaultModel'],
+      { adminSettings: adminSettingsRepository },
+      { logger }
+    );
+    const adminDefaultModel = judgeSettings?.ResearchJudgeDefaultModel;
     const configuredModel = claimed.levers.model;
-    const model =
-      configuredModel && models.some(m => m.id === configuredModel && !m.disabled)
-        ? configuredModel
+    const model = offered(configuredModel)
+      ? configuredModel
+      : offered(adminDefaultModel)
+        ? adminDefaultModel
         : dataLakeResearchService.RELEVANCE_JUDGE_DEFAULT_MODEL;
     judgeModel = model;
     if (configuredModel && model !== configuredModel) {
@@ -437,6 +458,47 @@ export async function runLakeResearch(
       });
     }
     judgeProvider = models.find(m => m.id === model)?.backend;
+
+    // The trust rule is whoever last saved the config, so auto-admit acts only while that person can
+    // still manage the lake; otherwise results wait for review. Any save moves trust, including a
+    // schedule pause or resume that sends no site lists.
+    // The author's record and admin orgs are resolved once per run; grants stay live per admit.
+    const authorActors = new Map<string, Promise<dataLakeService.ManageActor | null>>();
+    const resolveAuthorActor = (authorId: string): Promise<dataLakeService.ManageActor | null> => {
+      let actor = authorActors.get(authorId);
+      if (!actor) {
+        actor = (async () => {
+          const author = await userRepository.findById(authorId);
+          if (!author || aiAccessDeniedMessage(author)) return null;
+          const administeredOrgIds = await organizationRepository.findIdsWithAdminRights(author.id);
+          return { userId: author.id, isAdmin: author.isAdmin === true, administeredOrgIds };
+        })().catch(error => {
+          // A transient lookup failure must not leave the rest of the run pending.
+          authorActors.delete(authorId);
+          throw error;
+        });
+        authorActors.set(authorId, actor);
+      }
+      return actor;
+    };
+    const configAuthorCanManage = async (
+      config: Pick<IDataLakeResearchConfigDocument, 'createdByUserId' | 'lastUpdatedByUserId'>,
+      grants: readonly dataLakeService.LakeGrant[],
+      owner: { user: { id: string; isAdmin?: boolean }; administeredOrgIds: string[] }
+    ): Promise<boolean> => {
+      // A platform admin's save makes that admin the author, so auto-admit then runs on the admin's trust.
+      const authorId = config.lastUpdatedByUserId || config.createdByUserId;
+      if (!authorId) return false;
+      const author =
+        authorId === owner.user.id
+          ? {
+              userId: owner.user.id,
+              isAdmin: owner.user.isAdmin === true,
+              administeredOrgIds: owner.administeredOrgIds,
+            }
+          : await resolveAuthorActor(authorId);
+      return author !== null && dataLakeService.canManageLake(lake, author, grants);
+    };
 
     // Re-resolved on every admit: ownership can transfer mid-run, and the rule must act as whoever
     // owns the lake now. The live config's off switch and site lists can only narrow admits mid-run;
@@ -451,7 +513,13 @@ export async function runLakeResearch(
         if (!ownerUser || aiAccessDeniedMessage(ownerUser)) return 'left_pending';
         const administeredOrgIds = await organizationRepository.findIdsWithAdminRights(ownerUser.id);
         const config = await dataLakeResearchConfigRepository.findByIdInLake(claimed.configId, lake.id);
-        const stopReason = !config ? 'config_missing' : config.autoAdmitTrusted !== true ? 'auto_admit_off' : null;
+        const stopReason = !config
+          ? 'config_missing'
+          : config.autoAdmitTrusted !== true
+            ? 'auto_admit_off'
+            : !(await configAuthorCanManage(config, grants, { user: ownerUser, administeredOrgIds }))
+              ? 'author_cannot_manage'
+              : null;
         if (!config || stopReason) {
           logger.info('[lakeResearch] auto-admit stopped by the live config', {
             runId,
@@ -517,9 +585,9 @@ export async function runLakeResearch(
       ...(isFeedRun ? { readFeed: (url: string) => readFeedFromUrl(url, logger) } : {}),
       search: async (query, maxResults, recencyDays) => {
         if (!provider) throw new Error('Web search is not available for this run');
-        let outcome: Awaited<ReturnType<typeof searchWithHedge>>;
+        let outcome: Awaited<ReturnType<typeof searchResearchPages>>;
         try {
-          outcome = await searchWithHedge(provider, backup, query, maxResults, { recencyDays });
+          outcome = await searchResearchPages(provider, backup, query, maxResults, { recencyDays });
         } catch (error) {
           logger.error('[lakeResearch] search failed', {
             runId,
@@ -530,7 +598,7 @@ export async function runLakeResearch(
           });
           throw error;
         }
-        const { results: rawHits, servedBy } = outcome;
+        const { results: rawHits, servedBy, calls: searchCalls } = outcome;
         // Classification reads the stored URL, so a provider redirect must be resolved here.
         // Sequential: concurrent requests to the redirect host may be refused. The log records why each one fails.
         const sleep = options.sleep ?? defaultSleep;
@@ -550,8 +618,11 @@ export async function runLakeResearch(
           entries.push({ hit, position: index + 1, url, resolved, via, detail, cookies: retryCookies });
         }
 
+        // A link whose display host the source lists would drop gets no wait: the run drops it either way.
         const isRetryable = (entry: (typeof entries)[number]) =>
-          entry.resolved === 'unresolved' && dataLakeResearchService.isRetryableUnresolved(entry.detail);
+          entry.resolved === 'unresolved' &&
+          dataLakeResearchService.isRetryableUnresolved(entry.detail) &&
+          dataLakeResearchService.displayHostDropVerdict(entry.hit.displayHost, claimed.levers) === null;
         const eligible = entries.filter(isRetryable).length;
         const retryTargets = entries.filter(isRetryable).slice(0, GOTO_RETRY_MAX_LINKS);
         const timeLeft = () => options.remainingTimeMs?.() ?? Number.POSITIVE_INFINITY;
@@ -614,6 +685,7 @@ export async function runLakeResearch(
         logger.log('[lakeResearch] search', {
           runId,
           provider: servedBy.name,
+          searchCalls,
           query,
           maxResults,
           recencyDays,
@@ -640,6 +712,7 @@ export async function runLakeResearch(
           url: hit.url,
           snippet: hit.snippet,
           ...(hit.unresolvedRedirect ? { unresolvedRedirect: true } : {}),
+          ...(hit.unresolvedRedirect && hit.displayHost ? { displayHost: hit.displayHost } : {}),
         }));
       },
       judge: async candidate => {
@@ -703,7 +776,13 @@ export async function runLakeResearch(
 
     let result: Awaited<ReturnType<typeof dataLakeResearchService.executeResearchRun>>;
     try {
-      result = await dataLakeResearchService.executeResearchRun(claimed.levers, runId, ports, storedFeedCursor);
+      result = await dataLakeResearchService.executeResearchRun(
+        claimed.levers,
+        runId,
+        ports,
+        storedFeedCursor,
+        claimed.configId
+      );
     } catch (error) {
       if (!(error instanceof dataLakeResearchService.FeedUnavailableError)) throw error;
       // Settled, not rethrown: an SQS retry would hit the same dead feed. The schedule tries again next cadence.

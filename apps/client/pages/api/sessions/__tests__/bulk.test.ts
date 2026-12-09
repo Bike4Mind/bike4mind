@@ -23,6 +23,8 @@ const { mockFindById, mockDeleteSession, mockLogEvent, mockWithTransaction, mock
 );
 
 const mockPurgeMedia = vi.hoisted(() => vi.fn());
+const mockRescope = vi.hoisted(() => vi.fn());
+vi.mock('@server/websocket/rescopeUserSubscriptions', () => ({ rescopeUserSubscriptions: mockRescope }));
 vi.mock('@bike4mind/server-utils/sessions/purgeDeletedNotebookMedia', () => ({
   purgeDeletedNotebookMedia: (...a: unknown[]) => mockPurgeMedia(...a),
 }));
@@ -80,10 +82,6 @@ vi.mock('@bike4mind/services', async orig => {
   const actual = await orig<Record<string, unknown>>();
   return {
     ...actual,
-    userApiKeyService: {
-      ...(actual.userApiKeyService as object),
-      validateUserApiKey: (...a: unknown[]) => mockValidate(...a),
-    },
     sessionService: {
       ...(actual.sessionService as object),
       deleteSession: (...a: unknown[]) => mockDeleteSession(...a),
@@ -93,6 +91,10 @@ vi.mock('@bike4mind/services', async orig => {
     },
   };
 });
+vi.mock('@bike4mind/services/userApiKeyService/validate', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  validateUserApiKey: (...a: unknown[]) => mockValidate(...a),
+}));
 
 vi.mock('@bike4mind/database', async orig => {
   const actual = await orig<Record<string, unknown>>();
@@ -114,6 +116,17 @@ vi.mock('@bike4mind/database', async orig => {
         },
       },
     },
+    User: Object.assign(Object.create(RealUser), { findById: (...a: unknown[]) => mockFindById(...a) }),
+  };
+});
+vi.mock('@bike4mind/database/connect', () => ({
+  connectDB: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  const RealUser = actual.User as Record<string, unknown>;
+  return {
+    ...actual,
     User: Object.assign(Object.create(RealUser), { findById: (...a: unknown[]) => mockFindById(...a) }),
   };
 });
@@ -156,7 +169,7 @@ beforeEach(() => {
     isValid: true,
     keyId: 'k1',
     userId: 'user-1',
-    scopes: [],
+    scopes: ['notebooks:write'],
     rateLimit: { requestsPerMinute: 60, requestsPerDay: 1000 },
   });
   mockRateLimit.mockResolvedValue({ allowed: true, retryAfter: undefined, headers: RATE_LIMIT_HEADERS });
@@ -185,6 +198,55 @@ function withScopes(scopes: string[]) {
 }
 
 describe('DELETE /api/sessions/bulk', () => {
+  it('fences only committed recipients after a retry and a rolled-back session', async () => {
+    mockWithTransaction.mockImplementationOnce(async (operation: () => Promise<unknown>) => {
+      await operation();
+      expect(mockRescope).not.toHaveBeenCalled();
+      return operation();
+    });
+    mockDeleteSession
+      .mockImplementationOnce(
+        async (
+          _user: unknown,
+          _params: unknown,
+          adapters: {
+            onAccessRemoved: (ids: string[]) => void;
+          }
+        ) => {
+          adapters.onAccessRemoved(['aborted-attempt']);
+          return { id: 'other-session' };
+        }
+      )
+      .mockImplementationOnce(
+        async (
+          _user: unknown,
+          _params: unknown,
+          adapters: {
+            onAccessRemoved: (ids: string[]) => void;
+          }
+        ) => {
+          adapters.onAccessRemoved(['committed-recipient']);
+          return { id: 'other-session' };
+        }
+      )
+      .mockImplementationOnce(
+        async (
+          _user: unknown,
+          _params: unknown,
+          adapters: {
+            onAccessRemoved: (ids: string[]) => void;
+          }
+        ) => {
+          adapters.onAccessRemoved(['rolled-back-session']);
+          throw new Error('rollback');
+        }
+      );
+    const { req, res } = fire(['s1', 's2']);
+    await handler(req, res);
+    expect(mockRescope).toHaveBeenCalledTimes(1);
+    expect(mockRescope.mock.calls[0][0]).toEqual(['committed-recipient']);
+    expect(res._getJSONData().deletedCount).toBe(1);
+  });
   it('runs each delete inside its own transaction', async () => {
     // Asserting the call count alone would pass on a route that opened a transaction and then ran
     // the cascade outside it, which is the shape that leaves files half-rewritten, so the service
@@ -217,7 +279,6 @@ describe('DELETE /api/sessions/bulk', () => {
     mockDeleteSession
       .mockRejectedValueOnce(new Error('ConcurrencyConflictError'))
       .mockResolvedValueOnce({ id: 'other-session' });
-    vi.spyOn(console, 'error').mockImplementation(() => {});
 
     const { req, res } = fire(['s1', 's2']);
     await handler(req, res);
@@ -238,7 +299,6 @@ describe('DELETE /api/sessions/bulk', () => {
       .mockResolvedValueOnce({ id: 'other-session' })
       .mockRejectedValueOnce(new Error('ConcurrencyConflictError'))
       .mockResolvedValueOnce({ id: 'other-session' });
-    vi.spyOn(console, 'error').mockImplementation(() => {});
 
     const { req, res } = fire(['s1', 's2', 's3']);
     await handler(req, res);
@@ -289,13 +349,22 @@ describe('POST /api/sessions/bulk - favorite', () => {
     });
   });
 
-  it('keeps bulk favorites open to a key without notebooks:write', async () => {
-    withScopes([]);
+  it('keeps bulk favorites open to a notebooks:read key without notebooks:write', async () => {
+    withScopes(['notebooks:read']);
     const { req, res } = fireWith('POST', { action: 'favorite', add: [id(1)], remove: [] });
     await handler(req, res);
 
     expect(res._getStatusCode()).toBe(200);
     expect(mockFav.add).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses bulk favorites for a current key with no notebook scope', async () => {
+    withScopes(['files:read']);
+    const { req, res } = fireWith('POST', { action: 'favorite', add: [id(1)], remove: [] });
+    await handler(req, res);
+
+    expect(res._getStatusCode()).toBe(403);
+    expect(mockFav.add).not.toHaveBeenCalled();
   });
 
   it('fails an inaccessible or malformed id without failing the request', async () => {
@@ -466,7 +535,7 @@ describe('POST /api/sessions/bulk - tags', () => {
   });
 
   it.each(['addTags', 'generateTags'])('refuses %s for an API key without notebooks:write', async action => {
-    withScopes([]);
+    withScopes(['notebooks:read']);
     const { req, res } = fireWith('POST', { action, sessionIds: [id(1)], tags: ['t'] });
     await handler(req, res);
 
@@ -475,12 +544,22 @@ describe('POST /api/sessions/bulk - tags', () => {
     expect(mockTag.findTaggable).not.toHaveBeenCalled();
   });
 
-  it('keeps the bulk delete open to a key without notebooks:write', async () => {
-    withScopes([]);
+  it('refuses the bulk delete to a key without notebooks:write', async () => {
+    withScopes(['notebooks:read']);
+    const { req, res } = fire([id(1)]);
+    await handler(req, res);
+
+    expect(res._getStatusCode()).toBe(403);
+    expect(mockDeleteSession).not.toHaveBeenCalled();
+  });
+
+  it('allows the bulk delete to a key holding notebooks:write', async () => {
+    withScopes(['notebooks:write']);
     const { req, res } = fire([id(1)]);
     await handler(req, res);
 
     expect(res._getStatusCode()).toBe(200);
+    expect(mockDeleteSession).toHaveBeenCalledTimes(1);
   });
 
   it('checks credits once for every accessible session before queueing any', async () => {

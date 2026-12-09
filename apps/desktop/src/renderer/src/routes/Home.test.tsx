@@ -3,27 +3,36 @@ import { act, useState, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider } from '@mui/joy/styles';
 import type { AuthState } from '@shared/auth';
+import type { LaunchRequest } from '../chat/rail/launchPlace';
+import type { RailAccountContext } from '../chat/rail/PlaceRail';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Home } from './Home';
 import { setLocalChatActive } from './localChatMode';
 
 const navigate = vi.hoisted(() => vi.fn());
-vi.mock('@tanstack/react-router', () => ({ useNavigate: () => navigate }));
+const shellLaunches = vi.hoisted((): unknown[] => []);
+
+vi.mock('@tanstack/react-router', () => ({ useNavigate: () => navigate, useRouterState: () => false }));
 
 // The real shell pulls in the whole chat stack; what matters here is whether Home keeps it
 // mounted, which a draft held in its own state shows directly.
 vi.mock('../chat/ChatShell', () => ({
-  ChatShell: ({ account }: { account?: (status: null) => ReactNode }) => {
+  ChatShell: ({ account, launch }: { account?: (context: RailAccountContext) => ReactNode; launch?: unknown }) => {
+    shellLaunches.push(launch);
     const [draft, setDraft] = useState('');
     return (
       <>
         <textarea data-testid="composer-input" value={draft} onChange={event => setDraft(event.target.value)} />
-        {account?.(null)}
+        {account?.({ status: null, onOpenCustomize: () => {}, onOpenModels: () => {} })}
       </>
     );
   },
 }));
-vi.mock('../auth/SignedInPanel', () => ({ SignedInPanel: () => null }));
+// The signed-in menu has its own tests; the local one is what these drive.
+vi.mock('../auth/RailAccount', async importOriginal => ({
+  ...(await importOriginal<typeof import('../auth/RailAccount')>()),
+  SignedInRailAccount: () => null,
+}));
 vi.mock('../chat/UpdateNotice', () => ({ AppUpdateNotice: () => null }));
 vi.mock('../chat/useAppUpdate', () => ({ useAppUpdate: () => ({}) }));
 
@@ -63,6 +72,7 @@ const signIn = vi.fn(async () => {});
 
 beforeEach(() => {
   navigate.mockClear();
+  shellLaunches.length = 0;
   (window as unknown as { b4m: unknown }).b4m = {
     auth: {
       getState: async () => base,
@@ -86,14 +96,14 @@ afterEach(() => {
   setLocalChatActive(false);
 });
 
-async function mount(): Promise<void> {
+async function mount(launch?: LaunchRequest): Promise<void> {
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
   await act(async () => {
     root?.render(
       <CssVarsProvider>
-        <Home />
+        <Home launch={launch} />
       </CssVarsProvider>
     );
   });
@@ -174,8 +184,10 @@ it.each(['signed-out', 'unconfigured'] as const)('opens local chat without signi
   act(() => byTestId('auth-local-chat-btn')?.click());
   expect(byTestId('composer-input')).not.toBeNull();
   expect(signIn).not.toHaveBeenCalled();
+  act(() => byTestId('place-rail-account-btn')?.click());
   act(() => byTestId('local-chat-settings-btn')?.click());
   expect(navigate).toHaveBeenCalledWith({ to: '/settings' });
+  act(() => byTestId('place-rail-account-btn')?.click());
   act(() => byTestId('local-chat-signin-btn')?.click());
   expect(byTestId('composer-input')).toBeNull();
   expect(byTestId('auth-local-chat-btn')).not.toBeNull();
@@ -185,6 +197,7 @@ it('returns to local chat after Home unmounts for Settings and mounts again', as
   await mount();
   act(() => push({ ...base, status: 'signed-out', user: undefined }));
   act(() => byTestId('auth-local-chat-btn')?.click());
+  act(() => byTestId('place-rail-account-btn')?.click());
   act(() => byTestId('local-chat-settings-btn')?.click());
   act(() => root?.unmount());
   host?.remove();
@@ -216,4 +229,66 @@ it('replaces the local conversation view when an authenticated account becomes a
   act(() => push(base));
   expect(byTestId('composer-input')).not.toBe(composer);
   expect((byTestId('composer-input') as HTMLTextAreaElement).value).toBe('');
+});
+
+describe("Home opened with a launch request (Settings' rail)", () => {
+  it('hands the shell the place it was asked for, then drops it from the URL', async () => {
+    await mount({ place: 'code' });
+
+    expect(byTestId('composer-input')).not.toBeNull();
+    expect(shellLaunches.at(-1)).toEqual({ place: 'code' });
+    expect(navigate).toHaveBeenCalledWith({ to: '/', search: {}, replace: true });
+  });
+
+  it('keeps the request for a shell that mounts only once auth resolves', async () => {
+    let resolveState: (state: AuthState) => void = () => {};
+    (window as unknown as { b4m: { auth: { getState: () => Promise<AuthState> } } }).b4m.auth.getState = () =>
+      new Promise(resolve => {
+        resolveState = resolve;
+      });
+    await mount({ screen: 'models' });
+    expect(shellLaunches).toEqual([]);
+    // The route has already dropped the search by the time auth lands.
+    await act(async () => {
+      root?.render(
+        <CssVarsProvider>
+          <Home launch={{}} />
+        </CssVarsProvider>
+      );
+    });
+
+    await act(async () => resolveState(base));
+
+    expect(shellLaunches.at(-1)).toEqual({ screen: 'models' });
+  });
+
+  it('does not replay the request in a shell remounted for another account', async () => {
+    await mount({ place: 'code' });
+    expect(shellLaunches.at(-1)).toEqual({ place: 'code' });
+
+    act(() => push({ ...base, user: { id: 'u2' } }));
+
+    expect(shellLaunches.at(-1)).toBeUndefined();
+  });
+
+  it('keeps the request for a local session whose auth resolves after the shell mounts', async () => {
+    let resolveState: (state: AuthState) => void = () => {};
+    (window as unknown as { b4m: { auth: { getState: () => Promise<AuthState> } } }).b4m.auth.getState = () =>
+      new Promise(resolve => {
+        resolveState = resolve;
+      });
+    setLocalChatActive(true);
+    await mount({ place: 'artifacts' });
+    expect(shellLaunches.at(-1)).toEqual({ place: 'artifacts' });
+
+    await act(async () => resolveState({ ...base, status: 'signed-out', user: undefined }));
+
+    expect(shellLaunches.at(-1)).toEqual({ place: 'artifacts' });
+  });
+
+  it('leaves the URL alone without one', async () => {
+    await mount();
+
+    expect(navigate).not.toHaveBeenCalled();
+  });
 });

@@ -1,5 +1,12 @@
-import { DAILY_FREE_LIMIT_REACHED_ERROR_CODE, isSpendFrozenError, type ApiCompletionOutcome } from '@bike4mind/common';
+import {
+  DAILY_FREE_LIMIT_REACHED_ERROR_CODE,
+  formatZodError,
+  setFreeTierDailyCreditHeaders,
+  type ApiCompletionOutcome,
+} from '@bike4mind/common';
+import { resolveCompletionBillingOrgId } from '@server/billing/resolveCompletionBillingOrgId';
 import { createCompletionCreditHolds } from '@server/billing/completionCreditHolds';
+import { assertEvaluationAuthorized, evaluationTransport } from '@server/completionRuns/evaluation';
 import { assertSpendNotFrozen } from '@bike4mind/services/creditService';
 import { spendFreezeSubjectForRequest } from '@bike4mind/server-utils/billing/spendFreezeSubject';
 import { checkFreeTierDailySpendCap } from '@bike4mind/server-utils/billing/freeTierDailyCapGate';
@@ -9,7 +16,6 @@ import {
   CompletionRequestSchema,
   BadRequestError,
   HTTPError,
-  LEGACY_REQUEST_ID_HEADER,
   REQUEST_ID_HEADER,
   TooManyRequestsError,
   UnauthorizedError,
@@ -22,7 +28,6 @@ import {
   normalizeCompletionRequest,
   resolveApiCompletionSource,
   resolveRequestClient,
-  resolveRequestId,
   serializeSSEEvent,
   SSE_DONE_SIGNAL,
   SSE_KEEPALIVE,
@@ -57,6 +62,7 @@ import type { CompletionSettlement } from '@bike4mind/services/cliCompletions';
 import { checkRateLimit, checkApiKeyRateLimitOrThrow, type ApiKeyInfo } from '@bike4mind/server-utils/cli/auth';
 import { resolveContractAuth } from '@bike4mind/server-utils/cli/resolveContractAuth';
 import { resolveLoopRunTag } from '@server/utils/loopRunner';
+import { completionFailureCode } from '@server/utils/completionFailureCode';
 import { logCompletionAnalytics } from '@server/utils/logCompletionAnalytics';
 import { findCallerCompletionRun, type CompletionRunCaller } from '@server/completionRuns/callerCompletionRun';
 import { Config } from '@bike4mind/server-utils/utils/config';
@@ -64,9 +70,8 @@ import { checkClientVersion } from '@bike4mind/server-utils/middlewares/clientVe
 import { flattenHeaders } from '@bike4mind/server-utils/utils/flattenHeaders';
 import { serializeError } from '@bike4mind/server-utils/utils/serializeError';
 import { createMethodGuard } from '@bike4mind/server-utils/utils/allowedMethods';
-import { buildErrorBody, httpErrorToResponse } from '@server/middlewares/errorHandler';
+import { bodyParserErrorHandler, isUpstreamCallerError, requestIdFrom, toJsonError } from './preStreamErrors';
 import { emitProcessingFailed } from '../processingFailedMetric';
-import { fromZodError } from 'zod-validation-error';
 import { z } from 'zod';
 import { COMPLETION_TIMING_ENABLED, classifyChunk, createCompletionTiming } from './completionTiming';
 import { getUserEntitlements } from '@bike4mind/server-utils/entitlements/index';
@@ -103,62 +108,16 @@ const checkCompletionsMethod = createMethodGuard([createCompletionContract.metho
 // Periodic SSE comment so an intermediary (CloudFront / socket layer) doesn't close the
 // connection during a token-less gap (e.g. extended thinking). Matches the v1 cadence.
 const HEARTBEAT_INTERVAL_MS = 10_000;
-const UPSTREAM_CALLER_ERROR_STATUSES = new Set([400, 404, 413, 422]);
-// Model availability, provider credentials and provider credit are deployment faults even
-// when the provider reports 400/404. Keep their diagnostics and operator-failure metric.
-const OPERATOR_SIDE_4XX_PATTERNS = [
-  /no longer available/i,
-  /is not available/i,
-  /does not exist or you do not have access/i,
-  /\bmodel\s+[`'"]?[\w./:-]+[`'"]?\s+does not exist\b/i,
-  /model not (?:found|available)/i,
-  /model identifier is invalid/i,
-  /api key (?:not valid|is invalid|has expired|is missing)/i,
-  /invalid api key/i,
-  /credit balance/i,
-  // Anthropic's org spend cap; keep in sync with isProviderSpendLimitError (@bike4mind/utils).
-  /reached your specified api usage limits/i,
-];
-
-function isUpstreamCallerError(error: unknown): error is Error {
-  if (!(error instanceof Error) || error instanceof HTTPError) return false;
-  if (!UPSTREAM_CALLER_ERROR_STATUSES.has(getHttpStatus(error) ?? 0)) return false;
-  return !OPERATOR_SIDE_4XX_PATTERNS.some(pattern => pattern.test(error.message));
-}
-
 /** The attribution, with the stored run id, once findCallerCompletionRun confirms this caller minted it. */
 async function verifyRunOwnership(
   run: CompletionRunAttribution,
-  caller: CompletionRunCaller
+  caller: CompletionRunCaller,
+  evaluation = false
 ): Promise<CompletionRunAttribution> {
   const stored = await findCallerCompletionRun(run.runId, caller);
+  if (Boolean(stored.evaluation) !== evaluation)
+    throw new BadRequestError('Evaluation run requires evaluation attribution on every request.');
   return { ...run, runId: stored.runId };
-}
-
-function requestIdFrom(headers: Record<string, string | undefined>): string {
-  return resolveRequestId(headers[REQUEST_ID_HEADER.toLowerCase()], headers[LEGACY_REQUEST_ID_HEADER.toLowerCase()]);
-}
-
-/** A failure caught before onReady: the JSON envelope, with the status its thrower chose. */
-function toJsonError(
-  error: unknown,
-  requestId: string
-): { status: number; headers: Record<string, string>; body: Record<string, unknown> } {
-  // A freeze is a 403 with its scope, not the 422 every other quest code maps to.
-  if (isSpendFrozenError(error)) return httpErrorToResponse(error, requestId);
-  const questCode = resolveQuestErrorCode(error);
-  if (questCode) {
-    const message = error instanceof Error ? error.message : 'Insufficient credits';
-    return httpErrorToResponse(new UnprocessableEntityError(message, { errorCode: questCode }), requestId);
-  }
-  if (error instanceof HTTPError) return httpErrorToResponse(error, requestId);
-  if (isUpstreamCallerError(error)) {
-    return httpErrorToResponse(
-      new BadRequestError('The model provider rejected the request', { errorCode: 'invalid_request' }),
-      requestId
-    );
-  }
-  return { status: 500, headers: {}, body: buildErrorBody({ error: 'Internal error', requestId }) };
 }
 
 /** A failure after onReady: a typed in-band frame that never carries the raw upstream body. */
@@ -194,34 +153,6 @@ function toStreamErrorFrame(error: unknown, requestId: string, callerSetMaxToken
     }
   }
   return formatSSEError(frameError, requestId, code);
-}
-
-/**
- * express.json failures never reach the handler. 415 (unsupported charset or encoding) is outside
- * the contract's status table, so every client fault but an oversized body folds into 400.
- */
-function handleBodyParserError(err: unknown, req: Request, res: Response, next: NextFunction): void {
-  if (res.headersSent) return next(err);
-  const requestId = requestIdFrom(flattenHeaders(req.headers));
-  const parserStatus = err instanceof Error ? getHttpStatus(err) : undefined;
-  if (parserStatus === undefined || parserStatus < 400 || parserStatus >= 500) {
-    new Logger({ metadata: { service: 'chatCompletion', endpoint: COMPLETIONS_ENDPOINT, requestId } }).error(
-      '[CLI_LLM] Body parser error',
-      { requestId, error: serializeError(err) }
-    );
-    res
-      .status(500)
-      .set(REQUEST_ID_HEADER, requestId)
-      .json(buildErrorBody({ error: 'Internal error', requestId }));
-    return;
-  }
-  const type = (err as { type?: unknown }).type;
-  const status = type === 'entity.too.large' ? 413 : 400;
-  const message = err instanceof Error && err.message ? err.message : 'Invalid request body';
-  res
-    .status(status)
-    .set(REQUEST_ID_HEADER, requestId)
-    .json(buildErrorBody({ error: message, requestId }));
 }
 
 /**
@@ -278,11 +209,13 @@ export function registerExternalRoutes(app: Express, track: (p: Promise<void>) =
     };
 
     let completionOutcome: ApiCompletionOutcome = 'unknown';
+    let failureCode: string | undefined;
     let body: z.infer<typeof CompletionRequestSchema> | undefined;
     let userId: string | undefined;
     let apiKeyInfo: ApiKeyInfo | undefined;
     let apiKeyInfoForCompletion: { keyId: string; keyName: string } | undefined;
     let quota: CompletionQuotaGrant = NO_COMPLETION_QUOTA;
+    let evaluation: ReturnType<typeof evaluationTransport> | undefined;
 
     try {
       // The service connects at boot in the background; a request can land first.
@@ -301,7 +234,7 @@ export function registerExternalRoutes(app: Express, track: (p: Promise<void>) =
 
       const parsed = CompletionRequestSchema.safeParse(req.body);
       if (!parsed.success) {
-        const errorMessage = fromZodError(parsed.error).message;
+        const errorMessage = formatZodError(parsed.error);
         const emptyMessages = parsed.error.issues.some(
           issue => issue.code === 'too_small' && issue.path.length === 1 && issue.path[0] === 'messages'
         );
@@ -332,7 +265,12 @@ export function registerExternalRoutes(app: Express, track: (p: Promise<void>) =
           endpoint: COMPLETIONS_ENDPOINT,
           source,
           startTime,
-          completion: { requestId, requestedModel: body.model, outcome: () => completionOutcome },
+          completion: {
+            requestId,
+            requestedModel: body.model,
+            outcome: () => completionOutcome,
+            failureCode: () => failureCode,
+          },
           logger,
           track,
         });
@@ -373,9 +311,18 @@ export function registerExternalRoutes(app: Express, track: (p: Promise<void>) =
         }
       }
 
+      const billingOrganizationId = await resolveCompletionBillingOrgId({
+        apiKeyInfo,
+        requestedOrgId: body.organization_id,
+        userId,
+      });
+
       const run = body.run
-        ? await verifyRunOwnership(body.run, { userId, billingOrganizationId: apiKeyInfo?.organizationId })
+        ? await verifyRunOwnership(body.run, { userId, billingOrganizationId }, Boolean(body.evaluation))
         : undefined;
+      if (body.evaluation && !run) throw new BadRequestError('Evaluation requires a verified completion run.');
+      if (body.evaluation) await assertEvaluationAuthorized(userId);
+      if (body.evaluation && run) evaluation = evaluationTransport(run.runId, body.evaluation.requestId, onReady);
 
       // Stream the completion, tracking usage for analytics.
       let finalInputTokens = 0;
@@ -390,24 +337,27 @@ export function registerExternalRoutes(app: Express, track: (p: Promise<void>) =
 
       // Before the free-tier cap and every hold; executeCompletion skips its own lookup once this has run.
       await assertSpendNotFrozen(
-        spendFreezeSubjectForRequest({ user: { id: userId }, apiKeyInfo }, apiKeyInfo?.organizationId ?? null),
+        spendFreezeSubjectForRequest({ user: { id: userId }, apiKeyInfo }, billingOrganizationId ?? null),
         { db: { spendFreezes: spendFreezeRepository } }
       );
 
       // Daily spend cap before the credit hold; applies to all free-tier users regardless of auth method.
-      await checkFreeTierDailySpendCap({
+      const dailyAllowance = await checkFreeTierDailySpendCap({
         userId,
         userRepository,
-        billingOrganizationId: apiKeyInfo?.organizationId,
+        billingOrganizationId,
         usageEventRepository,
         logger,
       });
+      // Headers are still unsent here; onReady flushes them with the stream.
+      setFreeTierDailyCreditHeaders(res, dailyAllowance);
 
       // Tracked, not awaited: the drain waits for it, the stream does not.
       if (platformEndUser) track(recordPlatformEndUserSeen(platformEndUser, logger));
 
       timing?.phase('completionStarted');
       await executeCompletion({
+        ...(evaluation ? { evaluation } : {}),
         getEntitlements: getUserEntitlements,
         getThinkingVisibility: resolveThinkingVisibility,
         creditHolds: createCompletionCreditHolds(logger, apiKeyInfo?.keyId),
@@ -434,7 +384,7 @@ export function registerExternalRoutes(app: Express, track: (p: Promise<void>) =
         scopeActor: actorScopeForKey(apiKeyInfo),
         // Org-billed API keys route spend to the org's shared pool (invariant:
         // organizationId is set iff the key's billingOwnerType is Organization).
-        billingOrganizationId: apiKeyInfo?.organizationId,
+        billingOrganizationId,
         apiKeyBillingOwnerType: apiKeyInfo?.billingOwnerType,
         spendFreezeChecked: true,
         // Correlation id for the usage-event dual write (synthesized downstream if absent).
@@ -462,6 +412,7 @@ export function registerExternalRoutes(app: Express, track: (p: Promise<void>) =
       });
 
       completionOutcome = 'completed';
+      if (evaluation && settled.outcome?.committed) await evaluation.platform(settled.outcome);
 
       // After the last content event and before [DONE]. Embed streams never send it: it carries usdCost.
       if (settled.outcome?.committed) {
@@ -501,6 +452,11 @@ export function registerExternalRoutes(app: Express, track: (p: Promise<void>) =
         logger,
       });
     } catch (error) {
+      await evaluation
+        ?.rejected(body?.model ?? '')
+        .catch(receiptError =>
+          logger.error('Evaluation receipt persistence failed', { error: serializeError(receiptError) })
+        );
       const jsonError = toJsonError(error, requestId);
       completionOutcome =
         jsonError.body.errorCode === DAILY_FREE_LIMIT_REACHED_ERROR_CODE
@@ -508,6 +464,7 @@ export function registerExternalRoutes(app: Express, track: (p: Promise<void>) =
           : jsonError.status < 500
             ? 'rejected'
             : 'failed';
+      if (completionOutcome === 'failed') failureCode = completionFailureCode(error).errorCode;
       // Budget exhaustion is expected, not an operator fault, whoever chose the budget (same policy as
       // /api/chat); emitProcessingFailed already skips it via isOperatorFault. Only a positive
       // max_tokens counts as the caller's: resolveOutputMaxTokens discards the rest.
@@ -556,7 +513,7 @@ export function registerExternalRoutes(app: Express, track: (p: Promise<void>) =
       if (timing) logger.info('[CLI_TIMING] completion phases', timing.summary());
     }
   });
-  app.use(COMPLETIONS_ENDPOINT, handleBodyParserError);
+  app.use(COMPLETIONS_ENDPOINT, bodyParserErrorHandler({ endpoint: COMPLETIONS_ENDPOINT, logTag: '[CLI_LLM]' }));
 
   // Express answers an unregistered verb with a bare 404, but the contract documents a 405 with
   // `Allow` (openapi/registerContract.ts) - the same one baseApi and defineLambdaRoute serve.

@@ -1,6 +1,6 @@
 import { outboundActionGate } from '@server/auth/assertOutboundActionAllowed';
-import { RegInviteEvents, escapeSlackLine, escapeSlackText, inboxAliasKey, requireEnv } from '@bike4mind/common';
-import { IRegistrationInvite, RegInviteSource, RegInviteStatusType } from '@bike4mind/common';
+import { RegInviteEvents, escapeSlackLine, escapeSlackText, requireEnv } from '@bike4mind/common';
+import { ApiKeyScope, IRegistrationInvite, RegInviteSource, RegInviteStatusType } from '@bike4mind/common';
 import { registrationInviteRepository, User, userRepository } from '@bike4mind/database';
 import { logEvent } from '@bike4mind/server-utils/utils/analyticsLog';
 import { createRegInvite, generateCode } from '@server/managers/regInviteManager';
@@ -9,6 +9,7 @@ import { adminSettingsRepository } from '@bike4mind/database';
 import { baseApi } from '@server/middlewares/baseApi';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
 import { TooManyRequestsError } from '@bike4mind/utils';
+import { assertCanSendInvites } from '@server/invites/inviteSenderChecks';
 import { MAX_INVITE_RECIPIENTS } from '@server/utils/inviteSendLimits';
 import { reserveRecipientSendBudget } from '@server/utils/recipientSendLimits';
 import { BadRequestError } from '@bike4mind/server-utils/utils/errors';
@@ -17,7 +18,7 @@ import { getLogoUrl, buildEmailLogoImg } from '@bike4mind/server-utils/utils/mai
 import { postMessageToSlack } from '@bike4mind/server-utils/integrations/slack/slack';
 import { Request } from 'express';
 import { z } from 'zod';
-import { escape } from 'html-escaper';
+import { escapeHtml } from '@bike4mind/utils/escapeHtml';
 
 const CreateReferralRequestSchema = z.object({
   userName: z.string(),
@@ -34,7 +35,10 @@ const observeOperation = async (operation: Promise<unknown>): Promise<PromiseSet
   return outcome;
 };
 
-const handler = baseApi()
+const handler = baseApi({
+  requiredScopes: [ApiKeyScope.ADMIN],
+  grandfatherLegacyKeys: true,
+})
   .use(
     rateLimit({
       limit: 10,
@@ -52,22 +56,10 @@ const handler = baseApi()
       const friendEmail = Array.from(new Set(newReferralData.friendEmail.map(e => e.trim().toLowerCase())));
       const userId = user.id;
 
-      // Minting credit-bearing invite codes requires proof the sender's own email
-      // is real - otherwise a chain of unverified throwaway accounts could propagate
-      // invites (each redeemed invite enrolls a signup grant and can pay inviter rewards). OTC sign-in marks
-      // emailVerified; OAuth accounts carry a provider-verified email instead.
-      const hasOAuthProvider = (user.authProviders?.length ?? 0) > 0;
-      if (!user.emailVerified && !hasOAuthProvider) {
-        throw new BadRequestError('Please verify your email address before sending referral invites');
-      }
-
-      // An alias of the sender's own inbox would let one person redeem their own invite for the
-      // inviter reward. Refused before reserveReferrals so nothing is charged.
-      // Emailless OAuth accounts have no inbox to alias.
-      const senderInbox = user.email ? inboxAliasKey(user.email) : null;
-      if (senderInbox && friendEmail.some(target => inboxAliasKey(target) === senderInbox)) {
-        throw new BadRequestError('You cannot invite your own email address');
-      }
+      // Minting credit-bearing invite codes requires proof the sender's own email is real, and an alias of
+      // the sender's own inbox would let one person redeem their own invite for the inviter reward.
+      // Both are refused before reserveReferrals so nothing is charged.
+      assertCanSendInvites(user, friendEmail);
 
       // Pre-resolve which targets already have an account, so the loop below can skip sending
       // to them. One `$in` query replaces the per-email `findOne` the loop used to do.
@@ -137,8 +129,15 @@ const handler = baseApi()
           const now = new Date();
           const isLive = (invite: IRegistrationInvite) =>
             invite.status === RegInviteStatusType.open && !invite.used && (!invite.expiresAt || invite.expiresAt > now);
-          const ownLive = invites.find(invite => invite.userId === userId && isLive(invite));
-          const otherLive = invites.find(invite => invite.userId !== userId && isLive(invite));
+          // Only a referral invite is reusable here, and a source-less own invite counts as one. The caller's
+          // delegated invite carries a different grant, so it counts as another live invite and blocks a second code.
+          const ownLive = invites.find(
+            invite =>
+              invite.userId === userId &&
+              (invite.source ?? RegInviteSource.referral) === RegInviteSource.referral &&
+              isLive(invite)
+          );
+          const otherLive = invites.find(invite => invite !== ownLive && isLive(invite));
           if (ownLive) {
             hasUsableInvite = true;
             inviteCode = ownLive.code;
@@ -188,9 +187,9 @@ const handler = baseApi()
             <body>
               <div class="content">
                 ${buildEmailLogoImg(brand, logoUrl)}
-                <p>${escape(emailBody)}</p>
-                <p>Invite code: <strong>${escape(inviteCode)}</strong></p>
-                <p><a href="${escape(registrationLink)}">Click here to register</a></p>
+                <p>${escapeHtml(emailBody)}</p>
+                <p>Invite code: <strong>${escapeHtml(inviteCode)}</strong></p>
+                <p><a href="${escapeHtml(registrationLink)}">Click here to register</a></p>
               </div>
             </body>
             </html>
@@ -219,7 +218,7 @@ const handler = baseApi()
           sent.push(target);
         } catch (error) {
           const errorMessage = `Failed to process invite for ${target}: ${error instanceof Error ? error.message : error}`;
-          console.error(errorMessage);
+          req.logger.error('Failed to process invite', { target, error });
           slackErrorMessages.push(errorMessage);
           failed.push(target);
           if (!hasUsableInvite) refundCount++;
@@ -240,7 +239,7 @@ const handler = baseApi()
       // behind which emails failed, and it is rethrown only after that report is out.
       if (settlement.status === 'rejected') {
         // The refund and invite ids never reached the user document; record them for repair.
-        console.error('Referral settlement failed', {
+        req.logger.error('Referral settlement failed', {
           userId,
           refundCount,
           newInviteIds,
@@ -255,7 +254,7 @@ const handler = baseApi()
         const errorMessage = `Failed to deliver referral email to ${delivery.target}: ${
           reason instanceof Error ? reason.message : reason
         }`;
-        console.error(errorMessage);
+        req.logger.error('Failed to deliver referral email', { target: delivery.target, error: reason });
         slackErrorMessages.push(errorMessage);
         failed.push(delivery.target);
       });

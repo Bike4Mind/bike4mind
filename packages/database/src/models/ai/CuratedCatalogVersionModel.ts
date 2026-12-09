@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import { createHash } from 'node:crypto';
 import mongoose, { Model, Schema, model } from 'mongoose';
 

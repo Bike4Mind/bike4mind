@@ -1,7 +1,7 @@
 /**
  * CloudWatch Alarms for Application Health Monitoring
  *
- * Monitors operational health for What's New generation, LiveOps triage,
+ * Monitors operational health for What's New generation,
  * webhook delivery, integration health probes, and API rate limits.
  *
  * DLQ-specific alarms are defined separately in dlqAlarms.ts.
@@ -13,6 +13,7 @@
 
 import {
   accountDeletionSweep,
+  dataLakeVectorIndexKeepWarmCron,
   disposableDomainRefreshCron,
   modelDiscoveryCronEnabled,
   modelDiscoveryFunction,
@@ -170,18 +171,20 @@ if (isMonitoredStage) {
    * Alarm: Billing Event Ingest Failures
    *
    * Fires when billing and account events (purchase, payment_failed, subscription_ended, ...)
-   * repeatedly fail to reach Overwatch's ingest endpoint: a network failure or timeout, a 5xx, or
-   * a 4xx or redirect, which means a bad key or OVERWATCH_INGEST_URL. Each failure is an event
-   * dropped for good, since the webhook or worker that sent it succeeds and is not retried, so
-   * revenue and churn reporting would otherwise go quietly short. Three in an hour, not one, so a
-   * single ingest blip stays quiet.
+   * repeatedly fail to reach Overwatch's ingest endpoint: a network failure, timeout, 5xx, 408 or
+   * 429 that outlasted the emitter's retries, or a 4xx or redirect, which means a bad key or
+   * OVERWATCH_INGEST_URL. Each such event is sent to overwatchAnalyticsEmitDLQ for replay rather
+   * than dropped, but revenue and churn reporting stays short until someone replays it. Three in an
+   * hour, not one, so a single ingest blip stays quiet; a dead-letter that also failed is
+   * billingEventIngestLost below.
    *
-   * Metric emitted by: apps/client/server/analytics/emitActiveEvent.ts (INGEST_FAILURE_METRIC)
+   * Metric emitted by: packages/server-utils/src/analytics/emitActiveEvent.ts (INGEST_FAILURE_METRIC)
    * Namespace: Lumina5/Analytics / IngestEmitFailed
    */
   new aws.cloudwatch.MetricAlarm('billingEventIngestFailures', {
     name: `${$app.name}-${$app.stage}-billing-event-ingest-failures`,
-    alarmDescription: 'Billing events are failing to reach Overwatch ingest and are being dropped',
+    alarmDescription:
+      'Billing events are failing to reach Overwatch ingest after retries; they are dead-lettered to overwatchAnalyticsEmitDLQ for replay',
     comparisonOperator: 'GreaterThanOrEqualToThreshold',
     evaluationPeriods: 1,
     metricName: 'IngestEmitFailed',
@@ -192,9 +195,40 @@ if (isMonitoredStage) {
     threshold: 3,
     treatMissingData: 'notBreaching',
     alarmActions: [dlqAlarmTopic.arn],
+    okActions: [dlqAlarmTopic.arn],
     tags: {
       Application: 'Analytics',
       Severity: 'Medium',
+    },
+  });
+
+  /**
+   * Alarm: Billing Event Ingest Lost
+   *
+   * Fires when a billing event failed ingest and could not be dead-lettered either (no queue URL
+   * resolvable in that Lambda, or the SQS send failed). That event is gone for good, so one is
+   * enough to page.
+   *
+   * Metric emitted by: packages/server-utils/src/analytics/emitActiveEvent.ts (INGEST_LOST_METRIC)
+   * Namespace: Lumina5/Analytics / IngestEmitLost
+   */
+  new aws.cloudwatch.MetricAlarm('billingEventIngestLost', {
+    name: `${$app.name}-${$app.stage}-billing-event-ingest-lost`,
+    alarmDescription: 'Billing events failed Overwatch ingest and could not be dead-lettered; they are dropped',
+    comparisonOperator: 'GreaterThanOrEqualToThreshold',
+    evaluationPeriods: 1,
+    metricName: 'IngestEmitLost',
+    namespace: 'Lumina5/Analytics',
+    dimensions: { Stage: $app.stage },
+    period: 300, // 5 minutes
+    statistic: 'Sum',
+    threshold: 1,
+    treatMissingData: 'notBreaching',
+    alarmActions: [dlqAlarmTopic.arn],
+    okActions: [dlqAlarmTopic.arn],
+    tags: {
+      Application: 'Analytics',
+      Severity: 'High',
     },
   });
 
@@ -276,26 +310,29 @@ if (isMonitoredStage) {
    * Monitors the Lambda function itself for execution errors.
    * Complements the application-level failure metric.
    */
-  new aws.cloudwatch.MetricAlarm('whatsNewLambdaErrors', {
-    name: `${$app.name}-${$app.stage}-whats-new-lambda-errors`,
-    alarmDescription: "What's New Lambda (release notes and highlights) has errors",
-    comparisonOperator: 'GreaterThanThreshold',
-    evaluationPeriods: 1,
-    metricName: 'Errors',
-    namespace: 'AWS/Lambda',
-    period: 300,
-    statistic: 'Sum',
-    threshold: 0,
-    treatMissingData: 'notBreaching',
-    dimensions: {
-      FunctionName: whatsNewGenerationQueueSubscription.nodes.function.name,
-    },
-    alarmActions: [dlqAlarmTopic.arn],
-    tags: {
-      Application: 'WhatsNewGeneration',
-      Severity: 'High',
-    },
-  });
+  // Undefined on a preview, which never runs this consumer (infra/previewQueueConsumers.ts).
+  if (whatsNewGenerationQueueSubscription) {
+    new aws.cloudwatch.MetricAlarm('whatsNewLambdaErrors', {
+      name: `${$app.name}-${$app.stage}-whats-new-lambda-errors`,
+      alarmDescription: "What's New Lambda (release notes and highlights) has errors",
+      comparisonOperator: 'GreaterThanThreshold',
+      evaluationPeriods: 1,
+      metricName: 'Errors',
+      namespace: 'AWS/Lambda',
+      period: 300,
+      statistic: 'Sum',
+      threshold: 0,
+      treatMissingData: 'notBreaching',
+      dimensions: {
+        FunctionName: whatsNewGenerationQueueSubscription.nodes.function.name,
+      },
+      alarmActions: [dlqAlarmTopic.arn],
+      tags: {
+        Application: 'WhatsNewGeneration',
+        Severity: 'High',
+      },
+    });
+  }
 
   /**
    * Alarm: Anthropic API Rate Limit Errors
@@ -353,133 +390,6 @@ if (isMonitoredStage) {
     tags: {
       Application: 'LLMStreaming',
       Severity: 'High',
-    },
-  });
-
-  /**
-   * Alarm: LiveOps Triage Failure
-   *
-   * Triggers when triage run fails.
-   * Indicates issues with Slack/GitHub integration or LLM processing.
-   */
-  new aws.cloudwatch.MetricAlarm('liveopsTriageFailure', {
-    name: `${$app.name}-${$app.stage}-liveops-triage-failure`,
-    alarmDescription: 'LiveOps Triage run failed',
-    comparisonOperator: 'GreaterThanThreshold',
-    evaluationPeriods: 1,
-    metricName: 'TriageRunFailure',
-    namespace: 'Lumina5/LiveOpsTriage',
-    period: 86400, // 24 hours (matches daily schedule)
-    statistic: 'Sum',
-    threshold: 0, // Alert on any failure
-    treatMissingData: 'notBreaching',
-    alarmActions: [dlqAlarmTopic.arn],
-    tags: {
-      Application: 'LiveOpsTriage',
-      Severity: 'High',
-    },
-  });
-
-  /**
-   * Alarm: High Error Volume
-   *
-   * Triggers when more than 50 errors are processed in a single run.
-   * Indicates a potential incident requiring immediate attention.
-   */
-  new aws.cloudwatch.MetricAlarm('liveopsHighErrorVolume', {
-    name: `${$app.name}-${$app.stage}-liveops-high-error-volume`,
-    alarmDescription: 'LiveOps Triage detected high error volume (potential incident)',
-    comparisonOperator: 'GreaterThanThreshold',
-    evaluationPeriods: 1,
-    metricName: 'ErrorsProcessed',
-    namespace: 'Lumina5/LiveOpsTriage',
-    period: 86400, // 24 hours
-    statistic: 'Maximum',
-    threshold: 50, // More than 50 errors
-    treatMissingData: 'notBreaching',
-    alarmActions: [dlqAlarmTopic.arn],
-    tags: {
-      Application: 'LiveOpsTriage',
-      Severity: 'Critical',
-    },
-  });
-
-  /**
-   * Alarm: P0 Issues Created
-   *
-   * Triggers when any P0 (blocker) issues are created.
-   * P0 issues require immediate attention.
-   */
-  new aws.cloudwatch.MetricAlarm('liveopsP0Issues', {
-    name: `${$app.name}-${$app.stage}-liveops-p0-issues`,
-    alarmDescription: 'LiveOps Triage created P0 (blocker) issues - immediate attention required',
-    comparisonOperator: 'GreaterThanThreshold',
-    evaluationPeriods: 1,
-    metricName: 'IssuesCreated',
-    namespace: 'Lumina5/LiveOpsTriage',
-    period: 86400, // 24 hours
-    statistic: 'Maximum',
-    threshold: 0, // Alert on any P0 issues
-    treatMissingData: 'notBreaching',
-    dimensions: {
-      Priority: 'P0',
-    },
-    alarmActions: [dlqAlarmTopic.arn],
-    tags: {
-      Application: 'LiveOpsTriage',
-      Severity: 'Critical',
-    },
-  });
-
-  /**
-   * Alarm: P1 Issues Created
-   *
-   * Triggers when any P1 (critical) issues are created.
-   * P1 issues indicate major features broken or significant user impact.
-   */
-  new aws.cloudwatch.MetricAlarm('liveopsP1Issues', {
-    name: `${$app.name}-${$app.stage}-liveops-p1-issues`,
-    alarmDescription: 'LiveOps Triage created P1 (critical) issues - major feature broken, significant user impact',
-    comparisonOperator: 'GreaterThanThreshold',
-    evaluationPeriods: 1,
-    metricName: 'IssuesCreated',
-    namespace: 'Lumina5/LiveOpsTriage',
-    period: 86400, // 24 hours
-    statistic: 'Maximum',
-    threshold: 0, // Alert on any P1 issues
-    treatMissingData: 'notBreaching',
-    dimensions: {
-      Priority: 'P1',
-    },
-    alarmActions: [dlqAlarmTopic.arn],
-    tags: {
-      Application: 'LiveOpsTriage',
-      Severity: 'High',
-    },
-  });
-
-  /**
-   * Alarm: Consecutive Triage Failures
-   *
-   * Triggers when triage fails 2 or more times in a 48-hour period.
-   * Indicates systematic issues that require investigation (token expiration,
-   * API changes, configuration drift).
-   */
-  new aws.cloudwatch.MetricAlarm('liveopsConsecutiveFailures', {
-    name: `${$app.name}-${$app.stage}-liveops-consecutive-failures`,
-    alarmDescription: 'LiveOps Triage has failed 2+ times in 48hrs - systematic issue detected',
-    comparisonOperator: 'GreaterThanOrEqualToThreshold',
-    evaluationPeriods: 1,
-    metricName: 'TriageRunFailure',
-    namespace: 'Lumina5/LiveOpsTriage',
-    period: 172800, // 48 hours
-    statistic: 'Sum',
-    threshold: 2, // 2 or more failures in 48 hours
-    treatMissingData: 'notBreaching',
-    alarmActions: [dlqAlarmTopic.arn],
-    tags: {
-      Application: 'LiveOpsTriage',
-      Severity: 'Critical',
     },
   });
 
@@ -1298,6 +1208,38 @@ if (isMonitoredStage) {
   });
 
   /**
+   * Alarm: a provider call fell back from a federated token to a static key
+   *
+   * Requests still succeed on the fallback, so nobody notices federation broke
+   * unless this fires; any single fallback is worth a look. Notify, do not page.
+   *
+   * Metric emitted by: b4m-core/llm-adapters/src/providerCredentialMetrics.ts.
+   * Alarms match one exact dimension set, so this uses the Stage-only fallback
+   * metric; the per-provider split is on ProviderCredentialUse.
+   */
+  new aws.cloudwatch.MetricAlarm('providerCredentialFallback', {
+    name: `${$app.name}-${$app.stage}-provider-credential-fallback`,
+    alarmDescription:
+      'An Anthropic or OpenAI call fell back from a federated token to the static key - check the token exchange',
+    comparisonOperator: 'GreaterThanThreshold',
+    evaluationPeriods: 1,
+    metricName: 'ProviderCredentialFallback',
+    namespace: 'Lumina5/ProviderCredential',
+    period: 300, // 5 minutes
+    statistic: 'Sum',
+    threshold: 0,
+    treatMissingData: 'notBreaching',
+    dimensions: {
+      Stage: $app.stage,
+    },
+    alarmActions: [dlqAlarmTopic.arn],
+    tags: {
+      Application: 'ProviderCredential',
+      Severity: 'Medium',
+    },
+  });
+
+  /**
    * Alarm: the REPL sandbox could not be constructed
    *
    * Both callers fail closed when `isolated-vm` will not load: the agent wake
@@ -1526,6 +1468,107 @@ if (isMonitoredStage) {
   });
 
   /**
+   * Alarm: data-lake search is falling back from vector search to the bounded scan.
+   *
+   * Sums two per-search signals: the Atlas index status check reported the primary model's index
+   * as not queryable (a status-check error counts, and the status is cached for 60s), and the
+   * primary model's $vectorSearch threw. Either way the search still answers, from a scan capped
+   * by the search budgets, so results degrade with no error.
+   *
+   * Fires on fallback in 3 of the last 4 fifteen-minute periods, i.e. about 45 minutes of an
+   * hour. A transient blip (one throw, one 60s cached not-queryable status) lasts well under 15
+   * minutes, so it can touch at most two adjacent periods and cannot fire this. An index that is
+   * rebuilding or unreachable keeps failing every search and does. The flip side: on a stage with
+   * too little search traffic to land a search in 3 of 4 periods, a real outage stays quiet here
+   * and shows only on the dashboard and in the warn logs.
+   *
+   * Metric emitted by: b4m-core/services/src/dataLakeService/dataLakeSearchMetrics.ts ->
+   * recordDataLakeSearchMetrics (VECTOR_INDEX_NOT_QUERYABLE_METRIC, ANN_QUERY_FAILED_METRIC).
+   * Namespace: Lumina5/DataLakeRetrieval / VectorIndexNotQueryable, AnnQueryFailed
+   * Alarms on the Stage-only dimension set; the Backend set is for attribution only.
+   * AnnServedNothing is published alongside but not alarmed: its no-ready-files and
+   * ready-files-within-lag reasons are expected states during a backfill or right after ingest.
+   */
+  new aws.cloudwatch.MetricAlarm('dataLakeVectorSearchFallback', {
+    name: `${$app.name}-${$app.stage}-data-lake-vector-search-fallback`,
+    alarmDescription:
+      'Data-lake searches have been falling back from vector search to the bounded scan for most of the last hour (index not queryable or $vectorSearch failing). Results still return but rank only a budgeted part of the corpus. Check the Atlas search index status and the semanticSearch warn logs',
+    comparisonOperator: 'GreaterThanThreshold',
+    evaluationPeriods: 4,
+    datapointsToAlarm: 3,
+    threshold: 0,
+    metricQueries: [
+      {
+        id: 'notQueryable',
+        returnData: false,
+        metric: {
+          metricName: 'VectorIndexNotQueryable',
+          namespace: 'Lumina5/DataLakeRetrieval',
+          period: 900, // 15 minutes
+          stat: 'Sum',
+          dimensions: { Stage: $app.stage },
+        },
+      },
+      {
+        id: 'queryFailed',
+        returnData: false,
+        metric: {
+          metricName: 'AnnQueryFailed',
+          namespace: 'Lumina5/DataLakeRetrieval',
+          period: 900, // 15 minutes
+          stat: 'Sum',
+          dimensions: { Stage: $app.stage },
+        },
+      },
+      {
+        id: 'fallbacks',
+        returnData: true,
+        label: 'Searches that fell back to the scan',
+        // FILL so a period with only one of the two series still sums instead of going missing.
+        expression: 'FILL(notQueryable, 0) + FILL(queryFailed, 0)',
+      },
+    ],
+    // No emission means no search fell back, the healthy state.
+    treatMissingData: 'notBreaching',
+    alarmActions: [dlqAlarmTopic.arn],
+    tags: {
+      Application: 'DataLakeRetrieval',
+      Severity: 'Medium',
+    },
+  });
+
+  /**
+   * Alarm: the vector index keep-warm cron keeps failing.
+   *
+   * The handler throws when any index fails to warm, so the Lambda's own Errors metric already
+   * covers a failed warm plus a timeout, OOM or init crash that a custom metric would miss. Runs
+   * every 5 minutes; 3 of 3 periods means 15 minutes of consecutive failures, so one failed warm
+   * (the next run is the retry) does not fire it. Only on scheduled stages, where the cron exists.
+   */
+  if (dataLakeVectorIndexKeepWarmCron) {
+    new aws.cloudwatch.MetricAlarm('dataLakeVectorIndexKeepWarmErrors', {
+      name: `${$app.name}-${$app.stage}-data-lake-vector-index-keep-warm-errors`,
+      alarmDescription:
+        'The data-lake vector index keep-warm Lambda has failed for 15 minutes straight (an index failed to warm, timeout, OOM or crash). Searches may hit a cold index and fall back to the scan',
+      comparisonOperator: 'GreaterThanThreshold',
+      evaluationPeriods: 3,
+      datapointsToAlarm: 3,
+      metricName: 'Errors',
+      namespace: 'AWS/Lambda',
+      period: 300,
+      statistic: 'Sum',
+      threshold: 0,
+      treatMissingData: 'notBreaching',
+      dimensions: { FunctionName: dataLakeVectorIndexKeepWarmCron.nodes.function.name },
+      alarmActions: [dlqAlarmTopic.arn],
+      tags: {
+        Application: 'DataLakeRetrieval',
+        Severity: 'Medium',
+      },
+    });
+  }
+
+  /**
    * Alarm: forced retrieval answering large lakes from a by-name cut
    *
    * A turn whose candidates were cut to the 100-file cap (the lake, plus the library when the turn
@@ -1608,6 +1651,40 @@ if (isMonitoredStage) {
     alarmActions: [dlqAlarmTopic.arn],
     tags: { Application: 'Billing', Severity: 'Medium' },
   });
+
+  // Emitted by apps/workers/src/lib/userSubscriptions/billingBackstop.ts (the invoice webhook) and the
+  // reconciliation cron. Each is a customer Stripe is billing with no one-to-one row, so one is enough to page.
+  const billingBackstopAlarms = [
+    {
+      id: 'duplicateLiveSubscription',
+      slug: 'duplicate-live-subscription',
+      metricName: 'DuplicateLiveSubscription',
+      description: 'A customer has a second live Stripe subscription for the same plan (see Admin > Subscriptions)',
+    },
+    {
+      id: 'renewalWithoutRow',
+      slug: 'renewal-without-row',
+      metricName: 'RenewalWithoutRow',
+      description: 'A paid Stripe renewal has no Subscription row (see Admin > Subscriptions > Mismatched)',
+    },
+  ];
+  for (const { id, slug, metricName, description } of billingBackstopAlarms) {
+    new aws.cloudwatch.MetricAlarm(id, {
+      name: `${$app.name}-${$app.stage}-${slug}`,
+      alarmDescription: description,
+      comparisonOperator: 'GreaterThanThreshold',
+      evaluationPeriods: 1,
+      metricName,
+      namespace: 'Lumina5/Billing',
+      dimensions: { Stage: $app.stage },
+      period: 300,
+      statistic: 'Sum',
+      threshold: 0,
+      treatMissingData: 'notBreaching',
+      alarmActions: [dlqAlarmTopic.arn],
+      tags: { Application: 'Billing', Severity: 'High' },
+    });
+  }
 
   /**
    * Alarm: Data Lake un-chunked rescue sweep, failing enqueues
@@ -1791,7 +1868,7 @@ if (isMonitoredStage) {
    * a single error class to dominate.
    *
    * Metric emitted by: apps/client/server/chatCompletion/processingFailedMetric.ts, from the
-   * failure path of internal /process. The CLI SSE/WS and embed chat surfaces emit the same metric
+   * failure path of internal /process. The CLI SSE/WS, session turns and embed chat surfaces emit the same metric
    * under their own Surface value but are deliberately not alarmed until a base rate exists: their
    * failure definition differs and embed takes public traffic. Alarms match one exact dimension set.
    */

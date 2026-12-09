@@ -18,7 +18,11 @@ const { state, logEvent } = vi.hoisted(() => ({
   logEvent: vi.fn(),
 }));
 
-vi.mock('@tanstack/react-router', () => ({ useNavigate: () => state.navigate }));
+vi.mock('@tanstack/react-router', () => ({
+  useNavigate: () => state.navigate,
+  useRouterState: ({ select }: { select: (s: { location: { pathname: string } }) => string }) =>
+    select({ location: { pathname: '/gears' } }),
+}));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock('@client/app/contexts/ApiContext', () => ({ api: { post: vi.fn().mockResolvedValue({}) } }));
 vi.mock('@client/app/hooks/useGearsStatus', () => ({
@@ -30,6 +34,10 @@ vi.mock('@client/app/hooks/useVisibleGears', () => ({
 vi.mock('@client/app/components/Files/Browser', () => ({ useFileBrowser: () => ({ setOpen: vi.fn() }) }));
 vi.mock('@client/app/hooks/useIsMobile', () => ({ useIsMobile: () => state.isMobile }));
 vi.mock('@client/app/hooks/data/analytics', () => ({ useLogEvent: () => ({ mutate: logEvent }) }));
+vi.mock('@client/app/hooks/useAdminSettingsCache', () => ({
+  useAdminSettingsCache: () => ({ isFeatureEnabled: () => true }),
+}));
+vi.mock('@client/app/contexts/UserSettingsContext', () => ({ useUserSettings: () => ({ settings: {} }) }));
 
 import GearsPage from './index';
 
@@ -83,6 +91,12 @@ beforeEach(() => {
 });
 
 describe('GearsPage reward markers', () => {
+  it('names the page in the tab title, replacing the previous page title', () => {
+    document.title = 'New Notebook';
+    renderPage();
+    expect(document.title).toBe('Gears');
+  });
+
   it('logs that the Gears page opened', () => {
     renderPage();
     expect(logEvent).toHaveBeenCalledWith({ type: 'gears_page_opened' });
@@ -102,7 +116,7 @@ describe('GearsPage reward markers', () => {
     // Pending: the yellow chip and the note saying what it waits for.
     expect(screen.getByTestId('gear-pending-published')).toBeInTheDocument();
     expect(screen.getByTestId('gear-pending-note-published')).toHaveTextContent(
-      'Once someone else opens your artifact link while signed in with a verified email, you can claim 5,000 credits.'
+      'Once someone else with a verified email opens your artifact link while signed in, you can claim 5,000 credits.'
     );
   });
 
@@ -234,7 +248,7 @@ describe('GearsPage pending reward explanations', () => {
     {
       reason: 'reward_check',
       message:
-        'Once someone else opens your artifact link while signed in with a verified email, you can claim 250 credits.',
+        'Once someone else with a verified email opens your artifact link while signed in, you can claim 250 credits.',
     },
   ] as const;
 

@@ -49,6 +49,7 @@ import { emailMatchesIdpDomain, IDP_EMAIL_DOMAIN_MISMATCH } from '@server/utils/
 import { isLocalAppUrl } from '@bike4mind/server-utils/utils/validators';
 import { isDuplicateKeyError } from '@bike4mind/server-utils/utils/isDuplicateKeyError';
 import { stampOAuthSourceTag } from '@server/utils/auth/oauthSourceTag';
+import { resolveSignupClientId } from '@server/utils/auth/signupClientId';
 import { getClientIp } from '@bike4mind/server-utils/utils/ip';
 import {
   emitEmailVerifiedFunnelEvents,
@@ -226,7 +227,7 @@ const handleOktaCallback = async (req: Request, res: Response) => {
       return res.redirect('/login?error=email_required');
     }
 
-    // Trust anchor (mirrors the SAML strategy in server/auth/auth.ts): an Okta tenant may
+    // Trust anchor (mirrors the SAML strategy in server/auth/passportProviders.ts): an Okta tenant may
     // only assert addresses in the domain its IDP row is registered for. This binds the
     // asserted EMAIL, so it guards the Stage-2 email/username lookup below - a rogue tenant
     // cannot resolve a victim by asserting that victim's address from another tenant. The
@@ -485,7 +486,13 @@ const handleOktaCallback = async (req: Request, res: Response) => {
       // non-empty username even when the provider sends only a display name.
       const emailForNewAccount = userInfo.email_verified === true ? email : null;
       const baseUsername = deriveOAuthUsername(username ?? null, name, emailForNewAccount);
-      user = await createUniqueOAuthUser({ name, baseUsername, email: emailForNewAccount, oauthCredentials });
+      user = await createUniqueOAuthUser({
+        name,
+        baseUsername,
+        email: emailForNewAccount,
+        oauthCredentials,
+        signupClientId: await resolveSignupClientId(redirectTo),
+      });
       isNewUser = true;
       Logger.debug('[Okta Callback] Created new user:', user.id);
       // Never reaches /api/email/verify, so the verified domain's grant runs here (no flat grant for Okta).
@@ -504,7 +511,7 @@ const handleOktaCallback = async (req: Request, res: Response) => {
     user.password = null;
 
     if (isNewUser) {
-      await recordSignupNetwork({ req, userId: user.id, method: AuthStrategy.Okta });
+      await recordSignupNetwork({ req, userId: user.id, method: AuthStrategy.Okta, clientId: user.signupClientId });
       // After recordSignupNetwork so the datacenter signal sees the stored signup network.
       await refreshSignupRiskScore(user.id, Logger.globalInstance);
       const signupFunnel = await recordSignupAcquisition({ req, user, method: AuthStrategy.Okta });

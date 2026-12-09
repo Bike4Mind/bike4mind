@@ -4,9 +4,9 @@ import {
   ACCOUNT_SUSPENDED_ERROR_CODE,
   BILLING_ORGANIZATION_MISMATCH_ERROR_CODE,
   MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE,
-  FREE_QUEST_LIMIT_REACHED_ERROR_CODE,
   ORG_MODEL_NOT_ALLOWED_ERROR_CODE,
   ORG_TOOL_NOT_ALLOWED_ERROR_CODE,
+  NOTEBOOK_NOT_OWNED_ERROR_CODE,
   REQUEST_TIMEOUT_ERROR_CODE,
   UPGRADE_REQUIRED_ERROR_CODE,
   OUTPUT_BUDGET_EXHAUSTED_ERROR_CODE,
@@ -15,7 +15,6 @@ import {
   SPEND_FROZEN_ERROR_CODE,
   END_USER_ID_NOT_ALLOWED_ERROR_CODE,
   INVALID_END_USER_ID_ERROR_CODE,
-  RUN_BUDGET_EXHAUSTED_ERROR_CODE,
   RUN_BUDGET_NOT_RAISED_ERROR_CODE,
   type ApiErrorCode,
 } from '../apiErrorCodes';
@@ -30,6 +29,7 @@ import { FallbackInfoSchema } from './llm';
 import { SystemPromptDetailSchema } from './contextTelemetry';
 import { ASSISTANT_PREFILL_UNSUPPORTED_ERROR_CODE, COMPLETION_TOOL_ERROR_CODES } from './cliCompletions';
 import { ChatToolModeSchema } from './promptMeta';
+import { PUBLIC_LAKES_RETRIEVAL_DESCRIPTION, PublicLakeScopeSchema } from './publicLakes';
 
 /**
  * OpenAI's minimum output budget (it rejects `max_output_tokens` below 16 with a 400), the
@@ -108,10 +108,14 @@ export const SimplifiedChatRequestSchema = z.object({
         '`effectiveTools` (the mode discarded it) without being unrecognized. Both reported lists ' +
         'are deduplicated, and `unrecognizedTools` names at most the first 10 distinct ids.'
     ),
+  // Deprecated and ignored: the in-chat QuestMaster plan is retired. Kept so published SDK and
+  // mobile clients that still set it keep compiling against the contract; the turn runs as usual.
+  enableQuestMaster: z
+    .boolean()
+    .optional()
+    .describe('Deprecated and ignored. The in-chat QuestMaster plan this used to start has been retired.'),
   // Explicit overrides - when enableTools is true, these default to true but can be
-  // individually disabled (e.g., voice agent_request disables QuestMaster so replies
-  // aren't cleared and replaced with a plan document)
-  enableQuestMaster: z.boolean().optional(),
+  // individually disabled.
   enableMementos: z.boolean().optional(),
   enableAgents: z.boolean().optional(),
   // How much of the system stack to place in front of the model. Unset keeps today's behaviour.
@@ -165,6 +169,7 @@ export const SimplifiedChatRequestSchema = z.object({
         'defer to organization, session and data-lake guidance. Over the cap is a 422, never ' +
         'truncated.'
     ),
+  public_lakes: PublicLakeScopeSchema.optional().describe(PUBLIC_LAKES_RETRIEVAL_DESCRIPTION),
 });
 
 export type SimplifiedChatRequest = z.infer<typeof SimplifiedChatRequestSchema>;
@@ -341,13 +346,6 @@ export type ChatQuestPollResult = z.infer<typeof ChatQuestPollResultSchema>;
 export const ApiErrorSchema = z.object({
   error: z.string(),
   request_id: z.string().optional(),
-  /**
-   * Deprecated, sunset 2026-12-01. The `name` of whatever was thrown - our own error
-   * classes usually, a library/driver class name on an unhandled 500 - added to every
-   * body by apps/client's errorHandler. Documented here so the runtime and the spec
-   * agree while it is still served; do not build on it. See CONVENTIONS.md section 1.
-   */
-  name: z.string().optional(),
 });
 
 /**
@@ -358,8 +356,8 @@ export const ApiErrorSchema = z.object({
  *
  * Derived from `ApiErrorSchema` rather than re-declaring `error`/`request_id`:
  * both of those 422s are *thrown*, so errorHandler serves the body and adds
- * `name`. Extending is what keeps that documented here (and what drops it again
- * on the sunset date) instead of leaving a bespoke copy behind to drift.
+ * `request_id`. Extending is what keeps that documented here instead of leaving a
+ * bespoke copy behind to drift.
  *
  * Also covers `spend_cap_exceeded`; the name is a published OpenAPI component, so it stays.
  */
@@ -445,10 +443,18 @@ export const RunNotFoundErrorSchema = ApiErrorSchema.extend({
 
 /**
  * The completions route's 422: a body that failed validation (no `errorCode`), a balance or member cap
- * the caller cannot afford (QUEST_ERROR_CODES), or a `run` whose budget is used up.
+ * the caller cannot afford, or a `run` whose budget is used up (both QUEST_ERROR_CODES).
  */
 export const CompletionsUnprocessableErrorSchema = ApiErrorSchema.extend({
-  errorCode: z.enum([...QUEST_ERROR_CODES, RUN_BUDGET_EXHAUSTED_ERROR_CODE]).optional(),
+  errorCode: z.enum(QUEST_ERROR_CODES).optional(),
+});
+
+/**
+ * 403 on the completion-run routes' `organization_id`: an organization-billed API key naming another
+ * payer, or an organization the caller cannot use (apps/client/server/billing/resolveCompletionBillingOrgId.ts).
+ */
+export const CompletionRunForbiddenErrorSchema = ApiErrorSchema.extend({
+  errorCode: z.literal(BILLING_ORGANIZATION_MISMATCH_ERROR_CODE).optional(),
 });
 
 /** 409 when a run budget change would not raise it. */
@@ -539,6 +545,7 @@ export const ModelPolicyForbiddenErrorSchema = MeteredForbiddenErrorSchema.exten
   errorCode: z
     .enum([
       ACCOUNT_SUSPENDED_ERROR_CODE,
+      BILLING_ORGANIZATION_MISMATCH_ERROR_CODE,
       MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE,
       ORG_MODEL_NOT_ALLOWED_ERROR_CODE,
       SPEND_FROZEN_ERROR_CODE,
@@ -546,13 +553,16 @@ export const ModelPolicyForbiddenErrorSchema = MeteredForbiddenErrorSchema.exten
     .optional(),
 });
 
-/** 403 on POST /api/chat: the completions refusals, or a built-in tool the organization policy does not allow. */
+/**
+ * 403 on POST /api/chat: the completions refusals, a built-in tool the organization policy does not allow, or a
+ * call made with an MCP key naming a notebook the caller does not own.
+ */
 export const ChatForbiddenErrorSchema = MeteredForbiddenErrorSchema.extend({
   errorCode: z
     .enum([
       ACCOUNT_SUSPENDED_ERROR_CODE,
       MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE,
-      FREE_QUEST_LIMIT_REACHED_ERROR_CODE,
+      NOTEBOOK_NOT_OWNED_ERROR_CODE,
       ORG_MODEL_NOT_ALLOWED_ERROR_CODE,
       ORG_TOOL_NOT_ALLOWED_ERROR_CODE,
       SPEND_FROZEN_ERROR_CODE,

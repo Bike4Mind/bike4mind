@@ -25,9 +25,11 @@ import Tooltip from '@mui/joy/Tooltip';
 import Typography from '@mui/joy/Typography';
 import type { ChatQueuedMessage, ChatSessionMode, ChatSessionSummary } from '@shared/chat';
 import { AttachmentRow } from './Attachments';
+import { UploadChips } from './UploadChips';
 import { QuoteChip } from './QuoteChip';
 import { findCommand, matchCommands, type ComposerCommand } from './commands';
 import { ComposerHighlight, type HighlightToken } from './ComposerHighlight';
+import { caretInCode, caretInFencedBlock, codeRanges, fenceKeyAction, type ComposerEdit } from './composerMarkdown';
 import {
   appendToDraft,
   attachShortcut,
@@ -48,7 +50,6 @@ import { useShowDollarCosts } from './costDisplay';
 import { ArrowUpIcon, FolderPlusIcon, PaperclipIcon, StopIcon } from './icons';
 import { contentColumnSx } from './layout';
 import { isMac } from './platform';
-import { QueuedMessageList } from './QueuedMessageList';
 import { mergeIntoDraft } from './queuedMessages';
 import { highlightedTokens, insertSkill, matchSkills, skillChipColor, skillQuery } from './skillMenu';
 import { SessionMentionPicker } from './SessionMentionPicker';
@@ -73,7 +74,9 @@ import {
   type ComposerUsage,
 } from './statusLine';
 import { toAttachmentInputs, type AttachmentDraft } from './useAttachments';
+import { readWebUploadNoticeSeen, showWebUploadNotice, WEB_UPLOAD_NOTICE } from './webUploadState';
 import type { SkillsController } from './useSkills';
+import { CONTROL_HEIGHT } from '../themeComponents';
 
 const ATTACH_SHORTCUT = attachShortcut(isMac);
 
@@ -96,6 +99,7 @@ export function Composer({
   disabled,
   streaming,
   attachments,
+  canAttach = true,
   blockedReason,
   blockedAction,
   blockedNotice,
@@ -107,13 +111,12 @@ export function Composer({
   onSend,
   onStop,
   onRunCommand,
+  offeredCommands,
   sessionMode = 'chat',
-  queued,
-  onCancelQueued,
-  onSendQueuedNow,
   returned,
   onReturnedConsumed,
   fill,
+  webLinked = false,
   onFillConsumed,
   focusRequest,
   quote,
@@ -134,6 +137,13 @@ export function Composer({
   disabled: boolean;
   streaming: boolean;
   attachments: AttachmentDraft;
+  /** The session is synced with a web chat, so sent files are uploaded to the user's web files. */
+  webLinked?: boolean;
+  /**
+   * False hides attaching (the button, the menu item, Cmd/Ctrl+U and pasting files) for a host
+   * that takes no uploads. Files already staged and uploads in flight stay.
+   */
+  canAttach?: boolean;
   /** Prompt for an empty composer. A Code session asks for a task, a Chat session for a message. */
   placeholder?: string;
   /**
@@ -176,6 +186,8 @@ export function Composer({
    * and nothing typed here can reach the model through it. See commands.ts.
    */
   onRunCommand?: (name: string, args: string) => void;
+  /** The commands the session's host can run; left out, every command of the mode is offered. */
+  offeredCommands?: ReadonlySet<string>;
   /** Opens the Skill Market, offered from the `/` menu when there are no skills to pick. */
   onBrowseSkillMarket?: () => void;
   /**
@@ -185,14 +197,6 @@ export function Composer({
   addFolder?: { onClick: () => void; disabled?: boolean } | null;
   /** Decides which commands are offered: some act only on a Code session. */
   sessionMode?: ChatSessionMode;
-  /** Typed ahead of the live turn, waiting to be sent. Drawn above the input. */
-  queued?: readonly ChatQueuedMessage[];
-  onCancelQueued?: (queuedId: string) => void;
-  /**
-   * Cut a queued message in front of the reply it is waiting behind: the live turn is stopped
-   * and this one runs next. Only offered while `streaming` - see QueuedMessageList.
-   */
-  onSendQueuedNow?: (queuedId: string) => void;
   /**
    * Messages the queue handed back, to take into the draft. Anything the user is midway
    * through typing is kept: the returned text is appended to it, never swapped for it.
@@ -256,8 +260,8 @@ export function Composer({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   // Where the caret is, so the `/` menu answers the token being typed wherever it sits in the draft.
   const [caret, setCaret] = useState(0);
-  // A caret position to restore once a programmatic draft change has rendered.
-  const pendingCaret = useRef<number | null>(null);
+  // A selection to restore once a programmatic draft change has rendered.
+  const pendingCaret = useRef<{ start: number; end: number } | null>(null);
 
   // Per-conversation draft: this component is not keyed on the session (unlike the thread beside
   // it), so it saves and restores text across switches. Cmd+1-9 (SessionList) has no text-field
@@ -291,7 +295,7 @@ export function Composer({
     if (!kept) return;
     setText(kept);
     setCaret(kept.length);
-    pendingCaret.current = kept.length;
+    pendingCaret.current = { start: kept.length, end: kept.length };
   }, [draftsHydrated, sessionId]);
 
   // Keyed on the text alone and reading the session through a ref: on a switch the first render
@@ -301,10 +305,29 @@ export function Composer({
   }, [text]);
 
   /** Replace the draft and put the caret at `at` (the end by default), as typing would have. */
-  const replaceDraft = (next: string, at: number = next.length) => {
+  const replaceDraft = (next: string, at: number = next.length, selectionEnd: number = at) => {
     setText(next);
     setCaret(at);
-    pendingCaret.current = at;
+    pendingCaret.current = { start: at, end: selectionEnd };
+  };
+
+  /**
+   * Make a fence helper's edit (see composerMarkdown.ts). Through `insertText` where the browser
+   * has it, so the edit lands on the native undo stack and Cmd+Z takes it back like a keystroke;
+   * it also fires the input event, so onChange picks up the new text as usual.
+   */
+  const applyEdit = (target: HTMLTextAreaElement, edit: ComposerEdit) => {
+    target.setSelectionRange(edit.start, edit.end);
+    const inserted =
+      typeof document.execCommand === 'function' && document.execCommand('insertText', false, edit.insert);
+    if (!inserted) {
+      // jsdom, or a browser that refuses the command: same text, without the undo entry.
+      const next = target.value.slice(0, edit.start) + edit.insert + target.value.slice(edit.end);
+      replaceDraft(next, edit.selectionStart, edit.selectionEnd);
+      return;
+    }
+    target.setSelectionRange(edit.selectionStart, edit.selectionEnd);
+    setCaret(edit.selectionStart);
   };
 
   // What Up-arrow last put in the draft; see recallPromptAction.
@@ -314,10 +337,15 @@ export function Composer({
     const target = pendingCaret.current;
     if (target === null) return;
     pendingCaret.current = null;
-    textareaRef.current?.setSelectionRange(target, target);
+    textareaRef.current?.setSelectionRange(target.start, target.end);
   }, [text]);
 
   const hasContent = text.trim().length > 0 || attachments.attachments.length > 0;
+  // Read each time it could show: ChatShell marks it seen only once main accepts the send.
+  const webUploadNotice =
+    webLinked &&
+    attachments.attachments.length > 0 &&
+    showWebUploadNotice(webLinked, attachments.attachments.length, readWebUploadNoticeSeen());
   const blocked = !!blockedReason || !!notReady;
 
   const shownUsage = !disabled && !notReady ? (usage ?? null) : null;
@@ -337,13 +365,17 @@ export function Composer({
   // A draft that names a command is sendable whatever is blocking a TURN: see submit. Without
   // this the button would sit disabled on `/clear` in exactly the conversations most in need of
   // it, while Enter ran it anyway.
-  const commandDraft = !!onRunCommand && !disabled && composerSubmitAction(text, sessionMode).kind === 'command';
+  const commandDraft =
+    !!onRunCommand && !disabled && composerSubmitAction(text, sessionMode, offeredCommands).kind === 'command';
 
   // Which of Send/Stop/Queue the one button is. See composerButtonAction, and
   // composerEscapeAction for the way to Stop that Queue takes the button away from.
   // A command draft is never queued: it is an action on this conversation, not the next turn,
   // so the button has to offer to run it now rather than to hold it behind the live reply.
   const buttonAction = composerButtonAction({ streaming: streaming && !commandDraft, hasContent });
+  const sendDisabled = buttonAction !== 'stop' && !canSubmit && !commandDraft;
+  // The not-ready reason names why Send is disabled; an enabled command button keeps its own label.
+  const sendDisabledReason = sendDisabled ? (notReady ?? null) : null;
 
   /**
    * Send what is in the box - or run it, when what is in the box names a command.
@@ -355,7 +387,7 @@ export function Composer({
    */
   const submit = () => {
     const draft = text.trim();
-    const action = composerSubmitAction(draft, sessionMode);
+    const action = composerSubmitAction(draft, sessionMode, offeredCommands);
     if (action.kind === 'command' && onRunCommand && !disabled) {
       replaceDraft('');
       onSuggestionDismissed?.();
@@ -419,12 +451,16 @@ export function Composer({
   // Which session each chosen `@Title` in the draft stands for; see the `@` menu below.
   const [mentions, setMentions] = useState<RecordedMention[]>([]);
 
-  const token = (skills || onRunCommand) && !disabled ? skillQuery(text, caret) : null;
+  // A `/path` or an `@decorator` in code is code, not a request for a skill or a session.
+  const code = useMemo(() => codeRanges(text), [text]);
+  const inBlock = caretInFencedBlock(text, caret);
+  const inCode = caretInCode(text, caret, code, inBlock);
+  const token = (skills || onRunCommand) && !disabled && !inCode ? skillQuery(text, caret) : null;
   const query = token?.query ?? null;
   const offerCommands = !!onRunCommand && !!token?.wholeDraft;
   const commandMatches = useMemo(
-    () => (offerCommands && query !== null ? matchCommands(query, sessionMode) : []),
-    [offerCommands, query, sessionMode]
+    () => (offerCommands && query !== null ? matchCommands(query, sessionMode, offeredCommands) : []),
+    [offerCommands, query, sessionMode, offeredCommands]
   );
   const wholeDraft = token?.wholeDraft;
   const matches = useMemo(
@@ -470,7 +506,7 @@ export function Composer({
    */
   const highlights = useMemo<HighlightToken[]>(() => {
     const bySkill = new Map((skills?.skills ?? []).map(skill => [skill.name, skill]));
-    const isCommand = (name: string) => !!onRunCommand && !!findCommand(name, sessionMode);
+    const isCommand = (name: string) => !!onRunCommand && !!findCommand(name, sessionMode, offeredCommands);
     const skillTokens = highlightedTokens(text, new Set(bySkill.keys()), isCommand).map<HighlightToken>(mention => {
       const skill = bySkill.get(mention.name);
       return { ...mention, color: skill ? skillChipColor(skill.source) : 'primary' };
@@ -485,7 +521,7 @@ export function Composer({
         color: 'primary',
       }));
     return [...skillTokens, ...mentionTokens].sort((a, b) => a.start - b.start);
-  }, [text, skills, onRunCommand, sessionMode, mentions]);
+  }, [text, skills, onRunCommand, sessionMode, offeredCommands, mentions]);
 
   /**
    * Taking a command out of the menu RUNS it, where taking a skill only fills the draft.
@@ -517,7 +553,7 @@ export function Composer({
     () => (mentionSessions ? mentionableSessions(mentionSessions, sessionId) : []),
     [mentionSessions, sessionId]
   );
-  const mentionToken = mentionSessions && !disabled ? mentionQuery(text, caret) : null;
+  const mentionToken = mentionSessions && !disabled && !inCode ? mentionQuery(text, caret) : null;
   const mentionQueryText = mentionToken?.query;
   const mentionMatches = useMemo(
     () => (mentionQueryText === undefined ? [] : matchSessions(candidates, mentionQueryText)),
@@ -567,10 +603,15 @@ export function Composer({
    * either condition cannot quietly make Tab do the wrong one. Escape genuinely is contested,
    * and its precedence is decided in one place rather than by where the branches happen to sit.
    */
+  const escapedLast = useRef(false);
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     // While an IME is composing (Japanese, Chinese, Korean), Enter confirms the candidate and
     // Escape cancels it: the keys belong to the input method, not to send, stop or the menus.
     if (event.nativeEvent.isComposing) return;
+    // Escape then Tab leaves a fenced block, where Tab otherwise indents; see fenceKeyAction.
+    const tabReleased = escapedLast.current;
+    // A modifier keydown (the Shift before Shift+Tab) must not cancel the Escape-then-Tab release.
+    if (!['Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) escapedLast.current = event.key === 'Escape';
 
     if (event.key === 'Escape') {
       const escape = composerEscapeAction({ pickerOpen: pickerOpen || mentionOpen, streaming });
@@ -606,6 +647,18 @@ export function Composer({
       return;
     }
 
+    const fence = fenceKeyAction(
+      event,
+      { text, selectionStart: target.selectionStart, selectionEnd: target.selectionEnd },
+      tabReleased
+    );
+    if (fence.kind !== 'default') {
+      event.preventDefault();
+      if (fence.kind === 'submit') submit();
+      else if (fence.kind === 'edit') applyEdit(target, fence.edit);
+      return;
+    }
+
     const action = composerKeyAction(event.key, event.shiftKey, !!shown);
     if (action === 'default') return;
     event.preventDefault();
@@ -619,7 +672,7 @@ export function Composer({
   };
 
   // Read inside the window listener so it is bound once, not rebuilt on every draft keystroke.
-  const attachBlocked = disabled || attachments.busy;
+  const attachBlocked = disabled || attachments.busy || !canAttach;
   const attach = useRef({ blocked: attachBlocked, pick: attachments.pick });
   attach.current = { blocked: attachBlocked, pick: attachments.pick };
 
@@ -652,7 +705,7 @@ export function Composer({
    */
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
     const files = Array.from(event.clipboardData?.files ?? []);
-    if (files.length === 0) return;
+    if (files.length === 0 || !canAttach) return;
     event.preventDefault();
     void toAttachmentInputs(files).then(inputs => attachments.add(inputs));
   };
@@ -750,23 +803,28 @@ export function Composer({
         </Box>
       )}
 
-      <QueuedMessageList
-        messages={queued ?? []}
-        onCancel={onCancelQueued ?? (() => undefined)}
-        onSendNow={onSendQueuedNow}
-        canSendNow={streaming}
-      />
-
       {quote && (
         <Box sx={{ ...contentColumnSx, pt: 1.5 }}>
           <QuoteChip quote={quote} onRemove={() => onRemoveQuote?.()} />
         </Box>
       )}
 
-      {attachments.attachments.length > 0 && (
-        <Box sx={{ ...contentColumnSx, pt: 1.5 }}>
+      {(attachments.attachments.length > 0 || attachments.uploads.length > 0 || attachments.failed.length > 0) && (
+        <Stack spacing={1} sx={{ ...contentColumnSx, pt: 1.5 }}>
           <AttachmentRow sessionId={sessionId} attachments={attachments.attachments} onRemove={attachments.remove} />
-        </Box>
+          <UploadChips
+            uploads={attachments.uploads}
+            failed={attachments.failed}
+            onCancel={attachments.cancel}
+            onRetry={key => void attachments.retry(key)}
+            onDismiss={attachments.dismissFailed}
+          />
+          {webUploadNotice && (
+            <Typography level="body-xs" textColor="text.tertiary" data-testid="composer-web-upload-notice">
+              {WEB_UPLOAD_NOTICE}
+            </Typography>
+          )}
+        </Stack>
       )}
 
       {/* Above the input, where an autocomplete belongs: the list has to sit between what was
@@ -779,6 +837,7 @@ export function Composer({
           query={query ?? ''}
           activeIndex={activeIndex}
           untrustedProject={skills?.untrustedProject ?? null}
+          skillsUnavailable={skills?.unavailable ?? false}
           onPickCommand={runCommand}
           onPick={skill => pick(skill.name)}
           onTrustProject={() => void skills?.trustProject()}
@@ -788,7 +847,22 @@ export function Composer({
 
       {mentionOpen && <SessionMentionPicker sessions={mentionMatches} activeIndex={activeIndex} onPick={pickMention} />}
 
-      <Box sx={{ ...contentColumnSx, pt: 1.5 }}>
+      <Box sx={{ ...contentColumnSx, pt: 1.5, position: 'relative' }}>
+        {/* Tab indents inside a block, so the way out has to be said. Floated above the box
+            rather than given a row, so the composer does not jump as the caret enters a block. */}
+        {inBlock && !disabled && (
+          <Typography
+            id="composer-code-hint"
+            level="body-xs"
+            textColor="text.tertiary"
+            data-testid="composer-code-hint"
+            sx={{ position: 'absolute', bottom: '100%', right: 0, pointerEvents: 'none' }}
+          >
+            {isMac
+              ? '\u2318Enter to send \u00b7 Esc then Tab to leave'
+              : 'Ctrl+Enter to send \u00b7 Esc then Tab to leave'}
+          </Typography>
+        )}
         {/* The button rides INSIDE the input rather than beside it. As a sibling in a row it
             took its own width out of the column, so the input's right edge stopped ~74px short
             of where the transcript ends while every other composer row reached it. */}
@@ -819,8 +893,8 @@ export function Composer({
           // `position: relative` anchors the skill highlight, which is laid over the textarea.
           sx={{ flexDirection: 'row', alignItems: 'flex-end', fontSize: 'sm', position: 'relative' }}
           startDecorator={
-            highlights.length > 0 ? (
-              <ComposerHighlight text={text} tokens={highlights} textareaRef={textareaRef} />
+            highlights.length > 0 || code.length > 0 ? (
+              <ComposerHighlight text={text} tokens={highlights} code={code} textareaRef={textareaRef} />
             ) : undefined
           }
           endDecorator={
@@ -836,7 +910,11 @@ export function Composer({
                under a test that thought it was asserting presence; `data-composer-action` is
                what says which control this is. */
             <Tooltip
-              title={buttonAction === 'stop' ? 'Stop generating (Esc)' : COMPOSER_BUTTON_LABELS[buttonAction]}
+              title={
+                buttonAction === 'stop'
+                  ? 'Stop generating (Esc)'
+                  : (sendDisabledReason ?? COMPOSER_BUTTON_LABELS[buttonAction])
+              }
               size="sm"
               variant="soft"
               placement="top"
@@ -849,8 +927,8 @@ export function Composer({
                   variant={buttonAction === 'stop' ? 'soft' : 'solid'}
                   color={buttonAction === 'stop' ? 'neutral' : 'primary'}
                   onClick={buttonAction === 'stop' ? onStop : submit}
-                  disabled={buttonAction !== 'stop' && !canSubmit && !commandDraft}
-                  aria-label={COMPOSER_BUTTON_LABELS[buttonAction]}
+                  disabled={sendDisabled}
+                  aria-label={sendDisabledReason ?? COMPOSER_BUTTON_LABELS[buttonAction]}
                   data-composer-action={buttonAction}
                   data-testid="chat-send-btn"
                 >
@@ -888,18 +966,26 @@ export function Composer({
               // So the hint is distinguishable from the ordinary placeholder without reading
               // the text, and so a screen reader is told Tab does something here.
               ...(shown ? { 'data-suggested-prompt': shown, 'aria-keyshortcuts': 'Tab' } : {}),
+              ...(inBlock && !disabled ? { 'aria-describedby': 'composer-code-hint' } : {}),
             },
           }}
         />
       </Box>
 
       {/* Attach on the left, what answers the turn on the right - the shape Claude Code uses.
-          The window's last row, so a wider gap below than above. */}
-      <Stack direction="row" alignItems="flex-start" sx={{ ...contentColumnSx, pt: 1, pb: 2, gap: 1 }}>
+          The window's last row, so a wider gap below than above. Top-aligned so the controls stay
+          level with the model when the tune tray wraps, which only lines up their centres if every
+          control is one height: the theme sizes Button and IconButton to the sm step but not
+          MenuButton (the approval pill, the model and tray pickers), which reads this variable. */}
+      <Stack
+        direction="row"
+        alignItems="flex-start"
+        sx={{ ...contentColumnSx, pt: 1, pb: 2, gap: 1, '--Button-minHeight': CONTROL_HEIGHT.sm }}
+      >
         {/* No correction of its own: its box goes on the content edge like every other control
             in the column, and the '+' rides inside it. Pulling the box left so the glyph alone
             sat on the line is what used to send its hover surface outside the column. */}
-        {addFolder ? (
+        {!canAttach && !addFolder ? null : addFolder ? (
           <Dropdown>
             <MenuButton
               slots={{ root: IconButton }}
@@ -912,22 +998,24 @@ export function Composer({
               <Typography level="body-lg">+</Typography>
             </MenuButton>
             <Menu size="sm" placement="top-start" data-testid="composer-plus-menu">
-              <MenuItem
-                disabled={attachBlocked}
-                onClick={() => void attachments.pick()}
-                aria-keyshortcuts={ATTACH_SHORTCUT.aria}
-                data-testid="composer-attach-item"
-              >
-                <ListItemDecorator>
-                  <PaperclipIcon />
-                </ListItemDecorator>
-                <Typography level="body-sm" textColor="inherit" sx={{ flex: 1 }}>
-                  Attach a file
-                </Typography>
-                <Typography level="body-xs" textColor="text.tertiary" sx={{ pl: 2 }}>
-                  {ATTACH_SHORTCUT.label}
-                </Typography>
-              </MenuItem>
+              {canAttach && (
+                <MenuItem
+                  disabled={attachBlocked}
+                  onClick={() => void attachments.pick()}
+                  aria-keyshortcuts={ATTACH_SHORTCUT.aria}
+                  data-testid="composer-attach-item"
+                >
+                  <ListItemDecorator>
+                    <PaperclipIcon />
+                  </ListItemDecorator>
+                  <Typography level="body-sm" textColor="inherit" sx={{ flex: 1 }}>
+                    Attach a file
+                  </Typography>
+                  <Typography level="body-xs" textColor="text.tertiary" sx={{ pl: 2 }}>
+                    {ATTACH_SHORTCUT.label}
+                  </Typography>
+                </MenuItem>
+              )}
               <MenuItem
                 disabled={addFolder.disabled}
                 onClick={addFolder.onClick}

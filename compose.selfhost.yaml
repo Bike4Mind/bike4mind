@@ -29,7 +29,8 @@ name: bike4mind-selfhost
 
 services:
   mongo:
-    image: mongo:7
+    # MongoDB majors change on-disk formats; follow SELF_HOST.md#upgrading-mongodb before changing it.
+    image: ${MONGO_IMAGE:-mongo:8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4}
     command: ['mongod', '--replSet', 'rs0', '--bind_ip_all']
     volumes:
       - mongo-data:/data/db
@@ -107,11 +108,15 @@ services:
   # lifecycle on that bucket: an archive whose import is abandoned (a second import was
   # already running) is otherwise never deleted, and self-host had no equivalent reaper.
   # The FabFile bucket gets a 1-day rule on the exports/ prefix: notebook export downloads
-  # are served via a short-lived signed URL and never deleted by the app.
-  # All three rules are idempotent (skipped if a lifecycle config already exists) and
-  # best-effort (an mc build without ilm support just skips them). Hosted gets the same
-  # current-object expiry from S3 lifecycle rules; this is the MinIO equivalent (the hosted
-  # FabFile rule also expires noncurrent versions, which unversioned MinIO buckets never have).
+  # are served via a short-lived signed URL and never deleted by the app. Its data/.live/
+  # prefix gets a 1-day rule too: a callable function's live source fetches are stored there
+  # for one call's short-lived links (infra/callableFunctionData.ts expires them in hosted).
+  # All these rules are idempotent and best-effort (an mc build without ilm support just
+  # skips them). The drafts/, history-import and exports/ rules are skipped when their bucket
+  # already has any lifecycle rule; the generated-audio-offload/, text-edit-backups/ and
+  # data/.live/ rules are skipped only when a rule for their own prefix is already there.
+  # Hosted gets the same current-object expiry from S3 lifecycle rules; this is the MinIO
+  # equivalent (the hosted FabFile rule also expires noncurrent versions, which unversioned MinIO buckets never have).
   # If you point object storage at a different S3 backend, add equivalent rules there.
   createbuckets:
     build:
@@ -136,7 +141,8 @@ services:
         { [ -n "$$HISTORY_IMPORT_BUCKET" ] && { mc ilm rule ls "local/$$HISTORY_IMPORT_BUCKET" >/dev/null 2>&1 || mc ilm rule add --expire-days 7 "local/$$HISTORY_IMPORT_BUCKET"; }; };
         { [ -n "$$FAB_FILE_BUCKET" ] && { mc ilm rule ls "local/$$FAB_FILE_BUCKET" >/dev/null 2>&1 || mc ilm rule add --expire-days 1 --prefix "exports/" "local/$$FAB_FILE_BUCKET"; }; };
         { [ -n "$$FAB_FILE_BUCKET" ] && { mc ilm rule ls "local/$$FAB_FILE_BUCKET" 2>/dev/null | grep -q "generated-audio-offload/" || mc ilm rule add --expire-days 1 --prefix "generated-audio-offload/" "local/$$FAB_FILE_BUCKET"; }; };
-        { [ -n "$$FAB_FILE_BUCKET" ] && { mc ilm rule ls "local/$$FAB_FILE_BUCKET" 2>/dev/null | grep -q "text-edit-backups/" || mc ilm rule add --expire-days 30 --prefix "text-edit-backups/" "local/$$FAB_FILE_BUCKET"; }; }; true
+        { [ -n "$$FAB_FILE_BUCKET" ] && { mc ilm rule ls "local/$$FAB_FILE_BUCKET" 2>/dev/null | grep -q "text-edit-backups/" || mc ilm rule add --expire-days 30 --prefix "text-edit-backups/" "local/$$FAB_FILE_BUCKET"; }; };
+        { [ -n "$$FAB_FILE_BUCKET" ] && { mc ilm rule ls "local/$$FAB_FILE_BUCKET" 2>/dev/null | grep -q "data/.live/" || mc ilm rule add --expire-days 1 --prefix "data/.live/" "local/$$FAB_FILE_BUCKET"; }; }; true
 
   # SQS-compatible queue. Queues are predeclared in elasticmq.conf; the URL
   # format there matches the *_QUEUE URLs in .env.selfhost.example.
@@ -160,6 +166,16 @@ services:
     ports:
       - '127.0.0.1:${MAIL_UI_HOST_PORT:-8025}:8025'
 
+  # One-shot startup check for SECRET_ENCRYPTION_KEY(_PREVIOUS). Every service that reads the
+  # key waits for it, so a missing or malformed key stops the stack before anything starts.
+  # B4M_ALLOW_PLAINTEXT_SECRETS=true (evaluation only) lets the template (non-empty, invalid) key through with a warning; an empty key still stops the stack.
+  validate-secrets:
+    image: ${B4M_IMAGE:-ghcr.io/bike4mind/bike4mind-selfhost:latest}
+    env_file:
+      - .env.selfhost
+    command: ['node', 'selfhost/validate-secrets.cjs', '--allow-plaintext-opt-out']
+    restart: 'no'
+
   app:
     # Default: pull the CI-published multi-arch image (linux/amd64 + linux/arm64).
     # Override with B4M_IMAGE, or run `docker compose -f compose.selfhost.yaml build`
@@ -175,6 +191,8 @@ services:
       # split still reaches the management port.
       WEBSOCKET_MANAGEMENT_ENDPOINT: http://ws:3002
     depends_on:
+      validate-secrets:
+        condition: service_completed_successfully
       mongo:
         condition: service_healthy
       minio:
@@ -228,6 +246,8 @@ services:
       # split still reaches the management port.
       WEBSOCKET_MANAGEMENT_ENDPOINT: http://ws:3002
     depends_on:
+      validate-secrets:
+        condition: service_completed_successfully
       mongo:
         condition: service_healthy
       sqs:
@@ -265,6 +285,8 @@ services:
       - .env.selfhost
     # The image CMD runs the worker with the sst alias shim, so there is no command override here.
     depends_on:
+      validate-secrets:
+        condition: service_completed_successfully
       mongo:
         condition: service_healthy
       minio:
@@ -296,6 +318,8 @@ services:
       # split still reaches the management port.
       WEBSOCKET_MANAGEMENT_ENDPOINT: http://ws:3002
     depends_on:
+      validate-secrets:
+        condition: service_completed_successfully
       mongo:
         condition: service_healthy
       minio:
@@ -344,6 +368,7 @@ services:
       # Pinned here, not left to the env file, so an env file from before the gateway
       # split still reaches the management port.
       WEBSOCKET_MANAGEMENT_ENDPOINT: http://ws:3002
+      APP_INTERNAL_URL: http://app:3000
     # Runs from apps/workers with tsconfig.selfhost.json: its @workers/* paths plus the interim
     # bridge into apps/client, and an include wide enough that the bridged client files also
     # transpile in strict mode. The sst alias hook still lives in apps/client.
@@ -360,6 +385,8 @@ services:
         'src/selfhost/main.ts',
       ]
     depends_on:
+      validate-secrets:
+        condition: service_completed_successfully
       mongo:
         condition: service_healthy
       minio:
@@ -399,6 +426,8 @@ services:
     ports:
       - '${WS_HOST_PORT:-3001}:3001'
     depends_on:
+      validate-secrets:
+        condition: service_completed_successfully
       app:
         condition: service_started
     healthcheck:
@@ -435,6 +464,8 @@ services:
       # chain resolves from env immediately instead of waiting on an IMDS timeout.
       AWS_EC2_METADATA_DISABLED: 'true'
     depends_on:
+      validate-secrets:
+        condition: service_completed_successfully
       mongo:
         condition: service_healthy
       ws:

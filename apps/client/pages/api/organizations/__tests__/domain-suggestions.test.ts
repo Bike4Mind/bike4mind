@@ -27,20 +27,20 @@ const orgs = vi.hoisted(() => ({ findById: vi.fn() }));
 const users = vi.hoisted(() => ({ findById: vi.fn() }));
 const partnerRules = vi.hoisted(() => ({ findByDomain: vi.fn() }));
 
-vi.mock('@bike4mind/database', () => ({
-  orgDomainClaimRepository: claims,
-  organizationRepository: orgs,
-  userRepository: users,
+vi.mock('@bike4mind/database/models/infra/admin/OrgDomainClaimModel', () => ({ orgDomainClaimRepository: claims }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({ organizationRepository: orgs }));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ userRepository: users }));
+vi.mock('@bike4mind/database/models/auth/PartnerSignupRuleModel', () => ({
   partnerSignupRuleRepository: partnerRules,
-  disposableDomainRepository: {},
 }));
+vi.mock('@bike4mind/database/models/auth/DisposableDomainModel', () => ({ disposableDomainRepository: {} }));
+vi.mock('@bike4mind/services/userService/disposableEmail', () => ({ isDisposableEmail: () => false }));
 // Mirrors orgAuthority.isCurrentOrgMember (owner, or a users[] row); the real one runs in orgDomainMembership.e2e.test.ts.
-vi.mock('@bike4mind/services', () => ({
-  userService: { isDisposableEmail: () => false },
-  organizationService: {
-    isCurrentOrgMember: (org: { userId: string; users: { userId: string }[] }, id: string) =>
-      org.userId === id || org.users.some(m => m.userId === id),
-  },
+vi.mock('@bike4mind/services/organizationService/orgAuthority', () => ({
+  isCurrentOrgMember: (org: { userId: string; users: { userId: string }[] }, id: string) =>
+    org.userId === id || org.users.some(m => m.userId === id),
+  wasRemovedFromOrganization: (org: { removedUserIds?: string[] }, id: string) =>
+    (org.removedUserIds ?? []).includes(id),
 }));
 
 const ORG = { id: 'org1', name: 'Acme', userId: 'owner1', seats: 5, users: [{ userId: 'm1', permissions: ['read'] }] };

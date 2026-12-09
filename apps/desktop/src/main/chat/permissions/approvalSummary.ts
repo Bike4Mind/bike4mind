@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { basename } from 'node:path';
 import { arityPrefix } from '../tools/bashArity';
 import type { ApprovalLogEntry } from './ApprovalLog';
+import { isFloorCode } from './hardFloor';
 
 /**
  * A digest of the approval log a user can hand to a maintainer: which calls asked, why, and how
@@ -70,8 +71,15 @@ function isEntry(value: unknown): value is ApprovalLogEntry {
     typeof approval === 'object' &&
     approval !== null &&
     typeof approval.asked === 'boolean' &&
-    typeof approval.decidedBy === 'object'
+    typeof approval.decidedBy === 'object' &&
+    isOptionalStringArray(entry.askedFor) &&
+    isOptionalStringArray(entry.reasonCodes)
   );
+}
+
+/** A line with a malformed code list is skipped like a cut-short line, not allowed to fail the whole summary. */
+function isOptionalStringArray(value: unknown): boolean {
+  return value === undefined || (Array.isArray(value) && value.every(item => typeof item === 'string'));
 }
 
 /** Words that open or close a block rather than name a program; `do echo x` is an `echo`. */
@@ -111,22 +119,41 @@ function deciderLabel(entry: ApprovalLogEntry): string {
       return `rule${decidedBy.source ? ` (${decidedBy.source})` : ''}`;
     case 'chat-allowance':
       return 'allowed earlier in this chat';
+    case 'floor':
+      return 'hard floor';
+    case 'judge':
+      return `judge: ${decidedBy.risk}/${decidedBy.authorized}`;
     case 'system':
       return `system: ${decidedBy.reason}`;
   }
 }
 
-/** Why a card asked, without the free text: `untrusted content (web_fetch)`, `ask rule`, ... */
+/**
+ * Why a card asked, without the free text: the logged codes (`ask-rule + unfollowable`) when the
+ * entry has them, else a label parsed from the sentence older entries carry.
+ */
 function reasonLabel(entry: ApprovalLogEntry): string {
+  if (entry.askedFor && entry.askedFor.length > 0) return entry.askedFor.join(' + ');
+  return legacyReasonLabel(entry);
+}
+
+/**
+ * For entries logged before `askedFor`: `untrusted content (web_fetch)`, `ask-rule`, ... Where a legacy reason
+ * has a code (`ask-rule`, `loop`, `ask-mode`) it is labelled with it, so a log spanning the upgrade counts one row.
+ * `full access stop` and `tool check` name no single code, so they stay as they were.
+ */
+function legacyReasonLabel(entry: ApprovalLogEntry): string {
   const because = entry.approval.askedBecause;
   if (!because) return "the tool's own check (outside folder, outbound, .env, ...) or ask mode";
   const reasons: string[] = [];
   const source = /read content from[^(]*\((\w+)\)/.exec(because);
   if (source) reasons.push(`untrusted content (${source[1]})`);
-  if (/because of the rule/.test(because)) reasons.push('ask rule');
-  if (/repeated \d+ times/.test(because)) reasons.push('repeated call');
-  // Prefix kept in step with FULL_ACCESS_ASK_PREFIX in ChatService.
+  if (/because of the rule/.test(because)) reasons.push('ask-rule');
+  if (/repeated \d+ times/.test(because)) reasons.push('loop');
+  // Prefixes kept in step with FULL_ACCESS_ASK_PREFIX, AUTO_ASK_PREFIX and ASK_MODE_REASON in ChatService.
   if (/Asked in Full access because:/.test(because)) reasons.push('full access stop');
+  if (/Asked in Approve for me because:/.test(because)) reasons.push('tool check');
+  if (/is in Ask mode/.test(because)) reasons.push('ask-mode');
   return reasons.length > 0 ? reasons.join(' + ') : 'other';
 }
 
@@ -144,6 +171,20 @@ function secondsBetween(from: string | undefined, to: string): number | null {
   return Number.isFinite(seconds) && seconds >= 0 ? seconds : null;
 }
 
+function tally(
+  rows: Map<string, PatternRow>,
+  key: string,
+  entry: ApprovalLogEntry,
+  pattern: string,
+  project: string | null
+): void {
+  const row = rows.get(key) ?? { tool: entry.tool, pattern, project, asked: 0, allowed: 0, denied: 0 };
+  row.asked++;
+  if (entry.approval.outcome === 'allowed') row.allowed++;
+  else row.denied++;
+  rows.set(key, row);
+}
+
 export function summarizeApprovals(entries: readonly ApprovalLogEntry[]): ApprovalSummary {
   const asked = entries.filter(entry => entry.approval.asked);
   const waits = asked
@@ -152,21 +193,24 @@ export function summarizeApprovals(entries: readonly ApprovalLogEntry[]): Approv
     .sort((a, b) => a - b);
 
   const rows = new Map<string, PatternRow>();
+  // The same counts over asks no floor item held: a rule could stop only those, so only they make a candidate.
+  const ruleRows = new Map<string, PatternRow>();
   for (const entry of asked) {
     const project = entry.project ? basename(entry.project) : null;
+    const floorHeld = (entry.askedFor ?? []).some(isFloorCode);
     for (const pattern of entryPatterns(entry)) {
       const key = `${entry.tool}\x00${pattern}\x00${project ?? ''}`;
-      const row = rows.get(key) ?? { tool: entry.tool, pattern, project, asked: 0, allowed: 0, denied: 0 };
-      row.asked++;
-      if (entry.approval.outcome === 'allowed') row.allowed++;
-      else row.denied++;
-      rows.set(key, row);
+      tally(rows, key, entry, pattern, project);
+      if (!floorHeld) tally(ruleRows, key, entry, pattern, project);
     }
   }
-  const prompted = [...rows.values()].sort((a, b) => b.asked - a.asked || a.pattern.localeCompare(b.pattern));
+  const byAsked = (a: PatternRow, b: PatternRow): number => b.asked - a.asked || a.pattern.localeCompare(b.pattern);
+  const prompted = [...rows.values()].sort(byAsked);
 
   const refused = entries.filter(
-    entry => entry.approval.decidedBy.kind === 'system' && entry.approval.decidedBy.reason === 'error'
+    entry =>
+      entry.approval.decidedBy.kind === 'floor' ||
+      (entry.approval.decidedBy.kind === 'system' && entry.approval.decidedBy.reason === 'error')
   );
 
   return {
@@ -183,7 +227,11 @@ export function summarizeApprovals(entries: readonly ApprovalLogEntry[]): Approv
     deciders: counted('decider', entries.map(deciderLabel)),
     reasons: counted('reason', asked.map(reasonLabel)),
     prompted: prompted.slice(0, TOP_ROWS),
-    alwaysAllowed: prompted.filter(row => row.asked >= 2 && row.denied === 0).slice(0, TOP_ROWS),
+    // A floor-held ask recurs however often it is allowed, so it neither makes nor spoils a candidate.
+    alwaysAllowed: [...ruleRows.values()]
+      .filter(row => row.asked >= 2 && row.denied === 0)
+      .sort(byAsked)
+      .slice(0, TOP_ROWS),
     refusals: counted(
       'pattern',
       refused.flatMap(entry => entryPatterns(entry).map(pattern => `${entry.tool}: ${pattern}`))

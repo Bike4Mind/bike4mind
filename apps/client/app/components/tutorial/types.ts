@@ -26,7 +26,9 @@ export interface TutorialTransport {
   /** Opens a fresh session for the module, empty until the user sends its opening message. */
   start(input: { moduleId: string }): Promise<{ sessionId: string } & Partial<TutorialModuleIdentity>>;
   /** Runs the module again in the session it already has. Rejects with a 404 or 409 when that session cannot take it. */
-  resume(input: { moduleId: string }): Promise<{ sessionId: string } & Partial<TutorialModuleIdentity>>;
+  resume(input: {
+    moduleId: string;
+  }): Promise<{ sessionId: string; settledQuestIds?: string[] } & Partial<TutorialModuleIdentity>>;
   /** The id of the module's sheet in the user's files, created if it is missing. */
   sheet(input: { moduleId: string }): Promise<{ fileId: string }>;
   advance(input: { moduleId: string; sessionId: string; turn: number }): Promise<{ quest: TutorialQuest }>;
@@ -45,6 +47,8 @@ export interface TutorialAnchorOptions {
 
 export interface TutorialStepProps {
   step: TutorialStep;
+  /** The step after this one; absent on the last. */
+  next?: TutorialStep;
   sessionId: string;
   /** The session's quests, newest first, for steps that act on what a seeded turn carried. */
   quests: readonly TutorialQuest[];
@@ -66,7 +70,10 @@ export interface TutorialStepProps {
   /** The anchor and scope the card is watching now, after any `setAnchor` override. */
   anchor?: string;
   anchorScope?: string;
-  /** Switches the card to the step's `doneBody` while its action is done and it waits for Next; `false` switches back. */
+  /**
+   * Switches the card to the step's `doneBody`, while the action is done and it waits for Next or while the step
+   * wants a shorter card (a modal open over the page); `false` switches back.
+   */
   markDone?: (done?: boolean) => void;
   /** The module's sheet in the user's files, for a step that has them attach it. */
   sheetFileId: () => Promise<string>;

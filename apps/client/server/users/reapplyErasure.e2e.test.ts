@@ -3,6 +3,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import mongoose from 'mongoose';
 import type { MongoMemoryReplSet } from 'mongodb-memory-server';
 import {
+  ActivityInsightsReport,
+  activityInsightsReportRepository,
   Connection,
   QuerySubscription,
   ErasureRecordModel,
@@ -18,7 +20,9 @@ import {
   OrganizationGeneratedObject,
   OrganizationRetentionEstimate,
   OrganizationAuditEventModel,
+  LakeFollow,
   erasureRecordRepository,
+  oauthClientRoleAssignmentRepository,
   realtimeConnectionRepository,
 } from '@bike4mind/database';
 import { erasureIdHash } from '@bike4mind/server-utils/privacy/erasureHash';
@@ -50,7 +54,11 @@ vi.mock('@bike4mind/fab-pipeline', async importActual => ({
   },
 }));
 vi.mock('@bike4mind/server-utils/utils/storage/index', () => ({
-  getGeneratedImageStorage: () => ({ delete: effects.storage, deletePermanently: effects.storage }),
+  getGeneratedImageStorage: () => ({
+    delete: effects.storage,
+    deletePermanently: effects.storage,
+    deletePrefixPermanently: effects.storage,
+  }),
   getPublishedArtifactsStorage: () => ({ deletePrefix: effects.storage, deletePrefixPermanently: effects.storage }),
   getFilesStorage: () => ({
     delete: effects.storage,
@@ -75,8 +83,8 @@ vi.mock('@bike4mind/server-utils/services/purgeDeletedUserData', async importOri
   effects.purge.mockImplementation(actual.purgeDeletedUserData);
   return { ...actual, purgeDeletedUserData: effects.purge };
 });
-vi.mock('../dataSubject/registry', async importOriginal => {
-  const actual = await importOriginal<typeof import('../dataSubject/registry')>();
+vi.mock('@bike4mind/server-utils/dataSubject/registry/index', async importOriginal => {
+  const actual = await importOriginal<typeof import('@bike4mind/server-utils/dataSubject/registry/index')>();
   effects.assertRegistry.mockImplementation(actual.assertContributedRegistryValid);
   return { ...actual, assertContributedRegistryValid: effects.assertRegistry };
 });
@@ -89,6 +97,12 @@ vi.mock('@bike4mind/server-utils/billing/cancelAccountSubscriptions', () => ({
 
 import { hardDeleteUser } from '@bike4mind/server-utils/services/hardDeleteUser';
 import { reapplyErasure } from './reapplyErasure';
+import { ActivityInsightsRun } from '@bike4mind/server-utils/services/activityInsightsRun';
+import {
+  admitActivityReportSubjects,
+  purgeActivityReportAdmissions,
+} from '@bike4mind/server-utils/services/activityInsightsReportAdmission';
+import { BEFORE_ERASURE_HOOKS } from '@bike4mind/server-utils/dataSubject/erasureRegistry';
 
 vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
 let database: MongoMemoryReplSet;
@@ -198,6 +212,7 @@ async function seedAccount() {
       },
       { upsert: true }
     );
+    await raw(LakeFollow).insertOne({ userId: String(userId), dataLakeId: 'lake-1', source: 'user' });
     await raw(Organization).insertOne({ _id: orgId, name: 'Personal', userId: String(userId), personal: true });
     await raw(Session).insertOne({
       _id: new mongoose.Types.ObjectId(),
@@ -214,6 +229,7 @@ const restoreAccount = async (id: string, insertRows: () => Promise<void>) => {
   await raw(User).deleteMany({ _id: new mongoose.Types.ObjectId(id) });
   await raw(Organization).deleteMany({ userId: id });
   await raw(Session).deleteMany({ userId: id });
+  await raw(LakeFollow).deleteMany({ userId: id });
   await insertRows();
 };
 const rowCounts = async () => ({
@@ -223,6 +239,51 @@ const rowCounts = async () => ({
 });
 
 describe('reapplyErasure after a simulated restore', () => {
+  it.each([false, true])(
+    'fences restored report writers before registry cleanup (cleanup failure: %s)',
+    async failCleanup => {
+      const { id, insertRows } = await seedAccount();
+      await hardDeleteUser(id, { deletedBy: id, initiatedBy: 'self', logger }, users => users.delete(id));
+      const record = (await ErasureRecordModel.findOne({ idHash: erasureIdHash(id) }).lean())!;
+      await restoreAccount(id, insertRows);
+      const owned = await ActivityInsightsRun.acquire(
+        { executionId: 'restored-report', reportType: 'daily', startDate: '2026-12-01', endDate: '2026-12-01' },
+        { stage: 'test', deadlineAt: Date.now() + 300_000 }
+      );
+      await owned.bindSubjects([id]);
+      const artifact = (await ActivityInsightsReport.findOne().lean())!;
+      await admitActivityReportSubjects(artifact.reportId, [id]);
+      const hook = vi.spyOn(BEFORE_ERASURE_HOOKS, 'purgeActivityReportAdmissions').mockImplementation(async userId => {
+        const anchor = await raw(User).findOne({ _id: new mongoose.Types.ObjectId(id) });
+        expect(anchor?.deletion?.purgeStartedAt).toBeUndefined();
+        expect(anchor?.accountFilePurge?.startedAt).toBeInstanceOf(Date);
+        await expect(admitActivityReportSubjects(artifact.reportId, [id])).rejects.toMatchObject({
+          reason: 'report_subject_unavailable',
+        });
+        await purgeActivityReportAdmissions(userId);
+        expect(await ActivityInsightsReport.countDocuments()).toBe(0);
+        await expect(owned.assertProviderReady()).rejects.toMatchObject({ reason: 'report_artifact_unavailable' });
+      });
+      try {
+        if (failCleanup) {
+          const failure = vi
+            .spyOn(ActivityInsightsReport.collection, 'deleteMany')
+            .mockRejectedValueOnce(new Error('report cleanup unavailable'));
+          await expect(reapplyErasure(id, { record, logger })).rejects.toThrow('report cleanup unavailable');
+          const anchor = await raw(User).findOne({ _id: new mongoose.Types.ObjectId(id) });
+          expect(anchor?.accountFilePurge?.startedAt).toBeInstanceOf(Date);
+          expect(anchor?.activityInsightsReportAdmissions).toContain(artifact.reportId);
+          failure.mockRestore();
+        }
+        await reapplyErasure(id, { record, logger });
+        expect(await raw(User).findOne({ _id: new mongoose.Types.ObjectId(id) })).toBeNull();
+        expect(await activityInsightsReportRepository.read(artifact.key)).toBeNull();
+      } finally {
+        hook.mockRestore();
+      }
+    }
+  );
+
   it('resumes a restored self erasure after strict legacy export deletion fails', async () => {
     const { id, insertRows } = await seedAccount();
     await hardDeleteUser(id, { deletedBy: id, initiatedBy: 'self', logger }, users => users.delete(id));
@@ -279,6 +340,20 @@ describe('reapplyErasure after a simulated restore', () => {
       subscribers: [{ connectionId: 'erased-connection' }, { connectionId: 'bystander-connection' }],
     });
 
+    const assignedBy = new mongoose.Types.ObjectId().toString();
+    await oauthClientRoleAssignmentRepository.assign({
+      userId: id,
+      clientId: 'reapply-app',
+      role: 'editor',
+      assignedBy,
+    });
+    await oauthClientRoleAssignmentRepository.assign({
+      userId: bystander.id,
+      clientId: 'reapply-app',
+      role: 'editor',
+      assignedBy,
+    });
+
     const result = await reapplyErasure(id, { record: record!, logger });
     if (initiatedBy === 'self') {
       expect(effects.deleteImportPrefix).toHaveBeenCalledExactlyOnceWith(
@@ -290,6 +365,10 @@ describe('reapplyErasure after a simulated restore', () => {
     }
 
     expect(result.ownedOrganizationIds).toEqual([]);
+    expect(await oauthClientRoleAssignmentRepository.listByUser(id)).toEqual([]);
+    expect((await oauthClientRoleAssignmentRepository.listByUser(bystander.id)).map(row => row.role)).toEqual([
+      'editor',
+    ]);
     expect(await FeedbackAiModel.countDocuments()).toBe(1);
     expect(await FeedbackNoteModel.countDocuments()).toBe(1);
     expect(await OrgAdminNotificationPrefModel.countDocuments({ userId: id })).toBe(0);
@@ -298,6 +377,8 @@ describe('reapplyErasure after a simulated restore', () => {
     expect(await OrgAdminNotificationPrefModel.countDocuments({ userId: bystander.id })).toBe(1);
     expect(await OrgAlertNotificationModel.countDocuments({ subjectUserId: bystander.id })).toBe(1);
     expect(await Inbox.collection.countDocuments({ receiverId: bystander.id, organizationAlert: true })).toBe(1);
+    expect(await LakeFollow.countDocuments({ userId: id })).toBe(0);
+    expect(await LakeFollow.countDocuments({ userId: bystander.id })).toBe(1);
     expect(await OrganizationRetentionEstimate.countDocuments({ actorUserId: id })).toBe(0);
     expect(await OrganizationRetentionEstimate.countDocuments({ actorUserId: bystander.id })).toBe(1);
     expect((await OrganizationGeneratedObject.findOne({ key: mediaKey }).lean())?.userId).toBe('deleted-account');

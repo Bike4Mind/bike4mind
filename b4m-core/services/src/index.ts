@@ -53,6 +53,7 @@ export * from './soundCost';
 export * from './musicCost';
 export * from './providerCapacity';
 export * from './llm/agentToolMediaCost';
+export * from './llm/attachedAgents';
 export * from './thinkingVisibility';
 export * as emailIngestionService from './emailIngestionService';
 export * as emailAnalysisService from './emailAnalysisService';
@@ -95,7 +96,13 @@ export type { ServerToolExecutor, ServerToolExecutors } from './cliTools/types';
 export * from './latticeService';
 export * from './telemetry';
 export { safeCompareTokens } from '@bike4mind/auth/crypto';
-export { SreAgentService, type SrePatternLookup } from './sreAgentService';
+export {
+  SreAgentService,
+  SreAccountingError,
+  isSreAccountingError,
+  type SreAccountingContext,
+  type SrePatternLookup,
+} from './sreAgentService';
 export { RATE_LIMITED_SENTINEL } from './sreAgentService/tools';
 export * from './audienceVariants';
 // Flat exports for the client components/hooks (which import the contract types
@@ -106,3 +113,13 @@ export * as prReportService from './prReportService';
 export * as ncmecService from './ncmecService';
 export * as adminAuditService from './adminAuditService';
 export * as spendFreezeService from './spendFreezeService';
+
+export {
+  PlatformCompletionMeter,
+  createPlatformProviderCallId,
+  platformPersistenceReserveMs,
+  PlatformCompletionAccountingError,
+  isPlatformCompletionAccountingError,
+  type PlatformCompletionAccountingContext,
+} from './billing/platformCompletionMeter';
+export { isAuditedProviderRoute, type AuditedProviderBackend } from './billing/auditedProviderRoute';

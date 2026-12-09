@@ -4,7 +4,6 @@ import { createMocks } from 'node-mocks-http';
 
 const h = vi.hoisted(() => ({
   audit: vi.fn(),
-  axiosPost: vi.fn(),
   invoke: vi.fn(),
   cooldown: vi.fn(),
   functionNames: { cloudSecurityScan: 'cloud-scan-worker' } as Record<string, string>,
@@ -37,9 +36,6 @@ vi.mock('@bike4mind/server-utils/security/cooldown', () => ({
   getCooldownStatus: h.cooldown,
 }));
 vi.mock('@bike4mind/server-utils/security/resolveStage', () => ({ resolveStage: () => 'dev' }));
-vi.mock('@bike4mind/server-utils/integrations/github/githubWorkflowTrigger', () => ({
-  getTargetUrlForStage: () => 'https://example.test',
-}));
 vi.mock('@bike4mind/server-utils/utils/dlqRegistry', () => ({ getSourceQueueUrl: () => 'queue-url' }));
 vi.mock('@bike4mind/observability', () => ({
   Logger: class {
@@ -53,15 +49,7 @@ vi.mock('@aws-sdk/client-sqs', () => ({
   },
   SendMessageCommand: class {},
 }));
-vi.mock('sst', () => ({
-  Resource: {
-    lambdaFunctionNames: h.functionNames,
-    SECOPS_ZAP_DISPATCH_TOKEN: { value: 'test-token' },
-    SECOPS_PROWLER_WORKFLOW_TOKEN: { value: 'test-token' },
-    GITHUB_ZAP_REF: { value: 'main' },
-  },
-}));
-vi.mock('axios', () => ({ default: { post: h.axiosPost } }));
+vi.mock('sst', () => ({ Resource: { lambdaFunctionNames: h.functionNames } }));
 vi.mock('@aws-sdk/client-lambda', () => ({
   LambdaClient: class {
     send = h.invoke;
@@ -72,14 +60,13 @@ vi.mock('@aws-sdk/client-lambda', () => ({
 }));
 
 import cloud from '../cloud';
-import cloudProwler from '../cloud-prowler';
-import web from '../web';
 
 type Route = (req: unknown, res: unknown) => Promise<void>;
 
 const post = async (route: unknown) => {
   const { req, res } = createMocks({ method: 'POST' });
   (req as Record<string, unknown>).user = { id: 'admin-1', isAdmin: true };
+  (req as Record<string, unknown>).logger = { error: vi.fn(), warn: vi.fn(), info: vi.fn() };
   await (route as Route)(req, res);
   return { req, res };
 };
@@ -87,7 +74,6 @@ const post = async (route: unknown) => {
 beforeEach(() => {
   vi.clearAllMocks();
   h.audit.mockResolvedValue(null);
-  h.axiosPost.mockResolvedValue({ status: 204 });
   h.invoke.mockResolvedValue({ StatusCode: 202 });
   h.cooldown.mockReturnValue({ canRun: true, hoursRemaining: 0 });
   h.functionNames.cloudSecurityScan = 'cloud-scan-worker';
@@ -95,31 +81,18 @@ beforeEach(() => {
 });
 
 describe('admin security scan triggers audit', () => {
-  it.each([
-    ['cloud', cloud, 202, h.invoke],
-    ['cloud-prowler', cloudProwler, 202, h.axiosPost],
-    ['web', web, 202, h.axiosPost],
-  ])('records settings.security_scan.triggered for a %s scan', async (scanType, route, status, effect) => {
-    const { req, res } = await post(route);
+  it('records settings.security_scan.triggered for a cloud scan', async () => {
+    const { req, res } = await post(cloud);
 
-    expect(res._getStatusCode()).toBe(status);
+    expect(res._getStatusCode()).toBe(202);
     expect(h.audit).toHaveBeenCalledTimes(1);
     expect(h.audit.mock.calls[0][0]).toBe(req);
     expect(h.audit.mock.calls[0][1]).toMatchObject({
       action: 'settings.security_scan.triggered',
-      target: { kind: 'system', id: `security-scan:${scanType}` },
-      details: { scanType, stage: 'dev' },
+      target: { kind: 'system', id: 'security-scan:cloud' },
+      details: { scanType: 'cloud', stage: 'dev' },
     });
-    expect(effect.mock.invocationCallOrder[0]).toBeLessThan(h.audit.mock.invocationCallOrder[0]);
-  });
-
-  it('does not record a trigger when the workflow dispatch fails', async () => {
-    h.axiosPost.mockRejectedValue(new Error('dispatch failed'));
-
-    const { res } = await post(web);
-
-    expect(res._getStatusCode()).toBe(500);
-    expect(h.audit).not.toHaveBeenCalled();
+    expect(h.invoke.mock.invocationCallOrder[0]).toBeLessThan(h.audit.mock.invocationCallOrder[0]);
   });
 
   it('does not record a trigger when Lambda dispatch fails', async () => {

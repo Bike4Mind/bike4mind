@@ -114,9 +114,34 @@ describe('SaveFunctionDialog', () => {
       Outputs: '1 output',
     });
     expect(dialog.textContent).toContain(
-      'Only you can call it, and it runs in your browser. Nothing runs on the server.'
+      'Only you can call it, and your browser runs it here. Server tests, promotion, and every call to a promoted tool from the API, chat, or an agent run it on the server.'
     );
+    expect(dialog.textContent).not.toContain('Nothing runs on the server');
     expect(screen.getByTestId('save-function-dialog-submit-btn').textContent).toBe('Save as a draft tool');
+    expect(screen.queryByTestId('save-function-dialog-mcp')).toBeNull();
+  });
+
+  it('lists each MCP server and tool the contract declares', () => {
+    const client = new QueryClient();
+    const contract = {
+      ...CONTRACT,
+      mcp: [
+        { server: 'mcp.example.org', tools: ['describe_tool', 'search_tools'] },
+        { server: 'tools.example.org', tools: ['lambert'] },
+      ],
+    };
+    render(
+      <QueryClientProvider client={client}>
+        <CssVarsProvider theme={appTheme}>
+          <SaveFunctionDialog open onClose={vi.fn()} artifactId="artifact-1" version={3} contract={contract} />
+        </CssVarsProvider>
+      </QueryClientProvider>
+    );
+    expect(screen.getAllByTestId('save-function-dialog-mcp-item').map(item => item.textContent)).toEqual([
+      'mcp.example.org: describe_tool, search_tools',
+      'tools.example.org: lambert',
+    ]);
+    expect(summaryRows()['MCP tools']).toBe('mcp.example.org: describe_tool, search_toolstools.example.org: lambert');
   });
 
   it('sends only the artifact id, the version shown, and the contract', async () => {
@@ -363,7 +388,6 @@ describe('SaveFunctionDialog', () => {
   it.each([
     ['version_changed', 409, 'The artifact changed since you opened it. Reload it and try again.'],
     ['invalid_name', 400, 'A function name cannot contain two underscores in a row or end with an underscore.'],
-    ['artifact_has_function', 409, 'This artifact is already saved as a tool.'],
     ['function_limit', 409, 'You can have at most 100 saved tools.'],
     ['source_too_large', 400, 'The code is larger than 256 KB.'],
     ['no_entry_point', 400, 'The saved code has no FUNCTION contract and run function.'],

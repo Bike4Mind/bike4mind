@@ -7,15 +7,31 @@ const h = vi.hoisted(() => ({
   spaceAdmin: vi.fn(),
   orgMember: vi.fn(),
   orgAdmin: vi.fn(),
+  listingFind: vi.fn(),
+  listingWithdraw: vi.fn(),
+  versionUpdateMany: vi.fn(),
+  proposalUpdateMany: vi.fn(),
 }));
 vi.mock('../middlewares/featureFlag', () => ({ isFeatureEnabled: h.spacesOn }));
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/infra/admin/SpaceModel', () => ({
   spaceRepository: { findIdsForUser: h.spaceMember, findIdsAdministeredBy: h.spaceAdmin },
-  adminSettingsRepository: { getSettingsValue: async (key: string) => settings.get(key) },
-  inboxRepository: { createInboxMessage: vi.fn() },
-  SkillListing: {},
 }));
-vi.mock('@bike4mind/database/infra', () => ({
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
+  adminSettingsRepository: { getSettingsValue: async (key: string) => settings.get(key) },
+}));
+vi.mock('@bike4mind/database/models/social/InboxModel', () => ({
+  inboxRepository: { createInboxMessage: vi.fn() },
+}));
+vi.mock('@bike4mind/database/models/ai/SkillListingModel', () => ({
+  SkillListing: { find: h.listingFind, findOneAndUpdate: h.listingWithdraw },
+}));
+vi.mock('@bike4mind/database/models/ai/SkillListingVersionModel', () => ({
+  SkillListingVersion: { updateMany: h.versionUpdateMany },
+}));
+vi.mock('@bike4mind/database/models/ai/SkillListingProposalModel', () => ({
+  SkillListingProposal: { updateMany: h.proposalUpdateMany },
+}));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
   organizationRepository: { findMembershipOrgIds: h.orgMember, findIdsAdministeredBy: h.orgAdmin },
 }));
 vi.mock('../middlewares/rateLimit', () => ({ rateLimit: vi.fn() }));
@@ -28,12 +44,14 @@ import {
   canRestoreListing,
   canReviewListing,
   canSeeListing,
+  canMaintainListing,
   isSelfApproved,
   loadMarketSettings,
   marketVisibilityFilter,
   meetsPublicAccountAge,
   numericSetting,
   publicVersionView,
+  withdrawSpaceListings,
 } from './market';
 
 describe('numericSetting', () => {
@@ -125,9 +143,46 @@ describe('isSelfApproved', () => {
     expect(isSelfApproved({ reviewStatus: 'approved', reviewerUserId: 'u2' }, 'u1')).toBe(false);
   });
 
+  it('compares the reviewer to the submitter when one is recorded', () => {
+    const v = { reviewStatus: 'approved', reviewerUserId: 'm1', submittedByUserId: 'm1' } as const;
+    expect(isSelfApproved(v, 'author')).toBe(true);
+    expect(isSelfApproved({ ...v, reviewerUserId: 'author' }, 'author')).toBe(false);
+  });
+
   it('is false for an auto-approved or unreviewed version', () => {
     expect(isSelfApproved({ reviewStatus: 'auto_approved' }, 'u1')).toBe(false);
     expect(isSelfApproved({ reviewStatus: 'auto_approved', reviewerUserId: 'u1' }, 'u1')).toBe(false);
+  });
+});
+
+describe('canMaintainListing', () => {
+  const listing = (over: Partial<ISkillListing>) =>
+    ({ authorUserId: 'author', visibility: 'space', spaceId: 'sp1', organizationId: 'org1', ...over }) as ISkillListing;
+  const admin = { orgIds: ['org1'], spaceIds: ['sp1'] };
+  const none = { orgIds: [], spaceIds: [] };
+
+  it('always allows the author', () => {
+    for (const visibility of ['public', 'unlisted', 'organization', 'space'] as const) {
+      expect(canMaintainListing('author', listing({ visibility }), none)).toBe(true);
+    }
+  });
+
+  it('allows an administrator of the Space or organization audience', () => {
+    expect(canMaintainListing('u2', listing({ visibility: 'space' }), admin)).toBe(true);
+    expect(canMaintainListing('u2', listing({ visibility: 'organization' }), admin)).toBe(true);
+  });
+
+  it('refuses members, administrators of another audience, and super-admins', () => {
+    expect(canMaintainListing('u2', listing({ visibility: 'space' }), none)).toBe(false);
+    expect(canMaintainListing('u2', listing({ visibility: 'space', spaceId: 'sp2' }), admin)).toBe(false);
+    expect(canMaintainListing('u2', listing({ visibility: 'organization', organizationId: 'org2' }), admin)).toBe(
+      false
+    );
+  });
+
+  it('keeps public and unlisted listings author-only', () => {
+    expect(canMaintainListing('u2', listing({ visibility: 'public' }), admin)).toBe(false);
+    expect(canMaintainListing('u2', listing({ visibility: 'unlisted' }), admin)).toBe(false);
   });
 });
 
@@ -235,5 +290,38 @@ describe('Space audience', () => {
       expect(canReviewListing(spaceListing(), { id: 'root', isAdmin: true }, none)).toBe(true);
       expect(canRestoreListing(taken, { id: 'root', isAdmin: true }, none)).toBe(true);
     });
+  });
+});
+
+describe('withdrawSpaceListings', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('withdraws every live listing of the Space and closes their proposals', async () => {
+    h.listingFind.mockReturnValue({ lean: async () => [{ _id: 'l1' }, { _id: 'l2' }] });
+    h.listingWithdraw.mockResolvedValueOnce({ currentApprovedVersionId: 'v1' }).mockResolvedValueOnce(null);
+
+    await expect(withdrawSpaceListings('sp1')).resolves.toBe(1);
+
+    expect(h.listingFind).toHaveBeenCalledWith(
+      { spaceId: 'sp1', visibility: 'space', deletedAt: null, status: { $nin: ['withdrawn', 'delisted'] } },
+      { _id: 1 }
+    );
+    expect(h.listingWithdraw).toHaveBeenCalledWith(
+      { _id: 'l1', status: { $nin: ['withdrawn', 'delisted'] } },
+      expect.objectContaining({ $set: expect.objectContaining({ status: 'withdrawn' }), $unset: { activeSlot: 1 } }),
+      { new: false }
+    );
+    expect(h.proposalUpdateMany).toHaveBeenCalledTimes(1);
+    expect(h.proposalUpdateMany).toHaveBeenCalledWith(
+      { listingId: 'l1', status: 'open' },
+      expect.anything(),
+      expect.anything()
+    );
+  });
+
+  it('does nothing when the Space has no live listings', async () => {
+    h.listingFind.mockReturnValue({ lean: async () => [] });
+    await expect(withdrawSpaceListings('sp1')).resolves.toBe(0);
+    expect(h.listingWithdraw).not.toHaveBeenCalled();
   });
 });

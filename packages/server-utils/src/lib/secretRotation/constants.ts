@@ -6,6 +6,8 @@ import {
 } from '@bike4mind/infra';
 import { contributedInfraResources } from '../../premium-generated/infraResources.generated';
 import { ensureContributedSecretsLoaded, isContributedSecret } from '../../utils/contributedSecrets';
+import { statusTransportKind, unusedMailSecrets } from '../../utils/mailer/configStatus';
+import type { MailTransportKind } from '../../utils/mailer/transport';
 import { Logger } from '@bike4mind/observability';
 
 export interface SecretRotationEntry {
@@ -134,7 +136,8 @@ export const SECRET_ROTATION_CONFIG: { [key: string]: SecretRotationEntry } = {
 
   // ── External AI/LLM API Keys ───────────────────────────────────────────────
   ANTHROPIC_API_KEY: {
-    description: 'Anthropic Claude API key (system fallback; primary path uses per-user keys)',
+    description:
+      'Anthropic Claude API key (deployment secret; no longer a completion fallback, read only to drain in-flight batches)',
     rotationIntervalDays: 90,
     isAutomatic: false,
     rotationProcess: 'Generate new key in Anthropic console and update SST Secret',
@@ -197,21 +200,6 @@ export const SECRET_ROTATION_CONFIG: { [key: string]: SecretRotationEntry } = {
     rotationProcess: 'Generate new token in npm account settings and update SST Secret',
   },
 
-  // ── OptiHashi Compute Integration ──────────────────────────────────────────
-  OPTIHASHI_API_TOKEN: {
-    description: 'OptiHashi external-compute API token',
-    rotationIntervalDays: 180,
-    isAutomatic: false,
-    rotationProcess: 'Rotate in the compute provider dashboard and update SST Secret',
-  },
-  OPTIHASHI_WEBHOOK_SECRET: {
-    description: 'OptiHashi compute webhook signing secret',
-    rotationIntervalDays: 180,
-    isAutomatic: false,
-    rotationProcess:
-      'Copy current value to OPTIHASHI_WEBHOOK_SECRET_PREVIOUS, generate new secret, update webhook in the compute provider dashboard, then update SST Secret',
-  },
-
   // ── Third-party Integrations ───────────────────────────────────────────────
   GA_SERVICE_ACCOUNT_KEY: {
     description: 'Google Analytics Data API service account key (base64-encoded JSON)',
@@ -244,12 +232,6 @@ export const SECRET_ROTATION_CONFIG: { [key: string]: SecretRotationEntry } = {
     rotationIntervalDays: 180,
     isAutomatic: false,
     rotationProcess: 'Generate new token and update SST Secret + corresponding GitHub secret',
-  },
-  SECOPS_PROWLER_WORKFLOW_TOKEN: {
-    description: 'SecOps — GitHub PAT (workflow scope) for dispatching Prowler scans',
-    rotationIntervalDays: 180,
-    isAutomatic: false,
-    rotationProcess: 'Generate new PAT at github.com/settings/tokens with workflow scope and update SST Secret',
   },
   SECOPS_ATTACK_SIMULATION_INGEST_TOKEN: {
     description: 'SecOps — active defense attack simulation ingest token',
@@ -310,10 +292,17 @@ function ensureContributedRotationsLoaded(): void {
   registerContributedSecretRotations(contributedInfraResources.rotations);
 }
 
-/** Core rotation entries plus every registered contributed one. Core entries win a name clash. */
-export function getSecretRotationConfig(): { [key: string]: SecretRotationEntry } {
+/**
+ * Core rotation entries plus every registered contributed one. Core entries win a name clash.
+ * Mail settings the transport never reads are left out, so an SES stage drops the SMTP ones.
+ */
+export function getSecretRotationConfig(transport: MailTransportKind = statusTransportKind()): {
+  [key: string]: SecretRotationEntry;
+} {
   ensureContributedRotationsLoaded();
-  return { ...Object.fromEntries(contributedRotations), ...SECRET_ROTATION_CONFIG };
+  const config = { ...Object.fromEntries(contributedRotations), ...SECRET_ROTATION_CONFIG };
+  for (const name of unusedMailSecrets(transport)) delete config[name];
+  return config;
 }
 
 /**

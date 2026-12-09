@@ -82,6 +82,9 @@ RUN node apps/client/scripts/check-standalone-tree.mjs apps/client/.next/standal
 # package and route) instead of 500ing at module load. Runs after the prune; the template env and
 # the standalone copy that keeps the builder's node_modules out of resolution are in the header.
 COPY .env.selfhost.example ./
+# Unset, the script loads routes in batches. selfhost-image.yml passes 1 (one child per route) on
+# the builds that publish.
+ARG API_ROUTE_PROBE_BATCH_SIZE
 RUN NODE_ENV=production node --env-file=.env.selfhost.example apps/client/scripts/check-api-routes-cjs-require.mjs apps/client/.next/standalone apps/client/.next
 
 # ── Runner: minimal image, standalone output only ───────────────────────────
@@ -99,6 +102,8 @@ RUN groupadd -r nodejs && useradd -r -g nodejs nextjs
 COPY --from=builder --chown=nextjs:nodejs /app/apps/client/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/apps/client/.next/static ./apps/client/.next/static
 COPY --from=builder --chown=nextjs:nodejs /app/apps/client/public ./apps/client/public
+# Startup check run by the self-host Compose validate-secrets service.
+COPY --chown=nextjs:nodejs selfhost/kubernetes/files/validate-secrets.cjs ./selfhost/validate-secrets.cjs
 
 USER nextjs
 EXPOSE 3000

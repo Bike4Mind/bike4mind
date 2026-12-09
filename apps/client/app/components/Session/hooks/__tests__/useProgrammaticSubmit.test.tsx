@@ -1,3 +1,4 @@
+import { StrictMode } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import type { ISessionDocument } from '@bike4mind/common';
@@ -168,6 +169,40 @@ describe('useProgrammaticSubmit › programmaticLaunch', () => {
     expect(options).not.toHaveProperty('systemContext');
   });
 
+  it('passes forceAgent to the send only when the launch sets it', () => {
+    h.store.state.programmaticLaunch = launch({ forceAgent: true });
+    const props = baseProps();
+
+    renderSubmit(props);
+    act(() => void vi.advanceTimersByTime(150));
+
+    expect(props.handleSendClick.mock.calls[0][1]).toMatchObject({ forceAgent: true });
+  });
+
+  it('adds no forceAgent key to the send options when the launch does not set it', () => {
+    h.store.state.programmaticLaunch = launch();
+    const props = baseProps();
+
+    renderSubmit(props);
+    act(() => void vi.advanceTimersByTime(150));
+
+    expect(props.handleSendClick.mock.calls[0][1]).not.toHaveProperty('forceAgent');
+    expect(props.handleSendClick.mock.calls[0][1]).not.toHaveProperty('productionCompositionId');
+  });
+
+  it('passes a launch productionCompositionId to the send options', () => {
+    h.store.state.programmaticLaunch = launch({ forceAgent: true, productionCompositionId: 'comp123' });
+    const props = baseProps();
+
+    renderSubmit(props);
+    act(() => void vi.advanceTimersByTime(150));
+
+    expect(props.handleSendClick.mock.calls[0][1]).toMatchObject({
+      forceAgent: true,
+      productionCompositionId: 'comp123',
+    });
+  });
+
   it('leaves trimming and the cap to the send: an over-cap value is handed over as-is, once', () => {
     // The refusal lives in useSendMessage (resolveSystemContext), so every caller is capped.
     const overCap = 'x'.repeat(PROMPT_TEXT_MAX + 1);
@@ -274,5 +309,42 @@ describe('useProgrammaticSubmit › programmaticLaunch', () => {
     act(() => void vi.advanceTimersByTime(150));
 
     expect(props.handleSendClick).not.toHaveBeenCalled();
+  });
+
+  it('keeps a launch queued when the composer unmounts before the send, so the next mount sends it once', () => {
+    h.store.state.programmaticLaunch = launch();
+    const props = baseProps();
+
+    renderSubmit(props).unmount();
+    expect(h.store.state.programmaticLaunch).not.toBeNull();
+
+    renderSubmit(props);
+    act(() => void vi.advanceTimersByTime(150));
+
+    expect(props.handleSendClick).toHaveBeenCalledTimes(1);
+    expect(h.store.state.programmaticLaunch).toBeNull();
+  });
+
+  it('sends a queued launch once under StrictMode, whose replayed mount effect clears the first timer', () => {
+    h.store.state.programmaticLaunch = launch();
+    const props = baseProps();
+
+    renderHook((p: Props) => useProgrammaticSubmit(p), { initialProps: props, wrapper: StrictMode });
+    act(() => void vi.advanceTimersByTime(150));
+
+    expect(props.handleSendClick).toHaveBeenCalledTimes(1);
+    expect(h.store.state.programmaticLaunch).toBeNull();
+  });
+
+  it('sends a launch scheduled by two mounted composers only once', () => {
+    h.store.state.programmaticLaunch = launch();
+    const first = baseProps();
+    const second = baseProps();
+
+    renderSubmit(first);
+    renderSubmit(second);
+    act(() => void vi.advanceTimersByTime(150));
+
+    expect(first.handleSendClick.mock.calls.length + second.handleSendClick.mock.calls.length).toBe(1);
   });
 });

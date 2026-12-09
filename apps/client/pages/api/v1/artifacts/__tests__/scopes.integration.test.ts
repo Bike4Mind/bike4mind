@@ -59,10 +59,6 @@ vi.mock('@bike4mind/services', async orig => {
   const actual = await orig<Record<string, unknown>>();
   return {
     ...actual,
-    userApiKeyService: {
-      ...(actual.userApiKeyService as object),
-      validateUserApiKey: (...a: unknown[]) => mockValidate(...a),
-    },
     artifactService: {
       ...(actual.artifactService as object),
       get: (...a: unknown[]) => mockGet(...a),
@@ -72,6 +68,10 @@ vi.mock('@bike4mind/services', async orig => {
     },
   };
 });
+vi.mock('@bike4mind/services/userApiKeyService/validate', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  validateUserApiKey: (...a: unknown[]) => mockValidate(...a),
+}));
 
 vi.mock('@bike4mind/database', async orig => {
   const actual = await orig<Record<string, unknown>>();
@@ -89,6 +89,20 @@ vi.mock('@bike4mind/database', async orig => {
     artifactContentRepository: { findLatestContent: vi.fn().mockResolvedValue(null) },
   };
 });
+vi.mock('@bike4mind/database/connect', () => ({
+  connectDB: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  const RealUser = actual.User as Record<string, unknown>;
+  return {
+    ...actual,
+    User: Object.assign(Object.create(RealUser), { findById: (...a: unknown[]) => mockFindUser(...a) }),
+    userRepository: { findById: (...a: unknown[]) => mockFindUser(...a) },
+  };
+});
+
+vi.mock('@server/artifacts/loadPublishedUrls', () => ({ loadPublishedUrls: vi.fn().mockResolvedValue(new Map()) }));
 
 vi.mock('@server/services/publish/publishStoredArtifact', async orig => ({
   ...(await orig<Record<string, unknown>>()),
@@ -104,7 +118,12 @@ vi.mock('@server/auth/auth', async orig => ({
   auth: (_req: any, _res: any, next: any) => next(),
 }));
 
-import { ApiKeyScope } from '@bike4mind/common';
+import {
+  ApiKeyScope,
+  ForbiddenError,
+  PUBLIC_SHARING_BLOCKED,
+  PUBLIC_SHARING_BLOCKED_ERROR_CODE,
+} from '@bike4mind/common';
 import listOrCreate from '../index';
 import byId from '../[id]/index';
 import versions from '../[id]/versions/index';
@@ -186,11 +205,11 @@ const publishOne = (body: object = { visibility: 'public' }) =>
     query: { id: ARTIFACT_ID },
     body,
   });
-const republishOne = () =>
+const republishOne = (query: Record<string, string> = {}) =>
   fire(republishRoute, {
     method: 'POST',
     url: `/api/v1/artifacts/${ARTIFACT_ID}/republish`,
-    query: { id: ARTIFACT_ID },
+    query: { id: ARTIFACT_ID, ...query },
     body: {},
   });
 const unpublishOne = () =>
@@ -367,6 +386,37 @@ describe('/api/v1/artifacts publish, republish and unpublish scope enforcement (
     expect(mockPublish).toHaveBeenCalledTimes(1);
     expect(mockRepublish).toHaveBeenCalledTimes(1);
     expect(mockUnpublish).toHaveBeenCalledTimes(1);
+  });
+
+  it('passes the API key to publish and republish as a publication credential', async () => {
+    withScopes([ApiKeyScope.ARTIFACTS_PUBLISH]);
+    await publishOne();
+    await republishOne();
+    const credential = { billingOrganizationId: null, keyId: 'k1' };
+    expect(mockPublish).toHaveBeenCalledWith(expect.objectContaining({ credential }));
+    expect(mockRepublish).toHaveBeenCalledWith(expect.objectContaining({ credential }));
+  });
+
+  it('republishes the page named by public_id, and the newest page without it', async () => {
+    withScopes([ApiKeyScope.ARTIFACTS_PUBLISH]);
+    await republishOne({ public_id: 'pub2' });
+    await republishOne();
+    expect(mockRepublish.mock.calls[0][0]).toMatchObject({ publicId: 'pub2' });
+    expect(mockRepublish.mock.calls[1][0].publicId).toBeUndefined();
+  });
+
+  it('answers an organization policy refusal as 403 with its message and errorCode', async () => {
+    withScopes([ApiKeyScope.ARTIFACTS_PUBLISH]);
+    const refusal = () => new ForbiddenError(PUBLIC_SHARING_BLOCKED, { errorCode: PUBLIC_SHARING_BLOCKED_ERROR_CODE });
+    mockPublish.mockRejectedValueOnce(refusal());
+    mockRepublish.mockRejectedValueOnce(refusal());
+    for (const res of [await publishOne(), await republishOne()]) {
+      expect(res._getStatusCode()).toBe(403);
+      expect(res._getJSONData()).toMatchObject({
+        error: PUBLIC_SHARING_BLOCKED,
+        errorCode: PUBLIC_SHARING_BLOCKED_ERROR_CODE,
+      });
+    }
   });
 
   it('an artifacts:publish key cannot read or write artifacts (403)', async () => {

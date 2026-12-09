@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/fab-pipeline",
-  "version": "3.2.2",
+  "version": "4.0.4",
   "publishConfig": {
     "access": "restricted"
   },
@@ -33,6 +33,46 @@
         "types": "./dist/ssrf.d.cts",
         "default": "./dist/ssrf.cjs"
       }
+    },
+    "./ssrfProtection": {
+      "import": {
+        "types": "./dist/ssrfProtection.d.mts",
+        "default": "./dist/ssrfProtection.mjs"
+      },
+      "require": {
+        "types": "./dist/ssrfProtection.d.cts",
+        "default": "./dist/ssrfProtection.cjs"
+      }
+    },
+    "./atlasSearchIndex": {
+      "import": {
+        "types": "./dist/dataLake/atlasSearchIndex.d.mts",
+        "default": "./dist/dataLake/atlasSearchIndex.mjs"
+      },
+      "require": {
+        "types": "./dist/dataLake/atlasSearchIndex.d.cts",
+        "default": "./dist/dataLake/atlasSearchIndex.cjs"
+      }
+    },
+    "./storage": {
+      "import": {
+        "types": "./dist/storage/index.d.mts",
+        "default": "./dist/storage/index.mjs"
+      },
+      "require": {
+        "types": "./dist/storage/index.d.cts",
+        "default": "./dist/storage/index.cjs"
+      }
+    },
+    "./chunkTokenLimit": {
+      "import": {
+        "types": "./dist/chunkTokenLimit.d.mts",
+        "default": "./dist/chunkTokenLimit.mjs"
+      },
+      "require": {
+        "types": "./dist/chunkTokenLimit.d.cts",
+        "default": "./dist/chunkTokenLimit.cjs"
+      }
     }
   },
   "files": [
@@ -43,14 +83,12 @@
     "build": "pnpm clean && tsdown",
     "incremental": "tsdown",
     "dev": "tsdown --watch",
-    "typecheck": "tsc --noEmit",
-    "typecheck:native": "tsgo --noEmit --types node",
-    "typecheck:fast": "tsgo --noEmit --types node || tsc --noEmit",
+    "typecheck:tsc": "tsc --noEmit",
+    "typecheck": "tsgo --noEmit --types node",
     "test": "vitest run",
     "test:watch": "vitest"
   },
   "dependencies": {
-    "@aws-sdk/client-bedrock-runtime": "^3.1150.0",
     "@aws-sdk/client-s3": "^3.1150.0",
     "@aws-sdk/credential-provider-node": "^3.972.86",
     "@aws-sdk/s3-request-presigner": "^3.1150.0",
@@ -65,11 +103,9 @@
     "jszip": "^3.10.2",
     "mammoth": "^1.12.3",
     "mime-types": "^3.0.2",
-    "openai": "^6.46.0",
     "tiktoken": "^1.0.22",
     "undici": "^7.29.0",
     "unpdf": "^1.6.2",
-    "voyageai": "^0.4.0",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
     "zod": "^4.6.6"
   },
@@ -78,9 +114,9 @@
   },
   "devDependencies": {
     "@types/mime-types": "^3.0.1",
-    "mongoose": "^8.24.7",
+    "mongoose": "^8.24.10",
     "tsdown": "^0.22.3",
-    "typescript": "^5.9.3",
+    "typescript": "^6.0.3",
     "vitest": "^4.1.12"
   }
 }

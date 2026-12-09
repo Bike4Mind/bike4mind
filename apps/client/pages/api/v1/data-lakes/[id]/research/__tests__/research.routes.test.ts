@@ -10,6 +10,7 @@ import {
   ApiKeyScope,
   DATA_LAKE_READ_API_KEY_SCOPES,
   DATA_LAKE_WRITE_API_KEY_SCOPES,
+  ConflictError,
   ForbiddenError,
   NotFoundError,
   TooManyRequestsError,
@@ -19,12 +20,14 @@ import {
   getDataLakeConfigHistoryContract,
   getDataLakeResearchConfigContract,
   getDataLakeResearchRunContract,
+  undoDataLakeConfigChangeContract,
   listDataLakeProposalsContract,
   listDataLakeResearchConfigsContract,
   listDataLakeResearchRunsContract,
   startDataLakeResearchRunContract,
   updateDataLakeResearchConfigContract,
   createDataLakeResearchConfigContract,
+  moveDataLakeResearchSiteContract,
 } from '@bike4mind/common';
 import { decideScopeGate } from '@bike4mind/server-utils/middlewares/apiKeyScopeGate';
 
@@ -55,8 +58,10 @@ const h = vi.hoisted(() => ({
   restore: vi.fn(),
   findProposal: vi.fn(),
   history: vi.fn(),
+  undo: vi.fn(),
   recordRead: vi.fn(),
   touch: vi.fn(),
+  moveSite: vi.fn(),
 }));
 
 const LAKE_ID = '65a000000000000000000001';
@@ -103,6 +108,7 @@ vi.mock('@bike4mind/server-utils/middlewares/rateLimit', () => ({
     return (_req: unknown, _res: unknown, next: () => void) => next();
   },
 }));
+vi.mock('@bike4mind/server-utils/utils/config', () => ({ isDevelopment: () => false }));
 vi.mock('@bike4mind/server-utils/utils/userRateTier', () => ({ resolveUserRateLimitPerMin: () => 60 }));
 // Two distinct contexts: the admin one bypasses lake access and must never be built on these routes.
 vi.mock('@bike4mind/server-utils/dataLakes/toAccessContext', () => ({
@@ -119,6 +125,7 @@ vi.mock('@bike4mind/server-utils/dataLakes/proposalAdmissionDeps', () => ({ admi
 vi.mock('@bike4mind/server-utils/dataLakes/serializeLakeClaim', () => ({
   serializeLakeClaim: async (fn: () => Promise<unknown>) => fn(),
 }));
+vi.mock('@server/dataLakes/research/undoHandler', () => ({ undoLakeConfigChangeHandler: h.undo }));
 vi.mock('@server/dataLakes/recordLakeRead', () => ({ recordLakeRead: h.recordRead }));
 vi.mock('sst', () => ({
   Resource: {
@@ -147,8 +154,10 @@ vi.mock('@bike4mind/database', () => ({
       h.store.runs.find(r => r.id === id && r.dataLakeId === lakeId) ?? null,
   },
   lakeConfigChangeEventRepository: {},
+  lakeConfigUndoClaimRepository: {},
   lakeConfigSnapshotRepository: {},
   lakeMembershipChangeEventRepository: {},
+  fabFileRepository: {},
   organizationRepository: {},
   spendFreezeRepository: {},
   userApiKeyRepository: {},
@@ -185,17 +194,20 @@ vi.mock('@bike4mind/services', async importOriginal => {
       setResearchSchedulePaused: h.setPaused,
       deleteResearchConfig: h.deleteConfig,
       startResearchRun: h.startRun,
+      moveResearchSite: h.moveSite,
     },
   };
 });
 
 const { default: configsIndex } = await import('@pages/api/v1/data-lakes/[id]/research/configs/index');
 const { default: configOne } = await import('@pages/api/v1/data-lakes/[id]/research/configs/[config_id]');
+const { default: configSites } = await import('@pages/api/v1/data-lakes/[id]/research/configs/[config_id]/sites');
 const { default: runsIndex } = await import('@pages/api/v1/data-lakes/[id]/research/runs/index');
 const { default: runOne } = await import('@pages/api/v1/data-lakes/[id]/research/runs/[run_id]');
 const { default: proposalsIndex } = await import('@pages/api/v1/data-lakes/[id]/proposals/index');
 const { default: proposalOne } = await import('@pages/api/v1/data-lakes/[id]/proposals/[proposal_id]');
 const { default: configHistory } = await import('@pages/api/v1/data-lakes/[id]/config-history');
+const { default: undoChange } = await import('@pages/api/v1/data-lakes/[id]/config-history/[event_id]/undo');
 // The limiters are built once, at module load, before any beforeEach clears the recorder.
 const rateLimitBuckets = h.rateLimitOptions.map(o => o.bucket);
 
@@ -336,6 +348,7 @@ beforeEach(() => {
 const CFG = '65a0000000000000000000c1';
 const RUN = '65a0000000000000000000d1';
 const PROP = '65a0000000000000000000e1';
+const EVT = '65a0000000000000000000f1';
 
 describe('scopes', () => {
   const READ = [...DATA_LAKE_READ_API_KEY_SCOPES];
@@ -352,6 +365,8 @@ describe('scopes', () => {
     ['listDataLakeProposals', listDataLakeProposalsContract, READ],
     ['decideDataLakeProposal', decideDataLakeProposalContract, WRITE],
     ['getDataLakeConfigHistory', getDataLakeConfigHistoryContract, READ],
+    ['undoDataLakeConfigChange', undoDataLakeConfigChangeContract, WRITE],
+    ['moveDataLakeResearchSite', moveDataLakeResearchSiteContract, WRITE],
   ] as const;
 
   it.each(ops)('%s declares its scopes and the 403 scope envelope', (_name, contract, scopes) => {
@@ -369,12 +384,12 @@ describe('scopes', () => {
   it('hands the contract scopes to the API-key chain for every route', () => {
     const required = h.baseApiOptions.map(o => o?.requiredScopes);
     expect(required.filter(s => JSON.stringify(s) === JSON.stringify(READ))).toHaveLength(6);
-    expect(required.filter(s => JSON.stringify(s) === JSON.stringify(WRITE))).toHaveLength(5);
+    expect(required.filter(s => JSON.stringify(s) === JSON.stringify(WRITE))).toHaveLength(7);
   });
 
   it('uses one stable rate-limit bucket per route family, with no lake id in it', () => {
-    expect(rateLimitBuckets.filter(Boolean)).toHaveLength(11);
-    expect(new Set(rateLimitBuckets).size).toBe(7);
+    expect(rateLimitBuckets.filter(Boolean)).toHaveLength(13);
+    expect(new Set(rateLimitBuckets).size).toBe(9);
     for (const bucket of rateLimitBuckets) expect(bucket).toMatch(/^\/api\/v1\/data-lakes\/\[id\]\//);
   });
 });
@@ -395,11 +410,22 @@ describe('manage gate', () => {
       () => call(proposalOne, { method: 'POST', query: { proposal_id: PROP }, body: { decision: 'decline' } }),
     ],
     ['config history', () => call(configHistory, {})],
+    ['undo', () => call(undoChange, { method: 'POST', query: { event_id: EVT } })],
+    [
+      'move site',
+      () =>
+        call(configSites, {
+          method: 'POST',
+          query: { config_id: CFG },
+          body: { domain: 'example.com', list: 'trusted' },
+        }),
+    ],
   ];
 
   it.each(cases)('refuses a caller who can read but not manage the lake: %s', async (_name, run) => {
     h.canManage.value = false;
     h.findProposal.mockResolvedValue(proposalDoc(PROP));
+    h.undo.mockImplementation(async () => (gated(), { entry: null, notes: [] }));
     expect((await run()).status).toBe(403);
     expect(h.createConfig).not.toHaveBeenCalled();
     expect(h.startRun).not.toHaveBeenCalled();
@@ -551,6 +577,37 @@ describe('configs', () => {
   it('answers 404 for a config of another lake', async () => {
     h.store.configs.push(configDoc(CFG, { dataLakeId: OTHER_LAKE_ID }));
     expect((await call(configOne, { query: { config_id: CFG } })).status).toBe(404);
+  });
+});
+
+describe('move a research site', () => {
+  const move = (body: unknown) => call(configSites, { method: 'POST', query: { config_id: CFG }, body });
+
+  it('moves the site, touches the lake and answers with the public config', async () => {
+    h.store.configs.push(configDoc(CFG));
+    h.moveSite.mockResolvedValue(configDoc(CFG, { trustedDomains: ['example.com'] }));
+    const res = await move({ domain: ' example.com ', list: 'trusted' });
+    expect(res.status).toBe(200);
+    expect(h.moveSite.mock.calls[0][2]).toEqual({ domain: 'example.com', list: 'trusted' });
+    expect(h.touch).toHaveBeenCalledWith(LAKE_ID);
+    expect(res.body.data).toMatchObject({ id: CFG, trusted_domains: ['example.com'] });
+  });
+
+  it('answers 400 when Never use already covers the site, before any write', async () => {
+    const { dataLakeResearchService } =
+      await vi.importActual<typeof import('@bike4mind/services')>('@bike4mind/services');
+    h.moveSite.mockImplementation(dataLakeResearchService.moveResearchSite);
+    h.store.configs.push(configDoc(CFG, { blockedDomains: ['example.com'] }));
+    const res = await move({ domain: 'news.example.com', list: 'trusted' });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe('example.com is on Never use, which covers this site');
+    expect(h.touch).not.toHaveBeenCalled();
+  });
+
+  it('rejects an unknown list and an unknown field with 422', async () => {
+    expect((await move({ domain: 'example.com', list: 'favourite' })).status).toBe(422);
+    expect((await move({ domain: 'example.com', list: 'trusted', extra: 1 })).status).toBe(422);
+    expect(h.moveSite).not.toHaveBeenCalled();
   });
 });
 
@@ -785,5 +842,75 @@ describe('config history', () => {
     h.canManage.value = false;
     const res = await call(configHistory, {});
     expect(res.thrown).toBeInstanceOf(ForbiddenError);
+  });
+});
+
+describe('undo a config change', () => {
+  const undoRow = {
+    kind: 'config',
+    eventId: '65a0000000000000000000f2',
+    changedAt: T0,
+    principalKind: 'apiKey',
+    principalId: '65a0000000000000000000aa',
+    manageRung: 'creator',
+    action: 'update-research-config',
+    changes: [],
+    undoable: true,
+    undoesEventId: EVT,
+  };
+
+  it('undoes the row on the member context and maps the entry, with notes', async () => {
+    h.undo.mockResolvedValue({ entry: undoRow, notes: ['Scheduled research is on hold.'] });
+    const res = await call(undoChange, { method: 'POST', query: { event_id: EVT }, apiKey: true });
+    expect(res.status).toBe(200);
+    expect(h.undo.mock.calls[0].slice(1, 3)).toEqual([LAKE_ID, EVT]);
+    expect(h.undo.mock.calls[0][3]).toMatchObject({ isAdmin: false });
+    expect(res.body).toMatchObject({
+      data: { kind: 'config', event_id: undoRow.eventId, undoable: true, undone_by_event_id: null },
+      notes: ['Scheduled research is on hold.'],
+    });
+    expect(JSON.stringify(res.body)).not.toContain('65a0000000000000000000aa');
+    expect(h.adminReached).not.toHaveBeenCalled();
+  });
+
+  it('returns a null entry when the History write did not persist', async () => {
+    h.undo.mockResolvedValue({ entry: null, notes: [] });
+    const res = await call(undoChange, { method: 'POST', query: { event_id: EVT } });
+    expect(res.body).toEqual({ data: null, notes: [] });
+  });
+
+  it('keeps the 403 for a caller who can read but not manage the lake', async () => {
+    h.undo.mockRejectedValue(new ForbiddenError('You do not have permission to manage this data lake'));
+    const res = await call(undoChange, { method: 'POST', query: { event_id: EVT } });
+    expect(res.status).toBe(403);
+  });
+
+  it('answers 404 for a foreign lake and for an unknown event', async () => {
+    h.undo.mockRejectedValue(new NotFoundError('History entry not found'));
+    expect((await call(undoChange, { method: 'POST', query: { event_id: EVT } })).status).toBe(404);
+    h.undo.mockRejectedValue(new NotFoundError('Data lake not found'));
+    expect((await call(undoChange, { method: 'POST', query: { id: OTHER_LAKE_ID, event_id: EVT } })).status).toBe(404);
+  });
+
+  it('answers 409 on a second undo', async () => {
+    h.undo.mockResolvedValueOnce({ entry: null, notes: [] });
+    h.undo.mockRejectedValueOnce(new ConflictError('Already undone'));
+    expect((await call(undoChange, { method: 'POST', query: { event_id: EVT } })).status).toBe(200);
+    const second = await call(undoChange, { method: 'POST', query: { event_id: EVT } });
+    expect(second.status).toBe(409);
+    expect(second.body).toMatchObject({ error: 'Already undone' });
+  });
+
+  it('declares the 403, 404 and 409 envelopes', () => {
+    expect(Object.keys(undoDataLakeConfigChangeContract.responses)).toEqual(
+      expect.arrayContaining(['200', '403', '404', '409', '429'])
+    );
+  });
+
+  it('is capped at 120 an hour in its own bucket', () => {
+    const limiter = h.rateLimitOptions.find(o => o.bucket === '/api/v1/data-lakes/[id]/config-history/undo') as
+      { limit: () => number; windowMs: number } | undefined;
+    expect(limiter?.windowMs).toBe(60 * 60 * 1000);
+    expect(limiter?.limit()).toBe(120);
   });
 });

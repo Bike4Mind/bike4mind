@@ -69,7 +69,7 @@ describe('UserProfileHeader', () => {
     );
 
     expect(screen.getByTestId('user-profile-joined')).toHaveTextContent(/^Joined with Google \u00b7 /);
-    expect(screen.getByTestId('user-profile-org-chip')).toHaveTextContent('Acme');
+    expect(screen.getByTestId('user-profile-org-chip')).toHaveTextContent('Home org: Acme');
   });
 
   it('shows an unlisted signup method and level as stored', () => {
@@ -114,6 +114,16 @@ describe('UserProfileHeader', () => {
     expect(onAction).toHaveBeenNthCalledWith(2, 'suspend');
   });
 
+  it('disables Apply package with a hint for a delegate who is not a full admin', async () => {
+    mocks.currentUser = { id: 'delegate1', isAdmin: false, adminPermissions: ['settings:manage'] };
+    renderHeader();
+
+    fireEvent.click(screen.getByTestId('user-profile-more-btn'));
+
+    expect(await screen.findByTestId('user-profile-menu-applyPackage-item')).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByTestId('user-profile-menu-applyPackage-hint')).toHaveTextContent('full admin');
+  });
+
   it('hides Suspend for an account that is already suspended', () => {
     renderHeader(buildProfile({ isBanned: true }));
 
@@ -126,6 +136,7 @@ describe('UserProfileHeader', () => {
     'loginAs',
     'message',
     'subscription',
+    'applyPackage',
     'role',
     'productAccess',
     'restrict',

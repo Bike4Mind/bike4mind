@@ -12,6 +12,7 @@ import {
   SYSTEM_DISTRO,
   UNNAMED_DISTRO,
   WSL_MANAGEMENT,
+  type ShellCommand,
   type ShellScan,
 } from './shellScan';
 import {
@@ -24,8 +25,31 @@ import {
 } from './sessionScripts';
 import { commandEnv, launchCommand, spawnFailure, spawnsDetached } from './commandLaunch';
 import { commandExit, signalCommandTree } from './commandTree';
-import { protectionFor, secretPaths, type SandboxedCommand } from './sandbox';
-import { folderReaches, namesRuleFile, shellReachesProtected } from '../permissions/rules';
+import {
+  guardSpellingsForDecision,
+  protectionFor,
+  secretPaths,
+  type GuardSpellings,
+  type SandboxedCommand,
+} from './sandbox';
+import { folderReaches, namesSettingsPlace, shellReachesProtected } from '../permissions/rules';
+import type { ApprovalReasonCode } from '../permissions/approvalReasons';
+import { refusedShellCommand, shellFloorReasons } from '../permissions/hardFloor';
+import { shellEffectReasons } from '../permissions/shellEffects';
+import { commandShape, SHAPE_PLACEHOLDER } from './commandShape';
+import { impliedPushBranch } from './ownRepository';
+import {
+  gitUnread,
+  networkReason,
+  rememberSandboxPlan,
+  requestsUnsandboxed,
+  SANDBOX_DESCRIPTION,
+  sandboxFailureNote,
+  sandboxOffered,
+  takeSandboxPlan,
+  UNSANDBOXED_PROPERTIES,
+  UNSANDBOXED_REASON_INPUT,
+} from './sandboxRouting';
 import { lowerPriority } from './lowPriority';
 import { shownPath, wslLocation } from '../../wsl/wslPath';
 import {
@@ -46,7 +70,7 @@ const MAX_TIMEOUT_MS = 300_000;
 const MIN_STREAMS_BUDGET = 2_000;
 
 /** Grace between asking the process group to stop and killing it outright. */
-const SIGKILL_DELAY_MS = 3_000;
+export const SIGKILL_DELAY_MS = 3_000;
 
 /** Long enough for the runner's final summary lines to land after the idle marker. */
 const WATCH_GRACE_MS = 1_500;
@@ -91,34 +115,8 @@ export interface RunOptions {
   lowPriority?: boolean;
 }
 
-/**
- * Commands refused before they are run.
- *
- * Defence in depth, not the defence: the approval gate is what the user actually relies on, and
- * a pattern list over shell text is easy to slip past. These are here because a user skimming an
- * approval prompt should never be one tired click away from `sudo` or a fork bomb.
- */
-const REFUSED: readonly { pattern: RegExp; reason: string }[] = [
-  { pattern: /\bsudo\b/i, reason: 'runs with elevated privileges' },
-  { pattern: /\bsu\s+(-|root)\b/i, reason: 'switches to the root user' },
-  { pattern: /\brm\s+-[a-z]*r[a-z]*f[a-z]*\s+\/(\s|$)/i, reason: 'recursively force-deletes a root path' },
-  { pattern: /\brm\s+-[a-z]*f[a-z]*r[a-z]*\s+\/(\s|$)/i, reason: 'recursively force-deletes a root path' },
-  { pattern: /--no-preserve-root/i, reason: 'disables the root delete guard' },
-  { pattern: /\bmkfs\b/i, reason: 'formats a filesystem' },
-  { pattern: /\bfdisk\b/i, reason: 'repartitions a disk' },
-  { pattern: /\bdd\s+[^|;]*\bof=\/dev\//i, reason: 'writes directly to a device' },
-  { pattern: /\b(nc|netcat)\s+[^|;]*-e\s+\/bin\/(ba)?sh/i, reason: 'opens a reverse shell' },
-  { pattern: /\b(curl|wget)\b[^|;]*\|\s*(sudo\s+)?(ba)?sh/i, reason: 'pipes a remote script into a shell' },
-  { pattern: /:\(\)\s*\{\s*:\|:&\s*\}\s*;/, reason: 'is a fork bomb' },
-  { pattern: /\bLD_PRELOAD\s*=/i, reason: 'injects a library into every process' },
-  { pattern: /\bkill\s+-9\s+-?1\b/, reason: 'kills every process' },
-  { pattern: /\b(shutdown|reboot|halt)\b/i, reason: 'shuts the machine down' },
-];
-
-/** Exported so backgrounding a command cannot be a way around the same refusals. */
-export function refusalReason(command: string): string | null {
-  return REFUSED.find(entry => entry.pattern.test(command))?.reason ?? null;
-}
+/** Exported so backgrounding a command cannot be a way around the same refusals; the list is the hard floor's. */
+export const refusalReason = refusedShellCommand;
 
 /**
  * A leading `bash -lc`, `sh -c`, `zsh -lc` and so on - a second shell wrapped around the script.
@@ -433,7 +431,8 @@ function reachesProtected(
   command: string,
   scan: ShellScan,
   protectedPaths: readonly string[],
-  permissionPaths: readonly string[]
+  permissionPaths: readonly string[],
+  spellings: GuardSpellings
 ): boolean {
   const named = [...(scan.paths ?? []), ...scan.writes].filter(
     path => !scan.readOnly || !CLAUDE_SETTINGS_NAME.test(path)
@@ -442,7 +441,7 @@ function reachesProtected(
   // The scan names a `.claude` folder itself when a write reaches it whole (`cp x .claude`, `find . -delete`).
   const replaced = [...scan.writes, ...scan.writtenTrees, ...(scan.readOnly ? [] : (scan.paths ?? []))];
   return (
-    named.some(path => withinGuarded(guarded, [path]) || protectionFor([path], 'write') !== undefined) ||
+    named.some(path => withinGuarded(guarded, [path]) || protectionFor([path], 'write', spellings) !== undefined) ||
     replaced.some(path => CLAUDE_FOLDER.test(path)) ||
     foldersReach(scan, guarded) ||
     shellReachesProtected({ script: command, ...scan, paths: named }, guarded)
@@ -450,11 +449,37 @@ function reachesProtected(
 }
 
 /** Whether a command may read what no tool reads in any mode: the app's own data or a secret store (sandbox.ts). */
-function readsSecret(scan: ShellScan, protectedPaths: readonly string[]): boolean {
+function readsSecret(scan: ShellScan, protectedPaths: readonly string[], spellings: GuardSpellings): boolean {
   const named = [...(scan.paths ?? []), ...scan.writes];
   return (
-    named.some(path => withinGuarded(protectedPaths, [path]) || protectionFor([path], 'read') !== undefined) ||
-    foldersReach(scan, [...protectedPaths, ...secretPaths()])
+    named.some(
+      path => withinGuarded(protectedPaths, [path]) || protectionFor([path], 'read', spellings) !== undefined
+    ) || foldersReach(scan, [...protectedPaths, ...secretPaths()])
+  );
+}
+
+async function readsCatalogedSkills(
+  scan: ShellScan,
+  context: ToolContext,
+  spellings: GuardSpellings
+): Promise<boolean> {
+  // Whole-tree operands can reach files beyond the individual paths resolved by the scan.
+  if (scan.globFolders?.length || scan.dotlessGlobFolders?.length || !context.skills) return false;
+  const paths = scan.paths ?? [];
+  if (paths.length === 0) return false;
+  const skills = await context.skills.available();
+  const folders = skills
+    .filter(
+      skill =>
+        skill.source === 'global' &&
+        !skill.disableModelInvocation &&
+        !skill.untrusted &&
+        basename(skill.filePath).toLowerCase() === 'skill.md'
+    )
+    .flatMap(skill => spellings(dirname(skill.filePath)));
+  return (
+    paths.some(path => withinGuarded(folders, [path])) &&
+    paths.every(path => withinGuarded(folders, [path]) || withinGuarded(context.roots, [path]))
   );
 }
 
@@ -467,6 +492,27 @@ function partAsk(entry: ShellScan['commands'][number]): ApprovalPart['ask'] {
     reason: `Reads ${entry.envFiles.join(', ')}, which usually holds secrets.`,
     kinds: ['env'],
   };
+}
+
+// Programs that may follow a push without changing which branch it sends: they only filter or print its output.
+const OUTPUT_FILTERS = new Set(['tail', 'head', 'cat', 'grep', 'wc', 'echo', 'printf', 'true']);
+
+/**
+ * The branch a forced push that names none sends (`git push --force-with-lease`), read from the
+ * repository so the floor can judge it like a named one. Only for a push that runs first, in a
+ * script whose other parts only filter or print, so nothing can switch branches or change git's
+ * push config before it runs; anything else keeps the destination unknown and the floor holds it.
+ */
+async function impliedPushDestination(scan: ShellScan): Promise<{ entry: ShellCommand; branch: string } | null> {
+  const [entry, ...rest] = scan.commands;
+  const target = entry?.outbound?.target;
+  if (target?.kind !== 'push' || !target.force || target.destinations.length > 0) return null;
+  if (scan.setsEnvironment || scan.unreadScript) return null;
+  if (!rest.every(other => !other.unread && !other.opaque && OUTPUT_FILTERS.has(other.text.split(' ')[0] ?? ''))) {
+    return null;
+  }
+  const branch = await impliedPushBranch(target);
+  return branch ? { entry, branch } : null;
 }
 
 /**
@@ -498,6 +544,9 @@ export async function shellApproval(
   // another, or from a 60-second run to leaving the same command running all afternoon. NUL
   // separates the fields because it is the one byte neither of them can contain.
   const key = `${tool}\x00${cwd}\x00${command}`;
+  // Left out of the key on purpose: the same command reworded is still the same command.
+  const described = typeof input.description === 'string' ? input.description.trim() : '';
+  const summary = described ? { summary: described } : {};
 
   let startDirectory: string;
   const directories: string[] = [];
@@ -511,7 +560,40 @@ export async function shellApproval(
   }
 
   const scan = await scanShell(command, startDirectory, context.roots).catch(() => null);
-  if (!scan) return unreadApproval(tool, command, detail, key, ungranted, [startDirectory, ...context.roots]);
+  const offered = sandboxOffered(context, startDirectory);
+  const planKey = { sessionId: context.sessionId, callId: context.callId, tool, cwd, command };
+  if (!scan) {
+    const escape = offered && requestsUnsandboxed(input);
+    const sandboxed = offered && !escape;
+    rememberSandboxPlan(planKey, sandboxed);
+    const unread = unreadApproval(tool, command, detail, escape ? escapeKey(key) : key, ungranted, [
+      startDirectory,
+      ...context.roots,
+    ]);
+    const escapeSentence = escape ? sandboxEscapeSentence(input) : null;
+    return {
+      ...unread,
+      ...summary,
+      ...(escapeSentence
+        ? {
+            detail: [unread.detail, escapeSentence].join('\n\n'),
+            reasons: [escapeSentence, ...(unread.reasons ?? [])],
+            reasonCodes: ['sandbox-escape' as const, ...(unread.reasonCodes ?? [])],
+            allowOnce: true as const,
+          }
+        : {}),
+      ...(offered ? { sandboxed } : {}),
+    };
+  }
+  const signingRisk = scan.gitSigningRisk === true || scan.commands.some(entry => entry.gitSigningRisk);
+  // A command that plainly needs the network, or git that signs (the sandbox blocks the signing agent),
+  // runs outside the sandbox, decided as it always was: signing already asks every time.
+  const routedOut = offered && (networkReason(scan) !== null || signingRisk);
+  const escape = offered && !routedOut && requestsUnsandboxed(input);
+  const sandboxed = offered && !routedOut && !escape;
+  rememberSandboxPlan(planKey, sandboxed);
+  // Whether the sandbox settles what the scan could not follow.
+  const contained = sandboxed && !gitUnread(scan);
 
   // Recorded before the check, so a script written and run by this same command counts.
   for (const written of scan.writes) await recordSessionWrite(context, written);
@@ -523,7 +605,8 @@ export async function shellApproval(
   });
   const gitProgram = gitRunsConfiguredProgram(scan.commands) ?? scan.gitProgram ?? null;
   const protectedPaths = context.protectedPaths ?? [];
-  const touchesProtected = reachesProtected(command, scan, protectedPaths, context.uncoverablePaths ?? []);
+  const spellings = guardSpellingsForDecision();
+  const touchesProtected = reachesProtected(command, scan, protectedPaths, context.uncoverablePaths ?? [], spellings);
   const written = [...(scan.writtenPlaces ?? scan.paths ?? []), ...scan.writes, ...scan.writtenTrees];
   // Reading a protected location stops a mode only for a secret (`secret`); what a command may write there stops it.
   const writesProtected =
@@ -533,9 +616,10 @@ export async function shellApproval(
         command,
         { ...scan, paths: scan.writtenPlaces },
         protectedPaths,
-        context.uncoverablePaths ?? []
+        context.uncoverablePaths ?? [],
+        spellings
       ));
-  const secret = readsSecret(scan, protectedPaths);
+  const secret = readsSecret(scan, protectedPaths, spellings);
   const writesWhileUnresolved = (context.unresolvedProtectedPaths?.length ?? 0) > 0 && !scan.readOnly;
   const unreachable = [...new Set([...ungranted, ...scan.ungranted])];
   const named = unreachable.filter(
@@ -547,120 +631,307 @@ export async function shellApproval(
   // A part that can send data out says so on the card but does not stop auto mode.
   const parts = scan.commands.map(entry => partAsk(entry));
   const gitUnlisted = [...new Set(scan.commands.flatMap(entry => entry.gitUnlisted ?? []))];
-  const signingRisk = scan.gitSigningRisk === true || scan.commands.some(entry => entry.gitSigningRisk);
-  const opaque =
-    gitUnlisted.length > 0 ||
+  const unfollowable =
     scan.unreadScript === true ||
     (scan.unread === true && !scan.commands.some(entry => entry.refsMovedOnly)) ||
     scan.commands.some(entry => entry.unread && !entry.refsMovedOnly);
+  const opaque = gitUnlisted.length > 0 || unfollowable;
   const unchecked =
     scan.unread === true ||
     scan.unreadScript === true ||
     scan.commands.some(entry => entry.unread || entry.gitUnlisted);
   // The scan cannot rule out a protected write in what it cannot follow, but the command's own words can name one.
-  const uncheckedSettingsWrite = unchecked && !scan.readOnly && namesRuleFile(command);
+  const uncheckedSettingsWrite = unchecked && !scan.readOnly && namesSettingsPlace(command);
   const runsSessionCode = !!script || scriptCheckFailed;
-  const scriptAsks =
-    signingRisk ||
-    opaque ||
-    envScript ||
-    !!gitProgram ||
-    scan.gitPathUnplaced === true ||
-    scan.remoteTree === true ||
-    unreachable.length > 0 ||
-    writesProtected ||
-    secret ||
-    uncheckedSettingsWrite ||
-    writesWhileUnresolved;
-  const scriptAsksInFull =
-    signingRisk ||
-    opaque ||
-    (writesProtected && !scan.readOnly) ||
-    uncheckedSettingsWrite ||
-    secret ||
-    writesWhileUnresolved ||
-    unreachable.length > 0;
-  // A part that sets the environment changes what every later part runs, so none is decided alone.
-  // A script unread as a whole has no part the scan can vouch for, so none is decided alone.
-  const byPart =
-    !scriptAsks && !scriptAsksInFull && !runsSessionCode && !scan.setsEnvironment && scan.unreadScript !== true;
-  const reasons = [
+  const partsAsk = parts.some(ask => ask !== undefined && ask.mode !== 'ask');
+  const skillRead =
+    tool === 'bash_execute' &&
+    scan.readOnly &&
+    !scan.potentialOutbound &&
+    !unchecked &&
+    !secret &&
+    !runsSessionCode &&
+    directories.length === 0 &&
+    unreachable.length === 0 &&
+    (await readsCatalogedSkills(scan, context, spellings));
+  // Every condition that stops a mode is a reason here, so the card, the log and the decision share
+  // one source: `scriptAsks` and `scriptAsksInFull` are derived from these flags. The file tools refuse
+  // the protected writes, and reads of secrets, in every mode, so 'full' stops for those too.
+  const reasonList: ShellReason[] = [
+    // Full access stops too: the user turned the sandbox on, and leaving it is the one thing it cannot bound.
+    ...(escape ? [shellReason('sandbox-escape', sandboxEscapeSentence(input), { auto: true, full: true })] : []),
     ...(scriptCheckFailed
-      ? ['Could not check whether it runs code written in this session, so it can only be allowed once.']
+      ? [
+          shellReason(
+            'script-unchecked',
+            'Could not check whether it runs code written in this session, so it can only be allowed once.'
+          ),
+        ]
       : []),
-    ...(scan.envFiles.length > 0 ? [`Reads ${scan.envFiles.join(', ')}, which usually holds secrets.`] : []),
-    ...(scan.outbound.length > 0 ? [`Can send data off this computer (${scan.outbound.join(', ')}).`] : []),
+    ...(scan.envFiles.length > 0
+      ? [
+          shellReason('env-file-read', `Reads ${scan.envFiles.join(', ')}, which usually holds secrets.`, {
+            auto: envScript,
+            autoByPart: partsAsk,
+          }),
+        ]
+      : []),
+    ...(scan.outbound.length > 0
+      ? [shellReason('outbound', `Can send data off this computer (${scan.outbound.join(', ')}).`)]
+      : []),
     ...(scan.commands.some(entry => entry.deletes)
-      ? ['Deletes files recursively or forcefully, which cannot be undone.']
+      ? [shellReason('recursive-delete', 'Deletes files recursively or forcefully, which cannot be undone.')]
       : []),
     ...(script && script.names.length > 0
       ? [
-          `Runs code from ${script.names.join(', ')}, which ${script.untracked ? 'may have been' : 'was'} written in this session.`,
+          shellReason(
+            'session-code',
+            `Runs code from ${script.names.join(', ')}, which ${script.untracked ? 'may have been' : 'was'} written in this session.`
+          ),
         ]
       : []),
     ...(script && script.hooks.length > 0
-      ? ['Runs git in a repository whose .git or .husky folder was changed in this session.']
+      ? [
+          shellReason(
+            'git-hooks-changed',
+            'Runs git in a repository whose .git or .husky folder was changed in this session.'
+          ),
+        ]
       : []),
-    ...(gitProgram ? [`Sets ${gitProgram}, which makes git run a program.`] : []),
+    ...(signingRisk
+      ? [
+          shellReason(
+            'git-signing',
+            'Runs git in a form that signs or verifies, which needs fresh consent each time.',
+            {
+              auto: true,
+              full: true,
+            }
+          ),
+        ]
+      : []),
+    ...(gitProgram
+      ? [shellReason('git-program', `Sets ${gitProgram}, which makes git run a program.`, { auto: true })]
+      : []),
     ...(scan.gitPathUnplaced
-      ? ['Puts a folder on PATH that Desktop cannot place, where git may find a program to run for a git command.']
+      ? [
+          shellReason(
+            'git-path-unplaced',
+            'Puts a folder on PATH that Desktop cannot place, where git may find a program to run for a git command.',
+            { auto: true }
+          ),
+        ]
       : []),
-    ...(scan.remoteTree ? ['Clones a repository from another computer, whose files cannot be checked first.'] : []),
-    ...(touchesProtected || secret
-      ? ['Reaches a location Desktop protects, such as its own data or permission and hook settings.']
+    ...(scan.remoteTree
+      ? [
+          shellReason(
+            'remote-clone',
+            'Clones a repository from another computer, whose files cannot be checked first.',
+            { auto: true }
+          ),
+        ]
       : []),
-    ...(scan.unread
-      ? ['Runs a program or builds a path that Desktop cannot follow, so where it acts cannot be checked.']
+    ...((touchesProtected && !skillRead) || secret
+      ? [
+          shellReason(
+            'protected-location',
+            'Reaches a location Desktop protects, such as its own data or permission and hook settings.',
+            { auto: writesProtected || secret, full: (writesProtected && !scan.readOnly) || secret }
+          ),
+        ]
+      : []),
+    ...(scan.unread || unfollowable
+      ? [
+          shellReason(
+            'unfollowable',
+            'Runs a program or builds a path that Desktop cannot follow, so where it acts cannot be checked.',
+            // The sandbox bounds where it can act whatever it runs; see `gitUnread` for the exception.
+            { auto: unfollowable && !contained, full: unfollowable && !contained }
+          ),
+        ]
       : []),
     ...(gitUnlisted.length > 0
-      ? [`Runs git in a form Desktop does not list as safe (${gitUnlisted.join(', ')}).`]
+      ? [
+          shellReason('git-unlisted', `Runs git in a form Desktop does not list as safe (${gitUnlisted.join(', ')}).`, {
+            auto: true,
+            full: true,
+          }),
+        ]
       : []),
     ...(uncheckedSettingsWrite
-      ? ['Names a permission or hook settings file in a command Desktop cannot follow, so it may write there.']
+      ? [
+          shellReason(
+            'settings-write-unfollowable',
+            'Names a permission or hook settings file in a command Desktop cannot follow, so it may write there.',
+            { auto: true, full: true }
+          ),
+        ]
       : []),
     ...(writesWhileUnresolved
-      ? ['May write while Desktop cannot resolve a protected folder, so where it writes cannot be checked.']
+      ? [
+          shellReason(
+            'protected-unresolved',
+            'May write while Desktop cannot resolve a protected folder, so where it writes cannot be checked.',
+            { auto: true, full: true }
+          ),
+        ]
       : []),
     ...(named.length > 0
-      ? [`Reaches ${named.map(shownPath).join(', ')}, in a WSL distro this project has no folder in.`]
+      ? [
+          shellReason(
+            'wsl-distro-outside-project',
+            `Reaches ${named.map(shownPath).join(', ')}, in a WSL distro this project has no folder in.`,
+            { auto: true, full: true }
+          ),
+        ]
       : []),
     ...(unreachable.includes(UNNAMED_DISTRO)
-      ? ['Runs wsl in a distro it does not name, which may be one this project has no folder in.']
+      ? [
+          shellReason(
+            'wsl-unnamed-distro',
+            'Runs wsl in a distro it does not name, which may be one this project has no folder in.',
+            { auto: true, full: true }
+          ),
+        ]
       : []),
     ...(unreachable.includes(SYSTEM_DISTRO)
-      ? ['Runs wsl in the WSL system distro, which no project folder is in.']
+      ? [
+          shellReason('wsl-system-distro', 'Runs wsl in the WSL system distro, which no project folder is in.', {
+            auto: true,
+            full: true,
+          }),
+        ]
       : []),
     ...(unreachable.includes(WSL_MANAGEMENT)
-      ? ['Runs wsl with an option that manages WSL itself, such as --shutdown or --unregister.']
+      ? [
+          shellReason(
+            'wsl-management',
+            'Runs wsl with an option that manages WSL itself, such as --shutdown or --unregister.',
+            { auto: true, full: true }
+          ),
+        ]
       : []),
   ];
   // A worktree session reading its own main checkout (`git -C <main> status`, `ls <main>/x`) is
   // not reaching outside the project, so it does not need that folder granted first.
   const main = scan.readOnly && context.workingDirectory ? await mainCheckoutOf(context.workingDirectory) : null;
   const outside = main ? scan.directories.filter(directory => !isWithin(main, directory)) : scan.directories;
+  const reachesOutside = (places: readonly string[]): boolean =>
+    outside.some(directory => places.some(place => isWithin(directory, place) || isWithin(place, directory)));
   const writtenOutside = outside.filter(directory =>
     written.some(place => isWithin(directory, place) || isWithin(place, directory))
   );
+  const impliedPush = await impliedPushDestination(scan);
+  for (const [code, sentence] of shellFloorReasons({
+    commands: scan.commands.map(entry => ({
+      words: entry.words,
+      // A deleting part the scan could not place is held whenever the script writes outside at all.
+      ...((entry.deletedPlaces ? reachesOutside(entry.deletedPlaces) : entry.deletes && writtenOutside.length > 0)
+        ? { deletesOutside: true as const }
+        : {}),
+      ...(entry.outbound?.target?.kind === 'push'
+        ? {
+            push: {
+              destinations: impliedPush?.entry === entry ? [impliedPush.branch] : entry.outbound.target.destinations,
+              force: entry.outbound.target.force,
+            },
+          }
+        : {}),
+    })),
+    envFiles: scan.envFiles,
+    outbound: scan.outbound,
+    writes: scan.writes,
+  })) {
+    reasonList.push(shellReason(code, sentence, { auto: true, full: true }));
+  }
+  // Effects whose question is whether the user meant them: they stop auto, where the judge weighs them.
+  for (const [code, sentence] of shellEffectReasons(scan.commands)) {
+    reasonList.push(shellReason(code, sentence, { auto: true }));
+  }
+  const scriptAsks = reasonList.some(reason => reason.stopsAuto);
+  const scriptAsksInFull = reasonList.some(reason => reason.stopsFull);
+  // A part that sets the environment changes what every later part runs, so none is decided alone.
+  // A script unread as a whole has no part the scan can vouch for, so none is decided alone.
+  const byPart =
+    !scriptAsks && !scriptAsksInFull && !runsSessionCode && !scan.setsEnvironment && scan.unreadScript !== true;
+  // A part's own effects (shellEffects.ts) are the only reasons to stop auto that belong to one part alone.
+  const partEffects = scan.commands.map(entry => shellEffectReasons([entry]).map(([code]) => code));
+  const partEffectCodes = new Set(partEffects.flat());
+  // When those are the script's only reasons to stop auto, it is still decided part by part: each part with an
+  // effect, or that is not a readable read, needs an allow rule (see ApprovalPrompt.byPartWithRules).
+  const byPartWithRules =
+    scriptAsks &&
+    !scriptAsksInFull &&
+    !runsSessionCode &&
+    !scan.setsEnvironment &&
+    scan.unreadScript !== true &&
+    reasonList.every(reason => !reason.stopsAuto || partEffectCodes.has(reason.code));
+  const reasons = reasonList.map(reason => reason.sentence);
+  const codes = reasonList.map(reason => reason.code);
   const asks = scriptAsks || parts.some(ask => ask !== undefined && ask.mode !== 'ask');
+  const catalogSkillRead = skillRead && !asks && !scriptAsksInFull;
+  // A shape allowance stands only for a command whose one reason to ask is that the scan cannot follow it.
+  const shapeText =
+    opaque &&
+    !runsSessionCode &&
+    !signingRisk &&
+    scan.envFiles.length === 0 &&
+    !gitProgram &&
+    !scan.gitPathUnplaced &&
+    !scan.remoteTree &&
+    unreachable.length === 0 &&
+    !touchesProtected &&
+    !secret &&
+    !uncheckedSettingsWrite &&
+    !writesWhileUnresolved &&
+    !scan.commands.some(entry => entry.deletes)
+      ? commandShape(command)
+      : null;
+  // Only worth keeping when it reads a run-time word, and only in the folder it was allowed in.
+  const shape = shapeText?.includes(SHAPE_PLACEHOLDER) ? `${cwd}\x00${shapeText}` : undefined;
   // An exact "always" for the run lapses when the script is written again.
-  const runKey = script ? `${key}\x00${script.generation}` : scriptCheckFailed ? `${key}\x00unchecked` : key;
+  const baseKey = escape ? escapeKey(key) : key;
+  const runKey = script
+    ? `${baseKey}\x00${script.generation}`
+    : scriptCheckFailed
+      ? `${baseKey}\x00unchecked`
+      : baseKey;
   if (script && context.sessionId) expectShellRun(runKey, context.sessionId, script.hooks);
   return {
     detail: [detail, ...reasons].join('\n\n'),
-    ...(reasons.length > 0 ? { reasons } : {}),
+    ...summary,
+    ...(reasons.length > 0
+      ? {
+          reasons,
+          reasonCodes: codes,
+          stopCodes: {
+            auto: reasonList.filter(reason => reason.stopsAuto || reason.stopsAutoByPart).map(reason => reason.code),
+            full: reasonList.filter(reason => reason.stopsFull).map(reason => reason.code),
+          },
+        }
+      : {}),
     key: runKey,
+    ...(catalogSkillRead ? { catalogSkillRead: true as const } : {}),
     ...(asks ? { askInAuto: true as const } : {}),
+    ...(scan.readOnly ? { repeatSafe: true as const } : {}),
     // The file tools refuse these writes, and reads of secrets, in every mode, so 'full' stops for them too.
     ...(scriptAsksInFull ? { askInFull: true as const } : {}),
     ...(unchecked ? { unchecked: true as const } : {}),
     ...(scan.potentialOutbound !== false ? { outbound: true as const } : {}),
     // An answer given before signing came into play must not carry over to a call that signs.
-    ...(scriptCheckFailed || signingRisk ? { allowOnce: true as const } : {}),
+    // Leaving the sandbox is consented to each time, never remembered.
+    ...(scriptCheckFailed || signingRisk || escape ? { allowOnce: true as const } : {}),
+    ...(offered ? { sandboxed } : {}),
     ...(byPart ? { byPart: true as const } : {}),
+    ...(byPartWithRules ? { byPartWithRules: true as const } : {}),
     always: {
       namespace: tool,
-      commands: scan.commands.map(({ text, always, coverable, words, opaque, expanded }, index) => {
-        const ask = byPart ? parts[index] : undefined;
+      commands: scan.commands.map(({ text, always, coverable, words, opaque, expanded, readOnly, unread }, index) => {
+        const ask = byPart || byPartWithRules ? parts[index] : undefined;
+        const codes = partEffects[index] ?? [];
+        // The mode never covers a part the scan cannot read, or one whose rule pattern drops what it runs.
+        const modeCoverable = readOnly === true && !unread && !opaque && coverable;
+        const needsRule = byPartWithRules && (codes.length > 0 || !modeCoverable);
         return {
           text,
           pattern: always,
@@ -670,9 +941,11 @@ export async function shellApproval(
           ...(expanded ? { expanded } : {}),
           ...(opaque ? { opaque } : {}),
           ...(ask ? { ask } : {}),
+          ...(needsRule ? { needsRule: { codes } } : {}),
         };
       }),
       directories: [...new Set([...directories, ...outside])],
+      ...(shape ? { shape } : {}),
       // Data sent off this computer may come from any folder, so every one counts as reached.
       writtenDirectories: [...new Set([...directories, ...(scan.outbound.length > 0 ? outside : writtenOutside)])],
       paths: scan.paths ?? [],
@@ -682,6 +955,41 @@ export async function shellApproval(
       writtenTrees: scan.writtenTrees,
       ungranted: unreachable,
     },
+  };
+}
+
+/** One reason a shell command asks, with the modes it stops; context-only reasons stop neither. */
+type ShellReason = {
+  code: ApprovalReasonCode;
+  sentence: string;
+  stopsAuto: boolean;
+  stopsFull: boolean;
+  /** Stops 'auto' only through a part's own ask, which is decided part by part rather than for the script. */
+  stopsAutoByPart: boolean;
+};
+
+/** A run outside the sandbox is filed apart, so an "always" given to the same command sandboxed never covers it. */
+function escapeKey(key: string): string {
+  return `${key}\x00unsandboxed`;
+}
+
+function sandboxEscapeSentence(input: Record<string, unknown>): string {
+  const given = input[UNSANDBOXED_REASON_INPUT];
+  const why = typeof given === 'string' ? given.trim() : '';
+  return `Asks to run outside the macOS sandbox, with network access and writes anywhere you can write${why ? `: ${why}` : '.'}`;
+}
+
+function shellReason(
+  code: ApprovalReasonCode,
+  sentence: string,
+  stops: { auto?: boolean; autoByPart?: boolean; full?: boolean } = {}
+): ShellReason {
+  return {
+    code,
+    sentence,
+    stopsAuto: stops.auto ?? false,
+    stopsFull: stops.full ?? false,
+    stopsAutoByPart: stops.autoByPart ?? false,
   };
 }
 
@@ -711,6 +1019,7 @@ function unreadApproval(
       askInAuto: true,
       askInFull: true,
       reasons: ['Could not read this command, so where it acts cannot be checked.'],
+      reasonCodes: ['unreadable'],
       unchecked: true,
     };
   }
@@ -719,6 +1028,7 @@ function unreadApproval(
   return {
     detail: [detail, reason].join('\n\n'),
     reasons: [reason],
+    reasonCodes: ['unreadable-wsl'],
     key,
     askInAuto: true,
     askInFull: true,
@@ -732,6 +1042,12 @@ function unreadApproval(
     },
   };
 }
+
+/** The `description` input's schema text, shared with bash_background. */
+export const SHELL_DESCRIPTION_HINT =
+  'A few plain words on what this command does, in the active voice, for example "Lists the ' +
+  'changed files". Shown to the user above the command when they are asked to approve it, so ' +
+  'say what it does and do not repeat the command.';
 
 /** Exported so tests can shrink the grace period. */
 export const bashExecuteRunOptions: RunOptions = {};
@@ -788,7 +1104,9 @@ export const bashExecute: ToolDefinition = {
       '',
       'The command runs as the user, with their full environment: their PATH, git credentials,',
       'gh login and keychain all work, and it can read and write anywhere they can. Only the',
-      'working directory must be inside a shared folder.',
+      'working directory must be inside a shared folder - unless the sandbox is on:',
+      '',
+      SANDBOX_DESCRIPTION,
       '',
       'Use `gh` for GitHub work: PRs, issues, checks and releases. Whenever you mention a PR, issue or',
       'commit, include its URL, and return the PR URL when you open one.',
@@ -800,6 +1118,7 @@ export const bashExecute: ToolDefinition = {
       '',
       'Not for reading, searching or editing files: use file_read, grep_search, glob_files and',
       'apply_patch (or file_edit) instead. Independent calls placed in one reply run in parallel, so batch them instead of issuing one per turn.',
+      'Use the skill tool by name to load an available skill, including skills stored in Claude config folders.',
       '',
       'Raise `timeout` up front for anything that loops over network calls - a script making one',
       '`gh api` or `curl` call per item will outrun the default long before it is finished.',
@@ -830,6 +1149,8 @@ export const bashExecute: ToolDefinition = {
           type: 'number',
           description: `Timeout in milliseconds. Default ${DEFAULT_TIMEOUT_MS}, maximum ${MAX_TIMEOUT_MS}.`,
         },
+        description: { type: 'string', description: SHELL_DESCRIPTION_HINT },
+        ...UNSANDBOXED_PROPERTIES,
       },
       required: ['command'],
       additionalProperties: false,
@@ -854,7 +1175,18 @@ export const bashExecute: ToolDefinition = {
     const requestedTimeout = optionalNumber(input, 'timeout');
     const timeoutMs = Math.min(Math.max(requestedTimeout ?? DEFAULT_TIMEOUT_MS, 1_000), MAX_TIMEOUT_MS);
 
-    const launch = await launchCommand(command, context.roots, context.protectedPaths ?? [], cwd);
+    const sandboxed = takeSandboxPlan(
+      {
+        sessionId: context.sessionId,
+        callId: context.callId,
+        tool: 'bash_execute',
+        cwd: typeof input.cwd === 'string' ? input.cwd : '',
+        command,
+      },
+      sandboxOffered(context, cwd),
+      requestsUnsandboxed(input)
+    );
+    const launch = await launchCommand(command, context.roots, context.protectedPaths ?? [], cwd, { sandboxed });
     const startedAt = new Date().toISOString();
     let moved = false;
     try {
@@ -870,7 +1202,9 @@ export const bashExecute: ToolDefinition = {
         context.report?.moved();
         return formatMoved(command, cwd, outcome.movedToBackground);
       }
-      return capOutputMiddle(formatOutcome(command, cwd, timeoutMs, outcome));
+      const formatted = formatOutcome(command, cwd, timeoutMs, outcome);
+      const note = launch.sandboxed ? sandboxFailureNote(outcome) : null;
+      return capOutputMiddle(note ? `${formatted}\n\n${note}` : formatted);
     } finally {
       // The background registry owns the launch once it has the child, and runs this cleanup
       // itself when the command finally ends.

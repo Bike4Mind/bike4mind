@@ -1,7 +1,16 @@
+import { TOKEN_EXPIRATION_MS } from '@bike4mind/slack';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { generateKeyPairSync } from 'node:crypto';
 import type { EventBridgeEvent } from 'aws-lambda';
-import type { LiveActivityPushEvent, PushNotificationEvent } from '@bike4mind/common';
+import {
+  BUSY_BLOCK_HELD_CATEGORIES,
+  PUSH_NOTIFICATION_CATEGORIES,
+  type InterruptionFeedback,
+  type LiveActivityPushEvent,
+  type PushNotificationCategory,
+  type PushNotificationEvent,
+  type PushNotificationPreferences,
+} from '@bike4mind/common';
 
 const h = vi.hoisted(() => ({
   createTransport: vi.fn(),
@@ -60,6 +69,7 @@ vi.mock('./sendPush.apns', async importOriginal => ({
 }));
 
 import {
+  APPROVAL_RESOLVED_COPY,
   deliverLiveActivityPush,
   deliverPush,
   handler,
@@ -140,6 +150,78 @@ const payloadOf = (request: ApnsRequest) => JSON.parse(request.payload);
 
 describe('deliverPush', () => {
   beforeEach(() => vi.clearAllMocks());
+
+  describe('approval_needed expiry and clearing', () => {
+    const NOW_MS = 1_700_000_000_000;
+    const PENDING_TS = NOW_MS - 60_000;
+    const APPROVAL: PushNotificationEvent = {
+      userId: 'user-1',
+      category: 'approval_needed',
+      title: 'Approval needed',
+      body: 'An agent wants to run create_issue and is waiting for your confirmation.',
+      deepLink: '/notebooks/session-1',
+      collapseId: 'approval:quest-1',
+      questId: 'quest-1',
+      sessionId: 'session-1',
+      pendingActionTs: PENDING_TS,
+    };
+
+    it('expires the push at the pending action deadline, in epoch seconds', async () => {
+      const { deps, sent } = makeDeps([{ token: 'tok-a', environment: 'production' }]);
+      await deliverPush(APPROVAL, deps, logger, NOW_MS);
+      expect(sent[0].headers['apns-expiration']).toBe(String(Math.floor((PENDING_TS + 15 * 60 * 1000) / 1000)));
+    });
+
+    it('starts the window now when the event carries no pendingActionTs', async () => {
+      const { deps, sent } = makeDeps([{ token: 'tok-a', environment: 'production' }]);
+      await deliverPush({ ...APPROVAL, pendingActionTs: undefined }, deps, logger, NOW_MS);
+      expect(sent[0].headers['apns-expiration']).toBe(String((NOW_MS + 15 * 60 * 1000) / 1000));
+    });
+
+    it('sets no expiration on other categories', async () => {
+      const { deps, sent } = makeDeps([{ token: 'tok-a', environment: 'production' }]);
+      await deliverPush(EVENT, deps, logger, NOW_MS);
+      expect(sent[0].headers).not.toHaveProperty('apns-expiration');
+    });
+
+    it('gives the clearing push a fresh window even when the original deadline has passed', async () => {
+      const { deps, sent } = makeDeps([{ token: 'tok-a', environment: 'production' }]);
+      const lapsedTs = NOW_MS - 20 * 60 * 1000;
+      await deliverPush({ ...APPROVAL, pendingActionTs: lapsedTs, approvalResolved: 'lapsed' }, deps, logger, NOW_MS);
+      expect(sent[0].headers['apns-expiration']).toBe(String((NOW_MS + 15 * 60 * 1000) / 1000));
+    });
+
+    it('sends a quiet replacement under the same collapse id, with no buttons and no sound', async () => {
+      const { deps, sent } = makeDeps([{ token: 'tok-a', environment: 'production' }]);
+      await deliverPush({ ...APPROVAL, approvalResolved: 'approved' }, deps, logger, NOW_MS);
+
+      expect(sent[0].headers['apns-collapse-id']).toBe('approval:quest-1');
+      const payload = payloadOf(sent[0]);
+      expect(payload.aps.alert).toEqual({ title: 'Approval handled', body: 'This request was approved.' });
+      expect(payload.aps['interruption-level']).toBe('passive');
+      expect(payload.aps).not.toHaveProperty('sound');
+      expect(payload.aps).not.toHaveProperty('category');
+      expect(payload).not.toHaveProperty('approval');
+      expect(payload.approvalResolved).toBe('approved');
+    });
+
+    it('keeps the approve and deny buttons and the sound on the original push', async () => {
+      const { deps, sent } = makeDeps([{ token: 'tok-a', environment: 'production' }]);
+      await deliverPush(APPROVAL, deps, logger, NOW_MS);
+      const payload = payloadOf(sent[0]);
+      expect(payload.aps.sound).toBe('default');
+      expect(payload.aps.category).toBe('approval_needed');
+      expect(payload.approval).toMatchObject({ questId: 'quest-1', pendingActionTs: PENDING_TS });
+    });
+
+    it('words an expired approval as expired, even for a redacting organization', async () => {
+      const { deps, sent } = makeDeps([{ token: 'tok-a', environment: 'production' }], {
+        loadRecipient: vi.fn(async () => ({ preferences: undefined, redactContent: true })),
+      });
+      await deliverPush({ ...APPROVAL, approvalResolved: 'lapsed' }, deps, logger, NOW_MS);
+      expect(payloadOf(sent[0]).aps.alert.title).toBe('Approval expired');
+    });
+  });
 
   it('sends a handoff only to the selected registration with no transcript or destination metadata', async () => {
     const { deps, sent } = makeDeps([
@@ -472,6 +554,127 @@ describe('deliverPush', () => {
     });
   });
 
+  it('never holds the busy-block summary push', async () => {
+    const { deps } = makeDeps([{ token: 'tok-a', environment: 'production', id: 'dest-1' }], {
+      loadRecipient: vi.fn(async () => ({ preferences: undefined, redactContent: false, inBusyBlock: true })),
+    });
+    const event = {
+      ...EVENT,
+      category: 'agent_completed' as const,
+      busyBlockDigest: true as const,
+      destinationId: 'dest-1',
+      destinationSid: 'sid-live',
+    };
+
+    const result = await deliverPush(event, deps, logger);
+
+    expect(result).not.toEqual({ status: 'skipped', reason: 'busy_block_hold' });
+  });
+
+  it.each(PUSH_NOTIFICATION_CATEGORIES)(
+    'holds %s only when it is a held category inside a busy block',
+    async category => {
+      const { deps } = makeDeps([{ token: 'tok-a', environment: 'production', id: 'dest-1' }], {
+        loadRecipient: vi.fn(async () => ({ preferences: undefined, redactContent: false, inBusyBlock: true })),
+      });
+      const event = { ...EVENT, category, destinationId: 'dest-1', destinationSid: 'sid-live' };
+
+      const result = await deliverPush(event, deps, logger);
+
+      if ((BUSY_BLOCK_HELD_CATEGORIES as readonly string[]).includes(category)) {
+        expect(result).toEqual({ status: 'skipped', reason: 'busy_block_hold' });
+        expect(deps.transport.send).not.toHaveBeenCalled();
+      } else {
+        expect(result).toMatchObject({ status: 'sent', delivered: 1 });
+      }
+    }
+  );
+
+  it('delivers a held category outside a busy block, and reports a switched-off one as disabled inside it', async () => {
+    const outside = makeDeps([{ token: 'tok-a', environment: 'production' }], {
+      loadRecipient: vi.fn(async () => ({ preferences: undefined, redactContent: false, inBusyBlock: false })),
+    });
+    await expect(deliverPush(EVENT, outside.deps, logger)).resolves.toMatchObject({ status: 'sent', delivered: 1 });
+
+    const disabled = makeDeps([{ token: 'tok-a', environment: 'production' }], {
+      loadRecipient: vi.fn(async () => ({
+        preferences: { agent_completed: false },
+        redactContent: false,
+        inBusyBlock: true,
+      })),
+    });
+    await expect(deliverPush(EVENT, disabled.deps, logger)).resolves.toEqual({
+      status: 'skipped',
+      reason: 'category_disabled',
+    });
+  });
+
+  it('does not hold a run result inside a busy block when brief_ready is switched off', async () => {
+    const { deps } = makeDeps([{ token: 'tok-a', environment: 'production' }], {
+      loadRecipient: vi.fn(async () => ({
+        preferences: { brief_ready: false },
+        redactContent: false,
+        inBusyBlock: true,
+      })),
+    });
+    await expect(deliverPush(EVENT, deps, logger)).resolves.toMatchObject({ status: 'sent', delivered: 1 });
+  });
+
+  describe('block-end brief push and interruption feedback', () => {
+    const blockEnd = (blockEndCategories?: PushNotificationCategory[]) => ({
+      ...EVENT,
+      category: 'brief_ready' as const,
+      ...(blockEndCategories && { blockEndCategories }),
+    });
+    const withFeedback = (interruptionFeedback?: InterruptionFeedback, preferences?: PushNotificationPreferences) =>
+      makeDeps([{ token: 'tok-a', environment: 'production' }], {
+        loadRecipient: vi.fn(async () => ({ preferences, redactContent: false, interruptionFeedback })),
+      });
+
+    it('holds the push when every reported category was taught to stay quiet', async () => {
+      const { deps } = withFeedback({ agent_completed: true, agent_failed: true });
+      await expect(deliverPush(blockEnd(['agent_completed']), deps, logger)).resolves.toEqual({
+        status: 'skipped',
+        reason: 'interruption_feedback_hold',
+      });
+      expect(deps.transport.send).not.toHaveBeenCalled();
+    });
+
+    it.each<[string, InterruptionFeedback | undefined, PushNotificationCategory[]]>([
+      ['no feedback is stored', undefined, ['agent_completed']],
+      ['only another category was taught', { agent_failed: true }, ['agent_completed']],
+      ['the feedback was turned back off', { agent_completed: false }, ['agent_completed']],
+      ['the brief carries a decision', { agent_completed: true }, ['agent_completed', 'approval_needed']],
+      ['the brief carries other content', { agent_completed: true }, ['agent_completed', 'brief_ready']],
+      ['the brief reports nothing', { agent_completed: true }, []],
+    ])('delivers when %s', async (_label, feedback, categories) => {
+      const { deps } = withFeedback(feedback);
+      await expect(deliverPush(blockEnd(categories), deps, logger)).resolves.toMatchObject({
+        status: 'sent',
+        delivered: 1,
+      });
+    });
+
+    it('delivers a brief_ready push that is not a block-end push', async () => {
+      const { deps } = withFeedback({ agent_completed: true, agent_failed: true });
+      await expect(deliverPush(blockEnd(), deps, logger)).resolves.toMatchObject({ status: 'sent', delivered: 1 });
+    });
+
+    it('still delivers the held-runs digest', async () => {
+      const { deps } = withFeedback({ agent_completed: true, agent_failed: true });
+      const digest = { ...EVENT, category: 'agent_completed' as const, busyBlockDigest: true as const };
+      await expect(deliverPush(digest, deps, logger)).resolves.toMatchObject({ status: 'sent', delivered: 1 });
+    });
+
+    it('reports a switched-off brief_ready as disabled, not as held', async () => {
+      const { deps } = withFeedback({ agent_completed: true }, { brief_ready: false });
+      await expect(deliverPush(blockEnd(['agent_completed']), deps, logger)).resolves.toEqual({
+        status: 'skipped',
+        reason: 'category_disabled',
+      });
+    });
+  });
+
   it('drops the event when the user no longer exists', async () => {
     const { deps } = makeDeps([{ token: 'tok-a', environment: 'production' }], {
       loadRecipient: vi.fn(async () => null),
@@ -594,14 +797,30 @@ describe('loadPushRecipient', () => {
     await expect(loadPushRecipient('u1')).resolves.toEqual({
       preferences: { agent_message: false },
       redactContent: true,
+      inBusyBlock: false,
     });
     expect(h.orgFindById).toHaveBeenCalledWith('org-1');
   });
 
   it('does not redact for a user without an organization', async () => {
     h.userFindById.mockResolvedValue({ organizationId: null, preferences: null });
-    await expect(loadPushRecipient('u1')).resolves.toEqual({ preferences: undefined, redactContent: false });
+    await expect(loadPushRecipient('u1')).resolves.toEqual({
+      preferences: undefined,
+      redactContent: false,
+      inBusyBlock: false,
+    });
     expect(h.orgFindById).not.toHaveBeenCalled();
+  });
+
+  it('reports a user inside a freshly synced busy block', async () => {
+    const now = Date.now();
+    h.userFindById.mockResolvedValue({
+      organizationId: null,
+      preferences: { busyBlockBrief: { enabled: true } },
+      busyBlocks: [{ start: new Date(now - 60_000), end: new Date(now + 60_000) }],
+      busyBlocksSyncedAt: new Date(now - 60_000),
+    });
+    await expect(loadPushRecipient('u1')).resolves.toMatchObject({ inBusyBlock: true });
   });
 });
 
@@ -839,6 +1058,120 @@ describe('deliverPush over FCM', () => {
 
     expect(sentFcm[0].message.notification).toEqual(REDACTED_PUSH_COPY.agent_completed);
     expect(JSON.stringify(sentFcm[0].message)).not.toContain('Q3 plan');
+  });
+
+  it('sends an actionable approval data-only, so the app draws its buttons, and expires it at the deadline', async () => {
+    const { deps, sentFcm } = makeFcmDeps([androidToken('fcm-a')]);
+    const pendingActionTs = 1_000_000;
+    const approval = { ...EVENT, category: 'approval_needed' as const, pendingActionTs };
+
+    await deliverPush(approval, deps, logger, pendingActionTs + 60_000);
+
+    expect(sentFcm[0].message).toEqual({
+      data: {
+        category: 'approval_needed',
+        deepLink: 'https://app.example.test/notebooks/session-1',
+        questId: 'quest-1',
+        sessionId: 'session-1',
+        title: EVENT.title,
+        body: EVENT.body,
+        tag: 'agent-run:exec-1',
+        actions: 'approval',
+        pendingActionTs: String(pendingActionTs),
+      },
+      android: {
+        priority: 'HIGH',
+        collapse_key: 'agent-run:exec-1',
+        ttl: `${TOKEN_EXPIRATION_MS / 1000 - 60}s`,
+      },
+    });
+  });
+
+  it('redacts the copy of a data-only approval like any other', async () => {
+    const { deps, sentFcm } = makeFcmDeps([androidToken('fcm-a')]);
+    deps.loadRecipient = vi.fn(async () => ({ preferences: undefined, redactContent: true }));
+
+    await deliverPush({ ...EVENT, category: 'approval_needed', pendingActionTs: 5 }, deps, logger, 5);
+
+    expect(sentFcm[0].message.notification).toBeUndefined();
+    expect(sentFcm[0].message.data.title).toBe(REDACTED_PUSH_COPY.approval_needed.title);
+    expect(JSON.stringify(sentFcm[0].message)).not.toContain('Q3 plan');
+  });
+
+  it.each([
+    ['an approval with no pending action', { category: 'approval_needed' as const }],
+    [
+      'a brief whose decision is a question',
+      { category: 'brief_ready' as const, briefId: 'brief-1', briefAction: 'question' as const },
+    ],
+    ['a brief with no single decision', { category: 'brief_ready' as const, briefId: 'brief-1' }],
+  ])('keeps %s a notification message', async (_name, overrides) => {
+    const { deps, sentFcm } = makeFcmDeps([androidToken('fcm-a')]);
+
+    await deliverPush({ ...EVENT, ...overrides }, deps, logger);
+
+    expect(sentFcm[0].message.notification).toBeDefined();
+    expect(sentFcm[0].message.data.actions).toBeUndefined();
+  });
+
+  it('sends a resolved approval data-only with no buttons, so the app can keep an answer it shows', async () => {
+    const { deps, sentFcm } = makeFcmDeps([androidToken('fcm-a')]);
+
+    await deliverPush(
+      { ...EVENT, category: 'approval_needed', pendingActionTs: 5, approvalResolved: 'denied' },
+      deps,
+      logger
+    );
+
+    const message = sentFcm[0].message;
+    expect(message.notification).toBeUndefined();
+    expect(message.data.actions).toBeUndefined();
+    expect(message.data.pendingActionTs).toBeUndefined();
+    expect(message.data.approvalResolved).toBe('denied');
+    expect(message.data.title).toBe(APPROVAL_RESOLVED_COPY.denied.title);
+    expect(message.data.tag).toBeDefined();
+    expect(message.android.ttl).toBeUndefined();
+  });
+
+  it('sends an approval past its deadline as a notification message with no buttons', async () => {
+    const { deps, sentFcm } = makeFcmDeps([androidToken('fcm-a')]);
+    const pendingActionTs = 1_000_000;
+
+    await deliverPush(
+      { ...EVENT, category: 'approval_needed', pendingActionTs },
+      deps,
+      logger,
+      pendingActionTs + TOKEN_EXPIRATION_MS
+    );
+
+    expect(sentFcm[0].message.notification).toBeDefined();
+    expect(sentFcm[0].message.data.actions).toBeUndefined();
+    expect(sentFcm[0].message.android.ttl).toBeUndefined();
+  });
+
+  it('redacts the copy of a data-only brief approval', async () => {
+    const { deps, sentFcm } = makeFcmDeps([androidToken('fcm-a')]);
+    deps.loadRecipient = vi.fn(async () => ({ preferences: undefined, redactContent: true }));
+
+    await deliverPush({ ...EVENT, category: 'brief_ready', briefId: 'brief-1', briefAction: 'approval' }, deps, logger);
+
+    expect(sentFcm[0].message.data.actions).toBe('brief_approval');
+    expect(sentFcm[0].message.data.title).toBe(REDACTED_PUSH_COPY.brief_ready.title);
+    expect(JSON.stringify(sentFcm[0].message)).not.toContain('Q3 plan');
+  });
+
+  it('sends a brief with one approval data-only with the brief approval buttons', async () => {
+    const { deps, sentFcm } = makeFcmDeps([androidToken('fcm-a')]);
+
+    await deliverPush({ ...EVENT, category: 'brief_ready', briefId: 'brief-1', briefAction: 'approval' }, deps, logger);
+
+    expect(sentFcm[0].message.notification).toBeUndefined();
+    expect(sentFcm[0].message.data).toMatchObject({
+      actions: 'brief_approval',
+      briefId: 'brief-1',
+      title: EVENT.title,
+    });
+    expect(sentFcm[0].message.android.ttl).toBeUndefined();
   });
 
   it('routes each platform to its own provider', async () => {

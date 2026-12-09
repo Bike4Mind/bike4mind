@@ -27,7 +27,7 @@ import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import HomeIcon from '@mui/icons-material/Home';
 import SearchIcon from '@mui/icons-material/Search';
 import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
-import { useHelpPanel } from '@client/app/hooks/useHelpPanel';
+import { useHelpPanel, type HelpPanelTab } from '@client/app/hooks/useHelpPanel';
 import { useHelpIndex, searchEntries, getEntryBySlug } from '@client/app/hooks/useHelpIndex';
 import { useAdminSettingsCache } from '@client/app/hooks/useAdminSettingsCache';
 import { adminSurfaceExcludeProps } from '@client/app/utils/themes/customizations/adminSkin';
@@ -36,6 +36,7 @@ import HelpTOC from './HelpTOC';
 import HelpBreadcrumbs from './HelpBreadcrumbs';
 import HelpChat from './HelpChat';
 import RecentlyViewedList from './RecentlyViewedList';
+import { HelpTutorialsEntry } from '../tutorial/core/HelpTutorialsEntry';
 import { useHelpChat } from '@client/app/hooks/useHelpChat';
 import { useHelpAnalytics, useMyRecentlyViewed } from '@client/app/hooks/useHelpAnalytics';
 import { useArticleFeedbackState } from '@client/app/hooks/useArticleFeedbackState';
@@ -108,6 +109,8 @@ const HelpPanel: React.FC = () => {
     goForward,
     history,
     historyIndex,
+    requestedTab,
+    clearRequestedTab,
   } = useHelpPanel();
 
   const { data: helpIndex, isLoading: indexLoading } = useHelpIndex();
@@ -123,7 +126,7 @@ const HelpPanel: React.FC = () => {
   // Drag handle state for horizontal splitter
   const [isChatDragging, setIsChatDragging] = useState(false);
 
-  const [activeTab, setActiveTab] = useState<'shortcuts' | 'help'>('help');
+  const [activeTab, setActiveTab] = useState<HelpPanelTab>('help');
 
   const [searchQuery, setSearchQuery] = React.useState('');
   const [searchResults, setSearchResults] = React.useState<HelpIndexEntry[]>([]);
@@ -149,25 +152,33 @@ const HelpPanel: React.FC = () => {
   // Rule: only switch TO 'shortcuts' reactively - never force back to 'help' on slug
   // changes, so in-Help-Center navigation doesn't clobber the user's tab choice.
   const prevOpenRef = useRef(false);
+  const prevSlugRef = useRef(currentSlug);
   useEffect(() => {
+    // The shortcuts rule below must fire on a slug change only: this effect also
+    // re-runs when a requested tab is cleared, and must not undo that request.
+    const slugChanged = prevSlugRef.current !== currentSlug;
+    prevSlugRef.current = currentSlug;
     if (!open) {
       prevOpenRef.current = false;
       return;
     }
     const opening = !prevOpenRef.current;
     prevOpenRef.current = true;
-    if (opening) {
+    if (requestedTab) {
+      setActiveTab(requestedTab);
+      clearRequestedTab();
+    } else if (opening) {
       // Default to Shortcuts unless opening directly to a specific help article.
       // Plain `?` press has currentSlug='index', so it correctly lands on Shortcuts.
       setActiveTab(
         currentSlug && currentSlug !== 'index' && currentSlug !== 'features/keyboard-shortcuts' ? 'help' : 'shortcuts'
       );
-    } else if (currentSlug === 'features/keyboard-shortcuts') {
+    } else if (slugChanged && currentSlug === 'features/keyboard-shortcuts') {
       // Panel already open - programmatic navigation to shortcuts (e.g. Command Palette).
       setActiveTab('shortcuts');
     }
     // Navigating away from shortcuts while panel is open: no tab flip.
-  }, [open, currentSlug]);
+  }, [open, currentSlug, requestedTab, clearRequestedTab]);
 
   // Track article views when slug changes
   useEffect(() => {
@@ -425,6 +436,8 @@ const HelpPanel: React.FC = () => {
         <Typography level="body-md" sx={{ mb: 3 }}>
           Welcome to the documentation. Browse by category or use the search above.
         </Typography>
+
+        <HelpTutorialsEntry />
 
         <RecentlyViewedList articles={recentlyViewed} onNavigate={navigateTo} />
 

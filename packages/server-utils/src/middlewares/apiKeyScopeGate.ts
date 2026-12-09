@@ -69,7 +69,7 @@ function isConfinedKey(heldScopes: readonly ApiKeyScopeValue[] | undefined): boo
 const ALL_SCOPE_VALUES: ReadonlySet<string> = ALL_KNOWN_API_KEY_SCOPE_VALUES;
 
 export type LegacyApiKeyWindow = {
-  /** Keys created before this are legacy. `null` until every route keys use has its scopes. */
+  /** Keys created before this are legacy. `null` makes every key legacy; only tests use it. */
   cutoff: Date | null;
   /** From this instant no key is legacy. `null` until the end date is announced. */
   endsAt: Date | null;
@@ -78,12 +78,15 @@ export type LegacyApiKeyWindow = {
 /**
  * The legacy API key window. A route that opts in with `grandfatherLegacyKeys` keeps
  * admitting legacy keys that lack its scopes, so scopes can land on routes keys already
- * reach without breaking existing keys. Until `cutoff` is set every key counts as legacy;
- * set both dates together once the scope map is final, and announce them to key owners.
- * Removed with the grandfathering code when the default flips to deny. See
- * docs/architecture/api-key-scope-rollout.md.
+ * reach without breaking existing keys. Only keys created before `cutoff` are legacy: a key
+ * minted after it holds exactly the scopes it was minted with. Set `endsAt` once it is
+ * announced to key owners. Removed with the grandfathering code when the default flips to
+ * deny. See docs/architecture/api-key-scope-rollout.md.
  */
-export const LEGACY_API_KEY_WINDOW: Readonly<LegacyApiKeyWindow> = Object.freeze({ cutoff: null, endsAt: null });
+export const LEGACY_API_KEY_WINDOW: Readonly<LegacyApiKeyWindow> = Object.freeze({
+  cutoff: new Date('2026-11-26T00:00:00.000Z'),
+  endsAt: null,
+});
 
 /** Whether any key can still be legacy at `now`: false from `endsAt` on. */
 export function isLegacyWindowOpen(
@@ -128,6 +131,7 @@ export function getApiKeyLegacyStatus(
     createdAt?: Date;
     scopes?: readonly ApiKeyScopeValue[];
     metadata?: IUserApiKeyMetadata;
+    explicitScopeOnly?: boolean;
   },
   now: Date = new Date(),
   window: Readonly<LegacyApiKeyWindow> = LEGACY_API_KEY_WINDOW
@@ -136,6 +140,7 @@ export function getApiKeyLegacyStatus(
   const legacy =
     usable &&
     !isExchangeKeyMetadata(key.metadata) &&
+    !key.explicitScopeOnly &&
     !isConfinedKey(key.scopes) &&
     isLegacyApiKey(key.createdAt, now, window);
   // With no cutoff every key is legacy, so a new key would be too: an end date there would tell
@@ -180,8 +185,8 @@ export function parseStagedScopes(raw: string | undefined): {
 export type ScopeGateOptions = {
   /** Route opts into `grandfatherLegacyKeys` and the key is a legacy key. Never overrides a confined or exchange key. */
   grandfathered?: boolean;
-  /** Key was minted by the federated AI-token exchange. */
-  exchangeKey?: boolean;
+  /** Key is an exchange key or an MCP key: admitted only on a route naming a scope it holds, whatever it holds. */
+  explicitScopeOnly?: boolean;
 };
 
 /**
@@ -210,8 +215,8 @@ export type ScopeGateOptions = {
  * flow and nothing else. Callers must therefore invoke this even when
  * `requiredScopes` is undefined.
  *
- * A key minted by the federated AI-token exchange (`exchangeKey`) is confined the same way, whatever
- * scopes it holds.
+ * A key minted by the federated AI-token exchange, or an MCP key (`explicitScopeOnly`), is confined the same
+ * way, whatever scopes it holds.
  *
  * A confined key can ONLY be allowed by an explicit `requiredScopes` match - the
  * confinement check sits above both the no-scope and the staged branch, so a
@@ -243,14 +248,14 @@ export function decideScopeGate(
   alsoRequiredScopes?: ApiKeyScopeValue[],
   options: ScopeGateOptions = {}
 ): ScopeGateDecision {
-  const { grandfathered = false, exchangeKey = false } = options;
+  const { grandfathered = false, explicitScopeOnly = false } = options;
   if (alsoRequiredScopes?.some(scope => !heldScopes?.includes(scope))) {
     return { outcome: 'deny' };
   }
   if (requiredScopes?.some(scope => heldScopes?.includes(scope))) return { outcome: 'allow' };
   // Above both branches below: neither a missing declaration nor an active staging
   // window may admit a confined key.
-  if (exchangeKey || isConfinedKey(heldScopes)) return { outcome: 'deny' };
+  if (explicitScopeOnly || isConfinedKey(heldScopes)) return { outcome: 'deny' };
   if (!requiredScopes) return { outcome: 'allow' };
   // An empty `requiredScopes` denies (a route asking for "one of nothing" can
   // satisfy nobody); `every` on [] is true, so guard the length explicitly.
@@ -268,6 +273,7 @@ export type ScopedRequest = {
     scopes?: ApiKeyScopeValue[];
     createdAt?: Date;
     oauthExchangeClientId?: string;
+    explicitScopeOnly?: boolean;
   };
   logger?: { info: (message: string, context?: Record<string, unknown>) => void };
 };
@@ -301,7 +307,7 @@ export function holdsApiKeyScope(
   const grandfathered = grandfatherLegacyKeys && isLegacyApiKey(req.apiKeyInfo.createdAt);
   const { outcome } = decideScopeGate(required, held, staged, undefined, {
     grandfathered,
-    exchangeKey: !!req.apiKeyInfo.oauthExchangeClientId,
+    explicitScopeOnly: !!req.apiKeyInfo.oauthExchangeClientId || !!req.apiKeyInfo.explicitScopeOnly,
   });
   if (outcome === 'legacyAllow' && shouldLogLegacyPass(req.apiKeyInfo.keyId, required.join(','))) {
     // Same line as apiKeyAuth's door, so one query finds every key still relying on the window.

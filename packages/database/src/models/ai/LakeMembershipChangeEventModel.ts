@@ -1,7 +1,9 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Model, Schema } from 'mongoose';
 import type {
   ILakeMembershipChangeEventDocument,
   ILakeMembershipChangeEventRepository,
+  LakeEventPageBefore,
   RecordLakeMembershipChangeInput,
 } from '@bike4mind/common';
 import {
@@ -11,6 +13,7 @@ import {
   lakeMembershipChangeExpiresAt,
 } from '@bike4mind/common';
 import BaseRepository from '@bike4mind/db-core';
+import { keysetFilter } from './DataLakeResearchConfigModel';
 
 const ModelName = 'LakeMembershipChangeEvent';
 
@@ -76,6 +79,7 @@ class LakeMembershipChangeEventRepository
     // The real wall clock, always - no caller-facing override, matching lakeConfigChangeEventRepository.
     const now = new Date();
     const created = await this.eventModel.create({
+      ...(input.eventId ? { _id: input.eventId } : {}),
       principalKind: input.principalKind,
       principalId: input.principalId,
       onBehalfOfUserId: input.onBehalfOfUserId,
@@ -120,6 +124,14 @@ class LakeMembershipChangeEventRepository
       .select({ createdAt: 1 })
       .lean();
     return doc?.createdAt ?? undefined;
+  }
+
+  async listAddsBefore(lakeId: string, page: LakeEventPageBefore): Promise<ILakeMembershipChangeEventDocument[]> {
+    const docs = await this.eventModel
+      .find({ dataLakeId: lakeId, action: 'added', ...keysetFilter(page.before) })
+      .sort({ createdAt: -1, _id: -1 })
+      .limit(page.limit);
+    return docs.map(d => d.toJSON() as unknown as ILakeMembershipChangeEventDocument);
   }
 }
 

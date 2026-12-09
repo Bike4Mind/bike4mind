@@ -8,9 +8,17 @@ import {
   MONGO_TEST_TIMEOUT_MS,
 } from '../../../../../packages/database/src/__test__/createMongoServer';
 import { ApiKeyScope, ApiKeyStatus } from '@bike4mind/common';
-import { AdminAuditLogModel, Cache, CreditTransaction, User, UserApiKey } from '@bike4mind/database';
+import {
+  AdminAuditLogModel,
+  Cache,
+  CreditTransaction,
+  User,
+  UserApiKey,
+  shadowDetectionRepository,
+} from '@bike4mind/database';
 import { AdminSettings } from '@bike4mind/database/infra';
 import {
+  AdminUsersBulkResultSchema,
   ADMIN_USERS_BULK_MAX,
   ADMIN_USERS_BULK_MAX_CREDIT_ADD,
   ADMIN_USERS_BULK_UNDO_WINDOW_MS,
@@ -153,6 +161,7 @@ describe('users bulk actions on a real replica set', () => {
     );
 
     expect(result).toMatchObject({ applied: 2, skipped: 0, failed: [] });
+    expect(result.committedUserIds?.sort()).toEqual([first, second].sort());
     for (const id of [first, second]) {
       expect(await userState(id)).toMatchObject({ isBanned: true, currentCredits: 0 });
     }
@@ -235,6 +244,56 @@ describe('users bulk actions on a real replica set', () => {
     expect((await userState(tagged))?.tags).toEqual(['vip']);
   });
 
+  it('grades the brief detection with the batch, audits it, and undo removes that grade', async () => {
+    const adminId = await seedUser({ isAdmin: true });
+    const target = await seedUser();
+    const detectionId = await shadowDetectionRepository.record({
+      detector: 'signupNetworkBurst',
+      policyVersion: 1,
+      wouldAction: 'contain',
+      summary: '3 self-serve signups from one IP in 180 minutes',
+      userIds: [target],
+      network: null,
+      signals: [],
+      windowMinutes: 180,
+      group: null,
+      payment: null,
+      detectedAt: new Date(),
+    });
+
+    const body = {
+      ...request([target], { type: 'suspend' }, [target]),
+      detectionGrade: { items: [{ id: detectionId, expectedRevision: 0 }] },
+    };
+    const result = await run(adminId, body);
+
+    expect(result).toMatchObject({ applied: 1, detectionGrade: { graded: 1, notGraded: 0 } });
+    const graded = await shadowDetectionRepository.findById(detectionId);
+    expect(graded?.verdict).toBe('confirmed_abuse');
+    expect(graded?.verdicts).toEqual([
+      expect.objectContaining({ batchId: result.batchId, reviewerId: adminId, source: 'review', reason: REASON }),
+    ]);
+    expect(
+      await AdminAuditLogModel.countDocuments({
+        action: 'security.detection.reviewed',
+        'details.batchId': result.batchId,
+        'details.source': 'users_bulk',
+      })
+    ).toBe(1);
+
+    const undone = await undo(adminId, result.batchId);
+
+    expect(undone).toMatchObject({ restored: 1, detectionGradesReverted: 1 });
+    const reverted = await shadowDetectionRepository.findById(detectionId);
+    expect(reverted).toMatchObject({ verdict: null, verdicts: [], revision: 2 });
+    expect(
+      await AdminAuditLogModel.countDocuments({
+        action: 'security.detection.reviewed',
+        'details.source': 'users_bulk_undone',
+      })
+    ).toBe(1);
+  });
+
   it('cancels Stripe subscriptions after a suspend commits, audits it, and undo says they stay canceled', async () => {
     const adminId = await seedUser({ isAdmin: true });
     const paying = await seedUser();
@@ -253,6 +312,7 @@ describe('users bulk actions on a real replica set', () => {
     expect(result).toMatchObject({
       applied: 2,
       canceledSubscriptions: 1,
+      committedUserIds: expect.arrayContaining([paying, refused]),
       subscriptionCancelFailures: [{ userId: refused, error: 'stripe down' }],
     });
     expect(cancelAccountSubscriptions).toHaveBeenCalledWith(
@@ -313,7 +373,7 @@ describe('users bulk actions on a real replica set', () => {
     for (const type of ['suspend', 'contain'] as const) {
       cancelAccountSubscriptions.mockClear();
       const result = await run(adminId, request([banned], { type }, [banned]));
-      expect(result).toMatchObject({ applied: 0, skipped: 1, canceledSubscriptions: 1 });
+      expect(result).toMatchObject({ applied: 0, skipped: 1, canceledSubscriptions: 1, committedUserIds: [] });
       expect(cancelAccountSubscriptions).toHaveBeenCalledTimes(1);
     }
   });
@@ -332,6 +392,7 @@ describe('users bulk actions on a real replica set', () => {
     });
 
     expect(result.applied).toBe(1);
+    expect(result.committedUserIds).toEqual([good]);
     expect(result.failed).toEqual([{ userId: bad, error: 'audit down' }]);
     expect(await userState(good)).toMatchObject({ isModerated: true });
     expect(await userState(bad)).toMatchObject({ isModerated: false });
@@ -346,6 +407,7 @@ describe('users bulk actions on a real replica set', () => {
     const replayed = await run(adminId, body);
 
     expect(replayed).toEqual(first);
+    expect(AdminUsersBulkResultSchema.parse(replayed).committedUserIds).toEqual([target]);
     expect(await userState(target)).toMatchObject({ currentCredits: 110 });
     expect(await auditCount('user.bulk.credits_adjusted')).toBe(1);
     expect(await auditCount('user.bulk.executed')).toBe(1);
@@ -532,6 +594,7 @@ describe('users bulk actions on a real replica set', () => {
     const result = await run(adminId, body, { budgetMs: 0 });
 
     expect(result).toMatchObject({ applied: 8, partial: true, remaining: 2, failed: [] });
+    expect(result.committedUserIds?.sort()).toEqual(ids.slice(0, 8).sort());
     expect(await User.countDocuments({ _id: { $in: ids }, isModerated: true })).toBe(8);
     const summary = await AdminAuditLogModel.findOne({ action: 'user.bulk.executed' }).lean();
     expect(summary?.details).toMatchObject({ partial: true, remaining: 2, applied: 8 });

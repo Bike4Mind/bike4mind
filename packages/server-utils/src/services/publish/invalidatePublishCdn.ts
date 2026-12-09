@@ -5,7 +5,7 @@ import {
   sendInvalidation as send,
 } from '../cdn/invalidateRouterCdn';
 import type { MinimalLogger } from './minimalLogger';
-import { buildPublishUrlPath } from './paths';
+import { canonicalPublishPath } from './paths';
 
 /**
  * CloudFront invalidation for published `/p/...` pages.
@@ -52,9 +52,8 @@ export function toCacheTarget(a: {
 export function publishCachePaths(t: PublishCacheTarget): string[] {
   // Replies and files are cached under query variants too (`?format=raw` - the full text - and the
   // `?a={i}` embedded-artifact frames), so they need the same bare-wildcard belt as bundles below.
-  if (t.sourceKind === 'reply') return [`/p/r/${t.publicId}`, `/p/r/${t.publicId}*`];
-  if (t.sourceKind === 'fabfile') return [`/p/f/${t.publicId}`, `/p/f/${t.publicId}*`];
-  const base = buildPublishUrlPath(t.tier, t.scopeId, t.slug); // /p/{prefix}/{scopeId}/{slug}
+  const base = canonicalPublishPath(t);
+  if (t.sourceKind !== 'bundle') return [base, `${base}*`];
   const ucBase = base.replace(/^\/p\b/, '/uc'); // isolated-origin path (mirrors the serve handler)
   // `${base}*` (no slash) in addition to `${base}/*`: a slash-wildcard matches further path
   // SEGMENTS, so it does not clear query-string variants (`?format=raw`, `?embed=1`, `?v=`).

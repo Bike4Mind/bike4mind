@@ -111,6 +111,63 @@ vi.mock('@bike4mind/database', async orig => {
     },
   };
 });
+// Modules that import these from the subpath have to see the same mocks as the root importers.
+vi.mock('@bike4mind/database/models/billing/newAccountSpendCapAdapters', async importOriginal => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return {
+    ...actual,
+    newAccountSpendCapAdapters: {
+      adminSettings: { findAll: async () => [], findBySettingNames: async () => [] },
+      personalSpendSince: async () => [],
+    },
+  };
+});
+vi.mock('@bike4mind/database/connect', () => ({
+  connectDB: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  const RealUser = actual.User as Record<string, unknown>;
+  return {
+    ...actual,
+    User: Object.assign(Object.create(RealUser), { findById: async () => USER }),
+    userRepository: {
+      ...(actual.userRepository as object),
+      findById: async () => USER,
+      incrementCredits: userIncrement,
+    },
+  };
+});
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
+    cacheRepository: {
+      tryIncrementWithinLimitFixedWindow: async (key: string, limit: number, windowMs: number) => {
+        const count = (counters.get(key) ?? 0) + 1;
+        counters.set(key, count);
+        return { success: count <= limit, count, expiresAt: new Date(Date.now() + windowMs) };
+      },
+    },
+  };
+});
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
+    adminSettingsRepository: {
+      findBySettingNames: (...a: unknown[]) => mockSettingsRows(...a),
+      findBySettingName: async () => null,
+    },
+  };
+});
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
+    organizationRepository: { findById: orgFindById, incrementCredits: orgIncrement },
+  };
+});
 
 vi.mock('@server/auth/auth', async orig => {
   const actual = await orig<Record<string, unknown>>();

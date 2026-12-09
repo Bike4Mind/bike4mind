@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import type { RecordLakeMembershipChangeInput } from '@bike4mind/common';
 import { LAKE_MEMBERSHIP_CHANGE_AUDIT_RETENTION_DAYS } from '@bike4mind/common';
@@ -62,6 +63,12 @@ describe('LakeMembershipChangeEventModel / lakeMembershipChangeEventRepository.r
       const event = await repo.record(baseInput({ undoesEventId: 'e1', causedByEventId: 'e2' }));
       const stored = await LakeMembershipChangeEventModel.findById(event.id).lean();
       expect(stored).toMatchObject({ undoesEventId: 'e1', causedByEventId: 'e2' });
+    });
+
+    it('writes a pre-minted event id as the row id', async () => {
+      const eventId = new mongoose.Types.ObjectId().toHexString();
+      const event = await repo.record(baseInput({ eventId }));
+      expect(event.id).toBe(eventId);
     });
 
     it('rejects a value outside the vocabulary rather than storing it', async () => {
@@ -250,6 +257,62 @@ describe('LakeMembershipChangeEventModel / lakeMembershipChangeEventRepository.r
 
     it('is empty for a lake with no recorded changes', async () => {
       expect(await repo.listByLake('never-touched')).toEqual([]);
+    });
+  });
+
+  describe('listAddsBefore', () => {
+    const at = (offsetMs: number) => new Date(NOW.getTime() + offsetMs);
+    const seed = async () => {
+      const rows = [
+        [0, 'a', 'added'],
+        [1000, 'b', 'removed'],
+        [2000, 'c', 'added'],
+        [3000, 'd', 'added'],
+      ] as const;
+      for (const [offset, fileId, action] of rows) {
+        vi.setSystemTime(at(offset));
+        await repo.record(baseInput({ fabFileId: fileId, action }));
+      }
+      await repo.record(baseInput({ dataLakeId: 'lake-2', fabFileId: 'other-lake' }));
+    };
+
+    it("returns only this lake's adds, newest first", async () => {
+      await seed();
+      const rows = await repo.listAddsBefore('lake-1', { limit: 10 });
+      expect(rows.map(r => r.fabFileId)).toEqual(['d', 'c', 'a']);
+    });
+
+    it('pages strictly before the cursor, with no repeat at the boundary', async () => {
+      await seed();
+      const first = await repo.listAddsBefore('lake-1', { limit: 1 });
+      const second = await repo.listAddsBefore('lake-1', {
+        limit: 5,
+        before: { createdAt: first[0].createdAt, id: first[0].id },
+      });
+      expect(first.map(r => r.fabFileId)).toEqual(['d']);
+      expect(second.map(r => r.fabFileId)).toEqual(['c', 'a']);
+    });
+
+    it('breaks a same-millisecond tie on _id', async () => {
+      vi.setSystemTime(at(0));
+      const x = await repo.record(baseInput({ fabFileId: 'x' }));
+      const y = await repo.record(baseInput({ fabFileId: 'y' }));
+      const [newest, older] = x.id > y.id ? [x, y] : [y, x];
+      const page = await repo.listAddsBefore('lake-1', {
+        limit: 5,
+        before: { createdAt: newest.createdAt, id: newest.id },
+      });
+      expect(page.map(r => r.id)).toEqual([older.id]);
+    });
+
+    it('serves the read from the index, sort included - no blocking SORT', async () => {
+      const plan = await LakeMembershipChangeEventModel.find({ dataLakeId: 'lake-1', action: 'added' })
+        .sort({ createdAt: -1, _id: -1 })
+        .limit(2)
+        .explain('queryPlanner');
+      const winning = JSON.stringify((plan as { queryPlanner: { winningPlan: unknown } }).queryPlanner.winningPlan);
+      expect(winning).toContain('IXSCAN');
+      expect(winning).not.toContain('"stage":"SORT"');
     });
   });
 });

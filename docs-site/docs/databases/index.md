@@ -9,41 +9,25 @@ visibility: public
 maturity: approved
 related_features: ["databases", "infrastructure"]
 tags: ["databases", "aws", "database", "deployment", "ai"]
-last_reviewed: 2025-06-30
+last_reviewed: 2026-12-01
 ---
 
 # Database Documentation
 
-Bike4Mind supports multiple database backends to accommodate different deployment scenarios and enterprise requirements.
+Bike4Mind runs on MongoDB 7 or later: MongoDB Atlas for hosted deployments, or MongoDB Community for self-host. AWS DocumentDB is no longer supported.
 
 ## Supported Databases
 
 ### MongoDB Atlas (Default)
 - **Use Case**: Cloud-native deployments, SaaS environments
-- **Features**: Fully managed, automatic backups, global clusters
+- **Features**: Fully managed, automatic backups, global clusters, Atlas Vector Search
 - **Best For**: Most standard deployments
+- **Setup**: [Prerequisites](../deployment/prerequisites.md)
 
-### AWS DocumentDB
-- **Use Case**: Enterprise deployments requiring AWS-native solutions
-- **Features**: MongoDB-compatible, VPC isolation, AWS integration
-- **Best For**: Enterprises with AWS-centric infrastructure
-- **Documentation**: [DocumentDB Setup Guide](./documentdb-setup)
-
-## Quick Links
-
-- 📚 [DocumentDB Setup Guide](./documentdb-setup) - How to configure Bike4Mind for DocumentDB
-
-## Choosing a Database
-
-| Feature | MongoDB Atlas | AWS DocumentDB |
-|---------|--------------|----------------|
-| Hosting | Multi-cloud | AWS only |
-| Management | Fully managed | AWS managed |
-| Compatibility | Native MongoDB | MongoDB 4.0 compatible |
-| Pricing | Usage-based | Instance-based |
-| Network | Internet/Peering | VPC only |
-| Backup | Continuous | Snapshot-based |
-| Best For | SaaS, Multi-cloud | Enterprise AWS |
+### MongoDB Community
+- **Use Case**: Self-host deployments
+- **Requirement**: Must run as a replica set, since transactions need one
+- **Setup**: [Self-Host Quickstart](../self-host/index.md)
 
 ## Environment Variables
 
@@ -53,16 +37,6 @@ All database connections use the `MONGODB_URI` environment variable:
 # MongoDB Atlas
 MONGODB_URI="mongodb+srv://username:password@cluster.mongodb.net/dbname"
 
-# AWS DocumentDB  
-MONGODB_URI="mongodb://username:password@cluster.docdb.amazonaws.com:27017/dbname"
+# MongoDB Community (self-host replica set)
+MONGODB_URI="mongodb://mongo:27017/bike4mind?replicaSet=rs0"
 ```
-
-## Feature Flag Support
-
-The system supports automatic detection of DocumentDB connections or explicit configuration via:
-
-```bash
-MAIN_DB_TYPE=DocumentDB  # or MongoAtlas
-```
-
-See the [Feature Flags documentation](/features/feature-flags) for more details. 

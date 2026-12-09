@@ -18,6 +18,7 @@ on:
       pr_eligible_only:   { type: boolean, required: false, default: false }
       e2e_test_id:        { type: string,  required: false, default: '' }
       gate_run:           { type: string,  required: false, default: 'false' }
+      tested_sha:         { type: string,  required: false, default: '' }
       playwright_args:    { type: string,  required: true }
       status_context:     { type: string,  required: true }
       suite_name:         { type: string,  required: false, default: '' }
@@ -46,6 +47,8 @@ jobs:
     runs-on: ${{ vars.RUNNER_LABEL_MEDIUM || 'ubuntu-latest-m' }}
     name: ${{ inputs.suite_name && format('E2E {0} Tests', inputs.suite_name) || 'E2E Tests' }}
     timeout-minutes: ${{ inputs.timeout_minutes }}
+    # The dev AWS role trusts environment-bound jobs, so this job's OIDC subject names one.
+    environment: e2e-dev
     outputs:
       outcome: ${{ steps.results.outputs.outcome }}
     permissions:
@@ -139,10 +142,10 @@ jobs:
           role-to-assume: ${{ secrets.AWS_DEV_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
 
-      # Capture the SHA currently live on staging BEFORE the suite runs, so a mid-
-      # run staging redeploy can't mislabel it. Source of truth = the newest main
-      # commit whose `staging/deploy` status is success (the same signal the
-      # console's staging gate reads) - resolved via GITHUB_TOKEN, no AWS/SSM.
+      # Resolve the newest staging-green main SHA before the suite via GITHUB_TOKEN.
+      # A given tested_sha must match that frontier; stale pins skip the commit status
+      # instead of attributing a rerun against newer staging to an older deployment.
+      # This snapshot does not lock staging against a deployment during the suite.
       # Only the full-suite dev/staging run stamps the promotable frontier (P0-2):
       # skip previews and scoped single-project dispatches. Best-effort by design.
       - name: Resolve tested SHA for e2e status
@@ -152,20 +155,11 @@ jobs:
         uses: actions/github-script@v8
         env:
           STATUS_CONTEXT: ${{ inputs.status_context }}
+          TESTED_SHA: ${{ inputs.tested_sha }}
         with:
           github-token: ${{ github.token }}
           script: |
-            const owner = 'Bike4Mind', repo = 'bike4mind';
-            const { data: commits } = await github.rest.repos.listCommits({ owner, repo, sha: 'main', per_page: 20 });
-            for (const c of commits) {
-              const { data: st } = await github.rest.repos.getCombinedStatusForRef({ owner, repo, ref: c.sha });
-              if (st.statuses.some(s => s.context === 'staging/deploy' && s.state === 'success')) {
-                core.setOutput('sha', c.sha);
-                core.info(`Tested staging SHA = ${c.sha} (newest with staging/deploy=success)`);
-                return;
-              }
-            }
-            core.warning(`No recent main commit has staging/deploy=success; ${process.env.STATUS_CONTEXT} status will be skipped.`);
+            await require('./.github/scripts/e2e-tested-sha.cjs').resolve({ github, core, testedSha: process.env.TESTED_SHA, statusContext: process.env.STATUS_CONTEXT });
 
       - name: Install Playwright Chromium
         timeout-minutes: 12
@@ -183,10 +177,9 @@ jobs:
       # out. dev/staging only (a preview has its own env). Best-effort: warns +
       # proceeds on timeout so a stuck status can't hang the job forever.
       - name: Wait for staging deploy to settle (no deploy in flight)
-        # Decoupled from stamp_promotable: every dev/staging run (any scoped manual
-        # dispatch too) should wait out an in-flight deploy, but only the promotable
-        # frontier stamps a status. Callers pass `pr_number == ''` to restore the
-        # original per-file wait semantics.
+        # Decoupled from stamp_promotable: the caller decides via wait_for_deploy.
+        # Manual core dispatch waits out an in-flight deploy; the deploy-triggered
+        # gate run does not, since it starts after its deploy job finished.
         if: ${{ inputs.wait_for_deploy }}
         continue-on-error: true
         uses: actions/github-script@v8
@@ -241,6 +234,21 @@ jobs:
         with:
           script: |
             await require('./.github/scripts/preview-e2e.cjs').verify({ github, context });
+
+      # Weekend-scaled previews run zero tasks; wake one before the suite instead of letting
+      # every test time out. Its own budget, outside execution_timeout_minutes.
+      - name: Wake a sleeping preview before testing
+        if: inputs.pr_number != '' && inputs.preview_deploy_id != ''
+        timeout-minutes: 10
+        env:
+          API_URL: ${{ steps.config.outputs.api_url }}
+          E2E_PREVIEW_SEED: ${{ secrets.E2E_CLEANUP_SECRET_PREVIEW }}
+          E2E_WAF_BYPASS_TOKEN: ${{ secrets.E2E_WAF_BYPASS_TOKEN }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          SST_STAGE: ${{ steps.config.outputs.stage }}
+        run: |
+          . .github/scripts/derive-preview-e2e-secret.sh "$SST_STAGE"
+          node .github/scripts/preview-e2e.cjs
 
       - name: Resolve E2E test ID
         id: testid
@@ -331,7 +339,9 @@ jobs:
       - name: Upload Playwright report
         # Nothing to upload on a skip; without this the upload emits a "No files were
         # found" warning that reads like the run lost its report.
-        if: always() && steps.e2e.outputs.preview_skipped != 'true' && steps.scrub.outcome == 'success'
+        # Private repositories only: an artifact is readable by everyone who can read the repo.
+        # Elsewhere the report is reached through the QA ingest below.
+        if: always() && steps.e2e.outputs.preview_skipped != 'true' && steps.scrub.outcome == 'success' && github.repository_visibility == 'private'
         uses: actions/upload-artifact@v6
         with:
           name: playwright-report${{ inputs.artifact_suffix && format('-{0}', inputs.artifact_suffix) || '' }}-${{ steps.config.outputs.stage }}${{ inputs.e2e_test_id && format('-{0}', inputs.e2e_test_id) || '' }}
@@ -348,6 +358,7 @@ jobs:
           E2E_PREVIEW_SKIPPED: ${{ steps.e2e.outputs.preview_skipped }}
           E2E_CANCELLED: ${{ job.status == 'cancelled' }}
           E2E_JOB_STATUS: ${{ job.status }}
+          E2E_SUITE_NAME: ${{ inputs.suite_name }}
         run: node scripts/e2e-outcome.mjs
 
       # Shadow mode: stores the run for /status; the Slack post below still runs.
@@ -445,7 +456,8 @@ jobs:
             CREDITS_LINES=$(jq -r --argjson threshold "$CREDITS_THRESHOLD" '[.[] |
               (.avgCredits == null) as $missing |
               (.avgCredits != null and .avgCredits > $threshold) as $exceeded |
-              "• " + .model + " — credits: " + ((.avgCredits // "Credit Used data unavailable (chip missing or prior failure).") | tostring) + " " + (if $missing then ":x:" elif $exceeded then ":x: _(exceeds threshold of \($threshold))_" else ":white_check_mark:" end)
+              (if ((.runCredits // []) | length) > 0 then " (runs: " + (.runCredits | map(if . == null then "n/a" else tostring end) | join(", ")) + ")" else "" end) as $runs |
+              "• " + .model + " — credits: " + ((.avgCredits // "Credit Used data unavailable (chip missing or prior failure).") | tostring) + $runs + " " + (if $missing then ":x:" elif $exceeded then ":x: _(exceeds threshold of \($threshold))_" else ":white_check_mark:" end)
             ] | join("\\n")' "$CREDITS_FILE")
           fi
           # Emit the AI Credits Slack block as a JSON fragment with a leading comma so it
@@ -475,7 +487,7 @@ jobs:
                   "fields": [
                     {
                       "type": "mrkdwn",
-                      "text": "*Status*\n${{ steps.results.outputs.label || 'Setup/deployment failed' }}"
+                      "text": "*Status*\n${{ steps.results.outputs.slack_status || ':x: Setup/deployment failed' }}"
                     },
                     {
                       "type": "mrkdwn",
@@ -492,24 +504,17 @@ jobs:
                     },
                     {
                       "type": "mrkdwn",
-                      "text": "*Results*\n${{ steps.results.outputs.summary || 'No test results available' }}"
+                      "text": "*Results*\n${{ steps.results.outputs.slack_results || 'No test results available' }}"
                     }
                   ]
-                },
-                {
-                  "type": "section",
-                  "text": {
-                    "type": "mrkdwn",
-                    "text": "*${{ inputs.suite_name && format('{0} Run Summary', inputs.suite_name) || 'Test Run Summary' }}*\n${{ steps.results.outputs.spec_summary }}"
-                  }
-                }${{ steps.credits.outputs.credits_block }},
+                }${{ steps.results.outputs.slack_spec_blocks }}${{ steps.credits.outputs.credits_block }},
                 {
                   "type": "actions",
                   "elements": [
                     {
                       "type": "button",
-                      "text": { "type": "plain_text", "text": "${{ steps.e2e.outputs.preview_skipped == 'true' && 'View Run' || 'View Report' }}" },
-                      "url": "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}${{ steps.e2e.outputs.preview_skipped != 'true' && '#artifacts' || '' }}"
+                      "text": { "type": "plain_text", "text": "${{ steps.e2e.outputs.preview_skipped != 'true' && github.repository_visibility == 'private' && 'View Report' || 'View Run' }}" },
+                      "url": "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}${{ steps.e2e.outputs.preview_skipped != 'true' && github.repository_visibility == 'private' && '#artifacts' || '' }}"
                     }
                   ]
                 }

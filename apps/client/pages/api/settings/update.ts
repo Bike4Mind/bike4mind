@@ -30,6 +30,7 @@ import { decryptAtRest } from '@bike4mind/utils/security';
 import { registrableDomain } from '@bike4mind/utils/registrableDomain';
 
 import { assertCanChangeManagedTags } from '@client/lib/entitlements/managedUserTags';
+import { assertCanChangeLakeGateTagsBetween } from '@server/admin/lakeGateTags';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { adminApi } from '@server/middlewares/adminApi';
 import { Config } from '@bike4mind/server-utils/utils/config';
@@ -46,7 +47,9 @@ import { appReservedHosts } from '@server/utils/pythonArtifactDataOrigins';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
 import { recordAdminSettingChange } from '@bike4mind/server-utils/utils/adminSettingsAudit';
 import { AdminAiConfigSchema } from '@bike4mind/common';
-import { validateAdminAiConfigPromotion } from '@server/admin/ai/readiness';
+import { validateAdminAiConfigPromotion } from '@bike4mind/server-utils/admin/ai/readiness';
+import { statusTransportKind } from '@bike4mind/server-utils/utils/mailer/configStatus';
+import { mailSenderSettingProblem } from '@bike4mind/server-utils/utils/mailer/sender';
 
 // One-time guard so a self-host install running without a configured key logs the
 // plaintext-at-rest degradation once, rather than silently or on every write.
@@ -152,6 +155,16 @@ const handler = adminApi({ adminPermissions: { PUT: 'settings:manage' } }).put(
       value = valid;
     }
 
+    if (key === 'mailFrom') {
+      const sender = String(value).trim();
+      value = sender;
+      const problem = mailSenderSettingProblem(sender, {
+        transport: statusTransportKind(),
+        secretFrom: Config.MAIL_FROM,
+      });
+      if (problem) throw new BadRequestError(problem);
+    }
+
     if (isSignupGrantGuardedSaveKey(key)) {
       const verdict = checkSignupGrantSave(key, value, await readSignupGrantGuardSettings());
       if (!verdict.ok) throw new UnprocessableEntityError(verdict.reason);
@@ -246,6 +259,7 @@ const handler = adminApi({ adminPermissions: { PUT: 'settings:manage' } }).put(
       if (key === 'defaultTags') {
         const splitTags = (raw: unknown) => (typeof raw === 'string' ? raw.split(',') : []);
         assertCanChangeManagedTags(req.user, splitTags(existing?.settingValue), splitTags(value));
+        await assertCanChangeLakeGateTagsBetween(req.user, splitTags(existing?.settingValue), splitTags(value));
       }
       const written = await AdminSettings.findOneAndUpdate(
         { settingName: key },

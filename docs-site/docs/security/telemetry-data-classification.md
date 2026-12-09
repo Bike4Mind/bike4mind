@@ -333,6 +333,14 @@ dialog. The code is 8 random characters, minted the first time the user asks for
 their link, and kept on the account as `User.referralCode`. It identifies the
 sharer to the server only and contains no personal information.
 
+The "Built with" pill on embedded published pages and the bar on open-public
+published pages also link through the author's share link, as
+`/r/<code>?via=embed-badge` or `/r/<code>?via=share-bar`, when the author has a
+verified email or an OAuth sign-in. Such an author's code is minted the first time
+one of their pages is served, if they have none yet. These links redirect to the
+same campaign-tagged marketing page the pill and bar linked to before, instead of
+to signup.
+
 Opening a share link whose code belongs to an account stores that code in the app
 cookie `b4m_ref` (`__Host-b4m_ref` outside local development), then redirects to
 signup. The cookie is HttpOnly, `path=/`, `Secure` outside local development, and
@@ -355,7 +363,8 @@ to a third party, and is used only to credit the signup it leads to.
 
 Two product events go to host analytics. `referral_link_visit` is
 sent without a user and carries only `known`, whether the code belongs to an
-account. `referral_link_signup` is sent under the new account's pseudonym and
+account, and `via`, which published-page link was followed (`embed-badge`,
+`share-bar`, or `direct` for any other visit). `referral_link_signup` is sent under the new account's pseudonym and
 carries `outcome` (whether the signup was credited, and if not, which rule
 declined it) and `method` (the signup method). Synthetic accounts send no
 `referral_link_signup`. Neither event carries the code or the sharer's identity.
@@ -379,6 +388,21 @@ from `b4m_vid`, as the daily `active` event does. Its metadata is only:
 
 The action's own metadata is never sent. At most one event is sent per account
 and feature every 10 minutes on each server instance.
+
+## Desktop appearance choices
+
+When you answer the desktop app's one-time ambient glow card, or change the
+**Ambient glow** switch in Settings, the app records one
+`desktop_ambient_glow_choice` event through `POST /api/analytics/log-event`, in
+the same activity log as other in-app actions. Its metadata is only:
+
+- `enabled`: whether the glow is now on.
+- `source`: `prompt` for an answer on the card, `prompt_dismissed` when the card
+  was closed (which keeps the glow), or `settings` for the switch.
+
+The event is sent only while you are signed in to the hosted Bike4Mind server.
+A self-hosted or custom server, local-model use and a signed-out app record
+nothing, and the choice itself is stored on your device either way.
 
 ## Verified hops
 
@@ -515,7 +539,7 @@ or unbound key, and 503 while ingest is switched off or hops are not configured.
 
 ## API-key usage log
 
-Every request to a `baseApi` route that authenticates with an API key writes one `ApiKeyUsageLog` row when the response finishes. Routes served through the contract router (`/api/ai/v1`) and embed-key routes (`/api/embed`) do not write rows. The `endpoint` field stores the Next.js route template (for example `/api/agents/[id]`), never the raw URL: path ids and the query string are not recorded. A query-string key never shapes the template. The `UserApiKeyEvents.USED` analytics event carries the same templated endpoint. Rows written before templating was introduced may still hold a raw URL until they expire.
+Every request to a `baseApi` route that authenticates with an API key writes one `ApiKeyUsageLog` row when the response finishes. Routes served through the contract router (`/api/ai/v1`) and embed-key routes (`/api/embed`) do not write rows. The `endpoint` field stores the Next.js route template (for example `/api/agents/[id]`), never the raw URL: path ids and the query string are not recorded. A query-string key never shapes the template. The `UserApiKeyEvents.USED` analytics event carries the same templated endpoint. Rows written before templating was introduced may still hold a raw URL until they expire. A request from an MCP host also stores the host name from its `b4m-mcp/<client>/<version>` `User-Agent` in `mcpClient`.
 
 | Data           | Storage                           | Lifetime            | Purpose                                          |
 | -------------- | --------------------------------- | ------------------- | ------------------------------------------------ |
@@ -524,17 +548,19 @@ Every request to a `baseApi` route that authenticates with an API key writes one
 | Latency        | Response time in milliseconds     | 90 days (TTL index) | Usage stats                                      |
 | Client IP      | `ipAddress`, resolved server-side | 90 days (TTL index) | Abuse and security investigation, anomaly alerts |
 | Key and owner  | `keyId` and `userId`              | 90 days (TTL index) | Attribute usage to a key and its owner           |
+| MCP host       | `mcpClient`, at most 32 chars     | 90 days (TTL index) | Usage stats; set only for MCP-host requests      |
+| MCP tool       | `mcpTool`, a tool name or unknown | 90 days (TTL index) | Per-tool latency; set only on hosted tool calls  |
 
 Streaming HTTP API-key completion requests can additionally record a server-observed start time, correlation id, requested model and explicit completion outcome in `ApiKeyUsageLog.completionObservation`. The start is written after authentication and before execution, then the same server-owned log row is updated on response completion or disconnect. A missing terminal response keeps an unknown outcome; status `0` means no HTTP response was recorded. Daily-cap rejections are separate from successful completions, and HTTP transport status is separate from in-band stream outcome. No prompts, messages, response bodies or key secrets are added. These fields use the existing 90-day API-log TTL, including retained security logs after account deletion; no source retention is extended.
 
 ## Client usage
 
-Every authenticated request to a `baseApi` route records which client the account used on the user record (`clientUsage`): the web app, the desktop app, the CLI, or the API (an API key or an OAuth token without a first-party client header). The desktop app and the CLI name themselves in their `User-Agent` and `X-B4M-Client` headers, so the value is a claim the caller makes, used only for statistics and for hiding the desktop app prompt, never for access decisions. A record is written at most once a day per client, or sooner when the client reports a new version. Impersonation sessions, sign-ins still waiting on MFA, system accounts and accounts pending deletion write nothing. The account owner and admins can see it, and it is deleted with the account.
+Every authenticated request to a `baseApi` route records which client the account used on the user record (`clientUsage`): the web app, the desktop app, the CLI, an MCP host, or the API (an API key or an OAuth token without a first-party client header). The desktop app and the CLI name themselves in their `User-Agent` and `X-B4M-Client` headers, and an MCP host names itself in a `b4m-mcp/<client>/<version>` `User-Agent`, so the value is a claim the caller makes, used only for statistics and for hiding the desktop app prompt, never for access decisions. A record is written at most once a day per client, or sooner when the client reports a new version. Impersonation sessions, sign-ins still waiting on MFA, system accounts and accounts pending deletion write nothing. The account owner and admins can see it, and it is deleted with the account.
 
-| Data           | Storage                                                         | Lifetime                                    | Purpose                                         |
-| -------------- | --------------------------------------------------------------- | ------------------------------------------- | ----------------------------------------------- |
-| Client seen    | `clientUsage.<web, desktop, cli or api>.firstSeenAt`, `lastSeenAt` | Account lifetime; deleted with the account | Usage statistics, hiding the desktop app prompt |
-| Client version | `clientUsage.<desktop or cli>.version`, at most 32 characters   | Account lifetime; deleted with the account | Usage statistics                                |
+| Data           | Storage                                                                 | Lifetime                                   | Purpose                                         |
+| -------------- | ----------------------------------------------------------------------- | ------------------------------------------ | ----------------------------------------------- |
+| Client seen    | `clientUsage.<web, desktop, cli, mcp or api>.firstSeenAt`, `lastSeenAt` | Account lifetime; deleted with the account | Usage statistics, hiding the desktop app prompt |
+| Client version | `clientUsage.<desktop, cli or mcp>.version`, at most 32 characters      | Account lifetime; deleted with the account | Usage statistics                                |
 
 ## Related advisory accounts
 
@@ -614,9 +640,16 @@ Every self-service signup stores the network it came from on the new account (`s
 | Network (ASN) | `asn`, plus operator for hosting ASNs                                                                                                     | Account lifetime / 90 days (TTL index)                                                 | Spot signups from one network or a hosting provider |
 | Country       | ISO country code                                                                                                                          | Account lifetime / 90 days (TTL index)                                                 | Abuse and security investigation                    |
 | Hosting flag  | `isDatacenter`                                                                                                                            | Account lifetime / 90 days (TTL index)                                                 | Flag signups from cloud and hosting networks        |
+| OAuth client  | `AuthEvent.clientId` on signup rows: the OAuth client the account was created through                                                     | 90 days (TTL index)                                                                    | Attribute signups to the app they came through      |
 | Stripe copy   | Stripe Customer and PaymentIntent metadata `signup_asn`, `signup_country`, `signup_is_datacenter`, plus PaymentIntent `account_age_hours` | No automatic expiry; not removed on account deletion                                   | Stripe Radar fraud rules                            |
 
 The ASN, country and hosting flag are also copied to Stripe as `signup_asn`, `signup_country` and `signup_is_datacenter`: onto the Stripe Customer when it is created or at its next credit purchase or individual subscription checkout, and onto every credit-purchase PaymentIntent, which also carries the account's age in whole hours as `account_age_hours`. Stripe Radar rules read them there. The IP, user agent, network operator and email are never copied. This copy is visible to anyone with Stripe Dashboard access, and deleting the account does not remove it from Stripe.
+
+Each time an OAuth authorization code is redeemed for tokens, the platform records which app the user signed in to: one `OAuthClientSignIn` row per user and OAuth client, holding the user id, the client id, the first sign-in time and the last sign-in time. A failed or unredeemed authorization does not write it, and refreshing tokens does not update it. It is visible only to admins, kept for the account's lifetime, and deleted with the account.
+
+| Data        | Storage                                                                    | Lifetime                                   | Purpose                                                       |
+| ----------- | -------------------------------------------------------------------------- | ------------------------------------------ | ------------------------------------------------------------- |
+| App sign-in | `OAuthClientSignIn`: `userId`, `clientId`, `firstSignInAt`, `lastSignInAt` | Account lifetime, deleted with the account | Show which apps a user signs in to and count users per client |
 
 `signupMeta.challengeVerified` records `true` only after a real server-verified challenge pass; skipped or unavailable checks remain null or absent. It shares the other non-IP signup metadata's admin-only access, account lifetime, and account-deletion behavior. Signed signup tokens carry this observation only to preserve it through verification; public test secrets and fail-open checks do not establish proof. On email sign-up the proof is single-use, because the signed token is consumed. On OAuth sign-up it is per-flow: the signed state is not consumed, so every callback that reuses the same state within its 5-minute lifetime records the same pass.
 
@@ -691,6 +724,19 @@ The `/integrations` page records first-party `IntegrationsEvents` through the ex
 The search query is free text, so it is trimmed, lowercased and capped at 64 characters before it is sent. A query containing an `@` is most likely an email address typed into the wrong box, so its text is never sent: the event carries `redacted: true` with the result count and tab instead. The entry point is named `entryPoint`, not `source`, because counter reports read `metadata.source` as the client a request came from.
 
 Integration requests themselves ("request this integration") are product data, not telemetry. Signed-in users see only per-integration counts and their own requests. Requester identity (name, email, organization) is readable only by admins, through `/api/admin/integrations/demand/*`, and an account's requests are removed when the account is deleted.
+
+## Published page events
+
+A published page records aggregate counters on its own record, shown to its owner and to admins. Nothing about the visitor is stored with them: no account id, IP address, cookie or per-event row, and nothing goes to a third party. Link-preview crawlers are not counted. Events from the owner are not counted when the owner is signed in on the page in this browser; an owner who is not signed in counts like any other visitor. Views of a public bundle page are reported by the page itself through `/api/publish/event`, so a visitor whose browser does not run the page script (most bots) is not counted, and an owner signed in on the page in this browser is not counted. Other views are counted by the server when the page is served: a page that requires sign-in leaves the owner out, while a public reply or file page, a share link or an embed is counted before the visitor's sign-in is known, so the owner's own views count there.
+
+| Field            | Contents                                                                                     | Lifetime          |
+| ---------------- | -------------------------------------------------------------------------------------------- | ----------------- |
+| `viewCount`      | Page views                                                                                   | Life of the page  |
+| `saveImageCount` | `save_image` events the page's artifact reported                                             | Life of the page  |
+| `searchCount`    | `search` events the page's artifact reported                                                 | Life of the page  |
+| `searchTerms`    | Per-place counts of visitor-typed search text: `{ term, count }`                             | Life of the page  |
+
+The artifact reports an event through the page wrapper, which forwards it to `/api/publish/event`. Event names are fixed (`save_image`, `search`); anything else is dropped. A search term is visitor-typed place text, so it is trimmed, whitespace-collapsed, lowercased and capped at 60 characters, and a term with control characters is dropped. Terms are aggregated as a count per term, all-time, and capped at 100 distinct terms per page: past the cap a new term is not stored, though `searchCount` still grows. A page load forwards at most 20 events, and the same search repeated within 2 seconds is sent once.
 
 ## Bike4Mind Desktop activity to Fleet
 

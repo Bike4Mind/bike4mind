@@ -2,6 +2,7 @@ import type {
   DataLakeOwnershipOfferRung,
   IDataLakeAccessGrantRepository,
   IDataLakeDocument,
+  IDataLakeGrantOfferRepository,
   IDataLakeRepository,
   IOrganizationRepository,
   IUserRepository,
@@ -14,9 +15,11 @@ import {
   resolveLakeTransferAuthority,
   type LakeTransferActor,
 } from './lakeOwnershipCandidates';
+import { cancelPendingOffer } from './cancelPendingOffer';
 import { lakeConfigWriteStamp } from './lakeConfigWriteStamp';
 import { ownershipChange } from './diffLakeConfig';
 import { recordLakeConfigChange, type LakeConfigAuditAdapters } from './recordLakeConfigChange';
+import { Logger } from '@bike4mind/observability';
 
 /**
  * The adapters the AUTHORIZE half needs: only the two lookups the gate makes. Deliberately separate
@@ -56,6 +59,7 @@ export interface ApplyLakeOwnershipTransferAdapters extends LakeConfigAuditAdapt
     lakeConfigChangeEvents: NonNullable<LakeConfigAuditAdapters['db']['lakeConfigChangeEvents']>;
     dataLakes: Pick<IDataLakeRepository, 'update'>;
     dataLakeAccessGrants: Pick<IDataLakeAccessGrantRepository, 'upsertGrant'>;
+    grantOffers: Pick<IDataLakeGrantOfferRepository, 'findPendingFor' | 'resolve'>;
   };
   logger?: { warn: (msg: string, ...args: unknown[]) => void };
 }
@@ -217,6 +221,7 @@ export async function applyLakeOwnershipTransfer(
 ): Promise<TransferLakeOwnershipResult> {
   const priorOwners = resolveEffectiveOwnerIds(lake, grants);
 
+  await cancelPendingOffer(lake.id, 'user', newOwnerUserId, db);
   await db.dataLakeAccessGrants.upsertGrant({
     dataLakeId: lake.id,
     principalType: 'user',
@@ -230,6 +235,7 @@ export async function applyLakeOwnershipTransfer(
   const demotedUserIds: string[] = [];
   for (const priorOwnerUserId of priorOwners) {
     if (priorOwnerUserId === newOwnerUserId) continue;
+    await cancelPendingOffer(lake.id, 'user', priorOwnerUserId, db);
     await db.dataLakeAccessGrants.upsertGrant({
       dataLakeId: lake.id,
       principalType: 'user',
@@ -237,6 +243,8 @@ export async function applyLakeOwnershipTransfer(
       role: 'curator',
       grantedByUserId: actor.userId,
       expiresAt: null,
+      // Their own lake until now: no keep-or-leave notice for access they already had.
+      recipientAcknowledgedAt: new Date(),
     });
     demotedUserIds.push(priorOwnerUserId);
   }
@@ -261,7 +269,7 @@ export async function applyLakeOwnershipTransfer(
     // stamp quietly naming an older, smaller edit with nothing anywhere to say why. Called through a
     // closure rather than passing `logger.warn` by reference, so a logger whose method needs `this`
     // still works.
-    const warn = (msg: string, meta: unknown) => (logger ? logger.warn(msg, meta) : console.warn(msg, meta));
+    const warn = (msg: string, meta: unknown) => (logger ? logger.warn(msg, meta) : Logger.warn(msg, meta));
     try {
       // The return value matters as much as the throw: `BaseModel.update` is a `findOneAndUpdate`
       // that RESOLVES `null` when no document matches, so a lake deleted between the caller's access

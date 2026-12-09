@@ -35,6 +35,7 @@ vi.mock('@bike4mind/database', () => ({
   registrationInviteRepository: { usageByGrantPackage: usageRepos.usageByGrantPackage },
   partnerSignupRuleRepository: { countByGrantPackage: usageRepos.countByGrantPackage },
   withTransaction: (fn: () => Promise<unknown>) => fn(),
+  dataLakeRepository: { findGateValues: async () => ({ userTags: ['lake-gate'], entitlements: [] }) },
 }));
 // Keep parseAdminActionReason real so the 400 is the production one.
 vi.mock('@bike4mind/server-utils/utils/adminAudit', async importOriginal => ({
@@ -90,6 +91,21 @@ describe('/api/admin/grant-packages (POST)', () => {
     );
   });
 
+  it('stores and audits a landingPath on create, and rejects an invalid one', async () => {
+    const { req, res } = makeReqRes('POST', { body: { ...small, landingPath: '/some/route' } });
+    await handlers.post(req, res);
+    expect(repo.create).toHaveBeenCalledWith(expect.objectContaining({ landingPath: '/some/route' }));
+    expect(audit).toHaveBeenCalledWith(
+      req,
+      expect.objectContaining({ details: expect.objectContaining({ landingPath: '/some/route' }) })
+    );
+
+    vi.clearAllMocks();
+    const bad = makeReqRes('POST', { body: { ...small, landingPath: '//evil.example' } });
+    await expect(handlers.post(bad.req, bad.res)).rejects.toThrow(/landingPath/);
+    expect(repo.create).not.toHaveBeenCalled();
+  });
+
   it('refuses a large package without a reason', async () => {
     const { req, res } = makeReqRes('POST', { body: { ...small, credits: 60_000 } });
     await expect(handlers.post(req, res)).rejects.toThrow(/outdated version/i);
@@ -142,11 +158,48 @@ describe('/api/admin/grant-packages (POST) managed tags', () => {
     expect(repo.create).toHaveBeenCalledWith(expect.objectContaining({ tags: ['beta-cohort'] }));
   });
 
+  it('refuses a lake gate tag from a delegated admin and never writes', async () => {
+    const { req, res } = makeReqRes('POST', { user: DELEGATE, body: { ...small, tags: ['Lake-Gate'] } });
+    await expect(handlers.post(req, res)).rejects.toThrow('tags that gate data lake access');
+    expect(repo.create).not.toHaveBeenCalled();
+  });
+
   it('lets a full admin create a package with a managed tag', async () => {
     const { req, res } = makeReqRes('POST', { body: { ...small, tags: ['Developer'] } });
     await handlers.post(req, res);
     expect(res._getStatusCode()).toBe(201);
     expect(repo.create).toHaveBeenCalledWith(expect.objectContaining({ tags: ['Developer'] }));
+  });
+});
+
+describe('/api/admin/grant-packages (POST) inviter cap', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    repo.create.mockImplementation(async input => ({ id: 'p1', redeemedTotal: 0, capHits: 0, active: true, ...input }));
+  });
+
+  it('refuses an assignable package with no daily cap and never writes', async () => {
+    const { req, res } = makeReqRes('POST', { body: { ...small, inviterDefaultPendingCap: 3 } });
+    await expect(handlers.post(req, res)).rejects.toThrow(/inviterDefaultPendingCap/);
+    expect(repo.create).not.toHaveBeenCalled();
+  });
+
+  it('refuses a delegate setting the cap that makes a package assignable', async () => {
+    const body = { ...small, totalCap: 10, dailyCap: 5, inviterDefaultPendingCap: 3 };
+    const { req, res } = makeReqRes('POST', { user: DELEGATE, body });
+    await expect(handlers.post(req, res)).rejects.toThrow();
+    expect(repo.create).not.toHaveBeenCalled();
+  });
+
+  it('lets a full admin create it and audits the cap', async () => {
+    const body = { ...small, totalCap: 10, dailyCap: 5, inviterDefaultPendingCap: 3 };
+    const { req, res } = makeReqRes('POST', { body });
+    await handlers.post(req, res);
+    expect(res._getStatusCode()).toBe(201);
+    expect(audit).toHaveBeenCalledWith(
+      req,
+      expect.objectContaining({ details: expect.objectContaining({ inviterDefaultPendingCap: 3 }) })
+    );
   });
 });
 
@@ -239,6 +292,34 @@ describe('/api/admin/grant-packages/[id] (PATCH)', () => {
       })
     );
   });
+
+  it('audits a landingPath change', async () => {
+    const { req, res } = makeReqRes('PATCH', { query: { id: 'p1' }, body: { landingPath: '/some/route' } });
+    await handlers.patch(req, res);
+    expect(res._getStatusCode()).toBe(200);
+    expect(repo.updatePackage).toHaveBeenCalledWith('p1', { landingPath: '/some/route' });
+    expect(audit).toHaveBeenCalledWith(
+      req,
+      expect.objectContaining({ changes: [{ field: 'landingPath', before: null, after: '/some/route' }] })
+    );
+  });
+
+  it('clears a landingPath with null', async () => {
+    repo.findById.mockResolvedValue({ ...stored, landingPath: '/some/route' });
+    const { req, res } = makeReqRes('PATCH', { query: { id: 'p1' }, body: { landingPath: null } });
+    await handlers.patch(req, res);
+    expect(repo.updatePackage).toHaveBeenCalledWith('p1', { landingPath: null });
+  });
+
+  it.each(['//evil.example', '/\\evil', 'https://evil.example', '/login', '/a\nb'])(
+    'rejects landingPath %j with a 400 and never writes',
+    async landingPath => {
+      const { req, res } = makeReqRes('PATCH', { query: { id: 'p1' }, body: { landingPath } });
+      await expect(handlers.patch(req, res)).rejects.toThrow(/landingPath/);
+      expect(repo.updatePackage).not.toHaveBeenCalled();
+      expect(audit).not.toHaveBeenCalled();
+    }
+  );
 
   it('returns the stored package without a write or audit entry when nothing changed', async () => {
     const { req, res } = makeReqRes('PATCH', { query: { id: 'p1' }, body: { active: true, totalCap: 1 } });
@@ -333,6 +414,25 @@ describe('/api/admin/grant-packages/[id] (PATCH)', () => {
       });
       await expect(handlers.patch(req, res)).rejects.toThrow(/full administrators/i);
       expect(repo.updatePackage).not.toHaveBeenCalled();
+    });
+
+    it('refuses a delegated admin adding or removing a lake gate tag', async () => {
+      for (const [before, after] of [
+        [['beta-cohort'], ['beta-cohort', 'lake-gate']],
+        [['lake-gate', 'beta-cohort'], ['beta-cohort']],
+      ]) {
+        repo.findById.mockResolvedValue({ ...stored, tags: before });
+        const { req, res } = makeReqRes('PATCH', { user: DELEGATE, query: { id: 'p1' }, body: { tags: after } });
+        await expect(handlers.patch(req, res)).rejects.toThrow('tags that gate data lake access');
+      }
+      expect(repo.updatePackage).not.toHaveBeenCalled();
+    });
+
+    it('lets a full admin add a lake gate tag', async () => {
+      repo.findById.mockResolvedValue({ ...stored, tags: [] });
+      const { req, res } = makeReqRes('PATCH', { query: { id: 'p1' }, body: { tags: ['lake-gate'] } });
+      await handlers.patch(req, res);
+      expect(res._getStatusCode()).toBe(200);
     });
 
     it('lets a full admin add a managed tag', async () => {

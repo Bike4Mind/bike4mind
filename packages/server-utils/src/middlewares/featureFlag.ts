@@ -1,6 +1,6 @@
 import { resolveSettingDefinition, SettingKey } from '@bike4mind/common';
-import { adminSettingsRepository } from '@bike4mind/database';
-import { getSettingByName } from '@bike4mind/utils';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
+import { getSettingByName } from '@bike4mind/utils/settings';
 import type { Request, RequestHandler } from 'express';
 import { Logger } from '@bike4mind/observability';
 
@@ -22,10 +22,11 @@ export function isSettingEnabled(rawValue: unknown): boolean {
  * For a check that cannot be route-wide middleware (one method of a multi-method route, a Slack
  * handler); a read error propagates, so callers fail closed.
  */
-export async function isFeatureEnabled(featureName: SettingKey): Promise<boolean> {
+export async function isFeatureEnabled(featureName: SettingKey, options?: { skipCache?: boolean }): Promise<boolean> {
   // Cached read (short TTL) rather than a per-request findOne. Every gated route
   // pays this on each call, so the uncached round-trip added up once flags went wide.
-  const settingValue = await getSettingByName(featureName, { adminSettings: adminSettingsRepository });
+  // skipCache is for a read that must show an admin write made on another instance (see getSettingByName).
+  const settingValue = await getSettingByName(featureName, { adminSettings: adminSettingsRepository }, options);
   return isSettingEnabled(settingValue ?? resolveSettingDefinition(featureName)?.defaultValue);
 }
 
@@ -63,7 +64,7 @@ export const requireFeature =
  * Middleware to enforce server-side feature flag checks.
  * Prevents users from bypassing client-side feature checks via direct API calls.
  *
- * @param featureName - The admin setting key to check (e.g., 'EnableQuestMaster')
+ * @param featureName - The admin setting key to check (e.g., 'EnableMementos')
  * @returns Express middleware that returns 403 if feature is disabled
  */
 export const requireFeatureEnabled = (featureName: SettingKey): RequestHandler =>

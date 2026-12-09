@@ -11,13 +11,20 @@ import type { RootPolicy, ModelSelection, WorkerTask } from './orchestration';
  */
 
 import type { GithubRef } from './githubRefs';
-import type { GenerationJobState, PromptCacheTtl, ValidationViolation } from '@bike4mind/common';
+import type {
+  GenerationJobState,
+  OffPeakPricing,
+  PlanProgress,
+  PromptCacheTtl,
+  ValidationViolation,
+} from '@bike4mind/common';
 import type { ReasoningEffortSetting } from '@bike4mind/local-models/model-settings';
 import type { ChildOutcome } from './agentOutcome';
 import type { ChatImportOrigin } from './claudeImport';
 import type { CatalogSampling, GenerationSettings, ModelControls } from './generation';
 import type { ChatQuestionAnswer } from './questions';
 import type { SkillSource } from './skills';
+import type { LocalCopyReason } from './webLinkedChat';
 
 export {
   localModelId,
@@ -189,6 +196,12 @@ export interface ChatToolCall {
   /** What the user is being asked to allow, ready to display. Set with `approvalId`. */
   approvalDetail?: string;
   /**
+   * Set with `approvalId` on a shell call the model described: its own words on what the command
+   * does. Unchecked, so a surface shows it only next to `approvalDetail`, never in its place, and
+   * nothing decides on it (see isQuickApproval in watch.ts).
+   */
+  approvalDescription?: string;
+  /**
    * Set with `approvalId` on a tool whose effect cannot be undone. The card must not offer
    * "always in this chat" for one of these, and main refuses to honour a standing approval
    * against it however the user answered an earlier identical call.
@@ -203,6 +216,12 @@ export interface ChatToolCall {
   approvalReasons?: string[];
   /** Set with `approvalId` when main will honour only an allow-once, so the card offers no "always". */
   approvalOnceOnly?: boolean;
+  /**
+   * Set with `approvalId` when the card asks for a reason the user may not expect: a hard-floor
+   * stop (`floor`), the approval judge's own verdict (`judge`), or a judge that could not or would
+   * no longer rate the call (`unchecked`). `reason` is one sentence, ready to display.
+   */
+  approvalWhy?: { by: 'judge' | 'floor' | 'unchecked'; reason: string };
   /**
    * Set with `approvalId` when the gate asks about this call in every mode because it acts as the
    * signed-in user (`askInFull`). Only the full app card may answer it, never the menu bar.
@@ -308,6 +327,10 @@ export interface ChatToolCall {
 export type ChatApprovalSystemReason =
   'stopped' | 'conversation-deleted' | 'app-quit' | 'moved-on' | 'unattended' | 'error';
 
+/** The approval judge's rating of a call; approvalJudge.ts parses its replies into these. */
+export type ChatJudgeRisk = 'low' | 'medium' | 'high';
+export type ChatJudgeAuthorization = 'explicit' | 'implied' | 'none';
+
 /**
  * Who decided a gated call. Only `user` means a person clicked the card for THIS call; every
  * other kind ran or refused it on their behalf, which is what the transcript has to be able to
@@ -330,6 +353,21 @@ export type ChatApprovalDecidedBy =
   | { kind: 'chat-allowance' }
   /** Let through unasked by the conversation's approval mode. */
   | { kind: 'mode'; mode: ChatApprovalMode }
+  /** Refused before any card by the hard floor (main/chat/permissions/hardFloor.ts); `reason` says why. */
+  | { kind: 'floor'; reason: string }
+  /** Let through unasked by the approval judge (main/chat/permissions/approvalJudge.ts), with its verdict. */
+  | {
+      kind: 'judge';
+      model: string;
+      risk: ChatJudgeRisk;
+      authorized: ChatJudgeAuthorization;
+      reason: string;
+      /** Wall clock of the judge call, 0 for a cached verdict. */
+      ms: number;
+      cached: boolean;
+      /** The rules the card's "Always allow" would have saved for this call. */
+      rules?: string[];
+    }
   | { kind: 'system'; reason: ChatApprovalSystemReason; detail?: string };
 
 export interface ChatToolApproval {
@@ -346,6 +384,12 @@ export interface ChatToolApproval {
   requestedAt?: string;
   /** ISO. */
   decidedAt: string;
+  /**
+   * For a shell script allowed part by part, which parts each cover settled: indices into its parts, in the
+   * order the approval log's `patterns` lists them. A part an allow rule covered is in `rule`, one "Allow in
+   * this chat" covered in `chat`, one the approval mode covered in `mode`.
+   */
+  coveredParts?: { rule: number[]; chat: number[]; mode: number[] };
 }
 
 /** Sum over a sub-loop's rounds: how many requests it made and where its time went. */
@@ -358,9 +402,10 @@ export interface ChatToolDetail {
 }
 
 /**
- * 'always' repeats the approval for identical later calls in the SAME conversation, and is
- * forgotten when the app exits. It is matched on the exact request - an approved `git status`
- * does not carry over to `git status; rm -rf ~`.
+ * 'always' repeats the approval for identical later calls in the SAME conversation, kept with
+ * that conversation across restarts and dropped when it is deleted. It is matched on the exact
+ * request, or for a shell command on the prefix patterns or command shape it was derived into
+ * (see ApprovalGate) - an approved `git status` does not carry over to `git status; rm -rf ~`.
  *
  * 'redirect' is NOT a refusal, and the difference is the whole point of it: the user wants the
  * work done, just in the conversation they are already in rather than by the tool. A denial
@@ -438,6 +483,13 @@ export interface ChatApprovalAnswer {
   everywhere?: boolean;
   /** With decision 'always': also save the card's `approvalProjectRules` for its project. */
   project?: boolean;
+  /** With decision 'deny': what the user typed for the agent to do instead. Main trims and caps it. */
+  note?: string;
+  /**
+   * Set by a batched card on every answer one footer click sent, the same id on each, so the
+   * judge breaker counts that click as one denial rather than one per call.
+   */
+  batch?: string;
 }
 
 /**
@@ -485,6 +537,32 @@ export interface AddAttachmentsResult {
   attachments: ChatAttachment[];
   rejected: { name: string; reason: string }[];
 }
+
+/**
+ * A file that did not reach the host for a reason that may pass (the connection dropped, the
+ * host was busy), unlike a rejection, which is the host's verdict on the file itself. `input` is
+ * what to hand back to addAttachments to try again.
+ */
+export type FailedAttachmentUpload = { name: string; reason: string; input: ChatAttachmentInput };
+
+/** An addAttachments or pickAttachments batch once it settles; a cancelled file is in none of the lists. */
+export interface AttachmentUploadResult extends AddAttachmentsResult {
+  failed: FailedAttachmentUpload[];
+}
+
+/** One file of a batch on its way to the host; `sentBytes` counts what the host has acknowledged. */
+export type AttachmentUploadFile = {
+  name: string;
+  totalBytes: number;
+  sentBytes: number;
+  state: 'queued' | 'uploading' | 'done';
+};
+
+/**
+ * Where one addAttachments or pickAttachments batch stands, sent whole on each change. `files`
+ * keeps the batch's order, which is also the index cancelAttachmentUpload takes.
+ */
+export type AttachmentUploadProgress = { batchId: string; files: AttachmentUploadFile[] };
 
 /**
  * An image in the thread, as the image context menu names it to main.
@@ -573,7 +651,30 @@ export interface ChatArtifactSummary {
   type: string;
   /** ISO timestamp from the server row. */
   createdAt: string;
+  /** ISO timestamp; equal to createdAt on a row never edited. */
+  updatedAt: string;
   description?: string;
+  /** Made by a desktop client (tagged `desktop`, see ArtifactPublisher) or anywhere else. */
+  origin: ChatArtifactOrigin;
+  /** The server's current version number, when the row carries one. */
+  currentVersion?: number;
+  /** The local session a desktop artifact was made in, from `metadata.desktopSessionId`. */
+  desktopSessionId?: string;
+}
+
+export type ChatArtifactOrigin = 'desktop' | 'web';
+
+export type ChatArtifactSortBy = 'updatedAt' | 'createdAt' | 'title';
+
+/** One page of the account's artifacts; every field is optional and narrows the server query. */
+export interface ChatArtifactListQuery {
+  offset?: number;
+  limit?: number;
+  search?: string;
+  type?: string;
+  origin?: ChatArtifactOrigin;
+  sortBy?: ChatArtifactSortBy;
+  sortOrder?: 'asc' | 'desc';
 }
 
 /**
@@ -581,13 +682,43 @@ export interface ChatArtifactSummary {
  *
  * `error` set means the library could not be READ - offline, signed out, server error - and
  * says nothing about what is stored. An empty list with no error is the other case: the server
- * answered and this account has no desktop artifact yet. The panel distinguishes them, because
- * "try again" is only useful advice for the first.
+ * answered and nothing matches. The place distinguishes them, because "try again" is only useful
+ * advice for the first.
  */
 export interface ChatArtifactLibrary {
   artifacts: ChatArtifactSummary[];
   /** Total matching rows on the server, which may exceed what `artifacts` holds. */
   total: number;
+  /** Whether a later page exists past this one. */
+  hasMore: boolean;
+  error?: string;
+}
+
+/** How many artifacts the account has per origin, for the place's sidebar. */
+export interface ChatArtifactCounts {
+  all: number;
+  desktop: number;
+  web: number;
+  error?: string;
+}
+
+export interface ChatArtifactVersionSummary {
+  version: number;
+  /** ISO timestamp. */
+  createdAt: string;
+  versionTag?: string;
+  changeDescription?: string;
+}
+
+/** The answer to `listArtifactVersions`, newest first. */
+export interface ChatArtifactVersions {
+  versions: ChatArtifactVersionSummary[];
+  error?: string;
+}
+
+/** The answer to `readArtifactVersion`: one version's body, or why it could not be fetched. */
+export interface ChatArtifactVersionContent {
+  version?: { version: number; content: string; createdAt: string };
   error?: string;
 }
 
@@ -718,7 +849,9 @@ export type ChatRelayHoldReason = 'other-project' | 'looser-mode';
  * message it becomes, so the thread can say who started it.
  *
  * 'auto-fix' runs on the user's standing instruction for a pull request (see main/pr/autoFix.ts),
- * and a guard holds it to the rules they agreed to (no force-push, no merge). 'background-exit'
+ * and a guard holds it to the rules they agreed to (no force-push, no merge). 'auto-review' re-reviews
+ * someone else's PR on the same kind of standing instruction (see main/pr/autoReview.ts), and its guard
+ * forbids pushing and merging altogether. 'background-exit'
  * tells the model a background command it started has ended (see main/chat/backgroundWake.ts).
  * 'loop-runner' works one ticket of a loop stage that runs on this machine (see main/loops).
  * 'local-loop' is a run of a loop Desktop owns, ticket or triage (see main/loops/local).
@@ -731,6 +864,13 @@ export type ChatAutomaticOrigin =
       prUrl: string;
       prNumber: number;
       /** One line for the thread's collapsed row, e.g. "2 failing checks on #611". */
+      summary: string;
+    }
+  | {
+      kind: 'auto-review';
+      prUrl: string;
+      prNumber: number;
+      /** One line for the thread's collapsed row, e.g. "approval dismissed on #611". */
       summary: string;
     }
   | {
@@ -764,6 +904,32 @@ export type ChatAutomaticOrigin =
       /** One line for the thread's collapsed row, e.g. "3 agents: 2 done, 1 failed". */
       summary: string;
     };
+
+/** The structured half of a settled child's report, for the thread's card. See ChatMessage.childReport. */
+export interface ChatChildReport {
+  sessionId: string;
+  title: string;
+  outcome: ChildOutcome;
+  /** The child's worktree branch; absent when it shared its parent's folder. */
+  branch?: string;
+  /** Short HEAD of that worktree; absent when git was slow, absent or the child has no worktree. */
+  headSha?: string;
+  /** The child's last reply, cut by childReport.ts cutReply (see replyTruncated). Untrusted text from another session. */
+  reply?: string;
+  /** The reply was cut at the cap; the rest is in the child's own session. */
+  replyTruncated?: boolean;
+}
+
+/** What a waiting child is blocked on, for its live card in the parent's thread. See ChatMessage.childWaiting. */
+export interface ChatChildWaiting {
+  sessionId: string;
+  reason?: 'approval' | 'decision' | 'message';
+  /** The parked call, e.g. "bash gh pr merge 12". Withheld when a device-local child reports to a hosted parent. */
+  summary?: string;
+}
+
+/** Marks a prompt the renderer drew before main stored it; main assigns the real id. */
+export const OPTIMISTIC_ID_PREFIX = 'pending-';
 
 export interface ChatMessage {
   id: string;
@@ -861,6 +1027,23 @@ export interface ChatMessage {
    * branched from, so the thread can say so and link back. See ChatService.startSideChat.
    */
   sideChatOf?: { sessionId: string; title: string };
+  /**
+   * Set with `system` on the report a settled spawned session leaves in its parent, so the thread
+   * can draw it as a card without parsing `content` (the model's copy). See
+   * ChatService.reportSettledAgent; withheld whole from a hosted parent of a device-local child
+   * (flushChildReports). Absent on reports stored before this field existed, and on waiting notices.
+   */
+  childReport?: ChatChildReport;
+  /** The child this settled report is from. Set even when `childReport` is withheld from a hosted parent. */
+  reportedChildId?: string;
+  /** A notice the startup sweep left about work the host stopped under; see host/recovery/startupSweep. */
+  hostStopped?: true;
+  /**
+   * Set with `system` on the notice a spawned session leaves when it starts waiting on the user,
+   * so the thread can fold every notice from one child into its live card (ChildSessionCards).
+   * Absent on notices stored before this field existed. See ChatService.noteChildWaiting.
+   */
+  childWaiting?: ChatChildWaiting;
   /**
    * Artifacts parsed out of this reply. Their markup is NOT in `content`, which holds the prose
    * around them; the wire rebuilds it from here (restoreArtifactMarkup) so the model still sees
@@ -1030,6 +1213,23 @@ export function orchestratesAgents(session: Pick<ChatSessionMeta, 'orchestrate' 
   return session.orchestrate === true && canSpawnDeeper(session);
 }
 
+/**
+ * Whether this session is an orchestrator, for surfaces that present it as one (Agent View, the
+ * sidebar). Unlike the live roster, which empties as agents are archived, `orchestrator` lasts until
+ * the user turns Orchestrate off; a file from before `orchestrate` persisted may carry only this mark.
+ */
+export function isOrchestratorSession(session: Pick<ChatSessionMeta, 'orchestrate' | 'orchestrator'>): boolean {
+  return session.orchestrate === true || session.orchestrator === true;
+}
+
+/** A user's per-session override of the sidebar's orchestrator label; 'auto' clears it. */
+export type OrchestratorLabel = 'auto' | 'on' | 'off';
+export type OrchestratorLabelOverride = Exclude<OrchestratorLabel, 'auto'>;
+
+export function isOrchestratorLabel(value: unknown): value is OrchestratorLabel {
+  return value === 'auto' || value === 'on' || value === 'off';
+}
+
 /** Fails closed: a malformed `local:` id still counts as local so it never falls onto the hosted path. */
 export function isLocalModel(id: string): boolean {
   return id.startsWith('local:');
@@ -1152,6 +1352,8 @@ export interface ChatModelOption {
   disabled?: boolean;
   /** USD per token by context tier, as the server's catalog publishes it. Absent when unpriced. */
   pricing?: Record<number, { input: number; output: number; cache_read?: number; cache_write?: number }>;
+  /** The server's time-of-day discount on `pricing` (ModelInfo.offPeak), which then holds the peak rates. */
+  offPeak?: OffPeakPricing;
   /** The generation settings this model takes, built in main; see shared/generation.ts. */
   controls?: ModelControls;
   /** An Ollama model's weights blob sha256, from /api/show; ties a copy under another name to its curated build. */
@@ -1312,11 +1514,15 @@ export interface ChatReplyStats {
  * Chat is the default and is every conversation this client had before modes existed; Code
  * adds project grounding on top of it.
  *
- * Deliberately NOT a tool switch. Both modes carry the same tools - the difference is that a
- * Code session knows which directory it is about, so its tools run there and its conversations
- * group under that project in the sidebar.
+ * Chat and Code are deliberately NOT a tool switch. Both carry the same tools - the difference is
+ * that a Code session knows which directory it is about, so its tools run there and its
+ * conversations group under that project in the sidebar.
+ *
+ * Studio is the one mode that IS a tool switch: the Studio place's own conversation, offered only
+ * the generation tools, with no folder to run anything in. It is never listed in the Chat or Code
+ * sidebar. See tools/registry.ts toolsForRequest.
  */
-export type ChatSessionMode = 'chat' | 'code';
+export type ChatSessionMode = 'chat' | 'code' | 'studio';
 
 /**
  * How much the user has agreed to be asked before a tool that runs code or changes a file
@@ -1339,6 +1545,12 @@ export type ChatSessionMode = 'chat' | 'code';
  * ChatService.setApprovalMode and HostContext.
  */
 export type ChatApprovalMode = 'ask' | 'auto' | 'full';
+
+/** The Settings switch for running shell commands in the macOS sandbox; `available` is false off macOS. */
+export interface ShellSandboxSetting {
+  enabled: boolean;
+  available: boolean;
+}
 
 /**
  * What a Code session is grounded in, once the user has chosen it.
@@ -1436,6 +1648,12 @@ interface ChatSessionMeta {
    * overwrites a title it did not put there; nothing in the renderer draws it.
    */
   titleLocked?: boolean;
+  /**
+   * Who put a locked title there: 'user' for a hand rename, 'agent' for session_rename. Absent on
+   * a title locked at creation (a spawn naming its child) and on files written before this field
+   * existed; see agentMayRetitle in SessionStore for how each case is read.
+   */
+  titleSource?: 'user' | 'agent';
   model: string;
   createdAt: string;
   updatedAt: string;
@@ -1485,9 +1703,19 @@ interface ChatSessionMeta {
   /**
    * The user turned on Orchestrate: the model is steered to split work across agents, and the
    * agents it asks for start without a card, the switch being the approval. Never inherited by
-   * a session it spawns, and like 'full' approval it lasts one run of the app (SessionStore).
+   * a session it spawns. Unlike 'full' approval it survives relaunches, until the user turns it off.
    */
   orchestrate?: boolean;
+  /**
+   * The user made this session an orchestrator: set with `orchestrate` and cleared only when they
+   * turn it off, so it outlives both the launch and the agents. Read it through isOrchestratorSession.
+   */
+  orchestrator?: boolean;
+  /**
+   * The user's override of the sidebar's orchestrator label (orchestratorLabels): 'on' or 'off' wins
+   * over the automatic rule, absent follows it. Display only: it never turns Orchestrate on or off.
+   */
+  orchestratorLabel?: OrchestratorLabelOverride;
   /** Set when the agent spawned this session rather than the user starting it. */
   origin?: ChatSessionOrigin;
   /** Set on a session imported from Claude; see ChatImportOrigin. */
@@ -1515,6 +1743,11 @@ export function normalizeSessionTitle(text: string): string {
 }
 
 export interface ChatSessionSummary extends ChatSessionMeta {
+  /**
+   * The host the renderer listed this session from. Stamped by the client when a row arrives
+   * (renderer/src/host/sessionDirectory.ts); a host never sends it. Absent means the local host.
+   */
+  hostId?: string;
   studioWorkspaceId?: string;
   studioRootSessionId?: string;
   messageCount: number;
@@ -1528,6 +1761,8 @@ export interface ChatSessionSummary extends ChatSessionMeta {
   totalCredits?: number;
   /** Issue and PR refs the transcript mentions, first seen first; absent when none. See githubRefs.ts. */
   githubRefs?: GithubRef[];
+  /** Progress of the thread's latest plan; absent when it has none. See todos.ts. */
+  plan?: PlanProgress;
 }
 
 export interface ChatSession extends ChatSessionMeta {
@@ -1548,6 +1783,11 @@ export interface ChatSession extends ChatSessionMeta {
   replyInFlight?: { messageId: string; startedAt: number };
   /** The worktree being cut right now, added the same way; see the 'workspace' stream event. */
   preparingWorkspace?: WorkspacePreparation;
+  /**
+   * The last stream event this read already reflects, added by ChatService.getSession. A client
+   * applies only events with a higher `seq` on top of it, so none is lost or applied twice.
+   */
+  eventCursor?: EventCursor;
 }
 
 /** What exporting a conversation did; `saved` is false when the user dismissed the save dialog. */
@@ -1594,9 +1834,32 @@ export type ModelPhase =
   { kind: 'waiting' } | { kind: 'thinking' } | { kind: 'responding' } | { kind: 'writing-tool'; name: string };
 
 /** A newer context notice of the same kind replaces the older one for a conversation. */
-export type ContextNoticeKind = 'context-size' | 'no-tools';
+export const CONTEXT_NOTICE_KINDS = ['context-size', 'no-tools', 'run-budget'] as const;
+export type ContextNoticeKind = (typeof CONTEXT_NOTICE_KINDS)[number];
 
-export type ChatStreamEvent =
+/**
+ * The kinds that are state rather than a turn's passing message: the host withdraws them with
+ * context-notice-cleared and returns those in force from session/get (ContextNotices).
+ */
+export const HELD_CONTEXT_NOTICE_KINDS: readonly ContextNoticeKind[] = ['run-budget'];
+
+/** A held context notice still in force for a session. */
+export type ActiveContextNotice = { kind: ContextNoticeKind; message: string };
+
+/**
+ * Where a client stands in one session's event stream. `epoch` names the host process lifetime
+ * that numbered the events, so a cursor from before a restart is recognisably stale; `seq` is
+ * the last event the client has. See main/chat/SessionEventLog.ts.
+ */
+export type EventCursor = { epoch: string; seq: number };
+
+/**
+ * A stream event as it leaves the host: `seq` numbers it within its session (SessionEventLog).
+ * Optional only so an event can be built before it is stamped.
+ */
+export type ChatStreamEvent = ChatStreamEventBody & { seq?: number };
+
+type ChatStreamEventBody =
   | {
       type: 'start';
       sessionId: string;
@@ -1680,6 +1943,8 @@ export type ChatStreamEvent =
   | { type: 'context-trimmed'; sessionId: string; dropped: number }
   /** Auto changed a local model's context mid-turn in a way that affects its replies (slower, or smaller). */
   | { type: 'context-notice'; sessionId: string; message: string; kind?: ContextNoticeKind }
+  /** Withdraws the notice of `kind` that no longer holds, such as a budget warning after a raise. */
+  | { type: 'context-notice-cleared'; sessionId: string; kind: ContextNoticeKind }
   /**
    * A first turn is cutting the session's worktree before it goes out
    * (ChatService.ensureWorkspace). `branch` arrives once it has been chosen; `running: false`
@@ -1696,7 +1961,15 @@ export type ChatStreamEvent =
   /** The conversation's spawn suggestions changed; carries the whole list. No reply in flight. */
   | { type: 'spawn-suggestions'; sessionId: string; suggestions: ChatSpawnSuggestion[] }
   /** Messages from other conversations waiting for this one's user; carries the whole list. */
-  | { type: 'held-relays'; sessionId: string; held: ChatHeldRelay[] };
+  | { type: 'held-relays'; sessionId: string; held: ChatHeldRelay[] }
+  /** A synced send's attachment moved through its upload to the web chat, ahead of the turn's 'start'. */
+  | { type: 'web-upload'; sessionId: string; attachmentId: string; state: WebUploadProgress };
+
+/**
+ * Where one attachment of a synced send stands on its way to the web chat's files. No failed state:
+ * a refused upload refuses the send, whose tile is discarded and whose files go back to the composer.
+ */
+export type WebUploadProgress = 'uploading' | 'scanning' | 'sent';
 
 /**
  * What a session is doing, as the sidebar draws it.
@@ -1723,17 +1996,48 @@ export interface ChatSessionStatusEvent {
   unreadReply?: boolean;
   /** A 'processing' session that is still being prepared, not yet replying: the step it is on. */
   preparing?: SessionSetupStep;
+  /**
+   * Background commands the agent started that are still running and will wake it when they end.
+   * Absent when there are none. A 'done' session can still be waiting on them, which holds an
+   * unread reply back from 'needs-action' until they end.
+   */
+  background?: SessionBackgroundJobs;
+  /**
+   * Turns this session has finished since the host started, rising by one per turn whatever its
+   * outcome. Absent before the first. A client reacts to it rising rather than to `status`
+   * moving, which a queued run of turns can skip and a missed push can hide. A host restart starts
+   * it again from zero.
+   */
+  settledTurns?: number;
+}
+
+/** A session's running wake-on-exit background commands, as the Tavern shows them. */
+export interface SessionBackgroundJobs {
+  running: number;
+  /** The newest one's command, cut short for a bubble. */
+  label: string;
+}
+
+export const BACKGROUND_LABEL_MAX = 40;
+
+/** One line of a background command for a bubble: whitespace collapsed, cut with a trailing '...'. */
+export function backgroundJobLabel(command: string): string {
+  const collapsed = command.replace(/\s+/g, ' ').trim();
+  if (collapsed.length <= BACKGROUND_LABEL_MAX) return collapsed;
+  return `${collapsed.slice(0, BACKGROUND_LABEL_MAX - 3)}...`;
 }
 
 /**
- * What a session is doing before its first reply: cutting its worktree, or starting the turn
- * itself. A worktree's dependency install is not a step: it runs alongside the first turn.
+ * What a session is doing before a reply streams: cutting its worktree or starting the turn itself
+ * (before the first reply), or uploading a synced web chat's attachments (before any turn that has
+ * files). A worktree's dependency install is not a step: it runs alongside the first turn.
  */
-export type SessionSetupStep = 'worktree' | 'starting';
+export type SessionSetupStep = 'worktree' | 'starting' | 'uploading';
 
 export const SESSION_SETUP_LABEL: Record<SessionSetupStep, string> = {
   worktree: 'Creating worktree',
   starting: 'Starting up',
+  uploading: 'Uploading files',
 };
 
 export interface SendMessageRequest {
@@ -1746,14 +2050,6 @@ export interface SendMessageRequest {
    * e.g. the part a point-and-edit request in the 3D pane is about.
    */
   notes?: string[];
-}
-
-/** An edit of a sent prompt; see ChatService.editMessage. */
-export interface EditMessageRequest {
-  sessionId: string;
-  /** The persisted id of the user message being replaced. */
-  messageId: string;
-  text: string;
 }
 
 /**
@@ -1871,7 +2167,23 @@ export type SendMessageResult =
       notice?: string;
     }
   | { ok: true; queued: true; message: ChatQueuedMessage }
-  | { ok: false; error: string };
+  | {
+      ok: false;
+      error: string;
+      /**
+       * Continue or Retry refused because a turn is already running or queued, most likely
+       * started by the same click on another surface; a card can drop itself rather than alarm.
+       */
+      busy?: true;
+      /**
+       * A synced web chat cannot take this turn on the server (see linkedSendBlocker). Nothing
+       * was stored; the renderer offers to continue in a local copy instead.
+       */
+      localCopy?: LocalCopyReason;
+    };
+
+/** A synced web chat copied into a new local conversation; the synced one is left as it was. */
+export type ContinueAsLocalCopyResult = { ok: true; session: ChatSessionSummary } | { ok: false; error: string };
 
 /**
  * The answer to `/clear` and `/compact`.
@@ -1883,7 +2195,10 @@ export type SendMessageResult =
  * `ok: true` carries the session as it now stands, so the window that asked draws the boundary
  * without a second read.
  */
-export type ContextBoundaryResult = { ok: true; session: ChatSession } | { ok: false; error: string };
+export type ContextBoundaryResult =
+  | { ok: true; session: ChatSession }
+  /** `localCopy`: refused because the session is a synced web chat; see SendMessageResult. */
+  | { ok: false; error: string; localCopy?: LocalCopyReason };
 
 /**
  * Folders the tools are allowed to touch.
@@ -2058,6 +2373,8 @@ export interface ChatSpawnSuggestion {
   dismissedBy?: 'user' | 'assistant';
   /** A user outcome the model has not been told yet; cleared when the next turn carries it. */
   unreported?: boolean;
+  /** Why the automatic start Settings asked for did not happen; the card shows it and waits. */
+  autoStartError?: string;
 }
 
 /** 'here' runs the task as the user's own next message in the suggesting conversation. */
@@ -2075,6 +2392,8 @@ interface SpawnSuggestionStartBase {
   title: string;
   /** The user changed the prompt or title before starting. */
   edited: boolean;
+  /** Started by the Settings location with no card; the model heard it in the tool result. */
+  auto?: boolean;
 }
 
 export type ChatSpawnSuggestionStart =
@@ -2248,10 +2567,36 @@ export const SERVER_CREDENTIALS_STOP = 'server_credentials';
 export const SERVER_UNREACHABLE_STOP = 'server_unreachable';
 
 /**
+ * The stop reason of a turn the server refused because its orchestration run's credit budget is
+ * used up. Resumable: refused before the provider ran, so the transcript ends on a request
+ * boundary, and raising the budget continues every session the run paused.
+ */
+export const RUN_BUDGET_STOP = 'run_budget_exhausted';
+
+/**
+ * The stop reason of a turn the host was not running to finish: it stopped (crashed, was killed,
+ * or the machine went down) while the turn was in flight, and the startup sweep
+ * (host/recovery/startupSweep) marked it. Resumable: only settled replies are stored, so the
+ * transcript ends on the user's prompt or on a complete round, as an expired session's does.
+ */
+export const HOST_STOPPED_STOP = 'host_stopped';
+
+/** How a turn stopped with HOST_STOPPED_STOP reads wherever it is shown. */
+export const HOST_STOPPED_LABEL = 'Interrupted: the host stopped';
+
+/** What raising a run budget did: how many paused sessions it continued, or why it was refused. */
+export type RaiseRunBudgetResult = { ok: true; resumed: number } | { ok: false; error: string };
+
+/**
  * Whether Continue can carry the turn on in place. A turn cut by an expired session stopped at
  * a request boundary - before any of that request streamed - so its transcript ends where a
  * budget-stopped one does, or on the user's own prompt.
  */
 export function isResumableStop(reason?: string): boolean {
-  return isTurnBudgetStop(reason) || reason === SESSION_EXPIRED_STOP;
+  return (
+    isTurnBudgetStop(reason) ||
+    reason === SESSION_EXPIRED_STOP ||
+    reason === RUN_BUDGET_STOP ||
+    reason === HOST_STOPPED_STOP
+  );
 }

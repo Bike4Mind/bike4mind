@@ -27,7 +27,8 @@
     "clean": "rm -rf dist",
     "build": "pnpm clean && tsdown",
     "incremental": "tsdown",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsgo --noEmit --types node",
+    "typecheck:tsc": "tsc --noEmit",
     "dev": "tsdown --watch",
     "test": "vitest run"
   },
@@ -36,6 +37,6 @@
   },
   "devDependencies": {
     "tsdown": "^0.22.3",
-    "typescript": "^5.9.3"
+    "typescript": "^6.0.3"
   }
 }

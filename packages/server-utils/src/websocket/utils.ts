@@ -7,12 +7,12 @@ import {
   PostToConnectionCommand,
 } from '@aws-sdk/client-apigatewaymanagementapi';
 import { z } from 'zod';
-import { MessageDataToClient } from '@bike4mind/common';
-import { Connection } from '@bike4mind/database/social';
+import { MessageDataToClient, receivesUserFanout } from '@bike4mind/common';
+import { Connection } from '@bike4mind/database/models/social/ConnectionModel';
 import { Logger } from '@bike4mind/observability';
 import { Context } from 'aws-lambda';
 import { Config } from '../utils/config';
-import { connectDB } from '@bike4mind/database';
+import { connectDB } from '@bike4mind/database/connect';
 import { contextToLogs } from '../utils/logger';
 import jwt from 'jsonwebtoken';
 import { ACCOUNT_DELETION_PENDING_CODE, ForbiddenError, HTTPError, UnauthorizedError } from '@bike4mind/common';
@@ -119,7 +119,7 @@ export async function sendToClient(
     query.source = options.sourceFilter;
   }
 
-  const connections = await Connection.find(query);
+  const connections = (await Connection.find(query)).filter(receivesUserFanout);
 
   const result = await Promise.allSettled(
     connections.map(connection => sendToConnection(connection.connectionId, endpoint, action))

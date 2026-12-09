@@ -380,6 +380,12 @@ describe('Security tab params', () => {
     });
   });
 
+  it('accepts the abuse controls view', () => {
+    expect(parseAdminSearch({ tab: 'security-dashboard', securityView: 'abuse-controls' })).toMatchObject({
+      securityView: 'abuse-controls',
+    });
+  });
+
   it('keeps them on the security tab and drops them on a switch away', () => {
     expect(adminSearchForTab(securitySearch, 'security-dashboard')).toMatchObject(securitySearch);
     const switched = adminSearchForTab(securitySearch, 'users');
@@ -532,5 +538,16 @@ describe('Rate Limits params', () => {
       rateIntegration: undefined,
       rateView: undefined,
     });
+  });
+});
+
+describe('sideApp param ownership', () => {
+  const search = parseAdminSearch({ tab: 'credit-analytics', creditTab: 'side-apps', sideApp: 'app-a' });
+
+  it('is kept on credit-analytics and stripped when leaving it', () => {
+    expect(adminSearchForTab(search, 'credit-analytics')).toMatchObject({ creditTab: 'side-apps', sideApp: 'app-a' });
+    const switched = adminSearchForTab(search, 'users');
+    expect(switched.sideApp).toBeUndefined();
+    expect(switched.creditTab).toBeUndefined();
   });
 });

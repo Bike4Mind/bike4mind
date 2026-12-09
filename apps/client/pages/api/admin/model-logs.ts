@@ -1,8 +1,14 @@
 import { adminApi } from '@server/middlewares/adminApi';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
-import { Quest } from '@bike4mind/database';
+import { Quest, User } from '@bike4mind/database';
 import { escapeRegex } from '@bike4mind/utils/escapeRegex';
-import { AdminSupportAccessAction, ApiKeyScope } from '@bike4mind/common';
+import {
+  AdminSupportAccessAction,
+  ApiKeyScope,
+  hasAdminPermission,
+  isFullAdmin,
+  MODEL_LOGS_READ,
+} from '@bike4mind/common';
 import type { PipelineStage, Types } from 'mongoose';
 import { z } from 'zod';
 import { dateParam } from '@server/utils/dateParam';
@@ -58,6 +64,17 @@ const LIST_PROJECTION = {
   },
 };
 
+// Wider than canAccessAdmin (any direct grant counts), so a delegate's search never reaches an
+// account the per-log read would refuse.
+async function findAdminAccessUserIds(): Promise<string[]> {
+  const users = await User.find({
+    $or: [{ isAdmin: true }, { 'adminPermissions.0': { $exists: true } }, { 'adminRoleIds.0': { $exists: true } }],
+  })
+    .select('_id')
+    .lean<{ _id: Types.ObjectId }[]>();
+  return users.map(user => user._id.toString());
+}
+
 type ModelLogSummaryRow = {
   _id: Types.ObjectId;
   timestamp: Date;
@@ -72,7 +89,7 @@ type ModelLogSummaryRow = {
   artifacts: { type: string }[];
 };
 
-const handler = adminApi({ adminPermissions: { GET: 'support:read' }, requiredScopes: [ApiKeyScope.ADMIN] }).get(
+const handler = adminApi({ adminPermissions: { GET: MODEL_LOGS_READ }, requiredScopes: [ApiKeyScope.ADMIN] }).get(
   asyncHandler(async (req, res) => {
     try {
       const { startDate, endDate, model, search, supportCase, page, limit } = querySchema.parse(req.query);
@@ -80,7 +97,9 @@ const handler = adminApi({ adminPermissions: { GET: 'support:read' }, requiredSc
       // A text search matches prompt text across every user, so it is a support read: a case is
       // required and the search is recorded before results are served. Browsing by date and model
       // stays case-free.
-      const searchCtx: SupportActorContext | undefined = search ? authorizeSupportCase(req, supportCase) : undefined;
+      const searchCtx: SupportActorContext | undefined = search
+        ? authorizeSupportCase(req, supportCase, MODEL_LOGS_READ)
+        : undefined;
 
       // aggregate/countDocuments skip the softDeletePlugin's find hook, so filter tombstones here.
       const query: Record<string, unknown> = { deletedAt: null };
@@ -112,13 +131,21 @@ const handler = adminApi({ adminPermissions: { GET: 'support:read' }, requiredSc
         const escapedSearch = escapeRegex(search);
         query.$or = [
           { 'promptMeta.model.name': { $regex: escapedSearch, $options: 'i' } },
-          { 'promptMeta.prompt': { $regex: escapedSearch, $options: 'i' } },
+          // Matching on prompt text discloses content, so it needs the permission that opens a log's content.
+          ...(hasAdminPermission(req.user, 'logs:read_restricted')
+            ? [{ 'promptMeta.prompt': { $regex: escapedSearch, $options: 'i' } }]
+            : []),
           {
             'promptMeta.executionTracking.steps': {
               $elemMatch: { name: { $regex: escapedSearch, $options: 'i' } },
             },
           },
         ];
+        // A delegate searches only logs with a recorded owner that holds no admin access, matching
+        // the owner refusal model-logs/[id] applies to the same reader.
+        if (!isFullAdmin(req.user)) {
+          query['promptMeta.session.userId'] = { $exists: true, $nin: [null, ...(await findAdminAccessUserIds())] };
+        }
       }
 
       const pipeline: PipelineStage[] = [
@@ -149,7 +176,7 @@ const handler = adminApi({ adminPermissions: { GET: 'support:read' }, requiredSc
         limit,
       });
     } catch (error) {
-      console.error('Error fetching model logs:', error);
+      req.logger.error('Error fetching model logs', { error });
       throw error; // Let the error handler middleware handle it
     }
   })

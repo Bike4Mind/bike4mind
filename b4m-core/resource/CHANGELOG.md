@@ -1,5 +1,53 @@
 # @bike4mind/resource
 
+## 3.8.0
+
+### Minor Changes
+
+- [#9663](https://github.com/Bike4Mind/bike4mind/pull/9663) [`44a7393`](https://github.com/Bike4Mind/bike4mind/commit/44a73930a0f6d09c44cff70ced74261863c6ce88) Thanks [@onoya](https://github.com/onoya)! - remote host registry, relay tickets and device revoke
+
+- [#9771](https://github.com/Bike4Mind/bike4mind/pull/9771) [`ebf0404`](https://github.com/Bike4Mind/bike4mind/commit/ebf04043cefaa5c67c798758792ac3df88da982f) Thanks [@vinchi777](https://github.com/vinchi777)! - optional Atlas adapter for the database view
+
+### Patch Changes
+
+- [#9682](https://github.com/Bike4Mind/bike4mind/pull/9682) [`d40a8e0`](https://github.com/Bike4Mind/bike4mind/commit/d40a8e052c683ab34655c6c49322d3f1739d230a) Thanks [@onoya](https://github.com/onoya)! - keep the frontend server Lambda environment under 4 KB
+
+## 3.7.2
+
+### Patch Changes
+
+- [#9500](https://github.com/Bike4Mind/bike4mind/pull/9500) [`624c6d8`](https://github.com/Bike4Mind/bike4mind/commit/624c6d8ddec8d910b677b6177566a6c24c26ecd4) Thanks [@poysama](https://github.com/poysama)! - rework the security scans view
+
+## 3.7.1
+
+### Patch Changes
+
+- [#9124](https://github.com/Bike4Mind/bike4mind/pull/9124) [`c2c575d`](https://github.com/Bike4Mind/bike4mind/commit/c2c575d2e472c1dd7b28b3e549d9bd2f9868b0a4) Thanks [@poysama](https://github.com/poysama)! - remove SecOps triage
+
+## 3.7.0
+
+### Minor Changes
+
+- [#8593](https://github.com/Bike4Mind/bike4mind/pull/8593) [`bcc44a5`](https://github.com/Bike4Mind/bike4mind/commit/bcc44a579d5086fb9491ac5da88081eb76d0a892) Thanks [@jjmarfa](https://github.com/jjmarfa)! - add a previous master key slot and a rewrap command for memory keys
+
+## 3.6.0
+
+### Minor Changes
+
+- [#8465](https://github.com/Bike4Mind/bike4mind/pull/8465) [`8ba6c23`](https://github.com/Bike4Mind/bike4mind/commit/8ba6c23d597ff8dfdf966418b1b1818dbe3592a3) Thanks [@maconard](https://github.com/maconard)! - asynchronous function calls for runs longer than a request can wait
+
+### Patch Changes
+
+- [#8353](https://github.com/Bike4Mind/bike4mind/pull/8353) [`8611b8e`](https://github.com/Bike4Mind/bike4mind/commit/8611b8e90d2fb3ac5daab00f1c2ffb8761785c4a) Thanks [@poysama](https://github.com/poysama)! - remove LiveOps triage
+
+## 3.5.0
+
+### Minor Changes
+
+- [#7849](https://github.com/Bike4Mind/bike4mind/pull/7849) [`11494a0`](https://github.com/Bike4Mind/bike4mind/commit/11494a0c114a597c536351a746ae08549aa935a3) Thanks [@onoya](https://github.com/onoya)! - export Productions to MP4 with an ffmpeg render worker and multi-size export pack
+
+- [#8024](https://github.com/Bike4Mind/bike4mind/pull/8024) [`84f6027`](https://github.com/Bike4Mind/bike4mind/commit/84f6027d6a31ec86bb60dba82e315dfa8ea3a24d) Thanks [@poysama](https://github.com/poysama)! - sign with a dedicated secret and per-purpose derived keys
+
 ## 3.4.0
 
 ### Minor Changes

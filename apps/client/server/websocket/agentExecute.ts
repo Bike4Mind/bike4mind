@@ -45,6 +45,7 @@ import {
   type ExecutorTarget,
 } from '@bike4mind/server-utils/utils/dispatchAgentExecution';
 import type { APIGatewayProxyWebsocketEventV2 } from 'aws-lambda';
+import { Resource } from 'sst';
 import { z } from 'zod';
 import {
   GenerateImageToolCallSchema,
@@ -154,6 +155,9 @@ const StartCommandSchema = BaseMessageSchema.extend({
   // continuations keep it. Capped like every other caller-supplied prompt body (the client
   // refuses an over-cap launch before sending). Must stay in sync with `StartExecutionSchema`.
   systemContext: z.string().max(PROMPT_TEXT_MAX).optional(),
+  // The Studio production a Direct launch directs. startAgentExecution marks the session with it only after its own
+  // access and ownership checks (an id that fails them is ignored); see `productionCompositionId` there.
+  productionCompositionId: z.string().max(64).optional(),
 });
 
 const AbortCommandSchema = BaseMessageSchema.extend({
@@ -210,7 +214,10 @@ const UnsubscribeCommandSchema = BaseMessageSchema.extend({
 
 export const func = withWebSocketContext<APIGatewayProxyWebsocketEventV2>(async (event, _context, logger) => {
   const { connectionId, domainName, stage } = event.requestContext;
-  const endpoint = `https://${domainName}/${stage}`;
+  // Self-host has no API Gateway: replies go through the ws gateway's plain-HTTP management
+  // endpoint (see pages/api/internal/ws/[action].ts), which https://<domain>/<stage> cannot reach.
+  const endpoint =
+    process.env.B4M_SELF_HOST === 'true' ? Resource.websocket.managementEndpoint : `https://${domainName}/${stage}`;
 
   let body: z.infer<typeof BaseMessageSchema>;
   try {
@@ -362,6 +369,7 @@ async function handleStart(
         audioConfig: cmd.audioConfig,
         routingSource: cmd.routingSource,
         systemContext: cmd.systemContext,
+        productionCompositionId: cmd.productionCompositionId,
       },
       logger
     );
@@ -395,8 +403,8 @@ async function handleAbort(
   endpoint: string,
   logger: Logger
 ): Promise<void> {
-  const execution = await agentExecutionRepository.findById(cmd.executionId);
-  if (!execution || execution.userId !== userId) {
+  const owned = await agentExecutionRepository.findById(cmd.executionId);
+  if (!owned || owned.userId !== userId) {
     await sendAgentEvent(connectionId, endpoint, {
       action: 'agent_error',
       message: 'Execution not found',
@@ -405,6 +413,10 @@ async function handleAbort(
   }
 
   await agentExecutionRepository.setAbortFlag(cmd.executionId);
+  // Re-read after the flag: an executor handing off to a subagent/DAG between the read above
+  // and the flag write would otherwise leave its children uncascaded. Its abort-guarded
+  // setWaitingOn* writes fail once the flag is set, so one of the two sides always cascades.
+  const execution = (await agentExecutionRepository.findById(cmd.executionId)) ?? owned;
 
   // No executor is currently running for these statuses, so the abort flag won't be
   // polled. Mark aborted directly. `awaiting_subagent` joins the list because the
@@ -449,8 +461,9 @@ async function handleAbort(
       });
       // Same logic as subagent / background - terminal-mark statuses that no
       // executor is actively running so they're recorded as aborted, not stuck.
+      // Conditional on the status read above so a child claimed since then is left to its executor.
       if (child.status === 'pending' || child.status === 'awaiting_permission' || child.status === 'paused') {
-        await agentExecutionRepository.markAborted(childId).catch(() => {});
+        await agentExecutionRepository.markAbortedIfStatus(childId, [child.status]).catch(() => false);
       }
     }
   }
@@ -528,9 +541,9 @@ async function rememberToolDecision(
  * previous executor handoff, not in the AgentExecution document, so this handler cannot
  * read it. The resumed executor starts at depth 0. This is safe on two counts: permission
  * pauses are user-driven, not loop-driven, so they cannot self-dispatch a runaway on
- * their own; and the resume runs as status `continuing`, which the executor still
- * bounds via the persisted `lambdaInvocationCount` guard (MAX_LAMBDA_HANDOFFS) - a
- * counter the message payload cannot reset.
+ * their own. `resumedBy: 'user'` keeps the click itself off the executor's
+ * `lambdaInvocationCount` budget (MAX_LAMBDA_HANDOFFS); any timeout self-dispatch after
+ * it still counts, and the payload can only skip an increment, never reset the counter.
  */
 async function dispatchPermissionResume(
   executionId: string,
@@ -538,7 +551,7 @@ async function dispatchPermissionResume(
   target: ExecutorTarget
 ): Promise<void> {
   await agentExecutionRepository.updateStatus(executionId, 'continuing');
-  await dispatchAgentExecution({ executionId, connectionId }, target);
+  await dispatchAgentExecution({ executionId, connectionId, resumedBy: 'user' }, target);
 }
 
 export async function handlePermissionResponse(
@@ -870,7 +883,8 @@ async function sendExecutionSnapshot(
   // But both ride the same WS frame, so the budget is shared - see
   // `decideInlineBudgets`. Like `steps`, oversize children fall back to REST
   // hydration via `/api/agent-executions/[id]`.
-  const childSnapshots = await buildChildExecutionSnapshots(execution.id);
+  // Reconnect is gated on execution.userId === userId above, so the caller started the run and sees its own output.
+  const childSnapshots = await buildChildExecutionSnapshots(execution.id, { isOwner: true });
   const childrenJsonSize = childSnapshots.length > 0 ? Buffer.byteLength(JSON.stringify(childSnapshots), 'utf8') : 0;
   const { includeStepsInline, includeChildrenInline } = decideInlineBudgets(stepsJsonSize, childrenJsonSize);
 

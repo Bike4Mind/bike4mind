@@ -8,23 +8,34 @@ import {
   MAX_BULK_ITEMS,
   SessionListFilters,
   SessionUpdateRequest,
+  type SessionRetentionMode,
 } from '@bike4mind/common';
 import { getSurfaceChatContext } from '@client/app/utils/surfaceChatContext';
 
 export const getSessionsFromServer = async (
   search: string = '',
-  options: { pagination: { page: number; limit: number }; surface?: string; filters?: SessionListFilters } = {
+  options: {
+    pagination: { page: number; limit: number };
+    /** A previous page's `nextCursor`; the server then ignores `pagination.page`. */
+    cursor?: string;
+    surface?: string;
+    filters?: SessionListFilters;
+  } = {
     pagination: { page: 1, limit: 10 },
   }
 ) => {
-  const response = await api.get<{ data: ISessionDocument[]; hasMore: boolean }>(`/api/sessions`, {
-    params: {
-      search,
-      pagination: options.pagination,
-      ...(options.surface ? { surface: options.surface } : {}),
-      ...options.filters,
-    },
-  });
+  const response = await api.get<{ data: ISessionDocument[]; hasMore: boolean; nextCursor?: string | null }>(
+    `/api/sessions`,
+    {
+      params: {
+        search,
+        pagination: options.pagination,
+        ...(options.cursor ? { cursor: options.cursor } : {}),
+        ...(options.surface ? { surface: options.surface } : {}),
+        ...options.filters,
+      },
+    }
+  );
 
   return response.data;
 };
@@ -115,7 +126,6 @@ export const pushChatMessage = async (
   sessionId: string,
   message: IChatHistoryItem,
   experimentalFeatures?: {
-    enableQuestMaster?: boolean;
     enableMementos: boolean;
     enableArtifacts: boolean;
     enableAgents: boolean;
@@ -135,7 +145,6 @@ export const pushChatMessage = async (
 
   const response = await api.post(`/api/sessions/${sessionId}/chat`, {
     ...message,
-    enableQuestMaster: experimentalFeatures?.enableQuestMaster,
     enableMementos: experimentalFeatures?.enableMementos,
     enableArtifacts: experimentalFeatures?.enableArtifacts,
     enableAgents: experimentalFeatures?.enableAgents,
@@ -173,11 +182,12 @@ export const generateNewSession = async (
   agentIds: string[] = [],
   projectId?: string,
   lastUsedModel?: string,
-  organizationId?: string
+  organizationId?: string,
+  options: { retentionMode?: SessionRetentionMode } = {}
 ) => {
   const response = await api.post<ISessionDocument>(
     `/api/sessions/create`,
-    { name, knowledgeIds, agentIds, projectId, lastUsedModel, organizationId },
+    { name, knowledgeIds, agentIds, projectId, lastUsedModel, organizationId, retentionMode: options.retentionMode },
     { timeout: SEND_REQUEST_TIMEOUT_MS }
   );
   return response.data;

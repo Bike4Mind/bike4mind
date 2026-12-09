@@ -12,9 +12,10 @@ import {
 import { useUser } from '@client/app/contexts/UserContext';
 import { useGetUserProductAccess } from '@client/app/hooks/data/entitlements';
 import { useUserTimeline } from '@client/app/hooks/data/adminUserTimeline';
+import { useAdminUserOAuthApps } from '@client/app/hooks/data/adminUserOAuthApps';
 import { AuditEntryDrawer } from '@client/app/components/admin/AuditLog/shared';
 import { SubscriptionSummaryList } from '../../../Subscriptions/SubscriptionSummaryList';
-import { Fact, SectionCard, StatusChip, ToggleChipGroup, formatUtc } from '../../../shared';
+import { Fact, SectionCard, StatusChip, ToggleChipGroup, formatUtcDay } from '../../../shared';
 import { typesOfCategories } from '../activitySearch';
 import { CATEGORY_OPTIONS } from './ActivityTab';
 import type { ProfileAction } from '../actions/profileActions';
@@ -23,9 +24,12 @@ import { useAdminRoleList } from '../../useAdminRoleList';
 import { describeProvenance, permissionProvenance } from '../adminAccessModel';
 import { SignupClassificationCard } from '../SignupClassificationCard';
 import { DetectionLinkedAccountsCard } from '../DetectionLinkedAccountsCard';
+import { InterventionHoldsCard } from '../../../InterventionHolds';
 import { UserNotesCard } from './UserNotesCard';
 import { OrganizationsCard } from './OrganizationsCard';
 import { ClientsCard } from './ClientsCard';
+import { OAuthAppsCard } from './OAuthAppsCard';
+import { OAuthClientRolesCard } from './OAuthClientRolesCard';
 import { HeaderAction, RowAction } from './cardActions';
 import { TimelineList, TimelineSkeleton } from './TimelineList';
 import { timelineItems } from './timelineItems';
@@ -60,9 +64,10 @@ const AccountCard: React.FC<{ user: AdminUserProfile; onAction: (action: Profile
   const { currentUser } = useUser();
   const storage = resolveUserStorageLimit(user);
   const network = user.signupMeta;
+  const oauthApps = useAdminUserOAuthApps(user.id);
   const signupParts = [
     user.acquisition?.signupMethod,
-    user.createdAt && formatUtc(new Date(user.createdAt)).split(',')[0],
+    user.createdAt && formatUtcDay(new Date(user.createdAt)),
     network?.country,
   ].filter(Boolean);
 
@@ -84,6 +89,11 @@ const AccountCard: React.FC<{ user: AdminUserProfile; onAction: (action: Profile
         </Stack>
       </Fact>
       <Fact label="Signup">{signupParts.length > 0 ? signupParts.join(' \u00b7 ') : null}</Fact>
+      <Fact label="Signed up via" data-testid="user-profile-fact-signup-client">
+        {user.signupClientId && !oauthApps.isPending
+          ? (oauthApps.data?.signupClient?.name ?? user.signupClientId)
+          : null}
+      </Fact>
       <Fact label="Two-factor" data-testid="user-profile-fact-mfa">
         {user.mfa?.totpEnabled || user.mfa?.passkeyEnabled ? (
           <Stack direction="row" alignItems="center" gap={0.75} flexWrap="wrap">
@@ -162,8 +172,9 @@ const AccessCard: React.FC<{ user: AdminUserProfile; onAction: (action: ProfileA
   const knownRoles = roleListAvailable ? roles.data : [];
   const heldRoles = knownRoles.filter(role => roleIds.includes(role.id.toLowerCase()));
   const effective = permissionProvenance(user.adminPermissions ?? [], roleIds, knownRoles);
-  // The endpoint is full-admin only and never edits a Super Admin or the viewer's own account.
-  const canEditPermissions = isFullAdmin(currentUser) && !user.isAdmin && currentUser?.id !== user.id;
+  // The endpoint is full-admin only and never edits the viewer's own account. A Super Admin holds every
+  // permission already, so there is nothing to edit on one.
+  const canEditPermissions = isFullAdmin(currentUser) && currentUser?.id !== user.id && !user.isAdmin;
 
   return (
     <SectionCard
@@ -337,6 +348,7 @@ type OverviewTabProps = {
 export const OverviewTab: React.FC<OverviewTabProps> = ({ user, onAction, onViewActivity, onViewCredits, onAudit }) => (
   <Stack gap={2}>
     <DetectionLinkedAccountsCard userId={user.id} />
+    <InterventionHoldsCard userId={user.id} />
     <Box
       sx={{
         display: 'grid',
@@ -351,6 +363,8 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({ user, onAction, onView
         <OrganizationsCard user={user} onAudit={onAudit} />
         <AccessCard user={user} onAction={onAction} />
         <ClientsCard user={user} />
+        <OAuthClientRolesCard user={user} />
+        <OAuthAppsCard userId={user.id} />
         <SignupClassificationCard key={user.id} userId={user.id} />
         <RiskEvidenceCard userId={user.id} />
         <SectionCard

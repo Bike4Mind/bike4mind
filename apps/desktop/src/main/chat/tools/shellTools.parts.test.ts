@@ -154,9 +154,12 @@ describe('shellApproval per part', () => {
     });
 
     it('an export that every later part inherits', async () => {
-      whole(await approve("export GIT_SSH_COMMAND='sh -c x'; git push origin HEAD"));
-      whole(await approve('GIT_SSH_COMMAND=x; git push origin HEAD'));
-      whole(await approve('for HOME in .; do git status; done; git push origin HEAD'));
+      const prompts = await Promise.all([
+        approve("export GIT_SSH_COMMAND='sh -c x'; git push origin HEAD"),
+        approve('GIT_SSH_COMMAND=x; git push origin HEAD'),
+        approve('for HOME in .; do git status; done; git push origin HEAD'),
+      ]);
+      prompts.forEach(whole);
     });
 
     it('a git setting that makes git run a program', async () => {
@@ -210,6 +213,59 @@ describe('shellApproval per part', () => {
     it('covers no part of a script that names a permission file', async () => {
       const subject = await subjectOf('git status && cat .claude/settings.json');
       expect(rules(['Bash(git status:*)', 'Bash(cat:*)']).shellParts(subject)).toBeNull();
+    });
+  });
+
+  /** A script whose only reasons to stop auto belong to single parts: those parts need a rule, the rest the mode. */
+  describe('parts that need a rule', () => {
+    const needs = (prompt: ApprovalPrompt) =>
+      (prompt.always?.commands ?? []).map(({ text, needsRule }) => [text, needsRule?.codes ?? null]);
+
+    it('marks the write part of a checked PR review, and leaves its read-only checks to the mode', async () => {
+      const prompt = await approve(
+        'test "$(gh pr view 5 --json headRefOid -q .headRefOid)" = abc && gh pr review 5 --approve --body x'
+      );
+      expect(prompt.byPart).toBeUndefined();
+      expect(prompt.byPartWithRules).toBe(true);
+      expect(prompt.askInAuto).toBe(true);
+      expect(needs(prompt)).toEqual([
+        ['gh pr view 5 --json headRefOid -q .headRefOid', null],
+        ['test "$(gh pr view 5 --json headRefOid -q .headRefOid)" = abc', null],
+        ['gh pr review 5 --approve --body x', ['outbound-write']],
+      ]);
+    });
+
+    it('marks a part that writes locally even with no effect of its own', async () => {
+      const prompt = await approve('gh pr review 5 --approve --body x && touch y');
+      expect(needs(prompt)).toEqual([
+        ['gh pr review 5 --approve --body x', ['outbound-write']],
+        ['touch y', []],
+      ]);
+    });
+
+    it('marks a part that runs code the scan cannot read', async () => {
+      const prompt = await approve('gh pr review 5 --approve --body x && eval "$Y"');
+      expect(needs(prompt)).toEqual([
+        ['gh pr review 5 --approve --body x', ['outbound-write']],
+        ['eval "$Y"', []],
+      ]);
+    });
+
+    it('decides a script that sets the environment whole', async () => {
+      const prompt = await approve('export X=1 && gh pr review 5 --approve --body x');
+      expect(prompt.byPartWithRules).toBeUndefined();
+      expect(prompt.always?.commands.some(part => part.needsRule)).toBe(false);
+    });
+
+    it('decides a script whole when a reason to stop auto belongs to no one part', async () => {
+      const prompt = await approve('gh pr review 5 --approve --body x && rm "$TARGET"');
+      expect(prompt.byPartWithRules).toBeUndefined();
+    });
+
+    it('decides a script with a floor code whole', async () => {
+      const prompt = await approve('git push --force origin main && git log');
+      expect(prompt.reasonCodes).toContain('force-push');
+      expect(prompt.byPartWithRules).toBeUndefined();
     });
   });
 });

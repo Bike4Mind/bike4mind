@@ -3,7 +3,6 @@ import mongoose from 'mongoose';
 import type { MongoMemoryServer } from 'mongodb-memory-server';
 import {
   CALLABLE_FUNCTION_LIMITS,
-  CallableFunctionArtifactConflictError,
   CallableFunctionCapError,
   CallableFunctionProtectedFieldError,
   CallableFunctionSlugConflictError,
@@ -12,6 +11,7 @@ import {
   type CallableFunctionCreateInput,
   type CallableFunctionOwner,
   type FunctionContract,
+  type ICallableFunctionDataPin,
 } from '@bike4mind/common';
 import { createMongoServer } from '../../__test__/createMongoServer';
 import { CallableFunction, CallableFunctionOwnerError, callableFunctionRepository } from './CallableFunctionModel';
@@ -58,7 +58,6 @@ const fn = (overrides: Partial<CallableFunctionCreateInput> = {}): CallableFunct
   userId: 'user-1',
   slug: 'beam_midspan_deflection',
   description: RAW_CONTRACT.description,
-  state: 'draft',
   enabled: true,
   pin: {
     artifactId: 'artifact-1',
@@ -70,6 +69,14 @@ const fn = (overrides: Partial<CallableFunctionCreateInput> = {}): CallableFunct
   contract: parsedContract(),
   ...overrides,
 });
+
+const DATA_PIN: ICallableFunctionDataPin = {
+  name: 'points.csv',
+  sha256: 'a'.repeat(64),
+  bytes: 12,
+  sourceFileId: 'file-1',
+  pinnedAt: new Date(),
+};
 
 describe('CallableFunctionModel', () => {
   let mongoServer: MongoMemoryServer;
@@ -90,16 +97,20 @@ describe('CallableFunctionModel', () => {
   });
 
   describe('indexes', () => {
-    it('declares both unique indexes by name', async () => {
+    it('declares the unique name index, the grant and audience indexes and no index on the artifact', async () => {
       const byName = new Map((await CallableFunction.collection.indexes()).map(index => [index.name, index]));
       expect(byName.get('callablefn_owner_slug')).toMatchObject({
         key: { ownerType: 1, ownerKey: 1, slug: 1 },
         unique: true,
       });
-      expect(byName.get('callablefn_owner_artifact')).toMatchObject({
-        key: { ownerType: 1, ownerKey: 1, 'pin.artifactId': 1 },
-        unique: true,
-      });
+      expect([...byName.keys()].sort()).toEqual([
+        '_id_',
+        'callablefn_grant_org_state',
+        'callablefn_grant_project',
+        'callablefn_grant_users',
+        'callablefn_owner_slug',
+        'callablefn_platform_audience',
+      ]);
     });
 
     it('refuses a second function with the same slug for one owner', async () => {
@@ -115,11 +126,10 @@ describe('CallableFunctionModel', () => {
       expect(await CallableFunction.countDocuments({ slug: 'beam_midspan_deflection' })).toBe(2);
     });
 
-    it('refuses a second function from the same artifact for one owner', async () => {
+    it('allows a second function from the same artifact under another name', async () => {
       await callableFunctionRepository.create(fn());
-      const again = callableFunctionRepository.create(fn({ slug: 'other_name' }));
-      await expect(again).rejects.toThrow(CallableFunctionArtifactConflictError);
-      await expect(again).rejects.toMatchObject({ statusCode: 409, additionalInfo: { code: 'artifact_has_function' } });
+      await callableFunctionRepository.create(fn({ slug: 'other_name' }));
+      expect(await CallableFunction.countDocuments({ 'pin.artifactId': fn().pin.artifactId })).toBe(2);
     });
   });
 
@@ -320,6 +330,319 @@ describe('CallableFunctionModel', () => {
           description: RAW_CONTRACT.description,
         })
       ).rejects.toThrow(/contentHash/);
+    });
+
+    it('keeps the data pins', async () => {
+      const created = await callableFunctionRepository.create(fn());
+      const pinned = await callableFunctionRepository.setDataPins(created.id, OWNER, { updatedAt: created.updatedAt }, [
+        DATA_PIN,
+      ]);
+      expect(pinned?.pin.dataPins).toHaveLength(1);
+      const repinned = await callableFunctionRepository.repin(created.id, OWNER, 1, {
+        pin: nextPin(),
+        contract: parsedContract(),
+        description: RAW_CONTRACT.description,
+      });
+      expect(repinned?.pin.version).toBe(2);
+      expect(repinned?.pin.dataPins).toMatchObject([{ name: 'points.csv', sha256: DATA_PIN.sha256, bytes: 12 }]);
+    });
+  });
+
+  describe('setSources', () => {
+    it('returns a live function to draft and drops the frozen source pins', async () => {
+      const created = await callableFunctionRepository.create(fn());
+      const sourcePin = { name: 'base.csv', sha256: 'b'.repeat(64), bytes: 8, fetchedAt: new Date(0) };
+      const live = await callableFunctionRepository.promote(
+        created.id,
+        OWNER,
+        { updatedAt: created.updatedAt },
+        {
+          seq: 1,
+          runtime: { kind: 'pyodide-server', version: '0.25.1', packages: [] },
+          lastServerRun: { at: new Date(), passed: 1, failed: 0, results: [] },
+          trustLabel: 'verified',
+          contract: created.contract,
+          pin: created.pin,
+          description: created.description,
+          sourcePins: [sourcePin],
+        }
+      );
+      expect(live).toMatchObject({ state: 'live', pin: { sourcePins: [{ name: 'base.csv' }] } });
+      const updated = await callableFunctionRepository.setSources(created.id, OWNER, { updatedAt: live!.updatedAt }, [
+        { name: 'base.csv', url: 'https://data.example.com/base.csv', mode: 'pinned' },
+      ]);
+      expect(updated?.state).toBe('draft');
+      expect(updated?.pin.sourcePins).toBeUndefined();
+      expect(updated?.trustLabel).toBeUndefined();
+    });
+  });
+
+  describe('platform mark', () => {
+    type Saved = Awaited<ReturnType<typeof callableFunctionRepository.create>>;
+    const promoteAs = async (saved: Saved, trustLabel: 'verified' | 'unverified', seq = 1): Promise<Saved> => {
+      const promoted = await callableFunctionRepository.promote(
+        saved.id,
+        OWNER,
+        { updatedAt: saved.updatedAt },
+        {
+          seq,
+          runtime: { kind: 'pyodide-server', version: '0.25.1', packages: [] },
+          lastServerRun: { at: new Date(), passed: 1, failed: 0, results: [] },
+          trustLabel,
+          contract: saved.contract,
+          pin: saved.pin,
+          description: saved.description,
+          sourcePins: [],
+        }
+      );
+      if (!promoted) throw new Error('promotion did not land');
+      return promoted;
+    };
+    const mark = { setBy: 'admin-1', setAt: new Date('2026-01-03T00:00:00Z') };
+
+    it('marks only a live, verified function and records who set it', async () => {
+      const created = await callableFunctionRepository.create(fn());
+      expect(await callableFunctionRepository.setPlatformMark(created.id, mark)).toBeNull();
+      const unverified = await promoteAs(created, 'unverified');
+      expect(await callableFunctionRepository.setPlatformMark(created.id, mark)).toBeNull();
+      await promoteAs(unverified, 'verified', 2);
+      const marked = await callableFunctionRepository.setPlatformMark(created.id, mark);
+      expect(marked?.platform).toEqual(mark);
+      expect(marked?.trustLabel).toBe('verified');
+      expect(await callableFunctionRepository.setPlatformMark('not-an-id', mark)).toBeNull();
+    });
+
+    it('is cleared only by its own writer, and a generic update refuses it', async () => {
+      const created = await callableFunctionRepository.create(fn());
+      await promoteAs(created, 'verified');
+      await callableFunctionRepository.setPlatformMark(created.id, mark);
+      await expect(
+        callableFunctionRepository.update({ id: created.id, enabled: true } as never, { unset: ['platform'] } as never)
+      ).rejects.toBeInstanceOf(CallableFunctionProtectedFieldError);
+      await expect(
+        callableFunctionRepository.update({ id: created.id, platform: mark } as never)
+      ).rejects.toBeInstanceOf(CallableFunctionProtectedFieldError);
+      expect((await callableFunctionRepository.clearPlatformMark(created.id))?.platform).toBeUndefined();
+      expect(await callableFunctionRepository.clearPlatformMark(created.id)).toBeNull();
+    });
+
+    it('survives a verified promotion and is dropped by an unverified one', async () => {
+      const created = await callableFunctionRepository.create(fn());
+      await promoteAs(created, 'verified');
+      const marked = (await callableFunctionRepository.setPlatformMark(created.id, mark))!;
+      const again = await promoteAs(marked, 'verified', 2);
+      expect(again.platform).toEqual(mark);
+      const dropped = await promoteAs(again, 'unverified', 3);
+      expect(dropped.platform).toBeUndefined();
+      expect(dropped.trustLabel).toBe('unverified');
+    });
+
+    it('is dropped when an examples edit unverifies the function', async () => {
+      const created = await callableFunctionRepository.create(fn());
+      await promoteAs(created, 'verified');
+      const marked = (await callableFunctionRepository.setPlatformMark(created.id, mark))!;
+      const edited = await callableFunctionRepository.setExamples(
+        created.id,
+        OWNER,
+        { updatedAt: marked.updatedAt },
+        [],
+        { unverify: true }
+      );
+      expect(edited?.trustLabel).toBe('unverified');
+      expect(edited?.platform).toBeUndefined();
+    });
+
+    it('is dropped by a code, data, or source edit, and a verified re-promotion does not bring it back', async () => {
+      const created = await callableFunctionRepository.create(fn());
+      const live = await promoteAs(created, 'verified');
+      await callableFunctionRepository.setPlatformMark(created.id, mark);
+      const repinned = await callableFunctionRepository.repin(created.id, OWNER, 1, {
+        pin: {
+          artifactId: 'artifact-1',
+          version: 2,
+          contentHash: calculateContentHash(`${SOURCE}# v2\n`),
+          source: `${SOURCE}# v2\n`,
+          pinnedAt: new Date(),
+        },
+        contract: live.contract,
+        description: live.description,
+      });
+      expect(repinned?.state).toBe('draft');
+      expect(repinned?.platform).toBeUndefined();
+      const relive = await promoteAs(repinned!, 'verified', 2);
+      expect(relive.platform).toBeUndefined();
+
+      const remarked = (await callableFunctionRepository.setPlatformMark(created.id, mark))!;
+      const pinned = await callableFunctionRepository.setDataPins(
+        created.id,
+        OWNER,
+        { updatedAt: remarked.updatedAt },
+        [DATA_PIN]
+      );
+      expect(pinned?.platform).toBeUndefined();
+
+      await promoteAs(pinned!, 'verified', 3);
+      const marked = (await callableFunctionRepository.setPlatformMark(created.id, mark))!;
+      expect(marked.platform).toEqual(mark);
+      const resourced = await callableFunctionRepository.setSources(
+        created.id,
+        OWNER,
+        { updatedAt: marked.updatedAt },
+        [{ name: 'base.csv', url: 'https://data.example.com/base.csv', mode: 'pinned' }]
+      );
+      expect(resourced?.state).toBe('draft');
+      expect(resourced?.platform).toBeUndefined();
+    });
+
+    it('sets the audience only on a marked, live, verified function, and marking again keeps it', async () => {
+      const created = await callableFunctionRepository.create(fn());
+      expect(await callableFunctionRepository.setPlatformAudience(created.id, 'signed_in')).toBeNull();
+      await promoteAs(created, 'verified');
+      expect(await callableFunctionRepository.setPlatformAudience(created.id, 'signed_in')).toBeNull();
+      await callableFunctionRepository.setPlatformMark(created.id, mark);
+      const offered = await callableFunctionRepository.setPlatformAudience(created.id, 'signed_in');
+      expect(offered?.platform).toEqual({ ...mark, audience: 'signed_in' });
+      const later = { setBy: 'admin-2', setAt: new Date('2026-02-03T00:00:00Z') };
+      expect((await callableFunctionRepository.setPlatformMark(created.id, later))?.platform).toEqual({
+        ...later,
+        audience: 'signed_in',
+      });
+      await expect(
+        callableFunctionRepository.update({ id: created.id, 'platform.audience': 'signed_in' } as never)
+      ).rejects.toBeInstanceOf(CallableFunctionProtectedFieldError);
+      expect(await callableFunctionRepository.setPlatformAudience('not-an-id', 'signed_in')).toBeNull();
+    });
+
+    it('removes the audience alone, and answers null when there is none', async () => {
+      const created = await callableFunctionRepository.create(fn());
+      await promoteAs(created, 'verified');
+      await callableFunctionRepository.setPlatformMark(created.id, mark);
+      await callableFunctionRepository.setPlatformAudience(created.id, 'signed_in');
+      expect((await callableFunctionRepository.setPlatformAudience(created.id, null))?.platform).toEqual(mark);
+      expect(await callableFunctionRepository.setPlatformAudience(created.id, null)).toBeNull();
+    });
+
+    it('drops the audience with the mark: cleared, unverified, or returned to draft', async () => {
+      const created = await callableFunctionRepository.create(fn());
+      const offer = async () => {
+        await callableFunctionRepository.setPlatformMark(created.id, mark);
+        const offered = await callableFunctionRepository.setPlatformAudience(created.id, 'signed_in');
+        expect(offered?.platform?.audience).toBe('signed_in');
+        return offered!;
+      };
+      const live = await promoteAs(created, 'verified');
+      await offer();
+      expect((await callableFunctionRepository.clearPlatformMark(created.id))?.platform).toBeUndefined();
+
+      const offered = await offer();
+      const unverified = await callableFunctionRepository.setExamples(
+        created.id,
+        OWNER,
+        { updatedAt: offered.updatedAt },
+        [],
+        { unverify: true }
+      );
+      expect(unverified?.platform).toBeUndefined();
+
+      await promoteAs(unverified!, 'verified', 2);
+      await offer();
+      const repinned = await callableFunctionRepository.repin(created.id, OWNER, 1, {
+        pin: {
+          artifactId: 'artifact-1',
+          version: 2,
+          contentHash: calculateContentHash(`${SOURCE}# v2\n`),
+          source: `${SOURCE}# v2\n`,
+          pinnedAt: new Date(),
+        },
+        contract: live.contract,
+        description: live.description,
+      });
+      expect(repinned?.platform).toBeUndefined();
+      expect((await promoteAs(repinned!, 'verified', 3)).platform).toBeUndefined();
+
+      const unverifiedAgain = await promoteAs(await offer(), 'unverified', 4);
+      expect(unverifiedAgain.platform).toBeUndefined();
+
+      await promoteAs(unverifiedAgain, 'verified', 5);
+      const beforeData = await offer();
+      const pinned = await callableFunctionRepository.setDataPins(
+        created.id,
+        OWNER,
+        { updatedAt: beforeData.updatedAt },
+        [DATA_PIN]
+      );
+      expect(pinned?.platform).toBeUndefined();
+
+      await promoteAs(pinned!, 'verified', 6);
+      const beforeSources = await offer();
+      const resourced = await callableFunctionRepository.setSources(
+        created.id,
+        OWNER,
+        { updatedAt: beforeSources.updatedAt },
+        [{ name: 'base.csv', url: 'https://data.example.com/base.csv', mode: 'pinned' }]
+      );
+      expect(resourced?.platform).toBeUndefined();
+    });
+
+    it('lists an offered function for anyone but its owner, only while the record is live and offered', async () => {
+      const created = await callableFunctionRepository.create(fn());
+      await promoteAs(created, 'verified');
+      const reach = { userId: 'someone-else', projectIds: [], organizationIds: [] };
+      expect(await callableFunctionRepository.listSharedWith(reach)).toEqual([]);
+      await callableFunctionRepository.setPlatformMark(created.id, mark);
+      expect(await callableFunctionRepository.listSharedWith(reach)).toEqual([]);
+      await callableFunctionRepository.setPlatformAudience(created.id, 'signed_in');
+      const [listed] = await callableFunctionRepository.listSharedWith(reach);
+      expect(listed?.slug).toBe(created.slug);
+      expect(JSON.stringify(listed)).not.toContain('def run');
+      expect(await callableFunctionRepository.listSharedWith({ ...reach, userId: OWNER.ownerKey })).toEqual([]);
+
+      // A record left a draft with its kept promotion is not offered, as `isOfferedToEverySignedInPerson` reads it.
+      await CallableFunction.collection.updateOne(
+        { _id: new mongoose.Types.ObjectId(created.id) },
+        { $set: { state: 'draft' } }
+      );
+      expect(await callableFunctionRepository.listSharedWith(reach)).toEqual([]);
+    });
+  });
+
+  describe('setDataPins', () => {
+    it('returns a live function to draft and drops its promoted runtime and label', async () => {
+      const created = await callableFunctionRepository.create(fn());
+      const live = await callableFunctionRepository.promote(
+        created.id,
+        OWNER,
+        { updatedAt: created.updatedAt },
+        {
+          seq: 1,
+          runtime: { kind: 'pyodide-server', version: '0.25.1', packages: [] },
+          lastServerRun: { at: new Date(), passed: 1, failed: 0, results: [] },
+          trustLabel: 'verified',
+          contract: created.contract,
+          pin: created.pin,
+          description: created.description,
+        }
+      );
+      expect(live).toMatchObject({ state: 'live', trustLabel: 'verified', pin: { seq: 1 } });
+      const pinned = await callableFunctionRepository.setDataPins(created.id, OWNER, { updatedAt: live!.updatedAt }, [
+        DATA_PIN,
+      ]);
+      expect(pinned?.state).toBe('draft');
+      expect(pinned?.trustLabel).toBeUndefined();
+      expect(pinned?.lastServerRun).toBeUndefined();
+      expect(pinned?.pin.seq).toBeUndefined();
+      expect(pinned?.pin.runtime).toBeUndefined();
+      expect(pinned?.pin.dataPins).toHaveLength(1);
+    });
+
+    it('is null when stale or for another owner, and writes nothing', async () => {
+      const created = await callableFunctionRepository.create(fn());
+      const expected = { updatedAt: created.updatedAt };
+      expect(await callableFunctionRepository.setDataPins(created.id, OTHER, expected, [DATA_PIN])).toBeNull();
+      expect(
+        await callableFunctionRepository.setDataPins(created.id, OWNER, { updatedAt: new Date(0) }, [DATA_PIN])
+      ).toBeNull();
+      expect((await callableFunctionRepository.findByIdForOwner(created.id, OWNER))?.pin.dataPins ?? []).toEqual([]);
     });
   });
 

@@ -1,78 +1,65 @@
-import { describe, expect, it, vi } from 'vitest';
-import type { ChatSessionSummary, CreateCodeSessionResult } from '@shared/chat';
+import type { ChatSessionSummary } from '@shared/chat';
 import { IPC_CHANNELS } from '@shared/ipc';
-import { registerSessionCreateIpc, type SessionCreation } from './sessionCreateIpc';
+import { describe, expect, it, vi } from 'vitest';
+import { plainSessionMode, registerSessionCreateIpc, type SessionCreation } from './sessionCreateIpc';
 
-const created = { id: 'fresh', title: 'fresh' } as ChatSessionSummary;
-const placed = { sections: [{ id: 's1', name: 'Work' }], assignments: { fresh: 's1' } };
+type Handler = (event: unknown, request: unknown) => Promise<unknown>;
 
-function setup(overrides: Partial<SessionCreation> = {}) {
+function register(web: ChatSessionSummary | null = null) {
+  const handlers = new Map<string, Handler>();
   const creation: SessionCreation = {
-    createSession: vi.fn(() => Promise.resolve(created)),
-    createCodeSession: vi.fn((): Promise<CreateCodeSessionResult> => Promise.resolve({ ok: true, session: created })),
-    place: vi.fn(() => Promise.resolve({ sections: placed, failed: false })),
-    rememberFolder: vi.fn(),
-    ...overrides,
+    createSession: vi.fn(async mode => ({ id: 's1', mode }) as ChatSessionSummary),
+    createWebSession: vi.fn(async () => web),
+    place: vi.fn(async () => ({ failed: false })),
   };
-  const handlers = new Map<string, (...args: unknown[]) => unknown>();
   registerSessionCreateIpc(
-    {
-      handle: (channel: string, listener: (...args: never[]) => unknown) =>
-        void handlers.set(channel, listener as never),
-    },
+    { handle: (channel: string, handler: Handler) => handlers.set(channel, handler) } as never,
     creation
   );
-  const call = (channel: string, ...args: unknown[]) => handlers.get(channel)?.({}, ...args);
-  return { creation, call };
+  const create = (request: unknown) => handlers.get(IPC_CHANNELS.chatCreateSession)?.(undefined, request);
+  return { creation, create };
 }
 
-describe('session create IPC handlers', () => {
-  it('files a new Chat session in the requested section and answers the sidebar state', async () => {
-    const { creation, call } = setup();
+describe('session create IPC', () => {
+  it('starts a Studio session only when the request names it', async () => {
+    const { creation, create } = register();
+    await create({ mode: 'studio' });
+    await create({ sectionId: 'x' });
+    await create(undefined);
+    expect(vi.mocked(creation.createSession).mock.calls).toEqual([['studio'], ['chat'], ['chat']]);
+  });
 
-    await expect(call(IPC_CHANNELS.chatCreateSession, { sectionId: 's1' })).resolves.toEqual({
-      session: created,
-      sidebarSections: placed,
+  it('reads anything else the renderer sends as Chat', () => {
+    for (const value of ['code', 'STUDIO', 1, null, {}]) expect(plainSessionMode(value)).toBe('chat');
+    expect(plainSessionMode('studio')).toBe('studio');
+  });
+
+  describe('a first send asking for a web chat', () => {
+    const web = { model: 'gpt-5', prompt: 'hello', attachments: 0 };
+
+    it('starts the web chat when main can, and places it like any other', async () => {
+      const linked = { id: 'bw-abc-n1', mode: 'chat' } as ChatSessionSummary;
+      const { creation, create } = register(linked);
+      await expect(create({ sectionId: 'x', web })).resolves.toMatchObject({ session: linked });
+      expect(creation.createWebSession).toHaveBeenCalledWith(web);
+      expect(creation.createSession).not.toHaveBeenCalled();
+      expect(creation.place).toHaveBeenCalledWith('bw-abc-n1', 'x');
     });
 
-    expect(creation.place).toHaveBeenCalledWith('fresh', 's1');
-  });
-
-  it('files a new Code session in the requested section and answers the sidebar state', async () => {
-    const { creation, call } = setup();
-
-    await expect(call(IPC_CHANNELS.chatCreateCodeSession, { sectionId: 's1' })).resolves.toEqual({
-      ok: true,
-      session: created,
-      sidebarSections: placed,
+    it('falls back to a local chat when main cannot start one', async () => {
+      const { creation, create } = register(null);
+      await expect(create({ web })).resolves.toMatchObject({ session: { id: 's1' } });
+      expect(vi.mocked(creation.createSession).mock.calls).toEqual([['chat']]);
     });
 
-    expect(creation.place).toHaveBeenCalledWith('fresh', 's1');
-  });
-
-  it('creates a Chat session without a section when none is asked for', async () => {
-    const { creation, call } = setup();
-
-    await call(IPC_CHANNELS.chatCreateSession);
-
-    expect(creation.place).toHaveBeenCalledWith('fresh', undefined);
-  });
-
-  it('passes a refused Code session through and files nothing', async () => {
-    const refusal: CreateCodeSessionResult = { ok: false, error: 'no worktree' };
-    const { creation, call } = setup({ createCodeSession: vi.fn(() => Promise.resolve(refusal)) });
-
-    await expect(call(IPC_CHANNELS.chatCreateCodeSession, { sectionId: 's1' })).resolves.toEqual(refusal);
-
-    expect(creation.place).not.toHaveBeenCalled();
-  });
-
-  it('still answers the session when its section could not be saved', async () => {
-    const { call } = setup({ place: vi.fn(() => Promise.resolve({ failed: true })) });
-
-    await expect(call(IPC_CHANNELS.chatCreateSession, { sectionId: 's1' })).resolves.toEqual({
-      session: created,
-      placementFailed: true,
+    it('never asks for a Studio session or a malformed request', async () => {
+      const { creation, create } = register({ id: 'bw-abc-n1' } as ChatSessionSummary);
+      await create({ mode: 'studio', web });
+      await create({ web: { model: '', prompt: 'x', attachments: 0 } });
+      await create({ web: { model: 'gpt-5', prompt: 'x', attachments: -1 } });
+      await create({ web: 'yes' });
+      expect(creation.createWebSession).not.toHaveBeenCalled();
+      expect(vi.mocked(creation.createSession).mock.calls).toEqual([['studio'], ['chat'], ['chat'], ['chat']]);
     });
   });
 });

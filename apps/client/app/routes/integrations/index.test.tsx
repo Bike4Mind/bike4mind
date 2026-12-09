@@ -56,6 +56,12 @@ describe('IntegrationsPage tabs', () => {
     expect(screen.queryByTestId('api-keys-stub')).not.toBeInTheDocument();
   });
 
+  it('names the page in the tab title, replacing the previous page title', () => {
+    document.title = 'New Notebook';
+    renderPage();
+    expect(document.title).toBe('Connections');
+  });
+
   it('selects the API Keys tab for ?tab=api-keys without mounting the gallery', () => {
     router.search = { tab: 'api-keys' };
     renderPage();

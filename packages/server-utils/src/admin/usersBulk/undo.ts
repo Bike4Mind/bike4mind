@@ -9,6 +9,7 @@ import {
   errorMessage,
   undoKey,
   userOwnerKey,
+  type RevertBatchDetectionGrades,
   type RunInTransaction,
   type UndoRecord,
   type UserUndoSnapshot,
@@ -31,6 +32,8 @@ export type UndoDeps = {
   budgetMs?: number;
   /** Removes exactly these domains from blockedEmailDomains in one audited write; returns those removed. */
   unblockEmailDomains: (domains: string[], batchId: string) => Promise<string[]>;
+  /** Removes the detection grades the batch recorded, once any of its users or domains is reverted. Must not fail the undo. */
+  revertDetectionGrades: RevertBatchDetectionGrades;
   logger?: UsersBulkLogger;
   now?: () => Date;
 };
@@ -86,6 +89,7 @@ async function revertUser(
       ({ creditTransactionId } = await db.adjustCredits({
         userId,
         delta: reverse,
+        purpose: snapshot.creditDelta < 0 ? 'deduction_reversal' : 'adjustment',
         actorId: record.adminId,
         previousBalance: user.currentCredits,
         note: `Undo of bulk ${record.action} batch ${record.batchId}`,
@@ -137,7 +141,7 @@ export async function undoAdminUsersBulk(
   adminId: string,
   deps: UndoDeps,
   /** Throws when the caller may no longer make the batch's own action; runs before the record is taken. */
-  authorize: (record: UndoRecord) => void = () => {}
+  authorize: (record: UndoRecord) => void | Promise<void> = () => {}
 ): Promise<AdminUsersBulkUndoResult> {
   const clock = deps.now ?? (() => new Date());
   const now = clock();
@@ -146,7 +150,7 @@ export async function undoAdminUsersBulk(
   if (!found) throw new HTTPError(HTTP_GONE, EXPIRED_MESSAGE);
   const record = parseRecord(found.result);
   if (record.adminId !== adminId) throw new ForbiddenError('Only the admin who ran a bulk action can undo it.');
-  authorize(record);
+  await authorize(record);
   if (now.getTime() > new Date(record.undoExpiresAt).getTime()) throw new HTTPError(HTTP_GONE, EXPIRED_MESSAGE);
   if (!(await deps.store.deleteByKeyAndReturn(key))) throw new ConflictError('This bulk action was already undone.');
 
@@ -161,7 +165,12 @@ export async function undoAdminUsersBulk(
     failures.push(...outcomes.flatMap(outcome => (outcome ? [outcome] : [])));
   }
   const notAttempted = record.users.slice(attempted);
+  const restored = attempted - failures.length;
   const stillBlockedDomains = await unblockDomains(record, deps);
+  const unblockedDomains = (record.blockedDomains ?? []).filter(domain => !stillBlockedDomains.includes(domain));
+  // A contain over already-suspended users grades the batch with only domains to release, so either undone half reverts it.
+  const detectionGradesReverted =
+    restored > 0 || unblockedDomains.length > 0 ? await revertDetectionGrades(record, deps) : 0;
   if (failures.length > 0 || notAttempted.length > 0 || stillBlockedDomains.length > 0)
     await storeRetryRecord(
       record,
@@ -169,14 +178,14 @@ export async function undoAdminUsersBulk(
       stillBlockedDomains,
       deps
     );
-  const stillBlocked = new Set(stillBlockedDomains);
   const failedUserIds = new Set(failures.map(failure => failure.snapshot.userId));
   return {
-    restored: attempted - failures.length,
+    restored,
+    ...(detectionGradesReverted > 0 ? { detectionGradesReverted } : {}),
     failed: failures.map(failure => ({ userId: failure.snapshot.userId, error: failure.error })),
     partial: notAttempted.length > 0,
     remaining: notAttempted.length,
-    unblockedDomains: (record.blockedDomains ?? []).filter(domain => !stillBlocked.has(domain)),
+    unblockedDomains,
     stillBlockedDomains,
     subscriptionsNotRestored: record.users
       .slice(0, attempted)
@@ -230,6 +239,16 @@ async function unblockDomains(record: UndoRecord, deps: UndoDeps): Promise<strin
   } catch (error) {
     deps.logger?.error('Users bulk undo failed to unblock email domains', { batchId: record.batchId, error });
     return domains;
+  }
+}
+
+/** Grades stay when this fails: the users are already reverted, and an admin can record another verdict. */
+async function revertDetectionGrades(record: UndoRecord, deps: UndoDeps): Promise<number> {
+  try {
+    return await deps.revertDetectionGrades(record.batchId);
+  } catch (error) {
+    deps.logger?.error('Users bulk undo failed to revert detection grades', { batchId: record.batchId, error });
+    return 0;
   }
 }
 

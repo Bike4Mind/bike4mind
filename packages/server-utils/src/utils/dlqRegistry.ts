@@ -46,7 +46,15 @@ export type DlqStaleWhen = (typeof DLQ_STALE_WHEN)[number];
 /** Limits staleWhen to bodies whose EventBridge detail-type is listed, for a queue shared by several jobs. */
 export type DlqStaleScope = { staleWhen?: DlqStaleWhen; staleDetailTypes?: readonly string[] };
 
-export type CoreDlqDescriptor = InspectableDlqDescriptor & DlqQueueHelp & { describe: DlqDescribe } & DlqStaleScope;
+/**
+ * restrictedBody: message bodies carry user content (e.g. full emails); listings show them to full admins and,
+ * per message, to logs:read_restricted delegates (readableRestrictedDlqBodies in apps/client/server/utils).
+ */
+export type DlqBodyAccess = { restrictedBody?: true };
+
+export type CoreDlqDescriptor = InspectableDlqDescriptor &
+  DlqQueueHelp & { describe: DlqDescribe } & DlqStaleScope &
+  DlqBodyAccess;
 
 const readPath = (value: unknown, path: string): unknown =>
   path
@@ -309,6 +317,18 @@ const DLQ_REGISTRY = [
     describe: firstEntity(entityAt('Export job', 'exportJobId'), entityAt('Feedback summary job', 'summaryJobId')),
   },
   {
+    label: 'callable-function-call',
+    displayName: 'Callable Function Call',
+    application: 'CallableFunctionCall',
+    sourceQueue: 'callableFunctionCallQueue',
+    description: 'Runs one asynchronous call of a saved Python function.',
+    replay: 'safe',
+    replayNote:
+      'A job dead-lettered before its claim runs the call on replay. One already claimed is skipped, and ends the call as an error if its worker was lost.',
+    owner: 'Chat',
+    describe: entityAt('Call', 'callId'),
+  },
+  {
     label: 'account-data-export',
     displayName: 'Account Data Export',
     application: 'AccountDataExport',
@@ -354,18 +374,6 @@ const DLQ_REGISTRY = [
       'The worker skips a job that is no longer running and treats an already succeeded render as done, so a replay only re-encodes a job that never finished.',
     owner: 'Generation jobs',
     describe: entityAt('Job', 'jobId'),
-  },
-  {
-    label: 'liveops-triage',
-    displayName: 'LiveOps Triage',
-    application: 'LiveOpsTriage',
-    sourceQueue: 'liveOpsTriageQueue',
-    description: 'Triages recent Slack alerts into issue tracker tickets for a LiveOps config.',
-    replay: 'unsafe',
-    replayNote:
-      'A run within 5 minutes of the last one is skipped and duplicate issues are deduplicated, but a later replay runs a fresh triage and posts the Slack summary again.',
-    owner: 'Platform ops',
-    describe: entityAt('Triage config', 'configId'),
   },
   {
     label: 'sre-fix',
@@ -462,18 +470,6 @@ const DLQ_REGISTRY = [
     describe: entityAt('Agent', 'agentId'),
   },
   {
-    label: 'secops-triage',
-    displayName: 'SecOps Triage',
-    application: 'SecOpsTriage',
-    sourceQueue: 'secopsTriageQueue',
-    description: 'Triages recent security alerts into issue tracker tickets.',
-    replay: 'unsafe',
-    replayNote:
-      'Matching open issues are updated rather than duplicated, but a replay runs a fresh triage and can post the Slack summary again.',
-    owner: 'Security ops',
-    describe: entityAt('Scan snapshot', 'snapshotId'),
-  },
-  {
     label: 'overwatch-analytics',
     displayName: 'Overwatch Analytics',
     application: 'OverwatchAnalytics',
@@ -482,6 +478,19 @@ const DLQ_REGISTRY = [
     replay: 'unsafe',
     replayNote: 'Handled by a premium module; confirm with the owner before replaying.',
     owner: 'Premium integrations',
+    describe: entityAt('Analytics event', 'eventId'),
+  },
+  {
+    label: 'overwatch-analytics-emit',
+    displayName: 'Overwatch Analytics Emit',
+    application: 'OverwatchAnalytics',
+    sourceQueue: 'overwatchAnalyticsQueue',
+    description:
+      'Billing and hop analytics events that Overwatch ingest refused after retries. No consumer reads this queue; replay moves them into Overwatch Analytics.',
+    replay: 'safe',
+    replayNote:
+      'Each body is one raw analytics event with a stable eventId, which the Overwatch Analytics consumer dedups on, so a replay of an event already counted is a no-op. Replay skips the ingest endpoint checks, so inspect events that ingest rejected with a 400 (invalid schema or key) before replaying, and replay only when ingest is this deployment.',
+    owner: 'Analytics',
     describe: entityAt('Analytics event', 'eventId'),
   },
   {
@@ -704,6 +713,18 @@ const DLQ_REGISTRY = [
     describe: noEntity,
   },
   {
+    label: 'detection-clear-case-digest',
+    displayName: 'Detection Clear-Case Digest',
+    application: 'Security',
+    sourceQueue: null,
+    replay: 'unsafe',
+    description: 'Retains failed daily detection clear-case digest invocations for inspection.',
+    replayNote:
+      "No SQS replay destination. Each run covers the 24h before its scheduled time, so a failed day's cases are not in the next digest: review them on the Detections page.",
+    owner: 'Security ops',
+    describe: noEntity,
+  },
+  {
     label: 'image-moderation-review-sweep',
     displayName: 'Image Moderation Review Sweep',
     application: 'Moderation',
@@ -786,6 +807,18 @@ const DLQ_REGISTRY = [
     staleWhen: 'superseded-schedule',
   },
   {
+    label: 'data-retention-enforcement',
+    displayName: 'Data Retention Enforcement',
+    application: 'Users',
+    sourceQueue: null,
+    replay: 'unsafe',
+    description: 'Retains failed data-subject retention enforcement invocations for inspection.',
+    replayNote: 'No SQS replay destination; the next daily run re-derives the same work.',
+    owner: 'Accounts',
+    describe: noEntity,
+    staleWhen: 'superseded-schedule',
+  },
+  {
     label: 'fab-file-moderation',
     displayName: 'FabFile Moderation',
     application: 'FabFileProcessing',
@@ -806,6 +839,17 @@ const DLQ_REGISTRY = [
     replayNote: 'No SQS replay destination; inspect the event before manual recovery.',
     owner: 'Platform ops',
     describe: entityAt('Quest', 'detail.requestId'),
+  },
+  {
+    label: 'moderation-alerts',
+    displayName: 'Moderation Escalation Alerts',
+    application: 'ModerationAlerts',
+    sourceQueue: null,
+    replay: 'unsafe',
+    description: 'Retains moderation escalation alerts that could not be posted to the abuse alarm channel.',
+    replayNote: 'No SQS replay destination; check the user in the text moderation review list instead.',
+    owner: 'Trust and safety',
+    describe: entityAt('User', 'detail.userId'),
   },
   {
     label: 'session-enrichment',
@@ -842,6 +886,7 @@ const DLQ_REGISTRY = [
     replayNote: 'No SQS replay destination; inspect the event before manual recovery.',
     owner: 'Email',
     describe: noEntity,
+    restrictedBody: true,
   },
   {
     label: 'push-events',
@@ -899,6 +944,29 @@ const DLQ_REGISTRY = [
     describe: noEntity,
   },
   {
+    label: 'status-tick',
+    displayName: 'Status Tick',
+    application: 'StatusPage',
+    sourceQueue: null,
+    replay: 'unsafe',
+    description: 'Retains failed or expired status tick invocations for inspection.',
+    replayNote:
+      'No SQS replay destination; the next minute tick recomputes everything, so inspect the failure instead.',
+    owner: 'Platform ops',
+    describe: noEntity,
+  },
+  {
+    label: 'integration-health-check',
+    displayName: 'Integration Health Check',
+    application: 'Integrations',
+    sourceQueue: null,
+    replay: 'unsafe',
+    description: 'Retains failed integration health probe invocations for inspection.',
+    replayNote: 'No SQS replay destination; the next run re-probes, so inspect the failure instead.',
+    owner: 'Platform ops',
+    describe: noEntity,
+  },
+  {
     label: 'alarm-handler',
     displayName: 'DLQ Alarm Handler',
     application: 'AlarmPipeline',
@@ -942,7 +1010,8 @@ export type RegisteredDlqDescriptor = InspectableDlqDescriptor &
     label: DlqLabel;
     sourceQueue: SourceQueueName | null;
     describe?: DlqDescribe;
-  } & DlqStaleScope;
+  } & DlqStaleScope &
+  DlqBodyAccess;
 
 type LinkableQueues = {
   dlqUrls: Record<string, string>;
@@ -957,7 +1026,7 @@ const resolvers: DlqResolvers = {
 // infra/queues.ts partitions the same specs against the same reservedQueueNames, so the
 // registry lists exactly the pairs that deploy. Registers nothing when codegen could not read
 // the core names, or read names this file's DLQ_REGISTRY contradicts (a stale generated file).
-function contributedDescriptors(): DlqDescriptor[] {
+function contributedDescriptors(): (DlqDescriptor & Partial<DlqQueueHelp>)[] {
   const specs = generatedInfraResources.contributedInfraResources.queues;
   if (specs.length === 0) return [];
   const reserved = reservedQueueNames(generatedInfraResources);
@@ -981,11 +1050,16 @@ function contributedDescriptors(): DlqDescriptor[] {
   }
   const result = partitionContributedQueues(specs, reserved);
   for (const line of describeDroppedContributions('contributed queue', result)) Logger.warn(`[dlqRegistry] ${line}`);
-  return result.registered.map(({ label, displayName, application, name }) => ({
+  return result.registered.map(({ label, displayName, application, name, description, replay, replayNote, owner }) => ({
     label,
     displayName,
     application,
     sourceQueue: name,
+    // Only declared help keys, so an entry without help stays exactly as it was.
+    ...(description === undefined ? {} : { description }),
+    ...(replay === undefined ? {} : { replay }),
+    ...(replayNote === undefined ? {} : { replayNote }),
+    ...(owner === undefined ? {} : { owner }),
   }));
 }
 

@@ -26,7 +26,7 @@
 #     app straight to the internet regardless of your firewall. Binding to
 #     loopback is the reliable fix; Caddy still reaches the services by name over
 #     the compose network (host publishing is independent of that). The rebind
-#     uses the Compose `!override` merge tag, which needs Docker Compose v2.24+
+#     uses the Compose `!override` merge tag, which needs Docker Compose v2.24.4+
 #     (older versions reject it at parse time). Always include this file WITH
 #     `--profile proxy`: the port rebind applies whenever the file is included, so
 #     using it without the proxy profile binds the app to loopback with no Caddy in
@@ -36,8 +36,8 @@
 #   - It does not enable Mongo auth, change MinIO credentials, or configure SMTP.
 #   - It does not expose the chatcompletion API (:8788) publicly. If you want the
 #     CLI / low-level completions API reachable from outside, add a route for
-#     /api/ai/v1/* to chatcompletion:8080 and set CHAT_COMPLETION_PUBLIC_URL
-#     (see the optional snippet in SELF_HOST.md); otherwise it stays internal.
+#     /api/ai/v1/* and /api/v1/turns to chatcompletion:8080 and set CHAT_COMPLETION_PUBLIC_URL
+#     (see the optional snippet in selfhost/caddy/Caddyfile); otherwise it stays internal.
 #   - It is defense-in-depth, not a substitute for a host/cloud firewall. Keep a
 #     cloud security group (or DOCKER-USER rules) allowing only 80/443 inbound.
 name: bike4mind-selfhost

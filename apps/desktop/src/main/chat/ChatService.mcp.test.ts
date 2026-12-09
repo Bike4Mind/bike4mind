@@ -8,10 +8,15 @@ import type { ChatStreamEvent, ChatToolCall } from '@shared/chat';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatService } from './ChatService';
 import { McpManager } from './mcp/McpManager';
-import { McpServerStore, type SecretCipher, type StoreFile } from './mcp/McpServerStore';
+import { McpServerStore, type StoreFile } from './mcp/McpServerStore';
+import type { SecretCipher } from '../../host/ports';
 import { SessionStore } from './SessionStore';
 import type { AccessStore } from './tools/AccessStore';
 import { ApprovalGate } from './tools/ApprovalGate';
+
+vi.mock('../git/hostGitArgs', async importOriginal =>
+  (await import('./plainFolderGit.testHelper')).skipGitOutsideRepositories(await importOriginal())
+);
 
 /**
  * The whole path, with a real MCP server at the end of it: the model asks for an mcp__ tool,
@@ -199,6 +204,24 @@ describe('ChatService with an MCP server', () => {
       interval: 5,
     });
     expect(toolEvents('awaiting-approval')).toHaveLength(0);
+  }, 30_000);
+
+  it('asks in "Approve for me" about an MCP tool its server does not mark read-only', async () => {
+    const { id } = await service.createSession();
+    await service.setApprovalMode(id, 'auto');
+    await service.send(id, 'run it');
+    await vi.waitUntil(() => streams.length === 1, { timeout: 10_000, interval: 5 });
+
+    streams[0].write(
+      frame({
+        type: 'tool_use',
+        tools: [{ id: 'call_1', name: 'mcp__echo_bashExecute', arguments: '{"command":"ls"}' }],
+      })
+    );
+    streams[0].write(frame('[DONE]'));
+
+    expect(await pendingApprovalId()).toBeTruthy();
+    expect(toolEvents('running')).toHaveLength(0);
   }, 30_000);
 
   it('feeds an approved MCP tool result back into the turn', async () => {

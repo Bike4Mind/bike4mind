@@ -1,6 +1,7 @@
 import { AuthSessionCreatedVia, IAuthSessionDevice } from '@bike4mind/common';
-import { User, authSessionRepository } from '@bike4mind/database';
-import { authSessionService } from '@bike4mind/services';
+import { User } from '@bike4mind/database/models/auth/UserModel';
+import { authSessionRepository } from '@bike4mind/database/models/auth/AuthSessionModel';
+import * as authSessionService from '@bike4mind/services/authSessionService';
 import { PERSONA_EXPIRED_MESSAGE, isPersonaExpired } from '@bike4mind/services/userService/accountState';
 import { Logger } from '@bike4mind/observability';
 import type { Response } from 'express';
@@ -30,6 +31,8 @@ const PERSONA_SESSION_ORIGINS: ReadonlySet<AuthSessionCreatedVia> = new Set([
   'oauth-token',
   'ios',
   'device',
+  // Redeemed from the Desktop client's session, so it is held to the same bar as that session.
+  'desktop-handoff',
 ]);
 
 async function assertPersonaSessionAllowed(userId: string, createdVia: AuthSessionCreatedVia): Promise<void> {

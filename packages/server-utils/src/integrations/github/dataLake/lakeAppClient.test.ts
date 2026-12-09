@@ -26,6 +26,7 @@ import {
   getInstallation,
   getInstallationOctokit,
   getRepository,
+  connectingAccountCanRead,
   getBranchHeadSha,
   getRecursiveTree,
   getBlobBytes,
@@ -252,6 +253,20 @@ describe('getInstallationOctokit', () => {
     expect(octokit).toBe(h.mockOctokit);
   });
 
+  // Without a `log`, Octokit's request log sends access-loss 404s to console.error, which pages.
+  it('passes the warn-routing request log to both the App and the token client', async () => {
+    vi.mocked(createAppAuth).mockReturnValue(vi.fn().mockResolvedValue({ token: 'inst-token' }) as never);
+    h.mockOctokit.request.mockResolvedValueOnce({ data: { id: 42, account: null } });
+
+    await getInstallation(CONFIG, 42);
+    await getInstallationOctokit(CONFIG, 42, 7);
+
+    const withLog = expect.objectContaining({ log: expect.objectContaining({ error: expect.any(Function) }) });
+    expect(Octokit).toHaveBeenCalledTimes(2);
+    expect(Octokit).toHaveBeenNthCalledWith(1, withLog);
+    expect(Octokit).toHaveBeenNthCalledWith(2, withLog);
+  });
+
   it('surfaces the 422 GitHub returns when the repository left the installation', async () => {
     const unprocessable = Object.assign(new Error('Unprocessable Entity'), { status: 422 });
     vi.mocked(createAppAuth).mockReturnValue(vi.fn().mockRejectedValue(unprocessable) as never);
@@ -301,6 +316,50 @@ describe('repository reads', () => {
   it('getBlobBytes decodes base64 content, embedded newlines included', async () => {
     const octokit = octokitWith({ content: 'aGVs\nbG8=\n', encoding: 'base64' });
     await expect(getBlobBytes(octokit as never, 'acme/docs', 's1')).resolves.toEqual(Buffer.from('hello'));
+  });
+});
+
+describe('connectingAccountCanRead', () => {
+  const octokitFor = (...responses: Array<{ data: unknown } | Error>) => {
+    const request = vi.fn();
+    for (const r of responses) {
+      if (r instanceof Error) request.mockRejectedValueOnce(r);
+      else request.mockResolvedValueOnce(r);
+    }
+    return { request };
+  };
+
+  it('is false when the account id no longer resolves to a user (404)', async () => {
+    const octokit = octokitFor(notFound());
+    await expect(connectingAccountCanRead(octokit as never, 'acme/repo', 99)).resolves.toBe(false);
+    expect(octokit.request).toHaveBeenCalledTimes(1);
+  });
+
+  it('is false when GitHub reports permission none', async () => {
+    const octokit = octokitFor({ data: { login: 'jo' } }, { data: { permission: 'none' } });
+    await expect(connectingAccountCanRead(octokit as never, 'acme/repo', 99)).resolves.toBe(false);
+  });
+
+  it('is true for read, asking about the login resolved from the account id', async () => {
+    const octokit = octokitFor({ data: { login: 'jo' } }, { data: { permission: 'read' } });
+    await expect(connectingAccountCanRead(octokit as never, 'acme/repo', 99)).resolves.toBe(true);
+    expect(octokit.request).toHaveBeenCalledWith('GET /user/{account_id}', { account_id: 99 });
+    expect(octokit.request).toHaveBeenCalledWith('GET /repos/{owner}/{repo}/collaborators/{username}/permission', {
+      owner: 'acme',
+      repo: 'repo',
+      username: 'jo',
+    });
+  });
+
+  it('is false when the permission lookup 404s', async () => {
+    const octokit = octokitFor({ data: { login: 'jo' } }, notFound());
+    await expect(connectingAccountCanRead(octokit as never, 'acme/repo', 99)).resolves.toBe(false);
+  });
+
+  it('rethrows a 403 so a passing GitHub error retries instead of cutting the sync off', async () => {
+    const forbidden = Object.assign(new Error('Forbidden'), { status: 403 });
+    const octokit = octokitFor({ data: { login: 'jo' } }, forbidden);
+    await expect(connectingAccountCanRead(octokit as never, 'acme/repo', 99)).rejects.toMatchObject({ status: 403 });
   });
 });
 

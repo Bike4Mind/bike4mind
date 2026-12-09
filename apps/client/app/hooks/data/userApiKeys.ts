@@ -7,7 +7,9 @@ import {
   IEmbedBranding,
   API_KEY_TRUST_REQUIRED_ERROR_CODE,
   type ApiKeyRateLimitUsage,
+  type ApiKeyExposureCeiling,
   type AdminApiKeyAccess,
+  type AdminApiKeyModerationException,
   type AdminApiKeyRequestCounts,
 } from '@bike4mind/common';
 import type { ApiKeyEligibilityResponse } from '@client/pages/api/user-api-keys/eligibility';
@@ -73,6 +75,9 @@ export interface CreateUserApiKeyRequest {
   agentId?: string;
   allowedOrigins?: string[];
   branding?: IEmbedBranding;
+  /** MCP key: admitted only on routes naming a scope it holds. The ceiling is the widest audience it may publish or share to. */
+  explicitScopeOnly?: boolean;
+  exposureCeiling?: ApiKeyExposureCeiling;
 }
 
 /**
@@ -274,6 +279,8 @@ export interface AdminUserApiKeysResponse {
   requests: Record<string, AdminApiKeyRequestCounts>;
   /** Where the user stands with the API key subscription gate. */
   access: AdminApiKeyAccess;
+  /** Keys with a moderation exception, by key id; absent keys have none. */
+  moderationExceptions?: Record<string, AdminApiKeyModerationException>;
 }
 
 export function useAdminGetUserApiKeys(userId: string | undefined, options?: { refetchInterval?: number }) {

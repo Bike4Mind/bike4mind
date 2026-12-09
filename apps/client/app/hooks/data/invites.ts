@@ -46,7 +46,14 @@ interface DataInput {
   permissions: string[];
 }
 
-export function useGetUserInvites(userId: string) {
+/**
+ * `refetchOnMount: 'always'` for a view that must open on the server's list (the inbox Invites tab):
+ * the invites subscription can miss an event, and the 2-minute staleTime would then serve the old list.
+ */
+export function useGetUserInvites(
+  userId: string,
+  { refetchOnMount = true }: { refetchOnMount?: boolean | 'always' } = {}
+) {
   return useQuery({
     queryKey: ['invites', 'inbox'],
     queryFn: () => fetchUserInvites(userId),
@@ -57,7 +64,7 @@ export function useGetUserInvites(userId: string) {
     staleTime: 1000 * 60 * 2, // 2 minutes - shorter cache for more responsive UX
     retry: 1,
     refetchOnWindowFocus: true,
-    refetchOnMount: true,
+    refetchOnMount,
     refetchOnReconnect: true,
   });
 }
@@ -141,6 +148,7 @@ export function useAcceptDocument({
   onError,
   isPublic,
   toastsError = () => true,
+  toastsSuccess = true,
 }: {
   onSuccess?: () => void;
   onError?: () => void;
@@ -148,6 +156,8 @@ export function useAcceptDocument({
   isPublic?: boolean;
   // False for a failure the caller shows itself, so it is not reported twice.
   toastsError?: (error: unknown) => boolean;
+  // False when the caller confirms success itself.
+  toastsSuccess?: boolean;
 }) {
   const queryClient = useQueryClient();
 
@@ -165,6 +175,14 @@ export function useAcceptDocument({
           queryClient.invalidateQueries({ queryKey: ['organizations', result.documentId] });
           queryClient.invalidateQueries({ queryKey: ['users', 'organization', result.documentId] });
           if (result.acceptOutcome !== 'already-member') toast.success('Successfully joined the organization');
+          break;
+        case InviteType.Session:
+          queryClient.invalidateQueries({ queryKey: ['sessions', 'shared'] });
+          toast.success('Document share accepted successfully');
+          break;
+        case InviteType.Space:
+          queryClient.invalidateQueries({ queryKey: ['spaces'] });
+          if (toastsSuccess && result.acceptOutcome !== 'already-member') toast.success('Space invite accepted');
           break;
         default:
           toast.success('Document share accepted successfully');
@@ -200,11 +218,11 @@ export function useRefuseDocument({
 
   return useMutation({
     mutationFn: async (id: string) => await refuseDocument(id, isPublic),
-    onSuccess: () => {
+    onSuccess: result => {
       queryClient.invalidateQueries({ queryKey: ['invites/refuse'] });
       queryClient.invalidateQueries({ queryKey: ['invites', 'inbox'] });
       invalidateOrganizationInviteeSearch(queryClient);
-      toast.success('Document share refused successfully');
+      toast.success(result?.type === InviteType.Space ? 'Space invite refused' : 'Document share refused successfully');
       if (onSuccess) onSuccess();
     },
     onError: error => {
@@ -229,6 +247,7 @@ export function useRespondToInvites({ onSettled }: { onSettled?: () => void } = 
     mutationFn: async ({ action, ids }: { action: 'accept' | 'refuse'; ids: string[] }) => {
       let okCount = 0;
       const organizationIds = new Set<string>();
+      let joinedSpace = false;
       let failureMessage: string | undefined;
       for (let i = 0; i < ids.length; i += MAX_BULK_ITEMS) {
         try {
@@ -242,6 +261,9 @@ export function useRespondToInvites({ onSettled }: { onSettled?: () => void } = 
               organizationIds.add(result.invite.documentId);
             }
           }
+          if (action === 'accept' && data.results.some(result => result.ok && result.type === InviteType.Space)) {
+            joinedSpace = true;
+          }
           failureMessage ??= data.results.find(result => !result.ok)?.error;
         } catch (error) {
           // Earlier chunks are committed server-side, so report them as a partial result.
@@ -250,9 +272,10 @@ export function useRespondToInvites({ onSettled }: { onSettled?: () => void } = 
           break;
         }
       }
-      return { action, okCount, total: ids.length, failureMessage, organizationIds: [...organizationIds] };
+      return { action, okCount, total: ids.length, failureMessage, organizationIds: [...organizationIds], joinedSpace };
     },
-    onSuccess: ({ action, okCount, total, failureMessage, organizationIds }) => {
+    onSuccess: ({ action, okCount, total, failureMessage, organizationIds, joinedSpace }) => {
+      if (joinedSpace) queryClient.invalidateQueries({ queryKey: ['spaces'] });
       if (okCount > 0) {
         queryClient.invalidateQueries({ queryKey: [action === 'accept' ? 'invites/accept' : 'invites/refuse'] });
         if (action === 'refuse') invalidateOrganizationInviteeSearch(queryClient);

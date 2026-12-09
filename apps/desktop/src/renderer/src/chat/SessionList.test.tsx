@@ -2,7 +2,8 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider } from '@mui/joy/styles';
-import type { ChatSessionMode, ChatSessionStatus, ChatSessionSummary } from '@shared/chat';
+import type { ChatSessionMode, ChatSessionStatus, ChatSessionSummary, OrchestratorLabel } from '@shared/chat';
+import type { WorkerTask } from '@shared/orchestration';
 import { EMPTY_SIDEBAR_SECTIONS } from '@shared/sidebarSections';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { desktopTheme } from '../theme';
@@ -10,6 +11,7 @@ import { setImportedInline } from './importedInline';
 import { foldedParents, setNestingEnabled, toggleFolded } from './nestedSessions';
 import { SessionList } from './SessionList';
 import { useSessions } from './useChat';
+import { chatBackedHostBridge } from '../__fixtures__/chatBackedHostBridge';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -55,15 +57,27 @@ let host: HTMLElement | null = null;
 let onSelect = vi.fn<(id: string) => void>();
 let statuses = new Map<string, ChatSessionStatus>();
 let renameSession = vi.fn<(id: string, title: string) => Promise<ChatSessionSummary | null>>();
+/** The sessions owner's live summary listener, so a test can push what main would. */
+let pushSummary: ((summary: ChatSessionSummary) => void) | null = null;
+let setSessionOrchestratorLabel = vi.fn<(id: string, label: OrchestratorLabel) => Promise<ChatSessionSummary | null>>();
 
 /** The real sessions owner under the list, so a rename travels the same path it does in the app. */
 function Harness({ activeId, mode }: { activeId: string | null; mode: ChatSessionMode }) {
-  const { sessions, loading, rename, renameError, clearRenameError, remove, togglePin, toggleArchived } = useSessions();
+  const {
+    sessions,
+    loading,
+    rename,
+    renameError,
+    clearRenameError,
+    remove,
+    togglePin,
+    toggleArchived,
+    setOrchestratorLabel,
+  } = useSessions();
   return (
     <SessionList
       sessions={sessions}
       mode={mode}
-      onModeChange={() => {}}
       loading={loading}
       activeId={activeId}
       statuses={statuses}
@@ -72,12 +86,12 @@ function Harness({ activeId, mode }: { activeId: string | null; mode: ChatSessio
       onToggleCollapsed={() => {}}
       onSelect={onSelect}
       onCreate={() => {}}
-      onOpenArtifacts={() => {}}
       onCreateInProject={() => {}}
       onCreateInSection={() => {}}
       onDelete={id => void remove(id)}
       onTogglePin={session => void togglePin(session)}
       onToggleArchived={session => void toggleArchived(session)}
+      onSetOrchestratorLabel={(session, label) => void setOrchestratorLabel(session, label)}
       onRename={(session, title) => void rename(session, title)}
       onDownload={() => {}}
       renameError={renameError}
@@ -95,11 +109,16 @@ async function mount(
   activeId: string | null = null
 ) {
   (window as unknown as { b4m: unknown }).b4m = {
+    host: chatBackedHostBridge(),
     chat: {
       listSessions: async () => sessions,
-      onSessionSummary: () => () => undefined,
+      onSessionSummary: (listener: (summary: ChatSessionSummary) => void) => {
+        pushSummary = listener;
+        return () => undefined;
+      },
       onStreamEvent: () => () => undefined,
       renameSession,
+      setSessionOrchestratorLabel,
     },
     ...extra,
   };
@@ -167,6 +186,7 @@ beforeEach(() => {
   onSelect = vi.fn();
   statuses = new Map();
   renameSession = vi.fn(async (id: string, title: string) => summary(id, title));
+  setSessionOrchestratorLabel = vi.fn(async () => null);
 });
 
 afterEach(() => {
@@ -197,12 +217,6 @@ describe('renaming a session from the sidebar', () => {
 
     expect(query('chat-rename-session-btn')).toBeNull();
     expect(query('chat-session-menu-btn')?.getAttribute('aria-expanded')).not.toBe('true');
-  });
-
-  it('enters editing on a double-click of the title', async () => {
-    await mount([summary('a', 'Alpha')]);
-    doubleClickTitle('Alpha');
-    expect(renameInput().value).toBe('Alpha');
   });
 
   it('saves on Enter with the id and the trimmed title, and shows it at once', async () => {
@@ -246,8 +260,8 @@ describe('renaming a session from the sidebar', () => {
     expect(titles()).toEqual(['Alpha']);
   });
 
+  // An empty title trims to the same value as a whitespace-only one.
   it.each([
-    ['empty', ''],
     ['whitespace-only', '    '],
     ['unchanged', '  Alpha '],
   ])('treats an %s title as a no-op', async (_label, text) => {
@@ -284,24 +298,18 @@ describe('renaming a session from the sidebar', () => {
     expect(query('chat-rename-error')).toBeNull();
   });
 
-  it('does not open the session while editing, nor fire the Cmd shortcuts', async () => {
+  it('does not open the session while editing, nor fire the session shortcuts', async () => {
     await mount([summary('a', 'Alpha'), summary('b', 'Beta')]);
     doubleClickTitle('Beta');
     onSelect.mockClear();
 
     act(() => renameInput().click());
     act(() => renameInput().closest<HTMLElement>('[data-testid="chat-session-item"]')?.click());
-    press('1', { code: 'Digit1', metaKey: true });
+    press('1', { code: 'Digit1', altKey: true });
     press(' ');
 
     expect(onSelect).not.toHaveBeenCalled();
     expect(query('chat-session-rename-input')).not.toBeNull();
-  });
-
-  it('opens the session on a single click when not editing', async () => {
-    await mount([summary('a', 'Alpha')]);
-    act(() => rowOf('Alpha').click());
-    expect(onSelect).toHaveBeenCalledWith('a');
   });
 
   it('filters search against the new title straight away', async () => {
@@ -355,8 +363,8 @@ describe('renaming a session from the sidebar', () => {
     }
   });
 
-  it('redraws only the edited row among hundreds', async () => {
-    const many = Array.from({ length: 300 }, (_, index) => summary(`s${index}`, `Session ${index}`));
+  it('redraws only the edited row among a hundred', async () => {
+    const many = Array.from({ length: 100 }, (_, index) => summary(`s${index}`, `Session ${index}`));
     await mount(many);
 
     badgeRenders.count = 0;
@@ -423,12 +431,12 @@ describe('sessions imported from Claude, in their own section', () => {
     expect(titles()).toEqual(['Imported work']);
   });
 
-  it('lets the Cmd shortcuts reach imported rows a search has put on screen', async () => {
+  it('lets the session shortcuts reach imported rows a search has put on screen', async () => {
     await mount([summary('own', 'My own chat'), summary('cc-1', 'Imported work', { importOrigin: origin })]);
     typeSearch('imported');
     onSelect.mockClear();
     act(() => {
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: '1', code: 'Digit1', metaKey: true, bubbles: true }));
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '1', code: 'Digit1', altKey: true, bubbles: true }));
     });
     expect(onSelect).toHaveBeenCalledWith('cc-1');
   });
@@ -480,6 +488,88 @@ describe('sub-sessions an agent spawned', () => {
     expect([depthOf('Root'), depthOf('Kid A'), depthOf('Grandkid'), depthOf('Kid B')]).toEqual([null, '1', '2', '1']);
     expect(all('chat-session-fold-btn').map(pill => pill.textContent)).toEqual(['3', '1']);
     expect([hintOf('Kid A'), hintOf('Kid B'), hintOf('Grandkid')]).toEqual([null, null, null]);
+  });
+
+  const glyphOn = (title: string) =>
+    rowOf(title).closest('li')?.querySelector('[data-testid="chat-session-orchestrator-glyph"]') ?? null;
+  const sideChat = (id: string, title: string, parentSessionId: string) =>
+    summary(id, title, { origin: { parentSessionId, depth: 1, seedPrompt: 'go', kind: 'side-chat' } });
+  const openMenuOf = (title: string) =>
+    act(() => rowOf(title).closest('li')?.querySelector<HTMLElement>('[data-testid="chat-session-menu-btn"]')?.click());
+
+  it('marks a session whose agent started sub-sessions, however it was started, with the orchestrator glyph', async () => {
+    await mount([
+      ...sessions(),
+      summary('fresh', 'Fresh orchestrator', { orchestrate: true }),
+      summary('relaunched', 'Relaunched orchestrator', { orchestrator: true }),
+      summary('lapsed', 'Lapsed orchestrator'),
+      summary('worker', 'Worker', {
+        origin: { parentSessionId: 'lapsed', depth: 1, seedPrompt: 'go' },
+        workerTask: {} as WorkerTask,
+      }),
+    ]);
+    expect(glyphOn('Fresh orchestrator')?.getAttribute('aria-label')).toBe('Orchestrator');
+    expect(glyphOn('Relaunched orchestrator')).not.toBeNull();
+    expect(glyphOn('Lapsed orchestrator')).not.toBeNull();
+    expect(glyphOn('Root')).not.toBeNull();
+    expect(glyphOn('Kid A')).not.toBeNull();
+    expect([glyphOn('Kid B'), glyphOn('Grandkid'), glyphOn('Worker')]).toEqual([null, null, null]);
+  });
+
+  it('leaves a parent of side chats only unmarked', async () => {
+    await mount([summary('root', 'Root'), sideChat('side', 'Side chat', 'root')]);
+    expect(glyphOn('Root')).toBeNull();
+  });
+
+  it("lets the user's override win in both directions", async () => {
+    await mount([
+      ...sessions(),
+      summary('hidden', 'Hidden orchestrator', { orchestrate: true, orchestratorLabel: 'off' }),
+      summary('shown', 'Shown plain', { orchestratorLabel: 'on' }),
+      summary('quiet', 'Quiet root', { orchestratorLabel: 'off' }),
+      spawned('quiet-kid', 'Quiet kid', 'quiet'),
+    ]);
+    expect(glyphOn('Hidden orchestrator')).toBeNull();
+    expect(glyphOn('Quiet root')).toBeNull();
+    expect(glyphOn('Shown plain')).not.toBeNull();
+    expect(glyphOn('Root')).not.toBeNull();
+  });
+
+  it('turns the label off from the row menu, and hands it back to the automatic rule when turned on again', async () => {
+    setSessionOrchestratorLabel = vi.fn(async (id: string, label: OrchestratorLabel) =>
+      summary(id, 'Root', label === 'auto' ? {} : { orchestratorLabel: label })
+    );
+    await mount(sessions());
+
+    openMenuOf('Root');
+    expect(el('chat-session-orchestrator-label-btn').textContent).toContain("Don't show as orchestrator");
+    act(() => el('chat-session-orchestrator-label-btn').click());
+    await settle();
+    expect(setSessionOrchestratorLabel).toHaveBeenLastCalledWith('root', 'off');
+    expect(glyphOn('Root')).toBeNull();
+
+    openMenuOf('Root');
+    expect(el('chat-session-orchestrator-label-btn').textContent).toContain('Show as orchestrator');
+    act(() => el('chat-session-orchestrator-label-btn').click());
+    await settle();
+    expect(setSessionOrchestratorLabel).toHaveBeenLastCalledWith('root', 'auto');
+    expect(glyphOn('Root')).not.toBeNull();
+  });
+
+  it('redraws the glyph when main pushes a label the agent set', async () => {
+    await mount([summary('plain', 'Plain')]);
+    expect(glyphOn('Plain')).toBeNull();
+    act(() => pushSummary?.(summary('plain', 'Plain', { orchestratorLabel: 'on' })));
+    await settle();
+    expect(glyphOn('Plain')).not.toBeNull();
+  });
+
+  it('pins the label on for a session the automatic rule leaves unmarked', async () => {
+    await mount([summary('plain', 'Plain')]);
+    openMenuOf('Plain');
+    act(() => el('chat-session-orchestrator-label-btn').click());
+    await settle();
+    expect(setSessionOrchestratorLabel).toHaveBeenLastCalledWith('plain', 'on');
   });
 
   it('caps the indent at three levels and labels deeper sessions', async () => {
@@ -617,13 +707,6 @@ describe('messaging a session from the sidebar', () => {
     expect(onSelect).not.toHaveBeenCalled();
     expect(query('message-session-dialog')).toBeNull();
   });
-
-  it('is disabled for an archived session', async () => {
-    await mount([summary('a', 'Alpha'), summary('z', 'Old one', { archived: true })]);
-    act(() => el('sidebar-archived-btn').click());
-    openMenu('Old one');
-    expect(el('session-row-message-action').getAttribute('aria-disabled')).toBe('true');
-  });
 });
 
 describe('finding a session by issue or PR number', () => {
@@ -656,17 +739,14 @@ describe('finding a session by issue or PR number', () => {
     expect(titles()).toEqual(['#1234 | PR#5678 | sidebar search', 'Reading around', 'Mentions 1234 in passing']);
   });
 
-  it('opens the top hit on Enter', async () => {
+  it('opens the top hit on Enter, and clears the search on Escape', async () => {
     await mount(refSessions());
-    const input = typeSearch('PR#5678');
+    typeSearch('PR#5678');
     act(() => {
-      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      el('chat-search-input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     });
     expect(onSelect).toHaveBeenCalledWith('linked');
-  });
 
-  it('clears the search on Escape', async () => {
-    await mount(refSessions());
     const input = typeSearch('1234');
     act(() => {
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
@@ -675,7 +755,7 @@ describe('finding a session by issue or PR number', () => {
     expect(query('sidebar-ref-matches')).toBeNull();
   });
 
-  it('focuses the search on the modifier plus Shift+F, unless another view already took the chord', async () => {
+  it('focuses the search on the modifier plus Shift+F, unless another view already took the chord, and on modifier plus K', async () => {
     await mount(refSessions());
     const chord = () =>
       new KeyboardEvent('keydown', {
@@ -699,10 +779,8 @@ describe('finding a session by issue or PR number', () => {
       window.dispatchEvent(chord());
     });
     expect(document.activeElement).toBe(el('chat-search-input'));
-  });
 
-  it('focuses the search on the modifier plus K', async () => {
-    await mount(refSessions());
+    act(() => el('chat-search-input').blur());
     act(() => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true }));
     });

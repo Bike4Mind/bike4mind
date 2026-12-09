@@ -1,5 +1,6 @@
 import type { ClaimedAccountDeletionNotice } from '@bike4mind/database';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { AccountPurgeAwaitingModerationError } from './accountPurgeAwaitingModeration';
 
 const h = vi.hoisted(() => ({
   claimUser: vi.fn(),
@@ -71,7 +72,7 @@ const users = {
     h.order.push('delete');
   }),
 };
-// Stands in for apps/client/server/dataSubject/erasureRegistry.ts: classify, then plan; audit re-plans.
+// Stands in for ../dataSubject/erasureRegistry.ts: classify, then plan; audit re-plans.
 const erasureRegistry: ErasureRegistry = {
   assertReady: vi.fn(),
   async scope(_subject, assertLease) {
@@ -191,6 +192,7 @@ describe('completeAccountDeletion', () => {
         new: true,
         projection: {
           email: 1,
+          previousEmails: 1,
           'deletion.source': 1,
           'deletion.requestedBy': 1,
           'deletion.erasureScope': 1,
@@ -340,6 +342,18 @@ describe('completeAccountDeletion', () => {
     h.classifyOwned.mockRejectedValue(new Error('ownership unavailable'));
     await expect(complete()).rejects.toThrow('ownership unavailable');
     expect(h.claimUser).not.toHaveBeenCalled();
+  });
+
+  it('defers, releasing its lease, when the account still owns a file awaiting moderation', async () => {
+    h.purgeFiles.mockRejectedValue(new AccountPurgeAwaitingModerationError(['f1']));
+    await expect(complete()).resolves.toEqual({ deleted: false, reason: 'awaiting_moderation' });
+    expect(h.updateOne).toHaveBeenCalledWith(expect.objectContaining({ _id: USER_ID }), {
+      $unset: { 'deletion.purgeLeaseId': 1, 'deletion.purgeLeaseExpiresAt': 1 },
+    });
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('waiting for moderation'));
+    expect(h.purgeContent).not.toHaveBeenCalled();
+    expect(users.delete).not.toHaveBeenCalled();
+    expect(h.sendComplete).not.toHaveBeenCalled();
   });
 
   it('preserves the original failure if releasing the lease also fails', async () => {

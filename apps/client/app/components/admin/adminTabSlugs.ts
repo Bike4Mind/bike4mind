@@ -3,10 +3,12 @@ import {
   ADMIN_DLQ_REPLAY_TAB_SLUG,
   ADMIN_FEEDBACK_TAB_SLUG,
   ADMIN_MODERATION_INCIDENTS_TAB_SLUG,
+  ADMIN_TEXT_MODERATION_REVIEW_TAB_SLUG,
   ADMIN_USERS_TAB_SLUG,
 } from '@bike4mind/common';
 import { AdminTab } from './adminSidebarConfig';
 import { ADMIN_SPEND_EXPLORER_TAB_SLUG } from './SpendExplorer/spendExplorerSearch';
+import { ADMIN_SPACES_TAB_SLUG } from './Spaces/spacesTabSearch';
 import {
   ADMIN_ANALYTICS_TAB_SLUG,
   ADMIN_EVENTS_TAB_SLUG,
@@ -57,6 +59,7 @@ const ADMIN_TAB_TO_SLUG: Readonly<Record<Exclude<AdminTab, RetiredTab>, string>>
   [AdminTab.Subscriptions]: ADMIN_SUBSCRIPTIONS_TAB_SLUG,
   [AdminTab.Revenue]: ADMIN_REVENUE_TAB_SLUG,
   [AdminTab.Organizations]: ADMIN_ORGANIZATIONS_TAB_SLUG,
+  [AdminTab.Spaces]: ADMIN_SPACES_TAB_SLUG,
   [AdminTab.CreditAnalytics]: 'credit-analytics',
   [AdminTab.ModelLogs]: ADMIN_MODEL_LOGS_TAB_SLUG,
   [AdminTab.ModelMetrics]: ADMIN_MODEL_METRICS_TAB_SLUG,
@@ -75,7 +78,6 @@ const ADMIN_TAB_TO_SLUG: Readonly<Record<Exclude<AdminTab, RetiredTab>, string>>
   [AdminTab.WhatsNewModals]: 'whats-new-modals',
   [AdminTab.SlackMetrics]: 'slack-metrics',
   [AdminTab.SystemSecrets]: 'system-secrets',
-  [AdminTab.LiveOpsTriage]: 'live-ops-triage',
   [AdminTab.EmailMarketing]: 'email-marketing',
   [AdminTab.WebhookAuditLogs]: ADMIN_WEBHOOK_AUDIT_LOGS_TAB_SLUG,
   [AdminTab.GitHubConnection]: 'github-connection',
@@ -97,6 +99,7 @@ const ADMIN_TAB_TO_SLUG: Readonly<Record<Exclude<AdminTab, RetiredTab>, string>>
   [AdminTab.SignupRiskReview]: ADMIN_SIGNUP_RISK_REVIEW_TAB_SLUG,
   [AdminTab.ShadowDetections]: ADMIN_SHADOW_DETECTIONS_TAB_SLUG,
   [AdminTab.ModerationIncidents]: ADMIN_MODERATION_INCIDENTS_TAB_SLUG,
+  [AdminTab.TextModerationReview]: ADMIN_TEXT_MODERATION_REVIEW_TAB_SLUG,
   [AdminTab.StripeDisputes]: ADMIN_STRIPE_DISPUTES_TAB_SLUG,
   [AdminTab.EmbedKeys]: 'embed-keys',
   [AdminTab.ModelLifecycle]: 'model-lifecycle',
@@ -118,6 +121,7 @@ const ADMIN_TAB_TO_SLUG: Readonly<Record<Exclude<AdminTab, RetiredTab>, string>>
   [AdminTab.Tutorials]: 'tutorials',
   [AdminTab.AiOperations]: 'ai-operations',
   [AdminTab.Roles]: 'roles',
+  [AdminTab.StatusPage]: 'status-page',
 };
 
 // Retired tabs now live in sections of other pages; their old slugs stay as redirects, and in-app links resolve here.
@@ -138,7 +142,10 @@ export const ADMIN_TAB_SLUG_REDIRECTS: ReadonlyMap<string, AdminTabRedirect> = n
   ['subscribers', { tab: AdminTab.Waitlist }],
   [RETIRED_TAB_SLUGS[AdminTab.RegistrationInvites], { tab: AdminTab.Waitlist, search: { inviteSection: 'invites' } }],
   [RETIRED_TAB_SLUGS[AdminTab.PartnerSignupRules], { tab: AdminTab.Waitlist, search: { inviteSection: 'partners' } }],
-  [RETIRED_TAB_SLUGS[AdminTab.HeldSignupGrants], { tab: AdminTab.Waitlist, search: { inviteSection: 'pending', heldGrants: 'open' } }],
+  [
+    RETIRED_TAB_SLUGS[AdminTab.HeldSignupGrants],
+    { tab: AdminTab.Waitlist, search: { inviteSection: 'pending', heldGrants: 'open' } },
+  ],
   [
     RETIRED_TAB_SLUGS[AdminTab.SecOpsTriage],
     { tab: AdminTab.SecurityDashboard, search: { [SECURITY_VIEW_PARAM]: 'scans' } },

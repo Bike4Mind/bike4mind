@@ -6,7 +6,10 @@ import {
   CORE_DISALLOWED_PATHS,
   buildDisallowList,
   buildSitemapPaths,
-  buildSitemapUrl,
+  PUBLISHED_SITEMAP_PATH,
+  buildPublishedSitemapXml,
+  buildSitemapUrls,
+  isCrawlableStage,
   normalizeOrigin,
 } from './crawlPolicy';
 
@@ -25,11 +28,13 @@ const EXPECTED_CORE_DISALLOWED = [
   '/login',
   '/register',
   '/activate',
+  '/confirm/',
   '/accept-policies',
   '/verify-',
   '/auth',
   '/oauth',
   '/r/',
+  '/status',
   '/admin',
   '/agent',
   '/artifacts-demo',
@@ -46,7 +51,6 @@ const EXPECTED_CORE_DISALLOWED = [
   '/profile',
   '/projects',
   '/skills',
-  '/status',
   '/studio',
   '/subscribe',
   '/subscriptions',
@@ -83,6 +87,7 @@ describe('CORE_DISALLOWED_PATHS', () => {
   // the list needs the missing siblings spelled out.
   it.each([
     ['/admin-emergency', '/admin'],
+    ['/admin/qa', '/admin'],
     ['/agents', '/agent'],
     ['/agent-executions', '/agent'],
     ['/verify-email', '/verify-'],
@@ -215,18 +220,61 @@ describe('normalizeOrigin', () => {
   });
 });
 
-describe('buildSitemapUrl', () => {
-  it('returns an absolute url when there is an origin and something to list', () => {
-    expect(buildSitemapUrl('https://example.test/', ['/a'])).toBe('https://example.test/sitemap.xml');
+describe('buildSitemapUrls', () => {
+  const published = 'https://example.test/sitemap-published.xml';
+
+  it('returns nothing with no configured origin, since the spec requires absolute URLs', () => {
+    expect(buildSitemapUrls('', ['/a'])).toEqual([]);
   });
 
-  // Both omissions matter: the spec requires an absolute Sitemap: line, and pointing
-  // crawlers at an empty urlset is worse than omitting the line.
-  it('omits the line with no configured origin', () => {
-    expect(buildSitemapUrl('', ['/a'])).toBeUndefined();
+  it('lists only the published sitemap when there are no static paths', () => {
+    expect(buildSitemapUrls('https://example.test', [])).toEqual([published]);
   });
 
-  it('omits the line when the sitemap would be empty', () => {
-    expect(buildSitemapUrl('https://example.test', [])).toBeUndefined();
+  it('lists the static sitemap too when there is something to list', () => {
+    expect(buildSitemapUrls('https://example.test', ['/a'])).toEqual(['https://example.test/sitemap.xml', published]);
+  });
+
+  it('normalizes a trailing slash on the origin', () => {
+    expect(buildSitemapUrls('https://example.test/', [])).toEqual([`https://example.test${PUBLISHED_SITEMAP_PATH}`]);
+  });
+});
+
+describe('buildPublishedSitemapXml', () => {
+  const header =
+    '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n';
+
+  it('emits an empty urlset without an origin', () => {
+    expect(buildPublishedSitemapXml('', [{ path: '/p/u/1/a', lastmod: new Date(0) }])).toBe(`${header}</urlset>\n`);
+  });
+
+  it('writes loc and ISO lastmod per entry', () => {
+    const xml = buildPublishedSitemapXml('https://example.test/', [
+      { path: '/p/u/1/a', lastmod: new Date('2026-01-02T03:04:05.000Z') },
+    ]);
+    expect(xml).toBe(
+      `${header}<url><loc>https://example.test/p/u/1/a</loc><lastmod>2026-01-02T03:04:05.000Z</lastmod></url>\n</urlset>\n`
+    );
+  });
+
+  it('escapes XML special characters in the url', () => {
+    const xml = buildPublishedSitemapXml('https://example.test', [{ path: '/p/u/1/a&b', lastmod: new Date(0) }]);
+    expect(xml).toContain('<loc>https://example.test/p/u/1/a&amp;b</loc>');
+  });
+
+  it('omits only lastmod when the date is invalid', () => {
+    const xml = buildPublishedSitemapXml('https://example.test', [{ path: '/p/u/1/a', lastmod: new Date('nope') }]);
+    expect(xml).toContain('<url><loc>https://example.test/p/u/1/a</loc></url>');
+  });
+});
+
+describe('isCrawlableStage', () => {
+  it('treats production and an unstaged build as crawlable', () => {
+    expect(isCrawlableStage('production')).toBe(true);
+    expect(isCrawlableStage('')).toBe(true);
+  });
+
+  it.each(['dev', 'pr1234', 'shared-dev', 'Production'])('treats stage %j as not crawlable', stage => {
+    expect(isCrawlableStage(stage)).toBe(false);
   });
 });

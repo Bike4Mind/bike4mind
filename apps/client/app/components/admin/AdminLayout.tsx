@@ -9,11 +9,12 @@ import RestrictedPage from '@client/app/components/common/RestrictedPage';
 import { ProviderBundle } from '@client/app/contexts/ProviderBundle';
 import { useUser } from '@client/app/contexts/UserContext';
 import { useAccessToken } from '@client/app/hooks/useAccessToken';
-import { useLiveOpsTriageEnv } from '@client/app/hooks/data/admin';
 import { adminActionCountsQueryKey, useAdminActionCounts } from '@client/app/hooks/data/adminActionCounts';
 import { HelpPanel } from '../help';
 import EnvironmentBanner from './AdminEnvironmentBanner';
 import { SidebarNav } from './AdminSidebarNav';
+import { useAdminPageUsage } from './Dashboard/adminPageVisits';
+import { pinnedSidebarSection } from './Dashboard/dashboardNav';
 import { canOpenContributedAdminPage, withContributedPages, type ContributedAdminPage } from './adminContributedPages';
 import { isAdminExtPath } from './adminExtPath';
 import { AdminTab, SIDEBAR_SECTIONS } from './adminSidebarConfig';
@@ -38,6 +39,8 @@ export const isAdminSubscriptionDetailPath = (pathname: string) => pathname.star
 
 /** Model detail and discovery run pages belong to the Models tab. */
 export const isAdminModelsDetailPath = (pathname: string) => pathname.startsWith('/admin/models/');
+
+const isAdminQaPath = (pathname: string) => pathname === '/admin/qa' || pathname.startsWith('/admin/qa/');
 
 /** The tab a detail page belongs to, or undefined off a detail page. */
 const detailPageTabFor = (pathname: string): AdminTab | undefined =>
@@ -80,7 +83,6 @@ export const AdminLayout = ({
   const hiddenNotifications = useAdminNotifications(state => state.hiddenNotifications);
   const { currentUser } = useUser();
   const isAdmin = !!currentUser?.isAdmin;
-  const { data: liveOpsEnv } = useLiveOpsTriageEnv(isAdmin);
   const impersonating = useAccessToken(s => s.impersonating);
   // The route needs support:read and gates each count by its own permission, so a delegate sees only the held grants count.
   const actionCounts = useAdminActionCounts({
@@ -92,14 +94,19 @@ export const AdminLayout = ({
   const [drawerOpen, setDrawerOpen] = useState(false);
 
   const detailPageTab = detailPageTabFor(pathname);
-  // A contributed page is no tab, so none is highlighted while one is open.
+  // A contributed page and the QA pages are no tab, so none is highlighted while one is open.
   const onContributedPage = isAdminExtPath(pathname);
-  const activeTab = onContributedPage ? null : (detailPageTab ?? storedActiveTab);
-  const sections = useMemo(() => withContributedPages(SIDEBAR_SECTIONS, adminPages), [adminPages]);
+  const activeTab = onContributedPage || isAdminQaPath(pathname) ? null : (detailPageTab ?? storedActiveTab);
   const canOpenPage = useCallback(() => canOpenContributedAdminPage(currentUser), [currentUser]);
 
   // A detail page belongs to its tab, so a delegate who cannot open that tab cannot open the page.
   const canOpenTab = useCallback((tab: AdminTab) => canOpenAdminTab(currentUser, tab), [currentUser]);
+  const pins = useAdminPageUsage(currentUser?.id).pins;
+  const sections = useMemo(() => {
+    const pinned = pinnedSidebarSection(pins, canOpenTab);
+    const withPages = withContributedPages(SIDEBAR_SECTIONS, adminPages);
+    return pinned ? [pinned, ...withPages] : withPages;
+  }, [adminPages, pins, canOpenTab]);
   const deniedTabOf = (path: string) => {
     const tab = detailPageTabFor(path);
     return tab !== undefined && !canOpenTab(tab) ? tab : undefined;
@@ -140,7 +147,6 @@ export const AdminLayout = ({
     activeTab,
     account,
     enableUserMigration,
-    showLiveOpsTriageTab: liveOpsEnv?.showTab ?? false,
     actionCounts: actionCounts.data,
     // No dot on the tab the admin is looking at; a row started meanwhile lights it once they leave.
     newSubscriptions: newSubscriptions && activeTab !== AdminTab.Subscriptions,

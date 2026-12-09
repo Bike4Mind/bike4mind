@@ -1,19 +1,17 @@
 import { ExtractSubjectType, MongoAbility } from '@casl/ability';
 import { AbilityBuilder, createMongoAbility, MongoQuery } from '@casl/ability';
-import {
-  Session,
-  User,
-  FabFile,
-  Organization,
-  AdminSettings,
-  ModalModel,
-  CounterLog,
-  FeedbackModel,
-  Invite,
-  Prompt,
-  Project,
-  UserActivityCounter,
-} from '../models';
+import { Session } from '../models/auth/SessionModel';
+import { User } from '../models/auth/UserModel';
+import { UserActivityCounter } from '../models/auth/UserActivityCounterModel';
+import { FabFile } from '../models/content/FabFileModel';
+import { Prompt } from '../models/content/PromptModel';
+import { Project } from '../models/content/ProjectModel';
+import { Organization } from '../models/infra/admin/OrganizationModel';
+import { AdminSettings } from '../models/infra/ops/AdminSettingsModel';
+import { CounterLog } from '../models/infra/ops/CounterLogModel';
+import { ModalModel } from '../models/social/ModalModel';
+import { FeedbackModel } from '../models/social/FeedbackModel';
+import { Invite } from '../models/social/InviteModel';
 import {
   InvitePermission,
   IUserDocument,
@@ -122,7 +120,7 @@ export function applyOrganizationShareableRules(
 }
 
 export function defineAbilitiesFor(user: IUserDocument | undefined) {
-  const { can: allow, build } = new AbilityBuilder(createMongoAbility);
+  const { can: allow, cannot: deny, build } = new AbilityBuilder(createMongoAbility);
 
   if (user) {
     /*
@@ -247,6 +245,7 @@ export function defineAbilitiesFor(user: IUserDocument | undefined) {
       allow(Permission.delete, Prompt);
     }
   }
+  deny(['read', 'update'], User, ['activityInsightsReportAdmissions', 'activityCounterWriteFence']);
   return build({
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- CASL framework requires any for dynamic constructor types
     detectSubjectType: item => item.constructor as ExtractSubjectType<any>,

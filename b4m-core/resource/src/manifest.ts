@@ -60,21 +60,18 @@ export const DEFAULT_MANIFEST = {
   OVERWATCH_INGEST_URL: { kind: 'secret', optional: true }, // transient: removed after product extraction
   OVERWATCH_PRODUCT_INGEST_KEYS: { kind: 'secret', optional: true }, // transient: removed after product extraction
   OVERWATCH_PSEUDONYM_SALT: { kind: 'secret', optional: true }, // transient: removed after product extraction
-  OPTIHASHI_API_TOKEN: { kind: 'secret', optional: true },
-  OPTIHASHI_API_URL: { kind: 'secret', optional: true },
-  OPTIHASHI_WEBHOOK_SECRET: { kind: 'secret', optional: true },
-  OPTIHASHI_WEBHOOK_SECRET_PREVIOUS: { kind: 'secret', optional: true },
   QA_ALARM_SLACK_WEBHOOKS: { kind: 'secret', optional: true },
   RATE_LIMIT_INGEST_TOKEN: { kind: 'secret', optional: true },
+  RELAY_TICKET_SIGNING_KEY: { kind: 'secret', optional: true },
   SECOPS_ATTACK_SIMULATION_INGEST_TOKEN: { kind: 'secret', optional: true },
   SECOPS_PROWLER_INGEST_TOKEN: { kind: 'secret', optional: true },
-  SECOPS_PROWLER_WORKFLOW_TOKEN: { kind: 'secret', optional: true },
   SECOPS_ZAP_DISPATCH_TOKEN: { kind: 'secret', optional: true },
   SECOPS_ZAP_INGEST_TOKEN: { kind: 'secret', optional: true },
   SECRET_ENCRYPTION_KEY: { kind: 'secret' },
   // Optional here so dev/local/self-host can run keyless; the key provider refuses to MINT a DEK on
   // a deployed stage without it (packages/server-utils/src/memory/factCipher.ts).
   MEMORY_KEY_SECRET: { kind: 'secret', optional: true },
+  MEMORY_KEY_SECRET_PREVIOUS: { kind: 'secret', optional: true },
   SECRET_ENCRYPTION_KEY_PREVIOUS: { kind: 'secret', optional: true },
   SESSION_SECRET: { kind: 'secret' },
   SLACK_ALARMS_WEBHOOK_URL: { kind: 'secret', optional: true },
@@ -82,6 +79,10 @@ export const DEFAULT_MANIFEST = {
   SLACK_ERROR_REPORTING_WEBHOOK_URL: { kind: 'secret', optional: true },
   SLACK_WEBHOOK_URL: { kind: 'secret', optional: true },
   SLACK_FEEDBACK_DESTINATIONS: { kind: 'secret', optional: true },
+  // Atlas service account for the status page database view; unset hides the Atlas section.
+  STATUS_ATLAS_CLIENT_ID: { kind: 'secret', optional: true },
+  STATUS_ATLAS_CLIENT_SECRET: { kind: 'secret', optional: true },
+  STATUS_ATLAS_PROJECT_ID: { kind: 'secret', optional: true },
   STRIPE_PUBLISHABLE_KEY: { kind: 'secret', optional: true },
   STRIPE_SECRET_KEY: { kind: 'secret', optional: true },
   STRIPE_WEBHOOK_SECRET: { kind: 'secret', optional: true },
@@ -157,12 +158,13 @@ export const DEFAULT_MANIFEST = {
   // (`EnableLakeModelInconsistencyDetection`), so a basic install never sets it, and with no URL
   // configured the route refuses the run outright rather than accepting work nothing will consume.
   lakeInconsistencyModelQueue: { kind: 'queue', optional: true },
-  liveOpsTriageQueue: { kind: 'queue' },
   notebookCurationQueue: { kind: 'queue', optional: true },
   questExportQueue: { kind: 'queue', optional: true },
   accountDataExportQueue: { kind: 'queue', optional: true },
   accountErasureQueue: { kind: 'queue', optional: true },
   dataLakeCleanupQueue: { kind: 'queue', optional: true },
+  // Asynchronous function calls; the invoke route refuses mode async on self-host before anything is queued.
+  callableFunctionCallQueue: { kind: 'queue', optional: true },
   // Leftovers of a notebook or message delete's media purge; with no URL they are logged and dropped.
   generatedMediaPurgeQueue: { kind: 'queue', optional: true },
   // Studio render jobs; drained by the optional render-worker compose profile (apps/workers/src/render/main.ts).
@@ -189,4 +191,7 @@ export const DEFAULT_MANIFEST = {
   websocket: { kind: 'websocket' },
   // --- record ---
   lambdaFunctionNames: { kind: 'record', optional: true },
+  // Hosted-only JSON lists (infra/previewSleep.ts, infra/statusOpsSignals.ts); unset on self-host.
+  previewSleepTargets: { kind: 'record', optional: true },
+  statusEcsServices: { kind: 'record', optional: true },
 } as const satisfies Manifest;

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createMocks } from 'node-mocks-http';
+import { createHash } from 'crypto';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { AuthStrategy } from '@bike4mind/common';
 
@@ -22,10 +23,13 @@ vi.mock('@server/middlewares/checkBlockedIP', () => ({ checkBlockedIP: () => () 
 const mockSamlUser = vi.fn();
 const mockSamlErr = vi.fn<() => Error | null>(() => null);
 const mockSamlInfo = vi.fn<() => unknown>(() => ({}));
+const mockAuthenticate = vi.hoisted(() => vi.fn());
 vi.mock('passport', () => ({
   default: {
-    authenticate: (_name: string, cb: (err: Error | null, user: unknown, info: unknown) => Promise<unknown>) => () =>
-      cb(mockSamlErr(), mockSamlUser(), mockSamlInfo()),
+    authenticate: (_name: string, cb: (err: Error | null, user: unknown, info: unknown) => Promise<unknown>) => () => {
+      mockAuthenticate();
+      return cb(mockSamlErr(), mockSamlUser(), mockSamlInfo());
+    },
   },
 }));
 
@@ -33,10 +37,10 @@ vi.mock('@bike4mind/database', () => ({
   authFailLogRepository: { create: vi.fn() },
   identityProviderRepository: {
     findByIdWithSecrets: vi.fn().mockResolvedValue({ id: 'idp-1', isActive: true, type: 'saml' }),
-    findAll: vi.fn().mockResolvedValue([]),
+    findActiveSamlIdpIdsByIssuer: vi.fn().mockResolvedValue([]),
   },
 }));
-vi.mock('@server/auth/auth', () => ({ setupSamlStrategy: () => 'saml-idp-1' }));
+vi.mock('@server/auth/passportProviders', () => ({ setupSamlStrategy: () => 'saml-idp-1' }));
 vi.mock('@server/auth/issueSession', () => ({
   issueBrowserSession: vi.fn().mockResolvedValue({ accessToken: 'access-token-canary' }),
 }));
@@ -73,12 +77,17 @@ const AUTHORIZE_REDIRECT = '/oauth/authorize?client_id=b4m_sat_0123abcd&response
 
 const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
 
+const BROWSER_NONCE = 'browser-nonce';
+const BROWSER_NONCE_HASH = createHash('sha256').update(BROWSER_NONCE).digest('hex');
+const BROWSER_COOKIE = `b4m_saml_nonce=${BROWSER_NONCE}`;
+
+/** Runs the callback as the browser that started the login: its nonce cookie and the matching `nh`. */
 async function runCallback(relayState: string, redirectPattern: RegExp = /\/auth\/success/, body?: unknown) {
   const { req, res } = createMocks<NextApiRequest, NextApiResponse>({
     method: 'GET',
-    query: { RelayState: relayState },
+    query: { RelayState: `${relayState}&nh=${BROWSER_NONCE_HASH}` },
     body: body as Record<string, unknown> | undefined,
-    headers: { 'user-agent': 'UA/9' },
+    headers: { 'user-agent': 'UA/9', cookie: BROWSER_COOKIE },
   });
   Object.assign(req, { ip: '203.0.113.7', logger });
   await captured.handler!(req, res);
@@ -118,6 +127,20 @@ describe('/api/auth/saml/callback - OAuth client source tag', () => {
       expect.objectContaining({ method: 'saml', emailVerified: true, creditsGranted: 0 })
     );
     expect(response._getRedirectUrl()).toContain('firstSignupSession=1');
+  });
+
+  it("passes the new account's stored signupClientId to its signup event, null when it has none", async () => {
+    mockSamlUser.mockReturnValue({ id: 'u-new', isBanned: false, isNewUser: true, signupClientId: 'b4m_sat_0123abcd' });
+    await runCallback(new URLSearchParams({ idp: 'idp-1', redirectTo: AUTHORIZE_REDIRECT }).toString());
+    expect(mockRecordSignupNetwork).toHaveBeenLastCalledWith(
+      expect.objectContaining({ userId: 'u-new', clientId: 'b4m_sat_0123abcd' })
+    );
+
+    mockSamlUser.mockReturnValue({ id: 'u-new2', isBanned: false, isNewUser: true, signupClientId: null });
+    await runCallback(new URLSearchParams({ idp: 'idp-1' }).toString());
+    expect(mockRecordSignupNetwork).toHaveBeenLastCalledWith(
+      expect.objectContaining({ userId: 'u-new2', clientId: null })
+    );
   });
 
   it("carries a new account's verified hop, when its cookies reach the callback, to the signup funnel", async () => {
@@ -259,7 +282,7 @@ describe('/api/auth/saml/callback - callbacks naming no usable IdP', () => {
     const { identityProviderRepository } = await import('@bike4mind/database');
     vi.mocked(identityProviderRepository.findByIdWithSecrets).mockResolvedValueOnce(null);
 
-    const res = await runWithQuery({ idp: 'not-an-idp' });
+    const res = await runWithQuery({ RelayState: 'idp=not-an-idp' });
 
     expect(res._getRedirectUrl()).toBe('/login?error=invalid_idp');
     expect(logger.error).not.toHaveBeenCalled();
@@ -269,9 +292,138 @@ describe('/api/auth/saml/callback - callbacks naming no usable IdP', () => {
     const { identityProviderRepository } = await import('@bike4mind/database');
     vi.mocked(identityProviderRepository.findByIdWithSecrets).mockRejectedValueOnce(new Error('db down'));
 
-    const res = await runWithQuery({ idp: 'idp-1' });
+    const res = await runWithQuery({ RelayState: 'idp=idp-1' });
 
     expect(res._getRedirectUrl()).toBe('/login?error=callback_error');
     expect(logger.error).toHaveBeenCalledWith('SAML callback processing error', expect.anything());
+  });
+});
+
+describe('/api/auth/saml/callback - choosing the IdP', () => {
+  const ISSUER = 'https://idp.a.example/metadata';
+  const samlResponse = (issuer: string) =>
+    Buffer.from(
+      `<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion"><saml:Issuer>${issuer}</saml:Issuer></samlp:Response>`
+    ).toString('base64');
+
+  async function post(body: Record<string, unknown>, query: Record<string, string> = {}, cookie = '') {
+    const { req, res } = createMocks<NextApiRequest, NextApiResponse>({
+      method: 'POST',
+      body,
+      query,
+      headers: { 'user-agent': 'UA/9', cookie },
+    });
+    Object.assign(req, { ip: '203.0.113.7', logger });
+    await captured.handler!(req, res);
+    await vi.waitFor(() => expect(res._getRedirectUrl()).not.toBe(''));
+    return res;
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockResolveSecondFactor.mockResolvedValue({ kind: 'satisfied', trustedDevice: null });
+    mockSamlErr.mockReturnValue(null);
+    mockSamlInfo.mockReturnValue({});
+    mockSamlUser.mockReturnValue({ id: 'u1', isBanned: false, isNewUser: false });
+  });
+
+  it('restarts an IdP-initiated response as a login from this browser at the IdP its Issuer names', async () => {
+    const { identityProviderRepository } = await import('@bike4mind/database');
+    vi.mocked(identityProviderRepository.findActiveSamlIdpIdsByIssuer).mockResolvedValueOnce(['idp-1']);
+
+    const res = await post({ SAMLResponse: samlResponse(ISSUER) });
+
+    expect(identityProviderRepository.findActiveSamlIdpIdsByIssuer).toHaveBeenCalledWith(ISSUER);
+    expect(identityProviderRepository.findByIdWithSecrets).toHaveBeenCalledWith('idp-1');
+    expect(res._getRedirectUrl()).toBe('/api/auth/saml?idp=idp-1');
+    expect(mockAuthenticate).not.toHaveBeenCalled();
+  });
+
+  it('uses the IdP named in RelayState without looking the Issuer up', async () => {
+    const { identityProviderRepository } = await import('@bike4mind/database');
+
+    const res = await post(
+      { RelayState: `idp=idp-1&nh=${BROWSER_NONCE_HASH}`, SAMLResponse: samlResponse(ISSUER) },
+      {},
+      BROWSER_COOKIE
+    );
+
+    expect(identityProviderRepository.findActiveSamlIdpIdsByIssuer).not.toHaveBeenCalled();
+    expect(identityProviderRepository.findByIdWithSecrets).toHaveBeenCalledWith('idp-1');
+    expect(res._getRedirectUrl()).toContain('/auth/success');
+  });
+
+  it.each([
+    ['several active IdPs share the Issuer', ['idp-1', 'idp-2']],
+    ['no active IdP has the Issuer', []],
+  ])('refuses an IdP-initiated response when %s', async (_label, matches) => {
+    const { identityProviderRepository } = await import('@bike4mind/database');
+    vi.mocked(identityProviderRepository.findActiveSamlIdpIdsByIssuer).mockResolvedValueOnce(matches);
+
+    const res = await post({ SAMLResponse: samlResponse(ISSUER) });
+
+    expect(res._getRedirectUrl()).toBe('/login?error=missing_idp_context');
+    expect(identityProviderRepository.findByIdWithSecrets).not.toHaveBeenCalled();
+  });
+
+  it('ignores an idp query parameter', async () => {
+    const { identityProviderRepository } = await import('@bike4mind/database');
+
+    const res = await post({}, { idp: 'idp-1' });
+
+    expect(res._getRedirectUrl()).toBe('/login?error=missing_idp_context');
+    expect(identityProviderRepository.findByIdWithSecrets).not.toHaveBeenCalled();
+  });
+});
+
+describe('/api/auth/saml/callback - browser binding', () => {
+  async function post(relayState: string, cookie: string) {
+    const { req, res } = createMocks<NextApiRequest, NextApiResponse>({
+      method: 'POST',
+      body: { RelayState: relayState, SAMLResponse: 'opaque' },
+      headers: { 'user-agent': 'UA/9', cookie },
+    });
+    Object.assign(req, { ip: '203.0.113.7', logger });
+    await captured.handler!(req, res);
+    await vi.waitFor(() => expect(res._getRedirectUrl()).not.toBe(''));
+    return res;
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockResolveSecondFactor.mockResolvedValue({ kind: 'satisfied', trustedDevice: null });
+    mockSamlErr.mockReturnValue(null);
+    mockSamlInfo.mockReturnValue({});
+    mockSamlUser.mockReturnValue({ id: 'u1', isBanned: false, isNewUser: false });
+  });
+
+  it.each([
+    ['no nonce cookie', ''],
+    ["another browser's nonce cookie", 'b4m_saml_nonce=other-browser'],
+  ])('signs nobody in when a bound response arrives with %s', async (_label, cookie) => {
+    const { issueBrowserSession } = await import('@server/auth/issueSession');
+
+    const res = await post(`idp=idp-1&nh=${BROWSER_NONCE_HASH}`, cookie);
+
+    expect(res._getRedirectUrl()).toBe('/login?error=saml_session_mismatch');
+    expect(mockAuthenticate).not.toHaveBeenCalled();
+    expect(issueBrowserSession).not.toHaveBeenCalled();
+  });
+
+  it('restarts a response with no binding instead of signing it in, keeping redirectTo', async () => {
+    const { issueBrowserSession } = await import('@server/auth/issueSession');
+
+    const res = await post('idp=idp-1&redirectTo=%2Fnotebooks', BROWSER_COOKIE);
+
+    expect(res._getRedirectUrl()).toBe('/api/auth/saml?idp=idp-1&redirectTo=%2Fnotebooks');
+    expect(mockAuthenticate).not.toHaveBeenCalled();
+    expect(issueBrowserSession).not.toHaveBeenCalled();
+  });
+
+  it('signs in the browser that started the login and expires its nonce cookie', async () => {
+    const res = await post(`idp=idp-1&nh=${BROWSER_NONCE_HASH}`, BROWSER_COOKIE);
+
+    expect(res._getRedirectUrl()).toContain('/auth/success');
+    expect(res.getHeader('Set-Cookie')).toEqual(expect.stringMatching(/^b4m_saml_nonce=; .*Max-Age=0/));
   });
 });

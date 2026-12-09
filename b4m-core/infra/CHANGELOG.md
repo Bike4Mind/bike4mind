@@ -1,5 +1,63 @@
 # @bike4mind/infra
 
+## 8.3.0
+
+### Minor Changes
+
+- [#9807](https://github.com/Bike4Mind/bike4mind/pull/9807) [`b1f1054`](https://github.com/Bike4Mind/bike4mind/commit/b1f105453dcc433bf3720354bec24b61f3ae61d0) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - add an off-app check of the app URL for the status page
+
+## 8.2.0
+
+### Minor Changes
+
+- [#8874](https://github.com/Bike4Mind/bike4mind/pull/8874) [`a926b54`](https://github.com/Bike4Mind/bike4mind/commit/a926b54bf38ce083d18e224c10b57c7cb0003504) Thanks [@jjmarfa](https://github.com/jjmarfa)! - hosted MCP server for Live Artifacts and Bike4Mind context
+
+## 8.1.0
+
+### Minor Changes
+
+- [#9224](https://github.com/Bike4Mind/bike4mind/pull/9224) [`9942c29`](https://github.com/Bike4Mind/bike4mind/commit/9942c29fcff86017b1e0e625a24adf1d2ebfb239) Thanks [@poysama](https://github.com/poysama)! - status tick, snapshot builder and Mongo publisher
+
+- [#9351](https://github.com/Bike4Mind/bike4mind/pull/9351) [`ec538f5`](https://github.com/Bike4Mind/bike4mind/commit/ec538f57bc728dd9fe7d30d922f503ab9fbabe41) Thanks [@poysama](https://github.com/poysama)! - accept tagged preview stage names
+
+- [#9613](https://github.com/Bike4Mind/bike4mind/pull/9613) [`dc4c8c8`](https://github.com/Bike4Mind/bike4mind/commit/dc4c8c8e7d71dbb03a889a6fd0eadc7abf79d807) Thanks [@poysama](https://github.com/poysama)! - publish the snapshot files to the status bucket
+
+## 8.0.0
+
+### Major Changes
+
+- [#9134](https://github.com/Bike4Mind/bike4mind/pull/9134) [`0665f05`](https://github.com/Bike4Mind/bike4mind/commit/0665f0542a4a90b8263b95d6caa91d03cd7a38cf) Thanks [@vinchi777](https://github.com/vinchi777)! - remove AWS DocumentDB support
+
+### Minor Changes
+
+- [#9264](https://github.com/Bike4Mind/bike4mind/pull/9264) [`0c44ba5`](https://github.com/Bike4Mind/bike4mind/commit/0c44ba55ae238fe8b4771ec00bdbd6b597b75e3c) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - deliver contributed secrets to the chat service through SSM task secrets
+
+## 7.4.0
+
+### Minor Changes
+
+- [#8537](https://github.com/Bike4Mind/bike4mind/pull/8537) [`a11c0cf`](https://github.com/Bike4Mind/bike4mind/commit/a11c0cf401247443a6376e5b79d6900a0f86a213) Thanks [@maconard](https://github.com/maconard)! - pin data files to a saved function
+
+## 7.3.0
+
+### Minor Changes
+
+- [#8377](https://github.com/Bike4Mind/bike4mind/pull/8377) [`518a275`](https://github.com/Bike4Mind/bike4mind/commit/518a275d35ab144d8d06d5aa34eeb1217f33ff0d) Thanks [@onoya](https://github.com/onoya)! - notebook image-model sends and in-chat edits create image jobs
+
+## 7.2.0
+
+### Minor Changes
+
+- [#7849](https://github.com/Bike4Mind/bike4mind/pull/7849) [`11494a0`](https://github.com/Bike4Mind/bike4mind/commit/11494a0c114a597c536351a746ae08549aa935a3) Thanks [@onoya](https://github.com/onoya)! - export Productions to MP4 with an ffmpeg render worker and multi-size export pack
+
+- [#7995](https://github.com/Bike4Mind/bike4mind/pull/7995) [`96e21d5`](https://github.com/Bike4Mind/bike4mind/commit/96e21d52a7b7b6d751c4abd477378ad56b8aac4c) Thanks [@michaeljymsgutierrez](https://github.com/michaeljymsgutierrez)! - add v1 artifact publish, republish and unpublish endpoints
+
+- [#8306](https://github.com/Bike4Mind/bike4mind/pull/8306) [`1c3eb43`](https://github.com/Bike4Mind/bike4mind/commit/1c3eb436197e86ead54cb4e57f0a0a2c5e2e72e4) Thanks [@poysama](https://github.com/poysama)! - widen the queue pair spec and the context handed to package infra
+
+### Patch Changes
+
+- [#8125](https://github.com/Bike4Mind/bike4mind/pull/8125) [`fe5d1fe`](https://github.com/Bike4Mind/bike4mind/commit/fe5d1fe58371b75ebb5ee97ea17a6a82ada0b38c) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - offload oversized mail bodies so large emails are sent
+
 ## 7.1.0
 
 ### Minor Changes

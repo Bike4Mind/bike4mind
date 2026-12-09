@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/llm-adapters",
-  "version": "2.6.0",
+  "version": "2.14.1",
   "publishConfig": {
     "access": "restricted"
   },
@@ -43,6 +43,46 @@
         "types": "./dist/modelSizing.d.cts",
         "default": "./dist/modelSizing.cjs"
       }
+    },
+    "./endUserId": {
+      "import": {
+        "types": "./dist/endUserId.d.mts",
+        "default": "./dist/endUserId.mjs"
+      },
+      "require": {
+        "types": "./dist/endUserId.d.cts",
+        "default": "./dist/endUserId.cjs"
+      }
+    },
+    "./modelDataProviders": {
+      "import": {
+        "types": "./dist/modelDataProviders.d.mts",
+        "default": "./dist/modelDataProviders.mjs"
+      },
+      "require": {
+        "types": "./dist/modelDataProviders.d.cts",
+        "default": "./dist/modelDataProviders.cjs"
+      }
+    },
+    "./resolveDeprecatedModel": {
+      "import": {
+        "types": "./dist/resolveDeprecatedModel.d.mts",
+        "default": "./dist/resolveDeprecatedModel.mjs"
+      },
+      "require": {
+        "types": "./dist/resolveDeprecatedModel.d.cts",
+        "default": "./dist/resolveDeprecatedModel.cjs"
+      }
+    },
+    "./PipelineTimer": {
+      "import": {
+        "types": "./dist/PipelineTimer.d.mts",
+        "default": "./dist/PipelineTimer.mjs"
+      },
+      "require": {
+        "types": "./dist/PipelineTimer.d.cts",
+        "default": "./dist/PipelineTimer.cjs"
+      }
     }
   },
   "files": [
@@ -53,9 +93,8 @@
     "build": "pnpm clean && tsdown",
     "incremental": "tsdown",
     "dev": "tsdown --watch",
-    "typecheck": "tsc --noEmit",
-    "typecheck:native": "tsgo --noEmit --types node",
-    "typecheck:fast": "tsgo --noEmit --types node || tsc --noEmit",
+    "typecheck:tsc": "tsc --noEmit",
+    "typecheck": "tsgo --noEmit --types node",
     "test": "vitest run",
     "test:watch": "vitest"
   },
@@ -68,19 +107,14 @@
     "@bike4mind/observability": "workspace:*",
     "@google/genai": "^1.46.0",
     "axios": "1.20.0",
-    "lodash": "^4.18.1",
     "ollama": "^0.6.3",
     "openai": "^6.46.0",
-    "undici": "^7.29.0",
-    "uuid": "^14.0.2",
-    "zod": "^4.6.6"
+    "undici": "^7.29.0"
   },
   "devDependencies": {
     "@bike4mind/local-models": "workspace:*",
-    "@types/lodash": "^4.17.24",
-    "dotenv": "^17.4.2",
     "tsdown": "^0.22.3",
-    "typescript": "^5.9.3",
+    "typescript": "^6.0.3",
     "vitest": "^4.1.12"
   }
 }

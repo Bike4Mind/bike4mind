@@ -1,5 +1,5 @@
 import { ForbiddenError, NotFoundError, type IUserDocument } from '@bike4mind/common';
-import { organizationRepository } from '@bike4mind/database';
+import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
 
 /**
  * Turns a client-supplied "active org" selection (the org id the caller sends with a request)

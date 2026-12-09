@@ -50,6 +50,7 @@ describe('downloadRelevantLinks', () => {
       },
       researchDatas: {
         create: vi.fn(),
+        update: vi.fn(),
         existsByUrlAndResearchTaskId: vi.fn().mockResolvedValue(false),
       },
       users: {
@@ -446,6 +447,31 @@ describe('downloadRelevantLinks', () => {
     });
   });
 
+  it('creates a fresh file and relinks the research data when the linked file has another owner', async () => {
+    const freshFile = { id: 'fresh-file-id', fileName: 'fresh.pdf', mimeType: 'application/pdf' };
+    const legacyResearchData = { id: 'legacy-rd-id', researchTaskId: 'test-task-id', fabFileId: 'foreign-file-id' };
+
+    mockDb.researchTasks.findById.mockResolvedValue(mockResearchTask);
+    mockDb.users.findById.mockResolvedValue(mockUser);
+    mockedDownload.mockResolvedValue({ data: mockFileBuffer, contentType: undefined, finalUrl: '' });
+    mockedFileTypeFromBuffer.mockResolvedValue({ mime: 'application/pdf', ext: 'pdf' });
+    mockedFindOrUpdateExistingResearchData.mockResolvedValue({
+      file: null,
+      researchData: legacyResearchData,
+      storageLimitReached: false,
+    });
+    mockedFabFilesService.createFabFile.mockResolvedValue(freshFile);
+
+    await downloadRelevantLinks({ id: 'test-task-id' }, adapters);
+
+    expect(mockedFabFilesService.createFabFile).toHaveBeenCalledWith(
+      'test-user-id',
+      expect.anything(),
+      expect.anything()
+    );
+    expect(mockDb.researchDatas.update).toHaveBeenCalledWith({ id: 'legacy-rd-id', fabFileId: 'fresh-file-id' });
+  });
+
   it('should handle download failures gracefully', async () => {
     // Arrange
     const downloadError = new Error('Network error');
@@ -572,8 +598,8 @@ describe('downloadRelevantLinks', () => {
           { name: 'Important', strength: 1.0 },
         ],
       }),
-      // Narrowed to {db, storage} - createFabFile never sees this door's `jobs`/`logger` adapters.
-      { db: adapters.db, storage: adapters.storage }
+      // Narrowed to {db, storage, dropRefusedPrefixArmJoins} - createFabFile never sees this door's `jobs`/`logger` adapters.
+      { db: adapters.db, storage: adapters.storage, dropRefusedPrefixArmJoins: true }
     );
   });
 
@@ -607,8 +633,8 @@ describe('downloadRelevantLinks', () => {
       expect.objectContaining({
         prefix: 'research-tasks/test-task-id',
       }),
-      // Narrowed to {db, storage} - createFabFile never sees this door's `jobs`/`logger` adapters.
-      { db: adapters.db, storage: adapters.storage }
+      // Narrowed to {db, storage, dropRefusedPrefixArmJoins} - createFabFile never sees this door's `jobs`/`logger` adapters.
+      { db: adapters.db, storage: adapters.storage, dropRefusedPrefixArmJoins: true }
     );
     expect(mockDb.researchDatas.existsByUrlAndResearchTaskId).toHaveBeenCalledWith(
       'https://example.com/document1.pdf',
@@ -650,8 +676,8 @@ describe('downloadRelevantLinks', () => {
         fileSize: mockFileBuffer.length,
         content: mockFileBuffer,
       }),
-      // Narrowed to {db, storage} - createFabFile never sees this door's `jobs`/`logger` adapters.
-      { db: adapters.db, storage: adapters.storage }
+      // Narrowed to {db, storage, dropRefusedPrefixArmJoins} - createFabFile never sees this door's `jobs`/`logger` adapters.
+      { db: adapters.db, storage: adapters.storage, dropRefusedPrefixArmJoins: true }
     );
   });
 

@@ -1,3 +1,5 @@
+import { compareCores, compareIdentifiers, parseVersion } from './semver';
+
 /**
  * What the app knows about a newer version of itself.
  *
@@ -133,7 +135,7 @@ export function reduceUpdate(state: UpdateState, event: UpdateEvent): UpdateStat
   }
 }
 
-/** One line for the Customize row, which is the only place any of this is described. */
+/** One line for the Settings row, which is the only place any of this is described. */
 export function updateSummary(state: UpdateState): string {
   switch (state.status) {
     case 'unsupported':
@@ -149,7 +151,7 @@ export function updateSummary(state: UpdateState): string {
     case 'up-to-date':
       return `Version ${state.currentVersion}, up to date`;
     // A check that could not reach the feed is not the user's problem to solve, so it reads as
-    // the plain version rather than as a failure. The dialog says when it last succeeded.
+    // the plain version rather than as a failure. The Settings page says it could not reach it.
     case 'unreachable':
     case 'idle':
     default:
@@ -158,7 +160,7 @@ export function updateSummary(state: UpdateState): string {
 }
 
 /**
- * The chip raised onto the shut Customize row, or nothing.
+ * The chip raised onto the Settings nav (About), or nothing.
  *
  * Nothing for a failed check, on purpose: the row must not nag about a feed the user cannot
  * reach and did not ask about.
@@ -167,41 +169,6 @@ export function updateAttention(state: UpdateState): string | undefined {
   if (state.status === 'available') return 'Update';
   if (state.status === 'ready') return 'Restart';
   return undefined;
-}
-
-interface ParsedVersion {
-  core: [number, number, number];
-  prerelease: string[];
-}
-
-const SEMVER =
-  /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z.-]+)?$/;
-
-function parseVersion(version: string): ParsedVersion | null {
-  const match = SEMVER.exec(version.trim());
-  if (!match) return null;
-  return {
-    core: [Number(match[1]), Number(match[2]), Number(match[3])],
-    prerelease: match[4] ? match[4].split('.') : [],
-  };
-}
-
-function compareIdentifiers(left: string, right: string): number {
-  const leftNumeric = /^\d+$/.test(left);
-  const rightNumeric = /^\d+$/.test(right);
-  if (leftNumeric && rightNumeric) return Math.sign(Number(left) - Number(right));
-  // SemVer 11.4.3: numeric identifiers sort below alphanumeric ones.
-  if (leftNumeric) return -1;
-  if (rightNumeric) return 1;
-  return left < right ? -1 : left > right ? 1 : 0;
-}
-
-function compareCores(left: ParsedVersion, right: ParsedVersion): number {
-  for (let index = 0; index < 3; index++) {
-    const difference = left.core[index] - right.core[index];
-    if (difference !== 0) return Math.sign(difference);
-  }
-  return 0;
 }
 
 /**

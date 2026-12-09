@@ -17,6 +17,7 @@ import {
   Artifact,
   Tool,
   RegistrationInvite,
+  PackageInviterAssignment,
   FabFile,
   Agent,
   Project,
@@ -30,6 +31,7 @@ import {
   LakeMembershipDecisionModel,
   DataLakeCorpusActionModel,
   DataLakeOwnershipOfferModel,
+  DataLakeGrantOfferModel,
   PublishedArtifact,
   PublishedArtifactReport,
   PublishedArtifactViewAuditModel,
@@ -112,7 +114,7 @@ const handler = baseApi({ auth: false }).delete(
     // soft-deleted sessions too. Without this, a quest pointing at one of those String sessionIds
     // is never collected and is orphaned - the lookup and the delete must scope the same set.
     const sessions = await Session.find({ userId: { $in: userIds } }, { _id: 1 })
-      .setOptions({ includeDeleted: true })
+      .setOptions({ includeDeleted: true, includeTemporary: true })
       .lean();
     const sessionIds = sessions.map(s => s._id);
     const sessionIdStrings = sessions.map(s => s._id.toString());
@@ -181,6 +183,10 @@ const handler = baseApi({ auth: false }).delete(
       deleteFrom(
         'dataLakeOwnershipOffers',
         DataLakeOwnershipOfferModel.collection.deleteMany({ dataLakeId: { $in: lakeIdStrings } })
+      ),
+      deleteFrom(
+        'dataLakeGrantOffers',
+        DataLakeGrantOfferModel.collection.deleteMany({ dataLakeId: { $in: lakeIdStrings } })
       ),
     ]);
     await deleteFrom('dataLakes', DataLakeModel.collection.deleteMany({ createdByUserId: { $in: userIdStrings } }));
@@ -253,6 +259,13 @@ const handler = baseApi({ auth: false }).delete(
         })
       ),
 
+      deleteFrom(
+        'packageInviterAssignments',
+        PackageInviterAssignment.collection.deleteMany({
+          userId: { $in: userIdStrings },
+        })
+      ),
+
       // Optional collections (may not be registered if never used)
       ...(['Tag', 'ResearchData', 'ResearchTask', 'ResearchAgent'] as const).flatMap(name => {
         const model = mongoose.models[name];
@@ -299,7 +312,7 @@ const handler = baseApi({ auth: false }).delete(
       childDeleted === 0
         ? 'Swept users but deleted no child rows - check cleanup filters against the schema field types'
         : undefined;
-    if (warning) console.warn(`[e2e cleanup] ${warning}`);
+    if (warning) req.logger.warn(warning);
 
     return res.json({
       success: true,

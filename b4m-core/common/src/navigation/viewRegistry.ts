@@ -3,6 +3,8 @@
  * Used by the navigate_view LLM tool to suggest contextual navigation.
  */
 
+import { OPTI_SURFACE } from '../surfaces';
+
 export type NavigationType = 'route' | 'tab' | 'action';
 export type ViewSection = 'opti' | 'admin' | 'global';
 
@@ -23,6 +25,12 @@ export interface NavigableView {
   keywords: string[];
   /** Only show to admin users */
   requiresAdmin?: boolean;
+  /**
+   * Workspace surface an `action` view leads into, when it is not part of the main app. Registered
+   * workspace ids come from `WORKSPACE_SURFACES`; the client uses this to tell whether a suggested
+   * action opens a workspace the user hid.
+   */
+  surface?: string;
 }
 
 /** Resolved navigation intent stored on the quest and sent to the client */
@@ -42,6 +50,7 @@ export const VIEW_REGISTRY: NavigableView[] = [
   {
     id: 'opti.root',
     section: 'opti',
+    surface: OPTI_SURFACE,
     label: 'OptiHashi Home',
     description: 'The OptiHashi Optimizer landing page showing the pattern family cards',
     navigationType: 'route',
@@ -51,6 +60,7 @@ export const VIEW_REGISTRY: NavigableView[] = [
   {
     id: 'opti.scheduling',
     section: 'opti',
+    surface: OPTI_SURFACE,
     label: 'Scheduling',
     description: 'Scheduling optimization: job-shop, flow-shop, shift scheduling, makespan minimization',
     navigationType: 'action',
@@ -60,6 +70,7 @@ export const VIEW_REGISTRY: NavigableView[] = [
   {
     id: 'opti.scheduling.problem',
     section: 'opti',
+    surface: OPTI_SURFACE,
     label: 'Scheduling Problem',
     description: 'Define and preview scheduling problems — job-shop matrix encoding',
     navigationType: 'action',
@@ -69,6 +80,7 @@ export const VIEW_REGISTRY: NavigableView[] = [
   {
     id: 'opti.scheduling.solvers',
     section: 'opti',
+    surface: OPTI_SURFACE,
     label: 'Scheduling Solvers',
     description: 'Configure which solvers to race across a range of optimization strategies',
     navigationType: 'action',
@@ -78,6 +90,7 @@ export const VIEW_REGISTRY: NavigableView[] = [
   {
     id: 'opti.scheduling.results',
     section: 'opti',
+    surface: OPTI_SURFACE,
     label: 'Race Results',
     description: 'View solver race results — progress, best schedule, makespan comparison, utilization',
     navigationType: 'action',
@@ -95,6 +108,7 @@ export const VIEW_REGISTRY: NavigableView[] = [
   {
     id: 'opti.scheduling.gantt',
     section: 'opti',
+    surface: OPTI_SURFACE,
     label: 'Gantt Chart',
     description: 'Gantt chart visualization of the best scheduling solution',
     navigationType: 'action',
@@ -104,6 +118,7 @@ export const VIEW_REGISTRY: NavigableView[] = [
   {
     id: 'opti.scheduling.qwork',
     section: 'opti',
+    surface: OPTI_SURFACE,
     label: 'Q/Work',
     description: 'View job history and status from the compute service',
     navigationType: 'action',
@@ -113,6 +128,7 @@ export const VIEW_REGISTRY: NavigableView[] = [
   {
     id: 'opti.routing',
     section: 'opti',
+    surface: OPTI_SURFACE,
     label: 'Routing',
     description: 'Vehicle routing, TSP, logistics, delivery routes, fleet management',
     navigationType: 'action',
@@ -122,6 +138,7 @@ export const VIEW_REGISTRY: NavigableView[] = [
   {
     id: 'opti.routing.problem',
     section: 'opti',
+    surface: OPTI_SURFACE,
     label: 'Routing Problem',
     description: 'Define and preview routing problems: stops, vehicles, distances',
     navigationType: 'action',
@@ -131,6 +148,7 @@ export const VIEW_REGISTRY: NavigableView[] = [
   {
     id: 'opti.routing.solvers',
     section: 'opti',
+    surface: OPTI_SURFACE,
     label: 'Routing Solvers',
     description: 'Choose which solvers to race on the routing problem',
     navigationType: 'action',
@@ -140,6 +158,7 @@ export const VIEW_REGISTRY: NavigableView[] = [
   {
     id: 'opti.packing',
     section: 'opti',
+    surface: OPTI_SURFACE,
     label: 'Packing',
     description: 'Bin packing, knapsack, container loading, space optimization',
     navigationType: 'action',
@@ -149,6 +168,7 @@ export const VIEW_REGISTRY: NavigableView[] = [
   {
     id: 'opti.packing.problem',
     section: 'opti',
+    surface: OPTI_SURFACE,
     label: 'Packing Problem',
     description: 'Define and preview packing problems: items, bins, capacities',
     navigationType: 'action',
@@ -158,6 +178,7 @@ export const VIEW_REGISTRY: NavigableView[] = [
   {
     id: 'opti.packing.solvers',
     section: 'opti',
+    surface: OPTI_SURFACE,
     label: 'Packing Solvers',
     description: 'Choose which solvers to race on the packing problem',
     navigationType: 'action',
@@ -167,6 +188,7 @@ export const VIEW_REGISTRY: NavigableView[] = [
   {
     id: 'opti.network',
     section: 'opti',
+    surface: OPTI_SURFACE,
     label: 'Network Design',
     description: 'Network flow, facility location, supply chain network design',
     navigationType: 'action',
@@ -176,6 +198,7 @@ export const VIEW_REGISTRY: NavigableView[] = [
   {
     id: 'opti.network.problem',
     section: 'opti',
+    surface: OPTI_SURFACE,
     label: 'Network Problem',
     description: 'Define and preview network design problems: nodes, edges, facilities',
     navigationType: 'action',
@@ -185,6 +208,7 @@ export const VIEW_REGISTRY: NavigableView[] = [
   {
     id: 'opti.network.solvers',
     section: 'opti',
+    surface: OPTI_SURFACE,
     label: 'Network Solvers',
     description: 'Choose which solvers to race on the network design problem',
     navigationType: 'action',
@@ -194,6 +218,7 @@ export const VIEW_REGISTRY: NavigableView[] = [
   {
     id: 'opti.selection',
     section: 'opti',
+    surface: OPTI_SURFACE,
     label: 'Selection',
     description: 'Portfolio selection, feature selection, subset optimization',
     navigationType: 'action',
@@ -203,6 +228,7 @@ export const VIEW_REGISTRY: NavigableView[] = [
   {
     id: 'opti.selection.problem',
     section: 'opti',
+    surface: OPTI_SURFACE,
     label: 'Selection Problem',
     description: 'Define and preview selection problems: candidates, values, constraints',
     navigationType: 'action',
@@ -212,6 +238,7 @@ export const VIEW_REGISTRY: NavigableView[] = [
   {
     id: 'opti.selection.solvers',
     section: 'opti',
+    surface: OPTI_SURFACE,
     label: 'Selection Solvers',
     description: 'Choose which solvers to race on the selection problem',
     navigationType: 'action',
@@ -221,6 +248,7 @@ export const VIEW_REGISTRY: NavigableView[] = [
   {
     id: 'opti.economic',
     section: 'opti',
+    surface: OPTI_SURFACE,
     label: 'Economic',
     description: 'Resource allocation, pricing, budgeting, economic optimization',
     navigationType: 'action',
@@ -230,6 +258,7 @@ export const VIEW_REGISTRY: NavigableView[] = [
   {
     id: 'opti.economic.problem',
     section: 'opti',
+    surface: OPTI_SURFACE,
     label: 'Economic Problem',
     description: 'Define and preview economic problems: resources, prices, budgets',
     navigationType: 'action',
@@ -239,6 +268,7 @@ export const VIEW_REGISTRY: NavigableView[] = [
   {
     id: 'opti.economic.solvers',
     section: 'opti',
+    surface: OPTI_SURFACE,
     label: 'Economic Solvers',
     description: 'Choose which solvers to race on the economic problem',
     navigationType: 'action',
@@ -248,6 +278,7 @@ export const VIEW_REGISTRY: NavigableView[] = [
   {
     id: 'opti.assignment',
     section: 'opti',
+    surface: OPTI_SURFACE,
     label: 'Assignment',
     description: 'Task assignment, matching, workforce allocation, team formation',
     navigationType: 'action',
@@ -257,6 +288,7 @@ export const VIEW_REGISTRY: NavigableView[] = [
   {
     id: 'opti.assignment.problem',
     section: 'opti',
+    surface: OPTI_SURFACE,
     label: 'Assignment Problem',
     description: 'Define and preview assignment problems: agents, tasks, cost matrix',
     navigationType: 'action',
@@ -266,6 +298,7 @@ export const VIEW_REGISTRY: NavigableView[] = [
   {
     id: 'opti.assignment.solvers',
     section: 'opti',
+    surface: OPTI_SURFACE,
     label: 'Assignment Solvers',
     description: 'Choose which solvers to race on the assignment problem',
     navigationType: 'action',
@@ -275,6 +308,7 @@ export const VIEW_REGISTRY: NavigableView[] = [
   {
     id: 'opti.partitioning',
     section: 'opti',
+    surface: OPTI_SURFACE,
     label: 'Partitioning',
     description: 'Graph partitioning, clustering, load balancing, data partitioning',
     navigationType: 'action',
@@ -284,6 +318,7 @@ export const VIEW_REGISTRY: NavigableView[] = [
   {
     id: 'opti.partitioning.problem',
     section: 'opti',
+    surface: OPTI_SURFACE,
     label: 'Partitioning Problem',
     description: 'Define and preview partitioning problems: graph, parts, balance',
     navigationType: 'action',
@@ -293,6 +328,7 @@ export const VIEW_REGISTRY: NavigableView[] = [
   {
     id: 'opti.partitioning.solvers',
     section: 'opti',
+    surface: OPTI_SURFACE,
     label: 'Partitioning Solvers',
     description: 'Choose which solvers to race on the partitioning problem',
     navigationType: 'action',
@@ -327,10 +363,10 @@ export const VIEW_REGISTRY: NavigableView[] = [
     section: 'admin',
     label: 'Credit Analytics',
     description:
-      'Credits per user and adjustments, margins against provider invoices, org and API usage, and the transaction ledger',
+      'Credits per user and adjustments, margins against provider invoices, org and API usage, ElevenLabs plan usage, and the transaction ledger',
     navigationType: 'tab',
     target: '15', // AdminTab.CreditAnalytics
-    keywords: ['credits', 'billing', 'usage', 'add credits', 'balance', 'cost'],
+    keywords: ['credits', 'billing', 'usage', 'add credits', 'balance', 'cost', 'elevenlabs', 'vendor plan'],
     requiresAdmin: true,
   },
   {
@@ -394,6 +430,17 @@ export const VIEW_REGISTRY: NavigableView[] = [
     navigationType: 'tab',
     target: '14', // AdminTab.Organizations
     keywords: ['organizations', 'teams', 'tenants', 'companies', 'billing', 'payments'],
+    requiresAdmin: true,
+  },
+  {
+    id: 'admin.spaces',
+    section: 'admin',
+    label: 'Spaces',
+    description:
+      'Find any Space, see its owner, members with email and role, and domains, remove a member or delete the Space',
+    navigationType: 'tab',
+    target: '85', // AdminTab.Spaces
+    keywords: ['spaces', 'space members', 'shared spaces', 'delete space', 'remove space member'],
     requiresAdmin: true,
   },
   {
@@ -463,7 +510,7 @@ export const VIEW_REGISTRY: NavigableView[] = [
     section: 'admin',
     label: 'Security Dashboard',
     description:
-      'Security views: Incident (queues, alarms, payments), Firewall (traffic and blocked requests) and Scans (scheduled security scan results)',
+      'Security views: Incident (queues, alarms, payments), Firewall (traffic and blocked requests), Scans (scheduled security scan results) and Abuse controls (every abuse-limiting setting by group)',
     navigationType: 'tab',
     target: '26', // AdminTab.SecurityDashboard
     keywords: ['security', 'threats', 'firewall', 'waf', 'security scans'],
@@ -642,17 +689,6 @@ export const VIEW_REGISTRY: NavigableView[] = [
     requiresAdmin: true,
   },
   {
-    id: 'admin.liveops_triage',
-    section: 'admin',
-    label: 'LiveOps Triage',
-    description:
-      'Triage configs that turn Slack error alerts into GitHub or Jira issues: dry run, run now, run history',
-    navigationType: 'tab',
-    target: '35', // AdminTab.LiveOpsTriage
-    keywords: ['liveops', 'triage', 'errors', 'incidents', 'production issues', 'monitoring'],
-    requiresAdmin: true,
-  },
-  {
     id: 'admin.dashboard',
     section: 'admin',
     label: 'Dashboard',
@@ -710,6 +746,24 @@ export const VIEW_REGISTRY: NavigableView[] = [
     navigationType: 'tab',
     target: '74', // AdminTab.ModerationIncidents
     keywords: ['moderation', 'image moderation', 'incident review', 'flagged images', 'false positive'],
+    requiresAdmin: true,
+  },
+  {
+    id: 'admin.text_moderation_review',
+    section: 'admin',
+    label: 'Text moderation review',
+    description:
+      'Review users throttled or pending suspension for flagged prompts, or with a severe-category hit; confirm the suspension, keep them throttled or return them to active',
+    navigationType: 'tab',
+    target: '84', // AdminTab.TextModerationReview
+    keywords: [
+      'text moderation',
+      'flagged prompts',
+      'moderation hits',
+      'suspend pending',
+      'throttled users',
+      'moderation appeal',
+    ],
     requiresAdmin: true,
   },
   {
@@ -820,17 +874,6 @@ export const VIEW_REGISTRY: NavigableView[] = [
     navigationType: 'tab',
     target: '36', // AdminTab.EmailMarketing
     keywords: ['email marketing', 'campaigns', 'newsletter', 'email templates', 'marketing email'],
-    requiresAdmin: true,
-  },
-  {
-    id: 'admin.secops_triage',
-    section: 'admin',
-    label: 'Security scan issue filing',
-    description:
-      'Security page, Scans view: GitHub issue filing status, recent filing runs and its settings (dry run, repository, Slack)',
-    navigationType: 'tab',
-    target: '51', // AdminTab.SecOpsTriage, retired: opens the Security page's Scans view
-    keywords: ['secops', 'security triage', 'security alerts', 'vulnerabilities', 'security issues'],
     requiresAdmin: true,
   },
   {
@@ -1036,6 +1079,28 @@ export const VIEW_REGISTRY: NavigableView[] = [
     navigationType: 'tab',
     target: '42', // AdminTab.DlqReplay
     keywords: ['dlq', 'dead letters', 'dead-letter queue', 'failed messages', 'replay', 'retry'],
+    requiresAdmin: true,
+  },
+  {
+    id: 'admin.status_page',
+    section: 'admin',
+    label: 'Status page',
+    description:
+      'Run incidents on the public status page from draft to resolution, and pin or suppress a component state',
+    navigationType: 'tab',
+    target: '86', // AdminTab.StatusPage
+    keywords: [
+      'status page',
+      'incident',
+      'outage',
+      'maintenance',
+      'publish',
+      'pin',
+      'component status',
+      'ecosystem',
+      'product',
+      'egress',
+    ],
     requiresAdmin: true,
   },
   {

@@ -25,6 +25,7 @@ import {
   resolveSupportedMimeType,
 } from '@bike4mind/utils';
 import { toAccessContext } from '@bike4mind/server-utils/dataLakes/toAccessContext';
+import { lakeMembershipAuditDb } from '@bike4mind/server-utils/dataLakes/lakeMembershipAuditDb';
 import { assertDataLakeTagWriteScope } from '@bike4mind/server-utils/dataLakes/dataLakeScopes';
 import { createFabFile } from '@bike4mind/server-utils/managers/fabFileManager';
 import { consumeFileUploadBudget } from '@server/files/fileUploadBudget';
@@ -35,7 +36,6 @@ import { MAX_FILE_SIZE_DEFAULT_MB } from '@bike4mind/server-utils/utils/maxFileS
 import type { Request } from 'express';
 import mime from 'mime-types';
 import { Resource } from 'sst';
-import { v4 as uuidv4 } from 'uuid';
 
 const s3Client = createS3Client();
 
@@ -119,6 +119,10 @@ export async function createPresignedUpload<Params, ResBody, ReqBody, Query>(
   // fabFileService.createFabFile door that gates the static-registry namespace centrally -
   // so it needs its own check, same as the meta-tag one above.
   dataLakeService.assertCanWriteStaticRegistryTags({ userId, isAdmin: !!req.user.isAdmin }, requestedTagNames);
+  // Same reason: the prefix-arm join gate in prepareFabFile does not run on this door.
+  await dataLakeService.gateNewFilePrefixArmJoins(ctx, userId, requestedTagNames, {
+    db: { dataLakes: dataLakeRepository, dataLakeAccessGrants: dataLakeAccessGrantRepository },
+  });
 
   // Same owner rule as fabFileService.createFabFile, which this direct create bypasses. Resolved
   // before the quota gate so the bytes are checked against the pool they will be billed to.
@@ -158,7 +162,7 @@ export async function createPresignedUpload<Params, ResBody, ReqBody, Query>(
     );
 
   const ext = mime.extension(mimeType);
-  const fileKey = `${uuidv4()}${ext ? `.${ext}` : ''}`;
+  const fileKey = `${crypto.randomUUID()}${ext ? `.${ext}` : ''}`;
 
   // Bound to the declared size the size and storage checks above ran on: S3 refuses any other length.
   // Create-only: the PUT fails if the key exists, so the uploader must send `If-None-Match: *`.
@@ -199,6 +203,10 @@ export async function createPresignedUpload<Params, ResBody, ReqBody, Query>(
     },
     req.ability!
   );
+  await dataLakeService.recordCreatedFileJoins(ctx, targetLakes, file, {
+    db: lakeMembershipAuditDb,
+    logger: req.logger,
+  });
 
   const expiresIn = provenance ? BARE_PRESIGNED_UPLOAD_EXPIRES_IN : PRESIGNED_UPLOAD_EXPIRES_IN;
   // The presigner leaves these headers unsigned by default, so they must be opted in for the bound

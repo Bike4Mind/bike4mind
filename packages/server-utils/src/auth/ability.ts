@@ -1,22 +1,19 @@
 import { ExtractSubjectType, MongoAbility } from '@casl/ability';
 import { AbilityBuilder, createMongoAbility, MongoQuery } from '@casl/ability';
-import {
-  AdminSettings,
-  CounterLog,
-  Session,
-  User,
-  Invite,
-  Prompt,
-  UserActivityCounter,
-  FeedbackModel,
-  ModalModel,
-  Organization,
-  FabFile,
-  Project,
-  Memento,
-  applySharedShareableRules,
-  applyOrganizationShareableRules,
-} from '@bike4mind/database';
+import { applySharedShareableRules, applyOrganizationShareableRules } from '@bike4mind/database/ability';
+import { Session } from '@bike4mind/database/models/auth/SessionModel';
+import { UserActivityCounter } from '@bike4mind/database/models/auth/UserActivityCounterModel';
+import { User } from '@bike4mind/database/models/auth/UserModel';
+import { FabFile } from '@bike4mind/database/models/content/FabFileModel';
+import { Memento } from '@bike4mind/database/models/content/MementoModel';
+import { Project } from '@bike4mind/database/models/content/ProjectModel';
+import { Prompt } from '@bike4mind/database/models/content/PromptModel';
+import { Organization } from '@bike4mind/database/models/infra/admin/OrganizationModel';
+import { AdminSettings } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
+import { CounterLog } from '@bike4mind/database/models/infra/ops/CounterLogModel';
+import { FeedbackModel } from '@bike4mind/database/models/social/FeedbackModel';
+import { Invite } from '@bike4mind/database/models/social/InviteModel';
+import { ModalModel } from '@bike4mind/database/models/social/ModalModel';
 import {
   InvitePermission,
   IUserDocument,
@@ -29,7 +26,7 @@ import { SubscriptionOwnerType } from '../lib/subscriptions/types';
 
 export type Ability = MongoAbility;
 function defineAbilitiesFor(user: IUserDocument | undefined) {
-  const { can: allow, build } = new AbilityBuilder(createMongoAbility);
+  const { can: allow, cannot: deny, build } = new AbilityBuilder(createMongoAbility);
 
   if (user) {
     /*
@@ -79,7 +76,7 @@ function defineAbilitiesFor(user: IUserDocument | undefined) {
     // adminsettings subscription is scoped by this rule.
     allow('read', AdminSettings, {
       settingName: {
-        $in: ['EnableQuestMaster', 'EnableMementos', 'EnableArtifacts', 'modelListRevision', 'modelAccessRevision'],
+        $in: ['EnableMementos', 'EnableArtifacts', 'modelListRevision', 'modelAccessRevision'],
       },
     });
     if (user.isAdmin) {
@@ -175,6 +172,7 @@ function defineAbilitiesFor(user: IUserDocument | undefined) {
       allow(Permission.delete, Prompt);
     }
   }
+  deny(['read', 'update'], User, ['activityInsightsReportAdmissions', 'activityCounterWriteFence']);
   return build({
     detectSubjectType: item => item.constructor as ExtractSubjectType<any>,
   });

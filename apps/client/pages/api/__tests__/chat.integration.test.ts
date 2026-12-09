@@ -46,9 +46,11 @@ const {
   mockCreateSession,
   mockFindByIdAndUpdate,
   mockDeleteSession,
+  mockSessionFindById,
   mockSettleIfUnfinished,
   mockQuestFindById,
   mockReleaseReservedCredits,
+  mockHoldReleaseReason,
   mockSendStatusUpdate,
   waitTurnLimits,
   processCtorOptions,
@@ -76,6 +78,7 @@ const {
   mockFindByIdAndUpdate: vi.fn(),
   // Cleanup of a notebook this request opened when invoke rejects the turn (unknown model).
   mockDeleteSession: vi.fn(),
+  mockSessionFindById: vi.fn(),
   // What process() leaves on itself, rather than on the quest: the disclosed text is never
   // persisted. Holds a value only for the tests that opt in.
   mockSystemPromptText: { value: undefined as unknown },
@@ -86,6 +89,7 @@ const {
   // in-memory quest (the row the handler already holds).
   mockQuestFindById: vi.fn(),
   mockReleaseReservedCredits: vi.fn(),
+  mockHoldReleaseReason: { value: 'abandoned' as 'abandoned' | 'unspent' },
   mockSendStatusUpdate: vi.fn(),
   // The real 45s/7s by default; the over-budget tests shrink them so the deadline fires at once.
   waitTurnLimits: { budgetMs: 45_000, windDownMs: 7_000 },
@@ -95,10 +99,19 @@ const {
 }));
 
 vi.mock('@bike4mind/server-utils/mcpConnections/customMcpToolHost', () => ({ customMcpToolHost: fakeCustomMcpHost }));
+vi.mock('@bike4mind/server-utils/callableFunctions/functionToolHost', () => ({
+  functionAndConnectorToolHost: vi.fn(() => fakeCustomMcpHost),
+}));
 
 const mockResolveCallableFunctions = vi.hoisted(() => vi.fn(async (_user: unknown) => true));
 vi.mock('@bike4mind/server-utils/callableFunctions/access', () => ({
   resolveCallableFunctionsEnabled: mockResolveCallableFunctions,
+}));
+
+const mockSettleFeatureOperation = vi.hoisted(() => vi.fn(async (_questId: string, _logger: unknown) => {}));
+vi.mock('@bike4mind/server-utils/analytics/featureOperations', () => ({
+  recordFeatureOperationAttempt: vi.fn(async () => {}),
+  settleFeatureOperationFromQuest: mockSettleFeatureOperation,
 }));
 
 vi.mock('@server/utils/waitTurnDeadline', async orig => ({
@@ -170,39 +183,21 @@ vi.mock('@server/utils/callerModelList', () => ({
 // Only the data dependencies of the real apiKeyAuth middleware and the chat
 // invoke are controlled; header parsing, scope check, and error->status mapping
 // all run for real.
-vi.mock('@bike4mind/services', async orig => {
-  const actual = await orig<Record<string, unknown>>();
-  return {
-    ...actual,
-    sessionService: {
-      ...(actual.sessionService as object),
-      // resolveChatSessionId creates a real notebook through this; the DB edge is stubbed here.
-      createSession: (...a: unknown[]) => mockCreateSession(...a),
-    },
-    userApiKeyService: {
-      ...(actual.userApiKeyService as object),
-      validateUserApiKey: (...a: unknown[]) => mockValidate(...a),
-    },
-  };
-});
-
-const invokeOptions = vi.hoisted(() => ({ value: undefined as unknown }));
-
-vi.mock('@bike4mind/server-utils/billing/meterPlatformCompletion', async orig => ({
-  ...(await orig<typeof import('@bike4mind/server-utils/billing/meterPlatformCompletion')>()),
-  createCompletionMeter: vi.fn(),
+vi.mock('@bike4mind/services/sessionService', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  // resolveChatSessionId creates a real notebook through this; the DB edge is stubbed here.
+  createSession: (...a: unknown[]) => mockCreateSession(...a),
+}));
+vi.mock('@bike4mind/services/userApiKeyService/validate', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  validateUserApiKey: (...a: unknown[]) => mockValidate(...a),
 }));
 
 vi.mock('@bike4mind/services/llm', async orig => {
   const actual = await orig<Record<string, unknown>>();
   class MockChatCompletionInvoke {
-    constructor(options: unknown) {
-      invokeOptions.value = options;
-    }
     prefetchedSession = undefined;
     prefetchedOrganization = undefined;
-    questMasterStartId = 'server-admitted-start';
-    questAdmittedAs = 'free';
     invoke = (...a: unknown[]) => mockInvoke(...a);
   }
   // The wait=true path constructs this directly; the async-path tests never reach it.
@@ -220,6 +215,7 @@ vi.mock('@bike4mind/services/llm', async orig => {
     }
     process = (...a: unknown[]) => mockProcess(...a);
     releaseReservedCredits = (...a: unknown[]) => mockReleaseReservedCredits(...a);
+    holdReleaseReason = () => mockHoldReleaseReason.value;
     sendStatusUpdate = (...a: unknown[]) => mockSendStatusUpdate(...a);
   }
   return {
@@ -228,15 +224,15 @@ vi.mock('@bike4mind/services/llm', async orig => {
     ChatCompletionInvoke: MockChatCompletionInvoke,
   };
 });
+vi.mock('@bike4mind/services/llm/ChatCompletionInvoke', async () => ({
+  ChatCompletionInvoke: (await import('@bike4mind/services/llm')).ChatCompletionInvoke,
+}));
 
-vi.mock('@bike4mind/utils', async orig => {
-  const actual = await orig<Record<string, unknown>>();
-  return {
-    ...actual,
-    getSettingsMap: (...a: unknown[]) => mockGetSettingsMap(...a),
-    SQSService: class {},
-  };
-});
+vi.mock('@bike4mind/utils/settings', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  getSettingsMap: (...a: unknown[]) => mockGetSettingsMap(...a),
+}));
+vi.mock('@bike4mind/utils/queue', () => ({ SQSService: class {} }));
 
 // connectDB must not hit Mongo; User.findById is stubbed so apiKeyAuth's user
 // lookup resolves; cacheRepository backs chat's in-memory rateLimit middleware.
@@ -269,17 +265,76 @@ vi.mock('@bike4mind/database', async orig => {
         findAccessibleById: (...a: unknown[]) => mockOrgFindAccessibleById(...a),
       },
     },
+  };
+});
+vi.mock('@bike4mind/database/models/auth/SessionModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
     // Removes a notebook this request opened when invoke rejects the turn; createSession itself is
     // stubbed (above), so this is the only session-repository edge the handler touches.
     sessionRepository: {
       ...(actual.sessionRepository as object),
       delete: (...a: unknown[]) => mockDeleteSession(...a),
+      // The hosted MCP notebook-ownership check (the in-process dispatch describe below).
+      findById: (...a: unknown[]) => mockSessionFindById(...a),
     },
-    spendFreezeRepository: { findActiveForSubject: (...a: unknown[]) => mockFindActiveFreeze(...a) },
+  };
+});
+vi.mock('@bike4mind/database/models/billing/SpendFreezeModel', () => ({
+  spendFreezeRepository: { findActiveForSubject: (...a: unknown[]) => mockFindActiveFreeze(...a) },
+}));
+vi.mock('@bike4mind/database/models/content/QuestModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
     questRepository: {
       ...(actual.questRepository as object),
       findById: (...a: unknown[]) => mockQuestFindById(...a),
       settleIfUnfinished: (...a: unknown[]) => mockSettleIfUnfinished(...a),
+    },
+  };
+});
+vi.mock('@bike4mind/database/connect', () => ({
+  connectDB: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  const RealUser = actual.User as Record<string, unknown>;
+  return {
+    ...actual,
+    User: Object.assign(Object.create(RealUser), {
+      findById: (...a: unknown[]) => mockFindById(...a),
+      // The JWT most-recent fallback writes lastNotebookId; the API-key / newConversation paths
+      // must never reach it.
+      findByIdAndUpdate: (...a: unknown[]) => mockFindByIdAndUpdate(...a),
+    }),
+  };
+});
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
+    cacheRepository: {
+      ...(actual.cacheRepository as object),
+      // Hoisted so tests can assert the per-user limiter actually ran, and drive
+      // the over-limit path.
+      tryIncrementWithinLimitFixedWindow: (...a: unknown[]) => mockTryIncrement(...a),
+    },
+  };
+});
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
+    organizationRepository: {
+      ...(actual.organizationRepository as object),
+      // apiKeyBillingOrg reads the key's billing org to check it still exists and holds the holder.
+      findById: (...a: unknown[]) => mockOrgFindById(...a),
+      shareable: {
+        ...((actual.organizationRepository as { shareable?: object })?.shareable ?? {}),
+        findAccessibleById: (...a: unknown[]) => mockOrgFindAccessibleById(...a),
+      },
     },
   };
 });
@@ -311,8 +366,20 @@ vi.mock('@bike4mind/server-utils/utils/untrustedCompletionQuota', async orig => 
 }));
 
 import handler from '../chat';
-import { ApiKeyScope, BadRequestError, CreditHolderType, TooManyRequestsError } from '@bike4mind/common';
+import { markInProcessDispatch } from '@server/mcp/hosted/dispatchMarker';
+import {
+  FILE_READ_TOOL_NAMES,
+  B4MLLMToolsList,
+  HOSTED_MCP_DENIED_TOOL_NAMES,
+  MEDIA_GENERATION_TOOL_NAMES,
+  ApiKeyScope,
+  BadRequestError,
+  CreditHolderType,
+  TooManyRequestsError,
+} from '@bike4mind/common';
 import { Types } from 'mongoose';
+import { premiumLlmToolNames } from '@bike4mind/server-utils/premiumLlmToolNames';
+import { recordFeatureOperationAttempt } from '@bike4mind/server-utils/analytics/featureOperations';
 
 const VALID_KEY = 'sk-test-valid-key';
 
@@ -344,13 +411,14 @@ function fire({
 }
 
 // A valid key whose scopes we set per-test.
-function validateWithScopes(scopes: ApiKeyScope[] | string[]) {
+function validateWithScopes(scopes: ApiKeyScope[] | string[], key: Record<string, unknown> = {}) {
   mockValidate.mockResolvedValue({
     isValid: true,
     keyId: 'k1',
     userId: 'user-1',
     scopes,
     rateLimit: { requestsPerMinute: 60, requestsPerDay: 1000 },
+    ...key,
   });
 }
 
@@ -392,6 +460,27 @@ describe('POST /api/chat (integration — scope enforcement via real middleware 
     expect(res._getStatusCode()).toBe(403);
     expect(res._getJSONData().errorCode).not.toBe('spend_frozen');
     expect(mockInvoke).not.toHaveBeenCalled();
+  });
+
+  it('sets the daily credit headers from the cap gate on an accepted turn', async () => {
+    validateWithScopes([ApiKeyScope.AI_CHAT]);
+    mockCheckFreeTierDailySpendCap.mockResolvedValueOnce({
+      limitCredits: 2500,
+      remainingCredits: 640,
+      resetAt: new Date('2026-11-25T00:00:00.000Z'),
+    });
+    const { req, res } = fire();
+    await handler(req, res);
+    expect(res.getHeader('X-Daily-Credits-Limit')).toBe(2500);
+    expect(res.getHeader('X-Daily-Credits-Remaining')).toBe(640);
+    expect(res.getHeader('X-Daily-Credits-Reset')).toBe(Date.parse('2026-11-25T00:00:00.000Z') / 1000);
+  });
+
+  it('sets no daily credit headers when the cap does not apply', async () => {
+    validateWithScopes([ApiKeyScope.AI_CHAT]);
+    const { req, res } = fire();
+    await handler(req, res);
+    expect(res.getHeader('X-Daily-Credits-Remaining')).toBeUndefined();
   });
 
   it.each([
@@ -461,7 +550,7 @@ describe('POST /api/chat (integration — scope enforcement via real middleware 
   });
 
   it('denies the data-lake tools to a chat key without any data-lake scope', async () => {
-    validateWithScopes([ApiKeyScope.AI_CHAT]);
+    validateWithScopes([ApiKeyScope.AI_CHAT, ApiKeyScope.READ_FILES]);
     const { req, res } = fire();
     await handler(req, res);
     expect(res._getStatusCode()).toBe(200);
@@ -472,12 +561,21 @@ describe('POST /api/chat (integration — scope enforcement via real middleware 
     ]);
   });
 
-  it('denies nothing to a chat key that holds datalake:write', async () => {
-    validateWithScopes([ApiKeyScope.AI_CHAT, ApiKeyScope.DATALAKE_WRITE]);
+  it('denies nothing to a chat key that holds datalake:write and files:read', async () => {
+    validateWithScopes([ApiKeyScope.AI_CHAT, ApiKeyScope.DATALAKE_WRITE, ApiKeyScope.READ_FILES]);
     const { req, res } = fire();
     await handler(req, res);
     expect(res._getStatusCode()).toBe(200);
     expect((mockInvoke.mock.calls[0][0] as { body: { deniedTools?: string[] } }).body.deniedTools).toBeUndefined();
+  });
+
+  it('denies the file-reading tools to a chat key without files:read', async () => {
+    validateWithScopes([ApiKeyScope.AI_CHAT, ApiKeyScope.DATALAKE_WRITE]);
+    const { req, res } = fire();
+    await handler(req, res);
+    expect((mockInvoke.mock.calls[0][0] as { body: { deniedTools?: string[] } }).body.deniedTools).toEqual([
+      ...FILE_READ_TOOL_NAMES,
+    ]);
   });
 
   it('hands invoke() an apiKey origin and the key id, so a tool-driven lake write is audited as the key', async () => {
@@ -487,21 +585,28 @@ describe('POST /api/chat (integration — scope enforcement via real middleware 
     expect(mockInvoke.mock.calls[0][0]).toEqual(expect.objectContaining({ authOrigin: 'apiKey', apiKeyId: 'k1' }));
   });
 
-  it("hands the request's key to the QuestMaster completion meter", async () => {
-    validateWithScopes([ApiKeyScope.AI_CHAT]);
-    const { req, res } = fire();
+  it.each([
+    ['key without read', VALID_KEY, [ApiKeyScope.AI_CHAT], false],
+    ['key with read', VALID_KEY, [ApiKeyScope.AI_CHAT, ApiKeyScope.READ_FILES], true],
+    ['session', null, [ApiKeyScope.AI_CHAT], true],
+  ] as const)('stamps trusted file admission for %s on both chat paths', async (_, apiKey, scopes, allowed) => {
+    validateWithScopes([...scopes]);
+    const { req, res } = fire({
+      apiKey,
+      body: {
+        message: 'hello',
+        sessionId: 'sess-1',
+        wait: true,
+        fileInputsAllowed: true,
+      },
+    });
     await handler(req, res);
-    const { createCompletionMeter: createMeter } = invokeOptions.value as {
-      createCompletionMeter: (opts: { organizationId: string | null; featureLabel: string }) => unknown;
-    };
-    createMeter({ organizationId: null, featureLabel: 'QuestMaster planning' });
-
-    const { createCompletionMeter } = await import('@bike4mind/server-utils/billing/meterPlatformCompletion');
-    expect(createCompletionMeter).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.anything(),
-      'QuestMaster planning',
-      expect.objectContaining({ apiKeyId: 'k1' })
+    expect(res._getStatusCode()).toBe(200);
+    expect(mockInvoke.mock.calls[0][0]).toEqual(expect.objectContaining({ fileInputsAllowed: allowed }));
+    expect(mockProcess.mock.calls[0][0]).toEqual(
+      expect.objectContaining({
+        body: expect.objectContaining({ fileInputsAllowed: allowed }),
+      })
     );
   });
 
@@ -531,6 +636,19 @@ describe('POST /api/chat (integration — scope enforcement via real middleware 
       expect(((await users.findById('user-1')) as { isAdmin?: boolean }).isAdmin).toBe(expected);
     }
   );
+
+  it('settles the feature operation from the quest when a wait=true process() throws', async () => {
+    validateWithScopes([ApiKeyScope.AI_CHAT]);
+    mockProcess.mockRejectedValueOnce(new Error('provider exploded'));
+    const { req, res } = fire({ body: { message: 'hello', sessionId: 'sess-1', wait: true } });
+    mockSettleFeatureOperation.mockClear();
+    await handler(req, res).catch(() => {});
+    // Once when the attempt is recorded, once more after the failed turn.
+    expect(mockSettleFeatureOperation.mock.calls).toEqual([
+      ['quest-1', expect.anything()],
+      ['quest-1', expect.anything()],
+    ]);
+  });
 
   it('hands a wait=true process() a resolver that asks whether callable functions are on for the caller', async () => {
     validateWithScopes([ApiKeyScope.AI_CHAT]);
@@ -578,6 +696,37 @@ describe('POST /api/chat (integration — scope enforcement via real middleware 
       await handler(req, res);
       expect(res._getStatusCode()).toBe(200);
       expect(res._getJSONData().model).toBe(answered);
+    });
+  });
+
+  describe('public lake scope on both chat paths', () => {
+    const scopes = () => ({
+      invoked: (mockInvoke.mock.calls[0][0] as { publicLakeScope?: string }).publicLakeScope,
+      processed: (mockProcess.mock.calls[0][0] as { body: { publicLakeScope?: string } }).body.publicLakeScope,
+    });
+
+    it.each([
+      ['defaults an API key to all', VALID_KEY, undefined, 'all'],
+      ['carries an API key followed', VALID_KEY, 'followed', 'followed'],
+      ['leaves a browser caller unset', null, undefined, undefined],
+      ['ignores public_lakes from a browser caller', null, 'all', undefined],
+    ] as const)('%s', async (_, apiKey, requested, expected) => {
+      validateWithScopes([ApiKeyScope.AI_CHAT]);
+      const { req, res } = fire({
+        apiKey,
+        body: { message: 'hello', sessionId: 'sess-1', wait: true, ...(requested ? { public_lakes: requested } : {}) },
+      });
+      await handler(req, res);
+      expect(res._getStatusCode()).toBe(200);
+      expect(scopes()).toEqual({ invoked: expected, processed: expected });
+    });
+
+    it('rejects an unknown public_lakes value with 422', async () => {
+      validateWithScopes([ApiKeyScope.AI_CHAT]);
+      const { req, res } = fire({ body: { message: 'hello', sessionId: 'sess-1', public_lakes: 'some' } });
+      await handler(req, res);
+      expect(res._getStatusCode()).toBe(422);
+      expect(mockInvoke).not.toHaveBeenCalled();
     });
   });
 
@@ -864,6 +1013,147 @@ describe('POST /api/chat (integration — scope enforcement via real middleware 
     });
   });
 
+  describe('chat turns made with an MCP key (hosted or stdio)', () => {
+    type InvokedBody = { deniedTools?: string[]; skipAutoOffers?: boolean; disableUserIntegrations?: boolean };
+    const invokedBody = () => (mockInvoke.mock.calls[0][0] as { body: InvokedBody }).body;
+    const SMART = { message: 'hi', toolMode: 'smart', tools: ['web_search'] };
+    const MCP_KEY = { explicitScopeOnly: true };
+    const ORG_ID = new Types.ObjectId().toHexString();
+    // An org admin can mint an MCP key billed to the org; the hosted door refuses it, but over stdio it reaches here.
+    const ORG_BILLED_MCP_KEY = {
+      explicitScopeOnly: true,
+      billingOwnerType: CreditHolderType.Organization,
+      organizationId: ORG_ID,
+    };
+
+    async function fireMcp(
+      body: Record<string, unknown>,
+      {
+        hosted = true,
+        scopes = [ApiKeyScope.AI_CHAT],
+        key = MCP_KEY,
+      }: { hosted?: boolean; scopes?: ApiKeyScope[]; key?: Record<string, unknown> } = {}
+    ) {
+      validateWithScopes(scopes, key);
+      const { req, res } = fire({ body });
+      if (hosted) markInProcessDispatch(req);
+      await handler(req, res);
+      return res;
+    }
+
+    it.each([
+      ['hosted queued', true, false],
+      ['hosted inline', true, true],
+      ['stdio queued', false, false],
+      ['stdio inline', false, true],
+    ] as const)(
+      '%s: MCP tools-off vetoes forced tools and ignores a caller-supplied denylist',
+      async (_label, hosted, wait) => {
+        const res = await fireMcp(
+          { message: 'hi', toolMode: 'fast', wait, deniedTools: [] },
+          {
+            hosted,
+            scopes: [ApiKeyScope.AI_CHAT, ApiKeyScope.AI_GENERATE, ApiKeyScope.READ_FILES],
+          }
+        );
+
+        expect(res._getStatusCode()).toBe(200);
+        expect(invokedBody().deniedTools).toEqual(expect.arrayContaining([...B4MLLMToolsList, ...premiumLlmToolNames]));
+        expect(invokedBody()).toMatchObject({ skipAutoOffers: true, disableUserIntegrations: true });
+      }
+    );
+
+    it.each([
+      ['hosted', true],
+      ['stdio', false],
+    ])('%s: denies the open-world tools and drops auto offers and user integrations', async (_label, hosted) => {
+      const res = await fireMcp(SMART, { hosted });
+      expect(res._getStatusCode()).toBe(200);
+      expect(invokedBody().deniedTools).toEqual(expect.arrayContaining([...HOSTED_MCP_DENIED_TOOL_NAMES]));
+      expect(invokedBody()).toMatchObject({ skipAutoOffers: true, disableUserIntegrations: true });
+    });
+
+    it('stdio: an org-billed MCP key gets the same guards', async () => {
+      mockOrgFindById.mockResolvedValue({ id: ORG_ID, userId: 'user-1', users: [] });
+      const res = await fireMcp(SMART, { hosted: false, key: ORG_BILLED_MCP_KEY });
+      expect(res._getStatusCode()).toBe(200);
+      expect(invokedBody().deniedTools).toEqual(
+        expect.arrayContaining([...HOSTED_MCP_DENIED_TOOL_NAMES, ...MEDIA_GENERATION_TOOL_NAMES])
+      );
+      expect(invokedBody()).toMatchObject({ skipAutoOffers: true, disableUserIntegrations: true });
+    });
+
+    it.each([
+      ['hosted', true],
+      ['stdio', false],
+    ])('%s: denies the media-generation tools to a key without ai:generate', async (_label, hosted) => {
+      await fireMcp(SMART, { hosted });
+      expect(invokedBody().deniedTools).toEqual(
+        expect.arrayContaining([
+          'image_generation',
+          'edit_image',
+          'music_generation',
+          'audio_generation',
+          'video_generation',
+          'production_storyboard',
+          'production_generate_shot',
+          'production_add_audio',
+          'production_assemble',
+        ])
+      );
+    });
+
+    it('offers the media-generation tools to a key that also holds ai:generate', async () => {
+      await fireMcp(SMART, {
+        hosted: false,
+        scopes: [ApiKeyScope.AI_CHAT, ApiKeyScope.AI_GENERATE, ApiKeyScope.READ_FILES],
+      });
+      const denied = invokedBody().deniedTools ?? [];
+      expect(denied).toEqual(expect.arrayContaining([...HOSTED_MCP_DENIED_TOOL_NAMES]));
+      for (const tool of MEDIA_GENERATION_TOOL_NAMES) expect(denied).not.toContain(tool);
+    });
+
+    it.each([
+      ['hosted', true],
+      ['stdio', false],
+    ])('%s: runs a turn in a notebook the caller owns', async (_label, hosted) => {
+      mockSessionFindById.mockResolvedValue({ id: 'sess-1', userId: 'user-1' });
+      const res = await fireMcp({ ...SMART, sessionId: 'sess-1' }, { hosted });
+      expect(res._getStatusCode()).toBe(200);
+      expect(mockSessionFindById).toHaveBeenCalledWith('sess-1');
+    });
+
+    it.each([
+      ['hosted', "another user's notebook", true, { id: 'sess-1', userId: 'someone-else' }],
+      ['hosted', 'a missing notebook', true, null],
+      ['stdio', "another user's notebook", false, { id: 'sess-1', userId: 'someone-else' }],
+      ['stdio', 'a missing notebook', false, null],
+      ['stdio (org-billed key)', "another user's notebook", false, { id: 'sess-1', userId: 'someone-else' }, true],
+    ])('%s: refuses %s with notebook_not_owned before invoking', async (_t, _l, hosted, session, orgBilled = false) => {
+      mockSessionFindById.mockResolvedValue(session);
+      mockOrgFindById.mockResolvedValue({ id: ORG_ID, userId: 'user-1', users: [] });
+      const key = orgBilled ? ORG_BILLED_MCP_KEY : MCP_KEY;
+      const res = await fireMcp({ ...SMART, sessionId: 'sess-1' }, { hosted, key });
+      expect(res._getStatusCode()).toBe(403);
+      expect(res._getJSONData().errorCode).toBe('notebook_not_owned');
+      expect(mockInvoke).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['a plain API key', {}],
+      ['an OAuth exchange key', { explicitScopeOnly: true, oauthExchangeClientId: 'client-1' }],
+    ])('changes nothing for %s', async (_label, key) => {
+      validateWithScopes([ApiKeyScope.AI_CHAT, ApiKeyScope.DATALAKE_WRITE, ApiKeyScope.READ_FILES], key);
+      const { req, res } = fire({ body: { ...SMART, sessionId: 'sess-1' } });
+      await handler(req, res);
+      expect(res._getStatusCode()).toBe(200);
+      expect(mockSessionFindById).not.toHaveBeenCalled();
+      expect(invokedBody()).not.toHaveProperty('skipAutoOffers');
+      expect(invokedBody()).not.toHaveProperty('disableUserIntegrations');
+      expect(invokedBody().deniedTools).toBeUndefined();
+    });
+  });
+
   // Billing target is an explicit, opt-in choice: a request-supplied `organizationId` bills
   // that org (after membership validation), and its absence bills the caller personally - even
   // for a caller whose account has a home org. The org id flows into the internal request at
@@ -974,23 +1264,6 @@ describe('POST /api/chat (integration — scope enforcement via real middleware 
         expect(mockInvoke).not.toHaveBeenCalled();
       });
 
-      it("hands the key's billing owner type to the QuestMaster completion meter", async () => {
-        const { req, res } = fire();
-        await handler(req, res);
-        const { createCompletionMeter: createMeter } = invokeOptions.value as {
-          createCompletionMeter: (opts: { organizationId: string | null; featureLabel: string }) => unknown;
-        };
-        createMeter({ organizationId: orgId, featureLabel: 'QuestMaster planning' });
-
-        const { createCompletionMeter } = await import('@bike4mind/server-utils/billing/meterPlatformCompletion');
-        expect(createCompletionMeter).toHaveBeenCalledWith(
-          expect.anything(),
-          expect.anything(),
-          'QuestMaster planning',
-          expect.objectContaining({ apiKeyId: 'k1', apiKeyBillingOwnerType: CreditHolderType.Organization })
-        );
-      });
-
       it('checks the freeze against the key org, the key and its user', async () => {
         mockFindActiveFreeze.mockResolvedValueOnce({
           scopeType: 'Organization',
@@ -1067,7 +1340,6 @@ describe('POST /api/chat (integration — scope enforcement via real middleware 
   describe('tool selection', () => {
     type InvokedBody = {
       tools?: string[];
-      enableQuestMaster?: boolean;
       enableMementos?: boolean;
       enableAgents?: boolean;
     };
@@ -1081,7 +1353,7 @@ describe('POST /api/chat (integration — scope enforcement via real middleware 
       expect(invokedBody().tools).toEqual(['web_search']);
     });
 
-    // The named tool is intent to enable tools, nothing more. QuestMaster/Mementos/Agents
+    // The named tool is intent to enable tools, nothing more. Mementos/Agents
     // stay off, matching smart mode's conservative defaults rather than the legacy
     // enableTools path's full-capability defaults.
     it('enables only tools for a tools-without-toolMode request, not the other capabilities', async () => {
@@ -1089,7 +1361,6 @@ describe('POST /api/chat (integration — scope enforcement via real middleware 
       const { req, res } = fire({ body: { message: 'hi', sessionId: 'sess-1', tools: ['web_search'] } });
       await handler(req, res);
       expect(invokedBody()).toMatchObject({
-        enableQuestMaster: false,
         enableMementos: false,
         enableAgents: false,
       });
@@ -1112,7 +1383,7 @@ describe('POST /api/chat (integration — scope enforcement via real middleware 
       await handler(req, res);
       expect(res._getStatusCode()).toBe(200);
       expect(invokedBody().tools).toEqual([]);
-      expect(invokedBody().enableQuestMaster).toBe(false);
+      expect(invokedBody().enableAgents).toBe(false);
     });
 
     // No endpoint enumerates the valid ids, so a dropped id must be reported or a typo is
@@ -1168,7 +1439,7 @@ describe('POST /api/chat (integration — scope enforcement via real middleware 
       await handler(req, res);
       expect(res._getStatusCode()).toBe(200);
       expect(invokedBody().tools).toEqual([]);
-      expect(invokedBody().enableQuestMaster).toBe(false);
+      expect(invokedBody().enableAgents).toBe(false);
       expect(res._getJSONData().tools).toBeUndefined();
     });
 
@@ -1236,10 +1507,11 @@ describe('POST /api/chat (integration — scope enforcement via real middleware 
       await handler(req, res);
       expect(invokedBody()).toMatchObject({
         tools: ['web_search'],
-        enableQuestMaster: true,
         enableMementos: true,
         enableAgents: true,
       });
+      // The legacy full-capability default no longer includes the retired QuestMaster plan.
+      expect(invokedBody()).not.toHaveProperty('enableQuestMaster');
     });
 
     // The unchanged legacy path (what the voice agent_request portal sends): enableTools with
@@ -1259,7 +1531,6 @@ describe('POST /api/chat (integration — scope enforcement via real middleware 
       await handler(req, res);
       expect(invokedBody()).toMatchObject({
         tools: [],
-        enableQuestMaster: false,
         enableMementos: false,
         enableAgents: false,
       });
@@ -1508,73 +1779,26 @@ describe('POST /api/chat (integration - wait path promptDetails exposure)', () =
     expect(res._getJSONData().promptDetails).toEqual(DETAILS);
   });
 
-  it('carries the server admission id into the blocking process body', async () => {
-    const { req, res } = fire({ body: { message: 'hello', sessionId: 'sess-1', wait: true } });
-    await handler(req, res);
-    expect(res._getStatusCode()).toBe(200);
-    expect(mockProcess).toHaveBeenCalledWith(
-      expect.objectContaining({
-        body: expect.objectContaining({ questMasterStartId: 'server-admitted-start', questAdmittedAs: 'free' }),
-      })
-    );
-  });
-
-  it('ignores client-supplied admission fields on the blocking path', async () => {
-    const { req, res } = fire({
-      body: {
-        message: 'hello',
-        sessionId: 'sess-1',
-        wait: true,
-        questMasterStartId: 'client-forged',
-        questAdmittedAs: 'subscriber',
-      },
-    });
-    await handler(req, res);
-    expect(res._getStatusCode()).toBe(200);
-    expect(mockProcess).toHaveBeenCalledWith(
-      expect.objectContaining({
-        body: expect.objectContaining({ questMasterStartId: 'server-admitted-start', questAdmittedAs: 'free' }),
-      })
-    );
-  });
-
-  it.each([true, false])('returns a typed allowance refusal without processing (wait=%s)', async wait => {
-    mockInvoke.mockRejectedValueOnce(
-      new ForbiddenError('Free quest already started', {
-        errorCode: 'free_quest_limit_reached',
-      })
-    );
-    const { req, res } = fire({
-      body: { message: 'hello', sessionId: 'sess-1', wait, enableTools: true, enableQuestMaster: true },
-    });
-    await handler(req, res);
-    expect(res._getStatusCode()).toBe(403);
-    expect(res._getJSONData()).toMatchObject({ errorCode: 'free_quest_limit_reached' });
-    expect(mockInvoke).toHaveBeenCalledTimes(1);
-    expect(mockProcess).not.toHaveBeenCalled();
-  });
-
+  // enableQuestMaster is deprecated and ignored: the in-chat plan is retired, so a legacy caller
+  // that still sends it gets an ordinary turn, and nothing about the plan reaches invoke or process.
   it.each([true, false])(
-    'runs legacy tools without QuestMaster after the free start is spent (wait=%s)',
+    'runs an ordinary turn for a request that still sends enableQuestMaster (wait=%s)',
     async wait => {
-      mockInvoke.mockImplementationOnce(async ({ body }) => {
-        expect(body.enableQuestMaster).toBe(true);
-        throw new ForbiddenError('Free quest already started', { errorCode: 'free_quest_limit_reached' });
+      const { req, res } = fire({
+        body: { message: 'hello', sessionId: 'sess-1', wait, enableTools: true, enableQuestMaster: true },
       });
-      const { req, res } = fire({ body: { message: 'hello', sessionId: 'sess-1', wait, enableTools: true } });
       await handler(req, res);
       expect(res._getStatusCode()).toBe(200);
-      expect(mockInvoke).toHaveBeenCalledTimes(2);
-      expect(mockInvoke).toHaveBeenLastCalledWith(
-        expect.objectContaining({
-          body: expect.objectContaining({ enableQuestMaster: false, enableMementos: true, enableAgents: true }),
-        })
-      );
-      expect(mockDeleteSession).not.toHaveBeenCalled();
+      expect(mockInvoke).toHaveBeenCalledTimes(1);
+      const invoked = (mockInvoke.mock.calls[0][0] as { body: Record<string, unknown> }).body;
+      expect(invoked).not.toHaveProperty('enableQuestMaster');
+      expect(invoked).toMatchObject({ enableMementos: true, enableAgents: true });
       if (wait) {
-        expect(mockProcess).toHaveBeenCalledWith(
-          expect.objectContaining({ body: expect.objectContaining({ enableQuestMaster: false }) })
-        );
+        const processed = (mockProcess.mock.calls[0][0] as { body: Record<string, unknown> }).body;
+        expect(processed).not.toHaveProperty('enableQuestMaster');
+        expect(processed).not.toHaveProperty('questMasterStartId');
+        expect(processed).not.toHaveProperty('questAdmittedAs');
+        expect(processed).not.toHaveProperty('questMaster');
       } else {
         expect(mockProcess).not.toHaveBeenCalled();
       }
@@ -1595,6 +1819,23 @@ describe('POST /api/chat (integration - wait path promptDetails exposure)', () =
     await handler(req, res);
     expect(res._getStatusCode()).toBe(200);
     expect(res._getJSONData()).not.toHaveProperty('promptDetails');
+  });
+
+  it('loads the pipeline before any write, so a failed load leaves no notebook, quest or feature attempt', async () => {
+    mockCreateSession.mockResolvedValue({ id: 'new-session' });
+    vi.doMock('@bike4mind/server-utils/generationJobs/audioJobWiring', () => {
+      throw new Error('pipeline load failed');
+    });
+    try {
+      const { req, res } = fire({ body: { message: 'hello', wait: true } });
+      await handler(req, res);
+      expect(res._getStatusCode()).toBe(500);
+    } finally {
+      vi.doUnmock('@bike4mind/server-utils/generationJobs/audioJobWiring');
+    }
+    expect(mockCreateSession).not.toHaveBeenCalled();
+    expect(mockInvoke).not.toHaveBeenCalled();
+    expect(recordFeatureOperationAttempt).not.toHaveBeenCalled();
   });
 
   it('surfaces the error quest fields in the wait: true response', async () => {
@@ -1670,8 +1911,11 @@ describe('POST /api/chat (integration - wait path promptDetails exposure)', () =
 
   it('registers the custom connector host on the inline process options, matching the queued path', async () => {
     const { req, res } = fire({ body: { message: 'hello', sessionId: 'sess-1', wait: true } });
+    const before = Date.now();
     await handler(req, res);
     expect(processCtorOptions.value?.customMcp).toBe(fakeCustomMcpHost);
+    expect(processCtorOptions.value?.customMcpDeadline).toBeGreaterThanOrEqual(before + waitTurnLimits.budgetMs);
+    expect(processCtorOptions.value?.customMcpDeadline).toBeLessThanOrEqual(Date.now() + waitTurnLimits.budgetMs);
   });
 
   it('hands process() an apiKey origin and the key id, matching what the async path stores', async () => {
@@ -1973,7 +2217,7 @@ describe('POST /api/chat (integration - wait path promptDetails exposure)', () =
       const { req, res } = fire({ body: { message: 'hello', sessionId: 'sess-1', wait: true } });
       await handler(req, res);
       expectTimeoutResponse(res);
-      expect(mockReleaseReservedCredits).toHaveBeenCalledWith('quest-2', expect.anything());
+      expect(mockReleaseReservedCredits).toHaveBeenCalledWith('quest-2', expect.anything(), 'abandoned');
       expect(mockSendStatusUpdate).toHaveBeenCalledWith(
         expect.objectContaining({ status: 'done' }),
         null,

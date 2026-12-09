@@ -10,6 +10,7 @@ import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
 import { installConsoleRedaction, Logger } from '@bike4mind/observability';
 import { Resource } from 'sst';
 import { Config } from '@bike4mind/server-utils/utils/config';
+import { warnIfPlaintextSecretsOptOut } from '@bike4mind/server-utils/security/plaintextSecretsOptOut';
 import { dispatch as researchEngineDispatch } from '@workers/queueHandlers/researchEngineQueue';
 import { dispatch as fabFileChunkDispatch } from '@workers/queueHandlers/fabFileChunk';
 import { dispatch as fabFileVectorizeDispatch } from '@workers/queueHandlers/fabFileVectorize';
@@ -25,6 +26,7 @@ import { dispatch as generationCallbackDispatch } from '@workers/queueHandlers/g
 import { dispatch as generationJobDispatch } from '@workers/queueHandlers/generationJob';
 import { modelDiscoveryIntervalMs, runScheduledDiscovery } from '@bike4mind/server-utils/modelDiscovery/scheduledRun';
 import { isDiscoveryDriver, startDiscoveryOnStartup } from '@bike4mind/server-utils/modelDiscovery/startupLeg';
+import { warnExpiringModels } from '@workers/modelDiscovery/warnExpiringModels';
 import { runStuckBatchSweep } from '@workers/cron/dataLakeBatchReconcile';
 import { runResearchScheduleTick } from '@workers/cron/dataLakeResearchSchedule';
 import { SelfHostWorker } from './selfHostWorker';
@@ -39,6 +41,7 @@ import { registerDataLakeCleanupQueue } from './dataLakeCleanupQueue';
 import { registerTelemetryCleanup } from './telemetryCleanup';
 import { registerSignupIpRetention } from './signupIpRetention';
 import { registerApiKeyBaselineCalculation } from './apiKeyBaselineCalculation';
+import { registerApiKeyExpiryReminder } from './apiKeyExpiryReminder';
 import { registerLakeInconsistencySweep } from './lakeInconsistencySweep';
 import { registerCreditLotSweep } from './creditLotSweep';
 import { registerSpendReconciliation } from './spendReconciliation';
@@ -58,12 +61,14 @@ import { registerAccountDeletionSweep } from './accountDeletionSweep';
 import { registerOrganizationRetention } from './organizationRetention';
 import { registerRealtimeConnectionSweep } from './realtimeConnectionSweep';
 import { registerIntegrationHealthCheck } from './integrationHealthCheck';
+import { registerStatusTick } from './statusTick';
 import { registerLakeHealthSweep } from './lakeHealthSweep';
 import { registerHelpDatalakeIngest } from './helpDatalakeIngest';
 import { registerDriveLakeResyncPoll } from './driveLakeResyncPoll';
 import { registerStorageReconciliation } from './storageReconciliation';
 import { registerGitHubLakeReconcile } from './githubLakeReconcile';
 import { registerLakeConnectorOrphanReap } from './lakeConnectorOrphanReap';
+import { registerLakePlaceholderSweep } from './lakePlaceholderSweep';
 import { dispatchSelfHostEvent } from './eventDispatch';
 import { runChunkRescueSweep, runStrandedVectorizeRescue } from '@workers/s3/chunkRescueSweep';
 import { runModerationRescueSweep } from '@workers/s3/moderationRescueSweep';
@@ -127,6 +132,7 @@ async function main() {
     process.exit(1);
   }
 
+  warnIfPlaintextSecretsOptOut(bootLogger);
   await connectDB(Config.MONGODB_URI.replace('%STAGE%', Config.STAGE), bootLogger);
   bootLogger.info('MongoDB connected');
   // Self-host runs no packages/scripts migrations, so the pool seed the hosted migration
@@ -147,15 +153,18 @@ async function main() {
   registerOrganizationRetention(worker);
   registerRealtimeConnectionSweep(worker);
   registerIntegrationHealthCheck(worker, bootLogger);
+  registerStatusTick(worker);
   registerLakeHealthSweep(worker);
   registerHelpDatalakeIngest(worker);
   registerDriveLakeResyncPoll(worker);
   registerStorageReconciliation(worker);
   registerGitHubLakeReconcile(worker);
   registerLakeConnectorOrphanReap(worker);
+  registerLakePlaceholderSweep(worker);
   registerTelemetryCleanup(worker);
   registerSignupIpRetention(worker);
   registerApiKeyBaselineCalculation(worker);
+  registerApiKeyExpiryReminder(worker);
   registerLakeInconsistencySweep(worker);
   registerCreditLotSweep(worker);
   registerSpendReconciliation(worker);
@@ -401,6 +410,8 @@ async function main() {
   }
 
   worker.start();
+
+  void warnExpiringModels(bootLogger);
 
   // registerScheduledTask arms an interval and does not fire on registration,
   // so without this a fresh container waits a full interval for its first run.

@@ -6,6 +6,8 @@ import SwiftUI
 struct SceneComposerView: View {
   @State private var model: SceneComposerViewModel
   @Environment(\.dismiss) private var dismiss
+  @ScaledMetric(relativeTo: .body) private var rowIconWidth: CGFloat = 24
+  @ScaledMetric(relativeTo: .body) private var coverSize: CGFloat = 64
   /// Called once the compose job started, so the caller can bring its progress tile into view.
   private let onStarted: () -> Void
 
@@ -115,7 +117,7 @@ struct SceneComposerView: View {
     HStack(spacing: Tokens.Spacing.s) {
       Image(systemName: item.kind == .video ? "film" : "waveform")
         .foregroundStyle(Tokens.Palette.secondaryText)
-        .frame(width: 24)
+        .frame(width: min(rowIconWidth, 48))
       VStack(alignment: .leading, spacing: 2) {
         Text(item.displayTitle).lineLimit(1)
         if let prompt = item.prompt, !prompt.isEmpty {
@@ -186,11 +188,11 @@ struct SceneComposerView: View {
           Text("None").font(Tokens.Typography.meta).foregroundStyle(Tokens.Palette.secondaryText)
         }
       }
-      .frame(width: 64, height: 64)
+      .frame(width: min(coverSize, 128), height: min(coverSize, 128))
       .clipShape(RoundedRectangle(cornerRadius: Tokens.Radius.md, style: .continuous))
       .overlay {
         RoundedRectangle(cornerRadius: Tokens.Radius.md, style: .continuous)
-          .strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 3)
+          .strokeBorder(selected ? Tokens.Palette.brand : .clear, lineWidth: 3)
       }
     }
     .buttonStyle(.plain)

@@ -12,11 +12,6 @@ import { balanced, soleMatch, stripComments } from './helpers/infraSource';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const read = (file: string) => readFileSync(path.join(REPO_ROOT, file), 'utf8');
-const dropLineComments = (source: string) =>
-  source
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/^\s*\/\/.*$/gm, '')
-    .replace(/([^:'"`])\/\/.*$/gm, '$1');
 
 // Importing any of these runs registerOrgAlertObserver at module load.
 const REGISTERING_MODULES = [
@@ -56,25 +51,22 @@ const NOT_TRACED_TO_AN_ORG_EVENT = new Set([
     'voiceSessionSendTranscript',
   ].map(name => `${CLIENT_SERVER}/websocket/${name}`),
   // Hold sweeps refund; grant releases pay users from platform pools; the risk sweep only queues refreshes.
-  ...[
-    'creditHoldSweep',
-    'voiceHoldSweep',
-    'signupGrantHeldRelease',
-    'signupDomainHoldTriage',
-    'signupRiskSweep',
-    'secopsTriageWorker',
-  ].map(name => `${WORKERS}/cron/${name}`),
+  ...['creditHoldSweep', 'voiceHoldSweep', 'signupGrantHeldRelease', 'signupDomainHoldTriage', 'signupRiskSweep'].map(
+    name => `${WORKERS}/cron/${name}`
+  ),
   // Runs on the lake owner's own provider keys, unmetered.
   `${WORKERS}/emailIngestion/emailAnalyzer`,
   `${WORKERS}/queueHandlers/lakeInconsistencyModelDetection`,
   // Containment debits a User holder, never an org.
   `${WORKERS}/queueHandlers/riskEvidence`,
   // Ingest, purge, export, delivery and notification work; no metered completion found.
+  `${WORKERS}/events/moderationEscalationAlert`,
   `${WORKERS}/events/sendPush`,
   `${WORKERS}/events/studioJobCompleted`,
   `${WORKERS}/s3/appFileUploadComplete`,
   `${WORKERS}/s3/historyUploadComplete`,
   ...[
+    'callableFunctionCall',
     'dataLakeCleanup',
     'driveDisconnectPurge',
     'driveLakeIngest',
@@ -166,7 +158,7 @@ function scanSites(): Site[] {
   const infraFiles = readdirSync(path.join(REPO_ROOT, 'infra')).filter(name => name.endsWith('.ts'));
   for (const name of infraFiles) {
     const file = `infra/${name}`;
-    const source = dropLineComments(read(file));
+    const source = stripComments(read(file));
     for (const match of source.matchAll(HANDLER)) {
       const module = match[1];
       const sourceFile = [`${module}.ts`, `${module}.tsx`, `${module}/index.ts`].find(candidate =>

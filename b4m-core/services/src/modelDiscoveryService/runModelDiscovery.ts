@@ -14,21 +14,24 @@ import {
   type IModelCatalogRowInput,
   type IModelPrice,
   type IModelPriceInput,
+  limitConcurrency,
 } from '@bike4mind/common';
 import {
   adapterBuildPricedModelIds,
   adapterModelIds,
   adapterPriceLadders,
   adapterPriceTiers,
+  adapterScheduledModelIds,
   resolveCatalogRecords,
   resolveSuccessorChain,
   seededModelIds,
   type ResolvedCatalogRecord,
 } from '@bike4mind/llm-adapters';
+import { PLATFORM_KEY_PROVIDERS } from './credentials';
 import { applyAbsence, planAbsence, type AbsencePlan } from './absence';
-import { limitConcurrency } from './concurrency';
+import { findAbsenceRecoveries, sunsetsReported } from './absenceRecovery';
 import { modelListChanges } from './modelListImpact';
-import { planCatalogWrites, summarizeDiff, type CatalogWritePlan } from './catalogWrite';
+import { planCatalogWrites, providerSightings, summarizeDiff, type CatalogWritePlan } from './catalogWrite';
 import {
   detectListingShrink,
   detectParserRowShifts,
@@ -281,6 +284,15 @@ async function executeRun(
         '(AWS_* are the MinIO credentials)'
     );
   }
+  if (!credentials.isSelfHost) {
+    const unkeyed = PLATFORM_KEY_PROVIDERS.filter(provider => !credentials[provider]);
+    if (unkeyed.length > 0) {
+      logger.warn(
+        `${LOG_PREFIX} ${unkeyed.join(', ')} skipped: no platform key in admin settings ` +
+          '(anthropicDemoKey / openaiDemoKey), so its catalog is not being watched'
+      );
+    }
+  }
   const history = await recentRunHistory(adapters, startedAt);
   const minInterval = options.minSourceIntervalMs ?? DEFAULT_MIN_SOURCE_INTERVAL_MS;
 
@@ -305,7 +317,10 @@ async function executeRun(
   }
 
   const globalDeadline = deadlineSignal(ctx.globalDeadlineMs);
-  const limit = limitConcurrency(options.concurrency ?? DEFAULT_CONCURRENCY);
+  // The shared limiter rejects a non-positive or fractional cap; discovery has always clamped it
+  // to at least 1 and treated NaN as unbounded.
+  const requested = options.concurrency ?? DEFAULT_CONCURRENCY;
+  const limit = limitConcurrency(Number.isNaN(requested) ? Infinity : Math.max(1, Math.floor(requested)));
   const results = new Map<string, { report: IDiscoverySourceReport; result: SourceResult }>();
   const fetchAll = (batch: readonly DiscoverySource[]): Promise<unknown> =>
     Promise.all(
@@ -843,21 +858,41 @@ async function planPass(input: PassInput): Promise<PassPlan> {
     kind: source.kind,
     records: (results.get(source.name)?.result as DiscoverySourceOk).records ?? [],
   }));
-  const { rows: inForce, rejected } = await db.catalog.rowsInForceWithRejects(effectiveAt);
-  const base = resolveCatalogRecords(inForce.filter(row => row.source !== 'operator'));
+  const { rows: storedInForce, rejected } = await db.catalog.rowsInForceWithRejects(effectiveAt);
   const staticModelIds = await adapterModelIds();
   // Static models with no row are in the catalog too: counting them as new lets one aggregator sunset them.
   const catalogModelIdsAtRunStart =
-    input.catalogModelIdsAtRunStart ?? new Set([...staticModelIds, ...inForce.map(row => row.modelId)]);
+    input.catalogModelIdsAtRunStart ?? new Set([...staticModelIds, ...storedInForce.map(row => row.modelId)]);
   const signals = planLifecycleSignals({
     contributions,
     droppedDocsSources: input.droppedDocsSources,
     catalogModelIds: catalogModelIdsAtRunStart,
   });
+  // A model sighted again after an absence-only deprecation, with no sunset this run would apply to it,
+  // is planned as if the graduation never happened, so no transition or alarm fires for it.
+  const recoveries = await findAbsenceRecoveries(
+    storedInForce,
+    {
+      sighted: providerSightings(signals.contributions),
+      sunsets: sunsetsReported(signals, effectiveAt.toISOString().slice(0, 10)),
+    },
+    db.catalog,
+    ctx.logger
+  );
+  const recovered = new Map(recoveries.map(recovery => [recovery.modelId, recovery.row] as const));
+  const inForce = storedInForce.map(row => (row.source === 'discovery' && recovered.get(row.modelId)) || row);
+  for (const recovery of recoveries) {
+    ctx.logger.info(
+      `${LOG_PREFIX} ${recovery.modelId} sighted again; undoing its absence deprecation of ` +
+        recovery.graduatedAt.toISOString()
+    );
+  }
+  const base = resolveCatalogRecords(inForce.filter(row => row.source !== 'operator'));
   // The catalog as the runtime sees it. The catalog plan diffs against `base` so
   // it can never propose over an operator row, but the lifecycle constraints
   // have to read what an operator decided (sec 8 auto-remap).
   const resolvedInForce = resolveCatalogRecords(inForce);
+  const resolvedAtPassStart = recoveries.length > 0 ? resolveCatalogRecords(storedInForce) : resolvedInForce;
   const operatorOwnedModelIds = new Set(inForce.filter(row => row.source === 'operator').map(row => row.modelId));
   const presentationOwnedElsewhere = presentationOwnedOutsideDiscovery(inForce, staticModelIds);
   const priorDiscoveryGroups = discoveryGroupsInForce(inForce);
@@ -928,6 +963,7 @@ async function planPass(input: PassInput): Promise<PassPlan> {
     knownModelIds: new Set([...base.keys(), ...operatorOwnedModelIds, ...catalog.rows.map(row => row.modelId)]),
     adapterTiers,
     adapterLadders: await adapterPriceLadders(),
+    scheduledModelIds: await adapterScheduledModelIds(),
     bandPct: ctx.bandPct,
     runStartedAt: effectiveAt,
   });
@@ -955,13 +991,14 @@ async function planPass(input: PassInput): Promise<PassPlan> {
     autoRemap: ctx.autoRemap,
     operatorOwnedModelIds,
     staticModelIds,
+    absenceRecoveries: recoveries,
     runStartedAt: effectiveAt,
     runId,
   });
 
   return {
     catalog,
-    resolvedInForce,
+    resolvedInForce: resolvedAtPassStart,
     prices,
     lifecycle,
     absence,

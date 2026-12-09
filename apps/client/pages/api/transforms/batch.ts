@@ -2,9 +2,13 @@ import { resolveRequestBillingOrgId } from '@bike4mind/server-utils/billing/reso
 import { admitRequestCompletion } from '@bike4mind/server-utils/utils/untrustedCompletionQuota';
 import { baseApi } from '@server/middlewares/baseApi';
 import { refuseExchangeKey } from '@server/auth/refuseExchangeKey';
-import { Config } from '@bike4mind/server-utils/utils/config';
 import { transformBatchRepository } from '@bike4mind/database';
-import { AnthropicBatchService, getAvailableModels, type BatchTransformRequest } from '@bike4mind/llm-adapters';
+import {
+  AnthropicBatchService,
+  getAvailableModels,
+  supportsAnthropicEffort,
+  type BatchTransformRequest,
+} from '@bike4mind/llm-adapters';
 import { ApiKeyScope, BadRequestError, ModelBackend, type IMessage, type ModelInfo } from '@bike4mind/common';
 import {
   completionCeilingUsd,
@@ -14,6 +18,7 @@ import {
   resolveShadowSubstitute,
 } from '@bike4mind/server-utils/billing/meterPlatformCompletion';
 import { ANTHROPIC_BATCH_RATE, batchHoldModel } from '@server/billing/anthropicBatchPricing';
+import { batchSubmitKey } from '@server/billing/batchAnthropicKeys';
 import { resolveRequestUsageSource } from '@bike4mind/server-utils/utils/resolveRequestUsageSource';
 import Anthropic from '@anthropic-ai/sdk';
 import type { MessageParam } from '@anthropic-ai/sdk/resources/messages';
@@ -62,6 +67,11 @@ const BatchSubmitSchema = z.object({
         max_tokens: z.number().int().positive().max(200000),
         system: z.string().optional(),
         messages: z.array(MessageSchema).min(1),
+        // Must stay in sync with ANTHROPIC_EFFORT_LEVELS in @bike4mind/llm-adapters.
+        output_config: z
+          .object({ effort: z.enum(['low', 'medium', 'high', 'xhigh', 'max']) })
+          .strict()
+          .optional(),
       })
     )
     .min(1)
@@ -85,8 +95,8 @@ const handler = baseApi({
   // The provider queues this work; its lifetime is independent of the HTTP request.
   await admitRequestCompletion(req, { holdSlot: false });
 
-  const apiKey = Config.ANTHROPIC_API_KEY;
-  if (!apiKey || apiKey === 'not-configured') {
+  const apiKey = await batchSubmitKey();
+  if (!apiKey) {
     return res.status(503).json({ error: 'Anthropic API key not configured', request_id: req.requestId });
   }
 
@@ -133,6 +143,9 @@ const handler = baseApi({
       maxTokens: runLimit ? Math.min(r.max_tokens, runLimit) : r.max_tokens,
       system: r.system,
       messages: r.messages as MessageParam[],
+      // A substitute that takes no effort parameter would 400 the whole batch, so it runs at its default.
+      ...(r.output_config &&
+        (!run || supportsAnthropicEffort(run.id, run)) && { effort: r.output_config.effort }),
     };
   });
 

@@ -3,18 +3,12 @@ import { createWriteStream } from 'node:fs';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { Resource } from 'sst';
-import { apiKeyService } from '@bike4mind/auth';
 import {
-  ApiKeyType,
   hasStorageUsage,
   isImageServeable,
-  isPlaceholderApiKey,
   isStorageLimitError,
   type IGenerationJobDocument,
   type IGenerationJobUpdatedAction,
-  type ImageProviderId,
-  type MusicProviderId,
-  type VideoProviderId,
   DEFAULT_STUDIO_RENDER_PRICING,
   StudioRenderStatusSchema,
   studioRenderStatusKey,
@@ -22,7 +16,6 @@ import {
 } from '@bike4mind/common';
 import {
   adminSettingsRepository,
-  apiKeyRepository,
   Connection,
   creditTransactionRepository,
   fabFileRepository,
@@ -34,15 +27,18 @@ import {
   studioCompositionRepository,
   usageEventRepository,
   userRepository,
+  withTransaction,
 } from '@bike4mind/database';
 import { newAccountSpendCapAdaptersWithAlert } from '../billing/newAccountSpendCapWithAlert';
 import { recordInsufficientCredits } from '../billing/userLimitEvents';
+import { claimPaidCallRunBudget, releaseRunBudgetClaim } from '../billing/runBudgetClaim';
+import { discardJobInputFiles } from './discardJobInputFiles';
 import { Logger } from '@bike4mind/observability';
-import { modelDiscoveryService } from '@bike4mind/services';
 import {
   GenerationJobEngine,
   announceGroupCompletion,
   studioCompletionSubscriber,
+  type RunBudgetAdapters,
 } from '@bike4mind/services/generationJobs';
 import { StudioEvents } from '../utils/eventBus';
 import { aiAccessDeniedMessage } from '@bike4mind/services/userService/accountState';
@@ -64,40 +60,11 @@ import {
   type CreateVideoJobDeps,
   type VideoJobDeps,
 } from '@bike4mind/services/videoJobs';
-import {
-  checkStorageLimit,
-  ClientMessageSender,
-  getSettingsByNames,
-  getSettingsMap,
-  getSettingsValue,
-} from '@bike4mind/utils';
+import { checkStorageLimit, ClientMessageSender, getSettingsMap, getSettingsValue } from '@bike4mind/utils';
 import { ImageModerationBlockedError, RekognitionImageModerationService } from '@bike4mind/utils/imageModeration';
-import {
-  BflImageProvider,
-  createImageProviderRegistry,
-  GeminiImageProvider,
-  OpenAIImageProvider,
-  XaiImageProvider,
-  LocalImageProvider,
-  TestImageProvider,
-  type ImageProvider,
-} from '@bike4mind/utils/imageProviders';
-import {
-  createMusicProviderRegistry,
-  ElevenLabsMusicProvider,
-  LyriaMusicProvider,
-  TestMusicProvider,
-  type MusicProvider,
-} from '@bike4mind/utils/musicProviders';
-import {
-  BflVideoProvider,
-  createVideoProviderRegistry,
-  GeminiOmniVideoProvider,
-  TestVideoProvider,
-  VeoVideoProvider,
-  XaiVideoProvider,
-  type VideoProvider,
-} from '@bike4mind/utils/videoProviders';
+import { createImageProviderRegistry } from '@bike4mind/utils/imageProviders';
+import { createMusicProviderRegistry } from '@bike4mind/utils/musicProviders';
+import { createVideoProviderRegistry } from '@bike4mind/utils/videoProviders';
 import { isValidObjectId } from '../utils/objectId';
 import { getSourceQueueUrl } from '../utils/dlqRegistry';
 import { sendToQueue } from '../utils/sqs';
@@ -109,96 +76,34 @@ import { createSlackJobDeliveryDeps } from './slackJobDeliveryDeps';
 import { getFilesStorage, getGeneratedImageStorage } from '../utils/storage/index';
 import { imageModerationIncidents } from '../moderation/imageModerationIncidents';
 import { createFfmpegRunner } from './ffmpegRunner';
+import { usageKeySourceFields } from './providerKeySource';
+import { settleFeatureOperationFromJob } from '../analytics/featureOperations';
+import {
+  buildImageProviders,
+  buildMusicProviders,
+  buildProviders,
+  getMusicSettings,
+  getVideoSettings,
+  resolveImageApiKey,
+  resolveMusicApiKey,
+  resolveVideoApiKey,
+} from './modelAvailability';
+
+export {
+  buildImageProviders,
+  buildMusicProviders,
+  buildProviders,
+  selectImageProviderKey,
+  selectMusicProviderKey,
+  selectProviderKey,
+  usableApiKey,
+} from './modelAvailability';
 
 // Must outlive the worker timeout (5 min, infra/queues.ts generationJobQueue) so two workers never overlap on
 // one job, and stay under the queue visibility timeout (6 min).
 const LEASE_MS = 5 * 60_000 + 30_000;
 
 const logger = new Logger({ metadata: { component: 'generationJobs' } });
-
-/**
- * Maps the raw value of a provider key to one a provider call may use. getEffectiveLLMApiKeys answers an
- * expired per-user key with the expired-key sentinel (a truthy string, so it would otherwise reach the
- * provider as a bearer token); a missing or empty key is null or ''. A placeholder (your-api-key,
- * REPLACE_ME, ...) is no key either, as in modelDiscoveryService/credentials.ts: otherwise a
- * half-configured stage lists the model, holds credits and only fails after the submit retries.
- */
-export const usableApiKey = (raw: string | null | undefined): string | null => {
-  if (!raw || raw === modelDiscoveryService.EXPIRED_KEY_SENTINEL || isPlaceholderApiKey(raw)) return null;
-  return raw;
-};
-
-/** Each provider adapter adds its case here; the exhaustive switch makes the compiler demand it. */
-export const selectProviderKey = (
-  providerId: VideoProviderId,
-  keys: Awaited<ReturnType<typeof apiKeyService.getEffectiveLLMApiKeys>>
-): string | null | undefined => {
-  switch (providerId) {
-    case 'test':
-      return 'test-key';
-    case 'gemini-omni':
-    case 'veo':
-      return keys.gemini;
-    // The same key as xAI chat (user key, admin setting, then XAI_API_KEY).
-    case 'xai':
-      return keys.xai;
-    case 'bfl':
-      return keys.bfl;
-    default: {
-      const unhandled: never = providerId;
-      throw new Error(`no API key mapping for video provider '${String(unhandled)}'`);
-    }
-  }
-};
-
-type MusicProviderKeys = Awaited<ReturnType<typeof apiKeyService.getEffectiveLLMApiKeys>> & {
-  elevenlabs?: string | null;
-};
-
-/** As selectProviderKey, for the music providers. */
-export const selectMusicProviderKey = (
-  providerId: MusicProviderId,
-  keys: MusicProviderKeys
-): string | null | undefined => {
-  switch (providerId) {
-    case 'test':
-      return 'test-key';
-    case 'gemini-lyria':
-      return keys.gemini;
-    case 'elevenlabs':
-      return keys.elevenlabs;
-    default: {
-      const unhandled: never = providerId;
-      throw new Error(`no API key mapping for music provider '${String(unhandled)}'`);
-    }
-  }
-};
-
-/** As selectProviderKey, for the image providers. The same keys the chat image paths use. */
-export const selectImageProviderKey = (
-  providerId: ImageProviderId,
-  keys: Awaited<ReturnType<typeof apiKeyService.getEffectiveLLMApiKeys>>
-): string | null | undefined => {
-  switch (providerId) {
-    case 'openai':
-      return keys.openai;
-    case 'gemini':
-      return keys.gemini;
-    case 'bfl':
-      return keys.bfl;
-    case 'xai':
-      return keys.xai;
-    case 'test':
-      return 'test-key';
-    // The self-hosted server's base URL rides in the key slot, as on the chat path; null off self-host.
-    case 'local':
-      return keys.imageGen;
-    default: {
-      const unhandled: never = providerId;
-      throw new Error(`no API key mapping for image provider '${String(unhandled)}'`);
-    }
-  }
-};
 
 export const toJobUpdate = (job: IGenerationJobDocument): IGenerationJobUpdatedAction => {
   const { output } = job.payload;
@@ -219,50 +124,6 @@ export const toJobUpdate = (job: IGenerationJobDocument): IGenerationJobUpdatedA
       }),
     },
   };
-};
-
-// Gemini, xAI, Veo and BFL are registered everywhere; whether a caller can use one depends on a resolvable key
-// (hasUsableKey in packages/server-utils/src/videoGenerations/listUsableVideoModels.ts).
-export const buildProviders = (): VideoProvider[] => {
-  const providers: VideoProvider[] = [
-    new GeminiOmniVideoProvider(),
-    new XaiVideoProvider(),
-    new VeoVideoProvider(),
-    new BflVideoProvider(),
-  ];
-  // Set only on non-production stages by infra (TEST_GENERATION_PROVIDER_ENVIRONMENT); never registered in production.
-  if (process.env.ENABLE_TEST_VIDEO_PROVIDER === 'true') providers.push(new TestVideoProvider());
-  return providers;
-};
-
-// Lyria and ElevenLabs are registered everywhere; a caller can use one only with a resolvable key.
-export const buildMusicProviders = (): MusicProvider[] => {
-  const providers: MusicProvider[] = [new LyriaMusicProvider(), new ElevenLabsMusicProvider()];
-  // Set only on non-production stages by infra (TEST_GENERATION_PROVIDER_ENVIRONMENT); never registered in production.
-  if (process.env.ENABLE_TEST_MUSIC_PROVIDER === 'true') providers.push(new TestMusicProvider());
-  return providers;
-};
-
-// sst's Resource proxy throws on an unlinked key; without the Lambda only a masked edit fails.
-const imageProcessorLambdaName = (): string | undefined => {
-  try {
-    return Resource.ImageProcessor.name;
-  } catch {
-    return undefined;
-  }
-};
-
-// Only the adapters that exist; a model whose provider is not registered is refused at create.
-export const buildImageProviders = (): ImageProvider[] => {
-  const providers: ImageProvider[] = [
-    new OpenAIImageProvider({ imageProcessorLambdaName }),
-    new GeminiImageProvider(),
-    new BflImageProvider(),
-    new XaiImageProvider(),
-    new LocalImageProvider(),
-  ];
-  if (process.env.ENABLE_TEST_IMAGE_PROVIDER === 'true') providers.push(new TestImageProvider());
-  return providers;
 };
 
 // Direct links (worker, sweep cron) win; API Lambdas only carry the sourceQueueUrls Linkable. sst's Resource
@@ -291,39 +152,12 @@ export const enqueueGenerationJob = async (jobId: string, delaySeconds: number):
   await sendToQueue(resolveGenerationJobQueueUrl(), { jobId }, delaySeconds);
 };
 
-const effectiveKeys = (userId: string) =>
-  apiKeyService.getEffectiveLLMApiKeys(userId, {
-    db: { adminSettings: adminSettingsRepository, apiKeys: apiKeyRepository },
-    getSettingsByNames,
-  });
-
-const resolveApiKey: VideoJobDeps['resolveApiKey'] = async (providerId, userId) =>
-  usableApiKey(selectProviderKey(providerId, await effectiveKeys(userId)));
-
-// getEffectiveLLMApiKeys carries no ElevenLabs key: it resolves like the TTS and music chat tools (user key, then
-// the admin demo key), and is read only for an ElevenLabs job.
-const musicProviderKeys = async (providerId: MusicProviderId, userId: string): Promise<MusicProviderKeys> => {
-  const keys = await effectiveKeys(userId);
-  if (providerId !== 'elevenlabs') return keys;
-  const elevenlabs = await apiKeyService.getEffectiveApiKey(
-    userId,
-    { type: ApiKeyType.elevenlabs, nullIfMissing: true },
-    { db: { apiKeys: apiKeyRepository, adminSettings: adminSettingsRepository } }
-  );
-  return { ...keys, elevenlabs };
-};
-
-const resolveMusicApiKey: MusicJobDeps['resolveApiKey'] = async (providerId, userId) =>
-  usableApiKey(selectMusicProviderKey(providerId, await musicProviderKeys(providerId, userId)));
-
-const resolveImageApiKey: ImageJobDeps['resolveApiKey'] = async (providerId, userId) =>
-  usableApiKey(selectImageProviderKey(providerId, await effectiveKeys(userId)));
-
 // Owner-only on purpose for both kinds: the image becomes provider input, and a shared image is not the
 // requester's to send out.
 export const loadInputImage: VideoJobDeps['loadInputImage'] = async (userId, ref) =>
   ref.kind === 'file' ? loadInputFabFile(userId, ref.id) : loadInputGeneratedImage(userId, ref.key);
 
+// referenceImageState (@bike4mind/common studioComposition/productReferences.ts) mirrors this gate; keep them in sync.
 const loadInputFabFile = async (userId: string, fileId: string) => {
   // The id is caller-supplied; a malformed one would throw a CastError from the query instead of reading as missing.
   if (!isValidObjectId(fileId)) return null;
@@ -413,30 +247,6 @@ export const saveToGeneratedBucket: VideoJobDeps['saveToGeneratedBucket'] = asyn
   return { s3Key: key };
 };
 
-// Both are read once per job on a long-lived queue host, and decide whether the job debits, so
-// they bypass the process cache (names lists must stay complete under skipCache).
-const getSettings: VideoJobDeps['getSettings'] = async () => {
-  const settings = await getSettingsMap(
-    { adminSettings: adminSettingsRepository },
-    { names: ['enforceCredits', 'videoGeneration'], skipCache: true }
-  );
-  return {
-    enforceCredits: Boolean(getSettingsValue('enforceCredits', settings)),
-    videoGeneration: getSettingsValue('videoGeneration', settings),
-  };
-};
-
-const getMusicSettings: MusicJobDeps['getSettings'] = async () => {
-  const settings = await getSettingsMap(
-    { adminSettings: adminSettingsRepository },
-    { names: ['enforceCredits', 'musicGeneration'], skipCache: true }
-  );
-  return {
-    enforceCredits: Boolean(getSettingsValue('enforceCredits', settings)),
-    musicGeneration: getSettingsValue('musicGeneration', settings),
-  };
-};
-
 const getImageSettings: ImageJobDeps['getSettings'] = async () => {
   const settings = await getSettingsMap(
     { adminSettings: adminSettingsRepository },
@@ -514,6 +324,7 @@ const recordMusicUsage: MusicJobDeps['recordUsage'] = async ({
       costUsd,
       creditsCharged,
       status,
+      ...(await usageKeySourceFields(job.payload.providerId, job.requestedBy)),
       latencyMs: Date.now() - (job.createdAt?.getTime() ?? Date.now()),
     });
   } catch (error) {
@@ -556,6 +367,7 @@ export const recordImageUsage: ImageJobDeps['recordUsage'] = async ({ job, credi
       ownerId: job.ownerId,
       ownerType: job.ownerType,
       feature: job.payload.request.mode === 'edit' ? 'image_edit' : 'image_generation',
+      ...(job.payload.imageProviderUsage && { imageProviderUsage: job.payload.imageProviderUsage }),
       provider: job.payload.providerId,
       model: job.payload.request.model,
       inputTokens: 0,
@@ -609,13 +421,20 @@ const announceCompletion = async (job: IGenerationJobDocument): Promise<void> =>
   });
 };
 
+// A job's share of its completion run's budget: claimed in the hold's transaction, released at settlement.
+export const runBudget: RunBudgetAdapters = {
+  claim: claimPaidCallRunBudget,
+  release: releaseRunBudgetClaim,
+  transact: work => withTransaction(() => work()),
+};
+
 let videoJobDeps: VideoJobDeps | undefined;
 export const getVideoJobDeps = (): VideoJobDeps => {
   videoJobDeps ??= {
     repository: generationJobRepository,
     providers: createVideoProviderRegistry(buildProviders()),
-    getSettings,
-    resolveApiKey,
+    getSettings: getVideoSettings,
+    resolveApiKey: resolveVideoApiKey,
     loadInputImage,
     saveToFiles,
     saveToGeneratedBucket,
@@ -627,6 +446,7 @@ export const getVideoJobDeps = (): VideoJobDeps => {
       spendFreezes: spendFreezeRepository,
       onInsufficientCredits: recordInsufficientCredits,
     },
+    runBudget,
     enqueue: enqueueGenerationJob,
     recordUsage,
     now: () => new Date(),
@@ -658,6 +478,7 @@ export const getMusicJobDeps = (): MusicJobDeps => {
       spendFreezes: spendFreezeRepository,
       onInsufficientCredits: recordInsufficientCredits,
     },
+    runBudget,
     enqueue: enqueueGenerationJob,
     recordUsage: recordMusicUsage,
     now: () => new Date(),
@@ -727,9 +548,11 @@ export const getImageJobDeps = (): ImageJobDeps => {
       spendFreezes: spendFreezeRepository,
       onInsufficientCredits: recordInsufficientCredits,
     },
+    runBudget,
     enqueue: enqueueGenerationJob,
     recordUsage: recordImageUsage,
     countNotebookImage,
+    discardInputFiles: (userId, fileIds) => discardJobInputFiles(userId, fileIds, logger),
     now: () => new Date(),
     logger,
   };
@@ -838,7 +661,10 @@ export const getGenerationJobEngine = (): GenerationJobEngine => {
     ],
     enqueue: enqueueGenerationJob,
     notify,
-    onTerminalHandled: announceCompletion,
+    onTerminalHandled: async job => {
+      await settleFeatureOperationFromJob(job, logger);
+      await announceCompletion(job);
+    },
     now: () => new Date(),
     logger,
     leaseMs: LEASE_MS,

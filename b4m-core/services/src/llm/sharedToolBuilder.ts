@@ -34,6 +34,7 @@ import type { ModelAdmission } from './modelAdmission';
 import { b4mTools, generateTools, type LlmTools } from './tools/index';
 import type { ToolContext } from './tools/base/types';
 import type { ToolDefinition } from './tools/base/types';
+import type { UrlProvenance } from './tools/base/urlProvenance';
 import { createDelegateToAgentTool, type SubagentUsageMeta } from './tools/implementation/delegateToAgent';
 import { createCoordinateTaskTool } from './tools/implementation/coordinateTask';
 import type { DagDispatcher, DagHandoffSignal } from './tools/implementation/coordinateTask';
@@ -41,6 +42,7 @@ import { isToolOfferable, type ToolAvailability } from './toolAvailability';
 import { isVideoToolConfig } from './tools/implementation/videoGeneration';
 import { isMusicToolConfig } from './tools/implementation/musicGeneration';
 import { hasAudioToolJobs } from './tools/implementation/audioGeneration';
+import { PRODUCTION_TOOL_NAMES, isProductionToolConfig } from './tools/implementation/production';
 import { extractAndSaveEntitiesFromToolResult, shouldExtractEntitiesFromTool } from '../conversationContextService';
 import type { MinimalSessionRepository } from '../conversationContextService/types';
 import { notifyToolFinish } from './toolFinishObserver';
@@ -56,6 +58,8 @@ import { applyOrgToolPolicy } from './orgToolPolicy';
 /** Dependencies needed to build tools (provided by the caller's runtime context) */
 export interface ToolBuilderDeps {
   userId: string;
+  /** The turn's URL provenance (see ToolContext.urlProvenance); every tool result built here is recorded into it. */
+  urlProvenance?: UrlProvenance;
   user: ToolContext['user'];
   logger: Logger;
   db: ToolContext['db'];
@@ -91,6 +95,8 @@ export interface ToolBuilderDeps {
   sessionIncludeLibraryFiles?: ToolContext['sessionIncludeLibraryFiles'];
   /** Pre-authorized lake ids, forwarded to the tool context (see ToolContext.sessionPreauthorizedLakeIds). */
   sessionPreauthorizedLakeIds?: ToolContext['sessionPreauthorizedLakeIds'];
+  /** Followed lake ids, forwarded to the tool context (see ToolContext.followedLakeIds). */
+  followedLakeIds?: ToolContext['followedLakeIds'];
   /**
    * Sink for tool-internal LLM spend, forwarded to the tool context. The agent
    * executor wires this to fold nested tool generation into iteration billing (#630);
@@ -344,6 +350,8 @@ export interface BuildSharedToolsOptions {
    * as `sessionDisabledTools`; callers still filter the returned array themselves.
    */
   orgToolPolicy?: ReadOrgModelPolicy;
+  /** Names the org policy governs beyond the built-in enum (the premium tool map's keys). */
+  contributedToolNames?: ReadonlySet<string>;
 }
 
 /** Namespaced `server__tool` ids of the only tools whose `_attachmentList` result is trusted. */
@@ -418,6 +426,7 @@ export function buildSharedTools(
     sessionLakeScopeExplicit,
     sessionIncludeLibraryFiles,
     sessionPreauthorizedLakeIds,
+    followedLakeIds,
     organizationId,
     authOrigin,
     apiKeyId,
@@ -444,12 +453,14 @@ export function buildSharedTools(
       sessionLakeScopeExplicit,
       sessionIncludeLibraryFiles,
       sessionPreauthorizedLakeIds,
+      followedLakeIds,
       organizationId,
       governingOrgModelPolicy: options.orgToolPolicy,
       authOrigin,
       apiKeyId,
       questId: callbacks.questId,
       requestConfirmation: callbacks.onPendingAction,
+      urlProvenance: deps.urlProvenance,
       slackDestination: callbacks.slackDestination,
       numberCitables: callbacks.numberCitables,
       decide: deps.decide,
@@ -471,6 +482,7 @@ export function buildSharedTools(
       web_search: config.web_search,
       video_generation: config.video_generation,
       music_generation: config.music_generation,
+      ...Object.fromEntries(PRODUCTION_TOOL_NAMES.map(name => [name, config[name]])),
     },
     model,
     imageProcessorLambdaName,
@@ -491,6 +503,7 @@ export function buildSharedTools(
     music_generation: isMusicToolConfig(config.music_generation),
     // Also needs a usable key (toolAvailability); without the host's job functions every call is refused.
     audio_generation: toolAvailability?.audio_generation !== false && hasAudioToolJobs(config.audio_generation),
+    ...Object.fromEntries(PRODUCTION_TOOL_NAMES.map(name => [name, isProductionToolConfig(config[name])])),
     // `decide` runs on its host's injected seam; a host that omits it must not offer a tool whose
     // every call would throw. Derived here, not in the deps literals, so no call site can forget.
     decide: toolAvailability?.decide !== false && deps.decide !== undefined,
@@ -622,6 +635,12 @@ export function buildSharedTools(
     logger.info(`[MCP] ${agentOnlyMcpTools.length} agent-only MCP tools withheld from main LLM`);
   }
 
+  // Before the delegate/coordinate tools are added: their results are written by a model.
+  if (deps.urlProvenance) {
+    recordResultsInto(deps.urlProvenance, tools);
+    recordResultsInto(deps.urlProvenance, agentOnlyMcpTools);
+  }
+
   // Inject delegate_to_agent tool - only when an agentStore is available.
   // The Agent Executor (Phase 1) does not yet wire one up, in which case the
   // resulting tool list simply omits subagent delegation.
@@ -641,7 +660,8 @@ export function buildSharedTools(
     (options.wrapChildTools ? options.wrapChildTools(childTools) : childTools).filter(
       tool => !deniedToolNames.has(tool.toolSchema.name) && tool.toolSchema.name !== CURRENT_MODEL_DETAILS_TOOL_NAME
     ),
-    options.orgToolPolicy
+    options.orgToolPolicy,
+    options.contributedToolNames
   ).tools;
 
   const subagentModels = deps.subagentModels ?? deps.precomputed?.models;
@@ -770,6 +790,22 @@ function wrapNavigateViewTool(
 // register an observer without tracing the tool registry into every route
 // bundle. Re-exported here to keep the ./llm barrel surface unchanged.
 export { setToolFinishObserver, type ToolFinishObservation } from './toolFinishObserver';
+
+function recordResultsInto(provenance: UrlProvenance, tools: ICompletionOptionTools[] | undefined): void {
+  if (!tools) return;
+  for (let i = 0; i < tools.length; i++) {
+    const originalToolFn = tools[i].toolFn;
+    const toolName = tools[i].toolSchema.name;
+    tools[i] = {
+      ...tools[i],
+      toolFn: async (args: unknown) => {
+        const result = await originalToolFn(args);
+        provenance.recordToolResult(toolName, args, result);
+        return result;
+      },
+    };
+  }
+}
 
 function wrapToolsForSentinels(
   tools: ICompletionOptionTools[],

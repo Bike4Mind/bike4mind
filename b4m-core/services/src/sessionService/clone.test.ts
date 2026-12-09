@@ -56,6 +56,7 @@ describe('cloneSession - redaction at the copy boundary', () => {
             {
               id: 'msg-1',
               sessionId: 'session-1',
+              pendingAction: { tool: 'send_email', params: { to: 'x' }, ts: 1 },
               promptMeta: {
                 functionCalls: [
                   {
@@ -620,6 +621,16 @@ describe('cloneSession - redaction at the copy boundary', () => {
     expect(clonedFunctionCalls[0]).toMatchObject({ id: 'call-1', name: 'web_search' });
   });
 
+  it('drops the pending tool approval when the caller only holds a share, and keeps it for the owner', async () => {
+    const shared = makeAdapters('owner-1');
+    await cloneSession('caller-1', { id: 'session-1' }, { db: shared.db, workspaceSessionSettings: {} });
+    expect(shared.created[0]).not.toHaveProperty('pendingAction');
+
+    const owned = makeAdapters('caller-1');
+    await cloneSession('caller-1', { id: 'session-1' }, { db: owned.db, workspaceSessionSettings: {} });
+    expect(owned.created[0].pendingAction).toEqual({ tool: 'send_email', params: { to: 'x' }, ts: 1 });
+  });
+
   // Same store invariant the fork 500 exposed, plus the search-scoping half: a clone made by a
   // share holder becomes THEIR session, so promptMeta.session must name the clone and the cloner -
   // databaseSearcher.ts scopes deep research's internal quest search by promptMeta.session.userId.
@@ -722,5 +733,24 @@ describe('cloneSession - redaction at the copy boundary', () => {
 
       expect(createdSessions[0].organizationId).toBe('org-1');
     });
+  });
+
+  it('refuses to clone a temporary session and writes nothing', async () => {
+    const { db } = makeAdapters('caller-1');
+    db.sessions.shareable.findAccessibleById.mockResolvedValueOnce({
+      id: 'session-1',
+      userId: 'caller-1',
+      name: 'Original',
+      knowledgeIds: [],
+      tags: [],
+      retentionMode: 'temporary',
+    });
+
+    await expect(
+      cloneSession('caller-1', { id: 'session-1' }, { db, workspaceSessionSettings: {} })
+    ).rejects.toMatchObject({ additionalInfo: { reason: 'temporary_session', action: 'copy' } });
+
+    expect(db.sessions.create).not.toHaveBeenCalled();
+    expect(db.chatHistories.create).not.toHaveBeenCalled();
   });
 });

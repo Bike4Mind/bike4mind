@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import type { ILakeConfigFieldChange, RecordLakeConfigChangeInput } from '@bike4mind/common';
 import {
@@ -104,6 +105,14 @@ describe('LakeConfigChangeEventModel / lakeConfigChangeEventRepository.record', 
       expect(stored?.leverChanges?.[0]).toMatchObject({ lever: 'minRelevance', before: 0.6, after: 0.5 });
       expect(stored?.leverChanges?.[1]).toMatchObject({ lever: 'feedUrl', before: null });
       expect(stored?.leverChanges?.[2].after).toEqual([{ condition: 'press release', action: 'block' }]);
+    });
+
+    it('round-trips undoesEventId and writes a pre-minted event id as the row id', async () => {
+      const eventId = new mongoose.Types.ObjectId().toHexString();
+      const event = await repo.record(baseInput({ undoesEventId: 'e1', eventId }));
+      expect(event.id).toBe(eventId);
+      const stored = await LakeConfigChangeEventModel.findById(eventId).lean();
+      expect(stored?.undoesEventId).toBe('e1');
     });
 
     it('stores an old-shaped row without the new fields', async () => {
@@ -339,6 +348,52 @@ describe('LakeConfigChangeEventModel / lakeConfigChangeEventRepository.record', 
 
     it('is empty for a lake with no recorded changes', async () => {
       expect(await repo.listByLake('never-touched')).toEqual([]);
+    });
+  });
+
+  describe('listAdmissionsBefore', () => {
+    const at = (offsetMs: number) => new Date(NOW.getTime() + offsetMs);
+    const admission = (action: RecordLakeConfigChangeInput['action'], fab: string, offset: number) => {
+      vi.setSystemTime(at(offset));
+      return repo.record(baseInput({ action, target: { kind: 'proposal', id: `p-${fab}` }, admittedFabFileId: fab }));
+    };
+
+    it('selects the two admission actions by action, never restore-proposal', async () => {
+      await admission('approve-proposal', 'a', 0);
+      await admission('auto-approve-proposal', 'b', 1000);
+      await admission('restore-proposal', 'b', 2000);
+      vi.setSystemTime(at(3000));
+      await repo.record(baseInput());
+      await repo.record(baseInput({ dataLakeId: 'lake-2', action: 'approve-proposal', admittedFabFileId: 'z' }));
+
+      const rows = await repo.listAdmissionsBefore('lake-1', { limit: 10 });
+      expect(rows.map(r => [r.action, r.admittedFabFileId])).toEqual([
+        ['auto-approve-proposal', 'b'],
+        ['approve-proposal', 'a'],
+      ]);
+    });
+
+    it('fills the limit with admissions even when settings edits sit between them', async () => {
+      await admission('approve-proposal', 'a', 0);
+      for (let i = 1; i <= 5; i++) {
+        vi.setSystemTime(at(i * 100));
+        await repo.record(baseInput());
+      }
+      await admission('approve-proposal', 'b', 1000);
+      const rows = await repo.listAdmissionsBefore('lake-1', { limit: 2 });
+      expect(rows.map(r => r.admittedFabFileId)).toEqual(['b', 'a']);
+    });
+
+    it('pages strictly before the cursor', async () => {
+      await admission('approve-proposal', 'a', 0);
+      await admission('approve-proposal', 'b', 1000);
+      const [first] = await repo.listAdmissionsBefore('lake-1', { limit: 1 });
+      const rest = await repo.listAdmissionsBefore('lake-1', {
+        limit: 5,
+        before: { createdAt: first.createdAt, id: first.id },
+      });
+      expect(first.admittedFabFileId).toBe('b');
+      expect(rest.map(r => r.admittedFabFileId)).toEqual(['a']);
     });
   });
 });

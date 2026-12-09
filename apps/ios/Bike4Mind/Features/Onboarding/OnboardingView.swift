@@ -5,6 +5,7 @@ import SwiftUI
 struct OnboardingView: View {
   let onFinish: () -> Void
 
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var pageID = Onboarding.pages.first?.id
 
   private var isLastPage: Bool { pageID == Onboarding.pages.last?.id }
@@ -40,7 +41,9 @@ struct OnboardingView: View {
       onFinish()
       return
     }
-    withAnimation { pageID = Onboarding.pages[index + 1].id }
+    withAnimation(ReduceMotion.animation(.default, reduceMotion: reduceMotion)) {
+      pageID = Onboarding.pages[index + 1].id
+    }
   }
 }
 
@@ -56,12 +59,12 @@ private struct OnboardingPageView: View {
           .foregroundStyle(Tokens.Palette.brand)
           .accessibilityHidden(true)
         Text(page.title)
-          .font(.title.bold())
+          .font(Tokens.Typography.title)
           .foregroundStyle(Tokens.Palette.primaryText)
           .multilineTextAlignment(.center)
           .accessibilityAddTraits(.isHeader)
         Text(page.message)
-          .font(.body)
+          .font(Tokens.Typography.body)
           .foregroundStyle(Tokens.Palette.secondaryText)
           .multilineTextAlignment(.center)
       }

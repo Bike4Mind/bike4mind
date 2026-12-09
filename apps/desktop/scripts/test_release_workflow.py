@@ -43,7 +43,8 @@ def evaluate(node, names):
     raise ValueError(f'Unsupported expression: {ast.dump(node)}')
 
 
-def condition(expression, *, keys='', sign='skipped', validate='success', event='push', cancelled=False):
+def condition(expression, *, keys='', release_key='', sign='skipped', validate='success', attest='success',
+              event='push', cancelled=False):
     """Evaluate a job `if:` for the given run; covers only the operators these conditions use."""
     body = expression.strip()
     if body.startswith('${{'):
@@ -52,8 +53,9 @@ def condition(expression, *, keys='', sign='skipped', validate='success', event=
     names = {
         'cancelled': cancelled,
         'github': SimpleNamespace(ref='refs/heads/main', event_name=event),
-        'needs': SimpleNamespace(validate=SimpleNamespace(result=validate), sign=SimpleNamespace(result=sign)),
-        'vars': SimpleNamespace(DESKTOP_UPDATE_PUBLIC_KEYS=keys),
+        'needs': SimpleNamespace(validate=SimpleNamespace(result=validate), sign=SimpleNamespace(result=sign),
+                                 attest=SimpleNamespace(result=attest)),
+        'vars': SimpleNamespace(DESKTOP_UPDATE_PUBLIC_KEYS=keys, DESKTOP_RELEASE_PUBLIC_KEY=release_key),
     }
     return evaluate(ast.parse(body.strip(), mode='eval').body, names)
 
@@ -171,9 +173,14 @@ class ReleaseWorkflowTest(unittest.TestCase):
     def test_windows_leg_packages_installs_and_uploads(self):
         build = job('build')
         self.assertIn('--win --publish never', build)
-        self.assertIn("if: matrix.platform == 'mac'\n        run: pnpm --filter @bike4mind/desktop test", build)
         self.assertIn(
-            "if: matrix.platform != 'mac'\n        run: pnpm --filter @bike4mind/desktop exec node --test scripts/test_package_local.cjs",
+            "if: matrix.platform == 'mac'\n"
+            "        run: pnpm --filter @bike4mind/desktop test",
+            build,
+        )
+        self.assertIn(
+            "if: matrix.platform != 'mac'\n"
+            "        run: pnpm --filter @bike4mind/desktop exec node --test scripts/test_package_local.cjs",
             build,
         )
         step = '- name: Install and launch packaged Windows installer'
@@ -257,10 +264,13 @@ class ReleaseWorkflowTest(unittest.TestCase):
         self.assertEqual(sign['permissions'], {'contents': 'read'})
         self.assertEqual(WORKFLOW.count('secrets.DESKTOP_UPDATE_SIGNING_KEY'), 1)
         self.assertIn('DESKTOP_UPDATE_SIGNING_KEY: ${{ secrets.DESKTOP_UPDATE_SIGNING_KEY }}', job('sign'))
-        for keys, event, runs in (('', 'push', False), ('key', 'push', True), ('key', 'workflow_dispatch', True),
-                                  ('key', 'pull_request', False)):
-            with self.subTest(keys=keys, event=event):
-                self.assertEqual(condition(sign['if'], keys=keys, event=event), runs)
+        for keys, release_key, event, runs in (('', '', 'push', False), ('key', '', 'push', True),
+                                               ('', 'key', 'push', True), ('key', '', 'workflow_dispatch', True),
+                                               ('key', 'key', 'pull_request', False)):
+            with self.subTest(keys=keys, release_key=release_key, event=event):
+                self.assertEqual(condition(sign['if'], keys=keys, release_key=release_key, event=event), runs)
+        self.assertEqual(WORKFLOW.count('secrets.DESKTOP_RELEASE_SIGNING_KEY'), 1)
+        self.assertIn('DESKTOP_RELEASE_SIGNING_KEY: ${{ secrets.DESKTOP_RELEASE_SIGNING_KEY }}', job('sign'))
         steps = sign['steps']
         downloads = [step['with'] for step in steps if step.get('uses', '').startswith('actions/download-artifact')]
         self.assertEqual(downloads, [{'name': 'installer-checksums', 'path': 'manifests'}])
@@ -269,14 +279,48 @@ class ReleaseWorkflowTest(unittest.TestCase):
         self.assertEqual(signing['env']['DESKTOP_UPDATE_PUBLIC_KEYS'], '${{ vars.DESKTOP_UPDATE_PUBLIC_KEYS }}')
         upload = next(step['with'] for step in steps if step.get('uses', '').startswith('actions/upload-artifact'))
         self.assertEqual((upload['name'], upload['path'], upload['if-no-files-found']),
-                         ('update-manifest-signatures', 'manifests/*.yml.sig', 'error'))
+                         ('update-manifest-signatures', 'manifests/*.yml.sig\nmanifests/SHA256SUMS.txt.sig\n', 'error'))
+        checksums = next(step for step in steps if step.get('name') == 'Sign release checksums')
+        self.assertEqual(checksums['if'], "vars.DESKTOP_RELEASE_PUBLIC_KEY != ''")
+        self.assertEqual(checksums['run'], 'bash apps/desktop/scripts/release-checksums.sh sign manifests')
+
+    def test_provenance_is_attested_by_its_own_job_and_gates_publish(self):
+        attest = JOBS['attest']
+        self.assertEqual(attest['needs'], 'validate')
+        self.assertEqual(attest['permissions'], {'contents': 'read', 'id-token': 'write', 'attestations': 'write'})
+        self.assertNotIn('environment', attest)
+        for event, runs in (('push', True), ('workflow_dispatch', True), ('pull_request', False)):
+            with self.subTest(event=event):
+                self.assertEqual(condition(attest['if'], event=event), runs)
+        step = next(step for step in attest['steps'] if step.get('uses', '').startswith('actions/attest-build-provenance'))
+        self.assertRegex(step['uses'], r'@[0-9a-f]{40}$')
+        self.assertEqual(step['with'], {'subject-checksums': 'installers/SHA256SUMS.txt'})
+        self.assertNotIn('secrets.', job('attest'))
+
+    def test_validate_bakes_the_release_key_and_mac_requirement_into_install_script(self):
+        validate = job('validate')
+        for line in ('DESKTOP_RELEASE_PUBLIC_KEY: ${{ vars.DESKTOP_RELEASE_PUBLIC_KEY }}',
+                     'DESKTOP_APPLE_TEAM_ID: ${{ vars.DESKTOP_APPLE_TEAM_ID }}',
+                     'DESKTOP_MAC_SELFSIGNED_CERT_SHA1: ${{ vars.DESKTOP_MAC_SELFSIGNED_CERT_SHA1 }}'):
+            self.assertIn(line, validate)
+        order = [validate.index(text) for text in ('cp apps/desktop/install.sh installers/install.sh',
+                                                   'distribution.py bake-install installers/install.sh',
+                                                   'distribution.py installers')]
+        self.assertEqual(order, sorted(order))
+        signed = job('build').split('- name: Sign and notarize macOS installers', 1)[1].split('- name:', 1)[0]
+        self.assertIn('EXPECTED_TEAM_ID: ${{ vars.DESKTOP_APPLE_TEAM_ID }}', signed)
+        self.assertIn('grep -qx "TeamIdentifier=$EXPECTED_TEAM_ID" signing.txt', signed)
 
     def test_publish_needs_signatures_only_once_keys_are_configured(self):
         publish = JOBS['publish']
-        self.assertEqual(publish['needs'], ['version', 'validate', 'sign'])
+        self.assertEqual(publish['needs'], ['version', 'validate', 'attest', 'sign'])
         cases = [
             ({}, True),
             ({'validate': 'failure'}, False),
+            ({'attest': 'failure'}, False),
+            ({'attest': 'skipped'}, False),
+            ({'release_key': 'key', 'sign': 'success'}, True),
+            ({'release_key': 'key', 'sign': 'skipped'}, False),
             ({'cancelled': True}, False),
             ({'event': 'pull_request'}, False),
             ({'keys': 'key', 'sign': 'success'}, True),
@@ -291,8 +335,14 @@ class ReleaseWorkflowTest(unittest.TestCase):
         names = [step.get('name') or step.get('with', {}).get('name') for step in steps]
         verify = steps[names.index('Verify update manifest signatures')]
         self.assertEqual(verify['run'], 'node apps/desktop/scripts/sign-update-manifests.mjs verify installers')
-        for name in ('update-manifest-signatures', 'Verify update manifest signatures'):
-            self.assertEqual(steps[names.index(name)]['if'], "vars.DESKTOP_UPDATE_PUBLIC_KEYS != ''")
+        self.assertEqual(steps[names.index('Verify update manifest signatures')]['if'],
+                         "vars.DESKTOP_UPDATE_PUBLIC_KEYS != ''")
+        self.assertEqual(steps[names.index('update-manifest-signatures')]['if'],
+                         "vars.DESKTOP_UPDATE_PUBLIC_KEYS != '' || vars.DESKTOP_RELEASE_PUBLIC_KEY != ''")
+        checksums = steps[names.index('Verify release checksum signature')]
+        self.assertEqual(checksums['if'], "vars.DESKTOP_RELEASE_PUBLIC_KEY != ''")
+        self.assertEqual(checksums['run'], 'bash apps/desktop/scripts/release-checksums.sh verify installers')
+        self.assertLess(names.index('Verify release checksum signature'), names.index('Check distribution destination'))
         self.assertEqual(steps[names.index('update-manifest-signatures')]['with']['path'], 'installers')
         self.assertLess(names.index('installer-checksums'), names.index('Verify update manifest signatures'))
         self.assertLess(names.index('Verify update manifest signatures'), names.index('Check distribution destination'))

@@ -1,11 +1,17 @@
 package com.bike4mind.kit.chat
 
+import com.bike4mind.kit.agents.AgentRunMonitor
+import com.bike4mind.kit.agents.AgentRunReceipt
+import com.bike4mind.kit.agents.AgentRunStarter
+import com.bike4mind.kit.agents.AgentRunTitle
 import com.bike4mind.kit.approvals.ApprovalCardState
 import com.bike4mind.kit.approvals.PendingActionApi
 import com.bike4mind.kit.approvals.PendingActionDecision
 import com.bike4mind.kit.approvals.PendingActionFailure
 import com.bike4mind.kit.approvals.PendingActionOutcome
 import com.bike4mind.kit.approvals.PendingActionTarget
+import com.bike4mind.kit.feedback.Haptic
+import com.bike4mind.kit.feedback.HapticTrigger
 import com.bike4mind.kit.realtime.RealtimeFrames
 import com.bike4mind.kit.sessions.PendingAction
 import com.bike4mind.kit.sessions.Quest
@@ -30,12 +36,31 @@ data class ChatState(
     val sending: Boolean = false,
     val statusMessage: String? = null,
     val error: ChatError? = null,
+    /** The next send starts an agent run instead of a chat turn. Resets once a run starts. */
+    val sendsAsAgentRun: Boolean = false,
     /** Answers given from this screen, by the action they answered. */
     val approvals: Map<PendingActionTarget, ApprovalCardState> = emptyMap(),
+    /** Messages that never reached the server, oldest first, each kept for [ChatController.retry]. */
+    val failedSends: List<FailedSend> = emptyList(),
+    /** Failed turns already sent again through [ChatController.retryTurn]; each offers its retry once. */
+    val retriedTurnIds: Set<String> = emptySet(),
+    /** Turns this screen started as agent runs; [ChatController.retryTurn] never resends them as chat turns. */
+    val agentRunTurnIds: Set<String> = emptySet(),
+    /** The latest approval, live-turn or failed-send edge to feel; loading a transcript never sets it. */
+    val haptic: HapticTrigger? = null,
 ) {
+    /** Whether a failed turn still offers [ChatController.retryTurn]. */
+    fun canRetryTurn(questId: String): Boolean = questId !in retriedTurnIds && questId !in agentRunTurnIds
+
     fun approval(questId: String, action: PendingAction): ApprovalCardState =
         approvals[PendingActionTarget(questId, action.requestedAtMs)] ?: ApprovalCardState.Open
 }
+
+/**
+ * A message the server never received: shown under the transcript with a retry. Twin of the iOS failed live turn.
+ * [reason] is the server's answer when the send got one; null means the request never completed (offline).
+ */
+data class FailedSend(val id: String, val message: String, val fileIds: List<String>, val reason: String? = null)
 
 sealed interface ChatError {
     data class Refused(val errorCode: String?, val message: String?) : ChatError
@@ -82,11 +107,14 @@ class ChatController(
     private val staleAfterMs: Long = 10_000,
     private val maxPolls: Int = 300,
     private val reconnectDelayMs: Long = 3_000,
+    private val agentRuns: AgentRunStarter? = null,
 ) {
     private val mutableState = MutableStateFlow(ChatState(sessionId = sessionId))
     val state: StateFlow<ChatState> = mutableState.asStateFlow()
 
     private val lastHeard = mutableMapOf<String, Long>()
+    private val onRetryAccepted = mutableMapOf<String, () -> Unit>()
+    private var failedSendCount = 0
     private var socket: Job? = null
 
     fun start() {
@@ -99,28 +127,70 @@ class ChatController(
         socket = null
     }
 
+    /** An agent run needs an existing session (`session_id` is required), as on iOS. */
+    fun canStartAgentRun(state: ChatState): Boolean = agentRuns != null && state.sessionId != null
+
+    fun setSendsAsAgentRun(on: Boolean) {
+        mutableState.update { it.copy(sendsAsAgentRun = on && canStartAgentRun(it)) }
+    }
+
     /** [onAccepted] runs once the server took the turn, e.g. to let go of the composer's attachments. */
     fun send(message: String, fileIds: List<String> = emptyList(), onAccepted: () -> Unit = {}) {
         val text = message.trim()
         if (text.isEmpty() || mutableState.value.sending) return
+        val runSessionId = mutableState.value.takeIf { it.sendsAsAgentRun }?.sessionId
+        if (agentRuns != null && runSessionId != null) {
+            // The agent-executions route takes no files, so a run with attachments is refused rather than sent without them.
+            if (fileIds.isNotEmpty()) return mutableState.update { it.copy(error = ChatError.Failed(AGENT_RUN_ATTACHMENTS_UNSUPPORTED)) }
+            return startAgentRun(agentRuns, runSessionId, text)
+        }
         mutableState.update { it.copy(sending = true, error = null) }
+        submit(FailedSend("failed-${++failedSendCount}", text, fileIds), onAccepted)
+    }
+
+    /** Sends a failed message again; the same [onAccepted] the first send was given runs once the server takes it. */
+    fun retry(failedSendId: String) {
+        val state = mutableState.value
+        val failed = state.failedSends.firstOrNull { it.id == failedSendId } ?: return
+        if (state.sending) return
+        mutableState.update { current -> current.copy(sending = true, error = null, failedSends = current.failedSends - failed) }
+        submit(failed, onRetryAccepted.remove(failedSendId) ?: {})
+    }
+
+    /**
+     * Sends a failed chat turn's prompt again as a new chat turn. Quests carry no file ids, so only the text goes.
+     * Agent runs started here are not retried, since a run is a deliberate choice a chat turn would silently replace.
+     * The turn counts as retried once the server takes the send or it lands in [ChatState.failedSends]; a refusal
+     * leaves the turn retryable.
+     */
+    fun retryTurn(questId: String) {
+        val state = mutableState.value
+        val turn = state.turns.firstOrNull { it.id == questId } ?: return
+        val prompt = turn.prompt?.trim().orEmpty()
+        if (!turn.failed || prompt.isEmpty() || state.sending || !state.canRetryTurn(questId)) return
+        mutableState.update { it.copy(sending = true, error = null) }
+        submit(FailedSend("failed-${++failedSendCount}", prompt, emptyList()), {}, retriedTurnId = questId)
+    }
+
+    private fun submit(attempt: FailedSend, onAccepted: () -> Unit, retriedTurnId: String? = null) {
+        fun ChatState.markRetried() = if (retriedTurnId == null) this else copy(retriedTurnIds = retriedTurnIds + retriedTurnId)
         scope.launch {
             try {
-                when (val receipt = backend.send(text, mutableState.value.sessionId, fileIds)) {
+                when (val receipt = backend.send(attempt.message, mutableState.value.sessionId, attempt.fileIds)) {
                     is ChatReceipt.Refused -> mutableState.update {
-                        it.copy(sending = false, error = ChatError.Refused(receipt.errorCode, receipt.message))
+                        it.copy(sending = false, error = ChatError.Refused(receipt.errorCode, receipt.message)).withHaptic(Haptic.FAILED)
                     }
                     is ChatReceipt.Accepted -> {
                         onAccepted()
                         lastHeard[receipt.questId] = now()
                         mutableState.update { state ->
-                            state.copy(
+                            state.markRetried().copy(
                                 sessionId = state.sessionId ?: receipt.sessionId,
                                 sending = false,
                                 turns = state.turns + Quest(
                                     id = receipt.questId,
                                     sessionId = receipt.sessionId,
-                                    prompt = text,
+                                    prompt = attempt.message,
                                     reply = null,
                                     status = QuestStatus.PENDING,
                                     type = null,
@@ -134,9 +204,55 @@ class ChatController(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                mutableState.update { it.copy(sending = false, error = ChatError.Failed(error.message ?: "Send failed")) }
+                // The composer has already let go of the text, so the message is kept here rather than dropped.
+                onRetryAccepted[attempt.id] = onAccepted
+                val kept = attempt.copy(reason = if (error is java.io.IOException) null else error.message)
+                mutableState.update { it.markRetried().copy(sending = false, failedSends = it.failedSends + kept).withHaptic(Haptic.FAILED) }
             }
         }
+    }
+
+    private fun startAgentRun(agentRuns: AgentRunStarter, sessionId: String, text: String) {
+        mutableState.update { it.copy(sending = true, error = null) }
+        scope.launch {
+            try {
+                val receipt = agentRuns.start(sessionId, AgentRunTitle.fromPrompt(text), text)
+                // A run is a deliberate, costly choice: the next message is a plain chat turn again.
+                val turn = runTurn(receipt, text)
+                mutableState.update {
+                    it.copy(sending = false, sendsAsAgentRun = false, turns = it.turns + turn, agentRunTurnIds = it.agentRunTurnIds + turn.id)
+                }
+                receipt.questId?.let {
+                    lastHeard[it] = now()
+                    // A run outlasts a chat turn: keep settling it for as long as its notification follows it.
+                    pollWhileStale(it, polls = (AgentRunMonitor.FOLLOW_FOR_MS / pollIntervalMs).toInt())
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                // The toggle stays on, so sending again retries the run rather than a chat turn.
+                mutableState.update {
+                    it.copy(sending = false, error = ChatError.Failed(error.message ?: "Could not start the agent")).withHaptic(Haptic.FAILED)
+                }
+            }
+        }
+    }
+
+    /**
+     * The quest gains the reply when the run completes. The server writes it best effort; without one nothing
+     * would ever settle the turn, so it shows as started and the run's notification carries the progress.
+     */
+    private fun runTurn(receipt: AgentRunReceipt, prompt: String): Quest {
+        val questId = receipt.questId
+        return Quest(
+            id = questId ?: "run-${receipt.executionId}",
+            sessionId = receipt.sessionId,
+            prompt = prompt,
+            reply = if (questId == null) UNTRACKED_RUN_REPLY else null,
+            status = if (questId == null) QuestStatus.DONE else QuestStatus.PENDING,
+            type = null,
+            errorCode = null,
+        )
     }
 
     /**
@@ -166,7 +282,7 @@ class ChatController(
     }
 
     private fun setApproval(target: PendingActionTarget, card: ApprovalCardState) {
-        mutableState.update { it.copy(approvals = it.approvals + (target to card)) }
+        mutableState.update { it.copy(approvals = it.approvals + (target to card)).withHaptic(Haptic.approval(it.approvals[target], card)) }
     }
 
     private suspend fun loadTranscript(sessionId: String) {
@@ -197,8 +313,8 @@ class ChatController(
         }
     }
 
-    private suspend fun pollWhileStale(questId: String) {
-        repeat(maxPolls) {
+    private suspend fun pollWhileStale(questId: String, polls: Int = maxPolls) {
+        repeat(polls) {
             delay(pollIntervalMs)
             val current = mutableState.value.turns.firstOrNull { it.id == questId } ?: return
             if (current.status.isTerminal) return
@@ -224,6 +340,9 @@ class ChatController(
         mutableState.update { current ->
             val turns = current.turns.toMutableList()
             val existing = turns.getOrNull(turns.indexOfFirst { it.id == update.id })
+            // A late frame (throttled sends, a reconnect replay) can arrive after the final one; a settled turn never
+            // goes back to running. Same rule as apps/ios ChatViewModel.applyFrame.
+            if (existing != null && existing.status.isTerminal && !update.status.isTerminal) return@update current
             val merged = update.copy(
                 prompt = update.prompt ?: existing?.prompt,
                 // Replies are cumulative: replace, and keep the last text when a frame carries none.
@@ -236,7 +355,16 @@ class ChatController(
             )
             if (existing == null) turns += merged else turns[turns.indexOf(existing)] = merged
             current.copy(turns = turns, statusMessage = if (merged.status.isTerminal) null else statusMessage)
+                .withHaptic(Haptic.turn(existing, merged))
         }
         return true
+    }
+
+    private fun ChatState.withHaptic(haptic: Haptic?): ChatState =
+        if (haptic == null) this else copy(haptic = HapticTrigger(haptic, (this.haptic?.sequence ?: 0) + 1))
+
+    companion object {
+        const val UNTRACKED_RUN_REPLY = "The agent run started. Its progress shows in its notification rather than in this conversation."
+        const val AGENT_RUN_ATTACHMENTS_UNSUPPORTED = "An agent run cannot take attachments. Remove them, or turn off Agent."
     }
 }

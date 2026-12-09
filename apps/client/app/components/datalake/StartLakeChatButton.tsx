@@ -24,7 +24,7 @@ type StartLakeChatButtonProps = {
 
 /**
  * Opens a chat scoped to one lake (useStartChatWithLake). A draft lake does not ground answers, so it
- * confirms first and offers a manager "Publish and start chat" instead of a chat that finds nothing.
+ * confirms first and offers a manager "Go live and start chat" instead of a chat that finds nothing.
  */
 export default function StartLakeChatButton({
   lake,
@@ -64,7 +64,7 @@ export default function StartLakeChatButton({
       // usePromoteDataLake already toasted the server reason.
       return;
     }
-    await startChat('Published, but could not start a chat');
+    await startChat('Live, but could not start a chat');
   };
 
   return (
@@ -87,7 +87,7 @@ export default function StartLakeChatButton({
           <DialogTitle>This lake is a draft</DialogTitle>
           <DialogContent>
             <Typography level="body-sm">
-              Drafts don{"'"}t ground answers, so the chat will find nothing in this lake until it is published.
+              Drafts don{"'"}t ground answers, so the chat will find nothing in this lake until it goes live.
             </Typography>
           </DialogContent>
           <DialogActions>
@@ -99,7 +99,7 @@ export default function StartLakeChatButton({
                 loading={promoteLake.isPending}
                 onClick={publishAndStartChat}
               >
-                Publish and start chat
+                Go live and start chat
               </Button>
             )}
             <Button

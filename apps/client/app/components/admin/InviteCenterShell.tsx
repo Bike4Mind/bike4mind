@@ -15,6 +15,7 @@ import {
 import { AdminPageHeader } from './shared/AdminPageHeader';
 import InviteCenter from './InviteCenter';
 import GrantPackagesTab from './InviteCenter/Packages/GrantPackagesTab';
+import InvitersSection from './InviteCenter/Inviters/InvitersSection';
 import PartnerRulesSection from './InviteCenter/Partners/PartnerRulesSection';
 import { PendingSection } from './InviteCenter/Pending/PendingSection';
 import { RewardsSection } from './InviteCenter/Rewards/RewardsSection';
@@ -26,6 +27,7 @@ const SECTION_LABELS: Record<InviteCenterSectionId, string> = {
   waitlist: 'Waitlist',
   invites: 'Invites',
   packages: 'Packages',
+  inviters: 'Inviters',
   partners: 'Partner signups',
   schedule: 'Schedule',
   pending: 'Pending',
@@ -92,6 +94,8 @@ export function InviteCenterShell({ waitlist }: { waitlist: ReactNode }) {
           <InviteCenter />
         ) : section === 'packages' ? (
           <PackagesSection />
+        ) : section === 'inviters' ? (
+          <InvitersSection />
         ) : section === 'partners' ? (
           <PartnerRulesSection />
         ) : section === 'pending' ? (

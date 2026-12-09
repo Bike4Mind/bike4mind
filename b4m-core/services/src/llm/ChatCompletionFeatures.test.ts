@@ -97,7 +97,6 @@ const makeArgs = (overrides: Record<string, unknown> = {}) => ({
   quest: makeQuest(),
   session: makeSession({ messageCount: 100 }),
   messages: [],
-  questMaster: undefined,
   model: 'claude-sonnet-4-6',
   historyCount: 20,
   oldestIncludedQuestId: '000000000000000000000005',
@@ -531,6 +530,7 @@ describe('KnowledgeRetrievalFeature citation styles', () => {
       },
       // Resolver injected by ChatCompletionProcess; no entitlements in these citation tests.
       resolveEntitlementKeys: vi.fn().mockResolvedValue({ keys: [], resolved: true }),
+      resolveFollowedLakeIds: vi.fn().mockResolvedValue(undefined),
       sendStatusUpdate: vi.fn().mockResolvedValue(undefined),
     };
   };
@@ -784,6 +784,7 @@ describe('KnowledgeRetrievalFeature retrieval exclusion (4th ctor arg)', () => {
         adminSettings: { getSettingsValue: vi.fn().mockResolvedValue(undefined) },
       },
       resolveEntitlementKeys: vi.fn().mockResolvedValue({ keys: [], resolved: true }),
+      resolveFollowedLakeIds: vi.fn().mockResolvedValue(undefined),
       sendStatusUpdate: vi.fn().mockResolvedValue(undefined),
     };
   };
@@ -973,6 +974,7 @@ describe('KnowledgeRetrievalFeature preauthorizedLakeIds (5th ctor arg)', () => 
       },
     },
     resolveEntitlementKeys: vi.fn().mockResolvedValue({ keys: [], resolved: true }),
+    resolveFollowedLakeIds: vi.fn().mockResolvedValue(undefined),
   });
 
   /**
@@ -1186,6 +1188,7 @@ describe('KnowledgeRetrievalFeature bounded scan + coverage reporting', () => {
         },
       },
       resolveEntitlementKeys: vi.fn().mockResolvedValue({ keys: [], resolved: true }),
+      resolveFollowedLakeIds: vi.fn().mockResolvedValue(undefined),
       sendStatusUpdate: vi.fn().mockResolvedValue(undefined),
       embeddingBinding: opts.embeddingBinding,
     };
@@ -1205,6 +1208,50 @@ describe('KnowledgeRetrievalFeature bounded scan + coverage reporting', () => {
     );
     return { quest, content: messages[0]?.content ?? '', messages };
   };
+
+  describe('unfollowed public lakes', () => {
+    const PUBLIC_LAKE = {
+      id: 'pub',
+      name: 'Pub',
+      slug: 'pub',
+      datalakeTag: 'datalake:pub',
+      fileTagPrefix: 'pub:',
+      status: 'active',
+      isPublic: true,
+      createdByUserId: 'someone-else',
+    };
+    const withPublicLake = (followed: string[] | undefined) => {
+      const ctx = makeCtx({});
+      Object.assign(ctx.db, {
+        dataLakes: {
+          findActiveByUserTagsAndEntitlements: vi.fn().mockResolvedValue([PUBLIC_LAKE]),
+          countGateExcludedLakes: vi.fn().mockResolvedValue(0),
+        },
+      });
+      ctx.resolveFollowedLakeIds = vi.fn().mockResolvedValue(followed);
+      return ctx;
+    };
+    const searchedTags = (ctx: ReturnType<typeof makeCtx>) =>
+      (ctx.db.fabfiles.search.mock.calls[0][5] as { dataLakeTags: string[] }).dataLakeTags;
+
+    it('leaves an unfollowed public lake out of an unscoped turn', async () => {
+      const ctx = withPublicLake([]);
+      await run(ctx);
+      expect(searchedTags(ctx)).not.toContain('datalake:pub');
+    });
+
+    it('searches a followed public lake', async () => {
+      const ctx = withPublicLake(['pub']);
+      await run(ctx);
+      expect(searchedTags(ctx)).toContain('datalake:pub');
+    });
+
+    it('searches every public lake when the follow gate is off', async () => {
+      const ctx = withPublicLake(undefined);
+      await run(ctx);
+      expect(searchedTags(ctx)).toContain('datalake:pub');
+    });
+  });
 
   it('uses the projected batched reader, never the unbounded per-file read', async () => {
     const ctx = makeCtx({});
@@ -2484,6 +2531,7 @@ describe('KnowledgeRetrievalFeature abstention when nothing is retrieved', () =>
       adminSettings: { getSettingsValue: vi.fn().mockResolvedValue(undefined) },
     },
     resolveEntitlementKeys: vi.fn().mockResolvedValue({ keys: [], resolved: true }),
+    resolveFollowedLakeIds: vi.fn().mockResolvedValue(undefined),
     sendStatusUpdate: vi.fn().mockResolvedValue(undefined),
   });
 
@@ -2594,6 +2642,7 @@ describe('KnowledgeRetrievalFeature same-width model mismatch', () => {
       adminSettings: { getSettingsValue: vi.fn().mockResolvedValue(undefined) },
     },
     resolveEntitlementKeys: vi.fn().mockResolvedValue({ keys: [], resolved: true }),
+    resolveFollowedLakeIds: vi.fn().mockResolvedValue(undefined),
     sendStatusUpdate: vi.fn().mockResolvedValue(undefined),
   });
 
@@ -2719,6 +2768,7 @@ describe('KnowledgeRetrievalFeature supersession collapse (forced path)', () => 
         },
       },
       resolveEntitlementKeys: vi.fn().mockResolvedValue({ keys: [], resolved: true }),
+      resolveFollowedLakeIds: vi.fn().mockResolvedValue(undefined),
       sendStatusUpdate: vi.fn().mockResolvedValue(undefined),
     };
   };
@@ -2951,6 +3001,7 @@ describe('KnowledgeRetrievalFeature scoped lake-prompt injection (#1108)', () =>
           : {}),
       },
       resolveEntitlementKeys: vi.fn().mockResolvedValue({ keys: [], resolved: true }),
+      resolveFollowedLakeIds: vi.fn().mockResolvedValue(undefined),
       sendStatusUpdate: vi.fn().mockResolvedValue(undefined),
     };
   };
@@ -3408,6 +3459,7 @@ describe('KnowledgeRetrievalFeature untrusted-content delimiter (#1659)', () => 
         adminSettings: { getSettingsValue: vi.fn().mockResolvedValue(undefined) },
       },
       resolveEntitlementKeys: vi.fn().mockResolvedValue({ keys: [], resolved: true }),
+      resolveFollowedLakeIds: vi.fn().mockResolvedValue(undefined),
       sendStatusUpdate: vi.fn().mockResolvedValue(undefined),
     };
   };
@@ -3574,6 +3626,7 @@ describe('KnowledgeRetrievalFeature configurable char budget (#1831)', () => {
         ...(opts.scoped ? { scopedSettings } : {}),
       },
       resolveEntitlementKeys: vi.fn().mockResolvedValue({ keys: [], resolved: true }),
+      resolveFollowedLakeIds: vi.fn().mockResolvedValue(undefined),
       sendStatusUpdate: vi.fn().mockResolvedValue(undefined),
     };
   };
@@ -3769,6 +3822,7 @@ describe('KnowledgeRetrievalFeature relative relevance floor (#2497)', () => {
         ...(opts.withScopedOverlay === false ? {} : { scopedSettings: makeScopedSettings(opts.orgOverride) }),
       },
       resolveEntitlementKeys: vi.fn().mockResolvedValue({ keys: [], resolved: true }),
+      resolveFollowedLakeIds: vi.fn().mockResolvedValue(undefined),
       sendStatusUpdate: vi.fn().mockResolvedValue(undefined),
     };
   };
@@ -4359,6 +4413,7 @@ describe('KnowledgeRetrievalFeature access-event audit', () => {
         lakeAccessEvents: { record },
       },
       resolveEntitlementKeys: vi.fn().mockResolvedValue({ keys: [], resolved: true }),
+      resolveFollowedLakeIds: vi.fn().mockResolvedValue(undefined),
       sendStatusUpdate: vi.fn().mockResolvedValue(undefined),
     };
   };
@@ -4580,6 +4635,7 @@ describe('KnowledgeRetrievalFeature access-event audit: supersession count + zer
         lakeAccessEvents: { record },
       },
       resolveEntitlementKeys: vi.fn().mockResolvedValue({ keys: [], resolved: true }),
+      resolveFollowedLakeIds: vi.fn().mockResolvedValue(undefined),
       sendStatusUpdate: vi.fn().mockResolvedValue(undefined),
     };
   };
@@ -4800,6 +4856,7 @@ describe('KnowledgeRetrievalFeature personal-corpus skip', () => {
     // Present so a NON-skipping run gets far enough to prove it did not return early.
     db: { fabfiles: undefined, fabfilechunks: undefined },
     resolveEntitlementKeys: vi.fn().mockResolvedValue({ keys: [], resolved: true }),
+    resolveFollowedLakeIds: vi.fn().mockResolvedValue(undefined),
     sendStatusUpdate: vi.fn().mockResolvedValue(undefined),
   });
 
@@ -4880,6 +4937,7 @@ describe('KnowledgeRetrievalFeature lake-scoped forced retrieval (#2243)', () =>
         adminSettings: { getSettingsValue: vi.fn().mockResolvedValue(undefined) },
       },
       resolveEntitlementKeys: vi.fn().mockResolvedValue({ keys: [], resolved: true }),
+      resolveFollowedLakeIds: vi.fn().mockResolvedValue(undefined),
       sendStatusUpdate: vi.fn().mockResolvedValue(undefined),
     };
   };
@@ -5176,6 +5234,7 @@ describe('LakeMemoryFeature personal-corpus skip', () => {
       personalCorpusOnly: true,
       db: {},
       resolveEntitlementKeys: vi.fn().mockResolvedValue({ keys: [], resolved: true }),
+      resolveFollowedLakeIds: vi.fn().mockResolvedValue(undefined),
       sendStatusUpdate: vi.fn().mockResolvedValue(undefined),
       recallLakeMemory: vi.fn(),
     };
@@ -5222,6 +5281,7 @@ describe('LakeMemoryFeature belief budget (lakeMemoryRecallK)', () => {
       },
     },
     resolveEntitlementKeys: vi.fn().mockResolvedValue({ keys: [], resolved: true }),
+    resolveFollowedLakeIds: vi.fn().mockResolvedValue(undefined),
     sendStatusUpdate: vi.fn().mockResolvedValue(undefined),
     recallLakeMemory: vi.fn().mockResolvedValue([{ fact: 'Acme ships on Fridays', relevance: 0.9, sources: ['f1'] }]),
   });
@@ -5260,6 +5320,27 @@ describe('LakeMemoryFeature belief budget (lakeMemoryRecallK)', () => {
       beliefBudget: 40,
       dataLakeTags: ['datalake:acme'],
     });
+  });
+
+  it('reads no unfollowed public lake on an unscoped turn, and a followed one', async () => {
+    const pub = {
+      ...LAKE_DOC,
+      id: 'lake-pub',
+      slug: 'pub',
+      datalakeTag: 'datalake:pub',
+      fileTagPrefix: 'pub:',
+      isPublic: true,
+    };
+    const recalledTags = async (followed: string[] | undefined) => {
+      const ctx = makeCtx({ lakes: [LAKE_DOC, pub] });
+      ctx.resolveFollowedLakeIds = vi.fn().mockResolvedValue(followed);
+      const quest = makeQuest();
+      await run(ctx, quest);
+      return (quest.promptMeta?.context?.lakeMemory as { dataLakeTags?: string[] } | undefined)?.dataLakeTags;
+    };
+    expect(await recalledTags([])).toEqual(['datalake:acme']);
+    expect(await recalledTags(['lake-pub'])).toEqual(['datalake:acme', 'datalake:pub']);
+    expect(await recalledTags(undefined)).toEqual(['datalake:acme', 'datalake:pub']);
   });
 
   it('an unset setting falls back to LAKE_RECALL_K_DEFAULT, silently', async () => {
@@ -5450,6 +5531,7 @@ describe('KnowledgeRetrievalFeature per-turn retrieval summary', () => {
           : {}),
       },
       resolveEntitlementKeys: vi.fn().mockResolvedValue({ keys: [], resolved: true }),
+      resolveFollowedLakeIds: vi.fn().mockResolvedValue(undefined),
       sendStatusUpdate: vi.fn().mockResolvedValue(undefined),
     };
   };
@@ -6089,6 +6171,7 @@ describe('KnowledgeRetrievalFeature chunk-cursor stall coverage', () => {
         adminSettings: { getSettingsValue: vi.fn().mockResolvedValue(undefined) },
       },
       resolveEntitlementKeys: vi.fn().mockResolvedValue({ keys: [], resolved: true }),
+      resolveFollowedLakeIds: vi.fn().mockResolvedValue(undefined),
       sendStatusUpdate: vi.fn().mockResolvedValue(undefined),
     };
 
@@ -6143,6 +6226,7 @@ describe('KnowledgeRetrievalFeature cross-document conflict note', () => {
         adminSettings: { getSettingsValue: vi.fn().mockResolvedValue(undefined) },
       },
       resolveEntitlementKeys: vi.fn().mockResolvedValue({ keys: [], resolved: true }),
+      resolveFollowedLakeIds: vi.fn().mockResolvedValue(undefined),
       sendStatusUpdate: vi.fn().mockResolvedValue(undefined),
     };
   };
@@ -6368,6 +6452,7 @@ describe('KnowledgeRetrievalFeature follow-up questions', () => {
         },
       },
       resolveEntitlementKeys: vi.fn().mockResolvedValue({ keys: [], resolved: true }),
+      resolveFollowedLakeIds: vi.fn().mockResolvedValue(undefined),
       sendStatusUpdate: vi.fn().mockResolvedValue(undefined),
     };
     const feature = new KnowledgeRetrievalFeature(

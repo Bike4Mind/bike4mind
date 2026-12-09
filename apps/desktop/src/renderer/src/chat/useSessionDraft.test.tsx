@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { chatBackedHostBridge } from '../__fixtures__/chatBackedHostBridge';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -20,6 +21,7 @@ const addContextDirectory = vi.fn();
 const copyDraftAttachments = vi.fn();
 const discardDraftAttachments = vi.fn();
 const deleteSession = vi.fn();
+const moveSession = vi.fn();
 const defaultsForNewSession = vi.fn();
 const setApprovalMode = vi.fn();
 const setSessionReasoningEffort = vi.fn();
@@ -52,6 +54,7 @@ beforeEach(async () => {
   setSessionPromptCacheTtl.mockResolvedValue({ id: 'created' });
   Object.assign(window, {
     b4m: {
+      host: chatBackedHostBridge(),
       chat: {
         createSession,
         defaultsForNewSession,
@@ -68,6 +71,7 @@ beforeEach(async () => {
         setSessionPromptCacheTtl,
         setSessionHistory: saved,
       },
+      sidebar: { moveSession },
     },
   });
   host = document.createElement('div');
@@ -133,13 +137,13 @@ describe('renderer-only session drafts', () => {
   it('materializes once with draft model, folders, project, worktree and section', async () => {
     const placed = vi.fn();
     const sections = { sections: [], assignments: {} };
-    createCodeSession.mockResolvedValue({ ok: true, session: { id: 'created' }, sidebarSections: sections });
+    createCodeSession.mockResolvedValue({ ok: true, session: { id: 'created' } });
+    moveSession.mockResolvedValue(sections);
     await act(async () => {
       draft.start('code', { directory: '/repo', workspace: true }, { sectionId: 'work', placed, failed: vi.fn() });
     });
     await act(async () => controller().setModel('chosen-model'));
     await act(async () => draft.share('/shared'));
-    const id = draft.session!.id;
     await act(async () => {
       await Promise.all([controller().send('Build it'), controller().send('Duplicate')]);
     });
@@ -147,15 +151,120 @@ describe('renderer-only session drafts', () => {
       directory: '/repo',
       branch: '',
       workspace: true,
-      sectionId: 'work',
     });
+    expect(moveSession).toHaveBeenCalledExactlyOnceWith('created', 'work');
     expect(setSessionModel).toHaveBeenCalledWith('created', 'chosen-model');
     expect(addContextDirectory).toHaveBeenCalledWith('created', '/shared');
-    expect(copyDraftAttachments).toHaveBeenCalledWith(id, 'created', []);
+    // Nothing was staged, so there is nothing to copy across.
+    expect(copyDraftAttachments).not.toHaveBeenCalled();
     expect(sendMessage).toHaveBeenCalledExactlyOnceWith({ sessionId: 'created', text: 'Build it', attachments: [] });
     expect(placed).toHaveBeenCalledWith(sections);
     expect(opened).toHaveBeenCalledExactlyOnceWith('created');
     expect(draft.session).toBeNull();
+  });
+
+  it('shows the first prompt and worktree progress while the session it created is being set up', async () => {
+    let accept!: (result: { ok: true; messageId: string }) => void;
+    sendMessage.mockReturnValueOnce(
+      new Promise(done => {
+        accept = done;
+      })
+    );
+    await act(async () => {
+      draft.start('code', { directory: '/repo', branch: 'main', workspace: true });
+    });
+    expect(controller().messages).toEqual([]);
+    let sent!: Promise<boolean>;
+    await act(async () => {
+      sent = controller().send('Build it');
+    });
+    // The session already exists (the sidebar lists it as preparing), so the pane must not stay
+    // on the empty setup page that an unsent draft shows.
+    expect(createCodeSession).toHaveBeenCalledOnce();
+    expect(opened).not.toHaveBeenCalled();
+    expect(controller().messages).toMatchObject([{ role: 'user', content: 'Build it' }]);
+    expect(controller().preparing).toMatchObject({ base: 'main' });
+    await act(async () => {
+      accept({ ok: true, messageId: 'message' });
+      expect(await sent).toBe(true);
+    });
+    expect(opened).toHaveBeenCalledExactlyOnceWith('created');
+    expect(draft.session).toBeNull();
+  });
+
+  it('shows the first prompt only on the draft that sent it', async () => {
+    let accept!: (result: { ok: true; messageId: string }) => void;
+    sendMessage.mockReturnValueOnce(
+      new Promise(done => {
+        accept = done;
+      })
+    );
+    await act(async () => {
+      draft.start('code', { directory: '/repo', branch: 'main', workspace: true });
+    });
+    let sent!: Promise<boolean>;
+    await act(async () => {
+      sent = controller().send('Build it');
+    });
+    await act(async () => {
+      draft.start('code', { directory: '/other', workspace: true });
+    });
+    expect(controller().messages).toEqual([]);
+    expect(controller().preparing).toBeNull();
+    await act(async () => {
+      accept({ ok: true, messageId: 'message' });
+      await sent;
+    });
+    expect(opened).not.toHaveBeenCalled();
+  });
+
+  it('frees the composer as soon as the pane is handed to the new session', async () => {
+    let discarded!: () => void;
+    discardDraftAttachments.mockReturnValueOnce(
+      new Promise<void>(done => {
+        discarded = done;
+      })
+    );
+    await act(async () => {
+      draft.start('chat');
+    });
+    let sent!: Promise<boolean>;
+    await act(async () => {
+      sent = controller().send('Hello');
+    });
+    // Still waiting on the draft's attachment cleanup, after the hand-over.
+    expect(discardDraftAttachments).toHaveBeenCalled();
+    expect(opened).toHaveBeenCalledWith('created');
+    expect(draft.busy).toBe(false);
+    await act(async () => {
+      discarded();
+      await sent;
+    });
+  });
+
+  it('shows no worktree progress for a draft that is not cutting a worktree', async () => {
+    sendMessage.mockReturnValueOnce(new Promise(() => {}));
+    await act(async () => {
+      draft.start('code', { directory: '/repo', branch: 'main', workspace: false });
+    });
+    await act(async () => {
+      void controller().send('Build it');
+    });
+    expect(controller().messages).toMatchObject([{ role: 'user', content: 'Build it' }]);
+    expect(controller().preparing).toBeNull();
+  });
+
+  it('drops the shown first prompt when the first send is refused', async () => {
+    sendMessage.mockResolvedValue({ ok: false, error: 'Model unavailable' });
+    await act(async () => {
+      draft.start('code', { directory: '/repo', branch: 'main', workspace: true });
+    });
+    await act(async () => {
+      expect(await controller().send('Keep this')).toBe(false);
+    });
+    expect(controller().messages).toEqual([]);
+    expect(controller().preparing).toBeNull();
+    expect(controller().sendError).toBe('Model unavailable');
   });
 
   it('keeps the draft and rolls back a refused first send', async () => {
@@ -169,7 +278,7 @@ describe('renderer-only session drafts', () => {
     });
     expect(draft.session?.id).toBe(id);
     expect(controller().sendError).toBe('Model unavailable');
-    expect(deleteSession).toHaveBeenCalledWith('created');
+    expect(deleteSession).toHaveBeenCalledWith('created', false);
     expect(opened).not.toHaveBeenCalled();
   });
 
@@ -367,5 +476,74 @@ describe('renderer-only session drafts', () => {
     } finally {
       warning.mockRestore();
     }
+  });
+
+  describe('starting a chat on the web', () => {
+    it('asks main for a web chat on the first send of a basic chat draft', async () => {
+      await act(async () => {
+        draft.start('chat');
+      });
+      await act(async () => {
+        expect(await controller().send('Hello')).toBe(true);
+      });
+      expect(createSession).toHaveBeenCalledExactlyOnceWith({
+        web: { model: 'default-model', prompt: 'Hello', attachments: 0 },
+      });
+    });
+
+    it('carries the chosen model, the draft placement and the attachment count', async () => {
+      await act(async () => {
+        draft.start('chat', undefined, { sectionId: 'work', placed: vi.fn(), failed: vi.fn() });
+      });
+      await act(async () => controller().setModel('chosen-model'));
+      const attachment = {
+        id: 'file-one',
+        kind: 'text' as const,
+        name: 'notes.txt',
+        mediaType: 'text/plain',
+        byteSize: 4,
+        sourceBytes: 4,
+      };
+      await act(async () => {
+        await controller().send('Read this', [attachment]);
+      });
+      expect(createSession).toHaveBeenCalledWith({
+        sectionId: 'work',
+        web: { model: 'chosen-model', prompt: 'Read this', attachments: 1 },
+      });
+    });
+
+    it('does not ask for one when the draft orchestrates', async () => {
+      await act(async () => {
+        draft.start('chat');
+      });
+      await act(async () => controller().setOrchestrate(true));
+      await act(async () => {
+        await controller().send('Hello');
+      });
+      expect(createSession).toHaveBeenCalledExactlyOnceWith({});
+    });
+
+    it('does not ask for one when the draft shares a folder', async () => {
+      await act(async () => {
+        draft.start('chat');
+      });
+      await act(async () => draft.share('/notes'));
+      await act(async () => {
+        await controller().send('Hello');
+      });
+      expect(createSession).toHaveBeenCalledExactlyOnceWith({});
+    });
+
+    it('does not ask for one on a model that runs on this computer', async () => {
+      await act(async () => {
+        draft.start('chat');
+      });
+      await act(async () => controller().setModel('local:llama'));
+      await act(async () => {
+        await controller().send('Hello');
+      });
+      expect(createSession).toHaveBeenCalledExactlyOnceWith({});
+    });
   });
 });

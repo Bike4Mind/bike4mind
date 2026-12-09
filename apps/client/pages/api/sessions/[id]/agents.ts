@@ -1,10 +1,15 @@
 import { baseApi } from '@server/middlewares/baseApi';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
-import { sessionRepository, agentRepository, sessionAgentConfigRepository, withTransaction } from '@bike4mind/database';
-import { BadRequestError, NotFoundError } from '@bike4mind/utils';
+import { sessionRepository } from '@bike4mind/database/models/auth/SessionModel';
+import { agentRepository } from '@bike4mind/database/models/ai/AgentModel';
+import { sessionAgentConfigRepository } from '@bike4mind/database/models/ai/SessionAgentConfigModel';
+import { userRepository } from '@bike4mind/database/models/auth/UserModel';
+import { withTransaction } from '@bike4mind/db-core';
+import { findUsableAttachedAgents } from '@bike4mind/services/llm/attachedAgents';
+import { BadRequestError, NotFoundError } from '@bike4mind/common';
 import { presentAgentsForViewer } from '@server/agents/presentAgentsForViewer';
 import { assertSessionAccess } from '@bike4mind/server-utils/utils/sessionAccess';
-import { IAgentDocument, redactSessionForClient } from '@bike4mind/common';
+import { redactSessionForClient } from '@bike4mind/common';
 
 const handler = baseApi()
   .get(
@@ -15,13 +20,11 @@ const handler = baseApi()
         throw new BadRequestError('Invalid session ID');
       }
 
-      await assertSessionAccess(sessionId, req.user!.id);
+      const session = await assertSessionAccess(sessionId, req.user!.id);
 
       const agentIds = await sessionRepository.getAttachedAgents(sessionId);
-      const agents = await Promise.all(agentIds.map(agentId => agentRepository.findById(agentId)));
-
-      // Filter out any null/undefined results (deleted agents)
-      const validAgents = agents.filter((agent): agent is IAgentDocument => agent != null);
+      const sessionOwner = session.userId !== req.user!.id ? await userRepository.findById(session.userId) : null;
+      const validAgents = await findUsableAttachedAgents(agentIds, [req.user!, sessionOwner], agentRepository);
 
       res.json({ agents: await presentAgentsForViewer(validAgents, req.user!.id) });
     })

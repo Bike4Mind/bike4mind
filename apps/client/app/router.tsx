@@ -43,11 +43,15 @@ import { partitionPremiumRoutes } from './premiumRoutePartition';
 import { defaultFeedbackRollupWindow } from './utils/feedbackRollupWindow';
 import { lazyWithPreload } from './utils/lazyWithPreload';
 import { parseStudioMedium } from './components/Studio/studioModality';
-import { parseQaStatusSearch } from './hooks/data/qaStatus';
+import { hasQaSearchKeys, parseQaStatusSearch } from './hooks/data/qaStatus';
+import { statusPathTarget } from '@bike4mind/common/status';
+import type { StatusRoute } from '@bike4mind/status-ui';
+import { externalStatusUrl } from './routes/status/statusSite';
 import { parseAdminSearch } from './components/admin/adminTabParams';
 import { legacyUserLinkRedirect, parseUserProfileSearch } from './components/admin/Users/Profile/userProfileSearch';
 import { parseSubscriptionDetailSearch } from './components/admin/Subscriptions/Detail/subscriptionDetailSearch';
 import { parseModelDetailSearch } from './components/admin/Models/modelDetailSearch';
+import { parseLakePageSearch } from './components/DataLakeWizard/lakePage/lakePageSearch';
 import { optionalStringSearchValue } from './utils/optionalStringSearchValue';
 import {
   isIntegrationsPageSource,
@@ -73,6 +77,7 @@ const LoopsPage = lazy(() => import('./routes/loops'));
 const LoopDetailPage = lazy(() => import('./routes/loops/$id'));
 const NewAgentPage = lazy(() => import('./routes/agents/new'));
 const AgentDetailPage = lazy(() => import('./routes/agents/$id'));
+const LakePage = lazy(() => import('./routes/lakes/$lakeId'));
 const EditAgentPage = lazy(() => import('./routes/agents/$id/edit'));
 const SkillsPage = lazy(() => import('./routes/skills'));
 const NewSkillPage = lazy(() => import('./routes/skills/new'));
@@ -87,13 +92,15 @@ const AgentExecutionHistoryPage = lazy(() => import('./routes/agent-executions')
 const FeedbackRollupPage = lazy(() => import('./routes/feedback/rollup'));
 const MissionDossierPage = lazy(() => import('./routes/agents/$id/missions/$missionId'));
 const DeepAgentConsolePage = lazy(() => import('./routes/deep-agents'));
-const QaStatusPage = lazy(() => import('./routes/status'));
-const QaRunPage = lazy(() => import('./routes/status/runs/$id'));
-const QaTestPage = lazy(() => import('./routes/status/tests/$testKey'));
+const QaStatusPage = lazy(() => import('./routes/admin/qa'));
+const QaRunPage = lazy(() => import('./routes/admin/qa/runs/$id'));
+const QaTestPage = lazy(() => import('./routes/admin/qa/tests/$testKey'));
 const SharePage = lazy(() => import('./routes/share/$id'));
 const ReportPublicPage = lazy(() => import('./routes/report/$id'));
 const OrganizationsPage = lazy(() => import('./routes/organizations'));
 const OrganizationDetailPage = lazy(() => import('./routes/organizations/$id'));
+const SpacesPage = lazy(() => import('./routes/spaces'));
+const SpaceDetailPage = lazy(() => import('./routes/spaces/$id'));
 const AuthCallbackPage = lazy(() => import('./routes/auth/$strategy/callback'));
 const AuthSuccessPage = lazy(() => import('./routes/auth/success'));
 const LoginPage = lazy(() => import('./routes/login'));
@@ -105,6 +112,8 @@ const VerifyEmailChangePage = lazy(() => import('./routes/verify-change'));
 const SubscribePage = lazy(() => import('./routes/subscribe'));
 const ArtifactsPage = lazy(() => import('./routes/artifacts/index'));
 const ArtifactPage = lazy(() => import('./routes/artifacts/$id'));
+const FunctionsPage = lazy(() => import('./routes/functions/index'));
+const FunctionPage = lazy(() => import('./routes/functions/$id'));
 const ComposerLabPage = lazy(() => import('./routes/composer-lab'));
 const AdminEmergencyPage = lazy(() => import('./routes/admin-emergency'));
 const GoogleDriveCallbackPage = lazy(() => import('./routes/google-drive/callback'));
@@ -127,6 +136,7 @@ const ArenaPage = lazy(() => import('./routes/arena'));
 const McpOAuthCallbackPage = lazy(() => import('./routes/integrations/mcp-oauth-callback'));
 const AtlassianSelectSitePage = lazy(() => import('./routes/integrations/atlassian/select-site'));
 const ActivatePage = lazy(() => import('./routes/activate'));
+const ConfirmAgentActionPage = lazy(() => import('./routes/confirmAgentAction'));
 const OAuthAuthorizePage = lazy(() => import('./routes/oauth/authorize'));
 const OAuthLogoutPage = lazy(() => import('./routes/oauth/logout'));
 const BedrockNewsClaimPage = lazy(() => import('./routes/partners/bedrocknews-claim'));
@@ -397,10 +407,9 @@ export const newRoute = createRoute({
   path: '/new',
   validateSearch: (
     search: Record<string, unknown>
-  ): { projectId?: string; questmaster?: string; goal?: string; article?: string; passage?: string } => {
+  ): { projectId?: string; goal?: string; article?: string; passage?: string } => {
     return {
       projectId: optionalStringParam(search, 'projectId'),
-      questmaster: optionalStringParam(search, 'questmaster'),
       goal: optionalStringParam(search, 'goal'),
       // Data Lake article deep link, forwarded here from the retired /data-lakes route (#1943).
       article: optionalStringParam(search, 'article'),
@@ -639,11 +648,16 @@ export const studioProductionsRoute = createRoute({
 export const studioProductionEditorRoute = createRoute({
   getParentRoute: () => layoutRoute,
   path: '/studio/productions/$compositionId',
+  // `direct` is a Direct run's notebook, shown in the chat panel beside the editor.
+  validateSearch: (search: Record<string, unknown>): { direct?: string } => ({
+    direct: optionalStringParam(search, 'direct'),
+  }),
   component: function StudioProductionEditorRouteComponent() {
     const { compositionId } = studioProductionEditorRoute.useParams();
+    const { direct } = studioProductionEditorRoute.useSearch();
     return (
       <Suspense fallback={<RouteLoadingFallback />}>
-        <StudioProductionEditorPage compositionId={compositionId} />
+        <StudioProductionEditorPage compositionId={compositionId} directSessionId={direct} />
       </Suspense>
     );
   },
@@ -725,6 +739,19 @@ const agentDetailRoute = createRoute({
   ),
 });
 
+// One lake's page. `$lakeId` is the lake id, never a slug (slugs are unique only per organization);
+// the page itself checks EnableDataLakes so a flag-off build renders not-found.
+const lakePageRoute = createRoute({
+  getParentRoute: () => layoutRoute,
+  path: '/lakes/$lakeId',
+  validateSearch: parseLakePageSearch,
+  component: () => (
+    <Suspense fallback={<RouteLoadingFallback />}>
+      <LakePage />
+    </Suspense>
+  ),
+});
+
 // Edit agent route (replaces /agents/[id]/edit.tsx)
 const editAgentRoute = createRoute({
   getParentRoute: () => layoutRoute,
@@ -776,7 +803,18 @@ const marketRoute = <TPath extends string>(path: TPath, Page: LazyExoticComponen
   });
 const skillMarketRoute = marketRoute('/skills/market', SkillMarketPage);
 const mySkillListingsRoute = marketRoute('/skills/market/mine', MySkillListingsPage);
-const skillReviewQueueRoute = marketRoute('/skills/market/review', SkillReviewQueuePage);
+const skillReviewQueueRoute = createRoute({
+  getParentRoute: () => layoutRoute,
+  path: '/skills/market/review',
+  validateSearch: (search: Record<string, unknown>): { tab?: string } => ({
+    tab: typeof search.tab === 'string' ? search.tab : undefined,
+  }),
+  component: () => (
+    <Suspense fallback={<RouteLoadingFallback />}>
+      <SkillReviewQueuePage />
+    </Suspense>
+  ),
+});
 const unlistedSkillListingRoute = marketRoute('/skills/market/u/$token', UnlistedSkillListingPage);
 const skillListingRoute = marketRoute('/skills/market/$listingId', SkillListingPage);
 
@@ -849,62 +887,6 @@ const deepAgentsRoute = createRoute({
   ),
 });
 
-// Layout for the QA status pages: layoutRoute's providers and consent guard without the notebook
-// sidenav/header. A rootRoute child like adminRoute; the login redirect comes from RestrictedPage.
-const qaStatusLayoutRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  id: 'qa-status-layout',
-  beforeLoad: ({ location }) => enforceConsentRedirect(location),
-  component: () => (
-    <RestrictedPage requireAdmin={false}>
-      <ProviderBundle>
-        <Outlet />
-      </ProviderBundle>
-    </RestrictedPage>
-  ),
-});
-
-// QA status (admin only). Exported so pages read typed search/params via
-// `qaStatusRoute.useSearch()` etc.; filters live in the URL so links deep-link.
-export const qaStatusRoute = createRoute({
-  getParentRoute: () => qaStatusLayoutRoute,
-  path: '/status',
-  validateSearch: parseQaStatusSearch,
-  component: () => (
-    <RestrictedPage requireAdmin>
-      <Suspense fallback={<RouteLoadingFallback />}>
-        <QaStatusPage />
-      </Suspense>
-    </RestrictedPage>
-  ),
-});
-
-export const qaRunRoute = createRoute({
-  getParentRoute: () => qaStatusLayoutRoute,
-  path: '/status/runs/$id',
-  component: () => (
-    <RestrictedPage requireAdmin>
-      <Suspense fallback={<RouteLoadingFallback />}>
-        <QaRunPage />
-      </Suspense>
-    </RestrictedPage>
-  ),
-});
-
-// The router encodes the key into one segment (it contains / > ? #); the page
-// re-sends it as ?testKey=.
-export const qaTestRoute = createRoute({
-  getParentRoute: () => qaStatusLayoutRoute,
-  path: '/status/tests/$testKey',
-  component: () => (
-    <RestrictedPage requireAdmin>
-      <Suspense fallback={<RouteLoadingFallback />}>
-        <QaTestPage />
-      </Suspense>
-    </RestrictedPage>
-  ),
-});
-
 // Share route (replaces /share/[id].tsx)
 const shareRoute = createRoute({
   getParentRoute: () => layoutRoute,
@@ -953,9 +935,36 @@ const organizationDetailRoute = createRoute({
   // callback returns to this route carrying slack_connected/slack_error, which OrgSlackIntegration
   // reads loosely. Keep those reads loose, or declare the params here too - a strict schema listing
   // only `tab` and `section` would hide them.
-  validateSearch: (search: Record<string, unknown>): { tab?: string; section?: string } => {
-    return { tab: optionalStringParam(search, 'tab'), section: optionalStringParam(search, 'section') };
+  validateSearch: (search: Record<string, unknown>): { tab?: string; section?: string; space?: string } => {
+    return {
+      tab: optionalStringParam(search, 'tab'),
+      section: optionalStringParam(search, 'section'),
+      space: optionalStringParam(search, 'space'),
+    };
   },
+});
+
+const spacesRoute = createRoute({
+  getParentRoute: () => layoutRoute,
+  path: '/spaces',
+  component: () => (
+    <Suspense fallback={<RouteLoadingFallback />}>
+      <SpacesPage />
+    </Suspense>
+  ),
+});
+
+const spaceDetailRoute = createRoute({
+  getParentRoute: () => layoutRoute,
+  path: '/spaces/$id',
+  component: () => (
+    <Suspense fallback={<RouteLoadingFallback />}>
+      <SpaceDetailPage />
+    </Suspense>
+  ),
+  validateSearch: (search: Record<string, unknown>): { tab?: string } => ({
+    tab: optionalStringParam(search, 'tab'),
+  }),
 });
 
 // Auth callback route (replaces /auth/[strategy]/callback.tsx) - no layout needed
@@ -1185,6 +1194,27 @@ const artifactRoute = createRoute({
   ),
 });
 
+// The callable functions library: the user's own functions and those shared with them, and one by id.
+const functionsRoute = createRoute({
+  getParentRoute: () => layoutRoute,
+  path: '/functions',
+  component: () => (
+    <Suspense fallback={<RouteLoadingFallback />}>
+      <FunctionsPage />
+    </Suspense>
+  ),
+});
+
+const functionRoute = createRoute({
+  getParentRoute: () => layoutRoute,
+  path: '/functions/$id',
+  component: () => (
+    <Suspense fallback={<RouteLoadingFallback />}>
+      <FunctionPage />
+    </Suspense>
+  ),
+});
+
 // The old demo gallery's URL, kept so bookmarks land on the library.
 const artifactsDemoRoute = createRoute({
   getParentRoute: () => layoutRoute,
@@ -1330,6 +1360,19 @@ const activateRoute = createRoute({
   },
 });
 
+// The confirm_url of a publish action an API key asked for above its exposure ceiling. Built like
+// activateRoute: own chrome, the consent guard opted into, and the /login redirect in the component.
+const confirmAgentActionRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/confirm/agent-action/$id',
+  beforeLoad: ({ location }) => enforceConsentRedirect(location),
+  component: () => (
+    <Suspense fallback={<RouteLoadingFallback />}>
+      <ConfirmAgentActionPage />
+    </Suspense>
+  ),
+});
+
 // Admin layout: every admin page renders inside it, so the guard, the providers and the sidebar
 // are wired once (AdminLayoutRoute) and no admin page can go full-screen. Pathless, so the
 // children keep their URLs and every `to: '/admin'` stays typed against the console's search.
@@ -1395,6 +1438,169 @@ export const adminModelDiscoveryRunRoute = createRoute({
   path: '/admin/models/runs/$runId',
   component: AdminModelDiscoveryRunPage,
 });
+
+// QA status (full admins only, via the admin layout). Exported so pages read typed search/params via
+// `qaStatusRoute.useSearch()` etc.; filters live in the URL so links deep-link.
+export const qaStatusRoute = createRoute({
+  getParentRoute: () => adminLayoutRoute,
+  path: '/admin/qa',
+  validateSearch: parseQaStatusSearch,
+  component: () => (
+    <RestrictedPage requireAdmin>
+      <Box sx={adminPageFrame}>
+        <Suspense fallback={<RouteLoadingFallback />}>
+          <QaStatusPage />
+        </Suspense>
+      </Box>
+    </RestrictedPage>
+  ),
+});
+
+export const qaRunRoute = createRoute({
+  getParentRoute: () => adminLayoutRoute,
+  path: '/admin/qa/runs/$id',
+  component: () => (
+    <RestrictedPage requireAdmin>
+      <Box sx={adminPageFrame}>
+        <Suspense fallback={<RouteLoadingFallback />}>
+          <QaRunPage />
+        </Suspense>
+      </Box>
+    </RestrictedPage>
+  ),
+});
+
+// The router encodes the key into one segment (it contains / > ? #); the page
+// re-sends it as ?testKey=.
+export const qaTestRoute = createRoute({
+  getParentRoute: () => adminLayoutRoute,
+  path: '/admin/qa/tests/$testKey',
+  component: () => (
+    <RestrictedPage requireAdmin>
+      <Box sx={adminPageFrame}>
+        <Suspense fallback={<RouteLoadingFallback />}>
+          <QaTestPage />
+        </Suspense>
+      </Box>
+    </RestrictedPage>
+  ),
+});
+
+// The public status page shares the prefix: /status, /status/history and /status/incidents/$id render
+// bare (anonymous), and an external status site, when configured, takes them over.
+const StatusRoutePage = lazy(() => import('./routes/status/StatusRoutePage'));
+
+interface StatusGuardContext {
+  search: Record<string, unknown>;
+  preload: boolean;
+  location: { href: string };
+}
+
+// beforeLoad runs before the navigation commits, so the target comes from `location`, not the window. Its
+// href keeps the bytes as typed; `pathname` may be decoded, and the path rules are defined on the raw path.
+const rawTargetPath = (location: { href: string }) => new URL(location.href, 'http://localhost').pathname;
+
+function leaveForExternalStatusSite({ search, preload, location }: StatusGuardContext) {
+  // A hover or viewport preload must not navigate the browser away.
+  if (preload) return;
+  const url = externalStatusUrl(rawTargetPath(location), search);
+  if (url) {
+    window.location.replace(url);
+    // Hold the router here: the browser is leaving.
+    return new Promise<never>(() => {});
+  }
+}
+
+function StatusView({ route }: { route: StatusRoute }) {
+  return (
+    <Suspense fallback={<RouteLoadingFallback />}>
+      <StatusRoutePage route={route} />
+    </Suspense>
+  );
+}
+
+export const statusHistoryRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/status/history',
+  beforeLoad: leaveForExternalStatusSite,
+  component: () => <StatusView route={{ name: 'history' }} />,
+});
+
+export const statusIncidentRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/status/incidents/$id',
+  beforeLoad: leaveForExternalStatusSite,
+  component: function StatusIncidentRoute() {
+    const { id } = statusIncidentRoute.useParams();
+    return <StatusView route={{ name: 'incident', id }} />;
+  },
+});
+
+export const statusProductRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/status/products/$slug',
+  beforeLoad: leaveForExternalStatusSite,
+  component: function StatusProductRoute() {
+    const { slug } = statusProductRoute.useParams();
+    return <StatusView route={{ name: 'product', slug }} />;
+  },
+});
+
+// /status itself and any /status/... path no route above claims. A splat route ranks above a static
+// /status for the bare path, so it carries the overview too: an empty splat is the overview, anything
+// else is the in-app not-found, and a QA deep link redirects to /admin/qa.
+export const statusSplatRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/status/$',
+  beforeLoad: ({ search, preload, location }) => {
+    const target = statusPathTarget(rawTargetPath(location), Object.keys(search));
+    if (target.kind === 'qa') {
+      throw redirect({
+        to: '/admin/qa',
+        search: hasQaSearchKeys(search) ? parseQaStatusSearch(search) : undefined,
+        replace: true,
+      });
+    }
+    return leaveForExternalStatusSite({ search, preload, location });
+  },
+  component: function StatusSplatRoute() {
+    const { _splat } = statusSplatRoute.useParams();
+    return <StatusView route={_splat ? { name: 'not-found' } : { name: 'overview' }} />;
+  },
+});
+
+// The QA pages used to live under /status (links already sent, e.g. in Slack, still point there);
+// each old URL redirects to its /admin/qa twin.
+export const legacyQaRunRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/status/runs/$id',
+  beforeLoad: ({ params }) => {
+    throw redirect({ to: '/admin/qa/runs/$id', params: { id: params.id }, search: true, replace: true });
+  },
+});
+
+export const legacyQaTestRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/status/tests/$testKey',
+  beforeLoad: ({ params }) => {
+    throw redirect({
+      to: '/admin/qa/tests/$testKey',
+      params: { testKey: params.testKey },
+      search: true,
+      replace: true,
+    });
+  },
+});
+
+export const legacyQaSegmentlessRoutes = ['/status/runs', '/status/tests'].map(path =>
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path,
+    beforeLoad: () => {
+      throw redirect({ to: '/admin/qa', replace: true });
+    },
+  })
+);
 
 // Email unsubscribe route - public page for managing email preferences
 // The link's token is taken out of the address at module load (captureEmailLinkToken below), so the page
@@ -1534,6 +1740,7 @@ const routeTree = rootRoute.addChildren([
     loopDetailRoute,
     newAgentRoute,
     agentDetailRoute,
+    lakePageRoute,
     editAgentRoute,
     skillsRoute,
     newSkillRoute,
@@ -1551,8 +1758,12 @@ const routeTree = rootRoute.addChildren([
     reportPublicRoute,
     organizationsRoute,
     organizationDetailRoute,
+    spacesRoute,
+    spaceDetailRoute,
     artifactsRoute,
     artifactRoute,
+    functionsRoute,
+    functionRoute,
     artifactsDemoRoute,
     composerLabRoute,
     dataLakesRoute,
@@ -1564,8 +1775,13 @@ const routeTree = rootRoute.addChildren([
     studioLibraryRoute,
     ...builtAppShellPremiumRoutes,
   ]),
-  // QA status pages (admin layout without the sidenav)
-  qaStatusLayoutRoute.addChildren([qaStatusRoute, qaRunRoute, qaTestRoute]),
+  statusHistoryRoute,
+  statusIncidentRoute,
+  statusProductRoute,
+  legacyQaRunRoute,
+  legacyQaTestRoute,
+  ...legacyQaSegmentlessRoutes,
+  statusSplatRoute,
   // Standalone auth routes (no layout)
   authCallbackRoute,
   authSuccessRoute,
@@ -1581,6 +1797,7 @@ const routeTree = rootRoute.addChildren([
   gitHubLakeCallbackRoute,
   subscribeRoute,
   activateRoute,
+  confirmAgentActionRoute,
   adminLayoutRoute.addChildren([
     adminRoute,
     adminUserProfileRoute,
@@ -1588,6 +1805,9 @@ const routeTree = rootRoute.addChildren([
     adminSubscriptionByStripeIdRoute,
     adminModelDetailRoute,
     adminModelDiscoveryRunRoute,
+    qaStatusRoute,
+    qaRunRoute,
+    qaTestRoute,
     ...builtAdminPremiumRoutes,
   ]),
   ...builtStandalonePremiumRoutes,

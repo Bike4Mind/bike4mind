@@ -1,5 +1,6 @@
 import { ApiKeyScope } from '@bike4mind/common';
 import { adminApi } from '@server/middlewares/adminApi';
+import { readableRestrictedDlqBodies } from '@server/utils/restrictedDlqBodies';
 import { BadRequestError } from '@bike4mind/server-utils/utils/errors';
 import { getDlqByLabel, getDlqUrl } from '@bike4mind/server-utils/utils/dlqRegistry';
 import {
@@ -88,6 +89,9 @@ const handler = adminApi({
     resolveDlqTargetLogs(messages, enrichmentDeadline),
   ]);
   const { failures, lookupFailed } = failureLookup ?? { failures: [], lookupFailed: true };
+  const readableBodies = dlqEntry.restrictedBody
+    ? await readableRestrictedDlqBodies(req.user, messages, { viaApiKey: Boolean(req.apiKeyInfo) })
+    : new Set<string>();
   const failureById = new Map(failures.map(failure => [failure.messageId, failure]));
 
   // receiptHandle is omitted: with VisibilityTimeout 0 the handle expires immediately,
@@ -100,6 +104,7 @@ const handler = adminApi({
       replayAttempts: attempts?.get(message.MessageId!),
       schedule: schedules.get(message.MessageId!),
       targetLogs: targetLogs.get(message.MessageId!),
+      revealRestrictedBody: readableBodies.has(message.MessageId!),
     })
   );
 

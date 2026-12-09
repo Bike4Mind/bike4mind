@@ -1,8 +1,10 @@
-import { User, authSessionRepository } from '@bike4mind/database';
+import { authSessionRepository } from '@bike4mind/database/models/auth/AuthSessionModel';
+import { User } from '@bike4mind/database/models/auth/UserModel';
 import { isAuthSessionActive } from '@bike4mind/common';
-import { isTokenVersionCurrent, isTokenTypeAcceptable } from '@bike4mind/services';
+import { isTokenVersionCurrent, isTokenTypeAcceptable } from '@bike4mind/auth/tokens';
 import { assertAccountStateUsable } from '@bike4mind/server-utils/auth/assertAccountStateUsable';
 import { resolveRoleAdminPermissions } from '@bike4mind/server-utils/auth/adminRoles';
+import { isImpersonatorAuthorized } from '@bike4mind/server-utils/auth/impersonatorAccess';
 
 export interface JwtPayloadClaims {
   id: string;
@@ -49,7 +51,11 @@ export async function verifyJwtPayload(
     if (!isTokenTypeAcceptable(jwt_payload.typ, 'access')) {
       return done(null, false);
     }
-    const user = await User.findById(jwt_payload.id);
+    // The session lookup runs alongside the user lookup, so the liveness check adds no latency.
+    const [user, session] = await Promise.all([
+      User.findById(jwt_payload.id),
+      jwt_payload.sid ? authSessionRepository.findBySid(jwt_payload.sid) : null,
+    ]);
     if (user) {
       if (user.isSystem) return done(null, false);
       // Server-side kill switch: reject tokens whose embedded tokenVersion
@@ -60,13 +66,18 @@ export async function verifyJwtPayload(
         return done(null, false);
       }
       assertAccountStateUsable(user);
+      // A token carrying a sid is only as live as its AuthSession: revoking the session (logout,
+      // per-device sign-out, reuse detection) rejects its access tokens on the next request. Tokens
+      // without a sid (legacy, mfaPending, OAuth relying-party) have no session to check. Mirrored in
+      // the CLI verifier (cli/auth.ts verifyJwtToken); keep the two in sync.
+      if (jwt_payload.sid && (!session || session.userId !== user.id || !isAuthSessionActive(session))) {
+        return done(null, false);
+      }
       if (jwt_payload.impersonatedBy) {
-        const session = jwt_payload.sid ? await authSessionRepository.findBySid(jwt_payload.sid) : null;
         if (
           !session ||
-          session.userId !== user.id ||
           session.impersonatedBy !== jwt_payload.impersonatedBy ||
-          !isAuthSessionActive(session)
+          !(await isImpersonatorAuthorized(jwt_payload.impersonatedBy))
         )
           return done(null, false);
         Object.assign(user, { impersonationWriteEnabled: !!session.impersonationWriteEnabled });
@@ -81,6 +92,9 @@ export async function verifyJwtPayload(
       // Surface the session id so per-device logout can revoke exactly THIS session
       // (see signOutBrowserSession.ts + users/me/sessions.ts) without re-decoding the token.
       (user as any).sid = jwt_payload.sid;
+      // The OAuth client the session was issued to, read from the session row loaded above and never
+      // from the token or the request. null when there is no session (sid-less token) or it has no client.
+      Object.assign(user, { clientId: session?.clientId ?? null });
       // The realtime connect ticket inherits this token's expiry (see pages/api/websocket/ticket.ts).
       (user as any).accessTokenExpiresAt = jwt_payload.exp ? new Date(jwt_payload.exp * 1000) : undefined;
       // An OAuth (relying-party) access token is recognized here but NOT rejected: first-party

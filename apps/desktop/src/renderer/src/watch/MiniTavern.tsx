@@ -82,7 +82,9 @@ export function MiniTavern({ api = miniApi() }: { api?: MiniTavernApi }) {
         {!strip && (
           <>
             <Typography level="title-sm" noWrap sx={{ flex: 1, minWidth: 0 }} data-testid="mini-tavern-title">
-              {orchestration?.title ?? 'No orchestrations yet'}
+              {snapshot.hostUnavailable
+                ? "Connecting to this computer's sessions\u2026"
+                : (orchestration?.title ?? 'No orchestrations yet')}
             </Typography>
             {room.otherNeedsYou && (
               <Chip
@@ -159,7 +161,7 @@ export function MiniTavern({ api = miniApi() }: { api?: MiniTavernApi }) {
               sx={{
                 position: 'absolute',
                 inset: 0,
-                // TavernView's frame is a flex: 1 size container.
+                // The scene's frame is a flex: 1 size container.
                 display: 'flex',
                 flexDirection: 'column',
                 animation: prefersReducedMotion() ? 'none' : `${fadeIn} 300ms ease-out`,

@@ -46,6 +46,8 @@ export interface DlqMessage {
    */
   failureSignature?: string;
   body: string;
+  /** The queue's bodies are restricted and this caller may not read this one; body is '' (bodyWithheld in server-utils dlqMessageRow.ts). */
+  bodyWithheld?: boolean;
   sentTimestamp?: string;
   approximateReceiveCount?: string;
   approximateFirstReceiveTimestamp?: string;

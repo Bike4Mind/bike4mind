@@ -1,3 +1,4 @@
+import type { PlanProgress } from '@bike4mind/common';
 import {
   pendingDecisionOf,
   type ModelSelection,
@@ -6,9 +7,12 @@ import {
   type WorkerTask,
 } from '@shared/orchestration';
 import type { ChildOutcome } from '@shared/agentOutcome';
-import type { ChatSessionStatus, ChatSessionSummary, SessionSetupStep } from '@shared/chat';
+import type { ChatSessionStatus, ChatSessionSummary, SessionBackgroundJobs, SessionSetupStep } from '@shared/chat';
 import type { PrSummary } from '@shared/pullRequest';
+import type { ReviewRecord, ReviewStatus } from '@shared/reviewStatus';
+import { reviewStatusForAgent } from '../reviewRecords';
 import { descendantsOf } from '@shared/spawnTree';
+import { agentTitle } from '@shared/stagePersonas';
 import { formatCredits } from '../statusLine';
 import type { AgentActivity } from './activity';
 import {
@@ -46,12 +50,17 @@ export interface AgentView {
   state: AgentState;
   /** Working, but still being prepared: the setup step it is on. Stays 'working' for every count. */
   preparing?: SessionSetupStep;
+  /** Waiting: the running wake-on-exit background jobs it waits on. Set only in that state. */
+  background?: SessionBackgroundJobs;
   outcome?: ChildOutcome;
   activity?: AgentActivity;
   lastSnippet?: string;
   usdCost?: number;
   credits?: number;
+  plan?: PlanProgress;
   pr?: PrSummary;
+  /** Set on a sub-session reviewing a PR: what GitHub has from it (shared/reviewStatus). */
+  review?: ReviewStatus;
   branch?: string;
   /**
    * Presenter mode only: whether the real decision may be answered one click per option, decided before its
@@ -71,6 +80,11 @@ export interface ParentView {
   activity?: AgentActivity;
 }
 
+/** Hover text with the agent's branch on its own line, as the old running-agent chips showed it. */
+export function withBranchLine(text: string, agent: Pick<AgentView, 'branch'>): string {
+  return agent.branch ? `${text}\nBranch: ${agent.branch}` : text;
+}
+
 export const isParentBusy = (parent: ParentView) => parent.status === 'processing' || parent.status === 'needs-action';
 
 /** The ids buildRoster would list for `rootId`; cheap enough to compute on every render. */
@@ -83,10 +97,13 @@ export function descendantIds(sessions: readonly ChatSessionSummary[], rootId: s
 export function agentStates(
   sessions: readonly ChatSessionSummary[],
   statuses: ReadonlyMap<string, ChatSessionStatus>,
-  rootId: string | null
+  rootId: string | null,
+  background?: ReadonlyMap<string, SessionBackgroundJobs>
 ): AgentState[] {
   if (rootId === null) return [];
-  return descendantsOf(sessions, rootId).map(({ session }) => deriveTaskAgentState(session, statuses.get(session.id)));
+  return descendantsOf(sessions, rootId).map(({ session }) =>
+    deriveTaskAgentState(session, statuses.get(session.id), background?.get(session.id))
+  );
 }
 
 /**
@@ -107,20 +124,32 @@ export function buildRoster(input: {
   sessions: readonly ChatSessionSummary[];
   statuses: ReadonlyMap<string, ChatSessionStatus>;
   preparing?: ReadonlyMap<string, SessionSetupStep>;
+  background?: ReadonlyMap<string, SessionBackgroundJobs>;
   activity: ReadonlyMap<string, AgentActivity>;
   prSummaries: ReadonlyMap<string, PrSummary>;
+  reviews?: ReadonlyMap<string, ReviewRecord>;
+  /** Sessions whose finished reply nobody has read yet; see isReviewChildActive. */
+  unreadReplies?: ReadonlySet<string>;
   rootId: string;
 }): AgentView[] {
-  const { sessions, statuses, preparing, activity, prSummaries, rootId } = input;
+  const { sessions, statuses, preparing, background, activity, prSummaries, reviews, unreadReplies, rootId } = input;
   const views: AgentView[] = [];
 
   for (const { session, depth } of descendantsOf(sessions, rootId)) {
-    const state = deriveTaskAgentState(session, statuses.get(session.id));
+    const jobs = background?.get(session.id);
+    const state = deriveTaskAgentState(session, statuses.get(session.id), jobs);
     const setup = state === 'working' ? preparing?.get(session.id) : undefined;
+    const waitingOn = state === 'waiting' ? jobs : undefined;
     const decision = pendingDecisionOf(session.workerTask);
+    const review = reviewStatusForAgent(
+      reviews?.get(session.id),
+      state,
+      unreadReplies?.has(session.id) ?? false,
+      decision !== undefined
+    );
     views.push({
       id: session.id,
-      title: session.title.trim() || 'Untitled agent',
+      title: agentTitle(session),
       parentId: session.origin.parentSessionId,
       depth,
       seedPrompt: session.origin.seedPrompt,
@@ -133,12 +162,15 @@ export function buildRoster(input: {
       orchestrationPolicy: session.orchestrationPolicy,
       state,
       ...(setup && { preparing: setup }),
+      ...(waitingOn && { background: waitingOn }),
       outcome: session.lastOutcome,
       activity: state === 'working' || state === 'needs-you' ? activity.get(session.id) : undefined,
       lastSnippet: session.lastSnippet,
       usdCost: session.totalUsdCost,
       credits: session.totalCredits,
+      plan: session.plan,
       pr: prSummaries.get(session.id),
+      ...(review && { review }),
       branch: session.project?.workspaceBranch ?? session.project?.branch,
     });
   }

@@ -40,13 +40,37 @@ export const ProjectIdParamSchema = z.object({
   id: z.string().min(1),
 });
 
+export const PROJECT_NAME_REQUIRED_MESSAGE = 'Project name is required.';
+
+/**
+ * Matches one visible character: anything outside whitespace, control and format characters,
+ * variation selectors and blank fillers. A single non-u character class, so it stays linear and
+ * emits as a portable OpenAPI `pattern`; \uDB40 plus the low surrogates excludes the tag and
+ * variation-selector supplement planes, while every other astral character still matches. \uDB40
+ * must not precede \uDC00: under the u flag that pair reads as U+E0000 and breaks the range.
+ * That surrogate-pair exclusion is code-unit based, so a consumer compiling the emitted pattern
+ * with the u flag does not apply it; the server stays the stricter side and answers 422.
+ */
+const VISIBLE_CHARACTER_PATTERN =
+  // eslint-disable-next-line no-control-regex, no-misleading-character-class -- these code units are what the class excludes
+  /[^\s\u0000-\u001F\u007F-\u009F\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u202A-\u202E\u2060-\u206F\u2800\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF0-\uFFFB\uDC00-\uDFFF\uDB40]/;
+
+/**
+ * Rejects empty names and names with no visible character. Does not trim, so a padded name passes
+ * through unchanged. `abort` keeps an empty name to a single issue.
+ */
+export const ProjectNameSchema = z
+  .string()
+  .min(1, { message: PROJECT_NAME_REQUIRED_MESSAGE, abort: true })
+  .regex(VISIBLE_CHARACTER_PATTERN, PROJECT_NAME_REQUIRED_MESSAGE);
+
 /**
  * Strict, so a camelCase `sessionIds`/`fileIds` (the SPA route's spelling) is a 422 rather than
  * silently dropped, which would create a project without the content the caller meant to attach.
  */
 export const CreateProjectRequestSchema = z
   .object({
-    name: z.string().min(1).describe('Unique among your live projects.'),
+    name: ProjectNameSchema.describe('Unique among your live projects.'),
     description: z.string().min(1),
     organization_id: z
       .string()
@@ -70,7 +94,7 @@ export type CreateProjectRequest = z.infer<typeof CreateProjectRequestSchema>;
 /** Strict for the same reason as the create body. Omitted fields are left unchanged. */
 export const UpdateProjectRequestSchema = z
   .object({
-    name: z.string().min(1).optional().describe('Unique among your live projects.'),
+    name: ProjectNameSchema.optional().describe('Unique among your live projects.'),
     description: z.string().min(1).optional(),
   })
   .strict();

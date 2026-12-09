@@ -74,7 +74,11 @@ const flush = () => new Promise(resolve => setTimeout(resolve, 0));
 
 const cases = [
   // The edit handlers pre-select the saved model; a new channel config has none.
-  { name: 'handleOrgDefaultsEdit', open: () => handleOrgDefaultsEdit('U1', 'trigger-1', 'xoxb'), preselects: true },
+  {
+    name: 'handleOrgDefaultsEdit',
+    open: () => handleOrgDefaultsEdit('U1', 'T1', 'trigger-1', 'xoxb'),
+    preselects: true,
+  },
   {
     name: 'handleChannelConfigAdd',
     open: () => handleChannelConfigAdd('U1', 'T1', 'trigger-1', 'xoxb'),
@@ -129,7 +133,7 @@ describe('model config modal handlers', () => {
       }),
     });
 
-    await expect(handleOrgDefaultsEdit('U1', 'trigger-1', 'xoxb')).resolves.toEqual({
+    await expect(handleOrgDefaultsEdit('U1', 'T1', 'trigger-1', 'xoxb')).resolves.toEqual({
       text: 'Failed to open configuration dialog.',
     });
     expect(viewsOpen).toHaveBeenCalledTimes(1);
@@ -166,12 +170,14 @@ describe('handleChannelModelConfigSubmission', () => {
     expect(upsertByChannelId).toHaveBeenCalledWith('C1', expect.objectContaining({ slackTeamId: 'T2' }));
   });
 
-  it("explains the refusal when the channel is API-posting enabled by the other workspace's organization", async () => {
+  it("explains the refusal when the channel has an opt-in from the other workspace's organization", async () => {
     upsertByChannelId.mockReset().mockResolvedValue(null);
 
     const response = await submit();
 
     expect(response).toMatchObject({ response_action: 'errors' });
-    expect((response as { errors: Record<string, string> }).errors.model_block).toMatch(/enabled for API posting/);
+    expect((response as { errors: Record<string, string> }).errors.model_block).toMatch(
+      /API posting or in-app reading turned on/
+    );
   });
 });

@@ -31,6 +31,7 @@ vi.mock('@client/app/contexts/WebsocketContext', () => ({
 // Stub every child SessionToolbar imports so only its own gate markup renders and
 // no child pulls in its own context/`@/`-alias chain.
 vi.mock('@client/app/components/Session/AttachFileButton', () => ({ default: () => null }));
+vi.mock('./TemporaryChatSwitch', () => ({ default: () => null }));
 vi.mock('@client/app/components/Session/AISettings/FilesSection', () => ({ default: () => null }));
 vi.mock('@client/app/components/Session/AdvancedAISettings', () => {
   // Reports the row as collapsed when the test says so, like the real overflow check would.
@@ -54,7 +55,7 @@ vi.mock('@client/app/components/common/VoiceRecordButton', () => {
   return { default: VoiceRecordButtonStub };
 });
 vi.mock('@client/app/components/Session/VoiceSessionModal/VoiceInlineIndicator', () => ({
-  default: () => null,
+  default: () => <div data-testid="voice-session-btn" />,
   VoiceControlsStrip: () => null,
   VOICE_DEBUG_STATE: false,
 }));
@@ -65,6 +66,7 @@ vi.mock('@client/app/components/Session/ConversationalVoice/ConversationalVoiceB
 import { SessionToolbar, appendTranscript } from './SessionToolbar';
 import { useConversationalVoiceStore } from '@client/app/components/Session/ConversationalVoice/useConversationalVoice';
 import { useChatInput } from '@client/app/hooks/useChatInput';
+import { useTemporaryChat } from '@client/app/stores/useTemporaryChat';
 import { act } from '@testing-library/react';
 
 const appTheme = extendTheme({ ...getThemeConfig() });
@@ -122,6 +124,7 @@ beforeEach(() => {
   mocks.rowCompact = false;
   baseProps.onVoiceSendBlocked.mockClear();
   useConversationalVoiceStore.setState({ phase: 'idle' });
+  useTemporaryChat.getState().reset();
 });
 
 describe('SessionToolbar - narrow pane layout', () => {
@@ -209,6 +212,22 @@ describe('SessionToolbar - voice call', () => {
     expect(screen.queryByTestId('voice-record-btn')).toBeNull();
     expect(screen.getByTestId('conversational-voice-btn')).toBeInTheDocument();
   });
+
+  it('hides the Voice v2 call while Temporary chat is on, but not a call already live', () => {
+    act(() => useTemporaryChat.getState().setEnabled(true));
+    render(<SessionToolbar {...baseProps} />, { wrapper: Wrapper });
+    expect(screen.queryByTestId('conversational-voice-btn')).toBeNull();
+    act(() => useConversationalVoiceStore.setState({ phase: 'connected' }));
+    expect(screen.getByTestId('conversational-voice-btn')).toBeInTheDocument();
+  });
+
+  it('hides the admin voice session button while Temporary chat is on', () => {
+    const props = { ...baseProps, isVoiceSessionEnabled: true, voiceEngine: { isActive: false } };
+    render(<SessionToolbar {...props} />, { wrapper: Wrapper });
+    expect(screen.getByTestId('voice-session-btn')).toBeInTheDocument();
+    act(() => useTemporaryChat.getState().setEnabled(true));
+    expect(screen.queryByTestId('voice-session-btn')).toBeNull();
+  });
 });
 
 describe('SessionToolbar - voice transcript gate', () => {
@@ -281,5 +300,110 @@ describe('appendTranscript', () => {
 
   it('joins onto existing text with a single space', () => {
     expect(appendTranscript('draft\n', 'hello')).toBe('draft hello');
+  });
+});
+
+describe('SessionToolbar - dark send button fill', () => {
+  // Pins the dark override that matches the native sendButton role (design-tokens nativeTheme.ts).
+  const ModeWrapper = (mode: 'light' | 'dark'): React.FC<{ children: React.ReactNode }> => {
+    const ModeProvider = ({ children }: { children: React.ReactNode }) => (
+      <CssVarsProvider
+        theme={appTheme}
+        defaultMode={mode}
+        modeStorageKey={`toolbar-${mode}`}
+        colorSchemeStorageKey={`toolbar-${mode}-scheme`}
+      >
+        {children}
+      </CssVarsProvider>
+    );
+    return ModeProvider;
+  };
+  const fill = () => getComputedStyle(screen.getByTestId('send-message-btn')).backgroundColor;
+
+  it('fills the enabled button with the dark accent', () => {
+    render(<SessionToolbar {...baseProps} chatInputValue="hello" />, { wrapper: ModeWrapper('dark') });
+    expect(fill()).toBe('var(--joy-palette-reading-accent)');
+  });
+
+  it('keeps the disabled styling in dark mode', () => {
+    render(<SessionToolbar {...baseProps} chatInputValue="hello" sendBlockedReason="reconnecting" />, {
+      wrapper: ModeWrapper('dark'),
+    });
+    expect(fill()).toBe(
+      'var(--variant-solidDisabledBg, var(--joy-palette-primary-solidDisabledBg, var(--joy-palette-neutral-100, #F0F4F8)))'
+    );
+  });
+
+  it('leaves light mode on the primary solid fill', () => {
+    render(<SessionToolbar {...baseProps} chatInputValue="hello" />, { wrapper: ModeWrapper('light') });
+    expect(fill()).toBe('var(--variant-solidBg, var(--joy-palette-primary-solidBg, #0066C1))');
+  });
+
+  // getComputedStyle cannot see pseudo-classes, so check the emitted rules. Matched loosely so a
+  // stylis/Joy serialization change does not break it.
+  it('shades the fill on hover (hover-capable pointers only) and on press', () => {
+    render(<SessionToolbar {...baseProps} chatInputValue="hello" />, { wrapper: ModeWrapper('dark') });
+    const cls = [...screen.getByTestId('send-message-btn').classList].find(name => name.startsWith('css-'));
+    const css = Array.from(document.querySelectorAll('style'))
+      .map(style => style.textContent)
+      .join('\n');
+    const rule = (pseudo: string, percent: number) =>
+      new RegExp(
+        `\\.${cls}:not\\(:disabled\\):${pseudo}\\s*\\{[^}]*background-color:\\s*color-mix\\(in srgb,\\s*var\\(--joy-palette-reading-accent\\)\\s*${percent}%,\\s*black\\)`
+      );
+    expect(css).toMatch(rule('hover', 88));
+    expect(css).toMatch(rule('active', 78));
+    expect(css).toMatch(new RegExp(`@media \\(hover: ?hover\\)\\s*\\{[^{}]*\\.${cls}:not\\(:disabled\\):hover`));
+  });
+
+  it('draws the enabled glyph dark in dark mode and keeps Joy solid color otherwise', () => {
+    const color = () => getComputedStyle(screen.getByTestId('send-message-btn')).color;
+    const { unmount } = render(<SessionToolbar {...baseProps} chatInputValue="hello" />, {
+      wrapper: ModeWrapper('dark'),
+    });
+    expect(color()).toBe('var(--joy-palette-background-body)');
+    unmount();
+    render(<SessionToolbar {...baseProps} chatInputValue="hello" />, { wrapper: ModeWrapper('light') });
+    expect(color()).toBe('var(--variant-solidColor, var(--joy-palette-primary-solidColor, #FFFFFF))');
+  });
+
+  it('keeps the disabled glyph on Joy solid disabled color in dark mode', () => {
+    render(<SessionToolbar {...baseProps} chatInputValue="hello" sendBlockedReason="reconnecting" />, {
+      wrapper: ModeWrapper('dark'),
+    });
+    expect(getComputedStyle(screen.getByTestId('send-message-btn')).color).not.toBe(
+      'var(--joy-palette-background-body)'
+    );
+  });
+
+  it('paints the spinner arc dark on the enabled dark fill', () => {
+    render(<SessionToolbar {...baseProps} chatInputValue="hello" submitting />, { wrapper: ModeWrapper('dark') });
+    const cls = [...screen.getByTestId('send-message-btn').classList].find(name => name.startsWith('css-'));
+    const css = Array.from(document.querySelectorAll('style'))
+      .map(style => style.textContent)
+      .join('\n');
+    expect(css).toMatch(
+      new RegExp(
+        `\\.${cls}:not\\(:disabled\\) \\.MuiCircularProgress-root\\s*\\{[^}]*--CircularProgress-progressColor:\\s*var\\(--joy-palette-background-body\\)`
+      )
+    );
+    expect(css).toMatch(
+      new RegExp(
+        `\\.${cls}:not\\(:disabled\\) \\.MuiCircularProgress-root\\s*\\{[^}]*--CircularProgress-trackColor:\\s*transparent`
+      )
+    );
+  });
+
+  it('gives the recording confirm button the same dark fill, since it takes the same slot', () => {
+    render(<SessionToolbar {...baseProps} />, { wrapper: ModeWrapper('dark') });
+    act(() => mocks.voiceRecordingStarts.at(-1)?.());
+    expect(getComputedStyle(screen.getByTestId('voice-record-confirm-btn')).backgroundColor).toBe(
+      'var(--joy-palette-reading-accent)'
+    );
+  });
+
+  // Ties the web fill to the native sendButton pin (nativeTheme.test.ts expects #61AFEF).
+  it('resolves the dark accent to the value the native sendButton role uses', () => {
+    expect(appTheme.colorSchemes.dark.palette.reading.accent.toLowerCase()).toBe('#61afef');
   });
 });

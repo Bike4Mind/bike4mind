@@ -56,6 +56,9 @@ describe('TOOL_NAMES', () => {
       'send_message',
       'search_knowledge_base',
       'list_lakes',
+      'discover_lakes',
+      'follow_lake',
+      'unfollow_lake',
       'list_files',
       'get_file',
       'upload_file',
@@ -74,6 +77,7 @@ describe('TOOL_NAMES', () => {
       'list_research_configs',
       'create_research_config',
       'update_research_config',
+      'move_research_site',
       'delete_research_config',
       'run_research',
       'get_research_run',
@@ -81,6 +85,9 @@ describe('TOOL_NAMES', () => {
       'list_research_proposals',
       'decide_research_proposal',
       'get_lake_config_history',
+      'undo_lake_change',
+      'list_functions',
+      'call_function',
     ]);
   });
 });
@@ -1547,6 +1554,7 @@ describe('registerTools', () => {
     const shape = z.object(collectTools(mockClient({})).schemas.get('create_project')!);
     expect(shape.safeParse({ name: 'n' }).success).toBe(false);
     expect(shape.safeParse({ name: '', description: 'd' }).success).toBe(false);
+    expect(shape.safeParse({ name: '  ', description: 'd' }).success).toBe(false);
     expect(shape.parse({ name: 'n', description: 'd', sessionIds: ['s1'], fileIds: ['f1'] })).toEqual({
       name: 'n',
       description: 'd',

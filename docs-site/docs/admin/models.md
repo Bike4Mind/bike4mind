@@ -9,7 +9,7 @@ tags: [admin, llm, models, ai]
 
 The Models page is in the AI section of the admin sidebar. It lists every model the platform knows, shows who can pick each one and why a model is hidden, and holds the provider prices billing reads. The page has four sections, chosen from the tabs under the header: **Models**, **Prices**, **Discovery**, and **Settings**. The header also has a **Run discovery** button that starts a discovery run.
 
-Only full administrators can change models, with one exception: the Settings section. The `support:read` permission opens the page for a delegated admin. The lifecycle suggestions, the reference check and the Settings section also need `settings:manage`; without it they show the missing permission or stay disabled. A delegate with `settings:manage` can edit and save the model settings, as on the [Admin Settings](./admin-settings.md) page, except the operations models and settings only a full administrator can change, which stay locked. Every other write is disabled for anyone who is not a full administrator, and the links to pages a delegate cannot open, such as Usage and Logs, are disabled too.
+Only full administrators can change models, with one exception: the Settings section. The `support:read` permission opens the page for a delegated admin. The lifecycle suggestions, the reference check and the Settings section also need `settings:manage`; without it they show the missing permission or stay disabled. A delegate with `settings:manage` can edit and save the model settings, as on the [Admin Settings](./admin-settings.md) page, except the operations models and settings only a full administrator can change, which stay locked. Every other write is disabled for anyone who is not a full administrator, and the links to pages a delegate cannot open, such as Logs, are disabled too.
 
 ## Models
 
@@ -118,8 +118,8 @@ The filter box narrows the table to matching model ids; a full model id shows on
 
 | Action | Description |
 | --- | --- |
-| **Add price** | Adds the first price row for a model that has none. Offered for text models without a price row and for realtime voice models priced by the built-in tables. Enter rates per 1M tokens, with optional extra tiers that start at a token count, and a reason. At least one input or output rate must be above 0 |
-| **Reprice** | Appends a new operator price row that takes effect immediately. Requires a note saying where the price comes from, such as an invoice or a provider pricing page. While an operator row is newest, automatic seed updates skip that model |
+| **Add price** | Adds a price row for a model that has none, or corrects a row whose tiers were keyed as lower bounds. Offered for text models without a price row and for realtime voice models priced by the built-in tables. Enter rates per 1M tokens as a "Base rate" plus optional tiers entered as "Above N tokens", and a reason. A preview under the tiers shows the resolved token ranges. At least one input or output rate must be above 0 |
+| **Reprice** | Appends a new operator price row that takes effect immediately. A row whose tiers were keyed as lower bounds cannot be repriced here; the dialog points to Add price, which loads it and corrects it. Requires a note saying where the price comes from, such as an invoice or a provider pricing page. While an operator row is newest, automatic seed updates skip that model |
 | **History** | Shows every price the model has had as a change log: who made each change, the note, and the old and new rate for every field that changed. Rows are never edited, so the history is complete |
 | **Revert** | Offered on rows set by an admin or by discovery, for models the built-in tables price. Appends the built-in table's current rates back under automatic management, so future automatic price updates reach the model again. The earlier row stays in history |
 

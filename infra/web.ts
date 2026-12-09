@@ -13,6 +13,7 @@ import {
   DEFAULT_LAMBDA_ENVIRONMENT,
   isPreviewStage,
   PRODUCTION_STAGES,
+  runsScheduledJobs,
   TEST_DECISION_PROVIDER_ENVIRONMENT,
   TEST_GENERATION_PROVIDER_ENVIRONMENT,
 } from './constants';
@@ -40,6 +41,7 @@ import {
 import {
   eventBus,
   telemetryAlertDeadLetter,
+  moderationAlertsDeadLetter,
   sessionEnrichmentDeadLetter,
   billingEventsDeadLetter,
   emailEventsDeadLetter,
@@ -51,6 +53,7 @@ import {
 import { youngAccountSpendAlertDeadLetter } from './youngAccountSpendAlertDeadLetter';
 import { apiProbeDetectorDeadLetter } from './apiProbeDetectorDeadLetter';
 import { loopSchedulerDeadLetter } from './loopSchedulerDeadLetter';
+import { detectionClearCaseDigestDeadLetter } from './detectionClearCaseDigestDeadLetter';
 import { imageModerationReviewSweepDeadLetter } from './imageModerationReviewSweepDeadLetter';
 import { spendMonitorDeadLetter } from './spendMonitorDeadLetter';
 import { signupGrantHeldReleaseDeadLetter } from './signupGrantHeldReleaseDeadLetter';
@@ -59,13 +62,19 @@ import { subscriptionReconciliationDeadLetter } from './subscriptionReconciliati
 import { accountDeletionSweepDeadLetter } from './accountDeletionSweepDeadLetter';
 import { dlqTriageSweepDeadLetter } from './dlqTriageSweepDeadLetter';
 import { organizationRetentionDeadLetter } from './organizationRetention';
+import { dataRetentionEnforcementDeadLetter } from './dataRetentionEnforcement';
 import { businessMetricAlertsDLQ } from './businessMetricAlerts';
 import { sideAppHealthAlertsDLQ } from './sideAppHealthAlerts';
+import { statusTickDLQ } from './statusPage';
+import { statusSiteWebEnvironment } from './statusSnapshotAccess';
+import { integrationHealthCheckDeadLetter } from './integrationHealthCheckDeadLetter';
 import { dlqAlarmHandlerDlq } from './dlqAlarmHandlerDeadLetter';
 import { mcpHandler } from './mcp';
 import { remoteMcpHandler } from './remoteMcp';
+import { reactArtifactTranspiler } from './reactArtifactTranspiler';
 import { providerFederation } from './providerFederation';
 import { mailStatusEnvironment } from './mailTransport';
+import { statusProbeAccess } from './statusProbeAccess';
 import {
   fabFileChunkQueue,
   fabFileVectorizeQueue,
@@ -78,6 +87,7 @@ import {
   agentProactiveMessageQueue,
   slackExportQueue,
   githubWebhookQueue,
+  callableFunctionCallQueue,
   questExportQueue,
   accountDataExportQueue,
   accountErasureQueue,
@@ -110,7 +120,6 @@ import {
   whatsNewGenerationQueue,
   notebookCurationQueue,
   webhookDeliveryQueue,
-  liveOpsTriageQueue,
   // DLQ exports used by the dlqUrls Linkable (not directly linked to avoid IAM bloat).
   fabFileChunkQueueDLQ,
   fabFileModerationDLQ,
@@ -127,10 +136,10 @@ import {
   slackExportQueueDLQ,
   githubWebhookQueueDLQ,
   webhookDeliveryQueueDLQ,
+  callableFunctionCallQueueDLQ,
   questExportQueueDLQ,
   accountDataExportQueueDLQ,
   accountErasureQueueDLQ,
-  liveOpsTriageQueueDLQ,
   tavernHeartbeatQueue,
   tavernHeartbeatQueueDLQ,
   deepAgentWakeQueue,
@@ -139,10 +148,9 @@ import {
   sreJobQueue,
   sreFixQueueDLQ,
   sreJobQueueDLQ,
-  secopsTriageQueue,
-  secopsTriageQueueDLQ,
   overwatchAnalyticsQueue,
   overwatchAnalyticsQueueDLQ,
+  overwatchAnalyticsEmitDLQ,
   agentContinuationQueue,
   agentContinuationQueueDLQ,
   optihashiRunCompletionQueue,
@@ -165,6 +173,7 @@ import {
   slackExportQueueSubscription,
   githubWebhookQueueSubscription,
   webhookDeliveryQueueSubscription,
+  callableFunctionCallQueueSubscription,
   questExportQueueSubscription,
   accountDataExportQueueSubscription,
   accountErasureQueueSubscription,
@@ -179,11 +188,9 @@ import {
   driveDisconnectPurgeQueueSubscription,
   githubLakeIngestQueueSubscription,
   githubLakeRevokeQueueSubscription,
-  liveOpsTriageQueueSubscription,
   deepAgentWakeQueueSubscription,
   sreFixQueueSubscription,
   sreJobQueueSubscription,
-  secopsTriageQueueSubscription,
   overwatchAnalyticsQueueSubscription,
   optihashiRunCompletionQueueSubscription,
   bobRunQueueSubscription,
@@ -191,7 +198,7 @@ import {
   generatedMediaPurgeQueueSubscription,
 } from './queues';
 import { imageProcessor } from './functions';
-import { chatCompletion } from './chatCompletion';
+import { chatCompletion, chatCompletionSharedOriginUrl } from './chatCompletion';
 import { searxngUrl } from './searxng';
 import { router, routerDistributionId, cdnUrlForLambdaEnv, appUrlForLambdaEnv, originVerifySecret } from './router';
 import { allSecrets } from './secrets';
@@ -200,6 +207,14 @@ import { websocketApi } from './websocket';
 import { lambdaVpc } from './vpc';
 import { wafLabelForwarding, wafQueryWebAclArn, wafReadPermissions, wafWebAclArn } from './waf';
 import { mailBodyEnvironment, mailBodyPutPermission } from './mailBodyOffload';
+import { callableFunctionDataForWeb } from './callableFunctionData';
+import { previewSleepForWeb, previewSleepTargetsLink } from './previewSleep';
+import { statusEcsServicesLink, statusOpsSignalsForWeb } from './statusOpsSignals';
+import { checkLambdaEnvironmentSize, withoutEmptyValues } from './lambdaEnvironmentSize';
+import { callableFunctionSourceFetchForWeb } from './callableFunctionSourceFetch';
+import { callableFunctionRuntimeForCallers } from './callableFunctionRuntime';
+import { openNextBuildCommand } from '../scripts/opennext-build-command.mjs';
+import { LOAD_SERVER_BUNDLE_IN_INIT } from './nextServerInit';
 
 // Every queue this stage creates, by SST's physical-name prefix. SST keeps `${app}-${stage}-`
 // in front of a queue name only while app + stage + logical name + 2 fit in 71 characters (SQS's
@@ -248,10 +263,10 @@ const dlqUrls = new sst.Linkable('dlqUrls', {
       'slack-export': slackExportQueueDLQ.url,
       'github-webhook': githubWebhookQueueDLQ.url,
       'webhook-delivery': webhookDeliveryQueueDLQ.url,
+      'callable-function-call': callableFunctionCallQueueDLQ.url,
       'quest-export': questExportQueueDLQ.url,
       'account-data-export': accountDataExportQueueDLQ.url,
       'account-erasure': accountErasureQueueDLQ.url,
-      'liveops-triage': liveOpsTriageQueueDLQ.url,
       'email-ingestion': emailIngestionQueueDLQ.url,
       'email-analysis': emailAnalysisQueueDLQ.url,
       'email-batch': emailBatchQueueDLQ.url,
@@ -260,8 +275,8 @@ const dlqUrls = new sst.Linkable('dlqUrls', {
       'deep-agent-wake': deepAgentWakeQueueDLQ.url,
       'sre-fix': sreFixQueueDLQ.url,
       'sre-job': sreJobQueueDLQ.url,
-      'secops-triage': secopsTriageQueueDLQ.url,
       'overwatch-analytics': overwatchAnalyticsQueueDLQ.url,
+      'overwatch-analytics-emit': overwatchAnalyticsEmitDLQ.url,
       'agent-continuation': agentContinuationQueueDLQ.url,
       'optihashi-run-completion': optihashiRunCompletionQueueDLQ.url,
       'bob-run': bobRunQueueDLQ.url,
@@ -280,6 +295,7 @@ const dlqUrls = new sst.Linkable('dlqUrls', {
       'generated-media-purge': generatedMediaPurgeQueueDLQ.url,
       'fab-file-moderation': fabFileModerationDLQ.url,
       'telemetry-alert-rule': telemetryAlertDeadLetter.queue.url,
+      'moderation-alerts': moderationAlertsDeadLetter.queue.url,
       'session-enrichment': sessionEnrichmentDeadLetter.queue.url,
       'billing-events': billingEventsDeadLetter.queue.url,
       'email-events': emailEventsDeadLetter.queue.url,
@@ -292,6 +308,9 @@ const dlqUrls = new sst.Linkable('dlqUrls', {
       ...(apiProbeDetectorDeadLetter && { 'api-probe-detector': apiProbeDetectorDeadLetter.queue.url }),
       ...(loopDispatchQueueDLQ && { 'loop-dispatch': loopDispatchQueueDLQ.url }),
       ...(loopSchedulerDeadLetter && { 'loop-scheduler': loopSchedulerDeadLetter.queue.url }),
+      ...(detectionClearCaseDigestDeadLetter && {
+        'detection-clear-case-digest': detectionClearCaseDigestDeadLetter.queue.url,
+      }),
       ...(imageModerationReviewSweepDeadLetter && {
         'image-moderation-review-sweep': imageModerationReviewSweepDeadLetter.queue.url,
       }),
@@ -306,8 +325,15 @@ const dlqUrls = new sst.Linkable('dlqUrls', {
       ...(accountDeletionSweepDeadLetter && { 'account-deletion-sweep': accountDeletionSweepDeadLetter.queue.url }),
       ...(dlqTriageSweepDeadLetter && { 'dlq-triage-sweep': dlqTriageSweepDeadLetter.queue.url }),
       ...(organizationRetentionDeadLetter && { 'organization-retention': organizationRetentionDeadLetter.queue.url }),
+      ...(dataRetentionEnforcementDeadLetter && {
+        'data-retention-enforcement': dataRetentionEnforcementDeadLetter.queue.url,
+      }),
       ...(businessMetricAlertsDLQ && { 'business-metric-alerts': businessMetricAlertsDLQ.url }),
       ...(sideAppHealthAlertsDLQ && { 'side-app-health-alerts': sideAppHealthAlertsDLQ.url }),
+      ...(statusTickDLQ && { 'status-tick': statusTickDLQ.url }),
+      ...(integrationHealthCheckDeadLetter && {
+        'integration-health-check': integrationHealthCheckDeadLetter.queue.url,
+      }),
     }),
     // This raw AWS queue retains its existing provider-assigned physical name.
     ...(dlqAlarmHandlerDlq && { 'alarm-handler': dlqAlarmHandlerDlq.url }),
@@ -331,6 +357,8 @@ const lambdaFunctionNames = new sst.Linkable('lambdaFunctionNames', {
     // Admin "Send test email" asks the worker that delivers mail to run the test
     // (packages/server-utils/src/utils/mailer/testEmail.ts).
     emailSend: emailSendSubscription.nodes.function.apply(fn => fn.name),
+    // Publish-time React transpilation (server-utils services/publish/reactBundleRunner.ts).
+    reactArtifactTranspiler: reactArtifactTranspiler.name,
   },
 });
 
@@ -349,11 +377,11 @@ const sourceQueueUrls = new sst.Linkable('sourceQueueUrls', {
     agentProactiveMessageQueue: agentProactiveMessageQueue.url,
     slackExportQueue: slackExportQueue.url,
     githubWebhookQueue: githubWebhookQueue.url,
+    callableFunctionCallQueue: callableFunctionCallQueue.url,
     questExportQueue: questExportQueue.url,
     accountDataExportQueue: accountDataExportQueue.url,
     accountErasureQueue: accountErasureQueue.url,
     whatsNewGenerationQueue: whatsNewGenerationQueue.url,
-    liveOpsTriageQueue: liveOpsTriageQueue.url,
     notebookCurationQueue: notebookCurationQueue.url,
     webhookDeliveryQueue: webhookDeliveryQueue.url,
     emailBatchQueue: emailBatchQueue.url,
@@ -363,7 +391,6 @@ const sourceQueueUrls = new sst.Linkable('sourceQueueUrls', {
     deepAgentWakeQueue: deepAgentWakeQueue.url,
     sreFixQueue: sreFixQueue.url,
     sreJobQueue: sreJobQueue.url,
-    secopsTriageQueue: secopsTriageQueue.url,
     overwatchAnalyticsQueue: overwatchAnalyticsQueue.url,
     agentContinuationQueue: agentContinuationQueue.url,
     ...(loopDispatchQueue && { loopDispatchQueue: loopDispatchQueue.url }),
@@ -385,14 +412,19 @@ const sourceQueueUrls = new sst.Linkable('sourceQueueUrls', {
   }),
 });
 
+// Coupled to the `next` version in apps/client/package.json. next >=16.3.8 keys the response
+// cache by a scoped route-cache key; OpenNext <4.1.7 seeds and looks up the bare pathname, so
+// every prerendered route misses and runs its handler in the Lambda (e.g. /serwist/sw.js 500s).
+// Keep this a string literal: scripts/check-opennext-build.mjs reads it out of this file.
+const openNextVersion = '4.1.8';
+
 export const web = new sst.aws.Nextjs(
   'frontend',
   {
     path: 'apps/client',
-    // Coupled to the `next` version in apps/client/package.json. next >=16.3.8 keys the response
-    // cache by a scoped route-cache key; OpenNext <4.1.7 seeds and looks up the bare pathname, so
-    // every prerendered route misses and runs its handler in the Lambda (e.g. /serwist/sw.js 500s).
-    openNextVersion: '4.1.8',
+    openNextVersion,
+    // With this set sst no longer builds the command from openNextVersion itself.
+    buildCommand: openNextBuildCommand(openNextVersion),
 
     vpc: lambdaVpc,
     router: router ? { instance: router } : undefined,
@@ -412,6 +444,9 @@ export const web = new sst.aws.Nextjs(
       ...allSecrets,
       websocketApi,
       historyImportBucket,
+      // JSON lists kept out of the 4 KB-capped environment (infra/lambdaEnvironmentSize.ts).
+      previewSleepTargetsLink,
+      statusEcsServicesLink,
       // Linked so the frontend can resolve Resource.ChatCompletion.url to POST quests.
       chatCompletion,
       imageProcessor,
@@ -502,9 +537,10 @@ export const web = new sst.aws.Nextjs(
       },
       {
         // Invoked by name through the lambdaFunctionNames Linkable: admin "Run now" for the attack
-        // simulation and model discovery, QuestMaster node dispatch, and the admin test email. The other functions this
-        // Lambda invokes (mcpHandler, remoteMcpHandler, the two import-complete functions) are
-        // linked above and carry their own invoke grant.
+        // simulation and model discovery, QuestMaster node dispatch, the admin test email, and
+        // React artifact transpilation. The other functions this Lambda invokes (mcpHandler,
+        // remoteMcpHandler, the two import-complete functions) are linked above and carry their
+        // own invoke grant.
         actions: ['lambda:InvokeFunction'],
         resources: [
           attackSimulationFunction.arn,
@@ -512,6 +548,7 @@ export const web = new sst.aws.Nextjs(
           cloudSecurityScanFunction.arn,
           agentExecutor.arn,
           emailSendSubscription.nodes.function.apply(fn => fn.arn),
+          reactArtifactTranspiler.arn,
         ],
       },
       {
@@ -610,14 +647,31 @@ export const web = new sst.aws.Nextjs(
         ],
       },
       ...providerFederation.permissions,
+      // The dispatcher for callable functions: it stores data files and signs the runtime's read links. The bucket
+      // policy refuses these to every other principal (infra/callableFunctionDataPolicy.ts).
+      ...callableFunctionDataForWeb.permissions,
+      ...previewSleepForWeb.permissions,
+      // Status page ops signals view: reads this stage's ECS service task counts.
+      ...statusOpsSignalsForWeb.permissions,
+      ...callableFunctionSourceFetchForWeb.permissions,
+      ...callableFunctionRuntimeForCallers.permissions,
+      // Manual-tick stages run the status probes in this Lambda (admin run-checks), so they need the cron's reads.
+      ...(runsScheduledJobs ? [] : statusProbeAccess.permissions),
     ],
     environment: {
       ...mailBodyEnvironment(appFilesBucket),
+      ...callableFunctionDataForWeb.environment,
+      ...previewSleepForWeb.environment,
+      ...callableFunctionSourceFetchForWeb.environment,
+      ...callableFunctionRuntimeForCallers.environment,
       ...DEFAULT_LAMBDA_ENVIRONMENT,
       B4M_DEPLOYED_REVISION: process.env.B4M_DEPLOYED_REVISION || '',
       B4M_BUILD_FINGERPRINT: process.env.B4M_BUILD_FINGERPRINT || '',
       IMPERSONATION_TTL_MINUTES: process.env.IMPERSONATION_TTL_MINUTES || '60',
       ...mailStatusEnvironment,
+      // Admin preview and publish derive the same probed rows as the status tick; the read grant is
+      // added only where the tick is manual (see permissions).
+      ...statusProbeAccess.environment,
       ...TEST_GENERATION_PROVIDER_ENVIRONMENT,
       ...TEST_DECISION_PROVIDER_ENVIRONMENT,
       BEDROCK_COHERE_EMBED_MODEL_ID: process.env.BEDROCK_COHERE_EMBED_MODEL_ID?.trim() || '',
@@ -667,10 +721,13 @@ export const web = new sst.aws.Nextjs(
       // block). Hosted deploys leave it empty (CloudFront routes the same-origin path);
       // self-host operators set CHAT_COMPLETION_PUBLIC_URL to the service's published origin.
       CHAT_COMPLETION_PUBLIC_URL: $dev ? 'http://localhost:8788' : process.env.CHAT_COMPLETION_PUBLIC_URL || '',
+      // Previews on the shared load balancer: the linked Resource.ChatCompletion.url is empty there.
+      ...(chatCompletionSharedOriginUrl ? { CHAT_COMPLETION_ORIGIN_URL: chatCompletionSharedOriginUrl } : {}),
       // Brand name + marketing URL inlined into the client bundle at build time; no brand
       // fallback (issue #9310). Empty == client renders without a product name / external links.
       NEXT_PUBLIC_APP_NAME: process.env.APP_NAME || '',
       NEXT_PUBLIC_WEBSITE_URL: process.env.WEBSITE_URL || '',
+      ...statusSiteWebEnvironment,
       // The origin THIS app is served at, read at build time by app/robots.ts and
       // app/sitemap.ts. Distinct from WEBSITE_URL (the marketing site) and from APP_URL
       // above, which resolves at deploy time and so cannot reach a force-static build.
@@ -741,10 +798,9 @@ export const web = new sst.aws.Nextjs(
       ...(process.env.GA_COOKIE_DOMAIN ? { NEXT_PUBLIC_GA_COOKIE_DOMAIN: process.env.GA_COOKIE_DOMAIN } : {}),
       ...providerFederation.environment,
     },
-    // warm pings invoke the handler, keeping the lazy OpenNext bundle resident — the lever for
-    // the #8985 cold-open tail (provisioned concurrency only pre-runs the ~165ms init, not the
-    // in-handler bundle load). 10 ≈ one page-load fan-out (~12 concurrent calls), ~$0.30/mo. (#9148)
-    warm: process.env.ENABLE_WARMING === 'true' || PRODUCTION_STAGES.includes($app.stage) ? 10 : 0,
+    // Warm pings keep up to this many environments alive, each with the server bundle loaded during init
+    // (transform.server below). 20 covers a page-load fan-out (~12 concurrent calls) with headroom, ~$0.60/mo.
+    warm: process.env.ENABLE_WARMING === 'true' || PRODUCTION_STAGES.includes($app.stage) ? 20 : 0,
     transform: {
       // Reserved concurrency on `dev` only. Reserved is also a hard ceiling; prod peaks ~319
       // concurrent with 0 throttles today, so capping at 150 would throttle into 429s. A sized
@@ -757,6 +813,31 @@ export const web = new sst.aws.Nextjs(
         }
         // SST defaults the server log group to 1 month; bound it explicitly to limit retained request logs.
         args.logging = { retention: '1 week' };
+        // The `environment` above also feeds `next build`, which inlines NEXT_PUBLIC_* values, so only the
+        // Lambda drops the empty ones: every runtime reader treats an empty variable and an unset one alike,
+        // and each dropped key is bytes back under the 4 KB environment limit.
+        args.environment = $output(args.environment ?? {}).apply(withoutEmptyValues);
+        // Sizes the Lambda's input environment, SST's own variables included, so an oversized one fails here
+        // with the largest variables named, before AWS rejects the update with a bare byte count.
+        args.transform = {
+          ...args.transform,
+          function: fnArgs => {
+            fnArgs.environment = $output(fnArgs.environment ?? {}).apply(environment => {
+              const verdict = checkLambdaEnvironmentSize('frontend server', environment.variables ?? {});
+              if (verdict.status === 'over-limit') throw new Error(verdict.message);
+              if (verdict.status === 'near-limit') console.warn(`::warning::${verdict.message}`);
+              return environment;
+            });
+          },
+        };
+        // Loads the OpenNext bundle during Lambda init, ahead of the warmer's early return. Skipped in
+        // `sst dev`, where this transform also shapes SST's placeholder dev server, which has no index.mjs.
+        if (!$dev) {
+          args.injections = $output(args.injections ?? []).apply(injections => [
+            ...injections,
+            LOAD_SERVER_BUNDLE_IN_INIT,
+          ]);
+        }
       },
     },
     // Order the frontend deploy strictly AFTER the database migration Invocation (CI only). The
@@ -786,6 +867,7 @@ export const dlqConsumerFunctionArns = [
   slackExportQueueSubscription,
   githubWebhookQueueSubscription,
   webhookDeliveryQueueSubscription,
+  callableFunctionCallQueueSubscription,
   questExportQueueSubscription,
   accountDataExportQueueSubscription,
   accountErasureQueueSubscription,
@@ -800,11 +882,9 @@ export const dlqConsumerFunctionArns = [
   driveDisconnectPurgeQueueSubscription,
   githubLakeIngestQueueSubscription,
   githubLakeRevokeQueueSubscription,
-  liveOpsTriageQueueSubscription,
   deepAgentWakeQueueSubscription,
   sreFixQueueSubscription,
   sreJobQueueSubscription,
-  secopsTriageQueueSubscription,
   overwatchAnalyticsQueueSubscription,
   optihashiRunCompletionQueueSubscription,
   bobRunQueueSubscription,
@@ -815,7 +895,7 @@ export const dlqConsumerFunctionArns = [
   emailParserQueueSubscription,
   emailAnalyzerQueueSubscription,
   agentContinuationQueueSubscription,
-].map(subscription => subscription.nodes.function.arn);
+].flatMap(subscription => (subscription ? [subscription.nodes.function.arn] : []));
 
 if (web.nodes.server) {
   const dlqConsumerLogsPolicy = new aws.iam.Policy('WebDlqConsumerLogsPolicy', {

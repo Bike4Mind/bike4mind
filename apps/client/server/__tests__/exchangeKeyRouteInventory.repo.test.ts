@@ -2,7 +2,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync } from 'fs';
 import path from 'path';
-import { ApiKeyScope, CONTRACTS } from '@bike4mind/common';
+import { ApiKeyScope, CONTRACTS, EXCHANGE_KEY_COMBINABLE_CONFINED_SCOPES } from '@bike4mind/common';
 import { DERIVED_API_KEY_SCOPE_ENDPOINTS } from '@bike4mind/server-utils/app/constants/apiKeyScopeEndpoints.generated';
 import { FILES_READ_OR_WRITE_OR_GENERATE_SCOPES } from '@bike4mind/server-utils/files/fileScopes';
 import {
@@ -17,15 +17,20 @@ import {
  * Invariant: a key minted for a connected app (the federated AI-token exchange) reaches only the
  * routes that declare its scopes, and of those only the ones listed here.
  *
- * Every baseApi door that resolves to ai:generate or me:read must be in the pinned registry list or
+ * Every baseApi door that resolves to an exchange scope must be in the pinned registry list or
  * DOOR_ONLY_ROUTES. The unresolvable-door check covers only inline-literal `baseApi({...})` doors;
  * options passed as a variable or with type arguments are covered by the registry only.
- * Adding a door for either scope fails this test until it is listed.
+ * Adding a door for any of them fails this test until it is listed.
  * verifyApiKey stack: it refuses exchange keys unless the caller passes `allowExchangeKeys`, and
  * only the completion routes do.
  */
 
-const EXCHANGE_SCOPES: string[] = [ApiKeyScope.AI_GENERATE, ApiKeyScope.ME_READ];
+// Every scope pages/api/oauth/ai-token.ts can mint.
+const EXCHANGE_SCOPES: string[] = [
+  ApiKeyScope.AI_GENERATE,
+  ApiKeyScope.ME_READ,
+  ...EXCHANGE_KEY_COMBINABLE_CONFINED_SCOPES,
+];
 
 // Scanned from outside pages/ (see sessionGrantRoutesRejectApiKeys.test.ts for why).
 const API_DIR = path.join(__dirname, '..', '..', 'pages', 'api');
@@ -40,6 +45,8 @@ const ALLOWED_CONTRACTS = new Set([
   'createCompletion',
   'createCompletionRun',
   'getCompletionRunUsage',
+  // Declares ai:generate, but its handler refuses an exchange key (REFUSING_ROUTES).
+  'getCompletionRunEvaluation',
   'raiseCompletionRunBudget',
   'synthesizeSpeech',
   'generateMusic',
@@ -57,10 +64,12 @@ const ALLOWED_CONTRACTS = new Set([
   'createEmbeddings',
   'listEmbeddingModels',
   'createTextRefinement',
+  'createMediumDescription',
   'createDecision',
   'listDecisionModels',
   'getQuest',
   'listQuestFiles',
+  'stopQuest',
   'createSession',
   'listCreditTransactions',
   'cancelVideoGeneration',
@@ -86,9 +95,41 @@ const ALLOWED_CONTRACTS = new Set([
   'searchWeb',
   'fetchWebPage',
   'getCurrentWeather',
+  // Listed because they declare ai:generate; their handlers refuse an exchange key (REFUSING_ROUTES).
+  'createDelegation',
+  'getDelegation',
+  // Same: declared with ai:generate, refused in the handlers (REFUSING_ROUTES).
+  'handOffObligation',
+  'listObligations',
+  'getObligation',
+  'updateObligation',
+  // functions:invoke and functions:author, granted to a client one at a time (OAUTH_FUNCTIONS_SCOPES).
+  'listFunctions',
+  'getFunction',
+  'reviewFunction',
+  'invokeFunction',
+  'getFunctionCall',
+  'cancelFunctionCall',
+  'createFunction',
+  'listAuthoredFunctions',
+  'getAuthoredFunction',
+  'saveFunctionCode',
+  'updateFunction',
+  'deleteFunction',
+  'setFunctionExamples',
+  'runFunctionTests',
+  'pinFunctionData',
+  'unpinFunctionData',
+  'setFunctionSources',
+  'promoteFunction',
+  'getFunctionShare',
+  'shareFunction',
+  'unshareFunction',
+  'findFunctionRecipient',
+  'getFunctionCallSummary',
 ]);
 
-// Every endpoint the generated registry lists under ai:generate or me:read. The REFUSING_ROUTES are
+// Every endpoint the generated registry lists under an exchange scope. The REFUSING_ROUTES are
 // here because they name the scope at the door and refuse an exchange key in their handlers.
 const ALLOWED_ENDPOINTS = [
   'GET /api/credits/transactions',
@@ -101,20 +142,25 @@ const ALLOWED_ENDPOINTS = [
   'GET /api/transforms/batch/:id',
   'GET /api/v1/agent-executions/:id',
   'GET /api/v1/client-config',
+  'GET /api/v1/completion-runs/:runId/evaluation',
   'GET /api/v1/completion-runs/:runId/usage',
   'GET /api/v1/credits',
   'GET /api/v1/credits/transactions',
   'GET /api/v1/completion-runs/:runId/usage',
   'GET /api/v1/decision-models',
+  'GET /api/v1/delegations/:id',
   'GET /api/v1/embedding-models',
   'GET /api/v1/image-jobs/:id',
   'GET /api/v1/image-models',
   'GET /api/v1/me',
   'GET /api/v1/models',
+  'GET|PATCH /api/v1/obligations/:id',
+  'GET|POST /api/v1/obligations',
   'GET /api/v1/music-generations/:id',
   'GET /api/v1/music-models',
   'GET /api/v1/quests/:id',
   'GET /api/v1/quests/:id/files',
+  'POST /api/v1/quests/:id/stop',
   'GET /api/v1/scene-compositions/:id',
   'GET /api/v1/video-generations/:id',
   'GET /api/v1/video-models',
@@ -142,10 +188,12 @@ const ALLOWED_ENDPOINTS = [
   'POST /api/v1/completion-runs',
   'POST /api/v1/completion-runs/:runId/budget',
   'POST /api/v1/decisions',
+  'POST /api/v1/delegations',
   'POST /api/v1/embeddings',
   'POST /api/v1/image-edits',
   'POST /api/v1/image-generations',
   'POST /api/v1/image-jobs/:id/cancel',
+  'POST /api/v1/medium-descriptions',
   'POST /api/v1/music-generations/:id/cancel',
   'POST /api/v1/scene-compositions/:id/cancel',
   'POST /api/v1/sessions',
@@ -159,23 +207,76 @@ const ALLOWED_ENDPOINTS = [
   'POST /api/v1/voice/sessions',
   'POST /api/v1/voice/sessions/:id/end',
   'POST /api/voice/v2/sessions/:id/activity',
+  'POST /api/mcp',
+  'POST /api/mcp/functions',
+  'GET /api/v1/functions',
+  'GET /api/v1/functions/:id',
+  'POST /api/v1/functions/:id/review',
+  'POST /api/v1/functions/:id/invoke',
+  'GET /api/v1/functions/calls/:call_id',
+  'POST /api/v1/functions/calls/:call_id/cancel',
+  'POST /api/v1/functions',
+  'PATCH|DELETE /api/v1/functions/:id',
+  'GET /api/v1/functions/:id/calls',
+  'PUT /api/v1/functions/:id/code',
+  'POST /api/v1/functions/:id/data',
+  'DELETE /api/v1/functions/:id/data/:name',
+  'PUT /api/v1/functions/:id/examples',
+  'POST /api/v1/functions/:id/promote',
+  'GET /api/v1/functions/:id/recipient',
+  'GET|PUT|DELETE /api/v1/functions/:id/share',
+  'GET /api/v1/functions/:id/source',
+  'PUT /api/v1/functions/:id/sources',
+  'POST /api/v1/functions/:id/test-runs',
+  'GET /api/v1/functions/mine',
+  'GET /api/agent-executions/:id',
+  'POST /api/blog/generate-featured-image',
+  'POST /api/briefcase/catalog',
+  'POST /api/mementos/create',
+  'GET /api/mementos',
+  'GET /api/organizations',
+  'GET /api/organizations/:id',
+  'GET /api/reg-invites',
+  'GET /api/settings/fetch',
+  'GET /api/settings/serverConfig',
+  'GET /api/usage',
+  'GET /api/users',
 ];
 
 // Routes whose door admits ai:generate but whose per-method check narrows it, so the registry omits them.
 const DOOR_ONLY_ROUTES = ['files/[id]/index.ts'];
 
 // Doors whose scope list the generator cannot resolve. Each needs a reason.
-const UNRESOLVABLE_DOOR_ALLOWLIST: Record<string, string> = {};
+const UNRESOLVABLE_DOOR_ALLOWLIST: Record<string, string> = {
+  'mcp/tools.ts': 'scopes are the overlay-declared union, known at codegen time; never an exchange scope',
+};
 
 // Scoped routes an exchange key may not use (credential management, other users' profiles,
-// gamification): each refuses an exchange key in its handler.
+// gamification, delegations): each refuses an exchange key in its handler.
 const REFUSING_ROUTES = [
+  'agent-executions/[id]/index.ts',
+  'blog/generate-featured-image.ts',
+  'briefcase/catalog.ts',
   'gears/status.ts',
+  'mementos/create.ts',
+  'mementos/index.ts',
   'oauth/userinfo.ts',
+  'organizations/[id]/index.ts',
+  'organizations/index.ts',
+  'reg-invites/index.ts',
+  'settings/fetch.ts',
+  'settings/serverConfig.ts',
   'transforms/batch.ts',
   'transforms/batch/[id].ts',
+  'usage/index.ts',
   'user-api-keys/[id]/callback-secret.ts',
   'users/[id]/index.ts',
+  'users/index.ts',
+  'v1/completion-runs/[runId]/evaluation.ts',
+  'v1/delegations/[id].ts',
+  'v1/delegations/index.ts',
+  'v1/obligations/[id].ts',
+  'v1/obligations/index.ts',
 ];
 
 // Scope-less credential and account routes. They stay closed only while they declare no exchange scope.
@@ -213,7 +314,7 @@ const GENERATED_ENDPOINTS: readonly string[] = EXCHANGE_SCOPES.flatMap(
 const routeSource = (route: string) => readFileSync(path.join(API_DIR, route), 'utf8');
 
 describe('keys minted for a connected app reach only their scoped routes', () => {
-  it('lists every contract that declares ai:generate or me:read', () => {
+  it('lists every contract that declares an exchange scope', () => {
     const declared = CONTRACTS.filter(c => c.scopes?.some(s => EXCHANGE_SCOPES.includes(s))).map(c => c.operationId);
     expect(
       declared.filter(id => !ALLOWED_CONTRACTS.has(id)),
@@ -222,7 +323,7 @@ describe('keys minted for a connected app reach only their scoped routes', () =>
     expect([...ALLOWED_CONTRACTS].filter(id => !declared.includes(id))).toEqual([]);
   });
 
-  it('lists every endpoint the generated registry opens to ai:generate or me:read', () => {
+  it('lists every endpoint the generated registry opens to an exchange scope', () => {
     const generated = [...new Set(GENERATED_ENDPOINTS)].sort();
     expect(
       generated.filter(e => !ALLOWED_ENDPOINTS.includes(e)),
@@ -231,7 +332,7 @@ describe('keys minted for a connected app reach only their scoped routes', () =>
     expect(ALLOWED_ENDPOINTS.filter(e => !generated.includes(e))).toEqual([]);
   });
 
-  it('finds every ai:generate or me:read door in the registry, and no door the generator cannot resolve', () => {
+  it('finds every exchange-scope door in the registry, and no door the generator cannot resolve', () => {
     const registryRoutes = new Set(ALLOWED_ENDPOINTS.map(e => e.slice(e.indexOf(' ') + 1)));
     const unlisted: string[] = [];
     const unresolved: string[] = [];
@@ -269,7 +370,9 @@ describe('keys minted for a connected app reach only their scoped routes', () =>
   });
 
   it.each(SCOPE_LESS_CREDENTIAL_ROUTES)('%s declares no scope an exchange key holds', route => {
-    expect(routeSource(route)).not.toMatch(/\b(AI_GENERATE|ME_READ|FILES_READ_OR_WRITE_OR_GENERATE_SCOPES)\b/);
+    expect(routeSource(route)).not.toMatch(
+      /\b(AI_GENERATE|ME_READ|FUNCTIONS_INVOKE|FUNCTIONS_AUTHOR|FILES_READ_OR_WRITE_OR_GENERATE_SCOPES)\b/
+    );
   });
 
   it('references allowExchangeKeys only from the pinned files', () => {

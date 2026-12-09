@@ -1,7 +1,10 @@
 import { issueSessionForRequest } from '@server/auth/issueSession';
 import { resolveRoleAdminPermissions } from '@bike4mind/server-utils/auth/adminRoles';
-import { User, userRepository, authSessionRepository, realtimeConnectionRepository } from '@bike4mind/database';
-import { secretRotationRepository } from '@bike4mind/database/infra';
+import { isImpersonatorAuthorized } from '@bike4mind/server-utils/auth/impersonatorAccess';
+import { User, userRepository } from '@bike4mind/database/models/auth/UserModel';
+import { authSessionRepository } from '@bike4mind/database/models/auth/AuthSessionModel';
+import { realtimeConnectionRepository } from '@bike4mind/database/models/social/realtimeConnectionRepository';
+import { secretRotationRepository } from '@bike4mind/database/models/infra/security/SecretRotationModel';
 import { UnauthorizedError } from '@bike4mind/server-utils/utils/errors';
 import { isRotatedSecretWithinGraceWindow } from '@bike4mind/server-utils/auth/secretRotationGrace';
 import { decryptAtRest } from '@bike4mind/utils/security';
@@ -15,7 +18,8 @@ import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
 import { authTokenGenerator } from '@server/auth/tokenGenerator';
 import { buildSessionDevice } from '@server/auth/sessionDevice';
 import { readRefreshCookie, readAdminReturnCookie, setRefreshCookie } from '@bike4mind/server-utils/auth/refreshCookie';
-import { isTokenVersionCurrent, authSessionService } from '@bike4mind/services';
+import { isTokenVersionCurrent } from '@bike4mind/auth/tokens';
+import * as authSessionService from '@bike4mind/services/authSessionService';
 import { logAuthAudit } from '@server/utils/authAudit';
 import * as z from 'zod';
 import { respond } from '@server/utils/respond';
@@ -73,6 +77,7 @@ const handler = baseApi({ auth: false })
             realtimeConnections: realtimeConnectionRepository,
           },
           signAccessToken,
+          isImpersonatorAuthorized,
           // Involuntary session outcomes -> the forensic audit log. The service's event types are
           // valid UserAuthAuditEvent names by construction. The promise is RETURNED rather than
           // dropped so the service can await the write on the paths that throw immediately after

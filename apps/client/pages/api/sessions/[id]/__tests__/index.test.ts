@@ -20,6 +20,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { EventEmitter } from 'events';
 import { createMocks } from 'node-mocks-http';
 
+const mockRescope = vi.hoisted(() => vi.fn());
+vi.mock('@server/websocket/rescopeUserSubscriptions', () => ({ rescopeUserSubscriptions: mockRescope }));
+
 const {
   mockValidate,
   mockFindById,
@@ -83,32 +86,34 @@ vi.mock('@bike4mind/server-utils/utils/storage/index', () => ({
   getFilesStorage: () => ({ upload: vi.fn(), getSignedUrl: vi.fn(), getMetadata: vi.fn() }),
 }));
 
-vi.mock('@bike4mind/services', async orig => {
-  const actual = await orig<Record<string, unknown>>();
-  return {
-    ...actual,
-    userApiKeyService: {
-      ...(actual.userApiKeyService as object),
-      validateUserApiKey: (...a: unknown[]) => mockValidate(...a),
-    },
-    sessionService: {
-      ...(actual.sessionService as object),
-      getSession: (...a: unknown[]) => mockGetSession(...a),
-      updateSession: (...a: unknown[]) => mockUpdateSession(...a),
-      deleteSession: (...a: unknown[]) => mockDeleteSession(...a),
-    },
-  };
-});
+vi.mock('@bike4mind/services/sessionService', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  getSession: (...a: unknown[]) => mockGetSession(...a),
+  updateSession: (...a: unknown[]) => mockUpdateSession(...a),
+  deleteSession: (...a: unknown[]) => mockDeleteSession(...a),
+}));
+vi.mock('@bike4mind/services/sessionService/get', () => ({
+  getSession: (...a: unknown[]) => mockGetSession(...a),
+}));
+vi.mock('@bike4mind/services/userApiKeyService/validate', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  validateUserApiKey: (...a: unknown[]) => mockValidate(...a),
+}));
 
-vi.mock('@bike4mind/database', async orig => {
+// The DELETE route wraps deleteSession's grant cascade in a transaction; the real one opens a
+// mongo session this suite has no server for, so run the callback inline.
+vi.mock('@bike4mind/db-core', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  withTransaction: (...a: unknown[]) => mockWithTransaction(...a),
+}));
+vi.mock('@bike4mind/database/connect', () => ({
+  connectDB: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => {
   const actual = await orig<Record<string, unknown>>();
   const RealUser = actual.User as Record<string, unknown>;
   return {
     ...actual,
-    connectDB: vi.fn().mockResolvedValue(undefined),
-    // The DELETE route wraps deleteSession's grant cascade in a transaction; the real one opens a
-    // mongo session this suite has no server for, so run the callback inline.
-    withTransaction: (...a: unknown[]) => mockWithTransaction(...a),
     User: Object.assign(Object.create(RealUser), { findById: (...a: unknown[]) => mockFindById(...a) }),
   };
 });
@@ -476,6 +481,28 @@ describe('/api/sessions/[id] (integration - dispatcher + contract wiring)', () =
       expect(res._getStatusCode()).toBe(200);
       expect(mockWithTransaction).toHaveBeenCalledTimes(1);
       expect(cascadeSawTransaction).toBe(true);
+    });
+
+    it('fences committed recipients before unpublishing or media cleanup', async () => {
+      mockDeleteSession.mockImplementationOnce(
+        async (
+          _user: unknown,
+          _params: unknown,
+          adapters: {
+            onAccessRemoved: (ids: string[]) => void;
+          }
+        ) => {
+          expect(mockRescope).not.toHaveBeenCalled();
+          adapters.onAccessRemoved(['actual-recipient']);
+          return { id: 'other-session' };
+        }
+      );
+      const { req, res } = fire({ method: 'DELETE' });
+      await handler(req, res);
+      expect(res._getStatusCode()).toBe(200);
+      expect(mockRescope).toHaveBeenCalledWith(['actual-recipient'], expect.anything());
+      expect(mockRescope.mock.invocationCallOrder[0]).toBeLessThan(mockUnpublish.mock.invocationCallOrder[0]);
+      expect(mockRescope.mock.invocationCallOrder[0]).toBeLessThan(mockPurgeMedia.mock.invocationCallOrder[0]);
     });
 
     it('deletes the session by the path id and returns the new last-notebook id', async () => {

@@ -1,3 +1,4 @@
+import type { IImageProviderUsage } from '../../imageProviderUsage';
 import type { CompletionSource } from '../analytics';
 import type { GeneratedAssetSaveSkippedReason } from '../../generatedAsset';
 import type { GenerationProviderJobHandle, ProviderOutput } from '../../generation';
@@ -11,7 +12,8 @@ import type { StudioRenderPricing } from '../../studioComposition/render';
 import type { StudioTimeline, StudioTimelineOutput } from '../../studioComposition/timeline';
 import { IBaseRepository } from './BaseTypes';
 import { IMongoDocument } from './common';
-import { CreditHolderType, type CreditHoldRecord } from './CreditHolderTypes';
+import { CreditHolderType, type CreditHoldRecord, type RunBudgetClaim } from './CreditHolderTypes';
+import type { CompletionRunAttribution } from '../../schemas/cliCompletions';
 
 /**
  * `compose` renders a Scene (a video with a music track muxed in) from files the caller already has; `render` encodes a
@@ -168,9 +170,15 @@ export type ImageJobPurpose = (typeof IMAGE_JOB_PURPOSES)[number];
  * polls, and the provider's delivery URL (never its bytes) until the store step downloads it.
  */
 export type ImageJobPayload = {
+  imageProviderUsage?: IImageProviderUsage;
   request: StoredImageRequest;
   /** Absent for a plain render. Server-set: a client cannot ask for it on the image-jobs route. */
   purpose?: ImageJobPurpose;
+  /**
+   * Server-set, never read back by a client: inputs the request made only for this batch (the in-chat edit's mask and
+   * source copy), deleted once every job in the batch is terminal (imageJobHandler onTerminal).
+   */
+  discardInputFileIds?: string[];
   providerId: ImageProviderId;
   providerHandle?: GenerationProviderJobHandle<ImageProviderId>;
   providerOutput?: ProviderOutput;
@@ -248,7 +256,7 @@ export type SoundEffectJobPayload = {
   /** As SpeechJobPayload.saveToFiles. */
   saveToFiles: boolean;
   sessionId?: string;
-  /** The client a public API request came from (cli, desktop, api), stamped on its ledger row and usage event. */
+  /** The client a public API request came from (cli, desktop, mcp, api), stamped on its ledger row and usage event. */
   usageSource?: CompletionSource;
   output?: AudioJobOutput;
 };
@@ -341,6 +349,13 @@ type GenerationJobFields = {
   deadlineAt: Date;
   idempotencyKey?: string;
   creditHold: CreditHoldRecord | null;
+  /** The completion run the job was made for; its settlement ledger row carries it as `metadata.run`. */
+  run?: CompletionRunAttribution;
+  /**
+   * The share of `run`'s budget claimed with `creditHold`, released when the hold ends: down to the charge on
+   * settlement, to 0 on a release. Absent for an unbudgeted run, or when no hold was taken.
+   */
+  runClaim?: RunBudgetClaim;
   settledCredits?: number;
   error?: GenerationJobError;
   rawProviderError?: unknown;

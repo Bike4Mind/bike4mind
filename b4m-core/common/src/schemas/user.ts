@@ -156,13 +156,15 @@ export type PublicUserProfile = z.infer<typeof publicUserProfileResponseSchema>;
  */
 type SelfViewPassthroughField = Exclude<keyof IUserDocument, (typeof USER_SECRET_FIELDS)[number]>;
 
-const SELF_VIEW_PASSTHROUGH_FIELDS = {
+/** The fields a self-view copies as-is. `redactUserSecretsForSelf` builds its output from this list too. */
+export const SELF_VIEW_PASSTHROUGH_FIELDS = {
   id: true,
   createdAt: true,
   updatedAt: true,
   username: true,
   name: true,
   email: true,
+  previousEmails: true,
   hasUsablePassword: true,
   groups: true,
   isAdmin: true,
@@ -176,6 +178,7 @@ const SELF_VIEW_PASSTHROUGH_FIELDS = {
   currentStorageSize: true,
   tags: true,
   pendingCreditGrant: true,
+  firstLandingPath: true,
   signupGrant: true,
   signupGrantHeldReason: true,
   signupGrantHeldAt: true,
@@ -200,6 +203,7 @@ const SELF_VIEW_PASSTHROUGH_FIELDS = {
   tshirtSize: true,
   geoLocation: true,
   tokenVersion: true,
+  roleAssignmentVersion: true,
   forcePasswordChangeRequired: true,
   aupAcceptedVersion: true,
   aupAcceptedAt: true,
@@ -217,6 +221,7 @@ const SELF_VIEW_PASSTHROUGH_FIELDS = {
   referredViaLinkAt: true,
   referralCode: true,
   signupInvite: true,
+  signupClientId: true,
   organizationId: true,
   lastActiveAt: true,
   isOnline: true,
@@ -225,6 +230,7 @@ const SELF_VIEW_PASSTHROUGH_FIELDS = {
   showCreditsUsed: true,
   platformEmailAddress: true,
   authorizedEmailAddresses: true,
+  releasedPlatformEmailAddresses: true,
   preferredVoice: true,
   voiceOverrideId: true,
   voiceSystemPromptOverride: true,
@@ -248,6 +254,11 @@ const SELF_VIEW_PASSTHROUGH_FIELDS = {
   newAccountSpendCapLifted: true,
   deletion: true,
   nextBriefAt: true,
+  lastBriefStartedAt: true,
+  busyBlocks: true,
+  busyBlocksSyncedAt: true,
+  nextBlockBriefAt: true,
+  lastBlockBriefEnd: true,
   suspensionReasonCategory: true,
 } as const satisfies Record<SelfViewPassthroughField, true>;
 

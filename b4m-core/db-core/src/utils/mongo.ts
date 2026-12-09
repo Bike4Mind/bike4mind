@@ -1,10 +1,5 @@
 import { Logger } from '@bike4mind/observability';
 import mongoose, { ConnectOptions } from 'mongoose';
-import {
-  getDocumentDBCertificate,
-  isDocumentDBConnection,
-  addCertificateToUri,
-} from '../certs/documentdb-cert-manager';
 
 /**
  * Sleep utility for retry delays
@@ -155,32 +150,21 @@ const ensureConnection = async (url: string, logger?: Logger, overrides?: Connec
     return true;
   }
 
-  // Check if this is a DocumentDB connection and handle certificate
-  let connectionUrl = url;
-  if (isDocumentDBConnection(url)) {
-    logger.info('Detected DocumentDB connection, setting up TLS certificate');
-    const { certPath, certExists } = getDocumentDBCertificate();
-    if (!certExists) {
-      logger.info(`Created DocumentDB certificate at ${certPath}`);
-    }
-    connectionUrl = addCertificateToUri(url, certPath);
-  }
-
   // Allow pool size to be configured via environment variable for better local dev performance
   const maxPoolSize = process.env.MONGODB_MAX_POOL_SIZE ? parseInt(process.env.MONGODB_MAX_POOL_SIZE, 10) : 2;
 
   const options: ConnectOptions = {
-    // Causes indexes to be built automatically. This is the default, but
-    // here we make it explicit:
-    autoIndex: true,
+    // sst.config.ts sets the flag on stages whose deploy runs the DatabaseMigrator, which builds every
+    // collection and index (apps/workers/src/database/manageDatabase.ts), so connecting skips them.
+    ...(process.env.MONGODB_MIGRATOR_BUILDS_INDEXES === 'true'
+      ? { autoIndex: false, autoCreate: false }
+      : { autoIndex: true }),
     minPoolSize: isServerlessRuntime() ? 0 : 1,
     // One connection per request is likely enough; 2 may be more than needed.
     maxPoolSize,
     // Expire stale sockets for every serverless deployment, including Atlas.
     // Long-running processes retain the driver default; an explicit 0 disables expiry.
-    ...((isServerlessRuntime() ||
-      isDocumentDBConnection(url) ||
-      process.env.MONGODB_MAX_IDLE_TIME_MS !== undefined) && {
+    ...((isServerlessRuntime() || process.env.MONGODB_MAX_IDLE_TIME_MS !== undefined) && {
       maxIdleTimeMS: parseInt(process.env.MONGODB_MAX_IDLE_TIME_MS || String(SERVERLESS_IDLE_TIME_MS), 10),
     }),
     // Connection timeout settings to handle Lambda cold starts and network issues
@@ -188,8 +172,7 @@ const ensureConnection = async (url: string, logger?: Logger, overrides?: Connec
     connectTimeoutMS: 30000, // 30s to establish initial connection
     socketTimeoutMS: 45000, // 45s for socket operations
     // Retry settings for transient failures
-    // DocumentDB doesn't support retryable writes, so disable for DocumentDB connections
-    retryWrites: !isDocumentDBConnection(url),
+    retryWrites: true,
     retryReads: true,
     ...overrides,
   };
@@ -206,7 +189,7 @@ const ensureConnection = async (url: string, logger?: Logger, overrides?: Connec
         await sleep(delay);
       }
 
-      await mongoose.connect(connectionUrl, options);
+      await mongoose.connect(url, options);
       if (attempt > 0) {
         logger.info(`MongoDB connection succeeded on retry ${attempt}`);
       }
@@ -255,7 +238,18 @@ export const getDB = () => {
   return mongoose;
 };
 
-const afterCommitBySession = new WeakMap<mongoose.mongo.ClientSession, Map<string, () => Promise<unknown>>>();
+interface TransactionState {
+  afterCommit: Map<string, () => Promise<unknown>>;
+  rollback?: { error: unknown };
+}
+
+const transactionBySession = new WeakMap<mongoose.mongo.ClientSession, TransactionState>();
+
+/** Prevents a managed transaction from committing when its caller catches a partial write's error. */
+export function markTransactionForRollback(session: mongoose.mongo.ClientSession, error: unknown): void {
+  const state = transactionBySession.get(session);
+  if (state) state.rollback ??= { error };
+}
 
 /**
  * Queues `work` to run once the withTransaction owning `session` commits; withTransaction awaits it
@@ -267,10 +261,22 @@ export function runAfterCommit(
   key: string,
   work: () => Promise<unknown>
 ): boolean {
-  const queue = afterCommitBySession.get(session);
+  const queue = transactionBySession.get(session)?.afterCommit;
   if (!queue) return false;
   queue.set(key, work);
   return true;
+}
+
+/**
+ * Runs `fn` outside the caller's transaction: its Mongoose queries take no ambient session from
+ * `transactionAsyncLocalStorage`, so its writes commit on their own, are visible to concurrent requests at
+ * once, and survive the caller's rollback or retry. Raw driver calls behave as they do anywhere else.
+ */
+export function outsideTransaction<T>(fn: () => Promise<T>): Promise<T> {
+  // A real Mongoose 8 internal, not in its public types (see withAlsSession below).
+  const als = (mongoose as unknown as { transactionAsyncLocalStorage?: { exit<R>(callback: () => R): R } })
+    .transactionAsyncLocalStorage;
+  return als ? als.exit(fn) : fn();
 }
 
 /**
@@ -317,10 +323,16 @@ export const withTransaction = async <T>(
         logger?.debug('Starting transaction...', { attempt: attempt + 1 });
         // Reset per callback run: the driver re-runs it in the same session on a transient commit error.
         afterCommit = new Map();
-        afterCommitBySession.set(session, afterCommit);
-        const result = await fn(session);
-        logger?.debug('Transaction completed');
-        return result;
+        const state: TransactionState = { afterCommit };
+        transactionBySession.set(session, state);
+        try {
+          const result = await fn(session);
+          if (state.rollback) throw state.rollback.error;
+          logger?.debug('Transaction completed');
+          return result;
+        } finally {
+          transactionBySession.delete(session);
+        }
       }, transactionOptions);
       for (const work of afterCommit.values()) {
         try {
@@ -523,6 +535,22 @@ function withAlsSession(model: mongoose.Model<any>, options: Record<string, unkn
   return options;
 }
 
+/**
+ * The `updatedAt` path a schema's `timestamps` option maintains, or null when it keeps none.
+ * The raw-driver soft deletes below bypass Mongoose's timestamp hooks, so they set it themselves:
+ * a delete is then visible to anyone paging changes by `updatedAt` (GET /api/v1/sessions
+ * `updated_since` relies on this to return tombstones).
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- plugin schemas are typed against the `any` generic
+function timestampUpdatedAtPath(schema: mongoose.Schema<any>): string | null {
+  const timestamps: unknown = schema.get('timestamps');
+  if (timestamps === true) return 'updatedAt';
+  if (!timestamps || typeof timestamps !== 'object') return null;
+  const { updatedAt } = timestamps as { updatedAt?: unknown };
+  if (updatedAt === false) return null;
+  return typeof updatedAt === 'string' ? updatedAt : 'updatedAt';
+}
+
 export const softDeletePlugin = (
   // mongoose 8.24 defaults Document's _id to ObjectId; under the `any` schema
   // generic below, this.save() resolves _id to `unknown`, so the method return
@@ -539,6 +567,13 @@ export const softDeletePlugin = (
       default: null,
     },
   });
+
+  // Read lazily: the plugin may be applied before the schema's options are final.
+  const softDeleteSet = (): Record<string, Date> => {
+    const now = new Date();
+    const updatedAtPath = timestampUpdatedAtPath(schema);
+    return updatedAtPath ? { deletedAt: now, [updatedAtPath]: now } : { deletedAt: now };
+  };
 
   // Define a 'softDelete' method to mark documents as soft-deleted
   schema.methods.softDelete = async function () {
@@ -564,9 +599,9 @@ export const softDeletePlugin = (
     // which throws "path 'userId' is matched twice" when CASL generates $or
     // filters containing both root userId and nested users.userId paths.
     const softDeleteFilter = { ...castFilter, deletedAt: null };
-    console.debug(`Soft deleting one document with filter: ${JSON.stringify(softDeleteFilter)}`);
+    Logger.debug('Soft deleting one document', { filter: softDeleteFilter });
     return this.collection
-      .updateOne(softDeleteFilter, { $set: { deletedAt: new Date() } }, withAlsSession(this, options))
+      .updateOne(softDeleteFilter, { $set: softDeleteSet() }, withAlsSession(this, options))
       .then((result: any) => ({
         ...result,
         deletedCount: result.modifiedCount,
@@ -581,9 +616,9 @@ export const softDeletePlugin = (
     // Perform a soft delete by updating the `deletedAt` field.
     // Use raw MongoDB driver to bypass Mongoose 8's path inference (see deleteOne above).
     const softDeleteFilter = { ...castFilter, deletedAt: null };
-    console.debug(`Soft deleting many documents with filter: ${JSON.stringify(softDeleteFilter)}`);
+    Logger.debug('Soft deleting many documents', { filter: softDeleteFilter });
     return this.collection
-      .updateMany(softDeleteFilter, { $set: { deletedAt: new Date() } }, withAlsSession(this, options))
+      .updateMany(softDeleteFilter, { $set: softDeleteSet() }, withAlsSession(this, options))
       .then((result: any) => ({
         ...result,
         deletedCount: result.modifiedCount,
@@ -665,7 +700,7 @@ export const softDeletePlugin = (
     const softDeleteFilter = { ...castFilter, deletedAt: null };
     await this.model.collection.updateOne(
       softDeleteFilter,
-      { $set: { deletedAt: new Date() } },
+      { $set: softDeleteSet() },
       queryOptions.session ? { session: queryOptions.session } : {}
     );
     // Skip the original delete operation by returning a null result
@@ -747,18 +782,18 @@ export function compareMongoIds(a: string | mongoose.Types.ObjectId, b: string |
 export async function safeDropIndex(collection: mongoose.Collection, indexName: string) {
   try {
     await collection.dropIndex(indexName);
-    console.log(`✓ Dropped index: ${indexName}`);
+    Logger.info('Dropped index', { indexName });
   } catch (error) {
     if (error instanceof mongoose.mongo.MongoError && error.code === 27) {
-      console.log(`⚠ Index not found (skipping): ${indexName}`);
+      Logger.info('Index not found (skipping)', { indexName });
     } else if (error instanceof mongoose.mongo.MongoError && error.code === 26) {
       // NamespaceNotFound: the collection itself does not exist yet, so there is no index
       // to drop - as "safe" a no-op as a missing index. Surfaced as a test-order flake:
       // a migration test calling this in beforeEach fails only when no earlier test in the
       // shard happened to create the collection.
-      console.log(`⚠ Collection not found (skipping): ${indexName}`);
+      Logger.info('Collection not found (skipping)', { indexName });
     } else if (error instanceof Error && error.message?.includes('index not found')) {
-      console.log(`⚠ Index not found (skipping): ${indexName}`);
+      Logger.info('Index not found (skipping)', { indexName });
     } else {
       throw error;
     }

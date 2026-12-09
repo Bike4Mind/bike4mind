@@ -9,7 +9,7 @@ vi.mock('@bike4mind/server-utils/queueHandlers/utils', () => ({
 vi.mock('@bike4mind/server-utils/users/completeAccountDeletion', () => ({
   completeAccountDeletion: h.completeAccountDeletion,
 }));
-vi.mock('@server/dataSubject/erasureRegistry', () => ({ erasureRegistry: h.erasureRegistry }));
+vi.mock('@bike4mind/server-utils/dataSubject/erasureRegistry', () => ({ erasureRegistry: h.erasureRegistry }));
 
 import { dispatch } from './accountErasure';
 
@@ -43,6 +43,11 @@ describe('accountErasure dispatch', () => {
   it('throws on a busy account so SQS redelivers', async () => {
     h.completeAccountDeletion.mockResolvedValue({ deleted: false, reason: 'busy' });
     await expect(run(JSON.stringify({ userId: 'user-1' }))).rejects.toThrow('busy');
+  });
+
+  it('throws on an account awaiting moderation so SQS redelivers', async () => {
+    h.completeAccountDeletion.mockResolvedValue({ deleted: false, reason: 'awaiting_moderation' });
+    await expect(run(JSON.stringify({ userId: 'user-1' }))).rejects.toThrow('awaiting_moderation');
   });
 
   it('rethrows a purge error so SQS retries', async () => {

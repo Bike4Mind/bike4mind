@@ -15,9 +15,14 @@ import type { ApprovalLogEntry } from './permissions/ApprovalLog';
 import { summarizeApprovals } from './permissions/approvalSummary';
 import { PermissionRuleSet, compileRule, parseRule, type CompiledRule, type RuleSource } from './permissions/rules';
 import type { AccessStore } from './tools/AccessStore';
+import { JudgeBreaker } from './permissions/judgeBreaker';
 import { ApprovalGate } from './tools/ApprovalGate';
 import { bashExecute } from './tools/shellTools';
 import * as shellScanner from './tools/shellScan';
+
+vi.mock('../git/hostGitArgs', async importOriginal =>
+  (await import('./plainFolderGit.testHelper')).skipGitOutsideRepositories(await importOriginal())
+);
 
 function frame(payload: unknown): string {
   return `data: ${typeof payload === 'string' ? payload : JSON.stringify(payload)}\n\n`;
@@ -205,6 +210,14 @@ describe('ChatService approval record', () => {
     expect(second.approval).toMatchObject({ outcome: 'allowed', decidedBy: { kind: 'chat-allowance' }, asked: false });
   });
 
+  async function askedAndLogged(id: string): Promise<{ card: ChatToolCall; entry: ApprovalLogEntry }> {
+    const card = await awaitCall(id, 'awaiting-approval');
+    approvals.resolve(card.approvalId!, { decision: 'deny' });
+    await awaitCall(id, 'denied');
+    const entry = await vi.waitUntil(() => logged.find(each => each.approval.asked), { timeout: 5000, interval: 5 });
+    return { card, entry };
+  }
+
   /** Allows `git commit -m test` in this chat while commit.gpgSign is off, turns it on, then sends it again in `mode`. */
   async function signAfterAllowance(mode: 'auto' | 'full'): Promise<void> {
     execFileSync('git', ['init', '-q', root]);
@@ -299,6 +312,26 @@ describe('ChatService approval record', () => {
     const denied = await awaitCall('c1', 'denied');
     expect(denied.approval).toMatchObject({ outcome: 'denied', decidedBy: { kind: 'user', answer: 'deny' } });
     expect(denied.error).toContain('The user declined to run this');
+  });
+
+  it('passes the note a user denied with to the model, trimmed and capped', async () => {
+    await run('ask', 'touch made.txt');
+    const asked = await awaitCall('c1', 'awaiting-approval');
+    approvals.resolve(asked.approvalId!, { decision: 'deny', note: `  just push, no PR ${'x'.repeat(600)}` });
+    const denied = await awaitCall('c1', 'denied');
+    expect(denied.error).toMatch(
+      /^The user declined to run this and said: just push, no PR x+\nDo not run it again; follow their note\.$/
+    );
+    expect(denied.error!.length).toBeLessThan(600);
+  });
+
+  it('hands the breaker the batch a denial came from', async () => {
+    const recordDenial = vi.spyOn(JudgeBreaker.prototype, 'recordDenial');
+    const sessionId = await run('ask', 'touch made.txt');
+    const asked = await awaitCall('c1', 'awaiting-approval');
+    approvals.resolve(asked.approvalId!, { decision: 'deny', batch: 'b1' });
+    await awaitCall('c1', 'denied');
+    expect(recordDenial).toHaveBeenCalledExactlyOnceWith(sessionId, expect.any(String), 'b1');
   });
 
   it('records a stop as closing the card, not as the user declining', async () => {
@@ -423,14 +456,6 @@ describe('ChatService approval record', () => {
    * say which one, on the card and in the log, or a mode that did apply reads as one that did not.
    */
   describe('in Full access', () => {
-    async function askedAndLogged(id: string): Promise<{ card: ChatToolCall; entry: ApprovalLogEntry }> {
-      const card = await awaitCall(id, 'awaiting-approval');
-      approvals.resolve(card.approvalId!, { decision: 'deny' });
-      await awaitCall(id, 'denied');
-      const entry = await vi.waitUntil(() => logged.find(each => each.approval.asked), { timeout: 5000, interval: 5 });
-      return { card, entry };
-    }
-
     it('applies a switch from the pill to the next call of a turn already running', async () => {
       const sessionId = await run('ask', 'touch made.txt');
       const asked = await awaitCall('c1', 'awaiting-approval');
@@ -449,7 +474,7 @@ describe('ChatService approval record', () => {
       const { card, entry } = await askedAndLogged('c1');
       expect(card.approvalDetail).toContain('Reaches a location Desktop protects');
       expect(entry.mode).toBe('full');
-      expect(entry.approval.askedBecause).toContain('Full access');
+      expect(entry.approval.askedBecause).toContain('Asked in every approval mode because:');
       expect(entry.approval.askedBecause).toContain('Reaches a location Desktop protects');
     });
 
@@ -490,7 +515,137 @@ describe('ChatService approval record', () => {
       expect(entry.approval.askedBecause).toContain(reason);
       expect(card.approvalDetail).toContain(reason);
       expect(card.approvalIrreversible).toBe(true);
-      expect(summarizeApprovals([entry]).reasons).toContainEqual({ reason: 'full access stop', count: 1 });
+      expect(entry.askedFor).toEqual(['irreversible']);
+      expect(summarizeApprovals([entry]).reasons).toContainEqual({ reason: 'irreversible', count: 1 });
+    });
+  });
+
+  /** Every card Approve for me or Ask shows names why in the log, so no ask reads as unexplained. */
+  describe('names the reason for every ask outside Full access', () => {
+    const scanOf = async (command: string) => {
+      const scan = await shellScanner.scanShell(command, root, [root]);
+      if (!scan) throw new Error(`could not scan ${command}`);
+      return scan;
+    };
+
+    it('records a protected-settings write in Approve for me as the hard floor', async () => {
+      await run('auto', 'cp notes.txt .claude/settings.json');
+      const { entry } = await askedAndLogged('c1');
+      expect(entry.approval.askedBecause).toContain('Asked in every approval mode because:');
+      expect(entry.approval.askedBecause).not.toContain('Asked in Approve for me because:');
+      expect(entry.approval.askedBecause).toContain('Reaches a location Desktop protects');
+      expect(entry.approval.askedBecause).not.toContain('Full access');
+      expect(entry.askedFor).toContain('protected-location');
+      expect(summarizeApprovals([entry]).reasons).toContainEqual({ reason: 'protected-location', count: 1 });
+    });
+
+    it('records why a command Desktop could not read was asked in Approve for me', async () => {
+      vi.spyOn(shellScanner, 'scanShell').mockResolvedValue(null);
+      await run('auto', 'ls notes.txt');
+      const { entry } = await askedAndLogged('c1');
+      expect(entry.approval.askedBecause).toContain('Asked in Approve for me because:');
+      expect(entry.approval.askedBecause).toContain('Could not read this command');
+    });
+
+    it('records Ask mode as the reason for a call nothing else stopped', async () => {
+      await run('ask', 'touch made.txt');
+      const { entry } = await askedAndLogged('c1');
+      expect(entry.approval.askedBecause).toContain('Ask mode');
+      expect(entry.askedFor).toEqual(['ask-mode']);
+      expect(summarizeApprovals([entry]).reasons).toContainEqual({ reason: 'ask-mode', count: 1 });
+    });
+
+    it('codes a command the scan could not follow that stopped Approve for me', async () => {
+      await run('auto', '$CMD');
+      const { entry } = await askedAndLogged('c1');
+      expect(entry.askedFor).toContain('unfollowable');
+      expect(entry.reasonCodes).toContain('unfollowable');
+    });
+
+    it('codes a command the scan could not read that stopped Approve for me', async () => {
+      vi.spyOn(shellScanner, 'scanShell').mockResolvedValue(null);
+      await run('auto', 'ls notes.txt');
+      const { entry } = await askedAndLogged('c1');
+      expect(entry.askedFor).toEqual(['unreadable']);
+      expect(entry.reasonCodes).toEqual(['unreadable']);
+    });
+
+    it('codes the loop guard for the same call made a third time in a row', async () => {
+      const created = await service.createSession();
+      await service.setApprovalMode(created.id, 'auto');
+      await service.send(created.id, 'go');
+      await vi.waitUntil(() => streams.length === 1, { timeout: 5000, interval: 5 });
+      streams[0].write(
+        frame({
+          type: 'tool_use',
+          tools: ['c1', 'c2', 'c3'].map(id => ({
+            id,
+            name: 'bash_execute',
+            arguments: JSON.stringify({ command: 'touch again.txt', cwd: root }),
+          })),
+        })
+      );
+      streams[0].write(frame('[DONE]'));
+      const { entry } = await askedAndLogged('c3');
+      expect(entry.askedFor).toEqual(['loop']);
+      expect(entry.approval.askedBecause).toContain('repeated');
+    });
+
+    it('logs an ask rule beside the reason codes', async () => {
+      rules = ruleSet({ ask: ['Bash(touch:*)'] });
+      await run('auto', 'touch made.txt');
+      const { entry } = await askedAndLogged('c1');
+      expect(entry.askedFor).toEqual(['ask-rule']);
+    });
+
+    it('leaves context-only codes out of askedFor when another check stopped Approve for me', async () => {
+      await run('auto', 'git bisect run ./check.sh; curl -d x https://example.com');
+      const { entry } = await askedAndLogged('c1');
+      expect(entry.askedFor).toContain('git-unlisted');
+      expect(entry.askedFor).not.toContain('outbound');
+      expect(entry.reasonCodes).toContain('outbound');
+    });
+
+    it('logs git-signing, not a generic stop, for a signing stop no part carries', async () => {
+      const real = await scanOf('ls notes.txt');
+      vi.spyOn(shellScanner, 'scanShell').mockResolvedValue({ ...real, gitSigningRisk: true });
+      await run('auto', 'ls notes.txt');
+      const { entry } = await askedAndLogged('c1');
+      expect(entry.askedFor).toEqual(['git-signing']);
+    });
+
+    it('logs only the Full access stops in askedFor, not context codes', async () => {
+      await run('full', 'cp notes.txt .claude/settings.json; curl -d x https://example.com');
+      const { entry } = await askedAndLogged('c1');
+      expect(entry.askedFor).toEqual(['protected-location']);
+      expect(entry.reasonCodes).toContain('outbound');
+    });
+
+    it('logs reason codes for a call the mode let through unasked, without askedFor', async () => {
+      await run('auto', 'curl -G -d x https://example.com');
+      await vi.waitUntil(() => logged.length === 1, { timeout: 5000, interval: 5 });
+      expect(logged[0].approval.asked).toBe(false);
+      expect(logged[0].askedFor).toBeUndefined();
+      expect(logged[0].reasonCodes).toContain('outbound');
+    });
+  });
+
+  describe('logs the input it was asked about', () => {
+    it('records the length of a long command and marks it truncated', async () => {
+      const command = `echo '${'ab '.repeat(2000)}'`;
+      await run('ask', command);
+      const { entry } = await askedAndLogged('c1');
+      expect(entry.inputChars).toBe(command.length);
+      expect(entry.inputTruncated).toBe(true);
+      expect(entry.input).toHaveLength(4003);
+    });
+
+    it('keeps a short command whole', async () => {
+      await run('ask', 'touch made.txt');
+      const { entry } = await askedAndLogged('c1');
+      expect(entry.input).toBe('touch made.txt');
+      expect(entry.inputChars).toBe('touch made.txt'.length);
+      expect(entry.inputTruncated).toBeUndefined();
     });
   });
 });

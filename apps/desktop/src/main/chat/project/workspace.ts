@@ -1,9 +1,10 @@
 import { randomBytes } from 'node:crypto';
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
-import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { ChatProject } from '@shared/chat';
 import type {
   AppWorktree,
+  SessionWorktreeRemoval,
   WorkspaceOwner,
   WorktreeRemoval,
   WorktreeState,
@@ -23,7 +24,7 @@ import {
   resolveBaseRef,
   WORKTREE_ADD_TIMEOUT_MS,
 } from './git';
-import { gitArgumentPath } from '../../git/hostGitArgs';
+import { gitArgumentPath, UnpinnableGitConfigError } from '../../git/hostGitArgs';
 import { hostRealpath } from '../tools/paths';
 
 /**
@@ -136,6 +137,22 @@ export function appWorktreeRoot(container: string): string {
 }
 
 /**
+ * The main checkout `directory` was created from, when it is one of this app's own worktrees:
+ * a folder directly inside that checkout's `.b4m/worktrees`. Null for anything else, including a
+ * worktree the user made elsewhere. `mainCheckoutOf` is passed in because shellTools imports
+ * this module's neighbours; see its doc for why the git link it verifies cannot be forged.
+ */
+export async function appWorktreeMainCheckout(
+  directory: string,
+  mainCheckoutOf: (directory: string) => Promise<string | null>
+): Promise<string | null> {
+  const main = await mainCheckoutOf(directory).catch(() => null);
+  if (!main) return null;
+  const [path, root] = await Promise.all([canonical(directory), canonical(appWorktreeRoot(main))]);
+  return path && root && dirname(path) === root ? main : null;
+}
+
+/**
  * Make the root, and keep it out of the user's index.
  *
  * On an ordinary clone this directory sits inside a tracked working tree, so without the
@@ -183,10 +200,14 @@ async function baseRefFor(directory: string, base: string): Promise<string> {
       } catch (err) {
         // The app's sandboxed git can fail where the user's terminal git works (repo-scoped
         // credential helpers and ssh commands are dropped, see hostGitArgs.ts), so name the fix.
-        const reason = err instanceof Error ? err.message : String(err);
+        const reason = (err instanceof Error ? err.message : String(err)).replace(/\.$/, '');
+        const fix =
+          err instanceof UnpinnableGitConfigError
+            ? 'Use git 2.26 or newer and check the alias and hook names in this repository config'
+            : 'Check network access and credentials for this repository';
         throw new Error(
           `Could not update origin/main, so this session cannot start from upstream main: ${reason}. ` +
-            'Check network access and credentials for this repository, or pick another base branch.'
+            `${fix}, or pick another base branch.`
         );
       }
       await git(directory, ['rev-parse', '--verify', '--quiet', 'origin/main^{commit}']);
@@ -423,6 +444,18 @@ async function removeWorktree(projectDirectory: string, path: string): Promise<v
 
 type InspectedWorktreeRemoval = WorktreeRemoval & { preservedRef?: string };
 
+/** Why the checkout is not safe; `reason` may hold the dialog's discard notice instead. */
+type InspectedSessionRemoval = SessionWorktreeRemoval & { preservedRef?: string; safeReason?: string | null };
+
+/** States whose checkout a conversation delete still removes; the branch keeps any commits. */
+const DISCARDABLE: ReadonlySet<WorktreeState> = new Set(['dirty', 'unpushed', 'unverified']);
+
+function discardNotice(removal: WorktreeRemoval, state: WorktreeState): string | null {
+  if (removal.safe) return null;
+  if (state === 'dirty') return `${removal.reason} will be discarded; branch ${removal.branch} is kept`;
+  return `Branch ${removal.branch} is kept: ${removal.reason}`;
+}
+
 type Inspection = { removal: InspectedWorktreeRemoval; state: WorktreeState };
 
 function containsPath(directory: string, path: string): boolean {
@@ -494,8 +527,9 @@ async function inspectCheckout(input: {
   if (await ownerOf(path, branch, container, others, options)) return result('Used by another conversation', 'owned');
   const held = options?.hold?.();
   if (held) return result(held, 'owned');
-  // `git worktree remove` deletes ignored files too, so ignored local data (.env and the like) keeps
-  // the checkout. An ignored `node_modules` is the installer's regenerable output and does not.
+  // `git worktree remove` deletes ignored files too, so ignored local data (.env and the like) makes
+  // the checkout dirty: the orphan sweep keeps it, while a conversation delete discards it after its
+  // dialog says so. An ignored `node_modules` is the installer's regenerable output and counts for neither.
   const status = await git(path, ['status', '--porcelain', '--untracked-files=all', '--ignored=matching', '-z']);
   if (status) {
     const records = status.split('\0');
@@ -542,12 +576,15 @@ async function canonicalWorktreeRoot(directory: string): Promise<{ container: st
   return { container, root };
 }
 
-/** Shared by the delete dialog and execution: uncertainty always keeps the checkout. */
+/**
+ * Shared by the delete dialog and execution. Another owner, a nested checkout or a hold keeps the
+ * checkout; uncommitted files and unproven commits only keep the branch.
+ */
 export async function inspectWorktreeRemoval(
   project: ChatProject | undefined,
   otherProjects: readonly (ChatProject | undefined)[],
   options: OrphanListOptions = {}
-): Promise<InspectedWorktreeRemoval | null> {
+): Promise<InspectedSessionRemoval | null> {
   if (!hasAppWorkspaceBranch(project)) return null;
   const path = await canonical(project.workingDirectory);
   if (!path) return null;
@@ -560,14 +597,29 @@ export async function inspectWorktreeRemoval(
   const entry = await registeredAt(entries, path);
   if (entry?.branch !== branch || (await canonical(project.directory)) === path) return null;
   const bases = project.branch ? [project.branch] : [];
-  return (await inspectCheckout({ path, branch, container, entries, others: otherProjects, bases, options })).removal;
+  const { removal, state } = await inspectCheckout({
+    path,
+    branch,
+    container,
+    entries,
+    others: otherProjects,
+    bases,
+    options,
+  });
+  const removable = removal.safe || DISCARDABLE.has(state);
+  return {
+    ...removal,
+    removable,
+    reason: (removable && discardNotice(removal, state)) || removal.reason,
+    safeReason: removal.reason,
+  };
 }
 
 const FALLBACK_BASES = ['main', 'master'];
 
 async function lastCommitOf(path: string): Promise<string | null> {
   try {
-    return (await git(path, ['log', '-1', '--format=%cI'])).trim() || null;
+    return (await git(path, ['log', '-1', '--no-show-signature', '--format=%cI'])).trim() || null;
   } catch {
     return null;
   }
@@ -691,23 +743,41 @@ export async function listAppWorktrees(
   return listed;
 }
 
+// Git also removes ignored dependency trees, which can take longer than a regular Git command.
+const WORKTREE_REMOVE_TIMEOUT_MS = 5 * 60_000;
+
+/**
+ * Without `allowDiscard` only a safe checkout goes, as before the delete dialog could warn; with it
+ * a dirty or unproven checkout is force-removed and its branch kept.
+ */
 export async function removeSessionWorktree(
   project: ChatProject,
   otherProjects: readonly (ChatProject | undefined)[],
-  options: OrphanListOptions = {}
+  options: OrphanListOptions & { allowDiscard?: boolean } = {}
 ): Promise<void> {
   const inspection = await inspectWorktreeRemoval(project, otherProjects, options);
-  if (!inspection?.safe || !inspection.preservedRef) {
+  if (!inspection?.removable) {
     throw new Error(inspection?.reason ?? 'This is not an app-created worktree');
+  }
+  if (!inspection.safe && !options.allowDiscard) {
+    throw new Error(inspection.safeReason ?? 'Cannot verify the upstream or base branch');
   }
   const held = options.hold?.();
   if (held) throw new Error(held);
-  await removeWorktreeAt(project.directory, inspection.path, inspection.branch, inspection.preservedRef);
+  if (inspection.safe && inspection.preservedRef) {
+    await removeWorktreeAt(project.directory, inspection.path, inspection.branch, inspection.preservedRef);
+    return;
+  }
+  await git(project.directory, ['worktree', 'remove', '--force', gitArgumentPath(project.directory, inspection.path)], {
+    timeoutMs: WORKTREE_REMOVE_TIMEOUT_MS,
+  });
 }
 
 /** Removes the checkout, then its branch with `-d` only, judged against the ref that proved it preserved. */
 async function removeWorktreeAt(directory: string, path: string, branch: string, preservedRef: string): Promise<void> {
-  await git(directory, ['worktree', 'remove', gitArgumentPath(directory, path)]);
+  await git(directory, ['worktree', 'remove', gitArgumentPath(directory, path)], {
+    timeoutMs: WORKTREE_REMOVE_TIMEOUT_MS,
+  });
   try {
     const upstream = (await git(directory, ['for-each-ref', '--format=%(upstream)', `refs/heads/${branch}`])).trim();
     // Without an upstream, use the proven base rather than this checkout's possibly stale HEAD.
@@ -817,7 +887,7 @@ export async function resolveWorkspace(
   request: WorkspaceRequest
 ): Promise<WorkspaceResolution> {
   const { timer } = request;
-  const registered = await listWorktrees(projectDirectory);
+  let registered = await listWorktrees(projectDirectory);
   timer?.lap('worktreeList');
   const base = (request.base ?? '').trim();
 
@@ -840,7 +910,15 @@ export async function resolveWorkspace(
   // Keyed on the session's OWN branch, so this hits only for a worktree this session already
   // has - never for the user's checkout of the base.
   const existingForBranch = registered.find(entry => entry.branch === branch);
-  if (existingForBranch) return { workingDirectory: existingForBranch.path, branch, outcome: 'reused' };
+  if (existingForBranch) {
+    if (await directoryExists(existingForBranch.path)) {
+      return { workingDirectory: existingForBranch.path, branch, outcome: 'reused' };
+    }
+    // Its folder was deleted without `git worktree remove`. The stale registration still holds
+    // the branch, so `worktree add` below would refuse it until pruned.
+    await git(projectDirectory, ['worktree', 'prune']);
+    registered = await listWorktrees(projectDirectory);
+  }
 
   const container = await containerDirectory(projectDirectory);
   const path = join(appWorktreeRoot(container), worktreeFolderName(branch));

@@ -24,8 +24,20 @@ vi.mock('@bike4mind/services', () => ({
 const mockFindById = vi.fn();
 const mockAssertAccountStateUsable = vi.fn();
 const mockFindRoles = vi.fn();
+const liveSession = (over: Record<string, unknown> = {}) => ({
+  sid: 's1',
+  userId: 'user-1',
+  revokedAt: null,
+  expiresAt: new Date(Date.now() + 60_000),
+  ...over,
+});
+const mockFindBySid = vi.fn(async (_sid: unknown): Promise<unknown> => liveSession());
 vi.mock('@bike4mind/database', () => ({
   User: { findById: (...args: unknown[]) => mockFindById(...args) },
+  authSessionRepository: { findBySid: (sid: unknown) => mockFindBySid(sid) },
+  adminRoleRepository: { findByIds: (...args: unknown[]) => mockFindRoles(...args) },
+}));
+vi.mock('@bike4mind/database/models/infra/admin/AdminRoleModel', () => ({
   adminRoleRepository: { findByIds: (...args: unknown[]) => mockFindRoles(...args) },
 }));
 vi.mock('@bike4mind/server-utils/auth/assertAccountStateUsable', () => ({
@@ -201,6 +213,44 @@ describe('verifyWsAccessToken: enforceMFA for an existing session', () => {
   it('fails closed when the enforcement read fails', async () => {
     mockIsMfaEnrollmentOwed.mockRejectedValueOnce(new Error('settings read failed'));
     await expect(verifyWsAccessToken('token')).rejects.toThrow('settings read failed');
+  });
+});
+
+describe('verifyWsAccessToken session liveness', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockFindByKeyName.mockResolvedValue(null);
+    mockIsWithinGraceWindow.mockReturnValue(false);
+    mockVerifyToken.mockReturnValue({ id: 'user-1', tokenVersion: 3, typ: 'access', sid: 's1' });
+    mockFindById.mockResolvedValue({ id: 'user-1', tokenVersion: 3 });
+    mockFindBySid.mockImplementation(async () => liveSession());
+  });
+
+  it.each([
+    ['revoked', liveSession({ revokedAt: new Date() })],
+    ['expired', liveSession({ expiresAt: new Date(Date.now() - 1000) })],
+    ['owned by another user', liveSession({ userId: 'user-2' })],
+    ['missing', null],
+  ])('rejects a token whose session is %s', async (_label, session) => {
+    mockFindBySid.mockImplementation(async () => session);
+    await expect(verifyWsAccessToken('token-123')).rejects.toThrow('Session expired');
+    expect(mockFindBySid).toHaveBeenCalledWith('s1');
+  });
+
+  it('accepts a token whose session is live', async () => {
+    await expect(verifyWsAccessToken('token-123')).resolves.toMatchObject({ id: 'user-1' });
+  });
+
+  it('accepts a sid-less token without reading a session', async () => {
+    mockVerifyToken.mockReturnValue({ id: 'user-1', tokenVersion: 3, typ: 'access' });
+    await expect(verifyWsAccessToken('token-123')).resolves.toMatchObject({ id: 'user-1' });
+    expect(mockFindBySid).not.toHaveBeenCalled();
+  });
+
+  it('fails closed when the session lookup throws', async () => {
+    mockFindBySid.mockRejectedValueOnce(new Error('db down')).mockRejectedValueOnce(new Error('db down'));
+    await expect(verifyWsAccessToken('token-123')).rejects.toThrow('db down');
+    await expect(verifyWsAccessTokenClaims('token-123')).rejects.toThrow('db down');
   });
 });
 

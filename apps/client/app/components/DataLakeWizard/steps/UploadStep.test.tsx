@@ -225,7 +225,7 @@ describe('UploadStep - non-serving lake disclosure (#3222)', () => {
     expect(screen.getByText('1 file uploaded, chunked, and vectorized.')).toBeInTheDocument();
     const notice = screen.getByTestId('wizard-lake-not-serving');
     expect(notice).toHaveTextContent('This Data Lake is a draft, so it does not ground answers yet.');
-    expect(notice).toHaveTextContent('Publish the Data Lake from the Data Lakes list');
+    expect(notice).toHaveTextContent('Use Go live in the Data Lakes list');
   });
 
   it('stays silent for a lake that already serves retrieval', () => {
@@ -263,7 +263,7 @@ describe('UploadStep - non-serving lake disclosure (#3222)', () => {
     expect(notice).toHaveTextContent(
       'This Data Lake is not serving retrieval yet (archived), so it does not ground answers.'
     );
-    expect(notice).not.toHaveTextContent('Publish');
+    expect(notice).not.toHaveTextContent('Go live');
   });
 
   it('publishes a draft in place when the lake id is known, and retires the notice on success', async () => {
@@ -399,5 +399,17 @@ describe('UploadStep - Drive-only commit (#1916)', () => {
     renderDriveCommit('complete', { totalFiles: 2, uploadedFiles: 2, chunkedFiles: 2, vectorizedFiles: 2 });
     expect(screen.getByText('Upload Complete!')).toBeInTheDocument();
     expect(screen.queryByTestId('drive-only-commit-complete')).toBeNull();
+  });
+});
+
+describe('UploadStep - validation failure hint', () => {
+  afterEach(() => {
+    useDataLakeWizardStore.getState().resetWizard();
+  });
+
+  it('names the Latin-letter rule for the lake name', () => {
+    renderComplete({ status: 'error', errorKind: 'validation', errorMessage: 'Validation error' });
+
+    expect(screen.getByText(/Common fixes:/).parentElement).toHaveTextContent('Latin letters (a-z) or digits');
   });
 });

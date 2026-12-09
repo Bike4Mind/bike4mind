@@ -35,7 +35,12 @@ import {
 } from '@bike4mind/infra';
 
 const MONITORED_STAGES = ['dev', 'production'] as const;
-const isMonitoredStage = _isMonitoredStage($app.stage, MONITORED_STAGES, process.env.ENABLE_MONITORING);
+export const isServiceHealthMonitoredStage = _isMonitoredStage(
+  $app.stage,
+  MONITORED_STAGES,
+  process.env.ENABLE_MONITORING
+);
+const isMonitoredStage = isServiceHealthMonitoredStage;
 
 /**
  * Shared SNS topic for every long-running-service health signal. Subscribe once to
@@ -58,6 +63,9 @@ export const serviceHealthAlarmTopic = isMonitoredStage ? new sst.aws.SnsTopic('
  * ignore the one that matters. Both entries below satisfy it: subscriberFanout takes SST's
  * default min=max=1, and chatCompletion is min 2 in production and min 1 elsewhere. A service
  * that can reach zero needs a different signal, not this one.
+ *
+ * Preview stages scale both services to zero on a schedule (infra/previewSleep.ts). That module
+ * stands down on any stage this file monitors, so keep both gates on isServiceHealthMonitoredStage.
  */
 const MONITORED_SERVICES: (EcsServiceHealthAlarmDescriptor & { service: sst.aws.Service })[] = [
   {
@@ -75,6 +83,10 @@ const MONITORED_SERVICES: (EcsServiceHealthAlarmDescriptor & { service: sst.aws.
     service: chatCompletion,
   },
 ];
+
+/** The no-tasks alarms that mean realtime updates are down; the status tick reads them (infra/statusProbeAccess.ts). */
+const REALTIME_SERVICE_LABELS: readonly string[] = ['subscriber-fanout'];
+export const realtimeHealthAlarms: aws.cloudwatch.MetricAlarm[] = [];
 
 if (isMonitoredStage) {
   // Mirrors the DLQ alarm topic wiring: a redrive target so a Slack outage parks the
@@ -124,23 +136,43 @@ if (isMonitoredStage) {
 
   // --- Signal 1: a task ECS could not start, with the reason ---
 
-  // EventBridge publishes directly to SNS, so the topic must accept it. Scoped to
-  // this topic so the grant cannot be reused by another rule in the account.
+  // A TopicPolicy replaces the topic's default policy, which is what normally lets
+  // same-account CloudWatch alarms publish. So both publishers are granted here:
+  // EventBridge (signal 1) and CloudWatch alarms (signal 2, plus the alarm-relay DLQ
+  // alarms in infra/dlqAlarms.ts). Without the cloudwatch statement an alarm's action
+  // fails silently, visible only in its history. SNS rejects a policy whose
+  // statements do not each carry a unique Sid, so every statement names one.
   new aws.sns.TopicPolicy('ServiceHealthAlarmTopicPolicy', {
     arn: serviceHealthAlarmTopic!.arn,
-    policy: serviceHealthAlarmTopic!.arn.apply(topicArn =>
-      JSON.stringify({
-        Version: '2012-10-17',
-        Statement: [
-          {
-            Effect: 'Allow',
-            Principal: { Service: 'events.amazonaws.com' },
-            Action: 'sns:Publish',
-            Resource: topicArn,
-          },
-        ],
-      })
-    ),
+    policy: $util
+      .all([
+        serviceHealthAlarmTopic!.arn,
+        aws.getPartitionOutput().partition,
+        aws.getRegionOutput().name,
+        aws.getCallerIdentityOutput().accountId,
+      ])
+      .apply(([topicArn, partition, region, accountId]) =>
+        JSON.stringify({
+          Version: '2012-10-17',
+          Statement: [
+            {
+              Sid: 'AllowEventBridgePublish',
+              Effect: 'Allow',
+              Principal: { Service: 'events.amazonaws.com' },
+              Action: 'sns:Publish',
+              Resource: topicArn,
+            },
+            {
+              Sid: 'AllowCloudWatchAlarmPublish',
+              Effect: 'Allow',
+              Principal: { Service: 'cloudwatch.amazonaws.com' },
+              Action: 'sns:Publish',
+              Resource: topicArn,
+              Condition: { ArnLike: { 'aws:SourceArn': `arn:${partition}:cloudwatch:${region}:${accountId}:alarm:*` } },
+            },
+          ],
+        })
+      ),
   });
 
   // Scoped to this stage's cluster ARN. Preview stages share an account, so an
@@ -169,7 +201,7 @@ if (isMonitoredStage) {
 
   for (const monitored of MONITORED_SERVICES) {
     const spec = buildEcsServiceHealthAlarmSpec(monitored, { appName: $app.name, stage: $app.stage });
-    new aws.cloudwatch.MetricAlarm(spec.resourceName, {
+    const alarm = new aws.cloudwatch.MetricAlarm(spec.resourceName, {
       ...spec.args,
       dimensions: {
         ClusterName: cluster.nodes.cluster.name,
@@ -178,5 +210,6 @@ if (isMonitoredStage) {
       alarmActions: [serviceHealthAlarmTopic!.arn],
       okActions: [serviceHealthAlarmTopic!.arn],
     });
+    if (REALTIME_SERVICE_LABELS.includes(monitored.label)) realtimeHealthAlarms.push(alarm);
   }
 }

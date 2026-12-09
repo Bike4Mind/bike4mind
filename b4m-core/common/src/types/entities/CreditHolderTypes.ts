@@ -38,6 +38,29 @@ export interface ICreditHolderFlooredDebit {
   decrementCreditsFloored(ownerId: string, credits: number): Promise<number>;
 }
 
+/**
+ * Add credits without taking the balance past `cap`, in one atomic update, so concurrent grants cannot
+ * both cross it. 'clamp' adds what fits (nothing to a balance already at or over the cap); 'refuse' adds
+ * all of `credits` or nothing. Resolves null for a missing owner.
+ */
+export interface ICreditHolderCappedIncrement {
+  incrementCreditsCapped(
+    ownerId: string,
+    credits: number,
+    cap: number,
+    options: { mode: 'clamp' | 'refuse'; updateLastCreditsPurchasedAt?: boolean }
+  ): Promise<{ holder: ICreditHolder; creditsAdded: number; balanceBefore: number } | null>;
+}
+
+/**
+ * Credits held by the agents a user owns. They count against the owner's balance cap, so moving credits
+ * into an agent and back cannot park them outside it (agent funding and the return on delete are exempt).
+ */
+export interface IUserOwnedAgentCredits {
+  /** Sum of the live agents' balances owned by `userId`; 0 for none. */
+  ownedAgentCredits(userId: string): Promise<number>;
+}
+
 export enum CreditHolderType {
   User = 'User',
   Organization = 'Organization',
@@ -94,4 +117,10 @@ export type CreditHoldRecord = {
  * expired-hold sweep refunds. Settling claims that row, so settle and sweep can never both move
  * balance. Absent on records written before the row existed; those settle directly.
  */
-export type PersistedCreditHold = CreditHoldRecord & { pendingHoldId?: string };
+export type PersistedCreditHold = CreditHoldRecord & { pendingHoldId?: string; runClaim?: RunBudgetClaim };
+
+/**
+ * Credits a hold claimed from a completion run's budget, released with the hold: the unused part on
+ * settlement, all of it on a refund or the expired-hold sweep. See CompletionRunRepository.claimBudget.
+ */
+export type RunBudgetClaim = { runId: string; credits: number };

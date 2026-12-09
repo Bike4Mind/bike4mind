@@ -15,15 +15,50 @@ export function isApiPath(pathname: string): boolean {
 }
 
 /**
- * Cloudflare Turnstile loads its script and widget frame from this origin. They must always come live
- * from Cloudflare, so the service worker never answers them: `defaultCache` would otherwise proxy every
- * cross-origin request through NetworkFirst (a cached `api.js` fallback after a 10s timeout), and a
- * worker fetch is checked against the worker script's own CSP rather than the document's. Letting the
- * browser fetch natively keeps the document's CSP authoritative. Prompted by sign-in failures from
- * workers installed before this origin was added to the CSP.
+ * Published artifact pages (`/p/*`, `/a/*`) may be gated to an org or to one user. The worker sees
+ * the path before next.config rewrites it to `/api/publish/serve`, so `isApiPath` does not cover it.
  */
-export const TURNSTILE_ORIGIN = 'https://challenges.cloudflare.com';
+export function isPublishedArtifactPath(pathname: string): boolean {
+  return pathname.startsWith('/p/') || pathname.startsWith('/a/');
+}
+
+const FONT_HOSTS = new Set(['fonts.googleapis.com', 'fonts.gstatic.com']);
+
+/**
+ * Responses the service worker must never write to Cache Storage, because they can carry one
+ * account's private content: API routes, published artifact pages, and cross-origin requests
+ * (presigned media URLs) other than fonts. Cache Storage outlives sign-out.
+ */
+export function isNeverCached(url: URL, sameOrigin: boolean): boolean {
+  if (sameOrigin) return isApiPath(url.pathname) || isPublishedArtifactPath(url.pathname);
+  return !FONT_HOSTS.has(url.hostname);
+}
+
+/** The service worker's precache holds only build assets; every other cache may hold per-user responses. */
+export function isPrecacheName(cacheName: string): boolean {
+  return cacheName.includes('precache');
+}
+
+/**
+ * Origins the service worker never answers, so the browser fetches them natively and the document's
+ * CSP stays authoritative. A worker re-fetch is checked against the worker script's own `connect-src`,
+ * not the document's `script-src`, so a script host on `script-src` alone fails with a bare
+ * `net::ERR_FAILED` (no CSP report) on every page the worker controls.
+ *
+ * - Cloudflare Turnstile: its script and widget frame must also come live, never from a cached
+ *   `api.js` fallback. Prompted by sign-in failures from workers installed before it joined the CSP.
+ * - GA4, Reddit and Meta script hosts (see redditPixel.ts / metaPixel.ts): through the worker the
+ *   scripts never load, so every queued conversion is silently dropped.
+ *
+ * proxy.test.ts fails when a `script-src` host is neither on `connect-src` nor listed here.
+ */
+const BYPASS_ORIGINS = new Set([
+  'https://challenges.cloudflare.com',
+  'https://www.googletagmanager.com',
+  'https://www.redditstatic.com',
+  'https://connect.facebook.net',
+]);
 
 export function bypassesServiceWorker(url: URL): boolean {
-  return url.origin === TURNSTILE_ORIGIN;
+  return BYPASS_ORIGINS.has(url.origin);
 }

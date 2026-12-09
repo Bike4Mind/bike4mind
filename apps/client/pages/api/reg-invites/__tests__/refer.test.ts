@@ -238,6 +238,20 @@ describe('/api/reg-invites/refer — passwordless email content', () => {
     expect(body).toContain('href="https://signup.example.com/register?source=email&amp;campaign=invite"');
     expect(createRegInvite).not.toHaveBeenCalled();
   });
+
+  it('escapes quotes in the invite code and in the registration link attribute', async () => {
+    mockInviteFind.mockResolvedValue([{ code: `a"b'c`, userId: 'user-1', status: 'open' }]);
+    vi.mocked(getSettingsMap).mockResolvedValueOnce({
+      RegistrationLink: `https://signup.example.com/register?x="1"&y='2'`,
+    });
+    const { req, res } = makeReqRes({ id: 'user-1', emailVerified: true });
+
+    await invokeHandler(req, res);
+
+    const { body } = mockEmailPublish.mock.calls[0][0] as { body: string };
+    expect(body).toContain('Invite code: <strong>a&quot;b&#39;c</strong>');
+    expect(body).toContain('href="https://signup.example.com/register?x=&quot;1&quot;&amp;y=&#39;2&#39;"');
+  });
 });
 
 describe('/api/reg-invites/refer - duplicate addresses', () => {
@@ -387,18 +401,14 @@ describe('/api/reg-invites/refer - quota reservation', () => {
     const dbError = new Error('settle failed');
     mockSettleReferrals.mockRejectedValueOnce(dbError);
     const { req, res } = makeReqRes({ id: 'user-1', emailVerified: true });
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
 
-    try {
-      await expect(invokeHandler(req, res)).rejects.toBe(dbError);
-      // The repair path needs to know which deliveries failed, so that report is logged
-      // before the settle failure is rethrown.
-      expect(consoleError).toHaveBeenCalledWith(
-        expect.stringContaining('Failed to deliver referral email to friend@example.com')
-      );
-    } finally {
-      consoleError.mockRestore();
-    }
+    await expect(invokeHandler(req, res)).rejects.toBe(dbError);
+    // The repair path needs to know which deliveries failed, so that report is logged
+    // before the settle failure is rethrown.
+    expect((req as unknown as { logger: { error: unknown } }).logger.error).toHaveBeenCalledWith(
+      'Failed to deliver referral email',
+      expect.objectContaining({ target: 'friend@example.com' })
+    );
   });
 
   it('retains quota if publication throws synchronously after minting', async () => {
@@ -582,5 +592,31 @@ describe('/api/reg-invites/refer - per-recipient limit', () => {
 
     await expect(invokeHandler(req, res)).rejects.toThrow();
     expect(mockReserveReferrals).not.toHaveBeenCalled();
+  });
+});
+
+describe('/api/reg-invites/refer - delegated invites', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockReserveReferrals.mockResolvedValue(true);
+    vi.mocked(getSettingsValue).mockReturnValue(false);
+    process.env.APP_URL = 'https://app.test.local';
+  });
+
+  it('never reuses the sender own delegated invite and treats it as another sender live invite', async () => {
+    mockInviteFind.mockResolvedValue([{ code: 'DELEG', userId: 'user-1', source: 'delegated', status: 'open' }]);
+    vi.mocked(getSettingsValue).mockImplementation(key => key === 'EnableReferralToEmail');
+    const { req, res } = makeReqRes({ id: 'user-1', emailVerified: true });
+    await invokeHandler(req, res);
+    expect(mockEmailPublish).not.toHaveBeenCalled();
+    expect(createRegInvite).not.toHaveBeenCalled();
+  });
+
+  it('still reuses an own live invite that has no source', async () => {
+    mockInviteFind.mockResolvedValue([{ code: 'LEGACY', userId: 'user-1', status: 'open' }]);
+    const { req, res } = makeReqRes({ id: 'user-1', emailVerified: true });
+    await invokeHandler(req, res);
+    expect(createRegInvite).not.toHaveBeenCalled();
+    expect(res._getStatusCode()).toBe(201);
   });
 });

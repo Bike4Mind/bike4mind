@@ -142,6 +142,34 @@ export const TOOL_MAPPING: Record<PublicTools, ToolInfo> = {
     icon: VideoIcon,
     color: '#5c6bc0',
   },
+  production_storyboard: {
+    name: 'production_storyboard',
+    displayName: 'Storyboard production',
+    description: 'Write the shot list for a Studio production',
+    icon: VideoIcon,
+    color: '#5c6bc0',
+  },
+  production_generate_shot: {
+    name: 'production_generate_shot',
+    displayName: 'Generate production shots',
+    description: 'Make image takes and video clips for production shots',
+    icon: VideoIcon,
+    color: '#5c6bc0',
+  },
+  production_add_audio: {
+    name: 'production_add_audio',
+    displayName: 'Add production audio',
+    description: 'Add music, voiceover and sound effects to a production',
+    icon: MusicIcon,
+    color: '#5c6bc0',
+  },
+  production_assemble: {
+    name: 'production_assemble',
+    displayName: 'Assemble production',
+    description: 'Lay out the production timeline',
+    icon: VideoIcon,
+    color: '#5c6bc0',
+  },
   mermaid_chart: {
     name: 'mermaid_chart',
     displayName: 'Mermaid Chart',
@@ -264,28 +292,6 @@ export const TOOL_MAPPING: Record<PublicTools, ToolInfo> = {
     description: 'Delegate tasks to specialized autonomous agents',
     icon: HubIcon,
     color: '#00897b',
-  },
-  // OptiHashi optimization tools
-  optihashi_schedule: {
-    name: 'optihashi_schedule',
-    displayName: 'Optimization Schedule',
-    description: 'Run optimization solvers on scheduling problems',
-    icon: HubIcon,
-    color: '#00838f',
-  },
-  optihashi_formulate: {
-    name: 'optihashi_formulate',
-    displayName: 'Optimization Formulate',
-    description: 'Convert natural language to structured optimization problems',
-    icon: HubIcon,
-    color: '#00695c',
-  },
-  optihashi_edit_problem: {
-    name: 'optihashi_edit_problem',
-    displayName: 'Optimization Edit',
-    description: 'Edit the active optimization brief from natural language, preserving the rest',
-    icon: HubIcon,
-    color: '#00796b',
   },
   // Navigation tool
   navigate_view: {
@@ -434,6 +440,10 @@ export const TOOL_CATEGORIES: Record<string, string> = {
   music_generation: 'Generation',
   audio_generation: 'Generation',
   video_generation: 'Generation',
+  production_storyboard: 'Generation',
+  production_generate_shot: 'Generation',
+  production_add_audio: 'Generation',
+  production_assemble: 'Generation',
   prompt_enhancement: 'Generation',
   edit_image: 'Generation',
   mermaid_chart: 'Visualization',
@@ -462,9 +472,6 @@ export const TOOL_CATEGORIES: Record<string, string> = {
   retrieve_knowledge_content: 'Search',
   // Agent delegation
   delegate_to_agent: 'Agents',
-  // OptiHashi optimization
-  optihashi_schedule: 'Optimization',
-  optihashi_formulate: 'Optimization',
   // Bob synthetic-persona panel
   bob_panel_read: 'Feedback',
   // Navigation

@@ -2,10 +2,15 @@ import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
-import { CreditHolderType, type SpendAccountRow, type SpendTimelineResponse } from '@bike4mind/common';
+import {
+  CreditHolderType,
+  type SpendAccountRow,
+  type SpendTimelineBucket,
+  type SpendTimelineResponse,
+} from '@bike4mind/common';
 import { getThemeConfig } from '@client/app/utils/themes';
 
-const h = vi.hoisted(() => ({ useSpendTimeline: vi.fn() }));
+const h = vi.hoisted(() => ({ useSpendTimeline: vi.fn(), userFeatures: vi.fn() }));
 
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ children }: { children: ReactNode }) => <a>{children}</a>,
@@ -13,6 +18,12 @@ vi.mock('@tanstack/react-router', () => ({
 vi.mock('./useSpendExplorer', () => ({ useSpendTimeline: (...args: unknown[]) => h.useSpendTimeline(...args) }));
 vi.mock('./SpendChart', () => ({ SpendChart: () => null }));
 vi.mock('./SpendBucketTable', () => ({ SpendBucketTable: () => null }));
+vi.mock('./FeatureCostSection', () => ({
+  UserFeaturesPanel: (props: unknown) => {
+    h.userFeatures(props);
+    return null;
+  },
+}));
 
 import { AccountSpendPanel } from './AccountSpendPanel';
 
@@ -68,6 +79,17 @@ beforeEach(() => {
 });
 
 describe('AccountSpendPanel', () => {
+  it("shows the acting user's feature mix over the same range", () => {
+    renderPanel();
+    expect(h.userFeatures).toHaveBeenCalledWith({
+      range: RANGE,
+      userId: 'user-1',
+      userName: 'User One',
+      showProfileLink: false,
+      testId: 'account-spend-features',
+    });
+  });
+
   it("requests the user's spend split by model over the drill range", () => {
     renderPanel();
 
@@ -81,6 +103,23 @@ describe('AccountSpendPanel', () => {
     expect(mix).toHaveTextContent(/opus\s*\$35\.00/);
     expect(mix).toHaveTextContent(/haiku\s*\$5\.00/);
     expect(mix.textContent!.indexOf('opus')).toBeLessThan(mix.textContent!.indexOf('haiku'));
+  });
+
+  it('counts a bucket that arrives without a series object as zero', () => {
+    const { series: _dropped, ...emptyBucket } = bucket('2026-11-11T00:00:00.000Z', {});
+    h.useSpendTimeline.mockReturnValue({
+      data: {
+        ...TIMELINE,
+        buckets: [bucket('2026-11-10T00:00:00.000Z', { haiku: 5, opus: 15 }), emptyBucket as SpendTimelineBucket],
+      },
+      isLoading: false,
+      isError: false,
+    });
+    renderPanel();
+
+    const mix = screen.getByTestId('spend-account-model-mix');
+    expect(mix).toHaveTextContent(/opus\s*\$15\.00/);
+    expect(mix).toHaveTextContent(/haiku\s*\$5\.00/);
   });
 
   it('links only the organizations that were billed', () => {

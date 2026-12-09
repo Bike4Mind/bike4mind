@@ -7,6 +7,7 @@ const h = vi.hoisted(() => ({
   unlock: vi.fn(),
   findById: vi.fn(),
   audit: vi.fn(),
+  auditRefusal: vi.fn(),
   denySelf: vi.fn(),
   policy: vi.fn(),
   append: vi.fn(),
@@ -47,8 +48,10 @@ vi.mock('@bike4mind/server-utils/utils/adminAudit', () => ({
   },
   loadCreditGrantPolicy: () => h.policy(),
   recordAdminActionFromRequest: h.audit,
+  auditBalanceCapRefusal: h.auditRefusal,
 }));
 await import('../unlock-signup-grant');
+const { adminAuditService } = await vi.importActual<typeof import('@bike4mind/services')>('@bike4mind/services');
 const invoke = async (req: unknown, res: unknown) => {
   for (const middleware of h.uses) middleware(req, res, () => undefined);
   return h.handler!(req, res);
@@ -64,6 +67,19 @@ describe('admin signup unlock', () => {
   it('passes the shared domain protection to the staged release', async () => {
     await h.handler!(request(), { json: vi.fn() });
     expect(h.unlock.mock.calls[0][1].db.signupProtection).toBe(h.protection);
+  });
+
+  it('audits a release the balance cap refused against the target user, and rethrows the refusal', async () => {
+    const refusal = new Error("This user's balance is 1,666,662. The maximum is 1,666,667, so you can grant up to 5.");
+    h.unlock.mockRejectedValue(refusal);
+    const res = { json: vi.fn() };
+
+    await expect(h.handler!(request(), res)).rejects.toBe(refusal);
+
+    expect(h.auditRefusal).toHaveBeenCalledExactlyOnceWith(expect.anything(), refusal, 'user.credits.adjusted', {
+      targetUserId: 'user-1',
+    });
+    expect(res.json).not.toHaveBeenCalled();
   });
 
   it('answers with the explicit outcome, so a release with nothing to pay is a reasoned no-op', async () => {
@@ -184,7 +200,6 @@ describe('large-grant threshold on the audit entry', () => {
       dailyTotalCredits: 1_000_000,
       sumCreditsGranted: vi.fn().mockResolvedValue(0),
     });
-    const { adminAuditService } = await vi.importActual<typeof import('@bike4mind/services')>('@bike4mind/services');
     h.audit.mockImplementation(
       async (_req: unknown, input: Parameters<typeof adminAuditService.recordAdminAction>[0]) =>
         adminAuditService.recordAdminAction(

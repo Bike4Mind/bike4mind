@@ -33,16 +33,21 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.core.content.ContextCompat
 import com.bike4mind.app.R
 import com.bike4mind.app.capture.CaptureFiles
 import com.bike4mind.app.capture.PickedFile
+import com.bike4mind.app.capture.ScanText
 import com.bike4mind.kit.capture.CaptureFailure
 import com.bike4mind.kit.capture.ComposerAttachment
 import com.bike4mind.kit.capture.DictationState
@@ -54,10 +59,17 @@ import kotlinx.coroutines.launch
 
 /**
  * The composer's Attach button and its menu: take a photo, scan a document, choose a file, or dictate. Every
- * file arrives in [onPicked] as a local copy; [onDictate] starts recording once the microphone is allowed.
+ * file arrives in [onPicked] as a local copy; [onDictate] starts recording once the microphone is allowed. With
+ * [onScanned], a scan goes there instead, with the text read from its pages on device ("" when none).
  */
 @Composable
-fun AttachMenu(onPicked: (PickedFile) -> Unit, onDictate: () -> Unit, onProblem: (String) -> Unit, enabled: Boolean) {
+fun AttachMenu(
+    onPicked: (PickedFile) -> Unit,
+    onDictate: () -> Unit,
+    onProblem: (String) -> Unit,
+    enabled: Boolean,
+    onScanned: ((PickedFile, String) -> Unit)? = null,
+) {
     val context = LocalContext.current
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
@@ -81,10 +93,13 @@ fun AttachMenu(onPicked: (PickedFile) -> Unit, onDictate: () -> Unit, onProblem:
     }
     val scan = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
         if (result.resultCode != Activity.RESULT_OK) return@rememberLauncherForActivityResult
-        val pdf = GmsDocumentScanningResult.fromActivityResultIntent(result.data)?.pdf?.uri ?: return@rememberLauncherForActivityResult
+        val scanned = GmsDocumentScanningResult.fromActivityResultIntent(result.data) ?: return@rememberLauncherForActivityResult
+        val pdf = scanned.pdf?.uri ?: return@rememberLauncherForActivityResult
+        val pages = scanned.pages.orEmpty().map { it.imageUri }
         scope.launch {
             val name = resources.getString(R.string.capture_scan_name, CaptureFiles.stamp())
-            CaptureFiles.copy(context, pdf, name, "application/pdf")?.let(onPicked) ?: onProblem(readFailed)
+            val picked = CaptureFiles.copy(context, pdf, name, "application/pdf") ?: return@launch onProblem(readFailed)
+            if (onScanned == null) onPicked(picked) else onScanned(picked, ScanText.read(context, pages))
         }
     }
     val choose = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
@@ -129,7 +144,7 @@ fun AttachMenu(onPicked: (PickedFile) -> Unit, onDictate: () -> Unit, onProblem:
                     val activity = context.findActivity() ?: return@DropdownMenuItem onProblem(noScanner)
                     val options = GmsDocumentScannerOptions.Builder()
                         .setGalleryImportAllowed(true)
-                        .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_PDF)
+                        .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_PDF, GmsDocumentScannerOptions.RESULT_FORMAT_JPEG)
                         .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL)
                         .build()
                     GmsDocumentScanning.getClient(options).getStartScanIntent(activity)
@@ -174,20 +189,23 @@ fun AttachmentList(attachments: List<ComposerAttachment>, onRemove: (String) -> 
                     horizontalArrangement = Arrangement.spacedBy(Spacing.s),
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(attachment.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
-                        when (val phase = attachment.phase) {
-                            ComposerAttachment.Phase.Uploading -> {
-                                Text(stringResource(R.string.capture_uploading), style = MaterialTheme.typography.labelSmall)
-                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                            }
-                            is ComposerAttachment.Phase.Ready ->
-                                Text(stringResource(R.string.capture_ready), style = MaterialTheme.typography.labelSmall)
-                            is ComposerAttachment.Phase.Failed -> Text(
-                                captureFailureText(phase.failure),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                        }
+                        Text(attachment.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val phase = attachment.phase
+                        val failed = phase is ComposerAttachment.Phase.Failed
+                        // One node for every phase, so a failure is a text change TalkBack announces (see LiveRegionText).
+                        Text(
+                            when (phase) {
+                                ComposerAttachment.Phase.Uploading -> stringResource(R.string.capture_uploading)
+                                is ComposerAttachment.Phase.Ready -> stringResource(R.string.capture_ready)
+                                is ComposerAttachment.Phase.Failed -> captureFailureText(phase.failure)
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (failed) MaterialTheme.colorScheme.error else Color.Unspecified,
+                            modifier = Modifier
+                                .semantics { liveRegion = if (failed) LiveRegionMode.Assertive else LiveRegionMode.Polite }
+                                .testTag("composer-attachment-status"),
+                        )
+                        if (phase == ComposerAttachment.Phase.Uploading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     }
                     if (attachment.phase is ComposerAttachment.Phase.Failed) {
                         TextButton(onClick = { onRetry(attachment.id) }) { Text(stringResource(R.string.capture_retry)) }

@@ -1,13 +1,27 @@
 import React, { useState } from 'react';
 import { Checkbox, Stack, Typography } from '@mui/joy';
-import { ADMIN_PERMISSIONS, sortAdminPermissions, sortAdminRoleIds, type AdminPermissionId } from '@bike4mind/common';
+import {
+  ADMIN_PERMISSIONS,
+  hasAdminPermission,
+  isHolderGrantedAdminPermission,
+  sortAdminPermissions,
+  sortAdminRoleIds,
+  type AdminPermissionId,
+} from '@bike4mind/common';
 import { useUser } from '@client/app/contexts/UserContext';
-import { ActionDialog, ADMIN_REASON_PRESETS, undoAdminReason, useUndoToast } from '../../../shared';
+import { ActionDialog, ADMIN_REASON_PRESETS, StatusChip, undoAdminReason, useUndoToast } from '../../../shared';
+import { isSensitivePermission } from '../../../Roles/roleModel';
 import { useAdminRoleList, type AdminRoleListItem } from '../../useAdminRoleList';
 import { useAdminUserPermissionsUpdate } from './useAdminUserPermissionsUpdate';
 import type { ProfileDialogProps } from './profileActions';
 import { ADMIN_PERMISSION_LABELS, displayName } from '../userProfileModel';
-import { describeProvenance, permissionProvenance, roleGrantBlockedReason } from '../adminAccessModel';
+import {
+  UNHELD_HOLDER_GRANTED_HINT,
+  describeProvenance,
+  permissionProvenance,
+  roleGrantBlockedReason,
+  roleRemovalBlockedReason,
+} from '../adminAccessModel';
 
 const describeSet = (ids: readonly AdminPermissionId[]) =>
   ids.length ? ids.map(id => ADMIN_PERMISSION_LABELS[id].label).join(', ') : 'none';
@@ -25,7 +39,8 @@ const SectionLabel: React.FC<{ children: React.ReactNode }> = ({ children }) => 
 
 /**
  * Delegated admin access: the roles a user holds plus direct grants for one-off exceptions. Super
- * Admin is a role and stays in Change role; the server refuses self-changes and any edit to a Super Admin.
+ * Admin is a role and stays in Change role; a Super Admin already holds every permission, so for one this only
+ * lists what they hold. The server refuses self-changes.
  */
 export const AdminPermissionsDialog: React.FC<ProfileDialogProps> = ({ user, onClose, onAudit }) => {
   const { currentUser } = useUser();
@@ -44,10 +59,12 @@ export const AdminPermissionsDialog: React.FC<ProfileDialogProps> = ({ user, onC
   const knownBeforeRoleIds = beforeRoleIds.filter(id => roles.some(role => role.id.toLowerCase() === id));
   const roleIds = selectedRoleIds ?? knownBeforeRoleIds;
 
-  const rolesUnchanged = !rolesReady || sameSet(roleIds, beforeRoleIds);
-  const unchanged = sameSet(selected, before) && rolesUnchanged;
   const isSelf = currentUser?.id === user.id;
-  const locked = isSelf || !!user.isAdmin;
+  const superAdmin = !!user.isAdmin;
+  // A Super Admin's roles add nothing, so they are neither shown nor sent.
+  const sendsRoles = rolesReady && !superAdmin;
+  const rolesUnchanged = !sendsRoles || sameSet(roleIds, beforeRoleIds);
+  const unchanged = sameSet(selected, before) && rolesUnchanged;
   const effective = permissionProvenance(selected, roleIds, roles);
 
   const toggle = (id: AdminPermissionId, checked: boolean) =>
@@ -56,7 +73,7 @@ export const AdminPermissionsDialog: React.FC<ProfileDialogProps> = ({ user, onC
     setSelectedRoleIds(sortAdminRoleIds(checked ? [...roleIds, id] : roleIds.filter(item => item !== id)));
 
   const handleConfirm = async (reason: string) => {
-    const roleChange = rolesReady ? { beforeAdminRoleIds: beforeRoleIds, adminRoleIds: roleIds } : {};
+    const roleChange = sendsRoles ? { beforeAdminRoleIds: beforeRoleIds, adminRoleIds: roleIds } : {};
     const saved = await update({ before, adminPermissions: selected, ...roleChange, reason });
     onClose();
     showUndo({
@@ -65,7 +82,7 @@ export const AdminPermissionsDialog: React.FC<ProfileDialogProps> = ({ user, onC
         await update({
           before: saved.adminPermissions,
           adminPermissions: before,
-          ...(rolesReady && { beforeAdminRoleIds: saved.adminRoleIds, adminRoleIds: beforeRoleIds }),
+          ...(sendsRoles && { beforeAdminRoleIds: saved.adminRoleIds, adminRoleIds: beforeRoleIds }),
           reason: undoAdminReason(reason),
         });
       },
@@ -78,124 +95,162 @@ export const AdminPermissionsDialog: React.FC<ProfileDialogProps> = ({ user, onC
       open
       onClose={onClose}
       title="Edit admin access"
-      description={`Delegated access for ${displayName(user)}. Roles and direct permissions each open part of the admin area without making them a Super Admin.`}
+      description={
+        superAdmin
+          ? `${displayName(user)} is a Super Admin and holds every permission. Change their role to limit their access.`
+          : `Delegated access for ${displayName(user)}. Roles and direct permissions each open part of the admin area without making them a Super Admin.`
+      }
       reasonPresets={ADMIN_REASON_PRESETS.permissionsChange}
       confirmLabel="Save access"
       tone="danger"
       blockedReason={
         isSelf
           ? 'You cannot change your own admin permissions.'
-          : user.isAdmin
-            ? 'Super Admins hold every permission. Change their role to limit their access.'
-            : unchanged
-              ? 'Change a role or permission first.'
-              : null
+          : unchanged
+            ? superAdmin
+              ? 'A Super Admin already holds every permission.'
+              : 'Change a role or permission first.'
+            : null
       }
       onConfirm={handleConfirm}
       data-testid="admin-permissions-dialog"
     >
-      <Stack gap={1.25} data-testid="admin-permissions-dialog-roles">
-        <SectionLabel>Roles</SectionLabel>
-        {rolesQuery.isLoading ? (
-          <Typography level="body-xs" sx={{ color: 'admin.inkMuted' }}>
-            Loading roles...
-          </Typography>
-        ) : rolesQuery.isError || !rolesReady ? (
-          <Typography
-            level="body-xs"
-            sx={{ color: 'admin.inkMuted' }}
-            data-testid="admin-permissions-dialog-roles-unavailable"
-          >
-            Roles could not be loaded. Role assignments stay as they are.
-          </Typography>
-        ) : roles.length === 0 ? (
-          <Typography
-            level="body-xs"
-            sx={{ color: 'admin.inkMuted' }}
-            data-testid="admin-permissions-dialog-roles-empty"
-          >
-            No roles yet. Create one on the Roles page.
-          </Typography>
-        ) : (
-          roles.map(role => {
-            const id = role.id.toLowerCase();
-            const checked = roleIds.includes(id);
-            // Removing a held role never grants anything, so only adding is gated.
-            const blocked = checked ? null : roleGrantBlockedReason(currentUser, role);
+      {!superAdmin && (
+        <Stack gap={1.25} data-testid="admin-permissions-dialog-roles">
+          <SectionLabel>Roles</SectionLabel>
+          {rolesQuery.isLoading ? (
+            <Typography level="body-xs" sx={{ color: 'admin.inkMuted' }}>
+              Loading roles...
+            </Typography>
+          ) : rolesQuery.isError || !rolesReady ? (
+            <Typography
+              level="body-xs"
+              sx={{ color: 'admin.inkMuted' }}
+              data-testid="admin-permissions-dialog-roles-unavailable"
+            >
+              Roles could not be loaded. Role assignments stay as they are.
+            </Typography>
+          ) : roles.length === 0 ? (
+            <Typography
+              level="body-xs"
+              sx={{ color: 'admin.inkMuted' }}
+              data-testid="admin-permissions-dialog-roles-empty"
+            >
+              No roles yet. Create one on the Roles page.
+            </Typography>
+          ) : (
+            roles.map(role => {
+              const id = role.id.toLowerCase();
+              const checked = roleIds.includes(id);
+              const blocked = checked
+                ? roleRemovalBlockedReason(currentUser, role, [
+                    ...selected,
+                    ...roles
+                      .filter(other => other.id.toLowerCase() !== id && roleIds.includes(other.id.toLowerCase()))
+                      .flatMap(other => other.permissions),
+                  ])
+                : roleGrantBlockedReason(currentUser, role);
+              return (
+                <Checkbox
+                  key={id}
+                  checked={checked}
+                  disabled={isSelf || !!blocked}
+                  onChange={event => toggleRole(id, event.target.checked)}
+                  label={
+                    <Stack>
+                      <Typography level="body-sm" fontWeight="md">
+                        {role.name}
+                      </Typography>
+                      <Typography level="body-xs" sx={{ color: 'admin.inkMuted' }}>
+                        {describeSet(role.permissions)}
+                      </Typography>
+                      {blocked && (
+                        <Typography
+                          level="body-xs"
+                          sx={{ color: 'admin.inkMuted' }}
+                          data-testid={`admin-permissions-dialog-role-${id}-blocked`}
+                        >
+                          {blocked}
+                        </Typography>
+                      )}
+                    </Stack>
+                  }
+                  data-testid={`admin-permissions-dialog-role-${id}-checkbox`}
+                />
+              );
+            })
+          )}
+        </Stack>
+      )}
+      {!superAdmin && (
+        <Stack gap={1.25} data-testid="admin-permissions-dialog-list">
+          <SectionLabel>Direct permissions</SectionLabel>
+          {ADMIN_PERMISSIONS.map(id => {
+            // Only a holder can grant or revoke a holder-granted permission (assertCanChangeHolderGrantedPermissions).
+            const unheld = isHolderGrantedAdminPermission(id) && !hasAdminPermission(currentUser, id);
             return (
               <Checkbox
                 key={id}
-                checked={checked}
-                disabled={locked || !!blocked}
-                onChange={event => toggleRole(id, event.target.checked)}
+                checked={selected.includes(id)}
+                disabled={isSelf || unheld}
+                onChange={event => toggle(id, event.target.checked)}
                 label={
                   <Stack>
-                    <Typography level="body-sm" fontWeight="md">
-                      {role.name}
-                    </Typography>
+                    <Stack direction="row" alignItems="center" gap={1}>
+                      <Typography level="body-sm" fontWeight="md">
+                        {ADMIN_PERMISSION_LABELS[id].label}
+                      </Typography>
+                      {isSensitivePermission(id) && (
+                        <StatusChip
+                          tone="neutral"
+                          label="Sensitive"
+                          data-testid={`admin-permissions-dialog-${testIdOf(id)}-sensitive`}
+                        />
+                      )}
+                    </Stack>
                     <Typography level="body-xs" sx={{ color: 'admin.inkMuted' }}>
-                      {describeSet(role.permissions)}
+                      {ADMIN_PERMISSION_LABELS[id].description}
                     </Typography>
-                    {blocked && (
+                    {unheld && (
                       <Typography
                         level="body-xs"
                         sx={{ color: 'admin.inkMuted' }}
-                        data-testid={`admin-permissions-dialog-role-${id}-blocked`}
+                        data-testid={`admin-permissions-dialog-${testIdOf(id)}-unheld`}
                       >
-                        {blocked}
+                        {UNHELD_HOLDER_GRANTED_HINT}
                       </Typography>
                     )}
                   </Stack>
                 }
-                data-testid={`admin-permissions-dialog-role-${id}-checkbox`}
+                data-testid={`admin-permissions-dialog-${testIdOf(id)}-checkbox`}
               />
             );
-          })
-        )}
-      </Stack>
-      <Stack gap={1.25} data-testid="admin-permissions-dialog-list">
-        <SectionLabel>Direct permissions</SectionLabel>
-        {ADMIN_PERMISSIONS.map(id => (
-          <Checkbox
-            key={id}
-            checked={selected.includes(id)}
-            disabled={locked}
-            onChange={event => toggle(id, event.target.checked)}
-            label={
-              <Stack>
-                <Typography level="body-sm" fontWeight="md">
-                  {ADMIN_PERMISSION_LABELS[id].label}
-                </Typography>
-                <Typography level="body-xs" sx={{ color: 'admin.inkMuted' }}>
-                  {ADMIN_PERMISSION_LABELS[id].description}
-                </Typography>
-              </Stack>
-            }
-            data-testid={`admin-permissions-dialog-${testIdOf(id)}-checkbox`}
-          />
-        ))}
-      </Stack>
-      <Stack gap={0.5} data-testid="admin-permissions-dialog-effective">
-        <SectionLabel>Effective permissions</SectionLabel>
-        {effective.length === 0 ? (
-          <Typography level="body-xs" sx={{ color: 'admin.inkMuted' }}>
-            None
-          </Typography>
-        ) : (
-          effective.map(entry => (
-            <Typography
-              key={entry.id}
-              level="body-xs"
-              data-testid={`admin-permissions-dialog-effective-${testIdOf(entry.id)}`}
-            >
-              {ADMIN_PERMISSION_LABELS[entry.id].label}{' '}
-              <Typography component="span" sx={{ color: 'admin.inkMuted' }}>
-                ({describeProvenance(entry)})
-              </Typography>
+          })}
+        </Stack>
+      )}
+      {!superAdmin && (
+        <Stack gap={0.5} data-testid="admin-permissions-dialog-effective">
+          <SectionLabel>Effective permissions</SectionLabel>
+          {effective.length === 0 ? (
+            <Typography level="body-xs" sx={{ color: 'admin.inkMuted' }}>
+              None
             </Typography>
-          ))
-        )}
-      </Stack>
+          ) : (
+            effective.map(entry => (
+              <Typography
+                key={entry.id}
+                level="body-xs"
+                data-testid={`admin-permissions-dialog-effective-${testIdOf(entry.id)}`}
+              >
+                {ADMIN_PERMISSION_LABELS[entry.id].label}{' '}
+                <Typography component="span" sx={{ color: 'admin.inkMuted' }}>
+                  ({describeProvenance(entry)})
+                </Typography>
+              </Typography>
+            ))
+          )}
+        </Stack>
+      )}
       {!sameSet(selected, before) && (
         <Typography level="body-xs" data-testid="admin-permissions-dialog-preview">
           Direct: {describeSet(before)} {'\u2192'} {describeSet(selected)}

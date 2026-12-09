@@ -22,6 +22,7 @@ import { dispatchWithLogger } from '@bike4mind/server-utils/queueHandlers/utils'
 import { isSettingEnabled } from '@bike4mind/server-utils/middlewares/featureFlag';
 import { sendToQueue } from '@bike4mind/server-utils/utils/sqs';
 import {
+  connectingAccountCanRead,
   getBranchHeadSha,
   getGitHubLakeAppConfig,
   getInstallationOctokit,
@@ -31,6 +32,7 @@ import {
 } from '@bike4mind/server-utils/integrations/github/dataLake/lakeAppClient';
 import { releaseGitHubLakeConnection } from '@bike4mind/server-utils/integrations/github/dataLake/githubLakeConnection';
 import { resolveRoleAdminPermissions } from '@bike4mind/server-utils/auth/adminRoles';
+import { connectingUserCanStillManage } from '@bike4mind/server-utils/dataLakes/authorizeLakeConnectorAccess';
 import { runGitHubLakeSlice } from '@workers/queueHandlers/githubLakeSlice';
 import { settleLakeIngestBatch } from '@workers/queueHandlers/lakeIngestShared';
 import { Resource } from 'sst';
@@ -46,6 +48,10 @@ const DEFAULT_RUN_BUDGET_MS = 9 * 60_000;
 
 export const GITHUB_LAKE_RECONNECT_MESSAGE =
   'The GitHub App can no longer read this repository (it was uninstalled, or the repository was removed from its selection). Reconnect the repository.';
+
+/** Re-sync re-checks the same account and parks the connection again, so only a reconnect clears it. */
+export const GITHUB_LAKE_CONNECTOR_ACCESS_LOST_MESSAGE =
+  'The GitHub account that connected this repository can no longer read it. Reconnect the repository.';
 
 const Payload = z
   .object({
@@ -249,6 +255,15 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
       return;
     }
     await resolveRoleAdminPermissions(user);
+    if (!(await connectingUserCanStillManage(user, lake))) {
+      logger.warn('[githubLakeIngest] connecting user can no longer manage the lake; dropping', { connectionId: id });
+      await settle(resumeBatchId);
+      await release(
+        'The account that connected this repository can no longer manage this data lake. Reconnect the repository.',
+        'error'
+      );
+      return;
+    }
     const config = getGitHubLakeAppConfig();
     if (!config) {
       await settle(resumeBatchId);
@@ -350,6 +365,24 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
     } catch (error) {
       if (await shedBeforeSlice(error)) return;
       throw error;
+    }
+
+    if (connection.connectedByGitHubId != null) {
+      let canRead: boolean;
+      try {
+        canRead = await connectingAccountCanRead(octokit, gitHubRepo.fullName, connection.connectedByGitHubId);
+      } catch (error) {
+        if (await shedBeforeSlice(error)) return;
+        throw error;
+      }
+      if (!canRead) {
+        logger.warn('[githubLakeIngest] connecting GitHub account can no longer read the repository; dropping', {
+          connectionId: id,
+        });
+        await settle(resumeBatchId);
+        await release(GITHUB_LAKE_CONNECTOR_ACCESS_LOST_MESSAGE, 'access_lost');
+        return;
+      }
     }
 
     let commitSha = pinnedCommitSha;

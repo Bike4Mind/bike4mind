@@ -3,6 +3,7 @@ import { ForbiddenError } from './errors';
 
 export const ADMIN_PERMISSIONS = [
   'support:read',
+  'logs:read_restricted',
   'credits:adjust',
   'users:moderate',
   'users:impersonate',
@@ -11,6 +12,11 @@ export const ADMIN_PERMISSIONS = [
   'users:export',
   'settings:manage',
   'models:curate',
+  'analytics:read',
+  'status:manage',
+  'orgs:manage',
+  'credits:self_grant',
+  'credits:approve_self_grant',
 ] as const;
 
 export const AdminPermissionSchema = z.enum(ADMIN_PERMISSIONS);
@@ -19,6 +25,39 @@ export const AdminPermissionsSchema = z
   .max(ADMIN_PERMISSIONS.length)
   .refine(ids => new Set(ids).size === ids.length, 'Admin permissions must not repeat');
 export type AdminPermissionId = z.infer<typeof AdminPermissionSchema>;
+
+/**
+ * Permissions only a holder can grant or revoke (assertCanChangeHolderGrantedPermissions), so a delegated admin
+ * without one cannot hand it out. Holding one alone grants no admin access. Full admins hold them like any other.
+ */
+export const HOLDER_GRANTED_ADMIN_PERMISSIONS = [
+  'credits:self_grant',
+  'credits:approve_self_grant',
+] as const satisfies readonly AdminPermissionId[];
+
+export const isHolderGrantedAdminPermission = (permission: string): boolean =>
+  (HOLDER_GRANTED_ADMIN_PERMISSIONS as readonly string[]).includes(permission);
+
+const ADMIN_ACCESS_PERMISSIONS = ADMIN_PERMISSIONS.filter(permission => !isHolderGrantedAdminPermission(permission));
+
+/**
+ * Refuses a change that adds or removes a holder-granted permission the actor does not hold themselves, so a
+ * second account of the same person cannot hand one out. `before` and `after` are effective permission sets
+ * (direct grants plus role permissions).
+ */
+export function assertCanChangeHolderGrantedPermissions(
+  actor: AdminIdentity | null | undefined,
+  before: readonly string[],
+  after: readonly string[]
+): void {
+  const changed = HOLDER_GRANTED_ADMIN_PERMISSIONS.filter(
+    permission => before.includes(permission) !== after.includes(permission)
+  );
+  const missing = changed.filter(permission => !hasAdminPermission(actor, permission));
+  if (missing.length > 0) {
+    throw new ForbiddenError(`Only an admin who holds ${missing.join(', ')} can grant or revoke it`);
+  }
+}
 
 /** Bounds how many admin roles (adminRoles.ts) one user can hold, so per-request resolution stays one small query. */
 export const MAX_ADMIN_ROLES_PER_USER = 20;
@@ -61,6 +100,19 @@ export const sortAdminPermissions = (ids: readonly string[]): AdminPermissionId[
 export type AdminPermissionRequirement = AdminPermissionId | readonly AdminPermissionId[];
 
 /**
+ * Model log listing: browsing needs `support:read` or `logs:read_restricted`, while opening one log's
+ * content needs `logs:read_restricted` itself (`pages/api/admin/model-logs/[id].ts`).
+ */
+export const MODEL_LOGS_READ = ['support:read', 'logs:read_restricted'] as const satisfies readonly AdminPermissionId[];
+
+/** Moderation incident list and summary; viewing an incident's image needs `logs:read_restricted` itself. */
+export const MODERATION_INCIDENTS_READ = [
+  'support:read',
+  'users:moderate',
+  'logs:read_restricted',
+] as const satisfies readonly AdminPermissionId[];
+
+/**
  * The reads of a page whose writes need `settings:manage`: a settings manager can open the page
  * it edits without also holding `support:read`. Shared by those routes' GET declarations and their
  * admin console tabs (`adminTabPermissions.ts`), so the two stay in step.
@@ -72,6 +124,21 @@ export const MODERATION_PAGE_READ = ['support:read', 'users:moderate'] as const 
 
 /** The same for credits: the credit, grant and subscription reads a `credits:adjust` delegate needs beside its writes. */
 export const CREDITS_PAGE_READ = ['support:read', 'credits:adjust'] as const satisfies readonly AdminPermissionId[];
+
+/** The reads of the status page admin: a `status:manage` delegate sees what a support reader sees. */
+export const STATUS_PAGE_READ = ['support:read', 'status:manage'] as const satisfies readonly AdminPermissionId[];
+
+/**
+ * Reads the Revenue, Credits and Dashboard tabs share with pages that stay open to `support:read`, so
+ * an `analytics:read` delegate can load them without narrowing those other pages.
+ */
+export const ANALYTICS_PAGE_READ = ['support:read', 'analytics:read'] as const satisfies readonly AdminPermissionId[];
+
+/** The credit reads a `credits:adjust` delegate needs, plus the Credits tab's `analytics:read` delegates. */
+export const CREDITS_ANALYTICS_READ = [
+  ...CREDITS_PAGE_READ,
+  'analytics:read',
+] as const satisfies readonly AdminPermissionId[];
 
 /**
  * Settings that constrain delegated admins themselves, so `settings:manage` alone must not loosen them:
@@ -90,9 +157,17 @@ export const FULL_ADMIN_SETTING_KEYS: ReadonlySet<string> = new Set([
   'allowTrustedDevices',
   // Sets how large a signup grant may be while the signup assessment policy is off (checkSignupGrantSave).
   'signupGrantUnprotectedMaxCredits',
+  // The From line of every system email, sign-in codes and password resets included.
+  'mailFrom',
+  // Turn the status tick, its public page and the paid synthetic LLM probe on or off.
+  'statusPageEnabled',
+  'statusPagePublicEnabled',
+  'statusPageSyntheticLlmEnabled',
+  // The kill switch for relay tickets (apps/client/server/remoteHosts).
+  'remoteAccessEnabled',
 ]);
 
-type AdminIdentity = {
+export type AdminIdentity = {
   isAdmin?: boolean | null;
   /** Direct grants, stored on the user. */
   adminPermissions?: readonly string[] | null;
@@ -102,7 +177,10 @@ type AdminIdentity = {
   adminRoleIds?: readonly unknown[] | null;
 };
 
-/** Effective = direct grants UNION role permissions; a user whose roles were not resolved has only the former. */
+/**
+ * Effective = direct grants UNION role permissions; a user whose roles were not resolved has only the former.
+ * Full admins hold every permission.
+ */
 export function hasAdminPermission(user: AdminIdentity | null | undefined, permission: AdminPermissionId): boolean {
   return (
     user?.isAdmin === true ||
@@ -125,13 +203,19 @@ export function meetsAdminPermissionRequirement(
  */
 export function canAccessAdmin(user: AdminIdentity | null | undefined): boolean {
   return (
-    ADMIN_PERMISSIONS.some(permission => hasAdminPermission(user, permission)) || (user?.adminRoleIds?.length ?? 0) > 0
+    ADMIN_ACCESS_PERMISSIONS.some(permission => hasAdminPermission(user, permission)) ||
+    (user?.adminRoleIds?.length ?? 0) > 0
   );
 }
 
 /** Full admin is exactly the legacy `isAdmin` flag; holding every explicit permission is still delegated access. */
 export function isFullAdmin(user: AdminIdentity | null | undefined): boolean {
   return user?.isAdmin === true;
+}
+
+/** For actions no delegated permission covers. `action` completes "Only full administrators can <action>". */
+export function assertFullAdmin(actor: AdminIdentity | null | undefined, action: string): void {
+  if (!isFullAdmin(actor)) throw new ForbiddenError(`Only full administrators can ${action}`);
 }
 
 export function missingAdminPermissionMessage(requirement: AdminPermissionRequirement): string {

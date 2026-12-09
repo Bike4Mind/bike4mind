@@ -41,7 +41,7 @@ describe('model catalog seed (no DB)', () => {
   });
 
   it('keeps superseded OpenAI models selectable after a catalog round-trip', () => {
-    for (const modelId of [ChatModels.GPT5_6_SOL, ChatModels.GPT5_4, ChatModels.GPT5_2, ChatModels.GPT5]) {
+    for (const modelId of [ChatModels.GPT5_6_SOL, ChatModels.GPT5_5, ChatModels.GPT5_4, ChatModels.GPT5_2]) {
       const entry = seed.entries.find(candidate => candidate.modelId === modelId);
       expect(entry?.patch.lifecycle).toMatchObject({ isSuperseded: true, status: 'active' });
       const record = ModelRecordWrite.parse(entry?.patch);

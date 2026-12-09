@@ -1,19 +1,23 @@
-import { AdminSettings } from '@bike4mind/database/infra';
+import { refuseExchangeKey } from '@server/auth/refuseExchangeKey';
+import { AdminSettings } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
 import {
   ApiKeyScope,
   allSettingDefinitions,
   hasAdminPermission,
   isEnforceCreditsLocked,
-  redactSettingSecrets,
   settingsMap,
   userReadableSettingKeys,
   type AdminSettingDoc,
 } from '@bike4mind/common';
-import { decryptAtRest } from '@bike4mind/utils/security';
+import { redactStoredSetting } from '@server/utils/redactStoredSetting';
 import { baseApi } from '@server/middlewares/baseApi';
 import { ensurePublicSettingsArtifactOncePerInstance } from '@server/utils/publicSettingsArtifact';
 
-const handler = baseApi({ auth: true }).get(async (req, res) => {
+const handler = baseApi({
+  requiredScopes: [ApiKeyScope.ME_READ, ApiKeyScope.ADMIN],
+  grandfatherLegacyKeys: true,
+}).get(async (req, res) => {
+  if (refuseExchangeKey(req, res)) return;
   // Bootstrap/self-heal the public CDN config artifact once per Lambda instance (M2.5).
   // Kick it off here and await before responding (below) - overlapping it with the settings
   // query. It MUST be awaited: in Lambda, un-awaited work is dropped when the handler
@@ -23,9 +27,9 @@ const handler = baseApi({ auth: true }).get(async (req, res) => {
 
   // Opt-IN for non-admins. The previous filter was opt-OUT on `isSensitive`, so every
   // setting nobody remembered to tag reached any authenticated caller (or API key) --
-  // sreAgentConfig, secopsTriageConfig, contextTelemetryAlerts and prReportIdentityMap
-  // among them: operational config and a staff-to-Slack identity map, none of it
-  // `isSensitive`, none of it the caller's business. See userReadableSettingKeys().
+  // sreAgentConfig, contextTelemetryAlerts and prReportIdentityMap among them: operational
+  // config and a staff-to-Slack identity map, none of it `isSensitive`, none of it the
+  // caller's business. See userReadableSettingKeys().
   const canReadFullCatalog =
     hasAdminPermission(req.user, 'settings:manage') &&
     (!req.apiKeyInfo || req.apiKeyInfo.scopes.includes(ApiKeyScope.ADMIN));
@@ -51,17 +55,9 @@ const handler = baseApi({ auth: true }).get(async (req, res) => {
   // Server-side consumers (apiKeyService.getEffective*) read AdminSettings directly and
   // are unaffected by this endpoint.
   //
-  // Sensitive values are stored encrypted; decrypt before redacting so the mask carries the
-  // real last-4 rather than the ciphertext tail. Only the mask leaves the server - the
-  // decrypted plaintext exists here just long enough to compute it. decryptAtRest passes a
-  // plaintext (not-yet-migrated) or non-encrypted value through unchanged.
-  const redacted: AdminSettingDoc[] = (settings ?? []).map(setting => {
-    const decrypted =
-      typeof setting.settingValue === 'string'
-        ? { ...setting, settingValue: decryptAtRest(setting.settingValue) }
-        : setting;
-    return redactSettingSecrets(decrypted as unknown as AdminSettingDoc);
-  });
+  // Sensitive values are stored encrypted; redactStoredSetting decrypts only those, so the mask
+  // carries the real last-4 rather than the ciphertext tail and only the mask leaves the server.
+  const redacted: AdminSettingDoc[] = (settings ?? []).map(redactStoredSetting);
 
   // Hosted always meters credits, even if a stored row says false.
   if (isEnforceCreditsLocked()) {

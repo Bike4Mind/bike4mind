@@ -1,5 +1,12 @@
-import { isTurnBudgetStop, type ChatMessage, type ChatSession, type ChatSessionSummary } from './chat';
+import {
+  HOST_STOPPED_STOP,
+  isTurnBudgetStop,
+  type ChatMessage,
+  type ChatSession,
+  type ChatSessionSummary,
+} from './chat';
 import { mentionedRefs } from './githubRefs';
+import { latestTodos, todoProgress } from './todos';
 
 /**
  * How a spawned session ended, classified once for the two audiences that read it.
@@ -25,6 +32,16 @@ export type ChildOutcome =
   /** Someone pressed stop. */
   | 'aborted';
 
+/**
+ * Outcomes where the child did not get its work done, which the UI marks red. 'max-tokens' and
+ * 'no-reply' are not here: the run ended on its own, and the UI only notes a cut-short reply.
+ */
+const UNFINISHED_OUTCOMES: ReadonlySet<ChildOutcome> = new Set(['failed', 'aborted', 'turn-budget', 'context-limit']);
+
+export function isUnfinishedOutcome(outcome: ChildOutcome | undefined): boolean {
+  return outcome !== undefined && UNFINISHED_OUTCOMES.has(outcome);
+}
+
 /** Only the last assistant turn decides: an earlier failure that a later turn recovered from does not count. */
 export function classifyMessagesOutcome(messages: readonly ChatMessage[]): ChildOutcome {
   const last = [...messages].reverse().find(message => message.role === 'assistant');
@@ -33,7 +50,8 @@ export function classifyMessagesOutcome(messages: readonly ChatMessage[]): Child
   if (isTurnBudgetStop(last.stopReason)) return 'turn-budget';
   if (last.stopReason === 'context_limit') return 'context-limit';
   if (last.stopReason === 'max_tokens') return 'max-tokens';
-  if (last.stopReason === 'aborted') return 'aborted';
+  // A turn the host stopped under is reported as stopped, never as finished: it did not get to answer.
+  if (last.stopReason === 'aborted' || last.stopReason === HOST_STOPPED_STOP) return 'aborted';
   return 'finished';
 }
 
@@ -57,6 +75,8 @@ export function summarizeSession(session: ChatSession): ChatSessionSummary {
   const totalUsdCost = sumUsage(messages, 'usdCost');
   const totalCredits = sumUsage(messages, 'creditsUsed');
   const githubRefs = mentionedRefs(messages);
+  const items = latestTodos(messages);
+  const plan = items && todoProgress(items);
   return {
     ...summary,
     messageCount: messages.length,
@@ -65,6 +85,7 @@ export function summarizeSession(session: ChatSession): ChatSessionSummary {
     ...(totalUsdCost !== undefined ? { totalUsdCost } : {}),
     ...(totalCredits !== undefined ? { totalCredits } : {}),
     ...(githubRefs.length > 0 ? { githubRefs } : {}),
+    ...(plan?.total ? { plan } : {}),
   };
 }
 

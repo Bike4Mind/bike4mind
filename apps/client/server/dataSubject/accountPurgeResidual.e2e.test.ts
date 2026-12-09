@@ -8,13 +8,12 @@ import {
   FabFile,
   AssistantInstructionModel,
   assistantInstructionRepository,
+  oauthClientRoleAssignmentRepository,
+  oauthClientSignInRepository,
   mongoose,
 } from '@bike4mind/database';
 import { inboxRepository } from '@bike4mind/database/social';
 import type { MongoMemoryReplSet } from 'mongodb-memory-server';
-// Registered outside the `@bike4mind/database` barrel, so they register only when imported.
-import '@bike4mind/server-utils/models/Subscription';
-import '@bike4mind/server-utils/models/UserSubscription';
 import {
   createMongoReplSet,
   MONGO_TEST_TIMEOUT_MS,
@@ -48,6 +47,10 @@ vi.mock('@bike4mind/server-utils/services/cdn/invalidateRouterCdn', async import
   ...(await importOriginal<typeof import('@bike4mind/server-utils/services/cdn/invalidateRouterCdn')>()),
   createCdnInvalidationBatch: () => ({ add: vi.fn(), flush: vi.fn() }),
 }));
+vi.mock('@bike4mind/server-utils/utils/storage/index', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/server-utils/utils/storage/index')>()),
+  getGeneratedImageStorage: () => ({ deletePermanently: vi.fn(), deletePrefixPermanently: vi.fn() }),
+}));
 vi.mock('@bike4mind/services', async importOriginal => {
   const actual = await importOriginal<typeof import('@bike4mind/services')>();
   return { ...actual, authSessionService: { ...actual.authSessionService, endRealtimeConnections: vi.fn() } };
@@ -57,13 +60,13 @@ import { completeAccountDeletion, type ErasureRegistry } from '@bike4mind/server
 import { PlatformEndUser, platformEndUserRepository } from '@bike4mind/database/ai';
 import { erasureIdHash } from '@bike4mind/server-utils/privacy/erasureHash';
 import { reapplyErasure } from '../users/reapplyErasure';
-import { erasureRegistry } from './erasureRegistry';
-import { DELETED_USER_ID } from './placeholder';
-import { SubjectErasurePlan } from './subjectErasurePlan';
-import { SubjectErasureExecutor } from './subjectErasureExecutor';
-import { SubjectRecordExport } from './subjectRecordExport';
-import { aiHolders } from './registry/ai';
-import { DATA_HOLDER_REGISTRY } from './registry';
+import { erasureRegistry } from '@bike4mind/server-utils/dataSubject/erasureRegistry';
+import { DELETED_USER_ID } from '@bike4mind/server-utils/dataSubject/placeholder';
+import { SubjectErasurePlan } from '@bike4mind/server-utils/dataSubject/subjectErasurePlan';
+import { SubjectErasureExecutor } from '@bike4mind/server-utils/dataSubject/subjectErasureExecutor';
+import { SubjectRecordExport } from '@bike4mind/server-utils/dataSubject/subjectRecordExport';
+import { aiHolders } from '@bike4mind/server-utils/dataSubject/registry/ai';
+import { DATA_HOLDER_REGISTRY } from '@bike4mind/server-utils/dataSubject/registry/index';
 import { purgePersonalLakeById } from '@bike4mind/server-utils/users/purgeAccountContent';
 
 vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
@@ -179,6 +182,8 @@ async function seedAccount(source: 'self' | 'admin' = 'admin') {
   await insert('Friendship', { requester: userId, recipient: String(other) });
   await insert('McpConnection', { ownerType: 'user', ownerKey: userId, userId, slug: 'mine' });
   await insert('CallableFunction', { ownerType: 'user', ownerKey: userId, userId, slug: 'mine' });
+  await insert('CallableFunctionCall', { functionId: 'f1', callerUserId: userId, ownerUserId: userId, outcome: 'ok' });
+  await insert('CallableFunctionResult', { callId: 'c1', functionId: 'f1', callerUserId: userId, state: 'finished' });
   await insert('GenerationJob', { ownerType: 'User', ownerId: userId });
   await insert('Activity', { ownerType: 'User', ownerId: userId });
   await insert('TaskSchedule', { payload: { userId } });
@@ -202,7 +207,8 @@ async function seedAccount(source: 'self' | 'admin' = 'admin') {
   // Soft-deleted rows still name the person and must go too.
   await insert('Project', { name: 'Trashed project', userId, deletedAt: new Date() });
   await insert('DeepAgentEpisode', { agentId, deletedAt: new Date() });
-  return { userId, email: `erase-${userId}@example.test`, sharedNotebook, teamRows, other: String(other), shared };
+  const email = `erase-${userId}@example.test`;
+  return { userId, email, emails: [email], sharedNotebook, teamRows, other: String(other), shared };
 }
 
 describe('admin erasure against the real data holder registry', () => {
@@ -245,6 +251,47 @@ describe('admin erasure against the real data holder registry', () => {
     expect(await mongoose.model('Inbox').collection.countDocuments({ receiverId: other })).toBe(0);
   });
 
+  it.each(['self', 'admin'] as const)(
+    'deletes the apps the person signed in to and keeps another user rows (%s deletion)',
+    async source => {
+      const { userId, other } = await seedAccount(source);
+      const at = new Date();
+      await oauthClientSignInRepository.recordSignIn({ userId, clientId: 'app-a', at });
+      await oauthClientSignInRepository.recordSignIn({ userId, clientId: 'app-b', at });
+      await oauthClientSignInRepository.recordSignIn({ userId: other, clientId: 'app-a', at });
+
+      await expect(completeAccountDeletion(userId, { logger: logger as never, erasureRegistry })).resolves.toEqual({
+        deleted: true,
+      });
+
+      expect(await oauthClientSignInRepository.listByUser(userId)).toEqual([]);
+      expect((await oauthClientSignInRepository.listByUser(other)).map(row => row.clientId)).toEqual(['app-a']);
+    }
+  );
+
+  it.each(['self', 'admin'] as const)(
+    'deletes the app roles the person holds and keeps another user rows (%s deletion)',
+    async source => {
+      const { userId, other } = await seedAccount(source);
+      const assignedBy = new mongoose.Types.ObjectId().toString();
+      await oauthClientRoleAssignmentRepository.assign({ userId, clientId: 'app-a', role: 'editor', assignedBy });
+      await oauthClientRoleAssignmentRepository.assign({ userId, clientId: 'app-b', role: 'viewer', assignedBy });
+      await oauthClientRoleAssignmentRepository.assign({
+        userId: other,
+        clientId: 'app-a',
+        role: 'editor',
+        assignedBy,
+      });
+
+      await expect(completeAccountDeletion(userId, { logger: logger as never, erasureRegistry })).resolves.toEqual({
+        deleted: true,
+      });
+
+      expect(await oauthClientRoleAssignmentRepository.listByUser(userId)).toEqual([]);
+      expect((await oauthClientRoleAssignmentRepository.listByUser(other)).map(row => row.clientId)).toEqual(['app-a']);
+    }
+  );
+
   it('erases a personal file with its chunks and leaves a team file and its chunks in place', async () => {
     const { userId, shared } = await seedAccount();
     const personalFile = await insert('FabFile', { userId, fileName: 'personal.txt' });
@@ -268,7 +315,7 @@ describe('admin erasure against the real data holder registry', () => {
 });
 
 /** What the registry finds naming a subject once their account is gone, per collection. */
-async function leftNaming(subject: { userId: string; email: string }) {
+async function leftNaming(subject: { userId: string; emails: string[] }) {
   const collections = await new SubjectErasurePlan(subject).collections();
   return collections.map(({ model, deleted, anonymized, retained }) => ({ model, deleted, anonymized, retained }));
 }
@@ -453,7 +500,7 @@ describe('canonical personal lake ownership', () => {
         ...(kind === 'expired-owner' ? { expiresAt: new Date(Date.now() - 1_000) } : {}),
       });
     const registry = { DataLake: aiHolders.DataLake };
-    const subject = { userId, email: null };
+    const subject = { userId, emails: [] };
     const exporter = new SubjectRecordExport(subject, registry);
     const records = [];
     for await (const record of exporter.records('DataLake')) records.push(record);
@@ -577,7 +624,7 @@ describe('file family authority', () => {
       });
     });
     try {
-      await new SubjectErasureExecutor({ userId, email: null }, async () => {}, registry).run();
+      await new SubjectErasureExecutor({ userId, emails: [] }, async () => {}, registry).run();
     } finally {
       spy.mockRestore();
     }
@@ -598,12 +645,12 @@ describe('file family authority', () => {
       const child = await mongoose.model('FabFileChunk').findById(chunk);
       if (parent && !child) throw new Error('lease lost after child delete');
     };
-    await expect(new SubjectErasureExecutor({ userId, email: null }, checkpoint, registry).run()).rejects.toThrow(
+    await expect(new SubjectErasureExecutor({ userId, emails: [] }, checkpoint, registry).run()).rejects.toThrow(
       'lease lost after child delete'
     );
     expect(await mongoose.model('FabFile').collection.findOne({ _id: file })).not.toBeNull();
     expect(await mongoose.model('FabFileChunk').collection.findOne({ _id: chunk })).not.toBeNull();
-    await new SubjectErasureExecutor({ userId, email: null }, async () => {}, registry).run();
+    await new SubjectErasureExecutor({ userId, emails: [] }, async () => {}, registry).run();
     expect(await mongoose.model('FabFile').collection.findOne({ _id: file })).toBeNull();
     expect(await mongoose.model('FabFileChunk').collection.findOne({ _id: chunk })).toBeNull();
   });
@@ -641,7 +688,7 @@ describe('retained content settlement', () => {
       });
     });
     try {
-      await new SubjectErasureExecutor({ userId, email: null }, async () => {}, { DataLake: aiHolders.DataLake }).run();
+      await new SubjectErasureExecutor({ userId, emails: [] }, async () => {}, { DataLake: aiHolders.DataLake }).run();
     } finally {
       spy.mockRestore();
     }

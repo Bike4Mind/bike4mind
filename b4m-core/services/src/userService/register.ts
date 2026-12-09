@@ -1,8 +1,6 @@
 import {
-  canonicalizeEmail,
   GRANT_PACKAGE_INBOX_CLAIMED_MESSAGE,
   grantPackageRefusalMessage,
-  isGrantPackageExpired,
   IAdminSettingsRepository,
   ICreditLotRepository,
   type IGrantPackageDocument,
@@ -13,14 +11,13 @@ import {
   IUserRepository,
   type SignupProtection,
 } from '@bike4mind/common';
-import { ISubscriberRepository, RegInviteSource } from '@bike4mind/common';
+import { ISubscriberRepository } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
 import { BadRequestError } from '@bike4mind/utils';
 import { z } from 'zod';
 import bcrypt from 'bcryptjs';
 import {
   CURRENT_POLICY_VERSION,
-  DEFAULT_STORAGE_LIMIT_MB,
   resolveUserStorageLimit,
   PENDING_FREE_CREDITS_TAG,
   settingsMap,
@@ -29,15 +26,17 @@ import {
 } from '@bike4mind/common';
 import { type FreeCreditAdapters, releasePendingFreeCredits } from './freeCredits';
 import { shouldBlockDisposableEmail } from './disposableEmail';
-import { OAuthSourceClientLookup, resolveOAuthSourceTag } from './sourceTag';
+import { OAuthSourceClientLookup, oauthSourceTagFor, resolveActiveOAuthClientId } from './sourceTag';
 import { assertUsernameNotReserved } from './reservedUsername';
 import { callerTransactionSession } from './callerTransaction';
 import {
   claimRegistrationInvite,
+  inviteCodeError,
   redeemRegistrationInvite,
   type RegistrationInviteRepository,
   resolveRegistrationInvite,
 } from './registrationInvite';
+import { resolveInviteGrant } from './resolveInviteGrant';
 
 // NOT parsed at runtime - derives the param type via z.infer only. The policy/age fields are
 // enforced by the manual `!== true` / version checks in registerUser below, not by this schema.
@@ -207,102 +206,39 @@ export const registerUser = async (
     : null;
   const invite = resolvedInvite?.invite ?? null;
   let grantPackage: IGrantPackageDocument | null = null;
-  // A legacy package (migrated from an invite's own amounts) keeps the pre-package rules: subscriber
-  // amounts win, its own amount never claims the inbox, and a 0 amount takes the staged signup grant
-  // (which claims the inbox on payout, like any default grant).
   let packageGrantsCredits = false;
   let freeCredits = 0;
-  // True when an operator sized this signup's grant (package, subscriber or invite credits).
-  let explicitAmount = false;
   let storageLimitOverride: number | null = null;
+  let pendingCreditGrant: number | null = null;
+  let takesDefaultGrant = false;
+  let firstLandingPath: string | null = null;
   const isReferralInvite = resolvedInvite?.isReferral ?? false;
 
-  if (invite) {
-    // Merge invite-code-specific tags with admin default tags
-    if (invite.tags && invite.tags.length > 0) {
-      tags = [...new Set([...tags, ...invite.tags])];
+  if (resolvedInvite) {
+    const grant = await resolveInviteGrant(resolvedInvite, normalizedInviteCode, email, {
+      grantPackages: db.grantPackages,
+      subscribers: db.subscribers,
+      logger,
+    });
+    if (grant.refusal) {
+      // The inbox refusal is about the email, not the code, so only the code refusals are tagged for the invite field.
+      throw grant.refusal === GRANT_PACKAGE_INBOX_CLAIMED_MESSAGE
+        ? new BadRequestError(grant.refusal)
+        : inviteCodeError(grant.refusal);
     }
-
-    // Check if this invite is associated with a subscriber for custom credits/storage
-    let subscriberCredits = 0;
-    let subscriberStorage = DEFAULT_STORAGE_LIMIT_MB; // Default storage
-    let subscriberStorageFound = false;
-
-    if (invite.email && db.subscribers) {
-      try {
-        const subscriber = await db.subscribers.findByEmail(invite.email);
-        if (subscriber && subscriber.inviteCode === normalizedInviteCode) {
-          // Use subscriber-specific allocations if available
-          subscriberCredits = isReferralInvite ? 0 : subscriber.startingCredits || 0;
-          // Storage sits outside the signup grant, so a referral invite keeps the subscriber's storage override.
-          subscriberStorage = subscriber.startingStorage || DEFAULT_STORAGE_LIMIT_MB;
-          subscriberStorageFound = true;
-          logger.info(
-            isReferralInvite
-              ? `Applying subscriber storage override for referral invite: ${subscriberStorage}MB storage for ${email}`
-              : `Applying subscriber-specific allocations: ${subscriberCredits} credits, ${subscriberStorage}MB storage for ${email}`
-          );
-        }
-      } catch (error) {
-        logger.warn(`Could not check subscriber allocations for ${email}: ${error}`);
-        // Continue with default values if subscriber lookup fails
-      }
-    }
-
-    // Referral invites carry the inviter's own grant rules, so a package id on one is ignored.
-    if (invite.grantPackageId && invite.source !== RegInviteSource.referral) {
-      grantPackage = db.grantPackages ? await db.grantPackages.findById(invite.grantPackageId) : null;
-      if (!grantPackage) throw new BadRequestError('Invalid invite code');
-      if (!grantPackage.active) throw new BadRequestError(grantPackageRefusalMessage('inactive'));
-      if (isGrantPackageExpired(grantPackage)) throw new BadRequestError(grantPackageRefusalMessage('expired'));
-      packageGrantsCredits = !grantPackage.legacy;
-      // Early, readable refusal for an alias of an inbox that already took a signup grant. The
-      // authoritative claim is made when the grant is released (freeCredits.ts).
-      const claimEmail = canonicalizeEmail(normalizedEmail);
-      if (
-        packageGrantsCredits &&
-        grantPackage.credits > 0 &&
-        claimEmail &&
-        (await db.grantPackages!.isInboxClaimed(claimEmail))
-      ) {
-        throw new BadRequestError(GRANT_PACKAGE_INBOX_CLAIMED_MESSAGE);
-      }
-      if (grantPackage.tags && grantPackage.tags.length > 0) {
-        tags = [...new Set([...tags, ...grantPackage.tags])];
-      }
-    }
-
-    // Invite code credits/storage (set when generating the code)
-    // A referral invitee always takes the default staged grant, so a referral code sizes no credits.
-    const inviteCredits = isReferralInvite
-      ? 0
-      : (grantPackage?.legacy ? grantPackage.credits : invite.startingCredits) || 0;
-    const inviteStorage = (grantPackage?.legacy ? grantPackage.storageMb : invite.startingStorage) || 0;
-
-    // Priority: package > subscriber > invite code. A non-legacy package's amount is authoritative
-    // even at 0; a legacy package stands in for the invite's own amounts.
-    explicitAmount = packageGrantsCredits || subscriberCredits > 0 || inviteCredits > 0;
-    freeCredits = packageGrantsCredits
-      ? grantPackage!.credits
-      : subscriberCredits > 0
-        ? subscriberCredits
-        : inviteCredits;
-
-    // Priority: non-legacy package > subscriber > invite code (or legacy package) > default (1000)
-    const signupStorage =
-      packageGrantsCredits && grantPackage!.storageMb
-        ? grantPackage!.storageMb
-        : subscriberStorageFound
-          ? subscriberStorage
-          : inviteStorage > 0
-            ? inviteStorage
-            : null;
-    storageLimitOverride = signupStorage === DEFAULT_STORAGE_LIMIT_MB ? null : signupStorage;
+    tags = [...new Set([...tags, ...grant.tags])];
+    grantPackage = grant.grantPackage;
+    packageGrantsCredits = grant.packageGrantsCredits;
+    freeCredits = grant.freeCredits;
+    storageLimitOverride = grant.storageLimitOverride;
+    pendingCreditGrant = grant.pendingCreditGrant;
+    takesDefaultGrant = grant.takesDefaultGrant;
+    firstLandingPath = grant.landingPath;
   } else {
     // No invite code - only permitted when open registration is enabled or invite check is skipped
     // (e.g., OTC registration where email ownership is already verified).
     if (!allowOpenRegistration && !skipInviteCheck) {
-      throw new BadRequestError('An invite code is required to register');
+      throw inviteCodeError('An invite code is required to register');
     }
     // Subscriber-specific allocations (`db.subscribers.findByEmail`) are intentionally NOT
     // consulted here: that path requires an invite-code linkage. A known subscriber who
@@ -315,20 +251,18 @@ export const registerUser = async (
     logger.info(`Open registration (no invite) for ${email}: free credits deferred until email verification`);
   }
 
-  // A referral, and an admin bulk, unlimited or pre-source code sizing no amount, take the default
-  // staged grant.
-  const takesDefaultGrant = Boolean(invite) && (isReferralInvite || !explicitAmount);
-
   // invite-resolved credits are deferred behind the same pending tag as the
   // open-registration grant; the amount travels on the user doc.
   if (freeCredits > 0 || takesDefaultGrant) {
     tags = [...new Set([...tags, PENDING_FREE_CREDITS_TAG])];
   }
 
-  // Attribution must never block a signup, so a failed lookup only drops the tag.
+  // Attribution must never block a signup, so a failed lookup only drops the tag and signupClientId.
+  let signupClientId: string | null = null;
   if (sourceClientId && db.oauthClients) {
     try {
-      const sourceTag = await resolveOAuthSourceTag(sourceClientId, db.oauthClients);
+      signupClientId = await resolveActiveOAuthClientId(sourceClientId, db.oauthClients);
+      const sourceTag = signupClientId ? oauthSourceTagFor(signupClientId) : null;
       if (sourceTag) tags = [...new Set([...tags, sourceTag])];
     } catch (error) {
       logger.warn(`Could not resolve OAuth source tag for client ${sourceClientId}: ${error}`);
@@ -357,7 +291,7 @@ export const registerUser = async (
     // This registration path is OTC-only (the only caller, registerViaOTC, always
     // passes password: ''), so the account is passwordless by construction.
     hasUsablePassword: false,
-    tags: tags ?? null,
+    tags,
     systemFiles: [],
     mementos: [],
 
@@ -374,9 +308,9 @@ export const registerUser = async (
     planStorageLimit: null,
     currentStorageSize: 0,
     currentCredits: 0,
-    // Stored even at 0 so a package grant is never mistaken for the default open-registration one.
-    pendingCreditGrant: packageGrantsCredits ? freeCredits : freeCredits > 0 && !referralGrant ? freeCredits : null,
+    pendingCreditGrant,
     ...(packageGrantsCredits ? { grantPackageId: grantPackage!.id } : {}),
+    ...(firstLandingPath ? { firstLandingPath } : {}),
     ...(signupMeta ? { signupMeta } : {}),
     ...(referralGrant ? { signupGrant: referralGrant } : {}),
     level: 'DemoUser',
@@ -421,6 +355,7 @@ export const registerUser = async (
     ...(isReferralInvite && invite
       ? { signupInvite: { source: 'referral' as const, inviteId: invite.id, at: new Date() } }
       : {}),
+    ...(signupClientId ? { signupClientId } : {}),
     numReferralsAvailable,
     stripeCustomerId: null,
     organizationId: null,
@@ -436,7 +371,7 @@ export const registerUser = async (
   };
 
   const inviteClaim = resolvedInvite ? await claimRegistrationInvite(resolvedInvite, db.registrationInvites) : null;
-  if (resolvedInvite && !inviteClaim) throw new BadRequestError('Invite code already used');
+  if (resolvedInvite && !inviteClaim) throw inviteCodeError('Invite code already used');
   // Inside a caller's transaction its rollback restores the claim; a release there would fail on the aborted session.
   const releaseInviteClaim = async () => {
     if (callerTransactionSession()) return;
@@ -465,7 +400,7 @@ export const registerUser = async (
     if (reservation.outcome === 'refused') {
       logger.info(`Grant package ${grantPackage.id} refused a signup: ${reservation.reason}`);
       await releaseInviteClaim();
-      throw new BadRequestError(grantPackageRefusalMessage(reservation.reason));
+      throw inviteCodeError(grantPackageRefusalMessage(reservation.reason));
     }
     releaseRedemption = reservation.release;
   }

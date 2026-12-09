@@ -15,15 +15,22 @@ import {
   Input,
   FormLabel,
   FormControl,
+  Chip,
+  Option,
+  Select,
 } from '@mui/joy';
 import CloseIcon from '@mui/icons-material/Close';
 import { toast } from 'sonner';
 import { useSubmitUserInvitation, useSubmitReferral } from '@client/app/hooks/data/regInvites';
-import { useGetReferralSummary } from '@client/app/hooks/data/referralSummary';
+import { useGetReferralSummary, type InviterMilestone } from '@client/app/hooks/data/referralSummary';
 import { useGetReferralLink } from '@client/app/hooks/data/referralLink';
+import { useMyDelegatedAssignments } from '@client/app/hooks/data/delegatedInvites';
+import { DelegatedInvitePanel } from './DelegatedInvitePanel';
+import { YourInvitesList } from './YourInvitesList';
 import { useCopyToClipboard } from '@client/app/hooks/useCopyToClipboard';
 import type { IReferralResult } from '@client/app/utils/regInviteAPICalls';
 import { getErrorMessage } from '@client/app/utils/error';
+import type { DelegatedSendResult } from '@bike4mind/common';
 import { create } from 'zustand';
 import { Trans, useTranslation } from 'react-i18next';
 import { green, blue, blackAlpha } from '@client/app/utils/themes/colors';
@@ -38,23 +45,37 @@ interface ReferralModalProps {
   inviteType?: ReferralInviteType;
 }
 
+const STANDARD_INVITE_TYPE = 'standard';
+
 export const useReferralModal = create<{
   isOpen: boolean;
-  open: () => void;
+  /** The package to preselect on the next open; null keeps the standard referral. */
+  grantPackageId: string | null;
+  /** Held here so one-time codes survive the send panel unmounting mid-request. */
+  lastSend: { grantPackageId: string; results: DelegatedSendResult[] } | null;
+  delegatedSending: boolean;
+  setLastSend: (lastSend: { grantPackageId: string; results: DelegatedSendResult[] } | null) => void;
+  setDelegatedSending: (sending: boolean) => void;
+  open: (options?: { grantPackageId?: string }) => void;
   close: () => void;
   toggle: () => void;
 }>(set => ({
   isOpen: false,
-  open: () => set({ isOpen: true }),
+  grantPackageId: null,
+  lastSend: null,
+  delegatedSending: false,
+  setLastSend: lastSend => set({ lastSend }),
+  setDelegatedSending: delegatedSending => set({ delegatedSending }),
+  open: options => set({ isOpen: true, grantPackageId: options?.grantPackageId ?? null }),
   close: () => set({ isOpen: false }),
-  toggle: () => set(state => ({ isOpen: !state.isOpen })),
+  toggle: () => set(state => ({ isOpen: !state.isOpen, grantPackageId: null })),
 }));
 
 export const ReferralModal: React.FC<ReferralModalProps> = ({
   tags = [],
   inviteType = ReferralInviteType.referral,
 }) => {
-  const { isOpen, close: onClose } = useReferralModal();
+  const { isOpen, close: onClose, grantPackageId: preselectedPackageId, delegatedSending } = useReferralModal();
 
   const submitUserInvitation = useSubmitUserInvitation();
   const submitReferral = useSubmitReferral();
@@ -75,6 +96,16 @@ export const ReferralModal: React.FC<ReferralModalProps> = ({
     enabled: isOpen && !!userId && inviteType === ReferralInviteType.referral,
   });
   const { copied: linkCopied, handleCopyToClipboard } = useCopyToClipboard();
+
+  const { data: assignments = [] } = useMyDelegatedAssignments({ enabled: isOpen && !!userId });
+  const [pickedInviteType, setPickedInviteType] = useState<string | null>(null);
+  useEffect(() => {
+    if (!isOpen) setPickedInviteType(null);
+  }, [isOpen]);
+  const inviteTypeChoice = pickedInviteType ?? preselectedPackageId ?? STANDARD_INVITE_TYPE;
+  // A choice that is not (or no longer) an assignment falls back to the standard referral.
+  const delegatedAssignment = assignments.find(row => row.package.id === inviteTypeChoice);
+  const delegated = !!delegatedAssignment;
 
   const [friendEmail, setFriendEmail] = useState<string>('');
   const [numReferralsAvailable, setNumReferralsAvailable] = useState<number>(0);
@@ -225,17 +256,46 @@ export const ReferralModal: React.FC<ReferralModalProps> = ({
               : `Invite a friend to ${t('app_name')}!`}
           </Typography>
 
-          <Typography
-            level="body-md"
-            sx={{
-              mb: 3,
-              textAlign: 'center',
-            }}
-          >
-            Enter the email of the person you want to refer to {t('app_name')}
-          </Typography>
+          {assignments.length > 0 && (
+            <FormControl sx={{ mb: 2 }}>
+              <FormLabel sx={{ mb: 0.5 }}>{t('referral.delegated_type_label')}</FormLabel>
+              <Select
+                value={delegatedAssignment ? inviteTypeChoice : STANDARD_INVITE_TYPE}
+                onChange={(_, next) => next && setPickedInviteType(String(next))}
+                disabled={delegatedSending}
+                slotProps={{ button: { 'data-testid': 'referral-invite-type-select' } }}
+              >
+                <Option value={STANDARD_INVITE_TYPE} data-testid="referral-invite-type-option-standard">
+                  {t('referral.delegated_type_standard')}
+                </Option>
+                {assignments.map(row => (
+                  <Option
+                    key={row.package.id}
+                    value={row.package.id}
+                    label={row.package.name}
+                    data-testid={`referral-invite-type-option-${row.package.id}`}
+                  >
+                    {row.package.name} (
+                    {t('referral.delegated_pending', { pending: row.pendingCount, cap: row.pendingCap })})
+                  </Option>
+                ))}
+              </Select>
+            </FormControl>
+          )}
 
-          {referralSummary?.enabled && referralSummary.rewards && (
+          {!delegated && (
+            <Typography
+              level="body-md"
+              sx={{
+                mb: 3,
+                textAlign: 'center',
+              }}
+            >
+              Enter the email of the person you want to refer to {t('app_name')}
+            </Typography>
+          )}
+
+          {!delegated && referralSummary?.enabled && referralSummary.rewards && (
             <Box data-testid="referral-modal-rewards" sx={{ mb: 2, textAlign: 'center' }}>
               {[
                 {
@@ -267,6 +327,10 @@ export const ReferralModal: React.FC<ReferralModalProps> = ({
             </Box>
           )}
 
+          {!delegated && referralSummary?.enabled && referralSummary.milestones.length > 0 && (
+            <ReferralMilestones milestones={referralSummary.milestones} active={referralSummary.active} />
+          )}
+
           {referralSummary?.enabled && (
             <Box
               data-testid="referral-summary"
@@ -294,7 +358,7 @@ export const ReferralModal: React.FC<ReferralModalProps> = ({
             </Box>
           )}
 
-          {referralLink && (
+          {referralLink && !delegated && (
             <FormControl data-testid="referral-link" sx={{ mb: 3 }}>
               <FormLabel sx={{ mb: 0.5 }}>{t('referral.share_link_label')}</FormLabel>
               <Stack direction="row" spacing={1}>
@@ -319,117 +383,163 @@ export const ReferralModal: React.FC<ReferralModalProps> = ({
             </FormControl>
           )}
 
-          <Stack spacing={2.5} sx={{ mb: 3 }}>
-            <FormControl>
-              <FormLabel
-                sx={{
-                  mb: 0.5,
-                }}
-              >
-                Friend&apos;s Email *
-              </FormLabel>
-              <Input
-                slotProps={{ input: { 'data-testid': 'referral-email-input' } }}
-                value={friendEmail}
-                autoFocus
-                onChange={e => setFriendEmail(e.target.value)}
-                sx={{
-                  borderRadius: '4px',
-                  '&:focus-within': {
-                    borderColor: 'primary.500',
-                  },
-                }}
-              />
-            </FormControl>
+          {delegatedAssignment && (
+            <DelegatedInvitePanel key={delegatedAssignment.package.id} assignment={delegatedAssignment} />
+          )}
 
-            <FormControl>
-              <FormLabel
-                sx={{
-                  mb: 0.5,
-                }}
-              >
-                Email Topic
-              </FormLabel>
-              <Input
-                value={emailTitle}
-                onChange={e => setEmailTitle(e.target.value)}
-                placeholder="Message"
-                sx={{
-                  borderRadius: '4px',
-                  '&:focus-within': {
-                    borderColor: 'primary.500',
-                  },
-                }}
-              />
-            </FormControl>
+          {!delegated && (
+            <>
+              <Stack spacing={2.5} sx={{ mb: 3 }}>
+                <FormControl>
+                  <FormLabel
+                    sx={{
+                      mb: 0.5,
+                    }}
+                  >
+                    Friend&apos;s Email *
+                  </FormLabel>
+                  <Input
+                    slotProps={{ input: { 'data-testid': 'referral-email-input' } }}
+                    value={friendEmail}
+                    autoFocus
+                    onChange={e => setFriendEmail(e.target.value)}
+                    sx={{
+                      borderRadius: '4px',
+                      '&:focus-within': {
+                        borderColor: 'primary.500',
+                      },
+                    }}
+                  />
+                </FormControl>
 
-            <FormControl>
-              <FormLabel
-                sx={{
-                  mb: 0.5,
-                }}
-              >
-                Message
-              </FormLabel>
-              <Textarea
-                value={emailBody}
-                onChange={e => setEmailBody(e.target.value)}
-                minRows={4}
-                placeholder="Lorem ipsum dolor sit amet consectetur. Massa nisi mi arcu enim pellentesque tempus diam adipiscing. Tempus eu ac amet vestibulum odio vitae viverra. Sed turpis ullamcorper laoreet consequat egestas dignissim sed."
-                sx={{
-                  borderRadius: '4px',
-                  '&:focus-within': {
-                    borderColor: 'primary.500',
-                  },
-                }}
-              />
-            </FormControl>
-          </Stack>
+                <FormControl>
+                  <FormLabel
+                    sx={{
+                      mb: 0.5,
+                    }}
+                  >
+                    Email Topic
+                  </FormLabel>
+                  <Input
+                    value={emailTitle}
+                    onChange={e => setEmailTitle(e.target.value)}
+                    placeholder="Message"
+                    sx={{
+                      borderRadius: '4px',
+                      '&:focus-within': {
+                        borderColor: 'primary.500',
+                      },
+                    }}
+                  />
+                </FormControl>
 
-          <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mt: 2 }}>
-            <Box sx={{ display: 'flex', alignItems: 'center' }}>
-              <Typography
-                level="body-sm"
-                sx={{
-                  mr: 1,
-                }}
-              >
-                Referrals available:
-              </Typography>
-              <Typography
-                level="body-sm"
-                sx={{
-                  color: green[600],
-                  fontWeight: 'bold',
-                }}
-              >
-                <span data-testid="referral-quota-count">{numReferralsAvailable}</span>
-              </Typography>
-            </Box>
+                <FormControl>
+                  <FormLabel
+                    sx={{
+                      mb: 0.5,
+                    }}
+                  >
+                    Message
+                  </FormLabel>
+                  <Textarea
+                    value={emailBody}
+                    onChange={e => setEmailBody(e.target.value)}
+                    minRows={4}
+                    placeholder="Lorem ipsum dolor sit amet consectetur. Massa nisi mi arcu enim pellentesque tempus diam adipiscing. Tempus eu ac amet vestibulum odio vitae viverra. Sed turpis ullamcorper laoreet consequat egestas dignissim sed."
+                    sx={{
+                      borderRadius: '4px',
+                      '&:focus-within': {
+                        borderColor: 'primary.500',
+                      },
+                    }}
+                  />
+                </FormControl>
+              </Stack>
 
-            <Button
-              data-testid="referral-submit-button"
-              disabled={!friendEmail || numReferralsAvailable === 0}
-              onClick={handleReferralSubmit}
-              sx={{
-                backgroundColor: blue[775],
-                borderRadius: '4px',
-                px: 3,
-                py: 1,
-                '&:hover': {
-                  backgroundColor: blue[750],
-                },
-              }}
-            >
-              {loading && (
-                <CircularProgress data-testid="referral-submit-spinner" variant="plain" size="sm" sx={{ mr: 1 }} />
-              )}
-              Invite a User
-            </Button>
-          </Stack>
+              <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mt: 2 }}>
+                <Box sx={{ display: 'flex', alignItems: 'center' }}>
+                  <Typography
+                    level="body-sm"
+                    sx={{
+                      mr: 1,
+                    }}
+                  >
+                    Referrals available:
+                  </Typography>
+                  <Typography
+                    level="body-sm"
+                    sx={{
+                      color: green[600],
+                      fontWeight: 'bold',
+                    }}
+                  >
+                    <span data-testid="referral-quota-count">{numReferralsAvailable}</span>
+                  </Typography>
+                </Box>
+
+                <Button
+                  data-testid="referral-submit-button"
+                  disabled={!friendEmail || numReferralsAvailable === 0}
+                  onClick={handleReferralSubmit}
+                  sx={{
+                    backgroundColor: blue[775],
+                    borderRadius: '4px',
+                    px: 3,
+                    py: 1,
+                    '&:hover': {
+                      backgroundColor: blue[750],
+                    },
+                  }}
+                >
+                  {loading && (
+                    <CircularProgress data-testid="referral-submit-spinner" variant="plain" size="sm" sx={{ mr: 1 }} />
+                  )}
+                  Invite a User
+                </Button>
+              </Stack>
+            </>
+          )}
+
+          {assignments.length > 0 && <YourInvitesList />}
         </DialogContent>
       </ModalDialog>
     </Modal>
+  );
+};
+
+const ReferralMilestones: React.FC<{ milestones: InviterMilestone[]; active: number }> = ({ milestones, active }) => {
+  const { t, i18n } = useTranslation();
+  const next = milestones.find(milestone => !milestone.reached);
+  const credits = (amount: number) => amount.toLocaleString(i18n.language);
+  return (
+    <Box data-testid="referral-modal-milestones" sx={{ mb: 2, textAlign: 'center' }}>
+      <Typography level="body-sm" data-testid="referral-modal-milestone-next">
+        {next ? (
+          <Trans
+            i18nKey="referral.milestone_next"
+            count={Math.max(1, next.friends - active)}
+            values={{ credits: credits(next.credits) }}
+            components={{ strong: <strong /> }}
+          />
+        ) : (
+          t('referral.milestone_all_reached')
+        )}
+      </Typography>
+      <Stack direction="row" spacing={1} useFlexGap justifyContent="center" flexWrap="wrap" sx={{ mt: 1 }}>
+        {milestones.map(milestone => (
+          <Chip
+            key={milestone.friends}
+            size="sm"
+            variant={milestone.reached ? 'solid' : 'outlined'}
+            color={milestone.reached ? 'success' : 'neutral'}
+            data-testid={`referral-modal-milestone-${milestone.friends}`}
+            data-reached={milestone.reached}
+          >
+            {t('referral.milestone_chip', { count: milestone.friends, credits: credits(milestone.credits) })}
+          </Chip>
+        ))}
+      </Stack>
+    </Box>
   );
 };
 

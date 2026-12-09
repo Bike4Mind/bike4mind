@@ -4,6 +4,8 @@ import {
   API_KEY_RATE_LIMIT_DEFAULTS,
   API_KEY_RATE_LIMIT_HEADER_NAMES,
   API_KEY_RATE_LIMIT_HEADERS,
+  FREE_TIER_DAILY_CREDIT_HEADER_NAMES,
+  FREE_TIER_DAILY_CREDIT_HEADERS,
   MAX_REQUEST_ID_LENGTH,
 } from '@bike4mind/common';
 import type { ApiKeyScopeOption } from '@bike4mind/server-utils/app/constants/apiKeyScopes';
@@ -116,6 +118,20 @@ stream.
 Some reads and job polls are exempt from the per-day ceiling and count only against the
 per-minute one; the Rate limits section of the [generated API docs](/api/v1/docs) lists them.
 
+### Free-tier daily credits
+
+A Free-tier account also has a daily credit allowance that resets at midnight UTC. It is separate
+from the request ceilings above. \`POST /api/chat\`, \`POST /api/ai/llm\`, \`POST /api/v1/turns\` and the
+streaming completions endpoint report it on every turn a Free-tier account starts:
+
+${FREE_TIER_DAILY_CREDIT_HEADER_NAMES.map(header => `- \`${header}\`: ${FREE_TIER_DAILY_CREDIT_HEADERS[header]}`).join('\n')}
+
+The allowance is checked before a turn starts, never during one. Once it is spent, the next turn
+gets \`429\` with \`errorCode: daily_free_limit_reached\`, a \`Retry-After\` until midnight UTC, and
+these headers with nothing remaining. Other endpoints that spend Free-tier credits send them on that
+\`429\` only. Paid and organization-billed turns carry none of them, and neither does a deployment
+that caps Free-tier spend only in system cost rather than credits.
+
 ---
 
 ## Public endpoints (generated docs)
@@ -125,14 +141,19 @@ the [generated API docs](/api/v1/docs) (raw spec: \`/api/v1/openapi.json\`, whic
 use to build a typed client). They are deliberately not repeated here, so the two cannot disagree.
 
 - Chat and quests: \`/api/chat\`, \`/api/v1/quests/{id}\`, \`/api/v1/quests/{id}/files\`,
-  \`/api/v1/agent-executions[/{id}]\`
+  \`/api/v1/agent-executions[/{id}]\`, \`/api/v1/delegations[/{id}]\`,
+  \`/api/v1/obligations\` (hand off, list), \`/api/v1/obligations/{id}\` (get, correct + confirm)
 - Sessions: \`/api/v1/sessions\`, \`/api/v1/sessions/{id}\`, \`/api/sessions/{id}\`, \`/api/v1/sessions/{id}/clone\`,
   \`/api/v1/sessions/{id}/files\`, \`/api/v1/sessions/semantic-search\`,
-  \`/api/v1/sessions/{id}/messages/{messageId}\`
+  \`/api/v1/sessions/{id}/messages/{messageId}\`, \`/api/v1/turns\` (add a turn to a session, streamed)
 - Artifacts: \`/api/v1/artifacts\` (list, create), \`/api/v1/artifacts/{id}\` (get, update, delete),
   \`/api/v1/artifacts/{id}/versions[/{version}]\` (list, create, get), \`/api/v1/artifacts/search\`,
   \`/api/v1/artifacts/types\`, \`/api/v1/artifacts/{id}/publish\` (publish, unpublish),
   \`/api/v1/artifacts/{id}/republish\`
+- Published pages: \`/api/v1/published-pages\` (list), \`/api/v1/published-pages/uploads\` and
+  \`.../uploads/{draft_id}/finalize\` (publish a bundle), \`/api/v1/published-pages/{public_id}\` (get, update,
+  delete), \`.../{public_id}/share-links[/{link_id}]\`, \`.../{public_id}/restore\`,
+  \`.../{public_id}/comments[/{comment_id}]\`, \`.../{public_id}/files/download\`
 - Agents (custom personas; \`agents:read\` or \`agents:write\` to read, \`agents:write\` for the rest): \`/api/v1/agents\`,
   \`/api/v1/agents/{id}\`, \`/api/v1/agents/from-context\`, \`/api/v1/agents/{id}/transfer-credits\`,
   and the authoring assistants \`/api/v1/agents/{id}/generate-avatar\`, \`generate-description\`,
@@ -150,7 +171,8 @@ use to build a typed client). They are deliberately not repeated here, so the tw
 - Transcription: \`/api/v1/transcriptions/uploads\`, \`/api/v1/transcriptions\`
 - Completions, embeddings, text refinement and tools: \`/api/ai/v1/*\`, \`/api/v1/completion-runs\`,
   \`/api/v1/completion-runs/{runId}/usage\`, \`/api/v1/completion-runs/{runId}/budget\`,
-  \`/api/v1/embeddings\`, \`/api/v1/embedding-models\`, \`/api/v1/text-refinements\`
+  \`/api/v1/embeddings\`, \`/api/v1/embedding-models\`, \`/api/v1/text-refinements\`,
+  \`/api/v1/medium-descriptions\`
 - Web tools (search, page fetch, weather): \`/api/v1/tools/web-search\`, \`/api/v1/tools/web-fetch\`,
   \`/api/v1/tools/weather\`
 - Decisions (typed questions answered with probabilities): \`/api/v1/decisions\`, \`/api/v1/decision-models\`
@@ -165,6 +187,8 @@ use to build a typed client). They are deliberately not repeated here, so the tw
   \`/api/v1/skills/market/versions/{vid}/review\`
 - Release notes: \`/api/v1/whats-new\`, \`/api/v1/whats-new/media/*\` (public, no key needed)
 - Slack (post to channels an org owner enabled): \`/api/v1/slack/messages\`
+- Functions (your live functions; \`functions:invoke\`): \`/api/v1/functions\`, \`/api/v1/functions/{id}\`,
+  \`/api/v1/functions/{id}/invoke\`
 
 Image, video, music and chat work is asynchronous; the Async jobs section of the
 [generated API docs](/api/v1/docs) says what to poll for each kind of job and when it is terminal.

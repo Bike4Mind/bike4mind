@@ -178,6 +178,12 @@ const ImageSourceSchema = z.discriminatedUnion('type', [
   z.looseObject({ type: z.literal('file'), file_id: z.string() }),
 ]);
 
+/** Chars. Far above any signature Gemini has returned; bounds what one echoed tool_use block can carry. */
+export const MAX_THOUGHT_SIGNATURE_CHARS = 65_536;
+
+/** The opaque Gemini signature streamed on `tools[].thought_signature`, echoed back unchanged. */
+const ThoughtSignatureSchema = z.string().min(1, { abort: true }).max(MAX_THOUGHT_SIGNATURE_CHARS, { abort: true });
+
 /**
  * The content blocks a completions caller sends, in every dialect the canonicalizer in
  * utils/multimodalContent.ts accepts. Each known block checks only the fields a provider needs and keeps
@@ -203,6 +209,7 @@ const KnownCompletionContentBlockSchema = z.discriminatedUnion('type', [
     id: z.string(),
     name: z.string(),
     input: z.record(z.string(), z.unknown()),
+    thought_signature: ThoughtSignatureSchema.optional(),
   }),
   z.looseObject({
     type: z.literal('tool_result'),
@@ -310,6 +317,17 @@ export {
 } from '../constants/completionRuns';
 
 /** A run id issued by `POST /api/v1/completion-runs`. Knowing one grants nothing; the server checks its owner. */
+/**
+ * The payer a completion or completion-run request names. Every route that takes it resolves it the same
+ * way (apps/client/server/billing/resolveCompletionBillingOrgId.ts), so a run and its completions agree.
+ */
+const BillingOrganizationIdSchema = z.string().trim().min(1);
+const BILLING_ORGANIZATION_RULES =
+  'An organization-billed API key always bills its own organization, and naming any other (null included) gets a 403 (`errorCode: "billing_organization_mismatch"`). A caller who cannot use the named organization gets a 403.';
+const RUN_ORGANIZATION_LOOKUP =
+  "The `organization_id` the run was minted with, so a run bound to an organization is found. Omitted: the run of a signed-in caller's personal credits, or of an organization-billed API key's organization. " +
+  BILLING_ORGANIZATION_RULES;
+
 export const CompletionRunIdSchema = z.uuid().describe('A run id issued by `POST /api/v1/completion-runs`.');
 
 const CompletionRunLabelSchema = z.string().min(1).max(128);
@@ -356,16 +374,40 @@ export const CompletionRunBudgetCreditsSchema = z
     "The most the run's completions may claim together, in credits. Each completion claims its share before the model is called, so concurrent completions cannot together be admitted past it. An estimate miss can take the run slightly over."
   );
 
+export {
+  CompletionEvaluationLimitsSchema,
+  CompletionEvaluationReceiptSchema,
+  CompletionEvaluationStateSchema,
+} from './completionEvaluation';
+export type {
+  CompletionEvaluationLimits,
+  CompletionEvaluationReceipt,
+  CompletionEvaluationState,
+} from './completionEvaluation';
+import {
+  CompletionEvaluationLimitsSchema,
+  CompletionEvaluationRequestSchema,
+  CompletionEvaluationStateSchema,
+} from './completionEvaluation';
+
 export const CreateCompletionRunRequestSchema = z.object({
+  evaluation: CompletionEvaluationLimitsSchema.optional(),
   rootSessionId: CompletionSessionIdSchema.optional().describe(
     'Your own id for the conversation that starts the run. A conversation can start many runs; each gets its own id.'
   ),
   budgetCredits: CompletionRunBudgetCreditsSchema.optional().describe(
     'Caps what its completions may claim, in credits; an estimate miss can take the run slightly over. Omit it and the run draws only on the account balance, as before. A budget can be raised later but never added to a run minted without one.'
   ),
+  organization_id: BillingOrganizationIdSchema.nullable()
+    .optional()
+    .describe(
+      "Organization whose credit pool the run's completions pay from, or null for personal credits. Omitted: personal credits for a signed-in user. A completion matches the run only when it bills the same account, so send this same `organization_id` on those completions and on the run's budget, usage and evaluation requests. " +
+        BILLING_ORGANIZATION_RULES
+    ),
 });
 
 export const CompletionRunSchema = z.object({
+  evaluation: CompletionEvaluationStateSchema.optional(),
   runId: CompletionRunIdSchema,
   rootSessionId: z.string().optional(),
   budgetCredits: z.number().int().positive().optional().describe('The run budget; absent for a run without one.'),
@@ -376,6 +418,7 @@ export const RaiseCompletionRunBudgetRequestSchema = z.object({
   budgetCredits: CompletionRunBudgetCreditsSchema.describe(
     "The run's new budget, in credits. Must be above the current one: a budget is only ever raised."
   ),
+  organization_id: BillingOrganizationIdSchema.nullable().optional().describe(RUN_ORGANIZATION_LOOKUP),
 });
 
 export type RaiseCompletionRunBudgetRequest = z.infer<typeof RaiseCompletionRunBudgetRequestSchema>;
@@ -402,6 +445,11 @@ export type CompletionRun = z.infer<typeof CompletionRunSchema>;
 export const COMPLETION_RUN_USAGE_MAX_ATTEMPTS = 500;
 
 export const CompletionRunIdParamSchema = z.object({ runId: CompletionRunIdSchema });
+
+/** Query of the completion-run reads (usage, evaluation): which payer's run to look up. */
+export const CompletionRunOwnerQuerySchema = z.object({
+  organization_id: BillingOrganizationIdSchema.optional().describe(RUN_ORGANIZATION_LOOKUP),
+});
 
 const TokenCountSchema = z.number().int().nonnegative();
 
@@ -464,6 +512,7 @@ export type CompletionRunUsage = z.infer<typeof CompletionRunUsageSchema>;
  * canonical `options.<field>` location before downstream consumption.
  */
 export const CompletionRequestSchema = z.object({
+  evaluation: CompletionEvaluationRequestSchema.optional(),
   model: ModelIdSchema,
   messages: z.array(CompletionMessageSchema).min(1),
   response_format: ResponseFormatSchema.optional(),
@@ -475,6 +524,12 @@ export const CompletionRequestSchema = z.object({
   sessionId: CompletionSessionIdSchema.optional(),
   run: CompletionRunAttributionSchema.optional(),
   end_user_id: EndUserIdSchema.optional(),
+  organization_id: BillingOrganizationIdSchema.nullable()
+    .optional()
+    .describe(
+      'Organization whose credit pool pays for this call, or null for personal credits. Omitted: personal credits for a signed-in user. With `run`, send the `organization_id` the run was minted with. ' +
+        BILLING_ORGANIZATION_RULES
+    ),
   options: z
     .object({
       temperature: z.number().optional(),
@@ -569,7 +624,21 @@ const CompletionContentEventSchema = z.object({
   type: z.enum(['content', 'tool_use']),
   text: z.string(),
   tools: z
-    .array(z.object({ name: z.string(), arguments: z.string().optional(), id: z.string().optional() }))
+    .array(
+      z.object({
+        name: z.string(),
+        arguments: z.string().optional(),
+        id: z.string().optional(),
+        thought_signature: z
+          .string()
+          .optional()
+          .describe(
+            'Gemini only, and only when the model returned one. A client that runs the tool itself sends it back ' +
+              'unchanged as `thought_signature` on the matching assistant `tool_use` block, or Gemini 3 and later ' +
+              'never see that call or its result.'
+          ),
+      })
+    )
     .optional(),
   usage: CompletionUsageSchema.optional(),
   credits: z.object({ used: z.number().optional(), usdCost: z.number().optional() }).optional(),
@@ -600,7 +669,7 @@ const CompletionSettledEventSchema = z.object({
 
 /**
  * Classifiers the completions `error` frame may carry: the persisted quest codes plus the two
- * provider codes. A separate tuple because QUEST_ERROR_CODES is stored on quests and must not widen.
+ * provider codes. A separate tuple because QUEST_ERROR_CODES is stored on quests, where provider codes never land.
  */
 export const COMPLETION_SSE_ERROR_CODES = [
   ...QUEST_ERROR_CODES,

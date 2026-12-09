@@ -1,5 +1,4 @@
-// Must stay in sync with the preview test in isPersonalMailStage (infra/personalMailDefaults.ts).
-export const isPreviewStage = process.env.IS_PREVIEW === 'true' || /^pr\d+$/.test($app.stage);
+export const isPreviewStage = process.env.IS_PREVIEW === 'true' || isPreviewStageName($app.stage);
 const isStagingStage = $app.stage === 'dev';
 
 /**
@@ -10,19 +9,23 @@ const isStagingStage = $app.stage === 'dev';
  * Crons that should also run on previews (infra/cron.ts) are created unconditionally, or gated on a
  * preview-aware flag such as `runsLoopScheduler`.
  */
-export const runsScheduledJobs = ['production', 'dev'].includes($app.stage);
+export const runsScheduledJobs = SCHEDULED_JOB_STAGES.includes($app.stage);
 /**
  * The loop scheduler also runs on PR previews so loops are testable there (it idles while `EnableLoops`
  * is off). Personal and shared-dev stages still skip it: one rule per open preview is the accepted quota cost.
  */
 export const runsLoopScheduler = runsScheduledJobs || isPreviewStage;
+/** Whether this deploy invokes the DatabaseMigrator (infra/database.ts); manual and `sst dev` deploys do not. */
+export const migratorRunsOnDeploy = process.env.CI === 'true' && !$dev;
 /** Stages that run at full production scale (reserved concurrency, full memory, etc.).
  * Declared in @bike4mind/infra so the admin System Secrets page reads the same roster. */
-import { PRODUCTION_STAGES } from '@bike4mind/infra';
+import { PRODUCTION_STAGES, SCHEDULED_JOB_STAGES, isPreviewStageName } from '@bike4mind/infra';
 export { PRODUCTION_STAGES };
 
 /** Stage default for log groups set in `infra/`; must match `resolveDefaultLogging` in b4m-core/infra. */
 export const STAGE_LOG_RETENTION = $app.stage === 'production' ? '1 month' : '1 week';
+/** STAGE_LOG_RETENTION in days, for a log group declared as a raw aws.cloudwatch.LogGroup. */
+export const STAGE_LOG_RETENTION_DAYS = STAGE_LOG_RETENTION === '1 month' ? 30 : 7;
 
 /**
  * Subscriber options for a single-record queue handler (one that reads only
@@ -76,7 +79,6 @@ export const DEFAULT_LAMBDA_ENVIRONMENT = {
   APP_NAME: process.env.APP_NAME || '',
   WEBSITE_URL: process.env.WEBSITE_URL || '',
   PLATFORM_EMAIL_DOMAIN: process.env.PLATFORM_EMAIL_DOMAIN || '',
-  USE_DOCUMENTDB_COMPATIBILITY: process.env.USE_DOCUMENTDB_COMPATIBILITY || '',
   // Account-tied Stripe price ids, externalized for open-core (issue #9306). `next build`
   // inlines the NEXT_PUBLIC_* values into the client bundle, but the Stripe fulfillment
   // handlers run as standalone event-bus Lambdas (infra/eventBus.ts) that read them from

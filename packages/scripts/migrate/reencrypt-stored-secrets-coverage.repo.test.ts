@@ -72,6 +72,11 @@ const REVIEWED_ENCRYPT_SITES: Record<string, { calls: number; writes: readonly s
     writes: [GITHUB_CONNECTION_KEY, GITHUB_CONNECTION_PAT],
   },
   'apps/client/pages/api/admin/github/rotate-key.ts': { calls: 1, writes: [GITHUB_CONNECTION_KEY] },
+  'apps/client/pages/api/admin/github/platform-connections/index.ts': { calls: 1, writes: [GITHUB_CONNECTION_KEY] },
+  'apps/client/pages/api/admin/github/platform-connections/rotate-key.ts': {
+    calls: 1,
+    writes: [GITHUB_CONNECTION_KEY],
+  },
   'apps/client/pages/api/admin/system-secrets/index.ts': { calls: 1, writes: ['systemsecrets.encryptedValue'] },
   'apps/client/pages/api/auth/github/mcp-callback.ts': { calls: 1, writes: [MCP_ENV] },
   'apps/client/pages/api/auth/okta/callback.ts': {
@@ -119,6 +124,7 @@ const REVIEWED_ENCRYPT_SITES: Record<string, { calls: number; writes: readonly s
     writes: PROVIDER_TOKENS,
     note: 'The sealed tokens are stored under both authProviders and oauthCredentials.',
   },
+  'apps/client/server/auth/oauthServer.ts': { calls: 1, writes: ['systemsecrets.encryptedValue'] },
   'apps/client/server/integrations/notion/notionTokenManager.ts': { calls: 1, writes: [MCP_ENV] },
   'apps/client/server/mcpConnections/connectionService.ts': {
     calls: 2,

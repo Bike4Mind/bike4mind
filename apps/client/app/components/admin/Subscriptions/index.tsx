@@ -31,6 +31,8 @@ import {
   SUBSCRIPTIONS_BUILT_IN_VIEWS,
   activeSubscriptionsView,
   applySubscriptionsView,
+  stripeSubscriptionsHave,
+  subscriptionsViewEmptyState,
 } from './subscriptionsListViews';
 import { SubscriptionsToolbar } from './SubscriptionsToolbar';
 import { CLEARED_FILTER_PARAMS } from './subscriptionsTabSearch';
@@ -220,6 +222,11 @@ const AdminSubscriptions: React.FC = () => {
     }
   };
 
+  const summary = summaryQuery.data;
+  const pastDue = summary?.views.pastDue;
+  const mrr = summary?.mrr;
+  const mismatches = summary?.mismatches;
+
   const viewAll = (
     <Button variant="outlined" onClick={() => applyView('all')} data-testid="admin-subscriptions-empty-view-all-btn">
       View all subscriptions
@@ -242,7 +249,7 @@ const AdminSubscriptions: React.FC = () => {
           }
         />
       ) : (
-        <EmptyState title={activeView.empty.title} description={activeView.empty.description} action={viewAll} />
+        <EmptyState {...subscriptionsViewEmptyState(activeView, mismatches?.orphanStripe ?? 0)} action={viewAll} />
       )
     ) : (
       <EmptyState
@@ -256,12 +263,8 @@ const AdminSubscriptions: React.FC = () => {
       />
     );
 
-  const summary = summaryQuery.data;
-  const pastDue = summary?.views.pastDue;
-  const mrr = summary?.mrr;
-  const mismatches = summary?.mismatches;
-  // The revenue trend is a support:read route; a credits-only delegate gets the tiles without sparklines.
-  const canReadRevenue = useMissingAdminPermission('support:read') === null;
+  // The revenue trend is an analytics:read route; a delegate without it gets the tiles without sparklines.
+  const canReadRevenue = useMissingAdminPermission('analytics:read') === null;
   const sparklines = useTileSparklines(canReadRevenue && !searching && SPARKLINE_VIEWS.has(activeView?.id ?? ''));
 
   return (
@@ -354,10 +357,7 @@ const AdminSubscriptions: React.FC = () => {
       {activeView?.id === 'mismatched' && mismatches && mismatches.orphans.length > 0 && (
         <Alert color="warning" data-testid="subscriptions-orphans">
           <Stack gap={0.5}>
-            <span>
-              {mismatches.orphanStripe} Stripe{' '}
-              {mismatches.orphanStripe === 1 ? 'subscription has' : 'subscriptions have'} no record here:
-            </span>
+            <span>{stripeSubscriptionsHave(mismatches.orphanStripe)} no record here:</span>
             {mismatches.orphans.map(orphan => (
               <Link
                 key={orphan.stripeSubscriptionId}
@@ -366,7 +366,7 @@ const AdminSubscriptions: React.FC = () => {
                 rel="noopener noreferrer"
                 data-testid={`subscriptions-orphan-${orphan.stripeSubscriptionId}`}
               >
-                {orphan.stripeSubscriptionId} (open in Stripe)
+                {orphan.stripeSubscriptionId} ({orphan.kind === 'duplicate_live' ? 'duplicate, ' : ''}open in Stripe)
               </Link>
             ))}
           </Stack>

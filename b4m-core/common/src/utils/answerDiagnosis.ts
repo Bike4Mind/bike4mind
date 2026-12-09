@@ -52,6 +52,11 @@ export type AnswerDiagnosis = {
  */
 const UNINSTRUMENTED_CONTENT_TOOL = 'retrieve_knowledge_content';
 
+// Forced retrieval and lake memory run on every turn of a forced-retrieval session, so an empty result
+// there is expected for a message that does not need documents. Only a knowledge tool the model chose
+// to call coming back empty says the turn wanted grounding and did not get it.
+const AUTOMATIC_SURFACES: ReadonlySet<string> = new Set(['forced-retrieval', 'lake-memory']);
+
 const SEVERITY: Record<DiagnosisStatus, number> = { fail: 3, warn: 2, unknown: 1, ok: 0 };
 
 const worstOf = (statuses: DiagnosisStatus[]): DiagnosisStatus =>
@@ -116,9 +121,9 @@ const SCOPE_ABSTAIN_COPY: Record<ScopeAbstainReason, Record<ScopeAbstainSearched
 
 const SCOPE_ABSTAIN_REMEDY: Record<ScopeAbstainReason, Record<ScopeAbstainSearched, string>> = {
   draft: {
-    none: 'Publish the lake to ground answers in it.',
+    none: 'Use Go live on the lake to ground answers in it.',
     ownFiles:
-      'Publish the lake so retrieval searches it as a data lake. If nothing comes back after that, its files may not cover this question.',
+      'Use Go live on the lake so retrieval searches it as a data lake. If nothing comes back after that, its files may not cover this question.',
   },
   access: {
     none: 'Check that you still have access to it, or pick a different lake for this chat.',
@@ -283,6 +288,18 @@ function diagnoseVolume(promptMeta: PromptMeta, retrieval: RetrievalSummary): Di
           'The surfaces that report volume injected nothing, but a knowledge tool that reports no volume also ran - so this turn may still have been grounded.',
       };
     }
+    const surfaces = retrieval.surfaces ?? [];
+    if (surfaces.length > 0 && surfaces.every(s => AUTOMATIC_SURFACES.has(s))) {
+      return {
+        id: 'retrieval',
+        label,
+        status: 'warn',
+        detail:
+          'Automatic retrieval searched your knowledge base and nothing matched this message. That is expected when the message does not need your documents.',
+        remedy:
+          'If this question was about your documents, rephrase it with the wording they use, or widen the knowledge base in scope.',
+      };
+    }
     return {
       id: 'retrieval',
       label,
@@ -317,6 +334,19 @@ const SURFACE_LABEL: Record<string, string> = {
 };
 
 const surfaceLabel = (surface: string): string => SURFACE_LABEL[surface] ?? surface;
+
+/**
+ * Retrieval surfaces that are model-called tools. Each knowledge tool stamps its own surface onto
+ * `retrieval`, while `functionCalls` depends on the turn's writer recording it: the agent run path
+ * (persistRunAsQuest.ts) writes `retrieval` and never `functionCalls`, which then reads back as
+ * Mongoose's empty-array default. The Tools row reads these so such a turn is not reported as having run no tools.
+ */
+const KNOWLEDGE_TOOL_SURFACES: ReadonlySet<string> = new Set(['knowledgeBaseSearch', 'knowledgeBaseRetrieve']);
+
+const knowledgeToolSurfaces = (promptMeta: PromptMeta): string[] =>
+  (promptMeta.retrieval?.surfaces ?? []).filter(s => KNOWLEDGE_TOOL_SURFACES.has(s));
+
+const capitalize = (text: string): string => (text ? `${text[0].toUpperCase()}${text.slice(1)}` : text);
 
 const joinLabels = (labels: string[]): string =>
   labels.length <= 1 ? (labels[0] ?? '') : `${labels.slice(0, -1).join(', ')} and ${labels[labels.length - 1]}`;
@@ -500,6 +530,18 @@ function diagnoseTools(promptMeta: PromptMeta): DiagnosisCheck {
   const label = 'Tools';
   const calls = promptMeta.functionCalls;
 
+  if (!calls?.length) {
+    const toolSurfaces = knowledgeToolSurfaces(promptMeta);
+    if (toolSurfaces.length > 0) {
+      return {
+        id: 'tools',
+        label,
+        status: 'ok',
+        detail: `${capitalize(joinLabels(toolSurfaces.map(surfaceLabel)))} ran this turn; no per-call detail was recorded.`,
+      };
+    }
+  }
+
   if (!calls) {
     return { id: 'tools', label, status: 'unknown', detail: 'No tool-call detail was recorded for this turn.' };
   }
@@ -533,7 +575,7 @@ function diagnoseTools(promptMeta: PromptMeta): DiagnosisCheck {
         status: allFailed ? 'fail' : 'warn',
         detail: allFailed
           ? `${failed.length === 1 ? 'The only tool call' : `All ${failed.length} tool calls`} failed${named}: ${sentence}`
-          : `${failed.length} of ${calls.length} tool ${calls.length === 1 ? 'call' : 'calls'} failed${named}: ${sentence} ${successPhrase[0].toUpperCase()}${successPhrase.slice(1)} and the model replied with what it got.`,
+          : `${failed.length} of ${calls.length} tool ${calls.length === 1 ? 'call' : 'calls'} failed${named}: ${sentence} ${capitalize(successPhrase)} and the model replied with what it got.`,
         remedy: allFailed
           ? 'The service behind the tool did not respond in time; this is usually transient, so retry the question.'
           : 'Retry if the answer seems incomplete; a timeout is usually transient.',

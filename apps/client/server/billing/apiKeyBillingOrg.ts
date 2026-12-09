@@ -4,7 +4,7 @@ import {
   CreditHolderType,
   ForbiddenError,
 } from '@bike4mind/common';
-import { organizationRepository } from '@bike4mind/database';
+import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
 import {
   API_KEY_DEPARTED_HOLDER_MESSAGE,
   isApiKeyOrgMembershipStale,
@@ -33,9 +33,10 @@ export type ApiKeyBillingOrg =
   | { kind: 'mismatch'; message: string }
   | { kind: 'stale'; message: string };
 
-const MISMATCH_MESSAGE =
+export const MISMATCH_MESSAGE =
   "This API key bills its own organization; omit the billing organization or set it to the key's.";
-const MISSING_ORG_MESSAGE = 'This API key bills an organization that no longer exists. Re-mint the key to continue.';
+export const MISSING_ORG_MESSAGE =
+  'This API key bills an organization that no longer exists. Re-mint the key to continue.';
 
 /** The organization an org-billed API key bills, or null for no key / a user-billed key. */
 export function apiKeyBillingOrgId(apiKeyInfo: ApiKeyBillingFields | undefined): string | null {

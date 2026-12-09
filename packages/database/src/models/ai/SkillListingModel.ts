@@ -1,8 +1,10 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Document, Model, Schema, model } from 'mongoose';
 import { randomBytes } from 'crypto';
 import { claudeSkillNameFor, type ISkillListing } from '@bike4mind/common';
 import { softDeletePlugin } from '../../utils/mongo';
 import { SkillBundle } from './SkillBundleModel';
+import { Logger } from '@bike4mind/observability';
 
 /**
  * A Skill Market listing. Holds a denormalized copy of its current APPROVED version (name,
@@ -43,6 +45,7 @@ const SkillListingSchema = new Schema<ISkillListingDocument>(
     pendingVersionId: { type: String, default: null },
     pendingVersion: { type: Number, default: null },
     latestVersion: { type: Number, default: 0 },
+    authorBaseVersionId: { type: String },
     // No default: assignClaudePluginName's CAS keys on the field being absent.
     claudePluginName: { type: String },
 
@@ -175,7 +178,9 @@ export async function approvePendingListingVersion(
   listingId: string,
   versionId: string,
   version: number,
-  denorm: SkillListingDenorm
+  denorm: SkillListingDenorm,
+  /** Set when the going-live version is the author's own, so the author's base moves only at go-live. */
+  authorBaseVersionId?: string
 ): Promise<boolean> {
   const res = await SkillListing.updateOne(
     { _id: listingId, pendingVersionId: versionId, deletedAt: null, status: { $nin: CLOSED_LISTING_STATUSES } },
@@ -183,6 +188,7 @@ export async function approvePendingListingVersion(
       $set: {
         ...denorm,
         currentApprovedVersionId: versionId,
+        ...(authorBaseVersionId ? { authorBaseVersionId } : {}),
         currentVersion: version,
         pendingVersionId: null,
         pendingVersion: null,
@@ -196,7 +202,7 @@ export async function approvePendingListingVersion(
     await assignClaudePluginName(listingId, denorm.name);
   } catch (err) {
     // The approve already landed; the Claude Code feed assigns the name on its next build instead.
-    console.error('[SkillListing] assigning claudePluginName failed', listingId, err);
+    Logger.error('[SkillListing] assigning claudePluginName failed', { listingId, error: err });
   }
   return true;
 }

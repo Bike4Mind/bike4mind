@@ -7,29 +7,21 @@ slug: /self-host
 
 # Self-Host Quickstart
 
-Run the open core of Bike4Mind on your own hardware - a laptop, a server, or your own cloud - with **no AWS account or hyperscaler required**. The app plus its dependencies (MongoDB, object storage, queues, and a local mail catcher) run as containers via Docker Compose.
+For local chat or coding on your own computer, [Bike4Mind Desktop](https://github.com/Bike4Mind/desktop-releases/releases/latest) is the simpler setup. Use Ollama or add an OpenAI-compatible inference server under **Settings > Model servers**. To browse Hugging Face and install models for Ollama, open **Models > Explore**.
 
-**The standard path, at a glance** (each step is a section below):
-
-1. Clone the repo and copy the env template.
-2. Generate the six security secrets and set your LLM provider key(s).
-3. `docker compose -f compose.selfhost.yaml --env-file .env.selfhost up -d`
-4. Sign in at `http://localhost:3000` with a one-time code read from Mailpit at `http://localhost:8025`. The account whose email matches `B4M_BOOTSTRAP_ADMIN_EMAIL` becomes the admin (if it is unset, the first account to register with the emailed code does).
-5. Create an API key in the app and make your first API call with `curl`.
-
-Prefer to run on AWS instead? See the [Deployment Guide](/deployment) for the full SST-based cloud path. Want to hack on the code? That's a separate flow - see the [Development Setup](/getting-started/development) and the repo's [Contributing Guide](https://github.com/bike4mind/bike4mind/blob/main/CONTRIBUTING.md); this page is about **running** Bike4Mind.
+Run Bike4Mind on one machine with Docker Compose. The stack includes MongoDB, MinIO object storage, ElasticMQ queues, and Mailpit for sign-in emails. Use a cloud model provider or run a model locally with Ollama.
 
 ## Prerequisites
 
-- **Docker** and **Docker Compose** (Docker Desktop, or Docker Engine + the compose plugin).
-- ~4 GB free RAM for the stack (more if you build the image yourself, see below).
-- API keys for whichever LLM providers you want to use (Anthropic, OpenAI, Google Gemini, xAI, or a local Ollama endpoint).
+- Git, Docker with BuildKit, Docker Compose v2.24.4 or newer, and OpenSSL.
+- Internet access on the first start for images, build dependencies, and any model downloads. Allow time and disk space for the local builds. The app image is published for amd64 and arm64, and Compose builds the supporting services from the checkout.
+- One provider key for chat, or enough additional RAM and disk for the [Ollama model](#local-models-with-ollama-no-api-keys) you choose.
 
-You do **not** need Node, pnpm, or a local build - the app ships as a prebuilt image at `ghcr.io/bike4mind/bike4mind-selfhost` (multi-arch: amd64 + arm64), published by CI from `main`.
+Use a trusted machine and network for the quickstart. The base stack publishes the app, WebSocket gateway, and completions API on all host interfaces. For an internet-facing host, follow the [remote access checklist](https://github.com/bike4mind/bike4mind/blob/main/SELF_HOST.md#security-notes) before starting.
 
 ## 1. Get the compose files
 
-Clone the repo (or copy `compose.selfhost.yaml`, `elasticmq.conf`, and `.env.selfhost.example` from it):
+Clone the full repository so Docker has the source for the supporting images.
 
 ```bash
 git clone https://github.com/bike4mind/bike4mind.git
@@ -38,114 +30,94 @@ cd bike4mind
 
 ## 2. Configure your environment
 
-Copy the template and fill it in:
-
 ```bash
-cp .env.selfhost.example .env.selfhost
+(umask 077; cp -i .env.selfhost.example .env.selfhost)
 ```
 
-**Generate the six security secrets** (each a fresh 32-byte hex string). This replaces every `change-me` value in one step:
+Edit `.env.selfhost`:
 
-```bash
-for key in JWT_SECRET SESSION_SECRET SECRET_ENCRYPTION_KEY CHAT_COMPLETION_INTERNAL_SECRET INTERNAL_WS_SECRET INTERNAL_S3_WEBHOOK_SECRET; do
-  sed -i.bak "s|^$key=change-me.*|$key=$(openssl rand -hex 32)|" .env.selfhost
-done && rm -f .env.selfhost.bak
-```
+1. Replace the six `change-me` values for `JWT_SECRET`, `SESSION_SECRET`, `SECRET_ENCRYPTION_KEY`, `CHAT_COMPLETION_INTERNAL_SECRET`, `INTERNAL_WS_SECRET`, and `INTERNAL_S3_WEBHOOK_SECRET`. Run `openssl rand -hex 32` separately for each value.
+2. Set `B4M_BOOTSTRAP_ADMIN_EMAIL` to the email you'll use to sign in. For local testing, `admin@example.com` works with Mailpit.
+3. Set one model provider key, such as `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`. For keyless local chat, follow [Local models with Ollama](#local-models-with-ollama-no-api-keys) before starting.
 
-The app refuses to run with the template values: JWT signing and verification fail, the ChatCompletion service exits at startup, and internal service calls are rejected until each secret holds a generated value.
-
-:::warning
-**Do not rotate `SECRET_ENCRYPTION_KEY` casually.** It encrypts secrets stored in the database. If you change it, set `SECRET_ENCRYPTION_KEY_PREVIOUS` to the old key and follow [Rotating the encryption key](./configuration.md#rotating-the-encryption-key) so existing ciphertext remains readable. Keep the previous key configured until the verify step there passes.
-:::
-
-:::note Formatting
-Compose reads `.env.selfhost` values verbatim - don't add comments on the same line as a value.
-:::
-
-**Minimum required to boot:** the defaults in the template already point everything (MongoDB, MinIO object storage, ElasticMQ queues, Mailpit mail catcher) at the bundled services - you only need to set the six secrets above.
-
-**Choose the admin account** - set `B4M_BOOTSTRAP_ADMIN_EMAIL` to the email address you will sign in with, before you start the stack for the first time. That account becomes the admin on first sign-in. Sign in with the emailed one-time code the first time, not OAuth (for example GitHub): the bootstrap applies only to the email-code sign-in. If you leave it unset, the first account to register with the emailed code becomes the admin.
-
-```bash
-B4M_BOOTSTRAP_ADMIN_EMAIL=you@example.com
-```
-
-**LLM keys** - set the ones you'll use; blank disables that provider. Only models for providers with a key appear in the model picker. You can also add or override keys per-user later, in the app under Profile menu -> More -> API Keys.
-
-```bash
-ANTHROPIC_API_KEY=      # Claude
-OPENAI_API_KEY=         # GPT
-GEMINI_API_KEY=         # Google Gemini
-XAI_API_KEY=            # Grok
-# ...plus optional GitHub/Google OAuth, Stripe, Slack - see the template
-```
+If you use durable user memory, set a separate `MEMORY_KEY_SECRET` with the same generator. Keep a protected copy of your environment and keys for restores. The [environment template](https://github.com/bike4mind/bike4mind/blob/main/.env.selfhost.example) lists additional providers and integration settings.
 
 ## 3. Bring up the stack
 
 ```bash
+docker compose -f compose.selfhost.yaml --env-file .env.selfhost pull app validate-secrets subscriber-fanout
 docker compose -f compose.selfhost.yaml --env-file .env.selfhost up -d
+docker compose -f compose.selfhost.yaml --env-file .env.selfhost ps -a
+curl -fsS http://localhost:3000/api/health
 ```
 
-This pulls the app image and starts it alongside MongoDB, MinIO, ElasticMQ, and Mailpit. When it's healthy, open:
-
-```
-http://localhost:3000
-```
-
-**Building from source instead** (optional): the prebuilt image is the supported path, but you can build locally with `docker compose -f compose.selfhost.yaml --env-file .env.selfhost build`. The Next.js monorepo build needs ~12-16 GB of Docker memory (Docker Desktop: Settings > Resources).
+For bundled Ollama, use the profile command below in place of the `up -d` line. `validate-secrets` and `createbuckets` are initialization jobs that should exit with code 0. If the app is still starting, retry the health check or [read the logs](https://github.com/bike4mind/bike4mind/blob/main/SELF_HOST.md#troubleshooting). For an unavailable app image, see [source builds](https://github.com/bike4mind/bike4mind/blob/main/SELF_HOST.md#updates-and-source-builds).
 
 ## 4. Sign in
 
-Bike4Mind signs you in with a one-time code sent by email. In the self-host stack, all outgoing mail is caught by the bundled **Mailpit** - nothing leaves your machine:
+1. At [localhost:3000](http://localhost:3000), request a one-time code for your bootstrap email.
+2. Read the email at [localhost:8025](http://localhost:8025), enter the code, and complete the registration form.
+3. In a new chat, select a model from the provider you configured and send a test message.
 
-1. Open `http://localhost:3000`, enter your email address, and request a code.
-2. Open Mailpit at **`http://localhost:8025`** and read the code from the sign-in email.
-3. Enter the code and pick a username.
-
-**On a fresh install, the account whose email matches `B4M_BOOTSTRAP_ADMIN_EMAIL` becomes the admin** (no invite code needed). Set it before the first start. If it is unset, the first account to register with the emailed code becomes the admin instead. An install that has users but no admin (for example after a failed first sign-in) promotes the configured account on its next sign-in. After that, invite-only registration applies - as admin you can issue invites or enable open registration in the admin settings.
-
-For production use, point the `MAIL_*` variables at a real SMTP provider instead of Mailpit.
+Bootstrap applies to email-code sign-in. If you leave the bootstrap email unset, the first account to register by email code becomes admin. Subsequent registration is invite-only until an admin enables open registration.
 
 ## 5. Make your first API call
 
-Everything you can do in the UI is also available over the HTTP API, authenticated with a scoped API key.
-
-1. **Create an API key**: in the app, open **Profile menu -> More -> API Keys** and create a key with the `ai:chat` scope. The key (starting `b4m_`) is shown once - copy it.
-
-2. **Send a chat message**:
+For API clients, create a scoped key with `ai:chat` under **Profile menu > More > API Keys** and load it into `B4M_API_KEY` in your shell. Copy a chat model ID from the first response into the second command.
 
 ```bash
-curl -X POST http://localhost:3000/api/chat \
+curl -fsS http://localhost:3000/api/v1/models -H "x-api-key: $B4M_API_KEY"
+
+curl -fsS http://localhost:3000/api/chat \
   -H "x-api-key: $B4M_API_KEY" \
-  -H "content-type: application/json" \
-  -d '{"message": "Say hello in five words.", "wait": true}'
+  -H 'content-type: application/json' \
+  -d '{"message":"Say hello in five words.","model":"<model-id>","toolMode":"fast","promptMode":"raw","max_tokens":256}'
 ```
 
-`wait: true` processes the message synchronously and returns the reply in the response; omit it to get a `sessionId`/`questId` back immediately and let processing continue in the background. The model defaults to the admin `DefaultAPIModel` setting; pass `"model": "..."` to pick any model from `/api/models` (only providers you configured a key for are available).
+This short model check uses a plain prompt and returns a queued turn with an `id`. Poll it with the same key, substituting that ID:
 
-The same header works as `Authorization: ApiKey <key>`. Keys, scopes, and rate limits are managed per-user in Profile menu -> More -> API Keys.
+```bash
+curl -fsS "http://localhost:3000/api/v1/quests/<quest-id>" -H "x-api-key: $B4M_API_KEY"
+```
 
-## Troubleshooting
+A successful turn has `status: "done"` and the answer in `reply`. Treat `type: "error"` or `status: "stopped"` as a failure. Queued calls give slower local models time to finish.
 
-- **App can't reach Mongo / "no primary" errors** - MongoDB must run as a replica set (`--replSet rs0`) for transactions; the bundled `mongo` service is configured for this. Give it a few seconds to elect a primary on first boot.
-- **No sign-in email arrives** - check Mailpit at `http://localhost:8025`; if it's empty, check `docker compose -f compose.selfhost.yaml logs app` for mail errors and verify the `MAIL_*` values.
-- **A model returns "unauthorized"** - that provider's API key is missing or wrong in `.env.selfhost`. Only the providers you set keys for are available.
-- **The model picker is empty / "no models" warning** - no provider key is configured. Set at least one provider key in `.env.selfhost` and restart (`docker compose -f compose.selfhost.yaml --env-file .env.selfhost up -d`), or add a key in the app under Profile menu -> More -> API Keys.
-- **Chat replies only appear after a refresh** - check that the bundled `ws` and `subscriber-fanout` services are running and that `WEBSOCKET_URL` and `WEBSOCKET_MANAGEMENT_ENDPOINT` point at the gateway. Inspect `docker compose -f compose.selfhost.yaml logs ws` and the subscriber-fanout logs for connection failures.
-- **Changed `SECRET_ENCRYPTION_KEY` and now secrets fail to decrypt** - restore the original key, or set `SECRET_ENCRYPTION_KEY_PREVIOUS` to it and keep it configured permanently. Recreate the services to load the environment changes. Dropping the previous key makes data still encrypted under it unreadable.
+For terminal use, see the [CLI self-host setup](https://github.com/bike4mind/bike4mind/blob/main/BIKE4MIND_CLI.md#using-your-self-hosted-stack). The standalone [streaming completions API](../api/completions/index.md) listens at `http://localhost:8788` in the base stack. If you remap `CHATCOMPLETION_HOST_PORT`, also set `CHAT_COMPLETION_PUBLIC_URL` to the new origin for CLI discovery.
+
+## Local models with Ollama (no API keys)
+
+Set these values in `.env.selfhost`, replacing the template's larger model list. The small Qwen model and 4,096-token context cap are a starting point for a plain CPU chat. Increase the cap for longer prompts, tools, or retrieval as memory allows. Add `qwen3-embedding:0.6b` to the space-separated list if you also want local file search.
+
+```dotenv
+OLLAMA_BASE_URL=http://ollama:11434
+OLLAMA_PULL_MODELS=qwen3.5:2b-q4_K_M
+OLLAMA_MAX_NUM_CTX=4096
+```
+
+```bash
+docker compose -f compose.selfhost.yaml --env-file .env.selfhost --profile ollama up -d
+docker compose -f compose.selfhost.yaml --env-file .env.selfhost --profile ollama logs ollama-pull
+docker compose -f compose.selfhost.yaml --env-file .env.selfhost --profile ollama exec ollama ollama list
+```
+
+Keep any Compose override files in these commands. Wait for the model to appear in `ollama list`, then select it in a new chat. The download job can exit successfully after a failed pull, so check its logs and the model list. Model files persist in the `ollama-data` volume.
+
+- **Use an existing Ollama server.** Set `OLLAMA_BASE_URL` to its URL as seen by Docker. See the [repository guide](https://github.com/bike4mind/bike4mind/blob/main/SELF_HOST.md#local-models-with-ollama-no-api-keys) for a host-native Ollama. Start without the `ollama` profile.
+- **Use an NVIDIA GPU.** With the NVIDIA Container Toolkit configured, add `-f compose.ollama-gpu.yaml` after the base file. The [MoE override](https://github.com/bike4mind/bike4mind/blob/main/compose.ollama-moe.yaml) is separate. Use `ollama ps` inside the container during inference to check CPU/GPU placement. Model weights and context both consume memory.
+
+## Operate your instance
+
+- [Configuration reference](./configuration.md)
+- [Updates and source builds](https://github.com/bike4mind/bike4mind/blob/main/SELF_HOST.md#updates-and-source-builds)
+- [Backup and restore](https://github.com/bike4mind/bike4mind/blob/main/SELF_HOST.md#backup-and-restore)
+- [Upgrading MongoDB](https://github.com/bike4mind/bike4mind/blob/main/SELF_HOST.md#upgrading-mongodb)
+- [Optional services](https://github.com/bike4mind/bike4mind/blob/main/SELF_HOST.md#optional-services)
+- [Troubleshooting](https://github.com/bike4mind/bike4mind/blob/main/SELF_HOST.md#troubleshooting)
 
 ## Security notes
 
-The stack is configured for **local, single-host use**: the backing services (Mongo, MinIO, ElasticMQ, Mailpit) run without authentication and bind to `127.0.0.1` only. Before running on a public-facing server you must enable Mongo auth, change the MinIO credentials, use a real SMTP provider, and put the app behind a reverse proxy with TLS. See the header of `compose.selfhost.yaml`.
+The base stack is for a trusted machine and network. Review the [security checklist](https://github.com/bike4mind/bike4mind/blob/main/SELF_HOST.md#security-notes) before giving remote users access. The repository guide covers [Tailscale and Caddy](https://github.com/bike4mind/bike4mind/blob/main/SELF_HOST.md#share-your-instance-with-friends-secure-internet-exposure).
 
 ## What you get (and don't)
 
-Self-host runs the open-core engine - notebooks, multi-LLM chat, agents, the Quest Master, the knowledge engine, and artifacts. Credit metering is **off by default** on self-host (the admin can turn it on) - no Stripe, no billing. Bedrock-backed models are hidden on self-host unless `BEDROCK_AWS_ACCESS_KEY_ID` and `BEDROCK_AWS_SECRET_ACCESS_KEY` are set; only providers with a configured key appear.
-
-Runtime services and hosted-only gaps:
-
-- **Realtime streaming** - the bundled `ws` gateway and `subscriber-fanout` service support streamed replies and live document updates. Both must be running with the matching connection settings.
-- **Background enrichment** - the bundled `worker` consumes `SELF_HOST_EVENT_QUEUE` for mementos, session auto-naming, summaries and tagging. Check the worker and queue configuration if these features do not run.
-- **Hosted-service features** - billing, entitlements, and premium overlays are not part of the open core; see the [open/closed boundary](https://github.com/bike4mind/bike4mind/blob/main/CONTRIBUTING.md#the-openclosed-boundary).
-
-Need help? Ask in [Discussions](https://github.com/bike4mind/bike4mind/discussions).
+The open core includes chat, notebooks, artifacts, realtime updates, and background processing. See [feature coverage and platform options](https://github.com/bike4mind/bike4mind/blob/main/SELF_HOST.md#what-you-get-and-dont).

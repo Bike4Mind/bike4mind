@@ -1,7 +1,16 @@
-import { newSignupGrant, PENDING_FREE_CREDITS_TAG, sanitizeUsername, USERNAME_MAX_LENGTH } from '@bike4mind/common';
+import {
+  newSignupGrant,
+  PENDING_FREE_CREDITS_TAG,
+  resolveUserStorageLimit,
+  sanitizeUsername,
+  USERNAME_MAX_LENGTH,
+} from '@bike4mind/common';
 import type { ISignupMeta } from '@bike4mind/common';
 import { adminSettingsRepository, User } from '@bike4mind/database';
 import { randomUUID } from 'crypto';
+import { Logger } from '@bike4mind/observability';
+
+const logger = new Logger({ metadata: { service: 'createOAuthUser' } });
 
 // Bounded retries for the username-collision dedupe below. Not a tunable -
 // six total create attempts (base + 5 retries) is already generous for a
@@ -82,6 +91,21 @@ export async function createUniqueOAuthUser(params: {
    * referral. The caller redeems the invite once the create succeeds.
    */
   referralInvite?: { inviteId: string; inviterId: string | null };
+  /**
+   * The grant an email-bound invite sized for this account (userService.resolveInviteGrant). It takes the
+   * place of the default signup grant, unless the invite sized no amount.
+   */
+  inviteGrant?: {
+    tags: string[];
+    storageLimitOverride: number | null;
+    pendingCreditGrant: number | null;
+    grantPackageId: string | null;
+    takesDefaultGrant: boolean;
+    pendingFreeCredits: boolean;
+    landingPath: string | null;
+  };
+  /** The active OAuth client this signup's authorize flow named (resolveSignupClientId). */
+  signupClientId?: string | null;
 }) {
   const { name, baseUsername, email, oauthCredentials, pendingFreeCredits = false } = params;
   // `name` is a required field. Providers that send neither a displayName/name
@@ -90,8 +114,15 @@ export async function createUniqueOAuthUser(params: {
   // retried and fails the whole sign-in - the same class of opaque OAuth-create
   // lockout this helper exists to prevent. baseUsername is guaranteed non-empty.
   const safeName = name || baseUsername;
-  const { referralInvite } = params;
-  const signupGrant = pendingFreeCredits ? await newSignupGrant(adminSettingsRepository) : undefined;
+  const { referralInvite, inviteGrant } = params;
+  const signupGrant =
+    pendingFreeCredits && (!inviteGrant || inviteGrant.takesDefaultGrant)
+      ? await newSignupGrant(adminSettingsRepository)
+      : undefined;
+  const tags = [
+    ...(inviteGrant?.tags ?? []),
+    ...(pendingFreeCredits && (!inviteGrant || inviteGrant.pendingFreeCredits) ? [PENDING_FREE_CREDITS_TAG] : []),
+  ];
   const buildDoc = (username: string) => ({
     name: safeName,
     username,
@@ -102,9 +133,24 @@ export async function createUniqueOAuthUser(params: {
     authProviders: [oauthCredentials],
     // Both callers pass a non-null email only when the provider asserted it verified.
     ...(email ? { email, emailVerified: true, emailVerifiedAt: new Date() } : {}),
-    ...(pendingFreeCredits ? { tags: [PENDING_FREE_CREDITS_TAG] } : {}),
+    ...(tags.length > 0 ? { tags: [...new Set(tags)] } : {}),
     ...(signupGrant ? { signupGrant } : {}),
+    ...(inviteGrant
+      ? {
+          pendingCreditGrant: inviteGrant.pendingCreditGrant,
+          ...(inviteGrant.grantPackageId ? { grantPackageId: inviteGrant.grantPackageId } : {}),
+          ...(inviteGrant.landingPath ? { firstLandingPath: inviteGrant.landingPath } : {}),
+          ...(inviteGrant.storageLimitOverride === null
+            ? {}
+            : {
+                storageLimitOverride: inviteGrant.storageLimitOverride,
+                storageLimit: resolveUserStorageLimit({ storageLimitOverride: inviteGrant.storageLimitOverride })
+                  .limitMb,
+              }),
+        }
+      : {}),
     ...(params.signupMeta ? { signupMeta: params.signupMeta } : {}),
+    ...(params.signupClientId ? { signupClientId: params.signupClientId } : {}),
     ...(referralInvite
       ? {
           referredByUserId: referralInvite.inviterId,
@@ -119,12 +165,14 @@ export async function createUniqueOAuthUser(params: {
       const user = await User.create(buildDoc(candidate));
       if (retry > 0) {
         // Strip control chars before logging: baseUsername/candidate derive from
-        // the provider displayName (attacker-controllable) and this is raw console
-        // output, so a CRLF/ANSI-laden display name could forge adjacent log lines.
+        // the provider displayName (attacker-controllable); the strip keeps the pretty
+        // local log format, which prints values raw, from forging adjacent lines.
         const safe = (s: string) => s.replace(/[\r\n\t]/g, ' ');
-        console.info(
-          `[oauth create] username "${safe(baseUsername)}" was taken - created "${safe(candidate)}" (retry ${retry})`
-        );
+        logger.info('[oauth create] requested username was taken; created a suffixed one', {
+          requestedUsername: safe(baseUsername),
+          createdUsername: safe(candidate),
+          retry,
+        });
       }
       return user;
     } catch (err) {

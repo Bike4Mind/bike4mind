@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   QuestMasterPlan,
   Quest,
@@ -7,8 +8,15 @@ import {
   apiKeyRepository,
   adminSettingsRepository,
 } from '@bike4mind/database';
+import { createBoundedZeroCreditOperationalUsageStore } from '@bike4mind/database/zero-credit-operational-usage';
 import { secureParameters, getSettingsByNames } from '@bike4mind/utils';
-import { getLlmByModel, getAvailableModels } from '@bike4mind/llm-adapters';
+import {
+  getLlmByModel,
+  getAvailableModels,
+  isLlmTimeoutError,
+  SafetyRefusalError,
+  type CompletionInfo,
+} from '@bike4mind/llm-adapters';
 import { Logger } from '@bike4mind/observability';
 import { S3Storage } from '@bike4mind/fab-pipeline';
 import { dispatchWithLogger } from '@bike4mind/server-utils/queueHandlers/utils';
@@ -16,8 +24,14 @@ import { sendToClient } from '@bike4mind/server-utils/websocket/utils';
 import { getFilesStorage, getGeneratedImageStorage } from '@bike4mind/server-utils/utils/storage/index';
 import { filterReadableQuests } from '@bike4mind/server-utils/utils/sessionAccess';
 import { userCanAccessGeneratedImage } from '@bike4mind/server-utils/utils/generatedImageAccess';
-import { resolveProxyTarget } from '@bike4mind/server-utils/utils/appFileProxy';
-import { apiKeyService } from '@bike4mind/services';
+import { generatedKeyFromProxyPath } from '@bike4mind/server-utils/utils/appFileProxy';
+import { apiKeyService, recordOperationalUsage } from '@bike4mind/services';
+import {
+  latchUsage,
+  priceCompletionUsage,
+  timedOutCompletionUsageFields,
+  type CompletionUsage,
+} from '@bike4mind/services/billing/completionMeter';
 import { aiAccessDeniedMessage } from '@bike4mind/services/userService/accountState';
 import {
   ChatModels,
@@ -25,14 +39,22 @@ import {
   ORG_FEEDBACK_SUMMARY_JOB_TYPE,
   stripSearchResultCardFences,
   type CitableSource,
+  type IUserDocument,
 } from '@bike4mind/common';
-import { OrgFeedbackSummaryPayload, runOrgFeedbackSummary } from '@workers/queueHandlers/orgFeedbackSummary';
+import {
+  OrgFeedbackSummaryPayload,
+  runOrgFeedbackSummary,
+  type CheckRunBudget,
+} from '@workers/queueHandlers/orgFeedbackSummary';
 import { getSubQuestStatusIcon } from '@bike4mind/server-utils/shared/subQuestStatusPresentation';
 import { extractReplies } from '@bike4mind/server-utils/shared/replyUtils';
 import { z } from 'zod';
 import { Resource } from 'sst';
 import { createZipBuffer } from './createZipBuffer';
 import path from 'path';
+
+const USAGE_LOOKUP_TIMEOUT_MS = 10_000;
+const USAGE_WRITE_TIMEOUT_MS = 20_000;
 
 const QuestExportPayload = z.object({
   exportJobId: z.string(),
@@ -56,10 +78,12 @@ const QueuePayload = z.union([
 type ExportStatus = 'assembling' | 'downloading_images' | 'summarizing' | 'zipping' | 'completed' | 'failed';
 
 // Summary generation constants
-const SUMMARY_MODEL = ChatModels.CLAUDE_4_5_HAIKU_BEDROCK;
+const SUMMARY_MODEL = ChatModels.CLAUDE_5_5_HAIKU_BEDROCK;
 const SUMMARY_MAX_INPUT_CHARS = 100000; // ~25K tokens - enough for most content
 const SUMMARY_MAX_TOKENS = 2000; // Output limit for summary
 const SUMMARY_TIMEOUT_MS = 60000; // 1 minute timeout
+
+type SummaryUsage = CompletionUsage & Pick<CompletionInfo, 'cacheWrite1hInputTokens' | 'stopReason'>;
 
 async function sendProgress(
   userId: string,
@@ -116,8 +140,7 @@ function extractImageUrls(content: string, imageArrays: string[][]): string[] {
 
 /**
  * Raw bucket / CloudFront URLs, plus generated images served from the app's own CDN origin
- * (`<cdnUrl>/generated/<key>`, see generatedFiles.ts) - the shape the chat UI renders and users
- * copy into plans. Other CDN prefixes (org-files, admin-logos, ...) stay out of scope.
+ * (legacy `<cdnUrl>/generated/<key>` links stored in content) - the shape users copy into plans. Other CDN prefixes (org-files, admin-logos, ...) stay out of scope.
  */
 function isStorageImageUrl(url: string): boolean {
   if (url.includes('.amazonaws.com') || url.includes('cloudfront.net')) return true;
@@ -148,8 +171,8 @@ function extractS3Key(url: string): string {
 
 /**
  * Determines which storage holds the image and its key there. A raw S3 URL names its bucket in
- * the host; a CDN URL routes by path, where CloudFront strips `/generated/` before the generated
- * bucket (infra/buckets.ts), so the key is the bare name `quest.images` and the access check use.
+ * the host; a legacy `<cdnUrl>/generated/<key>` link maps to the generated bucket by path, so the
+ * key is the bare name `quest.images` and the access check use.
  */
 function resolveImageSource(url: string): {
   storage: S3Storage;
@@ -169,9 +192,9 @@ function resolveImageSource(url: string): {
     }
     return { storage: getFilesStorage(), label: 'files', key };
   }
-  const target = resolveProxyTarget(key);
-  if (target?.bucket === 'generated') {
-    return { storage: getGeneratedImageStorage(), label: 'generatedImages', key: target.key };
+  const generatedKey = generatedKeyFromProxyPath(key);
+  if (generatedKey !== null) {
+    return { storage: getGeneratedImageStorage(), label: 'generatedImages', key: generatedKey };
   }
   return { storage: getFilesStorage(), label: 'files', key };
 }
@@ -216,12 +239,16 @@ function slugify(text: string): string {
 /**
  * Generates an executive summary of the quest plan using an LLM.
  * Truncates input if too large to fit in context.
+ *
+ * The call runs on the platform key, so its usage is recorded against the requester (and their
+ * organization) without a credit debit - the same record-only treatment as the org feedback summary
+ * that shares this queue.
  */
-async function generateSummary(
+export async function generateSummary(
   markdown: string,
   goal: string,
   logger: Logger,
-  userId?: string
+  requester: IUserDocument
 ): Promise<string | null> {
   try {
     // Truncate if too large
@@ -258,7 +285,7 @@ async function generateSummary(
     }
 
     // Initialize LLM
-    const llm = getLlmByModel(apiKeyTable, { modelInfo, logger, endUserId: userId });
+    const llm = getLlmByModel(apiKeyTable, { modelInfo, logger, endUserId: requester.id });
     if (!llm) {
       logger.warn('Failed to initialize LLM for summary, skipping');
       return null;
@@ -289,29 +316,99 @@ ${content}`;
     ];
 
     let responseText = '';
-
-    await Promise.race([
-      llm.complete(
+    // Cancel rather than race the deadline: an abandoned call keeps billing, and its usage would be lost.
+    const startedAt = performance.now();
+    const controller = new AbortController();
+    const timeoutError = new Error(`Summary generation timeout after ${SUMMARY_TIMEOUT_MS}ms`);
+    const deadline = setTimeout(() => controller.abort(timeoutError), SUMMARY_TIMEOUT_MS);
+    const usage: SummaryUsage = {};
+    let failed = false;
+    let timedOut = false;
+    try {
+      await llm.complete(
         SUMMARY_MODEL,
         messages,
         {
           temperature: 0.3, // Lower temperature for more consistent output
           maxTokens: SUMMARY_MAX_TOKENS,
           stream: false,
+          retryMode: 'abort-aware',
+          abortSignal: controller.signal,
         },
-        async (texts: (string | null | undefined)[]) => {
-          if (texts && texts.length > 0) {
-            responseText += texts.filter(Boolean).join('');
+        async (texts, info) => {
+          latchUsage(usage, info);
+          if (info?.cacheWrite1hInputTokens !== undefined) usage.cacheWrite1hInputTokens = info.cacheWrite1hInputTokens;
+          if (info?.stopReason !== undefined) usage.stopReason = info.stopReason;
+          if (!controller.signal.aborted && texts?.length) responseText += texts.filter(Boolean).join('');
+        }
+      );
+      controller.signal.throwIfAborted();
+    } catch (error) {
+      failed = true;
+      const adapterTimeout = isLlmTimeoutError(error);
+      timedOut = controller.signal.aborted || adapterTimeout;
+      if ((adapterTimeout || error instanceof SafetyRefusalError) && error.usage) {
+        const { turnUsage, ...counts } = error.usage;
+        latchUsage(usage, { ...counts, turnUsage: turnUsage?.slice() });
+      }
+      if (error instanceof SafetyRefusalError) usage.stopReason = 'refusal';
+      throw controller.signal.aborted ? timeoutError : error;
+    } finally {
+      clearTimeout(deadline);
+      const priced = priceCompletionUsage(modelInfo, usage);
+      const reported = priced.inputTokens + priced.outputTokens + priced.cachedInputTokens + priced.cacheWriteTokens;
+      try {
+        if (reported <= 0) {
+          logger.warn('Quest export summary provider did not report token usage', { model: modelInfo.id });
+        } else {
+          const usageStore = createBoundedZeroCreditOperationalUsageStore({
+            lookupTimeoutMS: USAGE_LOOKUP_TIMEOUT_MS,
+            writeTimeoutMS: USAGE_WRITE_TIMEOUT_MS,
+          });
+          // An org member's usage belongs to the org; when that lookup fails, skip rather than book it personally.
+          const organization = requester.organizationId
+            ? await usageStore.findOrganizationById(requester.organizationId)
+            : undefined;
+          if (organization === null) {
+            logger.warn('Quest export summary usage organization is missing; usage not recorded');
+          } else {
+            if (failed) logger.warn('Recording reported usage after quest export summary provider failure');
+            await recordOperationalUsage(
+              {
+                requestId: randomUUID(),
+                user: requester,
+                organization,
+                feature: 'operations',
+                source: 'system',
+                bypassCreditBilling: true,
+                provider: modelInfo.backend,
+                model: modelInfo.id,
+                ...priced,
+                operation: 'quest_export_summary',
+                finishReason: usage.stopReason,
+                latencyMs: Math.round(performance.now() - startedAt),
+              },
+              {
+                db: {
+                  adminSettings: adminSettingsRepository,
+                  usageEvents: {
+                    // A timed-out call keeps the provider's counts as COGS but out of the local token columns.
+                    record: event =>
+                      usageStore.usageEvents.record({
+                        ...event,
+                        ...(timedOut ? timedOutCompletionUsageFields(priced) : {}),
+                      }),
+                  },
+                },
+                logger,
+              }
+            );
           }
         }
-      ),
-      new Promise((_, reject) =>
-        setTimeout(
-          () => reject(new Error(`Summary generation timeout after ${SUMMARY_TIMEOUT_MS}ms`)),
-          SUMMARY_TIMEOUT_MS
-        )
-      ),
-    ]);
+      } catch (error) {
+        logger.warn('Could not record quest export summary usage', error);
+      }
+    }
 
     if (!responseText.trim()) {
       logger.warn('Empty summary response from LLM');
@@ -334,8 +431,8 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
   // a malformed message into a 422 the wrapper swallows instead of a retry loop into the DLQ.
   const message = secureParameters(JSON.parse(body), QueuePayload);
 
-  const checkBudget = () => {
-    if (context.getRemainingTimeInMillis() < 1000) throw new Error('Quest export run budget exhausted');
+  const checkBudget: CheckRunBudget = (minimumRemainingMs = 1000) => {
+    if (context.getRemainingTimeInMillis() < minimumRemainingMs) throw new Error('Quest export run budget exhausted');
   };
   if (message.jobType === ORG_FEEDBACK_SUMMARY_JOB_TYPE) {
     await runOrgFeedbackSummary(message, logger, checkBudget);
@@ -630,7 +727,7 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
     const requester = userId ? await userRepository.findById(userId) : null;
     const summary =
       requester && !aiAccessDeniedMessage(requester)
-        ? await generateSummary(markdown, plan.goal, logger, userId)
+        ? await generateSummary(markdown, plan.goal, logger, requester)
         : null;
     if (summary) {
       logger.info('Executive summary generated successfully');

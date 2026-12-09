@@ -21,6 +21,7 @@ import {
  */
 
 import '@bike4mind/server-utils/lib/settings/registerContributedSettings';
+import '@bike4mind/server-utils/lib/toolSideEffects/registerContributedToolSideEffects';
 import {
   connectDB,
   sessionRepository,
@@ -48,6 +49,7 @@ import {
   skillRepository,
   usageEventRepository,
   lakeAccessEventRepository,
+  lakeFollowRepository,
   mcpServerRepository,
   scopedSettingsRepository,
   cacheRepository,
@@ -75,6 +77,8 @@ import {
   isSupportedEmbeddingModel,
   libraryFlagForScope,
   readOrgModelPolicy,
+  ForbiddenError,
+  UnprocessableEntityError,
 } from '@bike4mind/common';
 import { toRetrievalFilter } from '@bike4mind/utils/retrievalExclusion';
 import {
@@ -91,12 +95,13 @@ import { lakeWriteToolDb } from '@bike4mind/server-utils/dataLakes/lakeWriteTool
 import { getUserEntitlements } from '@bike4mind/server-utils/entitlements/index';
 import { resolveThinkingVisibility } from '@bike4mind/server-utils/utils/thinkingVisibility';
 import { runDecisionTool } from '@bike4mind/server-utils/decisions/runDecisionTool';
-import { executionTurnAuth } from '@bike4mind/server-utils/auth/turnAuth';
+import { executionPublicLakeScope, executionTurnAuth } from '@bike4mind/server-utils/auth/turnAuth';
 import { resolveRoleAdminPermissions } from '@bike4mind/server-utils/auth/adminRoles';
 import { ownerWithheldUsers, withholdAdminRole } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
 import defineAbilitiesFor from '@bike4mind/server-utils/auth/ability';
 import { missionChatTools, MISSION_CHAT_TOOL_NAMES } from '@workers/deepAgent/missionChatTools';
 import { premiumLlmTools } from '@bike4mind/server-utils/premium-generated/premiumLlmTools.generated';
+import { premiumLlmToolNames } from '@bike4mind/server-utils/premiumLlmToolNames';
 import { coreTutorialTurns } from '@bike4mind/server-utils/tutorials/chatTurns';
 import { premiumWorkspaceSessionSettings } from '@bike4mind/server-utils/premium-generated/premiumWorkspaceSessionSettings.generated';
 import {
@@ -120,6 +125,7 @@ import {
 import { usdToCreditsStochastic } from '@bike4mind/utils';
 import {
   buildSharedTools,
+  UrlProvenance,
   resolveToolAvailability,
   ServerAgentStore,
   ServerSubagentOrchestrator,
@@ -135,7 +141,13 @@ import {
   recordToolUsageEvent,
   type SubagentUsageMeta,
 } from '@bike4mind/services/llm';
-import { creditService, apiKeyService, estimateGeneratedMediaUsd, sessionService } from '@bike4mind/services';
+import {
+  creditService,
+  apiKeyService,
+  dataLakeService,
+  estimateGeneratedMediaUsd,
+  sessionService,
+} from '@bike4mind/services';
 import { mergeRetrievalSummary, type RetrievalSummary } from '@bike4mind/services/llm';
 import { createAttachmentLakeAccess } from '@bike4mind/server-utils/dataLakes/attachmentLakeAccess';
 // Lattice launch-gate. `resolveLatticeTools` owns the `enableLattice` flag
@@ -180,6 +192,8 @@ import {
   clampMaxIterationsForOverCapAggregationWake,
   clampMaxIterationsForUnrunnableAggregationWake,
   isDagAggregationWake,
+  abortChildExecution,
+  abortDagChildren,
   makeDagDispatcher,
   onDagNodeTerminal,
 } from './agentExecutorDag';
@@ -205,6 +219,7 @@ import {
   delegationOffer,
   DELEGATION_TOOLS,
   runHasAttachments,
+  runSessionKnowledgeIds,
   sessionDeniedTools,
 } from './agentExecutor.sessionToolPolicy';
 import { toUserFacingFailureMessage } from '@bike4mind/server-utils/utils/agentFailureMessage';
@@ -251,8 +266,19 @@ import { buildAgentVideoToolConfig, getAgentVideoToolConfigDeps } from './agentE
 import { buildAgentMusicToolConfig, getAgentMusicToolConfigDeps } from './agentExecutor.musicToolConfig';
 import { buildAgentAudioToolJobs, getAgentAudioToolJobsDeps } from './agentExecutor.audioToolConfig';
 import { buildAgentImageToolConfig, getAgentImageToolConfigDeps } from './agentExecutor.imageToolConfig';
+import {
+  buildAgentProductionToolConfig,
+  getAgentProductionToolConfigDeps,
+  productionToolsOpen,
+} from './agentExecutor.productionToolConfig';
 import { buildAgentRecentImagesNote, withRecentImagesNote } from './agentExecutor.recentImagesNote';
-import { resolveImageJobFiles } from '@server/generations/resolveImageJobFiles';
+import {
+  directedFinalCheck,
+  loadDirectorBriefing,
+  withDirectedSessionTools,
+  withDirectedSystemContext,
+} from './agentExecutor.directedSession';
+import { resolveImageJobFiles } from '@bike4mind/server-utils/generations/resolveImageJobFiles';
 import { publishRunGenerationJobs } from './agentExecutor.generationJobs';
 import { resolveMediaRoot } from './agentExecutor.mediaRoot';
 import {
@@ -277,6 +303,7 @@ import {
 } from './agentExecutor.schemas';
 import { enforceCheckpointDepth } from './agentExecutor.checkpointDepth';
 import { createInflightStepPersister } from './agentExecutor.inflightSteps';
+import { markFailedWithRetry } from './agentExecutor.failureCleanup';
 import { runIterationWithDeadlineGuard } from './agentExecutor.iterationDeadline';
 import { Config } from '@bike4mind/server-utils/utils/config';
 import { isGoneError } from '@bike4mind/server-utils/websocket/goneError';
@@ -289,6 +316,7 @@ import {
   resolveShadowRouting,
 } from '@bike4mind/services/llm/shadowTier';
 import { applyOrgToolPolicy } from '@bike4mind/services/llm/orgToolPolicy';
+import { PRODUCTION_TOOL_NAMES } from '@bike4mind/services/llm/tools';
 import { Resource } from 'sst';
 import { getFilesStorage, getGeneratedImageStorage } from '@bike4mind/server-utils/utils/storage/index';
 import { emitMetric } from '@bike4mind/server-utils/utils/cloudwatch';
@@ -296,6 +324,7 @@ import { signingKey } from '@bike4mind/server-utils/security/signingKeys';
 import { createSpendFreezeDenialReader, type SpendFreezeDenialDeps } from './agentExecutor.spendFreeze';
 import { persistRunAsQuest } from '@bike4mind/server-utils/utils/persistRunAsQuest';
 import { publishRunPendingAction } from './agentExecutor.pendingAction';
+import { createAgentBriefTriggerDeps, withAgentBriefTrigger } from './agentExecutor.briefTrigger';
 import {
   createAgentPushDeps,
   withAgentTerminalPush,
@@ -312,7 +341,7 @@ import { resolveAndBuildMementosPreamble } from '@workers/utils/getFirstIteratio
 import { resolveExecutionMementoGates } from '@bike4mind/server-utils/utils/resolveExecutionMementoGates';
 import { getFirstIterationSkillsPreamble } from '@workers/utils/getFirstIterationSkillsPreamble';
 import { getMcpClientAdapter } from '@bike4mind/server-utils/utils/getMcpClientAdapter';
-import { customMcpToolHost } from '@bike4mind/server-utils/mcpConnections/customMcpToolHost';
+import { functionAndConnectorToolHost } from '@bike4mind/server-utils/callableFunctions/functionToolHost';
 import { loadAgentMcpTools, withAutoApprovedCustomTools, type AgentMcpTools } from '@workers/utils/loadAgentMcpTools';
 import { SQSClient, SendMessageCommand } from '@aws-sdk/client-sqs';
 import { ApiGatewayManagementApiClient, PostToConnectionCommand } from '@aws-sdk/client-apigatewaymanagementapi';
@@ -376,6 +405,22 @@ const CONFIDENCE_GATE_FALLBACK = OrchestrationDefaultsSchema.parse({});
 // `persistRunAsQuest` lives in `@bike4mind/server-utils/utils/persistRunAsQuest` so the
 // WebSocket `gate_response: stop` handler can share the same chat-history
 // write contract - both code paths produce identical Quest docs.
+
+/**
+ * The run owner's followed lakes for ToolContext.followedLakeIds; undefined while EnableLakeFollow is
+ * off or when the run's public lake scope is `all` (executionPublicLakeScope).
+ */
+export function resolveRunFollowedLakeIds(
+  run: Parameters<typeof executionPublicLakeScope>[0] & { userId: string },
+  logger: Logger
+): Promise<string[] | undefined> {
+  if (executionPublicLakeScope(run) === 'all') return Promise.resolve(undefined);
+  return dataLakeService.resolveFollowedLakeIds(
+    { adminSettings: adminSettingsRepository, lakeFollows: lakeFollowRepository },
+    run.userId,
+    logger
+  );
+}
 
 /**
  * Convert a stored unified `IAgent` to the runtime `ServerAgentDefinition`
@@ -580,6 +625,28 @@ export const SUBAGENT_ABORT_POLL_MS = 5_000;
 // ---------------------------------------------------------------------------
 
 /**
+ * Every failure write in this handler goes through here: a socket-level retry within the Lambda
+ * budget, and a status guard so a late write cannot overwrite a finished run or its original error.
+ * Resolves to whether the write landed (false when the run was already terminal).
+ */
+async function failExecution(
+  logger: Logger,
+  executionId: string,
+  error: Parameters<typeof agentExecutionRepository.markFailedIfActive>[1],
+  context?: Context
+): Promise<boolean> {
+  const written = await markFailedWithRetry(
+    () => agentExecutionRepository.markFailedIfActive(executionId, error),
+    logger,
+    {
+      getRemainingMs: context ? () => context.getRemainingTimeInMillis() : undefined,
+    }
+  );
+  if (!written) logger.info('[Fail] Execution already terminal, failure write skipped', { executionId });
+  return written;
+}
+
+/**
  * Poll a child execution until it reaches a terminal state, then inject its result
  * into the parent agent's message history. If the parent's NEW Lambda also runs out
  * of time while the child is still running, the parent persists `awaiting_subagent`
@@ -617,7 +684,8 @@ async function resumeAfterSubagentHandoff(args: {
     // Parent abort while waiting - cascade to child and fail.
     const aborted = await agentExecutionRepository.checkAbortFlag(executionId);
     if (aborted) {
-      await agentExecutionRepository.setAbortFlag(waitingOnChild.childExecutionId).catch(() => {});
+      const child = await agentExecutionRepository.getPollableStatus(waitingOnChild.childExecutionId).catch(() => null);
+      await abortChildExecution(waitingOnChild.childExecutionId, child?.status ?? 'running', logger);
       await agentExecutionRepository.markAborted(executionId);
       await sendWs('failed', { executionId, reason: 'aborted' });
       return false;
@@ -648,9 +716,14 @@ async function resumeAfterSubagentHandoff(args: {
     // `steps[]`, and `iterationBilling[]` aren't needed here and can be large.
     const child = await agentExecutionRepository.getPollableStatus(waitingOnChild.childExecutionId);
     if (!child) {
-      await agentExecutionRepository.markFailed(executionId, {
-        message: `Subagent execution ${waitingOnChild.childExecutionId} disappeared while parent was waiting`,
-      });
+      await failExecution(
+        logger,
+        executionId,
+        {
+          message: `Subagent execution ${waitingOnChild.childExecutionId} disappeared while parent was waiting`,
+        },
+        context
+      );
       await sendWs('failed', { executionId, reason: 'subagent_missing' });
       return false;
     }
@@ -677,9 +750,14 @@ async function resumeAfterSubagentHandoff(args: {
         // resume with stale tool history.
         const errMsg = err instanceof Error ? err.message : String(err);
         logger.error('[Handoff] replaceLastToolResultObservation failed', { error: errMsg });
-        await agentExecutionRepository.markFailed(executionId, {
-          message: `Resume after subagent handoff failed: ${errMsg}`,
-        });
+        await failExecution(
+          logger,
+          executionId,
+          {
+            message: `Resume after subagent handoff failed: ${errMsg}`,
+          },
+          context
+        );
         await sendWs('failed', { executionId, reason: 'subagent_resume_error' });
         return false;
       }
@@ -744,6 +822,7 @@ export const handler = async (event: Record<string, unknown> | SQSEvent, context
   let executionId: string;
   let connectionId: string;
   let isNewExecution: boolean;
+  let resumedByUser = false;
   let startPayload: StartExecutionPayload | undefined;
 
   if (isSqsEvent) {
@@ -826,9 +905,10 @@ export const handler = async (event: Record<string, unknown> | SQSEvent, context
     executionId = continuation.executionId;
     connectionId = continuation.connectionId;
     isNewExecution = false;
+    resumedByUser = continuation.resumedBy === 'user';
   }
 
-  await processExecution(executionId, connectionId, isNewExecution, startPayload, context, logger);
+  await processExecution(executionId, connectionId, isNewExecution, startPayload, context, logger, 0, resumedByUser);
 };
 
 // ---------------------------------------------------------------------------
@@ -846,7 +926,12 @@ async function loadMcpToolsSafe(userId: string, logger: Logger): Promise<AgentMc
   const enableMCPServer = (await adminSettingsRepository.getSettingsValue('EnableMCPServer')) ?? false;
   try {
     return await loadAgentMcpTools(
-      { mcpServers: mcpServerRepository, getMcpClient: getMcpClientAdapter, customMcp: customMcpToolHost, logger },
+      {
+        mcpServers: mcpServerRepository,
+        getMcpClient: getMcpClientAdapter,
+        customMcp: functionAndConnectorToolHost('agent'),
+        logger,
+      },
       { userId, enableMCPServer }
     );
   } catch (err) {
@@ -929,7 +1014,11 @@ function withOrgToolPolicy<T extends { toolSchema: { name: string } }>(
   organization: { modelPolicy?: unknown } | null | undefined,
   logger: Pick<Logger, 'info'>
 ): T[] {
-  const { tools: kept, stripped } = applyOrgToolPolicy(tools, readOrgModelPolicy(organization?.modelPolicy));
+  const { tools: kept, stripped } = applyOrgToolPolicy(
+    tools,
+    readOrgModelPolicy(organization?.modelPolicy),
+    premiumLlmToolNames
+  );
   if (stripped.length > 0) {
     logger.info('[OrgToolPolicy] stripped tools the organization does not allow', { tools: stripped });
   }
@@ -948,6 +1037,20 @@ async function readPayerBalance(payer: { organizationId?: string | null; userId:
 async function readUserAccessDenial(userId: string): Promise<string | null> {
   const user = await userRepository.findById(userId);
   return user ? aiAccessDeniedMessage(user) : 'User not found';
+}
+
+/** Meters one iteration's credits against an active limit hold; the refusal message when the hold stops it. */
+async function readInterventionSpendRefusal(userId: string, credits: number): Promise<string | null> {
+  try {
+    await creditService.assertInterventionSpendAllowed(
+      { userId, credits },
+      { users: userRepository, window: cacheRepository }
+    );
+    return null;
+  } catch (error) {
+    if (error instanceof ForbiddenError || error instanceof UnprocessableEntityError) return error.message;
+    throw error;
+  }
 }
 
 const spendFreezeReadDeps: SpendFreezeDenialDeps = {
@@ -1138,14 +1241,15 @@ async function processExecution(
   startPayload: StartExecutionPayload | undefined,
   context: Context,
   logger: Logger,
-  checkpointDepth: number = 0
+  checkpointDepth: number = 0,
+  resumedByUser = false
 ): Promise<void> {
   logger.updateMetadata({ executionId });
   // Every terminal frame of a top-level run also publishes its push, and progress frames feed its live
-  // activity (agentExecutor.push.ts).
-  const sendWs = withAgentTerminalPush(
-    createWsSender(connectionId, logger, executionId),
-    createAgentPushDeps(logger),
+  // activity (agentExecutor.push.ts). A completed top-level run also starts an event brief.
+  const sendWs = withAgentBriefTrigger(
+    withAgentTerminalPush(createWsSender(connectionId, logger, executionId), createAgentPushDeps(logger), logger),
+    createAgentBriefTriggerDeps(),
     logger
   );
   try {
@@ -1157,7 +1261,8 @@ async function processExecution(
       startPayload,
       context,
       logger,
-      checkpointDepth
+      checkpointDepth,
+      resumedByUser
     );
   } finally {
     // An invocation can exit without a terminal frame (checkpoint self-dispatch); its last throttled
@@ -1174,7 +1279,8 @@ async function runExecution(
   startPayload: StartExecutionPayload | undefined,
   context: Context,
   logger: Logger,
-  checkpointDepth: number
+  checkpointDepth: number,
+  resumedByUser: boolean
 ): Promise<void> {
   // Depth guard: refuse to process if this execution has self-dispatched too many times.
   // A runaway agent (infinite tool loop, stuck abort signal) would otherwise chain Lambdas
@@ -1185,7 +1291,7 @@ async function runExecution(
     executionId,
     logger,
     emitMetric,
-    markFailed: agentExecutionRepository.markFailed.bind(agentExecutionRepository),
+    markFailed: (id, err) => failExecution(logger, id, err, context),
     sendWs,
   });
   if (terminated) return;
@@ -1266,9 +1372,14 @@ async function runExecution(
         sessionUserId: loadedSession.userId,
         executionUserId: execution.userId,
       });
-      await agentExecutionRepository.markFailed(executionId, {
-        message: 'Session ownership validation failed',
-      });
+      await failExecution(
+        logger,
+        executionId,
+        {
+          message: 'Session ownership validation failed',
+        },
+        context
+      );
       await sendWs('failed', { executionId, reason: 'unauthorized' });
       return;
     }
@@ -1288,9 +1399,14 @@ async function runExecution(
         isNewExecution
       ))
     ) {
-      await agentExecutionRepository.markFailed(executionId, {
-        message: 'This session answers its own turns, so agent runs are not available in it',
-      });
+      await failExecution(
+        logger,
+        executionId,
+        {
+          message: 'This session answers its own turns, so agent runs are not available in it',
+        },
+        context
+      );
       await sendWs('failed', { executionId, reason: 'workspace_answers_turns' });
       return;
     }
@@ -1323,20 +1439,33 @@ async function runExecution(
             subagentHandoffCount,
             waitingOnChild: execution.waitingOnChild?.childExecutionId,
           });
-          await agentExecutionRepository.markFailed(executionId, {
-            message: `Execution exceeded maximum subagent handoffs (${MAX_SUBAGENT_HANDOFFS}) — dispatched subagent appears stuck`,
-          });
+          await failExecution(
+            logger,
+            executionId,
+            {
+              message: `Execution exceeded maximum subagent handoffs (${MAX_SUBAGENT_HANDOFFS}) \u2014 dispatched subagent appears stuck`,
+            },
+            context
+          );
           await sendWs('failed', { executionId, reason: 'max_subagent_handoffs_exceeded' });
           return;
         }
         await sendWs('resumed', { executionId, reason: 'subagent_handoff', subagentHandoffCount });
+      } else if (resumedByUser) {
+        // Each approval or gate Proceed is a click, not a loop; timeouts after it still count below.
+        await sendWs('resumed', { executionId, reason: 'user_resume' });
       } else {
         const invocationCount = await agentExecutionRepository.incrementLambdaInvocationCount(executionId);
         if (invocationCount > MAX_LAMBDA_HANDOFFS) {
           logger.warn(`[Handoff] Max Lambda handoffs (${MAX_LAMBDA_HANDOFFS}) exceeded`);
-          await agentExecutionRepository.markFailed(executionId, {
-            message: `Execution exceeded maximum Lambda handoffs (${MAX_LAMBDA_HANDOFFS})`,
-          });
+          await failExecution(
+            logger,
+            executionId,
+            {
+              message: `Execution exceeded maximum Lambda handoffs (${MAX_LAMBDA_HANDOFFS})`,
+            },
+            context
+          );
           await sendWs('failed', { executionId, reason: 'max_handoffs_exceeded' });
           return;
         }
@@ -1390,9 +1519,14 @@ async function runExecution(
     const modelInfo = models.find((m: { id: string }) => m.id === resolvedModelId);
     const modelAccess = await loadRunnableModels(models, user as IUserDocument, logger);
     if (!modelAccess.ok && !isAggregationOnlyWake) {
-      await agentExecutionRepository.markFailed(executionId, {
-        message: 'Unable to load model configuration. Please retry.',
-      });
+      await failExecution(
+        logger,
+        executionId,
+        {
+          message: 'Unable to load model configuration. Please retry.',
+        },
+        context
+      );
       await sendWs('failed', { executionId, reason: modelAccess.reason });
       return;
     }
@@ -1406,9 +1540,14 @@ async function runExecution(
       logger.warn('[AgentExecutor] Model is disabled or not accessible to this user; refusing execution', {
         model: resolvedModelId,
       });
-      await agentExecutionRepository.markFailed(executionId, {
-        message: `Model "${resolvedModelId}" is not available to this user`,
-      });
+      await failExecution(
+        logger,
+        executionId,
+        {
+          message: `Model "${resolvedModelId}" is not available to this user`,
+        },
+        context
+      );
       await sendWs('failed', { executionId, reason: 'model_unavailable' });
       return;
     }
@@ -1435,9 +1574,14 @@ async function runExecution(
     // setting, not a platform fault, so fail the run with a reason the user can act on.
     if (!llm) {
       logger.warn('[AgentExecutor] No LLM backend for model; refusing execution', { model: resolvedModelId });
-      await agentExecutionRepository.markFailed(executionId, {
-        message: `Model "${resolvedModelId}" is no longer available. Choose a different model for this agent.`,
-      });
+      await failExecution(
+        logger,
+        executionId,
+        {
+          message: `Model "${resolvedModelId}" is no longer available. Choose a different model for this agent.`,
+        },
+        context
+      );
       await sendWs('failed', { executionId, reason: 'model_unavailable' });
       return;
     }
@@ -1458,7 +1602,7 @@ async function runExecution(
         model: resolvedModelId,
         reason: refusal.message,
       });
-      await agentExecutionRepository.markFailed(executionId, { message: refusal.message });
+      await failExecution(logger, executionId, { message: refusal.message }, context);
       await sendWs('failed', { executionId, reason: 'model_not_admitted' });
       return;
     }
@@ -1480,7 +1624,7 @@ async function runExecution(
     const spendFreezeDenial = await readSpendFreezeDenial();
     if (spendFreezeDenial) {
       logger.warn('[SpendFreeze] Spend is frozen; refusing to start execution');
-      await agentExecutionRepository.markFailed(executionId, { message: spendFreezeDenial });
+      await failExecution(logger, executionId, { message: spendFreezeDenial }, context);
       await sendWs('failed', { executionId, reason: SPEND_FROZEN_STOP_REASON });
       return;
     }
@@ -1504,10 +1648,15 @@ async function runExecution(
       gateIterations && modelInfo && !isAggregationOnlyWake ? nextIterationCredits(modelInfo, lastInputTokens) : 0;
     if (availableCredits <= 0 || availableCredits < requiredCredits) {
       logger.warn('[Credits] Insufficient credits to start execution', { availableCredits, requiredCredits });
-      await agentExecutionRepository.markFailed(executionId, {
-        message: 'Insufficient credits to run agent execution',
-        failureReason: 'insufficient_credits',
-      });
+      await failExecution(
+        logger,
+        executionId,
+        {
+          message: 'Insufficient credits to run agent execution',
+          failureReason: 'insufficient_credits',
+        },
+        context
+      );
       await sendWs('failed', { executionId, reason: 'insufficient_credits' });
       return;
     }
@@ -1517,9 +1666,14 @@ async function runExecution(
       !isAggregationOnlyWake &&
       !(await reserveShadowTokenBudget(user, shadowSettings.dailyTokenCap, { cache: cacheRepository }))
     ) {
-      await agentExecutionRepository.markFailed(executionId, {
-        message: 'Insufficient credits to run agent execution',
-      });
+      await failExecution(
+        logger,
+        executionId,
+        {
+          message: 'Insufficient credits to run agent execution',
+        },
+        context
+      );
       await sendWs('failed', { executionId, reason: 'insufficient_credits' });
       return;
     }
@@ -1545,10 +1699,15 @@ async function runExecution(
         used: creditService.getMemberUsedCredits(organization, execution.userId),
         cap: creditService.getMemberCreditCap(organization, execution.userId),
       });
-      await agentExecutionRepository.markFailed(executionId, {
-        message: creditService.MEMBER_CREDIT_CAP_MESSAGE,
-        failureReason: 'spend_cap',
-      });
+      await failExecution(
+        logger,
+        executionId,
+        {
+          message: creditService.MEMBER_CREDIT_CAP_MESSAGE,
+          failureReason: 'spend_cap',
+        },
+        context
+      );
       // The member has credits; the org's per-member cap stopped the run, so it is not "out of credits".
       await sendWs('failed', { executionId, reason: 'spend_cap', message: creditService.MEMBER_CREDIT_CAP_MESSAGE });
       return;
@@ -1860,6 +2019,7 @@ async function runExecution(
           ...(execution.scopeDeniedTools?.length && { scopeDeniedTools: execution.scopeDeniedTools }),
           ...(execution.adminRoleWithheld && { adminRoleWithheld: true }),
           ...(execution.oauthClientId && { oauthClientId: execution.oauthClientId }),
+          ...(execution.publicLakeScope && { publicLakeScope: execution.publicLakeScope }),
           query: info.task,
           model: visibleModelId(info.model),
           // Snapshot of the parent's lists: a Lambda-dispatched child rebuilds its tool gate
@@ -2054,10 +2214,15 @@ async function runExecution(
         // Our own account abort surfaces from the orchestrator as a timeout; report it as the refusal it is.
         const accountDenial = inProcessAccountDenial;
         const timedOut = accountDenial === null && isTimeout;
-        await agentExecutionRepository.markFailed(childExecutionId, {
-          message: accountDenial ?? error,
-          timedOut,
-        });
+        await failExecution(
+          logger,
+          childExecutionId,
+          {
+            message: accountDenial ?? error,
+            timedOut,
+          },
+          context
+        );
         const partialCredits = partialResult?.completionInfo.totalCredits ?? 0;
         if (partialCredits > 0) {
           await agentExecutionRepository.incrementCreditsUsed(executionId, partialCredits);
@@ -2113,7 +2278,8 @@ async function runExecution(
         return childStatus;
       },
       abortChild: async childExecutionId => {
-        await agentExecutionRepository.setAbortFlag(childExecutionId);
+        const child = await agentExecutionRepository.getPollableStatus(childExecutionId).catch(() => null);
+        await abortChildExecution(childExecutionId, child?.status ?? 'running', logger);
       },
     };
 
@@ -2128,6 +2294,7 @@ async function runExecution(
     const dagHandoffSignal: DagHandoffSignal = {};
     const dagDispatcher = makeDagDispatcher({
       connectionId,
+      parentExecutionId: executionId,
       nodeDefaults: {
         userId: execution.userId,
         organizationId: execution.organizationId,
@@ -2139,6 +2306,7 @@ async function runExecution(
         scopeDeniedTools: execution.scopeDeniedTools,
         adminRoleWithheld: execution.adminRoleWithheld,
         oauthClientId: execution.oauthClientId,
+        publicLakeScope: execution.publicLakeScope,
         approvedTools: approvedToolsForDispatch,
         deniedTools,
         spawnedByExecutionId: executionId,
@@ -2189,7 +2357,9 @@ async function runExecution(
     const inlinedAttachmentIds: string[] = [];
     const fullyInlinedAttachmentIds: string[] = [];
 
+    const urlProvenance = new UrlProvenance();
     const toolDeps: ToolBuilderDeps = {
+      urlProvenance,
       userId: execution.userId,
       user: user as IUserDocument,
       getEntitlements: () => getUserEntitlements(user),
@@ -2219,6 +2389,7 @@ async function runExecution(
       // Manage-but-not-member admission, threaded unvetted: the ownership gate above already
       // confirmed the session belongs to this run before this ToolBuilderDeps is built.
       sessionPreauthorizedLakeIds: session.preauthorizedLakeIds,
+      followedLakeIds: await resolveRunFollowedLakeIds(execution, logger),
       // `suppressLakeArms` is deliberately NOT threaded, and the reason is worth stating because the
       // obvious one is wrong: it is not a session field. `personalCorpusOnly` is computed per TURN by
       // ChatCompletionProcess from an attachment read plus a lake-reachability probe, neither of which
@@ -2227,7 +2398,7 @@ async function runExecution(
       // passthrough. Until then an agent delegated from a personal-corpus session searches the
       // caller's lakes; it is bounded by that caller's own entitlements, never another tenant's.
       inlinedAttachmentIds,
-      attachedFileIds: attachedFileIdsForRun(execution, session.knowledgeIds),
+      attachedFileIds: attachedFileIdsForRun(execution, runSessionKnowledgeIds(execution, session.knowledgeIds)),
       fullyInlinedAttachmentIds,
       onToolLlmUsage: usage => addToolUsage(pendingToolUsage, usage),
       // The `decide` tool's seam: same runner, hold and retry as the public route, attributed to
@@ -2494,15 +2665,21 @@ async function runExecution(
     // default `enabledTools` when the payload doesn't pin them - that's how
     // the agentless path (Agent-mode toggle / `@agent` literal trigger) ends
     // up with a non-empty toolbelt instead of mission-tools only.
-    const profileEnabledTools = resolveInvocationEnabledTools({
-      isNewExecution,
-      persistedEnabledTools: execution.resolvedEnabledTools,
-      persistedProfileDeniedTools: execution.profileDeniedTools,
-      payloadEnabledTools: startPayload?.enabledTools,
-      payloadIsAmbient: startPayload?.enabledToolsAreAmbient,
-      profile: orchestrationProfile,
-      hasApprover: hasApprover(execution.connectionId),
-    });
+    //
+    // A directed session (Studio Direct) gets the director tools on every turn, whatever the send picked.
+    const directedSession = { productionCompositionId: session.productionCompositionId, apiKeyId: execution.apiKeyId };
+    const profileEnabledTools = withDirectedSessionTools(
+      resolveInvocationEnabledTools({
+        isNewExecution,
+        persistedEnabledTools: execution.resolvedEnabledTools,
+        persistedProfileDeniedTools: execution.profileDeniedTools,
+        payloadEnabledTools: startPayload?.enabledTools,
+        payloadIsAmbient: startPayload?.enabledToolsAreAmbient,
+        profile: orchestrationProfile,
+        hasApprover: hasApprover(execution.connectionId),
+      }),
+      directedSession
+    );
     if (isNewExecution) {
       await agentExecutionRepository.persistResolvedEnabledTools(executionId, profileEnabledTools);
     }
@@ -2539,53 +2716,89 @@ async function runExecution(
       executionId,
     });
 
+    // The production tools drive the same capped image, video and music jobs, so they need those configs even
+    // when the toolbelt does not name the plain media tools (the media tools are offered only when named).
+    const productionDeps = getAgentProductionToolConfigDeps(logger);
+    const productionToolsEnabled = await productionToolsOpen(
+      {
+        user: user as IUserDocument,
+        apiKeyId: execution.apiKeyId,
+        questId: runQuestId,
+        toolEnabled: PRODUCTION_TOOL_NAMES.some(name => profileEnabledTools.includes(name)),
+      },
+      productionDeps
+    );
+    const imageJobConfig = await buildAgentImageToolConfig(
+      {
+        userId: execution.userId,
+        organizationId: execution.organizationId,
+        apiKeyId: execution.apiKeyId,
+        questId: runQuestId,
+        selection: execution.imageConfig,
+        toolEnabled:
+          productionToolsEnabled ||
+          profileEnabledTools.includes('image_generation') ||
+          profileEnabledTools.includes('edit_image'),
+      },
+      getAgentImageToolConfigDeps(logger)
+    );
+    const videoConfig = await buildAgentVideoToolConfig(
+      {
+        userId: execution.userId,
+        organizationId: execution.organizationId,
+        apiKeyId: execution.apiKeyId,
+        questId: runQuestId,
+        toolEnabled: productionToolsEnabled || profileEnabledTools.includes('video_generation'),
+      },
+      getAgentVideoToolConfigDeps(logger)
+    );
+    const musicConfig = await buildAgentMusicToolConfig(
+      {
+        userId: execution.userId,
+        organizationId: execution.organizationId,
+        apiKeyId: execution.apiKeyId,
+        questId: runQuestId,
+        toolEnabled: productionToolsEnabled || profileEnabledTools.includes('music_generation'),
+      },
+      getAgentMusicToolConfigDeps(logger)
+    );
+    const audioJobs = await buildAgentAudioToolJobs(
+      {
+        userId: execution.userId,
+        organizationId: execution.organizationId,
+        apiKeyId: execution.apiKeyId,
+        questId: runQuestId,
+        toolEnabled: productionToolsEnabled || profileEnabledTools.includes('audio_generation'),
+      },
+      getAgentAudioToolJobsDeps(logger)
+    );
+    const productionConfig = await buildAgentProductionToolConfig(
+      {
+        user: user as IUserDocument,
+        apiKeyId: execution.apiKeyId,
+        questId: runQuestId,
+        toolEnabled: productionToolsEnabled,
+        image: imageJobConfig,
+        video: videoConfig,
+        music: musicConfig,
+        imageSelection: execution.imageConfig,
+        audioSettings: execution.audioConfig,
+        audioJobs,
+      },
+      productionDeps
+    );
+
     const subagentToolConfig = buildSubagentToolConfig({
       model: agentModel,
       // An OpenAI key swaps the analysis model; restricted users keep their own.
       apiKeyTable: shadowSettings ? undefined : (apiKeyTable as ApiKeyTable),
       imageConfig: execution.imageConfig,
       audioConfig: execution.audioConfig,
-      audioJobs: await buildAgentAudioToolJobs(
-        {
-          userId: execution.userId,
-          organizationId: execution.organizationId,
-          apiKeyId: execution.apiKeyId,
-          questId: runQuestId,
-          toolEnabled: profileEnabledTools.includes('audio_generation'),
-        },
-        getAgentAudioToolJobsDeps(logger)
-      ),
-      imageJobConfig: await buildAgentImageToolConfig(
-        {
-          userId: execution.userId,
-          organizationId: execution.organizationId,
-          apiKeyId: execution.apiKeyId,
-          questId: runQuestId,
-          selection: execution.imageConfig,
-          toolEnabled: profileEnabledTools.includes('image_generation') || profileEnabledTools.includes('edit_image'),
-        },
-        getAgentImageToolConfigDeps(logger)
-      ),
-      videoConfig: await buildAgentVideoToolConfig(
-        {
-          userId: execution.userId,
-          organizationId: execution.organizationId,
-          apiKeyId: execution.apiKeyId,
-          questId: runQuestId,
-          toolEnabled: profileEnabledTools.includes('video_generation'),
-        },
-        getAgentVideoToolConfigDeps(logger)
-      ),
-      musicConfig: await buildAgentMusicToolConfig(
-        {
-          userId: execution.userId,
-          organizationId: execution.organizationId,
-          apiKeyId: execution.apiKeyId,
-          questId: runQuestId,
-          toolEnabled: profileEnabledTools.includes('music_generation'),
-        },
-        getAgentMusicToolConfigDeps(logger)
-      ),
+      audioJobs,
+      imageJobConfig,
+      videoConfig,
+      musicConfig,
+      productionConfig,
       imageUrlSigningSecret: signingKey('search-image-url'),
     });
 
@@ -2607,20 +2820,12 @@ async function runExecution(
       sessionDeniedTools(session)
     );
 
-    // Durable opti plan ledger (#680): ONE state object, rehydrated from the persisted execution so
-    // the opti-loop guards survive a continuation Lambda -- a repeat decompose or a re-solve of a
-    // finished step cannot slip through after the boundary. Seeded only from the persisted ledger
-    // (see rehydrateOptiPlanState); ridden on the checkpoint writes below for continuation durability.
+    // Durable plan ledger: ONE state object, rehydrated from the persisted execution so contributed
+    // tool-map guards keep their run state across a continuation Lambda. Seeded only from the persisted
+    // ledger (see rehydrateOptiPlanState); ridden on the checkpoint writes below for continuation durability.
     const optiPlanState = rehydrateOptiPlanState(execution.optiPlanState);
-    // Three complementary opti-loop guards, all reading/writing the one ledger above:
-    // - #666 decompose-once: stops re-PLANNING (decompose at most once, now durable across a resume).
-    // - plan-completion: stops re-SOLVING (once every planned step has a result, formulate/solve
-    //   redirect to "write the final summary"); without it the agent -- which has no reliable memory
-    //   of which steps it finished -- re-does solved families until the iteration ceiling.
-    // - inject brief (outermost, #57): gives the loop the real active brief in-context so it passes
-    //   the exact problem to solve/edit instead of reconstructing it. Wraps last, so it augments real
-    //   tool observations and leaves guard redirects (non-envelope strings) untouched.
-    // Registered in agentExecutor.agentExtensions.ts in that order; a contributed guard wraps inside them.
+    // Tool-map guards come only from contributions registered in agentExecutor.agentExtensions.ts;
+    // they receive the one ledger above as runState.
     const guardedPremiumTools = executorAgentExtensions.applyToolMapGuards(premiumLlmTools, {
       executionId,
       logger,
@@ -2650,7 +2855,7 @@ async function runExecution(
       ],
       session,
       profileDeniedTools: orchestrationProfile?.deniedTools ?? execution.profileDeniedTools,
-      hasAttachments: runHasAttachments(execution, session.knowledgeIds),
+      hasAttachments: runHasAttachments(execution, runSessionKnowledgeIds(execution, session.knowledgeIds)),
       scopeDeniedTools: execution.scopeDeniedTools,
       logger,
     });
@@ -2667,6 +2872,7 @@ async function runExecution(
       // `atlassian__jira_create_issue` could not reach it either. Both sets are pure subtraction,
       // so unioning them cannot widen what this agent is offered.
       orgToolPolicy: orgModelPolicy,
+      contributedToolNames: premiumLlmToolNames,
       sessionDisabledTools: mcpSessionDisabledTools(
         sessionDeniedTools(session),
         orchestrationProfile?.deniedTools,
@@ -2776,6 +2982,7 @@ async function runExecution(
     // Restore from checkpoint if continuing
     if (!isNewExecution && execution.checkpoint) {
       agent.fromCheckpoint(execution.checkpoint as AgentCheckpoint);
+      urlProvenance.recordMessages((execution.checkpoint as AgentCheckpoint).messages ?? []);
       logger.info('[Checkpoint] Restored agent from checkpoint', {
         iteration: (execution.checkpoint as AgentCheckpoint).iteration,
       });
@@ -3074,9 +3281,14 @@ async function runExecution(
       } catch (err) {
         const errMsg = err instanceof Error ? err.message : String(err);
         logger.error('[DAG] replaceLastToolResultObservation failed on DAG resume', { error: errMsg });
-        await agentExecutionRepository.markFailed(executionId, {
-          message: `DAG resume failed: ${errMsg}`,
-        });
+        await failExecution(
+          logger,
+          executionId,
+          {
+            message: `DAG resume failed: ${errMsg}`,
+          },
+          context
+        );
         await sendWs('failed', { executionId, reason: 'dag_resume_error' });
         return;
       }
@@ -3229,7 +3441,7 @@ async function runExecution(
           supportsGatedReplay: () => agent.supportsGatedReplay(),
           updateStatus: (id, status) => agentExecutionRepository.updateStatus(id, status),
           updatePermissionState: (id, update) => agentExecutionRepository.updatePermissionState(id, update),
-          markFailed: (id, err) => agentExecutionRepository.markFailed(id, err),
+          markFailed: (id, err) => failExecution(logger, id, err, context),
           sendWs,
           persistRunAsQuest: message => persistRunAsQuest(executionId, message, logger),
           logger,
@@ -3276,7 +3488,7 @@ async function runExecution(
             agentExecutionRepository.updateCheckpoint(id, checkpoint, ledgerForWrite(optiPlanState)),
           billIterationIfNeeded: (idx, checkpoint) => billIterationIfNeeded(idx, checkpoint, counters),
           settleGatedCall,
-          markFailed: (id, err) => agentExecutionRepository.markFailed(id, err),
+          markFailed: (id, err) => failExecution(logger, id, err, context),
           sendWs,
           persistRunAsQuest: message => persistRunAsQuest(executionId, message, logger),
           logger,
@@ -3306,8 +3518,8 @@ async function runExecution(
       // Atomic write: persisting checkpoint + status separately could leave the
       // doc in `running` with a fresh checkpoint if Lambda is killed between
       // calls, which would fail the continuation Lambda's CAS and orphan the
-      // execution. The opti plan ledger (#680) rides the SAME write so the continuation Lambda
-      // rehydrates the latest plan state (decompose-once + solved steps), not a stale one.
+      // execution. The plan ledger rides the SAME write so the continuation Lambda
+      // rehydrates the latest plan state, not a stale one.
       await agentExecutionRepository.updateCheckpointAndStatus(
         executionId,
         checkpoint,
@@ -3331,34 +3543,63 @@ async function runExecution(
       await sendWs('resumed', { executionId, reason: 'timeout_handoff' });
     };
 
+    // Records a user abort: the partial result, the 'failed' WS event, and the chat-history Quest.
+    const finalizeAbort = async (): Promise<void> => {
+      const checkpoint = agent.toCheckpoint();
+      const partialAnswer = extractFinalAnswer(checkpoint.steps);
+      await agentExecutionRepository.markAborted(executionId, {
+        steps: checkpoint.steps,
+        partialAnswer,
+      });
+      await sendWs('failed', {
+        executionId,
+        reason: 'aborted',
+        partialResult: checkpoint.steps,
+      });
+      // Persist the user-initiated abort in chat history so the user still
+      // sees the conversation after refresh. Include the partial answer if
+      // the agent had started forming one before the abort landed.
+      await persistRunAsQuest(
+        executionId,
+        partialAnswer ? `Stopped by user. Partial response:\n\n${partialAnswer}` : 'Stopped by user.',
+        logger,
+        generatedImages,
+        undefined,
+        allSideEffects,
+        retrievalSummary
+      );
+    };
+
+    // A child created by this iteration's delegate_to_agent / coordinate_task may already be
+    // running or queued; abort it too, since the parent will never wait on it.
+    const cascadeHandoffAbort = async (): Promise<void> => {
+      const childExecutionId = handoffSignal.awaitingSubagent?.childExecutionId;
+      if (childExecutionId) {
+        const child = await agentExecutionRepository.getPollableStatus(childExecutionId).catch(err => {
+          logger.warn('[Abort] Failed to read handed-off subagent child', {
+            childExecutionId,
+            error: err instanceof Error ? err.message : String(err),
+          });
+          return null;
+        });
+        // An unreadable child still gets the flag, so a running one stops at its next check.
+        await abortChildExecution(childExecutionId, child?.status ?? 'running', logger);
+      }
+      if (dagHandoffSignal.awaitingDagChildren) {
+        await abortDagChildren(executionId, logger).catch(err => {
+          logger.warn('[Abort] Failed to cascade abort to DAG children', {
+            error: err instanceof Error ? err.message : String(err),
+          });
+        });
+      }
+    };
+
     while (iterationIndex < maxIterations) {
       // Check abort flag
       const isAborted = await agentExecutionRepository.checkAbortFlag(executionId);
       if (isAborted) {
         logger.info('[Abort] Abort flag detected during iteration loop');
-        const checkpoint = agent.toCheckpoint();
-        const partialAnswer = extractFinalAnswer(checkpoint.steps);
-        await agentExecutionRepository.markAborted(executionId, {
-          steps: checkpoint.steps,
-          partialAnswer,
-        });
-        await sendWs('failed', {
-          executionId,
-          reason: 'aborted',
-          partialResult: checkpoint.steps,
-        });
-        // Persist the user-initiated abort in chat history so the user still
-        // sees the conversation after refresh. Include the partial answer if
-        // the agent had started forming one before the abort landed.
-        await persistRunAsQuest(
-          executionId,
-          partialAnswer ? `Stopped by user. Partial response:\n\n${partialAnswer}` : 'Stopped by user.',
-          logger,
-          generatedImages,
-          undefined,
-          allSideEffects,
-          retrievalSummary
-        );
+        await finalizeAbort();
         return;
       }
 
@@ -3385,7 +3626,9 @@ async function runExecution(
           },
         },
         {
-          markFailed: (id, error) => agentExecutionRepository.markFailed(id, error),
+          markFailed: async (id, error) => {
+            await failExecution(logger, id, error, context);
+          },
           sendWs,
           persistRunAsQuest: (id, message) =>
             persistRunAsQuest(id, message, logger, generatedImages, undefined, allSideEffects, retrievalSummary),
@@ -3408,7 +3651,9 @@ async function runExecution(
           },
         },
         {
-          markFailed: (id, error) => agentExecutionRepository.markFailed(id, error),
+          markFailed: async (id, error) => {
+            await failExecution(logger, id, error, context);
+          },
           sendWs,
           persistRunAsQuest: (id, message) =>
             persistRunAsQuest(id, message, logger, generatedImages, undefined, allSideEffects, retrievalSummary),
@@ -3436,8 +3681,8 @@ async function runExecution(
             lastInputTokens,
             readBalance: () =>
               readPayerBalance({ organizationId: organization?.id, userId: (user as IUserDocument).id }),
-            checkSpendCap: requiredCredits =>
-              creditService.checkNewAccountSpendCap(
+            checkSpendCap: async requiredCredits =>
+              (await creditService.checkNewAccountSpendCap(
                 {
                   user: user as IUserDocument,
                   requestedCredits: requiredCredits,
@@ -3445,14 +3690,16 @@ async function runExecution(
                   logger,
                 },
                 newAccountSpendCapAdaptersWithAlert
-              ),
+              )) ?? readInterventionSpendRefusal((user as IUserDocument).id, requiredCredits),
             snapshot: () => {
               const checkpoint = agent.toCheckpoint();
               return { steps: checkpoint.steps, partialAnswer: extractFinalAnswer(checkpoint.steps) };
             },
           },
           {
-            markFailed: (id, error) => agentExecutionRepository.markFailed(id, error),
+            markFailed: async (id, error) => {
+              await failExecution(logger, id, error, context);
+            },
             sendWs,
             persistRunAsQuest: (id, message) =>
               persistRunAsQuest(id, message, logger, generatedImages, undefined, allSideEffects, retrievalSummary),
@@ -3503,7 +3750,7 @@ async function runExecution(
         isNewExecution && iterationIndex === 0
           ? await materializeAttachmentsForRun({
               execution,
-              sessionKnowledgeIds: session.knowledgeIds ?? [],
+              sessionKnowledgeIds: runSessionKnowledgeIds(execution, session.knowledgeIds),
               // Keeps the first-iteration preamble below from listing a file just detached.
               onKnowledgeIdsScrubbed: removed => {
                 const dropped = new Set(removed);
@@ -3545,7 +3792,7 @@ async function runExecution(
           iterationIndex,
           baseQuery: execution.query,
           execution,
-          sessionKnowledgeIds: session.knowledgeIds ?? [],
+          sessionKnowledgeIds: runSessionKnowledgeIds(execution, session.knowledgeIds),
           scope: fabFileReadScope,
           lakeAccess: attachmentLakeAccess,
           availableToolNames: resolvedToolNames,
@@ -3637,7 +3884,14 @@ async function runExecution(
           });
         }
       }
-      const systemContext = withRecentImagesNote(startPayload?.systemContext, recentImagesNote);
+      const systemContext = withRecentImagesNote(
+        withDirectedSystemContext(startPayload?.systemContext, {
+          ...directedSession,
+          productionToolsReady: productionConfig !== null,
+          briefing: await loadDirectorBriefing(directedSession, productionConfig?.compositions, logger),
+        }),
+        recentImagesNote
+      );
 
       // Fold extracted content in last, so it sits after every preamble. Stays a plain string
       // unless an image was inlined - only then does the message become a MessageContent array,
@@ -3647,6 +3901,8 @@ async function runExecution(
           ? composeFirstIterationMessage(firstIterationQuery, materialized)
           : firstIterationQuery;
 
+      urlProvenance.recordMessages(previousMessages);
+      urlProvenance.recordText([firstIterationMessage, systemContext]);
       resetLastIterationConfidence();
       // The watchdog above only checks BETWEEN iterations, so a single iteration whose LLM
       // call runs longer than the remaining Lambda time would otherwise be hard-killed
@@ -3678,6 +3934,10 @@ async function runExecution(
               // gated call instead of running it, so nothing is spent on a call the user has
               // not approved yet.
               toolGate,
+              drainFeedback: directedFinalCheck(
+                { ...directedSession, productionToolsReady: productionConfig !== null },
+                iterationIndex
+              ),
               signal,
             }),
         },
@@ -3698,7 +3958,9 @@ async function runExecution(
             },
           },
           {
-            markFailed: (id, error) => agentExecutionRepository.markFailed(id, error),
+            markFailed: async (id, error) => {
+              await failExecution(logger, id, error, context);
+            },
             sendWs,
             persistRunAsQuest: (id, message) =>
               persistRunAsQuest(id, message, logger, generatedImages, undefined, allSideEffects, retrievalSummary),
@@ -3788,11 +4050,19 @@ async function runExecution(
       // instead of silently discarding it.
       const withheldCalls = iterationResult.gatedToolCalls ?? [];
       const hasHandoffSignal = Boolean(handoffSignal.awaitingSubagent || dagHandoffSignal.awaitingDagChildren);
+      // An abort that landed during this iteration wins over the handoff (and over the
+      // withheld-call failure below): the parent must not go on to wait for its children.
+      if (hasHandoffSignal && (await agentExecutionRepository.checkAbortFlag(executionId))) {
+        logger.info('[Abort] Abort flag detected before subagent/DAG handoff');
+        await cascadeHandoffAbort();
+        await finalizeAbort();
+        return;
+      }
       const withheldOutcome = await handleWithheldToolCalls(
         { executionId, withheldCalls, approvedTools, deniedTools, hasHandoffSignal },
         {
           settleGatedCall,
-          markFailed: (id, err) => agentExecutionRepository.markFailed(id, err),
+          markFailed: (id, err) => failExecution(logger, id, err, context),
           sendWs,
           persistRunAsQuest: message => persistRunAsQuest(executionId, message, logger),
           logger,
@@ -3812,9 +4082,14 @@ async function runExecution(
           // Couldn't recover the tool_use id - fail the parent cleanly rather than
           // self-dispatch into a state we can't resume from.
           logger.error('[Handoff] handoffSignal set but no tool_use id found in messages');
-          await agentExecutionRepository.markFailed(executionId, {
-            message: 'Subagent dispatch state inconsistency: unable to locate tool_use id for resume',
-          });
+          await failExecution(
+            logger,
+            executionId,
+            {
+              message: 'Subagent dispatch state inconsistency: unable to locate tool_use id for resume',
+            },
+            context
+          );
           await sendWs('failed', {
             executionId,
             reason: 'subagent_handoff_error',
@@ -3823,7 +4098,7 @@ async function runExecution(
         }
 
         const checkpoint = agent.toCheckpoint();
-        await agentExecutionRepository.setWaitingOnChild(
+        const waiting = await agentExecutionRepository.setWaitingOnChild(
           executionId,
           {
             childExecutionId: handoffSignal.awaitingSubagent.childExecutionId,
@@ -3837,6 +4112,12 @@ async function runExecution(
           },
           checkpoint
         );
+        if (!waiting) {
+          logger.info('[Abort] Abort landed before awaiting_subagent was written');
+          await cascadeHandoffAbort();
+          await finalizeAbort();
+          return;
+        }
 
         // Self-dispatch via continuation queue. The continuation Lambda will see
         // status `awaiting_subagent` and route into the resume-after-handoff path.
@@ -3868,9 +4149,14 @@ async function runExecution(
         const toolUseId = agent.getLatestToolCallId('coordinate_task');
         if (!toolUseId) {
           logger.error('[DAG] dagHandoffSignal set but no coordinate_task tool_use id found');
-          await agentExecutionRepository.markFailed(executionId, {
-            message: 'DAG handoff inconsistency: unable to locate tool_use id for resume',
-          });
+          await failExecution(
+            logger,
+            executionId,
+            {
+              message: 'DAG handoff inconsistency: unable to locate tool_use id for resume',
+            },
+            context
+          );
           await sendWs('failed', { executionId, reason: 'dag_handoff_error' });
           return;
         }
@@ -3886,7 +4172,7 @@ async function runExecution(
             onFailure: t.onFailure,
           })),
         });
-        await agentExecutionRepository.setWaitingOnDagChildren(
+        const waiting = await agentExecutionRepository.setWaitingOnDagChildren(
           executionId,
           {
             pendingNodeIds,
@@ -3895,6 +4181,12 @@ async function runExecution(
           },
           checkpoint
         );
+        if (!waiting) {
+          logger.info('[Abort] Abort landed before awaiting_dag_children was written');
+          await cascadeHandoffAbort();
+          await finalizeAbort();
+          return;
+        }
         await sendWs('resumed', { executionId, reason: 'dag_handoff', pendingNodeCount: pendingNodeIds.length });
         logger.info('[DAG] Parent transitioned to awaiting_dag_children', {
           executionId,
@@ -4190,10 +4482,15 @@ async function runExecution(
     }
 
     try {
-      await agentExecutionRepository.markFailed(executionId, {
-        message: errorMessage,
-        stack: errorStack,
-      });
+      const markedFailed = await markFailedWithRetry(
+        () => agentExecutionRepository.markFailedIfActive(executionId, { message: errorMessage, stack: errorStack }),
+        logger,
+        { getRemainingMs: () => context.getRemainingTimeInMillis() }
+      );
+      if (!markedFailed) {
+        logger.info('[Error] Execution already terminal, skipping failure notification');
+        return;
+      }
       // Don't leak internal error details to client. Recognized, non-sensitive failure
       // categories (billing/rate-limit/timeout/auth) get a specific message; everything else stays
       // generic. Full details remain in the logs above.
@@ -4256,10 +4553,20 @@ async function fireDagNodeTerminalOnRefusal(args: {
   childExecutionId: string;
   connectionId: string;
   logger: Logger;
+  context: Context;
   sendWs: ReturnType<typeof createWsSender>;
   status?: 'completed' | 'failed' | 'aborted';
 }): Promise<void> {
-  const { dagNodeId, parentExecutionId, childExecutionId, connectionId, logger, sendWs, status = 'failed' } = args;
+  const {
+    dagNodeId,
+    parentExecutionId,
+    childExecutionId,
+    connectionId,
+    logger,
+    context,
+    sendWs,
+    status = 'failed',
+  } = args;
   if (!dagNodeId) return;
   try {
     await onDagNodeTerminal({
@@ -4275,14 +4582,23 @@ async function fireDagNodeTerminalOnRefusal(args: {
       error: msg,
     });
     if (parentExecutionId) {
-      await agentExecutionRepository
-        .markFailed(parentExecutionId, { message: `DAG completion hook failed: ${msg}` })
-        .catch(markErr => {
-          logger.error('[DAG] markFailed on parent also failed', {
-            parentId: parentExecutionId,
-            error: markErr instanceof Error ? markErr.message : String(markErr),
-          });
+      // A failed write leaves the outcome unknown, so it still notifies; only a declined write (parent already terminal) skips.
+      const parentMarkedFailed = await failExecution(
+        logger,
+        parentExecutionId,
+        { message: `DAG completion hook failed: ${msg}` },
+        context
+      ).catch(markErr => {
+        logger.error('[DAG] markFailed on parent also failed', {
+          parentId: parentExecutionId,
+          error: markErr instanceof Error ? markErr.message : String(markErr),
         });
+        return true;
+      });
+      if (!parentMarkedFailed) {
+        logger.info('[DAG] Parent already terminal, skipping failure notification', { parentId: parentExecutionId });
+        return;
+      }
       await sendWs('failed', { executionId: parentExecutionId, reason: 'dag_hook_error' });
       // This sender belongs to the child's dispatch, so the parent's push is published explicitly.
       await publishAgentTerminalPush(
@@ -4539,6 +4855,7 @@ async function processSubagentDispatch(
         isTimeout: false,
       });
       await fireDagNodeTerminalOnRefusal({
+        context,
         dagNodeId,
         parentExecutionId: dagParentExecutionId,
         childExecutionId,
@@ -4571,7 +4888,7 @@ async function processSubagentDispatch(
     const entryAccountDenial = aiAccessDeniedMessage(storedUser as IUserDocument);
     if (entryAccountDenial) {
       logger.warn('[SubagentDispatch] Account can no longer use AI; refusing to start subagent');
-      await agentExecutionRepository.markFailed(childExecutionId, { message: entryAccountDenial });
+      await failExecution(logger, childExecutionId, { message: entryAccountDenial }, context);
       await sendWs('subagent_failed', {
         executionId: parentId,
         childExecutionId,
@@ -4580,6 +4897,7 @@ async function processSubagentDispatch(
         isTimeout: false,
       });
       await fireDagNodeTerminalOnRefusal({
+        context,
         dagNodeId,
         parentExecutionId: dagParentExecutionId,
         childExecutionId,
@@ -4595,7 +4913,7 @@ async function processSubagentDispatch(
     const loadedSession = await sessionRepository.findById(child.sessionId);
     if (!loadedSession) throw new Error(`Session ${child.sessionId} not found`);
     if (loadedSession.userId !== child.userId) {
-      await agentExecutionRepository.markFailed(childExecutionId, { message: 'Session ownership validation failed' });
+      await failExecution(logger, childExecutionId, { message: 'Session ownership validation failed' }, context);
       await sendWs('subagent_failed', {
         executionId: parentId,
         childExecutionId,
@@ -4604,6 +4922,7 @@ async function processSubagentDispatch(
         isTimeout: false,
       });
       await fireDagNodeTerminalOnRefusal({
+        context,
         dagNodeId,
         parentExecutionId: dagParentExecutionId,
         childExecutionId,
@@ -4626,9 +4945,14 @@ async function processSubagentDispatch(
       ? (organization.currentCredits ?? 0)
       : ((user as IUserDocument).currentCredits ?? 0);
     if (availableCredits <= 0) {
-      await agentExecutionRepository.markFailed(childExecutionId, {
-        message: 'Insufficient credits to run subagent',
-      });
+      await failExecution(
+        logger,
+        childExecutionId,
+        {
+          message: 'Insufficient credits to run subagent',
+        },
+        context
+      );
       await sendWs('subagent_failed', {
         executionId: parentId,
         childExecutionId,
@@ -4637,6 +4961,7 @@ async function processSubagentDispatch(
         isTimeout: false,
       });
       await fireDagNodeTerminalOnRefusal({
+        context,
         dagNodeId,
         parentExecutionId: dagParentExecutionId,
         childExecutionId,
@@ -4658,9 +4983,14 @@ async function processSubagentDispatch(
         used: creditService.getMemberUsedCredits(organization, child.userId),
         cap: creditService.getMemberCreditCap(organization, child.userId),
       });
-      await agentExecutionRepository.markFailed(childExecutionId, {
-        message: creditService.MEMBER_CREDIT_CAP_MESSAGE,
-      });
+      await failExecution(
+        logger,
+        childExecutionId,
+        {
+          message: creditService.MEMBER_CREDIT_CAP_MESSAGE,
+        },
+        context
+      );
       await sendWs('subagent_failed', {
         executionId: parentId,
         childExecutionId,
@@ -4669,6 +4999,7 @@ async function processSubagentDispatch(
         isTimeout: false,
       });
       await fireDagNodeTerminalOnRefusal({
+        context,
         dagNodeId,
         parentExecutionId: dagParentExecutionId,
         childExecutionId,
@@ -4730,9 +5061,10 @@ async function processSubagentDispatch(
     // terminate its DAG node so the parent's wake is not left waiting on it.
     const refuseSubagent = async ({ message, error }: { message: string; error: string }) => {
       logger.warn('[SubagentDispatch] Refusing to start subagent', { model: childModel, reason: error });
-      await agentExecutionRepository.markFailed(childExecutionId, { message });
+      await failExecution(logger, childExecutionId, { message }, context);
       await sendWs('subagent_failed', { executionId: parentId, childExecutionId, agentName, error, isTimeout: false });
       await fireDagNodeTerminalOnRefusal({
+        context,
         dagNodeId,
         parentExecutionId: dagParentExecutionId,
         childExecutionId,
@@ -4822,9 +5154,14 @@ async function processSubagentDispatch(
     const agentStore = new ServerAgentStore(serverAgentConfig, { userAgents, orgAgents });
     const agentDef = agentStore.getAgent(agentName);
     if (!agentDef) {
-      await agentExecutionRepository.markFailed(childExecutionId, {
-        message: `Unknown agent: ${agentName}`,
-      });
+      await failExecution(
+        logger,
+        childExecutionId,
+        {
+          message: `Unknown agent: ${agentName}`,
+        },
+        context
+      );
       await sendWs('subagent_failed', {
         executionId: parentId,
         childExecutionId,
@@ -4833,6 +5170,7 @@ async function processSubagentDispatch(
         isTimeout: false,
       });
       await fireDagNodeTerminalOnRefusal({
+        context,
         dagNodeId,
         parentExecutionId: dagParentExecutionId,
         childExecutionId,
@@ -4883,7 +5221,11 @@ async function processSubagentDispatch(
       ),
       deniedTools: child.deniedTools ?? [],
     };
+    // A subagent's task is written by its parent model, so its URLs are the root run's.
+    const urlProvenance = new UrlProvenance();
+    urlProvenance.recordMessages((mediaRoot?.checkpoint as AgentCheckpoint | undefined)?.messages ?? []);
     const toolDeps: ToolBuilderDeps = {
+      urlProvenance,
       userId: child.userId,
       user: user as IUserDocument,
       getEntitlements: () => getUserEntitlements(user),
@@ -4908,12 +5250,16 @@ async function processSubagentDispatch(
       sessionLakeScopeExplicit: session.lakeScopeExplicit,
       sessionIncludeLibraryFiles: libraryFlagForScope(session),
       // Without it a library-off session's delegated agent cannot open the files attached to it.
-      attachedFileIds: attachedFileIdsForRun(parentRun ?? undefined, session.knowledgeIds),
+      attachedFileIds: attachedFileIdsForRun(
+        parentRun ?? undefined,
+        runSessionKnowledgeIds(child, session.knowledgeIds)
+      ),
       // Same seam as the parent run: a subagent's decision bills through the shared runner.
       decide: params => runDecisionTool({ ...params, source: 'agent' }),
       // Manage-but-not-member admission, threaded unvetted: the ownership gate above already
       // confirmed the session belongs to this run before this ToolBuilderDeps is built.
       sessionPreauthorizedLakeIds: session.preauthorizedLakeIds,
+      followedLakeIds: await resolveRunFollowedLakeIds(child, logger),
       // `suppressLakeArms` is deliberately NOT threaded, and the reason is worth stating because the
       // obvious one is wrong: it is not a session field. `personalCorpusOnly` is computed per TURN by
       // ChatCompletionProcess from an attachment read plus a lake-reachability probe, neither of which
@@ -5188,6 +5534,7 @@ async function processSubagentDispatch(
       getAbortSignal: () => abortController.signal,
       config: subagentToolConfig,
       orgToolPolicy: orgModelPolicy,
+      contributedToolNames: premiumLlmToolNames,
       sessionDisabledTools: [...sessionDeniedTools(session), ...(child.scopeDeniedTools ?? [])],
       mcpToolsByServer,
       // Empty on purpose: buildSharedTools RETURNS only `tools` (agent-only MCP
@@ -5454,7 +5801,7 @@ async function processSubagentDispatch(
           accountDenial === null &&
           (await agentExecutionRepository.checkAbortFlag(childExecutionId).catch(() => false));
         if (accountDenial !== null) {
-          await agentExecutionRepository.markFailed(childExecutionId, { message: accountDenial });
+          await failExecution(logger, childExecutionId, { message: accountDenial }, context);
           await sendWs('subagent_failed', {
             executionId: parentId,
             childExecutionId,
@@ -5477,10 +5824,15 @@ async function processSubagentDispatch(
             partialAnswer: result.finalAnswer,
           });
         } else {
-          await agentExecutionRepository.markFailed(childExecutionId, {
-            message: 'Subagent stopped before Lambda deadline (partial result preserved in result.steps)',
-            timedOut: true,
-          });
+          await failExecution(
+            logger,
+            childExecutionId,
+            {
+              message: 'Subagent stopped before Lambda deadline (partial result preserved in result.steps)',
+              timedOut: true,
+            },
+            context
+          );
           await sendWs('subagent_failed', {
             executionId: parentId,
             childExecutionId,
@@ -5494,6 +5846,7 @@ async function processSubagentDispatch(
         // hook fires below, so fire it here - every terminal exit must reach
         // `onDagNodeTerminal` or the parent wedges.
         await fireDagNodeTerminalOnRefusal({
+          context,
           dagNodeId,
           parentExecutionId: dagParentExecutionId,
           childExecutionId,
@@ -5532,6 +5885,7 @@ async function processSubagentDispatch(
       // so any newly-unblocked siblings get dispatched, or the parent gets
       // woken if the whole DAG is done.
       await fireDagNodeTerminalOnRefusal({
+        context,
         dagNodeId: child.dagNodeId,
         parentExecutionId: child.parentExecutionId,
         childExecutionId,
@@ -5568,7 +5922,7 @@ async function processSubagentDispatch(
       const wasAborted = accountDenial === null && (signalAborted || isAbortError);
 
       if (accountDenial !== null) {
-        await agentExecutionRepository.markFailed(childExecutionId, { message: accountDenial, timedOut: false });
+        await failExecution(logger, childExecutionId, { message: accountDenial, timedOut: false }, context);
         await sendWs('subagent_failed', {
           executionId: parentId,
           childExecutionId,
@@ -5592,10 +5946,15 @@ async function processSubagentDispatch(
         // NOT a subagent timeout. The previous substring match on `errorMessage`
         // would falsely flag any error whose message happened to contain
         // "timeout" (e.g. an LLM-API HTTP timeout) as a subagent timeout.
-        await agentExecutionRepository.markFailed(childExecutionId, {
-          message: errorMessage,
-          timedOut: false,
-        });
+        await failExecution(
+          logger,
+          childExecutionId,
+          {
+            message: errorMessage,
+            timedOut: false,
+          },
+          context
+        );
         await sendWs('subagent_failed', {
           executionId: parentId,
           childExecutionId,
@@ -5609,6 +5968,7 @@ async function processSubagentDispatch(
       // it'll detect the failed dep and dispatch only nodes that don't
       // depend on this one (or none if everything cascades).
       await fireDagNodeTerminalOnRefusal({
+        context,
         dagNodeId: child.dagNodeId,
         parentExecutionId: child.parentExecutionId,
         childExecutionId,
@@ -5624,23 +5984,30 @@ async function processSubagentDispatch(
     const errorMessage = err instanceof Error ? err.message : String(err);
     logger.error('[SubagentDispatch] Fatal error', { error: errorMessage });
     try {
-      await agentExecutionRepository.markFailed(childExecutionId, {
-        message: errorMessage,
-        timedOut: false,
-      });
-      // `parentId` is set inside the try block; if we threw before resolving
-      // it (e.g., child doc missing), we don't know the real parent. Omit the
-      // `executionId` field entirely rather than aliasing it to the child id -
-      // clients can detect "no parent linkage" and route to a top-level error
-      // handler instead of mistakenly threading this through subagent-event UI.
-      await sendWs('subagent_failed', {
-        ...(parentId ? { executionId: parentId } : {}),
-        childExecutionId,
-        agentName,
-        error: 'Subagent dispatch failed',
-        isTimeout: false,
-      });
+      const markedFailed = await markFailedWithRetry(
+        () => agentExecutionRepository.markFailedIfActive(childExecutionId, { message: errorMessage, timedOut: false }),
+        logger,
+        { getRemainingMs: () => context.getRemainingTimeInMillis() }
+      );
+      if (markedFailed) {
+        // `parentId` is set inside the try block; if we threw before resolving
+        // it (e.g., child doc missing), we don't know the real parent. Omit the
+        // `executionId` field entirely rather than aliasing it to the child id -
+        // clients can detect "no parent linkage" and route to a top-level error
+        // handler instead of mistakenly threading this through subagent-event UI.
+        await sendWs('subagent_failed', {
+          ...(parentId ? { executionId: parentId } : {}),
+          childExecutionId,
+          agentName,
+          error: 'Subagent dispatch failed',
+          isTimeout: false,
+        });
+      } else {
+        logger.info('[SubagentDispatch] Child already terminal, skipping failure notification');
+      }
+      // Idempotent: re-reads sibling state, so it runs even when the child was already terminal.
       await fireDagNodeTerminalOnRefusal({
+        context,
         dagNodeId,
         parentExecutionId: dagParentExecutionId,
         childExecutionId,

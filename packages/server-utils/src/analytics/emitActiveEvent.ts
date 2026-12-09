@@ -7,11 +7,12 @@ import {
   OVERWATCH_UNKNOWN_SESSION_ID,
   OVERWATCH_VISIT_EVENT,
 } from '@bike4mind/common';
-import type { OverwatchUtm } from '@bike4mind/common';
+import type { OverwatchAnalyticsEvent, OverwatchUtm } from '@bike4mind/common';
 import { Config } from '../utils/config';
 import { emitMetric } from '../utils/cloudwatch';
 import { laneMetadata } from './lane';
 import { pseudonymizeUserId } from './pseudonymize';
+import { productIdSchema } from './productId';
 import { Logger } from '@bike4mind/observability';
 
 const NOT_CONFIGURED = 'not-configured';
@@ -24,6 +25,21 @@ const EMIT_TIMEOUT_MS = 2_000;
  * dimension must match that alarm exactly.
  */
 export const INGEST_FAILURE_METRIC = { namespace: 'Lumina5/Analytics', name: 'IngestEmitFailed' } as const;
+
+/**
+ * Counted when a failed reportFailure emit could not be dead-lettered either, so the event is gone.
+ * infra/alarms.ts alarms on any; namespace, name and Stage dimension must match that alarm.
+ */
+export const INGEST_LOST_METRIC = { namespace: 'Lumina5/Analytics', name: 'IngestEmitLost' } as const;
+
+/**
+ * Retry budget for reportFailure emits, which the Stripe webhook awaits: at worst EMIT_MAX_ATTEMPTS
+ * timeouts of EMIT_TIMEOUT_MS plus the delays and jitter, about 7.2s, then one SQS send.
+ */
+export const EMIT_MAX_ATTEMPTS = 3;
+/** Delay before the 2nd and 3rd attempt, in ms; each gets up to EMIT_RETRY_JITTER_MS added. */
+export const EMIT_RETRY_DELAYS_MS = [200, 800] as const;
+export const EMIT_RETRY_JITTER_MS = 100;
 
 /** The product this app reports as. Its key is OVERWATCH_INGEST_KEY. */
 export const HOST_PRODUCT_ID = 'bike4mind';
@@ -173,7 +189,6 @@ export async function emitPageViewEvent(opts: PageViewEmitOptions): Promise<void
   });
 }
 
-const productIdSchema = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/);
 // These marks have the same meaning for every product. A product-owned schema cannot redefine them.
 const sharedProductMetadataFields = {
   userType: z.enum(['subscriber', 'free']).optional(),
@@ -275,7 +290,18 @@ export interface ProductEventOptions {
  * write when a `reportFailure` emit fails.
  */
 export async function emitProductEvent(opts: ProductEventOptions): Promise<void> {
-  if (!isAnalyticsConfigured(opts.productId)) return;
+  const event = buildProductEvent(opts, new Date());
+  if (!event) return;
+  return sendEvent(event, opts.reportFailure);
+}
+
+/**
+ * The event emitProductEvent posts for `opts`, stamped `at`, or undefined when that product is not
+ * configured. Split out so a replay of a lost event (packages/scripts
+ * replayOverwatchBillingEvents.ts) rebuilds it through the same code, with its original time.
+ */
+export function buildProductEvent(opts: ProductEventOptions, at: Date): OverwatchAnalyticsEvent | undefined {
+  if (!isAnalyticsConfigured(opts.productId)) return undefined;
   const candidateMetadata = { ...opts.metadata, ...(opts.userType !== undefined && { userType: opts.userType }) };
   const entries: [string, string | number | boolean][] = [];
   const shape: ProductEventMetadataFields = opts.metadataFields
@@ -303,7 +329,7 @@ export async function emitProductEvent(opts: ProductEventOptions): Promise<void>
     });
   }
   const metadata = Object.fromEntries(entries);
-  return postEvent(
+  return assembleEvent(
     {
       userId: opts.userId ? pseudonymizeUserId(opts.userId) : OVERWATCH_ANONYMOUS_USER_ID,
       sessionId: opts.sessionId ?? OVERWATCH_UNKNOWN_SESSION_ID,
@@ -313,8 +339,8 @@ export async function emitProductEvent(opts: ProductEventOptions): Promise<void>
       ...(Object.keys(metadata).length > 0 && { metadata }),
     },
     opts.productId,
-    opts.eventId,
-    opts.reportFailure
+    opts.eventId ?? crypto.randomUUID(),
+    at
   );
 }
 
@@ -327,32 +353,41 @@ interface EventFields {
   metadata?: Record<string, string | number | boolean>;
 }
 
-async function postEvent(
-  fields: EventFields,
-  productId: string = HOST_PRODUCT_ID,
-  eventId: string = crypto.randomUUID(),
-  reportFailure = false
-): Promise<void> {
-  if (!isAnalyticsConfigured(productId)) return;
-
-  const timestamp = new Date().toISOString();
-
-  const event = {
+function assembleEvent(fields: EventFields, productId: string, eventId: string, at: Date): OverwatchAnalyticsEvent {
+  return {
     eventId,
     schemaVersion: OVERWATCH_ANALYTICS_SCHEMA_VERSION,
     productId,
-    timestamp,
+    timestamp: at.toISOString(),
     ...fields,
   };
+}
 
-  const url = Config.OVERWATCH_INGEST_URL;
-  const key = ingestKeyFor(productId);
-  // isAnalyticsConfigured() above already checked both are set; narrows the type here.
-  if (!url || !key) return;
+async function postEvent(fields: EventFields, productId: string = HOST_PRODUCT_ID): Promise<void> {
+  if (!isAnalyticsConfigured(productId)) return;
+  return sendEvent(assembleEvent(fields, productId, crypto.randomUUID(), new Date()));
+}
+
+type AttemptOutcome =
+  | { kind: 'delivered' }
+  /** Worth another attempt: a network failure or timeout (no status), a 5xx, 408 or 429. */
+  | { kind: 'transient'; status?: number }
+  /** Another attempt would get the same answer: a redirect or any other 4xx. */
+  | { kind: 'permanent'; status: number; redirect: boolean };
+
+function classify(res: Response): AttemptOutcome {
+  // redirect: 'manual' surfaces a 3xx as an opaque-redirect response (status 0).
+  if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400)) {
+    return { kind: 'permanent', status: res.status, redirect: true };
+  }
+  if (res.status >= 200 && res.status < 300) return { kind: 'delivered' };
+  if (res.status >= 500 || res.status === 408 || res.status === 429) return { kind: 'transient', status: res.status };
+  return { kind: 'permanent', status: res.status, redirect: false };
+}
+
+async function attemptSend(event: OverwatchAnalyticsEvent, url: string, key: string): Promise<AttemptOutcome> {
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), EMIT_TIMEOUT_MS);
-  let failed = false;
-
   try {
     const res = await fetch(url, {
       method: 'POST',
@@ -368,43 +403,79 @@ async function postEvent(
       // refusing to follow redirects is the only thing preventing key replay to another host.
       redirect: 'manual',
     });
-    failed = res.type === 'opaqueredirect' || res.status >= 300;
-
-    if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400)) {
-      // redirect: 'manual' surfaces a 3xx as an opaque-redirect response (status 0), which never
-      // reaches the receiver and is almost always a misconfigured OVERWATCH_INGEST_URL (scheme,
-      // host, or trailing-slash redirect). Log it so the misconfig is diagnosable instead of every
-      // emit silently dropping. Status only, never the key or body.
-      Logger.warn('[b4m-analytics] ingest URL returned a redirect \u2014 check OVERWATCH_INGEST_URL', {
-        status: res.status,
-        productId,
-      });
-    } else if (res.status >= 400 && res.status < 500) {
-      // Permanent client error - log status only, never the key or body
-      Logger.warn('[b4m-analytics] permanent ingest error', { status: res.status, productId });
-    } else if (reportFailure && res.status >= 500) {
-      Logger.warn('[b4m-analytics] ingest server error', { status: res.status, productId });
-    }
-    // 503 / 5xx -> drop, with a warning only when the caller requested one. Note:
-    // OverwatchUserDay's (productId, date, userId) upsert is
-    // CROSS-INSTANCE dedup, not a retry - it suppresses duplicates once some emit has succeeded,
-    // but it does not recover a user-day where every attempt failed. A user who touches only one
-    // Lambda instance that day and whose single emit fails is simply absent from DAU for that day.
-    // Acceptable for best-effort telemetry; high-traffic users self-heal across instances.
+    return classify(res);
   } catch {
-    failed = true;
-    if (reportFailure) {
-      Logger.warn('[b4m-analytics] ingest request failed', { productId });
-    }
+    return { kind: 'transient' };
   } finally {
     clearTimeout(timer);
   }
+}
 
-  if (failed && reportFailure) {
-    // emitMetric swallows its own failures; the catch keeps this emit's never-throws contract
-    // from resting on that.
-    await emitMetric(INGEST_FAILURE_METRIC.namespace, INGEST_FAILURE_METRIC.name, 1, { Stage: Config.STAGE }).catch(
-      () => {}
-    );
+const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+
+/** One warning per final outcome, status only, never the key or body. */
+function warnFailure(
+  outcome: Exclude<AttemptOutcome, { kind: 'delivered' }>,
+  productId: string,
+  reportFailure: boolean
+) {
+  if (outcome.kind === 'permanent' && outcome.redirect) {
+    // Almost always a misconfigured OVERWATCH_INGEST_URL (scheme, host, or trailing-slash redirect);
+    // logged so the misconfig is diagnosable instead of every emit silently dropping.
+    Logger.warn('[b4m-analytics] ingest URL returned a redirect \u2014 check OVERWATCH_INGEST_URL', {
+      status: outcome.status,
+      productId,
+    });
+  } else if (outcome.kind === 'permanent') {
+    Logger.warn('[b4m-analytics] permanent ingest error', { status: outcome.status, productId });
+  } else if (reportFailure && outcome.status !== undefined) {
+    Logger.warn('[b4m-analytics] ingest server error', { status: outcome.status, productId });
+  } else if (reportFailure) {
+    Logger.warn('[b4m-analytics] ingest request failed', { productId });
+  }
+}
+
+/**
+ * Posts one event. Without reportFailure it is one best-effort attempt: a failure is at most a
+ * warning, and OverwatchUserDay's upsert dedups across instances but does not recover a user-day
+ * whose every emit failed. With reportFailure (billing events) a transient failure is retried
+ * (EMIT_MAX_ATTEMPTS, EMIT_RETRY_DELAYS_MS), and an event that still fails is counted on
+ * INGEST_FAILURE_METRIC and parked on overwatchAnalyticsEmitDLQ for replay. Never throws.
+ */
+async function sendEvent(event: OverwatchAnalyticsEvent, reportFailure = false): Promise<void> {
+  const { productId } = event;
+  const url = Config.OVERWATCH_INGEST_URL;
+  const key = ingestKeyFor(productId);
+  // Every caller checked isAnalyticsConfigured() first, so both are set; narrows the type here.
+  if (!url || !key) return;
+
+  const maxAttempts = reportFailure ? EMIT_MAX_ATTEMPTS : 1;
+  let outcome = await attemptSend(event, url, key);
+  for (let attempt = 1; outcome.kind === 'transient' && attempt < maxAttempts; attempt++) {
+    await sleep(EMIT_RETRY_DELAYS_MS[attempt - 1] + Math.random() * EMIT_RETRY_JITTER_MS);
+    outcome = await attemptSend(event, url, key);
+  }
+  if (outcome.kind === 'delivered') return;
+
+  warnFailure(outcome, productId, reportFailure);
+  if (!reportFailure) return;
+
+  // emitMetric swallows its own failures; the catches keep this emit's never-throws contract from
+  // resting on that.
+  await emitMetric(INGEST_FAILURE_METRIC.namespace, INGEST_FAILURE_METRIC.name, 1, { Stage: Config.STAGE }).catch(
+    () => {}
+  );
+  try {
+    // Lazy: the SQS client stays off the cold-start path of every API route that emits analytics
+    // (apps/client/server/middlewares/baseApi.importGraph.repo.test.ts).
+    const { deadLetterEvent } = await import('./emitDeadLetter');
+    await deadLetterEvent(event);
+  } catch {
+    Logger.warn('[b4m-analytics] failed ingest event could not be dead-lettered; it is lost', {
+      ...(outcome.status !== undefined && { status: outcome.status }),
+      productId,
+      eventId: event.eventId,
+    });
+    await emitMetric(INGEST_LOST_METRIC.namespace, INGEST_LOST_METRIC.name, 1, { Stage: Config.STAGE }).catch(() => {});
   }
 }

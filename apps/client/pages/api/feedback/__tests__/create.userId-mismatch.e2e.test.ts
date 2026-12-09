@@ -1,10 +1,11 @@
 import { describe, it, expect, vi, beforeAll, afterAll, afterEach } from 'vitest';
 import { createMocks } from 'node-mocks-http';
 import mongoose from 'mongoose';
-import type { MongoMemoryServer } from 'mongodb-memory-server';
-// createMongoServer is not exported from the package barrel / dist; deep-import the source.
+import type { MongoMemoryReplSet } from 'mongodb-memory-server';
+// createMongoReplSet is not exported from the package barrel / dist; deep-import the source.
 import {
-  createMongoServer,
+  createMongoReplSet,
+  settleAutoIndexBuilds,
   MONGO_TEST_TIMEOUT_MS,
 } from '../../../../../../packages/database/src/__test__/createMongoServer';
 import {
@@ -86,11 +87,12 @@ vi.mock('@bike4mind/utils', async importOriginal => {
 
 import '../index';
 
-let mongoServer: MongoMemoryServer;
+let mongoServer: MongoMemoryReplSet;
 
 beforeAll(async () => {
-  mongoServer = await createMongoServer();
-  await mongoose.connect(mongoServer.getUri());
+  mongoServer = await createMongoReplSet();
+  await mongoose.connect(mongoServer.getUri(), { autoIndex: false });
+  await settleAutoIndexBuilds(mongoose);
 });
 
 afterAll(async () => {

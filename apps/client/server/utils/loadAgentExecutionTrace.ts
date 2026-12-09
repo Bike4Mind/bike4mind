@@ -13,7 +13,7 @@ import {
   type AgentExecutionStatus,
   type IAgentExecution,
 } from '@bike4mind/database';
-import type { IAgentStep } from '@bike4mind/common';
+import { planStepProgress, redactAgentStepsForViewer, type IAgentStep, type PlanStepProgress } from '@bike4mind/common';
 import { isSessionOwnedByUser } from '@server/utils/sessionOwnership';
 import { toUserFacingFailureMessage } from '@bike4mind/server-utils/utils/agentFailureMessage';
 
@@ -21,6 +21,8 @@ export type AgentExecutionTrace = {
   id: string;
   status: AgentExecutionStatus;
   sessionId: string | null;
+  /** The caller owns the session or started the run; false for a share holder, whose `steps` are redacted. */
+  isOwner: boolean;
   answer: string | null;
   /**
    * Failure reason, already safe to hand an external caller; null unless the run
@@ -36,6 +38,8 @@ export type AgentExecutionTrace = {
   loopReflection?: IAgentExecution['loopReflection'];
   /** Why the run stopped; a blocked loop runner run is `completed` with `blocked` here. */
   failureReason?: IAgentExecution['failureReason'];
+  /** Null unless the run is working through a captured plan; see `AgentExecutionStepProgressSchema`. */
+  stepProgress: PlanStepProgress | null;
   createdAt: Date;
   updatedAt: Date;
 };
@@ -70,15 +74,29 @@ export async function canReadAgentExecution(
   execution: Pick<IAgentExecution, 'sessionId' | 'userId'>,
   userId: string
 ): Promise<boolean> {
+  return !!(await resolveExecutionReadAccess(execution, userId));
+}
+
+/**
+ * Null when the caller may not read the run; otherwise whether they own it. A share holder reads the run minus the
+ * tool output, tool input and confidence text of the owner's turns. The user who started the run counts as its
+ * owner too: it is their own.
+ */
+async function resolveExecutionReadAccess(
+  execution: Pick<IAgentExecution, 'sessionId' | 'userId'>,
+  userId: string
+): Promise<{ isOwner: boolean } | null> {
   // Ownership via the session - mirrors the access check on /api/quests/[id], and lets
   // a shared session's members read the run.
+  const startedIt = execution.userId === userId;
   if (execution.sessionId) {
     const session = await sessionRepository.findById(execution.sessionId);
-    return !!session && isSessionOwnedByUser(session, userId);
+    if (!session || !isSessionOwnedByUser(session, userId)) return null;
+    return { isOwner: startedIt || session.userId === userId };
   }
   // No session linkage (legacy/edge cases): fall back to a direct owner check so we
   // never leak another user's reasoning trace.
-  return execution.userId === userId;
+  return startedIt ? { isOwner: true } : null;
 }
 
 /**
@@ -87,7 +105,10 @@ export async function canReadAgentExecution(
  */
 export async function loadAgentExecutionTrace(id: string, userId: string): Promise<AgentExecutionTrace | null> {
   const execution = await agentExecutionRepository.findById(id);
-  if (!execution || !(await canReadAgentExecution(execution, userId))) return null;
+  if (!execution) return null;
+  const access = await resolveExecutionReadAccess(execution, userId);
+  if (!access) return null;
+  const { isOwner } = access;
 
   // `result` is stored as Mongoose Mixed; `markComplete` writes
   // `{ answer, steps, totalTokens, totalIterations, reachedMaxIterations }`.
@@ -103,15 +124,17 @@ export async function loadAgentExecutionTrace(id: string, userId: string): Promi
     id,
     status: execution.status,
     sessionId: execution.sessionId ?? null,
+    isOwner,
     answer: result?.answer ?? null,
     error: toCallerSafeError(execution.error),
-    steps: result?.steps ?? checkpoint?.steps ?? [],
+    steps: redactAgentStepsForViewer(result?.steps ?? checkpoint?.steps ?? [], isOwner),
     totalIterations: result?.totalIterations ?? checkpoint?.iteration ?? null,
     model: execution.model,
     ...(execution.escalated && { escalated: true }),
     ...(execution.loopRunKind && { loopRunKind: execution.loopRunKind }),
     ...(execution.loopReflection && { loopReflection: execution.loopReflection }),
     ...(execution.failureReason && { failureReason: execution.failureReason }),
+    stepProgress: planStepProgress(execution.optiPlanState),
     createdAt: execution.createdAt,
     updatedAt: execution.updatedAt,
   };

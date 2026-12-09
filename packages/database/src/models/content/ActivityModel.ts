@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import { IActivityDocument, IActivityRepository } from '@bike4mind/common';
 import mongoose, { Schema, Model, model, Document } from 'mongoose';
 import BaseRepository from '@bike4mind/db-core';
@@ -76,7 +77,7 @@ class ActivityRepository extends BaseRepository<IActivityDocument> implements IA
       ],
     };
 
-    const activities = await this.model.find(query).sort({ createdAt: -1 }).skip(skip).limit(limit);
+    const activities = await this.model.find(query).sort({ createdAt: -1, _id: -1 }).skip(skip).limit(limit);
 
     const totalCount = await this.model.countDocuments(query);
 

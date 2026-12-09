@@ -7,11 +7,11 @@ import {
   walkIsCurrent,
   type TutorialRunModule,
 } from '@bike4mind/common';
-import { questRepository } from '@bike4mind/database';
+import { questRepository } from '@bike4mind/database/models/content/QuestModel';
 import type { ITutorialModuleProgress, TutorialModels, TutorialModuleStatus } from './models';
 import { progressStoreFor } from './progressStore';
 import type { EnsureSheetOptions } from './sheet';
-import type { TutorialCanvas, TutorialModule } from './types';
+import type { TutorialCanvas, TutorialModule, TutorialTurn } from './types';
 
 /** How long a claimed turn may sit without its quest before a retry inserts it. */
 export const TURN_INSERT_GRACE_MS = 10_000;
@@ -25,8 +25,10 @@ export interface TutorialQuest {
   reply: string;
   replies: string[];
   status: 'done';
+  pinned?: boolean;
   fabFileIds?: string[];
   toolResults?: { tool_use_id: string; content: string; is_error?: boolean }[];
+  deepResearchState?: TutorialTurn['deepResearchState'];
   uiSideEffects: { type: string; payload: unknown }[];
   promptMeta: { session: { id: string; userId: string } };
 }
@@ -61,7 +63,9 @@ export interface TutorialTurnDeps {
       moduleId: string,
       stepId: string,
       status: TutorialModuleStatus,
-      at: Date
+      at: Date,
+      /** Replaces the entry's `settledQuestIds` when given; left as it is otherwise. */
+      settledQuestIds?: string[]
     ): Promise<boolean>;
   };
   quests: {
@@ -89,6 +93,8 @@ export interface TutorialTurnDeps {
 
 export interface TutorialDeps extends TutorialTurnDeps {
   ensureSheet(userId: string, mod: TutorialModule, options?: EnsureSheetOptions): Promise<string>;
+  /** Seeds the module's sample media. Optional: only an owner whose modules declare media must provide it. */
+  ensureMedia?(userId: string, mod: TutorialModule, options?: EnsureSheetOptions): Promise<string>;
   createSession(mod: TutorialModule): Promise<{ id: string }>;
   ownsSession(sessionId: string, userId: string): Promise<boolean>;
   /** Deletes the user's session; false when it holds work of the user's own and was kept. */
@@ -100,6 +106,7 @@ export interface TutorialDeps extends TutorialTurnDeps {
 export interface TutorialTurnReply {
   replies: string[];
   toolResults?: TutorialQuest['toolResults'];
+  deepResearchState?: TutorialQuest['deepResearchState'];
   uiSideEffects: TutorialQuest['uiSideEffects'];
 }
 
@@ -143,6 +150,7 @@ function questFor(
     status: 'done',
     ...(t.attachSheet && sheetFileId ? { fabFileIds: [sheetFileId] } : {}),
     ...(t.toolResults?.length ? { toolResults: t.toolResults } : {}),
+    ...(t.deepResearchState ? { deepResearchState: t.deepResearchState } : {}),
     uiSideEffects: [...(t.uiSideEffects ?? []), markerOf(mod.id, turn)],
     promptMeta: { session: { id: sessionId, userId } },
   };
@@ -191,8 +199,10 @@ async function seedCanvas(
 }
 
 /**
- * A restart supersedes the module's previous session. An unfinished one holding only recorded turns goes,
- * so the sidebar keeps at most one untouched session per module. One the user finished, left, or wrote in, stays.
+ * A restart or replay supersedes the module's previous session. One holding only recorded turns goes, whether the
+ * walk was running, finished or left, so the sidebar keeps one tutorial notebook per module. One the user wrote in or
+ * pinned a turn of stays (checked here), as does one renamed, uploaded to, shared, put in a project or given
+ * knowledge (deleteSession refuses those) or moved into a workspace (ownsSession).
  * Best effort: a failed check or delete keeps the session and never fails the restart.
  */
 async function discardUntouchedSession(
@@ -202,12 +212,12 @@ async function discardUntouchedSession(
   prior: ITutorialModuleProgress | undefined,
   current: string
 ): Promise<void> {
-  if (!prior || prior.status !== 'in_progress' || prior.sessionId === current) return;
+  if (!prior || prior.sessionId === current) return;
   try {
     if (!(await deps.ownsSession(prior.sessionId, userId))) return;
     const quests = await deps.quests.findAllBySessionId(prior.sessionId);
     // An unmarked quest is the user's own message, or one still waiting for its reply.
-    if (quests.some(q => markedTurn(q, moduleId) === undefined)) return;
+    if (quests.some(q => q.pinned || markedTurn(q, moduleId) === undefined)) return;
     await deps.deleteSession(prior.sessionId, userId);
   } catch (error) {
     deps.warn(`tutorial: kept superseded session ${prior.sessionId}: ${String(error)}`);
@@ -229,6 +239,7 @@ export async function startModule(
 
   // In the user's files before they reach the step that has them attach it.
   if (mod.sheet) await deps.ensureSheet(userId, mod, { toTop: true });
+  await ensureModuleMedia(deps, userId, mod, { toTop: true });
   const prior = await deps.progress.read(userId, moduleId);
   const session = await deps.createSession(mod);
   const at = deps.now();
@@ -250,16 +261,23 @@ export async function startModule(
   return { ok: true, sessionId: session.id, turn: -1, version: mod.version, revision: mod.revision };
 }
 
+/** A copy of one of the module's own prompts, sent from its card, that no recorded reply answered. */
+const isUnansweredTourPrompt = (mod: TutorialModule, quest: TutorialQuest) =>
+  markedTurn(quest, mod.id) === undefined && mod.transcript.some(t => samePrompt(quest.prompt, t.prompt));
+
 /**
- * Picks the module up in the session it already has, running again. Refused when that session is gone,
- * the module changed or finished, or a left session holds a message of the user's own, which made the
- * conversation theirs: the caller then starts the module fresh.
+ * Picks the module up in the session it already has, running again on the step it stood on. Refused when
+ * that session is gone, the module changed or finished, or a left session holds a message of the user's
+ * own, which made the conversation theirs: the caller then starts the module fresh. A copy of the tour's
+ * own prompt that missed its recorded reply (a refused send, a turn the server was not expecting) is not
+ * the user's own: its id comes back in `settledQuestIds`, for the page to pass over. The turns before the
+ * step are seeded, so the step's prompt meets its own recorded reply rather than an earlier one's.
  */
 export async function resumeModule(
   deps: TutorialDeps,
   userId: string,
   moduleId: string
-): Promise<TutorialResult<{ sessionId: string; version: number; revision: number }>> {
+): Promise<TutorialResult<{ sessionId: string; version: number; revision: number; settledQuestIds: string[] }>> {
   const mod = deps.modules.find(m => m.id === moduleId && m.enabled);
   if (!mod || mod.steps.length === 0) return fail(404, 'Unknown tutorial module');
   const entry = await deps.progress.read(userId, moduleId);
@@ -267,20 +285,62 @@ export async function resumeModule(
   if (!walkIsCurrent(entry, mod)) return fail(409, 'Tutorial was updated, start over', 'VERSION_CHANGED');
   if (entry.status === 'finished') return fail(409, 'Tutorial already finished', 'FINISHED');
   if (!(await deps.ownsSession(entry.sessionId, userId))) return fail(404, 'Tutorial session is gone', 'SESSION_GONE');
-  if (entry.status === 'left') {
-    if (!entry.stepId || entry.stepId === BRIDGE_STEP_ID) return fail(409, 'Tutorial already finished', 'FINISHED');
-    const quests = await deps.quests.findAllBySessionId(entry.sessionId);
-    if (quests.some(q => markedTurn(q, moduleId) === undefined)) {
-      return fail(409, 'Tutorial session holds your own messages', 'SESSION_TOUCHED');
-    }
+  if (entry.status === 'left' && (!entry.stepId || entry.stepId === BRIDGE_STEP_ID)) {
+    return fail(409, 'Tutorial already finished', 'FINISHED');
+  }
+  const unmarked = (await deps.quests.findAllBySessionId(entry.sessionId)).filter(
+    q => markedTurn(q, moduleId) === undefined
+  );
+  const settled = unmarked.filter(q => isUnansweredTourPrompt(mod, q));
+  if (entry.status === 'left' && settled.length < unmarked.length) {
+    return fail(409, 'Tutorial session holds your own messages', 'SESSION_TOUCHED');
   }
   const stepId = entry.stepId && mod.steps.some(s => s.id === entry.stepId) ? entry.stepId : mod.steps[0].id;
+  // A step may ask the learner to find the sample again, so a copy they deleted since the start comes back.
+  await ensureModuleMedia(deps, userId, mod);
   // Leaving cleared the marker. Not best effort, as in startModule; marked first so a failure changes nothing.
   await deps.setSessionMarker?.(entry.sessionId, userId, moduleId);
-  if (!(await deps.progress.setPosition(userId, moduleId, stepId, 'in_progress', deps.now()))) {
+  const settledQuestIds = settled.flatMap(q => (q.id ? [q.id] : []));
+  // Saved with the position: a reload picks the walk up from progress, not from this response.
+  if (!(await deps.progress.setPosition(userId, moduleId, stepId, 'in_progress', deps.now(), settledQuestIds))) {
     return fail(404, 'No tutorial to resume', 'NOT_STARTED');
   }
-  return { ok: true, sessionId: entry.sessionId, version: mod.version, revision: mod.revision };
+  const before = mod.steps.slice(
+    0,
+    mod.steps.findIndex(s => s.id === stepId)
+  );
+  // Every turn up to the last one a step before this one waits for, in order: a turn lands only after the one
+  // before it, and the opening turn is no step's. Starts at the claimed turn, not past it: advanceModule returns
+  // a turn that landed and repairs a claim whose insert died, which the next turn would trip over.
+  const lastTurn = Math.max(-1, ...before.flatMap(s => (s.turn === undefined ? [] : [s.turn])));
+  for (let turn = Math.max(0, entry.turn); turn <= lastTurn; turn++) {
+    const seeded = await advanceModule(deps, userId, { moduleId, sessionId: entry.sessionId, turn });
+    // Not advanceModule's own 404/409: the launcher reads those as refused and starts over in a fresh session,
+    // throwing away a walk that a retry can still pick up.
+    if (!seeded.ok) {
+      deps.warn(`tutorial: could not seed turn ${turn} of ${moduleId} on resume: ${seeded.code ?? seeded.error}`);
+      return fail(503, "Couldn't pick the tutorial up - please try again", 'SEED_FAILED');
+    }
+  }
+  return {
+    ok: true,
+    sessionId: entry.sessionId,
+    version: mod.version,
+    revision: mod.revision,
+    settledQuestIds,
+  };
+}
+
+async function ensureModuleMedia(
+  deps: TutorialDeps,
+  userId: string,
+  mod: TutorialModule,
+  options?: EnsureSheetOptions
+): Promise<void> {
+  if (!mod.media) return;
+  // A module that declares media on an owner that cannot seed it would walk the learner to an empty Library.
+  if (!deps.ensureMedia) throw new Error(`Tutorial ${mod.id} declares media its owner cannot seed`);
+  await deps.ensureMedia(userId, mod, options);
 }
 
 export async function moduleSheet(
@@ -414,6 +474,7 @@ export async function answerTurn(
   return {
     replies: [t.reply],
     ...(t.toolResults?.length ? { toolResults: t.toolResults } : {}),
+    ...(t.deepResearchState ? { deepResearchState: t.deepResearchState } : {}),
     uiSideEffects: [...(t.uiSideEffects ?? []), markerOf(mod.id, turn)],
   };
 }
@@ -447,7 +508,7 @@ export async function recordPosition(
 export function enabledModules(modules: readonly TutorialModule[]): TutorialRunModule[] {
   return modules
     .filter(m => m.enabled)
-    .map(({ id, title, pitch, version, revision, enabled, steps, canvasSolve, created }) => ({
+    .map(({ id, title, pitch, version, revision, enabled, steps, canvasSolve, created, track }) => ({
       id,
       title,
       pitch,
@@ -457,6 +518,7 @@ export function enabledModules(modules: readonly TutorialModule[]): TutorialRunM
       steps,
       ...(canvasSolve && { canvasSolve }),
       ...(created && { created }),
+      ...(track && { track }),
     }));
 }
 
@@ -471,6 +533,7 @@ export { TUTORIAL_MARKER_TYPE };
 
 export interface TutorialServiceDeps {
   ensureSheet: TutorialDeps['ensureSheet'];
+  ensureMedia?: TutorialDeps['ensureMedia'];
   createSession: TutorialDeps['createSession'];
   ownsSession: TutorialDeps['ownsSession'];
   deleteSession: TutorialDeps['deleteSession'];
@@ -533,6 +596,7 @@ export function tutorialService({ modules, models, deps: injected }: TutorialSer
     quests: injected.quests ?? defaultQuests,
     canvas: injected.canvas,
     ensureSheet: injected.ensureSheet,
+    ensureMedia: injected.ensureMedia,
     createSession: injected.createSession,
     ownsSession: injected.ownsSession,
     deleteSession: injected.deleteSession,

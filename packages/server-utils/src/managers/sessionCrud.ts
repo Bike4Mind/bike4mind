@@ -1,16 +1,19 @@
 import defineAbilitiesFor, { Ability } from '../auth/ability';
 import { accessibleBy } from '@casl/mongoose';
+import { agentRepository } from '@bike4mind/database/models/ai/AgentModel';
+import { cacheRepository } from '@bike4mind/database/models/infra/ops/CacheModel';
+import { compareMongoIds } from '@bike4mind/db-core';
+import { favoriteRepository } from '@bike4mind/database/models/content/FavoriteModel';
 import {
-  agentRepository,
-  cacheRepository,
-  compareMongoIds,
-  favoriteRepository,
-  mongoose,
   Session,
-  fabFileRepository,
-  projectRepository,
-  userRepository,
-} from '@bike4mind/database';
+  Session as SessionModel,
+  sessionListFilterQuery,
+  sessionRepository,
+} from '@bike4mind/database/models/auth/SessionModel';
+import { fabFileRepository } from '@bike4mind/database/models/content/FabFileModel';
+import { projectRepository } from '@bike4mind/database/models/content/ProjectModel';
+import { User, IUserObject, userRepository } from '@bike4mind/database/models/auth/UserModel';
+import type mongoose from 'mongoose';
 import { NotFoundError } from '../utils/errors';
 import { getFilesStorage } from '../utils/storage/index';
 import {
@@ -22,14 +25,15 @@ import {
   IUserDocument,
   isSessionPinnableAttachment,
   SessionListFilters,
+  type SessionRetentionMode,
+  isTemporarySession,
 } from '@bike4mind/common';
 import { escapeRegex } from '@bike4mind/utils/escapeRegex';
-import { User, IUserObject } from '@bike4mind/database';
 import { MongoQuery } from '@casl/ability';
 import { Logger } from '@bike4mind/observability';
 import { resolveRoleAdminPermissions } from '../auth/adminRoles';
-import { Session as SessionModel, sessionListFilterQuery, sessionRepository } from '@bike4mind/database/auth';
-import { sessionService, projectService } from '@bike4mind/services';
+import * as sessionService from '@bike4mind/services/sessionService';
+import * as projectService from '@bike4mind/services/projectService';
 import {
   notifySessionCreated,
   logSessionCreatedEvent,
@@ -98,6 +102,8 @@ export interface GetOrCreateSessionParams {
   agentIds?: string[];
   /** Stamped on a newly created session only (see resolveSessionOrigin); ignored for an existing one. */
   origin?: ISessionOrigin;
+  /** Requested retention for a newly created session only; ignored for an existing one. */
+  retentionMode?: SessionRetentionMode;
 }
 
 export interface GetOrCreateSessionResult {
@@ -223,6 +229,7 @@ export async function getOrCreateSession(params: GetOrCreateSessionParams): Prom
     messageOnlyFileIds,
     agentIds,
     origin,
+    retentionMode,
   } = params;
   const userId = user.id;
 
@@ -278,6 +285,7 @@ export async function getOrCreateSession(params: GetOrCreateSessionParams): Prom
         knowledgeIds: [...(fabFileIds ?? []), ...messageKnowledgeIds],
         agentIds: agentIds ?? [],
         projectId,
+        ...(retentionMode ? { retentionMode } : {}),
       },
       {
         db: {
@@ -303,11 +311,12 @@ export async function getOrCreateSession(params: GetOrCreateSessionParams): Prom
     // Side effect: analytics event for session creation
     asyncPromises.push(logSessionCreatedEvent(userId, createdSession, ability));
 
-    // If created within a project, also log the ADD_SESSION event and activity
-    if (projectId) {
+    // createSession never attaches a temporary session to the requested project.
+    const createdProjectId = isTemporarySession(createdSession) ? undefined : projectId;
+    if (createdProjectId) {
       const project = await projectService.get(
         userId,
-        { id: projectId },
+        { id: createdProjectId },
         {
           db: {
             projects: projectRepository,
@@ -316,8 +325,10 @@ export async function getOrCreateSession(params: GetOrCreateSessionParams): Prom
         }
       );
 
-      asyncPromises.push(logProjectSessionAddedEvent(userId, projectId, project.name, createdSession.id, ability));
-      asyncPromises.push(recordNotebookAddedToProjectActivity(projectId, userId));
+      asyncPromises.push(
+        logProjectSessionAddedEvent(userId, createdProjectId, project.name, createdSession.id, ability)
+      );
+      asyncPromises.push(recordNotebookAddedToProjectActivity(createdProjectId, userId));
     }
 
     asyncPromises.push(userRepository.update({ id: userId, lastNotebookId: createdSession.id }));
@@ -381,7 +392,7 @@ export const getVisibleSessions = async (
   const result = await Session.find(q)
     .skip(pagination.limit * (pagination.page - 1))
     .limit(pagination.limit + 1)
-    .sort({ [orderBy.name]: orderBy.direction });
+    .sort({ [orderBy.name]: orderBy.direction, _id: orderBy.direction });
 
   const hasMore = result.length === pagination.limit + 1;
   if (hasMore) result.pop();
@@ -461,8 +472,10 @@ export const getSharedSessionsByUser = async (
   const sessions = await sessionRepository.shareable.findAllShared(user);
   const q = Session.where({ _id: { $in: sessions.map(s => s.id) } });
 
-  if (search) {
-    q.where('name', { $regex: escapeRegex(search), $options: 'si' });
+  // Trimmed to match the own list (SessionModel ownSessionListQuery).
+  const term = search?.trim();
+  if (term) {
+    q.where('name', { $regex: escapeRegex(term), $options: 'si' });
   }
   q.where(sessionListFilterQuery(options?.filters));
 
@@ -492,7 +505,7 @@ const paginatedSessions = async (
   const result = await Session.find(query)
     .skip(pagination.limit * (pagination.page - 1))
     .limit(pagination.limit + 1)
-    .sort({ [orderBy.name]: orderBy.direction });
+    .sort({ [orderBy.name]: orderBy.direction, _id: orderBy.direction });
 
   const hasMore = result.length === pagination.limit + 1;
   if (hasMore) result.pop();

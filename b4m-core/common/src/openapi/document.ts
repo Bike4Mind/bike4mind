@@ -55,7 +55,7 @@ export function infoDescription(scopes: readonly string[] = PUBLIC_DOC_API_KEY_S
       'and async jobs.',
     '',
     'Endpoints are grouped by tag: **AI** (chat, completions, embeddings, agent runs, tools, quest polling), ' +
-      '**Images**, **Audio**, **Videos**, **Music**, **Transcriptions**, **Sessions**, **Artifacts**, **Files**, **Projects**, **Agents**, **Data Lakes**, **Data Lake Research**, **Skills** and **Account**.',
+      '**Images**, **Audio**, **Videos**, **Music**, **Transcriptions**, **Sessions**, **Artifacts**, **Files**, **Projects**, **Agents**, **Data Lakes**, **Data Lake Research**, **Skills**, **Functions** and **Account**.',
     '',
     '## Authentication',
     'Send an API key as `Authorization: Bearer b4m_live_<key>` (canonical), `x-api-key: b4m_live_<key>` ' +
@@ -99,8 +99,7 @@ export function infoDescription(scopes: readonly string[] = PUBLIC_DOC_API_KEY_S
     '## Errors',
     'Error bodies use one envelope, the `ErrorResponse` schema: `{ "error": string, "request_id"?: string }`, ' +
       'plus an `errorCode` on failures a client is expected to branch on (`insufficient_credits`, ' +
-      '`spend_cap_exceeded`, `provider_not_configured`, ...). A deprecated `name` field may also appear until ' +
-      'its sunset date; do not rely on it. Branch on the HTTP status and `errorCode`, never on the `error` ' +
+      '`spend_cap_exceeded`, `provider_not_configured`, ...). Branch on the HTTP status and `errorCode`, never on the `error` ' +
       'prose. A few operations declare a bespoke error shape for a specific status (e.g. the `500` of the ' +
       'tools endpoint and the `413` of text-to-speech); each operation lists the statuses it can return and ' +
       'the body for each.',
@@ -133,10 +132,29 @@ export function infoDescription(scopes: readonly string[] = PUBLIC_DOC_API_KEY_S
       '`GET /api/v1/scene-compositions/{id}` until `state` is `succeeded`, `failed`, `blocked` or `cancelled`.',
     '- **Briefs** (`POST /api/v1/briefs`) return `202`. Poll ' +
       '`GET /api/v1/briefs/{id}` until `status` is `ready` or `failed`.',
+    '- **Follow-up briefs** (`POST /api/v1/briefs/follow-ups`) return `202` too and are polled the same way, ' +
+      'at `GET /api/v1/briefs/{id}`.',
     '- **Brief replies** (`POST /api/v1/briefs/{id}/decisions/{decisionId}/reply`) return `202` with the ' +
       '`executionId` of the agent run your reply started. Poll `GET /api/v1/agent-executions/{id}` with it.',
     '- **Research runs** (`POST /api/v1/data-lakes/{id}/research/runs`) return `202`. Poll ' +
       '`GET /api/v1/data-lakes/{id}/research/runs/{run_id}` until `status` is `completed` or `failed`.',
+    '- **Delegations** (`POST /api/v1/delegations`) return `202`. Poll ' +
+      '`GET /api/v1/delegations/{id}` until `status` is `handled`, `needs_decision` or `failed`.',
+    '- **Function calls** (`POST /api/v1/functions/{id}/invoke` with `mode: "async"`) return `202` with a ' +
+      '`call_id`. Poll `GET /api/v1/functions/calls/{call_id}` until `status` is `finished`, then check ' +
+      '`outcome` before reading `output`. Results are kept 24 hours. ' +
+      '`POST /api/v1/functions/calls/{call_id}/cancel` cancels a call still `queued` or `running`.',
+    '- **Publish actions held for confirmation**: with an API key that has an exposure ceiling, a publish that ' +
+      'would open a page wider than the ceiling, and every unpublish, returns `202` with `status: ' +
+      '"needs_confirmation"` instead of running. This applies to `PATCH /api/v1/published-pages/{public_id}`, ' +
+      '`DELETE /api/v1/published-pages/{public_id}`, `POST /api/v1/published-pages/uploads/{draft_id}/finalize`, ' +
+      '`POST /api/v1/published-pages/{public_id}/share-links`, `POST /api/v1/published-pages/{public_id}/restore`, ' +
+      '`POST /api/v1/published-pages/{public_id}/comments`, ' +
+      '`PATCH /api/v1/published-pages/{public_id}/comments/{comment_id}` (a new comment text), ' +
+      '`POST /api/v1/artifacts/{id}/publish`, ' +
+      '`DELETE /api/v1/artifacts/{id}/publish` and `POST /api/v1/artifacts/{id}/republish`. The key owner ' +
+      'approves it at `confirm_url`; poll `GET /api/v1/mcp-confirmations/{id}` with `confirmation_id` until ' +
+      '`status` is `approved`, `failed`, `declined`, `expired` or `withdrawn`.',
     '- **File uploads** (`POST /api/v1/files`) return a presigned `upload_url`; after the `PUT`, poll ' +
       '`GET /api/v1/files/{id}` until `moderation_status` is `clean` before passing the id elsewhere.',
     '- **Audio** endpoints are synchronous and return the result directly. A text-to-speech ' +
@@ -405,6 +423,11 @@ export function buildOpenApiDocument(version: string): Record<string, unknown> {
       name: 'Artifacts',
       description: 'Diagrams, charts, code and documents kept in sessions, with their version history.',
     },
+    {
+      name: 'Published pages',
+      description:
+        'Bundles published as web pages: upload and finalize, manage visibility, share links, comments and downloads.',
+    },
     { name: 'Files', description: 'Upload files and fetch any file by id, with short-lived signed download URLs.' },
     {
       name: 'Videos',
@@ -416,6 +439,11 @@ export function buildOpenApiDocument(version: string): Record<string, unknown> {
     },
     { name: 'Models', description: 'The models the caller can use, and the parameters each one accepts.' },
     { name: 'Account', description: "The caller's own identity, plan tier, credit balance, and entitlements." },
+    {
+      name: 'Remote access',
+      description:
+        "The caller's machines, relay tickets for reaching them, and removed devices. First-party app sessions only.",
+    },
     {
       name: 'Data Lakes',
       description:
@@ -441,6 +469,11 @@ export function buildOpenApiDocument(version: string): Record<string, unknown> {
       name: 'Skills',
       description:
         "Create, update and read your own skills from a SKILL.md, and the Skill Market: your organization's approved listings, served as a Claude Code plugin marketplace.",
+    },
+    {
+      name: 'Functions',
+      description:
+        'Your live functions: Python artifacts saved as functions and promoted after their tests passed on the server. List and read them, and call one to get its output with a stamp of what it ran on.',
     },
     {
       name: 'Slack',

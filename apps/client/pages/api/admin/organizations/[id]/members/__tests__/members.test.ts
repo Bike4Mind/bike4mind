@@ -57,8 +57,10 @@ vi.mock('@bike4mind/database', () => ({
   userRepository: {},
   userApiKeyRepository: {},
   groupRepository: {},
+  inviteRepository: {},
   dataLakeRepository: {},
   dataLakeAccessGrantRepository: {},
+  dataLakeGrantOfferRepository: {},
   withTransaction: async (fn: () => Promise<unknown>) => {
     mocks.txRuns += 1;
     return fn();
@@ -126,6 +128,7 @@ beforeEach(() => {
   mocks.revokeAccess.mockImplementation(async () => ({
     organization: buildOrg({ users: [] }),
     revokedOrgBilledApiKeyIds: ['key-1'],
+    transferredPageCount: 2,
   }));
   mocks.audit.mockResolvedValue({});
   mocks.keptShares.mockResolvedValue(0);
@@ -146,11 +149,11 @@ describe('admin org membership routes', () => {
     );
   });
 
-  it('declares first-party JWT-only authentication behind users:moderate', () => {
+  it('declares first-party JWT-only authentication behind orgs:manage', () => {
     expect(mocks.options.POST).toMatchObject({ auth: 'jwtOnly' });
     expect(mocks.options['DELETE,PATCH']).toMatchObject({ auth: 'jwtOnly' });
-    expect(mocks.adminPermissions.POST).toEqual({ POST: 'users:moderate' });
-    expect(mocks.adminPermissions['DELETE,PATCH']).toEqual({ DELETE: 'users:moderate', PATCH: 'users:moderate' });
+    expect(mocks.adminPermissions.POST).toEqual({ POST: 'orgs:manage' });
+    expect(mocks.adminPermissions['DELETE,PATCH']).toEqual({ DELETE: 'orgs:manage', PATCH: 'orgs:manage' });
   });
 
   describe('when the audit write fails', () => {
@@ -174,17 +177,43 @@ describe('admin org membership routes', () => {
     });
   });
 
-  it('refuses a delegated admin, whose org authority the services do not recognise', async () => {
-    mocks.findById.mockResolvedValue(buildOrg({ users: [] }));
+  it.each([
+    ['add', 'POST', 'POST', { userId: USER, reason: 'Customer request' }],
+    ['remove', 'DELETE,PATCH', 'DELETE', { reason: 'Left the team' }],
+    ['role change', 'DELETE,PATCH', 'PATCH', { role: 'manager', reason: 'Team lead changed' }],
+  ])('refuses the %s to a delegate without orgs:manage', async (_label, key, method, body) => {
+    mocks.findById.mockResolvedValue(buildOrg({ users: method === 'POST' ? [] : undefined }));
+    const otherPermissions = ['users:moderate', 'support:read', 'settings:manage', 'credits:adjust'];
+    await expect(call(key, method, body, { isAdmin: false, permissions: otherPermissions })).rejects.toMatchObject({
+      statusCode: 403,
+    });
+    expect(mocks.addMember).not.toHaveBeenCalled();
+    expect(mocks.revokeAccess).not.toHaveBeenCalled();
+    expect(mocks.setMemberRole).not.toHaveBeenCalled();
+    expect(mocks.audit).not.toHaveBeenCalled();
+  });
+
+  it('refuses a role change to an orgs:manage delegate: roles carry team permissions', async () => {
     await expect(
       call(
-        'POST',
-        'POST',
-        { userId: USER, reason: 'Customer request' },
-        { isAdmin: false, permissions: ['users:moderate'] }
+        'DELETE,PATCH',
+        'PATCH',
+        { role: 'manager', reason: 'Team lead changed' },
+        { isAdmin: false, permissions: ['orgs:manage'] }
       )
     ).rejects.toMatchObject({ statusCode: 403 });
-    expect(mocks.addMember).not.toHaveBeenCalled();
+    expect(mocks.setMemberRole).not.toHaveBeenCalled();
+    expect(mocks.audit).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['add', 'POST', 'POST', { userId: USER, reason: 'Customer request' }, buildOrg({ users: [] })],
+    ['remove', 'DELETE,PATCH', 'DELETE', { reason: 'Left the team' }, buildOrg()],
+  ])('lets a delegate holding only orgs:manage make the %s', async (_label, key, method, body, org) => {
+    mocks.findById.mockResolvedValue(org);
+    const res = await call(key, method, body, { isAdmin: false, permissions: ['orgs:manage'] });
+    expect(res._getStatusCode()).toBe(method === 'POST' ? 201 : 200);
+    expect(mocks.audit).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -287,7 +316,7 @@ describe('DELETE /api/admin/organizations/[id]/members/[userId]', () => {
         target: expect.objectContaining({ kind: 'user', id: USER }),
         organizationId: ORG,
         reason: 'Left the team',
-        details: { organizationName: 'Acme', role: 'manager', revokedOrgBilledKeys: 1 },
+        details: { organizationName: 'Acme', role: 'manager', revokedOrgBilledKeys: 1, transferredPages: 2 },
       })
     );
     expect(mocks.keptShares).toHaveBeenCalledWith(USER, expect.objectContaining({ id: ORG }), expect.anything());

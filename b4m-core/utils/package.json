@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/utils",
-  "version": "11.4.0",
+  "version": "13.3.3",
   "publishConfig": {
     "access": "restricted"
   },
@@ -110,6 +110,36 @@
         "default": "./dist/llm/backend.cjs"
       }
     },
+    "./lambdaErrorHandler": {
+      "import": {
+        "types": "./dist/lambdaErrorHandler.d.mts",
+        "default": "./dist/lambdaErrorHandler.mjs"
+      },
+      "require": {
+        "types": "./dist/lambdaErrorHandler.d.cts",
+        "default": "./dist/lambdaErrorHandler.cjs"
+      }
+    },
+    "./settings": {
+      "import": {
+        "types": "./dist/settings.d.mts",
+        "default": "./dist/settings.mjs"
+      },
+      "require": {
+        "types": "./dist/settings.d.cts",
+        "default": "./dist/settings.cjs"
+      }
+    },
+    "./analytics": {
+      "import": {
+        "types": "./dist/analytics.d.mts",
+        "default": "./dist/analytics.mjs"
+      },
+      "require": {
+        "types": "./dist/analytics.d.cts",
+        "default": "./dist/analytics.cjs"
+      }
+    },
     "./escapeRegex": {
       "import": {
         "types": "./dist/escapeRegex.d.mts",
@@ -200,6 +230,16 @@
         "default": "./dist/registrableDomain.cjs"
       }
     },
+    "./emailToken": {
+      "import": {
+        "types": "./dist/emailToken.d.mts",
+        "default": "./dist/emailToken.mjs"
+      },
+      "require": {
+        "types": "./dist/emailToken.d.cts",
+        "default": "./dist/emailToken.cjs"
+      }
+    },
     "./decisionProviders": {
       "import": {
         "types": "./dist/decisionProviders/index.d.mts",
@@ -238,6 +278,16 @@
       "require": {
         "types": "./dist/embeddingProviders/index.d.cts",
         "default": "./dist/embeddingProviders/index.cjs"
+      }
+    },
+    "./embeddingCredentials": {
+      "import": {
+        "types": "./dist/embeddingProviders/credentials.d.mts",
+        "default": "./dist/embeddingProviders/credentials.mjs"
+      },
+      "require": {
+        "types": "./dist/embeddingProviders/credentials.d.cts",
+        "default": "./dist/embeddingProviders/credentials.cjs"
       }
     },
     "./imageProviders": {
@@ -279,6 +329,116 @@
         "types": "./dist/security/index.d.cts",
         "default": "./dist/security/index.cjs"
       }
+    },
+    "./security/testing": {
+      "import": {
+        "types": "./dist/security/testing.d.mts",
+        "default": "./dist/security/testing.mjs"
+      },
+      "require": {
+        "types": "./dist/security/testing.d.cts",
+        "default": "./dist/security/testing.cjs"
+      }
+    },
+    "./signedUrlWindow": {
+      "import": {
+        "types": "./dist/signedUrlWindow.d.mts",
+        "default": "./dist/signedUrlWindow.mjs"
+      },
+      "require": {
+        "types": "./dist/signedUrlWindow.d.cts",
+        "default": "./dist/signedUrlWindow.cjs"
+      }
+    },
+    "./fileContentToken": {
+      "import": {
+        "types": "./dist/fileContentToken.d.mts",
+        "default": "./dist/fileContentToken.mjs"
+      },
+      "require": {
+        "types": "./dist/fileContentToken.d.cts",
+        "default": "./dist/fileContentToken.cjs"
+      }
+    },
+    "./signedUrlExpiry": {
+      "import": {
+        "types": "./dist/signedUrlExpiry.d.mts",
+        "default": "./dist/signedUrlExpiry.mjs"
+      },
+      "require": {
+        "types": "./dist/signedUrlExpiry.d.cts",
+        "default": "./dist/signedUrlExpiry.cjs"
+      }
+    },
+    "./ws/ClientMessageSender": {
+      "import": {
+        "types": "./dist/ws/ClientMessageSender.d.mts",
+        "default": "./dist/ws/ClientMessageSender.mjs"
+      },
+      "require": {
+        "types": "./dist/ws/ClientMessageSender.d.cts",
+        "default": "./dist/ws/ClientMessageSender.cjs"
+      }
+    },
+    "./user": {
+      "import": {
+        "types": "./dist/user.d.mts",
+        "default": "./dist/user.mjs"
+      },
+      "require": {
+        "types": "./dist/user.d.cts",
+        "default": "./dist/user.cjs"
+      }
+    },
+    "./file": {
+      "import": {
+        "types": "./dist/file.d.mts",
+        "default": "./dist/file.mjs"
+      },
+      "require": {
+        "types": "./dist/file.d.cts",
+        "default": "./dist/file.cjs"
+      }
+    },
+    "./cachedSignedUrl": {
+      "import": {
+        "types": "./dist/cachedSignedUrl.d.mts",
+        "default": "./dist/cachedSignedUrl.mjs"
+      },
+      "require": {
+        "types": "./dist/cachedSignedUrl.d.cts",
+        "default": "./dist/cachedSignedUrl.cjs"
+      }
+    },
+    "./queue": {
+      "import": {
+        "types": "./dist/queue/index.d.mts",
+        "default": "./dist/queue/index.mjs"
+      },
+      "require": {
+        "types": "./dist/queue/index.d.cts",
+        "default": "./dist/queue/index.cjs"
+      }
+    },
+    "./tokenCounting": {
+      "import": {
+        "types": "./dist/tokenCounting.d.mts",
+        "default": "./dist/tokenCounting.mjs"
+      },
+      "require": {
+        "types": "./dist/tokenCounting.d.cts",
+        "default": "./dist/tokenCounting.cjs"
+      }
+    },
+    "./circuitBreaker": {
+      "import": {
+        "types": "./dist/circuitBreaker.d.mts",
+        "default": "./dist/circuitBreaker.mjs"
+      },
+      "require": {
+        "types": "./dist/circuitBreaker.d.cts",
+        "default": "./dist/circuitBreaker.cjs"
+      }
     }
   },
   "files": [
@@ -288,9 +448,8 @@
     "clean": "rm -rf dist",
     "build": "pnpm clean && tsdown",
     "incremental": "tsdown",
-    "typecheck": "tsc --noEmit",
-    "typecheck:native": "tsgo --noEmit --types node",
-    "typecheck:fast": "tsgo --noEmit --types node || tsc --noEmit",
+    "typecheck:tsc": "tsc --noEmit",
+    "typecheck": "tsgo --noEmit --types node",
     "dev": "tsdown --watch",
     "test": "vitest run",
     "generate:webp-wasm": "node scripts/generateWebpDecoderWasm.mjs"
@@ -298,47 +457,38 @@
   "dependencies": {
     "@aws-sdk/client-apigatewaymanagementapi": "^3.1150.0",
     "@aws-sdk/client-bedrock-runtime": "^3.1150.0",
+    "@aws-sdk/client-kms": "^3.1150.0",
     "@aws-sdk/client-lambda": "^3.1150.0",
     "@aws-sdk/client-rekognition": "^3.1150.0",
-    "@aws-sdk/client-s3": "^3.1150.0",
     "@aws-sdk/client-sqs": "^3.1150.0",
-    "@aws-sdk/s3-request-presigner": "^3.1150.0",
     "@bike4mind/common": "workspace:*",
     "@bike4mind/fab-pipeline": "workspace:*",
     "@bike4mind/llm-adapters": "workspace:*",
     "@bike4mind/observability": "workspace:*",
-    "@casl/ability": "^6.8.1",
     "@google/genai": "^1.46.0",
     "@jsquash/webp": "1.5.0",
     "@types/aws-lambda": "^8.10.162",
     "axios": "1.20.0",
-    "cheerio": "1.2.0",
     "csv-parse": "^7.0.2",
-    "dayjs": "^1.11.23",
     "file-type": "^22.1.0",
     "image-size": "^2.0.3",
     "jimp": "^1.6.1",
     "jszip": "^3.10.2",
-    "lodash": "^4.18.1",
     "mammoth": "^1.12.3",
-    "mime-types": "^3.0.2",
     "omggif": "^1.0.10",
     "openai": "^6.46.0",
     "tiktoken": "^1.0.22",
     "tldts": "^7.4.13",
     "unpdf": "^1.6.2",
-    "uuid": "^14.0.2",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
     "zod": "^4.6.6"
   },
   "devDependencies": {
     "@babel/standalone": "^8.0.4",
     "@types/babel__standalone": "^7.1.9",
-    "@types/lodash": "^4.17.24",
-    "@types/mime-types": "^3.0.1",
     "esbuild": "0.28.1",
     "msw": "^2.15.0",
     "tsdown": "^0.22.3",
-    "typescript": "^5.9.3"
+    "typescript": "^6.0.3"
   }
 }

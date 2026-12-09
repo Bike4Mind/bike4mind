@@ -70,10 +70,6 @@ describe('Config eager-read hardening', () => {
 
     const { Config } = await import('./config');
 
-    expect(Config.OPTIHASHI_API_URL).toBeUndefined();
-    expect(Config.OPTIHASHI_API_TOKEN).toBeUndefined();
-    expect(Config.OPTIHASHI_WEBHOOK_SECRET).toBeUndefined();
-    expect(Config.OPTIHASHI_WEBHOOK_SECRET_PREVIOUS).toBeUndefined();
     expect(Config.OVERWATCH_INGEST_ENABLED).toBeUndefined();
     expect(Config.OVERWATCH_INGEST_URL).toBeUndefined();
     expect(Config.OVERWATCH_INGEST_KEY).toBeUndefined();
@@ -81,6 +77,7 @@ describe('Config eager-read hardening', () => {
     expect(Config.OVERWATCH_PSEUDONYM_SALT).toBeUndefined();
     expect(Config.B4M_ANALYTICS_ENABLED).toBeUndefined();
     expect(Config.OAUTH_RSA_PRIVATE_KEY).toBeUndefined();
+    expect(Config.RELAY_TICKET_SIGNING_KEY).toBeUndefined();
     expect(Config.GITHUB_LAKE_APP_ID).toBeUndefined();
     expect(Config.GITHUB_LAKE_APP_PRIVATE_KEY).toBeUndefined();
     expect(Config.GITHUB_LAKE_APP_CLIENT_SECRET).toBeUndefined();
@@ -88,8 +85,24 @@ describe('Config eager-read hardening', () => {
 
     // Each unlinked field warns once with its own name, so a mis-provisioned
     // stage is diagnosable in logs rather than silently non-functional.
-    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('OPTIHASHI_API_URL'));
     expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('OVERWATCH_INGEST_URL'));
+  });
+
+  it('resolves an unlinked ANTHROPIC_API_KEY to undefined instead of throwing on import', async () => {
+    const { ANTHROPIC_API_KEY: _omitted, ...withoutAnthropic } = NON_PREMIUM_BASE;
+    vi.doMock('sst', () => ({
+      Resource: new Proxy(withoutAnthropic as Record<string, unknown>, {
+        get(target, prop: string) {
+          if (prop in target) return target[prop];
+          throw new Error(`${prop} is not linked`);
+        },
+      }),
+    }));
+    mockWarn();
+
+    const { Config } = await import('./config');
+
+    expect(Config.ANTHROPIC_API_KEY).toBeUndefined();
   });
 
   it('does not let one unlinked premium secret take down the hard-required reads', async () => {
@@ -120,19 +133,16 @@ describe('Config eager-read hardening', () => {
 
   it('resolves premium-overlay secrets normally when linked', async () => {
     mockResourceWithUnlinked({
-      OPTIHASHI_API_URL: { value: 'https://optihashi.example.com' },
       OVERWATCH_INGEST_ENABLED: { value: 'true' },
     });
     const warnSpy = mockWarn();
 
     const { Config } = await import('./config');
 
-    expect(Config.OPTIHASHI_API_URL).toBe('https://optihashi.example.com');
     // The mock is live: unlinked siblings still warn, only the linked names stay silent.
     expect(warnSpy).toHaveBeenCalled();
     expect(Config.OVERWATCH_INGEST_ENABLED).toBe('true');
     // Linked fields never hit the catch, so no warning for them specifically.
-    expect(warnSpy).not.toHaveBeenCalledWith(expect.stringContaining('OPTIHASHI_API_URL'));
     expect(warnSpy).not.toHaveBeenCalledWith(expect.stringContaining('OVERWATCH_INGEST_ENABLED'));
   });
 });

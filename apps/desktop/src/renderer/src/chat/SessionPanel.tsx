@@ -6,7 +6,7 @@ import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
 import { keyframes } from '@mui/system';
 import type { ChatProject } from '@shared/chat';
-import type { PrBarState } from '@shared/pullRequest';
+import { isReviewerBinding, type PrBarState } from '@shared/pullRequest';
 import { todoProgress, type PlanItem } from '@shared/todos';
 import type { WorkspaceChanges } from '@shared/workspaceChanges';
 import { ChangesBar, CreatePullRequestButton } from './ChangesBar';
@@ -187,7 +187,7 @@ function changesSection({ changes }: SessionPanelProps): SectionSpec | null {
     if (!pullRequest?.binding) return null;
     return {
       id: 'changes',
-      title: 'Pull request',
+      title: isReviewerBinding(pullRequest.binding) ? 'Reviewing pull request' : 'Pull request',
       summary: <PrHeadline state={pullRequest} />,
       content: <PrStatusBar state={pullRequest} {...changes.pullRequestActions} />,
     };

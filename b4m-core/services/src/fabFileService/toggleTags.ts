@@ -16,9 +16,10 @@ import {
 import { BadRequestError, checkStorageLimitForOwner, NotFoundError } from '@bike4mind/utils';
 import { assertLakeWritable } from '../dataLakeService/assertLakeAccess';
 import { assertCanWriteStaticRegistryTags } from '../dataLakeService/authorizeLakeWrite';
-import { canManageLake, isEffectiveOwner, resolveEffectiveOwnerIds } from '../dataLakeService/manageRule';
+import { canColdAddFileToLake, canManageLake } from '../dataLakeService/manageRule';
 import { makeLakeGrantResolver } from '../dataLakeService/authorizeLakeManage';
 import { createDataLakeFallbackTagger } from '../dataLakeService/fallbackLakeTags';
+import { prefixArmJoinRefusal } from '../dataLakeService/prefixArmJoinGate';
 import { addFileToLake, removeFileFromLake, type MembershipLake } from '../dataLakeService/lakeMembership';
 import { assertLakeAdmission } from '../dataLakeService/lakeAdmissionGate';
 import {
@@ -251,6 +252,17 @@ export const toggleTags = async (
         assertLakeWritable(lake);
       }
     }
+    // A prefix-arm join is membership, so it needs the same current manage rights as a leave, plus
+    // the cold-add ownership rule the meta-tag join below applies.
+    for (const file of fabFiles) {
+      for (const { lake, signalTags } of prefixJoinsByFile.get(file.id) ?? []) {
+        const grants = grantResolver.get(lake.id);
+        if (!canManageLake(lake, actor, grants) || !canColdAddFileToLake(lake, actor, grants, file.userId)) {
+          throw prefixArmJoinRefusal(signalTags[0]);
+        }
+        assertLakeWritable(lake);
+      }
+    }
 
     // The admission contract (#1680) for the OTHER membership signal. A prefix-arm join makes a
     // file a member with no `datalake:*` meta-tag involved, so gating only the meta-tag path would
@@ -276,9 +288,8 @@ export const toggleTags = async (
   const touchedTags = new Set<string>();
   const lakesByTag = new Map<string, Promise<MembershipLake>>();
   // Every lake this call's membership writes touched, meta-tag and prefix-arm alike - all of them
-  // need a stats recompute (see finalizePrefixArmLeaves). There is no longer a manage-gated
-  // "activation" split here: recomputeLakeStats never publishes a lake on its own, so
-  // there is nothing left to withhold from an unmanaged prefix-arm join.
+  // need a stats recompute (see finalizePrefixArmLeaves). Every prefix-arm join reaching here
+  // already passed the manage gate in the pre-write pass above.
   const touchedLakes = new Map<string, MembershipLake>();
   // One tagger for the whole request: it memoizes the lake lookup per meta-tag, so a bulk toggle
   // into one lake costs a single extra read, not one per file.
@@ -342,11 +353,7 @@ export const toggleTags = async (
       if (!joiningLakes) continue;
       for (const lake of joiningLakes) {
         const grants = grantResolver.get(lake.id);
-        const isOwner =
-          file.userId === actor.userId ||
-          ((actor.isAdmin || isEffectiveOwner(lake, actor, grants)) &&
-            resolveEffectiveOwnerIds(lake, grants).includes(file.userId));
-        if (!isOwner) {
+        if (!canColdAddFileToLake(lake, actor, grants, file.userId)) {
           throw new BadRequestError('You do not have permission to add files to this data lake');
         }
       }
@@ -424,8 +431,8 @@ export const toggleTags = async (
     // addFileToLake and removeFileFromLake throw their manage-rights gate's BadRequestError
     // before any write, and that throw exits this function before reaching here - so a rejected
     // meta-tag toggle never recomputes stats for a lake it did not actually move. (A prefix-arm
-    // join below needs no such gate: membership there is granted by the read-side predicate alone,
-    // and a recompute writes nothing but the counts.)
+    // join is gated in the pre-write pass instead, since its membership is written by the tag
+    // itself.)
     touchedLakes.set(lake.id, lake);
   };
 
@@ -470,9 +477,7 @@ export const toggleTags = async (
         await db.memoryLedger.markSourceShredded('lake', lake.datalakeTag, lake.createdByUserId, file.id);
       }
     }
-    // MEMBERSHIP needs no gate here (the read-side predicate grants it purely on the tag) - and,
-    // now that a stats recompute can no longer publish a lake as a side effect, no
-    // manage-rights split is needed either. Every prefix-arm join just needs its stats corrected.
+    // Every prefix-arm join already passed its gate in the pre-write pass; it just needs its stats corrected.
     for (const { lake } of prefixJoinsByFile.get(file.id) ?? []) {
       touchedLakes.set(lake.id, lake);
     }

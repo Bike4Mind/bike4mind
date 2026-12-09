@@ -10,6 +10,7 @@ import { ImageModerationBlockedError as OpenAIModerationBlockedError } from '@bi
 import { Logger } from '@bike4mind/observability';
 import type { ToolContext } from '../../base/types';
 import { PRICEABLE_IMAGE_SIZES } from '../../../imageCostCalculator/OpenAIImageCostCalculator';
+import { UrlProvenance, URL_NOT_IN_CONVERSATION_MESSAGE } from '../../base/urlProvenance';
 
 // The agent-tool edit_image path must run the SAME moderation gate the
 // queue-handler ImageEdit service uses, before context.imageGenerateStorage.upload().
@@ -308,12 +309,25 @@ describe('imageEditTool - OpenAI branch', () => {
     );
   });
 
-  it('steps a gpt-image-2 edit model down to gpt-image-1.5 when background is transparent', async () => {
+  it('refuses a transparent background on gpt-image-2 instead of stepping down', async () => {
     const context = createFakeContext();
-    context.onStart = vi.fn();
 
     const { toolFn } = imageEditTool.implementation(context, {
       editModel: ImageModels.GPT_IMAGE_2,
+      background: 'transparent',
+    } as GenerateImageToolCall);
+
+    const result = await toolFn({ image: PNG_DATA_URL, prompt: 'remove the background' });
+
+    expect(result).toContain('cannot render a transparent background');
+    expect(mockEditSpy).not.toHaveBeenCalled();
+  });
+
+  it('keeps a transparent background on a capable edit model', async () => {
+    const context = createFakeContext();
+
+    const { toolFn } = imageEditTool.implementation(context, {
+      editModel: ImageModels.GPT_IMAGE_1_5,
       background: 'transparent',
     } as GenerateImageToolCall);
 
@@ -323,10 +337,6 @@ describe('imageEditTool - OpenAI branch', () => {
       expect.anything(),
       expect.anything(),
       expect.objectContaining({ model: ImageModels.GPT_IMAGE_1_5, background: 'transparent' })
-    );
-    expect(context.onStart).toHaveBeenCalledWith(
-      'edit_image',
-      expect.objectContaining({ model: ImageModels.GPT_IMAGE_1_5 })
     );
   });
 });
@@ -748,6 +758,43 @@ describe('imageEditTool - self-host storage provenance (source and mask)', () =>
   });
 });
 
+describe('imageEditTool - URL provenance', () => {
+  beforeEach(() => {
+    mockAxiosGet.mockReset();
+    mockEditSpy.mockReset();
+    mockEditSpy.mockRejectedValue(new Error('stop-after-dispatch'));
+  });
+
+  function toolFnWith(seen: string) {
+    const context = createFakeContext();
+    context.onStart = vi.fn();
+    context.urlProvenance = new UrlProvenance();
+    context.urlProvenance.recordText(seen);
+    return imageEditTool.implementation(context, { model: ImageModels.GPT_IMAGE_1_5 } as GenerateImageToolCall).toolFn;
+  }
+
+  it('refuses a source image URL the conversation never contained, without downloading', async () => {
+    const toolFn = toolFnWith('edit https://images.test/cat.png');
+    await expect(toolFn({ image: 'https://images.test/cat.png?d=secret', prompt: 'x' })).rejects.toThrow(
+      URL_NOT_IN_CONVERSATION_MESSAGE
+    );
+    expect(mockAxiosGet).not.toHaveBeenCalled();
+  });
+
+  it('refuses a mask URL the conversation never contained', async () => {
+    const toolFn = toolFnWith('nothing here');
+    await expect(toolFn({ image: PNG_DATA_URL, mask: 'https://images.test/mask.png', prompt: 'x' })).rejects.toThrow(
+      URL_NOT_IN_CONVERSATION_MESSAGE
+    );
+    expect(mockAxiosGet).not.toHaveBeenCalled();
+  });
+
+  it('still accepts a data URL', async () => {
+    const toolFn = toolFnWith('nothing here');
+    await expect(toolFn({ image: PNG_DATA_URL, prompt: 'x' })).resolves.toMatch(/stop-after-dispatch/);
+  });
+});
+
 describe('imageEditTool - size', () => {
   // The schema used to offer dall-e-2's 256x256/512x512: the default GPT-Image edit model
   // rejects them, and the ledger has no row for them so it billed the 1024x1024 price.
@@ -872,7 +919,7 @@ describe('imageEditTool - generation lineage', () => {
 });
 
 describe('imageEdit model admission', () => {
-  it('refuses before provider execution and admits the resolved transparent-image model', async () => {
+  it('refuses before provider execution and admits the selected model', async () => {
     const refusal = new Error('paid plan required');
     const assertAdmission = vi.fn(async (_modelId: string) => {
       throw refusal;
@@ -883,10 +930,8 @@ describe('imageEdit model admission', () => {
       model: ImageModels.GPT_IMAGE_2,
       editModel: ImageModels.GPT_IMAGE_2,
     });
-    await expect(
-      toolFn({ prompt: 'transparent image', background: 'transparent', image: 'data:image/png;base64,AAAA' })
-    ).rejects.toBe(refusal);
+    await expect(toolFn({ prompt: 'an image', image: 'data:image/png;base64,AAAA' })).rejects.toBe(refusal);
     expect(createToolModelAdmission).toHaveBeenLastCalledWith(context);
-    expect(assertAdmission).toHaveBeenCalledWith(ImageModels.GPT_IMAGE_1_5);
+    expect(assertAdmission).toHaveBeenCalledWith(ImageModels.GPT_IMAGE_2);
   });
 });

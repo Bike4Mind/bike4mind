@@ -1,3 +1,4 @@
+import { ApiKeyScope } from '@bike4mind/common';
 import { activeCodeAgentRepository } from '@bike4mind/database';
 import { BadRequestError } from '@bike4mind/utils';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
@@ -16,7 +17,10 @@ import { ensureTavernAccess } from '@bike4mind/server-utils/utils/errors';
  * `listForUser` query. The bridge heartbeats every 3 min so this gives
  * ≥3 cycles of headroom before a live-but-quiet session is hidden.
  */
-const handler = baseApi({ auth: true }).get(
+const handler = baseApi({
+  requiredScopes: [ApiKeyScope.ADMIN],
+  grandfatherLegacyKeys: true,
+}).get(
   asyncHandler(async (req, res) => {
     req.logger.updateMetadata({ endpoint: 'cc-bridge/agents' });
 

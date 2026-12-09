@@ -24,6 +24,7 @@ const row = (modelId: string, tokens: Partial<ProviderHourlyUsage> = {}): Provid
   outputTokens: 0,
   cacheReadTokens: 0,
   cacheWriteTokens: 0,
+  inScope: true,
   ...tokens,
 });
 
@@ -105,7 +106,7 @@ describe('priceProviderUsage', () => {
   });
 
   it.each([
-    ['anthropic', 'claude-opus-4-5-20251101'],
+    ['anthropic', 'claude-opus-4-8'],
     ['anthropic', 'claude-opus-5-5-20260901'],
     ['openai', 'gpt-4o-2024-08-06'],
     ['openai', 'gpt-5.5-2026-04-23'],

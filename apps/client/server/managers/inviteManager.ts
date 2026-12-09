@@ -7,22 +7,26 @@ import {
   InviteType,
   IUserDocument,
   isLinkOnlyInvite,
+  SpaceInvitePreview,
 } from '@bike4mind/common';
-import {
-  FabFile,
-  Group,
-  Organization,
-  Session,
-  User,
-  fabFileRepository,
-  sessionRepository,
-  projectRepository,
-  organizationRepository,
-  spaceRepository,
-} from '@bike4mind/database';
-import { sharingService } from '@bike4mind/services';
+import { FabFile, fabFileRepository } from '@bike4mind/database/models/content/FabFileModel';
+import { Group } from '@bike4mind/database/models/social/GroupModel';
+import { Organization, organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
+import { Session, sessionRepository } from '@bike4mind/database/models/auth/SessionModel';
+import { User } from '@bike4mind/database/models/auth/UserModel';
+import { projectRepository } from '@bike4mind/database/models/content/ProjectModel';
+import { spaceRepository } from '@bike4mind/database/models/infra/admin/SpaceModel';
+import { inviteRepository } from '@bike4mind/database/models/social/InviteModel';
+import * as sharingService from '@bike4mind/services/sharingService';
 import { isFeatureEnabled } from '@bike4mind/server-utils/middlewares/featureFlag';
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
+
+/** The minter's display name for "<name> invited you"; null when the invite predates `inviterId`. */
+export async function inviterNameOf(invite: Pick<IInviteDocument, 'inviterId'>): Promise<string | null> {
+  if (!invite.inviterId || !isValidObjectId(invite.inviterId)) return null;
+  const user = await User.findById(invite.inviterId, { name: 1, username: 1 }).lean();
+  return user?.name || user?.username || null;
+}
 
 export const getInviteDetails = async (invite: IInviteDocument, includeUser?: boolean) => {
   const inviteWithDetails = invite;
@@ -74,6 +78,37 @@ export const getInviteDetails = async (invite: IInviteDocument, includeUser?: bo
 
   return inviteWithDetails;
 };
+
+/**
+ * What the join landing shows for a Space invite. Call only after canViewInvite allowed the caller.
+ * Exposes no email; `ownerName` is the owner's display name, falling back to their username.
+ */
+export async function getSpaceInvitePreview(documentId: string, viewerId: string): Promise<SpaceInvitePreview | null> {
+  const space = await spaceRepository.findLiveById(documentId);
+  if (!space) return null;
+  const owner = await User.findById(space.ownerUserId);
+  return {
+    name: space.name,
+    description: space.description || null,
+    ownerName: owner?.name || owner?.username || null,
+    memberCount: space.members.length + 1,
+    viewerIsMember: space.ownerUserId === viewerId || space.members.some(m => m.userId === viewerId),
+  };
+}
+
+/** Space invites are invisible while EnableSpaces is off; other invites pass through without a flag read. */
+export async function withoutDisabledSpaceInvites<T extends { type?: string }>(invites: T[]): Promise<T[]> {
+  if (!invites.some(invite => invite.type === InviteType.Space)) return invites;
+  if (await isFeatureEnabled('EnableSpaces')) return invites;
+  return invites.filter(invite => invite.type !== InviteType.Space);
+}
+
+/** True when `key` addresses a Space invite while EnableSpaces is off; refuse and cancel answer it as not found. */
+export async function isDisabledSpaceInviteKey(key: string): Promise<boolean> {
+  if (await isFeatureEnabled('EnableSpaces')) return false;
+  const invite = await sharingService.resolveAddressedInvite(key, { db: { invites: inviteRepository } });
+  return invite?.type === InviteType.Space;
+}
 
 export type InviteViewAccess = 'allowed' | 'expired' | 'revoked' | 'denied';
 

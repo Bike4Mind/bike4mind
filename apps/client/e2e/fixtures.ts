@@ -1,5 +1,6 @@
 /* eslint-disable react-hooks/rules-of-hooks */
-import { test as base, expect, type Browser, type BrowserContextOptions, type Page } from '@playwright/test';
+import { expect, type Browser, type BrowserContextOptions, type Page } from '@playwright/test';
+import { test as base } from './waf-test';
 import { TIMEOUTS } from './constants';
 import { ConsoleTracker } from './helpers/console-tracker';
 import { LoginPage } from './pages/LoginPage';
@@ -21,7 +22,8 @@ import { SkillsPage } from './pages/SkillsPage';
 import { TeamsPage } from './pages/TeamsPage';
 import { StudioPage } from './pages/StudioPage';
 import { getTestUsers } from './helpers/test-users';
-import { installWafBypass } from './helpers/waf-bypass';
+import { projectNameToSpecKey, renewExpiringTokens } from './helpers/token-renewal';
+import { installWafBypass, newWafRequestContext } from './helpers/waf-bypass';
 import { bypassTurnstile } from './helpers/turnstile';
 
 type VerifyAnswersOptions = {
@@ -55,14 +57,16 @@ type TestFixtures = {
   /** Mutable per-test identity the page.goto override authenticates as; loginAs* rewrites `current`
    *  so a mid-test user switch takes effect on the next navigation. Null on unauthenticated projects. */
   authState: { current: SpecAuth | null };
+  /** Auto: renews this project's saved tokens when they are close to expiry (helpers/token-renewal.ts). */
+  freshTokens: void;
 
   verifyAnswers: (answers: string | string[], options?: VerifyAnswersOptions) => Promise<void>;
 };
 
-// playwright.config project names are kebab-case (data-lake); spec-user keys are camelCase (dataLake).
-function projectNameToSpecKey(projectName: string): string {
-  return projectName.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
-}
+type WorkerFixtures = {
+  /** Auto: the same renewal at worker start, ahead of any beforeAll that reads a saved token. */
+  freshTokensAtWorkerStart: void;
+};
 
 /** Access token + userId for the user backing an authenticated project, or null for projects that
  *  seed no user (unauthenticated, setup) or before core data exists. The `admin` and `warmup`
@@ -155,15 +159,31 @@ export async function openPageAs(
   contextOptions: BrowserContextOptions = {}
 ): Promise<{ page: Page; close: () => Promise<void> }> {
   const context = await browser.newContext({ ...contextOptions, baseURL });
+  await installWafBypass(context);
   const page = await context.newPage();
-  await installWafBypass(page);
   await prepareAppPage(page, () => auth);
   return { page, close: () => context.close() };
 }
 
-export const test = base.extend<TestFixtures>({
-  // eslint-disable-next-line no-empty-pattern -- no fixture deps; identity derives from the project.
-  authState: async ({}, use, testInfo) => {
+export const test = base.extend<TestFixtures, WorkerFixtures>({
+  freshTokensAtWorkerStart: [
+    async ({ playwright }, use, workerInfo) => {
+      await renewExpiringTokens(() => newWafRequestContext(playwright.request), workerInfo.project.name);
+      await use();
+    },
+    { scope: 'worker', auto: true },
+  ],
+
+  freshTokens: [
+    async ({ playwright }, use, testInfo) => {
+      await renewExpiringTokens(() => newWafRequestContext(playwright.request), testInfo.project.name);
+      await use();
+    },
+    { auto: true },
+  ],
+
+  // Depends on freshTokens so the identity is read after any renewal.
+  authState: async ({ freshTokens: _freshTokens }, use, testInfo) => {
     // @realauth tests drive the app's real refresh-cookie bootstrap (e.g. the hard-reload guard),
     // so they must NOT be wrapped through /auth/success - null passes their gotos through untouched
     // and they plant their own never-exchanged refresh cookie (see seedAuthStorageState for why).
@@ -172,7 +192,6 @@ export const test = base.extend<TestFixtures>({
   },
 
   page: async ({ page, authState }, use) => {
-    await installWafBypass(page);
     await prepareAppPage(page, () => authState.current);
     await use(page);
   },

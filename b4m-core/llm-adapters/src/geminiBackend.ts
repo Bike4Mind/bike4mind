@@ -1,4 +1,5 @@
-import {
+import { getAbortAwareRetrySignal, reportUsageOnAbort, retryAbortAware } from './abortAwareRetry';
+import type {
   Content,
   GenerateContentConfig,
   GenerateContentParameters,
@@ -14,7 +15,7 @@ import { addReasoningTokens, reasoningTokensField, reasoningTokensFromUsage } fr
 import { recordToolResult, type RecordableToolUse } from './recordToolResult';
 import { Logger } from '@bike4mind/observability';
 import {
-  BadRequestError,
+  EmptyConversationError,
   ChatModels,
   estimateStreamedOutputTokens,
   ImageModels,
@@ -36,20 +37,20 @@ import {
 } from '@bike4mind/common';
 import { stripToolDependentMessages } from './toolPairingUtils';
 import { appendCacheInclusiveTurn, splitCacheInclusiveInput } from './cacheInclusiveUsage';
-import pick from 'lodash/pick.js';
-import { v4 as uuidv4 } from 'uuid';
 import { handleToolResultStreaming, createRecursiveArtifactGuard, declaredArtifactType } from './toolStreamingHelper';
 import { getCachingAdapter, logCacheStats } from './caching/adapters';
 import { injectJsonSchemaInstruction, isBestEffortJsonSchema } from './responseFormatHelpers';
 import { geminiThinkingOutputCap } from './thinkingParams';
 import { withAbortListener } from './withAbortListener';
-import { retryTransportErrors } from './transportRetry';
+import { isHeadersTimeoutError, isTransportError, retryTransportErrors } from './transportRetry';
 import { DispatchModel } from './dispatchModel';
 import { normalizeGeminiFinishReason } from './stopReason';
 import { appendIdentityReminder, buildIdentityReminder, shouldOmitIdentityReminder } from './identityReminder';
 
-// Matches gemini-3-pro-preview, gemini-3.1-pro-preview, gemini-3.5-flash, but not a future gemini-30 family.
-const isGemini3 = (modelId: string) => /^gemini-3(\D|$)/.test(modelId);
+// Gemini 3 and 4 require a thought_signature on replayed function calls and take thinkingLevel.
+// A new major opts in here deliberately once its request shape is confirmed.
+// Matches gemini-3-pro-preview, gemini-3.5-flash, gemini-4-neon, but not a future gemini-30/40 family.
+const isGemini3Or4 = (modelId: string) => /^gemini-[34](\D|$)/.test(modelId);
 
 type ToolCall = {
   id: string;
@@ -89,15 +90,25 @@ function geminiOutputTokens(usage: GenerateContentResponse['usageMetadata']): nu
 }
 
 export class GeminiBackend implements ICompletionBackend {
-  private _api: GoogleGenAI;
+  // Built on the first request, so importing llm-adapters does not load @google/genai.
+  private _api?: GoogleGenAI;
+  private readonly apiKey: string;
   private logger: Logger;
   public currentModel: string = '';
   /** Catalog view of the model being completed; see DispatchModel. */
   private readonly _dispatch = new DispatchModel();
 
   constructor(apiKey: string, logger?: Logger) {
-    this._api = new GoogleGenAI({ apiKey });
+    this.apiKey = apiKey;
     this.logger = logger ?? new Logger();
+  }
+
+  private async api(): Promise<GoogleGenAI> {
+    if (!this._api) {
+      const { GoogleGenAI } = await import('@google/genai');
+      this._api ??= new GoogleGenAI({ apiKey: this.apiKey });
+    }
+    return this._api;
   }
 
   setDispatchModel(info: ModelInfo): void {
@@ -136,7 +147,7 @@ export class GeminiBackend implements ICompletionBackend {
       this.logger.warn('[Gemini] Missing thought_signature for tool call:', { toolName });
     }
 
-    const toolId = uuidv4();
+    const toolId = crypto.randomUUID();
     toolCalls.push({
       id: toolId,
       name: toolName,
@@ -148,6 +159,7 @@ export class GeminiBackend implements ICompletionBackend {
       name: toolName,
       arguments: JSON.stringify(toolArgs),
       id: toolId,
+      ...(thoughtSignature ? { thought_signature: thoughtSignature } : {}),
     });
   }
 
@@ -173,8 +185,121 @@ export class GeminiBackend implements ICompletionBackend {
         rank: 15,
         releaseDate: '2025-08-26',
         trainingCutoff: '2025-05-01',
+        deprecationDate: '2027-03-15',
         description:
           "Google's Gemini 2.5 Flash image generation and editing model (Nano Banana). Supports text-to-image, image editing with natural language, multi-image composition, and character consistency.",
+      },
+      // Gemini 4
+      {
+        id: ChatModels.GEMINI_4_NEON,
+        type: 'text',
+        name: 'Gemini 4 Neon',
+        backend: ModelBackend.Gemini,
+        contextWindow: 1048576, // 1M context window, shared by input, thinking and output
+        supportsImageVariation: false,
+        max_tokens: 65536, // Max synchronous output tokens
+        can_stream: true,
+        can_think: true,
+        pricing: {
+          // Flat rate at every context length; implicit caching only (no cachedContents).
+          // @see https://ai.google.dev/gemini-api/docs/pricing
+          1048576: { input: 3 / 1000000, output: 15 / 1000000, cache_read: 0.15 / 1000000 }, // $3/1M input, $15/1M output
+        },
+        supportsVision: true,
+        supportsTools: true,
+        logoFile: 'Google_logo.png',
+        rank: 3,
+        releaseDate: '2026-11-18',
+        description:
+          "Google's Gemini 4 Neon, a thinking model for agentic and coding work with text, image, audio, video and PDF input.",
+      },
+      {
+        id: ChatModels.GEMINI_4_HYDROGEN,
+        type: 'text',
+        name: 'Gemini 4 Hydrogen',
+        backend: ModelBackend.Gemini,
+        contextWindow: 1048576, // 1M context window
+        supportsImageVariation: false,
+        max_tokens: 65536, // Max output tokens
+        can_stream: true,
+        can_think: true,
+        pricing: {
+          // Flat rate at every context length. @see https://ai.google.dev/gemini-api/docs/pricing
+          1048576: { input: 1.5 / 1000000, output: 7.5 / 1000000, cache_read: 0.075 / 1000000 }, // $1.50/1M input, $7.50/1M output
+        },
+        supportsVision: true,
+        supportsTools: true,
+        logoFile: 'Google_logo.png',
+        rank: 4,
+        releaseDate: '2026-11-12',
+        description:
+          "Google's Gemini 4 Hydrogen, a lower-cost Gemini 4 thinking model with text, image, audio, video and PDF input.",
+      },
+      {
+        id: ChatModels.GEMINI_4_CARBON,
+        type: 'text',
+        name: 'Gemini 4 Carbon',
+        backend: ModelBackend.Gemini,
+        contextWindow: 1048576, // 1M context window
+        supportsImageVariation: false,
+        max_tokens: 32768, // Max output tokens
+        can_stream: true,
+        can_think: true,
+        pricing: {
+          // Flat rate at every context length. @see https://ai.google.dev/gemini-api/docs/pricing
+          1048576: { input: 2 / 1000000, output: 10 / 1000000, cache_read: 0.1 / 1000000 }, // $2/1M input, $10/1M output
+        },
+        supportsVision: true,
+        supportsTools: true,
+        logoFile: 'Google_logo.png',
+        rank: 4,
+        releaseDate: '2026-11-10',
+        description:
+          "Google's Gemini 4 Carbon, a Gemini 4 thinking model with text, image, audio, video and PDF input.",
+      },
+      {
+        id: ChatModels.GEMINI_4_ARGON,
+        type: 'text',
+        name: 'Gemini 4 Argon',
+        backend: ModelBackend.Gemini,
+        contextWindow: 1048576, // 1M context window
+        supportsImageVariation: false,
+        max_tokens: 32768, // Max output tokens
+        can_stream: true,
+        can_think: true,
+        pricing: {
+          // Flat rate at every context length. @see https://ai.google.dev/gemini-api/docs/pricing
+          1048576: { input: 2 / 1000000, output: 10 / 1000000, cache_read: 0.1 / 1000000 }, // $2/1M input, $10/1M output
+        },
+        supportsVision: true,
+        supportsTools: true,
+        logoFile: 'Google_logo.png',
+        rank: 4,
+        releaseDate: '2026-10-13',
+        description: "Google's Gemini 4 Argon, a Gemini 4 thinking model with text, image, audio, video and PDF input.",
+      },
+      // Gemini 3.8
+      {
+        id: ChatModels.GEMINI_3_8_FLASH,
+        type: 'text',
+        name: 'Gemini 3.8 Flash',
+        backend: ModelBackend.Gemini,
+        contextWindow: 1048576, // 1M context window
+        supportsImageVariation: false,
+        max_tokens: 65536, // Max output tokens
+        can_stream: true,
+        can_think: true,
+        pricing: {
+          // @see https://ai.google.dev/gemini-api/docs/pricing
+          1048576: { input: 0.75 / 1000000, output: 3.75 / 1000000, cache_read: 0.075 / 1000000 }, // $0.75/1M input, $3.75/1M output
+        },
+        supportsVision: true,
+        supportsTools: true,
+        logoFile: 'Google_logo.png',
+        rank: 4,
+        releaseDate: '2026-09-02',
+        description:
+          "Google's Gemini 3.8 Flash, the current Flash model for agentic and coding work at Flash latency and cost.",
       },
       // Gemini 3.5
       {
@@ -202,6 +327,28 @@ export class GeminiBackend implements ICompletionBackend {
         releaseDate: '2026-05-19',
         description:
           "Google's most intelligent Flash model, delivering sustained frontier performance on agentic and coding tasks, built on state-of-the-art reasoning.",
+      },
+      {
+        id: ChatModels.GEMINI_3_5_FLASH_LITE,
+        type: 'text',
+        name: 'Gemini 3.5 Flash Lite',
+        backend: ModelBackend.Gemini,
+        contextWindow: 1048576, // 1M context window
+        supportsImageVariation: false,
+        max_tokens: 65536, // Max output tokens
+        can_stream: true,
+        can_think: true,
+        pricing: {
+          // @see https://ai.google.dev/gemini-api/docs/pricing
+          1048576: { input: 0.3 / 1000000, output: 2.5 / 1000000, cache_read: 0.03 / 1000000 }, // $0.30/1M input, $2.50/1M output
+        },
+        supportsVision: true,
+        supportsTools: true,
+        logoFile: 'Google_logo.png',
+        rank: 7,
+        trainingCutoff: '2026-03-01',
+        releaseDate: '2026-07-21',
+        description: "Google's Gemini 3.5 Flash Lite, the current low-latency, high-volume Flash-Lite model.",
       },
       // Gemini 3.1
       {
@@ -377,9 +524,9 @@ export class GeminiBackend implements ICompletionBackend {
         type: 'text',
         name: 'Gemini 2.5 Pro',
         backend: ModelBackend.Gemini,
-        contextWindow: 2097152, // 2M context window
+        contextWindow: 1048576, // 1M context window
         supportsImageVariation: false,
-        max_tokens: 8192,
+        max_tokens: 65536,
         can_stream: true,
         can_think: true,
         pricing: {
@@ -601,6 +748,7 @@ export class GeminiBackend implements ICompletionBackend {
     callback: (text: (string | null | undefined)[], completionInfo: CompletionInfo) => Promise<void>,
     toolsUsed: Array<RecordableToolUse> = []
   ): Promise<void> {
+    const retrySignal = getAbortAwareRetrySignal(options);
     this.currentModel = modelName;
     // A catalog-only id (one model discovery promoted) is absent from the literal list,
     // so fall back to the record getLlmByModel handed over.
@@ -679,7 +827,7 @@ export class GeminiBackend implements ICompletionBackend {
     const nonsystemMessages = messagesWithFormat.filter(message => message.role !== 'system');
     const contents = this.formatMessagesIntoGeminiContent(nonsystemMessages, liveToolUseIds);
     if (contents.length === 0) {
-      throw new BadRequestError('request must contain at least one non-empty user or assistant message');
+      throw new EmptyConversationError();
     }
     const generationConfig = this.getGenerationConfig(modelInfo, options);
 
@@ -690,14 +838,14 @@ export class GeminiBackend implements ICompletionBackend {
       : ([
           {
             functionDeclarations: options.tools!.map(tool => {
-              const params = pick(tool.toolSchema.parameters, 'type', 'properties', 'required');
+              const params = tool.toolSchema.parameters;
               return {
                 name: tool.toolSchema.name,
                 description: tool.toolSchema.description,
                 parameters: {
-                  ...params,
                   type: params.type.toUpperCase(), // "object" -> "OBJECT"
                   properties: params.properties ? this.sanitizeProperties(params.properties) : params.properties,
+                  ...('required' in params && { required: params.required }),
                 },
               };
             }),
@@ -741,6 +889,7 @@ export class GeminiBackend implements ICompletionBackend {
     });
     // This round's visible answer text (thought parts excluded), for shouldEndTurnAfterTools.
     let streamedRoundText = '';
+    const api = await this.api();
 
     if (options.stream) {
       // Read by the catch below: usage and output seen while the stream loop was still open.
@@ -752,7 +901,7 @@ export class GeminiBackend implements ICompletionBackend {
         if (options.abortSignal?.aborted) throw new Error('Request aborted');
         const result = await retryTransportErrors(
           () =>
-            this._api.models.generateContentStream({
+            api.models.generateContentStream({
               ...request,
               config: { ...request.config, abortSignal: options.abortSignal },
             }),
@@ -1112,19 +1261,52 @@ export class GeminiBackend implements ICompletionBackend {
         // withAbortListener guarantees the listener is removed even if the
         // request throws - removing it only on the success path leaked one
         // listener per failed call on a reused signal.
-        const result = await withAbortListener(options.abortSignal, abortListener, () =>
-          retryTransportErrors(() => this._api.models.generateContent(request), {
-            logger: this.logger,
-            label: 'GeminiBackend',
-            abortSignal: options.abortSignal,
-          })
-        );
-        const r = result;
+        // The SDK drops error response headers, so only retry transport failures without an HTTP response.
+        const r = retrySignal
+          ? await retryAbortAware(
+              () => {
+                // The SDK retains a listener, so give each attempt a short-lived signal.
+                const attempt = new AbortController();
+                return withAbortListener(
+                  retrySignal,
+                  () => attempt.abort(retrySignal.reason),
+                  () => {
+                    retrySignal.throwIfAborted();
+                    return api.models.generateContent({
+                      ...request,
+                      config: { ...request.config, abortSignal: attempt.signal },
+                    });
+                  }
+                );
+              },
+              retrySignal,
+              { isRetryable: error => isTransportError(error) && !isHeadersTimeoutError(error) }
+            )
+          : await withAbortListener(options.abortSignal, abortListener, () =>
+              retryTransportErrors(() => api.models.generateContent(request), {
+                logger: this.logger,
+                label: 'GeminiBackend',
+                abortSignal: options.abortSignal,
+              })
+            );
 
-        // Check if aborted during request
-        if (options.abortSignal?.aborted) {
-          throw new Error('Request aborted');
+        if (retrySignal?.aborted) {
+          const usage = r.usageMetadata;
+          const hasUsage = [
+            usage?.promptTokenCount,
+            usage?.candidatesTokenCount,
+            usage?.thoughtsTokenCount,
+            usage?.cachedContentTokenCount,
+          ].some(count => typeof count === 'number');
+          if (hasUsage) setTurnUsage(usage);
+          const stopReason = normalizeGeminiFinishReason(r.candidates?.[0]?.finishReason);
+          await reportUsageOnAbort(
+            retrySignal,
+            callback,
+            hasUsage ? { ...usageSoFar(), ...(stopReason ? { stopReason } : {}) } : undefined
+          );
         }
+        if (options.abortSignal?.aborted) throw new Error('Request aborted');
 
         // Extract cache stats if caching is enabled (Gemini caching is automatic)
         const cacheStrategy = options.cacheStrategy;
@@ -1146,13 +1328,13 @@ export class GeminiBackend implements ICompletionBackend {
               textParts.push(part.text);
               if (!part.thought) streamedRoundText += part.text;
             }
-            if (part.functionCall) {
+            if (!retrySignal && part.functionCall) {
               this.registerToolCall(part.functionCall, part, toolCalls, toolsUsed);
             }
-            if (part.function_call) {
+            if (!retrySignal && part.function_call) {
               this.registerToolCall(part.function_call, part, toolCalls, toolsUsed);
             }
-            if (part.name && part.args && !part.text) {
+            if (!retrySignal && part.name && part.args && !part.text) {
               this.registerToolCall({ name: part.name, args: part.args }, part, toolCalls, toolsUsed);
             }
           });
@@ -1170,7 +1352,9 @@ export class GeminiBackend implements ICompletionBackend {
           ...(bestEffortFormat ? { responseFormatMode: 'best-effort' as const } : {}),
           ...(finishReason ? { stopReason: finishReason } : {}),
         });
+        retrySignal?.throwIfAborted();
       } catch (error) {
+        retrySignal?.throwIfAborted();
         // Check if error is due to abort signal
         if (options.abortSignal?.aborted || (error as Error).message.includes('aborted')) {
           throw new Error('Request aborted');
@@ -1491,7 +1675,7 @@ export class GeminiBackend implements ICompletionBackend {
           // former so the guard cannot silently swallow a block this same completion chain just
           // generated.
           const isReplayed = !toolUseBlocks.some(t => liveToolUseIds.has(t.id));
-          if (isReplayed && isGemini3(this.currentModel) && !toolUseBlocks[0]?.thought_signature) {
+          if (isReplayed && isGemini3Or4(this.currentModel) && !toolUseBlocks[0]?.thought_signature) {
             this.logger.warn(
               '[Gemini] Dropping replayed tool_use block(s) with no thought_signature on the first call:',
               { names: toolUseBlocks.map(t => t.name), messageRole: message.role }
@@ -1685,8 +1869,8 @@ export class GeminiBackend implements ICompletionBackend {
     // Bound thinking only when the caller's cap binds; otherwise keep Google's default.
     // Only 3.x and 4.x take thinkingLevel; the -latest aliases track Google's newest 3.x Flash / Flash-Lite.
     // Other ids get the cap alone.
-    return isGemini3(model.id) || /^gemini-(4(\D|$)|flash(-lite)?-latest$)/.test(model.id)
-      ? { maxOutputTokens, thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+    return isGemini3Or4(model.id) || /^gemini-flash(-lite)?-latest$/.test(model.id)
+      ? { maxOutputTokens, thinkingConfig: { thinkingLevel: 'LOW' as ThinkingLevel } }
       : { maxOutputTokens };
   }
 

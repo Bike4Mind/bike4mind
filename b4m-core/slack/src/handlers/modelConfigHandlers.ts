@@ -79,6 +79,7 @@ async function isSlackWorkspaceAdmin(slackUserId: string, botToken: string): Pro
  */
 export async function handleOrgDefaultsEdit(
   slackUserId: string,
+  slackTeamId: string | undefined,
   triggerId?: string,
   botToken?: string
 ): Promise<Record<string, unknown>> {
@@ -90,7 +91,7 @@ export async function handleOrgDefaultsEdit(
     return { text: 'Only Slack workspace admins can configure org defaults.' };
   }
 
-  const dbUser = await findUserBySlackId(slackUserId);
+  const dbUser = await findUserBySlackId(slackUserId, slackTeamId);
   if (!dbUser?.organizationId) {
     return { text: 'Please link your account and ensure your organization is set up.' };
   }
@@ -261,7 +262,7 @@ export async function handleChannelConfigRemove(
 
   try {
     const channelConfigRepo = getSlackDb().slackChannelConfigRepository as ISlackChannelConfigRepository;
-    // Scoped to this workspace, and leaves an API posting opt-in to the organization route that owns it.
+    // Scoped to this workspace, and leaves an API posting or app reading opt-in to the organization route that owns it.
     const removed = await channelConfigRepo.removeModelConfigByChannelId(channelId, slackTeamId);
     Logger.info('[Slack Interactive] Channel config removed', { channelId, slackTeamId, slackUserId, removed });
 
@@ -307,7 +308,7 @@ export async function handleChannelModelConfigSubmission(
       configuredBy: user.id,
     } as Partial<ISlackChannelConfig>);
     if (!saved) {
-      logger.warn('[Slack Interactive] Channel is API-posting enabled by another workspace', {
+      logger.warn('[Slack Interactive] Channel has an organization opt-in from another workspace', {
         channelId: submission.channelId,
         slackTeamId: submission.slackTeamId,
         slackUserId: user.id,
@@ -316,7 +317,7 @@ export async function handleChannelModelConfigSubmission(
         response_action: 'errors',
         errors: {
           model_block:
-            "This shared channel is enabled for API posting by the other workspace's organization, so its settings can only be changed from that workspace.",
+            "This shared channel has API posting or in-app reading turned on by the other workspace's organization, so its settings can only be changed from that workspace.",
         },
       };
     }
@@ -356,7 +357,7 @@ export async function refreshAppHomeForAdmin(
     const refreshLogger = new Logger({ metadata: { component: 'AppHomeRefreshAdmin' } });
     const slackClient = new SlackClient(botToken, refreshLogger);
 
-    const dbUser = await findUserBySlackId(slackUserId);
+    const dbUser = await findUserBySlackId(slackUserId, slackTeamId);
 
     let notebooks: AppHomeNotebook[] = [];
     let stats = { totalNotebooks: 0, messagesThisWeek: 0, activeProjects: 0 };

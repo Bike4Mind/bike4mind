@@ -65,9 +65,39 @@ const createUserApiKey = vi.hoisted(() =>
 const listUserApiKeys = vi.hoisted(() => vi.fn().mockResolvedValue([]));
 const listOrganizationApiKeys = vi.hoisted(() => vi.fn().mockResolvedValue([]));
 const findIdsAdministeredBy = vi.hoisted(() => vi.fn().mockResolvedValue([]));
-vi.mock('@bike4mind/services', () => ({
-  userApiKeyService: { createUserApiKey, listUserApiKeys, listOrganizationApiKeys },
+vi.mock('@bike4mind/services/userApiKeyService', () => ({
+  createUserApiKey,
+  listUserApiKeys,
+  listOrganizationApiKeys,
 }));
+vi.mock('@bike4mind/database/models/auth/UserApiKeyModel', async importOriginal => {
+  const root = await import('@bike4mind/database/auth');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    userApiKeyRepository: root.userApiKeyRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/ai/AgentModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    agentRepository: root.agentRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    organizationRepository: root.organizationRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/UserModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    userRepository: root.userRepository,
+  };
+});
 vi.mock('@bike4mind/database/auth', () => ({ userApiKeyRepository: {} }));
 const legacyWindow = vi.hoisted(() => ({ cutoff: null as Date | null, endsAt: null as Date | null }));
 vi.mock('@bike4mind/server-utils/middlewares/apiKeyScopeGate', async importOriginal => ({
@@ -660,6 +690,44 @@ describe('POST /api/user-api-keys - analytics is best effort', () => {
     await mockRefs.postHandler!(req, res);
     expect(res._getStatusCode()).toBe(201);
     expect(logEventSafe).toHaveBeenCalledWith(expect.anything(), expect.anything(), req.logger);
+  });
+});
+
+describe('POST /api/user-api-keys - MCP key is session-only', () => {
+  beforeEach(() => createUserApiKey.mockClear());
+
+  it('forwards the flag and ceiling from a session caller', async () => {
+    const { req, res } = post({
+      name: 'mcp',
+      scopes: ['me:read'],
+      explicitScopeOnly: true,
+      exposureCeiling: 'organization',
+    });
+    await mockRefs.postHandler!(req, res);
+    expect(res._getStatusCode()).toBe(201);
+    expect(createUserApiKey).toHaveBeenCalledWith(
+      'u1',
+      expect.objectContaining({ explicitScopeOnly: true, exposureCeiling: 'organization' }),
+      expect.anything()
+    );
+  });
+
+  it.each([{ explicitScopeOnly: true }, { exposureCeiling: 'public' }])(
+    'refuses an API-key caller sending %o, without calling the service',
+    async extra => {
+      const { req, res } = post({ name: 'mcp', scopes: ['me:read'], ...extra });
+      (req as { apiKeyInfo?: unknown }).apiKeyInfo = { scopes: ['me:read'] };
+      await expect(mockRefs.postHandler!(req, res)).rejects.toMatchObject({ statusCode: 403 });
+      expect(createUserApiKey).not.toHaveBeenCalled();
+    }
+  );
+
+  it('forwards neither field for an ordinary mint', async () => {
+    const { req, res } = post({ name: 'k', scopes: ['me:read'] });
+    await mockRefs.postHandler!(req, res);
+    const [, forwarded] = createUserApiKey.mock.calls[0];
+    expect(forwarded).not.toHaveProperty('explicitScopeOnly');
+    expect(forwarded).not.toHaveProperty('exposureCeiling');
   });
 });
 

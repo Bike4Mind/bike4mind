@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import type { McpConnectionOwnerType } from '@bike4mind/common';
 import mongoose, { Document, Model, model, Schema } from 'mongoose';
 import BaseRepository from '@bike4mind/db-core';

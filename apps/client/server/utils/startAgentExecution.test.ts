@@ -20,8 +20,16 @@ const {
   mockUserFindById,
   mockPinFiles,
   mockAdmitApiKeyCompletion,
+  mockSessionUpdate,
+  mockFindOwnedComposition,
+  mockSetDirectSession,
+  mockIsStudioFeatureEnabled,
 } = vi.hoisted(() => ({
+  mockSetDirectSession: vi.fn(),
   mockAdmitApiKeyCompletion: vi.fn(),
+  mockSessionUpdate: vi.fn(),
+  mockFindOwnedComposition: vi.fn(),
+  mockIsStudioFeatureEnabled: vi.fn(),
   mockUserFindById: vi.fn(),
   mockPinFiles: vi.fn(),
   mockSend: vi.fn(),
@@ -49,7 +57,8 @@ vi.mock('@aws-sdk/client-lambda', () => ({
 }));
 
 vi.mock('@bike4mind/database', () => ({
-  sessionRepository: { findById: mockSessionFindById },
+  sessionRepository: { findById: mockSessionFindById, update: mockSessionUpdate },
+  studioCompositionRepository: { findOwned: mockFindOwnedComposition, setDirectSession: mockSetDirectSession },
   organizationRepository: { findById: mockOrgFindById },
   agentExecutionRepository: {
     cleanupStaleActive: mockCleanupStaleActive,
@@ -61,6 +70,14 @@ vi.mock('@bike4mind/database', () => ({
   Quest: { create: mockQuestCreate, deleteOne: mockQuestDeleteOne },
   sessionToolApprovalRepository: { findByUserAndSession: mockFindRememberedApprovals },
   userRepository: { findById: mockUserFindById },
+}));
+
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  organizationRepository: { findById: mockOrgFindById },
+}));
+
+vi.mock('@bike4mind/server-utils/middlewares/studioFeatureFlag', () => ({
+  isStudioFeatureEnabled: mockIsStudioFeatureEnabled,
 }));
 
 vi.mock('@bike4mind/server-utils/utils/untrustedCompletionQuota', () => ({
@@ -77,7 +94,7 @@ vi.mock('@bike4mind/server-utils/utils/agentExecutorFunctionName', () => ({
   resolveAgentExecutorFunctionName: mockResolveExecutorName,
 }));
 
-import { ApiKeyScope, CreditHolderType, DATA_LAKE_TOOL_NAMES } from '@bike4mind/common';
+import { ApiKeyScope, CreditHolderType, DATA_LAKE_TOOL_NAMES, FILE_READ_TOOL_NAMES } from '@bike4mind/common';
 import { startAgentExecution, sweepMemoSize, type StartAgentExecutionInput } from './startAgentExecution';
 import { HEADLESS_CONNECTION_ID } from '@bike4mind/server-utils/utils/headlessConnection';
 import { MAX_CONCURRENT_EXECUTIONS_PER_USER } from './executionLimits';
@@ -129,6 +146,10 @@ beforeEach(() => {
   mockUserFindById.mockImplementation(async (id: string) => ({ id }));
   mockPinFiles.mockResolvedValue(undefined);
   mockAdmitApiKeyCompletion.mockResolvedValue({ release: vi.fn() });
+  mockSessionUpdate.mockResolvedValue(null);
+  mockFindOwnedComposition.mockImplementation(async (id: string, userId: string) => ({ id, userId }));
+  mockIsStudioFeatureEnabled.mockResolvedValue(true);
+  mockSetDirectSession.mockResolvedValue(undefined);
 });
 
 describe('startAgentExecution', () => {
@@ -179,6 +200,24 @@ describe('startAgentExecution', () => {
 
     await startAgentExecution(input({ userId: 'personal-start', apiKeyInfo: keyInfo }), logger);
     expect(mockCreateExecution.mock.calls.at(-1)?.[0]).not.toHaveProperty('oauthClientId');
+  });
+
+  it.each([
+    ['defaults a key start to all', true, undefined, 'all'],
+    ['persists a key start that asks for followed', true, 'followed', 'followed'],
+    ['leaves a signed-in start unset', false, 'all', undefined],
+  ] as const)('public lake scope: %s', async (name, viaKey, publicLakes, expected) => {
+    const keyInfo = {
+      keyId: 'k1',
+      scopes: [ApiKeyScope.AI_CHAT],
+      ownerUntrusted: false,
+      billingOwnerType: CreditHolderType.User,
+    } satisfies NonNullable<StartAgentExecutionInput['apiKeyInfo']>;
+    await startAgentExecution(
+      input({ userId: `lake-scope-${name}`, apiKeyInfo: viaKey ? keyInfo : undefined, publicLakes }),
+      logger
+    );
+    expect(mockCreateExecution.mock.calls.at(-1)?.[0]?.publicLakeScope).toBe(expected);
   });
 
   it('leaves signed-in starts outside the API-key quota', async () => {
@@ -705,6 +744,82 @@ describe('startAgentExecution', () => {
     expect(mockQuestCreate.mock.calls[0][0].prompt).not.toContain('Extra instructions');
   });
 
+  describe('productionCompositionId (a Studio Direct launch)', () => {
+    const compositionId = '64b7f0c2a1b2c3d4e5f60718';
+
+    it('marks the session before dispatch when Productions is open and the caller owns the composition', async () => {
+      mockSend.mockImplementationOnce(async () => {
+        // The executor's first run must already read the marker.
+        expect(mockSessionUpdate).toHaveBeenCalledWith({ id: 's1', productionCompositionId: compositionId });
+      });
+      const result = await startAgentExecution(
+        input({ userId: 'directed-run', productionCompositionId: compositionId }),
+        logger
+      );
+
+      expect(result.ok).toBe(true);
+      expect(mockIsStudioFeatureEnabled).toHaveBeenCalledWith('productions', { user: { id: 'directed-run' } });
+      expect(mockFindOwnedComposition).toHaveBeenCalledWith(compositionId, 'directed-run');
+      expect(mockSetDirectSession).toHaveBeenCalledWith(compositionId, 'directed-run', 's1');
+      expect(mockSend).toHaveBeenCalledTimes(1);
+      expect(dispatchedPayload()).not.toHaveProperty('productionCompositionId');
+    });
+
+    it('ignores the id, without refusing the run, when Productions is closed to the caller', async () => {
+      mockIsStudioFeatureEnabled.mockResolvedValueOnce(false);
+      const result = await startAgentExecution(
+        input({ userId: 'directed-closed', productionCompositionId: compositionId }),
+        logger
+      );
+
+      expect(result.ok).toBe(true);
+      expect(mockFindOwnedComposition).not.toHaveBeenCalled();
+      expect(mockSessionUpdate).not.toHaveBeenCalled();
+    });
+
+    it("ignores another user's composition", async () => {
+      mockFindOwnedComposition.mockResolvedValueOnce(null);
+      const result = await startAgentExecution(
+        input({ userId: 'directed-foreign', productionCompositionId: compositionId }),
+        logger
+      );
+
+      expect(result.ok).toBe(true);
+      expect(mockSessionUpdate).not.toHaveBeenCalled();
+      expect(mockSetDirectSession).not.toHaveBeenCalled();
+    });
+
+    it('never marks a session from an API-key run', async () => {
+      await startAgentExecution(
+        input({
+          userId: 'directed-key',
+          productionCompositionId: compositionId,
+          apiKeyInfo: {
+            keyId: 'k1',
+            scopes: [ApiKeyScope.AI_CHAT],
+            ownerUntrusted: false,
+            billingOwnerType: CreditHolderType.User,
+          },
+        }),
+        logger
+      );
+
+      expect(mockIsStudioFeatureEnabled).not.toHaveBeenCalled();
+      expect(mockSessionUpdate).not.toHaveBeenCalled();
+    });
+
+    it('still dispatches when the mark fails', async () => {
+      mockSessionUpdate.mockRejectedValueOnce(new Error('write failed'));
+      const result = await startAgentExecution(
+        input({ userId: 'directed-write-fails', productionCompositionId: compositionId }),
+        logger
+      );
+
+      expect(result.ok).toBe(true);
+      expect(mockSend).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('omits systemContext from the start payload when the caller sends none', async () => {
     await startAgentExecution(input({ userId: 'no-system-context-run' }), logger);
 
@@ -745,7 +860,7 @@ describe('startAgentExecution', () => {
         userId: 'writer',
         apiKeyInfo: {
           keyId: 'k2',
-          scopes: [ApiKeyScope.DATALAKE_WRITE],
+          scopes: [ApiKeyScope.DATALAKE_WRITE, ApiKeyScope.READ_FILES],
           ownerUntrusted: false,
           billingOwnerType: CreditHolderType.User,
         },
@@ -754,7 +869,10 @@ describe('startAgentExecution', () => {
     );
     await startAgentExecution(input({ userId: 'session' }), logger);
 
-    expect(mockCreateExecution.mock.calls[0][0].scopeDeniedTools).toEqual([...DATA_LAKE_TOOL_NAMES]);
+    expect(mockCreateExecution.mock.calls[0][0].scopeDeniedTools).toEqual([
+      ...DATA_LAKE_TOOL_NAMES,
+      ...FILE_READ_TOOL_NAMES,
+    ]);
     expect(mockCreateExecution.mock.calls[1][0]).not.toHaveProperty('scopeDeniedTools');
     expect(mockCreateExecution.mock.calls[2][0]).not.toHaveProperty('scopeDeniedTools');
     expect(mockCreateExecution.mock.calls[0][0].adminRoleWithheld).toBe(true);

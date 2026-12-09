@@ -7,12 +7,24 @@ import { EVENTS_TAB_PARAMS } from './EventMetrics/eventsTabSearch';
 import { CAMPAIGN_WATCH_SEARCH_PARAM, SHADOW_DETECTION_TAB_PARAMS } from './shadowDetectionSearch';
 import { STRIPE_DISPUTE_TAB_PARAMS } from './stripeDisputeSearch';
 import { ADMIN_RATE_LIMITS_TAB_SLUG, RATE_LIMITS_TAB_PARAMS } from './RateLimits/rateLimitsSearch';
+import {
+  CREDIT_TAB_PARAM,
+  CREDIT_TAB_SEARCH_PARSERS,
+  SIDE_APP_PARAM,
+  type CreditTabSearch,
+} from './CreditAnalysis/creditTabSearch';
 import { MODEL_METRICS_TAB_PARAMS } from './ModelMetrics/modelMetricsSearch';
 import { ADMIN_SPEND_EXPLORER_TAB_SLUG, SPEND_EXPLORER_TAB_PARAMS } from './SpendExplorer/spendExplorerSearch';
 import {
   ADMIN_INTEGRATION_HEALTH_TAB_SLUG,
   INTEGRATION_HEALTH_TAB_PARAMS,
 } from './IntegrationHealth/integrationHealthSearch';
+import {
+  ADMIN_SPACES_TAB_SLUG,
+  SPACES_SEARCH_PARSERS,
+  SPACES_TAB_PARAMS,
+  type SpacesSearch,
+} from './Spaces/spacesTabSearch';
 import { AUDIT_SUMMARY_WINDOW_PARAM } from './AuditLog/auditLogTabSearch';
 import { SIGNUP_DOMAIN_HOLDS_TAB_PARAMS } from './signupDomainHoldsSearch';
 import {
@@ -25,8 +37,12 @@ import {
   ADMIN_DLQ_REPLAY_TAB_SLUG,
   ADMIN_FEEDBACK_TAB_SLUG,
   ADMIN_MODERATION_INCIDENTS_TAB_SLUG,
+  ADMIN_SHADOW_DETECTIONS_TAB_SLUG,
   ADMIN_TAB_PARAM,
   ADMIN_USERS_TAB_SLUG,
+  ADMIN_SETTINGS_SECTION_PARAM,
+  ADMIN_SETTINGS_TAB_SLUG,
+  ADMIN_SETTING_KEY_PARAM,
   AUDIT_ENTRY_ID_PARAM,
   AuditLogFiltersSchema,
   MODERATION_INCIDENT_ID_PARAM,
@@ -68,8 +84,7 @@ import {
  * which drag every admin icon into router.tsx's eager import.
  */
 
-export const ADMIN_SETTINGS_TAB_SLUG = 'admin-settings';
-export const ADMIN_SETTINGS_SECTION_PARAM = 'section';
+export { ADMIN_SETTINGS_TAB_SLUG, ADMIN_SETTINGS_SECTION_PARAM, ADMIN_SETTING_KEY_PARAM };
 export const ADMIN_SETTINGS_SEARCH_PARAM = 'q';
 // Slugs that are not in @bike4mind/common, shared with adminTabSlugs.ts.
 export const ADMIN_WEBHOOK_AUDIT_LOGS_TAB_SLUG = 'webhook-audit-logs';
@@ -80,11 +95,11 @@ export const ADMIN_SIGNUP_RISK_REVIEW_TAB_SLUG = 'signup-risk-review';
 export const ADMIN_ANALYTICS_TAB_SLUG = 'analytics';
 export const ADMIN_EVENTS_TAB_SLUG = 'event-metrics';
 export const ADMIN_SECURITY_DASHBOARD_TAB_SLUG = 'security-dashboard';
-export const ADMIN_SHADOW_DETECTIONS_TAB_SLUG = 'shadow-detections';
 export const ADMIN_SIGNUP_DOMAIN_HOLDS_TAB_SLUG = 'signup-domain-holds';
 export const ADMIN_WAITLIST_TAB_SLUG = 'waitlist';
 export const ADMIN_STRIPE_DISPUTES_TAB_SLUG = 'disputes';
 export {
+  ADMIN_SHADOW_DETECTIONS_TAB_SLUG,
   ADMIN_INTEGRATION_HEALTH_TAB_SLUG,
   ADMIN_ORGANIZATIONS_TAB_SLUG,
   ADMIN_RATE_LIMITS_TAB_SLUG,
@@ -108,15 +123,24 @@ export const ADMIN_GLOBAL_PARAMS = [EMERGENCY_ACCESS_PARAM, ADMIN_TAB_PARAM] as 
  */
 export const ADMIN_TAB_PARAMS = {
   [ADMIN_SPEND_EXPLORER_TAB_SLUG]: SPEND_EXPLORER_TAB_PARAMS,
-  'credit-analytics': ['creditView', 'economyFrom', 'economyTo', 'economyOwner', 'economyFlow'],
+  'credit-analytics': [
+    'creditView',
+    CREDIT_TAB_PARAM,
+    SIDE_APP_PARAM,
+    'economyFrom',
+    'economyTo',
+    'economyOwner',
+    'economyFlow',
+  ],
   [ADMIN_USERS_TAB_SLUG]: USERS_TAB_PARAMS,
   [ADMIN_FEEDBACK_TAB_SLUG]: FEEDBACK_TAB_PARAMS,
   [ADMIN_AUDIT_LOG_TAB_SLUG]: [...AUDIT_LOG_FILTER_PARAMS, AUDIT_ENTRY_ID_PARAM, AUDIT_SUMMARY_WINDOW_PARAM],
-  [ADMIN_SETTINGS_TAB_SLUG]: [ADMIN_SETTINGS_SECTION_PARAM, ADMIN_SETTINGS_SEARCH_PARAM],
+  [ADMIN_SETTINGS_TAB_SLUG]: [ADMIN_SETTINGS_SECTION_PARAM, ADMIN_SETTINGS_SEARCH_PARAM, ADMIN_SETTING_KEY_PARAM],
   [ADMIN_WEBHOOK_AUDIT_LOGS_TAB_SLUG]: WEBHOOK_AUDIT_LOGS_TAB_PARAMS,
   [ADMIN_MODEL_LOGS_TAB_SLUG]: MODEL_LOGS_TAB_PARAMS,
   [ADMIN_INTEGRATION_DEMAND_TAB_SLUG]: INTEGRATION_DEMAND_TAB_PARAMS,
   [ADMIN_ORGANIZATIONS_TAB_SLUG]: ORGS_TAB_PARAMS,
+  [ADMIN_SPACES_TAB_SLUG]: SPACES_TAB_PARAMS,
   [ADMIN_SUBSCRIPTIONS_TAB_SLUG]: SUBSCRIPTIONS_TAB_PARAMS,
   [ADMIN_REVENUE_TAB_SLUG]: [
     ...REVENUE_TAB_PARAMS,
@@ -158,11 +182,13 @@ type TypedAdminSearch = UsersSearch &
   WebhookAuditLogsSearch &
   ModelLogsSearch &
   OrganizationsSearch &
+  SpacesSearch &
   SubscriptionsSearch &
   RevenueSearch &
   SecurityDashboardSearch &
   InviteCenterSearch &
-  ModelsSearch;
+  ModelsSearch &
+  CreditTabSearch;
 
 /** Params with a typed parser; every other registered param is an optional string. */
 export type AdminSearch = Partial<Record<Exclude<AdminSearchParam, keyof TypedAdminSearch>, string>> & TypedAdminSearch;
@@ -175,11 +201,13 @@ const TYPED_PARAM_PARSERS: ReadonlyMap<string, (value: unknown, search: Record<s
     ...WEBHOOK_AUDIT_LOGS_SEARCH_PARSERS,
     ...MODEL_LOGS_SEARCH_PARSERS,
     ...ORGS_SEARCH_PARSERS,
+    ...SPACES_SEARCH_PARSERS,
     ...SUBSCRIPTIONS_SEARCH_PARSERS,
     ...REVENUE_SEARCH_PARSERS,
     ...SECURITY_DASHBOARD_SEARCH_PARSERS,
     ...INVITE_CENTER_SEARCH_PARSERS,
     ...MODELS_SEARCH_PARSERS,
+    ...CREDIT_TAB_SEARCH_PARSERS,
     ...RECORD_ID_SEARCH_PARSERS,
   })
 );

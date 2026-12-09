@@ -9,8 +9,15 @@ import {
   parseAdminActionReason,
   recordAdminActionFromRequest,
 } from '@bike4mind/server-utils/utils/adminAudit';
-import { assertCapsConsistent, splitReason, toBadRequest } from '@server/credits/grantPackageAdmin';
+import {
+  assertCanEditAssignablePayout,
+  assertCapsConsistent,
+  assertInviterCapConsistent,
+  splitReason,
+  toBadRequest,
+} from '@server/credits/grantPackageAdmin';
 import { assertCanChangeManagedTags } from '@client/lib/entitlements/managedUserTags';
+import { assertCanChangeLakeGateTagsBetween } from '@server/admin/lakeGateTags';
 import { z } from 'zod';
 
 const handler = adminApi({
@@ -36,12 +43,15 @@ const handler = adminApi({
     // Not atomic with the write: two concurrent admin edits are each judged against the pre-edit package.
     const after = { ...stored, ...data };
     if ('totalCap' in data || 'dailyCap' in data) assertCapsConsistent(after);
+    assertInviterCapConsistent(after);
     const reasonRequired = updateRequiresGrantReason(stored, after, await loadCreditGrantPolicy());
     const reason = reasonRequired ? parseAdminActionReason(rawReason) : undefined;
 
     const changedFields = (Object.keys(data) as (keyof typeof data)[]).filter(
       field => JSON.stringify(stored[field] ?? null) !== JSON.stringify(data[field] ?? null)
     );
+
+    assertCanEditAssignablePayout(req, stored, after, changedFields);
 
     // Nothing changed: no write and no audit entry.
     if (changedFields.length === 0) {
@@ -54,6 +64,7 @@ const handler = adminApi({
       if ('tags' in data) {
         const current = await grantPackageRepository.findById(id);
         assertCanChangeManagedTags(req.user, current?.tags, data.tags);
+        await assertCanChangeLakeGateTagsBetween(req.user, current?.tags, data.tags);
       }
       const pkg = await grantPackageRepository.updatePackage(id, reason ? { ...data, reason } : data);
       if (!pkg) throw new NotFoundError('Grant package not found');

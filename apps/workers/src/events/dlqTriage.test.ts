@@ -28,6 +28,7 @@ vi.mock('@aws-sdk/client-sqs', () => ({
 }));
 vi.mock('@bike4mind/db-core', () => ({ connectDB: h.connect }));
 vi.mock('@bike4mind/database', () => ({
+  loadKeyringInBackground: vi.fn(),
   dlqTriageDeliveryRepository: { claim: h.claim, delivered: h.delivered, release: h.release },
 }));
 vi.mock('@bike4mind/server-utils/utils/dlqRegistry', () => ({
@@ -159,6 +160,68 @@ describe('DLQ triage collection', () => {
   it('does not call AWS after an expired run budget', async () => {
     await expect(collectDlqTriage('app-test-dlq-fixture-age', undefined, Date.now() - 1)).rejects.toThrow('deadline');
     expect(h.sqs).not.toHaveBeenCalled();
+  });
+  describe('verified fix near expiry', () => {
+    const evidence = (fixVerification: string, status: string) => ({
+      owner: 'Accounts',
+      fixVerification,
+      fixPr: { repository: 'o/r', pullNumber: 7 },
+      expiry: { status, estimatedExpiresAt: '2026-12-02T00:00:00.000Z', explanation: 'x' },
+    });
+    const triageWith = (byMessage: (id: string) => ReturnType<typeof evidence>, visible = false) =>
+      h.triage.mockImplementation(async (_queue, messageId, facts) => {
+        facts.onEvidence(byMessage(messageId));
+        return visible
+          ? { id: messageId, entityId: `fixture:${messageId}`, status: 'pending', verdict: 'investigate', reasons: [] }
+          : null;
+      });
+
+    it('notifies the owner once per message even when no recommendation is visible', async () => {
+      triageWith(id =>
+        id === 'message-0' ? evidence('verified', 'within-24-hours') : evidence('verified', 'outside-24-hours')
+      );
+      const result = await collectDlqTriage('app-test-dlq-fixture-messages', 'https://example.test');
+      expect(result).toMatchObject({ suggestionIds: [], noticeKeys: ['dlq-fix-expiry:fixture:message-0'] });
+      expect(result!.section).toContain(
+        'Owner Accounts: 1 dead letter has a verified fix running on fixture and expires within 24 hours'
+      );
+      expect(result!.section).not.toContain('pending sampled recommendations');
+      expect(h.claim).toHaveBeenCalledWith('dlq-fix-expiry:fixture:message-0');
+      await finishDlqTriageDelivery(result!, true);
+      expect(h.delivered).toHaveBeenCalledWith('dlq-fix-expiry:fixture:message-0');
+    });
+
+    it('caps the notice size but tells the owner how many are expiring', async () => {
+      triageWith(() => evidence('verified', 'within-24-hours'));
+      const result = await collectDlqTriage('app-test-dlq-fixture-messages', 'https://example.test');
+      expect(result!.noticeKeys!.length).toBeGreaterThan(0);
+      expect(result!.noticeKeys!.length).toBeLessThan(10);
+      expect(result!.section).toContain('Owner Accounts: 10 dead letters have a verified fix running');
+      expect(result!.section).toContain(`Showing ${result!.noticeKeys!.length} of 10`);
+    });
+
+    it.each([
+      ['an unverified fix', 'unverified', 'within-24-hours'],
+      ['no fix', 'unavailable', 'within-24-hours'],
+      ['an elapsed estimate', 'verified', 'elapsed'],
+    ])('stays quiet for %s', async (_name, fixVerification, status) => {
+      triageWith(() => evidence(fixVerification, status));
+      expect(await collectDlqTriage('app-test-dlq-fixture-messages')).toBeNull();
+      expect(h.claim).not.toHaveBeenCalled();
+    });
+
+    it('does not repeat a notice already claimed and releases notice claims on failure', async () => {
+      triageWith(() => evidence('verified', 'within-24-hours'));
+      h.claim.mockResolvedValue(false);
+      expect(await collectDlqTriage('app-test-dlq-fixture-messages')).toBeNull();
+      await canNotifyDlqTriage({ queueLabel: 'fixture', suggestionIds: [], noticeKeys: ['dlq-fix-expiry:fixture:m'] });
+      expect(h.release).not.toHaveBeenCalled();
+      h.config.mockResolvedValueOnce({ enabled: false });
+      expect(
+        await canNotifyDlqTriage({ queueLabel: 'fixture', suggestionIds: [], noticeKeys: ['dlq-fix-expiry:fixture:m'] })
+      ).toBe(false);
+      expect(h.release).toHaveBeenCalledWith('dlq-fix-expiry:fixture:m');
+    });
   });
   it('leaves ambiguous deliveries unconfirmed', async () => {
     await finishDlqTriageDelivery({ key: 'batch', suggestionIds: ['one'] }, false);

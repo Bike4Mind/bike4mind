@@ -1,17 +1,18 @@
 import { Ability } from '../auth/ability';
 import { accessibleBy } from '@casl/mongoose';
-import { mongoose, Quest, Session } from '@bike4mind/database';
+import { Quest } from '@bike4mind/database/models/content/QuestModel';
+import { Session, sessionRepository } from '@bike4mind/database/models/auth/SessionModel';
+import type mongoose from 'mongoose';
 import { escapeRegex } from '@bike4mind/utils/escapeRegex';
 import { NotFoundError } from '../utils/errors';
 import {
   Permission,
   IChatHistoryItem,
   IUserDocument,
-  redactPromptMetaForViewer,
+  redactChatMessageForViewer,
   PersistedSessionSummaryTrigger,
 } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
-import { Session as SessionModel, sessionRepository } from '@bike4mind/database/auth';
 import { publishSummarizeSession, publishContextSummarizeSession } from './sessionSideEffects';
 
 /**
@@ -66,14 +67,14 @@ export const getMessagesFromSession = async (
   if (hasMore) result.pop();
 
   // A share grant authorizes reading the conversation, not re-reading whatever the owner's
-  // tools touched on the owner's behalf - see redactPromptMetaForViewer. Owner reads are
+  // tools touched on the owner's behalf - see redactChatMessageForViewer. Owner reads are
   // untouched; only the returnValue/error fields are stripped, name/parameters/success survive.
   // Both branches call .toJSON() (not just the non-owner one) so the return type doesn't
   // diverge by viewer - this only goes straight to res.json, never back into the domain model.
   const isOwner = session.userId === user.id;
   const data = result.map(quest => {
     const plain = quest.toJSON();
-    return { ...plain, promptMeta: redactPromptMetaForViewer(plain.promptMeta, isOwner) };
+    return redactChatMessageForViewer(plain, isOwner);
   });
 
   return {
@@ -92,7 +93,7 @@ export const addMessageToSession = async (
 ) => {
   const session = await Session.findOne({
     _id: sessionId,
-    ...accessibleBy(ability, Permission.update).ofType(SessionModel),
+    ...accessibleBy(ability, Permission.update).ofType(Session),
   });
   if (!session) throw new NotFoundError('Session not found');
 
@@ -126,7 +127,7 @@ export const deleteMessageFromSession = async (
   // This has the effect of validating permissions for the update, even as it hits Quest.deleteOne
   const session = await Session.findOne({
     _id: sessionId,
-    ...accessibleBy(ability, Permission.update).ofType(SessionModel),
+    ...accessibleBy(ability, Permission.update).ofType(Session),
   });
   if (!session) throw new NotFoundError('Session not found');
   return await Quest.findOneAndUpdate({ _id: messageId, sessionId }, { $set: { deletedAt: new Date() } });
@@ -140,7 +141,7 @@ export const stopReply = async (sessionId: string, ability: Ability, questId?: s
     : await Quest.findOne({ sessionId }).sort({ timestamp: -1 });
   const session = await Session.findOne({
     _id: sessionId,
-    ...accessibleBy(ability, Permission.update).ofType(SessionModel),
+    ...accessibleBy(ability, Permission.update).ofType(Session),
   });
   if (!session) throw new NotFoundError('Session not found');
   if (!quest) throw new NotFoundError('No active quest found');

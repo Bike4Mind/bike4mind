@@ -380,12 +380,12 @@ describe('AdminSettingsTab settings that stay off the list', () => {
   afterEach(() => resetContributedSettings());
 
   it('lists no editor for a core setting flagged hideFromSettingsList', () => {
-    renderSecurityTab();
+    renderTab(findTab(settingsMap.sreAgentConfig.category));
 
-    expect(settingsMap.secopsTriageConfig.hideFromSettingsList).toBe(true);
-    expect(settingsMap.secopsTriageConfig.category).toBe(settingsMap.abuseAssessmentEnabled.category);
-    expect(screen.queryByTestId('generic-setting-secopsTriageConfig')).toBeNull();
-    expect(screen.getByTestId('generic-setting-abuseAssessmentEnabled')).toBeTruthy();
+    expect(settingsMap.sreAgentConfig.hideFromSettingsList).toBe(true);
+    expect(settingsMap.sreAgentConfig.category).toBe(settingsMap.statusPageEnabled.category);
+    expect(screen.queryByTestId('generic-setting-sreAgentConfig')).toBeNull();
+    expect(screen.getByTestId('generic-setting-statusPageEnabled')).toBeTruthy();
   });
 
   it('applies the flag to a contributed setting too', () => {
@@ -629,5 +629,68 @@ describe('AdminSettingsTab stage-hidden settings', () => {
 
     expect(screen.queryByTestId('generic-setting-signupGrantActivityMinActiveSeconds')).toBeNull();
     for (const key of stageGated) expect(screen.queryByTestId(`generic-setting-${key}`), key).toBeNull();
+  });
+});
+
+describe('AdminSettingsTab abuse controls', () => {
+  it('lists a setting tagged abuseControl in its usual section', () => {
+    renderTab(usersTab);
+
+    expect(settingsMap.turnstileEnabled.abuseControl).toBe('signup');
+    expect(screen.getByTestId('generic-setting-turnstileEnabled')).toBeTruthy();
+  });
+
+  it('matches a search for "abuse control" to the tagged settings only', () => {
+    router.search = { tab: 'admin-settings', section: usersTab!.id, q: 'abuse control' };
+    renderSettings();
+
+    expect(screen.getByTestId('generic-setting-turnstileEnabled')).toBeTruthy();
+    expect(screen.getByTestId('generic-setting-blockDisposableEmails')).toBeTruthy();
+    expect(screen.queryByTestId('generic-setting-enforceMFA')).toBeNull();
+  });
+});
+
+describe('AdminSettingsTab deep link', () => {
+  const scrollIntoView = vi.fn();
+  beforeEach(() => {
+    scrollIntoView.mockReset();
+    Element.prototype.scrollIntoView = scrollIntoView;
+  });
+
+  it('opens the linked setting in its section, scrolls to it and highlights it', () => {
+    router.search = { tab: 'admin-settings', section: usersTab!.id, setting: 'turnstileEnabled' };
+    renderSettings();
+
+    const anchor = screen.getByTestId('admin-setting-anchor-turnstileEnabled');
+    expect(anchor).toHaveAttribute('data-highlighted', 'true');
+    expect(anchor).toContainElement(screen.getByTestId('generic-setting-turnstileEnabled'));
+    expect(scrollIntoView).toHaveBeenCalledOnce();
+    expect(scrollIntoView.mock.instances[0]).toBe(anchor);
+  });
+
+  it('scrolls to the linked setting once, not again on return to its section', () => {
+    router.search = { tab: 'admin-settings', section: usersTab!.id, setting: 'turnstileEnabled' };
+    // A fresh element each time, so React re-renders and re-reads the mocked search.
+    const tree = () => (
+      <CssVarsProvider theme={appTheme}>
+        <AdminSettingsTab />
+      </CssVarsProvider>
+    );
+    const { rerender } = render(tree());
+    router.search = { ...router.search, section: aiTab!.id };
+    rerender(tree());
+    router.search = { ...router.search, section: usersTab!.id };
+    rerender(tree());
+
+    expect(screen.getByTestId('admin-setting-anchor-turnstileEnabled')).toHaveAttribute('data-highlighted', 'true');
+    expect(scrollIntoView).toHaveBeenCalledOnce();
+  });
+
+  it('highlights nothing without a setting param', () => {
+    router.search = { tab: 'admin-settings', section: usersTab!.id };
+    renderSettings();
+
+    expect(screen.getByTestId('admin-setting-anchor-turnstileEnabled')).not.toHaveAttribute('data-highlighted');
+    expect(scrollIntoView).not.toHaveBeenCalled();
   });
 });

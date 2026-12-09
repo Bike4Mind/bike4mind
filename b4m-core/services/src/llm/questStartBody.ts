@@ -17,7 +17,6 @@ import {
   DashboardParamsSchema,
   PromptMetaZodSchema,
   b4mLLMTools,
-  QuestMasterParamsSchema,
   ResearchModeParamsSchema,
   GenerateImageToolCallSchema,
   AudioGenerationToolCallSchema,
@@ -28,8 +27,12 @@ import {
   DEEP_RESEARCH_MAX_DEPTH,
   DEEP_RESEARCH_MAX_DURATION_MIN,
   EnabledPlatformMcpConnectionsSchema,
+  PublicLakeScopeSchema,
 } from '@bike4mind/common';
 
+// Not strict: a body queued by an older server can still carry the retired QuestMaster fields
+// (enableQuestMaster, questMaster, questMasterStartId, questAdmittedAs). They are stripped on
+// parse and nothing reads them.
 export const QuestStartBodySchema = z
   .object({
     userId: z.string(),
@@ -41,11 +44,6 @@ export const QuestStartBodySchema = z
     fabFileIds: z.array(z.string()),
     params: ChatCompletionCreateInputSchema,
     dashboardParams: DashboardParamsSchema.optional(),
-    enableQuestMaster: z.boolean().optional(),
-    /** Server-generated admission id, never copied from the client request. */
-    questMasterStartId: z.string().optional(),
-    /** Invoke-time admission, preserved across queue redelivery and subscription changes. */
-    questAdmittedAs: z.enum(['subscriber', 'free']).optional(),
     enableMementos: z.boolean().optional(),
     enableArtifacts: z.boolean().optional(),
     /** See ChatCompletionInvokeParamsSchema.promptMode - must stay in sync with it. */
@@ -82,12 +80,19 @@ export const QuestStartBodySchema = z
      * on the user it reloads. Server-set like `apiKeyId`; absent means not withheld.
      */
     adminRoleWithheld: z.boolean().optional(),
+    /** Server-derived files:read admission; legacy queued key turns fail closed when absent. */
+    fileInputsAllowed: z.boolean().optional(),
     /**
      * The visit the turn was asked in, read from the visit cookie by the chat route, so the worker's
      * first_value names it. Server-set like `apiKeyId`, never from a client body; absent for a key or
      * non-browser turn. Any string: the route has checked its shape, and analytics must not fail a turn.
      */
     visitId: z.string().optional(),
+    /**
+     * Server-set like `apiKeyId` (see requestPublicLakeScope): `all` turns off the follow filter on
+     * unscoped lake reach for this turn. Absent keeps the follow filter (the web app's behaviour).
+     */
+    publicLakeScope: PublicLakeScopeSchema.optional(),
     /** See ChatCompletionInvokeParamsSchema.systemPrompt - must stay in sync with it. */
     systemPrompt: z.string().max(PROMPT_TEXT_MAX).optional(),
     enableAgents: z.boolean().optional(),
@@ -100,7 +105,6 @@ export const QuestStartBodySchema = z
     enabledPlatformMcpConnections: EnabledPlatformMcpConnectionsSchema,
     projectId: z.string().optional(),
     organizationId: z.string().nullable().optional(),
-    questMaster: QuestMasterParamsSchema.optional(),
     toolPromptId: z.string().optional(),
     researchMode: ResearchModeParamsSchema.optional(),
     fallbackModel: z.string().optional(),
@@ -149,3 +153,12 @@ export const QuestStartBodySchema = z
     ...b,
     authOrigin: b.authOrigin ?? (b.apiKeyId ? 'apiKey' : 'internal'),
   }));
+
+/** Private file inputs require affirmative admission on every known API-key turn. */
+export function admitsPrivateFileInputs(turn: {
+  authOrigin?: AuthOrigin;
+  apiKeyId?: string;
+  fileInputsAllowed?: boolean;
+}): boolean {
+  return turn.authOrigin === 'apiKey' || turn.apiKeyId !== undefined ? turn.fileInputsAllowed === true : true;
+}

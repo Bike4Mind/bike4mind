@@ -16,6 +16,8 @@ import {
   withRequestTtlWrites,
   oneHourWritesOf,
   pricingTierForTokens,
+  mergeOpenAiNativeUsageObservations,
+  type IOpenAiNativeUsageObservations,
   publishesCacheReadRate,
   PUBLISHED_CACHE_READ_BACKENDS,
   CreditHolderType,
@@ -35,6 +37,8 @@ import {
   type IUserDocument,
   normalizeMultimodalMessages,
   BadRequestError,
+  EmptyConversationError,
+  hasReadableConversationMessage,
   HTTPError,
   UnauthorizedError,
   type CompletionSource,
@@ -87,6 +91,7 @@ import {
 import { sentBelowReasoningFloor } from '@bike4mind/llm-adapters/model-sizing';
 import { WORKFLOW_REMINDER_MARKER } from '@bike4mind/agents';
 import { Logger } from '@bike4mind/observability';
+import { isAuditedProviderRoute } from './billing/auditedProviderRoute';
 import { getEffectiveLLMApiKeys } from './apiKeyService';
 import { subtractCredits, isMemberCreditCapExceeded, MEMBER_CREDIT_CAP_MESSAGE } from './creditService';
 import { assertSpendNotFrozen } from './spendFreezeService/assertSpendNotFrozen';
@@ -164,6 +169,7 @@ export type CompletionSettlement = {
 };
 
 export interface CompletionParams {
+  evaluation?: NonNullable<ICompletionOptions['_internal']>['evaluation'];
   userId: string;
   model: string;
   messages: IMessage[];
@@ -446,6 +452,35 @@ function buildClaudeCacheStrategy(
 }
 
 /**
+ * A caller-echoed Gemini `thought_signature` is kept only for a Gemini backend; no other provider sees it.
+ * Routes like getLlmByModel (@bike4mind/llm-adapters): a catalog adapterFamily wins over the backend.
+ */
+function withoutForeignThoughtSignatures(
+  messages: IMessage[],
+  modelInfo: Pick<ModelInfo, 'backend' | 'adapterFamily'> | undefined
+): IMessage[] {
+  const routesToGemini = modelInfo?.adapterFamily
+    ? modelInfo.adapterFamily === 'gemini'
+    : modelInfo?.backend === ModelBackend.Gemini;
+  if (routesToGemini) return messages;
+  return messages.map(message => {
+    if (
+      !Array.isArray(message.content) ||
+      !message.content.some(b => b?.type === 'tool_use' && 'thought_signature' in b)
+    )
+      return message;
+    return {
+      ...message,
+      content: message.content.map(block => {
+        if (block?.type !== 'tool_use' || !('thought_signature' in block)) return block;
+        const { thought_signature: _geminiOnly, ...rest } = block;
+        return rest;
+      }),
+    } as IMessage;
+  });
+}
+
+/**
  * A first round's messages with the breakpoints the server's Claude cache strategy will place
  * (system prompt, history anchor; see AnthropicCachingAdapter) marked as if the client had flagged
  * them, so the hold prices that round's cache write. Only for a round with no assistant message:
@@ -595,19 +630,6 @@ export function resolveOpenAiBareModelAlias(modelId: string): string {
   return OPENAI_BARE_MODEL_ALIASES.get(modelId) ?? modelId;
 }
 
-const EMPTY_CONVERSATION_MESSAGE = 'request must contain at least one non-empty user or assistant message';
-
-function hasEffectiveConversationMessage(messages: IMessage[]): boolean {
-  return messages.some(message => {
-    if (message.role !== 'user' && message.role !== 'assistant') return false;
-    if ('tool_calls' in message && Array.isArray(message.tool_calls) && message.tool_calls.length > 0) return true;
-    if (typeof message.content === 'string') return message.content.trim().length > 0;
-    return Array.isArray(message.content)
-      ? message.content.some(block => block.type !== 'text' || Boolean(block.text?.trim()))
-      : false;
-  });
-}
-
 async function resolveCallerThinkingVisibility(
   params: Pick<CompletionParams, 'getThinkingVisibility' | 'userId' | 'db'>,
   actor: IUserDocument | null,
@@ -666,8 +688,8 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
   const runLineage = params.run && { ...params.run, sessionId: params.sessionId };
   const completionStartTime = Date.now();
 
-  if (!hasEffectiveConversationMessage(messages)) {
-    throw new BadRequestError(EMPTY_CONVERSATION_MESSAGE);
+  if (!hasReadableConversationMessage(messages)) {
+    throw new EmptyConversationError();
   }
 
   // Fail-closed before any credit reservation: wire tools (client-executed, executeTools
@@ -819,6 +841,11 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
     }
   }
   const modelInfo = shadowModelInfo ?? requestedModelInfo;
+  if (params.evaluation && (shadowModelInfo || !isAuditedProviderRoute(modelInfo) || params.serverTools?.length)) {
+    throw new BadRequestError(
+      'Evaluation requires exact audited provider routing without server-side client tool execution.'
+    );
+  }
   // Credits are priced on the requested model; cost and token sizing stay on the one that runs.
   const chargedModelInfo = shadowModelInfo ? requestedModelInfo : modelInfo;
   const runModel = shadowModelInfo ? shadowModelInfo.id : model;
@@ -973,6 +1000,10 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
     logger?.info?.(
       `[CLI_COMPLETIONS] response_format gate: enabled=${responseFormatEnabled}, type=${options.response_format.type}, hasTools=${(options?.tools?.length ?? 0) > 0}`
     );
+  }
+
+  if (params.evaluation) {
+    completionOptions._internal = { ...completionOptions._internal, evaluation: params.evaluation };
   }
 
   const recordRefusal = async (reason: string, required: number, available?: number): Promise<void> => {
@@ -1214,7 +1245,7 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
       );
     }
     if (firstRound.outputTokens < maxTokens) {
-      logger?.info?.('[CLI_CREDITS] Output budget lowered to what the balance can pay for', {
+      logger?.info?.('[CLI_CREDITS] Output budget lowered to what the balance or run claim can pay for', {
         model,
         maxTokens,
         affordableOutputTokens: firstRound.outputTokens,
@@ -1281,7 +1312,18 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
     });
 
   const reasoningWithholder = withholdReasoning ? createReasoningWithholder(reasoningChannel) : null;
-  const wrappedOnChunk = async (text: (string | null | undefined)[], info?: CompletionInfo) => {
+  let openAiUsageObservations: IOpenAiNativeUsageObservations | undefined;
+  const observedUsageFields = () => (openAiUsageObservations ? { openAiUsageObservations } : {});
+  const wrappedOnChunk = async (
+    text: (string | null | undefined)[],
+    info?: CompletionInfo & { openAiUsageObservations?: IOpenAiNativeUsageObservations }
+  ) => {
+    if (info?.openAiUsageObservations !== undefined) {
+      openAiUsageObservations = mergeOpenAiNativeUsageObservations(
+        openAiUsageObservations,
+        info.openAiUsageObservations
+      );
+    }
     if (info?.inputTokens) finalInputTokens = info.inputTokens;
     if (info?.outputTokens) finalOutputTokens = info.outputTokens;
     if (info?.cacheReadInputTokens) finalCacheReadTokens = info.cacheReadInputTokens;
@@ -1389,12 +1431,18 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
         })
       : llm;
   try {
-    await params.onReady?.();
-    await completionLlm.complete(runModel, messages, completionOptions, wrappedOnChunk);
+    if (!params.evaluation) await params.onReady?.();
+    await completionLlm.complete(
+      runModel,
+      withoutForeignThoughtSignatures(messages, modelInfo),
+      completionOptions,
+      wrappedOnChunk
+    );
     if (stoppedForCredits) finalStopReason = 'max_tokens';
     const heldText = reasoningWithholder?.flush();
     if (heldText) await onChunk([heldText]);
   } catch (error) {
+    await params.evaluation?.unknown();
     if (params.abortSignal?.aborted && streamedOutputChars > 0) {
       abortError = error;
     } else {
@@ -1420,6 +1468,7 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
         db.usageEvents
           ?.record({
             requestId,
+            ...observedUsageFields(),
             userId,
             ownerId: holderId,
             ownerType: holderType,
@@ -1439,6 +1488,7 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
         db.usageEvents
           ?.record({
             requestId,
+            ...observedUsageFields(),
             userId,
             ownerId: holderId,
             ownerType: holderType,
@@ -1556,6 +1606,7 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
     db.usageEvents
       ?.record({
         requestId,
+        ...observedUsageFields(),
         userId,
         ownerId: holderId,
         ownerType: holderType,

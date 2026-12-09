@@ -2,19 +2,22 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, GlobalStyles, Stack, Typography } from '@mui/joy';
 import { useWorkBenchFiles } from '@client/app/contexts/SessionsContext';
 import { useChatInput } from '@client/app/hooks/useChatInput';
-import { markedTurn, samePrompt, type TutorialCardSide } from '@bike4mind/common';
+import { samePrompt, type TutorialCardSide } from '@bike4mind/common';
 import { useAgentModeCue } from './agentMode';
+import { dialogInTheWay } from './dialogFocus';
+import { promptTurnState } from './promptTurn';
 import type { TutorialStepProps, TutorialStepRegistry } from './types';
 
 export const SEND_ANCHOR = 'send-message-btn';
 
 /**
  * Pastes the turn's prompt into the chat composer and points at its send button. The user sends it,
- * and the step moves on once the recorded reply has answered it.
+ * and the step moves on once the recorded reply has answered it. A send that fails says so and offers the prompt again.
  */
 export function PromptStep({ step, sessionId, quests, complete, setAnchor }: TutorialStepProps) {
-  const sent = Boolean(step.prompt) && quests.some(q => q.prompt && samePrompt(q.prompt, step.prompt!));
-  const answered = quests.some(q => q.status !== 'running' && markedTurn(q) === step.turn);
+  const state = promptTurnState(step, quests);
+  const sent = state === 'sending' || state === 'answered';
+  const answered = state === 'answered';
   const agentCue = useAgentModeCue();
   const cue = sent ? null : agentCue;
 
@@ -33,10 +36,10 @@ export function PromptStep({ step, sessionId, quests, complete, setAnchor }: Tut
     input.requestFocus();
   }, [sessionId, step.prompt]);
 
-  // Turn 0 is sent from the host's start box and may still be in flight, so it is pasted only on request
-  // (a resume whose opening never landed). Never over text the user is typing.
+  // Every prompt step starts with its message in the box, never over text the user is typing. A turn already in
+  // flight is safe to paste over: once it lands, the effect below clears the stale copy.
   useEffect(() => {
-    if (step.turn !== 0 && !sent && !useChatInput.getState().chatInputValue.trim()) paste();
+    if (!sent && !useChatInput.getState().chatInputValue.trim()) paste();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -71,9 +74,16 @@ export function PromptStep({ step, sessionId, quests, complete, setAnchor }: Tut
           Sent. The answer is on its way.
         </Typography>
       ) : (
-        <Button size="sm" variant="plain" onClick={paste} data-testid="tutorial-step-paste">
-          {step.turn === 0 ? 'Paste the message' : 'Paste it again'}
-        </Button>
+        <>
+          {state === 'failed' && (
+            <Typography level="body-xs" color="danger" sx={{ flex: 1 }} data-testid="tutorial-step-failed">
+              That message didn&apos;t go through. Paste it again and send it.
+            </Typography>
+          )}
+          <Button size="sm" variant="plain" onClick={paste} data-testid="tutorial-step-paste">
+            Paste it again
+          </Button>
+        </>
       )}
     </Stack>
   );
@@ -166,7 +176,7 @@ export function readAttachCue(fileId: string | null, fileName: string): AttachCu
 }
 
 /** Follows the attach flow as the user opens it, searches, and selects. */
-function useAttachCue(fileId: string | null, fileName: string): AttachCue {
+export function useAttachCue(fileId: string | null, fileName: string): AttachCue {
   const [cue, setCue] = useState<AttachCue>(() => readAttachCue(fileId, fileName));
   useEffect(() => {
     const sync = () => {
@@ -252,11 +262,110 @@ export function AttachStep({ step, sessionId, complete, setAnchor, sheetFileId }
   );
 }
 
-/** Explains what is on screen; the user moves on when ready. */
-export function PointStep({ step, complete }: TutorialStepProps) {
+// ms after a step mounts that a route change's heading focus still counts as part of reaching it.
+const ROUTE_FOCUS_SETTLE_MS = 1000;
+
+const NATIVE_CONTROL =
+  'button, a[href], input, select, textarea, summary, [contenteditable]:not([contenteditable="false"])';
+
+/**
+ * Whether focus sits where the user did not put it: nowhere, or on an element only a script can focus, such as the
+ * heading the notebook layout focuses after a route change (layouts/Notebook/index.tsx). A dialog's focus trap
+ * parks focus on its content the same way, and that stays with the dialog unless it is the one holding `next`.
+ */
+function focusUnclaimed(next: HTMLElement | null): boolean {
+  const active = document.activeElement;
+  if (!active || active === document.body) return true;
+  if (!(active instanceof HTMLElement) || !active.hasAttribute('tabindex') || active.tabIndex >= 0) return false;
+  if (active.matches(NATIVE_CONTROL)) return false;
+  const dialog = active.closest('[role="dialog"]');
+  return !dialog || Boolean(next && dialog.contains(next));
+}
+
+/**
+ * Explains what is on screen; the user moves on when ready. Next waits while a dialog is open that the next step
+ * does not point into, so the tour cannot get ahead of it; Skip and Leave on the card still work.
+ */
+export function PointStep({ step, next, complete }: TutorialStepProps) {
+  const [blocked, setBlocked] = useState(() => dialogInTheWay(next));
+  const nextRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const sync = () => setBlocked(dialogInTheWay(next));
+    sync();
+    // At most one look per frame: the page mutates on every token of a streaming reply.
+    let frame: number | null = null;
+    const observer = new MutationObserver(() => {
+      if (frame !== null) return;
+      frame = requestAnimationFrame(() => {
+        frame = null;
+        sync();
+      });
+    });
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['aria-hidden'],
+    });
+    return () => {
+      observer.disconnect();
+      if (frame !== null) cancelAnimationFrame(frame);
+    };
+  }, [next]);
+
+  // Closing the dialog can drop focus to the page (its opener was replaced), so Next picks it up from there.
+  const wasBlocked = useRef(blocked);
+  useEffect(() => {
+    if (wasBlocked.current && !blocked && focusUnclaimed(nextRef.current)) {
+      nextRef.current?.focus({ preventScroll: true });
+    }
+    wasBlocked.current = blocked;
+  }, [blocked]);
+
+  // A step reached by a route change mounts around when the notebook layout focuses the new page's heading, a frame
+  // after the path changes (layouts/Notebook/index.tsx). Next takes focus from that heading, at mount or while the
+  // page settles. The body alone is no sign of a route change, so a step mounting with nothing focused leaves it.
+  useEffect(() => {
+    const handOff = () => {
+      const active = document.activeElement;
+      if (active && active !== document.body && focusUnclaimed(nextRef.current)) {
+        nextRef.current?.focus({ preventScroll: true });
+      }
+    };
+    // The user's own click or key ends the wait early: a click on page text focuses the layout's tabindex="-1"
+    // <main>, and arrow keys move a menu's tabindex="-1" rows, and neither is the layout's heading focus.
+    const stop = () => {
+      document.removeEventListener('focusin', handOff);
+      document.removeEventListener('pointerdown', stop, true);
+      document.removeEventListener('keydown', stop, true);
+    };
+    handOff();
+    document.addEventListener('focusin', handOff);
+    document.addEventListener('pointerdown', stop, true);
+    document.addEventListener('keydown', stop, true);
+    const settled = setTimeout(stop, ROUTE_FOCUS_SETTLE_MS);
+    return () => {
+      clearTimeout(settled);
+      stop();
+    };
+  }, []);
+
   return (
-    <Stack direction="row" justifyContent="flex-end">
-      <Button size="sm" variant="solid" onClick={complete} data-testid="tutorial-step-next" data-tutorial-primary>
+    <Stack direction="row" alignItems="center" justifyContent="flex-end" gap={1}>
+      {blocked && (
+        <Typography level="body-xs" sx={{ flex: 1 }} data-testid="tutorial-step-next-blocked">
+          Finish or close the dialog first.
+        </Typography>
+      )}
+      <Button
+        ref={nextRef}
+        size="sm"
+        variant="solid"
+        disabled={blocked}
+        onClick={complete}
+        data-testid="tutorial-step-next"
+        data-tutorial-primary
+      >
         {step.action ?? 'Next'}
       </Button>
     </Stack>

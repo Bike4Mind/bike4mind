@@ -1,10 +1,13 @@
 import { useState, type MouseEvent } from 'react';
 import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
+import Chip from '@mui/joy/Chip';
 import CircularProgress from '@mui/joy/CircularProgress';
+import Input from '@mui/joy/Input';
 import Sheet from '@mui/joy/Sheet';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
+import type { ColorPaletteProp, VariantProp } from '@mui/joy/styles';
 import type {
   ChatApprovalAnswer,
   ChatDiff,
@@ -58,6 +61,12 @@ const HOST_QUESTION: Record<string, string> = {
   session_delete: 'Delete this conversation for good?',
   loop: 'Start this loop? Each run is a turn that costs credits.',
 };
+
+function deleteManyQuestion(call: ChatToolCall): string | undefined {
+  if (call.name !== 'session_delete' || !Array.isArray(call.input.session_ids)) return undefined;
+  const count = new Set(call.input.session_ids).size;
+  return count > 1 ? `Delete these ${count} conversations for good?` : undefined;
+}
 
 /** Read-only tools that still stop at the gate; "Run this command?" would misname them. */
 const READ_QUESTION: Record<string, string> = {
@@ -244,6 +253,75 @@ function ApprovalParts({ parts }: { parts: NonNullable<ChatToolCall['approvalPar
   );
 }
 
+const MAX_DESCRIPTION_CHARS = 140;
+
+const SHELL_TOOLS = new Set(['bash_execute', 'bash_background']);
+
+/** The model's description as one capped line, or '' when there is nothing to show. */
+function approvalDescriptionLine(description: string | undefined): string {
+  const flat = (description ?? '').replace(/\s+/g, ' ').trim();
+  return flat.length <= MAX_DESCRIPTION_CHARS ? flat : `${flat.slice(0, MAX_DESCRIPTION_CHARS - 3).trimEnd()}...`;
+}
+
+type ApprovalWhy = NonNullable<ChatToolCall['approvalWhy']>;
+
+const WHY_TAG: Record<ApprovalWhy['by'], { label: string; color: ColorPaletteProp; variant: VariantProp }> = {
+  judge: { label: 'AI check', color: 'primary', variant: 'soft' },
+  floor: { label: 'Always asks', color: 'danger', variant: 'outlined' },
+  unchecked: { label: 'Not checked', color: 'neutral', variant: 'soft' },
+};
+
+/** Why this card is asking, when something beyond the approval mode raised it; see ChatToolCall.approvalWhy. */
+function ApprovalWhyLine({ why }: { why: ApprovalWhy }) {
+  const tag = WHY_TAG[why.by];
+  return (
+    <Stack
+      direction="row"
+      spacing={0.75}
+      alignItems="flex-start"
+      sx={{ mt: 0.75 }}
+      data-testid="chat-tool-approval-why"
+      data-by={why.by}
+    >
+      <Chip
+        size="sm"
+        variant={tag.variant}
+        color={tag.color}
+        sx={{
+          flex: 'none',
+          borderRadius: 'xs',
+          fontWeight: 'lg',
+          fontSize: '0.6875rem',
+          minHeight: 0,
+          py: 0,
+          mt: '1px',
+          // The card is itself primary soft, so the tag takes the next shade to stay visible on it.
+          ...(why.by === 'judge' ? { bgcolor: 'primary.softActiveBg' } : {}),
+        }}
+      >
+        {tag.label}
+      </Chip>
+      <Typography level="body-xs" sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+        {why.reason}
+      </Typography>
+    </Stack>
+  );
+}
+
+/**
+ * The card's detail text. A floor card's reason is also a paragraph of `approvalDetail`; the why
+ * line already says it, so it is dropped here rather than shown twice.
+ */
+function shownApprovalDetail(call: ChatToolCall): string | undefined {
+  const detail = call.approvalDetail;
+  if (detail === undefined || call.approvalWhy?.by !== 'floor') return detail;
+  const reason = call.approvalWhy.reason.trim();
+  return detail
+    .split('\n\n')
+    .filter(paragraph => paragraph.trim() !== reason)
+    .join('\n\n');
+}
+
 /**
  * The consent prompt for a tool that has not run yet.
  *
@@ -268,8 +346,9 @@ function ApprovalPrompt({
   const irreversible = call.approvalIrreversible === true;
   const noAlways = irreversible || call.approvalOnceOnly === true;
   const choice = call.approvalChoice;
+  const description = approvalDescriptionLine(call.approvalDescription);
   const argument = summarizeInput(call);
-  const approvalText = call.approvalDetail ?? argument;
+  const approvalText = shownApprovalDetail(call) || argument;
 
   return (
     <Sheet
@@ -278,13 +357,17 @@ function ApprovalPrompt({
       sx={{ borderRadius: 'sm', px: 1.5, py: 1.25, my: 0.5 }}
       data-testid="chat-tool-approval"
       data-irreversible={irreversible ? 'true' : undefined}
+      // An agent driving this app with app_click asks its own user before answering this card
+      // (main/chat/app/appPageScripts.ts INSPECT_REF); this is the request it quotes to them.
+      data-agent-approval={`${call.name}: ${approvalText}`.slice(0, 600)}
     >
       <Typography level="body-sm" fontWeight="lg">
         {diff
           ? diffs.length > 1
             ? `Apply this patch to ${diffs.length} files?`
             : APPROVAL_QUESTION[diff.operation]
-          : (own(HOST_QUESTION, call.name) ??
+          : (deleteManyQuestion(call) ??
+            own(HOST_QUESTION, call.name) ??
             own(READ_QUESTION, call.name) ??
             (isGeneration(call.name)
               ? 'Generate this? It costs credits.'
@@ -292,6 +375,19 @@ function ApprovalPrompt({
                 ? 'Start this in the background?'
                 : 'Run this command?'))}
       </Typography>
+
+      {!diff && description && (
+        <Typography
+          level="body-xs"
+          textColor="text.secondary"
+          sx={{ mt: 0.5, overflowWrap: 'anywhere' }}
+          data-testid="chat-tool-approval-summary"
+        >
+          {`Agent's summary: ${description}`}
+        </Typography>
+      )}
+
+      {call.approvalWhy && <ApprovalWhyLine why={call.approvalWhy} />}
 
       {diff ? (
         <Stack spacing={0.75} sx={{ mt: 0.75 }}>
@@ -321,7 +417,7 @@ function ApprovalPrompt({
           <CopyMessageButton
             // The card shows display text (`$ cmd`, its folder, why it asks); the clipboard gets the
             // bare argument, as the detail view's input button does.
-            text={argument || approvalText}
+            text={argument || (call.approvalDetail ?? argument)}
             label={inputCopyLabel(call)}
             className={BLOCK_COPY_BUTTON_CLASS}
             testId="chat-tool-approval-copy-btn"
@@ -349,7 +445,9 @@ function ApprovalPrompt({
               data-testid="chat-tool-approve-once"
             >
               {irreversible
-                ? 'Delete it'
+                ? deleteManyQuestion(call)
+                  ? 'Delete them'
+                  : 'Delete it'
                 : diff
                   ? 'Apply this change'
                   : isGeneration(call.name)
@@ -399,7 +497,9 @@ function ApprovalPrompt({
               data-testid="chat-tool-deny"
             >
               {irreversible
-                ? 'Keep it'
+                ? deleteManyQuestion(call)
+                  ? 'Keep them'
+                  : 'Keep it'
                 : diff
                   ? "Don't change it"
                   : isGeneration(call.name)
@@ -419,12 +519,219 @@ function inputCopyLabel(call: ChatToolCall): string {
   return call.name === 'bash_execute' || call.name === 'bash_background' ? 'Copy command' : 'Copy input';
 }
 
+/** A call drawn by its own special card (a question, a folder or an MCP server request). */
+function hasOwnCard(call: ChatToolCall): boolean {
+  return (
+    call.name === ASK_USER_TOOL_NAME || call.name === REQUEST_DIRECTORY_TOOL_NAME || isMcpConfigToolName(call.name)
+  );
+}
+
+/**
+ * Whether a waiting call can share the batched card. Only a plain yes/no about a command does:
+ * an irreversible or hard-floor call keeps its own card so "Allow all" never covers it, a diff
+ * does not fit in a row, a choice or a chain's parts need their own controls, an in-app-only call
+ * acts as the signed-in user, and a broad-access warning is worth its own card.
+ */
+function isBatchable(call: ChatToolCall): boolean {
+  return (
+    call.status === 'awaiting-approval' &&
+    !!call.approvalId &&
+    !call.approvalDiff &&
+    !call.approvalDiffs?.length &&
+    !call.approvalIrreversible &&
+    !call.approvalChoice &&
+    !call.approvalInAppOnly &&
+    !call.approvalParts?.length &&
+    !call.approvalWarning &&
+    call.approvalWhy?.by !== 'floor' &&
+    !hasOwnCard(call)
+  );
+}
+
+/** One call as a single line of the batched card: a shell command as typed, anything else as its card's first paragraph. */
+function batchLine(call: ChatToolCall): string {
+  const argument = summarizeInput(call);
+  if (SHELL_TOOLS.has(call.name) && argument) return `$ ${argument}`;
+  return (shownApprovalDetail(call) ?? '').split('\n\n')[0] || argument || call.name;
+}
+
+/** The card's paragraphs after its first (why it asks, folders outside the project), so a row drops none of them. */
+function batchNotes(call: ChatToolCall): string[] {
+  return (shownApprovalDetail(call) ?? '')
+    .split('\n\n')
+    .slice(1)
+    .map(paragraph => paragraph.trim())
+    .filter(Boolean);
+}
+
+function newBatchId(): string {
+  return crypto.randomUUID();
+}
+
+/**
+ * Several plain approval cards from one round, as one card: tools in a round run in parallel,
+ * so their cards arrive together and answering them one by one is a wall of the same question.
+ *
+ * Every answer here is once or deny; a standing "always" stays on the single card, where its
+ * scope line says what it covers. A footer click stamps the same `batch` id on every answer it
+ * sends, so the judge breaker counts it as one denial. `othersWaiting` counts calls waiting in
+ * the same round outside this card, which "Allow all" does not reach.
+ */
+function ApprovalBatchCard({
+  calls,
+  othersWaiting,
+  onRespond,
+}: {
+  calls: readonly ChatToolCall[];
+  othersWaiting: number;
+  onRespond: RespondToApproval;
+}) {
+  const [noteOpen, setNoteOpen] = useState(false);
+  const [note, setNote] = useState('');
+  const noun = calls.every(call => SHELL_TOOLS.has(call.name)) ? 'commands' : 'actions';
+
+  const answerAll = (answer: ChatApprovalAnswer) => {
+    const batch = newBatchId();
+    for (const call of calls) if (call.approvalId) onRespond(call.approvalId, { ...answer, batch });
+  };
+  const sendNote = () => {
+    const trimmed = note.trim();
+    if (trimmed) answerAll({ decision: 'deny', note: trimmed });
+  };
+
+  return (
+    <Sheet
+      variant="soft"
+      color="primary"
+      sx={{ borderRadius: 'sm', px: 1.5, py: 1.25, my: 0.5 }}
+      data-testid="chat-tool-approval-batch"
+    >
+      <Typography level="body-sm" fontWeight="lg" sx={{ mb: 0.25 }}>
+        {`${calls.length} ${noun} need your OK`}
+      </Typography>
+      {calls.map((call, index) => (
+        <Box
+          key={call.id}
+          sx={{ py: 0.75, borderTop: index === 0 ? undefined : '1px solid', borderColor: 'divider' }}
+          data-testid="chat-tool-approval-batch-item"
+          data-approval-id={call.approvalId}
+        >
+          <Stack direction="row" spacing={1} alignItems="center" justifyContent="space-between">
+            <Typography
+              level="body-sm"
+              fontFamily="monospace"
+              sx={{ minWidth: 0, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}
+            >
+              {batchLine(call)}
+            </Typography>
+            <Stack direction="row" spacing={0.75} sx={{ flex: 'none' }}>
+              <Button
+                size="sm"
+                sx={BATCH_ROW_BUTTON_SX}
+                onClick={() => call.approvalId && onRespond(call.approvalId, { decision: 'once' })}
+                data-testid="chat-tool-approval-batch-allow"
+              >
+                Allow
+              </Button>
+              <Button
+                size="sm"
+                variant="outlined"
+                color="neutral"
+                sx={BATCH_ROW_BUTTON_SX}
+                onClick={() => call.approvalId && onRespond(call.approvalId, { decision: 'deny' })}
+                data-testid="chat-tool-approval-batch-deny"
+              >
+                Don&apos;t run
+              </Button>
+            </Stack>
+          </Stack>
+          {call.approvalWhy && <ApprovalWhyLine why={call.approvalWhy} />}
+          {batchNotes(call).map(note => (
+            <Typography
+              key={note}
+              level="body-xs"
+              textColor="text.secondary"
+              sx={{ mt: 0.5, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}
+              data-testid="chat-tool-approval-batch-note"
+            >
+              {note}
+            </Typography>
+          ))}
+        </Box>
+      ))}
+      <Box sx={{ borderTop: '1px solid', borderColor: 'divider', pt: 1 }}>
+        <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center' }}>
+          <Button
+            size="sm"
+            onClick={() => answerAll({ decision: 'once' })}
+            data-testid="chat-tool-approval-batch-allow-all"
+          >
+            {othersWaiting > 0 ? `Allow the other ${calls.length}` : 'Allow all'}
+          </Button>
+          <Button
+            size="sm"
+            variant="outlined"
+            color="neutral"
+            onClick={() => answerAll({ decision: 'deny' })}
+            data-testid="chat-tool-approval-batch-deny-all"
+          >
+            Don&apos;t run any
+          </Button>
+          <Button
+            size="sm"
+            variant="outlined"
+            color="neutral"
+            aria-expanded={noteOpen}
+            onClick={() => setNoteOpen(open => !open)}
+            data-testid="chat-tool-approval-batch-note-btn"
+          >
+            {'Reject with a note\u2026'}
+          </Button>
+        </Stack>
+        {noteOpen && (
+          <Stack direction="row" spacing={0.75} sx={{ mt: 1 }}>
+            <Input
+              size="sm"
+              autoFocus
+              placeholder="Tell the agent what to do instead"
+              value={note}
+              onChange={event => setNote(event.target.value)}
+              onKeyDown={event => {
+                if (event.key === 'Enter' && !event.nativeEvent.isComposing) sendNote();
+              }}
+              slotProps={{ input: { maxLength: MAX_NOTE_CHARS, 'data-testid': 'chat-tool-approval-batch-note-input' } }}
+              sx={{ flex: 1, minWidth: 0 }}
+            />
+            <Button
+              size="sm"
+              disabled={note.trim().length === 0}
+              onClick={sendNote}
+              data-testid="chat-tool-approval-batch-note-send"
+            >
+              Send
+            </Button>
+          </Stack>
+        )}
+      </Box>
+    </Sheet>
+  );
+}
+
+/** Main caps a deny note at the same length; see ChatService denyNote. */
+const MAX_NOTE_CHARS = 500;
+
+const BATCH_ROW_BUTTON_SX = { minHeight: 0, py: 0.25, px: 1, fontSize: 'xs' } as const;
+
 /** One call's full detail, behind the disclosure: what it was given, and what it returned. */
 function ToolCallDetail({ call }: { call: ChatToolCall }) {
   // The diff names the file in its own header, so repeating the path above it is the same
   // string twice in three lines - and a write has no other argument worth a line of its own.
   const diffs = call.diffs ?? (call.diff ? [call.diff] : []);
   const argument = diffs.length > 0 ? '' : summarizeInput(call);
+  // Read from the input, so a call that never stopped at the gate (an imported session's) shows it too.
+  const description = SHELL_TOOLS.has(call.name)
+    ? approvalDescriptionLine(typeof call.input.description === 'string' ? call.input.description : undefined)
+    : '';
   // The list stands in for the raw text it was parsed from; the model still got that text.
   const listsHits = useWebSearchHits(call).length > 0;
   const output = call.error ?? call.preview ?? call.progress;
@@ -457,6 +764,11 @@ function ToolCallDetail({ call }: { call: ChatToolCall }) {
 
   return (
     <Box data-testid="chat-tool-detail">
+      {description && (
+        <Typography level="body-xs" textColor="text.tertiary" data-testid="chat-tool-detail-summary">
+          {`Agent's summary: ${description}`}
+        </Typography>
+      )}
       {argument && (
         <Stack direction="row" spacing={0.5} alignItems="flex-start" sx={revealBlockCopyButtonSx}>
           <Typography
@@ -801,10 +1113,30 @@ export function ToolCallList({
 }) {
   if (calls.length === 0) return null;
 
+  const groups = groupToolCalls(calls);
+  // Every waiting call is its own group (see groupToolCalls), so a group's first call is the one asking.
+  const batchable = groups.map(group => group.calls[0]).filter(isBatchable);
+  const batched = batchable.length >= 2 ? new Set(batchable.map(call => call.id)) : null;
+  const othersWaiting = batched
+    ? calls.filter(call => call.status === 'awaiting-approval' && call.approvalId && !batched.has(call.id)).length
+    : 0;
+
   return (
     <Stack sx={{ my: 1 }}>
-      {groupToolCalls(calls).map(group => {
+      {groups.map(group => {
         const waiting = group.calls[0];
+        if (batched?.has(waiting.id)) {
+          // Drawn where the first of them was; the rest are inside it. A constant key keeps a
+          // half-typed note when the first call is answered and drops out.
+          return waiting.id === batchable[0].id ? (
+            <ApprovalBatchCard
+              key="approval-batch"
+              calls={batchable}
+              othersWaiting={othersWaiting}
+              onRespond={onRespond}
+            />
+          ) : null;
+        }
         const questions = waiting.name === ASK_USER_TOOL_NAME ? parseQuestions(waiting.input.questions) : null;
         if (questions && 'questions' in questions && waiting.approvalId) {
           const approvalId = waiting.approvalId;

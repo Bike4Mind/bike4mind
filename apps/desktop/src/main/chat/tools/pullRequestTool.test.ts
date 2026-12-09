@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
-import type { PrSummaryEvent } from '@shared/pullRequest';
+import { describe, expect, it, vi } from 'vitest';
+import type { PrRole, PrSummaryEvent } from '@shared/pullRequest';
+import type { ReviewTracker } from '../../pr/ReviewTracker';
 import { REF, TrackedMonitor, collector, fakeGithub, quietLogger, tempStore } from '../../pr/prTestSupport';
 import { setSessionPullRequest } from './pullRequestTool';
 import { findTool, toolsForRequest } from './registry';
@@ -8,7 +9,7 @@ import type { ToolContext } from './types';
 const SESSION = 'session-1';
 const OTHER_URL = 'https://github.com/example-org/widgets/pull/700';
 
-function setup(code = true) {
+function setup(code = true, reviews?: ReviewTracker) {
   const store = tempStore();
   const fake = fakeGithub();
   const out = collector();
@@ -27,6 +28,7 @@ function setup(code = true) {
     emitSummary: event => pushed.push(event),
     logger: quietLogger,
     batchWindowMs: 0,
+    reviews,
   });
   const labels: string[] = [];
   // Scoped the way ChatService scopes it: the session comes from the call, never the arguments.
@@ -35,7 +37,7 @@ function setup(code = true) {
     signal: new AbortController().signal,
     sessionId: SESSION,
     pullRequests: {
-      bind: (target: string) => monitor.bindForAgent(SESSION, target),
+      bind: (target: string, role?: PrRole) => monitor.bindForAgent(SESSION, target, role),
       clear: () => monitor.dismiss(SESSION),
     },
     report: { label: (text: string) => labels.push(text) },
@@ -55,9 +57,51 @@ describe('set_session_pull_request', () => {
     expect(labels).toEqual(["Set the session's PR to example-org/widgets#611"]);
     expect(out.last()).toMatchObject({ sessionId: SESSION, binding: { number: 611 } });
     expect(pushed).toEqual([
-      { sessionId: SESSION, summary: { number: 611, state: 'open', repo: 'example-org/widgets' } },
+      {
+        sessionId: SESSION,
+        summary: { number: 611, state: 'open', attention: 'awaitingReview', repo: 'example-org/widgets' },
+      },
     ]);
     expect(fake.calls).toEqual(['snapshot']);
+    monitor.dispose();
+  });
+
+  it('changes a status binding to a pinned reviewer binding without carrying author automation over', async () => {
+    const { store, out, pushed, monitor, run } = setup();
+    await store.set(SESSION, { ...REF, source: 'agent', role: 'author', boundAt: '', autoFix: true });
+
+    await expect(run({ pull_request: REF.url, role: 'reviewer' })).resolves.toContain('tracking its review');
+    await monitor.idle();
+
+    expect(await store.get(SESSION)).toMatchObject({ number: REF.number, role: 'reviewer', source: 'agent' });
+    expect((await store.get(SESSION))?.autoFix).toBeUndefined();
+    expect(out.last()?.binding?.role).toBe('reviewer');
+    expect(pushed.at(-1)?.summary).toMatchObject({ reviewing: true });
+    monitor.dispose();
+  });
+
+  it('marks the session as the author in the review tracker only for an author binding', async () => {
+    const observeBinding = vi.fn();
+    const { monitor, run } = setup(true, { observeBinding, dispose: () => undefined } as unknown as ReviewTracker);
+
+    await run({ pull_request: REF.url, role: 'reviewer' });
+    await monitor.idle();
+    expect(observeBinding).not.toHaveBeenCalled();
+
+    await run({ pull_request: OTHER_URL, role: 'author' });
+    await monitor.idle();
+    expect(observeBinding).toHaveBeenCalledWith(SESSION, expect.objectContaining({ number: 700 }));
+    monitor.dispose();
+  });
+
+  it('protects armed auto-merge when changing the role on the same PR', async () => {
+    const { store, monitor, run } = setup();
+    await store.set(SESSION, { ...REF, source: 'agent', role: 'author', boundAt: '', autoMerge: true });
+
+    await expect(run({ pull_request: REF.url, role: 'reviewer' })).rejects.toThrow(
+      'Turn off auto-merge on #611 before changing its role.'
+    );
+    expect((await store.get(SESSION))?.role).toBe('author');
     monitor.dispose();
   });
 
@@ -69,7 +113,7 @@ describe('set_session_pull_request', () => {
     expect(await store.get(SESSION)).toMatchObject({ number: 700, source: 'agent' });
     expect(pushed.at(-1)).toEqual({
       sessionId: SESSION,
-      summary: { number: 700, state: 'open', repo: 'example-org/widgets' },
+      summary: { number: 700, state: 'open', attention: 'awaitingReview', repo: 'example-org/widgets' },
     });
     monitor.dispose();
   });
@@ -115,7 +159,10 @@ describe('set_session_pull_request', () => {
     expect(labels.at(-1)).toBe("Cleared the session's PR");
     // A dismissed bar has no icon either; see PrMonitor.summaryOf.
     expect(pushed).toEqual([
-      { sessionId: SESSION, summary: { number: 611, state: 'open', repo: 'example-org/widgets' } },
+      {
+        sessionId: SESSION,
+        summary: { number: 611, state: 'open', attention: 'awaitingReview', repo: 'example-org/widgets' },
+      },
       { sessionId: SESSION, summary: null },
     ]);
 
@@ -124,7 +171,7 @@ describe('set_session_pull_request', () => {
     expect((await store.get(SESSION))?.dismissed).toBe(false);
     expect(pushed.at(-1)).toEqual({
       sessionId: SESSION,
-      summary: { number: 611, state: 'open', repo: 'example-org/widgets' },
+      summary: { number: 611, state: 'open', attention: 'awaitingReview', repo: 'example-org/widgets' },
     });
     monitor.dispose();
   });

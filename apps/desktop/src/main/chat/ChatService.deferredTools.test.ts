@@ -16,6 +16,10 @@ import type { CompletionMessage } from './completions';
 import type { WireTool as DeclaredTool } from './deferredTools';
 import { promptFootprint, type BlockFootprint } from '../../../test-utils/requestFootprint';
 
+vi.mock('../git/hostGitArgs', async importOriginal =>
+  (await import('./plainFolderGit.testHelper')).skipGitOutsideRepositories(await importOriginal())
+);
+
 type WireTool = { toolSchema: { name: string; defer_loading?: boolean } };
 type WireMessage = { role: string; content: unknown; cache?: boolean };
 type Body = { messages: WireMessage[]; options: { tools: WireTool[] } };
@@ -454,6 +458,8 @@ describe('ChatService deferred tools', () => {
     const stored = await store.get(id);
     const records = stored?.messages.filter(message => message.toolState).map(message => message.toolState?.tools);
     expect(records).toHaveLength(2);
+    // The shared folder changed the guidance, so the second record sends it again.
+    expect(JSON.stringify(third.messages).match(/<system-reminder>/g)).toHaveLength(2);
 
     // The turn after the change re-marks the second request's rolling breakpoint, which the change's
     // blocks could push past the provider's lookback.
@@ -530,10 +536,8 @@ describe('ChatService deferred tools', () => {
         const replay = await turn(id, 'continue after service restart');
         expect(headHash(replay)).toBe(headHash(second));
         expectDeclaredBeforeUse(replay);
-        // After a removal the next turn's record drops the withdrawn tool, so it replays a second reminder.
-        expect(JSON.stringify(replay.messages).match(/Your tools and access from this turn on:/g)).toHaveLength(
-          change === 'tool_removal' ? 2 : 1
-        );
+        // The next turn's record after a removal drops the withdrawn tool but keeps the guidance, so it is not repeated.
+        expect(JSON.stringify(replay.messages).match(/Your tools and access from this turn on:/g)).toHaveLength(1);
         expect(replay.messages.map(unmarked)).toContainEqual(unmarked(result));
         expectChangesDeclared(replay);
       }
@@ -548,6 +552,46 @@ describe('ChatService deferred tools', () => {
       const next = await turn(id, 'again');
       expectChangesDeclared(next);
       expect(JSON.stringify(changes(next))).not.toContain('mcp__echo_echo');
+    });
+
+    it('does not repeat guidance for the record that drops a server removed mid-turn', async () => {
+      // State follows the bindings, as in the app, so the server list in the guidance changes with them.
+      service = createService({
+        ensureConnected: async () => {},
+        tools: () => bindings,
+        state: async () => ({
+          servers: bindings.map(binding => ({ name: binding.serverName, status: 'connected', tools: [binding] })),
+        }),
+        findTool: (name: string) => bindings.find(binding => binding.definition.schema.name === name),
+      } as unknown as McpManager);
+      bindings = [echo];
+      const { id } = await service.createSession();
+      const before = post.mock.calls.length;
+      await service.send(id, 'read it');
+      await vi.waitUntil(() => streams.length === before + 1, { timeout: 3000, interval: 5 });
+      bindings = [];
+      streams[before].write(
+        frame({
+          type: 'tool_use',
+          tools: [{ id: 'call_1', name: 'file_read', arguments: JSON.stringify({ path: join(root, 'tiny.txt') }) }],
+        })
+      );
+      streams[before].write(frame('[DONE]'));
+      await vi.waitUntil(() => streams.length === before + 2, { timeout: 3000, interval: 5 });
+      streams[before + 1].write(frame({ type: 'content', text: 'It says z.' }));
+      streams[before + 1].write(frame('[DONE]'));
+      await vi.waitUntil(() => events.some(event => event.type === 'done'), { timeout: 3000, interval: 5 });
+
+      const next = await turn(id, 'continue');
+      const records = (await store.get(id))?.messages.flatMap(message => message.toolState ?? []) ?? [];
+      // The mid-turn change is stored on the turn it happened in; the next turn's record only drops the tool.
+      expect(records).toHaveLength(2);
+      expect(records[0].tools).toContain('mcp__echo_echo');
+      expect(records[1].tools).not.toContain('mcp__echo_echo');
+      expect(records[1].text).toBe(records[0].text);
+      expect(records[0].text).toContain('none configured');
+      expect(JSON.stringify(next.messages).match(/Your tools and access from this turn on:/g)).toHaveLength(1);
+      expectChangesDeclared(next);
     });
   });
 

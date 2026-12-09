@@ -15,6 +15,9 @@ jobs:
   deploy:
     runs-on: ubuntu-latest-m
     name: Deploy
+    # The deploy roles trust these environment names, not the repository as a
+    # whole, so the job must declare one to assume a role.
+    environment: ${{ github.event_name == 'push' && 'staging' || 'preview' }}
     concurrency:
       group: deploy-${{ github.ref_name }}
       cancel-in-progress: false
@@ -75,9 +78,6 @@ jobs:
           # Set function VPC with fallback to blank
           echo "function_vpc=${{ vars.FUNCTION_VPC || '' }}" |tee -a "$GITHUB_OUTPUT"
 
-          # Set DocumentDB compatibility flag with fallback to false
-          echo "use_documentdb_compatibility=${{ vars.USE_DOCUMENTDB_COMPATIBILITY || 'false' }}" |tee -a "$GITHUB_OUTPUT"
-
       - name: Checkout code
         uses: actions/checkout@v4
         with:
@@ -136,15 +136,6 @@ jobs:
         run: |
           pnpm install --frozen-lockfile --recursive
 
-      - name: Cache Next.js build
-        uses: actions/cache@v4
-        with:
-          path: |
-            packages/client/.next/cache
-          key: ${{ runner.os }}-nextjs-${{ hashFiles('packages/client/**/package-lock.json', 'packages/client/**/pnpm-lock.yaml') }}-${{ hashFiles('packages/client/**/*.js', 'packages/client/**/*.jsx', 'packages/client/**/*.ts', 'packages/client/**/*.tsx') }}
-          restore-keys: |
-            ${{ runner.os }}-nextjs-${{ hashFiles('packages/client/**/package-lock.json', 'packages/client/**/pnpm-lock.yaml') }}-
-
       - name: Generate SST types
         # Specify a stage explicitlt to avoid questions during CI:
         run: pnpm sst types --stage ${{ steps.config.outputs.stage }}
@@ -158,7 +149,6 @@ jobs:
           ECR_CACHE_REPO: ${{ steps.config.outputs.ecr_cache_repo }}
           FUNCTION_VPC: ${{ steps.config.outputs.function_vpc }}
           CACHE_POLICY_ID: ${{ steps.config.outputs.cache_policy_id }}
-          USE_DOCUMENTDB_COMPATIBILITY: ${{ steps.config.outputs.use_documentdb_compatibility }}
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
           # Account-tied: set these repo/org variables to your own resources (no brand fallback).
           # SUBSCRIBER_FANOUT_IMAGE is your published subscriber-fanout image reference (required
@@ -209,7 +199,6 @@ jobs:
           ECR_CACHE_REPO: ${{ steps.config.outputs.ecr_cache_repo }}
           FUNCTION_VPC: ${{ steps.config.outputs.function_vpc }}
           CACHE_POLICY_ID: ${{ steps.config.outputs.cache_policy_id }}
-          USE_DOCUMENTDB_COMPATIBILITY: ${{ steps.config.outputs.use_documentdb_compatibility }}
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
           # Account-tied: set these repo/org variables to your own resources (no brand fallback).
           # SUBSCRIBER_FANOUT_IMAGE is your published subscriber-fanout image reference (required
@@ -269,6 +258,7 @@ jobs:
 
   cleanup-preview:
     runs-on: ubuntu-latest-m
+    environment: preview
     concurrency:
       group: cleanup-${{ github.ref_name }}
       cancel-in-progress: false
@@ -336,7 +326,6 @@ jobs:
           ECR_CACHE_REPO: ${{ vars.STAGING_ECR_CACHE_REPO || vars.ECR_CACHE_REPO }}
           FUNCTION_VPC: ${{ vars.FUNCTION_VPC || '' }}
           CACHE_POLICY_ID: ${{ vars.STAGING_CACHE_POLICY_ID || vars.CACHE_POLICY_ID || '' }}
-          USE_DOCUMENTDB_COMPATIBILITY: ${{ vars.USE_DOCUMENTDB_COMPATIBILITY || 'false' }}
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           pnpm sst remove --stage pr${{ github.event.number }} --yes

@@ -18,7 +18,9 @@ import {
   IResearchTaskDeepResearch,
   IApiKeyRepository,
   IOrganizationRepository,
+  ILakeFollowRepository,
   assertAuthOriginMatchesApiKey,
+  limitConcurrency,
 } from '@bike4mind/common';
 import { NotFoundError, BadRequestError } from '@bike4mind/utils';
 import type { ICompletionBackend } from '@bike4mind/llm-adapters';
@@ -35,12 +37,12 @@ import * as tagService from '../tagService';
 import * as taskSchedulerService from '../taskSchedulerService';
 import { htmlToMarkdown } from '../lib/turndown';
 import { getLinksFromHtml } from '../lib/cheerio';
-import pLimit from 'p-limit';
 import { FunctionQueueRunner } from '@bike4mind/utils';
 import { findOrUpdateExistingResearchData, createSendStatusUpdate } from './utils';
 import { performDeepResearch } from '../llm/tools/implementation/deepResearch';
 import { CreateFabFileAdapters } from '../fabFileService';
 import type { ToolContext } from '../llm/tools/base/types';
+import { resolveFollowedLakeIds } from '../dataLakeService/resolveFollowedLakeIds';
 
 type ResearchTaskProcessParameters = { id: string };
 
@@ -92,6 +94,8 @@ interface ResearchTaskProcessAdapters {
     // contract (`listByLake`) and the per-turn manage re-check ToolContext.db requires
     // (`listActiveByLakes`).
     dataLakeAccessGrants?: Pick<IDataLakeAccessGrantRepository, 'listByPrincipal' | 'listByLake' | 'listActiveByLakes'>;
+    // Optional: absent, the research tools' unscoped search keeps unfollowed public lakes (flag-off behaviour).
+    lakeFollows?: Pick<ILakeFollowRepository, 'listLakeIdsForUser'>;
   };
   llm: Pick<ICompletionBackend, 'complete' | 'currentModel'>;
   storage: CreateFabFileAdapters['storage'];
@@ -417,8 +421,10 @@ const processScrape = async (
         const createFileAdapters = {
           db: adapters.db,
           storage: adapters.storage,
+          dropRefusedPrefixArmJoins: true,
         };
         mainFile = await fabFilesService.createFabFile(user.id, mainFileData, createFileAdapters);
+        if (result) await db.researchDatas.update({ id: result.researchData.id, fabFileId: mainFile.id });
       }
 
       files.push(mainFile);
@@ -495,7 +501,7 @@ const processScrape = async (
     logger?.info(`🎉 [RESEARCH_COMPLETE] Task ${researchTask.id} completed successfully with ${files.length} files`);
   };
 
-  const sequential = pLimit(1);
+  const sequential = limitConcurrency(1);
 
   await Promise.all(urls.map((url, index) => sequential(async () => scrapeUrl(url, index + 1))));
 
@@ -560,6 +566,8 @@ const processDeepResearch = async (
       // Runs off the research-task queue, after whatever request created the task.
       authOrigin: 'internal',
       db: adapters.db,
+      // This context is hand-built, so it must carry the follow set itself (see ToolContext.followedLakeIds).
+      followedLakeIds: await resolveFollowedLakeIds(adapters.db, user.id),
       storage: {
         upload: adapters.storage.upload,
         getSignedUrl: (path: string) => adapters.storage.generateSignedUrl(path, 3600),
@@ -635,6 +643,7 @@ const processDeepResearch = async (
     const createFileAdapters = {
       db: adapters.db,
       storage: adapters.storage,
+      dropRefusedPrefixArmJoins: true,
     };
     const mainFile = await fabFilesService.createFabFile(user.id, mainFileData, createFileAdapters);
     files.push(mainFile);

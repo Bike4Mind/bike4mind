@@ -42,15 +42,19 @@ type Props = {
   testId: string;
   helperText?: string;
   disabled?: boolean;
+  /** Narrows which active packages are offered; a package already selected is always kept visible. */
+  filter?: (pkg: GrantPackageRow) => boolean;
 };
 
 /**
  * Optional grant package picker. Inactive or expired packages are listed only when already selected, so an
  * existing link stays visible but cannot be newly chosen.
  */
-const GrantPackageSelect = ({ value, onChange, testId, helperText, disabled }: Props) => {
+const GrantPackageSelect = ({ value, onChange, testId, helperText, disabled, filter }: Props) => {
   const { data, isPending, isError } = useGrantPackageOptions();
-  const packages = (data?.data ?? []).filter(pkg => (pkg.active && !isGrantPackageExpired(pkg)) || pkg.id === value);
+  const packages = (data?.data ?? []).filter(
+    pkg => (pkg.active && !isGrantPackageExpired(pkg) && (!filter || filter(pkg))) || pkg.id === value
+  );
   const selected = packages.find(pkg => pkg.id === value);
 
   return (

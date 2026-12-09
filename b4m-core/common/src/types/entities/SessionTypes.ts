@@ -3,6 +3,7 @@ import { IBaseRepository, IMongoDocument } from '.';
 import { IFabFileDocument } from './FabFileTypes';
 import { IToolDocument } from './ToolTypes';
 import { PromptMeta } from './PromptMetaTypes';
+import type { SessionRetentionMode } from '../../sessionRetention';
 import { SearchOptions } from '../../search';
 import { ChatModelName } from '../../models';
 import { MessageContentObject } from './MessageTypes';
@@ -121,13 +122,17 @@ export type SessionProps = {
  * thrown quest error is classified for billing reasons, never for the
  * provider-configuration reasons the HTTP surface reports. The `satisfies` is what keeps it a narrowing rather
  * than a second vocabulary - a code added here that is not in `API_ERROR_CODES`
- * fails the build.
+ * fails the build. `run_budget_exhausted` lands on an image generation quest whose `run` budget
+ * could not cover the render's credit hold (ImageGeneration.process). `admin_ai_budget_exhausted` lands on a
+ * platform-paid admin assistant turn refused by the admin AI budget (chatPayer.ts).
  */
 export const QUEST_ERROR_CODES = [
   'insufficient_credits',
   'spend_cap_exceeded',
   'spend_frozen',
   'free_quest_limit_reached',
+  'run_budget_exhausted',
+  'admin_ai_budget_exhausted',
 ] as const satisfies readonly ApiErrorCode[];
 export type QuestErrorCode = (typeof QUEST_ERROR_CODES)[number];
 
@@ -432,6 +437,7 @@ export interface IChatHistoryItem {
     }>;
     sources: Array<{
       url: string;
+      type: string;
       title: string;
       description: string;
       status: 'found' | 'analyzing' | 'complete' | 'error';
@@ -733,6 +739,8 @@ export interface ISessionOrigin {
    * client (see redactSessionForClient), so a viewer the session is shared with cannot see it.
    */
   apiKeyId?: string;
+  /** Created by a Slack workflow step; only such notebooks can be named by a later workflow step. */
+  slackWorkflow?: boolean;
 }
 
 /** List filters on top of the existing search/surface/pagination params (see searchOwnSessions). */
@@ -745,6 +753,28 @@ export interface SessionListFilters {
   hasImages?: boolean;
 }
 
+/** Largest page GET /api/sessions serves; a larger `pagination[limit]` is clamped, not rejected. */
+export const MAX_SESSION_LIST_LIMIT = 100;
+
+/** Orders searchByUserId can resume by keyset. Any other `orderBy.field` pages by offset only. */
+export const SESSION_LIST_KEYSET_FIELDS = ['lastUpdated', '_id'] as const;
+export type SessionListKeysetField = (typeof SESSION_LIST_KEYSET_FIELDS)[number];
+
+export function isSessionListKeysetField(field: string): field is SessionListKeysetField {
+  return (SESSION_LIST_KEYSET_FIELDS as readonly string[]).includes(field);
+}
+
+/** The last row a searchByUserId page served. `at` is its sort value when ordered by lastUpdated. */
+export type SessionListKeyset = { id: string; at?: Date };
+
+export interface SessionListPageOptions {
+  /** Resume after this row (keyset) instead of skipping to `pagination.page`. */
+  after?: SessionListKeyset;
+}
+
+/** `last` is set when another page exists and the order supports keyset paging. */
+export type SessionListPage = { data: ISessionDocument[]; hasMore: boolean; last?: SessionListKeyset };
+
 /** Keyset page of a user's own sessions, newest first by id (GET /api/v1/sessions). */
 export type ListSessionsByUserQuery = {
   userId: string;
@@ -756,6 +786,16 @@ export type ListSessionsByUserQuery = {
   /** Exclusive: only sessions whose id sorts before this one (the previous page's last id). */
   beforeId?: string;
   limit: number;
+};
+
+/**
+ * listChangesByUserId: the same own-list filters, but every session changed at or after `since`,
+ * deleted ones included, ordered by (updatedAt, _id) ascending.
+ */
+export type ListSessionChangesByUserQuery = Omit<ListSessionsByUserQuery, 'beforeId'> & {
+  since: Date;
+  /** Exclusive keyset position: the previous page's last (updatedAt, _id). */
+  after?: { at: Date; id: string };
 };
 
 /** Set by the server on a session walking a core tutorial; no request schema carries it. */
@@ -800,6 +840,12 @@ export interface ISession {
    */
   surface?: string;
   /**
+   * Absent or 'standard' for an ordinary notebook; 'temporary' keeps the session out of every list,
+   * search, share, publish, export and memory path and has it deleted after 30 days. Set by the
+   * server at creation (resolveSessionRetentionMode) and immutable. See sessionRetention.ts.
+   */
+  retentionMode?: SessionRetentionMode;
+  /**
    * Optional session-level tool allowlist that is always offered to the model,
    * unioned with the per-request tool selection. Generic capability - lets a
    * product surface guarantee certain tools (e.g. knowledge retrieval) are
@@ -807,6 +853,13 @@ export interface ISession {
    * names. Mirrors how `systemPromptText` scopes a session without a project.
    */
   enabledTools?: string[];
+  /**
+   * The Studio production this notebook directs, set by the agent start of a Direct launch after the server
+   * checks the caller owns the composition and has Productions open. While set, every turn runs in agent mode
+   * with the director tools and system context (client: useSendMessage; executor: agentExecutor.directedSession).
+   * Not copied by clone/fork/snip.
+   */
+  productionCompositionId?: string;
   /**
    * Tools that must NOT be offered to the model for this session, even if the
    * request or global auto-adds include them. Applied as a denylist after all
@@ -1039,11 +1092,11 @@ export interface ISession {
 /**
  * How long a notebook whose tagging completion produced no usable tags stays ineligible.
  *
- * The tagging handler bills `recordSessionOperationalUsage` BEFORE it parses, so a notebook the
- * model can never produce tags for costs one operations-model call per grooming run. Stamping
- * `taggedAt` on that failure would bound the spend but close the gate forever on a notebook that
- * was never tagged: no operator or automated path clears `taggedAt`, only a user re-importing that
- * one notebook. A cooldown bounds the spend without that, the same trade
+ * A parse failure still spends (and bills) an operations-model call, so a notebook the model can
+ * never produce tags for costs one call per grooming run. Stamping `taggedAt` on that failure
+ * would bound the spend but close the gate forever on a notebook that was never tagged: no
+ * operator or automated path clears `taggedAt`, only a user re-importing that one notebook. A
+ * cooldown bounds the spend without that, the same trade
  * `apps/client/server/s3/moderationRescueSweep.ts` makes and for the same reason - a terminal
  * give-up state is unrecoverable when there is no operator re-run route.
  *
@@ -1212,8 +1265,9 @@ export interface ISessionRepository extends IBaseRepository<ISessionDocument> {
     userId: string,
     options: SearchOptions<ISessionDocument>,
     surface?: string,
-    filters?: SessionListFilters
-  ) => Promise<{ data: ISessionDocument[]; hasMore: boolean }>;
+    filters?: SessionListFilters,
+    page?: SessionListPageOptions
+  ) => Promise<SessionListPage>;
 
   /**
    * Cursor-paginated twin of searchByUserId: ordered by `_id` descending and bounded by `limit`,
@@ -1221,6 +1275,8 @@ export interface ISessionRepository extends IBaseRepository<ISessionDocument> {
    * not). Callers pass `limit + 1` to learn whether another page exists without a count query.
    */
   listByUserId: (query: ListSessionsByUserQuery) => Promise<ISessionDocument[]>;
+
+  listChangesByUserId: (query: ListSessionChangesByUserQuery) => Promise<ISessionDocument[]>;
 
   /** Atomically adds `count` generated images to the session's imageCount (one $inc). */
   incrementImageCount: (sessionId: string, count: number) => Promise<void>;
@@ -1232,6 +1288,21 @@ export interface ISessionRepository extends IBaseRepository<ISessionDocument> {
    * @returns The session
    */
   findRecentlyUpdatedByUserId: (userId: string) => Promise<ISessionDocument | null>;
+  /**
+   * The user's most recently created, live temporary session on `surface` created after
+   * `createdAfter`; null when there is none. One of the few reads that opts in to temporary
+   * sessions (see sessionRetention.ts).
+   */
+  findLatestTemporaryByUserAndSurface: (
+    userId: string,
+    surface: string,
+    createdAfter: Date
+  ) => Promise<ISessionDocument | null>;
+  /**
+   * Ids of temporary sessions (deleted or not) created before `createdBefore`, oldest first, at most
+   * `limit`. Feeds the temporary-session cleanup job.
+   */
+  findExpiredTemporarySessionIds: (createdBefore: Date, limit: number) => Promise<string[]>;
 
   /**
    * Find all sessions by IDs
@@ -1240,7 +1311,10 @@ export interface ISessionRepository extends IBaseRepository<ISessionDocument> {
    * @param options - `includeDeleted` opts into soft-deleted sessions (default: exclude)
    * @returns The sessions
    */
-  findAllByIds: (ids: string[], options?: { includeDeleted?: boolean }) => Promise<ISessionDocument[]>;
+  findAllByIds: (
+    ids: string[],
+    options?: { includeDeleted?: boolean; includeTemporary?: boolean }
+  ) => Promise<ISessionDocument[]>;
 
   /**
    * One ascending-by-`_id` page of these ids (live rows only), resuming strictly after `afterId`.

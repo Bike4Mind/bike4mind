@@ -1,13 +1,14 @@
-import type { AdminActionCounts } from '@client/app/components/admin/adminActionCounts';
+import { ANALYTICS_PAGE_READ } from '@bike4mind/common';
+import type { AdminActionCounts } from '@bike4mind/server-utils/app/components/admin/adminActionCounts';
 import { adminApi } from '@server/middlewares/adminApi';
-import { computeAdminActionCounts } from '@server/admin/actionCounts';
+import { computeAdminActionCounts } from '@bike4mind/server-utils/admin/actionCounts';
 
 /**
  * GET /api/admin/action-counts: how many items wait in each admin queue the caller may act on,
  * for the admin sidebar badges. Keys the caller may not act on are absent; a failed count is null.
  */
 const handler = adminApi({
-  adminPermissions: { GET: 'support:read' },
+  adminPermissions: { GET: ANALYTICS_PAGE_READ },
   // Polled by the admin sidebar; API keys have no sidebar.
   auth: 'jwtOnly',
 }).get(async (req, res) => {

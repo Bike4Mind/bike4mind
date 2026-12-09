@@ -2,10 +2,10 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { PUBLISH_RATE_LIMITED, PUBLISH_RATE_LIMITS, TooManyRequestsError } from '@bike4mind/common';
 
 const cache = vi.hoisted(() => ({ tryAcquireLease: vi.fn(), findByKey: vi.fn(), releaseLease: vi.fn() }));
-vi.mock('@bike4mind/database', () => ({ cacheRepository: cache }));
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', () => ({ cacheRepository: cache }));
 
 import errorHandler from '@server/middlewares/errorHandler';
-import { consumePublishAction, publishActionLimit, publishActionsKey } from './publishRateLimit';
+import { consumePublishAction, publishActionLimit, publishActionsKey, refundPublishAction } from './publishRateLimit';
 
 /** A 24-hex ObjectId string minted at `ms`, as Mongo stamps a new user's _id. */
 const objectIdAt = (ms: number) =>
@@ -116,6 +116,24 @@ describe('PublishActionReceipt.refund', () => {
     const receipt = await consumePublishAction({ ...established, isAdmin: true });
     await receipt.refund();
     expect(cache.releaseLease).not.toHaveBeenCalled();
+    expect(receipt.actionId).toBeUndefined();
+  });
+});
+
+describe('refundPublishAction', () => {
+  it('hands back an action by the id its receipt exposed, from a later request', async () => {
+    const { actionId } = await consumePublishAction(established);
+    const [key, leased] = cache.tryAcquireLease.mock.calls[0];
+    expect(actionId).toBe(leased);
+
+    await refundPublishAction(established.id, actionId!);
+
+    expect(cache.releaseLease).toHaveBeenCalledWith(key, actionId);
+  });
+
+  it('never throws', async () => {
+    cache.releaseLease.mockRejectedValue(new Error('cache down'));
+    await expect(refundPublishAction('u1', 'a1')).resolves.toBeUndefined();
   });
 });
 

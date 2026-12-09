@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode } from 'react';
+import { Fragment, useEffect, type ReactNode } from 'react';
 import { Box, Button, CircularProgress, Stack, Typography } from '@mui/joy';
 import ErrorOutlineIcon from '@mui/icons-material/ErrorOutline';
 import PhotoLibraryOutlinedIcon from '@mui/icons-material/PhotoLibraryOutlined';
@@ -19,7 +19,7 @@ type StudioGalleryProps<TItem extends { id: string }> = {
   testId: string;
   // Plural, lower case: "videos", "songs".
   noun: string;
-  // A modality's infinite list query (useVideoGenerations, useMusicGenerations, useRecentGeneratedAudio).
+  // A modality's infinite list query (useGenerationJobs, useRecentGeneratedAudio).
   query: GalleryQuery<TItem>;
   // A job card reads its own job by id, so websocket patches to one job re-render only its card.
   renderCard: (item: TItem) => ReactNode;
@@ -27,6 +27,8 @@ type StudioGalleryProps<TItem extends { id: string }> = {
   // 'cards' is the stock Joy look the legacy Studio page still renders.
   variant?: 'cards' | 'takes';
 };
+
+const MAX_AUTO_PAGES = 5;
 
 const TAKES_LOAD_MORE_SX = {
   alignSelf: 'center',
@@ -47,6 +49,15 @@ const StudioGallery = <TItem extends { id: string }>({
   const { data, isPending, isFetchNextPageError, hasNextPage, isFetchingNextPage, fetchNextPage } = query;
   const takes = variant === 'takes';
   const emptyMessage = `${noun.charAt(0).toUpperCase() + noun.slice(1)} you generate will appear here.`;
+
+  // A server can filter out every row of a page (e.g. image jobs whose file was deleted) and still return a cursor;
+  // page on by itself until something shows or the list ends, so the user is never told they have nothing.
+  // Capped so a long run of empty pages does not burn the per-user rate limit; past it, "Load more" takes over.
+  const shouldAutoPage =
+    !!data && data.pages.length < MAX_AUTO_PAGES && data.pages.every(page => page.data.length === 0);
+  useEffect(() => {
+    if (shouldAutoPage && hasNextPage && !isFetchingNextPage && !isFetchNextPageError) void fetchNextPage();
+  }, [shouldAutoPage, hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage]);
 
   if (isPending) {
     return takes ? (
@@ -72,7 +83,7 @@ const StudioGallery = <TItem extends { id: string }>({
 
   // An item created after page 1 was fetched shifts the later pages, so a later page can repeat a row.
   const items = [...new Map(data.pages.flatMap(page => page.data).map(item => [item.id, item] as const)).values()];
-  if (items.length === 0) {
+  if (items.length === 0 && !hasNextPage) {
     return takes ? (
       <StudioTakesMessage icon={<PhotoLibraryOutlinedIcon />} testId={`${testId}-empty`}>
         {emptyMessage}

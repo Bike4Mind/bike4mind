@@ -21,7 +21,8 @@ export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 export const API_DIR = 'apps/client/pages/api';
 const OPENAPI_DOCUMENT = 'apps/client/public/openapi.json';
 const SCOPE_SOURCE_DIRS = ['b4m-core/common/src', 'apps/client/server', 'packages/server-utils/src'];
-const SCOPE_SOURCE_PATTERN = /(UserApiKeyTypes|Scopes)\.ts$/;
+// adminPermissions.ts holds the named permission lists (ANALYTICS_PAGE_READ, ...) that routes declare.
+const SCOPE_SOURCE_PATTERN = /(UserApiKeyTypes|Scopes|adminPermissions)\.ts$/;
 const SOURCE_PATTERN = /\.(ts|tsx)$/;
 
 /** Repo-relative source files under `dir`, skipping tests and the gitignored premium-* codegen. */

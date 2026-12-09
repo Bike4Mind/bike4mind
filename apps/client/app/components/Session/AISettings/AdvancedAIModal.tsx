@@ -51,6 +51,7 @@ import {
   isKontextModel as isKontextImageModel,
   ADAPTIVE_THINKING_MAX_TOKENS_FLOOR,
 } from '@bike4mind/common';
+import { isModelLocked, useAdminAssistantPlatformPays } from './modelLock';
 import { reasonsWithinOutputBudget, sentMaxTokensFor } from '@bike4mind/llm-adapters/model-sizing';
 import { INFINITE_VALUE } from '@client/app/components/FibonacciSlider';
 import { ResearchModeConfiguration, ResearchModeState } from '@client/app/types/ResearchMode';
@@ -119,7 +120,6 @@ import { HEADER_ICON_BUTTON_SX } from './headerIconButtonSx';
 import { TabIntro } from './TabIntro';
 import { isImageModel } from '@client/app/utils/commands';
 import { updateSessionToServer } from '@client/app/utils/sessionsAPICalls';
-import { useFeatureEnabled } from '@client/app/hooks/useFeatureEnabled';
 import { ImageTemplatePanel } from '../ImageTemplates/ImageTemplatePanel';
 
 /**
@@ -425,8 +425,6 @@ interface SelectedModelDetailsProps {
   setLiveAI: (enabled: boolean) => void;
   stream: boolean;
   setStream: (enabled: boolean) => void;
-  isQuestMasterFeatureEnabled: boolean;
-  isQuestMasterEnabled: boolean;
   voiceOver: boolean;
   imageSettings: ImageSettingItem[];
   prompt_upsampling: boolean;
@@ -655,8 +653,6 @@ const SelectedModelDetails: React.FC<SelectedModelDetailsProps> = ({
   setLiveAI,
   stream,
   setStream,
-  isQuestMasterFeatureEnabled,
-  isQuestMasterEnabled,
   voiceOver,
   imageSettings,
   prompt_upsampling,
@@ -767,30 +763,6 @@ const SelectedModelDetails: React.FC<SelectedModelDetailsProps> = ({
                 variant="outlined"
                 sx={stream ? AGENT_FRAME_CHECKBOX_SX : PLAIN_FRAME_CHECKBOX_SX}
               />
-            ),
-          },
-        ]
-      : []),
-    ...(isQuestMasterFeatureEnabled
-      ? [
-          {
-            key: 'quest-master',
-            label: 'Quest Master',
-            // Wraps the control alone. Around the whole pair it fired from the label too and centred
-            // itself across both, which read as belonging to neither. The native `title` came off the
-            // checkbox with it - it duplicated this one.
-            control: (
-              <Tooltip title="Enable Quest Master">
-                <Checkbox
-                  checked={isQuestMasterEnabled}
-                  onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                    setLLM({ isQuestMasterEnabled: e.target.checked })
-                  }
-                  color="success"
-                  variant="outlined"
-                  sx={isQuestMasterEnabled ? AGENT_FRAME_CHECKBOX_SX : PLAIN_FRAME_CHECKBOX_SX}
-                />
-              </Tooltip>
             ),
           },
         ]
@@ -1621,7 +1593,6 @@ export const AdvancedAIModal: React.FC<AdvancedAIModalProps> = ({
     size,
     quality,
     style,
-    isQuestMasterEnabled,
     safety_tolerance,
     prompt_upsampling,
     seed,
@@ -1638,7 +1609,6 @@ export const AdvancedAIModal: React.FC<AdvancedAIModalProps> = ({
       s.size,
       s.quality,
       s.style,
-      s.isQuestMasterEnabled,
       s.safety_tolerance,
       s.prompt_upsampling,
       s.seed,
@@ -1657,16 +1627,16 @@ export const AdvancedAIModal: React.FC<AdvancedAIModalProps> = ({
   const safePromptUpsampling = prompt_upsampling ?? false;
   const safeSafetyTolerance = safety_tolerance ?? 0;
 
-  const { isFeatureEnabled } = useFeatureEnabled();
-  const isQuestMasterFeatureEnabled = isFeatureEnabled('enableQuestMaster');
-
   const { data: modelInfoRepo } = useModelInfo();
   const modelInfo = useMemo(() => {
     if (!modelInfoRepo || !model) return null;
     return modelInfoRepo.find(m => m.id === model) ?? null;
   }, [model, modelInfoRepo]);
 
-  const { currentSessionId } = useSessions();
+  const { currentSessionId, currentSession } = useSessions();
+  // When the platform pays, it picks the admin assistant's model and the server enforces it
+  // (ChatCompletionProcess), so the panel shows no picker that would only look like it works.
+  const modelLocked = isModelLocked(currentSession, useAdminAssistantPlatformPays());
 
   const { data: stats, isLoading: metricsLoading } = useModelStats();
 
@@ -1903,6 +1873,14 @@ export const AdvancedAIModal: React.FC<AdvancedAIModalProps> = ({
   const detailsBackButtonRef = useRef<HTMLButtonElement>(null);
   // The count keys the status node so an identical repeat message remounts and is re-announced.
   const [selectionAnnouncement, setSelectionAnnouncement] = useState<{ text: string; count: number } | null>(null);
+
+  // The store flag can be flipped from outside (e.g. the tutorial), which skips handleDetailsClose.
+  useEffect(() => {
+    if (!modelDetailsOpen) {
+      setDetailsModel(null);
+      setSelectionAnnouncement(null);
+    }
+  }, [modelDetailsOpen]);
   const handleUseShownModel = (shown: ModelInfo) => {
     if (handleModelSelection(shown.id)) {
       setSelectionAnnouncement(previous => ({ text: `Now using ${shown.name}`, count: (previous?.count ?? 0) + 1 }));
@@ -2074,7 +2052,17 @@ export const AdvancedAIModal: React.FC<AdvancedAIModalProps> = ({
 
                 {/* AI SETTINGS TAB */}
                 <TabPanel value="ai-settings" sx={{ p: 0, height: 'calc(100% - 37px)' }}>
-                  {activeTab === 'ai-settings' && (
+                  {activeTab === 'ai-settings' && modelLocked && (
+                    <Typography
+                      level="body-sm"
+                      textColor="text.secondary"
+                      sx={{ p: 2 }}
+                      data-testid="ai-settings-model-locked"
+                    >
+                      The admin assistant runs on the model set in the admin AI settings. It cannot be changed here.
+                    </Typography>
+                  )}
+                  {activeTab === 'ai-settings' && !modelLocked && (
                     <AISettingsTab
                       model={typedModel}
                       handleModelSelection={handleModelSelection}
@@ -2356,8 +2344,6 @@ export const AdvancedAIModal: React.FC<AdvancedAIModalProps> = ({
                 setLiveAI={setLiveAI}
                 stream={stream}
                 setStream={setStream}
-                isQuestMasterFeatureEnabled={isQuestMasterFeatureEnabled}
-                isQuestMasterEnabled={isQuestMasterEnabled}
                 voiceOver={voiceOver}
                 imageSettings={imageSettings}
                 prompt_upsampling={safePromptUpsampling}

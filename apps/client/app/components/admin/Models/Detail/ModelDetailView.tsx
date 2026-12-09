@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Alert, Box, Button, Link, Stack, Tab, TabList, Tabs, Typography } from '@mui/joy';
 import { useNavigate } from '@tanstack/react-router';
-import type { AdminModelRow } from '@bike4mind/common';
+import { missingAdminPermissionMessage, type AdminModelRow } from '@bike4mind/common';
 import { EntityHeader, StatStrip, StatTile, StatusChip, UpdatingBar } from '../../shared';
 import { ADMIN_REGION_GAP } from '../../shared/adminStyles';
 import { ADMIN_MODEL_LOGS_TAB_SLUG, ADMIN_MODEL_METRICS_TAB_SLUG } from '../../adminTabParams';
@@ -132,7 +132,7 @@ export function ModelDetailView({
                 </Link>
               )}
             </AdminTabAction>
-            <AdminTabAction tab={AdminTab.ModelLogs}>
+            <AdminTabAction tab={AdminTab.ModelLogs} message={missingAdminPermissionMessage('logs:read_restricted')}>
               {disabled => (
                 <Link
                   component="button"
@@ -170,7 +170,10 @@ export function ModelDetailView({
           label="Rank"
           value={model.rank === null ? 'Unranked' : `${model.rank}${model.rankProvisional ? ' (provisional)' : ''}`}
         />
-        <StatTile label="Price /1M in/out" value={priceSummary(model.price, model.type)} />
+        <StatTile
+          label="Price /1M in/out"
+          value={priceSummary(model.price, model.type, model.offPeakMultiplier !== undefined)}
+        />
         <StatTile
           label="Access"
           value={summary.label}

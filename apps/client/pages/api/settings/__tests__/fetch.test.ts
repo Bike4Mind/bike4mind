@@ -2,10 +2,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 // Keep @bike4mind/common real so we assert against the actual settingsMap default; mock only
-// the infra + middleware seams. AdminSettings.find(...).lean() returns whatever we stage below.
+// the model + middleware seams. AdminSettings.find(...).lean() returns whatever we stage below.
 let stored: Array<Record<string, unknown>> = [];
 let lastFilter: { settingName: { $in: string[] } } | undefined;
-vi.mock('@bike4mind/database/infra', () => ({
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
   AdminSettings: {
     find: (filter: typeof lastFilter) => {
       lastFilter = filter;
@@ -134,6 +134,12 @@ describe('settings/fetch sensitive value redaction', () => {
     stored = [{ settingName: 'enforceMFA', settingValue: 'true' }];
     const result = await runHandler();
     expect(result.find(s => s.settingName === 'enforceMFA')?.settingValue).toBe('true');
+  });
+
+  it('returns a non-sensitive value exactly as stored, never decrypting it', async () => {
+    stored = [{ settingName: 'enforceMFA', settingValue: 'enc:sk-ant-api03-real' }];
+    const result = await runHandler();
+    expect(result.find(s => s.settingName === 'enforceMFA')?.settingValue).toBe('enc:sk-ant-api03-real');
   });
 
   it('reports an unconfigured sensitive setting as empty, not as a mask', async () => {

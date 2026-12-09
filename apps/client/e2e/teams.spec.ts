@@ -2,8 +2,16 @@ import type { Browser } from '@playwright/test';
 import { test, expect, openPageAs } from './fixtures';
 import { TEAMS_INVITEE_KEY, TEAMS_MANAGER_KEY, TEAMS_MEMBER_KEY, TIMEOUTS } from './constants';
 import { getTestUsers, type TestUser } from './helpers/test-users';
-import { apiAddTeamMember, apiDeleteGrantedTeam, apiGetTeam, apiGrantTeam, apiRevokeTeamGrant } from './helpers/api';
+import {
+  apiAddTeamMember,
+  apiDeleteGrantedTeam,
+  apiGetAdminSettings,
+  apiGetTeam,
+  apiGrantTeam,
+  apiRevokeTeamGrant,
+} from './helpers/api';
 import { AdminPage } from './pages/AdminPage';
+import { fetchWithWafBypass, newWafRequestContext } from './helpers/waf-bypass';
 import { ALL_TEAM_TABS, TeamsPage } from './pages/TeamsPage';
 
 /**
@@ -37,6 +45,7 @@ let invitee: TestUser;
 let mainTeamId: string;
 let fullTeamId: string;
 let disposableTeamId: string;
+let spacesEnabled = false;
 
 async function openTeamsPageAs(browser: Browser, baseURL: string | undefined, user: TestUser) {
   const { page, close } = await openPageAs(browser, baseURL, user);
@@ -61,7 +70,10 @@ test.describe('Teams', () => {
       throw new Error('Missing teams spec users - teams.setup.ts must run first');
     }
 
-    const ctx = await playwright.request.newContext();
+    const ctx = await newWafRequestContext(playwright.request);
+    // Parsed the way the page reads the flag (getSettingBoolean in app/contexts/AdminSettingsContext.tsx).
+    const enableSpaces = String((await apiGetAdminSettings(ctx, adminToken)).get('EnableSpaces') ?? '').toLowerCase();
+    spacesEnabled = enableSpaces === 'true' || enableSpaces === '1';
     mainTeamId = await apiGrantTeam(ctx, adminToken, { name: MAIN_TEAM, ownerEmail: owner.email, seats: 6 });
     await apiAddTeamMember(ctx, adminToken, mainTeamId, member.userId);
     await apiAddTeamMember(ctx, adminToken, mainTeamId, manager.userId);
@@ -78,7 +90,7 @@ test.describe('Teams', () => {
   });
 
   test.afterAll(async ({ playwright }) => {
-    const ctx = await playwright.request.newContext();
+    const ctx = await newWafRequestContext(playwright.request);
     await Promise.allSettled(
       [mainTeamId, fullTeamId, disposableTeamId].filter(Boolean).map(id => apiDeleteGrantedTeam(ctx, adminToken, id))
     );
@@ -110,7 +122,7 @@ test.describe('Teams', () => {
     // Stubbed rather than toggled: enableTeamPlan is a shared admin setting, and flipping it on a
     // shared env would close team purchases for real users for the length of the test.
     await page.route('**/api/settings/fetch', async route => {
-      const response = await route.fetch();
+      const response = await fetchWithWafBypass(route);
       const settings: { settingName: string; settingValue: unknown }[] = await response.json();
       const rest = settings.filter(s => s.settingName !== 'enableTeamPlan');
       await route.fulfill({ response, json: [...rest, { settingName: 'enableTeamPlan', settingValue: 'false' }] });
@@ -136,7 +148,9 @@ test.describe('Teams', () => {
 
   test('the owner sees every tab', async ({ teamsPage }) => {
     await teamsPage.gotoTeam(mainTeamId);
-    expect(await teamsPage.visibleTabs()).toEqual(ALL_TEAM_TABS);
+    const expectedTabs = spacesEnabled ? ALL_TEAM_TABS : ALL_TEAM_TABS.filter(tab => tab !== 'Spaces');
+    // Polled: the Spaces tab renders only once the signed-in settings fetch has landed.
+    await expect.poll(() => teamsPage.visibleTabs(), { timeout: TIMEOUTS.VISIBLE }).toEqual(expectedTabs);
   });
 
   test('a ?tab= deep link opens that tab', async ({ page, teamsPage }) => {
@@ -326,7 +340,18 @@ test.describe('Teams', () => {
       const adminPage = new AdminPage(asAdmin.page);
       await adminPage.gotoAdmin();
       await adminPage.navigateToOrganizationsTab();
+      // The search is debounced and its refetch swaps the rows for the loading state, which closes a
+      // row menu opened on the unfiltered list. Open the menu only once the filtered list has loaded.
+      const searched = asAdmin.page.waitForResponse(r => {
+        const url = new URL(r.url());
+        return (
+          r.request().method() === 'GET' &&
+          url.pathname.endsWith('/api/organizations') &&
+          url.searchParams.get('query') === FULL_TEAM
+        );
+      });
       await asAdmin.page.getByTestId('admin-organizations-search-input').fill(FULL_TEAM);
+      expect((await searched).ok()).toBe(true);
       await asAdmin.page.getByTestId(`org-actions-${fullTeamId}`).filter({ visible: true }).first().click();
       await asAdmin.page.getByTestId(`adjust-seats-${fullTeamId}`).click();
       await asAdmin.page.getByTestId('seats-input').locator('input').fill('4');
