@@ -372,13 +372,6 @@ const api: DesktopApi = {
       ipcRenderer.invoke(IPC_CHANNELS.chatRemoveWorktrees, directory, paths),
     revealWorktree: (directory: string, path: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.chatRevealWorktree, directory, path),
-    loopCommand: (sessionId, args) => ipcRenderer.invoke(IPC_CHANNELS.chatLoopCommand, sessionId, args),
-    getLoop: sessionId => ipcRenderer.invoke(IPC_CHANNELS.chatGetLoop, sessionId),
-    onLoopChanged: listener => {
-      const handler = (_event: unknown, event: Parameters<typeof listener>[0]) => listener(event);
-      ipcRenderer.on(IPC_CHANNELS.chatLoopChanged, handler);
-      return () => ipcRenderer.removeListener(IPC_CHANNELS.chatLoopChanged, handler);
-    },
     suggestNextPrompt: (sessionId: string, model?: string | null) =>
       ipcRenderer.invoke(IPC_CHANNELS.chatSuggestNextPrompt, sessionId, model ?? null),
     getRunSpend: (rootSessionId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatGetRunSpend, rootSessionId),
