@@ -1,6 +1,10 @@
 package com.bike4mind.kit.voice
 
 import com.bike4mind.kit.environment.ServerEnvironment
+import com.bike4mind.kit.networking.B4MTransport
+import com.bike4mind.kit.networking.BearerTokens
+import com.bike4mind.kit.networking.ClientIdentity
+import com.bike4mind.kit.networking.ClientUpgradeSignal
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -163,8 +167,6 @@ class VoiceWireTest {
 
     @Test
     fun aProviderCredentialFailureFallsBackWithoutEndingTheSession() = runTest {
-        // iOS also asserts the token provider saw no rejection; here the bearer refresh lives in B4MTransport
-        // (covered by its own tests), so this checks the mapping and that the call is not retried.
         val cases = listOf("provider_not_configured" to "unavailable", "provider_rejected" to "rejected(401)")
         for ((code, expected) in cases) {
             requests.clear()
@@ -173,6 +175,83 @@ class VoiceWireTest {
             }
             assertEquals(expected, error?.shape(), code)
             assertEquals(1, requests.size, code)
+        }
+    }
+
+    @Test
+    fun provider401UsesTheActualTransportWithoutRefreshingOrReplaying() = runTest {
+        for ((code, expected) in listOf("provider_not_configured" to "unavailable", "provider_rejected" to "rejected(401)")) {
+            val tokens = RecordingTokens()
+            var posts = 0
+            val http = HttpClient(MockEngine {
+                posts += 1
+                respond("""{"errorCode":"$code"}""", HttpStatusCode.Unauthorized, headersOf(HttpHeaders.ContentType, "application/json"))
+            }) {
+                B4MTransport(ClientIdentity.android("1.0.0"), ClientUpgradeSignal(), tokens).install(this)
+            }
+            try {
+                val error = voiceError { VoiceWire(environment, http).synthesizeSpeech("Hi", "v1") }
+                assertEquals(expected, error?.shape(), code)
+                assertEquals(1, posts, code)
+                assertEquals(0, tokens.refreshes, code)
+            } finally {
+                http.close()
+            }
+        }
+    }
+
+    @Test
+    fun actualTransportStillRefreshesBareAuthAndOther401sOnce() = runTest {
+        for (body in listOf("""{"error":"Authentication required"}""", """{"errorCode":"token_expired"}""", "not json", """{"errorCode":401}""")) {
+            val tokens = RecordingTokens()
+            val authorizations = mutableListOf<String?>()
+            val clip = byteArrayOf(1, 2, 3)
+            val http = HttpClient(MockEngine { request ->
+                authorizations.add(request.headers[HttpHeaders.Authorization])
+                if (authorizations.size == 1) {
+                    respond(body, HttpStatusCode.Unauthorized, headersOf(HttpHeaders.ContentType, "application/json"))
+                } else {
+                    respond(clip, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "audio/mpeg"))
+                }
+            }) {
+                B4MTransport(ClientIdentity.android("1.0.0"), ClientUpgradeSignal(), tokens).install(this)
+            }
+            try {
+                assertContentEquals(clip, VoiceWire(environment, http).synthesizeSpeech("Hi", "v1"))
+                assertEquals(listOf<String?>("Bearer old", "Bearer new"), authorizations)
+                assertEquals(1, tokens.refreshes)
+            } finally {
+                http.close()
+            }
+        }
+    }
+
+    @Test
+    fun unrefreshableAuthBodyStillReachesVoiceWire() = runTest {
+        var calls = 0
+        val tokens = RecordingTokens(replacement = null)
+        val http = HttpClient(MockEngine {
+            calls += 1
+            respond("""{"error":"Authentication required"}""", HttpStatusCode.Unauthorized, headersOf(HttpHeaders.ContentType, "application/json"))
+        }) {
+            B4MTransport(ClientIdentity.android("1.0.0"), ClientUpgradeSignal(), tokens).install(this)
+        }
+        try {
+            assertEquals("signedOut", voiceError { VoiceWire(environment, http).synthesizeSpeech("Hi", "v1") }?.shape())
+            assertEquals(1, calls)
+            assertEquals(1, tokens.refreshes)
+        } finally {
+            http.close()
+        }
+    }
+
+    private class RecordingTokens(private val replacement: String? = "new") : BearerTokens {
+        var refreshes = 0
+        override fun accessToken(): String = "old"
+        override suspend fun refreshAfterUnauthorized(rejectedAccessToken: String?): String? {
+            assertEquals("old", rejectedAccessToken)
+            refreshes += 1
+            return replacement
         }
     }
 

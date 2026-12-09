@@ -105,6 +105,7 @@ private class FakeBackend : ChatBackend {
     val sent = mutableListOf<Pair<String, String?>>()
     var receipt: ChatReceipt = ChatReceipt.Accepted("q1", "s1")
     var sendFailure: Exception? = null
+    var firstSendGate: CompletableDeferred<Unit>? = null
     var polled: Quest? = null
     var completionFailures = 0
     var sendGate: CompletableDeferred<Unit>? = null
@@ -114,10 +115,12 @@ private class FakeBackend : ChatBackend {
     override suspend fun quest(id: String): Quest = polled ?: throw IllegalStateException("not polled")
 
     override suspend fun send(message: String, sessionId: String?, fileIds: List<String>): ChatReceipt {
+        val response = receipt
         sent += message to sessionId
+        if (sent.size == 1) firstSendGate?.await()
         sendGate?.await()
         sendFailure?.let { throw it }
-        return receipt
+        return response
     }
 
     override suspend fun respond(target: PendingActionTarget, decision: PendingActionDecision): PendingActionOutcome =
@@ -261,6 +264,63 @@ class VoiceConversationTest {
         runCurrent()
         assertEquals("s9", voice.state.value.sessionId)
         assertEquals(listOf("s9"), started)
+    }
+
+    @Test
+    fun firstSessionReceiptSurvivesBargeInWithoutSpeakingItsAbandonedReply() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        backend.firstSendGate = gate
+        val voice = conversation(sessionId = null)
+        try {
+            voice.start()
+            runCurrent()
+            say(voice, "First question please")
+            backend.receipt = ChatReceipt.Accepted("q2", "s1")
+            say(voice, "Second question instead")
+            assertEquals(listOf<Pair<String, String?>>("First question please" to null), backend.sent)
+            backend.reply("The abandoned answer.", QuestStatus.DONE, questId = "q1")
+            runCurrent()
+            gate.complete(Unit)
+            runCurrent()
+            assertEquals(listOf("First question please" to null, "Second question instead" to "s1"), backend.sent)
+            assertEquals("s1", voice.state.value.sessionId)
+            assertEquals(listOf("s1"), started)
+            backend.reply("The abandoned answer.", QuestStatus.DONE, questId = "q1")
+            backend.reply("The current answer.", QuestStatus.DONE, questId = "q2")
+            runCurrent()
+            assertEquals(listOf("The current answer."), speaker.spoken)
+            assertEquals("", voice.state.value.exchanges.first().replyText)
+            assertTrue(voice.state.value.exchanges.first().wasInterrupted)
+        } finally {
+            gate.complete(Unit)
+            runCurrent()
+            voice.stop()
+        }
+    }
+
+    @Test
+    fun knownSessionBargeInDoesNotWaitForAnOldSendReceipt() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        backend.firstSendGate = gate
+        val voice = conversation(sessionId = "s1")
+        try {
+            voice.start()
+            runCurrent()
+            say(voice, "First question please")
+            backend.receipt = ChatReceipt.Accepted("q2", "s1")
+            say(voice, "Second question instead")
+            assertEquals(listOf<Pair<String, String?>>("First question please" to "s1", "Second question instead" to "s1"), backend.sent)
+            gate.complete(Unit)
+            runCurrent()
+            backend.reply("The abandoned answer.", QuestStatus.DONE, questId = "q1")
+            backend.reply("The current answer.", QuestStatus.DONE, questId = "q2")
+            runCurrent()
+            assertEquals(listOf("The current answer."), speaker.spoken)
+        } finally {
+            gate.complete(Unit)
+            runCurrent()
+            voice.stop()
+        }
     }
 
     @Test

@@ -17,6 +17,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 enum class VoiceConversationError { PERMISSION_DENIED, RECOGNIZER_UNAVAILABLE, AUDIO_SESSION_UNAVAILABLE, SIGNED_OUT }
 
@@ -76,7 +78,7 @@ data class VoicePhrases(
  * The recognizer keeps running while the reply is spoken, so talking over it interrupts it. Each turn is a plain
  * chat send; nothing about the session is voice-specific server-side. Twin of apps/ios B4MKit/Voice/
  * VoiceConversationModel.swift, without its brief-only opening and utterance handler. Every call must come from
- * [scope]'s single thread (Dispatchers.Main in the app), so no state here is locked.
+ * [scope]'s single thread (Dispatchers.Main in the app). First-session creation is serialized across turns.
  */
 class VoiceConversation(
     sessionId: String?,
@@ -117,6 +119,7 @@ class VoiceConversation(
 
     /** Bumped whenever a turn starts or is abandoned, so work from a stale turn can tell and drop out. */
     private var turnToken = 0
+    private val firstSessionCreation = Mutex()
     private var questId: String? = null
     private var unclaimedFrames = mutableMapOf<String, Quest>()
     private var chunker = ReplySpeechChunker()
@@ -326,7 +329,7 @@ class VoiceConversation(
         if (token != turnToken) return
 
         val receipt = try {
-            backend.send(text, mutableState.value.sessionId, emptyList())
+            sendInSession(text, token) ?: return
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failed: Exception) {
@@ -334,14 +337,7 @@ class VoiceConversation(
             if (failed is ApiException && failed.status == UNAUTHORIZED) return fail(VoiceConversationError.SIGNED_OUT)
             return endTurn(phrases.sendFailed)
         }
-        // Adopt the session before the token check: a stopped turn still created it, and the next turn must reuse it.
-        if (receipt is ChatReceipt.Accepted) {
-            val session = receipt.sessionId
-            if (session != null && session != mutableState.value.sessionId) {
-                mutableState.update { it.copy(sessionId = session) }
-                onSessionStarted(session)
-            }
-        }
+        if (receipt is ChatReceipt.Accepted) adoptSession(receipt.sessionId)
         if (token != turnToken) return
         when (receipt) {
             is ChatReceipt.Refused -> endTurn(receipt.message?.takeIf { it.isNotBlank() } ?: refusalNotice(receipt.errorCode))
@@ -353,6 +349,25 @@ class VoiceConversation(
                 unclaimedFrames = mutableMapOf()
             }
         }
+    }
+
+    private suspend fun sendInSession(text: String, token: Int): ChatReceipt? {
+        val knownSession = mutableState.value.sessionId
+        if (knownSession != null) return backend.send(text, knownSession, emptyList())
+        // Only the unresolved creation is serialized; known-session barge-in remains immediate.
+        return firstSessionCreation.withLock {
+            if (token != turnToken) return@withLock null
+            val receipt = backend.send(text, mutableState.value.sessionId, emptyList())
+            // Identity survives an abandoned turn. Its old text/audio still fail the turn-token check.
+            if (receipt is ChatReceipt.Accepted) adoptSession(receipt.sessionId)
+            receipt
+        }
+    }
+
+    private fun adoptSession(session: String?) {
+        if (session == null || session == mutableState.value.sessionId) return
+        mutableState.update { it.copy(sessionId = session) }
+        onSessionStarted(session)
     }
 
     /** Reads the socket for the whole conversation, reconnecting when it drops; the watchdog covers missed frames. */
