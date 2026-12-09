@@ -78,6 +78,7 @@ vi.mock('../../decisions/providers', () => ({
 }));
 
 import {
+  ABUSE_ASSESSMENT_QUESTION,
   ABUSE_ASSESSMENT_REASON_QUESTIONS,
   assessShadowDetection,
   readReasons,
@@ -141,6 +142,19 @@ beforeEach(() => {
     answer({ abuse: 0.7, legitimate_automation: 0.1, insufficient_evidence: 0.2 })
   );
   mocks.save.mockImplementation(async ({ cacheKey: _cacheKey, ...item }) => ({ id: 'aa1', attempts: 1, ...item }));
+});
+
+describe('the assessment question', () => {
+  it('explains the shared-device group signals and asks about them as a reason', () => {
+    expect(ABUSE_ASSESSMENT_QUESTION.instructions).toContain('maxAccountsOnOneDevice');
+    expect(ABUSE_ASSESSMENT_QUESTION.instructions).toContain('accountsOnSharedDevice');
+    expect(ABUSE_ASSESSMENT_REASON_QUESTIONS.map(question => question.name)).toContain('reason_sharedDevice');
+  });
+
+  it('keeps abstention for missing or conflicting facts, not for agreeing independent signals', () => {
+    expect(ABUSE_ASSESSMENT_QUESTION.instructions).not.toContain('When in doubt');
+    expect(ABUSE_ASSESSMENT_QUESTION.instructions).toContain('do not abstain when several independent signals agree');
+  });
 });
 
 describe('readReasons', () => {
