@@ -39,16 +39,15 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.bike4mind.app.AppGraph
 import com.bike4mind.app.B4MApplication
 import com.bike4mind.app.R
 import com.bike4mind.app.ui.Spacing
 import com.bike4mind.app.ui.TopBarIconButton
 import com.bike4mind.app.ui.TopBarTitle
 import com.bike4mind.kit.capture.CaptureDestination
-import com.bike4mind.kit.capture.IncomingFile
 import com.bike4mind.kit.sessions.SessionSummary
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -62,16 +61,17 @@ private const val SENT_ACK_MS = 1_500L
 internal enum class SendState { Idle, Sending, Failed, Queued }
 
 /** Owns the send so a rotation mid-enqueue neither drops the worker scheduling nor re-enables the form. */
-internal class ShareSendViewModel : ViewModel() {
+internal class ShareSendViewModel(private val io: CoroutineDispatcher = Dispatchers.IO) : ViewModel() {
     var state by mutableStateOf(SendState.Idle)
         private set
 
-    fun send(graph: AppGraph, destination: CaptureDestination, message: String, files: List<IncomingFile>, onQueued: () -> Unit) {
+    /** Runs [enqueue] off the main thread; [onQueued] must not capture the Activity, since this outlives it. */
+    fun send(enqueue: suspend () -> Unit, onQueued: () -> Unit) {
         if (state == SendState.Sending || state == SendState.Queued) return
         state = SendState.Sending
         viewModelScope.launch {
             state = try {
-                withContext(Dispatchers.IO) { graph.capture.enqueue(destination, message, files) }
+                withContext(io) { enqueue() }
                 onQueued()
                 SendState.Queued
             } catch (cancelled: CancellationException) {
@@ -148,7 +148,7 @@ fun ShareScreen(app: B4MApplication, content: SharedContent, onQueued: () -> Uni
                             }
                             val message = listOf(note.trim(), content.text.orEmpty()).filter { it.isNotEmpty() }
                                 .joinToString("\n\n").ifEmpty { attached }
-                            sender.send(graph, destination, message, content.files, onQueued)
+                            sender.send({ graph.capture.enqueue(destination, message, content.files) }, onQueued)
                         },
                     ) { Text(stringResource(R.string.share_send)) }
                 },
