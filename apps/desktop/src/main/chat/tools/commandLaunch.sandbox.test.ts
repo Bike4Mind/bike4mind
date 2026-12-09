@@ -6,6 +6,11 @@ import type { SandboxedCommand } from './sandbox';
 const host = vi.hoisted(() => ({ available: true }));
 vi.mock('./sandbox', () => ({
   sandboxAvailable: () => host.available,
+  protectedOnlyCommand: vi.fn(async (): Promise<SandboxedCommand> => ({
+    executable: '/usr/bin/sandbox-exec',
+    args: ['-f', 'guard.sb'],
+    cleanup: async () => undefined,
+  })),
   sandboxCommand: vi.fn(async (): Promise<SandboxedCommand> => ({
     executable: '/usr/bin/sandbox-exec',
     args: ['-f', 'profile.sb'],
@@ -41,16 +46,23 @@ describe('launchCommand with the sandbox routing', () => {
   });
 
   it.skipIf(process.platform === 'win32')(
-    'launches plain bash when the command was not routed to the sandbox',
+    'launches under the protected-locations profile only when the command was not routed to the sandbox',
     async () => {
-      const launch = await launchCommand('echo hi', ['/work'], [], '/work', { sandboxed: false });
+      const { protectedOnlyCommand } = await import('./sandbox');
+      const launch = await launchCommand('echo hi', ['/work'], ['/work/.env'], '/work', { sandboxed: false });
       const bare = await launchCommand('echo hi', ['/work'], [], '/work');
 
       expect(launch.sandboxed).toBeUndefined();
-      expect(launch.executable).toBe('/bin/bash');
-      expect(bare.executable).toBe('/bin/bash');
+      expect(launch.args).toEqual(['-f', 'guard.sb']);
+      expect(bare.executable).toBe('/usr/bin/sandbox-exec');
+      expect(protectedOnlyCommand).toHaveBeenCalledWith('echo hi', ['/work'], ['/work/.env']);
     }
   );
+
+  it('launches plain bash when this machine has no sandbox', async () => {
+    host.available = false;
+    expect((await launchCommand('echo hi', ['/work'], [], '/work')).executable).toBe('/bin/bash');
+  });
 
   it('refuses rather than running outside when a routed command finds no sandbox', async () => {
     host.available = false;

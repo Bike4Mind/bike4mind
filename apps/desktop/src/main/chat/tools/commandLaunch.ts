@@ -4,7 +4,7 @@ import { COMMAND_TAG_ENV } from './commandTree';
 import { resolveGitBash } from './gitBash';
 import { wslCommand, wslCommandEnv, wslEnvNames, wslLocation } from '../../wsl/wslPath';
 import { resolveLoginShellVariables, resolveUserPath } from './userPath';
-import { sandboxAvailable, sandboxCommand, type SandboxedCommand } from './sandbox';
+import { protectedOnlyCommand, sandboxAvailable, sandboxCommand, type SandboxedCommand } from './sandbox';
 
 export const COMMAND_ENV = 'B4M_DESKTOP_COMMAND';
 
@@ -29,6 +29,9 @@ export async function launchCommand(
     return sandboxCommand(command, roots, protectedPaths);
   }
   const wsl = wslLocation(cwd);
+  // Every other macOS command still runs under the protected-locations profile, so a path built at run time
+  // cannot reach Desktop's data or the permission and hook settings.
+  if (!wsl && sandboxAvailable()) return protectedOnlyCommand(command, roots, protectedPaths);
   if (wsl) {
     // The distro's own bash, so the command gets Linux git, hooks, node_modules and toolchain.
     const enter = wslCommand(wsl, 'bash', []);

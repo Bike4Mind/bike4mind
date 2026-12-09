@@ -1,4 +1,5 @@
 import { ContextNotices } from './ContextNotices';
+import { shellSandboxFor } from './ShellSandboxPreference';
 import {
   acceptTask,
   assertReportCoversCriteria,
@@ -890,8 +891,8 @@ export interface ChatServiceDeps {
    * judge is never called.
    */
   approvalJudge?: () => Promise<ApprovalJudgeSetting>;
-  /** The Settings switch that runs shell commands in the macOS sandbox (tools/sandboxRouting.ts). Absent means off. */
-  shellSandbox?: () => Promise<boolean>;
+  /** The Settings switch that runs shell commands in the macOS sandbox (tools/sandboxRouting.ts): the user's explicit choice, or undefined when none (Approve for me then turns it on). Absent means off. */
+  shellSandbox?: () => Promise<boolean | undefined>;
   /** Diagnosis only: logs each round's phases. See createRoundProbe. */
   turnTiming?: boolean;
   /** Null whenever no session is usable, which is how a signed-out send is refused. */
@@ -5536,11 +5537,13 @@ export class ChatService {
   }
 
   /** Read per tool call, so turning the sandbox on or off applies to the next command. A failed read is off. */
-  private async shellSandboxOn(): Promise<boolean> {
+  private async shellSandboxOn(sessionId: string): Promise<boolean> {
     const read = this.deps.shellSandbox;
     if (!read) return false;
     try {
-      return (await read()) === true;
+      const choice = await read();
+      if (choice !== undefined) return choice;
+      return shellSandboxFor(choice, await this.deps.store.approvalMode(sessionId));
     } catch (error) {
       this.deps.logger.warn(`CHAT: could not read the shell sandbox setting: ${String(error)}`);
       return false;
@@ -7355,7 +7358,7 @@ export class ChatService {
           shareableUnderProtected: this.deps.shareableUnderProtected,
           protectedPaths: this.deps.protectedPaths,
           uncoverablePaths: this.deps.uncoverablePaths,
-          shellSandbox: await this.shellSandboxOn(),
+          shellSandbox: await this.shellSandboxOn(sessionId),
           sessionId,
           callId: call.id,
           background: this.deps.background,

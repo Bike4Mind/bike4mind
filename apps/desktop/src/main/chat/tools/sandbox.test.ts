@@ -1,12 +1,30 @@
 import { execFile, execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir, userInfo } from 'node:os';
 import { createServer } from 'node:net';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { RUN_ROOT_ENV, RUN_ROOT_PREFIX, redirectTmpdir, sandboxedHome } from '../../../../vitest.tempRoot';
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { buildProfile, gitDirectories, protectionFor, sandboxAvailable, sandboxCommand, secretPaths } from './sandbox';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import {
+  buildProfile,
+  buildProtectedOnlyProfile,
+  gitDirectories,
+  protectionFor,
+  sandboxAvailable,
+  protectedOnlyCommand,
+  sandboxCommand,
+  secretPaths,
+} from './sandbox';
 
 const MAX_UNIX_SOCKET_PATH_BYTES = 104;
 
@@ -523,5 +541,53 @@ describe('gitDirectories', () => {
     it('cannot open an app', async () => {
       expect((await run('/usr/bin/open -g -a TextEdit', [worktree], worktree)).ok).toBe(false);
     });
+  });
+});
+
+describe.skipIf(!sandboxAvailable())('protectedOnlyCommand', () => {
+  const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'b4m-guard-')));
+  const data = join(scratch, 'data');
+  mkdirSync(data);
+  afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+
+  async function run(command: string, roots = [scratch]): Promise<{ ok: boolean; output: string }> {
+    const launch = await protectedOnlyCommand(command, roots, [data]);
+    try {
+      const { stdout } = await promisify(execFile)(launch.executable, launch.args, { cwd: scratch });
+      return { ok: true, output: stdout };
+    } catch (error) {
+      const failed = error as { stdout?: string; stderr?: string };
+      return { ok: false, output: `${failed.stdout ?? ''}${failed.stderr ?? ''}` };
+    } finally {
+      await launch.cleanup();
+    }
+  }
+
+  it('refuses a write to a protected path built at run time', async () => {
+    expect((await run('d=$(echo da)ta; echo x > "$d/secret"')).ok).toBe(false);
+    expect((await run('mkdir -p p/.claude && echo {} > p/.claude/$(echo settings).json')).ok).toBe(false);
+    expect(existsSync(join(data, 'secret'))).toBe(false);
+  });
+
+  it('leaves ordinary writes and new repositories alone', async () => {
+    expect(await run('echo ok > plain.txt && cat plain.txt')).toEqual({ ok: true, output: 'ok\n' });
+    const git =
+      'git init -q q && cd q && git config user.email a@b.c && git config user.name n && git commit -q --allow-empty -m x';
+    expect((await run(`${git} && cd .. && git clone -q q r`)).ok).toBe(true);
+    expect((await run('git init -q --bare remote.git && cd q && git push -q ../remote.git HEAD')).ok).toBe(true);
+  });
+
+  it('keeps an existing repository hooks and config unwritable', async () => {
+    execFileSync('git', ['init', '-q', 'guarded'], { cwd: scratch });
+    const roots = [join(scratch, 'guarded')];
+    expect((await run('echo x > .git/hooks/pre-commit', roots)).ok).toBe(false);
+    expect((await run('echo x >> .git/config', roots)).ok).toBe(false);
+  });
+
+  it('does not read-deny credentials, only writes', () => {
+    const profile = buildProtectedOnlyProfile([scratch], [data]);
+    expect(profile).not.toContain('file-read*');
+    expect(profile).not.toContain('(deny network');
+    expect(profile).toContain(`(deny file-write* (subpath "${data}"))`);
   });
 });

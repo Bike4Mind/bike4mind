@@ -274,21 +274,40 @@ export function buildProfile(
     '(deny user-preference-write)',
     '',
   ];
+  lines.push(...protectedLines(writableRoots, alwaysDenied, git, true));
+
+  return `${lines.join('\n')}\n`;
+}
+
+/**
+ * The denies for what must stay unwritable whatever folder was shared: git hooks and control files, Claude
+ * settings, the guarded paths and `alwaysDenied`. With `full` (the full sandbox) credential paths are unreadable
+ * too and every `.git` under the roots is swept; without it only writes are denied, in the locations that exist.
+ */
+function protectedLines(
+  writableRoots: readonly string[],
+  alwaysDenied: readonly string[],
+  git: GitDirectories,
+  full: boolean
+): string[] {
+  const out: string[] = [];
   for (const path of git.protected.flatMap(withRealPath)) {
-    lines.push(`(deny file-write* (subpath "${escapeProfilePath(path)}"))`);
+    out.push(`(deny file-write* (subpath "${escapeProfilePath(path)}"))`);
   }
   // Every repository under a shared folder, not only the one at its root: a nested repo, a submodule
   // (`.git/modules/*`) and another worktree (`.git/worktrees/*`). Writing `.git` itself is denied too,
   // so it cannot be renamed away and back around these rules, nor a `.git` file repointed elsewhere.
-  for (const root of writableRoots.flatMap(withRealPath)) {
+  // The minimal profile leaves this sweep out: it would also refuse `git init` and `git clone`, which create
+  // a `.git`. The repositories that exist when the command starts keep their hooks and config denied above.
+  for (const root of full ? writableRoots.flatMap(withRealPath) : []) {
     const dotGit = `^${profileRegexLiteral(root)}/(.*/)?\\.git`;
-    lines.push(`(deny file-write* (regex #"${dotGit}$"))`, `(deny file-write* (regex #"${gitControl(dotGit)}"))`);
+    out.push(`(deny file-write* (regex #"${dotGit}$"))`, `(deny file-write* (regex #"${gitControl(dotGit)}"))`);
   }
   for (const folder of git.writable.flatMap(withRealPath)) {
-    lines.push(`(deny file-write* (regex #"${gitControl(`^${profileRegexLiteral(folder)}`)}"))`);
+    out.push(`(deny file-write* (regex #"${gitControl(`^${profileRegexLiteral(folder)}`)}"))`);
   }
 
-  lines.push(
+  out.push(
     `(deny file-write* (regex ${CLAUDE_SETTINGS_PROFILE}))`,
     // A `.claude` symlink, or a project config folder renamed away and back, would carry settings past the
     // regex above, which only ever sees the resolved path.
@@ -299,14 +318,14 @@ export function buildProfile(
     )
   );
   for (const guard of guards()) {
-    const operations = guard.readable ? 'file-write*' : 'file-read* file-write*';
+    const operations = guard.readable || !full ? 'file-write*' : 'file-read* file-write*';
     const filter = guard.prefix ? 'prefix' : 'subpath';
     for (const path of withRealPath(guard.path)) {
-      lines.push(`(deny ${operations} (${filter} "${escapeProfilePath(path)}"))`);
+      out.push(`(deny ${operations} (${filter} "${escapeProfilePath(path)}"))`);
     }
   }
   for (const denied of alwaysDenied.flatMap(withRealPath)) {
-    lines.push(`(deny file-read* file-write* (subpath "${escapeProfilePath(denied)}"))`);
+    out.push(`(deny ${full ? 'file-read* ' : ''}file-write* (subpath "${escapeProfilePath(denied)}"))`);
   }
   // A path rule follows the name, not the folder: renaming a protected path's parent (`mv ~/.config ~/.c`)
   // would carry what is inside out from under it.
@@ -316,10 +335,45 @@ export function buildProfile(
     ...git.protected.flatMap(withRealPath),
   ];
   for (const ancestor of new Set(guarded.flatMap(ancestorsOf))) {
-    lines.push(`(deny file-write-unlink (literal "${escapeProfilePath(ancestor)}"))`);
+    out.push(`(deny file-write-unlink (literal "${escapeProfilePath(ancestor)}"))`);
   }
 
-  return `${lines.join('\n')}\n`;
+  return out;
+}
+
+/**
+ * The profile for a command that runs outside the full sandbox: everything is allowed except writing the
+ * protected locations, so network, folders and tools behave as unsandboxed. Seatbelt resolves each path at
+ * run time, so a path a command builds while it runs is denied the same as one written out.
+ */
+export function buildProtectedOnlyProfile(
+  writableRoots: readonly string[],
+  alwaysDenied: readonly string[],
+  git: GitDirectories = { writable: [], protected: [] }
+): string {
+  return ['(version 1)', '(allow default)', '', ...protectedLines(writableRoots, alwaysDenied, git, false), ''].join(
+    '\n'
+  );
+}
+
+/** Wrap `command` in the protected-locations-only profile (buildProtectedOnlyProfile). */
+export async function protectedOnlyCommand(
+  command: string,
+  writableRoots: readonly string[],
+  alwaysDenied: readonly string[]
+): Promise<SandboxedCommand> {
+  const directory = await mkdtemp(join(tmpdir(), 'b4m-desktop-guard-'));
+  const profilePath = join(directory, 'profile.sb');
+  const git = await gitDirectories(writableRoots);
+  await writeFile(profilePath, buildProtectedOnlyProfile(writableRoots, alwaysDenied, git), {
+    encoding: 'utf8',
+    mode: 0o600,
+  });
+  return {
+    executable: SANDBOX_EXEC,
+    args: ['-f', profilePath, '/bin/bash', '-c', command],
+    cleanup: () => rm(directory, { recursive: true, force: true }).catch(() => undefined),
+  };
 }
 
 /**

@@ -15,7 +15,7 @@ import { ApprovalGate } from './tools/ApprovalGate';
 import { toolsForRequest } from './tools/registry';
 import { bashExecute } from './tools/shellTools';
 
-const host = vi.hoisted(() => ({ shellSandbox: false }));
+const host = vi.hoisted(() => ({ shellSandbox: false as boolean | undefined }));
 vi.mock('./tools/sandbox', async importOriginal => ({
   ...(await importOriginal<typeof import('./tools/sandbox')>()),
   sandboxAvailable: () => true,
@@ -319,6 +319,24 @@ describe('ChatService permission rules', () => {
     await run('ask', 'bash_execute', { command: 'wc -l notes.txt', cwd: root, unsandboxed: true });
     await awaitCall('bash_execute', 'awaiting-approval');
     expect(execute).toHaveBeenCalledTimes(1);
+  });
+
+  it.skipIf(process.platform !== 'darwin')(
+    'turns the sandbox on in Approve for me until the user chooses, so leaving it asks',
+    async () => {
+      const execute = vi.spyOn(bashExecute, 'run').mockResolvedValue('test execution');
+      host.shellSandbox = undefined;
+      await run('auto', 'bash_execute', { command: 'echo hi', cwd: root, unsandboxed: true });
+      await awaitCall('bash_execute', 'awaiting-approval');
+      expect(execute).not.toHaveBeenCalled();
+    }
+  );
+
+  it('leaves the sandbox off in Approve for me when the user turned it off', async () => {
+    host.shellSandbox = false;
+    await run('auto', 'bash_execute', { command: 'echo hi', cwd: root, unsandboxed: true });
+    await awaitCall('bash_execute', 'running');
+    expect(calls('bash_execute', 'awaiting-approval')).toHaveLength(0);
   });
 
   it('asks in Ask when only part of a compound command is allowed', async () => {

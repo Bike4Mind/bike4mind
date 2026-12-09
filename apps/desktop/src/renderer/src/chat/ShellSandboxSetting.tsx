@@ -33,7 +33,8 @@ export function useShellSandbox() {
 export function shellSandboxSummary(setting: ShellSandboxSetting | null): string {
   if (setting === null) return 'Loading';
   if (!setting.available) return 'Not available on this computer.';
-  return setting.enabled
-    ? 'Commands run sandboxed, so Approve for me asks less often.'
-    : 'Off. Commands run with your full access.';
+  if (setting.enabled) return 'Commands run sandboxed, so Approve for me asks less often.';
+  return setting.explicit
+    ? 'Off. Commands run with your full access.'
+    : 'On in Approve for me, off in other modes. Choose here to set it for all.';
 }
