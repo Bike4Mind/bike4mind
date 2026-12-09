@@ -45,9 +45,19 @@ describe('ProductionActionButton', () => {
     expect(actions.run).toHaveBeenCalledWith(ACTION);
   });
 
-  it('renders nothing while the item cannot take the action', () => {
+  it('stays visible but disabled with its reason while the item cannot take the action', async () => {
     renderButton(makeActions(), 'Give this shot a prompt first');
-    expect(screen.queryByTestId(TEST_ID)).toBeNull();
+    const button = screen.getByTestId(TEST_ID) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    fireEvent.mouseOver(button.parentElement!);
+    expect(await screen.findByText('Give this shot a prompt first')).toBeInTheDocument();
+  });
+
+  it('names a lock before the item reason', async () => {
+    renderButton(makeActions({ blockedReason: 'Saving your latest edits first' }), 'Give this shot a prompt first');
+    fireEvent.mouseOver(screen.getByTestId(TEST_ID).parentElement!);
+    expect(await screen.findByText('Saving your latest edits first')).toBeInTheDocument();
+    expect(screen.queryByText('Give this shot a prompt first')).toBeNull();
   });
 
   it('renders nothing outside the actions context', () => {

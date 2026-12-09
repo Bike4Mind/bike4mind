@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useContext, useEffect, useId, useState } from 'react';
 import { styled } from '@mui/system';
 import {
   Button,
@@ -49,7 +49,7 @@ import {
   updateShot,
   type StudioShotPatch,
 } from './shotListEdits';
-import { useFieldAutosave } from './useFieldAutosave';
+import { FieldDirtyReporterContext, useFieldAutosave } from './useFieldAutosave';
 import { useLibraryPicker } from './useLibraryPicker';
 
 const ShotList = styled('ol')({ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: '10px' });
@@ -422,6 +422,7 @@ type CommitFieldProps = {
 };
 
 // Text is edited locally and committed on blur, so a field being typed into is never trimmed or reset under the caret.
+// The uncommitted draft still counts as an unsaved edit, so the AI actions wait for it (FieldDirtyReporterContext).
 const useCommitText = ({ value, onCommit }: Pick<CommitFieldProps, 'value' | 'onCommit'>) => {
   const [draft, setDraft] = useState(value);
   const [committed, setCommitted] = useState(value);
@@ -429,6 +430,14 @@ const useCommitText = ({ value, onCommit }: Pick<CommitFieldProps, 'value' | 'on
     setCommitted(value);
     setDraft(value);
   }
+  const key = useId();
+  const reportDirty = useContext(FieldDirtyReporterContext);
+  // Trimmed, since the shot edit trims on save: a trailing space alone would otherwise stay dirty forever.
+  const isDirty = draft.trim() !== value.trim();
+  useEffect(() => {
+    reportDirty?.(key, isDirty);
+  }, [reportDirty, key, isDirty]);
+  useEffect(() => () => reportDirty?.(key, false), [reportDirty, key]);
   return {
     value: draft,
     onChange: (event: { target: { value: string } }) => setDraft(event.target.value),

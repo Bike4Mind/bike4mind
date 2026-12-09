@@ -25,7 +25,7 @@ import DirectButton from './DirectButton';
 import HookVariationButton from './HookVariationButton';
 import { probeMediaDurationMs } from './probeMediaDuration';
 import ProductionActionButton from './ProductionActionButton';
-import { ProductionActionsContext } from './productionActionsContext';
+import { ProductionActionsContext, RUNNING_MESSAGE } from './productionActionsContext';
 import { ExportPanel } from './ExportPanel';
 import SecondsField from './SecondsField';
 import ShotsBoard from './ShotsBoard';
@@ -43,7 +43,7 @@ import TimelinePreview from './TimelinePreview';
 import TimelineTracks, { type AddClipRequest } from './TimelineTracks';
 import { usePlaybackClock, usePlaybackTime, type PlaybackClock } from './usePlaybackClock';
 import { useTimelineAutosave, type TimelineEditorIssue, type TimelineSaveStatus } from './useTimelineAutosave';
-import { AutosavePausedContext, FieldDirtyReporterContext, type AutosavedField } from './useFieldAutosave';
+import { AutosavePausedContext, FieldDirtyReporterContext } from './useFieldAutosave';
 import { useTimelineFiles } from './useTimelineFiles';
 
 // Used when the browser cannot read a picked file's length; the clip can be trimmed to fit afterwards.
@@ -182,9 +182,9 @@ const ProductionEditor = ({
     context,
     locked
   );
-  const [dirtyFields, setDirtyFields] = useState<ReadonlySet<AutosavedField>>(new Set());
+  const [dirtyFields, setDirtyFields] = useState<ReadonlySet<string>>(new Set());
   const reportFieldDirty = useCallback(
-    (field: AutosavedField, fieldIsDirty: boolean) =>
+    (field: string, fieldIsDirty: boolean) =>
       setDirtyFields(current => {
         if (current.has(field) === fieldIsDirty) return current;
         const next = new Set(current);
@@ -261,7 +261,14 @@ const ProductionEditor = ({
   const noShots = composition.shots.length === 0 ? 'Add shots first' : undefined;
   const noVoiceLine =
     noShots ?? (composition.shots.some(shot => shot.voiceLine) ? undefined : 'Give a shot a voice line first');
-  const showAudioActions = actions !== null && noShots === undefined;
+  const showAudioActions = actions !== null;
+  // Read from the page's context, not `actions`: the lock is never the editor's own unsaved-edits reason.
+  const lock = ((): { reason: string; text: string } => {
+    if (pageActions?.blockedReason) return { reason: 'direct', text: pageActions.blockedReason };
+    if (pageActions?.running)
+      return { reason: pageActions.running.kind, text: RUNNING_MESSAGE[pageActions.running.kind] };
+    return { reason: 'unknown', text: 'AI is editing' };
+  })();
 
   const timelineIsEmpty = timeline.tracks.every(track => track.clips.length === 0);
 
@@ -276,8 +283,9 @@ const ProductionEditor = ({
                 variant="soft"
                 startDecorator={<CircularProgress size="sm" />}
                 data-testid="production-ai-editing"
+                data-reason={lock.reason}
               >
-                AI is editing... Changes appear here as they land; you can edit again when it finishes.
+                {lock.text}... Changes appear here as they land; you can edit again when it finishes.
               </Alert>
             )}
             <Stack
@@ -289,7 +297,7 @@ const ProductionEditor = ({
               <Toolbar>
                 <DirectButton composition={composition} blocked={blocksNavigation || locked} />
                 <TitleField compositionId={composition.id} initialTitle={composition.title} />
-                <HookVariationButton composition={composition} hasUnsavedEdits={isDirty || dirtyFields.size > 0} />
+                <HookVariationButton composition={composition} hasUnsavedEdits={hasUnsavedEdits} />
                 <SecondsField
                   label="Length"
                   valueMs={timeline.durationMs}
@@ -478,6 +486,13 @@ const TitleField = ({ compositionId, initialTitle }: { compositionId: string; in
   const [title, setTitle] = useState(initialTitle);
   const [savedTitle, setSavedTitle] = useState(initialTitle);
   const update = useUpdateStudioComposition(compositionId);
+  // An empty title resets on blur, so only a real new title counts as an unsaved edit.
+  const isDirty = title.trim() !== savedTitle && title.trim() !== '';
+  const reportDirty = useContext(FieldDirtyReporterContext);
+  useEffect(() => {
+    reportDirty?.('title', isDirty);
+  }, [reportDirty, isDirty]);
+  useEffect(() => () => reportDirty?.('title', false), [reportDirty]);
 
   const commit = () => {
     const trimmed = title.trim();

@@ -93,16 +93,29 @@ vi.mock('@client/app/components/Files/EmbeddedFileBrowser', () => ({
 }));
 
 import ProductionEditor from './ProductionEditor';
+import { ProductionActionsContext, type ProductionActions } from './productionActionsContext';
 import { FIELD_AUTOSAVE_DELAY_MS } from './useFieldAutosave';
 import { SAVE_DEBOUNCE_MS } from './useTimelineAutosave';
 
 const appTheme = extendTheme({ ...getThemeConfig() });
 
-const renderEditor = (composition: StudioCompositionResponse, locked = false) => {
+const renderEditor = (
+  composition: StudioCompositionResponse,
+  locked = false,
+  actions: Partial<ProductionActions> | null = null
+) => {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const value: ProductionActions | null = actions && {
+    running: null,
+    run: vi.fn(async () => undefined),
+    creditsFor: () => 12,
+    ...actions,
+  };
   const Wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={queryClient}>
-      <CssVarsProvider theme={appTheme}>{children}</CssVarsProvider>
+      <CssVarsProvider theme={appTheme}>
+        <ProductionActionsContext.Provider value={value}>{children}</ProductionActionsContext.Provider>
+      </CssVarsProvider>
     </QueryClientProvider>
   );
   return render(<ProductionEditor composition={composition} locked={locked} />, { wrapper: Wrapper });
@@ -342,6 +355,7 @@ describe('ProductionEditor', () => {
     vi.useFakeTimers();
     const { unmount } = renderEditor(composition(), true);
     expect(screen.getByTestId('production-ai-editing')).toHaveTextContent('AI is editing...');
+    expect(screen.getByTestId('production-ai-editing')).toHaveAttribute('data-reason', 'unknown');
     expect(screen.getByTestId('production-editor')).toHaveAttribute('data-locked', 'true');
 
     fireEvent.click(screen.getByTestId('production-add-captions-btn'));
@@ -350,6 +364,62 @@ describe('ProductionEditor', () => {
     unmount();
     await elapse(100);
     expect(h.updateMutate).not.toHaveBeenCalled();
+  });
+
+  it('names Direct in the lock banner while it edits the production', () => {
+    renderEditor(composition(), true, { blockedReason: 'Direct is editing this production' });
+    const banner = screen.getByTestId('production-ai-editing');
+    expect(banner).toHaveTextContent('Direct is editing this production...');
+    expect(banner).toHaveAttribute('data-reason', 'direct');
+  });
+
+  it('names the running one-click action in the lock banner', () => {
+    renderEditor(composition(), true, { running: { kind: 'change_music' } });
+    const banner = screen.getByTestId('production-ai-editing');
+    expect(banner).toHaveTextContent('Changing the music...');
+    expect(banner).toHaveAttribute('data-reason', 'change_music');
+  });
+
+  it('shows the audio actions disabled when there are no shots yet', () => {
+    renderEditor(composition(), false, {});
+    for (const id of ['voiceover', 'music', 'sfx'])
+      expect(screen.getByTestId(`production-action-${id}-btn`)).toBeDisabled();
+  });
+
+  it('shows a shot without a prompt or take with its actions disabled', () => {
+    renderEditor({ ...composition(), shots: [{ id: 'shot-1', title: 'Hook', fileIds: [] }] }, false, {});
+    expect(screen.getByTestId('production-shot-0-regenerate-btn')).toBeDisabled();
+    expect(screen.getByTestId('production-shot-0-animate-btn')).toBeDisabled();
+  });
+
+  it('waits for a typed shot prompt or title to save before any AI action', () => {
+    renderEditor(
+      { ...composition(), shots: [{ id: 'shot-1', title: 'Hook', prompt: 'A runner', voiceLine: 'Go', fileIds: [] }] },
+      false,
+      {}
+    );
+    const regenerate = screen.getByTestId('production-shot-0-regenerate-btn');
+    const hook = screen.getByTestId('production-hook-variation-btn');
+    const music = screen.getByTestId('production-action-music-btn');
+    expect(regenerate).toBeEnabled();
+    expect(hook).toBeEnabled();
+
+    const prompt = screen.getByTestId('production-shot-0-prompt-input');
+    fireEvent.change(prompt, { target: { value: 'A runner at dawn' } });
+    expect(regenerate).toBeDisabled();
+    expect(hook).toBeDisabled();
+    expect(music).toBeDisabled();
+    expect(h.blocker.options).toMatchObject({ enableBeforeUnload: true });
+
+    // Typing it back to the saved text (bar a trailing space) leaves nothing to save.
+    fireEvent.change(prompt, { target: { value: 'A runner ' } });
+    expect(regenerate).toBeEnabled();
+
+    fireEvent.change(screen.getByTestId('production-title-input'), { target: { value: 'Summer ad' } });
+    expect(regenerate).toBeDisabled();
+    expect(hook).toBeDisabled();
+    fireEvent.change(screen.getByTestId('production-title-input'), { target: { value: '' } });
+    expect(regenerate).toBeEnabled();
   });
 
   it('disables the Direct entry point while locked', () => {
