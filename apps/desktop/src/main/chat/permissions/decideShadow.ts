@@ -2,8 +2,8 @@ import type { ChatApprovalMode } from '@shared/chat';
 import { type ApprovalGate, partAllowed } from '../tools/ApprovalGate';
 import { scanShell } from '../tools/shellScan';
 import type { ApprovalAlways, ApprovalPart, ApprovalPrompt, ToolContext, ToolDefinition } from '../tools/types';
-import { decide, type Decision, type PartVerdict } from './decide';
-import { type GateFacts, partsFromPrompt } from './decideInputs';
+import { decide, type Decision, type DecisionPart, type PartVerdict } from './decide';
+import { type GateFacts, partsFromEffects, partsFromPrompt } from './decideInputs';
 import { placeUnread } from './decideUnread';
 import { hardFloor } from './hardFloor';
 import { resolveSubject } from './resolveSubject';
@@ -36,6 +36,11 @@ export interface ShadowCall {
 export interface ShadowResult {
   legacy: { verdict: PartVerdict; by: string };
   next: Decision;
+  /** `decide` on the parts the tool reports itself (`partsFromEffects`), without `placeUnread`. */
+  native: Decision;
+  /** What `partsFromPrompt` and `partsFromEffects` built, without `placeUnread`, for comparing them. */
+  readBack: DecisionPart[];
+  reported: DecisionPart[];
   reasonCodes: readonly string[];
 }
 
@@ -155,15 +160,22 @@ export async function shadowCall(call: ShadowCall): Promise<ShadowResult | null>
   const command = SHELL_TOOL_NAMES.has(call.name) && typeof input.command === 'string' ? input.command : undefined;
   const gathered: Gathered = { prompt, subject, sessionId: context.sessionId ?? '', command };
   const facts = gateFacts(call, gathered);
+  const readBack = partsFromPrompt(prompt, facts, call.name);
+  const reported = partsFromEffects(prompt, facts, call.name);
   if (call.placeUnread && command !== undefined) {
     const start = context.workingDirectory ?? context.roots[0] ?? process.cwd();
     const scan = await scanShell(command, start, context.roots).catch(() => null);
     facts.unread = stops => placeUnread(scan, stops);
   }
-  const parts = partsFromPrompt(prompt, facts, call.name);
+  const parts = facts.unread ? partsFromPrompt(prompt, facts, call.name) : readBack;
+  const decideOn = (on: readonly DecisionPart[]): Decision =>
+    decide({ mode: call.mode, parts: on, looping: call.looping, judge: 'ready' });
   return {
     legacy: legacyVerdict(call, gathered),
-    next: decide({ mode: call.mode, parts, looping: call.looping, judge: 'ready' }),
+    next: decideOn(parts),
+    native: decideOn(reported),
+    readBack,
+    reported,
     reasonCodes: prompt?.reasonCodes ?? [],
   };
 }

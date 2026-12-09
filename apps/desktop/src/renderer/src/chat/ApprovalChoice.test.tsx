@@ -131,6 +131,7 @@ describe('approval mode copy', () => {
   it('names what full access still asks about', () => {
     const notes = APPROVAL_MODE_FOOTNOTES.join(' ');
     expect(notes).toMatch(/"Full access" asks only before an action that cannot be undone/);
+    expect(notes).toMatch(/names in a form Desktop cannot read, permission and hook settings/);
     expect(notes).not.toMatch(/credits/i);
     expect(notes).toMatch(/cannot be undone/i);
     expect(notes).not.toMatch(/signed in to/i);

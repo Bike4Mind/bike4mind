@@ -175,8 +175,7 @@ describe('ChatService permission rules', () => {
     expect(execute).toHaveBeenCalledTimes(1);
   });
 
-  // The auto case was removed: an assembled settings write is just an unfollowable command now, which auto runs
-  // unasked unless the judge rates it high (covered in ChatService.approvalJudge.test.ts).
+  // A settings write the shell assembles at run time cannot be told from any other command Desktop cannot follow.
   it.each(['full'] as const)(
     'runs an assembled settings write in %s: the scan cannot tell it from any unfollowable command',
     async mode => {

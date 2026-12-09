@@ -90,7 +90,7 @@ export const APPROVAL_MODE_FOOTNOTES: readonly string[] = [
   'Your own permission rules still apply in every mode: deny rules block and ask rules ask.',
   'Deleting a conversation always asks, in every mode, because it cannot be undone.',
   'File edits into this app\'s own data folder or your credential folders such as ~/.ssh are refused in every mode. A command that writes one asks in "Approve for me".',
-  '"Full access" asks only before an action that cannot be undone, a command Desktop can see writes permission and hook settings or reaches this app\'s data or a credential folder, and a command that reaches a WSL distro this project has no folder in.',
+  '"Full access" asks only before an action that cannot be undone, a command that writes, or names in a form Desktop cannot read, permission and hook settings, a command that reaches this app\'s data or a credential folder, and a command that reaches a WSL distro this project has no folder in.',
   'Full access lasts until you quit: a conversation left on it reopens on "Ask for approval".',
   'A session the agent starts on its own never runs at full access; it inherits at most "Approve for me".',
   'A new conversation starts in the mode you picked last, except "Full access", which is never carried over.',

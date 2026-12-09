@@ -15,6 +15,11 @@ describe('every registered tool obeys the design rules', () => {
     expect(new Set(tools.map(t => t.name)).size).toBe(tools.length);
   });
 
+  it('never reuses a name between tools and stdio aliases', () => {
+    const names = ALL_TOOLS.flatMap(t => [t.name, ...(t.stdioAliases ?? [])]);
+    expect(new Set(names).size).toBe(names.length);
+  });
+
   it('has no violations', () => {
     expect(tools.flatMap(checkToolDesign)).toEqual([]);
   });

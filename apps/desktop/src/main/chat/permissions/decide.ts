@@ -104,6 +104,8 @@ export interface DecisionPart {
   /** What the card and the log call this part: the sub-command, the folder, or the tool. */
   id: string;
   kind: 'command' | 'folder' | 'call';
+  /** For a command part: its position in the script. */
+  index?: number;
   /** Empty for a call no tool gates (a file read): only a deny or ask rule can stop it. */
   effects: readonly Effect[];
   /** The strongest rule that names this part: deny over ask over allow. */
@@ -131,6 +133,8 @@ export type PartVerdict = 'allow' | 'ask' | 'deny' | 'judge';
 export interface PartDecision {
   id: string;
   kind: DecisionPart['kind'];
+  /** For a command part: its position in the script. */
+  index?: number;
   verdict: PartVerdict;
   step: DecisionStep;
   /** The effect that decided the part; absent for an ungated part or a rule that settled it whole. */
@@ -183,7 +187,7 @@ function decideEffect(part: DecisionPart, effect: Effect, input: DecisionInput):
 }
 
 function decidePart(part: DecisionPart, input: DecisionInput): PartDecision {
-  const named = { id: part.id, kind: part.kind };
+  const named = { id: part.id, kind: part.kind, ...(part.index !== undefined ? { index: part.index } : {}) };
   if (part.rule?.list === 'deny') return { ...named, verdict: 'deny', step: 'deny-rule', rule: part.rule.text };
   if (part.effects.length === 0) {
     return part.rule?.list === 'ask'
