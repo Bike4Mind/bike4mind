@@ -3,17 +3,16 @@ import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
 import type { ChatQueuedMessage } from '@shared/chat';
 import { CloseIcon, SkipAheadIcon } from './icons';
-import { contentColumnSx } from './layout';
 import { queuedPreview } from './queuedMessages';
 import { AUTOMATIC_TAGS } from './relayRows';
 
 /**
- * What is waiting to be sent, above the composer.
+ * What is waiting to be sent, drawn after the latest turn.
  *
  * Deliberately not styled like a sent message: a queued one has to read as still in the user's
- * hands, so it sits outside the transcript, above the input it came from, and carries the one
- * control that takes it back. A queue nobody can see into or cancel would be worse than no
- * queue at all - the user would have no way to tell what is about to be said on their behalf.
+ * hands, so it carries the one control that takes it back. A queue nobody can see into or cancel
+ * would be worse than no queue at all - the user would have no way to tell what is about to be
+ * said on their behalf.
  *
  * Normally exactly one row: sending again while a message is pending appends to that message.
  * It still maps over a list so a release that hands back more than one has somewhere to draw.
@@ -37,7 +36,7 @@ export function QueuedMessageList({
   if (messages.length === 0) return null;
 
   return (
-    <Stack spacing={0.5} sx={{ ...contentColumnSx, pt: 1.5 }} data-testid="composer-queued-list">
+    <Stack spacing={0.5} data-testid="thread-queued-list">
       {messages.map(message => (
         <Stack
           key={message.id}
@@ -52,7 +51,7 @@ export function QueuedMessageList({
             px: 1,
             py: 0.75,
           }}
-          data-testid="composer-queued-message"
+          data-testid="thread-queued-message"
           data-relay={message.relay ? 'true' : undefined}
         >
           {/* A relayed message is named by its sender, not labelled "Queued": the user did not
@@ -77,7 +76,7 @@ export function QueuedMessageList({
               minWidth: 0,
               whiteSpace: 'pre-wrap',
               // A message that grew by appending stays readable, without letting a long one
-              // push the composer down the screen.
+              // take over the view.
               display: '-webkit-box',
               WebkitLineClamp: 3,
               WebkitBoxOrient: 'vertical',
@@ -104,7 +103,7 @@ export function QueuedMessageList({
               onClick={() => onSendNow(message.id)}
               aria-label="Stop the reply and send this message now"
               title="Send now"
-              data-testid="composer-send-now-queued-btn"
+              data-testid="thread-queued-send-now-btn"
             >
               <SkipAheadIcon />
             </IconButton>
@@ -117,7 +116,7 @@ export function QueuedMessageList({
             sx={{ alignSelf: 'flex-start' }}
             onClick={() => onCancel(message.id)}
             aria-label={message.relay ? 'Do not run this message' : 'Cancel this queued message'}
-            data-testid="composer-cancel-queued-btn"
+            data-testid="thread-queued-cancel-btn"
           >
             <CloseIcon />
           </IconButton>
