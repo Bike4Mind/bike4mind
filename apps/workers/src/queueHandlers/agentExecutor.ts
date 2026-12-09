@@ -185,6 +185,7 @@ import {
   clampMaxIterationsForOverCapAggregationWake,
   clampMaxIterationsForUnrunnableAggregationWake,
   isDagAggregationWake,
+  abortChildExecution,
   abortDagChildren,
   makeDagDispatcher,
   onDagNodeTerminal,
@@ -3436,12 +3437,15 @@ async function runExecution(
     const cascadeHandoffAbort = async (): Promise<void> => {
       const childExecutionId = handoffSignal.awaitingSubagent?.childExecutionId;
       if (childExecutionId) {
-        await agentExecutionRepository.setAbortFlag(childExecutionId).catch(err => {
-          logger.warn('[Abort] Failed to set abort on handed-off subagent child', {
+        const child = await agentExecutionRepository.getPollableStatus(childExecutionId).catch(err => {
+          logger.warn('[Abort] Failed to read handed-off subagent child', {
             childExecutionId,
             error: err instanceof Error ? err.message : String(err),
           });
+          return null;
         });
+        // An unreadable child still gets the flag, so a running one stops at its next check.
+        await abortChildExecution(childExecutionId, child?.status ?? 'running', logger);
       }
       if (dagHandoffSignal.awaitingDagChildren) {
         await abortDagChildren(executionId, logger).catch(err => {

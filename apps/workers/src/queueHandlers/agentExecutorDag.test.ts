@@ -830,7 +830,6 @@ describe('abort before a DAG node starts', () => {
     await dispatcher.dispatchNode({ childExecutionId: 'child-1', dagNodeId: 'n1' });
 
     expect(sqsSendMock).not.toHaveBeenCalled();
-    expect(setAbortFlagMock).toHaveBeenCalledWith('child-1');
     expect(markAbortedMock).toHaveBeenCalledWith('child-1');
   });
 
@@ -840,13 +839,14 @@ describe('abort before a DAG node starts', () => {
       { _id: 'running-1', status: 'running', dagNodeId: 'b' },
       { _id: 'done-1', status: 'completed', dagNodeId: 'c' },
       { _id: 'failed-1', status: 'failed', dagNodeId: 'd' },
+      { _id: 'parked-1', status: 'awaiting_permission', dagNodeId: 'e' },
     ]);
 
     await abortDagChildren('p1', silentLogger);
 
-    expect(setAbortFlagMock.mock.calls.map(c => c[0])).toEqual(['pending-1', 'running-1']);
-    // A running child's own executor records the abort; only the unowned one is marked here.
-    expect(markAbortedMock.mock.calls.map(c => c[0])).toEqual(['pending-1']);
+    // A running child's own executor records the abort; parked ones are marked here.
+    expect(setAbortFlagMock.mock.calls.map(c => c[0])).toEqual(['running-1']);
+    expect(markAbortedMock.mock.calls.map(c => c[0])).toEqual(['pending-1', 'parked-1']);
   });
 
   it('abortDagChildren keeps going when one child write fails', async () => {
@@ -854,11 +854,10 @@ describe('abort before a DAG node starts', () => {
       { _id: 'pending-1', status: 'pending', dagNodeId: 'a' },
       { _id: 'pending-2', status: 'pending', dagNodeId: 'b' },
     ]);
-    setAbortFlagMock.mockRejectedValueOnce(new Error('write failed'));
+    markAbortedMock.mockRejectedValueOnce(new Error('write failed'));
 
     await abortDagChildren('p1', silentLogger);
 
-    expect(setAbortFlagMock).toHaveBeenCalledTimes(2);
-    expect(markAbortedMock.mock.calls.map(c => c[0])).toEqual(['pending-2']);
+    expect(markAbortedMock.mock.calls.map(c => c[0])).toEqual(['pending-1', 'pending-2']);
   });
 });

@@ -125,6 +125,7 @@ const mockRecordUserActivity = vi.hoisted(() => vi.fn());
 vi.mock('@server/users/recordUserActivity', () => ({ recordUserActivity: mockRecordUserActivity }));
 
 import { handleGateResponse } from '@bike4mind/server-utils/agentExecution/gateResponse';
+import { agentExecutionRepository } from '@bike4mind/database';
 import { func, handlePermissionResponse } from './agentExecute';
 
 const noopLogger = { info: vi.fn(), error: vi.fn(), warn: vi.fn(), updateMetadata: vi.fn() };
@@ -1033,6 +1034,33 @@ describe('WebSocket live activity settlement', () => {
       noopLogger as never
     );
     expect(endAgentRunLiveActivity).toHaveBeenCalledWith(execution, { status: 'stopped' }, noopLogger);
+  });
+
+  it('reads the run again after setting the flag, so a handoff written in between is still aborted', async () => {
+    const handedOff = {
+      ...baseExecution,
+      status: 'awaiting_subagent',
+      waitingOnChild: { childExecutionId: 'child-1' },
+    };
+    mockFindById.mockResolvedValueOnce({ ...baseExecution, status: 'running' }).mockResolvedValueOnce(handedOff);
+    vi.mocked(verifyApiKey).mockRejectedValueOnce(new UnauthorizedError('JWT required'));
+    vi.mocked(verifyJwtToken).mockResolvedValueOnce({ id: 'user-1' } as never);
+    const handle = func as unknown as (event: unknown, context: unknown, logger: typeof noopLogger) => Promise<unknown>;
+    await handle(
+      {
+        body: JSON.stringify({
+          accessToken: 'token',
+          action: 'agent_execute',
+          command: 'abort',
+          executionId: 'exec-1',
+        }),
+        requestContext: { connectionId: 'conn-1', domainName: 'example.test', stage: 'test' },
+      } as never,
+      {} as never,
+      noopLogger as never
+    );
+    expect(agentExecutionRepository.markAborted).toHaveBeenCalledWith('exec-1');
+    expect(agentExecutionRepository.setAbortFlag).toHaveBeenCalledWith('child-1');
   });
 
   it('routes a gate_response message to handleGateResponse', async () => {

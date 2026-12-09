@@ -29,6 +29,7 @@ const h = vi.hoisted(() => ({
   tool: 'coordinate_task' as 'coordinate_task' | 'delegate_to_agent',
   abortAt: 'none' as 'none' | 'beforeDispatch' | 'afterDispatch',
   subagentChildId: '',
+  subagentStatus: 'running' as 'running' | 'awaiting_permission',
 }));
 
 vi.mock('@aws-sdk/client-sqs', async () => {
@@ -226,7 +227,7 @@ async function runParent() {
   const child = await agentExecutionRepository.create({
     ...base,
     query: 'Research one topic',
-    status: 'running',
+    status: h.subagentStatus,
     parentExecutionId: parent.id,
   });
   h.subagentChildId = child.id;
@@ -259,6 +260,7 @@ describe('abort during a subagent / DAG handoff, end to end', () => {
     h.llmTurns = 0;
     h.tool = DAG_TOOL;
     h.abortAt = 'none';
+    h.subagentStatus = 'running';
   });
 
   it('control: without an abort the parent waits on its DAG children', async () => {
@@ -306,7 +308,18 @@ describe('abort during a subagent / DAG handoff, end to end', () => {
     h.abortAt = 'afterDispatch';
     const run = await runParent();
     const { agentExecutionRepository } = await import('@bike4mind/database');
+    const { onDagNodeTerminal } = await import('./agentExecutorDag');
+    h.sqs.length = 0;
 
+    const root = run.dagChildren.find(c => c.dagNodeId === 'a')!;
+    await agentExecutionRepository.updateStatus(String(root._id), 'completed');
+    await onDagNodeTerminal({
+      child: { id: String(root._id), parentExecutionId: run.parent!.id, dagNodeId: 'a', status: 'completed' },
+      connectionId: 'conn-1',
+      logger: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} } as never,
+    });
+
+    expect(h.sqs).toHaveLength(0);
     const claimed = await agentExecutionRepository.claimExecution(run.parent!.id, ['awaiting_dag_children'], 'running');
     expect(claimed).toBeFalsy();
     expect((await agentExecutionRepository.findById(run.parent!.id))?.status).toBe('aborted');
@@ -323,5 +336,15 @@ describe('abort during a subagent / DAG handoff, end to end', () => {
     expect(run.continuations).toHaveLength(0);
     expect(h.wsEvents).toContainEqual(expect.objectContaining({ action: 'failed', reason: 'aborted' }));
     expect(h.wsEvents.some(e => e.action === 'resumed')).toBe(false);
+  });
+
+  it('an abort during delegate_to_agent marks a handed-off child parked on a permission prompt aborted', async () => {
+    h.tool = DELEGATE_TOOL;
+    h.abortAt = 'beforeDispatch';
+    h.subagentStatus = 'awaiting_permission';
+    const run = await runParent();
+
+    expect(run.parent?.status).toBe('aborted');
+    expect(run.subagentChild?.status).toBe('aborted');
   });
 });

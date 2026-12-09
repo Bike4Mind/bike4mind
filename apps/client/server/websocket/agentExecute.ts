@@ -363,8 +363,8 @@ async function handleAbort(
   endpoint: string,
   logger: Logger
 ): Promise<void> {
-  const execution = await agentExecutionRepository.findById(cmd.executionId);
-  if (!execution || execution.userId !== userId) {
+  const owned = await agentExecutionRepository.findById(cmd.executionId);
+  if (!owned || owned.userId !== userId) {
     await sendAgentEvent(connectionId, endpoint, {
       action: 'agent_error',
       message: 'Execution not found',
@@ -373,6 +373,10 @@ async function handleAbort(
   }
 
   await agentExecutionRepository.setAbortFlag(cmd.executionId);
+  // Re-read after the flag: an executor handing off to a subagent/DAG between the read above
+  // and the flag write would otherwise leave its children uncascaded. Its abort-guarded
+  // setWaitingOn* writes fail once the flag is set, so one of the two sides always cascades.
+  const execution = (await agentExecutionRepository.findById(cmd.executionId)) ?? owned;
 
   // No executor is currently running for these statuses, so the abort flag won't be
   // polled. Mark aborted directly. `awaiting_subagent` joins the list because the
