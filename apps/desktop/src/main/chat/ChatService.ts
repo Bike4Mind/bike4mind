@@ -388,6 +388,7 @@ import {
   type JudgeRecord,
 } from './permissions/approvalJudge';
 import { JudgeBreaker, type JudgeEpoch } from './permissions/judgeBreaker';
+import { JudgeConnection, type JudgeRequestOptions } from './permissions/judgeConnection';
 import { resolveSubject } from './permissions/resolveSubject';
 import {
   CLAUDE_CODE_TOOLS,
@@ -1278,6 +1279,8 @@ export class ChatService {
   private readonly judgeCache = new JudgeCache();
   /** Where the judge stops deciding for the rest of a turn; see JudgeBreaker. */
   private readonly judgeBreaker = new JudgeBreaker();
+  /** The judge's shared keep-alive connection to the completion endpoint; see JudgeConnection. */
+  private readonly judgeConnection = new JudgeConnection();
 
   /**
    * Spawned sessions with an autonomous turn running, and who to tell when it ends.
@@ -9764,6 +9767,7 @@ export class ChatService {
     // either - only the options that actually run the call can have been remembered.
     const runnable = (prompt.choice?.options ?? []).filter(option => !option.redirect);
     const mode = await this.deps.store.approvalMode(sessionId);
+    if (mode === 'auto') this.prewarmJudgeConnection();
     const patterns = prompt.always?.commands.map(command => command.pattern);
     const reasonCodes = prompt.reasonCodes ? [...prompt.reasonCodes] : undefined;
     const sandboxed = prompt.sandboxed;
@@ -10674,7 +10678,7 @@ export class ChatService {
         model,
         input: buildJudgeInput(session.messages, call, context, prompt.reasonCodes, root),
         signal,
-        complete: async (request, judgeSignal) => {
+        complete: async (request, judgeSignal, report) => {
           let reply = '';
           await this.streamAuxiliary(
             api,
@@ -10683,7 +10687,8 @@ export class ChatService {
               if (event.type === 'content') reply += event.text ?? '';
             },
             judgeSignal,
-            attributed
+            attributed,
+            this.judgeConnection.requestOptions(report ?? (() => undefined))
           );
           return reply;
         },
@@ -10691,6 +10696,12 @@ export class ChatService {
       this.judgeCache.remember(sessionId, epoch, key, record);
       if (record.failure && record.failure !== 'unavailable') {
         this.deps.logger.debug(`PERMISSIONS: approval judge ${record.failure} for ${call.name} in ${sessionId}`);
+      }
+      if (record.model && !record.cached) {
+        this.deps.logger.debug(
+          `PERMISSIONS: approval judge timing for ${call.name} in ${sessionId}: total ${record.ms} ms, ` +
+            `connect ${record.connectMs ?? 'n/a'} ms, first byte ${record.ttfbMs ?? 'n/a'} ms`
+        );
       }
       return record;
     } catch (error) {
@@ -10709,7 +10720,8 @@ export class ChatService {
     request: CompletionRequest,
     onEvent: (event: CompletionStreamEvent) => void,
     signal: AbortSignal,
-    attributed?: AuxiliaryRun
+    attributed?: AuxiliaryRun,
+    connection?: JudgeRequestOptions
   ): Promise<void> {
     if (isLocalModel(request.model)) {
       const thinking = createThinkFilter();
@@ -10739,13 +10751,28 @@ export class ChatService {
           attribution ? { ...request, run: attribution } : request,
           onEvent,
           signal,
-          payerOption(attributed?.payer)
+          { ...payerOption(attributed?.payer), ...(connection ? { connection } : {}) }
         ),
       // A budgeted run keeps its id: re-minting would restart the budget at zero.
       () =>
         attributed && !attributed.budgeted ? this.forgetServerRun(attributed.session, attributed.run.runId) : undefined,
       { budgeted: attributed?.budgeted }
     );
+  }
+
+  /**
+   * Opens the judge's connection ahead of a call that may need it. Fire and forget: a failure of
+   * any kind (no sign-in, no lookup, no network) only means the judge connects for itself, so it
+   * can never delay or change a decision.
+   */
+  private prewarmJudgeConnection(): void {
+    void (async () => {
+      if ((await this.judgeSetting()) === 'off') return;
+      const api = this.deps.getApiClient();
+      if (!api) return;
+      const { endpoint } = await this.resolveServerConfig(api);
+      this.judgeConnection.warm(new URL(endpoint, api.getAxiosInstance().defaults.baseURL).href);
+    })().catch(() => undefined);
   }
 
   /** The model the deployment's ApprovalJudgeModel setting resolves to here, or null when none is usable. */

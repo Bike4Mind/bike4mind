@@ -6,6 +6,7 @@ import type {
   ContextNoticeKind,
 } from '@shared/chat';
 import { HELD_CONTEXT_NOTICE_KINDS } from '@shared/chat';
+import type { LoopState } from '@shared/loop';
 import type { PendingTaskDecision } from '@shared/orchestration';
 import {
   LOCAL_HOST_ID,
@@ -43,6 +44,7 @@ type ChatStubs = Partial<{
   onQueueChanged(listener: (event: ChatQueueEvent) => void): unknown;
   onTaskDecisions(listener: (decisions: PendingTaskDecision[]) => void): unknown;
   onHistoryChanged(listener: () => void): unknown;
+  onLoopChanged(listener: (event: { sessionId: string; state: LoopState | null }) => void): unknown;
   listTaskDecisions(): Promise<PendingTaskDecision[]>;
 }>;
 
@@ -295,6 +297,18 @@ const routeFor = (
         'moveCommandToBackground',
         p => [p.sessionId, p.callId],
         r => r
+      );
+    case 'loop/command':
+      return route(
+        'loopCommand',
+        p => [p.sessionId, p.command],
+        r => r
+      );
+    case 'loop/get':
+      return route(
+        'getLoop',
+        p => [p.sessionId],
+        r => ({ state: r ?? null })
       );
     case 'background/stop':
       return route(
@@ -549,6 +563,9 @@ export function chatBackedHostBridge(options: BridgeHostOptions = {}): ChatBacke
     const offHistory = asUnsubscribe(
       chat.onHistoryChanged?.(() => notifyLocal(hostNotification('history/changed', { state: { entries: 0 } })))
     );
+    const offLoop = asUnsubscribe(
+      chat.onLoopChanged?.(event => notifyLocal(hostNotification('session/loopChanged', event)))
+    );
     const offSummary = asUnsubscribe(
       chat.onSessionSummary?.(summary =>
         deliver({ hostId: LOCAL_HOST_ID, notification: hostNotification('session/summaryChanged', { summary }) })
@@ -564,6 +581,7 @@ export function chatBackedHostBridge(options: BridgeHostOptions = {}): ChatBacke
       offQueue();
       offDecisions();
       offHistory();
+      offLoop();
       offSummary();
       offStatus();
     };

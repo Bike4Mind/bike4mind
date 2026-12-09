@@ -560,8 +560,6 @@ export function registerChat(
     },
     queueChanged: event => logDownstream('session/queueChanged', event),
     taskDecisions: decisions => logDownstream('session/taskDecisionsChanged', decisions),
-    // Loops are not on the host protocol yet, so their state still reaches windows over IPC.
-    loopChanged: (sessionId, state) => send(IPC_CHANNELS.chatLoopChanged, { sessionId, state }),
   };
 
   const host = composeHost({
@@ -991,10 +989,6 @@ export function registerChat(
     );
   registerSidebarIpc(ipcMain, sidebarSections, isKnownSession);
   registerComposerDraftsIpc(ipcMain, composerDrafts, composerDraftsLoaded, isKnownSession);
-  ipcMain.handle(IPC_CHANNELS.chatLoopCommand, (_event, sessionId: string, args: string) =>
-    service.loopCommand(sessionId, args)
-  );
-  ipcMain.handle(IPC_CHANNELS.chatGetLoop, (_event, sessionId: string) => service.getLoop(sessionId));
   ipcMain.handle(IPC_CHANNELS.chatSuggestNextPrompt, (_event, sessionId: string, model: unknown) =>
     service.suggestNextPrompt(sessionId, typeof model === 'string' && model ? model : null)
   );
