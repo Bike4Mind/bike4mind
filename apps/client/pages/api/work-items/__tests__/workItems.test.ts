@@ -58,10 +58,10 @@ vi.mock('@bike4mind/server-utils/utils/orgAccess', () => ({ verifyOrgPermission 
 
 const requestLoopDispatch = vi.hoisted(() => vi.fn());
 const pushLoopChanged = vi.hoisted(() => vi.fn());
-vi.mock('@server/utils/loopDispatch', () => ({ requestLoopDispatch, pushLoopChanged }));
+vi.mock('@bike4mind/server-utils/utils/loopDispatch', () => ({ requestLoopDispatch, pushLoopChanged }));
 
 const handoff = vi.hoisted(() => ({ handoffTicket: vi.fn(), fireStageTriggers: vi.fn() }));
-vi.mock('@server/utils/loopHandoff', () => handoff);
+vi.mock('@bike4mind/server-utils/utils/loopHandoff', () => handoff);
 
 currentModule.name = 'collection';
 await import('@pages/api/work-items/index');
@@ -308,7 +308,7 @@ describe('PATCH /api/work-items/:id', () => {
     await call('item', 'patch', { query: { id: OID_A }, body: { organizationId: 'org1' } }).result;
 
     expect(verifyOrgPermission).toHaveBeenCalledWith({ id: 'u1', isAdmin: false }, 'org1', 'manageContent');
-    expect(repo.updateForUser).toHaveBeenCalledWith(OID_A, 'u1', { organizationId: 'org1' });
+    expect(repo.updateForUser).toHaveBeenCalledWith(OID_A, 'u1', { organizationId: 'org1' }, undefined);
   });
 
   it('does not update when manageContent on the supplied organizationId is refused', async () => {
