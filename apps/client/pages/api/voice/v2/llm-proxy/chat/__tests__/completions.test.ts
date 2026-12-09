@@ -29,6 +29,8 @@ const {
   mockMarkStopped,
   mockDeleteSessionMessage,
   mockCurrentTurnUserMessage,
+  mockHistory,
+  mockQuestStatus,
   processState,
 } = vi.hoisted(() => ({
   mockVerifyVoiceSessionToken: vi.fn(),
@@ -45,6 +47,8 @@ const {
   mockMarkStopped: vi.fn(),
   mockDeleteSessionMessage: vi.fn(),
   mockCurrentTurnUserMessage: vi.fn(),
+  mockHistory: vi.fn(),
+  mockQuestStatus: vi.fn(),
   processState: {
     terminalError: undefined as Error | undefined,
     options: undefined as unknown,
@@ -88,7 +92,12 @@ vi.mock('@bike4mind/server-utils/generationJobs/audioJobWiring', () => ({
 }));
 
 vi.mock('@bike4mind/server-utils/utils/chatCompletionDefaults', () => ({
-  getDefaultChatCompletionOptions: () => ({ db: { users: { findById: mockOptionsFindUser } } }),
+  getDefaultChatCompletionOptions: () => ({
+    db: {
+      users: { findById: mockOptionsFindUser },
+      quests: { getMostRecentChatHistory: (...args: unknown[]) => mockHistory(...args) },
+    },
+  }),
   getSharedTokenizer: () => ({}),
 }));
 
@@ -102,6 +111,7 @@ vi.mock('@bike4mind/database', () => ({
     findAllBySessionIdAndGreaterThanOrEqualToTimestamp: (...args: unknown[]) => mockFindDuplicateQuests(...args),
     markStopped: (...args: unknown[]) => mockMarkStopped(...args),
     findById: (...args: unknown[]) => mockQuestFindById(...args),
+    findByIdWithStatus: (...args: unknown[]) => mockQuestStatus(...args),
   },
   userRepository: {
     findById: (...args: unknown[]) => mockUserFindById(...args),
@@ -202,6 +212,8 @@ function primeSuccessfulTurn() {
   mockRecordVoiceActivity.mockResolvedValue(true);
   mockUserFindById.mockResolvedValue({ id: 'user-1' });
   mockQuestFindById.mockResolvedValue(null);
+  mockHistory.mockResolvedValue([]);
+  mockQuestStatus.mockResolvedValue(null);
   mockGetSettingsMap.mockResolvedValue({});
   mockInvoke.mockResolvedValue({ id: 'quest-1', replies: [], reply: '' });
   mockProcess.mockResolvedValue(undefined);
@@ -600,6 +612,13 @@ describe('POST /api/voice/v2/llm-proxy/chat/completions - superseded turns', () 
   };
   const deletedIds = () =>
     mockDeleteSessionMessage.mock.calls.map(call => (call[1] as { messageId: string }).messageId);
+  // What the pipeline reads as the conversation so far, newest first.
+  const historyIds = async () => {
+    const { db } = processState.options as {
+      db: { quests: { getMostRecentChatHistory: (sessionId: string, limit: number) => Promise<{ id: string }[]> } };
+    };
+    return (await db.quests.getMostRecentChatHistory('session-1', 10)).map(q => q.id);
+  };
 
   it('stops a revised running voice turn at once and removes it from the chat after the reply', async () => {
     mockFindDuplicateQuests.mockResolvedValue([{ id: 'old', prompt: 'hello', status: 'running', promptMeta: voice }]);
@@ -618,17 +637,51 @@ describe('POST /api/voice/v2/llm-proxy/chat/completions - superseded turns', () 
     );
   });
 
-  // Which copy ElevenLabs keeps is unknown; it closes the one it drops, and that close stops it.
-  it('leaves a running copy of the same turn alone', async () => {
+  // The model would answer the replaced turn's words a second time, as if the caller had repeated them.
+  it('builds the reply from a history without the turn it replaces', async () => {
+    mockFindDuplicateQuests.mockResolvedValue([{ id: 'old', prompt: 'hello', status: 'running', promptMeta: voice }]);
+    mockHistory.mockResolvedValue([{ id: 'quest-1' }, { id: 'old' }, { id: 'before' }]);
+
+    await handler(revisedTurnReq() as never, makeRes() as never);
+
+    expect(await historyIds()).toEqual(['quest-1', 'before']);
+  });
+
+  it('builds the reply from a history without an earlier copy of the same turn', async () => {
     mockFindDuplicateQuests.mockResolvedValue([
       { id: 'first', prompt: 'hello there', status: 'running', promptMeta: voice },
     ]);
+    mockHistory.mockResolvedValue([{ id: 'quest-1' }, { id: 'first' }, { id: 'before' }]);
+
+    await handler(revisedTurnReq() as never, makeRes() as never);
+
+    expect(await historyIds()).toEqual(['quest-1', 'before']);
+  });
+
+  // Which copy ElevenLabs keeps is unknown; it closes the one it drops, and that close stops it.
+  it('leaves a copy of the same turn that is still running alone', async () => {
+    mockFindDuplicateQuests.mockResolvedValue([
+      { id: 'first', prompt: 'hello there', status: 'running', promptMeta: voice },
+    ]);
+    mockQuestStatus.mockResolvedValue({ id: 'first', status: 'running' });
 
     await handler(revisedTurnReq() as never, makeRes() as never);
 
     expect(mockProcess).toHaveBeenCalledTimes(1);
     expect(mockMarkStopped).not.toHaveBeenCalledWith('first');
     expect(deletedIds()).toEqual([]);
+  });
+
+  it('removes a copy of the same turn once ElevenLabs has closed it', async () => {
+    mockFindDuplicateQuests.mockResolvedValue([
+      { id: 'first', prompt: 'hello there', status: 'running', promptMeta: voice },
+    ]);
+    mockQuestStatus.mockResolvedValue({ id: 'first', status: 'stopped' });
+
+    await handler(revisedTurnReq() as never, makeRes() as never);
+
+    expect(mockMarkStopped).not.toHaveBeenCalledWith('first');
+    expect(deletedIds()).toEqual(['first']);
   });
 
   it('removes a voice turn ElevenLabs cancelled seconds ago', async () => {
@@ -673,6 +726,51 @@ describe('POST /api/voice/v2/llm-proxy/chat/completions - superseded turns', () 
       expect.objectContaining({ messageId: 'a' }),
       expect.stringContaining('failed to remove a superseded turn')
     );
+  });
+});
+
+describe('POST /api/voice/v2/llm-proxy/chat/completions - turns ElevenLabs hangs up on', () => {
+  beforeEach(primeSuccessfulTurn);
+
+  // A response whose 'close' the test fires, as when ElevenLabs drops the request.
+  function makeClosableRes() {
+    let onClose = () => {};
+    return Object.assign(makeRes(), {
+      on: (event: string, listener: () => void) => {
+        if (event === 'close') onClose = listener;
+      },
+      close: () => onClose(),
+    });
+  }
+
+  // A reply that finishes as ElevenLabs hangs up is saved as done over the stop; later turns then keep it.
+  it('marks the turn stopped again once its pipeline has ended', async () => {
+    const res = makeClosableRes();
+    mockProcess.mockImplementation(async () => res.close());
+
+    await handler(makeReq() as never, res as never);
+
+    expect(mockMarkStopped.mock.calls).toEqual([['quest-1'], ['quest-1']]);
+  });
+
+  it('stops a turn ElevenLabs hung up on before its quest existed', async () => {
+    const res = makeClosableRes();
+    mockInvoke.mockImplementation(async () => {
+      res.close();
+      return { id: 'quest-1', replies: [], reply: '' };
+    });
+
+    await handler(makeReq() as never, res as never);
+
+    // Before the pipeline starts, so it ends without calling the model.
+    expect(mockMarkStopped).toHaveBeenCalledWith('quest-1');
+    expect(mockMarkStopped.mock.invocationCallOrder[0]).toBeLessThan(mockProcess.mock.invocationCallOrder[0]);
+  });
+
+  it('leaves a turn that ended on its own as it was saved', async () => {
+    await handler(makeReq() as never, makeClosableRes() as never);
+
+    expect(mockMarkStopped).not.toHaveBeenCalled();
   });
 });
 

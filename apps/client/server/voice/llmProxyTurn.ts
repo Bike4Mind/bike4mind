@@ -41,7 +41,7 @@ import { getVoiceVideoToolConfigResolver } from '@server/videoGenerations/voiceV
 import { verifyVoiceSessionToken, type VoiceSessionContext } from '@server/voice/voiceSessionToken';
 import { voiceSessionTokenExpiresAtMs } from '@bike4mind/server-utils/voice/voiceSessionLimits';
 import { createTurnTimer, spokenUserTurns, type TurnStage } from '@server/voice/turnTimings';
-import { supersededTurnIds } from '@server/voice/supersededTurns';
+import { questsHidingTurns, repeatedTurnIds, supersededTurnIds } from '@server/voice/supersededTurns';
 
 // Built-in tools enabled for voice turns. Curated to ones that execute INLINE
 // (no SQS/Lambda dispatch): web search, knowledge-base RAG, datetime,
@@ -111,6 +111,16 @@ async function removeSupersededTurns(sessionCtx: VoiceSessionContext, questIds: 
   logger.info({ sessionId: sessionCtx.sessionId, questIds }, '[voice-v2/llm-proxy] removed superseded turns');
 }
 
+/** Of these turns, the ones ElevenLabs has closed. */
+async function stoppedTurnIds(questIds: string[]): Promise<string[]> {
+  const stopped: string[] = [];
+  for (const id of questIds) {
+    const quest = await questRepository.findByIdWithStatus(id).catch(() => null);
+    if (quest?.status === 'stopped') stopped.push(id);
+  }
+  return stopped;
+}
+
 /**
  * Run a single voice turn through the full B4M chat pipeline (RAG, tools, MCP,
  * mementos, credit accounting) and return the assistant's reply text.
@@ -128,11 +138,13 @@ async function runFullPipeline(
   systemPrompt: string,
   logger: Logger,
   onReplyStream: (fullReplyText: string) => void,
-  onQuestCreated: (questId: string) => void,
+  onQuestCreated: (questId: string) => void | Promise<void>,
   // ElevenLabs system tools (end_call, ...) the model may call; passed through to
   // the pipeline so it offers them to the model and we can echo the calls back.
   clientTools: Record<string, ToolDefinition>,
-  onStage: (stage: TurnStage) => void
+  onStage: (stage: TurnStage) => void,
+  // Turns this one replaces: still in the chat while it runs, but no part of what the caller said.
+  replacedTurnIds: string[]
 ): Promise<string> {
   const storedUser = await userRepository.findById(sessionCtx.userId);
   if (!storedUser) throw new Error(`Voice v2: user not found for id ${sessionCtx.userId}`);
@@ -176,6 +188,12 @@ async function runFullPipeline(
     chatCompletionOptions.db = {
       ...chatCompletionOptions.db,
       users: ownerWithheldUsers(sessionCtx.userId, chatCompletionOptions.db.users),
+    };
+  }
+  if (replacedTurnIds.length > 0) {
+    chatCompletionOptions.db = {
+      ...chatCompletionOptions.db,
+      quests: questsHidingTurns(chatCompletionOptions.db.quests, replacedTurnIds),
     };
   }
 
@@ -227,7 +245,7 @@ async function runFullPipeline(
   });
   if (!quest) throw new Error('Voice v2: failed to create quest');
   // Surface the quest id so the handler can stop it if the client disconnects.
-  onQuestCreated(quest.id);
+  await onQuestCreated(quest.id);
   onStage('questCreated');
 
   const processService = new ChatCompletionProcess(chatCompletionOptions);
@@ -381,6 +399,9 @@ export async function handleVoiceLlmProxyTurn({ body: rawBody, res, logger, requ
   // by which time their own pipelines have wound down and cannot write them back.
   const superseded = supersededTurnIds(recent, message, body.messages);
   for (const id of superseded) void questRepository.markStopped(id).catch(() => {});
+  // Earlier copies of this same turn are left running: which copy ElevenLabs keeps is unknown, and its
+  // close stops the one it drops.
+  const copies = repeatedTurnIds(recent, message, body.messages);
 
   const systemPrompt = extractSystemPrompt(body.messages);
 
@@ -419,14 +440,19 @@ export async function handleVoiceLlmProxyTurn({ body: rawBody, res, logger, requ
   // cancellation watcher aborts the underlying request when the quest goes 'stopped'.
   let questId: string | null = null;
   let settled = false;
+  let dropped = false;
   let outcome: 'ok' | 'aborted' | 'error' = 'ok';
-  res.on('close', () => {
-    if (settled || !questId) return;
+  const stopDroppedTurn = (id: string) => {
     logger.warn(
-      { sessionId: sessionCtx.sessionId, questId },
+      { sessionId: sessionCtx.sessionId, questId: id },
       '[voice-v2/llm-proxy] client disconnected - stopping turn'
     );
-    void questRepository.markStopped(questId).catch(() => {});
+    return questRepository.markStopped(id).catch(() => {});
+  };
+  res.on('close', () => {
+    if (settled) return;
+    dropped = true;
+    if (questId) void stopDroppedTurn(questId);
   });
 
   try {
@@ -436,11 +462,14 @@ export async function handleVoiceLlmProxyTurn({ body: rawBody, res, logger, requ
       systemPrompt,
       logger,
       writeDelta,
-      id => {
+      async id => {
         questId = id;
+        // ElevenLabs hung up before the quest existed; stopped here, the pipeline ends before it calls the model.
+        if (dropped) await stopDroppedTurn(id);
       },
       clientTools,
-      timer.mark
+      timer.mark,
+      [...superseded, ...copies]
     );
     if (!res.writableEnded) {
       // Call ElevenLabs system tools (e.g end_call)
@@ -519,8 +548,11 @@ export async function handleVoiceLlmProxyTurn({ body: rawBody, res, logger, requ
     // end of the stream, not a client abort, so the disconnect handler must no-op.
     settled = true;
     timer.mark('done');
-    if (superseded.length > 0) {
-      await removeSupersededTurns(sessionCtx, superseded, logger);
+    // A reply that finished as ElevenLabs hung up was saved as done over the stop, and a done turn is never replaced.
+    if (dropped && questId) await questRepository.markStopped(questId).catch(() => {});
+    const replaced = [...superseded, ...(await stoppedTurnIds(copies))];
+    if (replaced.length > 0) {
+      await removeSupersededTurns(sessionCtx, replaced, logger);
     }
     // Read after the reply has ended, so the lookup never holds up the caller.
     const usage = questId ? await readTurnUsage(questId) : undefined;
