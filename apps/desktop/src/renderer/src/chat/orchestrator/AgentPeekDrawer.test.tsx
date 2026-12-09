@@ -548,8 +548,8 @@ describe('AgentPeekDrawer', () => {
           toolCalls: [{ ...awaitingCall('ap-1', 'rm -rf build'), status: 'done', approvalId: undefined }],
         })
       );
-      await act(async () => el('chat-tool-approve-once').click());
-      expect(chat.respondToApproval).toHaveBeenCalledWith('ap-1', { decision: 'once' });
+      await act(async () => el('chat-tool-approve-always').click());
+      expect(chat.respondToApproval).toHaveBeenCalledWith('ap-1', { decision: 'always' });
       expect(chat.taskAction).not.toHaveBeenCalled();
       expect(query('chat-tool-approval')).toBeNull();
     });
@@ -583,7 +583,7 @@ describe('AgentPeekDrawer', () => {
       chat.getSession.mockResolvedValue(pendingSession());
       chat.respondToApproval.mockRejectedValue(new Error('gate gone'));
       await renderDrawer(agentFixture('child-1', 'needs-you'));
-      await act(async () => el('chat-tool-approve-once').click());
+      await act(async () => el('chat-tool-approve-always').click());
       expect(el('orchestrator-peek-load-error').textContent).toBe('gate gone');
       expect(query('chat-tool-approval')).not.toBeNull();
     });

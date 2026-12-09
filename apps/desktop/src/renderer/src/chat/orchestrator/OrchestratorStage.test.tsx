@@ -668,8 +668,8 @@ describe('OrchestratorStage', () => {
       expect(card.hasAttribute('data-ambient-quiet')).toBe(true);
       expect(card.textContent).toContain('rm -rf build');
 
-      await act(async () => el('chat-tool-approve-once').click());
-      expect(chat.respondToApproval).toHaveBeenCalledWith('ap-1', { decision: 'once' });
+      await act(async () => el('chat-tool-approve-always').click());
+      expect(chat.respondToApproval).toHaveBeenCalledWith('ap-1', { decision: 'always' });
       expect(wake).not.toHaveBeenCalled();
     });
 

@@ -58,8 +58,8 @@ describe('DecisionCard', () => {
       call: call('bash_execute'),
       collectsSecrets: false,
     });
-    await act(async () => el('chat-tool-approve-once').click());
-    expect(chat.respondToApproval).toHaveBeenCalledWith('ap1', { decision: 'once' });
+    await act(async () => el('chat-tool-approve-always').click());
+    expect(chat.respondToApproval).toHaveBeenCalledWith('ap1', { decision: 'always' });
     expect(query('decision-card')).toBeNull();
     expect(onSettled).toHaveBeenCalled();
   });
@@ -74,7 +74,7 @@ describe('DecisionCard', () => {
       call: call('bash_execute'),
       collectsSecrets: false,
     });
-    await act(async () => el('chat-tool-approve-once').click());
+    await act(async () => el('chat-tool-approve-always').click());
     expect(el('orchestrator-peek-pending-error').textContent).toBe('gate gone');
     expect(query('decision-card')).not.toBeNull();
     expect(onSettled).not.toHaveBeenCalled();
@@ -216,7 +216,7 @@ describe('DecisionBody', () => {
       call: call('file_write'),
       collectsSecrets: false,
     });
-    await act(async () => el('chat-tool-approve-once').click());
+    await act(async () => el('chat-tool-approve-always').click());
     expect(onAnswered).toHaveBeenCalledWith('approved');
   });
 
