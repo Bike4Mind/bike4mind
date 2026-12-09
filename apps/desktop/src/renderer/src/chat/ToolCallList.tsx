@@ -366,7 +366,6 @@ function ApprovalPrompt({
       : generation
         ? 'Generate it'
         : 'Allow once';
-  const chatIsPrimary = !noAlways && !diff && !generation;
 
   return (
     <Sheet
@@ -457,11 +456,8 @@ function ApprovalPrompt({
         <>
           <Stack direction="row" spacing={1} useFlexGap sx={{ mt: 1, flexWrap: 'wrap', alignItems: 'center' }}>
             <ButtonGroup size="sm" variant="solid" color={irreversible ? 'danger' : 'primary'}>
-              <Button
-                onClick={() => onRespond(approvalId, { decision: chatIsPrimary ? 'always' : 'once' })}
-                data-testid={chatIsPrimary ? 'chat-tool-approve-always' : 'chat-tool-approve-once'}
-              >
-                {chatIsPrimary ? 'Allow in this chat' : onceLabel}
+              <Button onClick={() => onRespond(approvalId, { decision: 'once' })} data-testid="chat-tool-approve-once">
+                {onceLabel}
               </Button>
               {!noAlways && (
                 <Dropdown>
@@ -480,10 +476,10 @@ function ApprovalPrompt({
                     onKeyDown={event => event.stopPropagation()}
                   >
                     <MenuItem
-                      onClick={() => onRespond(approvalId, { decision: chatIsPrimary ? 'once' : 'always' })}
-                      data-testid={chatIsPrimary ? 'chat-tool-approve-once' : 'chat-tool-approve-always'}
+                      onClick={() => onRespond(approvalId, { decision: 'always' })}
+                      data-testid="chat-tool-approve-always"
                     >
-                      {chatIsPrimary ? onceLabel : 'Allow in this chat'}
+                      Allow in this chat
                     </MenuItem>
                     {!!call.approvalProjectRules?.length && (
                       <MenuItem

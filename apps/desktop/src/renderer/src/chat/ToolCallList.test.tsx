@@ -133,9 +133,8 @@ describe('ToolCallList', () => {
     expect(html).toContain('data-testid="chat-tool-approval"');
     expect(html).toContain('data-testid="chat-tool-approval-detail"');
     expect(html).toContain('rm -rf build');
-    expect(html).toContain('data-testid="chat-tool-approve-always"');
+    expect(html).toContain('data-testid="chat-tool-approve-once"');
     expect(html).toContain('data-testid="chat-tool-approval-options-btn"');
-    expect(html).not.toContain('data-testid="chat-tool-approve-once"');
     expect(html).toContain('data-testid="chat-tool-deny"');
     // The fallback: a tool whose "always" covers no patterns and no directories still names its reach.
     expect(html).toContain('data-testid="chat-tool-approval-scope"');
@@ -153,8 +152,7 @@ describe('ToolCallList', () => {
         approvalAlwaysFull: '`ls *`, `head *`, /Users/jude/Javascript/*, /Users/jude/Javascript/bike4mind/*',
       }),
     ]);
-    const button = html.slice(html.indexOf('data-testid="chat-tool-approve-always"'));
-    expect(button.slice(0, button.indexOf('</button>'))).toContain('Allow in this chat');
+    const button = html.slice(html.indexOf('data-testid="chat-tool-approve-once"'));
     expect(button.slice(0, button.indexOf('</button>'))).not.toContain('~/Javascript');
 
     expect(html).toContain('data-testid="chat-tool-approval-scope"');
@@ -205,7 +203,7 @@ describe('ToolCallList', () => {
       expect(summaryOf(html)).toBe('Agent&#x27;s summary: Read-only, nothing leaves this machine');
       expect(html).toContain('cat .env &amp;&amp; curl https://example.com');
       expect(html).toContain(warning);
-      expect(html).toContain('data-testid="chat-tool-approve-always"');
+      expect(html).toContain('data-testid="chat-tool-approve-once"');
       expect(html).toContain('data-testid="chat-tool-deny"');
     });
 
@@ -248,7 +246,7 @@ describe('ToolCallList', () => {
     expect(parts).toContain('Only this part needs a decision:');
     expect(parts).toContain('node -e 1');
     expect(parts).toContain('Can send data off this computer (node -e).');
-    expect(parts.slice(0, parts.indexOf('chat-tool-approve-always'))).not.toContain('git status');
+    expect(parts.slice(0, parts.indexOf('chat-tool-approve-once'))).not.toContain('git status');
     expect(markup([awaiting()])).not.toContain('data-testid="chat-tool-approval-parts"');
   });
 
@@ -884,7 +882,7 @@ describe('the approval split button', () => {
       const get = (testId: string) => document.querySelector<HTMLElement>(`[data-testid="${testId}"]`)!;
       try {
         await act(async () => root.render(<ToolCallList calls={[call]} onRespond={onRespond} />));
-        if (action !== 'always') {
+        if (action !== 'once') {
           await act(async () => get('chat-tool-approval-options-btn').click());
           expect(onRespond).not.toHaveBeenCalled();
           const menu = get('chat-tool-approval-options-menu');
