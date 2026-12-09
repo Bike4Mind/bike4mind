@@ -165,7 +165,7 @@ export async function reportRenewalWithoutRow(
   logger: Logger
 ) {
   logger.error(
-    `[BillingBackstop] Paid invoice ${invoiceId ?? 'unknown'} renews Stripe subscription ${subscription.id}, ` +
+    `[BillingBackstop] Paid invoice ${invoiceId ?? 'unknown'} renews or updates Stripe subscription ${subscription.id}, ` +
       'which has no Subscription row. Credits were granted; the subscription is invisible to admin until a row exists.'
   );
   await emitBillingMetric(BillingBackstopMetric.RenewalWithoutRow);
