@@ -31,6 +31,6 @@ class PreferencesVoiceSelectionStore(context: Context) : VoiceSelectionStore {
     private fun key(account: VoiceAccount) = "${account.host}|${account.userId}"
 
     private companion object {
-        const val FILE = "b4m_voice_selection"
+        const val FILE = "b4m.voice_selection"
     }
 }

@@ -56,6 +56,7 @@ class AudioFocusSession(context: Context) : VoiceAudioSessionControlling {
             throw IllegalStateException("Audio focus refused")
         }
         request = focus
+        interrupted = false
         if (!listeningForNoise) {
             ContextCompat.registerReceiver(
                 appContext,
