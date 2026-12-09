@@ -39,9 +39,17 @@ const ELISION = '\n\n[... earlier middle of this conversation omitted for length
  * conversation need compacting in the first place.
  */
 export function renderForSummary(messages: readonly ChatMessage[], maxChars = TRANSCRIPT_CHARS): string {
-  const blocks: string[] = [];
+  const budget = Math.min(maxChars, TRANSCRIPT_CHARS);
+  // A conversation that was compacted before starts at its marker (messagesSinceBoundary). That
+  // summary is the only record of everything behind it, so it goes in whole and outside the
+  // elision: cut at the per-message excerpt it would lose its last sections - the open items and
+  // sessions in flight - and with them everything they stood for.
+  const [first, ...rest] = messages;
+  const handoff = first?.boundary?.kind === 'compact' && first.content ? first.content : null;
+  const body = handoff === null ? messages : rest;
 
-  for (const message of messages) {
+  const blocks: string[] = [];
+  for (const message of body) {
     const speaker = message.system ? 'App' : message.role === 'user' ? 'User' : 'Assistant';
     const lines = [`--- ${speaker} ---`];
     if (message.content) lines.push(excerpt(message.content));
@@ -51,8 +59,13 @@ export function renderForSummary(messages: readonly ChatMessage[], maxChars = TR
     blocks.push(lines.join('\n'));
   }
 
-  return elide(blocks.join('\n\n'), Math.min(maxChars, TRANSCRIPT_CHARS));
+  if (handoff === null) return elide(blocks.join('\n\n'), budget);
+  const head = `${PREVIOUS_HANDOFF_HEADING}\n${handoff}`;
+  return `${head}\n\n${elide(blocks.join('\n\n'), Math.max(0, budget - head.length - 2))}`;
 }
+
+/** Marks the summary an earlier compaction wrote; COMPACT_INSTRUCTION refers to it by this name. */
+const PREVIOUS_HANDOFF_HEADING = '--- Previous handoff note (summary of everything before this point) ---';
 
 function excerpt(text: string): string {
   return text.length <= MESSAGE_EXCERPT_CHARS ? text : `${text.slice(0, MESSAGE_EXCERPT_CHARS)}\n[... truncated ...]`;
@@ -96,6 +109,10 @@ export const COMPACT_INSTRUCTION: string = [
   '- which files were created, edited or read, by path',
   '- decisions that were taken and the reasons given for them',
   '- what is still open: the next step, anything unresolved, anything the user is waiting on',
+  '',
+  'If the transcript opens with a previous handoff note, it is the only record of everything before',
+  'it. Carry forward every part of it that is still true - especially standing instructions from the',
+  'user, roles, decisions and open items - updating what has changed rather than dropping it.',
   '',
   'Be specific: paths, names, commands and numbers are the parts that cannot be reconstructed.',
   'Do not transcribe the conversation and do not quote it at length. Do not address the user.',

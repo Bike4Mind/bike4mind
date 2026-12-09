@@ -45,6 +45,24 @@ describe('HostEventRelay', () => {
     expect(reportError).toHaveBeenCalledWith(new Error('boom'));
   });
 
+  it('forwards loopChanged to the primary sink and each subscriber, and tolerates a sink without it', () => {
+    const received: string[] = [];
+    const relay = new HostEventRelay(vi.fn());
+    const sink = relay.tee({
+      ...recordingSink([], 'primary'),
+      loopChanged: (sessionId, state) => received.push(`primary:${sessionId}:${state?.phase ?? 'none'}`),
+    });
+    relay.subscribe({ ...recordingSink([], 'bare'), loopChanged: undefined });
+    relay.subscribe({
+      ...recordingSink([], 'server'),
+      loopChanged: (sessionId, state) => received.push(`server:${sessionId}:${state?.phase ?? 'none'}`),
+    });
+
+    sink.loopChanged?.('s1', null);
+
+    expect(received).toEqual(['primary:s1:none', 'server:s1:none']);
+  });
+
   it('forwards backgroundChanged to the primary sink and each subscriber', () => {
     const received: string[] = [];
     const relay = new HostEventRelay(vi.fn());
