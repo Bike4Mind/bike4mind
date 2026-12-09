@@ -91,10 +91,10 @@ toolsets and scopes can use, and both must run before `server.connect()`.
 | Name                                      | Kind                                                 | Listed when                              |
 | ----------------------------------------- | ---------------------------------------------------- | ---------------------------------------- |
 | `publish-live-artifact`                   | prompt                                               | `publish_live_artifact` is visible       |
-| `triage-comments`                         | prompt (`page`, `since`)                             | `list_live_artifact_comments` is visible |
+| `triage-comments`                         | prompt (`page`, `since`)                             | `live_artifacts` + `artifacts:publish`   |
 | `b4m://docs/publish-rules`                | resource (text/markdown, `src/docs/publishRules.ts`) | `publish_live_artifact` is visible       |
-| `b4m://live-artifact/{publicId}`          | resource template (JSON, `get_live_artifact`)        | `get_live_artifact` is visible           |
-| `b4m://live-artifact/{publicId}/comments` | resource template (JSON, the page's first 100)       | `list_live_artifact_comments` is visible |
+| `b4m://live-artifact/{publicId}`          | resource template (JSON, `get_live_artifact`)        | `live_artifacts` + `artifacts:publish`   |
+| `b4m://live-artifact/{publicId}/comments` | resource template (JSON, the page's first 100)       | `live_artifacts` + `artifacts:publish`   |
 
 `resources/list` names both templates for the caller's 20 most recent pages; a failed page list lists none.
 
