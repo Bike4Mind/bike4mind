@@ -9,7 +9,6 @@ import {
 import {
   loadCaseBriefAccounts,
   usageEventRepository,
-  userApiKeyRepository,
   type CaseBriefAccountRow,
   type IUserSpendProfile,
 } from '@bike4mind/database';
@@ -31,7 +30,6 @@ const COMMON_DEVICE_MIN_NETWORKS = userService.DEFAULT_DEVICE_LINK_POLICY.common
 export type CaseBriefDeps = {
   loadAccounts: (ids: string[]) => Promise<CaseBriefAccountRow[]>;
   spendByUsers: (ids: string[], since: Date) => Promise<Record<string, IUserSpendProfile>>;
-  activeApiKeysByUsers: (ids: string[]) => Promise<Record<string, number>>;
   /** Baseline network spread for the given shared device keys (deviceLinkEvaluation.ts). */
   deviceSpread: (devices: userService.DeviceRecord[], keys: Set<string>) => Promise<Map<string, number>>;
   now: () => Date;
@@ -40,7 +38,6 @@ export type CaseBriefDeps = {
 export const liveCaseBriefDeps: CaseBriefDeps = {
   loadAccounts: ids => loadCaseBriefAccounts(ids),
   spendByUsers: (ids, since) => usageEventRepository.spendProfileByUsers(ids, since, 1),
-  activeApiKeysByUsers: ids => userApiKeyRepository.countActiveByUserIds(ids),
   deviceSpread: (devices, keys) =>
     measureDeviceNetworkSpread(devices, keys, COMMON_DEVICE_MIN_NETWORKS, liveDeviceLinkReaders),
   now: () => new Date(),
@@ -53,8 +50,7 @@ type AccountFacts = { account: DetectionCaseAccount; row: CaseBriefAccountRow | 
 function toCaseAccount(
   status: ShadowDetectionAccount,
   row: CaseBriefAccountRow | undefined,
-  spent: number,
-  activeApiKeys: number
+  spent: number
 ): DetectionCaseAccount {
   return {
     userId: status.userId,
@@ -65,7 +61,7 @@ function toCaseAccount(
     spent30d: Math.round(spent * 100) / 100,
     grantCredits: row?.grantCredits ?? null,
     balance: status.currentCredits,
-    activeApiKeys,
+    activeApiKeys: status.activeApiKeys,
     shape: accountShape(row?.email ?? null, row?.username ?? null),
   };
 }
@@ -123,7 +119,7 @@ export async function loadCaseBriefs(
   input: {
     items: readonly ShadowDetectionItem[];
     burstPeers: readonly ShadowDetectionBurstPeers[];
-    /** From shadowDetectionRepository.listContext: every account the items and peers name. */
+    /** From shadowDetectionRepository.listContext: every account the items and peers name, with its API key count. */
     accounts: readonly ShadowDetectionAccount[];
     /** Called when the device baseline cannot be read; the briefs are still built, with no device links. */
     onDeviceSpreadError: (error: unknown) => void;
@@ -132,16 +128,12 @@ export async function loadCaseBriefs(
 ): Promise<CaseBriefs> {
   const ids = input.accounts.map(account => account.userId);
   const since = new Date(deps.now().getTime() - SPEND_LOOKBACK_MS);
-  const [rows, spend, keys] = await Promise.all([
-    deps.loadAccounts(ids),
-    deps.spendByUsers(ids, since),
-    deps.activeApiKeysByUsers(ids),
-  ]);
+  const [rows, spend] = await Promise.all([deps.loadAccounts(ids), deps.spendByUsers(ids, since)]);
   const rowById = new Map(rows.map(row => [row.userId, row]));
   const facts = new Map<string, AccountFacts>(
     input.accounts.map(status => {
       const row = rowById.get(status.userId);
-      const account = toCaseAccount(status, row, spend[status.userId]?.totalCredits ?? 0, keys[status.userId] ?? 0);
+      const account = toCaseAccount(status, row, spend[status.userId]?.totalCredits ?? 0);
       return [status.userId, { account, row: row ?? null }];
     })
   );

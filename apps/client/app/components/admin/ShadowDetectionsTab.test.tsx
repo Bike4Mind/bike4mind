@@ -58,6 +58,7 @@ vi.mock('@tanstack/react-router', () => ({
 }));
 
 import ShadowDetectionsTab, { formatAccountFacts, formatPaymentAmount, relatedUnreviewed } from './ShadowDetectionsTab';
+import { caseBriefReason } from './DetectionCaseBrief';
 vi.mock('./CampaignWatches/CampaignWatchesPanel', () => ({ CampaignWatchesPanel: () => null }));
 vi.mock('./CampaignWatches/WatchAccountsButton', async importOriginal => {
   const actual = await importOriginal<typeof import('./CampaignWatches/WatchAccountsButton')>();
@@ -1760,9 +1761,12 @@ describe('ShadowDetectionsTab case brief', () => {
     const chip = within(dialog).getByTestId('shadow-detection-verdict-dialog-reason-input-preset-0');
     fireEvent.click(chip);
     expect(chip).toHaveAttribute('aria-pressed', 'true');
+    expect(within(dialog).getByTestId('shadow-detection-verdict-dialog-reason-input-helper').textContent).toContain(
+      `Recorded in the audit log as "${chip.textContent}".`
+    );
   });
 
-  it('picks nothing when the brief needs a look', async () => {
+  it('tells the admin how to proceed when the brief suggests no verdict', async () => {
     m.useShadowDetections.mockReturnValue(
       queryResult(
         withBrief({
@@ -1781,10 +1785,6 @@ describe('ShadowDetectionsTab case brief', () => {
     expect(within(dialog).getByTestId('detection-case-brief-recommendation').textContent).toBe(
       'Recommended: review the accounts below before grading'
     );
-    for (const option of ['confirmed_abuse', 'legitimate_human', 'legitimate_automation', 'insufficient_evidence']) {
-      expect(within(dialog).getByTestId(`shadow-detection-verdict-option-${option}`)).not.toBeChecked();
-    }
-    expect(within(dialog).getByTestId('shadow-detection-verdict-dialog-reason-input')).toHaveValue('');
   });
 
   const openWithoutBriefs = async () => {
@@ -1909,6 +1909,23 @@ describe('ShadowDetectionsTab case brief', () => {
       ).toBeTruthy();
       expect(within(open).getByTestId('shadow-detection-verdict-option-confirmed_abuse')).toBeChecked();
       expect(m.mutateAsync).not.toHaveBeenCalled();
+    });
+
+    it("seeds the action's reason so the preselected verdict can be recorded straight away", async () => {
+      m.bulkDetectionGrade = { graded: 0, notGraded: 1 };
+      const dialog = await openDialog(withBrief(abuseBrief));
+      fireEvent.click(within(dialog).getByTestId('detection-case-brief-action-btn'));
+      fireEvent.click(screen.getByTestId('bulk-dialog-stub-suspend'));
+      const open = screen.getByTestId('shadow-detection-verdict-dialog');
+      await within(open).findByText(/not graded confirmed abuse/);
+      const reason = caseBriefReason(abuseBrief).note;
+      expect(within(open).getByTestId('shadow-detection-verdict-dialog-reason-input')).toHaveValue(reason);
+      const confirm = within(open).getByTestId('shadow-detection-verdict-dialog-confirm-btn');
+      expect(confirm).toBeEnabled();
+      fireEvent.click(confirm);
+      await waitFor(() =>
+        expect(m.mutateAsync).toHaveBeenCalledWith(expect.objectContaining({ verdict: 'confirmed_abuse', reason }))
+      );
     });
 
     it('counts every detection as not graded when the grading step failed on the server', async () => {

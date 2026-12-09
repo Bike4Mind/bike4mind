@@ -63,8 +63,9 @@ const PREFILL_REASON_COUNT = 3;
 export const PREFILL_REASON_MAX_LENGTH = 200;
 
 /**
- * The reason a brief prefills: its conclusion and up to its top three reasons, dropping trailing
- * reasons that would push it past PREFILL_REASON_MAX_LENGTH. The dialog shows the full brief above.
+ * The reason a brief's account action records, and the verdict dialog re-seeds when that action leaves
+ * a detection ungraded: its conclusion and up to its top three reasons, dropping trailing reasons that
+ * would push it past PREFILL_REASON_MAX_LENGTH.
  */
 export const caseBriefReason = (brief: DetectionCaseBrief): AdminReasonDraft => {
   const head = `Case brief: ${CONCLUSION_DISPLAY[brief.conclusion].label}.`;

@@ -348,7 +348,7 @@ const UserLink: React.FC<{ userId: string; testId: string }> = ({ userId, testId
   </Link>
 );
 
-/** An account link with its status, signup method and balance as they are now. */
+/** An account link with its status, signup method, balance and active API key count as they are now. */
 const AccountLine: React.FC<{
   userId: string;
   account: ShadowDetectionAccount | undefined;
@@ -1141,8 +1141,9 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
         ? 'No account was changed, so no detection was graded.'
         : `The accounts were updated, but ${notGraded === 1 ? '1 detection was' : `${notGraded} detections were`} not graded confirmed abuse. Record the verdict here.`,
     });
-    // Picked so Record grades what the brief action meant to, against the refreshed revisions.
+    // Picked with the action's reason so Record grades what it meant to, against the refreshed revisions.
     pickVerdict('confirmed_abuse');
+    if (brief) seedReason(caseBriefReason(brief));
   };
 
   return (
