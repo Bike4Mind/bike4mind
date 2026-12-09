@@ -90,3 +90,35 @@ describe('Messages', () => {
     expect(screen.getByTestId('inbox-messages-summary')).toHaveTextContent(expected);
   });
 });
+
+describe('Messages - dialog semantics', () => {
+  it('exposes the opened message as a modal dialog named after its title', () => {
+    h.inbox = [
+      {
+        id: 'msg1',
+        userId: 'u2',
+        sender: { id: 'u2', name: 'Pat' },
+        receiverId: 'owner1',
+        type: 'common',
+        title: 'Hello there',
+        message: 'Hi',
+        createdAt: new Date(),
+        readAt: null,
+      },
+    ];
+    render(<Messages />, { wrapper: TestWrapper });
+
+    fireEvent.click(screen.getByText('Hello there'));
+
+    expect(screen.getByRole('dialog', { name: /^Message from/ })).toHaveAttribute('aria-modal', 'true');
+  });
+
+  it('exposes the send-message modal as a modal dialog named after its title', () => {
+    h.inbox = [];
+    render(<Messages />, { wrapper: TestWrapper });
+
+    fireEvent.click(screen.getByTestId('inbox-messages-add-btn'));
+
+    expect(screen.getByRole('dialog', { name: 'inbox.sendMessage' })).toHaveAttribute('aria-modal', 'true');
+  });
+});
