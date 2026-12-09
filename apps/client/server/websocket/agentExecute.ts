@@ -421,8 +421,9 @@ async function handleAbort(
       });
       // Same logic as subagent / background - terminal-mark statuses that no
       // executor is actively running so they're recorded as aborted, not stuck.
+      // Conditional on the status read above so a child claimed since then is left to its executor.
       if (child.status === 'pending' || child.status === 'awaiting_permission' || child.status === 'paused') {
-        await agentExecutionRepository.markAborted(childId).catch(() => {});
+        await agentExecutionRepository.markAbortedIfStatus(childId, [child.status]).catch(() => false);
       }
     }
   }

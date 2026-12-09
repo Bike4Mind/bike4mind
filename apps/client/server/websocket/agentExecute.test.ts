@@ -26,6 +26,8 @@ vi.mock('@bike4mind/database', () => ({
     findById: (...args: unknown[]) => mockFindById(...args),
     setAbortFlag: vi.fn().mockResolvedValue(undefined),
     markAborted: vi.fn().mockResolvedValue(undefined),
+    markAbortedIfStatus: vi.fn().mockResolvedValue(true),
+    findDagChildrenLean: vi.fn().mockResolvedValue([]),
     markComplete: vi.fn().mockResolvedValue(undefined),
     findBackgroundChildrenOf: vi.fn().mockResolvedValue([]),
     updatePermissionState: (...args: unknown[]) => mockUpdatePermissionState(...args),
@@ -1061,6 +1063,37 @@ describe('WebSocket live activity settlement', () => {
     );
     expect(agentExecutionRepository.markAborted).toHaveBeenCalledWith('exec-1');
     expect(agentExecutionRepository.setAbortFlag).toHaveBeenCalledWith('child-1');
+  });
+
+  it('aborts parked DAG children only while they still hold the status that was read', async () => {
+    mockFindById
+      .mockResolvedValueOnce({ ...baseExecution, status: 'running' })
+      .mockResolvedValueOnce({ ...baseExecution, status: 'awaiting_dag_children', dagSpec: { nodes: [] } });
+    vi.mocked(agentExecutionRepository.findDagChildrenLean).mockResolvedValueOnce([
+      { _id: 'node-pending', status: 'pending' },
+      { _id: 'node-running', status: 'running' },
+    ] as never);
+    vi.mocked(verifyApiKey).mockRejectedValueOnce(new UnauthorizedError('JWT required'));
+    vi.mocked(verifyJwtToken).mockResolvedValueOnce({ id: 'user-1' } as never);
+    const handle = func as unknown as (event: unknown, context: unknown, logger: typeof noopLogger) => Promise<unknown>;
+    await handle(
+      {
+        body: JSON.stringify({
+          accessToken: 'token',
+          action: 'agent_execute',
+          command: 'abort',
+          executionId: 'exec-1',
+        }),
+        requestContext: { connectionId: 'conn-1', domainName: 'example.test', stage: 'test' },
+      } as never,
+      {} as never,
+      noopLogger as never
+    );
+    expect(agentExecutionRepository.setAbortFlag).toHaveBeenCalledWith('node-pending');
+    expect(agentExecutionRepository.setAbortFlag).toHaveBeenCalledWith('node-running');
+    expect(agentExecutionRepository.markAbortedIfStatus).toHaveBeenCalledWith('node-pending', ['pending']);
+    expect(agentExecutionRepository.markAbortedIfStatus).not.toHaveBeenCalledWith('node-running', expect.anything());
+    expect(agentExecutionRepository.markAborted).not.toHaveBeenCalledWith('node-pending');
   });
 
   it('routes a gate_response message to handleGateResponse', async () => {
