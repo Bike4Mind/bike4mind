@@ -645,8 +645,14 @@ async function reconcileRun(loop: ILoop, executionId: string, now: Date): Promis
       guarded ? new Date(execution.createdAt) : undefined
     );
     if (!folded && guarded) {
-      if (!ticket && idle) await stampOutcome(executionId, 'done');
-      await loopRepository.foldRun(loop.id, executionId, foldUpdate(false, false), triage ? undefined : runMemory);
+      const refolded = await loopRepository.foldRun(
+        loop.id,
+        executionId,
+        foldUpdate(false, false),
+        triage ? undefined : runMemory
+      );
+      // Not when another tick already folded the run: its outcome stands.
+      if (refolded && !ticket && idle) await stampOutcome(executionId, 'done');
     }
     // After the idle check, so a triage run that set nothing still backs off.
     if (triage) await workItemRepository.defaultUntriaged(execution.triageWorkItemIds ?? [], now);
