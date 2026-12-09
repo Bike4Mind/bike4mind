@@ -128,7 +128,9 @@ describe('Messages - header button names', () => {
     h.inbox = [];
     render(<Messages />, { wrapper: TestWrapper });
 
-    expect(screen.getByRole('button', { name: 'Search messages' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Search messages' })).toBe(
+      screen.getByTestId('inbox-messages-search-btn')
+    );
     expect(screen.getByRole('button', { name: 'New message' })).toBe(screen.getByTestId('inbox-messages-add-btn'));
   });
 
@@ -136,7 +138,7 @@ describe('Messages - header button names', () => {
     h.inbox = [];
     render(<Messages />, { wrapper: TestWrapper });
 
-    const toggle = screen.getByRole('button', { name: 'Search messages' });
+    const toggle = screen.getByTestId('inbox-messages-search-btn');
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute('aria-expanded', 'true');

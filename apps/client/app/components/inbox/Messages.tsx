@@ -233,6 +233,7 @@ const Messages: React.FC = () => {
             onClick={() => setShowSearch(v => !v)}
             aria-label="Search messages"
             aria-expanded={showSearch}
+            data-testid="inbox-messages-search-btn"
           >
             <SearchRoundedIcon />
           </IconButton>
