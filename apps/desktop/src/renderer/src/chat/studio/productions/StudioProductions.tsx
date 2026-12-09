@@ -960,13 +960,24 @@ function ProductionEditor({
   const { detail } = production;
   const [directSessionId, setDirectSessionId] = useState<string | null>(null);
   const [directing, setDirecting] = useState(false);
-  // Bumped when the director changes the production, so the planning drafts start again from what it saved.
+  // Bumped once the reload after a director change lands, so the planning drafts start again from what it saved;
+  // saves stay paused until then, or a draft typed during the run would overwrite the director's work.
   const [revision, setRevision] = useState(0);
+  const [syncing, setSyncing] = useState(false);
+  const syncingRef = useRef(false);
   const reload = production.reload;
   const productionChanged = useCallback(() => {
+    syncingRef.current = true;
+    setSyncing(true);
     reload();
-    setRevision(value => value + 1);
   }, [reload]);
+  useEffect(() => {
+    if (!syncingRef.current) return;
+    syncingRef.current = false;
+    setSyncing(false);
+    setRevision(value => value + 1);
+  }, [detail]);
+  const planningPaused = directing || syncing;
   const direct: OnDirected | undefined = onDirected
     ? async (sessionId, prompt) => {
         setDirectSessionId(sessionId);
@@ -1085,8 +1096,14 @@ function ProductionEditor({
           />
         </Section>
         <ExportPanel api={api} detail={detail} disabled={production.saving} />
-        <BriefPanel key={`brief-${revision}`} api={api} detail={detail} onSaved={plannedSave} paused={directing} />
-        <BrandKitPanel key={`kit-${revision}`} api={api} detail={detail} onSaved={plannedSave} paused={directing} />
+        <BriefPanel key={`brief-${revision}`} api={api} detail={detail} onSaved={plannedSave} paused={planningPaused} />
+        <BrandKitPanel
+          key={`kit-${revision}`}
+          api={api}
+          detail={detail}
+          onSaved={plannedSave}
+          paused={planningPaused}
+        />
       </Box>
     </Stack>
   );

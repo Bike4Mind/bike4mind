@@ -221,10 +221,18 @@ describe('Direct on the production page', () => {
     });
     expect(api.updateBrief).not.toHaveBeenCalled();
     const loads = api.get.mock.calls.length;
+    api.get.mockImplementation(async () => ok(detail({ brief: { audience: 'From the director' } })));
     await act(async () => el('fake-direct-finish').click());
     await flush();
     expect(api.get.mock.calls.length).toBeGreaterThan(loads);
     expect(find('studio-production-locked')).toBeNull();
+    const after = el('production-brief-audience-input');
+    const field = after.tagName === 'INPUT' ? (after as HTMLInputElement) : after.querySelector('input');
+    expect(field?.value).toBe('From the director');
+    await act(async () => {
+      vi.advanceTimersByTime(FIELD_AUTOSAVE_DELAY_MS * 3);
+    });
+    expect(api.updateBrief).not.toHaveBeenCalled();
   });
 });
 
