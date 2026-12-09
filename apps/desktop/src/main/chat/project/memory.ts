@@ -32,6 +32,8 @@ export interface MemoryStore {
  * The project's absolute path with every character other than an ASCII letter or digit turned
  * into a hyphen, leading separator included: /Users/someone/code/my.app becomes
  * -Users-someone-code-my-app. Claude Code's own scheme, matched so both read and write one store.
+ * Not matched over 200 characters: Claude Code cuts there and appends a hash, so long paths still
+ * get separate stores.
  */
 export function projectSlug(directory: string): string {
   return resolve(directory).replace(/[^a-zA-Z0-9]/g, '-');
