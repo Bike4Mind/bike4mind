@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider } from '@mui/joy/styles';
 import type { AuthState } from '@shared/auth';
-import type { ChatMessage, ChatSession, ChatSessionSummary, CreationTool } from '@shared/chat';
+import type { ChatMessage, ChatQueuedMessage, ChatSession, ChatSessionSummary, CreationTool } from '@shared/chat';
 import type { LoadedModelState } from '@shared/models';
 import { EMPTY_SIDEBAR_SECTIONS } from '@shared/sidebarSections';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -97,6 +97,7 @@ function stubBridge({
   tools,
   mode = 'chat',
   messages = [],
+  queued = [],
   model = HOSTED,
   loadedState,
   web,
@@ -104,6 +105,7 @@ function stubBridge({
   tools: CreationTool[];
   mode?: 'chat' | 'code';
   messages?: ChatMessage[];
+  queued?: ChatQueuedMessage[];
   model?: string;
   loadedState?: LoadedModelState;
   /** Web sync for a signed-in account, and the models the server offers a synced chat. */
@@ -117,7 +119,7 @@ function stubBridge({
       chat: quietBridge({
         listSessions: async () => [session],
         getSession: async () => ({ ...session, messageCount: messages.length, messages }) as ChatSession,
-        getQueuedMessages: async () => [],
+        getQueuedMessages: async () => queued,
         getSessionStatuses: async () => [],
         listModels: async () => ({ models: [] }),
         listCreationTools,
@@ -209,6 +211,24 @@ function emotionCssFor(selector: string): string {
 
 const cards = () => [...document.querySelectorAll<HTMLButtonElement>('[data-testid="chat-empty-suggestion-btn"]')];
 const composer = () => document.querySelector<HTMLTextAreaElement>('[data-testid="chat-composer-input"]');
+
+describe('queued messages in the chat history', () => {
+  it.each([false, true])('places the queue inside the scroller with sent history: %s', async hasHistory => {
+    const createdAt = '2026-10-01T00:00:01.000Z';
+    stubBridge({
+      tools: [],
+      messages: hasHistory ? [{ id: 'm1', role: 'user', content: 'First prompt', createdAt }] : [],
+      queued: [{ id: 'q1', sessionId: 'blank-1', text: 'Queued prompt', queuedAt: createdAt }],
+    });
+    await openBlankSession();
+
+    const thread = document.querySelector('[data-testid="chat-thread"]');
+    expect(thread?.querySelector('[data-testid="composer-queued-list"]')?.textContent).toContain('Queued prompt');
+    expect(
+      document.querySelector('[data-testid="chat-composer-region"] [data-testid="composer-queued-list"]')
+    ).toBeNull();
+  });
+});
 
 describe('the blank chat', () => {
   it('shows the text cards with a diagnostic when loading creation tools fails', async () => {

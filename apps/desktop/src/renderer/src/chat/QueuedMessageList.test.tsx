@@ -10,8 +10,6 @@ import { describeReturn, mergeIntoDraft, queuedPreview } from './queuedMessages'
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 /**
- * The row above the composer, and which of its two controls it offers.
- *
  * "Send now" has to be absent wherever it could not do what it says: with no live reply there
  * is nothing to cut in front of, and on a relayed message it would fire another conversation's
  * words as though the user had written them. Main refuses both as well - these pin the row to

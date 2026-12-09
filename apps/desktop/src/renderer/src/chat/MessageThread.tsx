@@ -1117,6 +1117,7 @@ export function MessageThread({
   onContinue,
   status,
   footer,
+  queuedMessages,
   onReplyToSelection,
   onSideChatFromSelection,
   statsRail = false,
@@ -1159,6 +1160,7 @@ export function MessageThread({
    * what this conversation set going, so it reads as the last thing that happened in it.
    */
   footer?: ReactNode;
+  queuedMessages?: ReactNode;
   /** Quote text the user highlighted in one message into the composer. Both or neither. */
   onReplyToSelection?: (text: string) => void;
   /** Branch a side chat about text the user highlighted in one message. */
@@ -1185,7 +1187,7 @@ export function MessageThread({
   const last = messages[messages.length - 1];
   const lastContent = (last?.content.length ?? 0) + (last?.toolCalls?.length ?? 0);
   const awaiting = awaitingApprovalKey(last);
-  const empty = messages.length === 0;
+  const empty = messages.length === 0 && !queuedMessages;
   // Only the LAST boundary divides the thread. Earlier ones fall inside the folded section and
   // draw their own divider there, which is what a conversation compacted twice should look like.
   const boundary = lastBoundaryIndex(messages);
@@ -1274,7 +1276,7 @@ export function MessageThread({
   useLayoutEffect(() => {
     if (last?.role === 'user') pinned.current = true;
     if (pinned.current) bottom.current?.scrollIntoView({ block: 'end' });
-  }, [messages.length, lastContent]);
+  }, [messages.length, lastContent, empty]);
 
   // A turn parked on a prompt shows nothing else until it is answered, so the prompt is brought
   // into view however far up the reader was. Its own key because a call turning into a prompt
@@ -1361,6 +1363,7 @@ export function MessageThread({
             )}
             <OrphanVideoJobs messages={messages} />
             {footer}
+            {queuedMessages}
             {/* Stays the LAST child: the auto-scroll targets it, so anything below it would be
             scrolled past rather than brought into view. */}
             <div ref={bottom} />

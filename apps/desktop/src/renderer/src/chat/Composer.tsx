@@ -50,7 +50,6 @@ import { useShowDollarCosts } from './costDisplay';
 import { ArrowUpIcon, FolderPlusIcon, PaperclipIcon, StopIcon } from './icons';
 import { contentColumnSx } from './layout';
 import { isMac } from './platform';
-import { QueuedMessageList } from './QueuedMessageList';
 import { mergeIntoDraft } from './queuedMessages';
 import { highlightedTokens, insertSkill, matchSkills, skillChipColor, skillQuery } from './skillMenu';
 import { SessionMentionPicker } from './SessionMentionPicker';
@@ -114,9 +113,6 @@ export function Composer({
   onRunCommand,
   offeredCommands,
   sessionMode = 'chat',
-  queued,
-  onCancelQueued,
-  onSendQueuedNow,
   returned,
   onReturnedConsumed,
   fill,
@@ -201,14 +197,6 @@ export function Composer({
   addFolder?: { onClick: () => void; disabled?: boolean } | null;
   /** Decides which commands are offered: some act only on a Code session. */
   sessionMode?: ChatSessionMode;
-  /** Typed ahead of the live turn, waiting to be sent. Drawn above the input. */
-  queued?: readonly ChatQueuedMessage[];
-  onCancelQueued?: (queuedId: string) => void;
-  /**
-   * Cut a queued message in front of the reply it is waiting behind: the live turn is stopped
-   * and this one runs next. Only offered while `streaming` - see QueuedMessageList.
-   */
-  onSendQueuedNow?: (queuedId: string) => void;
   /**
    * Messages the queue handed back, to take into the draft. Anything the user is midway
    * through typing is kept: the returned text is appended to it, never swapped for it.
@@ -814,13 +802,6 @@ export function Composer({
           </Alert>
         </Box>
       )}
-
-      <QueuedMessageList
-        messages={queued ?? []}
-        onCancel={onCancelQueued ?? (() => undefined)}
-        onSendNow={onSendQueuedNow}
-        canSendNow={streaming}
-      />
 
       {quote && (
         <Box sx={{ ...contentColumnSx, pt: 1.5 }}>

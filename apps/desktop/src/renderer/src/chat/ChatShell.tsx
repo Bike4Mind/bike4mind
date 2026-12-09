@@ -117,6 +117,7 @@ import { useStudioController } from './studio/useStudioController';
 import { studioPaneLayout } from './studio/layout';
 import { railFitsBesideThread, replyStatsToggleTitle, setReplyStatsRail, useReplyStatsPrefs } from './replyStatsPrefs';
 import { MessageThread } from './MessageThread';
+import { QueuedMessageList } from './QueuedMessageList';
 import {
   chatShellRootSx,
   COLUMN_LAYOUT_TRANSITION,
@@ -2138,6 +2139,16 @@ export function ChatShell({
                     status={conversation.turn && <TurnStatus turn={conversation.turn} activity={activity} />}
                     statsRail={statsRailFits && statsRailOn}
                     liveTurn={conversation.turn}
+                    queuedMessages={
+                      conversation.queued.length > 0 && (
+                        <QueuedMessageList
+                          messages={conversation.queued}
+                          onCancel={conversation.cancelQueued}
+                          onSendNow={conversation.sendQueuedNow}
+                          canSendNow={turnOpen}
+                        />
+                      )
+                    }
                     // At the foot of the thread rather than above the composer: a background command is
                     // something this conversation started, so it reads as the last thing that happened
                     // in it. It scrolls with the transcript, which is the trade - the panel is reached
@@ -3031,9 +3042,6 @@ export function ChatShell({
                 sessionMode={conversation.session?.mode ?? 'chat'}
                 suggestion={nextPrompt.suggestion}
                 onSuggestionDismissed={nextPrompt.dismiss}
-                queued={conversation.queued}
-                onCancelQueued={conversation.cancelQueued}
-                onSendQueuedNow={conversation.sendQueuedNow}
                 returned={conversation.returned}
                 onReturnedConsumed={conversation.clearReturned}
                 fill={composerFill}
