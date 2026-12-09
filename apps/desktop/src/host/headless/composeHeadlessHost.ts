@@ -30,6 +30,7 @@ export const HEADLESS_HOST_CAPABILITIES = [
   'folderCreate',
   'history',
   'backgroundControl',
+  'loops',
 ] as const satisfies readonly HostCapability[];
 
 export type HeadlessHostOptions = {
@@ -59,7 +60,6 @@ const noWindowSink: HostEventSink = {
   sessionStatus: () => undefined,
   queueChanged: () => undefined,
   taskDecisions: () => undefined,
-  loopChanged: () => undefined,
 };
 
 /**
