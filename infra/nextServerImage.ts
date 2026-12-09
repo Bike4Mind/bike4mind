@@ -120,7 +120,8 @@ export function packageServerAsImage(args: ServerArgs): void {
     ...args.hook,
     postbuild: async dir => {
       if (previousPostbuild) await previousPostbuild(dir);
-      const contextDir = `${dir.replace(/[\\/]+$/, '')}-image`;
+      // SST passes the bundle path relative to the app root; the push command runs in another directory.
+      const contextDir = `${path.resolve($cli.paths.root, dir).replace(/[\\/]+$/, '')}-image`;
       const bundleHash = copyBundleForImage(dir, contextDir);
       const wrapper = serverHandlerWrapper({
         handler,
