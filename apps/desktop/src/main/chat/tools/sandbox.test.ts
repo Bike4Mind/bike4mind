@@ -566,9 +566,15 @@ describe.skipIf(!sandboxAvailable())('launchCommand with the protected-locations
   }
 
   it('refuses a write to a protected path built at run time', async () => {
-    expect((await run(`d=${data.slice(0, -2)}; echo x > "$d"ta/secret`)).ok).toBe(false);
-    expect((await run('mkdir -p p/.claude && echo {} > p/.claude/$(echo settings).json')).ok).toBe(false);
-    expect((await run(`mv ${data} ${data}-moved`)).ok).toBe(false);
+    // The control write in the same command shows the launch worked and only the protected write was refused.
+    const denied = async (command: string) => {
+      const result = await run(`echo control > control.txt; ${command}`);
+      return !result.ok && result.output.includes('Operation not permitted');
+    };
+    expect(await denied(`d=${data.slice(0, -2)}; echo x > "$d"ta/secret`)).toBe(true);
+    expect(await denied('mkdir -p p/.claude && echo {} > p/.claude/$(echo settings).json')).toBe(true);
+    expect(await denied(`mv ${data} ${data}-moved`)).toBe(true);
+    expect(readFileSync(join(project, 'control.txt'), 'utf8')).toBe('control\n');
     expect(existsSync(join(data, 'secret'))).toBe(false);
   });
 
@@ -596,15 +602,20 @@ describe.skipIf(!sandboxAvailable())('launchCommand with the protected-locations
       join('.claude', name)
     );
     const deniedFolders = ['.claude/hooks', '.claude/plugins'];
+    // Only the sandbox refusing the write passes: a launch that failed some other way has no such message.
+    const expectDenied = (result: { ok: boolean; output: string }) => {
+      expect(result.ok).toBe(false);
+      expect(result.output).toContain('Operation not permitted');
+    };
     const allowed = ['.claude/projects/session.jsonl', '.claude/statusline-cache', '.ssh/known_hosts', 'notes.txt'];
 
-    async function runIn(command: string): Promise<boolean> {
+    async function runIn(command: string): Promise<{ ok: boolean; output: string }> {
       const launch = await launchCommand(command, [home()], [data], home(), { guarded: true });
       try {
         await promisify(execFile)(launch.executable, launch.args, { cwd: home() });
-        return true;
-      } catch {
-        return false;
+        return { ok: true, output: '' };
+      } catch (error) {
+        return { ok: false, output: String((error as { stderr?: string }).stderr ?? error) };
       } finally {
         await launch.cleanup();
       }
@@ -612,17 +623,17 @@ describe.skipIf(!sandboxAvailable())('launchCommand with the protected-locations
 
     it.each(denied)('refuses a write to ~/%s', async path => {
       mkdirSync(join(home(), dirname(path)), { recursive: true });
-      expect(await runIn(`echo x > "${join(home(), path)}"`)).toBe(false);
+      expectDenied(await runIn(`echo x > "${join(home(), path)}"`));
     });
 
     it.each(deniedFolders)('refuses a write under ~/%s', async folder => {
       mkdirSync(join(home(), folder), { recursive: true });
-      expect(await runIn(`echo x > "${join(home(), folder, 'file')}"`)).toBe(false);
+      expectDenied(await runIn(`echo x > "${join(home(), folder, 'file')}"`));
     });
 
     it.each(allowed)('lets a write to ~/%s through', async path => {
       mkdirSync(join(home(), dirname(path)), { recursive: true });
-      expect(await runIn(`echo x > "${join(home(), path)}"`)).toBe(true);
+      expect((await runIn(`echo x > "${join(home(), path)}"`)).ok).toBe(true);
     });
 
     it('holds the managed system settings entries, which a real run cannot show without root', () => {

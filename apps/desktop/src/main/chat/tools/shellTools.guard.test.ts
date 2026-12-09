@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { hardFloor } from '../permissions/hardFloor';
 import { launchCommand } from './commandLaunch';
 import { sandboxAvailable } from './sandbox';
 import { rememberSandboxPlan, takeSandboxPlan, type SandboxPlan } from './sandboxRouting';
@@ -42,9 +43,9 @@ describe.skipIf(!sandboxAvailable())('a protected write approved on its floor ca
     });
     try {
       await promisify(execFile)(launch.executable, launch.args, { cwd: project });
-      return true;
-    } catch {
-      return false;
+      return { ok: true, output: '' };
+    } catch (error) {
+      return { ok: false, output: String((error as { stderr?: string }).stderr ?? error) };
     } finally {
       await launch.cleanup();
     }
@@ -53,9 +54,10 @@ describe.skipIf(!sandboxAvailable())('a protected write approved on its floor ca
   it('is held by the floor and records the plan none, which runs the write', async () => {
     const prompt = await shellApproval('bash_execute', { command: command() }, context);
     expect(prompt.reasonCodes).toContain('protected-location');
+    expect(hardFloor(prompt).kind).toBe('ask');
     const plan = takeSandboxPlan(key(), false, true);
     expect(plan).toBe('none');
-    expect(await run(plan)).toBe(true);
+    expect((await run(plan)).ok).toBe(true);
     expect(await readFile(join(data, 'out.txt'), 'utf8')).toBe('approved\n');
   });
 
@@ -64,6 +66,8 @@ describe.skipIf(!sandboxAvailable())('a protected write approved on its floor ca
     const plan = takeSandboxPlan(key(), false, true);
     expect(plan).toBe('guard');
     await rm(join(data, 'out.txt'), { force: true });
-    expect(await run(plan)).toBe(false);
+    const result = await run(plan);
+    expect(result.ok).toBe(false);
+    expect(result.output).toContain('Operation not permitted');
   });
 });

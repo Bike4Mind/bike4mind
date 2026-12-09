@@ -266,7 +266,7 @@ export function guardOffered(cwd: string): boolean {
 }
 
 /**
- * Which OS profile a call runs under: `full` (the sandbox), `guard` (only the protected-locations deny, sandboxd.ts
+ * Which OS profile a call runs under: `full` (the sandbox), `guard` (only the protected-locations deny, sandbox.ts
  * `protectedOnlyCommand`) or `none`. Decided at approval and read at the run, so the two cannot disagree.
  */
 export type SandboxPlan = 'full' | 'guard' | 'none';
