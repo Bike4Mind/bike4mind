@@ -383,7 +383,7 @@ describe('ProductionEditor', () => {
   it('shows the audio actions disabled when there are no shots yet', () => {
     renderEditor(composition(), false, {});
     for (const id of ['voiceover', 'music', 'sfx'])
-      expect(screen.getByTestId(`production-action-${id}-btn`)).toBeDisabled();
+      expect(screen.getByTestId(`production-action-${id}-btn`)).toHaveAccessibleDescription('Add shots first');
   });
 
   it('shows a shot without a prompt or take with its actions disabled', () => {
@@ -420,6 +420,32 @@ describe('ProductionEditor', () => {
     expect(hook).toBeDisabled();
     fireEvent.change(screen.getByTestId('production-title-input'), { target: { value: '' } });
     expect(regenerate).toBeEnabled();
+  });
+
+  it('waits for a typed shot title or voice line to save too', () => {
+    renderEditor(
+      { ...composition(), shots: [{ id: 'shot-1', title: 'Hook', prompt: 'A runner', voiceLine: 'Go', fileIds: [] }] },
+      false,
+      {}
+    );
+    const regenerate = screen.getByTestId('production-shot-0-regenerate-btn');
+    for (const [field, saved] of [
+      ['title', 'Hook'],
+      ['voice-line', 'Go'],
+    ]) {
+      const input = screen.getByTestId(`production-shot-0-${field}-input`);
+      fireEvent.change(input, { target: { value: `${saved} now` } });
+      expect(regenerate).toHaveAccessibleDescription('Saving your latest edits first');
+      fireEvent.change(input, { target: { value: saved } });
+      expect(regenerate).toBeEnabled();
+    }
+  });
+
+  it('names the missing voice line on the voiceover action', () => {
+    renderEditor({ ...composition(), shots: [{ id: 'shot-1', title: 'Hook', fileIds: [] }] }, false, {});
+    expect(screen.getByTestId('production-action-voiceover-btn')).toHaveAccessibleDescription(
+      'Give a shot a voice line first'
+    );
   });
 
   it('turns the AI actions back on once a typed shot prompt or title is saved', async () => {

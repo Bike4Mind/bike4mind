@@ -43,7 +43,7 @@ import TimelinePreview from './TimelinePreview';
 import TimelineTracks, { type AddClipRequest } from './TimelineTracks';
 import { usePlaybackClock, usePlaybackTime, type PlaybackClock } from './usePlaybackClock';
 import { useTimelineAutosave, type TimelineEditorIssue, type TimelineSaveStatus } from './useTimelineAutosave';
-import { AutosavePausedContext, FieldDirtyReporterContext } from './useFieldAutosave';
+import { AutosavePausedContext, FieldDirtyReporterContext, useReportDirty } from './useFieldAutosave';
 import { useTimelineFiles } from './useTimelineFiles';
 
 // Used when the browser cannot read a picked file's length; the clip can be trimmed to fit afterwards.
@@ -487,12 +487,7 @@ const TitleField = ({ compositionId, initialTitle }: { compositionId: string; in
   const [savedTitle, setSavedTitle] = useState(initialTitle);
   const update = useUpdateStudioComposition(compositionId);
   // An empty title resets on blur, so only a real new title counts as an unsaved edit.
-  const isDirty = title.trim() !== savedTitle.trim() && title.trim() !== '';
-  const reportDirty = useContext(FieldDirtyReporterContext);
-  useEffect(() => {
-    reportDirty?.('title', isDirty);
-  }, [reportDirty, isDirty]);
-  useEffect(() => () => reportDirty?.('title', false), [reportDirty]);
+  useReportDirty('title', title.trim() !== savedTitle.trim() && title.trim() !== '');
 
   const commit = () => {
     const trimmed = title.trim();

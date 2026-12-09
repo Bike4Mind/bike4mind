@@ -1,7 +1,8 @@
-import { useContext } from 'react';
-import { Button, Tooltip } from '@mui/joy';
+import { useContext, useId } from 'react';
+import { Box, Button, Tooltip } from '@mui/joy';
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
 import type { ProductionAction } from '@bike4mind/common';
+import { visuallyHidden } from '@client/app/utils/a11yStyles';
 import { formatAnswerCost, formatAnswerCostAmount } from '@client/app/utils/formatCredits';
 import { ProductionActionsContext, isSameAction } from './productionActionsContext';
 
@@ -20,6 +21,7 @@ type ProductionActionButtonProps = {
  */
 const ProductionActionButton = ({ action, label, testId, unavailableReason }: ProductionActionButtonProps) => {
   const actions = useContext(ProductionActionsContext);
+  const reasonId = useId();
   if (!actions) return null;
   const isRunning = actions.running !== null && isSameAction(actions.running, action);
   const credits = actions.creditsFor(action);
@@ -39,12 +41,19 @@ const ProductionActionButton = ({ action, label, testId, unavailableReason }: Pr
           loading={isRunning}
           loadingPosition="start"
           disabled={reason !== undefined}
+          aria-describedby={reason === undefined ? undefined : reasonId}
           onClick={() => void actions.run(action)}
           data-testid={testId}
         >
           {label}
           {credits !== null && ` (~${formatAnswerCostAmount(credits)})`}
         </Button>
+        {/* The tooltip needs a hover, so the reason is also here for screen readers. */}
+        {reason !== undefined && (
+          <Box component="span" id={reasonId} sx={visuallyHidden}>
+            {reason}
+          </Box>
+        )}
       </span>
     </Tooltip>
   );

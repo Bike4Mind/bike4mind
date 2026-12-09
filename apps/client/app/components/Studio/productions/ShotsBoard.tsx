@@ -1,4 +1,4 @@
-import { useContext, useEffect, useId, useState } from 'react';
+import { useId, useState } from 'react';
 import { styled } from '@mui/system';
 import {
   Button,
@@ -49,7 +49,7 @@ import {
   updateShot,
   type StudioShotPatch,
 } from './shotListEdits';
-import { FieldDirtyReporterContext, useFieldAutosave } from './useFieldAutosave';
+import { useFieldAutosave, useReportDirty } from './useFieldAutosave';
 import { useLibraryPicker } from './useLibraryPicker';
 
 const ShotList = styled('ol')({ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: '10px' });
@@ -430,14 +430,8 @@ const useCommitText = ({ value, onCommit }: Pick<CommitFieldProps, 'value' | 'on
     setCommitted(value);
     setDraft(value);
   }
-  const key = useId();
-  const reportDirty = useContext(FieldDirtyReporterContext);
   // Trimmed, since the shot edit trims on save: a trailing space alone would otherwise stay dirty forever.
-  const isDirty = draft.trim() !== value.trim();
-  useEffect(() => {
-    reportDirty?.(key, isDirty);
-  }, [reportDirty, key, isDirty]);
-  useEffect(() => () => reportDirty?.(key, false), [reportDirty, key]);
+  useReportDirty(useId(), draft.trim() !== value.trim());
   return {
     value: draft,
     onChange: (event: { target: { value: string } }) => setDraft(event.target.value),

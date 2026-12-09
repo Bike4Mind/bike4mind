@@ -41,6 +41,7 @@ describe('ProductionActionButton', () => {
     renderButton(actions);
     const button = screen.getByTestId(TEST_ID);
     expect(button.textContent).toContain('~12');
+    expect(button).not.toHaveAttribute('aria-describedby');
     fireEvent.click(button);
     expect(actions.run).toHaveBeenCalledWith(ACTION);
   });
@@ -49,14 +50,17 @@ describe('ProductionActionButton', () => {
     renderButton(makeActions(), 'Give this shot a prompt first');
     const button = screen.getByTestId(TEST_ID) as HTMLButtonElement;
     expect(button.disabled).toBe(true);
+    expect(button).toHaveAccessibleDescription('Give this shot a prompt first');
     fireEvent.mouseOver(button.parentElement!);
-    expect(await screen.findByText('Give this shot a prompt first')).toBeInTheDocument();
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Give this shot a prompt first');
   });
 
   it('names a lock before the item reason', async () => {
     renderButton(makeActions({ blockedReason: 'Saving your latest edits first' }), 'Give this shot a prompt first');
-    fireEvent.mouseOver(screen.getByTestId(TEST_ID).parentElement!);
-    expect(await screen.findByText('Saving your latest edits first')).toBeInTheDocument();
+    const button = screen.getByTestId(TEST_ID);
+    expect(button).toHaveAccessibleDescription('Saving your latest edits first');
+    fireEvent.mouseOver(button.parentElement!);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Saving your latest edits first');
     expect(screen.queryByText('Give this shot a prompt first')).toBeNull();
   });
 

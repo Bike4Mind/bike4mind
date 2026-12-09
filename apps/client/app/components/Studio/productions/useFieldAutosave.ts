@@ -21,6 +21,15 @@ export type FieldSaveStatus =
  */
 export const FieldDirtyReporterContext = createContext<((key: string, isDirty: boolean) => void) | null>(null);
 
+/** Reports a field's unsaved state to FieldDirtyReporterContext, and clears it when the field unmounts. */
+export const useReportDirty = (key: string, isDirty: boolean) => {
+  const reportDirty = useContext(FieldDirtyReporterContext);
+  useEffect(() => {
+    reportDirty?.(key, isDirty);
+  }, [reportDirty, key, isDirty]);
+  useEffect(() => () => reportDirty?.(key, false), [reportDirty, key]);
+};
+
 /** True while a Direct run is editing the production: the field drafts send nothing, not even on unmount. */
 export const AutosavePausedContext = createContext(false);
 
@@ -97,11 +106,7 @@ export function useFieldAutosave<Field extends AutosavedField>(
   });
   useEffect(() => () => exitSaveRef.current?.(), []);
 
-  const reportDirty = useContext(FieldDirtyReporterContext);
-  useEffect(() => {
-    reportDirty?.(field, isDirty);
-  }, [reportDirty, field, isDirty]);
-  useEffect(() => () => reportDirty?.(field, false), [reportDirty, field]);
+  useReportDirty(field, isDirty);
 
   const status = ((): FieldSaveStatus => {
     if (isFailedDraft && failure) return { kind: 'error', message: failure.message };
