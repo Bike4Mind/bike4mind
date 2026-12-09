@@ -4,6 +4,10 @@ import type { Mode } from '@elevenlabs/client';
 import axios from 'axios';
 import { api } from '@client/app/contexts/ApiContext';
 import { MAX_SESSION_SECONDS } from '@bike4mind/server-utils/voice/voiceSessionLimits';
+import { randomUuid, type IChatHistoryItem } from '@bike4mind/common';
+import { playEndCue, playReadyCue, primeCallCues, releaseCallCues } from './callCues';
+import { addAgentLine, addUserLine, applyCorrection, type VoiceTurn } from './realtimeTurns';
+import { createTurnWriter } from './turnWriter';
 
 interface SessionsResponse {
   sessionId: string;
@@ -20,12 +24,29 @@ interface RealtimeVoiceState {
   /** Whether the agent is speaking or listening. */
   mode: Mode | null;
   muted: boolean;
+  /** When the call went live; kept after a drop so the time it lasted can still be shown. */
+  connectedAt: number | null;
+  /** A live call was cut off by an error, as opposed to one that never got going. */
+  dropped: boolean;
+  /** The notebook the dropped call was writing to; the drop belongs to it. */
+  droppedSessionId: string | null;
   errorMessage: string | null;
-  /** Opens the call screen and starts a call billed to `sessionId`, or to a notebook of its own. */
-  start: (sessionId?: string) => Promise<void>;
+  /**
+   * Opens the call screen and starts a call billed to `sessionId`, or to a new notebook of its own.
+   * The call's exchanges are saved to that notebook as chat messages.
+   */
+  start: (sessionId?: string, options?: StartOptions) => Promise<void>;
   /** Hangs up, if a call is up, and closes the call screen. */
   end: () => void;
   toggleMute: () => void;
+  /** Says `text` to the agent as the caller. False when no call is live or the text is blank. */
+  sendText: (text: string) => boolean;
+  dismissDropped: () => void;
+}
+
+export interface StartOptions {
+  /** Called once the server has picked the notebook; `isNew` when it made one for this call. */
+  onSessionResolved?: (sessionId: string, isNew: boolean) => void;
 }
 
 type ConversationHandle = Awaited<ReturnType<typeof Conversation.startSession>>;
@@ -39,8 +60,8 @@ const START_GRACE_MS = 3_000;
 let conversation: ConversationHandle | null = null;
 // Notebook whose credit hold the live call opened; /end settles it.
 let liveSessionId: string | null = null;
-// Notebook the server made for a call started outside one, reused so each such call does not add another.
-let ownSessionId: string | null = null;
+// The live call's transcript; it turns the provider's lines into saved exchanges.
+let transcript: Transcript | null = null;
 // Bumped by every start and every hang-up. A start and the SDK callbacks it registered act only
 // while their generation is current, so a superseded call cannot touch the live one.
 let generation = 0;
@@ -59,9 +80,49 @@ function reportActivity(sessionId: string): void {
   api.post(`/api/voice/v2/sessions/${sessionId}/activity`, {}).catch(() => {});
 }
 
+type SavedTurnListener = (sessionId: string, quest: IChatHistoryItem) => void;
+const savedTurnListeners = new Set<SavedTurnListener>();
+
+/** Hears every exchange the server saves, so the open chat can show it without a refetch. */
+export function onRealtimeTurnSaved(listener: SavedTurnListener): () => void {
+  savedTurnListeners.add(listener);
+  return () => {
+    savedTurnListeners.delete(listener);
+  };
+}
+
+interface Transcript {
+  user: (text: string) => void;
+  agent: (text: string) => void;
+  correct: (original: string, corrected: string) => void;
+}
+
+function createTranscript(sessionId: string): Transcript {
+  let turns: VoiceTurn[] = [];
+  const writer = createTurnWriter(async turn => {
+    const res = await api.post<{ quest: IChatHistoryItem }>(`/api/voice/realtime/sessions/${sessionId}/turns`, {
+      turnId: turn.id,
+      prompt: turn.prompt,
+      reply: turn.reply,
+    });
+    savedTurnListeners.forEach(listener => listener(sessionId, res.data.quest));
+  });
+  const apply = (change: { turns: VoiceTurn[]; turn: VoiceTurn } | null) => {
+    if (!change) return;
+    turns = change.turns;
+    writer.write(change.turn);
+  };
+  return {
+    user: text => apply(addUserLine(turns, text, randomUuid())),
+    agent: text => apply(addAgentLine(turns, text, randomUuid())),
+    correct: (original, corrected) => apply(applyCorrection(turns, original, corrected)),
+  };
+}
+
 /** Closes the transport, stops the timers and settles the hold of whatever call is up. */
 function hangUp(): void {
   generation++;
+  transcript = null;
   if (heartbeatTimer) clearInterval(heartbeatTimer);
   if (capTimer) clearTimeout(capTimer);
   heartbeatTimer = null;
@@ -97,59 +158,89 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
   phase: 'idle',
   mode: null,
   muted: false,
+  connectedAt: null,
+  dropped: false,
+  droppedSessionId: null,
   errorMessage: null,
 
-  start: async sessionId => {
+  start: async (sessionId, options) => {
+    // Before the first await, while the click that started the call still counts as a gesture.
+    primeCallCues();
     hangUp();
     const mine = generation;
     const stale = () => mine !== generation;
-    set({ open: true, phase: 'connecting', mode: null, muted: false, errorMessage: null });
+    set({
+      open: true,
+      phase: 'connecting',
+      mode: null,
+      muted: false,
+      connectedAt: null,
+      dropped: false,
+      droppedSessionId: null,
+      errorMessage: null,
+    });
 
     let boot: SessionsResponse;
     try {
       await settled;
       if (stale()) return;
       const res = await api.post<SessionsResponse>('/api/voice/realtime/sessions', {
-        sessionId: sessionId ?? ownSessionId ?? undefined,
+        sessionId,
       });
       boot = res.data;
     } catch (err) {
       if (!stale()) set({ phase: 'error', errorMessage: formatStartError(err) });
       return;
     }
-    if (boot.isNewSession) ownSessionId = boot.sessionId;
     // Hung up while the request was out: the hold it opened still has to be settled.
     if (stale()) {
       settle(boot.sessionId);
       return;
     }
     liveSessionId = boot.sessionId;
+    transcript = createTranscript(boot.sessionId);
+    options?.onSessionResolved?.(boot.sessionId, boot.isNewSession);
 
-    let connectedAt = 0;
     try {
       const started = await Conversation.startSession({
         conversationToken: boot.conversationToken,
         connectionType: 'webrtc',
         onConnect: () => {
           if (stale()) return;
-          connectedAt = Date.now();
-          set({ phase: 'connected' });
+          set({ phase: 'connected', connectedAt: Date.now() });
           reportActivity(boot.sessionId);
           heartbeatTimer = setInterval(() => reportActivity(boot.sessionId), VOICE_HEARTBEAT_MS);
           // The hold covers a call this long and no longer.
           capTimer = setTimeout(() => get().end(), MAX_SESSION_SECONDS * 1000);
+          // Last, so a sound that fails to play cannot cut the connect handling short.
+          playReadyCue();
         },
         onDisconnect: details => {
           if (stale()) return;
           hangUp();
           // The provider drops a call it cannot start right after connecting, and reports that as
           // the agent hanging up.
-          const neverStarted = !connectedAt || Date.now() - connectedAt < START_GRACE_MS;
+          const connectedAt = get().connectedAt;
+          const neverStarted = connectedAt === null || Date.now() - connectedAt < START_GRACE_MS;
           if (details.reason === 'error' || neverStarted) {
-            set({ phase: 'error', mode: null, errorMessage: 'The call was disconnected.' });
+            set({
+              phase: 'error',
+              mode: null,
+              dropped: !neverStarted,
+              droppedSessionId: neverStarted ? null : boot.sessionId,
+              errorMessage: 'The call was disconnected.',
+            });
           } else {
             set({ open: false, phase: 'idle', mode: null });
           }
+        },
+        onMessage: ({ source, message }) => {
+          if (stale() || !message.trim()) return;
+          if (source === 'user') transcript?.user(message);
+          else transcript?.agent(message);
+        },
+        onAgentResponseCorrection: ({ original_agent_response, corrected_agent_response }) => {
+          if (!stale()) transcript?.correct(original_agent_response, corrected_agent_response);
         },
         onModeChange: ({ mode }) => {
           if (!stale()) set({ mode });
@@ -170,7 +261,16 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
 
   end: () => {
     hangUp();
-    set({ open: false, phase: 'idle', mode: null, muted: false, errorMessage: null });
+    set({
+      open: false,
+      phase: 'idle',
+      mode: null,
+      muted: false,
+      connectedAt: null,
+      dropped: false,
+      droppedSessionId: null,
+      errorMessage: null,
+    });
   },
 
   toggleMute: () => {
@@ -179,7 +279,29 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
     conversation.setMicMuted(muted);
     set({ muted });
   },
+
+  sendText: text => {
+    const trimmed = text.trim();
+    if (get().phase !== 'connected' || !conversation || !trimmed) return false;
+    conversation.sendUserMessage(trimmed);
+    // The provider does not echo typed text back as a caller line.
+    transcript?.user(trimmed);
+    return true;
+  },
+
+  dismissDropped: () => set({ dropped: false, droppedSessionId: null }),
 }));
+
+export const isRealtimeCallActive = (phase: RealtimeVoicePhase): boolean =>
+  phase === 'connecting' || phase === 'connected';
+
+// Every way a call stops (hang-up, the agent ending it, an error) leaves the active phases here.
+useRealtimeVoiceStore.subscribe((state, previous) => {
+  if (!isRealtimeCallActive(previous.phase) || isRealtimeCallActive(state.phase)) return;
+  // A call that never went live had no ready cue to pair with.
+  if (previous.connectedAt !== null) playEndCue();
+  else releaseCallCues();
+});
 
 /** 0..1 loudness of the caller's microphone or of the agent's voice; 0 when no call is up. */
 export const getRealtimeCallVolume = (source: 'input' | 'output'): number => {

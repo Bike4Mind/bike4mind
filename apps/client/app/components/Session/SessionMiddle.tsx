@@ -1,4 +1,5 @@
 import NotebookSplash from '@client/app/components/Session/NotebookSplash';
+import { useRealtimeVoiceStore } from '@client/app/components/Session/RealtimeVoice/useRealtimeVoice';
 import { useSessions, useWorkBenchFiles } from '@client/app/contexts/SessionsContext';
 import { useUser } from '@client/app/contexts/UserContext';
 import { userCanReadDoc, canShowConversation } from '@client/app/utils/userPermission';
@@ -444,6 +445,8 @@ const SessionMiddle: React.FC<IProps> = ({ isFullWidth = false, sessionId, empty
   // first WebSocket chunk arrives - that was the perceived delay, and why the
   // "Running..." loading indicator was never scrolled into view.
   const hasActiveQuest = isStreaming || showOptimisticSpinner;
+  // A realtime call adds its exchanges as they are said, with no streaming quest to follow.
+  const realtimeCallLive = useRealtimeVoiceStore(s => s.phase === 'connected');
   const {
     virtuosoRef,
     firstItemIndex,
@@ -457,7 +460,7 @@ const SessionMiddle: React.FC<IProps> = ({ isFullWidth = false, sessionId, empty
     filteredChatHistory,
     hasNextPage: !!hasNextPage,
     fetchNextPage,
-    isActive: hasActiveQuest,
+    isActive: hasActiveQuest || realtimeCallLive,
   });
 
   return (

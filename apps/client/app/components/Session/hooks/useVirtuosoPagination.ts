@@ -46,9 +46,12 @@ export function useVirtuosoPagination({
   const virtuosoRef = useRef<VirtuosoHandle>(null);
   const [isAtBottom, setIsAtBottom] = useState(true);
   const scrollerElementRef = useRef<HTMLElement | null>(null);
+  // Also kept as state, so following can start once a list that mounts after the turn began appears.
+  const [scrollerElement, setScrollerElement] = useState<HTMLElement | null>(null);
 
   const handleScrollerRef = useCallback((el: HTMLElement | Window | null) => {
     scrollerElementRef.current = el instanceof HTMLElement ? el : null;
+    setScrollerElement(scrollerElementRef.current);
   }, []);
 
   const [firstItemIndex, setFirstItemIndex] = useState(FIRST_ITEM_START);
@@ -115,7 +118,7 @@ export function useVirtuosoPagination({
   // reflow during spin-up clamps/nudges scrollTop and was misread as "user scrolled up",
   // which is exactly what left the loading message off-screen when submitting from the bottom.
   useEffect(() => {
-    const scroller = scrollerElementRef.current;
+    const scroller = scrollerElement;
     if (!scroller || !isActive) return;
 
     let following = true;
@@ -198,7 +201,7 @@ export function useVirtuosoPagination({
       scroller.removeEventListener('touchcancel', handleTouchEnd);
       scroller.removeEventListener('scroll', handleScroll);
     };
-  }, [isActive]);
+  }, [isActive, scrollerElement]);
 
   return {
     virtuosoRef,

@@ -523,6 +523,7 @@ export const PromptMetaSchema: Schema<PromptMeta> = new Schema<PromptMeta>(
       projectId: { type: String, required: false },
       agentId: { type: String, required: false },
       agentName: { type: String, required: false },
+      inputMode: { type: String, enum: ['voice'], required: false },
     },
     prompt: { type: String, required: false },
     questId: { type: String, required: false },
@@ -1233,6 +1234,32 @@ class QuestRepository extends BaseRepository<IChatHistoryItemDocument> implement
       { sessionId, conversationItemId, 'promptMeta.session.userId': ownerUserId },
       { $set: data, $setOnInsert: { 'promptMeta.session.id': sessionId } },
       { upsert: true, new: true }
+    );
+  }
+
+  /**
+   * One row per exchange of a browser-to-provider realtime call, keyed like upsertVoiceTranscriptTurn.
+   * A reply-less turn is written 'stopped', never 'running', which the quest timeout sweep would fail.
+   */
+  async upsertRealtimeVoiceTurn(
+    sessionId: string,
+    turnId: string,
+    ownerUserId: string,
+    turn: { prompt: string; reply: string }
+  ) {
+    return this.model.findOneAndUpdate(
+      { sessionId, conversationItemId: turnId, 'promptMeta.session.userId': ownerUserId },
+      {
+        $set: {
+          type: 'message',
+          prompt: turn.prompt,
+          replies: turn.reply ? [turn.reply] : [],
+          status: turn.reply ? 'done' : 'stopped',
+          'promptMeta.session.inputMode': 'voice',
+        },
+        $setOnInsert: { timestamp: new Date(), 'promptMeta.session.id': sessionId },
+      },
+      { upsert: true, new: true, runValidators: true }
     );
   }
 

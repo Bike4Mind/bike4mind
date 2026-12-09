@@ -212,8 +212,6 @@ describe('useVirtuosoPagination auto-scroll follow behavior', () => {
     const { result, rerender } = renderHook(({ isActive }) => useVirtuosoPagination({ ...baseParams, isActive }), {
       initialProps: { isActive: false },
     });
-    // Set the scroller ref BEFORE the effect runs with isActive=true, since the
-    // effect captures scrollerElementRef.current at run time.
     act(() => {
       result.current.handleScrollerRef(el);
     });
@@ -230,6 +228,39 @@ describe('useVirtuosoPagination auto-scroll follow behavior', () => {
 
     expect(el.scrollTo).toHaveBeenCalledWith({ top: 1000 });
     expect(dims.scrollTop).toBe(1000);
+  });
+
+  it('starts following when the scroller arrives after the turn is already active', () => {
+    const dims = { scrollHeight: 1000, clientHeight: 500, scrollTop: 0 };
+    const el = makeScroller(dims);
+    const { result } = renderHook(() => useVirtuosoPagination({ ...baseParams, isActive: true }));
+
+    flushRaf(2);
+    expect(el.scrollTo).not.toHaveBeenCalled();
+
+    act(() => {
+      result.current.handleScrollerRef(el);
+    });
+    flushRaf();
+
+    expect(el.scrollTo).toHaveBeenCalledWith({ top: 1000 });
+  });
+
+  it('stops pinning once the scroller is released', () => {
+    const { result } = renderHook(() => useVirtuosoPagination({ ...baseParams, isActive: true }));
+    const el = makeScroller({ scrollHeight: 1000, clientHeight: 500, scrollTop: 0 });
+    act(() => {
+      result.current.handleScrollerRef(el);
+    });
+    flushRaf();
+    expect(el.scrollTo).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      result.current.handleScrollerRef(null);
+    });
+    el.scrollTo = vi.fn() as typeof el.scrollTo;
+    flushRaf(2);
+    expect(el.scrollTo).not.toHaveBeenCalled();
   });
 
   it('detaches following on a touch drag-down (scroll-up gesture) and stops pinning', () => {

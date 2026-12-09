@@ -6,15 +6,27 @@ interface SessionCallbacks {
   onConnect: (props: { conversationId: string }) => void;
   onDisconnect: (details: { reason: 'user' | 'agent' | 'error'; message?: string }) => void;
   onModeChange: (props: { mode: 'speaking' | 'listening' }) => void;
+  onMessage: (props: { source: 'user' | 'ai'; message: string }) => void;
+  onAgentResponseCorrection: (props: { original_agent_response: string; corrected_agent_response: string }) => void;
 }
 
 const h = vi.hoisted(() => ({
   post: vi.fn(),
   startSession: vi.fn(),
+  primeCallCues: vi.fn(),
+  playReadyCue: vi.fn(),
+  playEndCue: vi.fn(),
+  releaseCallCues: vi.fn(),
 }));
 
 vi.mock('@client/app/contexts/ApiContext', () => ({ api: { post: h.post } }));
 vi.mock('@elevenlabs/client', () => ({ Conversation: { startSession: h.startSession } }));
+vi.mock('./callCues', () => ({
+  primeCallCues: h.primeCallCues,
+  playReadyCue: h.playReadyCue,
+  playEndCue: h.playEndCue,
+  releaseCallCues: h.releaseCallCues,
+}));
 
 const SESSIONS = '/api/voice/realtime/sessions';
 const endUrl = (id: string) => `/api/voice/v2/sessions/${id}/end`;
@@ -25,6 +37,7 @@ const makeHandle = () => ({
   setMicMuted: vi.fn(),
   getInputVolume: () => 0.4,
   getOutputVolume: () => 0.8,
+  sendUserMessage: vi.fn(),
 });
 
 const flush = async () => {
@@ -200,14 +213,24 @@ describe('useRealtimeVoiceStore', () => {
     expect(postsTo(activityUrl('nb-1'))).toHaveLength(beats);
   });
 
-  it('reuses the notebook the server made for calls started outside one', async () => {
-    await store.getState().start();
+  it('sends no notebook for a later call from outside one and reports which notebook the server resolved', async () => {
+    const first = vi.fn();
+    await store.getState().start(undefined, { onSessionResolved: first });
     expect(h.post).toHaveBeenLastCalledWith(SESSIONS, { sessionId: undefined });
+    expect(first).toHaveBeenCalledWith('made-1', true);
     store.getState().end();
     await flush();
 
-    await store.getState().start();
-    expect(h.post).toHaveBeenLastCalledWith(SESSIONS, { sessionId: 'made-1' });
+    const second = vi.fn();
+    await store.getState().start(undefined, { onSessionResolved: second });
+    expect(h.post).toHaveBeenLastCalledWith(SESSIONS, { sessionId: undefined });
+    expect(second).toHaveBeenCalledWith('made-1', true);
+  });
+
+  it('reports an existing notebook as not new', async () => {
+    const resolved = vi.fn();
+    await store.getState().start('nb-1', { onSessionResolved: resolved });
+    expect(resolved).toHaveBeenCalledWith('nb-1', false);
   });
 
   it('waits for the previous hold to settle before reserving again', async () => {
@@ -236,5 +259,271 @@ describe('useRealtimeVoiceStore', () => {
     store.getState().toggleMute();
     expect(handle.setMicMuted).toHaveBeenLastCalledWith(false);
     expect(store.getState().muted).toBe(false);
+  });
+
+  describe('call cues', () => {
+    it('primes the cues when a call starts and plays the ready cue on connect', async () => {
+      const starting = store.getState().start('nb-1');
+      expect(h.primeCallCues).toHaveBeenCalledTimes(1);
+      await starting;
+      expect(h.playReadyCue).not.toHaveBeenCalled();
+
+      callbacks().onConnect({ conversationId: 'conv-1' });
+      expect(h.playReadyCue).toHaveBeenCalledTimes(1);
+    });
+
+    it('plays the end cue when a connected call is ended', async () => {
+      await store.getState().start('nb-1');
+      callbacks().onConnect({ conversationId: 'conv-1' });
+
+      store.getState().end();
+      expect(h.playEndCue).toHaveBeenCalledTimes(1);
+      expect(h.releaseCallCues).not.toHaveBeenCalled();
+    });
+
+    it('plays the end cue when the agent hangs up', async () => {
+      vi.useFakeTimers();
+      await store.getState().start('nb-1');
+      callbacks().onConnect({ conversationId: 'conv-1' });
+      await vi.advanceTimersByTimeAsync(5000);
+
+      callbacks().onDisconnect({ reason: 'agent' });
+      expect(h.playEndCue).toHaveBeenCalledTimes(1);
+      expect(h.releaseCallCues).not.toHaveBeenCalled();
+    });
+
+    it('releases the cues instead when a call that never connected ends', async () => {
+      await store.getState().start('nb-1');
+
+      store.getState().end();
+      expect(h.releaseCallCues).toHaveBeenCalledTimes(1);
+      expect(h.playEndCue).not.toHaveBeenCalled();
+    });
+
+    it('releases the cues when the call cannot start', async () => {
+      h.post.mockRejectedValueOnce(new Error('nope'));
+      await store.getState().start('nb-1');
+      expect(h.releaseCallCues).toHaveBeenCalledTimes(1);
+      expect(h.playEndCue).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('a dropped call', () => {
+    const connectAndWait = async (ms: number, sessionId: string | null = 'nb-1') => {
+      vi.useFakeTimers();
+      await store.getState().start(sessionId ?? undefined);
+      callbacks().onConnect({ conversationId: 'conv-1' });
+      await vi.advanceTimersByTimeAsync(ms);
+    };
+
+    it('is marked dropped, for its notebook, when an error cuts a call that had been live', async () => {
+      await connectAndWait(3001);
+      const connectedAt = store.getState().connectedAt;
+
+      callbacks().onDisconnect({ reason: 'error', message: 'ice failed' });
+
+      expect(store.getState()).toMatchObject({
+        phase: 'error',
+        dropped: true,
+        droppedSessionId: 'nb-1',
+        connectedAt,
+      });
+      expect(connectedAt).not.toBeNull();
+    });
+
+    it('is not dropped when an error comes within 3 seconds of connecting', async () => {
+      await connectAndWait(2999);
+
+      callbacks().onDisconnect({ reason: 'error' });
+
+      expect(store.getState()).toMatchObject({ phase: 'error', dropped: false, droppedSessionId: null });
+    });
+
+    it('is not dropped when the call fails before it connects', async () => {
+      await store.getState().start('nb-1');
+      callbacks().onDisconnect({ reason: 'error' });
+      expect(store.getState()).toMatchObject({ phase: 'error', dropped: false });
+    });
+
+    it("records the server's notebook for a drop of a call started outside one", async () => {
+      await connectAndWait(4000, null);
+      callbacks().onDisconnect({ reason: 'error' });
+      expect(store.getState()).toMatchObject({ dropped: true, droppedSessionId: 'made-1' });
+    });
+
+    it('is cleared by dismissDropped, which keeps the rest of the error state', async () => {
+      await connectAndWait(4000);
+      callbacks().onDisconnect({ reason: 'error' });
+
+      store.getState().dismissDropped();
+
+      expect(store.getState()).toMatchObject({ dropped: false, droppedSessionId: null, phase: 'error' });
+    });
+
+    it('is cleared when a new call starts', async () => {
+      await connectAndWait(4000);
+      callbacks().onDisconnect({ reason: 'error' });
+
+      await store.getState().start('nb-1');
+
+      expect(store.getState()).toMatchObject({ dropped: false, droppedSessionId: null, connectedAt: null });
+    });
+  });
+
+  describe('sendText', () => {
+    it('refuses while there is no call or it is still connecting', async () => {
+      expect(store.getState().sendText('hi')).toBe(false);
+
+      await store.getState().start('nb-1');
+      expect(store.getState().sendText('hi')).toBe(false);
+      expect(handle.sendUserMessage).not.toHaveBeenCalled();
+    });
+
+    it('sends trimmed text to the agent while connected', async () => {
+      await store.getState().start('nb-1');
+      callbacks().onConnect({ conversationId: 'conv-1' });
+
+      expect(store.getState().sendText('  hello there \n')).toBe(true);
+      expect(handle.sendUserMessage).toHaveBeenCalledWith('hello there');
+    });
+
+    it('refuses blank text', async () => {
+      await store.getState().start('nb-1');
+      callbacks().onConnect({ conversationId: 'conv-1' });
+
+      expect(store.getState().sendText('   ')).toBe(false);
+      expect(handle.sendUserMessage).not.toHaveBeenCalled();
+    });
+
+    it('refuses once the call has ended', async () => {
+      await store.getState().start('nb-1');
+      callbacks().onConnect({ conversationId: 'conv-1' });
+      store.getState().end();
+
+      expect(store.getState().sendText('late')).toBe(false);
+      expect(handle.sendUserMessage).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('saving the call to the notebook', () => {
+    const TURNS = '/api/voice/realtime/sessions/nb-1/turns';
+    const turnPosts = () => postsTo(TURNS).map(call => call[1] as { turnId: string; prompt: string; reply: string });
+
+    beforeEach(() => {
+      h.post.mockImplementation(async (url: string, body?: { sessionId?: string; turnId?: string }) => {
+        if (url === SESSIONS) {
+          return {
+            data: { sessionId: body?.sessionId ?? 'made-1', isNewSession: !body?.sessionId, conversationToken: 'tok' },
+          };
+        }
+        if (url === TURNS) return { data: { quest: { id: body?.turnId } } };
+        return { data: {} };
+      });
+    });
+
+    const connect = async () => {
+      await store.getState().start('nb-1');
+      callbacks().onConnect({ conversationId: 'conv-1' });
+    };
+
+    it('posts the caller line, then the answer with the same turn id and the accumulated state', async () => {
+      await connect();
+
+      callbacks().onMessage({ source: 'user', message: ' hello ' });
+      await flush();
+      callbacks().onMessage({ source: 'ai', message: 'Hi there' });
+      await flush();
+
+      const posts = turnPosts();
+      expect(posts).toHaveLength(2);
+      expect(posts[0]).toEqual({ turnId: expect.any(String), prompt: 'hello', reply: '' });
+      expect(posts[1]).toEqual({ turnId: posts[0].turnId, prompt: 'hello', reply: 'Hi there' });
+    });
+
+    it('starts a new turn for the next caller line after an answer', async () => {
+      await connect();
+      callbacks().onMessage({ source: 'user', message: 'one' });
+      await flush();
+      callbacks().onMessage({ source: 'ai', message: 'first' });
+      await flush();
+      callbacks().onMessage({ source: 'user', message: 'two' });
+      await flush();
+
+      const posts = turnPosts();
+      expect(posts.at(-1)).toMatchObject({ prompt: 'two', reply: '' });
+      expect(posts.at(-1)!.turnId).not.toBe(posts[0].turnId);
+    });
+
+    it('ignores blank messages', async () => {
+      await connect();
+      callbacks().onMessage({ source: 'user', message: '   ' });
+      await flush();
+      expect(turnPosts()).toHaveLength(0);
+    });
+
+    it('re-posts the answer cut back to what was heard on a correction', async () => {
+      await connect();
+      callbacks().onMessage({ source: 'user', message: 'tell me' });
+      await flush();
+      callbacks().onMessage({ source: 'ai', message: 'one two three four' });
+      await flush();
+
+      callbacks().onAgentResponseCorrection({
+        original_agent_response: 'one two three four',
+        corrected_agent_response: 'one two...',
+      });
+      await flush();
+
+      const posts = turnPosts();
+      expect(posts.at(-1)).toMatchObject({ prompt: 'tell me', reply: 'one two...' });
+      expect(posts.at(-1)!.turnId).toBe(posts[0].turnId);
+    });
+
+    it('posts nothing for a correction that matches no answer', async () => {
+      await connect();
+      callbacks().onAgentResponseCorrection({ original_agent_response: 'nope', corrected_agent_response: 'n' });
+      await flush();
+      expect(turnPosts()).toHaveLength(0);
+    });
+
+    it('records typed text as a caller line', async () => {
+      await connect();
+
+      expect(store.getState().sendText('  typed question ')).toBe(true);
+      await flush();
+
+      expect(turnPosts()).toEqual([{ turnId: expect.any(String), prompt: 'typed question', reply: '' }]);
+    });
+
+    it('tells listeners the saved quest with its notebook', async () => {
+      const { onRealtimeTurnSaved } = await import('./useRealtimeVoice');
+      const heard = vi.fn();
+      const stop = onRealtimeTurnSaved(heard);
+      await connect();
+
+      callbacks().onMessage({ source: 'user', message: 'hi' });
+      await flush();
+
+      const turnId = turnPosts()[0].turnId;
+      expect(heard).toHaveBeenCalledWith('nb-1', { id: turnId });
+
+      stop();
+      callbacks().onMessage({ source: 'ai', message: 'yo' });
+      await flush();
+      expect(heard).toHaveBeenCalledTimes(1);
+    });
+
+    it('writes nothing for callbacks that arrive after the call ended', async () => {
+      await connect();
+      const stale = callbacks();
+      store.getState().end();
+
+      stale.onMessage({ source: 'user', message: 'late' });
+      stale.onMessage({ source: 'ai', message: 'late' });
+      stale.onAgentResponseCorrection({ original_agent_response: 'late', corrected_agent_response: 'l' });
+      await flush();
+
+      expect(turnPosts()).toHaveLength(0);
+    });
   });
 });

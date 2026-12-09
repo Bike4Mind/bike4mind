@@ -15,6 +15,9 @@ vi.mock('@client/app/components/subscription/CreditsModal', () => ({
   default: ({ open }: { open: boolean }) => (open ? <div data-testid="credits-modal" /> : null),
 }));
 
+const nav = vi.hoisted(() => ({ navigate: vi.fn() }));
+vi.mock('@tanstack/react-router', () => ({ useNavigate: () => nav.navigate }));
+
 const storeState = {
   open: false,
   phase: 'idle',
@@ -66,13 +69,13 @@ describe('RealtimeVoiceButton', () => {
     );
 
     fireEvent.click(button);
-    expect(storeState.start).toHaveBeenCalledWith('nb-1');
+    expect(storeState.start).toHaveBeenCalledWith('nb-1', { onSessionResolved: expect.any(Function) });
   });
 
   it('starts a call with no notebook when none is open', () => {
     renderButton(null);
     fireEvent.click(screen.getByTestId('realtime-voice-btn'));
-    expect(storeState.start).toHaveBeenCalledWith(undefined);
+    expect(storeState.start).toHaveBeenCalledWith(undefined, { onSessionResolved: expect.any(Function) });
   });
 
   it('offers credits and starts no call when the balance is below the hold', () => {
@@ -94,61 +97,24 @@ describe('RealtimeVoiceButton', () => {
     userState.currentUser = { currentCredits: 0 };
     renderButton();
     fireEvent.click(screen.getByTestId('realtime-voice-btn'));
-    expect(storeState.start).toHaveBeenCalledWith('nb-1');
+    expect(storeState.start).toHaveBeenCalledWith('nb-1', { onSessionResolved: expect.any(Function) });
   });
 
-  describe('call screen', () => {
-    it('stays closed until a call opens it', () => {
-      renderButton();
-      expect(screen.queryByTestId('realtime-voice-call-screen')).toBeNull();
+  describe('opening the call notebook', () => {
+    const startAndGetResolver = () => {
+      renderButton(null);
+      fireEvent.click(screen.getByTestId('realtime-voice-btn'));
+      return storeState.start.mock.calls[0][1].onSessionResolved as (id: string, isNew: boolean) => void;
+    };
+
+    it('navigates to the notebook the server made for the call', () => {
+      startAndGetResolver()('made-1', true);
+      expect(nav.navigate).toHaveBeenCalledWith({ to: '/notebooks/made-1' });
     });
 
-    it('shows the connecting pill and no call controls while connecting', () => {
-      Object.assign(storeState, { open: true, phase: 'connecting' });
-      renderButton();
-
-      expect(screen.getByTestId('realtime-voice-connecting')).toHaveTextContent('Connecting\u2026');
-      expect(screen.queryByTestId('realtime-voice-end-btn')).toBeNull();
-    });
-
-    it.each([
-      ['listening', false, 'Listening'],
-      ['speaking', false, 'Speaking'],
-      ['listening', true, 'Muted'],
-    ])('labels a connected call %s (muted: %s) as %s', (mode, muted, label) => {
-      Object.assign(storeState, { open: true, phase: 'connected', mode, muted });
-      renderButton();
-      expect(screen.getByTestId('realtime-voice-status')).toHaveTextContent(label);
-    });
-
-    it('mutes and ends from the call controls', () => {
-      Object.assign(storeState, { open: true, phase: 'connected', mode: 'listening' });
-      renderButton();
-
-      const mute = screen.getByTestId('realtime-voice-mute-btn');
-      expect(mute).toHaveAccessibleName('Mute microphone');
-      expect(mute).toHaveAttribute('aria-pressed', 'false');
-      fireEvent.click(mute);
-      expect(storeState.toggleMute).toHaveBeenCalledTimes(1);
-
-      fireEvent.click(screen.getByTestId('realtime-voice-end-btn'));
-      expect(storeState.end).toHaveBeenCalledTimes(1);
-    });
-
-    it('goes back to the chat by hanging up', () => {
-      Object.assign(storeState, { open: true, phase: 'connected', mode: 'listening' });
-      renderButton();
-      fireEvent.click(screen.getByTestId('realtime-voice-back-btn'));
-      expect(storeState.end).toHaveBeenCalledTimes(1);
-    });
-
-    it('shows why a call failed and calls again on the same notebook', () => {
-      Object.assign(storeState, { open: true, phase: 'error', errorMessage: 'Out of Credits!' });
-      renderButton();
-
-      expect(screen.getByTestId('realtime-voice-status')).toHaveTextContent('Out of Credits!');
-      fireEvent.click(screen.getByTestId('realtime-voice-retry-btn'));
-      expect(storeState.start).toHaveBeenCalledWith('nb-1');
+    it('stays put when the call uses a notebook that already existed', () => {
+      startAndGetResolver()('nb-1', false);
+      expect(nav.navigate).not.toHaveBeenCalled();
     });
   });
 });

@@ -44,6 +44,7 @@ import { useLLM } from '@client/app/contexts/LLMContext';
 import CodeIcon from '@mui/icons-material/Code';
 import ForkRightIcon from '@mui/icons-material/ForkRight';
 import StartIcon from '@mui/icons-material/Start';
+import GraphicEq from '@mui/icons-material/GraphicEq';
 import BugReportOutlinedIcon from '@mui/icons-material/BugReportOutlined';
 import { useNavigate } from '@tanstack/react-router';
 import BugReportModal from '@client/app/components/BugReportModal';
@@ -1412,6 +1413,19 @@ const MessageContent: React.FC<ContentProps> = memo(
           )}
 
           <Box className="message-info" sx={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            {messageData.promptMeta?.session?.inputMode === 'voice' && (
+              <Tooltip title="Said in a voice call">
+                <Chip
+                  data-testid="message-voice-chip"
+                  size="sm"
+                  variant="soft"
+                  sx={messageMetaChipSx}
+                  startDecorator={<GraphicEq sx={{ fontSize: 12 }} />}
+                >
+                  Voice
+                </Chip>
+              </Tooltip>
+            )}
             {!isProcessingPrompt && messageData.promptMeta?.functionCalls && (
               <ToolsUsed functionCalls={messageData.promptMeta.functionCalls} size="sm" />
             )}

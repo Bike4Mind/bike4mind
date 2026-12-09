@@ -17,7 +17,7 @@ import {
   sessionRepository,
   spendFreezeRepository,
 } from '@bike4mind/database';
-import { ApiKeyScope, CONVERSATIONAL_VOICE_MODEL_ID, insufficientCreditsError } from '@bike4mind/common';
+import { CONVERSATIONAL_VOICE_MODEL_ID, insufficientCreditsError } from '@bike4mind/common';
 import { assertSpendNotFrozen } from '@bike4mind/services/creditService';
 import {
   billedOrganizationIdForFreeze,
@@ -56,7 +56,7 @@ const MAX_CONCURRENT_VOICE_SESSIONS = 2;
 
 const bodySchema = z.object({ sessionId: z.string().optional() });
 
-const handler = baseApi({ requiredScopes: [ApiKeyScope.AI_GENERATE] }).post<Request>(async (req, res) => {
+const handler = baseApi({ auth: 'jwtOnly' }).post<Request>(async (req, res) => {
   const user = req.user!;
   assertAiAccessAllowed(user);
   const organizationId = billedOrganizationIdForFreeze(req.apiKeyInfo);
