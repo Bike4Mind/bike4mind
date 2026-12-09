@@ -36,5 +36,10 @@ export function shellSandboxSummary(setting: ShellSandboxSetting | null): string
   if (setting.enabled) return 'Commands run sandboxed, so Approve for me asks less often.';
   return setting.explicit
     ? 'Off. Commands run with your full access.'
-    : 'On in Approve for me, off in other modes. Choose here to set it for all.';
+    : 'On by default in Approve for me; other modes keep it off until you turn it on here.';
+}
+
+/** What the switch shows: with no choice made it reads on, the default Approve for me applies. */
+export function shellSandboxShownOn(setting: ShellSandboxSetting | null): boolean {
+  return setting !== null && (setting.enabled || !setting.explicit);
 }

@@ -60,6 +60,9 @@ describe('effectiveShellSandbox', () => {
     [undefined, 'full', false],
     [undefined, undefined, false],
     [false, 'auto', false],
+    [false, 'ask', false],
+    [false, 'full', false],
+    [true, 'auto', true],
     [true, 'ask', true],
     [true, 'full', true],
   ] as const)('choice %s in mode %s is %s', (choice, mode, expected) => {

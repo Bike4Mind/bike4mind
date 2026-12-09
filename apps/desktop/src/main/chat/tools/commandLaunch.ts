@@ -29,8 +29,8 @@ export async function launchCommand(
     return sandboxCommand(command, roots, protectedPaths);
   }
   const wsl = wslLocation(cwd);
-  // A guarded command runs under the protected-locations profile, so a path built at run time cannot reach
-  // Desktop's data or its permission and hook settings. Without sandbox-exec it runs as it did before.
+  // A guarded command runs under a profile that denies writes to protected locations whatever path the command
+  // builds. Without sandbox-exec it runs unprofiled.
   if (options.guarded && !wsl && sandboxAvailable()) return protectedOnlyCommand(command, protectedPaths);
   if (wsl) {
     // The distro's own bash, so the command gets Linux git, hooks, node_modules and toolchain.

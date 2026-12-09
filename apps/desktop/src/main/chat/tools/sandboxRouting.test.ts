@@ -106,11 +106,11 @@ describe('sandbox plans', () => {
 
   it('carries the approval routing to the run, once', () => {
     rememberSandboxPlan(key, 'none');
-    expect(takeSandboxPlan(key, true, true, false)).toBe('none');
+    expect(takeSandboxPlan(key, true, true)).toBe('none');
     // Consumed: an unrouted repeat falls back to the sandbox.
-    expect(takeSandboxPlan(key, true, true, false)).toBe('full');
-    expect(takeSandboxPlan(key, false, true, false)).toBe('guard');
-    expect(takeSandboxPlan(key, false, false, false)).toBe('none');
+    expect(takeSandboxPlan(key, true, true)).toBe('full');
+    expect(takeSandboxPlan(key, false, true)).toBe('guard');
+    expect(takeSandboxPlan(key, false, false)).toBe('none');
   });
 
   it('keeps each call of a batch to its own routing when the same command appears twice', () => {
@@ -118,13 +118,13 @@ describe('sandbox plans', () => {
     const second = { ...first, callId: 'call-2' };
     rememberSandboxPlan(first, 'guard');
     rememberSandboxPlan(second, 'none');
-    expect(takeSandboxPlan(first, true, true, false)).toBe('guard');
-    expect(takeSandboxPlan(second, true, true, false)).toBe('none');
+    expect(takeSandboxPlan(first, true, true)).toBe('guard');
+    expect(takeSandboxPlan(second, true, true)).toBe('none');
   });
 
-  it('runs with no profile when the model asked to leave the sandbox', () => {
+  it('ignores the unsandboxed flag at the run: only the plan approval recorded decides', () => {
     rememberSandboxPlan(key, 'full');
-    expect(takeSandboxPlan(key, true, true, true)).toBe('none');
+    expect(takeSandboxPlan(key, true, true)).toBe('full');
   });
 });
 
@@ -151,25 +151,40 @@ describe('nestingReason', () => {
     'swift build',
     'swiftc main.swift',
     'xcodebuild -scheme App',
-    'xcrun simctl list',
     'nix build .#x',
+    'nix flake check',
+    'nix eval .#x',
+    'nix store gc',
+    'nix profile list',
     'nix-build',
-    'nix-shell -p git',
     'nix-env -i x',
     'nix-store --gc',
     'darwin-rebuild switch',
     'home-manager switch',
     'bazel build //...',
     'bazelisk test //...',
-    'sandbox-exec -n no-network true',
     'FOO=1 /usr/bin/swift package resolve',
   ])('routes %s out of both profiles', text => {
-    expect(nestingReason(scanOf('echo hi', text))).not.toBeNull();
+    expect(nestingReason(scanOf(text))).not.toBeNull();
+    expect(nestingReason(scanOf('cd app', text))).not.toBeNull();
+  });
+
+  it.each(['xcrun simctl list', 'sandbox-exec -n no-network true', 'nix-shell -p git', 'nix run .#x', 'nix develop'])(
+    'leaves %s under the guard',
+    text => {
+      expect(nestingReason(scanOf(text))).toBeNull();
+    }
+  );
+
+  it('keeps the guard for the whole call when any part is something else', () => {
+    expect(nestingReason(scanOf('swift build', 'touch built'))).toBeNull();
+    expect(nestingReason(scanOf('echo hi', 'swift build'))).toBeNull();
   });
 
   it('does not match an ordinary or unreadable program', () => {
     expect(nestingReason(scanOf('ls', 'git status'))).toBeNull();
     expect(nestingReason(scanOf('$PROGRAM build', '"$X" run'))).toBeNull();
+    expect(nestingReason(scanOf())).toBeNull();
   });
 });
 

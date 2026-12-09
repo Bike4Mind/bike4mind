@@ -1,13 +1,7 @@
 import type { BackgroundProcessInfo } from '@shared/chat';
 import { shellCommandRan } from './sessionScripts';
 import { doubleWrapRefusal, refusalReason, resolveCwd, shellApproval, SHELL_DESCRIPTION_HINT } from './shellTools';
-import {
-  guardOffered,
-  requestsUnsandboxed,
-  sandboxOffered,
-  takeSandboxPlan,
-  UNSANDBOXED_PROPERTIES,
-} from './sandboxRouting';
+import { guardOffered, sandboxOffered, takeSandboxPlan, UNSANDBOXED_PROPERTIES } from './sandboxRouting';
 import {
   capOutput,
   optionalNumber,
@@ -173,8 +167,7 @@ export const bashBackground: ToolDefinition = {
         command,
       },
       sandboxOffered(context, cwd),
-      guardOffered(cwd),
-      requestsUnsandboxed(input)
+      guardOffered(cwd)
     );
     const started = await registry.start({
       sessionId,

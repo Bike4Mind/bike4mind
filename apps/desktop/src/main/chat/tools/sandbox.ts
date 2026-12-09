@@ -105,6 +105,15 @@ function guards(): readonly Guard[] {
   return expanded.guards;
 }
 
+/**
+ * The guards the `protected-location` floor holds for what makes Claude Code or this app run something or take a
+ * grant: settings, hooks, plugins, status line and history, home-expanded. Credential stores are left out, since
+ * commands outside the full sandbox use them (git over SSH, cloud CLIs); the minimal profile denies these writes.
+ */
+export function guardedSettingsPaths(): readonly Guard[] {
+  return guards().filter(guard => guard.reason !== CREDENTIALS);
+}
+
 /** The secret stores, home-expanded: what no tool may read, let alone write. */
 export function secretPaths(): string[] {
   return guards()
@@ -331,6 +340,11 @@ export function buildProfile(
  */
 export function buildProtectedOnlyProfile(alwaysDenied: readonly string[]): string {
   const lines = ['(version 1)', '(allow default)', ''];
+  for (const guard of guardedSettingsPaths()) {
+    const filter = guard.prefix ? 'prefix' : 'subpath';
+    for (const path of withRealPath(guard.path))
+      lines.push(`(deny file-write* (${filter} "${escapeProfilePath(path)}"))`);
+  }
   for (const denied of alwaysDenied.flatMap(withRealPath)) {
     lines.push(`(deny file-write* (subpath "${escapeProfilePath(denied)}"))`);
   }

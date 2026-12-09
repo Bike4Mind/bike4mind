@@ -174,10 +174,18 @@ describe('shell approval with the sandbox on', () => {
     expect(prompt.key).not.toBe(sandboxedKey);
   });
 
-  it('ignores a request to leave the sandbox when the sandbox is off', async () => {
+  it.skipIf(!sandboxAvailable())('asks to leave the guard-only profile when the sandbox is off', async () => {
     const prompt = await shellApproval('bash_execute', { command: 'ls', unsandboxed: true }, sandboxOff);
-    expect(prompt.sandboxed).toBeUndefined();
-    expect(prompt.reasonCodes ?? []).not.toContain('sandbox-escape');
+    expect(prompt.reasonCodes).toContain('sandbox-escape');
+    expect(prompt.allowOnce).toBe(true);
+  });
+
+  it('records a nesting route whether or not the sandbox is on', async () => {
+    for (const context of [sandboxOn, sandboxOff]) {
+      const prompt = await shellApproval('bash_execute', { command: 'swift build' }, context);
+      expect(prompt.sandboxRoute).toBe('nesting');
+      expect(prompt.reasonCodes ?? []).not.toContain('sandbox-escape');
+    }
   });
 });
 
@@ -207,6 +215,16 @@ describe('the approved routing reaches the launch', () => {
 
     it('launches a program that starts its own sandbox with no profile', async () => {
       await runApproved({ command: 'swift build' }, { ...sandboxOn, callId: 'fg-nesting' });
+      expect(launchOptions()).toEqual([{ sandboxed: false, guarded: false }]);
+    });
+
+    it('keeps the guard for a call that mixes a nesting program with another part', async () => {
+      await runApproved({ command: 'swift build; touch built' }, { ...sandboxOff, callId: 'fg-mixed' });
+      expect(launchOptions()).toEqual([{ sandboxed: false, guarded: guardHere }]);
+    });
+
+    it('allows a cd beside a nesting program', async () => {
+      await runApproved({ command: 'cd . && swift build' }, { ...sandboxOn, callId: 'fg-cd' });
       expect(launchOptions()).toEqual([{ sandboxed: false, guarded: false }]);
     });
 

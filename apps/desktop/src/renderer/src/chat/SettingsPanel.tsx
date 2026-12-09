@@ -41,7 +41,7 @@ import {
 } from './PrAutomationDefaultsSettings';
 import type { PrAutomationDefaults, PrDefaultKey } from '@shared/prAutomationDefaults';
 import { TurnExtensionsSettings, turnExtensionsSummary, useTurnExtensions } from './TurnExtensionsSettings';
-import { shellSandboxSummary, useShellSandbox } from './ShellSandboxSetting';
+import { shellSandboxShownOn, shellSandboxSummary, useShellSandbox } from './ShellSandboxSetting';
 import type { ShellSandboxSetting } from '@shared/chat';
 import type { CuratedListSettings as CuratedListSettingsState } from '@shared/models';
 import { CuratedListSettings, curatedListSummary, useCuratedListSettings } from './CuratedListSettings';
@@ -706,7 +706,7 @@ function shellSandboxEntry(
       <Box>
         <Switch
           size="sm"
-          checked={setting?.enabled ?? false}
+          checked={shellSandboxShownOn(setting)}
           disabled={!setting?.available}
           onChange={event => onChange(event.target.checked)}
           slotProps={{

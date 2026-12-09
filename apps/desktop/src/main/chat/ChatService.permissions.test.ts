@@ -332,12 +332,20 @@ describe('ChatService permission rules', () => {
     }
   );
 
-  it('leaves the sandbox off in Approve for me when the user turned it off', async () => {
-    host.shellSandbox = false;
-    await run('auto', 'bash_execute', { command: 'echo hi', cwd: root, unsandboxed: true });
-    await awaitCall('bash_execute', 'running');
-    expect(calls('bash_execute', 'awaiting-approval')).toHaveLength(0);
-  });
+  it.skipIf(process.platform !== 'darwin')(
+    'asks to leave the guard-only profile in Approve for me and in Ask, even with the sandbox switched off',
+    async () => {
+      host.shellSandbox = false;
+      for (const mode of ['auto', 'ask'] as const) {
+        const execute = vi.spyOn(bashExecute, 'run').mockResolvedValue('test execution');
+        await run(mode, 'bash_execute', { command: 'echo hi', cwd: root, unsandboxed: true });
+        const asked = await awaitCall('bash_execute', 'awaiting-approval');
+        expect(asked.approvalDetail ?? '').toContain('outside the macOS sandbox');
+        expect(execute).not.toHaveBeenCalled();
+        execute.mockRestore();
+      }
+    }
+  );
 
   it('asks in Ask when only part of a compound command is allowed', async () => {
     rules = ruleSet({ allow: ['Bash(wc:*)'] });

@@ -9,17 +9,19 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir, userInfo } from 'node:os';
+import { homedir, tmpdir, userInfo } from 'node:os';
 import { createServer } from 'node:net';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { launchCommand } from './commandLaunch';
+import { withRealPath } from './paths';
 import { RUN_ROOT_ENV, RUN_ROOT_PREFIX, redirectTmpdir, sandboxedHome } from '../../../../vitest.tempRoot';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   buildProfile,
   buildProtectedOnlyProfile,
   gitDirectories,
+  guardedSettingsPaths,
   protectionFor,
   sandboxAvailable,
   sandboxCommand,
@@ -587,6 +589,38 @@ describe.skipIf(!sandboxAvailable())('launchCommand with the protected-locations
     expect(profile).not.toContain('network');
     expect(profile).not.toContain('.git');
     expect(profile).toContain(`(deny file-write* (subpath "${data}"))`);
+  });
+
+  it('denies writes to every path the protected-location floor holds, apart from credential stores', async () => {
+    const profile = buildProtectedOnlyProfile([data]);
+    const held = guardedSettingsPaths();
+    expect(held.length).toBeGreaterThan(0);
+    for (const guard of held) {
+      for (const path of withRealPath(guard.path)) {
+        expect(profile, path).toContain(`(deny file-write* (${guard.prefix ? 'prefix' : 'subpath'} "${path}"))`);
+      }
+    }
+    expect(held.map(guard => guard.path)).toEqual(
+      expect.arrayContaining([
+        join(homedir(), '.claude/settings'),
+        join(homedir(), '.claude/hooks'),
+        join(homedir(), '.claude/plugins'),
+      ])
+    );
+    // Credential stores stay writable: git over SSH and cloud CLIs refresh them.
+    expect(profile).not.toContain(join(homedir(), '.ssh'));
+    expect(profile).not.toContain(join(homedir(), '.aws'));
+  });
+
+  it('lets a call approved on a protected-location card write there, since it runs with no profile', async () => {
+    const launch = await launchCommand(`echo approved > "${join(data, 'approved')}"`, [project], [data], project, {});
+    try {
+      expect(launch.executable).toBe('/bin/bash');
+      await promisify(execFile)(launch.executable, launch.args, { cwd: project });
+      expect(readFileSync(join(data, 'approved'), 'utf8')).toBe('approved\n');
+    } finally {
+      await launch.cleanup();
+    }
   });
 
   it('refuses a nested sandbox, which is why programs that start one run with no profile', async () => {

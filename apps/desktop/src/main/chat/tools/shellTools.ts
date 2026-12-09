@@ -565,14 +565,15 @@ export async function shellApproval(
   const guardable = guardOffered(startDirectory);
   const planKey = { sessionId: context.sessionId, callId: context.callId, tool, cwd, command };
   if (!scan) {
-    const escape = offered && requestsUnsandboxed(input);
+    // Leaving a profile, the full sandbox or only the guard, is consented to each time.
+    const escape = (offered || guardable) && requestsUnsandboxed(input);
     const sandboxed = offered && !escape;
     rememberSandboxPlan(
       planKey,
       sandboxPlanFor({
         offered,
         guardable,
-        leaves: requestsUnsandboxed(input),
+        leaves: escape,
         routedOut: false,
         nesting: false,
       })
@@ -601,21 +602,18 @@ export async function shellApproval(
   // A command that plainly needs the network, or git that signs (the sandbox blocks the signing agent),
   // runs outside the sandbox, decided as it always was: signing already asks every time.
   const nesting = nestingReason(scan);
-  const routedOut = offered && (networkReason(scan) !== null || signingRisk || nesting !== null);
-  const escape = offered && !routedOut && requestsUnsandboxed(input);
+  const needsNetwork = offered && (networkReason(scan) !== null || signingRisk);
+  const routedOut = needsNetwork || nesting !== null;
+  const escape = (offered || guardable) && !routedOut && requestsUnsandboxed(input);
   const sandboxed = offered && !routedOut && !escape;
-  const sandboxRoute: SandboxRoute | undefined = !routedOut
-    ? undefined
-    : nesting !== null
-      ? 'nesting'
-      : signingRisk
-        ? 'signing'
-        : 'network';
+  // Recorded whether or not the sandbox setting is on, so nesting routing can be counted.
+  const sandboxRoute: SandboxRoute | undefined =
+    nesting !== null ? 'nesting' : needsNetwork ? (signingRisk ? 'signing' : 'network') : undefined;
   const planned = {
     offered,
     guardable,
-    leaves: requestsUnsandboxed(input),
-    routedOut,
+    leaves: escape,
+    routedOut: needsNetwork,
     nesting: nesting !== null,
   };
   rememberSandboxPlan(planKey, sandboxPlanFor(planned));
@@ -1272,8 +1270,7 @@ export const bashExecute: ToolDefinition = {
         command,
       },
       sandboxOffered(context, cwd),
-      guardOffered(cwd),
-      requestsUnsandboxed(input)
+      guardOffered(cwd)
     );
     const launch = await launchCommand(command, context.roots, context.protectedPaths ?? [], cwd, {
       sandboxed: plan === 'full',
