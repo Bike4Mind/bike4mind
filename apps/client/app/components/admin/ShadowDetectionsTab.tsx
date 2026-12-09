@@ -219,7 +219,7 @@ const soleAccount = (row: ShadowDetectionRow): string | undefined => {
 /**
  * Other unreviewed rows about the same single account, in list order. Only rows naming exactly one
  * account relate: a campaign row names every member, so relating through it would let any verdict
- * grade other accounts' detections. A campaign reaches its members only through campaignCascade.
+ * grade other accounts' detections. campaignCascade is the explicit, confirmed-abuse-only exception.
  */
 export const relatedUnreviewed = (rows: readonly ShadowDetectionRow[]): Map<string, ShadowDetectionRow[]> => {
   const byUser = new Map<string, ShadowDetectionRow[]>();
