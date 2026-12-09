@@ -1,6 +1,12 @@
 import { z } from 'zod';
 import { ALL_INCIDENT_STATUSES, INCIDENT_KINDS } from './isActive';
-import { PRODUCT_HOSTING, PRODUCT_LIFECYCLES, PRODUCT_MONITORING, type StatusProductDoc } from './registry';
+import {
+  PRODUCT_HOSTING,
+  PRODUCT_LIFECYCLES,
+  PRODUCT_MONITORING,
+  STATUS_DOMAIN_FAILURES,
+  type StatusProductDoc,
+} from './registry';
 import { COMPONENT_IMPACTS, OVERALL_IMPACTS } from './stateOrder';
 import {
   COMPONENT_MONITORING,
@@ -153,6 +159,23 @@ export const StatusProductAdminSchema = describes<StatusProductDoc>()(
         retiredAt: date.optional(),
       })
     ),
+    statusDomains: z
+      .array(
+        z.object({
+          host: z.string(),
+          addedAt: date,
+          removedAt: date.optional(),
+          lastCheck: z
+            .object({
+              at: date,
+              verified: z.boolean(),
+              reason: z.enum(STATUS_DOMAIN_FAILURES).optional(),
+              detail: z.string().optional(),
+            })
+            .optional(),
+        })
+      )
+      .optional(),
     egress: z
       .object({ checkUrl: z.string(), allowedHosts: z.array(z.string()), credentialRef: z.string().optional() })
       .optional(),
