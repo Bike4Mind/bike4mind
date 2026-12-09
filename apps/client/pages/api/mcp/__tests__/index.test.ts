@@ -741,11 +741,18 @@ describe('toolsets', () => {
 });
 
 describe('prompts and resources', () => {
-  it('(AC) lists the publish prompt and serves the publish rules', async () => {
+  it('(AC) lists the publish and triage prompts, the page templates, and serves the publish rules', async () => {
     const prompts = await post(rpc('prompts/list'));
     expect((prompts.json.result.prompts as { name: string }[]).map(p => p.name)).toEqual([
       'publish-live-artifact',
       'continue-notebook',
+      'triage-comments',
+    ]);
+    const templates = await post(rpc('resources/templates/list'));
+    expect((templates.json.result.resourceTemplates as { uriTemplate: string }[]).map(t => t.uriTemplate)).toEqual([
+      'b4m://live-artifact/{publicId}',
+      'b4m://live-artifact/{publicId}/comments',
+      'b4m://notebook/{id}',
     ]);
     const resources = await post(rpc('resources/list'));
     expect(resources.json.result.resources).toEqual([
