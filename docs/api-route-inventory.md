@@ -36,7 +36,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 
 ## Summary
 
-1415 routes: 183 contracted, 11 aliases of another route, 427 with no static caller in `apps/client/app`.
+1416 routes: 183 contracted, 11 aliases of another route, 427 with no static caller in `apps/client/app`.
 
 | Area | Routes | Contracted | jwt+key | jwt | optional | handler | No static caller |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -141,7 +141,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | sre | 12 | 0 | 11 | 0 | 0 | 1 | 1 |
 | status | 2 | 0 | 0 | 0 | 0 | 2 | 2 |
 | stripe | 5 | 0 | 2 | 2 | 0 | 1 | 1 |
-| studio | 7 | 0 | 0 | 7 | 0 | 0 | 0 |
+| studio | 8 | 0 | 0 | 8 | 0 | 0 | 0 |
 | subscribers | 5 | 0 | 4 | 0 | 0 | 1 | 0 |
 | subscriptions | 10 | 0 | 6 | 4 | 0 | 0 | 2 |
 | system-prompts | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
@@ -1792,6 +1792,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/api/studio/compositions` | GET, POST | jwt | - | - | no | - | 1: `hooks/data/studioCompositions.ts` |
 | `/api/studio/compositions/[id]` | GET, PATCH, DELETE | jwt | - | - | no | - | 1: `hooks/data/studioCompositions.ts` |
+| `/api/studio/compositions/[id]/actions` | POST | jwt | - | - | no | - | 1: `components/Studio/productions/useProductionActions.ts` |
 | `/api/studio/compositions/[id]/renders` | GET, POST | jwt | - | - | no | - | 1: `hooks/data/studioRenders.ts` |
 | `/api/studio/files/[id]/lineage` | GET | jwt | - | - | no | - | 1: `hooks/data/fileLineage.ts` |
 | `/api/studio/files/[id]/speech-script` | GET | jwt | - | - | no | - | 1: `hooks/data/speechScript.ts` |
