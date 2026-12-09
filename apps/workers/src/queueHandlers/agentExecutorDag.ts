@@ -46,6 +46,8 @@ const sqsClient = new SQSClient({});
  */
 export function makeDagDispatcher(args: {
   connectionId: string;
+  /** The coordinating parent; a node is not dispatched once this run is aborted. */
+  parentExecutionId: string;
   nodeDefaults: {
     userId: string;
     organizationId?: string;
@@ -83,7 +85,7 @@ export function makeDagDispatcher(args: {
   };
   logger: Logger;
 }): DagDispatcher {
-  const { connectionId, nodeDefaults, logger } = args;
+  const { connectionId, parentExecutionId, nodeDefaults, logger } = args;
 
   return {
     async createNode({
@@ -144,6 +146,12 @@ export function makeDagDispatcher(args: {
     },
 
     async dispatchNode({ childExecutionId, dagNodeId }) {
+      if (await agentExecutionRepository.checkAbortFlag(parentExecutionId)) {
+        await agentExecutionRepository.setAbortFlag(childExecutionId);
+        await agentExecutionRepository.markAborted(childExecutionId);
+        logger.info('[DAG] Parent aborted, node not dispatched', { parentExecutionId, childExecutionId, dagNodeId });
+        return;
+      }
       await sqsClient.send(
         new SendMessageCommand({
           QueueUrl: Resource.agentContinuationQueue.url,
@@ -177,6 +185,33 @@ export function makeDagDispatcher(args: {
  * simultaneously-completing last-siblings both enqueueing the parent is
  * harmless - only one resume claim succeeds.
  */
+/**
+ * Abort every non-terminal DAG child of an aborted parent. Mirrors the WS abort cascade in
+ * `apps/client/server/websocket/agentExecute.ts`, which only runs once the parent has a `dagSpec`;
+ * this covers children created in the same iteration the abort landed in. Terminal children
+ * (e.g. from an earlier `coordinate_task` in the same run) are left untouched.
+ */
+export async function abortDagChildren(parentExecutionId: string, logger: Logger): Promise<void> {
+  const children = await agentExecutionRepository.findDagChildrenLean(parentExecutionId);
+  const terminalStatuses: AgentExecutionStatus[] = ['completed', 'failed', 'aborted'];
+  for (const child of children) {
+    if (terminalStatuses.includes(child.status)) continue;
+    const childId = String(child._id);
+    try {
+      await agentExecutionRepository.setAbortFlag(childId);
+      // No executor owns these yet, so nothing else will record them as aborted.
+      if (child.status === 'pending' || child.status === 'awaiting_permission' || child.status === 'paused') {
+        await agentExecutionRepository.markAborted(childId);
+      }
+    } catch (err) {
+      logger.warn('[Abort] Failed to abort DAG child', {
+        childExecutionId: childId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+}
+
 export async function onDagNodeTerminal(args: {
   child: {
     id: string;
