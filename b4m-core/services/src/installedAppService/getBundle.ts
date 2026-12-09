@@ -34,7 +34,13 @@ const BUNDLE_UNAVAILABLE = "This app's pinned version can no longer be built";
 /** Each attempt is lost only to a concurrent rebuild or release of the same bundle. */
 const MAX_FETCH_ATTEMPTS = 3;
 
-type PinnedBundle = { record: InstalledApp; stored: StoredAppBundle; descriptor: AppBundleDescriptor };
+type PinnedBundle = {
+  record: InstalledApp;
+  stored: StoredAppBundle;
+  descriptor: AppBundleDescriptor;
+  /** True when this launch built the bundle, a write that artifact retirement may not have seen. */
+  rebuilt: boolean;
+};
 
 function sourceOf(record: InstalledApp): AppBundleSource {
   return { ownerId: record.owner_id, artifactId: record.artifact_id, artifactVersion: record.artifact_version };
@@ -54,7 +60,8 @@ async function rebuildPinned(
   discardGeneration: string | undefined,
   adapters: GetAppBundleAdapters
 ): Promise<{ record: InstalledApp; stored: StoredAppBundle }> {
-  const artifact = await adapters.db.artifacts.findOne({ id: record.artifact_id });
+  const found = await adapters.db.artifacts.findOne({ id: record.artifact_id });
+  const artifact = found?.deletedAt ? null : found;
   const content =
     artifact && (await adapters.db.artifactContents.findByArtifactVersion(artifact.id, record.artifact_version));
   const kind = artifact && buildableKind(artifact.type);
@@ -79,7 +86,7 @@ async function pinnedBundle(record: InstalledApp, adapters: GetAppBundleAdapters
   let discardGeneration: string | undefined;
   if (found?.state === 'ready' && found.hash === record.bundle_hash) {
     const read = await verify(record, found);
-    if (read.status === 'ok') return { record, stored: found, descriptor: read.bundle };
+    if (read.status === 'ok') return { record, stored: found, descriptor: read.bundle, rebuilt: false };
     discardGeneration = found.generation;
   }
   const rebuilt = await rebuildPinned(record, discardGeneration, adapters);
@@ -90,7 +97,19 @@ async function pinnedBundle(record: InstalledApp, adapters: GetAppBundleAdapters
       `Rebuilt bundle ${rebuilt.stored.hash} failed verification (${read.status}): ${read.issues.join('; ')}`
     );
   }
-  return { record: rebuilt.record, stored: rebuilt.stored, descriptor: read.bundle };
+  return { record: rebuilt.record, stored: rebuilt.stored, descriptor: read.bundle, rebuilt: true };
+}
+
+/**
+ * Runs after a launch rebuilt the bundle. Deletion marks the artifact before retiring its installs
+ * (retireArtifactInstalls), so a re-read that still finds the install active means retirement will see
+ * the rebuilt bundle; otherwise a revoked install's bundle is released here and the launch refused.
+ */
+async function assertStillLaunchable(record: InstalledApp, adapters: GetAppBundleAdapters): Promise<void> {
+  const { record: latest } = await syncWithArtifact(record, adapters);
+  if (latest.status.state === 'active') return;
+  if (latest.status.state === 'revoked') await afterInstallRevoked(latest, adapters);
+  throw new ForbiddenError(`This app is ${latest.status.state}`);
 }
 
 async function stillServed(pinned: PinnedBundle, adapters: GetAppBundleAdapters): Promise<boolean> {
@@ -138,6 +157,7 @@ export async function getBundle(
       }))
     );
     if (!(await stillServed(pinned, adapters))) continue;
+    if (pinned.rebuilt) await assertStillLaunchable(current, adapters);
     const expiresAt = new Date(currentTime(adapters).getTime() + APP_BUNDLE_DOWNLOAD_TTL_SECONDS * 1000);
     return AppBundleFetchResponseSchema.parse({
       bundle: pinned.descriptor,

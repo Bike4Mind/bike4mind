@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { NotFoundError } from '@bike4mind/common';
+import { ForbiddenError, NotFoundError } from '@bike4mind/common';
 import { deleteArtifact } from '../artifactService/delete';
 import { ALICE, BOB, CAROL, createHarness, type Harness } from './__tests__/harness';
 import { buildAppBundle, generationFilesPrefix } from './bundle';
+import { getBundle } from './getBundle';
 import { install } from './install';
 import { retireArtifactInstalls, RETIRE_PAGE_SIZE } from './retireArtifactInstalls';
 
@@ -166,6 +167,41 @@ describe('retireArtifactInstalls', () => {
       await expect(installAs(BOB)).rejects.toThrow(NotFoundError);
       await expectNoCopyLeft(BOB);
       await expectNoCopyLeft(CAROL);
+    });
+
+    it('serves no URLs and leaves no copy when the delete completes during a launch that rebuilds', async () => {
+      const installed = await installAs(BOB);
+      const findBySource = h.adapters.db.installedAppBundles.findBySource;
+      let deleted = false;
+      h.adapters.db.installedAppBundles.findBySource = async source => {
+        if (!deleted) {
+          deleted = true;
+          await deleteAsAuthor();
+        }
+        return findBySource(source);
+      };
+
+      await expect(getBundle(BOB, installed.app_id, h.adapters)).rejects.toThrow(ForbiddenError);
+      expect((await h.installedApps.findByAppId(installed.app_id))?.status).toMatchObject({
+        state: 'revoked',
+        reason: 'artifact_deleted',
+      });
+      await expectNoCopyLeft(BOB);
+    });
+
+    it('serves no URLs and leaves no copy when the delete completes while a launch is building', async () => {
+      const installed = await installAs(BOB);
+      h.installedAppBundles.bundles.clear();
+      h.storage.objects.clear();
+      const findByArtifactVersion = h.adapters.db.artifactContents.findByArtifactVersion;
+      h.adapters.db.artifactContents.findByArtifactVersion = async (artifactId, version) => {
+        const content = await findByArtifactVersion(artifactId, version);
+        await deleteAsAuthor();
+        return content;
+      };
+
+      await expect(getBundle(BOB, installed.app_id, h.adapters)).rejects.toThrow(ForbiddenError);
+      await expectNoCopyLeft(BOB);
     });
   });
 });
