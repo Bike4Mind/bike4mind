@@ -17,7 +17,7 @@ const composition = (shots: StudioShot[], brief = {}) => ({ id: ID, brief, shots
 
 describe('toolCallFor', () => {
   it('regenerates only the named shot, keeping its pick', () => {
-    const call = toolCallFor({ kind: 'regenerate_shot', shotId: 'shot-1' }, composition([shot()]), false);
+    const call = toolCallFor({ kind: 'regenerate_shot', shotId: 'shot-1' }, composition([shot()]));
     expect(call).toEqual({
       tool: 'production_generate_shot',
       args: {
@@ -32,47 +32,38 @@ describe('toolCallFor', () => {
 
   it('refuses to regenerate a shot with no prompt or a shot that is gone', () => {
     expect(() =>
-      toolCallFor({ kind: 'regenerate_shot', shotId: 'shot-1' }, composition([shot({ prompt: undefined })]), false)
+      toolCallFor({ kind: 'regenerate_shot', shotId: 'shot-1' }, composition([shot({ prompt: undefined })]))
     ).toThrow(ProductionActionRefusal);
-    expect(() => toolCallFor({ kind: 'regenerate_shot', shotId: 'gone' }, composition([shot()]), false)).toThrow(
+    expect(() => toolCallFor({ kind: 'regenerate_shot', shotId: 'gone' }, composition([shot()]))).toThrow(
       ProductionActionRefusal
     );
   });
 
-  it('re-picks the chosen take to animate again on the first call only', () => {
+  it('animates the chosen take again without re-picking it, so the old clip stays until the new one lands', () => {
     const animated = composition([shot({ fileIds: [TAKE], chosenFileId: TAKE })]);
-    const first = toolCallFor({ kind: 'animate_shot', shotId: 'shot-1' }, animated, false);
-    expect(first.args).toMatchObject({
-      shotIds: ['shot-1'],
-      animate: true,
-      chosenTakes: [{ shotId: 'shot-1', fileId: TAKE }],
-    });
-    const resumed = toolCallFor({ kind: 'animate_shot', shotId: 'shot-1' }, animated, true);
-    expect(resumed.args).not.toHaveProperty('chosenTakes');
+    const call = toolCallFor({ kind: 'animate_shot', shotId: 'shot-1' }, animated);
+    expect(call.args).toEqual({ compositionId: ID, shotIds: ['shot-1'], animate: true, reanimate: true });
   });
 
   it('refuses to animate a shot with no chosen take', () => {
-    expect(() => toolCallFor({ kind: 'animate_shot', shotId: 'shot-1' }, composition([shot()]), false)).toThrow(
+    expect(() => toolCallFor({ kind: 'animate_shot', shotId: 'shot-1' }, composition([shot()]))).toThrow(
       'Choose a take'
     );
   });
 
   it('replaces only the voiceover, and refuses when no shot has a line', () => {
-    const call = toolCallFor({ kind: 'regenerate_voiceover' }, composition([shot({ voiceLine: 'Hi.' })]), false);
+    const call = toolCallFor({ kind: 'regenerate_voiceover' }, composition([shot({ voiceLine: 'Hi.' })]));
     expect(call).toEqual({
       tool: 'production_add_audio',
       args: { compositionId: ID, voiceover: true, replace: ['voiceover'] },
     });
-    expect(() => toolCallFor({ kind: 'regenerate_voiceover' }, composition([shot()]), false)).toThrow(
-      ProductionActionRefusal
-    );
+    expect(() => toolCallFor({ kind: 'regenerate_voiceover' }, composition([shot()]))).toThrow(ProductionActionRefusal);
   });
 
   it('makes a music prompt from the brief and replaces only the music', () => {
     const call = toolCallFor(
       { kind: 'change_music' },
-      composition([shot()], { tone: 'wistful', summary: 'a spring sale' }),
-      false
+      composition([shot()], { tone: 'wistful', summary: 'a spring sale' })
     );
     expect(call.args).toMatchObject({ voiceover: false, replace: ['music'] });
     expect((call.args.music as { prompt: string }).prompt).toContain('wistful');
@@ -81,13 +72,13 @@ describe('toolCallFor', () => {
 
   it('asks for one sound effect per shot, up to the tool cap', () => {
     const shots = Array.from({ length: PRODUCTION_ACTION_SFX_MAX + 3 }, (_, index) => shot({ id: `shot-${index}` }));
-    const call = toolCallFor({ kind: 'add_sound_effects' }, composition(shots), false);
+    const call = toolCallFor({ kind: 'add_sound_effects' }, composition(shots));
     expect(call.args).toMatchObject({ voiceover: false, replace: ['soundEffects'] });
     expect(call.args.soundEffects).toHaveLength(PRODUCTION_ACTION_SFX_MAX);
   });
 
   it('refuses audio for a production with no shots', () => {
-    expect(() => toolCallFor({ kind: 'change_music' }, composition([]), false)).toThrow(ProductionActionRefusal);
+    expect(() => toolCallFor({ kind: 'change_music' }, composition([]))).toThrow(ProductionActionRefusal);
   });
 });
 

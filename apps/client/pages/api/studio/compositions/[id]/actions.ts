@@ -2,7 +2,7 @@
  * POST /api/studio/compositions/:id/actions - run one one-click AI action on a production (regenerate or animate a
  *   shot, regenerate the voiceover, change the music, add sound effects) without a chat turn. It runs the matching
  *   production tool for that item only and saves what finished onto the production. Answers `pending` while jobs
- *   still run: the client calls again with the same runId and `resume: true` until `done`.
+ *   still run: the client calls again with the same runId until `done`.
  *
  * Studio only, behind the EnableStudioProductions flag, with no public contract. Each generation job holds and
  * settles its own credits, billed to the caller's active organization or personal credits.
@@ -46,14 +46,14 @@ const handler = baseApi({ auth: 'jwtOnly' })
       if (!query.success) return res.status(404).json(NOT_FOUND);
       const body = ProductionActionRequestSchema.safeParse(req.body);
       if (!body.success) return res.status(400).json({ error: 'invalid_request', issues: body.error.issues });
-      const { action, runId, resume = false } = body.data;
+      const { action, runId } = body.data;
       const composition = await studioCompositionService.getComposition(
         req.user.id,
         studioCompositionAdapters,
         query.data.id
       );
       try {
-        const call = toolCallFor(action, composition, resume);
+        const call = toolCallFor(action, composition);
         const organizationId = await resolveMediaBillingOrgId(req, undefined);
         const config = await buildProductionActionConfig({
           userId: req.user.id,

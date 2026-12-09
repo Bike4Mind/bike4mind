@@ -14,6 +14,7 @@ import {
   estimateVideoCostCredits,
   type MusicModelId,
   type ProductionAction,
+  type PublicImageModel,
   type StudioShot,
   type VideoModelCapabilities,
   type VideoModelId,
@@ -30,6 +31,8 @@ const DEFAULT_SHOT_MS = 4000;
 export type ActionPrices = {
   /** Credits for one key-frame image; null when it cannot be priced. */
   imageCredits: number | null;
+  /** No product image to reference, so a Regenerate first makes one product look (production/productLook.ts). */
+  needsProductLook?: boolean;
   videoModelIds?: readonly string[];
   musicModelIds?: readonly string[];
 };
@@ -39,6 +42,16 @@ const parseIds = <T>(ids: readonly string[], parse: (id: string) => T | undefine
     const parsed = parse(id);
     return parsed === undefined ? [] : [parsed];
   });
+
+/**
+ * Credits for one take on the model the server shoots with: the first usable model that takes a reference image, in
+ * the ranked order /api/v1/image-models and productionActionConfig.ts share.
+ */
+export const actionImageCredits = (
+  models: readonly Pick<PublicImageModel, 'modes' | 'credits_per_image'>[]
+): number | null =>
+  models.find(model => model.modes.generate?.input_roles.some(input => input.role === 'reference' && input.max > 0))
+    ?.credits_per_image ?? null;
 
 export const pickActionVideoModel = (ids: readonly string[]): VideoModelId | undefined => {
   const usable = parseIds(ids, id => VideoModelIdSchema.safeParse(id).data).filter(id => {
@@ -98,7 +111,9 @@ export function estimateActionCredits(
 ): number | null {
   switch (action.kind) {
     case 'regenerate_shot':
-      return prices.imageCredits === null ? null : prices.imageCredits * PRODUCTION_ACTION_TAKES;
+      return prices.imageCredits === null
+        ? null
+        : prices.imageCredits * (PRODUCTION_ACTION_TAKES + (prices.needsProductLook ? 1 : 0));
     case 'animate_shot': {
       const shot = shots.find(candidate => candidate.id === action.shotId);
       const model = prices.videoModelIds && pickActionVideoModel(prices.videoModelIds);

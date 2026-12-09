@@ -1277,6 +1277,62 @@ describe('production director tools', () => {
     expect(harness.counts.speech).toBe(6);
   });
 
+  it('keeps the whole voice lane while a replacement line is still rendering', async () => {
+    await run(productionStoryboardTool, harness, STORYBOARD);
+    await run(productionGenerateShotTool, harness, { compositionId: COMPOSITION_ID });
+    const args = { compositionId: COMPOSITION_ID, voiceover: true };
+    await run(productionAddAudioTool, harness, args);
+    const voiceFiles = () =>
+      harness
+        .composition()
+        .timeline.tracks.find(track => track.kind === 'voice')
+        ?.clips.map(clip => (clip as { fileId?: string }).fileId);
+    const before = voiceFiles();
+    expect(before).toHaveLength(3);
+
+    const adapter = vi.mocked(createProductionAudio)(harness.config.audio!);
+    let calls = 0;
+    vi.mocked(createProductionAudio).mockReturnValue({
+      ...adapter,
+      speech: async request =>
+        calls++ === 1 ? { ok: false, code: 'pending', message: 'still rendering' } : adapter.speech(request),
+    });
+    const result = JSON.parse(await run(productionAddAudioTool, harness, { ...args, replace: ['voiceover'] }));
+    expect(result.pending).toBe(true);
+    expect(result.added).toEqual({});
+    expect(voiceFiles()).toEqual(before);
+  });
+
+  describe('reanimate', () => {
+    const reanimate = { compositionId: COMPOSITION_ID, shotIds: ['shot-1'], animate: true, reanimate: true };
+    const shot1 = () => harness.composition().shots.find(shot => shot.id === 'shot-1');
+
+    it('replaces the clip only once the new one is made, keeping the pick', async () => {
+      await run(productionStoryboardTool, harness, STORYBOARD);
+      await run(productionGenerateShotTool, harness, { compositionId: COMPOSITION_ID });
+      const { chosenFileId, clipFileId } = shot1()!;
+      expect(clipFileId).toBeDefined();
+
+      const result = JSON.parse(await run(productionGenerateShotTool, harness, reanimate));
+      expect(result.pending).toBeUndefined();
+      expect(harness.counts.video).toBe(4);
+      expect(shot1()?.chosenFileId).toBe(chosenFileId);
+      expect(shot1()?.clipFileId).toBeDefined();
+      expect(shot1()?.clipFileId).not.toBe(clipFileId);
+    });
+
+    it('refuses without touching the clip when no video model is usable', async () => {
+      await run(productionStoryboardTool, harness, STORYBOARD);
+      await run(productionGenerateShotTool, harness, { compositionId: COMPOSITION_ID });
+      const before = shot1();
+      harness.config.video = null;
+
+      const result = await run(productionGenerateShotTool, harness, reanimate);
+      expect(result).toMatch(/^Error: video generation is not available/);
+      expect(shot1()).toEqual(before);
+    });
+  });
+
   describe('failures come back as an Error string, not a throw', () => {
     const unknownComposition = 'f'.repeat(24);
 

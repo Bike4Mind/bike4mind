@@ -37,7 +37,7 @@ export const soundEffectPromptFor = (shot: Composition['shots'][number]): string
   );
 
 /** Throws ProductionActionRefusal when the production is not ready for the action. */
-export function toolCallFor(action: ProductionAction, composition: Composition, resume: boolean): ProductionToolCall {
+export function toolCallFor(action: ProductionAction, composition: Composition): ProductionToolCall {
   const compositionId = composition.id;
   if (action.kind === 'regenerate_shot' || action.kind === 'animate_shot') {
     const shot = composition.shots.find(candidate => candidate.id === action.shotId);
@@ -62,9 +62,7 @@ export function toolCallFor(action: ProductionAction, composition: Composition, 
         compositionId,
         shotIds: [shot.id],
         animate: true,
-        // Re-picking the chosen take drops its old clip, so the shot is animated again. Only on the first call: a
-        // resumed call must not drop the clip that call is waiting for.
-        ...(!resume && { chosenTakes: [{ shotId: shot.id, fileId: shot.chosenFileId }] }),
+        reanimate: true,
       },
     };
   }

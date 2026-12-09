@@ -64,6 +64,13 @@ const schema = z.object({
     .array(z.object({ shotId: z.string().min(1), fileId: StudioFileIdSchema }))
     .optional()
     .describe("Pick a different take for a shot (one of that shot's files); its old clip is dropped."),
+  reanimate: z
+    .boolean()
+    .optional()
+    .describe(
+      'Animate the shots again even when they already have a clip; the old clip stays until the new one is made. ' +
+        'Default false.'
+    ),
 });
 type GenerateShotArgs = z.infer<typeof schema>;
 
@@ -236,14 +243,15 @@ async function makeClips(
   config: ProductionToolConfig,
   compositionId: string,
   shots: readonly StudioShot[],
-  reports: Map<string, ShotReport>
+  reports: Map<string, ShotReport>,
+  reanimate = false
 ): Promise<string | undefined> {
   const model = config.video && pickVideoModel(config.video.usableModels);
   if (!model) return 'Video is not available, so the chosen stills stand in for clips.';
   const composition = await config.compositions.get(compositionId);
   const aspectRatio = primaryAspectRatio(composition);
   const started = new Map<string, string>();
-  for (const shot of shots.filter(candidate => candidate.chosenFileId && !candidate.clipFileId)) {
+  for (const shot of shots.filter(candidate => candidate.chosenFileId && (reanimate || !candidate.clipFileId))) {
     const shotMs = shot.durationMs ?? DEFAULT_SHOT_DURATION_MS;
     const submitted = await submitShotClip(context, config, {
       model,
@@ -303,6 +311,9 @@ export const productionGenerateShotTool: ToolDefinition = {
           const composition = await config.compositions.get(args.compositionId);
           const selected = selectShots(composition.shots, args.shotIds);
           if (selected.length === 0) throw new ProductionToolError('the production has no shots; storyboard it first.');
+          if (args.reanimate && !(config.video && pickVideoModel(config.video.usableModels))) {
+            throw new ProductionToolError('video generation is not available, so the shot cannot be animated again.');
+          }
           let shots = selected;
           if (args.chosenTakes?.length) {
             const updated = await config.compositions.update(args.compositionId, {
@@ -334,7 +345,7 @@ export const productionGenerateShotTool: ToolDefinition = {
             ? args.animate === false
               ? undefined
               : 'Animated clips are turned off for this production, so the chosen stills are the cut.'
-            : await makeClips(context, config, args.compositionId, toAnimate, reports);
+            : await makeClips(context, config, args.compositionId, toAnimate, reports, args.reanimate);
 
           const final = await config.compositions.get(args.compositionId);
           const summary = final.shots

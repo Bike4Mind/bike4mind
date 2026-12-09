@@ -174,7 +174,8 @@ async function addAudio(context: Context, config: ProductionToolConfig, args: Ad
     return on;
   };
 
-  // Each part is paid for as it is made, so one part failing must not lose the others before they are saved.
+  // Each part is paid for as it is made, so one part failing must not lose the others before they are saved. A part
+  // with lines still rendering is not written: its finished subset would replace the whole lane.
   const attempt = async (part: AudioPart, make: () => Promise<void>): Promise<void> => {
     try {
       await make();
@@ -187,10 +188,13 @@ async function addAudio(context: Context, config: ProductionToolConfig, args: Ad
   if (args.voiceover !== false && wants('voiceover', args, directorClips(timeline, 'voice')) && stepOn('voiceover')) {
     await attempt('voiceover', async () => {
       const voice = await makeVoiceover(audio, slots, totalMs);
-      if (voice.clips.length > 0) replacements.voice = voice.clips;
       notes.push(...voice.notes);
+      if (voice.pending) {
+        audioPending = true;
+        return;
+      }
+      if (voice.clips.length > 0) replacements.voice = voice.clips;
       cutLines = voice.cutLines;
-      audioPending ||= voice.pending === true;
     });
   }
   if (
@@ -201,9 +205,12 @@ async function addAudio(context: Context, config: ProductionToolConfig, args: Ad
     const requests = args.soundEffects;
     await attempt('soundEffects', async () => {
       const sfx = await makeSoundEffects(audio, slots, requests);
-      if (sfx.clips.length > 0) replacements.sfx = sfx.clips;
       notes.push(...sfx.notes);
-      audioPending ||= sfx.pending === true;
+      if (sfx.pending) {
+        audioPending = true;
+        return;
+      }
+      if (sfx.clips.length > 0) replacements.sfx = sfx.clips;
     });
   }
   const musicShortMs = musicShortfallMs(timeline, musicReachMs(config, totalMs));

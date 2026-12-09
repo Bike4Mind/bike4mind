@@ -6,7 +6,12 @@ import {
   estimateSoundCreditCost,
   type StudioShot,
 } from '@bike4mind/common';
-import { estimateActionCredits, pickActionMusicModel, pickActionVideoModel } from './productionActionEstimate';
+import {
+  actionImageCredits,
+  estimateActionCredits,
+  pickActionMusicModel,
+  pickActionVideoModel,
+} from './productionActionEstimate';
 
 const shot = (overrides: Partial<StudioShot> = {}): StudioShot => ({
   id: 'shot-1',
@@ -18,6 +23,26 @@ const shot = (overrides: Partial<StudioShot> = {}): StudioShot => ({
 
 const allModels = { videoModelIds: [...VIDEO_MODEL_IDS], musicModelIds: [...MUSIC_MODEL_IDS] };
 
+describe('actionImageCredits', () => {
+  const model = (credits: number | null, referenceMax: number) => ({
+    credits_per_image: credits,
+    modes: {
+      generate: {
+        input_roles: referenceMax > 0 ? [{ role: 'reference', max: referenceMax, required: false }] : [],
+        max_outputs: 1,
+        aspect_ratios: null,
+        output_formats: [],
+      },
+    },
+  });
+
+  it('prices the first ranked model that takes a reference image, as the server picks', () => {
+    expect(actionImageCredits([model(1, 0), model(7, 4), model(3, 4)])).toBe(7);
+    expect(actionImageCredits([model(1, 0)])).toBeNull();
+    expect(actionImageCredits([])).toBeNull();
+  });
+});
+
 describe('estimateActionCredits', () => {
   it('prices a regenerate as the takes it makes', () => {
     expect(estimateActionCredits({ kind: 'regenerate_shot', shotId: 'shot-1' }, [shot()], { imageCredits: 5 })).toBe(
@@ -26,6 +51,15 @@ describe('estimateActionCredits', () => {
     expect(
       estimateActionCredits({ kind: 'regenerate_shot', shotId: 'shot-1' }, [shot()], { imageCredits: null })
     ).toBeNull();
+  });
+
+  it('adds the product look a regenerate makes first when there is no product image', () => {
+    expect(
+      estimateActionCredits({ kind: 'regenerate_shot', shotId: 'shot-1' }, [shot()], {
+        imageCredits: 5,
+        needsProductLook: true,
+      })
+    ).toBe(5 * (PRODUCTION_ACTION_TAKES + 1));
   });
 
   it('prices an animate with a usable video model, and not without one', () => {

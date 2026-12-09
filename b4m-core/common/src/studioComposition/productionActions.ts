@@ -33,16 +33,14 @@ export type ProductionAction = z.infer<typeof ProductionActionSchema>;
 
 export const ProductionActionRequestSchema = z.object({
   action: ProductionActionSchema,
-  // Chosen by the client per click and sent again on each follow-up call, so the follow-ups attach to the jobs the
-  // first call started instead of paying for new ones.
+  // Chosen by the client per action and sent again on every follow-up call, including a later click on an action
+  // that never finished, so the follow-ups attach to the jobs the first call started instead of paying for new ones.
   runId: z.string().regex(/^[A-Za-z0-9-]{8,64}$/, 'Not a valid run id'),
-  // A follow-up call for a run still pending; it never redoes the first call's setup (e.g. dropping the old clip).
-  resume: z.boolean().optional(),
 });
 export type ProductionActionRequest = z.infer<typeof ProductionActionRequestSchema>;
 
 export const ProductionActionResponseSchema = z.object({
-  // pending: jobs are still running; call again with the same runId and resume: true.
+  // pending: jobs are still running; call again with the same runId.
   status: z.enum(['done', 'pending']),
   // A partial result worth showing, e.g. one sound effect of several failed.
   message: z.string().optional(),
