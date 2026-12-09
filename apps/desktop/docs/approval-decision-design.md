@@ -38,7 +38,7 @@ today's prompt into its input) and `decideShadow.ts` (runs both orders side by s
 | Chat allowances | `ApprovalGate` | an answer for the exact call, remembered sub-command patterns, a remembered command shape, allowed folders |
 | Mode | the conversation | Ask, Approve for me (`auto`), Full access |
 | Repeat-call guard | `DoomLoopTracker` | the same effectful call three times in a row |
-| Judge | `permissions/approvalJudge.ts`, `judgeBreaker.ts` | allow or ask for a call Approve for me would otherwise ask about |
+| Judge | `permissions/approvalJudge.ts`, `judgeBreaker.ts` | not consulted by `awaitApproval` any more; Approve for me no longer calls it, and removing it is a follow-up |
 
 ### 2.2 Order
 
@@ -56,7 +56,7 @@ today's prompt into its input) and `decideShadow.ts` (runs both orders side by s
 | 7 | "Allow in this chat": the exact call; or every sub-command by pattern; or the command's shape. Skipped for `irreversible`, `allowOnce` and a call an ask rule names | runs |
 | 8 | Per part (`decideParts`), only when the prompt is `byPart` or `byPartWithRules`: each sub-command is covered by a rule, a pattern or the mode, and every outside folder is covered. A sub-command marked `needsRule` (it has a reason of its own, or the tool does not vouch for it as a readable read) is covered by a rule only | runs |
 | 9 | Mode (`autoApproves`) | see 2.3 |
-| 10 | Judge, in Approve for me only, and only when no rule, floor, loop or `irreversible` holds and `onlyTheAppMayAnswer` is false | allow runs the call; anything else asks |
+| 10 | Approve for me only, with no judge call: no ask rule, floor, loop or `irreversible` holds, and the call does not leave the sandbox (`sandbox-escape`). The critical list is in `permissions/criticalAsks.ts` | runs |
 | 11 | Card | the user answers |
 
 ### 2.3 Outcome of the mode step
@@ -65,10 +65,10 @@ today's prompt into its input) and `decideShadow.ts` (runs both orders side by s
 |---|---|---|---|
 | No prompt (a read the tool does not gate) | runs | runs | runs |
 | Prompt with no flag | asks | runs | runs |
-| A folder outside the granted ones that the command may write in | asks | judge | runs |
-| `askInAuto` only | asks | judge | runs |
-| `askInFull`, every Full access stop is one the judge may weigh, and `unchecked` | asks | judge | asks |
-| `askInFull` otherwise | asks | asks | asks |
+| A folder outside the granted ones that the command may write in | asks | runs | runs |
+| `askInAuto` only | asks | runs | runs |
+| `askInFull`, every Full access stop is one the judge may weigh, and `unchecked` | asks | runs | asks |
+| `askInFull` otherwise | asks | runs, unless it leaves the sandbox (step 10) | asks |
 | Held by the floor, or `irreversible` | asks | asks | asks |
 | Repeat-call guard fired and the call is not `repeatSafe` | - | asks | - |
 
