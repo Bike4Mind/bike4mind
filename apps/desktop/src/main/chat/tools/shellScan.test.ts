@@ -3,7 +3,15 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { ApprovalGate } from './ApprovalGate';
 import { arityPrefix, directoryOptionValues } from './bashArity';
-import { globMatches, isWrapper, opaqueForm, outboundReason, requiresExactShellRule, scanShell } from './shellScan';
+import {
+  globMatches,
+  isWrapper,
+  opaqueForm,
+  outboundReason,
+  requiresExactShellRule,
+  scanShell,
+  trimByPattern,
+} from './shellScan';
 
 const home = '/Users/tester';
 vi.mock('node:os', async importOriginal => ({
@@ -853,6 +861,101 @@ describe('scanShell', () => {
       expect((await scan(command)).directories).not.toEqual([]);
     });
   });
+
+  describe('names a loop body derives from a literal loop variable', () => {
+    const useOf = <T extends { text: string }>(commands: readonly T[], use: string): T | undefined => {
+      const found = commands.find(entry => entry.text.startsWith(use));
+      expect(found).toBeDefined();
+      return found;
+    };
+
+    it.each([
+      [
+        'for spec in owner/a:12 owner/b:34; do repo=${spec%%:*}; n=${spec##*:}; gh pr view $n --repo $repo --json title; done',
+        'gh pr view',
+      ],
+      [
+        'for spec in owner/a:12 owner/b:34; do repo="${spec%%:*}"; n="${spec##*:}"; gh pr view $n --repo $repo --json title; done',
+        'gh pr view',
+      ],
+      [
+        'for spec in owner/a:12 owner/b:34; do n=${spec##*:}; gh pr view $n --repo owner/a --json title; done',
+        'gh pr view',
+      ],
+      ['for spec in a:x b:y; do n=${spec##*:}; ls src/$n; done', 'ls'],
+      ['for s in a:b:c; do n=${s#*:}; ls src/$n; done', 'ls'],
+      ['for s in a:1; do n=${s%:*}; ls $n; done', 'ls'],
+      ['for s in xa1 xb2; do n=${s#x?}; ls src/$n; done', 'ls'],
+    ])('reads every use of the derived name: %s', async (command, use) => {
+      const result = await scan(command);
+      useOf(result.commands, use);
+      expect(result.commands.filter(entry => entry.unread)).toEqual([]);
+      expect(result.unread).toBeUndefined();
+      expect(result.unreadScript).toBeUndefined();
+      expect(result.setsEnvironment).toBeUndefined();
+    });
+
+    it.each([
+      ['a pattern with $', 'for spec in a:x b:y; do n=${spec##*$x}; ls src/$n; done'],
+      ['a pattern with [', 'for spec in a:x b:y; do n=${spec##*[:]}; ls src/$n; done'],
+      ['a pattern with two *', 'for spec in a:x b:y; do n=${spec%*:*}; ls src/$n; done'],
+      ['a 65-character pattern', `for spec in a:x b:y; do n=\${spec##${'x'.repeat(64)}*}; ls src/$n; done`],
+      ['a 257-character list word', `for spec in ${'a'.repeat(255)}:x b:y; do n=\${spec##*:}; ls src/$n; done`],
+      ['an empty value', 'for s in a: b:1; do n=${s##*:}; ls "$n"; done'],
+      ['an empty value in a path', 'for s in a: b:1; do n=${s##*:}; ls "src/$n"; done'],
+      ['a value read as an option', 'for s in x:-rf; do n=${s##*:}; ls "$n"; done'],
+      ['the name assigned again later', 'for spec in a:x b:y; do n=${spec##*:}; ls src/$n; n=z; done'],
+      ['an inner loop over the name', 'for spec in a:x b:y; do n=${spec##*:}; for n in z; do :; done; ls src/$n; done'],
+      ['the set after another statement', 'for spec in a:x b:y; do pwd; n=${spec##*:}; ls src/$n; done'],
+      ['a list word with *', 'for spec in a:* b:y; do n=${spec##*:}; ls src/$n; done'],
+      ['a list word with $', 'for spec in a:$x b:y; do n=${spec##*:}; ls src/$n; done'],
+      ['a set from another variable', 'for spec in a:x b:y; do n=${other##*:}; ls src/$n; done'],
+      ['an empty value from a ? pattern', 'for s in ab ac; do n=${s#a?}; ls src/$n; done'],
+      ['the name set by coproc', 'for s in a:x; do n=${s##*:}; coproc n { :; }; ls src/$n; done'],
+      ['the name set by wait -p', 'for s in a:x; do n=${s##*:}; wait -n -p n; ls src/$n; done'],
+      ['the name set by a {n}> redirection', 'for s in a:x; do n=${s##*:}; : {n}>/dev/null; ls src/$n; done'],
+    ])('leaves the use unread with %s', async (_label, command) => {
+      const { commands } = await scan(command);
+      expect(useOf(commands, 'ls')?.unread).toBe(true);
+    });
+
+    it.each([
+      ['a spaced redirect', 'for f in a b; do echo ${f} > out; ls src/$f; done'],
+      ['an unspaced redirect', 'for f in a b; do echo ${f}>out; ls src/$f; done'],
+      ['a derived name', 'for s in a:x; do n=${s##*:}; echo ${n} > out; ls src/$n; done'],
+    ])('keeps the binding when ${name} precedes %s', async (_label, command) => {
+      const { commands } = await scan(command);
+      expect(useOf(commands, 'ls')?.unread).toBeFalsy();
+    });
+
+    it.each([
+      ['an uppercase name', 'for spec in a:x b:y; do REPO=${spec##*:}; ls src/$REPO; done'],
+      ['a name with an underscore', 'for spec in a:x b:y; do my_n=${spec##*:}; ls src/$my_n; done'],
+    ])('still sets the environment with %s', async (_label, command) => {
+      const result = await scan(command);
+      useOf(result.commands, 'ls');
+      expect(result.setsEnvironment).toBe(true);
+    });
+
+    // A script that defines a function is unread as a whole, which marks no single command unread.
+    it('makes no binding when the body calls a function of the script', async () => {
+      const result = await scan('f() { :; }; for spec in a:x b:y; do n=${spec##*:}; f; ls src/$n; done');
+      useOf(result.commands, 'ls');
+      expect(result.setsEnvironment).toBe(true);
+      expect(result.unreadScript).toBe(true);
+    });
+
+    it('unbinds a name an inner loop derives once that loop ends', async () => {
+      const { commands } = await scan('for s in a:x; do for t in b:y; do n=${t##*:}; ls src/$n; done; ls lib/$n; done');
+      expect(useOf(commands, 'ls src/')?.unread).toBeFalsy();
+      expect(useOf(commands, 'ls lib/')?.unread).toBe(true);
+    });
+
+    it('unbinds the derived name after the loop', async () => {
+      const { commands } = await scan('for s in a:1; do n=${s##*:}; done; ls $n');
+      expect(commands.at(-1)?.unread).toBe(true);
+    });
+  });
 });
 
 describe('a standing "always" on git status', () => {
@@ -1082,5 +1185,21 @@ describe('lookup tables keyed by a command word', () => {
       expect(arityPrefix([name, 'sub', 'x'])).toEqual([name]);
       expect(directoryOptionValues([name, '-C', 'dir'])).toEqual([]);
     });
+  });
+});
+
+describe('trimByPattern', () => {
+  it.each([
+    ['a:1', '%%', ':*', 'a'],
+    ['a:1', '##', '*:', '1'],
+    ['a:b:c', '%', ':*', 'a:b'],
+    ['a:b:c', '%%', ':*', 'a'],
+    ['a:b:c', '#', '*:', 'b:c'],
+    ['a:b:c', '##', '*:', 'c'],
+    ['abc', '%%', ':*', 'abc'],
+    ['abc', '#', 'a?', 'c'],
+    ['abc', '%', '', 'abc'],
+  ] as const)('trims %s by %s%s to %s', (value, op, pattern, expected) => {
+    expect(trimByPattern(value, op, pattern)).toBe(expected);
   });
 });

@@ -1,6 +1,11 @@
 import type { z } from 'zod';
 import { BadRequestError, ConflictError, NotFoundError, assertFullAdmin, type AuditChange } from '@bike4mind/common';
-import type { ProductMonitoring, StatusProductDoc, StatusProductSiteDoc } from '@bike4mind/common/status';
+import type {
+  ProductMonitoring,
+  StatusProductDoc,
+  StatusProductDomainDoc,
+  StatusProductSiteDoc,
+} from '@bike4mind/common/status';
 import {
   OAuthClientModel,
   SideAppAlertState,
@@ -13,6 +18,8 @@ import {
   type IStatusProbeResultDoc,
 } from '@bike4mind/database';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
+import { createStatusEnvironment } from '@bike4mind/server-utils/status/environment';
+import { canCheckStatusDomains, checkStatusDomain } from '@bike4mind/server-utils/status/statusDomains';
 import type {
   ProductCreateSchema,
   ProductEgressSchema,
@@ -181,6 +188,66 @@ function storedSites(
   });
 }
 
+/**
+ * Hosts in `hosts` are live; a stored host left out keeps its record with `removedAt`, so the tick
+ * keeps checking it and retirement can refuse while it still redirects. A removed host whose last
+ * check after removal no longer redirected is dropped.
+ */
+function storedDomains(
+  hosts: readonly string[],
+  existing: readonly StatusProductDomainDoc[],
+  now: Date
+): StatusProductDomainDoc[] {
+  const previous = new Map(existing.map(domain => [domain.host, domain]));
+  const live = hosts.map(host => {
+    const { removedAt: _removedAt, ...kept } = previous.get(host) ?? { host, addedAt: now };
+    return kept;
+  });
+  const listed = new Set(hosts);
+  const removed = existing
+    .filter(domain => !listed.has(domain.host))
+    .map(domain => ({ ...domain, removedAt: domain.removedAt ?? now }))
+    .filter(domain => !(domain.lastCheck && domain.lastCheck.at > domain.removedAt && !domain.lastCheck.redirectsHere));
+  return [...live, ...removed];
+}
+
+const liveHosts = (domains: readonly StatusProductDomainDoc[] | undefined) =>
+  (domains ?? []).filter(domain => !domain.removedAt).map(domain => domain.host);
+const removedHosts = (domains: readonly StatusProductDomainDoc[] | undefined) =>
+  (domains ?? []).filter(domain => domain.removedAt).map(domain => domain.host);
+
+/** Retiring while a host still sends visitors to the product's page would strand them, so each must be taken down first. */
+async function refuseRedirectingDomains(doc: StatusProductDoc): Promise<void> {
+  const listed = liveHosts(doc.statusDomains);
+  if (listed.length > 0) {
+    throw new BadRequestError('Remove the status domains of this product before retiring it', {
+      code: 'status_product_domains_listed',
+      hosts: listed,
+    });
+  }
+  const removed = removedHosts(doc.statusDomains);
+  if (removed.length === 0) return;
+  const environment = createStatusEnvironment();
+  const statusPage = environment.page().statusPageUrl;
+  if (!canCheckStatusDomains(statusPage)) return;
+  const { vendorFetch } = environment.probes();
+  const checks = await Promise.all(
+    removed.map(host =>
+      checkStatusDomain(host, doc.publicSlug, { fetch: vendorFetch, statusPage }).catch(error => {
+        if (error instanceof TypeError) return null;
+        throw error;
+      })
+    )
+  );
+  const redirecting = removed.filter((_, index) => checks[index]?.redirectsHere);
+  if (redirecting.length > 0) {
+    throw new BadRequestError('A removed status domain still redirects to this product; take it down first', {
+      code: 'status_product_domain_redirecting',
+      hosts: redirecting,
+    });
+  }
+}
+
 const emptyAsUnset = (value: string | undefined) => (value === '' ? undefined : value);
 
 /** An unknown client id is a 400, so a typo never links a product to nothing. */
@@ -289,6 +356,7 @@ export async function createProduct(req: StatusRequest, input: Input<typeof Prod
           monitoring: input.monitoring,
           dependsOn,
           sites: storedSites(text.sites ?? [], [], now),
+          ...(input.statusDomains.length > 0 ? { statusDomains: storedDomains(input.statusDomains, [], now) } : {}),
           ownerIds: [...new Set(input.ownerIds)],
           linkedClientId,
           contactEmail: emptyAsUnset(input.contactEmail),
@@ -346,6 +414,15 @@ export async function patchProduct(req: StatusRequest, key: string, input: Input
     );
     if (to === undefined) unset[field] = '';
     else set[field] = to;
+  }
+  if (fields.statusDomains !== undefined) {
+    const domains = storedDomains(fields.statusDomains, before.statusDomains ?? [], new Date());
+    const from = liveHosts(before.statusDomains);
+    const to = liveHosts(domains);
+    if (JSON.stringify(from) !== JSON.stringify(to)) {
+      changes.push({ field: 'statusDomains', before: from, after: to });
+      set.statusDomains = domains;
+    }
   }
   if (changes.length === 0) return { product: productView(req, before) };
 
@@ -469,6 +546,7 @@ export async function publishProduct(req: StatusRequest, key: string, input: Inp
 export async function retireProduct(req: StatusRequest, key: string, input: Input<typeof ProductVersionReasonSchema>) {
   const before = await loadForWrite(req, key, input.version);
   refuseRetired(before);
+  await refuseRedirectingDomains(before);
   if (before.lifecycle === 'published') await requireStatusStepUp(req);
   const after = await withTransaction(async () => {
     const written = await bumpVersion(req, before, { $set: { retiredAt: new Date() } });

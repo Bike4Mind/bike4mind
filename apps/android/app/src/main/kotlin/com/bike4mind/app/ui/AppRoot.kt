@@ -110,6 +110,8 @@ fun AppRoot(
             app.onboarding.complete()
             onSignedIn()
             graph.startPush()
+            // A cold start resumes before the session is restored, so the foreground refresh found no token.
+            graph.refreshWidgets()
         } else {
             graph.push.sessionDidEnd()
             // A new session starts clean; a call that still finds the account pending raises it again.
@@ -129,12 +131,20 @@ fun AppRoot(
             Route.Sessions -> showChat(null)
             is Route.Session -> showChat(pending.sessionId)
             is Route.Brief -> {
-                openSettings = null
-                openStudio = false
-                openArtifacts = false
-                startedChat = null
-                openChat = null
+                showChat(null)
                 openBrief = pending.briefId
+            }
+            Route.LatestBrief -> {
+                showChat(null)
+                openBrief = LATEST_BRIEF
+            }
+            Route.Studio -> {
+                showChat(null)
+                openStudio = true
+            }
+            Route.Settings -> {
+                showChat(null)
+                openSettings = SETTINGS
             }
             is Route.Compose -> when (val landing = ComposeLanding.of(pending) { graph.sessions.list(limit = 1).sessions.firstOrNull()?.id }) {
                 is ComposeLanding.Chat -> showChat(landing.sessionId ?: NEW_CHAT, landing.draft)

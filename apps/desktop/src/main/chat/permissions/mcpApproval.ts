@@ -5,7 +5,7 @@ import type { ApprovalReasonCode } from './approvalReasons';
 /** What an MCP tool's prompt adds so the approval pipeline can decide it like a built-in tool. */
 export type McpApprovalFacts = Pick<
   ApprovalPrompt,
-  'reasons' | 'reasonCodes' | 'stopCodes' | 'askInAuto' | 'askInFull'
+  'reasons' | 'reasonCodes' | 'stopCodes' | 'askInAuto' | 'askInFull' | 'effects'
 >;
 
 /** Leading verbs of a tool name that only read (`get_issue`, `listPullRequests`, `search`). */
@@ -57,6 +57,8 @@ function asks(code: ApprovalReasonCode, sentence: string, everyMode: boolean): M
     reasons: [sentence],
     reasonCodes: [code],
     stopCodes: { auto: [code], full: everyMode ? [code] : [] },
+    // A remote delete is on the hard floor; the rest change things on the server.
+    effects: [everyMode ? 'protected' : 'remote-write'],
     askInAuto: true,
     ...(everyMode ? { askInFull: true as const } : {}),
   };

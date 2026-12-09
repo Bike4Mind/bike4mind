@@ -8,6 +8,15 @@ import {
   productionRenderRequestSchema,
   productionReorderSchema,
   productionsListRequestSchema,
+  productionBrandKitUpdateSchema,
+  productionBriefUpdateSchema,
+  productionLibraryImagesRequestSchema,
+} from '@shared/productions';
+import {
+  productionActionRequestSchema,
+  productionSaveShotsSchema,
+  productionSaveTimelineSchema,
+  productionVariationSchema,
 } from '@shared/productions';
 import type { AuthService } from '../../auth/AuthService';
 import type { SessionStore } from '../SessionStore';
@@ -15,6 +24,30 @@ import type { MediaStore } from '../media/MediaStore';
 import { MediaApiClient } from '../media/MediaApiClient';
 import { ProductionsClient } from './ProductionsClient';
 import { ProductionsService } from './ProductionsService';
+
+/* --- Shots board and timeline editing --- */
+
+function registerProductionEditing(ipc: IpcMain, service: ProductionsService): void {
+  ipc.handle(IPC_CHANNELS.productionsEditor, (_event, raw: unknown) => service.editor(productionRefSchema.parse(raw)));
+  ipc.handle(IPC_CHANNELS.productionsSaveTimeline, (_event, raw: unknown) =>
+    service.saveTimeline(productionSaveTimelineSchema.parse(raw))
+  );
+  ipc.handle(IPC_CHANNELS.productionsSaveShots, (_event, raw: unknown) =>
+    service.saveShots(productionSaveShotsSchema.parse(raw))
+  );
+  ipc.handle(IPC_CHANNELS.productionsAction, (_event, raw: unknown) =>
+    service.action(productionActionRequestSchema.parse(raw))
+  );
+  ipc.handle(IPC_CHANNELS.productionsVariation, (_event, raw: unknown) =>
+    service.variation(productionVariationSchema.parse(raw))
+  );
+  ipc.handle(IPC_CHANNELS.productionsAsset, (_event, raw: unknown) =>
+    service.asset(productionFileRefSchema.parse(raw))
+  );
+  ipc.handle(IPC_CHANNELS.productionsSpeechScript, (_event, raw: unknown) =>
+    service.speechScript(productionFileRefSchema.parse(raw))
+  );
+}
 
 /** The Studio place's Productions tab IPC. Every request is parsed before it reaches the service. */
 export function registerProductions(deps: {
@@ -56,5 +89,18 @@ export function registerProductions(deps: {
   ipc.handle(IPC_CHANNELS.productionsMedia, (_event, raw: unknown) =>
     service.media(productionFileRefSchema.parse(raw))
   );
+  ipc.handle(IPC_CHANNELS.productionsUpdateBrief, (_event, raw: unknown) =>
+    service.updateBrief(productionBriefUpdateSchema.parse(raw))
+  );
+  ipc.handle(IPC_CHANNELS.productionsUpdateBrandKit, (_event, raw: unknown) =>
+    service.updateBrandKit(productionBrandKitUpdateSchema.parse(raw))
+  );
+  ipc.handle(IPC_CHANNELS.productionsLibraryImages, (_event, raw: unknown) =>
+    service.libraryImages(productionLibraryImagesRequestSchema.parse(raw))
+  );
+  ipc.handle(IPC_CHANNELS.productionsImage, (_event, raw: unknown) =>
+    service.image(productionFileRefSchema.parse(raw))
+  );
+  registerProductionEditing(ipc, service);
   return service;
 }

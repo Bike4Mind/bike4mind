@@ -1,9 +1,15 @@
 import { useState, type MouseEvent } from 'react';
 import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
+import ButtonGroup from '@mui/joy/ButtonGroup';
 import Chip from '@mui/joy/Chip';
 import CircularProgress from '@mui/joy/CircularProgress';
+import Dropdown from '@mui/joy/Dropdown';
+import IconButton from '@mui/joy/IconButton';
 import Input from '@mui/joy/Input';
+import Menu from '@mui/joy/Menu';
+import MenuButton from '@mui/joy/MenuButton';
+import MenuItem from '@mui/joy/MenuItem';
 import Sheet from '@mui/joy/Sheet';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
@@ -31,7 +37,7 @@ import { BLOCK_COPY_BUTTON_CLASS, CopyMessageButton, revealBlockCopyButtonSx } f
 import { DiffView } from './DiffView';
 import { DirectoryRequestCard } from './DirectoryRequestCard';
 import { McpServerRequestCard } from './McpServerRequestCard';
-import { ChevronIcon } from './icons';
+import { CaretDownIcon, ChevronIcon } from './icons';
 import { MediaAttachments } from './MediaAttachment';
 import { QuestionCard, QuestionSummary } from './QuestionCard';
 import { VideoJobsForCall } from './VideoJobCard';
@@ -349,6 +355,17 @@ function ApprovalPrompt({
   const description = approvalDescriptionLine(call.approvalDescription);
   const argument = summarizeInput(call);
   const approvalText = shownApprovalDetail(call) || argument;
+  const approvalRequest = `${call.name}: ${approvalText}`.slice(0, 600);
+  const generation = isGeneration(call.name);
+  const onceLabel = irreversible
+    ? deleteManyQuestion(call)
+      ? 'Delete them'
+      : 'Delete it'
+    : diff
+      ? 'Apply this change'
+      : generation
+        ? 'Generate it'
+        : 'Allow once';
 
   return (
     <Sheet
@@ -359,7 +376,7 @@ function ApprovalPrompt({
       data-irreversible={irreversible ? 'true' : undefined}
       // An agent driving this app with app_click asks its own user before answering this card
       // (main/chat/app/appPageScripts.ts INSPECT_REF); this is the request it quotes to them.
-      data-agent-approval={`${call.name}: ${approvalText}`.slice(0, 600)}
+      data-agent-approval={approvalRequest}
     >
       <Typography level="body-sm" fontWeight="lg">
         {diff
@@ -438,22 +455,54 @@ function ApprovalPrompt({
       ) : (
         <>
           <Stack direction="row" spacing={1} useFlexGap sx={{ mt: 1, flexWrap: 'wrap', alignItems: 'center' }}>
-            <Button
-              size="sm"
-              color={irreversible ? 'danger' : 'primary'}
-              onClick={() => onRespond(approvalId, { decision: 'once' })}
-              data-testid="chat-tool-approve-once"
-            >
-              {irreversible
-                ? deleteManyQuestion(call)
-                  ? 'Delete them'
-                  : 'Delete it'
-                : diff
-                  ? 'Apply this change'
-                  : isGeneration(call.name)
-                    ? 'Generate it'
-                    : 'Allow once'}
-            </Button>
+            <ButtonGroup size="sm" variant="solid" color={irreversible ? 'danger' : 'primary'}>
+              <Button onClick={() => onRespond(approvalId, { decision: 'once' })} data-testid="chat-tool-approve-once">
+                {onceLabel}
+              </Button>
+              {!noAlways && (
+                <Dropdown>
+                  <MenuButton
+                    slots={{ root: IconButton }}
+                    aria-label="More approval options"
+                    data-testid="chat-tool-approval-options-btn"
+                  >
+                    <CaretDownIcon />
+                  </MenuButton>
+                  <Menu
+                    size="sm"
+                    placement="bottom-start"
+                    data-agent-approval={approvalRequest}
+                    data-testid="chat-tool-approval-options-menu"
+                    onKeyDown={event => event.stopPropagation()}
+                  >
+                    <MenuItem
+                      onClick={() => onRespond(approvalId, { decision: 'always' })}
+                      data-testid="chat-tool-approve-always"
+                    >
+                      Allow in this chat
+                    </MenuItem>
+                    {!!call.approvalProjectRules?.length && (
+                      <MenuItem
+                        title={call.approvalProjectRules.join('\n')}
+                        onClick={() => onRespond(approvalId, { decision: 'always', project: true })}
+                        data-testid="chat-tool-approve-project"
+                      >
+                        Allow in this project
+                      </MenuItem>
+                    )}
+                    {!!call.approvalRules?.length && (
+                      <MenuItem
+                        title={call.approvalRules.join('\n')}
+                        onClick={() => onRespond(approvalId, { decision: 'always', everywhere: true })}
+                        data-testid="chat-tool-approve-everywhere"
+                      >
+                        Always allow
+                      </MenuItem>
+                    )}
+                  </Menu>
+                </Dropdown>
+              )}
+            </ButtonGroup>
             {call.approvalSigningGrant && (
               <Button
                 size="sm"
@@ -478,41 +527,6 @@ function ApprovalPrompt({
                 Allow signing in this project
               </Button>
             )}
-            {!noAlways && (
-              <Button
-                size="sm"
-                variant="outlined"
-                color="neutral"
-                onClick={() => onRespond(approvalId, { decision: 'always' })}
-                data-testid="chat-tool-approve-always"
-              >
-                Allow in this chat
-              </Button>
-            )}
-            {!noAlways && call.approvalProjectRules && call.approvalProjectRules.length > 0 && (
-              <Button
-                size="sm"
-                variant="outlined"
-                color="neutral"
-                title={call.approvalProjectRules.join('\n')}
-                onClick={() => onRespond(approvalId, { decision: 'always', project: true })}
-                data-testid="chat-tool-approve-project"
-              >
-                Allow in this project
-              </Button>
-            )}
-            {!noAlways && call.approvalRules && call.approvalRules.length > 0 && (
-              <Button
-                size="sm"
-                variant="outlined"
-                color="neutral"
-                title={call.approvalRules.join('\n')}
-                onClick={() => onRespond(approvalId, { decision: 'always', everywhere: true })}
-                data-testid="chat-tool-approve-everywhere"
-              >
-                Always allow
-              </Button>
-            )}
             <Button
               size="sm"
               variant="outlined"
@@ -526,7 +540,7 @@ function ApprovalPrompt({
                   : 'Keep it'
                 : diff
                   ? "Don't change it"
-                  : isGeneration(call.name)
+                  : generation
                     ? "Don't generate"
                     : "Don't run"}
             </Button>

@@ -41,6 +41,7 @@ import {
   releaseLease,
 } from './leases';
 import { runMaintenanceMessages } from './maintenanceMessages';
+import { runStatusDomainChecks } from './statusDomains';
 import {
   EXTERNAL_CHECK_MISSING_AGE_SECONDS,
   externalCheckAgeMetric,
@@ -57,6 +58,7 @@ import { buildComponentRuntimes, overridesInForce, publishSnapshotInLease } from
 import { utcDayKey } from './uptime';
 
 export const PROBE_TIMEOUT_MS = 10_000;
+const STATUS_DOMAIN_TIMEOUT_MS = 5_000;
 export const DEFAULT_PROBE_BUDGET_MS = 35_000;
 const MAX_WARNINGS = 50;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -413,6 +415,7 @@ async function runProbePhase(args: {
     realtimeAlarms: probeEnv.realtimeAlarms,
     sites: probeEnv.sites,
     oidcDiscoveryUrl: probeEnv.oidcDiscoveryUrl,
+    providerKeys: probeEnv.providerKeys,
   };
 
   const timeoutMs = Math.min(PROBE_TIMEOUT_MS, deadline - clock().getTime());
@@ -443,6 +446,7 @@ async function runProbePhase(args: {
         });
     const record: StoredProbeState = stepProbeState(states.get(probe.key) ?? null, result, {
       ...(isVendorProbe(probe) ? { kind: 'vendorFeed' as const } : {}),
+      ...(probe.skipMeansUnconfigured ? { skipMeansUnconfigured: true } : {}),
       probeKey: probe.key,
       componentKey: probe.componentKey,
       failImpact: probe.failImpact,
@@ -480,7 +484,14 @@ async function runProbePhase(args: {
               update: {
                 $set: fields,
                 $max: { lastRunScheduledAt },
-                ...(updatesNotice && !pageNotice ? { $unset: { pageNotice: '' } } : {}),
+                ...(lastErrorClass === undefined || (updatesNotice && !pageNotice)
+                  ? {
+                      $unset: {
+                        ...(lastErrorClass === undefined ? { lastErrorClass: '' } : {}),
+                        ...(updatesNotice && !pageNotice ? { pageNotice: '' } : {}),
+                      },
+                    }
+                  : {}),
               },
             },
           }
@@ -515,6 +526,14 @@ async function runProbePhase(args: {
     await emit(deps.metrics, [externalCheckAgeMetric(ageSeconds)]);
   }
   if (external.ingest) await ingestExternal(external.file, finishedAt, warnings);
+  warnings.push(
+    ...(await runStatusDomainChecks({
+      fetch: probeEnv.vendorFetch,
+      statusPage: environment.page().statusPageUrl,
+      timeoutMs: Math.min(STATUS_DOMAIN_TIMEOUT_MS, deadline - clock().getTime()),
+      now: clock,
+    }).catch(error => [`status_domains_failed:${errorClass(error)}`]))
+  );
 
   const now = finishedAt;
   const overrides = await overridesInForce(now);
