@@ -169,6 +169,8 @@ describe('Messages - search with no matches', () => {
 
     expect(summary()).toBe(`2 people \u00b7 2 messages`);
     expect(screen.queryByTestId('inbox-messages-no-matches')).toBeNull();
+    expect(screen.getByText('Hello there')).toBeTruthy();
+    expect(screen.getByText('Lunch?')).toBeTruthy();
   });
 
   it('restores the full list and refocuses the field when the search is cleared', async () => {
@@ -250,6 +252,7 @@ describe('Messages - search with no matches', () => {
 
       expect(screen.getByRole('progressbar')).toBeTruthy();
       expect(screen.queryByTestId('inbox-messages-no-matches')).toBeNull();
+      expect(screen.queryByText('inbox.noMessages')).toBeNull();
     } finally {
       h.isLoading = false;
     }
