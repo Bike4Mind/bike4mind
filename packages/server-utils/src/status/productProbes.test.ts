@@ -99,18 +99,45 @@ describe('runProductProbePhase', () => {
     expect((await h.run()).views.get('acme')?.state).toBe('partial_outage');
   });
 
-  it('records an unknown result as unknown with reset counters and a skipped row carrying the reason', async () => {
+  it('records an unknown result as unknown, keeping the counters, with a skipped row carrying the reason', async () => {
     const h = harness([{ outcome: 'fail' }, { outcome: 'skipped', unknown: true, errorClass: 'blocked_address' }]);
     await h.run();
     const phase = await h.run();
     expect(phase.records.get('product:acme')).toMatchObject({
       state: 'unknown',
-      fails: 0,
+      fails: 1,
       passes: 0,
+      heldState: 'operational',
       lastErrorClass: 'blocked_address',
     });
     expect(phase.rows).toEqual([expect.objectContaining({ outcome: 'skipped', errorClass: 'blocked_address' })]);
     expect(phase.ops).toHaveLength(1);
+  });
+
+  it('keeps an outage through unknown readings: the next fail stays an outage, never operational', async () => {
+    const unknown: ProductProbeResult = { outcome: 'skipped', unknown: true, errorClass: 'schema_mismatch' };
+    const h = harness([{ outcome: 'fail' }, { outcome: 'fail' }, unknown, unknown, { outcome: 'fail' }]);
+    await h.run();
+    expect((await h.run()).views.get('acme')?.state).toBe('major_outage');
+    await h.run();
+    expect((await h.run()).records.get('product:acme')).toMatchObject({ state: 'unknown', heldState: 'major_outage' });
+    const after = await h.run();
+    expect(after.views.get('acme')?.state).toBe('major_outage');
+    expect(after.records.get('product:acme')?.heldState).toBeUndefined();
+    expect(after.ops[0]).toMatchObject({ updateOne: { update: { $unset: { heldState: 1 } } } });
+  });
+
+  it('needs the recover threshold after an outage hidden by an unknown reading', async () => {
+    const h = harness([
+      { outcome: 'fail' },
+      { outcome: 'fail' },
+      { outcome: 'skipped', unknown: true, errorClass: 'token_unavailable' },
+      { outcome: 'ok' },
+      { outcome: 'ok' },
+    ]);
+    for (let i = 0; i < 3; i += 1) await h.run();
+    expect((await h.run()).views.get('acme')?.state).toBe('major_outage');
+    expect((await h.run()).views.get('acme')?.state).toBe('operational');
   });
 
   it('marks a product with a detail-token name and no token unknown without calling the checker', async () => {

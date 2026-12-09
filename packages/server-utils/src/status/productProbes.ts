@@ -8,7 +8,7 @@ import {
 import { productIntervalKey } from './ecosystem';
 import { checkProductContract } from './probes/productContract';
 import { checkProductStatic } from './probes/productStatic';
-import { resolveThresholds, stepProbeState, type ProbeStateRecord } from './hysteresis';
+import { resolveThresholds, stepProbeState, type ProbeStateRecord, type StepInput } from './hysteresis';
 import type { ProbeFailImpact, ProbeHysteresis, ProbeResult } from './registry';
 import { isProbeDue, type TickMode } from './schedule';
 
@@ -60,7 +60,7 @@ export interface ProductProbeView {
 export interface ProductProbePhaseResult {
   /** By product key, for every product with a stored or new probe state. */
   views: Map<string, ProductProbeView>;
-  records: Map<string, ProbeStateRecord>;
+  records: Map<string, ProductStateRecord>;
   ops: AnyBulkWriteOperation<IStatusProbeStateDoc>[];
   rows: IStatusProbeResultDoc[];
   probesRun: number;
@@ -155,6 +155,29 @@ async function runOneCheck(
 }
 
 /** A state taken without hysteresis: unknown results, and an alias's already-settled mirror. */
+/** `heldState` is the settled state an `unknown` reading hides, so the next real result steps from it. */
+export type ProductStateRecord = ProbeStateRecord & { heldState?: DisplayState };
+
+/** An unknown reading is not a pass or a fail: it shows `unknown` but leaves the counters and settled state alone. */
+function unknownRecord(
+  previous: ProductStateRecord | null,
+  probeKey: string,
+  errorClass: string,
+  resultAt: Date,
+  scheduledAt: Date
+): ProductStateRecord {
+  const base = settledRecord(previous, probeKey, 'unknown', errorClass, resultAt, scheduledAt);
+  if (!previous) return base;
+  const heldState = previous.state === 'unknown' ? previous.heldState : previous.state;
+  return {
+    ...base,
+    fails: previous.fails,
+    degradeds: previous.degradeds,
+    passes: previous.passes,
+    ...(heldState === undefined ? {} : { heldState }),
+  };
+}
+
 function settledRecord(
   previous: ProbeStateRecord | null,
   probeKey: string,
@@ -178,7 +201,7 @@ function settledRecord(
   };
 }
 
-function stateFields(record: ProbeStateRecord) {
+function stateFields(record: ProductStateRecord) {
   return {
     probeKey: record.probeKey,
     componentKey: record.componentKey,
@@ -189,6 +212,7 @@ function stateFields(record: ProbeStateRecord) {
     lastResultAt: record.lastResultAt,
     lastChangeAt: record.lastChangeAt,
     ...(record.lastErrorClass === undefined ? {} : { lastErrorClass: record.lastErrorClass }),
+    ...(record.heldState === undefined ? {} : { heldState: record.heldState }),
   };
 }
 
@@ -199,13 +223,27 @@ const viewOf = (record: ProbeStateRecord): ProductProbeView => ({
   ...(record.lastErrorClass === undefined ? {} : { lastErrorClass: record.lastErrorClass }),
 });
 
+/** Steps a real result from the settled state, not from the `unknown` shown in front of it. */
+function stepFromSettled(
+  previous: ProductStateRecord | null,
+  result: ProbeResult,
+  input: StepInput
+): ProductStateRecord {
+  if (previous?.state !== 'unknown') return stepProbeState(previous, result, input);
+  const { heldState, ...rest } = previous;
+  return {
+    ...stepProbeState({ ...rest, state: heldState ?? 'operational' }, result, input),
+    lastChangeAt: input.resultAt,
+  };
+}
+
 /**
  * Probes the due external products and returns the state writes and result rows; the caller writes them.
  * State lives in StatusProbeState under `product:<key>`, so it never collides with a component probe key.
  */
 export async function runProductProbePhase(args: {
   products: readonly StatusProductDoc[];
-  states: ReadonlyMap<string, ProbeStateRecord>;
+  states: ReadonlyMap<string, ProductStateRecord>;
   checkers?: ProductCheckers;
   fetch: ProductFetch;
   resolveToken: (credentialRef: string) => Promise<string | null>;
@@ -255,7 +293,7 @@ export async function runProductProbePhase(args: {
   );
   const finishedAt = clock();
 
-  const records = new Map<string, ProbeStateRecord>();
+  const records = new Map<string, ProductStateRecord>();
   const ops: AnyBulkWriteOperation<IStatusProbeStateDoc>[] = [];
   const rows: IStatusProbeResultDoc[] = [];
   let probesRun = 0;
@@ -268,11 +306,11 @@ export async function runProductProbePhase(args: {
     }
     probesRun += 1;
     const previous = states.get(probeKey) ?? null;
-    const record = result.mirrored
+    const record: ProductStateRecord = result.mirrored
       ? settledRecord(previous, probeKey, result.mirrored, undefined, finishedAt, scheduledAt)
       : result.unknown && result.errorClass
-        ? settledRecord(previous, probeKey, 'unknown', result.errorClass, finishedAt, scheduledAt)
-        : stepProbeState(previous, result, {
+        ? unknownRecord(previous, probeKey, result.errorClass, finishedAt, scheduledAt)
+        : stepFromSettled(previous, result, {
             probeKey,
             componentKey: probeKey,
             failImpact: result.failImpact ?? 'major',
@@ -290,12 +328,17 @@ export async function runProductProbePhase(args: {
 
     // Child checks follow the latest reading; a result without them clears the old list.
     const fields = { ...stateFields(record), checks: result.checks ?? [] };
+    const unsetHeld = record.heldState === undefined && previous?.heldState !== undefined;
     ops.push(
       previous
         ? {
             updateOne: {
               filter: { probeKey, lastResultAt: { $not: { $gt: finishedAt } } },
-              update: { $set: fields, $max: { lastRunScheduledAt: record.lastRunScheduledAt } },
+              update: {
+                $set: fields,
+                $max: { lastRunScheduledAt: record.lastRunScheduledAt },
+                ...(unsetHeld ? { $unset: { heldState: 1 as const } } : {}),
+              },
             },
           }
         : {

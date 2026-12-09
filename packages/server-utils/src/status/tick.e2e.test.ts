@@ -2537,6 +2537,27 @@ describe('product probes', () => {
     ).toMatchObject({ state: 'major_outage' });
   });
 
+  it('holds the outage behind an unknown reading in the stored state, so the next fail stays major', async () => {
+    await createProduct();
+    const unknown = { outcome: 'skipped' as const, unknown: true, errorClass: 'schema_mismatch' };
+    const fail = { outcome: 'fail' as const, errorClass: 'http_502' };
+    const results = [fail, fail, unknown, fail];
+    const deps: TickDeps = { productCheckers: { contract: vi.fn(async () => results.shift()!) } };
+    const stored = () => StatusProbeState.findOne({ probeKey: 'product:acme' }).lean();
+
+    await run({}, deps);
+    for (let i = 0; i < 2; i += 1) {
+      advance(300_000);
+      await run({ now }, deps);
+    }
+    expect(await stored()).toMatchObject({ state: 'unknown', heldState: 'major_outage' });
+    advance(300_000);
+    await run({ now }, deps);
+    const after = await stored();
+    expect(after).toMatchObject({ state: 'major_outage' });
+    expect(after?.heldState).toBeUndefined();
+  });
+
   it('leaves a pending product alone and does not run a product again before it is due', async () => {
     await createProduct({ key: 'draft', publicSlug: 'draft', lifecycle: 'pending' });
     await createProduct();

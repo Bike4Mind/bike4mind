@@ -21,6 +21,8 @@ export interface IStatusProbeStateDoc {
   pageNotice?: 'offline';
   /** External products only: child checks from the latest reading of the product's status endpoint. */
   checks?: { name: string; state: DisplayState }[];
+  /** External products only: the settled state hidden behind an `unknown` reading. */
+  heldState?: DisplayState;
 }
 
 interface IStatusProbeStateModel extends Model<IStatusProbeStateDoc> {}
@@ -39,6 +41,7 @@ const StatusProbeStateSchema = new Schema<IStatusProbeStateDoc>(
     lastErrorClass: { type: String },
     lastRowId: { type: String },
     pageNotice: { type: String, enum: ['offline'] },
+    heldState: { type: String, enum: DISPLAY_STATES },
     checks: {
       type: [
         new Schema(
