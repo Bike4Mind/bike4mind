@@ -23,7 +23,8 @@ import {
   requiresImageInput,
 } from '@bike4mind/common';
 import { useAudioGenSettings } from '@client/app/stores/useAudioGenSettings';
-import type { IAgent } from '@bike4mind/common';
+import type { IAgent, SessionRetentionMode } from '@bike4mind/common';
+import { useTemporaryChat } from '@client/app/stores/useTemporaryChat';
 import { useLLM } from '@client/app/contexts/LLMContext';
 import { useUser } from '@client/app/contexts/UserContext';
 import { useUserSettings } from '@client/app/contexts/UserSettingsContext';
@@ -793,6 +794,11 @@ export function useSendMessage({
     // session this send creates, not a stale currentSession; useSessionCacheMigration carries
     // them to the real id. Used by the optimistic pre-navigation below.
     const newSessionTmpId = location.pathname === '/new' && !dataLakeCreated ? createOptimisticSessionId() : null;
+    // Read once here: only the send that creates the session carries it, and the switch resets so
+    // the next /new starts as an ordinary notebook.
+    const retentionMode: SessionRetentionMode | undefined =
+      newSessionTmpId && useTemporaryChat.getState().enabled ? 'temporary' : undefined;
+    if (newSessionTmpId) useTemporaryChat.getState().reset();
     // Tool-resolution ladder (model-capability gate -> Smart recommendations -> Fast ->
     // briefcase per-message override) extracted to useLLMSettingsAssembly.
     // A briefcase override requiring tools the model can't run REFUSES the send rather
@@ -871,6 +877,7 @@ export function useSendMessage({
           model: model as any,
           workBenchFiles,
           agentIds: workBenchAgents.map(a => a.id),
+          retentionMode,
           sendJsonMessage,
           promptFileIds: messageLevelFileIds,
           messageOnlyFileIds: sentMessageOnlyFileIds,
@@ -922,6 +929,7 @@ export function useSendMessage({
           model: model as ModelName,
           workBenchFiles,
           agentIds: workBenchAgents.map(a => a.id),
+          retentionMode,
           sendJsonMessage,
           promptFileIds: messageLevelFileIds,
           messageOnlyFileIds: sentMessageOnlyFileIds,
@@ -980,6 +988,8 @@ export function useSendMessage({
         isGlobalWrite: false,
         users: [],
         groups: [],
+        // Keeps the optimistic session out of the sidebar list, as the real one will be.
+        ...(retentionMode ? { retentionMode } : {}),
       };
 
       // Store the message text and the tmpId so SessionContainer can (a) render
@@ -1031,7 +1041,9 @@ export function useSendMessage({
             workBenchFiles.map(f => f.id),
             workBenchAgents.map(a => a.id),
             projectId,
-            dispatchModel
+            dispatchModel,
+            undefined,
+            { retentionMode }
           );
           dispatchSessionId = realSession.id;
           // Adopted here, so a later session.created (possibly another tab's) must not be read

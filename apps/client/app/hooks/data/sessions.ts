@@ -33,6 +33,7 @@ import {
   FavoriteDocumentType,
   SessionListFilters,
   normalizeSurfaceId,
+  isTemporarySession,
 } from '@bike4mind/common';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useSessions, useWorkBenchFiles } from '@client/app/contexts/SessionsContext';
@@ -162,7 +163,9 @@ export function updateSessionsQueryData(
 ) {
   updateAllQueryData(queryClient, 'sessions', type, session, {
     keysAllowedToCreate,
+    // A temporary chat never appears in a list (the server's list read excludes it too).
     canCreateAt: (queryKey, data) =>
+      !isTemporarySession(data) &&
       !keyHasActiveSearch(queryKey) &&
       sessionMatchesKeySurface(queryKey, data) &&
       sessionMatchesListFilters(data, filtersFromQueryKey(queryKey)),
