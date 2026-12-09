@@ -1737,6 +1737,211 @@
         ]
       }
     },
+    "loop/command": {
+      "requires": {
+        "capability": "loops",
+        "sinceMinor": 6
+      },
+      "params": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "command": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "sessionId",
+          "command"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "ok": {
+                "type": "boolean",
+                "const": true
+              },
+              "state": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "sessionId": {
+                        "type": "string"
+                      },
+                      "prompt": {
+                        "type": "string"
+                      },
+                      "intervalMs": {
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "phase": {
+                        "type": "string",
+                        "enum": [
+                          "scheduled",
+                          "waiting",
+                          "running",
+                          "paused",
+                          "ended"
+                        ]
+                      },
+                      "nextRunAt": {
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "until": {
+                        "type": "number"
+                      },
+                      "error": {
+                        "type": "string"
+                      },
+                      "notice": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "sessionId",
+                      "prompt",
+                      "intervalMs",
+                      "phase",
+                      "nextRunAt"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "notice": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "ok",
+              "state"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "ok": {
+                "type": "boolean",
+                "const": false
+              },
+              "error": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "ok",
+              "error"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      }
+    },
+    "loop/get": {
+      "requires": {
+        "capability": "loops",
+        "sinceMinor": 6
+      },
+      "params": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        "required": [
+          "sessionId"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "sessionId": {
+                    "type": "string"
+                  },
+                  "prompt": {
+                    "type": "string"
+                  },
+                  "intervalMs": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "phase": {
+                    "type": "string",
+                    "enum": [
+                      "scheduled",
+                      "waiting",
+                      "running",
+                      "paused",
+                      "ended"
+                    ]
+                  },
+                  "nextRunAt": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "until": {
+                    "type": "number"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "notice": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "sessionId",
+                  "prompt",
+                  "intervalMs",
+                  "phase",
+                  "nextRunAt"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "additionalProperties": false
+      }
+    },
     "model/list": {
       "params": {
         "type": "object",
@@ -4389,6 +4594,78 @@
           "seq",
           "event"
         ]
+      }
+    },
+    "session/loopChanged": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "sessionId": {
+                    "type": "string"
+                  },
+                  "prompt": {
+                    "type": "string"
+                  },
+                  "intervalMs": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "phase": {
+                    "type": "string",
+                    "enum": [
+                      "scheduled",
+                      "waiting",
+                      "running",
+                      "paused",
+                      "ended"
+                    ]
+                  },
+                  "nextRunAt": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "until": {
+                    "type": "number"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "notice": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "sessionId",
+                  "prompt",
+                  "intervalMs",
+                  "phase",
+                  "nextRunAt"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "sessionId",
+          "state"
+        ],
+        "additionalProperties": false
       }
     },
     "session/queueChanged": {
