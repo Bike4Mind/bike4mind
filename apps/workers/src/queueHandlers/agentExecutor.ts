@@ -158,7 +158,7 @@ import { resolveLatticeTools, buildSubagentLatticeToolPool } from './agentExecut
 import { resolveLoopTicketTools } from './agentExecutor.loopTicketTools';
 import { resolveLoopDirectiveTools } from './agentExecutor.loopDirectiveTools';
 import { reflectLoopRun } from './agentExecutor.loopReflection';
-import { requestLoopDispatch } from '@server/utils/loopDispatch';
+import { requestLoopDispatch } from '@bike4mind/server-utils/utils/loopDispatch';
 // Artifact launch-gate. Same admin-AND-caller resolution the chat pipeline uses; see that module's
 // header for why the start-payload/doc precedence is the part worth pinning in a test.
 import {

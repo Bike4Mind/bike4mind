@@ -11,8 +11,8 @@ import {
 import { loopEventRepository, loopRepository } from '@bike4mind/database';
 import type { Logger } from '@bike4mind/observability';
 import { ConflictError } from '@bike4mind/server-utils/utils/errors';
-import { requestLoopDispatch } from './loopDispatch';
-import { makeDueIfReady } from './loopTickets';
+import { requestLoopDispatch } from '@bike4mind/server-utils/utils/loopDispatch';
+import { makeDueIfReady } from '@bike4mind/server-utils/utils/loopTickets';
 import { loopConfigChangeSummary } from './loopConfigSummary';
 import {
   nextRunAtFor,
@@ -35,7 +35,7 @@ import {
   validateLoopTools,
   validateLoopTriggers,
   validateLoopWakeMode,
-} from './loopValidation';
+} from '@bike4mind/server-utils/utils/loopValidation';
 
 /** A `PATCH /api/loops/:id` body. These fields are widened to allow the explicit null that clears them. */
 export type LoopConfigBody = Partial<

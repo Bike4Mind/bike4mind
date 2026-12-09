@@ -15,7 +15,7 @@ const { mockLoadTrace, mockChildren } = vi.hoisted(() => ({
 vi.mock('@server/middlewares/baseApi', () => ({
   baseApi: () => ({ get: (handler: unknown) => handler }),
 }));
-vi.mock('@server/utils/loadAgentExecutionTrace', () => ({ loadAgentExecutionTrace: mockLoadTrace }));
+vi.mock('@bike4mind/server-utils/utils/loadAgentExecutionTrace', () => ({ loadAgentExecutionTrace: mockLoadTrace }));
 vi.mock('@server/utils/childExecutionSnapshot', () => ({ buildChildExecutionSnapshots: mockChildren }));
 
 const { default: handler } = await import('@pages/api/agent-executions/[id]/index');

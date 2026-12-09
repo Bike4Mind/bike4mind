@@ -16,7 +16,7 @@ import { getCallerModelList } from '@server/utils/callerModelList';
 import { applyLoopConfigPatch, loopMatches, stageModelOf, type LoopConfigBody } from '@server/utils/loopConfig';
 import { COACH, coachSuggestions, trialComparison } from '@server/utils/loopCoach';
 import { readLoopStats } from '@server/utils/loopStats';
-import { assertLoopsEnabled, LOOP_RATE_LIMIT, LOOP_RATE_WINDOW_MS } from '@server/utils/loopValidation';
+import { assertLoopsEnabled, LOOP_RATE_LIMIT, LOOP_RATE_WINDOW_MS } from '@bike4mind/server-utils/utils/loopValidation';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const VERSIONS_SHOWN = 20;

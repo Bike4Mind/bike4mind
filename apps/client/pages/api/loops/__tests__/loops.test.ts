@@ -113,12 +113,12 @@ const getOrCreateSession = vi.hoisted(() => vi.fn());
 vi.mock('@bike4mind/server-utils/managers/sessionCrud', () => ({ getOrCreateSession }));
 
 const dispatch = vi.hoisted(() => ({ requestLoopDispatch: vi.fn(), pushLoopChanged: vi.fn() }));
-vi.mock('@server/utils/loopDispatch', () => dispatch);
+vi.mock('@bike4mind/server-utils/utils/loopDispatch', () => dispatch);
 
 const loopAdmission = vi.hoisted(() => vi.fn());
 const p2RunsLeft = vi.hoisted(() => vi.fn());
-vi.mock('@server/utils/loopBudget', async importOriginal => ({
-  ...(await importOriginal<typeof import('@server/utils/loopBudget')>()),
+vi.mock('@bike4mind/server-utils/utils/loopBudget', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/server-utils/utils/loopBudget')>()),
   loopAdmission,
   p2RunsLeft,
 }));

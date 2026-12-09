@@ -57,7 +57,10 @@ vi.mock('./agentExecutor.orchestrationProfile', async () => {
 // A loop run's reflection, stubbed: the pause test only needs to see whether it was asked for.
 const reflectLoopRun = vi.hoisted(() => vi.fn(async () => undefined));
 vi.mock('./agentExecutor.loopReflection', () => ({ reflectLoopRun }));
-vi.mock('@server/utils/loopDispatch', () => ({ requestLoopDispatch: vi.fn(), pushLoopChanged: vi.fn() }));
+vi.mock('@bike4mind/server-utils/utils/loopDispatch', () => ({
+  requestLoopDispatch: vi.fn(),
+  pushLoopChanged: vi.fn(),
+}));
 
 vi.mock('sst', () => ({
   Resource: new Proxy({} as Record<string, unknown>, {

@@ -31,9 +31,9 @@ import { Logger } from '@bike4mind/observability';
 import { creditService } from '@bike4mind/services';
 import { Config } from '@bike4mind/server-utils/utils/config';
 import { HEADLESS_CONNECTION_ID } from '@bike4mind/server-utils/utils/headlessConnection';
-import { startAgentExecution } from '@server/utils/startAgentExecution';
-import { STALE_ACTIVE_MS } from '@server/utils/executionLimits';
-import { toCallerSafeError } from '@server/utils/loadAgentExecutionTrace';
+import { startAgentExecution } from '@bike4mind/server-utils/utils/startAgentExecution';
+import { STALE_ACTIVE_MS } from '@bike4mind/server-utils/utils/executionLimits';
+import { toCallerSafeError } from '@bike4mind/server-utils/utils/loadAgentExecutionTrace';
 import {
   advancePatch,
   makeDueIfReady,
@@ -41,7 +41,7 @@ import {
   unsureEventFields,
   unsureReason,
   UNSURE_PREFIX,
-} from '@server/utils/loopTickets';
+} from '@bike4mind/server-utils/utils/loopTickets';
 import { Resource } from 'sst';
 import {
   budgetBelowRunReason,
@@ -52,11 +52,11 @@ import {
   loopLaneLimits,
   p2RunsLeft,
   PRIORITIES_OVER_P2_CAP,
-} from '@server/utils/loopBudget';
-import { pushLoopChanged } from '@server/utils/loopDispatch';
-import { fireStageTriggers } from '@server/utils/loopHandoff';
-import { nextIntervalRunAt } from '@server/utils/loopValidation';
-import { releaseExpiredRunnerLeases } from '@server/utils/loopRunner';
+} from '@bike4mind/server-utils/utils/loopBudget';
+import { pushLoopChanged } from '@bike4mind/server-utils/utils/loopDispatch';
+import { fireStageTriggers } from '@bike4mind/server-utils/utils/loopHandoff';
+import { nextIntervalRunAt } from '@bike4mind/server-utils/utils/loopValidation';
+import { releaseExpiredRunnerLeases } from '@bike4mind/server-utils/utils/loopRunner';
 import {
   buildLoopQuery,
   buildTriageQuery,
@@ -65,7 +65,7 @@ import {
   LOOP_PROMPT_REFLECTIONS,
   parseLoopMemory,
   renderLoopStageSkills,
-} from '@server/utils/loopMemory';
+} from '@bike4mind/server-utils/utils/loopMemory';
 import { syncLoopNotices, USER_BUDGET_PAUSE_REASON } from './loopNotices';
 import {
   backoffMinutes,
@@ -118,9 +118,9 @@ export const MAX_AUTO_RESUME_CHECKS = 100;
 const MINUTE_MS = 60 * 1000;
 export const BUDGET_PAUSE_REASON = 'Daily budget reached; resumes 00:00 UTC';
 export { USER_BUDGET_PAUSE_REASON };
-export { TICKET_RUNS_PER_STAGE, ticketRunLimit } from '@server/utils/loopTickets';
-export { pacedAllowance, pacedReadyAt, runCreditCap } from '@server/utils/loopBudget';
-export { LOOP_PROMPT_ANSWERS, LOOP_PROMPT_DIRECTIVES } from '@server/utils/loopMemory';
+export { TICKET_RUNS_PER_STAGE, ticketRunLimit } from '@bike4mind/server-utils/utils/loopTickets';
+export { pacedAllowance, pacedReadyAt, runCreditCap } from '@bike4mind/server-utils/utils/loopBudget';
+export { LOOP_PROMPT_ANSWERS, LOOP_PROMPT_DIRECTIVES } from '@bike4mind/server-utils/utils/loopMemory';
 
 /**
  * Loop scheduler (5-minute cron). Each tick first folds finished runs back into their

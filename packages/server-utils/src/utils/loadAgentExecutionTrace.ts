@@ -14,7 +14,7 @@ import {
   type IAgentExecution,
 } from '@bike4mind/database';
 import { planStepProgress, redactAgentStepsForViewer, type IAgentStep, type PlanStepProgress } from '@bike4mind/common';
-import { isSessionOwnedByUser } from '@server/utils/sessionOwnership';
+import { isSessionOwnedByUser } from './sessionOwnership';
 import { toUserFacingFailureMessage } from '@bike4mind/server-utils/utils/agentFailureMessage';
 
 export type AgentExecutionTrace = {

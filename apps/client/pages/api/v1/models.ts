@@ -11,7 +11,7 @@ import { listModelsContract } from '@bike4mind/common';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { paginateById } from '@server/utils/cursorPagination';
 import { resolveRequestBillingOrgId as defaultBillingOrgId } from '@bike4mind/server-utils/billing/resolveRequestBillingOrgId';
-import { resolveRequestBillingOrgId } from '@server/billing/apiKeyBillingOrg';
+import { resolveRequestBillingOrgId } from '@bike4mind/server-utils/billing/apiKeyBillingOrg';
 import { getCallerModelList } from '@server/utils/callerModelList';
 import { callablePublicModels, toPublicModelWithReasoning } from '@server/utils/publicModels';
 

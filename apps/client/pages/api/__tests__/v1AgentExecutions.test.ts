@@ -46,8 +46,8 @@ vi.mock('@bike4mind/server-utils/middlewares/rateLimit', () => ({
   rateLimit: () => (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
 vi.mock('@bike4mind/server-utils/utils/userRateTier', () => ({ resolveUserRateLimitPerMin: () => 60 }));
-vi.mock('@server/utils/startAgentExecution', () => ({ startAgentExecution: mockStart }));
-vi.mock('@server/utils/loadAgentExecutionTrace', () => ({ loadAgentExecutionTrace: mockLoadTrace }));
+vi.mock('@bike4mind/server-utils/utils/startAgentExecution', () => ({ startAgentExecution: mockStart }));
+vi.mock('@bike4mind/server-utils/utils/loadAgentExecutionTrace', () => ({ loadAgentExecutionTrace: mockLoadTrace }));
 vi.mock('@bike4mind/database', () => ({ adminSettingsRepository: {} }));
 // The quota itself is covered by v1/agent-executions/__tests__/index.quota.test.ts.
 vi.mock('@bike4mind/server-utils/utils/untrustedCompletionQuota', () => ({

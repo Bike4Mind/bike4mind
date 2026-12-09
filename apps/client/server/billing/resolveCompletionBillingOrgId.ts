@@ -2,7 +2,7 @@ import { BILLING_ORGANIZATION_MISMATCH_ERROR_CODE, ForbiddenError, UnauthorizedE
 import { userRepository } from '@bike4mind/database/models/auth/UserModel';
 import { resolveActiveOrg } from '@bike4mind/server-utils/utils/resolveActiveOrg';
 import { adminRoleWithheldFor, withholdAdminRole } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
-import { MISMATCH_MESSAGE, apiKeyBillingOrgId } from './apiKeyBillingOrg';
+import { MISMATCH_MESSAGE, apiKeyBillingOrgId } from '@bike4mind/server-utils/billing/apiKeyBillingOrg';
 
 type CompletionBillingApiKey = Pick<Express.ApiKeyInfo, 'billingOwnerType' | 'organizationId' | 'scopes'>;
 

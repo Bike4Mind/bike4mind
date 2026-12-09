@@ -2,18 +2,22 @@ import { z } from 'zod';
 import { baseApi } from '@server/middlewares/baseApi';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
 import { BadRequestError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
-import { assertLoopsEnabled, LOOP_RATE_WINDOW_MS } from '@server/utils/loopValidation';
+import { assertLoopsEnabled, LOOP_RATE_WINDOW_MS } from '@bike4mind/server-utils/utils/loopValidation';
 import {
   completeRunnerRun,
   heartbeatRunnerRun,
   isRefusal,
   progressRunnerRun,
   type RunnerRefusal,
-} from '@server/utils/loopRunner';
+} from '@bike4mind/server-utils/utils/loopRunner';
 
 const TEXT_MAX = 4000;
 const text = z.string().max(TEXT_MAX);
-const durationMs = z.number().int().min(0).max(7 * 24 * 60 * 60 * 1000);
+const durationMs = z
+  .number()
+  .int()
+  .min(0)
+  .max(7 * 24 * 60 * 60 * 1000);
 
 const ProgressBody = z.object({
   frames: z

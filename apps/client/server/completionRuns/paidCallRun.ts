@@ -8,7 +8,7 @@ import {
 } from '@bike4mind/common';
 import type { ApiKeyHolder } from '@bike4mind/server-utils/billing/assertApiKeyOrgMembership';
 import { ForbiddenError } from '@bike4mind/server-utils/utils/errors';
-import { apiKeyBillingOrgId, resolveApiKeyBillingOrg } from '@server/billing/apiKeyBillingOrg';
+import { apiKeyBillingOrgId, resolveApiKeyBillingOrg } from '@bike4mind/server-utils/billing/apiKeyBillingOrg';
 import { findCallerCompletionRun, resolveCompletionRunCaller } from './callerCompletionRun';
 
 /** A paid tool call's run, once the caller is confirmed to have minted it. */

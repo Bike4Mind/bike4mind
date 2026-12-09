@@ -33,7 +33,7 @@ import {
   validateLoopTools,
   validateLoopTriggers,
   validateLoopWakeMode,
-} from '@server/utils/loopValidation';
+} from '@bike4mind/server-utils/utils/loopValidation';
 
 const handler = baseApi({ auth: 'jwtOnly' })
   .use(rateLimit({ limit: LOOP_RATE_LIMIT, windowMs: LOOP_RATE_WINDOW_MS, bucket: 'loops-collection' }))

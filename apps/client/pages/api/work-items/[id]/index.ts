@@ -5,17 +5,17 @@ import { ILoop, IWorkItem, WorkItemPatch } from '@bike4mind/common';
 import { BadRequestError, NotFoundError } from '@bike4mind/utils';
 import { ConflictError } from '@bike4mind/server-utils/utils/errors';
 import { verifyOrgPermission } from '@bike4mind/server-utils/utils/orgAccess';
-import { assertDependenciesUsable } from '@server/utils/workItemDependencies';
-import { assertLoopsEnabled } from '@server/utils/loopValidation';
+import { assertDependenciesUsable } from '@bike4mind/server-utils/utils/workItemDependencies';
+import { assertLoopsEnabled } from '@bike4mind/server-utils/utils/loopValidation';
 import {
   assertBlockedOnSatisfiable,
   assertLoopTicketAccess,
   makeDueIfReady,
   priorityPatch,
   ticketMovePatch,
-} from '@server/utils/loopTickets';
-import { pushLoopChanged, requestLoopDispatch } from '@server/utils/loopDispatch';
-import { fireStageTriggers, handoffTicket } from '@server/utils/loopHandoff';
+} from '@bike4mind/server-utils/utils/loopTickets';
+import { pushLoopChanged, requestLoopDispatch } from '@bike4mind/server-utils/utils/loopDispatch';
+import { fireStageTriggers, handoffTicket } from '@bike4mind/server-utils/utils/loopHandoff';
 import {
   validateWorkItemDependencies,
   validateWorkItemDescription,
@@ -24,7 +24,7 @@ import {
   validateWorkItemTitle,
   WORK_ITEM_RATE_LIMIT,
   WORK_ITEM_RATE_WINDOW_MS,
-} from '@server/utils/workItemValidation';
+} from '@bike4mind/server-utils/utils/workItemValidation';
 
 /** Loop tickets are session-only: an API key (the CLI) cannot read or write one (it still sees them in /graph). */
 async function findVisible(req: { user?: { id: string }; apiKeyInfo?: unknown }, id: string) {

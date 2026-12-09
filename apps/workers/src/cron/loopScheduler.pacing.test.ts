@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 
 vi.mock('sst', () => ({ Resource: { App: { stage: 'test' } } }));
 vi.mock('@bike4mind/server-utils/utils/config', () => ({ Config: {} }));
-vi.mock('@server/utils/startAgentExecution', () => ({ startAgentExecution: vi.fn() }));
+vi.mock('@bike4mind/server-utils/utils/startAgentExecution', () => ({ startAgentExecution: vi.fn() }));
 
 import {
   backoffMinutes,

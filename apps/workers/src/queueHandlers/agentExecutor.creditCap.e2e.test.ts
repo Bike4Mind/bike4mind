@@ -1,5 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
-vi.mock('@server/utils/thinkingVisibility', () => ({ resolveThinkingVisibility: vi.fn(async () => 'raw') }));
+vi.mock('@bike4mind/server-utils/utils/thinkingVisibility', () => ({
+  resolveThinkingVisibility: vi.fn(async () => 'raw'),
+}));
 import mongoose from 'mongoose';
 import type { MongoMemoryServer } from 'mongodb-memory-server';
 import type { IMessage } from '@bike4mind/common';
@@ -34,7 +36,7 @@ vi.mock('@aws-sdk/client-apigatewaymanagementapi', () => ({
 vi.mock('@bike4mind/server-utils/utils/persistRunAsQuest', () => ({
   persistRunAsQuest: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock('@server/utils/publishMementoCompletion', () => ({
+vi.mock('@bike4mind/server-utils/utils/publishMementoCompletion', () => ({
   resolveAndPublishMementoCompletion: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock('@bike4mind/server-utils/utils/storage/index', () => ({

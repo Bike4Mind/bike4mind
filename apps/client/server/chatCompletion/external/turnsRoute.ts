@@ -71,7 +71,7 @@ import {
   admitRequestCompletion,
   type CompletionQuotaGrant,
 } from '@bike4mind/server-utils/utils/untrustedCompletionQuota';
-import { resolveRequestBillingOrgId } from '@server/billing/apiKeyBillingOrg';
+import { resolveRequestBillingOrgId } from '@bike4mind/server-utils/billing/apiKeyBillingOrg';
 import { resolveSessionOrigin } from '@server/managers/sessionOrigin';
 import { getStaticOptions, processQuest } from '@server/queueHandlers/questProcessor';
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';

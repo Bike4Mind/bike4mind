@@ -204,8 +204,10 @@ vi.mock('@bike4mind/services/llm/shadowTier', async () => {
 });
 
 // A finished loop run asks for a dispatch over SQS; no queue exists here.
-vi.mock('@server/utils/loopDispatch', async () => ({
-  ...(await vi.importActual<typeof import('@server/utils/loopDispatch')>('@server/utils/loopDispatch')),
+vi.mock('@bike4mind/server-utils/utils/loopDispatch', async () => ({
+  ...(await vi.importActual<typeof import('@bike4mind/server-utils/utils/loopDispatch')>(
+    '@bike4mind/server-utils/utils/loopDispatch'
+  )),
   requestLoopDispatch: vi.fn().mockResolvedValue(undefined),
 }));
 

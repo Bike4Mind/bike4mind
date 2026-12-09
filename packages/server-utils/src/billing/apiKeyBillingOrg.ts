@@ -11,7 +11,7 @@ import {
   type ApiKeyHolder,
 } from '@bike4mind/server-utils/billing/assertApiKeyOrgMembership';
 import { resolveBillingOrgId } from '@bike4mind/server-utils/utils/orgAccess';
-import { resolveApiKeyOwnerType } from '@server/utils/resolveApiKeyOwnerType';
+import { resolveApiKeyOwnerType } from '../utils/resolveApiKeyOwnerType';
 import type { Request } from 'express';
 
 type ApiKeyBillingFields = Pick<Express.ApiKeyInfo, 'billingOwnerType' | 'organizationId'>;

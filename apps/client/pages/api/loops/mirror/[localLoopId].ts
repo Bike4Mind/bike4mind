@@ -4,7 +4,7 @@ import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
 import { loopMirrorRepository } from '@bike4mind/database';
 import { BadRequestError } from '@bike4mind/server-utils/utils/errors';
 import { LOOP_MIRROR_LOOPS_MAX, loopMirrorSnapshotSchema } from '@bike4mind/common/loops';
-import { assertLoopsEnabled } from '@server/utils/loopValidation';
+import { assertLoopsEnabled } from '@bike4mind/server-utils/utils/loopValidation';
 
 const LocalLoopId = z.string().uuid();
 

@@ -3,7 +3,9 @@
  * the owner connection gets, including on a headless run that has no owner connection at all.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-vi.mock('@server/utils/thinkingVisibility', () => ({ resolveThinkingVisibility: vi.fn(async () => 'raw') }));
+vi.mock('@bike4mind/server-utils/utils/thinkingVisibility', () => ({
+  resolveThinkingVisibility: vi.fn(async () => 'raw'),
+}));
 import { agentExecutionRepository, Connection } from '@bike4mind/database';
 import { HEADLESS_CONNECTION_ID } from '@bike4mind/server-utils/utils/headlessConnection';
 

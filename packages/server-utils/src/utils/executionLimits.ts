@@ -2,7 +2,7 @@
  * Limits shared by every path that can dispatch a top-level agent execution.
  *
  * These live here rather than next to one dispatcher because there is now more
- * than one: `@server/utils/startAgentExecution` (behind both the WebSocket
+ * than one: `startAgentExecution` (behind both the WebSocket
  * `agent_execute` start and `POST /api/v1/agent-executions`), and the QuestMaster v5
  * node runner. A cap enforced by only one of them is not a cap.
  */

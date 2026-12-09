@@ -3,8 +3,8 @@ import { baseApi } from '@server/middlewares/baseApi';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
 import { loopRepository, workItemRepository } from '@bike4mind/database';
 import { BadRequestError, ConflictError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
-import { assertLoopsEnabled, LOOP_RATE_LIMIT, LOOP_RATE_WINDOW_MS } from '@server/utils/loopValidation';
-import { pushLoopChanged } from '@server/utils/loopDispatch';
+import { assertLoopsEnabled, LOOP_RATE_LIMIT, LOOP_RATE_WINDOW_MS } from '@bike4mind/server-utils/utils/loopValidation';
+import { pushLoopChanged } from '@bike4mind/server-utils/utils/loopDispatch';
 
 const NOTE_MAX = 500;
 

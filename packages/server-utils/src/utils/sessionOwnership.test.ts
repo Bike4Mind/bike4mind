@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { isSessionOwnedByUser } from '../sessionOwnership';
+import { isSessionOwnedByUser } from './sessionOwnership';
 
 describe('isSessionOwnedByUser', () => {
   it('grants the direct owner', () => {

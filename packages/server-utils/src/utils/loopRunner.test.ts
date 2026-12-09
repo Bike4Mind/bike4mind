@@ -3,6 +3,7 @@ import { describe, it, expect, vi } from 'vitest';
 vi.mock('@bike4mind/database', () => ({}));
 vi.mock('./loopBudget', () => ({}));
 vi.mock('./relayToViewers', () => ({}));
+vi.mock('./loopDispatch', () => ({}));
 
 import { runnerFramesToSteps } from './loopRunner';
 

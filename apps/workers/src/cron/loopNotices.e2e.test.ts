@@ -21,7 +21,7 @@ import type { Logger } from '@bike4mind/observability';
 
 vi.mock('sst', () => ({ Resource: { App: { stage: 'test' } } }));
 vi.mock('@bike4mind/server-utils/utils/config', () => ({ Config: {} }));
-vi.mock('@server/utils/startAgentExecution', () => ({ startAgentExecution: vi.fn() }));
+vi.mock('@bike4mind/server-utils/utils/startAgentExecution', () => ({ startAgentExecution: vi.fn() }));
 
 import { runLoopSchedulerTick, USER_BUDGET_PAUSE_REASON } from './loopScheduler';
 import { MAX_BLOCKED_TICKETS_READ, MAX_NOTICE_LOOPS_READ, MAX_URGENT_TICKETS_READ } from './loopNotices';

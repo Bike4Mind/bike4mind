@@ -6,8 +6,10 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
  * every other exit leaves through the same `finally`.
  */
 
-vi.mock('@server/utils/thinkingVisibility', () => ({ resolveThinkingVisibility: vi.fn(async () => 'raw') }));
-vi.mock('@server/billing/meterPlatformCompletion', () => ({
+vi.mock('@bike4mind/server-utils/utils/thinkingVisibility', () => ({
+  resolveThinkingVisibility: vi.fn(async () => 'raw'),
+}));
+vi.mock('@bike4mind/server-utils/billing/meterPlatformCompletion', () => ({
   createModelAdmission: async () => ({ admits: async () => true, assert: async () => {} }),
 }));
 
@@ -36,7 +38,10 @@ vi.mock('@aws-sdk/client-apigatewaymanagementapi', () => ({
 }));
 
 const h = vi.hoisted(() => ({ requestLoopDispatch: vi.fn(), findById: vi.fn() }));
-vi.mock('@server/utils/loopDispatch', () => ({ requestLoopDispatch: h.requestLoopDispatch, pushLoopChanged: vi.fn() }));
+vi.mock('@bike4mind/server-utils/utils/loopDispatch', () => ({
+  requestLoopDispatch: h.requestLoopDispatch,
+  pushLoopChanged: vi.fn(),
+}));
 vi.mock('@bike4mind/database', async () => {
   const actual = await vi.importActual<typeof import('@bike4mind/database')>('@bike4mind/database');
   vi.spyOn(actual.agentExecutionRepository, 'findById').mockImplementation((...args) => h.findById(...args));

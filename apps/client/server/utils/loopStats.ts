@@ -19,7 +19,7 @@ import {
   type LoopStatsRun,
 } from '@bike4mind/database';
 import { median } from '@server/qa/runInsights';
-import { UNSURE_PREFIX } from './loopTickets';
+import { UNSURE_PREFIX } from '@bike4mind/server-utils/utils/loopTickets';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Runs expire after 90 days (the AgentExecution TTL), so an older baseline has no run data. */

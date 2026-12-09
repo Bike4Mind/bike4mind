@@ -4,7 +4,7 @@ import { baseApi } from '@server/middlewares/baseApi';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
 import { loopRepository } from '@bike4mind/database';
 import { BadRequestError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
-import { assertLoopsEnabled, LOOP_RATE_LIMIT, LOOP_RATE_WINDOW_MS } from '@server/utils/loopValidation';
+import { assertLoopsEnabled, LOOP_RATE_LIMIT, LOOP_RATE_WINDOW_MS } from '@bike4mind/server-utils/utils/loopValidation';
 import { readLoopStats } from '@server/utils/loopStats';
 
 const Query = z.object({

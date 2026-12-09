@@ -3,8 +3,8 @@ import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
 import { loopDirectiveRepository, loopEventRepository, loopRepository } from '@bike4mind/database';
 import { NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { directiveRow } from '@server/utils/loopDirectives';
-import { unsureRow } from '@server/utils/loopTickets';
-import { assertLoopsEnabled, LOOP_RATE_LIMIT, LOOP_RATE_WINDOW_MS } from '@server/utils/loopValidation';
+import { unsureRow } from '@bike4mind/server-utils/utils/loopTickets';
+import { assertLoopsEnabled, LOOP_RATE_LIMIT, LOOP_RATE_WINDOW_MS } from '@bike4mind/server-utils/utils/loopValidation';
 
 /** Events returned per loop, newest first; older ones stay in the DB. */
 export const LOOP_EVENT_LIMIT = 100;

@@ -34,9 +34,9 @@ import {
 import type { ToolDefinition } from '@bike4mind/services/llm';
 import { BadRequestError, NotFoundError } from '@bike4mind/utils';
 import { ConflictError } from '@bike4mind/server-utils/utils/errors';
-import { nextStatusPatch } from '@server/utils/loopValidation';
+import { nextStatusPatch } from '@bike4mind/server-utils/utils/loopValidation';
 import { asToolResult, LOOP_NOT_FOUND } from './agentExecutor.loopTicketTools';
-import { pushLoopChanged, requestLoopDispatch } from '@server/utils/loopDispatch';
+import { pushLoopChanged, requestLoopDispatch } from '@bike4mind/server-utils/utils/loopDispatch';
 import { Logger } from '@bike4mind/observability';
 
 // Only for the best-effort dispatch and push warnings; the tools have no request logger in scope.

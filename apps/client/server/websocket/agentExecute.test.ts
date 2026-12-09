@@ -71,7 +71,7 @@ vi.mock('@bike4mind/server-utils/utils/persistRunAsQuest', () => ({
 vi.mock('@bike4mind/server-utils/briefs/eventBriefTrigger', () => ({
   startEventBriefForCompletedRun: vi.fn(),
 }));
-vi.mock('@server/utils/startAgentExecution', () => ({
+vi.mock('@bike4mind/server-utils/utils/startAgentExecution', () => ({
   startAgentExecution: vi.fn(),
 }));
 vi.mock('@bike4mind/server-utils/agentExecution/gateResponse', async importOriginal => ({
@@ -128,7 +128,7 @@ import {
   checkRateLimit,
 } from '@bike4mind/server-utils/cli/auth';
 import { buildChildExecutionSnapshots } from '@server/utils/childExecutionSnapshot';
-import { startAgentExecution } from '@server/utils/startAgentExecution';
+import { startAgentExecution } from '@bike4mind/server-utils/utils/startAgentExecution';
 import { endAgentRunLiveActivity } from '@bike4mind/server-utils/utils/liveActivityPush';
 import { persistRunAsQuest } from '@bike4mind/server-utils/utils/persistRunAsQuest';
 import { toApiKeyAuthError } from '@bike4mind/server-utils/auth/apiKeyAuthFailure';

@@ -33,23 +33,23 @@ import {
   ticketMovePatch,
   UNSURE_PREFIX,
   unsureReason,
-} from '@server/utils/loopTickets';
-import { assertDependenciesUsable } from '@server/utils/workItemDependencies';
-import { pushLoopChanged, requestLoopDispatch } from '@server/utils/loopDispatch';
+} from '@bike4mind/server-utils/utils/loopTickets';
+import { assertDependenciesUsable } from '@bike4mind/server-utils/utils/workItemDependencies';
+import { pushLoopChanged, requestLoopDispatch } from '@bike4mind/server-utils/utils/loopDispatch';
 import {
   assertHandoffAllowed,
   fireStageTriggers,
   HANDOFF_NOTE_MAX,
   handoffTicket,
   MAX_HANDOFFS_PER_TICKET,
-} from '@server/utils/loopHandoff';
+} from '@bike4mind/server-utils/utils/loopHandoff';
 import { Logger } from '@bike4mind/observability';
 import {
   validateWorkItemDependencies,
   validateWorkItemDescription,
   validateWorkItemPriority,
   validateWorkItemTitle,
-} from '@server/utils/workItemValidation';
+} from '@bike4mind/server-utils/utils/workItemValidation';
 
 /** Cap on tickets one run creates (loop_ticket_create and loop_ticket_split), so a runaway run cannot flood a loop. */
 export const MAX_TICKET_CREATES_PER_RUN = 20;

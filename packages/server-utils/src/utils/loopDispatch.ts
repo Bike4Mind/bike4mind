@@ -21,7 +21,7 @@ export async function requestLoopDispatch(loopId: string, logger: Logger): Promi
 /**
  * Tells the owner's open loop page to refetch this loop (detail, tickets, events) after a change it did not
  * make itself: a run's write, the scheduler's fold or dispatch, the desktop runner. Must match the client's
- * `loopKeys.detail` (apps/client/app/hooks/data/loops.ts). Best effort; the page also polls.
+ * `loopKeys.detail` (the client loops data hook). Best effort; the page also polls.
  */
 export async function pushLoopChanged(userId: string, loopId: string, logger: Logger): Promise<void> {
   try {

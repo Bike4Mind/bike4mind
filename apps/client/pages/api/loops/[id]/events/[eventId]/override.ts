@@ -4,7 +4,7 @@ import { loopDirectiveRepository, loopRepository } from '@bike4mind/database';
 import { LOOP_DIRECTIVE_NOTE_MAX, LOOP_DIRECTIVE_TRANSITIONS, type LoopDirectiveOwnerAction } from '@bike4mind/common';
 import { BadRequestError } from '@bike4mind/utils';
 import { ConflictError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
-import { assertLoopsEnabled, LOOP_RATE_LIMIT, LOOP_RATE_WINDOW_MS } from '@server/utils/loopValidation';
+import { assertLoopsEnabled, LOOP_RATE_LIMIT, LOOP_RATE_WINDOW_MS } from '@bike4mind/server-utils/utils/loopValidation';
 import { directiveRow } from '@server/utils/loopDirectives';
 
 /**

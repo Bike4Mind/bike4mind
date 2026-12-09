@@ -41,7 +41,7 @@ const runner = vi.hoisted(() => ({
   progressRunnerRun: vi.fn(),
   completeRunnerRun: vi.fn(),
 }));
-vi.mock('@server/utils/loopRunner', () => ({
+vi.mock('@bike4mind/server-utils/utils/loopRunner', () => ({
   ...runner,
   isRefusal: (value: unknown) => !!value && typeof value === 'object' && 'refused' in value,
 }));

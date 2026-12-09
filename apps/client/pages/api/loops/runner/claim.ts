@@ -2,8 +2,8 @@ import { z } from 'zod';
 import { baseApi } from '@server/middlewares/baseApi';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
 import { BadRequestError } from '@bike4mind/server-utils/utils/errors';
-import { assertLoopsEnabled, LOOP_RATE_LIMIT, LOOP_RATE_WINDOW_MS } from '@server/utils/loopValidation';
-import { claimRunnerTicket, isRefusal } from '@server/utils/loopRunner';
+import { assertLoopsEnabled, LOOP_RATE_LIMIT, LOOP_RATE_WINDOW_MS } from '@bike4mind/server-utils/utils/loopValidation';
+import { claimRunnerTicket, isRefusal } from '@bike4mind/server-utils/utils/loopRunner';
 
 const ClaimBody = z.object({ ticketId: z.string().min(1).max(200) });
 

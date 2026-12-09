@@ -23,13 +23,13 @@ import {
   sessionToolApprovalRepository,
   type IAgentExecution,
 } from '@bike4mind/database';
-import { canReadAgentExecution, toCallerSafeError } from '@server/utils/loadAgentExecutionTrace';
+import { canReadAgentExecution, toCallerSafeError } from '@bike4mind/server-utils/utils/loadAgentExecutionTrace';
 import type { AgentCheckpoint, AgentStep } from '@bike4mind/agents';
 import { buildChildExecutionSnapshots } from '@server/utils/childExecutionSnapshot';
 import { recordUserActivity } from '@server/users/recordUserActivity';
 import { endAgentRunLiveActivity } from '@bike4mind/server-utils/utils/liveActivityPush';
 import { persistRunAsQuest } from '@bike4mind/server-utils/utils/persistRunAsQuest';
-import { startAgentExecution } from '@server/utils/startAgentExecution';
+import { startAgentExecution } from '@bike4mind/server-utils/utils/startAgentExecution';
 import { decideInlineBudgets } from '@server/websocket/reconnectBudget';
 import {
   verifyJwtToken,

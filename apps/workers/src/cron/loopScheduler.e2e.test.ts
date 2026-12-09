@@ -32,10 +32,13 @@ const h = vi.hoisted(() => ({
   nextIterationCredits: vi.fn(),
   pushLoopChanged: vi.fn(),
 }));
-vi.mock('@server/utils/loopDispatch', () => ({ pushLoopChanged: h.pushLoopChanged, requestLoopDispatch: vi.fn() }));
+vi.mock('@bike4mind/server-utils/utils/loopDispatch', () => ({
+  pushLoopChanged: h.pushLoopChanged,
+  requestLoopDispatch: vi.fn(),
+}));
 vi.mock('sst', () => ({ Resource: { App: { stage: 'test' } } }));
 vi.mock('@bike4mind/server-utils/utils/config', () => ({ Config: {} }));
-vi.mock('@server/utils/startAgentExecution', () => ({ startAgentExecution: h.startAgentExecution }));
+vi.mock('@bike4mind/server-utils/utils/startAgentExecution', () => ({ startAgentExecution: h.startAgentExecution }));
 vi.mock('@bike4mind/llm-adapters', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/llm-adapters')>()),
   getAvailableModels: h.getAvailableModels,
@@ -59,10 +62,10 @@ import {
 
 /** The default LoopsMaxActiveRuns. */
 const MAX_ACTIVE_LOOP_RUNS = 4;
-import { STALE_ACTIVE_MS } from '@server/utils/executionLimits';
-import { handoffTicket } from '@server/utils/loopHandoff';
-import { makeDueIfReady } from '@server/utils/loopTickets';
-import { buildLoopQuery } from '@server/utils/loopMemory';
+import { STALE_ACTIVE_MS } from '@bike4mind/server-utils/utils/executionLimits';
+import { handoffTicket } from '@bike4mind/server-utils/utils/loopHandoff';
+import { makeDueIfReady } from '@bike4mind/server-utils/utils/loopTickets';
+import { buildLoopQuery } from '@bike4mind/server-utils/utils/loopMemory';
 
 vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
 

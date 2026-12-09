@@ -25,7 +25,7 @@ vi.mock('@bike4mind/database', () => ({
   adminSettingsRepository: { getSettingsValue: async () => true },
 }));
 const dispatch = vi.hoisted(() => ({ requestLoopDispatch: vi.fn(), pushLoopChanged: vi.fn() }));
-vi.mock('@server/utils/loopDispatch', () => dispatch);
+vi.mock('@bike4mind/server-utils/utils/loopDispatch', () => dispatch);
 
 import {
   buildLoopDirectiveTools,

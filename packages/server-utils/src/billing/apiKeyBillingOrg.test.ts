@@ -13,7 +13,6 @@ vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
 vi.mock('@bike4mind/server-utils/utils/orgAccess', () => ({ resolveBillingOrgId: mockResolveBillingOrgId }));
 
 import { resolveApiKeyBillingOrg, resolveRequestBillingOrgId } from './apiKeyBillingOrg';
-import { resolveMediaBillingOrgId } from './resolveMediaBillingOrgId';
 
 const KEY_ORG = '64b000000000000000000001';
 const OTHER_ORG = '64b000000000000000000002';
@@ -99,10 +98,6 @@ describe('resolveRequestBillingOrgId', () => {
     await expect(resolveRequestBillingOrgId(req, OTHER_ORG)).resolves.toBe('resolved-by-session-rules');
     expect(mockResolveBillingOrgId).toHaveBeenCalledWith(req, OTHER_ORG);
     expect(mockFindById).not.toHaveBeenCalled();
-  });
-
-  it('is the function the media routes import under their own name', () => {
-    expect(resolveMediaBillingOrgId).toBe(resolveRequestBillingOrgId);
   });
 });
 

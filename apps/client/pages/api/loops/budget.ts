@@ -3,13 +3,13 @@ import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
 import { agentExecutionRepository, userRepository } from '@bike4mind/database';
 import { ILoopsBudget, startOfUtcDay } from '@bike4mind/common';
 import { BadRequestError } from '@bike4mind/utils';
-import { loopLaneLimits, userLoopsDailyCap } from '@server/utils/loopBudget';
+import { loopLaneLimits, userLoopsDailyCap } from '@bike4mind/server-utils/utils/loopBudget';
 import {
   assertLoopsEnabled,
   LOOP_RATE_LIMIT,
   LOOP_RATE_WINDOW_MS,
   validateLoopBudget,
-} from '@server/utils/loopValidation';
+} from '@bike4mind/server-utils/utils/loopValidation';
 
 async function budgetFor(userId: string): Promise<ILoopsBudget> {
   const [cap, creditsToday, laneLimits] = await Promise.all([

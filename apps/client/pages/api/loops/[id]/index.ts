@@ -10,9 +10,9 @@ import {
 } from '@bike4mind/database';
 import { ACTIVE_AGENT_EXECUTION_STATUSES, type ILoop, ILoopWithUsage, startOfUtcDay } from '@bike4mind/common';
 import { ConflictError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
-import { assertLoopsEnabled, LOOP_RATE_LIMIT, LOOP_RATE_WINDOW_MS } from '@server/utils/loopValidation';
+import { assertLoopsEnabled, LOOP_RATE_LIMIT, LOOP_RATE_WINDOW_MS } from '@bike4mind/server-utils/utils/loopValidation';
 import { applyLoopConfigPatch, type LoopConfigBody } from '@server/utils/loopConfig';
-import { STALE_ACTIVE_MS } from '@server/utils/executionLimits';
+import { STALE_ACTIVE_MS } from '@bike4mind/server-utils/utils/executionLimits';
 
 const notFound = (id: string) => new NotFoundError('Loop not found for id: ' + id);
 

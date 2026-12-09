@@ -74,7 +74,7 @@ vi.mock('@bike4mind/server-utils/utils/apiKeyAccessGate', () => ({
 const { default: listHandler } = await import('@pages/api/organizations/[id]/api-keys/index');
 const { default: rotateHandler } = await import('@pages/api/organizations/[id]/api-keys/[keyId]/rotate');
 const { default: revokeHandler } = await import('@pages/api/organizations/[id]/api-keys/[keyId]/revoke');
-const { resolveApiKeyBillingOrg } = await import('@server/billing/apiKeyBillingOrg');
+const { resolveApiKeyBillingOrg } = await import('@bike4mind/server-utils/billing/apiKeyBillingOrg');
 
 type Route = { routes: Record<string, (req: unknown, res: unknown) => Promise<unknown>> };
 const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };

@@ -5,7 +5,7 @@ import { workItemRepository } from '@bike4mind/database';
 import { IWorkItem } from '@bike4mind/common';
 import { BadRequestError } from '@bike4mind/utils';
 import { verifyOrgPermission } from '@bike4mind/server-utils/utils/orgAccess';
-import { assertDependenciesUsable } from '@server/utils/workItemDependencies';
+import { assertDependenciesUsable } from '@bike4mind/server-utils/utils/workItemDependencies';
 import {
   assertBlockedOnSatisfiable,
   assertLoopTicketAccess,
@@ -13,9 +13,9 @@ import {
   priorityPatch,
   ticketMovePatch,
   initialStageHistory,
-} from '@server/utils/loopTickets';
-import { pushLoopChanged, requestLoopDispatch } from '@server/utils/loopDispatch';
-import { fireStageTriggers } from '@server/utils/loopHandoff';
+} from '@bike4mind/server-utils/utils/loopTickets';
+import { pushLoopChanged, requestLoopDispatch } from '@bike4mind/server-utils/utils/loopDispatch';
+import { fireStageTriggers } from '@bike4mind/server-utils/utils/loopHandoff';
 import {
   parseStatusFilter,
   validateWorkItemDependencies,
@@ -25,7 +25,7 @@ import {
   validateWorkItemTitle,
   WORK_ITEM_RATE_LIMIT,
   WORK_ITEM_RATE_WINDOW_MS,
-} from '@server/utils/workItemValidation';
+} from '@bike4mind/server-utils/utils/workItemValidation';
 
 const ALLOWED_ORDER_BY = new Set(['createdAt', 'updatedAt', 'title']);
 const ALLOWED_ORDER_DIRECTION = new Set(['asc', 'desc']);

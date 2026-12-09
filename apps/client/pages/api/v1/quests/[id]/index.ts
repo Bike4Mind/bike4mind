@@ -10,7 +10,7 @@ import {
   STUCK_QUEST_RECOVERED_LOG,
 } from '@bike4mind/server-utils/chatCompletion/questTimeoutRecovery';
 import { dispatchQuestCallback } from '@bike4mind/server-utils/generationCallback/dispatchQuestCallback';
-import { isSessionOwnedByUser } from '@server/utils/sessionOwnership';
+import { isSessionOwnedByUser } from '@bike4mind/server-utils/utils/sessionOwnership';
 
 // Reading a quest is the documented poll step after POST /api/chat, so the contract's scopes
 // include ai:chat / ai:generate as well as notebooks:read - otherwise a least-privilege chat key

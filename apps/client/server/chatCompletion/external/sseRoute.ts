@@ -61,7 +61,7 @@ import {
 import type { CompletionSettlement } from '@bike4mind/services/cliCompletions';
 import { checkRateLimit, checkApiKeyRateLimitOrThrow, type ApiKeyInfo } from '@bike4mind/server-utils/cli/auth';
 import { resolveContractAuth } from '@bike4mind/server-utils/cli/resolveContractAuth';
-import { resolveLoopRunTag } from '@server/utils/loopRunner';
+import { resolveLoopRunTag } from '@bike4mind/server-utils/utils/loopRunner';
 import { completionFailureCode } from '@server/utils/completionFailureCode';
 import { logCompletionAnalytics } from '@server/utils/logCompletionAnalytics';
 import { findCallerCompletionRun, type CompletionRunCaller } from '@server/completionRuns/callerCompletionRun';

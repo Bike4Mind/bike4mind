@@ -1,7 +1,7 @@
 /**
  * Transport-agnostic dispatch into the agent executor (ReAct) pipeline.
  *
- * The WebSocket `agent_execute` route (`@server/websocket/agentExecute.ts`) and the
+ * The WebSocket `agent_execute` route (websocket/agentExecute.ts) and the
  * public REST route (`pages/api/v1/agent-executions/index.ts`) both start a run, and
  * both must apply the SAME guards - session ownership, organization membership, the
  * stale-active sweep, the per-user concurrency cap - and create the SAME two documents
@@ -39,9 +39,9 @@ import { orgDisallowedTools } from '@bike4mind/services/llm/orgToolPolicy';
 import type { Logger } from '@bike4mind/observability';
 import { credentialExecutionFields, type ApiKeyCredential } from '@bike4mind/server-utils/dataLakes/dataLakeScopes';
 import type { ApiKeyInfo } from '@bike4mind/server-utils/cli/auth';
-import { apiKeyBillingOrgId, resolveApiKeyBillingOrg } from '@server/billing/apiKeyBillingOrg';
+import { apiKeyBillingOrgId, resolveApiKeyBillingOrg } from '../billing/apiKeyBillingOrg';
 import { adminRoleWithheldFor } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
-import { MAX_CONCURRENT_EXECUTIONS_PER_USER, STALE_ACTIVE_MS } from '@server/utils/executionLimits';
+import { MAX_CONCURRENT_EXECUTIONS_PER_USER, STALE_ACTIVE_MS } from './executionLimits';
 import {
   dispatchAgentExecution,
   resolveAgentExecutorTarget,

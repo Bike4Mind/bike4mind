@@ -86,7 +86,7 @@ const mockConnectDB = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 const dbConnection = vi.hoisted(() => ({ readyState: 1 }));
 const mockAddRunnerCredits = vi.hoisted(() => vi.fn());
 const mockResolveLoopRunTag = vi.hoisted(() => vi.fn());
-vi.mock('@server/utils/loopRunner', () => ({ resolveLoopRunTag: mockResolveLoopRunTag }));
+vi.mock('@bike4mind/server-utils/utils/loopRunner', () => ({ resolveLoopRunTag: mockResolveLoopRunTag }));
 vi.mock('@bike4mind/database', () => ({
   agentExecutionRepository: { addRunnerCredits: mockAddRunnerCredits },
   connectDB: mockConnectDB,

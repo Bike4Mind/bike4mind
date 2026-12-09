@@ -9,7 +9,7 @@
 import { NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { getAgentExecutionContract, visibleReplyText, type AgentExecutionStep } from '@bike4mind/common';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
-import { loadAgentExecutionTrace } from '@server/utils/loadAgentExecutionTrace';
+import { loadAgentExecutionTrace } from '@bike4mind/server-utils/utils/loadAgentExecutionTrace';
 
 // `visibleReplyText` keeps interior whitespace for slot joining, so whatever follows a
 // stripped </think> would otherwise lead the published text.
