@@ -18,9 +18,9 @@ vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
   organizationRepository: { findByStripeCustomerId: (...args: unknown[]) => mockFindOrg(...args) },
 }));
 
-import { customerExists } from './stripe';
+import { shouldKeepCustomer } from './stripe';
 
-describe('customerExists', () => {
+describe('shouldKeepCustomer', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockFindUser.mockResolvedValue(null);
@@ -29,35 +29,35 @@ describe('customerExists', () => {
 
   it('keeps a customer Stripe already deleted', async () => {
     mockRetrieve.mockResolvedValue({ id: 'cus_1', deleted: true });
-    expect(await customerExists('cus_1')).toBe(true);
+    expect(await shouldKeepCustomer('cus_1')).toBe(true);
   });
 
   it('keeps a customer created by another stage without looking up owners', async () => {
     mockRetrieve.mockResolvedValue({ id: 'cus_1', metadata: { type: 'Organization', stage: 'other-stage' } });
-    expect(await customerExists('cus_1')).toBe(true);
+    expect(await shouldKeepCustomer('cus_1')).toBe(true);
     expect(mockFindUser).not.toHaveBeenCalled();
     expect(mockFindOrg).not.toHaveBeenCalled();
   });
 
   it('keeps a legacy customer with no stage', async () => {
     mockRetrieve.mockResolvedValue({ id: 'cus_1', metadata: {} });
-    expect(await customerExists('cus_1')).toBe(true);
+    expect(await shouldKeepCustomer('cus_1')).toBe(true);
   });
 
   it('keeps a customer from this stage that a user owns', async () => {
     mockRetrieve.mockResolvedValue({ id: 'cus_1', metadata: { type: 'User', stage: 'this-stage' } });
     mockFindUser.mockResolvedValue({ id: 'user_1' });
-    expect(await customerExists('cus_1')).toBe(true);
+    expect(await shouldKeepCustomer('cus_1')).toBe(true);
   });
 
   it('reports an unowned user customer from this stage as gone', async () => {
     mockRetrieve.mockResolvedValue({ id: 'cus_1', metadata: { type: 'User', stage: 'this-stage' } });
-    expect(await customerExists('cus_1')).toBe(false);
+    expect(await shouldKeepCustomer('cus_1')).toBe(false);
   });
 
   it('reports an unowned organization customer from this stage as gone', async () => {
     mockRetrieve.mockResolvedValue({ id: 'cus_1', metadata: { type: 'Organization', stage: 'this-stage' } });
-    expect(await customerExists('cus_1')).toBe(false);
+    expect(await shouldKeepCustomer('cus_1')).toBe(false);
     expect(mockFindOrg).toHaveBeenCalledWith('cus_1');
   });
 });

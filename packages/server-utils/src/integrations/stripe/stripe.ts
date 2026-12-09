@@ -69,8 +69,8 @@ export async function createCustomer({
   return customer;
 }
 
-// Returns true when the expired-checkout webhook must keep the customer (do not delete it).
-export async function customerExists(customerId: string) {
+// True means the expired-checkout webhook must not delete this customer.
+export async function shouldKeepCustomer(customerId: string) {
   const customer = await getStripe().customers.retrieve(customerId);
   if (customer.deleted) {
     return true;

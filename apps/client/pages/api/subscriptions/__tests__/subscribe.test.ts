@@ -368,7 +368,9 @@ describe('POST /api/subscriptions/subscribe - Stripe customer writes', () => {
   });
 
   it('rethrows a Stripe retrieve error other than resource_missing', async () => {
-    mockCustomersRetrieve.mockRejectedValue(new Error('stripe unavailable'));
+    mockCustomersRetrieve.mockRejectedValue(
+      Stripe.errors.StripeError.generate({ type: 'api_error', code: 'rate_limit', message: 'stripe unavailable' })
+    );
     const { req, res } = makeReq('price_open');
 
     await expect((handler as HandlerFn)(req, res)).rejects.toThrow('stripe unavailable');
