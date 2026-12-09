@@ -215,7 +215,11 @@ export const PublishedPageDetailSchema = PublishedPageResourceSchema.extend({
         file_count: z.int().nonnegative(),
       })
     )
-    .describe('Every stored version, newest first, including the current one (its `sha256_index` matches).'),
+    .describe(
+      'Stored versions, at most the 50 most recently first published, in reverse order of first publish (a restore ' +
+        'does not move a version up). Find the current one by matching `sha256_index`; a page published before ' +
+        'history was kept may lack it until its next publish, and a version can appear twice.'
+    ),
   source: z
     .object({
       kind: z.enum(['bundle', 'reply', 'fabfile']),
@@ -343,7 +347,8 @@ export const PublishedPageCommentInboxItemSchema = PublishedPageCommentSchema.ex
       url: z.string().describe('The absolute URL of the page.'),
       open_comment_count: OpenCommentCountSchema,
       sha256_index: Sha256Schema.nullable().describe(
-        "The page's current version: a comment whose `artifact_version_sha` differs was left on an older one."
+        "The page's current version: a comment whose `artifact_version_sha` differs (or is null) was left on a " +
+          'different version, not necessarily an older one.'
       ),
     })
     .describe('The page the comment is on.'),

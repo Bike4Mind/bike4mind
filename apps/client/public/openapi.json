@@ -34299,7 +34299,7 @@
                 "file_count"
               ]
             },
-            "description": "Every stored version, newest first, including the current one (its `sha256_index` matches)."
+            "description": "Stored versions, at most the 50 most recently first published, in reverse order of first publish (a restore does not move a version up). Find the current one by matching `sha256_index`; a page published before history was kept may lack it until its next publish, and a version can appear twice."
           },
           "source": {
             "type": "object",
@@ -35519,7 +35519,7 @@
                         "null"
                       ],
                       "pattern": "^[0-9a-f]{64}$",
-                      "description": "The page's current version: a comment whose `artifact_version_sha` differs was left on an older one."
+                      "description": "The page's current version: a comment whose `artifact_version_sha` differs (or is null) was left on a different version, not necessarily an older one."
                     }
                   },
                   "required": [

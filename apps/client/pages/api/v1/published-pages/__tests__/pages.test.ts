@@ -112,6 +112,7 @@ import {
   PublishedPageUploadResourceSchema,
 } from '@bike4mind/common';
 import { HTTPError } from '@bike4mind/server-utils/utils/errors';
+import { PAGE_DETAIL_MAX_VERSIONS } from '@client/server/publish/publishedPageResource';
 import {
   ApiKeyScope,
   BILLING_ORGANIZATION_UNAVAILABLE_ERROR_CODE,
@@ -434,6 +435,19 @@ describe('published-pages routes', () => {
     ]);
     expect(JSON.stringify(body.versions)).not.toContain('u1');
     expect((await getPage())._getJSONData().versions).toEqual([]);
+  });
+
+  it('caps versions at the newest PAGE_DETAIL_MAX_VERSIONS', async () => {
+    const history = Array.from({ length: PAGE_DETAIL_MAX_VERSIONS + 5 }, (_, i) => ({
+      sha256Index: i.toString(16).padStart(64, '0'),
+      publishedAt: new Date(Date.UTC(2026, 0, 1, 0, i)),
+      size: { totalBytes: 1, fileCount: 1 },
+    }));
+    mockGetPage.mockResolvedValueOnce({ artifact: { ...PAGE_DOC, versions: history }, isManager: true });
+    const { versions } = (await getPage())._getJSONData() as { versions: { sha256_index: string }[] };
+    expect(versions).toHaveLength(PAGE_DETAIL_MAX_VERSIONS);
+    expect(versions[0].sha256_index).toBe(history.at(-1)!.sha256Index);
+    expect(versions.at(-1)!.sha256_index).toBe(history[5].sha256Index);
   });
 
   it('reports the artifact type of a doc built through the real model', async () => {

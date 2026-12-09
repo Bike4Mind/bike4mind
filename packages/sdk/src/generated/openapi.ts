@@ -16060,7 +16060,7 @@ export interface components {
         /** @description Send it with the path in `keep` to carry the file over unchanged. */
         sha256: string;
       }[];
-      /** @description Every stored version, newest first, including the current one (its `sha256_index` matches). */
+      /** @description Stored versions, at most the 50 most recently first published, in reverse order of first publish (a restore does not move a version up). Find the current one by matching `sha256_index`; a page published before history was kept may lack it until its next publish, and a version can appear twice. */
       versions: {
         /** @description Pass it as `sha` to restore this version. */
         sha256_index: string;
@@ -16492,7 +16492,7 @@ export interface components {
           url: string;
           /** @description Comments on the page that are not resolved. */
           open_comment_count: number;
-          /** @description The page's current version: a comment whose `artifact_version_sha` differs was left on an older one. */
+          /** @description The page's current version: a comment whose `artifact_version_sha` differs (or is null) was left on a different version, not necessarily an older one. */
           sha256_index: string | null;
         };
       }[];

@@ -32,6 +32,9 @@ export function toPublishedPageResource(doc: PageDoc): PublishedPageResource {
   };
 }
 
+/** History only grows; the detail body carries the newest this many (see PublishedPageDetailSchema.versions). */
+export const PAGE_DETAIL_MAX_VERSIONS = 50;
+
 /**
  * The single-page GET body: the resource plus what an incremental republish needs. Provenance is limited to the
  * kind, artifact id and type; session, message and fabfile ids stay server-side.
@@ -53,8 +56,9 @@ export function toPublishedPageDetail(doc: PageDoc, openCommentCount: number): P
     open_comment_count: openCommentCount,
     sha256_index: typeof doc.sha256Index === 'string' && doc.sha256Index ? doc.sha256Index : null,
     files: manifest.map(f => ({ path: f.path, size: f.size, mime_type: f.mimeType, sha256: f.sha256 })),
-    // Stored oldest first; the route answers newest first.
+    // Stored oldest first; the route answers the newest PAGE_DETAIL_MAX_VERSIONS first.
     versions: versions
+      .slice(-PAGE_DETAIL_MAX_VERSIONS)
       .map(v => ({
         sha256_index: v.sha256Index,
         published_at: iso(v.publishedAt) ?? '',
