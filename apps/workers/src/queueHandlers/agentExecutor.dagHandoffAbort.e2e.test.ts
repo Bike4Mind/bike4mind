@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterEach, afterAll, vi } from 'vitest';
 vi.mock('@bike4mind/server-utils/utils/thinkingVisibility', () => ({
   resolveThinkingVisibility: vi.fn(async () => 'raw'),
 }));
@@ -263,6 +263,21 @@ describe('abort during a subagent / DAG handoff, end to end', () => {
     h.subagentStatus = 'running';
   });
 
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  // Lands the abort after the pre-handoff flag check but before the waiting write, so only the
+  // conditional write (no `abortedAt`) stands between the parent and a stale waiting state.
+  async function abortJustBeforeWaitingWrite(method: 'setDagSpec' | 'setWaitingOnChild') {
+    const { agentExecutionRepository: repo } = await import('@bike4mind/database');
+    const real = repo[method].bind(repo) as (...args: unknown[]) => Promise<unknown>;
+    vi.spyOn(repo, method).mockImplementation((async (id: string, ...rest: unknown[]) => {
+      await repo.setAbortFlag(id);
+      return real(id, ...rest);
+    }) as never);
+  }
+
   it('control: without an abort the parent waits on its DAG children', async () => {
     const run = await runParent();
 
@@ -346,5 +361,32 @@ describe('abort during a subagent / DAG handoff, end to end', () => {
 
     expect(run.parent?.status).toBe('aborted');
     expect(run.subagentChild?.status).toBe('aborted');
+  });
+
+  it('an abort landing just before the DAG waiting write aborts the parent and every child', async () => {
+    await abortJustBeforeWaitingWrite('setDagSpec');
+    const run = await runParent();
+
+    expect(run.parent?.status).toBe('aborted');
+    expect(run.parent?.waitingOnDagChildren).toBeUndefined();
+    expect(run.dagChildren).toHaveLength(3);
+    const { agentExecutionRepository } = await import('@bike4mind/database');
+    const docs = await Promise.all(run.dagChildren.map(c => agentExecutionRepository.findById(String(c._id))));
+    expect(docs.every(d => d?.abortedAt != null && d?.status === 'aborted')).toBe(true);
+    expect(h.wsEvents).toContainEqual(expect.objectContaining({ action: 'failed', reason: 'aborted' }));
+    expect(h.wsEvents.some(e => e.action === 'resumed')).toBe(false);
+  });
+
+  it('an abort landing just before the subagent waiting write aborts the parent and flags the child', async () => {
+    h.tool = DELEGATE_TOOL;
+    await abortJustBeforeWaitingWrite('setWaitingOnChild');
+    const run = await runParent();
+
+    expect(run.parent?.status).toBe('aborted');
+    expect(run.parent?.waitingOnChild).toBeUndefined();
+    expect(run.subagentChild?.abortedAt).toBeDefined();
+    expect(run.continuations).toHaveLength(0);
+    expect(h.wsEvents).toContainEqual(expect.objectContaining({ action: 'failed', reason: 'aborted' }));
+    expect(h.wsEvents.some(e => e.action === 'resumed')).toBe(false);
   });
 });
