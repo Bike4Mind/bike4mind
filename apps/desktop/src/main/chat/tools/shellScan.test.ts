@@ -920,6 +920,15 @@ describe('scanShell', () => {
     });
 
     it.each([
+      ['a spaced redirect', 'for f in a b; do echo ${f} > out; ls src/$f; done'],
+      ['an unspaced redirect', 'for f in a b; do echo ${f}>out; ls src/$f; done'],
+      ['a derived name', 'for s in a:x; do n=${s##*:}; echo ${n} > out; ls src/$n; done'],
+    ])('keeps the binding when ${name} precedes %s', async (_label, command) => {
+      const { commands } = await scan(command);
+      expect(useOf(commands, 'ls')?.unread).toBeFalsy();
+    });
+
+    it.each([
       ['an uppercase name', 'for spec in a:x b:y; do REPO=${spec##*:}; ls src/$REPO; done'],
       ['a name with an underscore', 'for spec in a:x b:y; do my_n=${spec##*:}; ls src/$my_n; done'],
     ])('still sets the environment with %s', async (_label, command) => {
