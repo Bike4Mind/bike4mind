@@ -7583,8 +7583,7 @@ export async function scanShell(
       let found: GitReason | null = null;
       for (const words of gitCalls(args, scope(), fill)) {
         found = mergeGitReasons(found, await callReason(node, tokens, words, feeds, replace));
-        if (found !== null && (found.kind !== 'signing' || found.folder === undefined || found.besides !== undefined))
-          return found;
+        if (found !== null && (found.kind !== 'signing' || found.folder === undefined)) return found;
       }
       return found;
     };
