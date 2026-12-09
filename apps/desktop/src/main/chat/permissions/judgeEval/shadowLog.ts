@@ -14,6 +14,8 @@ const shadowSchema = z.object({
   authorized: z.string().optional(),
   reason: z.string(),
   ms: z.number(),
+  connectMs: z.number().optional(),
+  ttfbMs: z.number().optional(),
   cached: z.boolean(),
   failure: z.string().optional(),
 });
