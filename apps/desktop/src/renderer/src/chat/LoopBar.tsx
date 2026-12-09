@@ -4,33 +4,52 @@ import IconButton from '@mui/joy/IconButton';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
 import { formatLoopInterval, formatLoopUntil, type LoopState } from '@shared/loop';
+import { hostClient } from '../host/HostClient';
+import { hostChat } from '../host/hostChat';
+import { hostForSession } from '../host/sessionHost';
+import { useSessionEvents } from '../host/useSessionEvents';
 import { useSecondTick } from './backgroundTasks';
 import { ClockIcon, CloseIcon, StopIcon } from './icons';
 import { formatElapsed } from './statusLine';
 
+/**
+ * The session's loop on its host. Read when the session opens and again after a resync, and
+ * followed from the host's pushes in between. A read that fails keeps what the pill already
+ * shows: the next push or resync repairs it.
+ */
 export function useLoop(sessionId: string | null) {
   const [state, setState] = useState<LoopState | null>(null);
+  // Bumped by a resync, which may have skipped a push: the loop is read again.
+  const [reads, setReads] = useState(0);
+
   useEffect(() => {
     setState(null);
-    if (!sessionId || !window.b4m.chat.getLoop) return;
+  }, [sessionId]);
+
+  useEffect(() => {
+    if (!sessionId) return;
     let live = true;
     let pushed = false;
-    const unsubscribe = window.b4m.chat.onLoopChanged(event => {
-      if (event.sessionId !== sessionId) return;
+    const hostId = hostForSession(sessionId);
+    const unsubscribe = hostClient.onNotification('session/loopChanged', (event, from) => {
+      if (from !== hostId || event.sessionId !== sessionId) return;
       pushed = true;
       setState(event.state);
     });
-    void window.b4m.chat
+    hostChat
       .getLoop(sessionId)
       .then(value => {
         if (live && !pushed) setState(value);
       })
-      .catch(() => undefined);
+      .catch(error => console.warn('Could not read the loop', error));
     return () => {
       live = false;
       unsubscribe();
     };
-  }, [sessionId]);
+  }, [sessionId, reads]);
+
+  useSessionEvents(sessionId, { event: () => undefined, resync: () => setReads(count => count + 1) });
+
   return state?.sessionId === sessionId ? state : null;
 }
 
@@ -99,7 +118,7 @@ export function LoopBar({ state }: { state: LoopState }) {
           color="neutral"
           aria-label={ended ? 'Dismiss loop' : 'Stop loop'}
           title={ended ? 'Dismiss' : 'Stop loop'}
-          onClick={() => void window.b4m.chat.loopCommand(state.sessionId, 'stop')}
+          onClick={() => void hostChat.loopCommand(state.sessionId, 'stop')}
           sx={{ '--IconButton-size': '24px' }}
           data-testid="loop-stop-btn"
         >

@@ -466,6 +466,22 @@ describe('HostRuntime background processes without Electron', () => {
   });
 });
 
+describe('HostRuntime loops without Electron', () => {
+  it('answers loop commands as results, never as throws', async () => {
+    const { runtime } = await headlessRuntime();
+    const session = await runtime.createSession();
+
+    expect(runtime.getLoop(session.id)).toBeNull();
+    expect(await runtime.loopCommand(session.id, 'stop')).toMatchObject({ ok: true, state: null });
+    expect(await runtime.loopCommand(session.id, 'help')).toMatchObject({ ok: true, notice: expect.any(String) });
+    expect(await runtime.loopCommand(session.id, '1s tick')).toMatchObject({ ok: false });
+    expect(await runtime.loopCommand('not a session id', '5m tick')).toEqual({
+      ok: false,
+      error: 'That conversation no longer exists.',
+    });
+  });
+});
+
 describe('HostRuntime background wiring without Electron', () => {
   it('reads output per session, with and without a cursor, and never across sessions', async () => {
     const { runtime, dataDirectory } = await headlessRuntime();

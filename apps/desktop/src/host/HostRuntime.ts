@@ -338,7 +338,7 @@ export class HostRuntime {
       emit: event => events.streamEvent(event),
       summaryChanged: summary => events.sessionSummary(summary),
       taskDecisionsChanged: decisions => events.taskDecisions(decisions),
-      loopChanged: (sessionId, state) => events.loopChanged(sessionId, state),
+      loopChanged: (sessionId, state) => events.loopChanged?.(sessionId, state),
       sessionClosed: hooks.sessionClosed,
       releaseSessionTerminals: hooks.releaseSessionTerminals,
     });
@@ -504,6 +504,15 @@ export class HostRuntime {
   /** With `messageId`, refused unless that is still the reply a regenerate would replace. */
   regenerateReply(sessionId: string, messageId?: string) {
     return this.service.regenerateReply(sessionId, messageId);
+  }
+
+  /** `/loop`: a refusal is a result, never thrown; see LoopResult. */
+  loopCommand(sessionId: string, command: string) {
+    return this.service.loopCommand(sessionId, command);
+  }
+
+  getLoop(sessionId: string) {
+    return this.service.getLoop(sessionId);
   }
 
   /** `/clear`: refused as a result, never thrown; see ContextBoundaryResult. */
