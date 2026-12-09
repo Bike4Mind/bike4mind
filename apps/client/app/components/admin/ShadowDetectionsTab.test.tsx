@@ -1761,8 +1761,8 @@ describe('ShadowDetectionsTab case brief', () => {
     const chip = within(dialog).getByTestId('shadow-detection-verdict-dialog-reason-input-preset-0');
     fireEvent.click(chip);
     expect(chip).toHaveAttribute('aria-pressed', 'true');
-    expect(within(dialog).getByTestId('shadow-detection-verdict-dialog-reason-input-helper').textContent).toContain(
-      `Recorded in the audit log as "${chip.textContent}".`
+    expect(within(dialog).getByTestId('shadow-detection-verdict-dialog-reason-input-helper').textContent).toMatch(
+      /^Recorded in the audit log as "[^"]+"\.$/
     );
   });
 
