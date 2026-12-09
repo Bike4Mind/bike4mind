@@ -7,8 +7,9 @@
  *   no model or a zero budget means no provider call.
  * - The platform accounting policy uses platform keys only and meters a platform budget and call
  *   cap; the assessed accounts' credits and personal keys are never touched.
- * - Results are cached per (detection, evidence hash, policy version, model); unknown results are
- *   retried a bounded number of times, then at most once a day.
+ * - Results are cached per (detection, evidence hash, policy version, model), the hash covering the
+ *   summary and the full account set; unknown results are retried a bounded number of times, then at
+ *   most once a day.
  * - A provider failure is stored as `unknown` with a diagnostic code, never as a judgment.
  * - Advisory only: nothing here writes to a user, an API key, credits, riskScore or reviewState. The
  *   sweep hands each judgment to an injected `afterAssessment` hook; automated containment
@@ -70,6 +71,7 @@ import {
   assessmentCacheKey,
   buildFeatureSummary,
   evidenceHash,
+  inSummaryOrder,
   rolloutBucket,
   type AssessedAccountSource,
 } from './featureSummary';
@@ -319,10 +321,11 @@ export type AbuseAssessmentDeps = {
 
 /** The pseudonymous summary for a detection, with group evidence when a producer supplies it. */
 export async function summarizeDetection(
-  detection: ShadowDetectionItem,
+  source: ShadowDetectionItem,
   logger: Logger,
   deps: AbuseAssessmentDeps = {}
 ): Promise<AbuseAssessmentFeatureSummary> {
+  const detection = inSummaryOrder(source);
   const keptIds = detection.userIds.slice(0, ABUSE_ASSESSMENT_MAX_ACCOUNTS);
   const [stored, profiles] = await Promise.all([
     userRepository.findRiskEvidenceSummaries(keptIds),
@@ -393,7 +396,7 @@ export async function assessShadowDetection({
     if (SELF_ASSESSED_SHADOW_DETECTORS.includes(detection.detector)) throw new AssessmentSkipped('self_assessed');
 
     const summary = await summarizeDetection(detection, logger, deps);
-    const hash = evidenceHash(summary);
+    const hash = evidenceHash(summary, detection.userIds);
     const cacheKey = assessmentCacheKey(detection.id, hash, model);
     const cached = await readCache(cacheKey);
     if (cached) return { status: 'assessed', cached: true, item: cached };

@@ -311,6 +311,69 @@ describe('assessShadowDetection', () => {
     expect(mocks.providerDecide).not.toHaveBeenCalled();
   });
 
+  describe('on a campaign the hourly sweep keeps rewriting', () => {
+    const memberIds = Array.from({ length: ABUSE_ASSESSMENT_MAX_ACCOUNTS + 2 }, (_, index) =>
+      (0x65f0000000000000000000b0n + BigInt(index)).toString(16)
+    );
+    const campaign = (ids: readonly string[], rankedBy: 'signup' | 'links'): ShadowDetectionItem => {
+      const members = ids.map((userId, index) => ({
+        userId,
+        membership: 'direct' as const,
+        linkCount: rankedBy === 'links' ? ids.length - index : 1,
+        signedUpAt: new Date(Date.UTC(2026, 10, 1, 0, index)),
+      }));
+      // The record lists members by link count, which the scan recomputes every sweep.
+      const listed = rankedBy === 'links' ? [...members].reverse() : members;
+      return {
+        ...detection,
+        detector: 'accountCampaign',
+        userIds: listed.map(member => member.userId),
+        group: {
+          policyVersion: 1,
+          window: { from: detection.detectedAt, to: detection.detectedAt },
+          firstObservedAt: detection.detectedAt,
+          lastObservedAt: detection.detectedAt,
+          members: listed,
+          links: [],
+          evidence: [],
+          ignored: [],
+          unknown: { fingerprint: 0, network: 0 },
+          truncated: false,
+          totals: { direct: listed.length, transitive: 0, links: 0 },
+        },
+      };
+    };
+
+    beforeEach(() => {
+      const stored = new Map<string, AbuseAssessmentItem>();
+      mocks.findByCacheKey.mockImplementation(async (key: string) => stored.get(key) ?? null);
+      mocks.save.mockImplementation(
+        async ({ cacheKey, ...item }: Omit<AbuseAssessmentItem, 'id' | 'attempts'> & { cacheKey: string }) => {
+          const saved: AbuseAssessmentItem = { ...item, id: `assessment-${stored.size}`, attempts: 1 };
+          stored.set(cacheKey, saved);
+          return saved;
+        }
+      );
+    });
+
+    it('makes no new provider call when only the member ranking changed', async () => {
+      mocks.findDetection.mockResolvedValueOnce(campaign(memberIds, 'signup'));
+      expect(await run()).toMatchObject({ status: 'assessed', cached: false });
+      mocks.findDetection.mockResolvedValueOnce(campaign(memberIds, 'links'));
+      expect(await run()).toMatchObject({ status: 'assessed', cached: true });
+      expect(mocks.providerDecide).toHaveBeenCalledTimes(1);
+    });
+
+    it('asks again when an account joins, even past the summary cap', async () => {
+      mocks.findDetection.mockResolvedValueOnce(campaign(memberIds, 'signup'));
+      await run();
+      const joined = [...memberIds, '65f0000000000000000000ff'];
+      mocks.findDetection.mockResolvedValueOnce(campaign(joined, 'signup'));
+      expect(await run()).toMatchObject({ status: 'assessed', cached: false });
+      expect(mocks.providerDecide).toHaveBeenCalledTimes(2);
+    });
+  });
+
   it('retries an unknown result until the attempt cap', async () => {
     mocks.findByCacheKey.mockResolvedValue({
       result: 'unknown',
