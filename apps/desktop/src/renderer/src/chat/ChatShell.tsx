@@ -165,6 +165,7 @@ import { useSpawnSuggestions } from './useSpawnSuggestions';
 import { TurnDot, turnState } from './TurnDot';
 import { TurnStatus } from './TurnStatus';
 import { workspacePhrase } from './workspaceProgress';
+import { CompactPill, type CompactPillAction } from './CompactPill';
 import { canHoldWorktree, worktreeByDefault } from './worktreeDefault';
 import { presentReply } from './codeStream';
 import { seedOnArrival } from './firstRunSeed';
@@ -1259,6 +1260,9 @@ export function ChatShell({
     [sendToConversation, modelSessionId, conversationId, modelOption, activeHost]
   );
   const dockVisible = orchestratorPrefs.dockOpen && !ambient.settled && !fillWindow.on;
+  // Reported by the thread; true where it cannot tell, so the pill never asks for nothing.
+  const [compactRowInView, setCompactRowInView] = useState(true);
+  const [latestRequest, setLatestRequest] = useState(0);
   useEffect(() => {
     if (!persistedId || screen !== 'conversation' || (orchestrating && !dockVisible)) return;
     const acknowledge = () => markSessionViewed(persistedId);
@@ -2139,6 +2143,9 @@ export function ChatShell({
                     status={conversation.turn && <TurnStatus turn={conversation.turn} activity={activity} />}
                     statsRail={statsRailFits && statsRailOn}
                     liveTurn={conversation.turn}
+                    autoCompaction={conversation.autoCompaction}
+                    onCompactStatusInView={setCompactRowInView}
+                    scrollToLatest={latestRequest}
                     queuedMessages={
                       conversation.queued.length > 0 && (
                         <QueuedMessageList
@@ -2182,6 +2189,23 @@ export function ChatShell({
   );
 
   const threadDockMode: ThreadDockMode = !orchestratorShown ? 'chat' : dockVisible ? 'docked' : 'hidden';
+  const compactPill: CompactPillAction | null =
+    conversation.autoCompaction?.status !== 'running'
+      ? null
+      : threadDockMode === 'hidden'
+        ? 'show'
+        : compactRowInView
+          ? null
+          : 'jump';
+  const onCompactPill = () => {
+    if (compactPill === 'jump') {
+      setLatestRequest(request => request + 1);
+      return;
+    }
+    // As the ambient Talk button does: it also brings back a dock the Tavern settled or Fill window hid.
+    wakeAmbient();
+    focusParentChat();
+  };
   const sceneConversation =
     orchestratorShown &&
     !orchestratorPrefs.focus &&
@@ -2798,6 +2822,12 @@ export function ChatShell({
                 </Box>
               </Box>
             )}
+            {/* Outside the composer region, which a quiet Tavern or a tucked composer hides. */}
+            {compactPill && (
+              <Box sx={contentColumnSx}>
+                <CompactPill action={compactPill} onClick={onCompactPill} />
+              </Box>
+            )}
             {/* Hidden, never unmounted, while the Tavern is quiet or fills the window: the composer keeps its draft. */}
             <Box
               data-testid="chat-composer-region"
@@ -2812,8 +2842,9 @@ export function ChatShell({
             >
               {!panelShown && <TodoPanel todos={plan} turnOpen={turnOpen} />}
 
-              {/* A compaction is a round trip the user is waiting on, with nothing streaming into the
-              thread to show for it. Above the error slot, because a refusal replaces it. */}
+              {/* A /compact or /clear is a round trip the user is waiting on, with nothing streaming into the
+              thread to show for it; an automatic compaction has its row in the thread (MessageThread's
+              CompactingRow). Above the error slot, because a refusal replaces it. */}
               {conversation.commandProgress && (
                 <Box sx={contentColumnSx}>
                   <Alert size="sm" color="neutral" variant="soft" data-testid="chat-command-progress">
