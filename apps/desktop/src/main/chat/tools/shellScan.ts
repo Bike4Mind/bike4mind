@@ -3395,7 +3395,7 @@ interface GitReason {
   reason: string;
   /** For a signing reason a signing grant may clear (ShellCommand.gitSigningGrantable): the folder git runs in. */
   folder?: string;
-  /** For a grantable signing reason: a config or remote check that gives a reason of its own, which no grant clears. */
+  /** For a signing reason: a config or remote check that gives a reason of its own, which no grant clears. */
   besides?: string;
 }
 
@@ -3407,11 +3407,14 @@ function mergeGitReasons(held: GitReason | null, next: GitReason | null): GitRea
   if (held === null || next === null) return held ?? next;
   const [kept, other] = next.kind === 'signing' && held.kind !== 'signing' ? [next, held] : [held, next];
   if (kept.kind !== 'signing' || kept.folder === undefined) return kept;
-  if (other.kind === 'signing' && other.folder !== kept.folder) return { kind: 'signing', reason: kept.reason };
   const besides = [kept.besides, other.kind === 'signing' ? other.besides : other.reason].filter(
     (text): text is string => text !== undefined
   );
-  return besides.length > 0 ? { ...kept, besides: besides.join(', ') } : kept;
+  const named = besides.length > 0 ? { besides: besides.join(', ') } : {};
+  if (other.kind === 'signing' && other.folder !== kept.folder) {
+    return { kind: 'signing', reason: kept.reason, ...named };
+  }
+  return { ...kept, ...named };
 }
 
 /** Config keys whose value can turn signing or verifying on, change what log prints, or move an include. */

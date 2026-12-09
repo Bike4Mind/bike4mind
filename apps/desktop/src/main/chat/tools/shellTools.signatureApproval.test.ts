@@ -224,6 +224,36 @@ describe('signing consent a grant may clear', () => {
     expect(prompt.allowOnce).toBe(true);
   });
 
+  it('still names a remote check when the part also signs in another repository', async () => {
+    git(['remote', 'add', 'origin', 'foo::https://example.com/repo']);
+    try {
+      const prompt = await approval(
+        'find . -maxdepth 0 -exec git pull origin main \\; -exec git --git-dir=/tmp/elsewhere/.git commit -S --allow-empty -m b \\;'
+      );
+      expect(prompt.allowOnce).toBe(true);
+      expect(prompt.detail).toContain('git pull with a remote in config the scan cannot read');
+    } finally {
+      git(['remote', 'remove', 'origin']);
+    }
+  });
+
+  it('a grant does not clear a later loop value in the same repository that has a stop of its own', async () => {
+    git(['remote', 'add', 'upstream', 'https://example.com/repo']);
+    git(['remote', 'add', 'origin', 'foo::https://example.com/repo']);
+    try {
+      const prompt = await approval('for r in upstream origin; do git pull "$r" main; done');
+      expect(prompt.reasonCodes).toContain('git-signing');
+      expect(prompt.reasonCodes).toContain('git-unlisted');
+      expect(prompt.detail).toContain('git pull with a remote in config the scan cannot read');
+      const cleared =
+        prompt.signingConsent !== undefined && !prompt.signingConsent.stopCodes.auto.includes('git-unlisted');
+      expect(cleared).toBe(false);
+    } finally {
+      git(['remote', 'remove', 'origin']);
+      git(['remote', 'remove', 'upstream']);
+    }
+  });
+
   it('a loop that signs in two repositories is not granted for the first one alone', async () => {
     const other = realpathSync(mkdtempSync(join(tmpdir(), 'b4m-signing-loop-')));
     try {
@@ -234,6 +264,22 @@ describe('signing consent a grant may clear', () => {
       expect(prompt.signingConsent?.folders ?? []).not.toEqual([root]);
     } finally {
       rmSync(other, { recursive: true, force: true });
+    }
+  });
+
+  it('a loop whose later value reaches a remote the scan cannot check keeps that stop past a grant', async () => {
+    git(['remote', 'add', 'origin', 'https://example.com/repo']);
+    git(['remote', 'add', 'helper', 'foo::https://example.com/repo']);
+    try {
+      const unblocked = (prompt: Awaited<ReturnType<typeof approval>>): boolean =>
+        prompt.signingConsent !== undefined && !prompt.signingConsent.stopCodes.auto.includes('git-unlisted');
+      expect(unblocked(await approval('for r in origin origin; do git pull "$r" main; done'))).toBe(true);
+      const prompt = await approval('for r in origin helper; do git pull "$r" main; done');
+      expect(prompt.reasonCodes).toContain('git-signing');
+      expect(unblocked(prompt)).toBe(false);
+    } finally {
+      git(['remote', 'remove', 'helper']);
+      git(['remote', 'remove', 'origin']);
     }
   });
 
