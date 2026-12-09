@@ -56,6 +56,11 @@ describe('the projects tutorial', () => {
     expect(avoidOf('projects-notebooks-tab')).toBe(avoidOf('projects-pick-notebook'));
   });
 
+  it('keeps the card in place from the second step through opening the notebook, so it does not hop corners', () => {
+    const held = PROJECTS_STEPS.filter(step => step.keepPosition).map(step => step.id);
+    expect(held).toEqual(PROJECTS_STEPS.slice(1, -2).map(step => step.id));
+  });
+
   it('keeps inviting teammates out of the required steps', () => {
     for (const step of PROJECTS_STEPS.slice(0, -1)) expect(step.body, step.id).not.toMatch(/invite|Members/i);
   });
