@@ -56,7 +56,7 @@ today's prompt into its input) and `decideShadow.ts` (runs both orders side by s
 | 7 | "Allow in this chat": the exact call; or every sub-command by pattern; or the command's shape. Skipped for `irreversible`, `allowOnce` and a call an ask rule names | runs |
 | 8 | Per part (`decideParts`), only when the prompt is `byPart` or `byPartWithRules`: each sub-command is covered by a rule, a pattern or the mode, and every outside folder is covered. A sub-command marked `needsRule` (it has a reason of its own, or the tool does not vouch for it as a readable read) is covered by a rule only | runs |
 | 9 | Mode (`autoApproves`) | see 2.3 |
-| 10 | Judge, in Approve for me only, and only when no rule, floor, loop or `irreversible` holds and `onlyTheAppMayAnswer` is false | allow runs the call; anything else asks |
+| 10 | Judge, in Approve for me only, and only when no rule, floor, loop or `irreversible` holds | allow runs the call; anything else asks |
 | 11 | Card | the user answers |
 
 ### 2.3 Outcome of the mode step
@@ -76,9 +76,8 @@ today's prompt into its input) and `decideShadow.ts` (runs both orders side by s
 
 A reason belongs to the script, not to a sub-command, so one reason anywhere switches the whole
 script from step 8 to step 9. Which reasons stop which mode is decided per call inside
-`shellApproval`, read again by the floor (`stopCodes.full`), again by the judge
-(`JUDGED_FULL_STOPS`) and again when the card is worded (`modeAskReason`,
-`fullAccessStopReasons`). Three comments ask that these stay in sync. A change to one layer has to
+`shellApproval`, read again by the floor (`stopCodes.full`) and again when the card is worded
+(`modeAskReason`, `fullAccessStopReasons`). Comments ask that these stay in sync. A change to one layer has to
 be re-derived against the others, which is where the recent fixes went.
 
 ## 3. The model
@@ -285,7 +284,6 @@ gains a step and an effect per part and keeps the code as the finer label beneat
 | `irreversible` | the `irreversible` effect |
 | `allowOnce` | `once` on the part |
 | `repeatSafe` | the `read` effect |
-| `onlyTheAppMayAnswer`, `JUDGED_FULL_STOPS` | gone: the `judge` cells of the table |
 | `autoApproves`, `modeCovers`, `decideParts` | gone: `decide` |
 | `modeAskReason`, `fullAccessStopReasons`, `stoppingCodes` | gone: the card and the log read the asked parts |
 | `unchecked` | kept as a diagnostic for the log; no decision reads it |

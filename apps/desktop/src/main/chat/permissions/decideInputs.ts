@@ -18,7 +18,6 @@ import { shellEffectReasons } from './shellEffects';
 /** What a code means when the tool says it stops Full access, beyond the hard-floor codes. */
 const FULL_STOP_EFFECTS: Partial<Record<ApprovalReasonCode, Effect>> = {
   'sandbox-escape': 'escape',
-  // Must stay in sync with JUDGED_FULL_STOPS in approvalJudge.ts: the stops the judge may weigh.
   unreadable: 'unverifiable',
   unfollowable: 'unverifiable',
   'git-unlisted': 'unverifiable',
