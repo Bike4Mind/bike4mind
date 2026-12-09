@@ -763,7 +763,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   gapBecause(
     'queue:infra/queues.ts:loopDispatchQueue',
-    '195ec405ab3d0b821b2883a67df9e7f0a8e3093c7bcd88f8d254d68ec7defcdc',
+    '9ae7fccce5765c9b24d5797bf273152fc97c5b9d7a66bb63af7e1442b1515553',
     'Loop routes and the agent executor request an immediate loop dispatch here. Self-host runs neither this consumer nor the loop scheduler it complements (loopSchedulerCron), and the request skips quietly without a queue URL, so it is not registered in the self-host manifest. Wire both together.',
     ['execute-api:ManageConnections', 'lambda:InvokeFunction']
   ),
@@ -1205,7 +1205,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
     },
     ['cloudwatch:PutMetricData', 'import:@aws-sdk/client-cloudwatch']
   ),
-  gap('schedule:infra/cron.ts:loopSchedulerCron', '57e9eded369745195cc287e4feb502902376be869c961eb1f76de00c361d242e', [
+  gap('schedule:infra/cron.ts:loopSchedulerCron', 'a5ffbfbb139549e03ba11374d144925bc6e41e60e3a3cebe793ce296f91f0c34', [
     'execute-api:ManageConnections',
     'lambda:InvokeFunction',
   ]),

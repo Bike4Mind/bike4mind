@@ -18,6 +18,7 @@ const readInfra = (file: string) =>
 async function load(stage: string, isPreview?: string) {
   vi.resetModules();
   vi.stubGlobal('$app', { name: 'test-app', stage });
+  vi.stubGlobal('$dev', false);
   vi.stubEnv('IS_PREVIEW', isPreview);
   return import('../constants');
 }

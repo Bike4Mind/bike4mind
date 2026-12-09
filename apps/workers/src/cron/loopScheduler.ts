@@ -76,6 +76,10 @@ import {
   LOOP_LONG_RUN_MIN_SAMPLES,
   median,
 } from '@bike4mind/common/loops';
+import { registerOrgAlertObserver } from '@bike4mind/server-utils/organizations/registerOrgAlertObserver';
+
+// Loop runs debit org credit pools, which can cross an org's alert thresholds.
+registerOrgAlertObserver();
 
 export {
   backoffMinutes,

@@ -7,6 +7,7 @@ import { allSecrets } from './secrets';
 import { providerAdminKeyCronAccess, providerAdminKeyStore } from './providerAdminKeys';
 import { providerSpendScopeCronAccess } from './providerSpendScope';
 import { eventBus } from './bus';
+import { toolRuntimeAssets } from './toolRuntimeAssets';
 import {
   researchEngineQueue,
   agentProactiveMessageQueue,
@@ -961,7 +962,7 @@ const loopSchedulerCron =
           timeout: '2 minutes',
           // startAgentExecution resolves the executor through the AgentExecutor link; websocketApi pushes
           // loop changes to open loop pages (pushLoopChanged).
-          link: [...allSecrets, agentExecutor, websocketApi],
+          link: [...allSecrets, agentExecutor, websocketApi, eventBus],
           environment: {
             ...DEFAULT_LAMBDA_ENVIRONMENT,
           },
@@ -970,6 +971,7 @@ const loopSchedulerCron =
             { actions: ['lambda:InvokeFunction'], resources: [agentExecutor.arn] },
             { actions: ['execute-api:ManageConnections'], resources: ['*'] },
           ],
+          copyFiles: toolRuntimeAssets(),
           transform: loopSchedulerDeadLetter.functionTarget,
           logging: {
             retention: '1 week',
@@ -998,7 +1000,7 @@ const loopDispatchSubscription = loopDispatchQueue?.subscribe(
     runtime: 'nodejs24.x',
     // Within the queue's 2-minute visibility timeout (infra/queues.ts).
     timeout: '1 minute',
-    link: [...allSecrets, agentExecutor, websocketApi],
+    link: [...allSecrets, agentExecutor, websocketApi, eventBus],
     environment: {
       ...DEFAULT_LAMBDA_ENVIRONMENT,
     },
@@ -1006,6 +1008,7 @@ const loopDispatchSubscription = loopDispatchQueue?.subscribe(
       { actions: ['lambda:InvokeFunction'], resources: [agentExecutor.arn] },
       { actions: ['execute-api:ManageConnections'], resources: ['*'] },
     ],
+    copyFiles: toolRuntimeAssets(),
     logging: {
       retention: '1 week',
     },
