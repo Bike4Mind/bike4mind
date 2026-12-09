@@ -20,9 +20,9 @@ vi.mock('@bike4mind/utils/ws/ClientMessageSender', () => ({
 vi.mock('@bike4mind/database/models/social/ConnectionModel', () => ({ Connection: { __model: 'Connection' } }));
 vi.mock('@bike4mind/database/models/content/ActivityModel', () => ({ activityRepository: { createActivity } }));
 
-vi.mock('@bike4mind/common', () => ({
+vi.mock('@bike4mind/common', async importOriginal => ({
   SessionEvents: { CREATE_SESSION: 'session.create' },
-  isTemporarySession: (s: { retentionMode?: string } | null | undefined) => s?.retentionMode === 'temporary',
+  isTemporarySession: (await importOriginal<typeof import('@bike4mind/common')>()).isTemporarySession,
   ProjectEvents: { ADD_SESSION: 'project.addSession' },
   // Faithful stub of the real helper: shallow copy minus server-owned fields.
   redactSessionForClient: (s: Record<string, unknown> | null | undefined) => {
