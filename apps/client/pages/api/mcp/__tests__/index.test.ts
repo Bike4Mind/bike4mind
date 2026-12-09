@@ -16,6 +16,7 @@ const {
   mockRelease,
   mockHandshakeWindow,
   mockRegister,
+  mockTransportOptions,
   innerRoute,
   mockBlockedIP,
   whatsNewStub,
@@ -29,6 +30,7 @@ const {
   mockRelease: vi.fn(),
   mockHandshakeWindow: vi.fn(),
   mockRegister: vi.fn(),
+  mockTransportOptions: vi.fn(),
   mockCallerModels: vi.fn(),
   innerRoute: vi.fn(),
   mockBlockedIP: vi.fn(),
@@ -106,6 +108,16 @@ vi.mock('@bike4mind/database/models/infra/ops/CacheModel', async orig => ({
     tryIncrementWithinLimitFixedWindow: (...a: unknown[]) => mockHandshakeWindow(...a),
   },
 }));
+vi.mock('@server/mcp/hosted/inProcessTransport', async orig => {
+  const actual = await orig<typeof import('@server/mcp/hosted/inProcessTransport')>();
+  return {
+    ...actual,
+    createInProcessTransport: (options: Parameters<typeof actual.createInProcessTransport>[0]) => {
+      mockTransportOptions(options);
+      return actual.createInProcessTransport(options);
+    },
+  };
+});
 // Keep listModels' REAL contract/auth/scope/route path; only replace catalog I/O.
 vi.mock('@server/utils/callerModelList', () => ({
   getCallerModelList: (...args: unknown[]) => mockCallerModels(...args),
@@ -128,6 +140,21 @@ vi.mock('@bike4mind/mcp-server', async orig => {
   };
 });
 // whats_new dispatches listWhatsNew: a baseApi stub stands in for the route, so the inner chain (auth, limiter) runs.
+// A storage that signs nothing, so the blob client checks hosts against the deployment origin alone.
+vi.mock('@server/mcp/hosted/blobs', async orig => {
+  const actual = await orig<typeof import('@server/mcp/hosted/blobs')>();
+  return {
+    ...actual,
+    createHostedBlobs: (baseUrl: string) =>
+      actual.createHostedBlobs(baseUrl, async () => ({
+        browserSigningOrigin: async () => '',
+        getSignedUrl: async () => {
+          throw new Error('no presign');
+        },
+      })),
+  };
+});
+
 vi.mock('@server/mcp/hosted/operationHandlers', async orig => {
   const actual = await orig<typeof import('@server/mcp/hosted/operationHandlers')>();
   const listWhatsNew = async () => {
@@ -618,6 +645,67 @@ describe('toolsets', () => {
   }, 60_000);
 });
 
+describe('prompts and resources', () => {
+  it('(AC) lists the publish prompt and serves the publish rules', async () => {
+    const prompts = await post(rpc('prompts/list'));
+    expect((prompts.json.result.prompts as { name: string }[]).map(p => p.name)).toEqual(['publish-live-artifact']);
+    const resources = await post(rpc('resources/list'));
+    expect(resources.json.result.resources).toEqual([
+      expect.objectContaining({ uri: 'b4m://docs/publish-rules', mimeType: 'text/markdown' }),
+    ]);
+    const doc = await post(rpc('resources/read', { uri: 'b4m://docs/publish-rules' }));
+    expect(doc.json.result.contents[0].text).toMatch(/^# Publishing Live Artifacts/);
+  }, 60_000);
+
+  it('lists neither without the live_artifacts toolset', async () => {
+    const prompts = await post(rpc('prompts/list'), { query: { toolsets: 'about' } });
+    expect(prompts.json.result.prompts).toEqual([]);
+  }, 60_000);
+});
+
+describe('tool context', () => {
+  const ctx = () => mockRegister.mock.calls[0][1] as { exposureCeiling?: string; blobs: unknown; baseUrl: string };
+
+  it("carries the key's own exposure ceiling and a blob client", async () => {
+    withKey({ exposureCeiling: 'organization' });
+    await post(rpc('tools/list'));
+    expect(ctx()).toMatchObject({ exposureCeiling: 'organization', baseUrl: 'https://localhost:3000' });
+    expect(ctx().blobs).toEqual({
+      resolve: expect.any(Function),
+      get: expect.any(Function),
+      put: expect.any(Function),
+    });
+  }, 60_000);
+
+  it('leaves the ceiling out for an uncapped key', async () => {
+    await post(rpc('tools/list'));
+    expect(ctx().exposureCeiling).toBeUndefined();
+  }, 60_000);
+
+  it('allows blob transfers to the configured origin, never one the Host header names, on self-host too', async () => {
+    // Self-host is where the Host header could otherwise pick the origin, so this is the case that discriminates.
+    vi.stubEnv('B4M_SELF_HOST', 'true');
+    vi.stubEnv('APP_URL', 'https://app.configured.example');
+    try {
+      await post(rpc('tools/list'), { headers: { host: '10.0.0.5:8080', 'x-forwarded-proto': 'http' } });
+      const blobs = ctx().blobs as { resolve: (url: string) => Promise<string> };
+      await expect(blobs.resolve('http://10.0.0.5:8080/api/publish/artifact/draft-upload')).rejects.toThrow(/Refused/);
+      await expect(blobs.resolve('/api/publish/artifact/draft-upload?draftId=d')).resolves.toBe(
+        'https://app.configured.example/api/publish/artifact/draft-upload?draftId=d'
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  }, 60_000);
+
+  it('hands tools the budget signal the transport runs under', async () => {
+    await post(rpc('tools/list'));
+    const signal = (ctx() as { signal?: unknown }).signal;
+    expect(signal).toBeInstanceOf(AbortSignal);
+    expect(signal).toBe(mockTransportOptions.mock.calls[0][0].signal);
+  }, 60_000);
+});
+
 describe('tools/call', () => {
   it('runs the tool, holds and releases one in-flight slot, and logs the tool name', async () => {
     const res = await post(toolCall('about_bike4mind'));
@@ -661,12 +749,16 @@ describe('tools/call', () => {
     expect(mockLogUsage).toHaveBeenCalledWith(expect.objectContaining({ mcpTool: 'whoami' }));
   }, 60_000);
 
-  it('reports a key with no expiry and no stored ceiling as never-expiring and private', async () => {
-    await post(toolCall('whoami'));
+  it('keeps a key with no expiry or stored ceiling as never-expiring and uncapped', async () => {
+    const res = await post(toolCall('whoami'));
     expect(mockRegister).toHaveBeenCalledWith(
       expect.anything(),
-      expect.objectContaining({ exposureCeiling: 'private', credentialExpiresAt: null })
+      expect.objectContaining({ exposureCeiling: undefined, credentialExpiresAt: null })
     );
+    expect(res.json.result.structuredContent.result.credential).toMatchObject({
+      exposure_ceiling: null,
+      expires_at: null,
+    });
   }, 60_000);
 
   it('logs an unknown tool name as unknown', async () => {

@@ -185,6 +185,15 @@ export type OpsCronFreshness = {
 
 export type OpsExternalTransition = { at: string; state: 'up' | 'down' | 'unknown' };
 
+export type OpsExternalNow = {
+  reading: 'up' | 'down' | 'unknown';
+  checkedAt: string | null;
+  since: string | null;
+  webAppState: 'operational' | 'degraded' | 'partial_outage' | 'major_outage' | 'unknown' | null;
+  disagrees: boolean;
+  error?: string;
+};
+
 export type StatusOpsSignals = {
   generatedAt: string;
   queues: OpsSection<OpsQueueSignal>;
@@ -193,6 +202,7 @@ export type StatusOpsSignals = {
   alarms: OpsSection<OpsAlarm> & { total: number | null };
   crons: OpsSection<OpsCronFreshness>;
   external: OpsSection<OpsExternalTransition>;
+  externalNow: OpsExternalNow;
 };
 
 /** Billed CloudWatch reads behind it, so it loads only while the view is open. */

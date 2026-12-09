@@ -1,4 +1,4 @@
-import type { PublishedPageResource } from '@bike4mind/common';
+import type { PublishedPageDetail, PublishedPageResource } from '@bike4mind/common';
 import { buildPublishUrlPath } from '@bike4mind/server-utils/services/publish/paths';
 import { absolutePublishUrl } from '@server/services/publish/publishStoredArtifact';
 
@@ -29,5 +29,27 @@ export function toPublishedPageResource(doc: PageDoc): PublishedPageResource {
     file_count: size.fileCount ?? 0,
     published_at: iso(doc.publishedAt) ?? '',
     updated_at: iso(doc.updatedAt) ?? iso(doc.publishedAt) ?? '',
+  };
+}
+
+/**
+ * The single-page GET body: the resource plus what an incremental republish needs. Provenance is limited to the
+ * kind, artifact id and type; session, message and fabfile ids stay server-side.
+ */
+export function toPublishedPageDetail(doc: PageDoc, openCommentCount: number): PublishedPageDetail {
+  const manifest = Array.isArray(doc.manifest)
+    ? (doc.manifest as { path: string; size: number; mimeType: string; sha256: string }[])
+    : [];
+  const source = (doc.source ?? {}) as { kind?: string; artifactId?: string; artifactType?: string };
+  return {
+    ...toPublishedPageResource(doc),
+    open_comment_count: openCommentCount,
+    sha256_index: typeof doc.sha256Index === 'string' && doc.sha256Index ? doc.sha256Index : null,
+    files: manifest.map(f => ({ path: f.path, size: f.size, mime_type: f.mimeType, sha256: f.sha256 })),
+    source: {
+      kind: (source.kind as PublishedPageDetail['source']['kind']) ?? 'bundle',
+      artifact_id: source.artifactId ?? null,
+      artifact_type: source.artifactType ?? null,
+    },
   };
 }

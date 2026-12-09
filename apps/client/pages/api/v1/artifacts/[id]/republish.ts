@@ -23,6 +23,7 @@ const handler = nextRouteForContract(republishArtifactContract, {
     content,
     logger: req.logger,
     credential: publicationCredential(req),
+    publicId: req.validatedQuery.public_id,
   });
 
   res.setHeader('Cache-Control', 'private, no-store');

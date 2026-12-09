@@ -1,6 +1,6 @@
 import type { UpdateQuery } from 'mongoose';
 import type { ProbesTrigger, StatusComponentDoc } from '@bike4mind/common/status';
-import { isHttpOrHttpsUrl } from '@bike4mind/common/status';
+import { isHttpOrHttpsUrl, STATUS_SCHEMA_VERSION } from '@bike4mind/common/status';
 import {
   StatusComponent,
   StatusDailyRollup,
@@ -23,11 +23,13 @@ import { loadListedProducts, productDraftStates, productIntervalEntries } from '
 import {
   collectStatusDefinitions,
   type CollectedStatusDefinitions,
+  type ExternalCheckFile,
   type ProbeContext,
   type ProbeResult,
   type StatusProbe,
 } from './registry';
 import type { StatusEnvironment } from './environment';
+import { externalCheckAgeSeconds, ingestExternalReading } from './externalIngest';
 import { resolveThresholds, stepProbeState, VENDOR_FEED_HYSTERESIS, type ProbeStateRecord } from './hysteresis';
 import { recordComponentIntervals } from './intervals';
 import {
@@ -42,8 +44,16 @@ import { runMaintenanceMessages } from './maintenanceMessages';
 import { pinnedProductFetch } from './probes/productContract';
 import { createTokenResolver } from './productCredentials';
 import { runProductProbePhase, type ProductCheckers, type ProductFetch } from './productProbes';
-import { impairmentMetric, noopMetricSink, publishSucceededMetric, type StatusMetricSink } from './metrics';
+import {
+  EXTERNAL_CHECK_MISSING_AGE_SECONDS,
+  externalCheckAgeMetric,
+  impairmentMetric,
+  noopMetricSink,
+  publishSucceededMetric,
+  type StatusMetricSink,
+} from './metrics';
 import type { StatusPublisher } from './publish/types';
+import { readExternalReachability } from './probes/externalInput';
 import { recomputeDailyRollups } from './rollup';
 import { effectiveScheduledAt, selectDueProbes, type TickMode } from './schedule';
 import { buildComponentRuntimes, overridesInForce, publishSnapshotInLease } from './snapshot';
@@ -330,6 +340,35 @@ async function emit(sink: StatusMetricSink | undefined, data: Parameters<StatusM
   }
 }
 
+/** A read failure skips ingest for this tick rather than recording an outage nobody observed. */
+async function readExternalFile(
+  environment: StatusEnvironment,
+  warnings: string[]
+): Promise<{ file: ExternalCheckFile | null; ingest: boolean }> {
+  if (!environment.readExternal) return { file: null, ingest: false };
+  try {
+    const file = await environment.readExternal();
+    if (file && file.schemaVersion !== STATUS_SCHEMA_VERSION) {
+      warnings.push('external_schema_mismatch');
+      return { file: null, ingest: true };
+    }
+    return { file, ingest: true };
+  } catch (error) {
+    warnings.push(`external_read_failed:${errorClass(error)}`);
+    return { file: null, ingest: false };
+  }
+}
+
+async function ingestExternal(file: ExternalCheckFile | null, now: Date, warnings: string[]): Promise<void> {
+  try {
+    const result = await ingestExternalReading(file, now);
+    warnings.push(...result.warnings);
+  } catch (error) {
+    Logger.warn('[status] external ingest failed', { errorClass: errorClass(error) });
+    warnings.push(`external_ingest_failed:${errorClass(error)}`);
+  }
+}
+
 async function runProbePhase(args: {
   input: TickInput;
   deps: TickDeps;
@@ -363,6 +402,8 @@ async function runProbePhase(args: {
   const deadline = startedAt.getTime() + (input.probeBudgetMs ?? DEFAULT_PROBE_BUDGET_MS);
   const startTimer = deps.startTimer ?? defaultStartTimer;
   const probeEnv = environment.probes();
+  const external = await readExternalFile(environment, warnings);
+  const externalDown = readExternalReachability(external.file, clock().getTime()) === 'down';
   const base: Omit<ProbeContext, 'signal'> = {
     fetch: probeEnv.fetch,
     vendorFetch: probeEnv.vendorFetch,
@@ -377,7 +418,7 @@ async function runProbePhase(args: {
       latest: name => probeEnv.latestIntegrationHealth(name),
       lastSeenRowId: name => rowIds.get(`integration.${name}`) ?? null,
     },
-    external: probeEnv.external,
+    external: external.file,
     mail: probeEnv.mail,
     generationJobs: probeEnv.generationJobs,
     files: probeEnv.files,
@@ -435,7 +476,12 @@ async function runProbePhase(args: {
     const component = componentByKey.get(probe.componentKey);
     const thresholds = isVendorProbe(probe)
       ? VENDOR_FEED_HYSTERESIS
-      : resolveThresholds({ probe, componentOverride: component?.hysteresis, manualMode: mode === 'manual' });
+      : resolveThresholds({
+          probe,
+          componentOverride: component?.hysteresis,
+          manualMode: mode === 'manual',
+          externalDown,
+        });
     const record: StoredProbeState = stepProbeState(states.get(probe.key) ?? null, result, {
       ...(isVendorProbe(probe) ? { kind: 'vendorFeed' as const } : {}),
       probeKey: probe.key,
@@ -511,6 +557,11 @@ async function runProbePhase(args: {
     if (productPhase.ops.length > 0) await StatusProbeState.bulkWrite(productPhase.ops, { ordered: false });
     if (productPhase.rows.length > 0) await StatusProbeResult.insertMany(productPhase.rows, { ordered: false });
   }
+  if (environment.readExternal) {
+    const ageSeconds = externalCheckAgeSeconds(external.file, finishedAt) ?? EXTERNAL_CHECK_MISSING_AGE_SECONDS;
+    await emit(deps.metrics, [externalCheckAgeMetric(ageSeconds)]);
+  }
+  if (external.ingest) await ingestExternal(external.file, finishedAt, warnings);
 
   const now = finishedAt;
   const overrides = await overridesInForce(now);

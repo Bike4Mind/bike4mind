@@ -147,7 +147,6 @@ vi.mock('@bike4mind/server-utils/status/environment', () => {
         appHealthUrl: 'https://app.example.com/api/health',
         chatCompletionBaseUrl: null,
         wsGatewayHealthUrl: null,
-        external: null,
         mail: null,
         generationJobs: null,
         files: null,

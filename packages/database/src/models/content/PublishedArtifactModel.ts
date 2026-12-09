@@ -153,6 +153,8 @@ const SourceSubSchema = new Schema(
     sessionId: { type: String },
     messageId: { type: String },
     fabFileId: { type: String },
+    // The chat artifact's type when finalize rendered index.html from it; the single-page GET reports it.
+    artifactType: { type: String },
     // Multi-file React publishes only; see PublishSourceSchema in @bike4mind/common.
     reactSiblings: { type: [String], default: undefined },
   },
@@ -354,6 +356,10 @@ PublishedArtifactSchema.index(
   { unique: true, partialFilterExpression: { v1ArtifactId: { $type: 'string' }, deletedAt: null } }
 );
 PublishedArtifactSchema.index({ publishedAt: -1 }); // recency
+PublishedArtifactSchema.index(
+  { publishedAt: -1, publicId: 1 },
+  { partialFilterExpression: { visibility: 'public', discoverable: true, deletedAt: null } }
+); // search sitemap
 PublishedArtifactSchema.index({ moderationStatus: 1, reportCount: -1 }); // admin moderation queue
 PublishedArtifactSchema.index({ tier: 1, scopeId: 1, deletedAt: 1 }); // org-scope quota aggregation
 // Multikey over tags[] for the management tab's tag filter, which is owner-scoped - hence the
