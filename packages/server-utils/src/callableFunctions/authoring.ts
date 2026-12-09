@@ -51,15 +51,20 @@ export async function createCallableFunctionFromCode(
     });
   } catch (error) {
     // A refused create (a taken name, the owner's cap) leaves no artifact the caller never asked for.
-    const { revokeAppAdapters } = await import('../installedApps/installedAppAdapters');
-    await artifactService
-      .delete(actor.id, { id: artifact.id, hardDelete: false }, { db: ARTIFACT_DB, installedApps: revokeAppAdapters() })
-      .catch((cleanup: Error) => {
-        Logger.warn('[callableFunctions] artifact of a refused create not removed', {
-          artifactId: artifact.id,
-          message: cleanup.message,
-        });
+    const removeArtifact = async () => {
+      const { revokeAppAdapters } = await import('../installedApps/installedAppAdapters');
+      await artifactService.delete(
+        actor.id,
+        { id: artifact.id, hardDelete: false },
+        { db: ARTIFACT_DB, installedApps: revokeAppAdapters() }
+      );
+    };
+    await removeArtifact().catch((cleanup: Error) => {
+      Logger.warn('[callableFunctions] artifact of a refused create not removed', {
+        artifactId: artifact.id,
+        message: cleanup.message,
       });
+    });
     throw error;
   }
   return getCallableFunction(actor, created.id);
