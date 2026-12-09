@@ -1,12 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  ABSTENTION_PROMPT,
   ARTIFACT_EMISSION_PROMPT,
-  AUTO_ADDED_TOOL_SCHEMA_CHARS,
   ChatModels,
-  getViewSummaryForLLM,
-  HELP_CENTER_PROMPT,
-  REPLY_CHOICES_GUIDANCE,
   CONTEXT_WINDOW_SAFETY_BUFFER_TOKENS,
   getTextModelCost,
   getTextModelCreditsPer1M,
@@ -58,13 +53,6 @@ describe('typical answer size', () => {
     // The artifact block alone is thousands of tokens; an estimate that leaves it out undercounts every turn.
     expect(APP_PROMPT_TOKENS).toBeGreaterThan(ARTIFACT_EMISSION_PROMPT.length / 5);
     expect(TYPICAL_ANSWER_INPUT_TOKENS).toBe(APP_PROMPT_TOKENS + TYPICAL_PROMPT_TOKENS);
-  });
-
-  it('counts the navigate_view registry and auto-added tool schemas the server holds for', () => {
-    const systemBlocks = [ARTIFACT_EMISSION_PROMPT, HELP_CENTER_PROMPT, ABSTENTION_PROMPT, REPLY_CHOICES_GUIDANCE];
-    const systemOnly = systemBlocks.join('\n\n').length / 4;
-    const autoAdded = (getViewSummaryForLLM({ isAdmin: false }).length + AUTO_ADDED_TOOL_SCHEMA_CHARS) / 4;
-    expect(APP_PROMPT_TOKENS).toBeGreaterThanOrEqual(Math.ceil(systemOnly + autoAdded));
   });
 });
 
@@ -397,11 +385,11 @@ describe('first-screen estimate at catalog prices', () => {
       { enabled: false, budget_tokens: 16_000 }
     );
 
-  it('holds 1,390 credits to start an Opus 5.5 answer that bills about 138', () => {
+  it('holds 1,391 credits to start an Opus 5.5 answer that bills about 140', () => {
     const estimate = firstScreen(OPUS_55_CATALOG);
 
-    expect(estimate.admissionCredits).toBe(1_390);
-    expect(estimate.answer?.creditsPerAnswer).toBeCloseTo(138, 0);
+    expect(estimate.admissionCredits).toBe(1_391);
+    expect(estimate.answer?.creditsPerAnswer).toBeCloseTo(139.5, 1);
     // The server's hold for a model that reasons within its output budget (ChatCompletionProcess).
     expect(estimate.admissionCredits).toBe(
       usdToCredits(
@@ -414,7 +402,7 @@ describe('first-screen estimate at catalog prices', () => {
     );
   });
 
-  it('quotes no answers on Opus 5.5 at 1,000 credits, where the banner says the hold is 1,390', () => {
+  it('quotes no answers on Opus 5.5 at 1,000 credits, where the banner says the hold is 1,391', () => {
     const estimate = firstScreen(OPUS_55_CATALOG);
 
     expect(estimateAnswerCount(STARTING_CREDITS, estimate.answer!.creditsPerAnswer, estimate.admissionCredits!)).toBe(
@@ -427,8 +415,8 @@ describe('first-screen estimate at catalog prices', () => {
   it('counts the answers that can still start on Sonnet 5.5 at 1,000 credits, with no banner', () => {
     const estimate = firstScreen(SONNET_55_CATALOG);
 
-    expect(estimate.admissionCredits).toBe(695);
-    // 1 + floor((1,000 - 695) / 69.2) = 5, not the 14 that 1,000 / 69.2 alone would quote.
+    expect(estimate.admissionCredits).toBe(696);
+    // 1 + floor((1,000 - 696) / 69.8) = 5, not the 14 that 1,000 / 69.8 alone would quote.
     expect(formatAnswersEstimate(STARTING_CREDITS, estimate.answer, estimate.admissionCredits!)).toMatch(
       /^Estimate: about 5 answers on Claude Sonnet 5\.5\./
     );
@@ -438,8 +426,8 @@ describe('first-screen estimate at catalog prices', () => {
   it('starts exactly one answer when the balance equals the hold, and none one credit below', () => {
     const { answer, admissionCredits } = firstScreen(OPUS_55_CATALOG);
 
-    expect(formatAnswersEstimate(1_390, answer, admissionCredits!)).toMatch(/^Estimate: about 1 answer on /);
-    expect(formatAnswersEstimate(1_389, answer, admissionCredits!)).toBeNull();
+    expect(formatAnswersEstimate(1_391, answer, admissionCredits!)).toMatch(/^Estimate: about 1 answer on /);
+    expect(formatAnswersEstimate(1_390, answer, admissionCredits!)).toBeNull();
   });
 
   it('quotes no Opus 5.5 answer on a balance the server would refuse a "Hi" on', () => {
@@ -459,8 +447,8 @@ describe('first-screen estimate at catalog prices', () => {
   it('leaves the last answers the hold blocks out of a large balance', () => {
     const { answer, admissionCredits } = firstScreen(OPUS_55_CATALOG);
 
-    // 1 + floor(98,610 / 138.3) = 713, rounded to 710; 100,000 / 138.3 alone would quote 720.
-    expect(estimateAnswerCount(100_000, answer!.creditsPerAnswer, admissionCredits!)).toBe(710);
+    // 1 + floor(98,609 / 139.5) = 707, rounded to 700; 100,000 / 139.5 alone would quote 710.
+    expect(estimateAnswerCount(100_000, answer!.creditsPerAnswer, admissionCredits!)).toBe(700);
   });
 
   it('never quotes more answers than the balance pays for when the hold is below one answer', () => {

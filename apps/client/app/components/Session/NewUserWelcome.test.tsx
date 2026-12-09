@@ -202,18 +202,18 @@ describe('NewUserWelcome', () => {
       state.admissionCredits = estimate.admissionCredits;
     };
 
-    it('quotes no answers on Opus 5.5, whose 1,390-credit hold to start an answer is above the balance', () => {
+    it('quotes no answers on Opus 5.5, whose 1,391-credit hold to start an answer is above the balance', () => {
       setFirstScreen(OPUS_55_CATALOG);
       renderWelcome();
-      expect(state.admissionCredits).toBe(1_390);
+      expect(state.admissionCredits).toBe(1_391);
       expect(screen.getByTestId('new-user-welcome-credits')).toHaveTextContent("You're starting with 1,000 credits.");
       expect(screen.queryByTestId('new-user-welcome-answers-estimate')).not.toBeInTheDocument();
     });
 
-    it('quotes only the answers that can still start on Sonnet 5.5, whose hold is 695', () => {
+    it('quotes only the answers that can still start on Sonnet 5.5, whose hold is 696', () => {
       setFirstScreen(SONNET_55_CATALOG);
       renderWelcome();
-      expect(state.admissionCredits).toBe(695);
+      expect(state.admissionCredits).toBe(696);
       expect(screen.getByTestId('new-user-welcome-answers-estimate')).toHaveTextContent(
         /^Estimate: about 5 answers on Claude Sonnet 5\.5\./
       );

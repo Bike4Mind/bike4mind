@@ -53,7 +53,7 @@ describe('useSelectedModelCreditEstimate', () => {
     const { result } = renderHook(() => useSelectedModelCreditEstimate());
 
     expect(result.current).toEqual({
-      admissionCredits: 1_390,
+      admissionCredits: 1_391,
       answer: { modelName: 'Claude Opus 5.5', creditsPerAnswer: typicalAnswerCredits(OPUS_55_CATALOG) },
     });
   });
@@ -62,7 +62,7 @@ describe('useSelectedModelCreditEstimate', () => {
     state.draft = 'x'.repeat(20_000);
     const { result } = renderHook(() => useSelectedModelCreditEstimate());
 
-    expect(result.current?.admissionCredits).toBeGreaterThan(1_390);
+    expect(result.current?.admissionCredits).toBeGreaterThan(1_391);
     expect(result.current?.admissionCredits).toBe(bannerHold(OPUS_55_CATALOG, 1_000));
   });
 
@@ -70,7 +70,7 @@ describe('useSelectedModelCreditEstimate', () => {
     state.draft = 'x'.repeat(20_000);
     const { result } = renderHook(() => useSelectedModelCreditEstimate({ ignoreDraft: true }));
 
-    expect(result.current?.admissionCredits).toBe(1_390);
+    expect(result.current?.admissionCredits).toBe(1_391);
   });
 
   it('leaves a fresh 1,000-credit balance with a few answers on Sonnet and none on Opus', () => {
@@ -88,11 +88,11 @@ describe('useSelectedModelCreditEstimate', () => {
   it('follows the selected model and its max_tokens', () => {
     state.model = SONNET_55_CATALOG.id;
     const { result, rerender } = renderHook(() => useSelectedModelCreditEstimate());
-    expect(result.current?.admissionCredits).toBe(695);
+    expect(result.current?.admissionCredits).toBe(696);
 
     state.max_tokens = 8_192;
     rerender();
-    expect(result.current?.admissionCredits).toBeLessThan(695);
+    expect(result.current?.admissionCredits).toBeLessThan(696);
   });
 
   it('is null until the selected model is in the catalog', () => {
