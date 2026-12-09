@@ -19,6 +19,7 @@ import {
   SubscriptionSource,
 } from '@bike4mind/server-utils/lib/subscriptions/types';
 import { useUser } from '@client/app/contexts/UserContext';
+import { getErrorMessage } from '@client/app/utils/error';
 import PayNowButton from '@client/app/components/subscription/PayNowButton';
 import AddIcon from '@mui/icons-material/Add';
 import GroupIcon from '@mui/icons-material/Group';
@@ -264,7 +265,7 @@ const SubscriptionModal = ({
 
           {updateSeats.error && (
             <Typography level="body-sm" color="danger" mt={2}>
-              {updateSeats.error.message}
+              {getErrorMessage(updateSeats.error)}
             </Typography>
           )}
         </Box>

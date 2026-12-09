@@ -7,7 +7,7 @@ import { COMPLETION_RUN_PURPOSES, COMPLETION_RUN_ROLES } from '../constants/comp
 // completions.contract.ts, which must stay off the barrel (see the note there).
 import { QUEST_ERROR_CODES } from '../types/entities/SessionTypes';
 import type { ReasoningEffort } from '../types/common';
-import type { ApiErrorCode } from '../apiErrorCodes';
+import { USAGE_RECORDING_UNCONFIRMED_ERROR_CODE, type ApiErrorCode } from '../apiErrorCodes';
 
 /**
  * The cross-provider effort vocabulary, deliberately NOT any one provider's.
@@ -668,8 +668,7 @@ const CompletionSettledEventSchema = z.object({
 });
 
 /**
- * Classifiers the completions `error` frame may carry: the persisted quest codes plus the two
- * provider codes. A separate tuple because QUEST_ERROR_CODES is stored on quests, where provider codes never land.
+ * Classifiers for terminal completion errors, extending the persisted quest codes without changing saved quests.
  */
 export const COMPLETION_SSE_ERROR_CODES = [
   ...QUEST_ERROR_CODES,
@@ -678,6 +677,7 @@ export const COMPLETION_SSE_ERROR_CODES = [
   'provider_rejected',
   'content_blocked',
   'output_budget_exhausted',
+  USAGE_RECORDING_UNCONFIRMED_ERROR_CODE,
 ] as const satisfies readonly ApiErrorCode[];
 export type CompletionSseErrorCode = (typeof COMPLETION_SSE_ERROR_CODES)[number];
 
@@ -689,7 +689,9 @@ export type CompletionSseErrorCode = (typeof COMPLETION_SSE_ERROR_CODES)[number]
  * `code` is the machine-readable classifier: a billing code when settlement runs out mid-generation,
  * `invalid_request` when the provider rejects caller-controlled input, `provider_rejected` /
  * `provider_error` when the model provider fails, `content_blocked` when the model's safety classifier
- * declined the request, `output_budget_exhausted` when a reasoning model spent the caller's whole `max_tokens` thinking. Optional; callers must never match on the prose `message`.
+ * declined the request, `output_budget_exhausted` when a reasoning model spent the caller's whole `max_tokens` thinking,
+ * or `usage_recording_unconfirmed` when accounting requires recovery and the completion must not be retried.
+ * Optional; callers must never match on the prose `message`.
  *
  * The field is `code` rather than the conventions' `errorCode` because this frame shipped that way
  * and is a published wire shape.
