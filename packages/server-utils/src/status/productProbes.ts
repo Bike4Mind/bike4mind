@@ -26,7 +26,7 @@ export interface ProductCheckRow {
 
 /**
  * `unknown` marks a result that says nothing about the product (blocked address, missing token,
- * unreadable body): it resets the counters and shows as unknown instead of counting toward an outage.
+ * unreadable body): it shows as unknown and leaves the counters and settled state untouched.
  */
 export interface ProductProbeResult extends ProbeResult {
   failImpact?: ProbeFailImpact;
@@ -154,7 +154,6 @@ async function runOneCheck(
   }
 }
 
-/** A state taken without hysteresis: unknown results, and an alias's already-settled mirror. */
 /** `heldState` is the settled state an `unknown` reading hides, so the next real result steps from it. */
 export type ProductStateRecord = ProbeStateRecord & { heldState?: DisplayState };
 
@@ -178,6 +177,7 @@ function unknownRecord(
   };
 }
 
+/** A state taken without hysteresis: unknown results, and an alias's already-settled mirror. */
 function settledRecord(
   previous: ProbeStateRecord | null,
   probeKey: string,
