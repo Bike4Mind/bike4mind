@@ -9,6 +9,9 @@ import {
   buildMetaEvent,
   buildPublicSSEEvent,
   formatSSEError,
+  isCompletionUsageRecordingError,
+  COMPLETION_USAGE_RECORDING_ERROR_MESSAGE,
+  USAGE_RECORDING_UNCONFIRMED_ERROR_CODE,
   resolveRequestId,
   serializeSSEEvent,
   SSE_DONE_SIGNAL,
@@ -775,8 +778,21 @@ export function registerEmbedRoutes(app: Express, track: (p: Promise<void>) => v
       if (streaming) {
         // Classify billing/policy failures so the embedding client can branch on
         // `code` instead of parsing message text.
-        write(serializeSSEEvent(formatSSEError(error, requestId, resolveQuestErrorCode(error))));
+        const code = isCompletionUsageRecordingError(error)
+          ? USAGE_RECORDING_UNCONFIRMED_ERROR_CODE
+          : resolveQuestErrorCode(error);
+        const publicError = isCompletionUsageRecordingError(error)
+          ? new Error(COMPLETION_USAGE_RECORDING_ERROR_MESSAGE)
+          : error;
+        write(serializeSSEEvent(formatSSEError(publicError, requestId, code)));
         if (!res.writableEnded) res.end();
+      } else if (!res.headersSent && isCompletionUsageRecordingError(error)) {
+        res.status(409).json({
+          error: USAGE_RECORDING_UNCONFIRMED_ERROR_CODE,
+          errorCode: USAGE_RECORDING_UNCONFIRMED_ERROR_CODE,
+          error_description: COMPLETION_USAGE_RECORDING_ERROR_MESSAGE,
+          requestId,
+        });
       } else if (!res.headersSent) {
         res.status(500).json({ error: 'internal_error', error_description: 'Failed to process embed chat request' });
       }

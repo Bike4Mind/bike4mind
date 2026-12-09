@@ -153,6 +153,28 @@ describe('SceneDialogue', () => {
     expect(chat.respondToApproval).not.toHaveBeenCalled();
   });
 
+  it('opens the split button on a command with approval parts and closes only its menu on Escape', async () => {
+    decisions.byId = new Map([['a', [approval('a', 'p1', { approvalParts: [{ text: 'echo p1' }] })]]]);
+    await render();
+
+    const trigger = button('chat-tool-approval-options-btn');
+    await act(async () => {
+      trigger.focus();
+      trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    });
+    expect(document.activeElement).toBe(el('chat-tool-approve-always'));
+    await act(async () => {
+      document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+
+    expect(query('chat-tool-approval-options-menu')).toBeNull();
+    expect(query('scene-dialogue')).not.toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    expect(chat.respondToApproval).not.toHaveBeenCalled();
+    await act(async () => button('chat-tool-approve-once').click());
+    expect(chat.respondToApproval).toHaveBeenCalledExactlyOnceWith('p1', { decision: 'once' });
+  });
+
   it('opens the session and minimizes by key', async () => {
     await render();
     await press('o');

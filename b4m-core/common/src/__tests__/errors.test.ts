@@ -4,6 +4,8 @@ import {
   formatZodError,
   HttpStatus,
   HTTPError,
+  CompletionUsageRecordingError,
+  isCompletionUsageRecordingError,
   InternalServerError,
   NotFoundError,
   UnprocessableEntityError,
@@ -329,5 +331,30 @@ describe('StorageLimitError', () => {
     expect(describeStorageLimitError({ ...info, errorCode: 'file_too_large', used_bytes: 0 }, formatBytes)).toBe(
       'This file (300000 B) is larger than the maximum file size of 1000000 B.'
     );
+  });
+});
+
+describe('CompletionUsageRecordingError', () => {
+  it.each([400, 503])('preserves both original identities and status%s without exposing their messages', status => {
+    const provider = Object.assign(new Error('private provider body'), { status });
+    const recording = new Error('private database detail');
+    const error = new CompletionUsageRecordingError(provider, recording);
+    expect(error).toBeInstanceOf(HTTPError);
+    expect(error.statusCode).toBe(status);
+    expect(error.providerError).toBe(provider);
+    expect(error.recordingError).toBe(recording);
+    expect((error.cause as AggregateError).errors).toEqual([provider, recording]);
+    expect(error.message).not.toContain('private');
+    expect(error.additionalInfo).toEqual({ usageRecording: 'unconfirmed', providerRetryAllowed: false });
+  });
+  it('recognizes the existing cross-module name convention and rejects unrelated errors', () => {
+    expect(isCompletionUsageRecordingError(new CompletionUsageRecordingError(new Error(), new Error()))).toBe(true);
+    expect(
+      isCompletionUsageRecordingError(
+        Object.assign(new Error('other realm'), { name: 'CompletionUsageRecordingError' })
+      )
+    ).toBe(true);
+    expect(isCompletionUsageRecordingError(new Error('CompletionUsageRecordingError'))).toBe(false);
+    expect(isCompletionUsageRecordingError({ name: 'CompletionUsageRecordingError' })).toBe(false);
   });
 });

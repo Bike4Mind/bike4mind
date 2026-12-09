@@ -108,13 +108,15 @@ export type RoundGate = (
  * stops a turn must read it from the options it is handed.
  */
 export function gateEveryRound(backend: ICompletionBackend, gate: RoundGate): ICompletionBackend {
-  const complete = backend.complete;
+  const complete = backend.complete as (
+    ...args: [...Parameters<ICompletionBackend['complete']>, ...unknown[]]
+  ) => ReturnType<ICompletionBackend['complete']>;
   let round = 0;
   const gated: ICompletionBackend = Object.create(backend);
-  gated.complete = async function (this: ICompletionBackend, model, messages, options, callback) {
+  gated.complete = async function (this: ICompletionBackend, model, messages, options, callback, ...extra: unknown[]) {
     const gatedOptions = await gate(messages, options, round++);
     if (gatedOptions === null) return;
-    return complete.call(this, model, messages, gatedOptions, callback);
+    return complete.call(this, model, messages, gatedOptions, callback, ...extra);
   };
   return gated;
 }
