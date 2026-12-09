@@ -863,45 +863,70 @@ describe('scanShell', () => {
   });
 
   describe('names a loop body derives from a literal loop variable', () => {
-    const fullyRead = async (command: string) => {
+    const useOf = <T extends { text: string }>(commands: readonly T[], use: string): T | undefined => {
+      const found = commands.find(entry => entry.text.startsWith(use));
+      expect(found).toBeDefined();
+      return found;
+    };
+
+    it.each([
+      [
+        'for spec in owner/a:12 owner/b:34; do repo=${spec%%:*}; n=${spec##*:}; gh pr view $n --repo $repo --json title; done',
+        'gh pr view',
+      ],
+      [
+        'for spec in owner/a:12 owner/b:34; do repo="${spec%%:*}"; n="${spec##*:}"; gh pr view $n --repo $repo --json title; done',
+        'gh pr view',
+      ],
+      [
+        'for spec in owner/a:12 owner/b:34; do n=${spec##*:}; gh pr view $n --repo owner/a --json title; done',
+        'gh pr view',
+      ],
+      ['for spec in a:x b:y; do n=${spec##*:}; ls src/$n; done', 'ls'],
+    ])('reads every use of the derived name: %s', async (command, use) => {
       const result = await scan(command);
+      useOf(result.commands, use);
       expect(result.commands.filter(entry => entry.unread)).toEqual([]);
       expect(result.unread).toBeUndefined();
       expect(result.unreadScript).toBeUndefined();
       expect(result.setsEnvironment).toBeUndefined();
-    };
-
-    it.each([
-      'for spec in owner/a:12 owner/b:34; do repo=${spec%%:*}; n=${spec##*:}; gh pr view $n --repo $repo --json title; done',
-      'for spec in owner/a:12 owner/b:34; do repo="${spec%%:*}"; n="${spec##*:}"; gh pr view $n --repo $repo --json title; done',
-      'for spec in owner/a:12 owner/b:34; do n=${spec##*:}; gh pr view $n --repo owner/a --json title; done',
-      'for spec in a:x b:y; do n=${spec##*:}; ls src/$n; done',
-    ])('reads every use of the derived name: %s', fullyRead);
+    });
 
     it.each([
       ['a pattern with $', 'for spec in a:x b:y; do n=${spec##*$x}; ls src/$n; done'],
       ['a pattern with [', 'for spec in a:x b:y; do n=${spec##*[:]}; ls src/$n; done'],
+      ['a pattern with two *', 'for spec in a:x b:y; do n=${spec%*:*}; ls src/$n; done'],
+      ['a 65-character pattern', `for spec in a:x b:y; do n=\${spec##${'x'.repeat(64)}*}; ls src/$n; done`],
+      ['a 257-character list word', `for spec in ${'a'.repeat(255)}:x b:y; do n=\${spec##*:}; ls src/$n; done`],
+      ['an empty value', 'for s in a: b:1; do n=${s##*:}; ls "$n"; done'],
+      ['an empty value in a path', 'for s in a: b:1; do n=${s##*:}; ls "src/$n"; done'],
+      ['a value read as an option', 'for s in x:-rf; do n=${s##*:}; ls "$n"; done'],
       ['the name assigned again later', 'for spec in a:x b:y; do n=${spec##*:}; ls src/$n; n=z; done'],
+      ['an inner loop over the name', 'for spec in a:x b:y; do n=${spec##*:}; for n in z; do :; done; ls src/$n; done'],
       ['the set after another statement', 'for spec in a:x b:y; do pwd; n=${spec##*:}; ls src/$n; done'],
       ['a list word with *', 'for spec in a:* b:y; do n=${spec##*:}; ls src/$n; done'],
       ['a list word with $', 'for spec in a:$x b:y; do n=${spec##*:}; ls src/$n; done'],
-      [
-        'a body calling a function of the script',
-        'f() { :; }; for spec in a:x b:y; do n=${spec##*:}; f; ls src/$n; done',
-      ],
       ['a set from another variable', 'for spec in a:x b:y; do n=${other##*:}; ls src/$n; done'],
     ])('leaves the use unread with %s', async (_label, command) => {
-      const result = await scan(command);
-      // A command is never marked unread when the whole script is (unreadScript).
-      const use = result.commands.find(entry => entry.text.startsWith('ls'));
-      expect(use?.unread ?? result.unreadScript).toBe(true);
+      const { commands } = await scan(command);
+      expect(useOf(commands, 'ls')?.unread).toBe(true);
     });
 
     it.each([
       ['an uppercase name', 'for spec in a:x b:y; do REPO=${spec##*:}; ls src/$REPO; done'],
       ['a name with an underscore', 'for spec in a:x b:y; do my_n=${spec##*:}; ls src/$my_n; done'],
     ])('still sets the environment with %s', async (_label, command) => {
-      expect((await scan(command)).setsEnvironment).toBe(true);
+      const result = await scan(command);
+      useOf(result.commands, 'ls');
+      expect(result.setsEnvironment).toBe(true);
+    });
+
+    // A script that defines a function is unread as a whole, which marks no single command unread.
+    it('makes no binding when the body calls a function of the script', async () => {
+      const result = await scan('f() { :; }; for spec in a:x b:y; do n=${spec##*:}; f; ls src/$n; done');
+      useOf(result.commands, 'ls');
+      expect(result.setsEnvironment).toBe(true);
+      expect(result.unreadScript).toBe(true);
     });
 
     it('unbinds the derived name after the loop', async () => {

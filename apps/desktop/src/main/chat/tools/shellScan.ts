@@ -4357,7 +4357,10 @@ export function trimByPattern(value: string, op: '#' | '##' | '%' | '%%', patter
 }
 
 /** A loop word bash neither globs, splits, nor expands, so a name derived from it holds one known value. */
-const PLAIN_LOOP_WORD = /^[\w./:@+=,-]+$/;
+const PLAIN_LOOP_WORD = /^[\w./:@+=,-]{1,256}$/;
+
+/** A derived name's pattern: at most 64 characters with at most one `*`, which keeps trimByPattern's match linear. */
+const DERIVED_PATTERN = /^[\w./:@+=,?-]*\*?[\w./:@+=,?-]*$/;
 
 interface DerivedName {
   node: Node;
@@ -4385,6 +4388,7 @@ function derivedNames(variable: string, body: Node, bodyText: string, functions:
     const [, name = '', bareOp, barePattern, quotedOp, quotedPattern] = match;
     const op = (bareOp ?? quotedOp) as DerivedName['op'];
     const pattern = barePattern ?? quotedPattern ?? '';
+    if (pattern.length > 64 || !DERIVED_PATTERN.test(pattern)) continue;
     const rest = bodyText.slice(0, start) + bodyText.slice(start + statement.text.length);
     if (/^[a-z][a-z0-9]*$/.test(name) && name !== variable && bodyKeeps(name, rest, functions)) {
       derived.push({ node: statement, name, op, pattern });
@@ -10374,7 +10378,10 @@ export async function scanShell(
             : [];
         const outerDerived = derived.map(({ name }) => ({ name, binding: loopBindings.get(name) }));
         for (const { node: assignment, name, op, pattern } of derived) {
-          loopBindings.set(name, { values: values.map(value => trimByPattern(value, op, pattern)), unquoted });
+          const trimmed = values.map(value => trimByPattern(value, op, pattern));
+          // An empty value drops an unquoted word and one starting with `-` reads as an option, so neither binds.
+          if (trimmed.some(value => value === '' || value.startsWith('-'))) continue;
+          loopBindings.set(name, { values: trimmed, unquoted });
           derivedAssignments.add(assignment.id);
         }
         try {
