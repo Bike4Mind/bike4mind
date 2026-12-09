@@ -168,6 +168,17 @@ describe('EcosystemView', () => {
     expect(screen.getByTestId('status-product-publish-dialog-confirm-btn')).toBeDisabled();
   });
 
+  it('hints the missing dependency once a hub derived product runs on nothing', async () => {
+    rows = [product({ hosting: 'hub', monitoring: 'derived', dependsOn: ['web'], dependsOnSlugs: ['web-app'] })];
+    renderView();
+    await openMenu();
+    fireEvent.click(await screen.findByTestId(`status-product-edit-${KEY}`));
+    const field = await screen.findByTestId('status-product-edit-dialog-dependsOn');
+    expect(screen.queryByTestId('status-product-edit-dialog-dependency-note')).toBeNull();
+    fireEvent.change(field, { target: { value: ' , ' } });
+    expect(await screen.findByTestId('status-product-edit-dialog-dependency-note')).toBeInTheDocument();
+  });
+
   it('lets a full admin complete the egress fields', async () => {
     user.currentUser = { isAdmin: true };
     postMock.mockResolvedValueOnce({ data: { product: product({ version: 2 }) } });
