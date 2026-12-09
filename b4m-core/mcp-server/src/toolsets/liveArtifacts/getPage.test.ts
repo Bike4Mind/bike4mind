@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { connect, fakeDeployment, OLD_SHA, PUBLIC_ID, sha, textOf } from './__tests__/fakeDeployment';
+import { connect, fakeDeployment, OLD_SHA, PUBLIC_ID, sha, STORAGE, textOf } from './__tests__/fakeDeployment';
 import { SOURCE_MAX_BYTES_PER_FILE, SOURCE_MAX_FILES, utf8Head } from './getPage';
 
 const get = async (dep: ReturnType<typeof fakeDeployment>, args: Record<string, unknown> = {}) =>
@@ -96,6 +96,19 @@ describe('get_live_artifact', () => {
       ],
     });
     expect(dep.call.mock.calls.filter(([op]) => op === 'downloadPublishedPageFile')).toHaveLength(1);
+  });
+
+  it('lists a file that fails to download as skipped and reads the rest', async () => {
+    const dep = fakeDeployment({ 'index.html': 'a', 'b.css': 'b' });
+    dep.overrides.downloadPublishedPageFile = r =>
+      r.query?.path === 'index.html'
+        ? { status: 404, headers: {}, json: { error: 'not found' } }
+        : { status: 303, headers: {}, redirect: `${STORAGE}/pages/${PUBLIC_ID}/b.css?sig=1` };
+    const res = await get(dep, { include_source: true });
+    expect(res.isError).toBeFalsy();
+    const { source } = resultOf(res) as { source: { files: { path: string }[]; skipped: unknown[] } };
+    expect(source.files.map(f => f.path)).toEqual(['b.css']);
+    expect(source.skipped).toEqual([{ path: 'index.html', reason: 'read failed' }]);
   });
 
   it('refuses a bad page ref before any call, and reports a missing page as not yours', async () => {

@@ -14,6 +14,7 @@ import {
   readFile,
   resolvePublicId,
   runStep,
+  StepError,
 } from './shared';
 
 export const SOURCE_MAX_FILES = 20;
@@ -62,9 +63,13 @@ async function readSource(ctx: ToolContext, detail: PublishedPageDetail) {
         const { text, truncated } = utf8Head(await readFile(ctx, detail.public_id, f.path), SOURCE_MAX_BYTES_PER_FILE);
         files.push({ path: f.path, size: f.size, truncated, untrusted_text: text });
       } catch (error) {
-        if (!(error instanceof ReadbackUnavailable)) throw error;
-        note = READBACK_UNAVAILABLE_NOTE;
-        skipped.push({ path: f.path, reason: 'not read' });
+        if (error instanceof ReadbackUnavailable) {
+          note = READBACK_UNAVAILABLE_NOTE;
+          skipped.push({ path: f.path, reason: 'not read' });
+        } else if (error instanceof StepError && !ctx.signal?.aborted) {
+          // One unreadable file (404, host refusal) should not cost the caller the rest of the page.
+          skipped.push({ path: f.path, reason: 'read failed' });
+        } else throw error;
       }
     }
   }
