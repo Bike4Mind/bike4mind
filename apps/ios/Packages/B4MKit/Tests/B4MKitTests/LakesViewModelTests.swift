@@ -1,0 +1,196 @@
+import XCTest
+
+@testable import B4MKit
+
+private actor FakeLakes: LakesAPI {
+  var lakePages: [String?: Page<LakeSummary>] = [:]
+  var filePages: [String?: Page<LakeFile>] = [:]
+  var downloads: [LakeFileDownload] = []
+  var failure: APIError?
+  private(set) var lakeCursors: [String?] = []
+  private(set) var fileCursors: [String?] = []
+  private(set) var downloadCalls = 0
+
+  func setLakePages(_ pages: [String?: Page<LakeSummary>]) { lakePages = pages }
+  func setFilePages(_ pages: [String?: Page<LakeFile>]) { filePages = pages }
+  func setDownloads(_ downloads: [LakeFileDownload]) { self.downloads = downloads }
+  func setFailure(_ failure: APIError?) { self.failure = failure }
+
+  func listLakes(cursor: String?, limit: Int) async throws -> Page<LakeSummary> {
+    lakeCursors.append(cursor)
+    if let failure { throw failure }
+    return lakePages[cursor] ?? Page(items: [], nextCursor: nil)
+  }
+
+  func lake(id: String) async throws -> LakeSummary {
+    if let failure { throw failure }
+    return LakeSummary(id: id, name: id, fileCount: 0, isBuiltIn: false)
+  }
+
+  func listLakeFiles(lakeID: String, cursor: String?, limit: Int) async throws -> Page<LakeFile> {
+    fileCursors.append(cursor)
+    if let failure { throw failure }
+    return filePages[cursor] ?? Page(items: [], nextCursor: nil)
+  }
+
+  func fileDownload(lakeID: String, fileID: String) async throws -> LakeFileDownload {
+    downloadCalls += 1
+    if let failure { throw failure }
+    return downloads.count > 1 ? downloads.removeFirst() : downloads[0]
+  }
+}
+
+private func lake(_ id: String, builtIn: Bool = false, canManage: Bool = true) -> LakeSummary {
+  LakeSummary(id: id, name: id, fileCount: 1, isBuiltIn: builtIn, canManage: canManage)
+}
+
+private func file(_ id: String, mime: String = "text/plain", name: String = "a.txt") -> LakeFile {
+  LakeFile(
+    id: id, fileName: name, mimeType: mime, fileSize: 1, createdAt: nil, moderation: .clean, ingestionStatus: "ready")
+}
+
+private final class Clock: @unchecked Sendable {
+  var date = Date(timeIntervalSince1970: 1_000_000)
+}
+
+@MainActor
+final class LakesViewModelTests: XCTestCase {
+  func testWalksEveryPageKeepingBuiltInAndReadOnlyLakes() async {
+    let api = FakeLakes()
+    await api.setLakePages([
+      nil: Page(items: [lake("a")], nextCursor: "c1"),
+      "c1": Page(items: [lake("b", builtIn: true, canManage: false)], nextCursor: "c2"),
+      "c2": Page(items: [lake("c", canManage: false)], nextCursor: nil),
+    ])
+    let model = LakesViewModel(api: api)
+    await model.load()
+    XCTAssertEqual(model.lakes.map(\.id), ["a", "b", "c"])
+    XCTAssertEqual(model.state, .loaded)
+    let cursors = await api.lakeCursors
+    XCTAssertEqual(cursors, [nil, "c1", "c2"])
+  }
+
+  func testStopsOnAnEmptyPage() async {
+    let api = FakeLakes()
+    await api.setLakePages([
+      nil: Page(items: [lake("a")], nextCursor: "c1"),
+      "c1": Page(items: [], nextCursor: "c2"),
+      "c2": Page(items: [lake("never")], nextCursor: nil),
+    ])
+    let model = LakesViewModel(api: api)
+    await model.load()
+    XCTAssertEqual(model.lakes.map(\.id), ["a"])
+    let cursors = await api.lakeCursors
+    XCTAssertEqual(cursors, [nil, "c1"])
+  }
+
+  func testStopsOnARepeatedCursorAndAtThePageCap() async {
+    let api = FakeLakes()
+    await api.setLakePages([
+      nil: Page(items: [lake("a")], nextCursor: "c1"),
+      "c1": Page(items: [lake("b")], nextCursor: "c1"),
+    ])
+    let model = LakesViewModel(api: api)
+    await model.load()
+    XCTAssertEqual(model.lakes.map(\.id), ["a", "b"])
+    let cursors = await api.lakeCursors
+    XCTAssertEqual(cursors, [nil, "c1"])
+
+    let capped = FakeLakes()
+    await capped.setLakePages([
+      nil: Page(items: [lake("a")], nextCursor: "c1"), "c1": Page(items: [lake("b")], nextCursor: "c2"),
+      "c2": Page(items: [lake("c")], nextCursor: "c3"),
+    ])
+    let cappedModel = LakesViewModel(api: capped, maxPages: 2)
+    await cappedModel.load()
+    XCTAssertEqual(cappedModel.lakes.map(\.id), ["a", "b"])
+  }
+
+  func testForbiddenIsReported() async {
+    let api = FakeLakes()
+    await api.setFailure(.forbidden)
+    let model = LakesViewModel(api: api)
+    await model.load()
+    XCTAssertEqual(model.state, .failed(.forbidden))
+  }
+
+  func testFilePagingAppendsAndDedupes() async {
+    let api = FakeLakes()
+    await api.setFilePages([
+      nil: Page(items: [file("1"), file("2")], nextCursor: "c1"),
+      "c1": Page(items: [file("2"), file("3")], nextCursor: nil),
+    ])
+    let model = LakeFilesViewModel(lakeID: "l1", api: api)
+    await model.load()
+    XCTAssertTrue(model.hasMore)
+    await model.loadMoreIfNeeded(currentItem: file("2"))
+    XCTAssertEqual(model.files.map(\.id), ["1", "2", "3"])
+    XCTAssertFalse(model.hasMore)
+    await model.loadMore()
+    let cursors = await api.fileCursors
+    XCTAssertEqual(cursors, [nil, "c1"])
+  }
+
+  func testFileLoadMoreFailureKeepsRows() async {
+    let api = FakeLakes()
+    await api.setFilePages([nil: Page(items: [file("1")], nextCursor: "c1")])
+    let model = LakeFilesViewModel(lakeID: "l1", api: api)
+    await model.load()
+    await api.setFailure(.server(status: 500))
+    await model.loadMore()
+    XCTAssertEqual(model.files.map(\.id), ["1"])
+    XCTAssertEqual(model.loadMoreError, .server(status: 500))
+    XCTAssertEqual(model.state, .loaded)
+  }
+
+  private func download(url: String?, expiresAt: Date?, moderation: RemoteFileStatus = .clean) -> LakeFileDownload {
+    LakeFileDownload(
+      fileID: "f1", fileName: "a.png", mimeType: "image/png", moderation: moderation,
+      url: url.flatMap(URL.init(string:)), expiresAt: expiresAt)
+  }
+
+  func testCachedURLIsReusedUntilNearExpiry() async throws {
+    let clock = Clock()
+    let api = FakeLakes()
+    await api.setDownloads([
+      download(url: "https://x.test/1", expiresAt: clock.date.addingTimeInterval(300)),
+      download(url: "https://x.test/2", expiresAt: clock.date.addingTimeInterval(900)),
+    ])
+    let model = LakeFileViewModel(
+      lakeID: "l1", file: file("f1", mime: "image/png", name: "a.png"), api: api, now: { clock.date })
+    await model.load()
+    XCTAssertEqual(model.phase, .ready(kind: .image, url: URL(string: "https://x.test/1")!))
+    _ = try await model.resolveURL()
+    var calls = await api.downloadCalls
+    XCTAssertEqual(calls, 1)
+
+    clock.date = clock.date.addingTimeInterval(300 - LakeFileViewModel.expiryMargin + 1)
+    let refreshed = try await model.resolveURL()
+    XCTAssertEqual(refreshed?.absoluteString, "https://x.test/2")
+    calls = await api.downloadCalls
+    XCTAssertEqual(calls, 2)
+  }
+
+  func testURLWithoutExpiryIsNeverCached() async throws {
+    let api = FakeLakes()
+    await api.setDownloads([download(url: "https://x.test/1", expiresAt: nil)])
+    let model = LakeFileViewModel(lakeID: "l1", file: file("f1"), api: api)
+    _ = try await model.resolveURL()
+    _ = try await model.resolveURL()
+    let calls = await api.downloadCalls
+    XCTAssertEqual(calls, 2)
+  }
+
+  func testNoURLIsProcessingAndBlockedIsBlocked() async {
+    let api = FakeLakes()
+    await api.setDownloads([
+      download(url: nil, expiresAt: nil, moderation: .scanning),
+      download(url: nil, expiresAt: nil, moderation: .blocked),
+    ])
+    let model = LakeFileViewModel(lakeID: "l1", file: file("f1"), api: api)
+    await model.load()
+    XCTAssertEqual(model.phase, .processing)
+    await model.refreshURL()
+    XCTAssertEqual(model.phase, .blocked)
+  }
+}
