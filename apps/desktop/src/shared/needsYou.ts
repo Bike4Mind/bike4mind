@@ -92,9 +92,20 @@ export function needsYouCount(
   sessions: readonly ChatSessionSummary[],
   scope: NotifyScope = DEFAULT_NOTIFY_SCOPE
 ): number {
+  return countWaiting(statuses, sessions, scope);
+}
+
+function countWaiting(
+  statuses: ReadonlyMap<string, ChatSessionStatus>,
+  sessions: readonly ChatSessionSummary[],
+  scope: NotifyScope,
+  unreadReplies?: ReadonlySet<string>
+): number {
   const alertable = alertableSessions(sessions, scope);
   return sessions.filter(
-    session => alertable.has(session.id) && deriveTaskAgentState(session, statuses.get(session.id)) === 'needs-you'
+    session =>
+      alertable.has(session.id) &&
+      (unreadReplies?.has(session.id) || deriveTaskAgentState(session, statuses.get(session.id)) === 'needs-you')
   ).length;
 }
 
@@ -110,12 +121,7 @@ export function needsYouBadgeCount(
   sessions: readonly ChatSessionSummary[],
   unreadReplies: ReadonlySet<string> = new Set()
 ): number {
-  const alertable = alertableSessions(sessions, 'all');
-  return sessions.filter(
-    session =>
-      alertable.has(session.id) &&
-      (unreadReplies.has(session.id) || deriveTaskAgentState(session, statuses.get(session.id)) === 'needs-you')
-  ).length;
+  return countWaiting(statuses, sessions, 'all', unreadReplies);
 }
 
 /** The top of `sessionId`'s spawn chain among the listed sessions; itself when it was not spawned. */
