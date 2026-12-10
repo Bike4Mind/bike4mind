@@ -326,6 +326,7 @@ const config = defineConfig({
         /(?:^|\/)admin-approvals\.spec\.ts$/,
         /(?:^|\/)admin-tutorials\.spec\.ts$/,
         /(?:^|\/)oauth-logout\.spec\.ts$/,
+        /(?:^|\/)oauth-authorize\.spec\.ts$/,
         /(?:^|\/)admin-oauth-client-roles\.spec\.ts$/,
       ],
     },
