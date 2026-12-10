@@ -167,7 +167,7 @@ import {
   type McpServerState,
 } from '@shared/mcp';
 import { activeTodos, latestTodos, TODO_TOOL_NAME, todoProgress } from '@shared/todos';
-import { autoFixToolRefusal } from '../pr/autoFix';
+import { autoFixToolRefusal, pushedBranches, SHELL_TOOLS } from '../pr/autoFix';
 import { loopRunnerToolRefusal } from '../loops/guards';
 import { autoReviewToolRefusal } from '../pr/autoReview';
 import type { PrMonitor } from '../pr/PrMonitor';
@@ -185,6 +185,7 @@ import {
   containerDirectory,
   currentBranch,
   defaultBaseBranch,
+  git,
   isGitDirectory,
   isGitRepository,
   listWorktrees,
@@ -194,6 +195,7 @@ import {
   unusableProjectReason,
 } from './project/git';
 import type { DependencyInstaller } from './project/dependencyInstall';
+import { resolveCwd } from './tools/shellTools';
 import { defaultUserInstructionsRoot } from './project/instructions';
 import { type MemoryStore, memoryStoreFor } from './project/memory';
 import { ProjectContextCache } from './project/projectContext';
@@ -7290,10 +7292,19 @@ export class ChatService {
           return unknown;
         }
 
+        const pushGuarded =
+          (this.autoFixTurns.has(sessionId) || this.loopRuns.has(sessionId)) && SHELL_TOOLS.has(request.name);
+        const head = pushGuarded
+          ? await pushedBranches(
+              typeof call.input.command === 'string' ? call.input.command : '',
+              await resolveCwd(call.input, roots, workingDirectory).catch(() => null),
+              git
+            )
+          : null;
         const refusal = this.autoFixTurns.has(sessionId)
-          ? autoFixToolRefusal(request.name, call.input)
+          ? autoFixToolRefusal(request.name, call.input, head)
           : this.loopRuns.has(sessionId)
-            ? loopRunnerToolRefusal(request.name, call.input)
+            ? loopRunnerToolRefusal(request.name, call.input, head)
             : this.autoReviewTurns.has(sessionId)
               ? autoReviewToolRefusal(request.name, call.input)
               : null;

@@ -251,37 +251,85 @@ const DELEGATING_TOOLS = new Set(['session_spawn', 'session_send']);
 const FORCE_PUSH = /(^|\s)(--force(-with-lease|-if-includes)?(=\S*)?|-[A-Za-z]*f[A-Za-z]*|--mirror|\+\S+)(\s|$)/;
 const MERGE = /\bgh\s+pr\s+merge\b|\/pulls\/\d+\/merge\b|\bmergePullRequest\b|\benablePullRequestAutoMerge\b/;
 
-/** A refspec (`main`, `HEAD:main`, `+x:refs/heads/master`) whose destination is a usual default branch; first token is the remote. */
-function pushesDefaultBranch(afterPush: string): boolean {
+const DEFAULT_BRANCH = /^(refs\/heads\/)?(main|master|develop|trunk)$/;
+const PUSHES_EVERY_BRANCH = /(^|\s)--(all|branches)(\s|$)/;
+/** `gh api` writes that land on a branch without a PR: the merges endpoint, or a default-branch ref update. */
+const GH_API = /\bgh\s+api\b/;
+const GH_API_WRITE =
+  /(^|\s)(-X|--method)[=\s]*["']?(POST|PUT|PATCH|DELETE)\b|(^|\s)(-[fF]|--field|--raw-field|--input)(\s|=)/i;
+const GH_API_DEFAULT_REF = /\/git\/refs\/heads\/(main|master|develop|trunk)\b/;
+
+/**
+ * Whether a push lands on a usual default branch; the first non-flag token is the remote. A push with no
+ * refspec, or with `HEAD`/`@` as its source and no destination, lands on one of `head` (the checked-out
+ * branch and its push target), and counts as a default-branch push when `head` is null (unknown).
+ */
+function pushesDefaultBranch(afterPush: string, head: readonly string[] | null): boolean {
+  if (PUSHES_EVERY_BRANCH.test(afterPush)) return true;
+  const headIsDefault = head === null || head.some(branch => DEFAULT_BRANCH.test(branch));
   const [, ...refspecs] = afterPush.split(/\s+/).filter(token => token && !token.startsWith('-'));
+  if (refspecs.length === 0) return headIsDefault;
   return refspecs.some(refspec => {
-    const destination = refspec.replace(/^\+/, '').split(':').pop() ?? '';
-    return /^(refs\/heads\/)?(main|master|develop|trunk)$/.test(destination.replace(/^["']|["']$/g, ''));
+    const spec = refspec.replace(/^["']|["']$/g, '').replace(/^\+/, '');
+    if (spec === 'HEAD' || spec === '@') return headIsDefault;
+    return DEFAULT_BRANCH.test(spec.split(':').pop() ?? '');
   });
 }
 
 /**
- * Whether a shell command force-pushes or merges a PR, or null. Shared by the auto-fix and loop
- * runner guards: either is the one outcome of an unattended turn that cannot be taken back.
+ * Whether a shell command force-pushes, merges, or writes to a default branch, or null. Shared by the
+ * auto-fix and loop runner guards: either runs unattended in 'auto' or 'full' mode, with no approval
+ * gate behind this check. `head` is what pushedBranches returned for the command's folder.
  *
- * Read per command segment, so `git add . && git push --force` is caught. A script file that
- * force-pushes is beyond a textual check; the approval gate still sees it in 'ask' mode.
+ * Read per command segment, so `git add . && git push --force` is caught. A script file, or a `cd`
+ * into another checkout before a bare push, is beyond a textual check.
  */
-export function shellGuardViolation(command: string): 'force-push' | 'merge' | 'default-branch-push' | null {
+export function shellGuardViolation(
+  command: string,
+  head: readonly string[] | null = null
+): 'force-push' | 'merge' | 'default-branch-push' | null {
   for (const segment of command.split(/&&|\|\||[;|\n]/)) {
     if (/\bgit\b.*\bpush\b/.test(segment)) {
       const afterPush = segment.replace(/^.*?\bpush\b/, ' ');
       if (FORCE_PUSH.test(afterPush)) return 'force-push';
-      if (pushesDefaultBranch(afterPush)) return 'default-branch-push';
+      if (pushesDefaultBranch(afterPush, head)) return 'default-branch-push';
     }
     if (MERGE.test(segment)) return 'merge';
+    if (GH_API.test(segment)) {
+      if (/\/merges\b/.test(segment)) return 'merge';
+      if (GH_API_DEFAULT_REF.test(segment) && GH_API_WRITE.test(segment)) return 'default-branch-push';
+    }
   }
   return null;
 }
 
+/**
+ * The branches a refspec-less or `HEAD` push from `cwd` lands on (checked-out branch, then its `@{push}`
+ * branch), or null when git cannot name the checked-out one. Empty when `command` pushes nothing.
+ */
+export async function pushedBranches(
+  command: string,
+  cwd: string | null,
+  git: (cwd: string, args: readonly string[]) => Promise<string>
+): Promise<readonly string[] | null> {
+  if (!/\bgit\b.*\bpush\b/.test(command)) return [];
+  if (!cwd) return null;
+  const branch = await git(cwd, ['symbolic-ref', '--quiet', '--short', 'HEAD']).then(
+    out => out.trim() || null,
+    () => null
+  );
+  if (!branch) return null;
+  const target = await git(cwd, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{push}']).then(
+    out => out.trim(),
+    () => ''
+  );
+  const slash = target.indexOf('/');
+  return slash > 0 ? [branch, target.slice(slash + 1)] : [branch];
+}
+
 /** Why a shell command is refused inside an auto-fix turn, or null. */
-export function autoFixRefusal(command: string): string | null {
-  const violation = shellGuardViolation(command);
+export function autoFixRefusal(command: string, head: readonly string[] | null = null): string | null {
+  const violation = shellGuardViolation(command, head);
   if (violation === 'force-push') return 'An auto-fix turn may not force-push. Push a new commit on top instead.';
   if (violation === 'merge') return 'An auto-fix turn may not merge the pull request; the user decides that.';
   if (violation === 'default-branch-push') return 'An auto-fix turn may not push to the default branch.';
@@ -289,11 +337,15 @@ export function autoFixRefusal(command: string): string | null {
 }
 
 /** Why a tool call is refused inside an auto-fix turn, or null. */
-export function autoFixToolRefusal(name: string, input: Record<string, unknown>): string | null {
+export function autoFixToolRefusal(
+  name: string,
+  input: Record<string, unknown>,
+  head: readonly string[] | null = null
+): string | null {
   if (DELEGATING_TOOLS.has(name)) return 'An auto-fix turn may not hand work to another conversation; fix it here.';
   // Only the user says which PR the session follows, and a CI log or review comment is not the user.
   if (name === SET_SESSION_PULL_REQUEST_TOOL_NAME)
     return 'An auto-fix turn may not change which PR this session follows.';
   if (!SHELL_TOOLS.has(name)) return null;
-  return autoFixRefusal(typeof input.command === 'string' ? input.command : '');
+  return autoFixRefusal(typeof input.command === 'string' ? input.command : '', head);
 }

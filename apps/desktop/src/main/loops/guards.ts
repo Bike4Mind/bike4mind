@@ -18,13 +18,17 @@ export const LOOP_MERGE_TOOL_NAME = 'loop_merge_pr';
  * ban on session_spawn: a spawned child inherits the runner marking (and this guard) in ChatService.
  * session_send stays banned: the session it reaches has none of these guards nor the run's budget.
  */
-export function loopRunnerToolRefusal(name: string, input: Record<string, unknown>): string | null {
+export function loopRunnerToolRefusal(
+  name: string,
+  input: Record<string, unknown>,
+  head: readonly string[] | null = null
+): string | null {
   if (name === 'session_send')
     return 'A loop runner turn may not message another conversation; do the work here or with session_spawn.';
   if (name === SET_SESSION_PULL_REQUEST_TOOL_NAME)
     return 'A loop runner turn may not change which PR this session follows.';
   if (!SHELL_TOOLS.has(name)) return null;
-  const violation = shellGuardViolation(typeof input.command === 'string' ? input.command : '');
+  const violation = shellGuardViolation(typeof input.command === 'string' ? input.command : '', head);
   if (violation === 'force-push') return 'A loop runner turn may not force-push. Push a new commit on top instead.';
   if (violation === 'merge') return `A loop runner turn may not merge from the shell; call ${LOOP_MERGE_TOOL_NAME}.`;
   if (violation === 'default-branch-push') return 'A loop runner turn may not push to the default branch.';

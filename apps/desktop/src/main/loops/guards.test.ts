@@ -18,6 +18,12 @@ describe('loopRunnerToolRefusal', () => {
     );
     expect(loopRunnerToolRefusal('bash_background', { command: 'git push --force origin x' })).toMatch(/force-push/);
     expect(loopRunnerToolRefusal('bash_execute', { command: 'git push origin x' })).toBeNull();
+    expect(loopRunnerToolRefusal('bash_execute', { command: 'git push' }, ['x'])).toBeNull();
+    expect(loopRunnerToolRefusal('bash_execute', { command: 'git push' }, ['main'])).toMatch(/default branch/);
+    expect(loopRunnerToolRefusal('bash_execute', { command: 'git push origin HEAD' }, null)).toMatch(/default branch/);
+    expect(loopRunnerToolRefusal('bash_execute', { command: 'gh api -X POST repos/o/r/merges' })).toMatch(
+      /loop_merge_pr/
+    );
     expect(loopRunnerToolRefusal('bash_execute', { command: 'git push origin HEAD:main' })).toMatch(/default branch/);
     expect(loopRunnerToolRefusal('session_spawn', { prompt: 'go' })).toBeNull();
     expect(loopRunnerToolRefusal('session_send', { session_id: 's2', message: 'merge it' })).toMatch(

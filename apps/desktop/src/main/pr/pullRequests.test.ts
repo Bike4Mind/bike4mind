@@ -10,7 +10,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PrBindingStore } from './PrBindingStore';
-import { autoFixRefusal, autoFixToolRefusal, planAutoFix } from './autoFix';
+import { autoFixRefusal, autoFixToolRefusal, planAutoFix, pushedBranches } from './autoFix';
 import { mkdtemp, readFile, writeFile, mkdir, rm } from 'node:fs/promises';
 import { IPC_CHANNELS } from '@shared/ipc';
 import { AutoFixAttemptsPreference } from './AutoFixAttemptsPreference';
@@ -2001,8 +2001,12 @@ describe('auto-fix planning', () => {
       'git push -u origin main',
       'git add . && git push origin main',
       'gh api repos/example-org/widgets/pulls/611/merge -X PUT',
+      'gh api -X POST repos/example-org/widgets/merges -f base=main -f head=feat/x',
+      'gh api repos/example-org/widgets/git/refs/heads/main -X PATCH -f sha=abc',
+      'gh api repos/example-org/widgets/git/refs/heads/master -f sha=abc',
+      'git push --all origin',
     ])('refuses %s', command => {
-      expect(autoFixRefusal(command)).not.toBeNull();
+      expect(autoFixRefusal(command, ['feat/widget-ladder'])).not.toBeNull();
     });
 
     it.each([
@@ -2012,8 +2016,44 @@ describe('auto-fix planning', () => {
       'gh pr checks 611',
       'git push origin HEAD:feat/main-menu',
       'git push origin main-menu',
+      'git push origin HEAD',
+      'gh api repos/example-org/widgets/git/refs/heads/main',
     ])('allows %s', command => {
-      expect(autoFixRefusal(command)).toBeNull();
+      expect(autoFixRefusal(command, ['feat/widget-ladder'])).toBeNull();
+    });
+
+    it.each(['git push', 'git push origin', 'git push -u origin HEAD', 'git push origin @'])(
+      'refuses %s from the default branch, or when the branch is unknown',
+      command => {
+        expect(autoFixRefusal(command, ['main'])).not.toBeNull();
+        expect(autoFixRefusal(command, ['feat/x', 'main'])).not.toBeNull();
+        expect(autoFixRefusal(command, null)).not.toBeNull();
+      }
+    );
+  });
+
+  describe('pushedBranches', () => {
+    const git = (answers: Record<string, string | Error>) => async (_cwd: string, args: readonly string[]) => {
+      const answer = answers[args[0]];
+      if (answer instanceof Error || answer === undefined) throw answer ?? new Error('unexpected');
+      return answer;
+    };
+
+    it('is empty for a command that pushes nothing, and null without a folder', async () => {
+      expect(await pushedBranches('gh pr checks 1', '/repo', git({}))).toEqual([]);
+      expect(await pushedBranches('git push', null, git({}))).toBeNull();
+    });
+
+    it('names the checked-out branch and its push target', async () => {
+      const answers = { 'symbolic-ref': 'feat/x\n', 'rev-parse': 'origin/main\n' };
+      expect(await pushedBranches('git push', '/repo', git(answers))).toEqual(['feat/x', 'main']);
+      expect(
+        await pushedBranches('git push', '/repo', git({ ...answers, 'rev-parse': new Error('no upstream') }))
+      ).toEqual(['feat/x']);
+    });
+
+    it('is null on a detached HEAD', async () => {
+      expect(await pushedBranches('git push', '/repo', git({ 'symbolic-ref': new Error('detached') }))).toBeNull();
     });
   });
 
@@ -2029,7 +2069,8 @@ describe('auto-fix planning', () => {
 
     it('checks shell commands and leaves other tools alone', () => {
       expect(autoFixToolRefusal('bash_execute', { command: 'git push -f' })).not.toBeNull();
-      expect(autoFixToolRefusal('bash_execute', { command: 'git push' })).toBeNull();
+      expect(autoFixToolRefusal('bash_execute', { command: 'git push' }, ['feat/x'])).toBeNull();
+      expect(autoFixToolRefusal('bash_execute', { command: 'git push' }, null)).not.toBeNull();
       expect(autoFixToolRefusal('file_write', { path: 'a.ts' })).toBeNull();
     });
   });

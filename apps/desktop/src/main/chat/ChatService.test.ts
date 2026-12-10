@@ -1282,6 +1282,21 @@ describe('autoFix', () => {
       });
       expect(denied.error).toContain('may not force-push');
     });
+
+    it('denies a bare push inside an auto-fix turn when the folder has no branch to name', async () => {
+      const session = await service.createSession();
+      await service.setApprovalMode(session.id, 'auto');
+      await service.startAutomaticTurn(session.id, 'fix the build', origin);
+      await vi.waitUntil(() => streams.length === 1, { timeout: 5000, interval: 5 });
+      streams[0].write(toolTurn('c1', 'bash_execute', { command: 'git push', cwd: root }));
+      streams[0].write(frame('[DONE]'));
+
+      const denied = await vi.waitUntil(() => ended().find(call => call.status === 'denied'), {
+        timeout: 5000,
+        interval: 10,
+      });
+      expect(denied.error).toContain('may not push to the default branch');
+    });
   });
 });
 
