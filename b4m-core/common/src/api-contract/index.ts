@@ -228,6 +228,11 @@ export {
   removeProjectSystemPromptContract,
 } from './contracts/projectSharing.contract';
 export {
+  listSessionInvitesContract,
+  createSessionInviteContract,
+  revokeSessionInviteContract,
+} from './contracts/sessionSharing.contract';
+export {
   listAgentsContract,
   getAgentContract,
   createAgentContract,

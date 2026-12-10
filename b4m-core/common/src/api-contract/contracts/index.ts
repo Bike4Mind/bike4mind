@@ -255,6 +255,11 @@ import {
   removeProjectSystemPromptContract,
 } from './projectSharing.contract';
 import {
+  listSessionInvitesContract,
+  createSessionInviteContract,
+  revokeSessionInviteContract,
+} from './sessionSharing.contract';
+import {
   listAgentsContract,
   getAgentContract,
   createAgentContract,
@@ -490,6 +495,9 @@ export const CONTRACTS: readonly EndpointContract[] = [
   addProjectSystemPromptsContract,
   updateProjectSystemPromptContract,
   removeProjectSystemPromptContract,
+  listSessionInvitesContract,
+  createSessionInviteContract,
+  revokeSessionInviteContract,
   listAgentsContract,
   getAgentContract,
   createAgentContract,

@@ -165,6 +165,10 @@ export const operations = {
     method: 'POST',
     path: '/api/v1/sessions',
   },
+  createSessionInvite: {
+    method: 'POST',
+    path: '/api/v1/sessions/{id}/invites',
+  },
   createSessionTurn: {
     method: 'POST',
     path: '/api/v1/turns',
@@ -701,6 +705,10 @@ export const operations = {
     method: 'GET',
     path: '/api/v1/sessions/{id}/files',
   },
+  listSessionInvites: {
+    method: 'GET',
+    path: '/api/v1/sessions/{id}/invites',
+  },
   listSessionQuests: {
     method: 'GET',
     path: '/api/v1/sessions/{id}/quests',
@@ -844,6 +852,10 @@ export const operations = {
   revokeRemoteDevice: {
     method: 'POST',
     path: '/api/v1/remote-hosts/devices/{deviceId}/revoke',
+  },
+  revokeSessionInvite: {
+    method: 'DELETE',
+    path: '/api/v1/sessions/{id}/invites/{invite_id}',
   },
   runFunctionTests: {
     method: 'POST',

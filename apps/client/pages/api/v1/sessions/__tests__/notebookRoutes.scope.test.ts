@@ -1,6 +1,6 @@
 // @vitest-environment node
 /**
- * Scope posture of the session files, semantic search and message routes: each contract declares the
+ * Scope posture of the session files, semantic search, message and invite routes: each contract declares the
  * notebook scopes, the handlers hand them to the API-key chain, and the real gate decision denies a key
  * that holds neither. `baseApi` is stubbed (no DB, no auth chain) but records the options
  * `nextRouteForContract` passes it; the contract adapter itself runs for real.
@@ -9,9 +9,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMocks } from 'node-mocks-http';
 import {
   ApiKeyScope,
+  createSessionInviteContract,
   deleteSessionMessageContract,
   getSessionMessageContract,
   listSessionFilesContract,
+  listSessionInvitesContract,
+  revokeSessionInviteContract,
   searchSessionsContract,
   updateSessionMessageContract,
 } from '@bike4mind/common';
@@ -108,6 +111,9 @@ const ROUTES = [
   { name: 'getSessionMessage', contract: getSessionMessageContract, scopes: READ },
   { name: 'updateSessionMessage', contract: updateSessionMessageContract, scopes: WRITE },
   { name: 'deleteSessionMessage', contract: deleteSessionMessageContract, scopes: WRITE },
+  { name: 'listSessionInvites', contract: listSessionInvitesContract, scopes: READ },
+  { name: 'createSessionInvite', contract: createSessionInviteContract, scopes: WRITE },
+  { name: 'revokeSessionInvite', contract: revokeSessionInviteContract, scopes: WRITE },
 ];
 
 describe('notebook route scopes', () => {
