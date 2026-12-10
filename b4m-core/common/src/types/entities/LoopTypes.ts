@@ -599,10 +599,11 @@ export interface ILoopRepository extends IBaseRepository<ILoop> {
   /** Moves a credit-paused loop to the back of `listAutoPaused`'s credit check order. */
   deferCreditsResumeCheck(id: string, at: Date): Promise<void>;
   /**
-   * Sets a loop paused with this `autoResume` back to `live`, due at `now`, clearing `autoResume` and
-   * `statusReason`. Conditional on both, so an owner's edit landing first wins. False when nothing matched.
+   * Sets a loop paused with this `autoResume` back to `live`, due at `nextRunAt` (null: not due, for a `tickets`
+   * wake-mode loop), clearing `autoResume` and `statusReason`. Conditional on both, so an owner's edit landing first
+   * wins. False when nothing matched.
    */
-  resumeAutoPaused(id: string, kind: LoopAutoResume, now: Date): Promise<boolean>;
+  resumeAutoPaused(id: string, kind: LoopAutoResume, nextRunAt: Date | null): Promise<boolean>;
   /**
    * Folds a finished desktop run into its loop: its memory, `lastRunAt`, and one more `runCount`. Never touches
    * `activeExecutionIds`, which only cloud runs hold. The memory replaces the loop's when nothing wrote it since

@@ -875,7 +875,10 @@ async function resumeIfDue(loop: ILoop, now: Date): Promise<boolean> {
     await loopRepository.deferCreditsResumeCheck(loop.id, now);
     return false;
   }
-  if (!(await loopRepository.resumeAutoPaused(loop.id, kind, now))) return false;
+  // A `tickets` wake-mode loop runs only for a ticket, so it is due again only if one is ready.
+  const tickets = loop.wakeMode === 'tickets';
+  if (!(await loopRepository.resumeAutoPaused(loop.id, kind, tickets ? null : now))) return false;
+  if (tickets) await makeDueIfReady({ ...loop, status: 'live' }, now);
   if (!loop.lastExecutionId) return true;
   await loopEventRepository.recordAutoResumed({
     loopId: loop.id,

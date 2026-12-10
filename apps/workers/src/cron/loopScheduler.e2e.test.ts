@@ -1151,6 +1151,27 @@ describe('runLoopSchedulerTick - budget and auto-resume', () => {
     expect(await openNotices()).toHaveLength(0);
   });
 
+  it('resumes a tickets wake-mode loop at midnight due only when a ticket is ready', async () => {
+    const paused = { status: 'paused', autoResume: 'budget', statusReason: BUDGET_PAUSE_REASON, nextRunAt: MIDNIGHT };
+    const idle = await createLoop({ ...paused, wakeMode: 'tickets' });
+    const busy = await createLoop({ ...paused, wakeMode: 'tickets', sessionId: 'session-2' });
+    await WorkItem.create({
+      userId: 'user-1',
+      loopId: busy.id,
+      title: 'Write the summary',
+      stage: 'todo',
+      priority: 'p1',
+    });
+
+    await runLoopSchedulerTick(MIDNIGHT, logger);
+
+    const idleAfter = await reload(idle.id);
+    expect(idleAfter.status).toBe('live');
+    expect(idleAfter.nextRunAt).toBeUndefined();
+    expect(h.startAgentExecution).toHaveBeenCalledTimes(1);
+    expect(h.startAgentExecution.mock.calls[0][0]).toMatchObject({ loopId: busy.id });
+  });
+
   it('keeps a credit pause while the balance is empty and resumes once it is positive', async () => {
     balance = { currentCredits: 0 };
     const loop = await createLoop({ activeExecutionIds: ['exec-0'], lastExecutionId: 'exec-0' });

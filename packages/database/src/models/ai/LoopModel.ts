@@ -502,10 +502,13 @@ export class LoopRepository extends BaseRepository<ILoop> implements ILoopReposi
     );
   }
 
-  async resumeAutoPaused(id: string, kind: LoopAutoResume, now: Date): Promise<boolean> {
+  async resumeAutoPaused(id: string, kind: LoopAutoResume, nextRunAt: Date | null): Promise<boolean> {
     const result = await this.loopModel.updateOne(
       { _id: id, status: 'paused', autoResume: kind },
-      { $set: { status: 'live', nextRunAt: now }, $unset: { autoResume: '', statusReason: '' } },
+      {
+        $set: { status: 'live', ...(nextRunAt && { nextRunAt }) },
+        $unset: { autoResume: '', statusReason: '', ...(!nextRunAt && { nextRunAt: '' }) },
+      },
       { runValidators: true }
     );
     return result.modifiedCount > 0;

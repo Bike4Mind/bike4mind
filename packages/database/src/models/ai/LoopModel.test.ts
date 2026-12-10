@@ -143,6 +143,12 @@ describe('LoopRepository', () => {
       expect(resumed).toMatchObject({ status: 'live', nextRunAt: now });
       expect(resumed?.autoResume).toBeUndefined();
       expect(resumed?.statusReason).toBeUndefined();
+
+      const tickets = await create({ status: 'paused', autoResume: 'budget', nextRunAt: now });
+      expect(await loopRepository.resumeAutoPaused(tickets.id, 'budget', null)).toBe(true);
+      const notDue = await loopRepository.findById(tickets.id);
+      expect(notDue?.status).toBe('live');
+      expect(notDue?.nextRunAt).toBeUndefined();
       expect((await loopRepository.findById(owner.id))?.status).toBe('paused');
     });
   });
