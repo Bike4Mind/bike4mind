@@ -62,6 +62,9 @@ import com.bike4mind.kit.chat.ChatSendWire
 import com.bike4mind.kit.chat.LiveChatBackend
 import com.bike4mind.kit.credits.CreditsController
 import com.bike4mind.kit.environment.ServerEnvironment
+import com.bike4mind.kit.lakes.LakeDownloads
+import com.bike4mind.kit.lakes.LakesBackend
+import com.bike4mind.kit.lakes.LakesWire
 import com.bike4mind.kit.media.FileMediaListCache
 import com.bike4mind.kit.media.LineageController
 import com.bike4mind.kit.media.MediaDetailController
@@ -199,6 +202,8 @@ class AppGraph(context: Context, val environment: ServerEnvironment) {
     val photos = PhotoUploader(captureWire, media)
     private val transcription = TranscriptionWire(environment, http, storageHttp)
     private val obligations = ObligationsWire(environment, http)
+    val lakes: LakesBackend = LakesWire(environment, http)
+    val lakeDownloads = LakeDownloads(lakes)
 
     /** One "Hand to assistant" run for a scanned bill. */
     fun obligationHandoff() = ObligationHandoffController(captureWire, obligations)
