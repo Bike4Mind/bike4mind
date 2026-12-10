@@ -1,6 +1,7 @@
 import {
   IInviteDocument,
   IInviteRepository,
+  isLinkOnlyInvite,
   IUserDocument,
   NotFoundError,
   secureParameters,
@@ -18,7 +19,10 @@ type RefuseWholeInviteParameters = z.infer<typeof refuseWholeInviteSchema>;
 
 interface RefuseWholeInviteAdapters {
   db: InviteTypeAuthAdapters & {
-    invites: Pick<IInviteRepository, 'findById' | 'findByToken' | 'refusePendingRecipient' | 'closeInvite'>;
+    invites: Pick<
+      IInviteRepository,
+      'findById' | 'findByToken' | 'refusePendingRecipient' | 'closeInvite' | 'markRevoked'
+    >;
   };
 }
 
@@ -66,5 +70,8 @@ export const refuseWholeInvite = async (
   }
 
   await authorizeByInviteType(user, invite.type, invite.documentId, db, { requireManageGroups: true });
+  // canViewInvite reads revokedAt to tell a share link's holder it was revoked; same rule as cancelInvite
+  // and DELETE /api/invites/[id]. markRevoked also zeroes `remaining`, and a link invite has no `pending`.
+  if (isLinkOnlyInvite(invite)) return db.invites.markRevoked(invite.id);
   return db.invites.closeInvite(invite.id);
 };

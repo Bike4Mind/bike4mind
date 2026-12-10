@@ -20,6 +20,7 @@ const { state, logEvent } = vi.hoisted(() => ({
 
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => state.navigate,
+  useRouter: () => ({ state: { location: { href: '/gears' } } }),
   useRouterState: ({ select }: { select: (s: { location: { pathname: string } }) => string }) =>
     select({ location: { pathname: '/gears' } }),
 }));
