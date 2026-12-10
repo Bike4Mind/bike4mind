@@ -105,6 +105,12 @@ describe('useRealtimeVoiceStore', () => {
     expect(second).toEqual({});
   });
 
+  it('asks the SDK for agent lines without expressive audio tags', async () => {
+    await store.getState().start('nb-1');
+
+    expect(callbacks()).toMatchObject({ stripAudioTags: true });
+  });
+
   it('hangs up, settles the hold and closes the screen on end', async () => {
     await store.getState().start('nb-1');
     callbacks().onConnect({ conversationId: 'conv-1' });

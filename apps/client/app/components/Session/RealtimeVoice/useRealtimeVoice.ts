@@ -234,6 +234,8 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
       const started = await Conversation.startSession({
         conversationToken: boot.conversationToken,
         connectionType: 'webrtc',
+        // The agent marks its tone with tags such as [friendly]; they are for the voice, not for reading.
+        stripAudioTags: true,
         ...(voiceId ? { overrides: { tts: { voiceId } } } : {}),
         onConnect: () => {
           if (stale()) return;
