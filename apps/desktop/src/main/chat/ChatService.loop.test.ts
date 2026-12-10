@@ -55,7 +55,12 @@ describe('ChatService /loop', () => {
           : null,
       getEnvironmentUrl: () => 'http://localhost:3000',
       queue: new MessageQueue(() => undefined),
-      skills: { get: getSkill, forModel: async () => [], dispose: vi.fn() } as unknown as SkillCatalog,
+      skills: {
+        get: getSkill,
+        forModel: async () => [],
+        readableDirectories: async () => [],
+        dispose: vi.fn(),
+      } as unknown as SkillCatalog,
       emit: () => undefined,
     });
     id = (await service.createSession()).id;
@@ -378,7 +383,12 @@ describe('loopTool', () => {
         access: { list: async () => [] } as unknown as AccessStore,
         approvals,
         queue: new MessageQueue(() => undefined),
-        skills: { get: getSkill, forModel: async () => [], dispose: vi.fn() } as unknown as SkillCatalog,
+        skills: {
+          get: getSkill,
+          forModel: async () => [],
+          readableDirectories: async () => [],
+          dispose: vi.fn(),
+        } as unknown as SkillCatalog,
         logger: { debug: vi.fn(), warn: vi.fn() },
         getApiClient: () =>
           ({

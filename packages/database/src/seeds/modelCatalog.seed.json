@@ -1677,7 +1677,8 @@
         "supportsTools": true,
         "supportsImageVariation": false,
         "lifecycle": {
-          "status": "active"
+          "status": "deprecated",
+          "deprecationDate": "2026-12-15"
         },
         "description": "Google's Gemini 4 Argon, a Gemini 4 thinking model with text, image, audio, video and PDF input.",
         "logoFile": "Google_logo.png",
