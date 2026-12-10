@@ -119,6 +119,33 @@ describe('useRealtimeVoiceStore', () => {
     expect(callbacks()).toMatchObject({ stripAudioTags: true });
   });
 
+  describe('web search tool', () => {
+    const SEARCH = '/api/tools/web-search';
+
+    it('answers the agent with results from our search route, run as the caller', async () => {
+      await store.getState().start('nb-1');
+      h.post.mockImplementation(async (url: string) =>
+        url === SEARCH ? { data: { result: 'Paris is the capital of France.' } } : { data: {} }
+      );
+
+      const answer = await callbacks().clientTools.web_search({ query: 'capital of France' });
+
+      expect(h.post).toHaveBeenCalledWith(SEARCH, { query: 'capital of France', num_results: 3 });
+      expect(answer).toBe('Paris is the capital of France.');
+    });
+
+    it('fails the tool call with a reason the agent can say when the search is refused', async () => {
+      await store.getState().start('nb-1');
+      h.post.mockImplementation(async (url: string) => {
+        if (url === SEARCH) throw new Error('Rate limit reached');
+        return { data: {} };
+      });
+
+      await expect(callbacks().clientTools.web_search({ query: 'news' })).rejects.toThrow('Rate limit reached');
+      expect(store.getState().phase).toBe('connecting');
+    });
+  });
+
   describe('microphone warm-up', () => {
     it('opens the microphone at once, before the start request is answered', async () => {
       let answer!: (value: unknown) => void;

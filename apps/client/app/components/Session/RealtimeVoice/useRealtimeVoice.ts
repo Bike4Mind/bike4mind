@@ -11,6 +11,7 @@ import { beginConnectProbe, endConnectProbe, markConnectStep, markSessionRequest
 import { addAgentLine, addUserLine, applyCorrection, type VoiceTurn } from './realtimeTurns';
 import { getPreferredVoiceId } from './realtimeVoices';
 import { createTurnWriter } from './turnWriter';
+import { executeVoiceTool } from '../VoiceSessionModal/voiceToolExecutor';
 
 interface SessionsResponse {
   sessionId: string;
@@ -152,6 +153,16 @@ function releaseWarmMicrophone(): void {
   void pending?.then(stream => stream?.getTracks().forEach(track => track.stop()));
 }
 
+// Tools the agent declares as client tools run here, as the caller, so they are billed and rate-limited
+// like any other use. A thrown error reaches the agent as a failed call it can explain.
+const clientTools = {
+  web_search: async (params: Record<string, unknown>): Promise<string> => {
+    const outcome = await executeVoiceTool('web_search', params);
+    if (!outcome.success) throw new Error(outcome.error);
+    return outcome.result ?? '';
+  },
+};
+
 /** Closes the transport, stops the timers and settles the hold of whatever call is up. */
 function hangUp(): void {
   generation++;
@@ -257,6 +268,7 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
         connectionType: 'webrtc',
         // The agent marks its tone with tags such as [friendly]; they are for the voice, not for reading.
         stripAudioTags: true,
+        clientTools,
         ...(voiceId ? { overrides: { tts: { voiceId } } } : {}),
         onConnect: () => {
           if (stale()) return;
