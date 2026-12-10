@@ -13,25 +13,25 @@ function sourceFiles(directory: string): string[] {
 }
 
 /**
- * The `typed` mark is what lets a named signed-in site open without a card, so it must come from exactly one
- * place: the user-message build in ChatService.acceptTurn. A new source of user-role messages (a mapper, a
- * store write, another caller of send) that set it would let text nobody typed here name a site.
+ * `ChatMessage.typedText` is what lets a named signed-in site open without a card. This test enforces that only
+ * the composer build in ChatService sets it on a stored message: no mapper, store write or other caller of
+ * send may, and the host's turn/send handler is the one place that forwards it into a send.
  */
-describe('the typed mark', () => {
-  it('is set in one place only', () => {
-    const setters = sourceFiles(SOURCE_ROOT).flatMap(file =>
-      readFileSync(file, 'utf8')
-        .split('\n')
-        .flatMap((line, index) =>
-          /\btyped:\s*true\b/.test(line) ? [`${file.slice(SOURCE_ROOT.length)}:${index + 1}`] : []
-        )
-    );
-    expect(setters).toHaveLength(1);
-    expect(setters[0]).toContain('ChatService.ts');
+describe('typedText', () => {
+  const sets = (file: string) =>
+    readFileSync(file, 'utf8')
+      .split('\n')
+      .filter(line => /\btypedText:\s/.test(line));
+  const files = [...sourceFiles(SOURCE_ROOT)];
+
+  it('is set on a stored message in one place only', () => {
+    const setters = files.filter(file => /[\\/]main[\\/]/.test(file) && sets(file).length > 0);
+    expect(setters.map(file => file.slice(SOURCE_ROOT.length))).toEqual([join('/main', 'chat', 'ChatService.ts')]);
+    expect(sets(setters[0])).toHaveLength(1);
   });
 
-  it('is requested by the composer handler alone', () => {
-    const callers = sourceFiles(SOURCE_ROOT).filter(file => /fromComposer:\s*true/.test(readFileSync(file, 'utf8')));
-    expect(callers.map(file => file.slice(SOURCE_ROOT.length))).toEqual([join('/host', 'HostRuntime.ts')]);
+  it('is forwarded into a send by the host turn/send handler alone', () => {
+    const forwarders = files.filter(file => /[\\/]host[\\/]/.test(file) && sets(file).length > 0);
+    expect(forwarders.map(file => file.slice(SOURCE_ROOT.length))).toEqual([join('/host', 'HostRuntime.ts')]);
   });
 });

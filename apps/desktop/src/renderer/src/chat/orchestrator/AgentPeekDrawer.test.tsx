@@ -358,7 +358,7 @@ describe('AgentPeekDrawer', () => {
     expect(chat.sendMessage).not.toHaveBeenCalled();
     await pressEnter();
     expect(chat.sendMessage).toHaveBeenCalledTimes(1);
-    expect(chat.sendMessage).toHaveBeenCalledWith({ sessionId: 'a1', text: 'hello' });
+    expect(chat.sendMessage).toHaveBeenCalledWith({ sessionId: 'a1', text: 'hello', typedText: 'hello' });
     expect(query('orchestrator-peek-queued-note')).toBeNull();
     expect(input().value).toBe('');
   });
@@ -387,7 +387,12 @@ describe('AgentPeekDrawer', () => {
     await act(async () => finishUpload({ attachments: [attachment], rejected: [], failed: [] }));
     expect(el('attachment-row').textContent).toContain('notes.txt');
     await pressEnter();
-    expect(chat.sendMessage).toHaveBeenCalledWith({ sessionId: 'worker-1', text: '', attachments: [attachment] });
+    expect(chat.sendMessage).toHaveBeenCalledWith({
+      sessionId: 'worker-1',
+      text: '',
+      typedText: '',
+      attachments: [attachment],
+    });
     expect(query('attachment-row')).toBeNull();
   });
 
@@ -403,7 +408,7 @@ describe('AgentPeekDrawer', () => {
     await renderDrawer(agentFixture('worker-2'));
     expect(query('attachment-row')).toBeNull();
     await typeAndSend('hello');
-    expect(chat.sendMessage).toHaveBeenLastCalledWith({ sessionId: 'worker-2', text: 'hello' });
+    expect(chat.sendMessage).toHaveBeenLastCalledWith({ sessionId: 'worker-2', text: 'hello', typedText: 'hello' });
   });
 
   it('shows the queued note, cancels, and sends now with the queued id', async () => {

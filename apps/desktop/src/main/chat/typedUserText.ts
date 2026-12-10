@@ -35,5 +35,5 @@ async function rootChat(store: SessionReader, from: ChatSession): Promise<ChatSe
 
 function typedMessages(session: ChatSession | null): string[] {
   if (!session) return [];
-  return session.messages.filter(isTypedHere).map(message => message.content);
+  return session.messages.filter(isTypedHere).map(message => message.typedText ?? '');
 }

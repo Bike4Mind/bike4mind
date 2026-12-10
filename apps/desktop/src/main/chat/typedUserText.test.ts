@@ -9,7 +9,7 @@ function message(role: ChatMessage['role'], content: string, extra: Partial<Chat
 
 /** What acceptTurn stores for text from the composer. */
 function composer(content: string, extra: Partial<ChatMessage> = {}): ChatMessage {
-  return message('user', content, { typed: true, ...extra });
+  return message('user', content, { typedText: content, ...extra });
 }
 
 function session(id: string, messages: ChatMessage[], parentSessionId?: string): ChatSession {
@@ -44,6 +44,13 @@ describe('userTypedText', () => {
       composer('typed two'),
     ]);
     expect(await userTypedText(storeOf(chat), 'root')).toEqual(['typed one', 'typed two']);
+  });
+
+  it('reads only the part the person typed, not the quote above it', async () => {
+    const chat = session('root', [
+      message('user', 'Regarding:\n> assistant said github.com\n\nmy words', { typedText: 'my words' }),
+    ]);
+    expect(await userTypedText(storeOf(chat), 'root')).toEqual(['my words']);
   });
 
   it("gives a sub-agent its root chat's typed text, never its own brief", async () => {

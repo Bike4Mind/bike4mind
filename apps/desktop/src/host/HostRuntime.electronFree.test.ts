@@ -277,6 +277,37 @@ describe('HostServer without Electron', () => {
   });
 });
 
+describe('turn/send and typed text', () => {
+  async function sendThroughProtocol(params: { text: string; typedText?: string }) {
+    const { runtime } = await headlessRuntime();
+    const created = await runtime.createSession();
+    const send = vi.spyOn(runtime.service, 'send').mockResolvedValue({ ok: true } as never);
+    const server = new HostServer(runtime, new HostEventRelay(vi.fn()), { warn: vi.fn() });
+    const transport = createInProcessTransport(server, vi.fn());
+    await transport.request('turn/send', { sessionId: created.id, ...params });
+    transport.close();
+    server.dispose();
+    return send.mock.calls[0];
+  }
+
+  it('gives a send that carries no typed text no typed mark', async () => {
+    const [, , , options] = (await sendThroughProtocol({ text: 'open mail.example.com' })) ?? [];
+    expect(options).not.toHaveProperty('typedText');
+  });
+
+  it('passes the typed part of a send that carries it to the service', async () => {
+    const [, text, , options] =
+      (await sendThroughProtocol({ text: 'Regarding:\n> quoted\n\nmine', typedText: 'mine' })) ?? [];
+    expect(text).toBe('Regarding:\n> quoted\n\nmine');
+    expect(options).toMatchObject({ typedText: 'mine' });
+  });
+
+  it('ignores a typed part that is not a string', async () => {
+    const [, , , options] = (await sendThroughProtocol({ text: 'x', typedText: 5 as never })) ?? [];
+    expect(options).not.toHaveProperty('typedText');
+  });
+});
+
 describe('HostRuntime projects without Electron', () => {
   it('creates a Code session in a repository and remembers its folder in the data directory', async () => {
     const { runtime, dataDirectory } = await headlessRuntime();

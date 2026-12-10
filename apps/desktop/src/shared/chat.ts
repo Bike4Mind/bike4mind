@@ -991,11 +991,11 @@ export interface ChatMessage {
    */
   seed?: true;
   /**
-   * Set only on a user message whose text came from this app's composer in this chat (the single build
-   * in ChatService.acceptTurn). A named site is read only from these. A message stored without it, such
-   * as one from before the mark existed, counts for nothing there.
+   * What the person typed in this app's composer, without any quote above it; set only by the user-message
+   * build in ChatService.acceptTurn. A named site is read from this alone, so a message stored without it
+   * names none.
    */
-  typed?: true;
+  typedText?: string;
   /**
    * What the THREAD shows in place of `content`, on messages the app wrote rather than either
    * speaker.
@@ -2063,6 +2063,12 @@ export interface SendMessageRequest {
    * e.g. the part a point-and-edit request in the 3D pane is about.
    */
   notes?: string[];
+  /**
+   * What the person typed in the composer, without any quote above it. Sent only where a person typed the
+   * text and pressed send; absent, the stored message counts as nothing the person typed (a named signed-in
+   * site is read from it). Never set by app-written prompts, replays, edits or regenerates.
+   */
+  typedText?: string;
 }
 
 /**
@@ -2089,8 +2095,8 @@ export interface ChatQueuedMessage {
   /** Descriptors whose bytes are already on disk; they are held back from pruning while queued. */
   attachments?: ChatAttachment[];
   queuedAt: string;
-  /** Every line of this entry came from the composer; the message it becomes is marked `typed`. */
-  composer?: true;
+  /** The composer's own words in this entry, when every line of it came from the composer. */
+  typedText?: string;
   /**
    * Set when another conversation sent this rather than the user typing it. A relay never
    * merges with what the user is typing and never goes back to their composer; see

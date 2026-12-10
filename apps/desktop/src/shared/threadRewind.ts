@@ -64,11 +64,11 @@ export function isUserAuthored(message: ChatMessage): boolean {
 }
 
 /**
- * Whether the text came from this app's composer in this chat: the `typed` mark, which only
+ * Whether the text came from this app's composer in this chat: `typedText`, which only
  * ChatService.acceptTurn sets, on top of everything isUserAuthored refuses.
  */
 export function isTypedHere(message: ChatMessage): boolean {
-  return message.typed === true && isUserAuthored(message);
+  return typeof message.typedText === 'string' && isUserAuthored(message);
 }
 
 /**

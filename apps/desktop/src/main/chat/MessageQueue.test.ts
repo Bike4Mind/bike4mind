@@ -37,12 +37,12 @@ describe('MessageQueue', () => {
     expect(queue.list('a').map(message => message.text)).toEqual(['one\ntwo']);
   });
 
-  it('marks an entry as composer text only while every line of it came from the composer', () => {
-    expect(queue.enqueue('a', 'one', [], [], true).composer).toBe(true);
-    expect(queue.enqueue('a', 'two', [], [], true).composer).toBe(true);
-    expect(queue.enqueue('a', 'three').composer).toBeUndefined();
-    expect(queue.enqueue('a', 'four', [], [], true).composer).toBeUndefined();
-    expect(queue.enqueue('b', 'plain').composer).toBeUndefined();
+  it('keeps the composer words only while every line of an entry came from the composer', () => {
+    expect(queue.enqueue('a', 'Regarding:\n> q\n\none', [], [], 'one').typedText).toBe('one');
+    expect(queue.enqueue('a', 'two', [], [], 'two').typedText).toBe('one\ntwo');
+    expect(queue.enqueue('a', 'three').typedText).toBeUndefined();
+    expect(queue.enqueue('a', 'four', [], [], 'four').typedText).toBeUndefined();
+    expect(queue.enqueue('b', 'plain').typedText).toBeUndefined();
   });
 
   it('keeps each task reminder when typed messages merge into one turn', () => {

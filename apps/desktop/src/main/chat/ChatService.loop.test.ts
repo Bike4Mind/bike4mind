@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { userTypedText } from './typedUserText';
 import { ChatService } from './ChatService';
 import { SessionStore } from './SessionStore';
 import { MessageQueue } from './MessageQueue';
@@ -93,11 +94,12 @@ describe('ChatService /loop', () => {
     ).toEqual(['check the job', 'check the job']);
   });
 
-  it('does not mark a loop prompt as typed', async () => {
+  it('stores a loop prompt as text nobody typed', async () => {
     expect((await service.loopCommand(id, '30s check the job')).ok).toBe(true);
     await waitForPosts(1);
     const user = (await store.get(id))?.messages.filter(message => message.role === 'user') ?? [];
-    expect(user.map(message => message.typed)).toEqual([undefined]);
+    expect(user.map(message => message.typedText)).toEqual([undefined]);
+    expect(await userTypedText(store, id)).toEqual([]);
     await finish();
   });
 

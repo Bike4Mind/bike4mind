@@ -616,8 +616,11 @@ type SendOptions = {
   };
   /** Only launchSpawned may consume the initial-turn reservation. */
   spawnSeed?: true;
-  /** The text came from this app's composer. Only HostRuntime.sendMessage sets it; it becomes the `typed` mark. */
-  fromComposer?: true;
+  /**
+   * The part of the text the person typed in this app's composer (the prompt minus any quote). Only a
+   * `turn/send` that carries it sets it; it is stored as ChatMessage.typedText.
+   */
+  typedText?: string;
   /** A taken queue entry must never fall back into the queue. */
   released?: ChatQueuedMessage;
   /** A spawned session inherits its parent's relay depth. */
@@ -4232,13 +4235,7 @@ export class ChatService {
       return {
         ok: true,
         queued: true,
-        message: this.deps.queue.enqueue(
-          sessionId,
-          prompt,
-          attachments,
-          turnOptions.notes,
-          options.fromComposer === true
-        ),
+        message: this.deps.queue.enqueue(sessionId, prompt, attachments, turnOptions.notes, options.typedText),
       };
     }
 
@@ -4720,9 +4717,10 @@ export class ChatService {
     // stateless completions endpoint under - the same compromise the spawned-session report
     // makes - but `system` and `relay` are what the thread and the wire read, so it is never
     // shown or replayed as something this user said.
-    // The one place a message is marked `typed`; a guard test fails if another appears.
+    // The one place a message gets `typedText`; a guard test fails if another appears.
+    const typedText = options.typedText ?? released?.typedText;
     const typedHere =
-      (options.fromComposer === true || released?.composer === true) &&
+      typedText !== undefined &&
       !released?.relay &&
       !released?.automatic &&
       !options.spawnSeed &&
@@ -4739,7 +4737,7 @@ export class ChatService {
         ? { system: true, automatic: released.automatic, display: automaticDisplay(released.automatic) }
         : {}),
       ...(options.spawnSeed ? { seed: true } : {}),
-      ...(typedHere ? { typed: true } : {}),
+      ...(typedHere ? { typedText: typedText.trim() } : {}),
       ...(attached.length > 0 ? { attachments: attached } : {}),
       ...(skill ? { skill } : {}),
       ...(notes?.length ? { notes: [...notes] } : {}),

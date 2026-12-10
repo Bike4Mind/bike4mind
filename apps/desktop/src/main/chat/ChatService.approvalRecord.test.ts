@@ -709,12 +709,13 @@ describe('ChatService approval record', () => {
       mode: ChatApprovalMode,
       said: string,
       ids: string[] = ['c1'],
-      existing?: { id: string }
+      existing?: { id: string },
+      typedText: string | undefined = said
     ): Promise<void> {
       const index = streams.length;
       const created = existing ?? (await service.createSession());
       await service.setApprovalMode(created.id, mode);
-      await service.send(created.id, said, [], { fromComposer: true });
+      await service.send(created.id, said, [], typedText === undefined ? {} : { typedText });
       await vi.waitUntil(() => streams.length === index + 1, { timeout: 5000, interval: 5 });
       streams[index].write(
         frame({
@@ -750,26 +751,36 @@ describe('ChatService approval record', () => {
 
     const NAMING = 'open mail.example.com';
     const relay = { fromSessionId: 'other', fromTitle: 'Other', hops: 1 };
-    // Every source below names the site and none of it came from the composer's single `typed` build, so each
-    // asks. Marking one `typed: true` by hand checks that the other flags refuse it too.
+    // Messages stored with another flag set that refuse the site even when `typedText` is present, and one
+    // stored with no `typedText` (as before the field existed). Loop and imported messages are built by their
+    // real paths in ChatService.loop.test and claudeImport.test.
     it.each<[string, Partial<ChatMessage>, string]>([
-      ['a message with no mark, as stored before the mark existed', {}, NAMING],
-      ['a loop prompt (stored without the mark)', {}, NAMING],
-      ['an imported message (the mappers never set the mark)', {}, NAMING],
-      ['a seed brief', { typed: true, seed: true }, NAMING],
-      ['a relay', { typed: true, system: true, relay }, NAMING],
+      ['a message with no typedText, as stored before the field existed', {}, NAMING],
+      ['a seed brief', { typedText: NAMING, seed: true }, NAMING],
+      ['a relay', { typedText: NAMING, system: true, relay }, NAMING],
       [
         'an automatic turn',
-        { typed: true, system: true, automatic: { kind: 'background-exit', processIds: [], summary: 's' } },
+        { typedText: NAMING, system: true, automatic: { kind: 'background-exit', processIds: [], summary: 's' } },
         NAMING,
       ],
-      ['a run-here suggestion', { typed: true }, `${RUN_HERE_PREAMBLE}\n\n${NAMING}`],
-      ['a skill body', { typed: true, skill: { name: 's' } as ChatMessage['skill'] }, NAMING],
+      ['a run-here suggestion', { typedText: NAMING }, `${RUN_HERE_PREAMBLE}\n\n${NAMING}`],
+      ['a skill body', { typedText: NAMING, skill: { name: 's' } as ChatMessage['skill'] }, NAMING],
     ])('asks when only %s names the site', async (_source, extra, content) => {
       const created = await service.createSession();
       await store.appendMessage(created.id, stored(content, extra));
-      await openSignedInSite('auto', 'check the inbox', ['c1'], created);
+      await openSignedInSite('auto', 'check the inbox', ['c1'], created, undefined);
       await awaitCall('c1', 'awaiting-approval');
+    });
+
+    it('asks when only the quote above a composer message names the site, and runs when the typed part does', async () => {
+      const quoted = (typed: string) => `Regarding:\n> ${NAMING}\n\n${typed}`;
+      await openSignedInSite('auto', quoted('check the inbox'), ['c1'], undefined, 'check the inbox');
+      await awaitCall('c1', 'awaiting-approval');
+      await openSignedInSite('auto', quoted(NAMING), ['c2'], undefined, NAMING);
+      expect((await awaitCall('c2', 'done')).approval?.decidedBy).toEqual({
+        kind: 'named-site',
+        host: 'mail.example.com',
+      });
     });
 
     it('runs when a composer message names the site', async () => {
@@ -778,22 +789,21 @@ describe('ChatService approval record', () => {
       expect(done.approval?.decidedBy).toEqual({ kind: 'named-site', host: 'mail.example.com' });
     });
 
-    it('marks a composer message `typed` and nothing the composer did not send', async () => {
+    it('stores the typed part on a send that carries it and on nothing else', async () => {
       const created = await service.createSession();
-      await service.send(created.id, 'hello', [], { fromComposer: true });
+      await service.send(created.id, 'Regarding:\n> quoted\n\n  hello ', [], { typedText: '  hello ' });
       await vi.waitUntil(() => streams.length >= 1, { timeout: 5000, interval: 5 });
-      streams[streams.length - 1].write(frame('[DONE]'));
-      await vi.waitUntil(async () => !service.isSessionBusy(created.id), { timeout: 5000, interval: 5 });
       const plain = await service.createSession();
       await service.send(plain.id, 'hello');
       await vi.waitUntil(() => streams.length >= 2, { timeout: 5000, interval: 5 });
-      expect((await store.get(created.id))?.messages.find(message => message.role === 'user')?.typed).toBe(true);
-      expect((await store.get(plain.id))?.messages.find(message => message.role === 'user')?.typed).toBeUndefined();
+      const firstUser = async (id: string) => (await store.get(id))?.messages.find(message => message.role === 'user');
+      expect((await firstUser(created.id))?.typedText).toBe('hello');
+      expect((await firstUser(plain.id))?.typedText).toBeUndefined();
     });
 
     it('opens a named site for a sub-agent of the chat where the user named it, and asks for one they did not', async () => {
       const parent = await service.createSession();
-      await store.appendMessage(parent.id, stored(NAMED, { typed: true }));
+      await store.appendMessage(parent.id, stored(NAMED, { typedText: NAMED }));
       const child = await store.create(undefined, {
         origin: { parentSessionId: parent.id, depth: 1, seedPrompt: 'brief' },
       });
@@ -802,7 +812,7 @@ describe('ChatService approval record', () => {
       expect(done.approval?.decidedBy).toEqual({ kind: 'named-site', host: 'mail.example.com' });
 
       const stranger = await service.createSession();
-      await store.appendMessage(stranger.id, stored('check the inbox', { typed: true }));
+      await store.appendMessage(stranger.id, stored('check the inbox', { typedText: 'check the inbox' }));
       const other = await store.create(undefined, {
         origin: { parentSessionId: stranger.id, depth: 1, seedPrompt: NAMED },
       });
