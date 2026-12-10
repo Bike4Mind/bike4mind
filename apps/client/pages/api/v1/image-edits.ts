@@ -45,11 +45,7 @@ const handler = nextRouteForContract(editImageContract).post(async (req, res) =>
 
   // Before getOrCreateSession, as in image-generations: a refused payer or someone else's run touches nothing.
   // A run bills the account it is bound to, so the charge lands where the run's usage read looks for it.
-  const paidRun = await resolvePaidCallRun(
-    { user: req.user, apiKeyInfo: req.apiKeyInfo },
-    requestedRun,
-    requestedOrgId
-  );
+  const paidRun = await resolvePaidCallRun(req, requestedRun, requestedOrgId);
   // The worker's credit hold claims the run budget; this only refuses up front what cannot fit.
   const run: ImageGenerationRun | undefined = paidRun && {
     attribution: paidRun.attribution,
