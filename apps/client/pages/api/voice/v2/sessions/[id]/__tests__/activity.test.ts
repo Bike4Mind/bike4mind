@@ -95,7 +95,9 @@ describe('POST /api/voice/v2/sessions/{id}/activity', () => {
   it('logs the connect step timings a first beat carries', async () => {
     h.findByIdAndUserId.mockResolvedValue({ id: SESSION_ID });
 
-    const res = await post(SESSION_ID, { connectTimings: { session: 640, mic1Done: 910, connected: 3120 } });
+    const res = await post(SESSION_ID, {
+      connectTimings: { session: 640, mic1Done: 910, connected: 3120, stalls: 2, stallMs: 650, worstStallAt: 700 },
+    });
 
     expect(res._getStatusCode()).toBe(204);
     expect(h.recordVoiceActivity).toHaveBeenCalledTimes(1);
@@ -104,6 +106,9 @@ describe('POST /api/voice/v2/sessions/{id}/activity', () => {
       session: 640,
       mic1Done: 910,
       connected: 3120,
+      stalls: 2,
+      stallMs: 650,
+      worstStallAt: 700,
     });
   });
 

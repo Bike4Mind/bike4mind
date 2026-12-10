@@ -21,5 +21,13 @@ export const CONNECT_STEPS = [
   'connected',
 ] as const;
 
+// A frame that comes at least this late counts as a stall: the page was frozen for that long.
+export const CONNECT_STALL_MS = 100;
+
+// How much the page froze while the call was connecting: the number of stalls, their total and
+// longest length in ms, and when the longest began, in ms since the call button was pressed.
+export const CONNECT_STALL_STATS = ['stalls', 'stallMs', 'worstStallMs', 'worstStallAt'] as const;
+
 export type ConnectStep = (typeof CONNECT_STEPS)[number];
-export type ConnectTimings = Partial<Record<ConnectStep, number>>;
+export type ConnectStallStat = (typeof CONNECT_STALL_STATS)[number];
+export type ConnectTimings = Partial<Record<ConnectStep | ConnectStallStat, number>>;

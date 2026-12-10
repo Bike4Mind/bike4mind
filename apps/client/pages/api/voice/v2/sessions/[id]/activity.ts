@@ -9,7 +9,7 @@ import { baseApi } from '@server/middlewares/baseApi';
 import { NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 import { verifyVoiceSessionToken } from '@server/voice/voiceSessionToken';
-import { CONNECT_STEPS, type ConnectStep } from '@bike4mind/server-utils/voice/connectTimings';
+import { CONNECT_STALL_STATS, CONNECT_STEPS, type ConnectTimings } from '@bike4mind/server-utils/voice/connectTimings';
 import { Request } from 'express';
 import { z } from 'zod';
 
@@ -30,7 +30,10 @@ const MAX_CONNECT_STEP_MS = 2 * 60 * 1000;
 const connectStepMs = z.number().int().min(0).max(MAX_CONNECT_STEP_MS).optional();
 const connectTimingsSchema = z
   .object(
-    Object.fromEntries(CONNECT_STEPS.map(step => [step, connectStepMs])) as Record<ConnectStep, typeof connectStepMs>
+    Object.fromEntries([...CONNECT_STEPS, ...CONNECT_STALL_STATS].map(key => [key, connectStepMs])) as Record<
+      keyof ConnectTimings,
+      typeof connectStepMs
+    >
   )
   .strict();
 

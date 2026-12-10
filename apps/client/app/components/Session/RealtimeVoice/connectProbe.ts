@@ -1,3 +1,4 @@
+import { CONNECT_STALL_MS } from '@bike4mind/server-utils/voice/connectTimings';
 import type { ConnectStep, ConnectTimings } from '@bike4mind/server-utils/voice/connectTimings';
 
 // Times the steps of connecting a call. Most of them happen inside the provider's SDK, so the probe
@@ -83,6 +84,37 @@ function watchPeerConnections(probe: Probe): void {
   });
 }
 
+function watchFrames(probe: Probe): void {
+  if (typeof requestAnimationFrame === 'undefined') return;
+  let last = performance.now();
+  let frame = 0;
+  const step = () => {
+    const now = performance.now();
+    const gap = now - last;
+    if (gap >= CONNECT_STALL_MS) {
+      const { timings } = probe;
+      timings.stalls = (timings.stalls ?? 0) + 1;
+      timings.stallMs = Math.round((timings.stallMs ?? 0) + gap);
+      if (gap > (timings.worstStallMs ?? 0)) {
+        timings.worstStallMs = Math.round(gap);
+        timings.worstStallAt = Math.round(last - probe.startedAt);
+      }
+    }
+    last = now;
+    frame = requestAnimationFrame(step);
+  };
+  // No frames come while the page is hidden; that wait is not a stall.
+  const onVisibility = () => {
+    last = performance.now();
+  };
+  document.addEventListener('visibilitychange', onVisibility);
+  frame = requestAnimationFrame(step);
+  probe.restore.push(() => {
+    cancelAnimationFrame(frame);
+    document.removeEventListener('visibilitychange', onVisibility);
+  });
+}
+
 /** Starts timing a call's connect from now. Ends the probe of an earlier call, if one is running. */
 export function beginConnectProbe(): void {
   endConnectProbe();
@@ -90,6 +122,7 @@ export function beginConnectProbe(): void {
   active = probe;
   watchMicrophone(probe);
   watchPeerConnections(probe);
+  watchFrames(probe);
 }
 
 /** Records that `step` was reached now. Only the first time counts. */

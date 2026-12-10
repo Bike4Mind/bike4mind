@@ -94,6 +94,63 @@ describe('connectProbe', () => {
     expect(endConnectProbe()).toEqual({ offer: 400, signal: 650, ice: 800, media: 1100 });
   });
 
+  describe('page stalls', () => {
+    let nextFrame: (() => void) | null;
+
+    beforeEach(() => {
+      nextFrame = null;
+      vi.stubGlobal('requestAnimationFrame', (callback: () => void) => {
+        nextFrame = callback;
+        return 1;
+      });
+      vi.stubGlobal('cancelAnimationFrame', () => {
+        nextFrame = null;
+      });
+    });
+
+    const frameAt = (time: number) => {
+      clock = time;
+      nextFrame?.();
+    };
+
+    it('counts the frames that came late, and when the longest stall began', () => {
+      beginConnectProbe();
+      frameAt(1016);
+      frameAt(1032);
+      frameAt(1182);
+      frameAt(1198);
+      frameAt(1698);
+      frameAt(1714);
+
+      expect(endConnectProbe()).toEqual({ stalls: 2, stallMs: 650, worstStallMs: 500, worstStallAt: 198 });
+    });
+
+    it('reports no stall figures for a connect that never froze', () => {
+      beginConnectProbe();
+      frameAt(1016);
+      frameAt(1032);
+
+      expect(endConnectProbe()).toEqual({});
+    });
+
+    it('does not count the time the page was hidden', () => {
+      beginConnectProbe();
+      frameAt(1016);
+      clock = 9000;
+      document.dispatchEvent(new Event('visibilitychange'));
+      frameAt(9016);
+
+      expect(endConnectProbe()).toEqual({});
+    });
+
+    it('stops watching frames when it ends', () => {
+      beginConnectProbe();
+      endConnectProbe();
+
+      expect(nextFrame).toBeNull();
+    });
+  });
+
   it('puts the browser APIs back when it ends', () => {
     beginConnectProbe();
     expect(navigator.mediaDevices.getUserMedia).not.toBe(getUserMedia);
