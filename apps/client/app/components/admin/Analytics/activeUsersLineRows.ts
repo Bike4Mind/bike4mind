@@ -1,12 +1,13 @@
-type ActiveUsersDay = {
-  day: string;
-  partial: boolean;
-  dau: number | null;
-  wau: number | null;
-  mau: number | null;
-  apiDau: number | null;
-  previousMau?: number | null;
-};
+import type { ActiveUsersDay as FullActiveUsersDay } from '@client/app/utils/analyticsOverview';
+
+type ActiveUsersDay = Pick<FullActiveUsersDay, 'day' | 'partial' | 'dau' | 'wau' | 'mau' | 'apiDau' | 'previousMau'>;
+
+/** When the nightly analytics rollup runs; must stay in sync with the AnalyticsRollup schedule in infra/analyticsRollup.ts. */
+export const ANALYTICS_ROLLUP_UTC_TIME = '04:00 UTC';
+
+// Only yesterday can legitimately be pending (between midnight and the rollup). A longer gap means the rollup
+// is failing, and is left as a gap rather than bridged.
+const MAX_PENDING_DAYS = 1;
 
 const PARTIAL_KEYS = ['dau', 'wau', 'mau'] as const;
 type PartialKey = (typeof PARTIAL_KEYS)[number];
@@ -23,9 +24,13 @@ export type ActiveUsersLineRow = {
   previousMau: number | null;
 };
 
-/** Index of the last complete day before `end` that has a value for `key`, or -1. */
-function lastValueBefore(days: readonly ActiveUsersDay[], end: number, key: PartialKey) {
-  for (let index = end - 1; index >= 0; index--) {
+/**
+ * Index of the day the partial series for `key` starts from: the last complete day with a value, at most
+ * MAX_PENDING_DAYS before the partial day. -1 when there is none, or when the partial day has no value itself.
+ */
+function partialAnchor(days: readonly ActiveUsersDay[], partialIndex: number, key: PartialKey) {
+  if (partialIndex === -1 || days[partialIndex][key] == null) return -1;
+  for (let index = partialIndex - 1; index >= Math.max(0, partialIndex - 1 - MAX_PENDING_DAYS); index--) {
     if (!days[index].partial && days[index][key] != null) return index;
   }
   return -1;
@@ -33,14 +38,15 @@ function lastValueBefore(days: readonly ActiveUsersDay[], end: number, key: Part
 
 /**
  * Builds the Active users line rows. The partial day (today) gets its own dashed series, anchored on the
- * last complete day that has a value. That day is usually yesterday, but it is earlier when yesterday's
+ * last complete day that has a value. That day is usually yesterday, but it is the day before when yesterday's
  * rollup has not been written yet, so the partial series must be drawn with connectNulls to bridge the gap.
  */
 export function buildActiveUsersLineRows(days: readonly ActiveUsersDay[]): ActiveUsersLineRow[] {
   const partialIndex = days.findIndex(day => day.partial);
-  const anchors = Object.fromEntries(
-    PARTIAL_KEYS.map(key => [key, partialIndex === -1 ? -1 : lastValueBefore(days, partialIndex, key)])
-  ) as Record<PartialKey, number>;
+  const anchors = Object.fromEntries(PARTIAL_KEYS.map(key => [key, partialAnchor(days, partialIndex, key)])) as Record<
+    PartialKey,
+    number
+  >;
   const partialValue = (day: ActiveUsersDay, index: number, key: PartialKey) =>
     day.partial || index === anchors[key] ? day[key] : null;
 
@@ -57,11 +63,13 @@ export function buildActiveUsersLineRows(days: readonly ActiveUsersDay[]): Activ
   }));
 }
 
-/** Complete days between the partial day's anchor and the partial day that have no MAU yet. */
+/**
+ * Complete days the partial series bridges because they have no MAU yet. Keyed off MAU alone because the server
+ * returns dau, wau and mau for a day all-or-none.
+ */
 export function pendingDaysBeforePartial(days: readonly ActiveUsersDay[]): string[] {
   const partialIndex = days.findIndex(day => day.partial);
-  if (partialIndex === -1) return [];
-  const anchor = lastValueBefore(days, partialIndex, 'mau');
+  const anchor = partialAnchor(days, partialIndex, 'mau');
   if (anchor === -1) return [];
   return days.slice(anchor + 1, partialIndex).map(day => day.day);
 }
