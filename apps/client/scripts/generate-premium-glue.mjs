@@ -36,6 +36,7 @@
  *   premiumSlackInteractiveActions.generated.ts - Slack interactive action handlers
  *   premiumWorkspaceSessionSettings.generated.ts - session fields owned per workspace
  *   premiumWorkspaceDeniedTools.generated.ts - tools denied per workspace
+ *   premiumWorkspaceSurfaces.generated.ts - the registered workspace table
  *   premiumEntitlementGrants.generated.ts - entitlement registry rows
  *   premiumApiKeyScopes.generated.ts - contributed API-key scopes
  *   premiumMcpTools.generated.ts - MCP tools advertised by GET /api/mcp/tools
@@ -524,10 +525,11 @@ ${entries},
 const WORKSPACE_ID_RE = /^[a-z0-9][a-z0-9_-]*$/i;
 const ENTITLEMENT_KEY_RE = /^[a-z0-9][a-z0-9:_.-]*$/i;
 
-// Open workspace ids from WORKSPACE_SURFACES (b4m-core/common/src/surfaces.ts). Mirrored
-// because install-time codegen only has apps/client/scripts; the test reads the source registry.
-// Guarded ids stay in their owning package's workspaceSurfaceIds contribution.
-const REGISTERED_WORKSPACE_IDS = ['opti'];
+// Non-null workspace ids core itself registers in CORE_WORKSPACE_SURFACES
+// (b4m-core/common/src/surfaces.ts): none, since every workspace past the main list is contributed
+// (workspaceSurfaces). Mirrored because install-time codegen only has apps/client/scripts; the test
+// reads the source registry. Guarded ids stay in their owning package's workspaceSurfaceIds.
+const REGISTERED_WORKSPACE_IDS = [];
 
 // A grant entry may instead be `{ "key", "label", "sessionHref"? }`: the same grant, plus how the
 // workspace is named and opened for a user who reaches it only through that key, in place of the
@@ -691,6 +693,144 @@ function generateWorkspaceDeniedTools(packages) {
   writeFile(
     outPath,
     `${GENERATED_BANNER}\n${typeImport}\n\nexport const premiumWorkspaceDeniedTools: WorkspaceDeniedToolsTable = ${body};\n`
+  );
+}
+
+// The workspaces a package registers beyond core's main list (b4mContributions.workspaceSurfaces, an
+// array of WorkspaceSurface rows as data, `sessionHref` a template holding one `{sessionId}`). Pure data,
+// so every consumer (client, API routes, workers) reads the same table without an overlay link.
+const SURFACE_FIELDS = new Set([
+  'id',
+  'label',
+  'iconKey',
+  'routePrefix',
+  'sessionHref',
+  'requiredEntitlement',
+  'accessTags',
+  'movable',
+  'hideable',
+  'toolNamePrefix',
+  'primaryNav',
+]);
+const ICON_KEY_RE = /^[a-z0-9][a-z0-9_-]*$/;
+const ACCESS_TAG_RE = /^[a-z0-9][a-z0-9:_.-]*$/i;
+const TOOL_PREFIX_RE = /^[a-z0-9][a-z0-9_.:-]*$/;
+// A route prefix is a path with no query: the client matches it against route paths.
+const ROUTE_PREFIX_RE = /^\/[a-z0-9._~-][a-z0-9._~/-]*$/i;
+
+function isLabel(value) {
+  return typeof value === 'string' && value.length <= GRANT_LABEL_MAX && GRANT_LABEL_RE.test(value);
+}
+
+function contributedSurfaceIds(pkg) {
+  const declared = pkg.contributions.workspaceSurfaces;
+  return Array.isArray(declared) ? declared.map(entry => entry?.id).filter(id => typeof id === 'string') : [];
+}
+
+// Validated row of one workspaceSurfaces entry, keys and tags lowercased like the grant tables.
+function readWorkspaceSurface(entry, pkg) {
+  const where = `workspaceSurfaces entry ${JSON.stringify(entry?.id)} from package "${pkg.name}"`;
+  const fail = detail => new Error(`[codegen] invalid ${where}: ${detail}`);
+  if (!isPlainObject(entry)) throw fail(`expected an object, got ${JSON.stringify(entry)}`);
+  const unknown = Object.keys(entry).filter(key => !SURFACE_FIELDS.has(key));
+  if (unknown.length > 0) throw fail(`unknown field(s) ${JSON.stringify(unknown)}`);
+  const { id, label, iconKey, routePrefix, sessionHref, requiredEntitlement, accessTags, movable, hideable } = entry;
+  const { toolNamePrefix, primaryNav } = entry;
+  if (typeof id !== 'string' || !WORKSPACE_ID_RE.test(id) || id !== id.toLowerCase() || RESERVED_OBJECT_KEYS.has(id)) {
+    throw fail('id must be a lowercase workspace id of [a-z0-9_-]');
+  }
+  if (!isLabel(label)) throw fail(`label must be one trimmed line of at most ${GRANT_LABEL_MAX} characters`);
+  if (typeof iconKey !== 'string' || !ICON_KEY_RE.test(iconKey)) throw fail('iconKey must be of [a-z0-9_-]');
+  if (typeof routePrefix !== 'string' || !ROUTE_PREFIX_RE.test(routePrefix)) {
+    throw fail(`routePrefix ${JSON.stringify(routePrefix)} must be a same-origin path with no query`);
+  }
+  if (
+    typeof sessionHref !== 'string' ||
+    sessionHref.split(SESSION_ID_SLOT).length !== 2 ||
+    sessionHref.startsWith(`/${SESSION_ID_SLOT}`) ||
+    !GRANT_HREF_RE.test(sessionHref.replace(SESSION_ID_SLOT, ''))
+  ) {
+    throw fail(
+      `sessionHref ${JSON.stringify(sessionHref)} must be a same-origin path of [A-Za-z0-9._~/?=&%-] ` +
+        `starting with a route segment and holding exactly one ${SESSION_ID_SLOT}`
+    );
+  }
+  if (
+    requiredEntitlement !== null &&
+    (typeof requiredEntitlement !== 'string' || !ENTITLEMENT_KEY_RE.test(requiredEntitlement))
+  ) {
+    throw fail('requiredEntitlement must be null or an entitlement key of [A-Za-z0-9:_.-]');
+  }
+  if (
+    accessTags !== undefined &&
+    (!Array.isArray(accessTags) || !accessTags.every(tag => typeof tag === 'string' && ACCESS_TAG_RE.test(tag)))
+  ) {
+    throw fail('accessTags must be an array of tags of [A-Za-z0-9:_.-]');
+  }
+  if (typeof movable !== 'boolean' || typeof hideable !== 'boolean')
+    throw fail('movable and hideable must be booleans');
+  if (toolNamePrefix !== undefined && (typeof toolNamePrefix !== 'string' || !TOOL_PREFIX_RE.test(toolNamePrefix))) {
+    throw fail('toolNamePrefix must be a lowercase tool-name prefix');
+  }
+  if (primaryNav !== undefined) {
+    const { label: navLabel, logoTarget, ...extra } = isPlainObject(primaryNav) ? primaryNav : { label: undefined };
+    if (!isPlainObject(primaryNav) || Object.keys(extra).length > 0 || !isLabel(navLabel)) {
+      throw fail('primaryNav must be { label, logoTarget? } with a one-line label');
+    }
+    if (logoTarget !== undefined && typeof logoTarget !== 'boolean')
+      throw fail('primaryNav.logoTarget must be a boolean');
+  }
+  return {
+    id,
+    label,
+    iconKey,
+    routePrefix,
+    sessionHref,
+    requiredEntitlement: requiredEntitlement === null ? null : requiredEntitlement.toLowerCase(),
+    ...(accessTags === undefined ? {} : { accessTags: [...new Set(accessTags.map(tag => tag.toLowerCase()))] }),
+    movable,
+    hideable,
+    ...(toolNamePrefix === undefined ? {} : { toolNamePrefix }),
+    ...(primaryNav === undefined
+      ? {}
+      : { primaryNav: { label: primaryNav.label, ...(primaryNav.logoTarget ? { logoTarget: true } : {}) } }),
+  };
+}
+
+function generateWorkspaceSurfaces(packages) {
+  const outPath = join(SERVER_UTILS_GENERATED_DIR, 'premiumWorkspaceSurfaces.generated.ts');
+  const rows = [];
+  const owners = new Map();
+  for (const pkg of packages) {
+    const declared = pkg.contributions.workspaceSurfaces;
+    if (declared === undefined) continue;
+    if (!Array.isArray(declared)) {
+      throw new Error(
+        `[codegen] invalid workspaceSurfaces from package "${pkg.name}": expected an array, got ${JSON.stringify(declared)}`
+      );
+    }
+    for (const entry of declared) {
+      const row = readWorkspaceSurface(entry, pkg);
+      if (owners.has(row.id)) {
+        throw new Error(
+          `[codegen] duplicate workspaceSurfaces id "${row.id}": declared by both "${owners.get(row.id)}" and "${pkg.name}"`
+        );
+      }
+      owners.set(row.id, pkg.name);
+      rows.push(row);
+    }
+  }
+  const logoTargets = rows.filter(row => row.primaryNav?.logoTarget).map(row => row.id);
+  if (logoTargets.length > 1) {
+    throw new Error(
+      `[codegen] more than one workspaceSurfaces entry sets primaryNav.logoTarget: ${logoTargets.join(', ')}`
+    );
+  }
+  const body = rows.length === 0 ? '[]' : JSON.stringify(rows, null, 2);
+  writeFile(
+    outPath,
+    `${GENERATED_BANNER}\nimport { buildWorkspaceSurfaces, type WorkspaceSurfaceTable } from '@bike4mind/common';\n\n` +
+      `export const premiumWorkspaceSurfaces: WorkspaceSurfaceTable = buildWorkspaceSurfaces(${body});\n`
   );
 }
 
@@ -2139,7 +2279,7 @@ function generateWorkspaceSessionSettings(packages) {
           'expected an array of lowercase workspace ids [a-z0-9_-] with no reserved object keys'
       );
     }
-    const registeredIds = [...new Set([...REGISTERED_WORKSPACE_IDS, ...surfaceIds])];
+    const registeredIds = [...new Set([...REGISTERED_WORKSPACE_IDS, ...surfaceIds, ...contributedSurfaceIds(pkg)])];
     const declared = pkg.contributions[field];
     if (declared === undefined) continue;
     if (!isPlainObject(declared)) {
@@ -2753,6 +2893,7 @@ generateInfraGlue(packages);
 generateLocalStorageKeyPrefixes(packages);
 generateWorkspaceCopyEntitlements(packages);
 generateWorkspaceDeniedTools(packages);
+generateWorkspaceSurfaces(packages);
 generateToolDisplayLabels(packages);
 generateToolRunningCopy(packages);
 generateEntitlementGrants(packages);
