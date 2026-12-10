@@ -1,6 +1,6 @@
 import { ownerBoundAgentUpdatePermission } from './ownerBoundAgentUpdatePermission';
 import bcrypt from 'bcryptjs';
-import { VISIBILITY_ORDER, normalizePublishTags, type PublishVisibility } from '@bike4mind/common';
+import { VISIBILITY_ORDER, normalizePublishTags, parseShareImageUrl, type PublishVisibility } from '@bike4mind/common';
 import { PublishedArtifact, liveShareTokenMatch, liveShareTokens } from '@bike4mind/database';
 import { registrableDomain } from '@bike4mind/utils/registrableDomain';
 import { deletePublishThumbnails } from '@bike4mind/server-utils/utils/publishThumbnails';
@@ -166,6 +166,8 @@ export type PublishedPageAccessGatePatch =
 export interface PublishedPagePatch {
   title?: string;
   description?: string;
+  /** Link-card image; `null` clears it, falling back to the deploy default image. */
+  shareImageUrl?: string | null;
   /** Full replace: `[]` clears every tag. */
   tags?: string[];
   visibility?: PublishVisibility;
@@ -202,12 +204,20 @@ export async function updatePublishedPage(input: UpdatePublishedPageInput): Prom
         }
       : input.patch;
 
-  // Both are rendered into the cached share page (header, title, link preview, markdown export).
+  // All three are rendered into the cached share page (header, title, link preview, markdown export).
+  const shareImageUrl =
+    patch.shareImageUrl === undefined
+      ? undefined
+      : patch.shareImageUrl === null
+        ? null
+        : parseShareImageUrl(patch.shareImageUrl);
   const displayChanged =
     (patch.title !== undefined && patch.title !== artifact.title) ||
-    (patch.description !== undefined && patch.description !== (artifact.description ?? ''));
+    (patch.description !== undefined && patch.description !== (artifact.description ?? '')) ||
+    (shareImageUrl !== undefined && (shareImageUrl ?? undefined) !== (artifact.shareImageUrl ?? undefined));
   if (patch.title !== undefined) artifact.title = patch.title;
   if (patch.description !== undefined) artifact.description = patch.description;
+  if (shareImageUrl !== undefined) artifact.shareImageUrl = shareImageUrl ?? undefined;
   // Normalized at the write site so one label cannot end up stored two ways across write paths.
   if (patch.tags !== undefined) artifact.tags = normalizePublishTags(patch.tags);
   // "Open public" = cacheable, anonymous, ungated: adding a gate to a public artifact leaves
@@ -365,7 +375,7 @@ export async function updatePublishedPage(input: UpdatePublishedPageInput): Prom
 
   // Any change to the CACHED public response must purge the CDN or the stale copy serves until its
   // TTL: (a) leaving open-public, (b) the embed allowlist (frame-ancestors CSP) while open-public,
-  // (c) discoverability (robots header and meta), (d) title or description, (e) comment policy (the
+  // (c) discoverability (robots header and meta), (d) title, description or card image, (e) comment policy (the
   // widget is cached markup). Awaited: a Lambda can freeze before a dangling promise sends.
   if (
     (wasOpenPublic && !isOpenPublicNow) ||

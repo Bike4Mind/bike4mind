@@ -3158,7 +3158,7 @@ function optionArgument(
 }
 
 /** wsl's options that report on WSL itself instead of starting a distro. */
-const WSL_REPORTS = new Set(['-l', '--list', '-v', '--version', '--status', '--help']);
+export const WSL_REPORTS: ReadonlySet<string> = new Set(['-l', '--list', '-v', '--version', '--status', '--help']);
 
 /** What `ungranted` holds for a wsl run in a distro the command does not name: the default one, or one by id. */
 export const UNNAMED_DISTRO = 'a WSL distro the command does not name';

@@ -11,7 +11,7 @@ import { accountTools } from './toolsets/account';
 import { lakeTools } from './toolsets/lakes';
 import { chatTools } from './toolsets/chat';
 import { generateTools } from './toolsets/generate';
-import { liveArtifactTools } from './toolsets/liveArtifacts';
+import { liveArtifactPrompts, liveArtifactResources, liveArtifactTools } from './toolsets/liveArtifacts';
 import { notebookPrompts, notebookResources, notebookTools } from './toolsets/notebooks';
 
 /** Every tool the package ships. Add a toolset's tools here. */
@@ -25,8 +25,8 @@ export const ALL_TOOLS: readonly Tool[] = [
   ...liveArtifactTools,
   ...notebookTools,
 ];
-export const ALL_RESOURCES: readonly Resource[] = [...notebookResources];
-export const ALL_PROMPTS: readonly Prompt[] = [...notebookPrompts];
+export const ALL_RESOURCES: readonly Resource[] = [...liveArtifactResources, ...notebookResources];
+export const ALL_PROMPTS: readonly Prompt[] = [...liveArtifactPrompts, ...notebookPrompts];
 
 interface Gated {
   name: string;

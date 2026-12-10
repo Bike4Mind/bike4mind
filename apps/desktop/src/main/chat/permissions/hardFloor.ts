@@ -10,7 +10,7 @@ import {
   VALUED_PACKAGE_OPTIONS,
 } from './commandWords';
 import type { ApprovalPrompt } from '../tools/types';
-import { WSL_RUNS } from '../tools/shellScan';
+import { WSL_REPORTS, WSL_RUNS } from '../tools/shellScan';
 import { nestedScript, shellWords, unreadShellParts, withoutQuotes } from './shellText';
 import type { ApprovalReasonCode, CodedReason } from './approvalReasons';
 
@@ -257,6 +257,18 @@ export function unreadShellFloor(command: string, place: UnreadPlace): CodedReas
   if (rawWords.some(managesWsl) && !reasons.some(([code]) => code === 'wsl-management')) {
     reasons.push(['wsl-management', 'Runs a wsl option that manages WSL itself, such as --unregister or --shutdown.']);
   }
+  // The text cannot place a named distro against the project's folders, so any wsl run asks like an unnamed one.
+  const runs = rawWords.filter(runsInWsl);
+  if (runs.length > 0 && !reasons.some(([code]) => code.startsWith('wsl-'))) {
+    reasons.push(
+      runs.some(startsSystemDistro)
+        ? ['wsl-system-distro', 'Runs wsl in the WSL system distro, which no project folder is in.']
+        : [
+            'wsl-unnamed-distro',
+            'Runs wsl in a distro it does not name, which may be one this project has no folder in.',
+          ]
+    );
+  }
   return reasons;
 }
 
@@ -286,7 +298,7 @@ function deletesOutsideByText(words: readonly string[], place: UnreadPlace): boo
 function managesWsl(words: readonly string[]): boolean {
   const program = (words[0] ?? '').toLowerCase().replace(/\.exe$/, '');
   if (program === 'wslconfig') return true;
-  if (program !== 'wsl') return false;
+  if (program !== 'wsl' || WSL_REPORTS.has(words[1] ?? '')) return false;
   for (let index = 1; index < words.length; index += 1) {
     const word = words[index];
     if (word === '--' || !word.startsWith('-')) return false;
@@ -296,6 +308,16 @@ function managesWsl(words: readonly string[]): boolean {
     if (value === undefined && name !== 'system') index += 1;
   }
   return false;
+}
+
+/** `wsl` that starts a distro, so not `wsl --list` or an option that manages WSL itself. */
+function runsInWsl(words: readonly string[]): boolean {
+  const program = (words[0] ?? '').toLowerCase().replace(/\.exe$/, '');
+  return program === 'wsl' && !WSL_REPORTS.has(words[1] ?? '') && !managesWsl(words);
+}
+
+function startsSystemDistro(words: readonly string[]): boolean {
+  return words.slice(1).some(word => word === '--system');
 }
 
 function isCredentialFile(path: string): boolean {

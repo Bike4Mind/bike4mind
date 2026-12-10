@@ -58,6 +58,9 @@ const FIXES: Record<string, string> = {
   file_source_not_ready: 'A file_id is still being scanned. Retry in a minute.',
   file_source_blocked: 'A file_id was blocked by moderation and cannot be published.',
   file_source_not_found: 'A file_id does not exist or is not readable by this key.',
+  comments_disabled: 'Comments are off on this page. Turn them on with update_live_artifact comment_policy.',
+  invalid_thread_root: 'comment_id is not a live comment on this page. List the comments again for a current id.',
+  comment_rate_limited: 'Too many comments in a short time. Wait a minute, then retry.',
 };
 
 interface ErrorBody {
