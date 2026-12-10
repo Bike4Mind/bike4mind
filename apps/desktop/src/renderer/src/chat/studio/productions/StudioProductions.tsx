@@ -592,6 +592,7 @@ function ProductionEditor({
   onDirected,
   onOpenInChat,
   directorRunning = false,
+  initialDirectSessionId,
 }: {
   api: ProductionsApi & ProductionsEditingApi;
   id: string;
@@ -603,34 +604,18 @@ function ProductionEditor({
   onOpenInChat?: (sessionId: string) => void;
   /** Main reports a turn open in a session directing this production, whether or not its panel is shown. */
   directorRunning?: boolean;
+  /** The production's existing directed session, shown beside the editor when it opens. */
+  initialDirectSessionId?: string;
 }) {
   const production = useProduction(api, id);
   const { detail, refresh } = production;
   const [editsUnsaved, setEditsUnsaved] = useState(false);
   const [unsaveable, setUnsaveable] = useState(false);
   const [leaving, setLeaving] = useState(false);
-  const [directSessionId, setDirectSessionId] = useState<string | null>(null);
-  const hasDirect = onDirected !== undefined;
-  const [directLookupPending, setDirectLookupPending] = useState(hasDirect);
-  // Once per opened production, so closing the panel keeps it closed.
-  useEffect(() => {
-    if (!hasDirect) return;
-    let live = true;
-    // Started inside the chain so a synchronous throw still clears the spinner.
-    Promise.resolve()
-      .then(() => window.b4m.productionDirect.state({ id }))
-      .then(result => {
-        const session = result.ok ? result.value.session : null;
-        if (live && session) setDirectSessionId(current => current ?? session.sessionId);
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        if (live) setDirectLookupPending(false);
-      });
-    return () => {
-      live = false;
-    };
-  }, [id, hasDirect]);
+  // Seeded once per opened production, so closing the panel keeps it closed.
+  const [directSessionId, setDirectSessionId] = useState<string | null>(
+    onDirected ? (initialDirectSessionId ?? null) : null
+  );
   const [panelRunning, setPanelRunning] = useState(false);
   const directing = panelRunning || directorRunning;
   // Bumped once the reload after a director change lands, so the drafts start again from what it saved; saves stay
@@ -728,7 +713,7 @@ function ProductionEditor({
       </Stack>
     );
   }
-  if (!detail || directLookupPending) {
+  if (!detail) {
     return (
       <Stack spacing={2} sx={{ maxWidth: 960, mx: 'auto' }}>
         {header}
@@ -853,6 +838,7 @@ export function StudioProductions({
   onDirected,
   onOpenInChat,
   directingProductionIds,
+  directedSessions,
 }: {
   api?: ProductionsApi & ProductionsEditingApi;
   /** Sends a directed session's first turn; the editor shows its chat beside it. Without it there is no Direct. */
@@ -860,6 +846,8 @@ export function StudioProductions({
   onOpenInChat?: (sessionId: string) => void;
   /** Productions with a directed session mid-turn, from main's session statuses. */
   directingProductionIds?: ReadonlySet<string>;
+  /** Each production's newest unarchived directed session id, from the session list. */
+  directedSessions?: ReadonlyMap<string, string>;
 }) {
   const auth = useAuthState();
   const accountKey = `${auth?.environment.url ?? ''}:${auth?.user?.id ?? ''}:${auth?.status ?? ''}`;
@@ -905,6 +893,7 @@ export function StudioProductions({
           onDirected={onDirected}
           onOpenInChat={onOpenInChat}
           directorRunning={directingProductionIds?.has(openId) ?? false}
+          initialDirectSessionId={directedSessions?.get(openId)}
         />
       ) : (
         <ProductionsList

@@ -225,7 +225,8 @@ describe('Direct on the production page', () => {
   async function mountDirected(
     api: ReturnType<typeof fakeApi>,
     onDirected = vi.fn(),
-    session: { sessionId: string; title: string } | null = null
+    session: { sessionId: string; title: string } | null = null,
+    directedSessions?: ReadonlyMap<string, string>
   ) {
     (window as unknown as { b4m: Record<string, unknown> }).b4m.productionDirect = {
       state: vi.fn(async () => ok({ ...directState, session })),
@@ -237,7 +238,11 @@ describe('Direct on the production page', () => {
     await act(async () =>
       root?.render(
         <CssVarsProvider>
-          <StudioProductions api={api as unknown as FullApi} onDirected={onDirected} />
+          <StudioProductions
+            api={api as unknown as FullApi}
+            onDirected={onDirected}
+            directedSessions={directedSessions}
+          />
         </CssVarsProvider>
       )
     );
@@ -269,8 +274,12 @@ describe('Direct on the production page', () => {
 
   it('opens with the Direct chat showing when the production already has one, and stays closed once closed', async () => {
     const api = fakeApi();
-    const onDirected = await mountDirected(api, vi.fn(), { sessionId: 'live', title: 'Direct: shoe' });
-    await flush();
+    const onDirected = await mountDirected(
+      api,
+      vi.fn(),
+      { sessionId: 'live', title: 'Direct: shoe' },
+      new Map([[ID, 'live']])
+    );
     expect(find('studio-production-editor')).not.toBeNull();
     expect(el('studio-production-direct-panel').getAttribute('data-session')).toBe('live');
     expect(onDirected).not.toHaveBeenCalled();
@@ -282,8 +291,7 @@ describe('Direct on the production page', () => {
 
   it('keeps the panel closed on load when the production has no Direct chat', async () => {
     const api = fakeApi();
-    await mountDirected(api);
-    await flush();
+    await mountDirected(api, vi.fn(), null, new Map([['d'.repeat(24), 'other']]));
     expect(find('studio-production-editor')).not.toBeNull();
     expect(find('studio-production-direct-panel')).toBeNull();
   });
