@@ -1,4 +1,5 @@
 import type { ChatSessionStatus, ChatSessionStatusEvent, SessionBackgroundJobs, SessionSetupStep } from '@shared/chat';
+import { shownStatus } from '@shared/needsYou';
 
 /** What each state is called, in the one place both the badge and its aria-label read it from. */
 export const STATUS_LABEL: Record<ChatSessionStatus, string> = {
@@ -20,7 +21,8 @@ export const WORKING_COLOR_VAR = 'var(--joy-palette-primary-plainColor)';
  *
  * 'done' is stored as ABSENCE rather than as a value, so the map holds one entry per busy
  * conversation instead of one per conversation that has ever been opened, and a fresh map and
- * a fully idle one are the same thing.
+ * a fully idle one are the same thing. An unread finished reply is 'done' here (shownStatus);
+ * applyUnreadReplyEvents tracks it.
  *
  * Returns the map it was given when nothing actually changed, so React can skip the render.
  */
@@ -34,13 +36,13 @@ export function applyStatusEvents(
     // Compared against what has been folded in so far, not the original: two events for one
     // session in the same batch have to see each other.
     const soFar = next ?? current;
-    const unchanged =
-      event.status === 'done' ? !soFar.has(event.sessionId) : soFar.get(event.sessionId) === event.status;
+    const status = shownStatus(event);
+    const unchanged = status === 'done' ? !soFar.has(event.sessionId) : soFar.get(event.sessionId) === status;
     if (unchanged) continue;
 
     next ??= new Map(current);
-    if (event.status === 'done') next.delete(event.sessionId);
-    else next.set(event.sessionId, event.status);
+    if (status === 'done') next.delete(event.sessionId);
+    else next.set(event.sessionId, status);
   }
 
   return next ?? current;
