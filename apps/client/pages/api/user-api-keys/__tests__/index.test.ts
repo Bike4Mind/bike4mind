@@ -129,7 +129,6 @@ vi.mock('@bike4mind/server-utils/entitlements/index', () => ({ getUserEntitlemen
 // below are unaffected. The resolver itself is covered in server/entitlements/apiKeyScopeAccess.test.ts.
 const scopeAccess = vi.hoisted(() => ({
   current: {
-    hasOptiAccess: true,
     hasOverwatchAccess: true,
     hearthEnabled: true,
     bypass: false,
@@ -789,7 +788,6 @@ describe('POST /api/user-api-keys - product scope entitlement', () => {
   beforeEach(() => {
     createUserApiKey.mockClear();
     scopeAccess.current = {
-      hasOptiAccess: false,
       hasOverwatchAccess: false,
       hearthEnabled: false,
       bypass: false,
@@ -798,10 +796,9 @@ describe('POST /api/user-api-keys - product scope entitlement', () => {
   });
 
   // Scopes gated by the access flag alone, derived from the registry rather than named.
-  const offeredFor = (hasOptiAccess: boolean) =>
+  const offeredFor = (hasOverwatchAccess: boolean) =>
     genericApiKeyScopesFor({
-      hasOptiAccess,
-      hasOverwatchAccess: true,
+      hasOverwatchAccess,
       hearthEnabled: true,
       bypass: false,
       entitlements: new Set<string>(),
@@ -890,7 +887,6 @@ describe('POST /api/user-api-keys - contributed scopes', () => {
   beforeEach(() => {
     createUserApiKey.mockClear();
     scopeAccess.current = {
-      hasOptiAccess: false,
       hasOverwatchAccess: false,
       hearthEnabled: false,
       bypass: false,

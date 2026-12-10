@@ -33,6 +33,7 @@ import {
   IMPLIED_ENTITLEMENTS,
   applyImpliedEntitlements,
 } from './registry';
+import { SUBSCRIBER_ENTITLEMENT_KEYS } from '../../entitlements/paidStanding';
 
 // Behavior tests are table-driven over the real registry rows (no product
 // literals here - product names in this file would trip the module boundary
@@ -201,10 +202,7 @@ describe('applyImpliedEntitlements', () => {
   });
 
   it('does not duplicate an implied key that is already held', () => {
-    expect(IMPLIED_ENTITLEMENTS.size).toBeGreaterThan(0);
-    const [ifHeld, alsoGrant] = [...IMPLIED_ENTITLEMENTS.entries()][0] ?? [];
-    if (!ifHeld || !alsoGrant) return;
-    expect(applyImpliedEntitlements([...alsoGrant, ifHeld])).toEqual([...alsoGrant, ifHeld]);
+    expect(applyImpliedEntitlements(['b', 'a'], new Map([['a', ['b']]]))).toEqual(['b', 'a']);
   });
 
   it('resolves a chain fully and terminates on a cycle, deterministically', () => {
@@ -234,7 +232,6 @@ describe('implied-entitlement graph safety', () => {
   };
 
   it('is acyclic: no implying key can reach itself through chains', () => {
-    expect(IMPLIED_ENTITLEMENTS.size).toBeGreaterThan(0);
     for (const ifHeld of IMPLIED_ENTITLEMENTS.keys()) {
       expect(reachableFrom(ifHeld).has(ifHeld), `'${ifHeld}' implies itself`).toBe(false);
     }
@@ -251,38 +248,41 @@ describe('implied-entitlement graph safety', () => {
     expect(BYPASS_EXEMPT_ENTITLEMENTS.has(EMBED_WHITELABEL_ENTITLEMENT_KEY)).toBe(true);
   });
 
-  it('keeps the reverse closed: questmaster:pro alone, or its grant tag, never yields optihashi:pro', () => {
+  it('implies nothing from questmaster:pro alone', () => {
     expect(applyImpliedEntitlements(['questmaster:pro'])).toEqual(['questmaster:pro']);
-    const fromTag = applyImpliedEntitlements(entitlementsForTags(['questmaster-pro']));
-    expect(fromTag).toContain('questmaster:pro');
-    expect(fromTag).not.toContain('optihashi:pro');
   });
 
   it('keeps a pre-existing key in its input position when it is also implied', () => {
-    expect(applyImpliedEntitlements(['questmaster:pro', 'other', 'optihashi:pro'])).toEqual([
-      'questmaster:pro',
+    const chain = new Map([['acme:pro', ['bundle:pro']]]);
+    expect(applyImpliedEntitlements(['bundle:pro', 'other', 'acme:pro'], chain)).toEqual([
+      'bundle:pro',
       'other',
-      'optihashi:pro',
+      'acme:pro',
     ]);
   });
 
   it('skips non-string entries instead of throwing', () => {
-    expect(applyImpliedEntitlements([123, null, 'OptiHashi:Pro'] as unknown as string[])).toEqual([
-      'optihashi:pro',
-      'questmaster:pro',
+    const chain = new Map([['acme:pro', ['bundle:pro']]]);
+    expect(applyImpliedEntitlements([123, null, 'Acme:Pro'] as unknown as string[], chain)).toEqual([
+      'acme:pro',
+      'bundle:pro',
     ]);
   });
 });
 
-describe('questmaster-pro grant tag', () => {
+describe('questmaster:pro grants', () => {
   it('never passes a self-assignable source: tag through as an entitlement key', () => {
     expect([...entitlementsForTags(['source:acme', ' Source:Acme ', 'vip'])]).toEqual(['vip']);
   });
 
-  it('keeps its hyphen through normalization and grants questmaster:pro', () => {
-    expect(normalizeTag('questmaster-pro')).toBe('questmaster-pro');
-    expect(grantTagForEntitlement('questmaster:pro')).toBe('questmaster-pro');
-    expect(entitlementsForTags(['QuestMaster-Pro'])).toContain('questmaster:pro');
+  // Without an overlay, core neither tag-grants nor lists questmaster:pro (a credit row alone does
+  // not make a key known); paid standing still grants it at request time.
+  it('has no core grant tag and is not a known key without an overlay', () => {
+    expect(__registryRows.contributedRows).toEqual({});
+    expect(grantTagForEntitlement('questmaster:pro')).toBeUndefined();
+    expect(entitlementsForTags(['QuestMaster-Pro'])).not.toContain('questmaster:pro');
+    expect(KNOWN_ENTITLEMENT_KEYS).not.toContain('questmaster:pro');
+    expect(SUBSCRIBER_ENTITLEMENT_KEYS).toContain('questmaster:pro');
   });
 
   it('does NOT grant questmaster:pro from the existing QuestMaster cohort tag, in any casing', () => {
@@ -294,27 +294,29 @@ describe('questmaster-pro grant tag', () => {
 });
 
 describe('signupCreditsForKeys (pinned amounts)', () => {
-  it('pays 250,000 for optihashi:pro alone', () => {
-    expect(signupCreditsForKeys(['optihashi:pro'])).toBe(250_000);
-  });
-
   it('pays 250,000 for questmaster:pro alone', () => {
     expect(signupCreditsForKeys(['questmaster:pro'])).toBe(250_000);
   });
 
-  it('pays 250,000 (not 500,000) when optihashi:pro and the questmaster:pro it implies are both held', () => {
-    expect(signupCreditsForKeys(['optihashi:pro', 'questmaster:pro'])).toBe(250_000);
-    expect(signupCreditsForKeys(['questmaster:pro', 'OptiHashi:Pro', 'optihashi:pro'])).toBe(250_000);
+  it('pays once (not twice) when a key and the key it implies are both held', () => {
+    const credits = new Map([
+      ['acme:pro', 250_000],
+      ['questmaster:pro', 250_000],
+    ]);
+    const chain = new Map([['acme:pro', ['questmaster:pro']]]);
+    expect(signupCreditsForKeys(['acme:pro', 'questmaster:pro'], credits, chain)).toBe(250_000);
+    expect(signupCreditsForKeys(['questmaster:pro', 'Acme:Pro', 'acme:pro'], credits, chain)).toBe(250_000);
   });
 
   it('still sums two unrelated products', () => {
     // No unrelated paying pair exists in today's rows, so pin the rule with a fixture map.
     const credits = new Map([
-      ['optihashi:pro', 250_000],
+      ['acme:pro', 250_000],
       ['unrelated:pro', 100_000],
     ]);
-    expect(signupCreditsForKeys(['optihashi:pro', 'unrelated:pro'], credits)).toBe(350_000);
-    expect(signupCreditsForKeys(['optihashi:pro', 'questmaster:pro', 'unrelated:pro'], credits)).toBe(350_000);
+    const chain = new Map([['acme:pro', ['questmaster:pro']]]);
+    expect(signupCreditsForKeys(['acme:pro', 'unrelated:pro'], credits)).toBe(350_000);
+    expect(signupCreditsForKeys(['acme:pro', 'questmaster:pro', 'unrelated:pro'], credits, chain)).toBe(350_000);
   });
 
   it('counts a key implied through a chain as zero', () => {
@@ -482,8 +484,8 @@ describe('allKnownEntitlementKeys', () => {
     expect(new Set(known).size).toBe(known.length);
   });
 
-  // `questmaster:pro` is also a TAG_GRANTS target, so the real catalog cannot detect a dropped
-  // implied loop. Inject a key with no grant row of its own: it must still reach the catalog
+  // The real catalog may hold no implied row at all, so it cannot detect a dropped implied loop.
+  // Inject a key with no grant row of its own: it must still reach the catalog
   // (the Product Access / partner-rule option set) and pass the write-boundary check.
   it('includes a key that is only ever implied', () => {
     const implications = new Map([['x:a', ['only:implied']]]);
@@ -601,7 +603,7 @@ describe('isDatalakeEntitlementKey', () => {
     expect(isDatalakeEntitlementKey('datalake:-abc')).toBe(false);
     expect(isDatalakeEntitlementKey('datalake:abc-')).toBe(false);
     expect(isDatalakeEntitlementKey('datalakes:acme')).toBe(false);
-    expect(isDatalakeEntitlementKey('optihashi:pro')).toBe(false);
+    expect(isDatalakeEntitlementKey('acme:pro')).toBe(false);
   });
 
   it('normalizes internally, so case/whitespace in the input still resolves correctly', () => {
@@ -663,7 +665,7 @@ describe('built-in rows with no contribution', () => {
 
     expect(__registryRows.contributedRows).toEqual({});
     expect(__registryRows.rejectedContributions).toEqual([]);
-    expect(fingerprint).toBe('4201e7148dd54ada54d262647f3f9ff67306f1afc3b14f784a77f1ef85540067');
+    expect(fingerprint).toBe('00073766f192d6f5ac12eede237587b3aca2ae17893bfabfdd235e83a0e1a15c');
   });
 
   it('keep every built-in key known', () => {
