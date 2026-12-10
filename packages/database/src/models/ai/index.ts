@@ -10,6 +10,8 @@ export * from './CodeAgentEventModel';
 export * from './CuratedCatalogVersionModel';
 export * from './DataLakeModel';
 export * from './DataLakeAccessGrantModel';
+export * from './LakeDigestClaimModel';
+export * from './LakeDigestSubscriptionModel';
 export * from './LakeFollowModel';
 export * from './DataLakeOwnershipOfferModel';
 export * from './DataLakeGrantOfferModel';

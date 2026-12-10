@@ -48,6 +48,7 @@ export * from './SpaceTypes';
 export * from './ReportTypes';
 export * from './AnalyticsTypes';
 export * from './FavoriteTypes';
+export * from './LakeDigestTypes';
 export * from './LakeFollowTypes';
 export * from './CreditTransactionTypes';
 export * from './UsageEventTypes';

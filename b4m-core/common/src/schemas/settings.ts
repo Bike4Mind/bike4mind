@@ -385,6 +385,7 @@ export const SettingKeySchema = z.enum([
   'EnableDataLakeGitHub',
   'EnableDataLakeGitHubReconcile',
   'EnableLakeFollow',
+  'EnableLakeDigest',
   'EnforceLakeAdmission',
   'EnforceLakeOriginOnIngest',
   'EnableBriefcase',
@@ -3620,6 +3621,17 @@ export const settingsMap = {
     defaultValue: false,
     description:
       "When on, a public lake appears in a user's lake list and ambient chat retrieval only if they own it, were given access, hold its tag, or follow it. Off by default: every public lake is listed and searched for everyone.",
+    category: 'Experimental',
+    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
+    order: 96,
+    dependsOn: 'EnableDataLakes',
+  }),
+  EnableLakeDigest: makeBooleanSetting({
+    key: 'EnableLakeDigest',
+    name: 'Data Lakes: Daily lake digest',
+    defaultValue: false,
+    description:
+      'When on, a user who can read a data lake may subscribe to a daily email listing the files added to it. Off by default: the subscribe toggle and its routes are hidden.',
     category: 'Experimental',
     group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
     order: 96,

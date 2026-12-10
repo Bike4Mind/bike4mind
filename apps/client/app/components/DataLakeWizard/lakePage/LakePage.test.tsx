@@ -104,6 +104,7 @@ const proposal = {
 
 let lakeResponse: () => unknown;
 let runsResponse: () => unknown[];
+let digestRows: { dataLakeId: string; name: string | null; subscribedAt: string }[] = [];
 let feedResponse: (config?: { params?: { before?: string } }) => Promise<unknown>;
 
 const FEED_FILE = {
@@ -118,6 +119,7 @@ const feedWith = (items: unknown[]) => () => Promise.resolve({ data: { items, ha
 const routeGet = (url: string, config?: { params?: { before?: string } }) => {
   if (url === '/api/data-lakes/lake1') return Promise.resolve({ data: lakeResponse() });
   if (url === '/api/data-lakes/builtin1') return Promise.resolve({ data: { ...lakeResponse(), id: 'builtin1' } });
+  if (url === '/api/lake-digest/subscriptions') return Promise.resolve({ data: { data: digestRows } });
   if (url === '/api/data-lakes/lake1/feed') return feedResponse(config);
   if (url === '/api/data-lakes')
     return Promise.resolve({ data: { data: [{ ...LAKE, canManage: true, isOwn: true }] } });
@@ -517,5 +519,54 @@ describe('LakePage', () => {
       expect(screen.queryByTestId('lake-research-running-banner')).toBeNull();
       expect(calledUrls().filter(u => u.includes('/research/'))).toEqual([]);
     });
+  });
+});
+
+describe('LakePage daily digest toggle', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    h.flags = { EnableDataLakes: true, EnableLakeDigest: true };
+    h.get.mockImplementation(routeGet);
+    lakeResponse = () => ({ ...LAKE, viewer: readerViewer });
+    feedResponse = feedWith([]);
+    runsResponse = () => [];
+    digestRows = [];
+  });
+
+  const openMenu = async () => {
+    const user = userEvent.setup({ delay: null });
+    await user.click(await screen.findByTestId('lake-page-more-menu'));
+    return { user, toggle: await screen.findByTestId('lake-page-digest-toggle') };
+  };
+
+  it('hides the menu and reads no subscriptions while EnableLakeDigest is off', async () => {
+    h.flags = { EnableDataLakes: true };
+    renderPage();
+    await screen.findByTestId('lake-page-title');
+    expect(screen.queryByTestId('lake-page-more-menu')).toBeNull();
+    expect(calledUrls()).not.toContain('/api/lake-digest/subscriptions');
+  });
+
+  it('shows an unchecked toggle and subscribes on click', async () => {
+    h.post.mockResolvedValue({ data: {} });
+    renderPage();
+    const { user, toggle } = await openMenu();
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
+    expect(toggle).toHaveTextContent('Email me a daily digest');
+
+    await user.click(toggle);
+    expect(h.post).toHaveBeenCalledWith('/api/lake-digest/subscriptions', { dataLakeId: 'lake1' });
+  });
+
+  it('shows a checked toggle for a subscribed lake and unsubscribes on click', async () => {
+    digestRows = [{ dataLakeId: 'lake1', name: 'Harbour notes', subscribedAt: '2026-12-01T00:00:00.000Z' }];
+    h.del.mockResolvedValue({ data: {} });
+    renderPage();
+    const { user, toggle } = await openMenu();
+    await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'true'));
+
+    await user.click(toggle);
+    expect(h.del).toHaveBeenCalledWith('/api/lake-digest/subscriptions/lake1');
+    expect(h.post).not.toHaveBeenCalled();
   });
 });

@@ -1075,6 +1075,13 @@ are left out of this file so that branches adding different routes do not confli
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/api/keep/command` | GET, POST | jwt | - | - | no | - | 0 |
 
+### lake-digest
+
+| Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `/api/lake-digest/subscriptions` | GET, POST | jwt | - | - | no | - | 1: `hooks/data/dataLakes.ts` |
+| `/api/lake-digest/subscriptions/[lakeId]` | DELETE | jwt | - | - | no | - | 1: `hooks/data/dataLakes.ts` |
+
 ### lattice
 
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |

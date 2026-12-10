@@ -46,15 +46,19 @@ export function RowMenuItem({
   label,
   onClick,
   danger,
+  checked,
 }: {
   testId: string;
   icon: React.ReactNode;
   label: string;
   onClick: () => void;
   danger?: boolean;
+  /** Makes the row a toggle: announced as a checkbox item with this state. */
+  checked?: boolean;
 }) {
   return (
     <MenuItem
+      {...(checked !== undefined && { role: 'menuitemcheckbox', 'aria-checked': checked })}
       // Joy's own danger palette, so the destructive row picks up its text, icon and hover tint
       // rather than only the shared recipe's colour.
       color={danger ? 'danger' : 'neutral'}
