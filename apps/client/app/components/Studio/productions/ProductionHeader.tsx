@@ -61,7 +61,7 @@ const TitleField = ({
       onChange={event => setTitle(event.target.value)}
       onBlur={commit}
       onKeyDown={event => {
-        if (event.key === 'Enter') event.currentTarget.querySelector('input')?.blur();
+        if (event.key === 'Enter') event.currentTarget.blur();
         if (event.key === 'Escape') setTitle(savedTitle);
       }}
       sx={{ flex: 1, minWidth: 120, minHeight: HEADER_CONTROL_HEIGHT, fontWeight: 600 }}

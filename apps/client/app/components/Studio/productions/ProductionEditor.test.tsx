@@ -216,6 +216,20 @@ describe('ProductionEditor', () => {
     expect(screen.getByTestId('production-stage-tab-export')).toHaveAttribute('aria-selected', 'true');
   });
 
+  it('saves the title on Enter and restores it on Escape', () => {
+    renderEditor(composition());
+    const title = screen.getByTestId('production-title-input');
+    title.focus();
+    fireEvent.change(title, { target: { value: 'Summer ad' } });
+    fireEvent.keyDown(title, { key: 'Enter' });
+    expect(h.updateMutate).toHaveBeenLastCalledWith({ title: 'Summer ad' }, expect.anything());
+
+    title.focus();
+    fireEvent.change(title, { target: { value: 'Typo' } });
+    fireEvent.keyDown(title, { key: 'Escape' });
+    expect(title).toHaveValue('Spring ad');
+  });
+
   it('merges the brief save state into the one header status', () => {
     renderEditor(composition());
     fireEvent.change(screen.getByTestId('production-brief-summary-input'), { target: { value: 'Cold brew' } });
