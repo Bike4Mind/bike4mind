@@ -144,7 +144,7 @@ beforeEach(() => {
 });
 
 const IMAGE = 'https://images.example.org/cards/a.png';
-const EXPANDING_IMAGE = `https://images.example.org/${'é'.repeat(Math.ceil(SHARE_IMAGE_URL_MAX_LENGTH / 6))}`;
+const EXPANDING_IMAGE = `https://images.example.org/${'\u00e9'.repeat(Math.ceil(SHARE_IMAGE_URL_MAX_LENGTH / 6))}`;
 
 describe('upload-url - shareImageUrl carried on the draft', () => {
   it('carries the normalized image', async () => {
