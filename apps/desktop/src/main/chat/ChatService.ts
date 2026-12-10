@@ -1,4 +1,6 @@
 import { ContextNotices } from './ContextNotices';
+import type { SandboxRoute } from './permissions/approvalReasons';
+import { effectiveShellSandbox } from './ShellSandboxPreference';
 import {
   acceptTask,
   assertReportCoversCriteria,
@@ -52,6 +54,7 @@ import type {
   ChatArtifact,
   ChatAttachment,
   ChatAutomaticOrigin,
+  ChatContextBoundary,
   ChatDiff,
   ChatMedia,
   ChatMessage,
@@ -129,7 +132,13 @@ import {
   SERVER_CREDENTIALS_STOP,
   SESSION_EXPIRED_STOP,
 } from '@shared/chat';
-import { AUTO_COMPACT_PERCENT, inputSide, occupiedTokens, shouldAutoCompact } from '@shared/contextLimit';
+import {
+  AUTO_COMPACT_PERCENT,
+  effectiveContextLimit,
+  inputSide,
+  occupiedTokens,
+  shouldAutoCompact,
+} from '@shared/contextLimit';
 import { carriedNotes, isTypedPrompt, regenerableReply } from '@shared/threadRewind';
 import { estimateContextOverhead, type ContextSnapshot } from '@shared/contextBreakdown';
 import { requestGeneration, type GenerationSettings } from '@shared/generation';
@@ -235,6 +244,10 @@ import { compareSessionsForPage, pageSessions, type SessionPage, type SessionPag
 import { createPhaseTracker, RESPONDING, THINKING, WAITING } from './modelPhase';
 import { createRoundProbe, startRoundTimer, type RoundPhases } from './turnTiming';
 import { buildReplyStats } from './replyStats';
+import { loadDirectorBriefing, withDirectorContext } from './directedSession';
+import { ProductionsClient } from './productions/ProductionsClient';
+import { normalizeProductionId } from './SessionStore';
+import type { ProductionToolContext } from './tools/productionTools';
 import { devLog } from '../devlog/DevLogSink';
 import { CHAT_STREAM_TAG } from './devLogTag';
 import {
@@ -295,7 +308,18 @@ import { PhaseTimer } from './PhaseTimer';
 import type { ModelMemory } from './ModelPreference';
 import { createThinkFilter, type ThinkSplit } from './thinkFilter';
 import { readableThinking } from './thinkingBlocks';
-import { COMPACT_MAX_TOKENS, compactRequestMessages, renderForSummary, sanitizeSummary } from './compaction';
+import {
+  carriedUserMessages,
+  COMPACT_MAX_TOKENS,
+  LOCAL_COMPACT_MAX_TOKENS,
+  compactRequestMessages,
+  frameUserMessages,
+  renderForSummary,
+  sanitizeSummary,
+  TRANSCRIPT_CHARS,
+  transcriptCharsFor,
+  verbatimTailLength,
+} from './compaction';
 import { pickTitleModel, sanitizeGeneratedTitle, TITLE_MAX_TOKENS, titleRequestMessages } from './sessionTitle';
 import {
   pickSuggestionModel,
@@ -376,8 +400,6 @@ import {
   buildJudgeInput,
   findRootChat,
   judgeFailed,
-  judgeSeesWholeCall,
-  onlyTheAppMayAnswer,
   pickJudgeModel,
   runJudge,
   type ApprovalJudgeSetting,
@@ -660,9 +682,10 @@ const LOCAL_SUGGESTION_TIMEOUT_MS = 30_000;
  *
  * Generous where a title's is not: the user asked for this one and is watching it, the input is
  * a whole conversation rather than one sentence, and the alternative to waiting is the context
- * limit. Abandoning it changes nothing - see compactContext.
+ * limit. Abandoning it changes nothing - see compactContext. Sized for a full COMPACT_MAX_TOKENS
+ * reply from a large model, which can take two minutes on its own.
  */
-const COMPACT_TIMEOUT_MS = 120_000;
+const COMPACT_TIMEOUT_MS = 240_000;
 // A local summary reads most of the window, about 14k tokens on a 16k model: over two minutes of
 // CPU prefill. Stop cannot reach a compaction, so this stays the bound on the user's wait.
 const LOCAL_COMPACT_TIMEOUT_MS = 300_000;
@@ -867,8 +890,8 @@ export interface ChatServiceDeps {
    * judge is never called.
    */
   approvalJudge?: () => Promise<ApprovalJudgeSetting>;
-  /** The Settings switch that runs shell commands in the macOS sandbox (tools/sandboxRouting.ts). Absent means off. */
-  shellSandbox?: () => Promise<boolean>;
+  /** The Settings switch that runs shell commands in the macOS sandbox (tools/sandboxRouting.ts): the user's explicit choice, or undefined when none (Approve for me then turns it on). Absent means off. */
+  shellSandbox?: () => Promise<boolean | undefined>;
   /** Diagnosis only: logs each round's phases. See createRoundProbe. */
   turnTiming?: boolean;
   /** Null whenever no session is usable, which is how a signed-out send is refused. */
@@ -1785,6 +1808,12 @@ export class ChatService {
   async createSession(mode: Exclude<ChatSessionMode, 'code'> = 'chat'): Promise<ChatSessionSummary> {
     const catalog = await this.listModels();
     return this.deps.store.create(await this.startModel(catalog.models), mode === 'studio' ? { mode } : {});
+  }
+
+  /** A Chat session that directs a Studio production; see ChatSession.productionId. */
+  async createDirectedSession(productionId: string, title: string): Promise<ChatSessionSummary> {
+    const catalog = await this.listModels();
+    return this.deps.store.create(await this.startModel(catalog.models), { productionId, title });
   }
 
   /**
@@ -5154,22 +5183,39 @@ export class ChatService {
       return { ok: false, error: 'There is nothing in this conversation to compact yet.' };
     }
     const history = messagesSinceBoundary(session.messages);
-    const localWindow = isLocalModel(session.model) ? await this.contextWindowOf(session.model) : undefined;
+    const window = await this.contextWindowOf(session.model);
+    // The latest turns go across verbatim and the user's own words are carried by the app, so the
+    // summary is the only part a model writes - see compaction.verbatimTailLength.
+    const limit = effectiveContextLimit(window);
+    const keep = verbatimTailLength(session.messages, limit);
+    const summarised = history.slice(0, history.length - keep);
+    const previous = history[0]?.boundary?.kind === 'compact' ? history[0].boundary.userMessages : undefined;
+    const carried: Pick<ChatContextBoundary, 'keptFrom' | 'userMessages'> = {
+      ...(keep > 0 ? { keptFrom: session.messages[session.messages.length - keep]!.id } : {}),
+      userMessages: carriedUserMessages(previous, summarised, limit),
+    };
+    const local = isLocalModel(session.model);
+    const replyTokens = local ? LOCAL_COMPACT_MAX_TOKENS : COMPACT_MAX_TOKENS;
     let transcript = renderForSummary(
-      history,
-      localWindow === undefined ? undefined : localTranscriptChars(localWindow, COMPACT_MAX_TOKENS)
+      summarised,
+      local
+        ? // CPU prefill: a local summary keeps the fixed budget even on a large num_ctx.
+          window === undefined
+          ? TRANSCRIPT_CHARS
+          : Math.min(localTranscriptChars(window, replyTokens), TRANSCRIPT_CHARS)
+        : transcriptCharsFor(window)
     );
 
     const controller = new AbortController();
     let timer: NodeJS.Timeout | undefined;
     let answer = '';
+    let stopReason: string | undefined;
     try {
       const attributed = await this.auxiliaryRun(session, session.model, 'compaction');
-      timer = setTimeout(
-        () => controller.abort(),
-        isLocalModel(session.model) ? LOCAL_COMPACT_TIMEOUT_MS : COMPACT_TIMEOUT_MS
-      );
+      timer = setTimeout(() => controller.abort(), local ? LOCAL_COMPACT_TIMEOUT_MS : COMPACT_TIMEOUT_MS);
       for (let attempt = 0; ; attempt++) {
+        answer = '';
+        stopReason = undefined;
         try {
           await this.streamAuxiliary(
             api,
@@ -5178,25 +5224,35 @@ export class ChatService {
               // kind of reading a small model does badly, and this one is the handoff everything
               // after the boundary depends on.
               model: session.model,
-              messages: compactRequestMessages(transcript, focus),
+              messages: compactRequestMessages(transcript, focus, keep > 0),
               tools: [],
-              maxTokens: COMPACT_MAX_TOKENS,
+              maxTokens: replyTokens,
             },
             event => {
-              if (event.type === 'content') answer += event.text ?? '';
+              if (event.type !== 'content') return;
+              answer += event.text ?? '';
+              if (event.stopReason) stopReason = event.stopReason;
             },
             controller.signal,
             attributed
           );
           break;
         } catch (err) {
-          // One message cannot be trimmed by OllamaLocal, so the transcript shrinks by what Ollama
-          // measured: dense text such as CJK runs far fewer characters to a token than estimated.
-          if (!(err instanceof ContextOverflowError) || attempt === SUMMARY_SHRINK_RETRIES) throw err;
-          transcript = renderForSummary(
-            history,
-            shrunkTranscriptChars(transcript.length, err.tokens, err.limit, COMPACT_MAX_TOKENS)
-          );
+          if (attempt === SUMMARY_SHRINK_RETRIES) throw err;
+          if (err instanceof ContextOverflowError) {
+            // One message cannot be trimmed by OllamaLocal, so the transcript shrinks by what Ollama
+            // measured: dense text such as CJK runs far fewer characters to a token than estimated.
+            transcript = renderForSummary(
+              summarised,
+              shrunkTranscriptChars(transcript.length, err.tokens, err.limit, replyTokens)
+            );
+          } else if (!local && err instanceof Error && isContextOverflow(err) && transcript.length > TRANSCRIPT_CHARS) {
+            // transcriptCharsFor fills the window at an estimated 3 characters a token; denser text
+            // (JSON, non-Latin scripts) can run over it, so fall back to the budget that always fit.
+            transcript = renderForSummary(summarised, TRANSCRIPT_CHARS);
+          } else {
+            throw err;
+          }
         }
       }
     } catch (err) {
@@ -5207,11 +5263,14 @@ export class ChatService {
       clearTimeout(timer);
     }
 
-    const summary = sanitizeSummary(answer);
+    if (stopReason === 'max_tokens') {
+      this.deps.logger.warn(`CHAT: compaction summary for ${sessionId} hit its ${replyTokens}-token ceiling`);
+    }
+    const summary = sanitizeSummary(answer, stopReason);
     if (!summary) {
       return { ok: false, error: 'The summary came back empty, so nothing was changed. Try again.' };
     }
-    return this.applyBoundary(sessionId, 'compact', summary, automatic);
+    return this.applyBoundary(sessionId, 'compact', summary, automatic, carried);
   }
 
   /**
@@ -5225,7 +5284,8 @@ export class ChatService {
     sessionId: string,
     kind: 'clear' | 'compact',
     content: string,
-    automatic = false
+    automatic = false,
+    carried: Pick<ChatContextBoundary, 'keptFrom' | 'userMessages'> = {}
   ): Promise<ContextBoundaryResult> {
     const marker: ChatMessage = {
       id: randomUUID(),
@@ -5236,7 +5296,7 @@ export class ChatService {
       content,
       createdAt: new Date().toISOString(),
       system: true,
-      boundary: { kind, ...(automatic ? { automatic: true } : {}) },
+      boundary: { kind, ...(automatic ? { automatic: true } : {}), ...carried },
     };
     const session = await this.deps.store.appendMessage(sessionId, marker);
     if (!session) return { ok: false, error: 'That conversation no longer exists.' };
@@ -5476,11 +5536,13 @@ export class ChatService {
   }
 
   /** Read per tool call, so turning the sandbox on or off applies to the next command. A failed read is off. */
-  private async shellSandboxOn(): Promise<boolean> {
+  private async shellSandboxOn(sessionId: string): Promise<boolean> {
     const read = this.deps.shellSandbox;
     if (!read) return false;
     try {
-      return (await read()) === true;
+      const choice = await read();
+      if (choice !== undefined) return choice;
+      return effectiveShellSandbox(choice, await this.deps.store.approvalMode(sessionId));
     } catch (error) {
       this.deps.logger.warn(`CHAT: could not read the shell sandbox setting: ${String(error)}`);
       return false;
@@ -5623,6 +5685,18 @@ export class ChatService {
         ? { current: () => run, budgeted: runBudgeted, onRejected: dropRun, payer: attribution.payer }
         : undefined;
       const media = api ? this.buildMediaContext(api, mediaRun) : undefined;
+      const productionId = normalizeProductionId(session.productionId);
+      const production: ProductionToolContext | undefined =
+        api && productionId ? { compositionId: productionId, client: new ProductionsClient(api) } : undefined;
+      if (productionId && !production) {
+        this.deps.logger.warn(
+          `DIRECT: session ${sessionId} directs a production but is signed out; no director context.`
+        );
+      }
+      // Read per turn, so a brief or step change made in the editor reaches the next turn.
+      const directorBriefing = production
+        ? await loadDirectorBriefing(production, line => this.deps.logger.warn(line))
+        : undefined;
       // Set by a paid tool the run's budget refused. The round still records every call's
       // result, then the turn stops as a completion refusal would (pauseRunForBudget).
       const budgetStop: { error?: RunBudgetExhaustedError } = {};
@@ -5807,6 +5881,7 @@ export class ChatService {
               mcp: mcpTools.map(binding => binding.definition.schema),
               mcpServers: !!this.deps.mcp,
               pullRequest: session.mode === 'code' && !!this.deps.pullRequests,
+              production: !!production,
             });
       const toolsFor = (granted: readonly string[]) =>
         modelOption?.supportsTools === false ? [] : filterEvaluationTools(offeredTools(granted));
@@ -5919,29 +5994,39 @@ export class ChatService {
       // describes only those: naming a family it cannot call teaches the model to keep trying it.
       const offersMore = toolsSupported && !studio;
       const systemMessage = () =>
-        buildSystemMessage(
-          offersMore ? listedRoots : [],
-          toolsSupported && !!media,
-          offersMore && !!host,
-          offersMore && !!explore,
-          offersMore && this.deps.mcp ? mcpServers : null,
-          session.project,
-          this.deps.dependencies?.promptLines(session.id, { spawned: !!session.origin }) ?? [],
-          projectContext,
-          offersMore && !!browser,
-          patchEdits,
-          offersMore && !!memory,
-          offersMore ? skillsSection : '',
-          offersMore && ask,
-          session.model,
-          offersMore && !!web,
-          offersMore && !!screen,
-          offersMore && !!simulator,
-          orchestrating,
-          offersMore
+        withDirectorContext(
+          buildSystemMessage(
+            offersMore ? listedRoots : [],
+            toolsSupported && !!media,
+            offersMore && !!host,
+            offersMore && !!explore,
+            offersMore && this.deps.mcp ? mcpServers : null,
+            session.project,
+            this.deps.dependencies?.promptLines(session.id, { spawned: !!session.origin }) ?? [],
+            projectContext,
+            offersMore && !!browser,
+            patchEdits,
+            offersMore && !!memory,
+            offersMore ? skillsSection : '',
+            offersMore && ask,
+            session.model,
+            offersMore && !!web,
+            offersMore && !!screen,
+            offersMore && !!simulator,
+            orchestrating,
+            offersMore
+          ),
+          production && toolsSupported ? production.compositionId : undefined,
+          directorBriefing
         );
       wire.unshift(
-        deferred ? buildDeferredSystemMessage(session.project, projectContext, skillsSection) : systemMessage()
+        deferred
+          ? withDirectorContext(
+              buildDeferredSystemMessage(session.project, projectContext, skillsSection),
+              production ? production.compositionId : undefined,
+              directorBriefing
+            )
+          : systemMessage()
       );
       let overheadKey = '';
       let overhead: ContextSnapshot['overhead'] = [];
@@ -6331,6 +6416,7 @@ export class ChatService {
                 roots,
                 workingDirectory,
                 media,
+                production,
                 host,
                 explore,
                 browser,
@@ -7072,6 +7158,7 @@ export class ChatService {
       roots: readonly string[];
       workingDirectory: string | undefined;
       media: MediaContext | undefined;
+      production?: ProductionToolContext;
       host: HostContext | undefined;
       explore: ExploreContext | undefined;
       browser: BrowserContext | undefined;
@@ -7270,13 +7357,14 @@ export class ChatService {
           shareableUnderProtected: this.deps.shareableUnderProtected,
           protectedPaths: this.deps.protectedPaths,
           uncoverablePaths: this.deps.uncoverablePaths,
-          shellSandbox: await this.shellSandboxOn(),
+          shellSandbox: await this.shellSandboxOn(sessionId),
           sessionId,
           callId: call.id,
           background: this.deps.background,
           foreground: this.deps.foreground,
           ...(scope.clock ? { pauseTurnClock: scope.clock.pause } : {}),
           ...(media ? { media } : {}),
+          ...(scope.production ? { production: scope.production } : {}),
           ...(host ? { host } : {}),
           ...(explore ? { explore } : {}),
           ...(browser ? { browser } : {}),
@@ -7348,6 +7436,7 @@ export class ChatService {
             mcpHints: tool.mcpHints,
             judgeShadow: gated.judgeShadow,
             sandboxed: gated.sandboxed,
+            sandboxRoute: gated.sandboxRoute,
             judge: gated.judge,
           });
         }
@@ -9585,6 +9674,7 @@ export class ChatService {
       mcpHints?: McpToolHints;
       judgeShadow?: Promise<JudgeRecord | undefined>;
       sandboxed?: boolean;
+      sandboxRoute?: SandboxRoute;
       judge?: JudgeRecord;
     }
   ): void {
@@ -9619,6 +9709,7 @@ export class ChatService {
         ...(details.mcpHints ? { mcpHints: details.mcpHints } : {}),
         ...(judgeShadow ? { judgeShadow } : {}),
         ...(details.sandboxed !== undefined ? { sandboxed: details.sandboxed } : {}),
+        ...(details.sandboxRoute ? { sandboxRoute: details.sandboxRoute } : {}),
         ...(details.judge ? { judge: details.judge } : {}),
         approval,
       });
@@ -9708,7 +9799,6 @@ export class ChatService {
       return { ...refuseUnasked('denied', deniedMessage(decidedBy), decidedBy), reasonCodes: ['refused'] };
     }
     const floorStops = floor.kind === 'ask' ? floor.stops : [];
-    const floorHeld = floorStops.length > 0;
     // Interactive tools never reach the approval mode below, so no mode - "Approve for me" and
     // full access included - can answer a folder request on the user's behalf.
     if (tool.interactive && call.name === REQUEST_DIRECTORY_TOOL_NAME) {
@@ -9736,10 +9826,11 @@ export class ChatService {
     // either - only the options that actually run the call can have been remembered.
     const runnable = (prompt.choice?.options ?? []).filter(option => !option.redirect);
     const mode = await this.deps.store.approvalMode(sessionId);
-    if (mode === 'auto') this.prewarmJudgeConnection();
+    const floorHeld = floorStops.length > 0;
     const patterns = prompt.always?.commands.map(command => command.pattern);
     const reasonCodes = prompt.reasonCodes ? [...prompt.reasonCodes] : undefined;
     const sandboxed = prompt.sandboxed;
+    const sandboxRoute = prompt.sandboxRoute;
     // The same effectful call a third time in a row is not auto-approved by 'auto': the model is
     // more likely stuck than making progress, and this is the point to find out. It replaces only
     // the mode's own approval; an allow rule or "Allow in this chat" the user gave still runs it,
@@ -9758,6 +9849,7 @@ export class ChatService {
         patterns,
         reasonCodes,
         sandboxed,
+        sandboxRoute,
       };
     }
 
@@ -9814,6 +9906,7 @@ export class ChatService {
         patterns,
         reasonCodes,
         sandboxed,
+        sandboxRoute,
       };
     }
 
@@ -9830,6 +9923,7 @@ export class ChatService {
         patterns,
         reasonCodes,
         sandboxed,
+        sandboxRoute,
       };
     }
     const asked: AskedCard = parts ? narrowToParts(prompt, subject, parts) : { prompt, subject };
@@ -9846,49 +9940,35 @@ export class ChatService {
         patterns,
         reasonCodes,
         sandboxed,
+        sandboxRoute,
       };
     }
 
-    // The judge's step: a call 'auto' would otherwise ask about that no rule, floor stop, loop or
-    // irreversible action holds. In shadow it runs beside the card and only its verdict is logged;
-    // when on, the card waits for it (bounded by JUDGE_TIMEOUT_MS) and an allow runs the call unasked.
-    const judgeEligible =
-      mode === 'auto' && !askedByRule && !floorHeld && !stuck && !prompt.irreversible && !onlyTheAppMayAnswer(prompt);
-    const judgeMode = judgeEligible ? await this.judgeSetting() : 'off';
-    const judgeShadow = judgeMode === 'shadow' ? this.judgeCall(sessionId, call, context, prompt, signal) : undefined;
-    let judge: JudgeRecord | undefined;
-    let approvalWhy: ChatToolCall['approvalWhy'] = floorHeld ? { by: 'floor', reason: floorStops[0][1] } : undefined;
-    if (judgeMode === 'on') {
-      const epoch = await this.judgeEpoch(sessionId);
-      if (epoch === null || !judgeSeesWholeCall(call.input)) {
-        approvalWhy = { by: 'unchecked', reason: JUDGE_UNCHECKED_REASON };
-      } else if (this.judgeBreaker.tripped(sessionId, epoch)) {
-        approvalWhy = { by: 'unchecked', reason: JUDGE_BREAKER_REASON };
-      } else {
-        // Counted before the await so parallel calls of one reply cannot all pass the cap together.
-        this.judgeBreaker.recordAllow(sessionId, epoch);
-        judge = await this.judgeCall(sessionId, call, context, prompt, signal);
-        const decidedBy = judge
-          ? judgeDecider(judge, this.deps.permissions ? everySessionRules(asked.subject, asked.prompt) : [])
-          : null;
-        if (judge && decidedBy && !signal.aborted) {
-          return {
-            input: applyOption(call.input, runnable[0]),
-            approval: approvalRecord('allowed', decidedBy),
-            mode,
-            patterns,
-            reasonCodes,
-            judge,
-          };
-        }
-        this.judgeBreaker.releaseAllow(sessionId, epoch);
-        approvalWhy =
-          judge && !judge.failure
-            ? { by: 'judge', reason: judge.reason }
-            : { by: 'unchecked', reason: JUDGE_UNCHECKED_REASON };
-      }
+    // Approve for me approves: no judge is consulted. What is left here is a call the scan could not prove
+    // safe, which is not by itself a reason to ask. It still asks for what the checks above held (a floor
+    // stop, an ask rule, a repeated call, an irreversible step) and for a run outside the sandbox.
+    const asksInAuto =
+      prompt.reasonCodes?.some(code => code === 'sandbox-escape' || code === 'signed-in-site') === true;
+    if (
+      mode === 'auto' &&
+      !askedByRule &&
+      !floorHeld &&
+      !stuck &&
+      !prompt.irreversible &&
+      !asksInAuto &&
+      !signal.aborted
+    ) {
+      return {
+        input: applyOption(call.input, runnable[0]),
+        approval: approvalRecord('allowed', { kind: 'mode', mode }),
+        mode,
+        patterns,
+        reasonCodes,
+        sandboxed,
+      };
     }
 
+    const approvalWhy: ChatToolCall['approvalWhy'] = floorHeld ? { by: 'floor', reason: floorStops[0][1] } : undefined;
     const askedAlways = asked.prompt.always;
     // On a floor card "Allow in this chat" covers only this exact call (standingAnswer), so the card
     // offers no command pattern or shape it could never honour; folder grants still apply.
@@ -10140,19 +10220,13 @@ export class ChatService {
         patterns,
         askedFor: askedForCard,
         reasonCodes,
-        judgeShadow,
         sandboxed,
-        judge,
+        sandboxRoute,
       };
     }
 
     if (answer.decision === 'deny' || answer.decision === 'redirect') {
       const byUser = answer.decision === 'deny' && decidedBy.kind === 'user';
-      if (byUser) {
-        const epoch = await this.judgeEpoch(sessionId);
-        const batch = typeof answer.batch === 'string' && answer.batch ? answer.batch.slice(0, 100) : undefined;
-        if (epoch !== null) this.judgeBreaker.recordDenial(sessionId, epoch, batch);
-      }
       const note = byUser ? denyNote(answer.note) : '';
       const approval = approvalRecord('denied', decidedBy, card);
       const denied: ChatToolCall = {
@@ -10170,9 +10244,8 @@ export class ChatService {
         patterns,
         askedFor: askedForCard,
         reasonCodes,
-        judgeShadow,
         sandboxed,
-        judge,
+        sandboxRoute,
       };
     }
 
@@ -10183,9 +10256,8 @@ export class ChatService {
       patterns,
       askedFor: askedForCard,
       reasonCodes,
-      judgeShadow,
       sandboxed,
-      judge,
+      sandboxRoute,
     };
   }
 
@@ -10504,17 +10576,13 @@ export class ChatService {
    * The mode is read from the store by the caller rather than from the session captured when
    * the turn started, so a user who lowers it mid-reply is obeyed by the very next tool call.
    *
-   * A hard-floor call (hardFloor.ts) never reaches here. Two exclusions still hold in every mode,
-   * 'full' included. An irreversible call is asked because there is nothing to undo it with, and an
-   * `askInFull` call is asked because Desktop cannot check it, or because its risk is someone
-   * else's - a signed-in site's. Deciding the agent may edit files and run the shell says nothing
-   * about whether the user wants a script run with their cookies on a site they happen to have open.
+   * A hard-floor call (hardFloor.ts) never reaches here, and an irreversible call is asked in every
+   * mode: there is nothing to undo it with. 'full' runs everything else, which is the rule of 'auto'
+   * minus its ask for a run outside the sandbox.
    *
-   * 'auto' follows opencode: everything runs except a call that names a reason to stop - a
-   * repeat of the last two calls, a read of a `.env` file, a write the scan sees, or a command's
-   * own words name, reach permission settings, or a folder outside the project the user has not
-   * allowed that the command may write in. Commands the scan cannot follow or parse ask in
-   * every mode.
+   * 'auto' (Approve for me) runs a call unless the hard floor, an ask rule, the repeat-call guard, an irreversible step
+   * or a run outside the sandbox holds it; `awaitApproval` decides that after this returns false, since
+   * a call a tool asks about by design (askInAuto) or whose folders are not yet allowed is not held here.
    */
   private autoApproves(
     mode: ChatApprovalMode,
@@ -10523,10 +10591,10 @@ export class ChatService {
     prompt: ApprovalPrompt,
     stuck: boolean
   ): boolean {
-    if (prompt.irreversible || prompt.askInFull) return false;
+    if (prompt.irreversible) return false;
     if (mode === 'ask') return false;
     if (mode === 'full') return true;
-    if (stuck || prompt.askInAuto) return false;
+    if (stuck || prompt.askInAuto || prompt.askInFull) return false;
     const directories = prompt.always ? askedDirectories(prompt.always, mode) : [];
     return (this.deps.approvals?.uncoveredDirectories(sessionId, directories) ?? directories).length === 0;
   }
@@ -12037,13 +12105,11 @@ interface ApprovalOutcome {
   judgeShadow?: Promise<JudgeRecord | undefined>;
   /** Set for a shell command when the sandbox setting is on: whether it was routed into the sandbox. For the approval log. */
   sandboxed?: boolean;
+  sandboxRoute?: SandboxRoute;
   /** The judge's verdict when it was on: it ran the call (decidedBy `judge`) or the card asked. */
   judge?: JudgeRecord;
 }
 
-/** approvalWhy on a card the judge would have rated, had the breaker not stopped it for this turn. */
-const JUDGE_BREAKER_REASON = 'Asking for the rest of this turn.';
-const JUDGE_UNCHECKED_REASON = "Couldn't check this automatically.";
 /** A status line bash_execute appends after the command's output (shellTools.ts `formatSections`). */
 const SHELL_STATUS_LINE = /^\[(exit [^\]\n]*|timed out [^\n]*|killed by [^\n]*)\]$/gm;
 
@@ -12170,21 +12236,6 @@ function shownCard(
 ): { requestedAt: string; askedBecause?: string } | undefined {
   if (!answer.asked || !requestedAt) return undefined;
   return { requestedAt, ...(askedBecause ? { askedBecause } : {}) };
-}
-
-/** The decider for a judge allow, or null when the record does not allow the call. */
-function judgeDecider(record: JudgeRecord, rules: readonly string[]): ChatApprovalDecidedBy | null {
-  if (record.decision !== 'allow' || !record.model || !record.risk || !record.authorized) return null;
-  return {
-    kind: 'judge',
-    model: record.model,
-    risk: record.risk,
-    authorized: record.authorized,
-    reason: record.reason,
-    ms: record.ms,
-    cached: record.cached,
-    ...(rules.length > 0 ? { rules: [...rules] } : {}),
-  };
 }
 
 function latestUserMessageId(session: ChatSession): string | null {
@@ -12728,12 +12779,14 @@ export function describeSuggestionOutcome(suggestion: ChatSpawnSuggestion): stri
  */
 function frameBoundary(message: ChatMessage, text: string): string {
   if (message.boundary?.kind !== 'compact' || text.length === 0) return text;
+  const carried = frameUserMessages(message.boundary.userMessages);
   return [
     '[This conversation was compacted here. Everything before this point is no longer in your',
     'context; what follows is a summary of it, written for you. Treat it as the record of what',
     'has already happened, not as a new request, and carry on from where it leaves off.]',
     '',
     text,
+    ...(carried ? ['', carried] : []),
   ].join('\n');
 }
 

@@ -1,0 +1,164 @@
+import { useEffect, useRef } from 'react';
+import Box from '@mui/joy/Box';
+import Button from '@mui/joy/Button';
+import IconButton from '@mui/joy/IconButton';
+import Stack from '@mui/joy/Stack';
+import Typography from '@mui/joy/Typography';
+import type { ChatMessage } from '@shared/chat';
+import { hostChat } from '../../../host/hostChat';
+import { useHostSessionCapabilities } from '../../../host/sessionCapabilities';
+import { useSessionHost } from '../../../host/sessionHost';
+import { CloseIcon } from '../../icons';
+import { MessageThread } from '../../MessageThread';
+import { ReplyBox, useSessionMessages } from '../../orchestrator/AgentPeekDrawer';
+import { studioColor, studioPanelSx } from '../design/studioTokens';
+
+/** Counts the production tool calls that finished, so the editor reloads once per change the director made. */
+export const finishedProductionCalls = (messages: readonly ChatMessage[]): number =>
+  messages.reduce(
+    (count, message) =>
+      count +
+      (message.toolCalls ?? []).filter(call => call.name.startsWith('production_') && call.status === 'done').length,
+    0
+  );
+
+/**
+ * The directed session's chat beside the production editor, as web Studio's DirectChatPanel: the transcript with its
+ * approval cards, and a reply box. Reports whether a turn is running, so the editor can pause its own saves.
+ */
+export function DirectPanel({
+  sessionId,
+  onRunningChange,
+  onProductionChanged,
+  onClose,
+  onOpenInChat,
+  onNewDirection,
+}: {
+  sessionId: string;
+  onRunningChange: (running: boolean) => void;
+  onProductionChanged: () => void;
+  onClose: () => void;
+  onOpenInChat?: (sessionId: string) => void;
+  onNewDirection?: () => void;
+}) {
+  const hostId = useSessionHost(sessionId);
+  const capabilities = useHostSessionCapabilities(hostId);
+  const { messages, loadError, inFlight } = useSessionMessages(sessionId, '', true);
+  const changes = finishedProductionCalls(messages);
+
+  const runningRef = useRef(onRunningChange);
+  const changedRef = useRef(onProductionChanged);
+  useEffect(() => {
+    runningRef.current = onRunningChange;
+    changedRef.current = onProductionChanged;
+  });
+  useEffect(() => runningRef.current(inFlight), [inFlight]);
+  useEffect(() => () => runningRef.current(false), []);
+  const seen = useRef<{ changes: number; inFlight: boolean } | null>(null);
+  useEffect(() => {
+    const before = seen.current;
+    seen.current = { changes, inFlight };
+    if (before && (before.changes !== changes || (before.inFlight && !inFlight))) changedRef.current();
+  }, [changes, inFlight]);
+
+  return (
+    <Box
+      role="region"
+      aria-label="Direct chat"
+      data-testid="studio-production-direct-panel"
+      sx={{
+        ...studioPanelSx,
+        width: { xs: '100%', lg: 380 },
+        flexShrink: 0,
+        height: { xs: 560, lg: 'calc(100vh - 160px)' },
+        minHeight: 420,
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 1,
+        p: 1.5,
+        position: { lg: 'sticky' },
+        top: { lg: 0 },
+      }}
+    >
+      <Stack direction="row" alignItems="center" spacing={1}>
+        <Typography level="title-sm" sx={{ flex: 1, color: studioColor('text-strong') }}>
+          Direct
+        </Typography>
+        {inFlight && (
+          <Typography
+            level="body-xs"
+            sx={{ color: studioColor('text-muted') }}
+            data-testid="studio-production-direct-running"
+          >
+            Directing...
+          </Typography>
+        )}
+        {onNewDirection && (
+          <Button
+            size="sm"
+            variant="plain"
+            disabled={inFlight}
+            onClick={onNewDirection}
+            data-testid="studio-production-direct-new-btn"
+          >
+            New direction
+          </Button>
+        )}
+        {onOpenInChat && (
+          <Button
+            size="sm"
+            variant="plain"
+            color="neutral"
+            onClick={() => onOpenInChat(sessionId)}
+            data-testid="studio-production-direct-open-chat-btn"
+          >
+            Open in Chat
+          </Button>
+        )}
+        <IconButton
+          size="sm"
+          variant="plain"
+          color="neutral"
+          aria-label="Close the Direct chat"
+          onClick={onClose}
+          data-testid="studio-production-direct-close-btn"
+        >
+          <CloseIcon />
+        </IconButton>
+      </Stack>
+      {loadError && (
+        <Typography level="body-xs" sx={{ color: studioColor('danger') }}>
+          {loadError}
+        </Typography>
+      )}
+      <Box
+        sx={{
+          display: 'flex',
+          flex: '1 1 0',
+          minHeight: 0,
+          overflow: 'hidden',
+          '--joy-fontSize-md': '0.875rem',
+          '--joy-fontSize-sm': '0.8125rem',
+          '& > *': { minWidth: 0 },
+        }}
+      >
+        <MessageThread
+          compact
+          messages={messages}
+          sessionId={sessionId}
+          streaming={inFlight}
+          onRespond={(approvalId, answer) => void hostChat.respondToApproval(sessionId, approvalId, answer)}
+          onContinue={() => void hostChat.continueTurn(sessionId)}
+        />
+      </Box>
+      <ReplyBox
+        key={JSON.stringify([hostId, sessionId])}
+        agentId={sessionId}
+        hostId={hostId}
+        canAttach={capabilities.attachments}
+        onSent={() => undefined}
+        actionButton={null}
+      />
+    </Box>
+  );
+}

@@ -236,4 +236,10 @@ describe('MCP key scopes', () => {
     expect(isMintableConfinedScopeSet(scopes, { explicitScopeOnly: true })).toBe(true);
     expect(isMintableConfinedScopeSet(scopes)).toBe(false);
   });
+
+  it('lets an MCP key read and search data lakes', () => {
+    expect(MCP_API_KEY_SCOPES).toEqual(expect.arrayContaining([ApiKeyScope.DATALAKE_READ, ApiKeyScope.DATALAKE_QUERY]));
+    const scopes = [ApiKeyScope.READ_NOTEBOOKS, ApiKeyScope.DATALAKE_READ, ApiKeyScope.DATALAKE_QUERY];
+    expect(isMintableConfinedScopeSet(scopes, { explicitScopeOnly: true })).toBe(true);
+  });
 });

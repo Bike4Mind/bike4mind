@@ -259,6 +259,8 @@ export interface ShellSubjectCommand {
   expanded?: string;
   coverable: boolean;
   opaque?: string;
+  /** See ApprovalPart.fromText. */
+  fromText?: true;
 }
 
 /** One tool call, reduced to what a rule can name. */
@@ -473,10 +475,12 @@ export class PermissionRuleSet {
   evaluate(subject: PermissionSubject): PermissionVerdict {
     const rules = subject.mcp ? this.mcp : (this.byTool.get(subject.tool) ?? []);
     if (rules.length === 0) return NO_VERDICT;
-    for (const list of ['deny', 'ask'] as const) {
-      const rule = rules.find(each => each.list === list && this.touches(each, subject));
-      if (rule) return { decision: list, rule };
-    }
+    const deny = rules.find(each => each.list === 'deny' && this.touches(each, subject, false));
+    if (deny) return { decision: 'deny', rule: deny };
+    // A text part of an unreadable script may be a slice of a quoted string, so a deny rule naming only
+    // such a part asks rather than refuses (shellText.ts).
+    const ask = rules.find(each => each.list !== 'allow' && this.touches(each, subject));
+    if (ask) return { decision: 'ask', rule: ask };
     if (subject.irreversible) return NO_VERDICT;
     const rule = this.allowing(
       rules.filter(each => each.list === 'allow'),
@@ -496,8 +500,8 @@ export class PermissionRuleSet {
     );
   }
 
-  /** deny and ask: the rule names ANY part of the call. */
-  private touches(rule: CompiledRule, subject: PermissionSubject): boolean {
+  /** deny and ask: the rule names ANY part of the call; `textParts` false skips an unreadable script's text parts. */
+  private touches(rule: CompiledRule, subject: PermissionSubject, textParts = true): boolean {
     const { matcher } = rule;
     switch (matcher.kind) {
       case 'any':
@@ -505,9 +509,10 @@ export class PermissionRuleSet {
       case 'shell':
         return (subject.shell?.commands ?? []).some(
           command =>
-            matcher.pattern.test(command.text) ||
-            (command.words !== undefined && matcher.pattern.test(command.words)) ||
-            (command.expanded !== undefined && matcher.pattern.test(command.expanded))
+            (textParts || !command.fromText) &&
+            (matcher.pattern.test(command.text) ||
+              (command.words !== undefined && matcher.pattern.test(command.words)) ||
+              (command.expanded !== undefined && matcher.pattern.test(command.expanded)))
         );
       case 'path':
         // The probe makes `Read(~/.ssh/**)` refuse a search rooted at ~/.ssh itself.

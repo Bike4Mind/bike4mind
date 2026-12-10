@@ -341,7 +341,12 @@ describe('callable function runtime callers', () => {
   });
 
   it.each([
-    { caller: 'the web API function', file: 'infra/web.ts', anchor: 'export const web = new sst.aws.Nextjs(' },
+    {
+      caller: 'the web API function',
+      file: 'infra/web.ts',
+      anchor: 'export const web = new sst.aws.Nextjs(',
+      permissionsAnchor: 'const webRuntimePermissions = [',
+    },
     {
       caller: 'the queued-call consumer',
       file: 'infra/queues.ts',
@@ -357,13 +362,16 @@ describe('callable function runtime callers', () => {
       file: 'infra/agentExecutor.ts',
       anchor: 'const SHARED_AGENT_EXECUTOR_CONFIG = ',
     },
-  ])('$caller holds the runtime name and the invoke grant', ({ file, anchor }) => {
+  ])('$caller holds the runtime name and the invoke grant', ({ file, anchor, permissionsAnchor }) => {
     const text = stripComments(read(file));
     const at = text.indexOf(anchor);
     expect(at, `${anchor} not found`).toBeGreaterThan(-1);
     const args = balanced(text, at, '{', '}');
     expect(member(args, 'environment')).toContain('...callableFunctionRuntimeForCallers.environment');
-    expect(member(args, 'permissions')).toContain('...callableFunctionRuntimeForCallers.permissions');
+    const permissions = permissionsAnchor
+      ? balanced(text, text.indexOf(permissionsAnchor), '[', ']')
+      : member(args, 'permissions');
+    expect(permissions).toContain('...callableFunctionRuntimeForCallers.permissions');
     expect(text).toMatch(/import \{ callableFunctionRuntimeForCallers \} from '\.\/callableFunctionRuntime';/);
   });
 

@@ -44,7 +44,13 @@ describe('where a command is launched', () => {
   it('hands bash_execute the folder it runs in, which decides whether it runs in a distro', async () => {
     await expect(bashExecute.run({ command: 'ls' }, context)).rejects.toThrow('stopped before spawning');
 
-    expect(launchCommand).toHaveBeenCalledWith('ls', [OTHER_ROOT, ROOT], [], FOLDER, { sandboxed: false });
+    expect(launchCommand).toHaveBeenCalledWith(
+      'ls',
+      [OTHER_ROOT, ROOT],
+      [],
+      FOLDER,
+      expect.objectContaining({ sandboxed: false })
+    );
   });
 
   it('hands a background command the folder it runs in', async () => {

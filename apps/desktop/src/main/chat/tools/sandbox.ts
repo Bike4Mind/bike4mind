@@ -2,6 +2,7 @@ import { accessSync, constants } from 'node:fs';
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir, platform, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { claudeConfigDirectory } from '../skills/claudeConfigDirectory';
 import { guardForm, guardFormWithin, withDriveSpellings, withRealPath } from './paths';
 
 const SANDBOX_EXEC = '/usr/bin/sandbox-exec';
@@ -105,6 +106,41 @@ function guards(): readonly Guard[] {
   return expanded.guards;
 }
 
+/**
+ * The guard entries the minimal profile write-denies: what makes Claude Code or this app run something or take a
+ * grant. Credential stores (commands outside the full sandbox use them), `~/.claude/projects` and the status line
+ * (the Claude Code CLI writes its own transcripts and cache there) and `~/.claude.json`, `sessions` and `daemon`
+ * (the CLI keeps its account state there) are left writable.
+ */
+const GUARD_WRITE_DENIED: ReadonlySet<string> = new Set([
+  '~/.claude/settings',
+  '~/.claude/remote-settings',
+  '~/.claude/policy-limits',
+  '/Library/Application Support/ClaudeCode',
+  '/etc/claude-code',
+  '~/.claude/hooks',
+  '~/.claude/plugins',
+]);
+
+export function guardedSettingsPaths(): readonly Guard[] {
+  return guards().filter(guard => GUARD_WRITE_DENIED.has(unexpand(guard.path)));
+}
+
+/** Write-deny rules for the settings, hooks and plugins of a Claude config folder moved off `~/.claude` (CLAUDE_CONFIG_DIR). */
+function relocatedClaudeConfigRules(): string[] {
+  const home = homedir();
+  const folder = claudeConfigDirectory(process.env, home);
+  if (folder === join(home, '.claude')) return [];
+  const targets = [
+    ['prefix', join(folder, 'settings')],
+    ['subpath', join(folder, 'hooks')],
+    ['subpath', join(folder, 'plugins')],
+  ] as const;
+  return targets.flatMap(([filter, target]) =>
+    withRealPath(target).map(path => `(deny file-write* (${filter} "${escapeProfilePath(path)}"))`)
+  );
+}
+
 /** The secret stores, home-expanded: what no tool may read, let alone write. */
 export function secretPaths(): string[] {
   return guards()
@@ -198,6 +234,11 @@ function profileRegexLiteral(value: string): string {
  */
 function gitControl(gitDirectory: string): string {
   return `${gitDirectory}/((modules/.+|worktrees/[^/]+)/)?(hooks(/|$)|config$|config[.]worktree$|commondir$)`;
+}
+
+function unexpand(value: string): string {
+  const home = homedir();
+  return value.startsWith(`${home}/`) ? `~/${value.slice(home.length + 1)}` : value;
 }
 
 function expandHome(value: string): string {
@@ -305,6 +346,7 @@ export function buildProfile(
       lines.push(`(deny ${operations} (${filter} "${escapeProfilePath(path)}"))`);
     }
   }
+  lines.push(...relocatedClaudeConfigRules());
   for (const denied of alwaysDenied.flatMap(withRealPath)) {
     lines.push(`(deny file-read* file-write* (subpath "${escapeProfilePath(denied)}"))`);
   }
@@ -320,6 +362,54 @@ export function buildProfile(
   }
 
   return `${lines.join('\n')}\n`;
+}
+
+/**
+ * The profile for a command that runs outside the full sandbox: everything is allowed except writing the
+ * protected locations (`alwaysDenied`: Desktop's own data, permission and hook files) and the Claude settings
+ * files. No read, network or folder limits, so tools behave as they do unconfined. Seatbelt resolves each path
+ * as the command runs, so a path built at run time is denied the same as one written out. Keep the settings
+ * rules in step with `buildProfile`.
+ */
+export function buildProtectedOnlyProfile(alwaysDenied: readonly string[]): string {
+  const lines = ['(version 1)', '(allow default)', ''];
+  for (const guard of guardedSettingsPaths()) {
+    const filter = guard.prefix ? 'prefix' : 'subpath';
+    for (const path of withRealPath(guard.path))
+      lines.push(`(deny file-write* (${filter} "${escapeProfilePath(path)}"))`);
+  }
+  lines.push(...relocatedClaudeConfigRules());
+  for (const denied of alwaysDenied.flatMap(withRealPath)) {
+    lines.push(`(deny file-write* (subpath "${escapeProfilePath(denied)}"))`);
+  }
+  lines.push(
+    `(deny file-write* (regex ${CLAUDE_SETTINGS_PROFILE}))`,
+    '(deny file-write-create (require-all (regex #"/\\.claude$") (vnode-type SYMLINK)))',
+    '(deny file-write-unlink (regex #"/\\.claude$"))',
+    ...withRealPath(expandHome('~/.claude')).map(
+      path => `(deny file-write-unlink (literal "${escapeProfilePath(path)}"))`
+    )
+  );
+  // A path rule follows the name, not the folder: renaming a protected path's parent would carry it out.
+  for (const ancestor of new Set(alwaysDenied.flatMap(withRealPath).flatMap(ancestorsOf))) {
+    lines.push(`(deny file-write-unlink (literal "${escapeProfilePath(ancestor)}"))`);
+  }
+  return `${lines.join('\n')}\n`;
+}
+
+/** Wrap `command` in the protected-locations-only profile (buildProtectedOnlyProfile). */
+export async function protectedOnlyCommand(
+  command: string,
+  alwaysDenied: readonly string[]
+): Promise<SandboxedCommand> {
+  const directory = await mkdtemp(join(tmpdir(), 'b4m-desktop-guard-'));
+  const profilePath = join(directory, 'profile.sb');
+  await writeFile(profilePath, buildProtectedOnlyProfile(alwaysDenied), { encoding: 'utf8', mode: 0o600 });
+  return {
+    executable: SANDBOX_EXEC,
+    args: ['-f', profilePath, '/bin/bash', '-c', command],
+    cleanup: () => rm(directory, { recursive: true, force: true }).catch(() => undefined),
+  };
 }
 
 /**

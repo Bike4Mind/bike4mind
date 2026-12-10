@@ -62,8 +62,13 @@ function onUserSession(context: ToolContext, url: string): boolean {
   return !!url && !isLocalUrl(url) && (context.browser?.usesImportedCookies(url) ?? false);
 }
 
-/** Added to an approval the user has to answer themselves, whatever mode they set. */
-const AS_THE_USER = { askInAuto: true, askInFull: true } as const;
+/** Acting as the user on a signed-in site: Approve for me and Ask mode ask (once per site per chat); Full access runs. */
+const AS_THE_USER = {
+  askInAuto: true,
+  reasonCodes: ['signed-in-site'],
+  stopCodes: { auto: ['signed-in-site'], full: [] },
+  effects: ['identity'],
+} as const;
 
 function originOf(url: string): string {
   try {
@@ -78,6 +83,7 @@ function readAsYouApproval(url: string, verb: string): ApprovalPrompt {
   return {
     detail: `${verb} ${url} as your signed-in ${new URL(url).hostname} session`,
     key: `browser-open-as-you:${new URL(url).origin}`,
+    reasons: [`${new URL(url).hostname} is a site you are signed in to, so this acts as you there.`],
     ...AS_THE_USER,
   };
 }

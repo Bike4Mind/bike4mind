@@ -35,6 +35,7 @@ export default nextRouteForContract(listPublishedPageCommentInboxContract, {
         title: page.title,
         url: page.url,
         open_comment_count: page.openCommentCount,
+        sha256_index: page.sha256Index,
       },
     })),
     next_cursor:

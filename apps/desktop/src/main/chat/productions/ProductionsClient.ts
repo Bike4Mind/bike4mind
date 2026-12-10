@@ -16,6 +16,17 @@ import {
   type StudioRenderJob,
   type StudioTimeline,
 } from '@bike4mind/common';
+import {
+  ProductionActionResponseSchema,
+  SpeechWordTimingSchema,
+  type ProductionAction,
+  type ProductionActionRequest,
+  type ProductionActionResponse,
+  type StudioCompositionCreateBody,
+  type StudioCompositionUpdateInput,
+  type StudioShot,
+} from '@bike4mind/common';
+import type { ProductionSpeechScript } from '@shared/productions';
 import type { BillingPayer } from '@shared/account';
 import type { ProductionsErrorKind } from '@shared/productions';
 import { currentBillingPayer } from '../../account/billingPayer';
@@ -24,7 +35,7 @@ const ItemResponseSchema = z.object({ composition: StudioCompositionResponseSche
 const ListResponseSchema = z.object({ data: z.array(StudioCompositionSummaryResponseSchema) });
 
 /** ms. A render submit prices and holds credits per output before answering. */
-const TIMEOUT_MS = { read: 30_000, write: 60_000 } as const;
+const TIMEOUT_MS = { read: 30_000, write: 60_000, action: 90_000 } as const;
 
 const BASE = '/api/studio/compositions';
 const itemPath = (id: string) => `${BASE}/${encodeURIComponent(id)}`;
@@ -130,6 +141,7 @@ export class ProductionsClient {
     patch:
       | { title: string }
       | { timeline: StudioTimeline }
+      | { shots: StudioShot[] }
       | { brief: StudioCompositionBrief }
       | { brandKit: StudioBrandKit },
     action: string
@@ -168,6 +180,34 @@ export class ProductionsClient {
     }
   }
 
+  /** PATCH of any content fields, each replaced whole; used by the director tools. */
+  async updateContent(
+    id: string,
+    patch: Partial<StudioCompositionUpdateInput>,
+    action: string
+  ): Promise<StudioCompositionResponse> {
+    try {
+      const response = await this.api
+        .getAxiosInstance()
+        .patch<unknown>(itemPath(id), patch, { timeout: TIMEOUT_MS.write });
+      return ItemResponseSchema.parse(response.data).composition;
+    } catch (error) {
+      throw toProductionsError(error, action, 'item');
+    }
+  }
+
+  /** One server-run generation action; `pending` means call again with the same runId. */
+  async runAction(id: string, request: ProductionActionRequest): Promise<ProductionActionResponse> {
+    try {
+      const response = await this.api.post<unknown>(`${itemPath(id)}/actions`, request, {
+        timeout: ACTION_TIMEOUT_MS,
+      });
+      return ProductionActionResponseSchema.parse(response);
+    } catch (error) {
+      throw toProductionsError(error, 'Running the production step', 'item');
+    }
+  }
+
   /** The caller's readable Library images; the search route is not paginated, so this is the best `limit`. */
   async searchImages(query: string | undefined, limit: number): Promise<FileResponse[]> {
     try {
@@ -183,4 +223,53 @@ export class ProductionsClient {
       throw toProductionsError(error, 'Listing your Library images', 'item');
     }
   }
+
+  /* --- Shots board and timeline editing --- */
+
+  /** A hook variation: a whole production body, as web Studio sends it. */
+  async createFromBody(body: StudioCompositionCreateBody): Promise<StudioCompositionResponse> {
+    try {
+      return ItemResponseSchema.parse(await this.api.post<unknown>(BASE, body, { timeout: TIMEOUT_MS.write }))
+        .composition;
+    } catch (error) {
+      throw toProductionsError(error, 'Creating the variation', 'list');
+    }
+  }
+
+  /** The server waits on the jobs for a while before answering `pending`; the caller calls again with the same runId. */
+  async action(id: string, body: { action: ProductionAction; runId: string }): Promise<ProductionActionResponse> {
+    try {
+      const response = await this.api.post<unknown>(`${itemPath(id)}/actions`, body, {
+        timeout: TIMEOUT_MS.action,
+      });
+      return ProductionActionResponseSchema.parse(response);
+    } catch (error) {
+      throw toProductionsError(error, 'Running the action', 'item');
+    }
+  }
+
+  async speechScript(fileId: string): Promise<ProductionSpeechScript | null> {
+    try {
+      const response = await this.api.get<unknown>(`/api/studio/files/${encodeURIComponent(fileId)}/speech-script`, {
+        timeout: TIMEOUT_MS.read,
+      });
+      return SpeechScriptResponseSchema.parse(response).script;
+    } catch (error) {
+      throw toProductionsError(error, 'Reading the voice script', 'item');
+    }
+  }
 }
+
+/** ms. A ceiling well over the actions route's own wait (about 40 s, under its 60 s Lambda limit) before it answers pending. */
+const ACTION_TIMEOUT_MS = 200_000;
+
+const SpeechScriptResponseSchema = z.object({
+  script: z
+    .object({
+      text: z.string(),
+      truncated: z.boolean(),
+      wordTimings: z.array(SpeechWordTimingSchema).optional(),
+      durationMs: z.number().optional(),
+    })
+    .nullable(),
+});

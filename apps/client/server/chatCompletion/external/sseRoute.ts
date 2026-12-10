@@ -25,6 +25,9 @@ import {
   buildCompletionStreamEvent,
   createCompletionContract,
   formatSSEError,
+  isCompletionUsageRecordingError,
+  COMPLETION_USAGE_RECORDING_ERROR_MESSAGE,
+  USAGE_RECORDING_UNCONFIRMED_ERROR_CODE,
   normalizeCompletionRequest,
   resolveApiCompletionSource,
   resolveRequestClient,
@@ -119,6 +122,13 @@ async function verifyRunOwnership(
 
 /** A failure after onReady: a typed in-band frame that never carries the raw upstream body. */
 function toStreamErrorFrame(error: unknown, requestId: string, callerSetMaxTokens: boolean): SSEErrorEvent {
+  if (isCompletionUsageRecordingError(error)) {
+    return formatSSEError(
+      new Error(COMPLETION_USAGE_RECORDING_ERROR_MESSAGE),
+      requestId,
+      USAGE_RECORDING_UNCONFIRMED_ERROR_CODE
+    );
+  }
   const questCode = resolveQuestErrorCode(error);
   let frameError: unknown = error;
   let code: CompletionSseErrorCode | undefined = questCode;

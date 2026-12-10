@@ -69,7 +69,8 @@ import {
 import { ADMIN_REGION_GAP } from './shared/adminStyles';
 import { RowActionsMenu } from './shared/RowActionsMenu';
 import { OAuthClientRolesSection } from './OAuthClientRolesSection';
-import { AdminPermissionAction, useFullAdminOnlyReason } from './shared/MissingPermission';
+import { AdminPermissionAction, useFullAdminOnlyReason, FULL_ADMIN_ONLY } from './shared/MissingPermission';
+import { AdminTabAction } from './Models/AdminTabAction';
 import { usersTabLinkSearch } from './Users/usersTabSearch';
 
 type FederatedForm = {
@@ -271,7 +272,11 @@ export const editFormFromClient = (client: OAuthClientView): EditForm => ({
 });
 
 /** Only the fields the admin changed, so an unrelated save never trips the server's concurrent-edit guards. */
-export function buildEditPayload(client: OAuthClientView, form: EditForm): UpdateOAuthClientInput {
+export function buildEditPayload(
+  client: OAuthClientView,
+  form: EditForm,
+  { canEditFederation = true }: { canEditFederation?: boolean } = {}
+): UpdateOAuthClientInput {
   const payload: UpdateOAuthClientInput = {};
 
   const uris = parseUris(form.redirectUris);
@@ -292,7 +297,10 @@ export function buildEditPayload(client: OAuthClientView, form: EditForm): Updat
 
   const before = federatedFormFromClient(client);
   const after = form.federated;
-  if (after.enabled !== before.enabled || (after.enabled && JSON.stringify(after) !== JSON.stringify(before))) {
+  // The server takes federatedIdp from full admins only, so a delegate's save never carries it.
+  const federationChanged =
+    after.enabled !== before.enabled || (after.enabled && JSON.stringify(after) !== JSON.stringify(before));
+  if (canEditFederation && federationChanged) {
     payload.federatedIdp = after.enabled ? federatedInput(after) : null;
   }
 
@@ -323,11 +331,13 @@ function FederatedTrustFields({
   onChange,
   testIdPrefix,
   audiencePlaceholder,
+  disabled = false,
 }: {
   value: FederatedForm;
   onChange: (patch: Partial<FederatedForm>) => void;
   testIdPrefix: string;
   audiencePlaceholder: string;
+  disabled?: boolean;
 }) {
   return (
     <Sheet variant="soft" sx={{ p: 1.5, borderRadius: 'sm' }}>
@@ -336,6 +346,7 @@ function FederatedTrustFields({
           <FormLabel>Subject source</FormLabel>
           <Select
             value={value.subjectSource}
+            disabled={disabled}
             onChange={(_e, v) => v && onChange({ subjectSource: v })}
             data-testid={`${testIdPrefix}-subject-select`}
           >
@@ -348,6 +359,7 @@ function FederatedTrustFields({
           <Input
             value={value.issuer}
             onChange={e => onChange({ issuer: e.target.value })}
+            disabled={disabled}
             slotProps={{ input: { 'data-testid': `${testIdPrefix}-issuer-input` } }}
           />
         </FormControl>
@@ -357,6 +369,7 @@ function FederatedTrustFields({
             placeholder={value.subjectSource === 'sub' ? audiencePlaceholder : ''}
             value={value.audience}
             onChange={e => onChange({ audience: e.target.value })}
+            disabled={disabled}
             slotProps={{ input: { 'data-testid': `${testIdPrefix}-audience-input` } }}
           />
         </FormControl>
@@ -366,6 +379,7 @@ function FederatedTrustFields({
             <Input
               value={value.providerName}
               onChange={e => onChange({ providerName: e.target.value })}
+              disabled={disabled}
               slotProps={{ input: { 'data-testid': `${testIdPrefix}-provider-input` } }}
             />
           </FormControl>
@@ -378,6 +392,7 @@ function FederatedTrustFields({
             }
             value={value.jwksUri}
             onChange={e => onChange({ jwksUri: e.target.value })}
+            disabled={disabled}
             slotProps={{ input: { 'data-testid': `${testIdPrefix}-jwks-input` } }}
           />
         </FormControl>
@@ -659,24 +674,30 @@ function ClientIdCell({ clientId }: { clientId: string }) {
 
 const isConfidential = (client: OAuthClientView) => client.tokenEndpointAuthMethod === 'client_secret_post';
 
+// Mirrors the PATCH and rotate-secret routes: a first-party client is a trust anchor, so only full admins change it.
+const firstPartyBlockedReason = (client: OAuthClientView, writeBlocked: string | null) =>
+  writeBlocked && client.clientType === 'first-party'
+    ? 'Only full administrators can change a first-party client'
+    : null;
+
 function ClientRowMenu({
   client,
+  blockedReason,
   onEdit,
   onRotate,
   onViewUsage,
   onManageRoles,
-  writeBlocked,
 }: {
   client: OAuthClientView;
+  blockedReason: string | null;
   onEdit: () => void;
   onRotate: () => void;
   onViewUsage: () => void;
   onManageRoles: () => void;
-  writeBlocked: string | null;
 }) {
   return (
     <RowActionsMenu testId={`oauth-client-actions-${client.clientId}`} ariaLabel={`Actions for ${client.name}`}>
-      <AdminPermissionAction requirement="settings:manage" blockedReason={writeBlocked}>
+      <AdminPermissionAction requirement="identity:manage" blockedReason={blockedReason}>
         {disabled => (
           <MenuItem disabled={disabled} onClick={onEdit} data-testid={`oauth-client-edit-${client.clientId}`}>
             Edit client
@@ -686,11 +707,15 @@ function ClientRowMenu({
       <MenuItem onClick={onManageRoles} data-testid={`oauth-client-roles-${client.clientId}`}>
         Manage roles
       </MenuItem>
-      <MenuItem onClick={onViewUsage} data-testid={`oauth-client-usage-${client.clientId}`}>
-        View usage
-      </MenuItem>
+      <AdminTabAction tab={AdminTab.CreditAnalytics}>
+        {disabled => (
+          <MenuItem disabled={disabled} onClick={onViewUsage} data-testid={`oauth-client-usage-${client.clientId}`}>
+            View usage
+          </MenuItem>
+        )}
+      </AdminTabAction>
       {isConfidential(client) && (
-        <AdminPermissionAction requirement="settings:manage" blockedReason={writeBlocked}>
+        <AdminPermissionAction requirement="identity:manage" blockedReason={blockedReason}>
           {disabled => (
             <MenuItem disabled={disabled} onClick={onRotate} data-testid={`oauth-client-rotate-${client.clientId}`}>
               Rotate secret
@@ -703,8 +728,9 @@ function ClientRowMenu({
 }
 
 export default function OAuthClientsTab() {
-  const queryClient = useQueryClient();
   const writeBlocked = useFullAdminOnlyReason();
+  const canEditFederation = writeBlocked === null;
+  const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [createOpen, setCreateOpen] = useState(false);
   const [createForm, setCreateForm] = useState<CreateForm>(emptyCreateForm);
@@ -831,7 +857,7 @@ export default function OAuthClientsTab() {
 
   const saveEdit = (editTarget: OAuthClientView, editForm: EditForm) => {
     setFormError(null);
-    const payload = buildEditPayload(editTarget, editForm);
+    const payload = buildEditPayload(editTarget, editForm, { canEditFederation });
     if (Object.keys(payload).length === 0) return setEditTarget(null);
     const removed = removedScopes(editTarget, payload);
     const dropsTrust = payload.federatedIdp === null && !!editTarget.federatedIdp;
@@ -890,20 +916,28 @@ export default function OAuthClientsTab() {
         const counts = usage?.[client.clientId];
         if (usageFailed || !counts) return <UsageDash />;
         return (
-          <Link
-            component="button"
-            type="button"
-            level="body-sm"
-            onClick={() =>
-              navigate({
-                to: '/admin',
-                search: usersTabLinkSearch({ signupClient: client.clientId, signedUp: 'month' }),
-              })
-            }
-            data-testid={`oauth-client-signups-link-${client.clientId}`}
-          >
-            {`${counts.signups7d} / ${counts.signups30d}`}
-          </Link>
+          <AdminTabAction tab={AdminTab.Users} testId={`oauth-client-signups-blocked-${client.clientId}`}>
+            {disabled => (
+              <Link
+                component="button"
+                type="button"
+                level="body-sm"
+                disabled={disabled}
+                aria-disabled={disabled}
+                onClick={() => {
+                  // Joy's Link only styles itself disabled, so keyboard activation still fires the click.
+                  if (disabled) return;
+                  void navigate({
+                    to: '/admin',
+                    search: usersTabLinkSearch({ signupClient: client.clientId, signedUp: 'month' }),
+                  });
+                }}
+                data-testid={`oauth-client-signups-link-${client.clientId}`}
+              >
+                {`${counts.signups7d} / ${counts.signups30d}`}
+              </Link>
+            )}
+          </AdminTabAction>
         );
       },
     },
@@ -970,7 +1004,10 @@ export default function OAuthClientsTab() {
       label: 'Active',
       width: '5rem',
       render: client => (
-        <AdminPermissionAction requirement="settings:manage" blockedReason={writeBlocked}>
+        <AdminPermissionAction
+          requirement="identity:manage"
+          blockedReason={firstPartyBlockedReason(client, writeBlocked)}
+        >
           {disabled => (
             <Switch
               size="sm"
@@ -1006,7 +1043,7 @@ export default function OAuthClientsTab() {
           'Apps registered to use "Sign in with Bike4Mind". Each client authenticates at the token endpoint with its secret, and may only redirect to its registered URIs (exact match). Active users counts people who signed in through the app since sign-in tracking began, so it includes existing accounts.'
         }
         actions={
-          <AdminPermissionAction requirement="settings:manage" blockedReason={writeBlocked}>
+          <AdminPermissionAction requirement={FULL_ADMIN_ONLY} blockedReason={writeBlocked}>
             {disabled => (
               <Button
                 size="sm"
@@ -1046,7 +1083,7 @@ export default function OAuthClientsTab() {
               title="No OAuth clients registered yet"
               description="Register an app to let it offer Sign in with Bike4Mind."
               action={
-                <AdminPermissionAction requirement="settings:manage" blockedReason={writeBlocked}>
+                <AdminPermissionAction requirement={FULL_ADMIN_ONLY} blockedReason={writeBlocked}>
                   {disabled => (
                     <Button
                       size="sm"
@@ -1067,10 +1104,10 @@ export default function OAuthClientsTab() {
         rowActions={client => (
           <ClientRowMenu
             client={client}
+            blockedReason={firstPartyBlockedReason(client, writeBlocked)}
             onEdit={() => openEdit(client)}
             onRotate={() => setRotateTarget(client)}
             onManageRoles={() => setRolesTarget(client)}
-            writeBlocked={writeBlocked}
             onViewUsage={() => {
               useCreditAnalysisStore.getState().openSideApps(client.clientId);
               useAdminModal.getState().setActiveTab(AdminTab.CreditAnalytics);
@@ -1278,9 +1315,15 @@ export default function OAuthClientsTab() {
                     Lets the app mint per-user AI keys via /api/oauth/ai-token. Turning it on ticks ai:generate and
                     me:read.
                   </FormHelperText>
+                  {writeBlocked && (
+                    <FormHelperText sx={{ mt: 0 }} data-testid="oauth-client-edit-federated-blocked">
+                      Only full administrators can change federated trust.
+                    </FormHelperText>
+                  )}
                 </Box>
                 <Switch
                   checked={editForm.federated.enabled}
+                  disabled={!canEditFederation}
                   onChange={e => toggleEditFederated(e.target.checked)}
                   slotProps={{ input: { 'data-testid': 'oauth-client-edit-federated-switch' } }}
                 />
@@ -1291,6 +1334,7 @@ export default function OAuthClientsTab() {
                   value={editForm.federated}
                   onChange={setEditFederated}
                   testIdPrefix="oauth-client-edit-federated"
+                  disabled={!canEditFederation}
                   audiencePlaceholder="Defaults to this client_id"
                 />
               )}

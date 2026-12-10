@@ -134,7 +134,7 @@ describe('ToolCallList', () => {
     expect(html).toContain('data-testid="chat-tool-approval-detail"');
     expect(html).toContain('rm -rf build');
     expect(html).toContain('data-testid="chat-tool-approve-once"');
-    expect(html).toContain('data-testid="chat-tool-approve-always"');
+    expect(html).toContain('data-testid="chat-tool-approval-options-btn"');
     expect(html).toContain('data-testid="chat-tool-deny"');
     // The fallback: a tool whose "always" covers no patterns and no directories still names its reach.
     expect(html).toContain('data-testid="chat-tool-approval-scope"');
@@ -152,8 +152,7 @@ describe('ToolCallList', () => {
         approvalAlwaysFull: '`ls *`, `head *`, /Users/jude/Javascript/*, /Users/jude/Javascript/bike4mind/*',
       }),
     ]);
-    const button = html.slice(html.indexOf('data-testid="chat-tool-approve-always"'));
-    expect(button.slice(0, button.indexOf('</button>'))).toContain('Allow in this chat');
+    const button = html.slice(html.indexOf('data-testid="chat-tool-approve-once"'));
     expect(button.slice(0, button.indexOf('</button>'))).not.toContain('~/Javascript');
 
     expect(html).toContain('data-testid="chat-tool-approval-scope"');
@@ -163,12 +162,8 @@ describe('ToolCallList', () => {
     expect(html).toContain('/Users/jude/Javascript/bike4mind/*');
   });
 
-  it('offers the saving "Always allow" only when main derived a rule, and names the rule', () => {
-    expect(markup([awaiting()])).not.toContain('data-testid="chat-tool-approve-everywhere"');
-
+  it('names the rule that "Always allow" would save', () => {
     const html = markup([awaiting({ approvalRules: ['Bash(gh pr create:*)'] })]);
-    const button = html.slice(html.indexOf('data-testid="chat-tool-approve-everywhere"'));
-    expect(button.slice(0, button.indexOf('</button>'))).toContain('Always allow');
     expect(html).toContain('data-testid="chat-tool-approval-rules"');
     expect(html).toContain('saves Bash(gh pr create:*) to Settings &gt; Permissions, so no session asks again');
   });
@@ -255,14 +250,10 @@ describe('ToolCallList', () => {
     expect(markup([awaiting()])).not.toContain('data-testid="chat-tool-approval-parts"');
   });
 
-  it('offers "Allow in this project" only when main derived prefix rules for it, and names them', () => {
-    expect(markup([awaiting()])).not.toContain('data-testid="chat-tool-approve-project"');
-
+  it('names the rules that "Allow in this project" would save', () => {
     const html = markup([
       awaiting({ approvalProjectRules: ['Bash(git diff:*)'], approvalProject: '/Users/me/code/app' }),
     ]);
-    const button = html.slice(html.indexOf('data-testid="chat-tool-approve-project"'));
-    expect(button.slice(0, button.indexOf('</button>'))).toContain('Allow in this project');
     expect(html).toContain('saves Bash(git diff:*) for every session in app.');
   });
 
@@ -277,7 +268,7 @@ describe('ToolCallList', () => {
 
   it('never offers the saving "Always allow" on a call that cannot be undone', () => {
     const html = markup([awaiting({ approvalIrreversible: true, approvalRules: ['session_delete'] })]);
-    expect(html).not.toContain('data-testid="chat-tool-approve-everywhere"');
+    expect(html).not.toContain('data-testid="chat-tool-approval-options-btn"');
   });
 
   it('asks once for a whole batch of deletes, naming how many', () => {
@@ -309,6 +300,7 @@ describe('ToolCallList', () => {
     ]);
     expect(html).toContain('data-testid="chat-tool-approve-once"');
     expect(html).toContain('data-testid="chat-tool-deny"');
+    expect(html).not.toContain('data-testid="chat-tool-approval-options-btn"');
     expect(html).not.toContain('data-testid="chat-tool-approve-always"');
     expect(html).not.toContain('data-testid="chat-tool-approve-everywhere"');
     expect(html).not.toContain('data-testid="chat-tool-approval-scope"');
@@ -326,7 +318,7 @@ describe('ToolCallList', () => {
 
     const many = markup([awaiting({ approvalDiffs: [diff('/a/one.ts'), diff('/a/two.ts')] })]);
     expect(many).toContain('Apply this patch to 2 files?');
-    expect(many).toContain('data-testid="chat-tool-approve-always"');
+    expect(many).toContain('data-testid="chat-tool-approval-options-btn"');
   });
 
   it('offers a running command a way out of the foreground', () => {
@@ -864,32 +856,48 @@ describe('tool media', () => {
   });
 });
 
-describe('the project approval button', () => {
-  it('answers the project button with the approval ID and project scope', () => {
-    const container = document.createElement('div');
-    document.body.appendChild(container);
-    const root = createRoot(container);
-    const onRespond = vi.fn();
-    const call: ChatToolCall = {
-      id: 'call-project',
-      name: 'bash_execute',
-      input: { command: 'printf ok' },
-      status: 'awaiting-approval',
-      approvalId: 'approval-project',
-      approvalProject: '/project',
-      approvalProjectRules: ['Bash(printf:*)'],
-    };
-    try {
-      act(() => root.render(<ToolCallList calls={[call]} onRespond={onRespond} />));
-      const button = container.querySelector<HTMLButtonElement>('[data-testid="chat-tool-approve-project"]');
-      expect(button).not.toBeNull();
-      act(() => button!.click());
-      expect(onRespond).toHaveBeenCalledExactlyOnceWith('approval-project', { decision: 'always', project: true });
-    } finally {
-      act(() => root.unmount());
-      container.remove();
+describe('the approval split button', () => {
+  it.each([
+    ['always', undefined, { decision: 'always' }],
+    ['once', undefined, { decision: 'once' }],
+    [
+      'project',
+      { approvalProject: '/project', approvalProjectRules: ['Bash(printf:*)'] },
+      { decision: 'always', project: true },
+    ],
+    ['everywhere', { approvalRules: ['Bash(printf:*)'] }, { decision: 'always', everywhere: true }],
+  ] satisfies Array<[string, Partial<ChatToolCall> | undefined, object]>)(
+    'answers %s with the matching approval scope',
+    async (action, rules, answer) => {
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const root = createRoot(container);
+      const onRespond = vi.fn();
+      const call = awaiting({
+        ...rules,
+        name: 'bash_execute',
+        input: { command: 'printf ok' },
+        approvalDetail: 'printf ok',
+      });
+      const get = (testId: string) => document.querySelector<HTMLElement>(`[data-testid="${testId}"]`)!;
+      try {
+        await act(async () => root.render(<ToolCallList calls={[call]} onRespond={onRespond} />));
+        if (action !== 'once') {
+          await act(async () => get('chat-tool-approval-options-btn').click());
+          expect(onRespond).not.toHaveBeenCalled();
+          const menu = get('chat-tool-approval-options-menu');
+          expect(menu.getAttribute('data-agent-approval')).toBe('bash_execute: printf ok');
+          expect(menu.querySelectorAll('[role="menuitem"]')).toHaveLength(rules ? 2 : 1);
+        }
+        await act(async () => get(`chat-tool-approve-${action}`).click());
+        expect(onRespond).toHaveBeenCalledExactlyOnceWith('approval-1', answer);
+        expect(get('chat-tool-approval-options-menu')).toBeNull();
+      } finally {
+        act(() => root.unmount());
+        container.remove();
+      }
     }
-  });
+  );
 });
 
 describe('toolRows', () => {

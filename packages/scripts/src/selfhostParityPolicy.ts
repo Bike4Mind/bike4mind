@@ -149,7 +149,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   broker('queue:infra/statusPage.ts:statusTickDLQ', 'c74a0dcd0be7dfe4a366a2e86e577b0b9befb3f32abbb673372252414f5fd379'),
   wired(
     'schedule:infra/statusPage.ts:statusTick',
-    '3f769d8a48122dd2b6e7d0b9f8bc7ca028012190b0d0726880d489358dd44e57',
+    '7fd468daaa215b471b9040675754032544ebc0dd81a0956015374267a3260353',
     {
       source: 'apps/workers/src/selfhost/statusTick.ts',
       symbol: 'registerStatusTick',
@@ -366,7 +366,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   gap(
     'function:infra/agentExecutor.ts:AgentExecutor',
-    '94cecca0dfa9f0164a3e541e48ddddd2fb37b633802bddf651698c94d31d80d6',
+    '61ff88d4a1a9e120e9d48dad5ae5594bce214eb7ce1b406dd082c523987f6a71',
     [
       'bedrock:InvokeModel',
       'bedrock:InvokeModelWithResponseStream',
@@ -504,7 +504,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   gap(
     'queue:infra/queues.ts:agentContinuationQueue',
-    'be731d9cccfddde95c07a993daf9e21f6bc6e698c3f3a3414cdc81d73d9ae087',
+    'b6eddd664624503b93957f34c74e030a1c057115f5b85ad863c54c8fba6b93eb',
     [
       'bedrock:InvokeModel',
       'bedrock:InvokeModelWithResponseStream',
@@ -1310,18 +1310,8 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   hostedOnly(
     'schedule:infra/apiProbeDetector.ts:apiProbeDetector',
-    '73b143a8ecd2c4e9e46ccd92d4402e7cd3d4bc2da61c6268223ca49b75fc6095',
-    'Queries the hosted server function CloudWatch log group; a portable deployment has none.',
-    [
-      'bedrock:*',
-      'cloudwatch:DescribeAlarms',
-      'cloudwatch:GetMetricData',
-      'cloudwatch:ListMetrics',
-      'cloudwatch:PutMetricData',
-      'events:PutEvents',
-      'lambda:InvokeFunction',
-      'lambda:ListEventSourceMappings',
-    ]
+    '7e275720d1718ef44e76432f872e98c64355da2442d7da38104f27218bd5bc44',
+    'Queries the hosted server function CloudWatch log group; a portable deployment has none.'
   ),
   hostedOnly(
     'schedule:infra/youngAccountSpendAlert.ts:youngAccountSpendAlert',
@@ -1418,7 +1408,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   gap(
     'service:infra/chatCompletion.ts:ChatCompletion',
-    'fe4b9f6253c229df7f698ee6ede181b1e19f16f2987902812a9890e031b1bab2',
+    '27c774f60050b897d3d5bd31f81da7b45d7790477d45df94856ff4068cb9d9dd',
     [
       'bedrock:*',
       'cloudwatch:PutMetricData',

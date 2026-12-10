@@ -41,6 +41,7 @@ const h = vi.hoisted(() => ({
   clockNow: 0,
   rateLimits: [] as unknown[],
   csrfWired: 0,
+  domainFetch: null as null | ((url: string) => Promise<Response>),
 }));
 
 vi.mock('@server/middlewares/baseApi', () => ({
@@ -143,7 +144,8 @@ vi.mock('@bike4mind/server-utils/status/environment', () => {
       }),
       probes: () => ({
         fetch: async () => new Response('ok', { status: 200 }),
-        vendorFetch: async () => new Response('ok', { status: 200 }),
+        vendorFetch: async (input: RequestInfo | URL) =>
+          h.domainFetch ? h.domainFetch(String(input)) : new Response('ok', { status: 200 }),
         appHealthUrl: 'https://app.example.com/api/health',
         chatCompletionBaseUrl: null,
         wsGatewayHealthUrl: null,
@@ -285,6 +287,7 @@ beforeEach(async () => {
   h.publishers = [createMongoPublisher()];
   h.clockStepMs = 0;
   h.clockNow = 0;
+  h.domainFetch = null;
   await Promise.all([
     StatusComponent.deleteMany({}),
     StatusIncident.deleteMany({}),
@@ -573,6 +576,41 @@ describe('the status page admin API', () => {
       ).toBe(200);
       expect((await call(incidentRoute, 'GET', SUPPORT, { query: idQuery(publicId) })).status).toBe(200);
       expect(h.stepUp.calls).toHaveLength(0);
+    });
+
+    it('names a product draft component without a slug, so an edit can send the slugs back', async () => {
+      const created = await call(incidentsRoute, 'POST', DELEGATE, { body: draftBody() });
+      const publicId = id(created);
+      await StatusProduct.create({
+        key: 'acme',
+        publicSlug: 'acme',
+        name: 'Acme',
+        order: 0,
+        lifecycle: 'published',
+        hosting: 'external',
+        monitoring: 'contract',
+        createdBy: 'a'.repeat(24),
+      });
+      await StatusIncident.updateOne(
+        { publicId },
+        { $push: { components: { componentKey: 'product:acme', impact: 'major_outage' } } }
+      );
+
+      const detail = await call(incidentRoute, 'GET', SUPPORT, { query: idQuery(publicId) });
+      expect(detail.body.components).toEqual([
+        expect.objectContaining({ componentKey: 'web-app', slug: 'web-app', name: null }),
+        expect.objectContaining({ componentKey: 'product:acme', slug: null, name: 'Acme' }),
+      ]);
+      const slugs = (detail.body.components as { slug: string | null; impact: string }[]).flatMap(c =>
+        c.slug ? [{ slug: c.slug, impact: c.impact }] : []
+      );
+      const edited = await call(incidentRoute, 'PATCH', DELEGATE, {
+        query: idQuery(publicId),
+        body: { version: 1, components: slugs },
+      });
+      expect(edited.status).toBe(200);
+      const stored = await StatusIncident.findOne({ publicId }).lean();
+      expect(stored?.components.map(c => c.componentKey)).toEqual(['web-app', 'product:acme']);
     });
   });
 
@@ -1638,6 +1676,93 @@ describe('the status page admin API', () => {
       expect(h.audit.map(entry => entry.action)).toEqual(['status.product.created', 'status.product.retired']);
     });
 
+    it('refuses retirement while a status domain is listed or a removed one still redirects', async () => {
+      const redirecting = async () =>
+        new Response(null, {
+          status: 302,
+          headers: {
+            location: 'https://status.example.com/products/acme-docs',
+            'x-b4m-status-product': 'acme-docs',
+          },
+        });
+      h.domainFetch = redirecting;
+      await call(productsRoute, 'POST', DELEGATE, { body: productBody({ statusDomains: ['status.acme.example'] }) });
+      const retire = (version: number) =>
+        call(productRoute, 'DELETE', DELEGATE, {
+          query: keyQuery,
+          body: { version, reason: 'The product was shut down' },
+        });
+
+      expect(await retire(1)).toMatchObject({
+        status: 400,
+        body: { code: 'status_product_domains_listed', hosts: ['status.acme.example'] },
+      });
+
+      const removed = await call(productRoute, 'PATCH', DELEGATE, {
+        query: keyQuery,
+        body: { version: 1, reason: 'Status domain taken down', statusDomains: [] },
+      });
+      expect(removed.status).toBe(200);
+      expect(removed.body.product.statusDomains).toEqual([
+        expect.objectContaining({ host: 'status.acme.example', removedAt: expect.anything() }),
+      ]);
+      expect(h.audit.at(-1)).toMatchObject({
+        action: 'status.product.edited',
+        changes: [{ field: 'statusDomains', before: ['status.acme.example'], after: [] }],
+      });
+
+      expect(await retire(2)).toMatchObject({
+        status: 400,
+        body: { code: 'status_product_domain_redirecting', hosts: ['status.acme.example'] },
+      });
+
+      h.domainFetch = async () => {
+        throw new Error('getaddrinfo ENOTFOUND');
+      };
+      const retired = await retire(2);
+      expect(retired.status).toBe(200);
+      expect(retired.body.product.retiredAt).toBeDefined();
+    });
+
+    it('drops a removed status domain on a later domain edit once a check after removal shows no redirect', async () => {
+      await call(productsRoute, 'POST', DELEGATE, {
+        body: productBody({ statusDomains: ['gone.acme.example', 'still.acme.example'] }),
+      });
+      const edit = (version: number, statusDomains: string[]) =>
+        call(productRoute, 'PATCH', DELEGATE, {
+          query: keyQuery,
+          body: { version, reason: 'Status domains changed', statusDomains },
+        });
+      expect((await edit(1, [])).status).toBe(200);
+
+      const stored = await StatusProduct.findOne({ key: 'acme-docs' }).lean();
+      const removedAt = stored?.statusDomains?.[0]?.removedAt as Date;
+      const checkedAfterRemoval = (host: string, redirectsHere: boolean) =>
+        StatusProduct.updateOne(
+          { key: 'acme-docs' },
+          {
+            $set: {
+              'statusDomains.$[domain].lastCheck': {
+                at: new Date(removedAt.getTime() + 1000),
+                verified: false,
+                reason: 'unreachable',
+                redirectsHere,
+              },
+            },
+          },
+          { arrayFilters: [{ 'domain.host': host }] }
+        );
+      await checkedAfterRemoval('gone.acme.example', false);
+      await checkedAfterRemoval('still.acme.example', true);
+
+      const edited = await edit(2, ['new.acme.example']);
+      expect(edited.status).toBe(200);
+      expect(edited.body.product.statusDomains.map((domain: { host: string }) => domain.host)).toEqual([
+        'new.acme.example',
+        'still.acme.example',
+      ]);
+    });
+
     const publishedExternal = async () => {
       await call(productsRoute, 'POST', DELEGATE, { body: productBody() });
       await call(productEgressRoute, 'POST', FULL_ADMIN, { query: keyQuery, body: egressBody(1) });
@@ -1875,9 +2000,23 @@ describe('the status page admin API', () => {
           statusCode: 503,
           expiresAt: new Date(Date.now() + 86_400_000),
         },
+        {
+          probeKey: 'product:acme-docs',
+          componentKey: 'product:acme-docs',
+          tier: 'admin',
+          at,
+          scheduledAt: at,
+          outcome: 'skipped',
+          errorClass: 'blocked_address',
+          expiresAt: new Date(Date.now() + 86_400_000),
+        },
       ]);
 
       const detail = await call(productRoute, 'GET', SUPPORT, { query: keyQuery });
+      expect(detail.body.lastCheck.product).toEqual({
+        probeKey: 'product:acme-docs',
+        result: expect.objectContaining({ outcome: 'skipped', errorClass: 'blocked_address' }),
+      });
       expect(detail.status).toBe(200);
       expect(detail.body.openAlerts).toEqual([expect.objectContaining({ rule: 'silent' })]);
       expect(detail.body.lastCheck.results).toEqual([
@@ -1895,6 +2034,155 @@ describe('the status page admin API', () => {
       expect(unlinked.status).toBe(200);
       expect(unlinked.body.product.linkedClientId).toBeUndefined();
       expect((await call(productRoute, 'GET', SUPPORT, { query: keyQuery })).body.openAlerts).toEqual([]);
+    });
+
+    describe('a hub-hosted derived product needs a dependency', () => {
+      const dependencyRequired = {
+        status: 400,
+        body: {
+          code: 'status_product_dependency_required',
+          message: expect.stringContaining('at least one component'),
+        },
+      };
+      const hubDerived = (overrides: Record<string, unknown> = {}) =>
+        productBody({ hosting: 'hub', monitoring: 'derived', ...overrides });
+
+      it('refuses to create one with no dependency, listed empty or omitted, and stores nothing', async () => {
+        const empty = await call(productsRoute, 'POST', DELEGATE, { body: hubDerived({ dependsOn: [] }) });
+        expect(empty).toMatchObject(dependencyRequired);
+        const withoutDependsOn: Record<string, unknown> = hubDerived();
+        delete withoutDependsOn.dependsOn;
+        const omitted = await call(productsRoute, 'POST', DELEGATE, { body: withoutDependsOn });
+        expect(omitted).toMatchObject(dependencyRequired);
+        expect(await StatusProduct.countDocuments()).toBe(0);
+        expect(h.audit).toEqual([]);
+      });
+
+      it('creates every other monitoring mode, and an externally hosted derived product, with no dependency', async () => {
+        const cases = [
+          { hosting: 'hub', monitoring: 'contract' },
+          { hosting: 'hub', monitoring: 'static' },
+          { hosting: 'hub', monitoring: 'alias' },
+          { hosting: 'hub', monitoring: 'manual' },
+          { hosting: 'external', monitoring: 'derived' },
+        ];
+        for (const [index, mode] of cases.entries()) {
+          const key = `acme-mode-${index}`;
+          const created = await call(productsRoute, 'POST', DELEGATE, {
+            body: productBody({ key, publicSlug: key, dependsOn: [], ...mode }),
+          });
+          expect(created.status).toBe(201);
+          expect(created.body.product).toMatchObject({ ...mode, dependsOn: [] });
+        }
+      });
+
+      it('refuses a patch that leaves one without a dependency and keeps its version', async () => {
+        expect((await call(productsRoute, 'POST', DELEGATE, { body: hubDerived() })).status).toBe(201);
+        const cleared = await call(productRoute, 'PATCH', DELEGATE, {
+          query: keyQuery,
+          body: { version: 1, reason: 'Drop the dependency', dependsOn: [] },
+        });
+        expect(cleared).toMatchObject(dependencyRequired);
+        expect(await StatusProduct.findOne({ key: 'acme-docs' }).lean()).toMatchObject({
+          version: 1,
+          dependsOn: ['web-app'],
+        });
+
+        const manual = productBody({ key: 'acme-api', publicSlug: 'acme-api', hosting: 'hub', monitoring: 'manual' });
+        await call(productsRoute, 'POST', DELEGATE, { body: { ...manual, dependsOn: [] } });
+        const switched = await call(productRoute, 'PATCH', DELEGATE, {
+          query: { key: 'acme-api' },
+          body: { version: 1, reason: 'Derive the state', monitoring: 'derived' },
+        });
+        expect(switched).toMatchObject(dependencyRequired);
+        expect(await StatusProduct.findOne({ key: 'acme-api' }).lean()).toMatchObject({
+          version: 1,
+          monitoring: 'manual',
+        });
+        const withDependency = await call(productRoute, 'PATCH', DELEGATE, {
+          query: { key: 'acme-api' },
+          body: { version: 1, reason: 'Derive the state', monitoring: 'derived', dependsOn: ['web-app'] },
+        });
+        expect(withDependency.status).toBe(200);
+        expect(withDependency.body.product).toMatchObject({
+          version: 2,
+          monitoring: 'derived',
+          dependsOn: ['web-app'],
+        });
+      });
+
+      it('refuses to publish or edit a stored one with no dependency until a dependency is added', async () => {
+        await call(productsRoute, 'POST', DELEGATE, {
+          body: productBody({ hosting: 'hub', monitoring: 'manual', dependsOn: [] }),
+        });
+        await StatusProduct.updateOne({ key: 'acme-docs' }, { $set: { monitoring: 'derived' } });
+
+        const publish = await call(productPublishRoute, 'POST', DELEGATE, { query: keyQuery, body: { version: 1 } });
+        expect(publish).toMatchObject(dependencyRequired);
+        expect((await StatusProduct.findOne({ key: 'acme-docs' }).lean())?.lifecycle).toBe('pending');
+
+        const unchanged = await call(productRoute, 'PATCH', DELEGATE, {
+          query: keyQuery,
+          body: { version: 1, reason: 'No change', name: 'Acme docs' },
+        });
+        expect(unchanged).toMatchObject({ status: 200, body: { product: { version: 1 } } });
+        const renamed = await call(productRoute, 'PATCH', DELEGATE, {
+          query: keyQuery,
+          body: { version: 1, reason: 'Rename it', name: 'Acme documentation' },
+        });
+        expect(renamed).toMatchObject(dependencyRequired);
+        const fixed = await call(productRoute, 'PATCH', DELEGATE, {
+          query: keyQuery,
+          body: { version: 1, reason: 'Rename it', name: 'Acme documentation', dependsOn: ['web-app'] },
+        });
+        expect(fixed).toMatchObject({ status: 200, body: { product: { version: 2, dependsOn: ['web-app'] } } });
+        const published = await call(productPublishRoute, 'POST', DELEGATE, { query: keyQuery, body: { version: 2 } });
+        expect(published).toMatchObject({ status: 200, body: { product: { lifecycle: 'published', version: 3 } } });
+      });
+
+      it('refuses an edit to a published one before asking for step-up', async () => {
+        await call(productsRoute, 'POST', DELEGATE, {
+          body: productBody({ hosting: 'hub', monitoring: 'manual', dependsOn: [] }),
+        });
+        await StatusProduct.updateOne(
+          { key: 'acme-docs' },
+          { $set: { monitoring: 'derived', lifecycle: 'published' } }
+        );
+        h.stepUp.done = false;
+        h.stepUp.calls.length = 0;
+
+        const renamed = await call(productRoute, 'PATCH', DELEGATE, {
+          query: keyQuery,
+          body: { version: 1, reason: 'Rename it', name: 'Acme documentation' },
+        });
+        expect(renamed).toMatchObject(dependencyRequired);
+        expect(h.stepUp.calls).toHaveLength(0);
+      });
+
+      it('refuses to move an externally hosted derived product with no dependency onto the hub', async () => {
+        const created = await call(productsRoute, 'POST', DELEGATE, {
+          body: productBody({ hosting: 'external', monitoring: 'derived', dependsOn: [] }),
+        });
+        expect(created.status).toBe(201);
+        const moved = await call(productRoute, 'PATCH', DELEGATE, {
+          query: keyQuery,
+          body: { version: 1, reason: 'Host it here', hosting: 'hub' },
+        });
+        expect(moved).toMatchObject(dependencyRequired);
+        expect(await StatusProduct.findOne({ key: 'acme-docs' }).lean()).toMatchObject({
+          version: 1,
+          hosting: 'external',
+        });
+      });
+
+      it('refuses to publish one whose only dependency was retired after it was saved', async () => {
+        expect((await call(productsRoute, 'POST', DELEGATE, { body: hubDerived() })).status).toBe(201);
+        await StatusComponent.updateOne({ key: 'web-app' }, { $set: { retiredAt: new Date() } });
+
+        const publish = await call(productPublishRoute, 'POST', DELEGATE, { query: keyQuery, body: { version: 1 } });
+        expect(publish).toMatchObject(dependencyRequired);
+        expect((await StatusProduct.findOne({ key: 'acme-docs' }).lean())?.lifecycle).toBe('pending');
+      });
     });
 
     it('keeps product writes from a support reader and reads from an org admin, and refuses API keys', async () => {

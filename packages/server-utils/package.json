@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/server-utils",
-  "version": "0.0.34",
+  "version": "0.0.35",
   "private": true,
   "type": "module",
   "exports": {
@@ -40,12 +40,14 @@
     "@bike4mind/infra": "workspace:*",
     "@bike4mind/llm-adapters": "workspace:*",
     "@bike4mind/local-models": "workspace:*",
+    "@bike4mind/status-kit": "workspace:*",
     "@bike4mind/mcp": "workspace:*",
     "@bike4mind/memory": "workspace:*",
     "@bike4mind/observability": "workspace:*",
     "@bike4mind/resource": "workspace:*",
     "@bike4mind/services": "workspace:@bike4mind/services-core@*",
     "@bike4mind/slack": "workspace:*",
+    "@bike4mind/status-kit": "workspace:*",
     "@bike4mind/utils": "workspace:*",
     "@casl/ability": "^6.8.1",
     "@casl/mongoose": "^8.0.5",

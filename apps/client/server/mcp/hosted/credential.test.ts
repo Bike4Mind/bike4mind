@@ -90,7 +90,7 @@ describe('keyless tool-call guidance', () => {
   it('gives the install line for the origin', () => {
     const text = CREDENTIAL_MESSAGES.keylessToolCall('https://app.example.com');
     expect(text).toContain(
-      'claude mcp add --transport http bike4mind https://app.example.com/mcp --header "Authorization: Bearer <your key>"'
+      "claude mcp add --transport http bike4mind https://app.example.com/mcp --scope user --header 'Authorization: Bearer ${B4M_API_KEY}'"
     );
   });
 });

@@ -19,7 +19,7 @@ import { syncCatalog } from './catalogSync';
 import { statusSiteConfigured, statusTickMode } from './config';
 import { isVendorProbe } from './componentState';
 import { claimDirtyDays, planRollupDays, settleDirtyDays, type RollupPlan } from './dirtyDays';
-import { loadListedProducts, productIntervalEntries } from './ecosystem';
+import { loadListedProducts, productDraftStates, productIntervalEntries } from './ecosystem';
 import {
   collectStatusDefinitions,
   type CollectedStatusDefinitions,
@@ -41,6 +41,10 @@ import {
   releaseLease,
 } from './leases';
 import { runMaintenanceMessages } from './maintenanceMessages';
+import { pinnedProductFetch } from './probes/productContract';
+import { createTokenResolver } from './productCredentials';
+import { runProductProbePhase, type ProductCheckers, type ProductFetch } from './productProbes';
+import { runStatusDomainChecks } from './statusDomains';
 import {
   EXTERNAL_CHECK_MISSING_AGE_SECONDS,
   externalCheckAgeMetric,
@@ -57,6 +61,7 @@ import { buildComponentRuntimes, overridesInForce, publishSnapshotInLease } from
 import { utcDayKey } from './uptime';
 
 export const PROBE_TIMEOUT_MS = 10_000;
+const STATUS_DOMAIN_TIMEOUT_MS = 5_000;
 export const DEFAULT_PROBE_BUDGET_MS = 35_000;
 const MAX_WARNINGS = 50;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -92,6 +97,10 @@ export interface TickDeps {
   startTimer?: (fire: () => void, ms: number) => () => void;
   publishWaitMs?: number;
   publishPollMs?: number;
+  /** Replace the external product probes' fetch, detail-token lookup and per-mode checkers. */
+  productFetch?: ProductFetch;
+  resolveProductToken?: (credentialRef: string) => Promise<string | null>;
+  productCheckers?: ProductCheckers;
 }
 
 export type TickResult =
@@ -99,8 +108,10 @@ export type TickResult =
   | {
       ran: true;
       probesRun: number;
+      productProbesRun: number;
       impairmentCount: number;
       autoDraftIncidentId: string | null;
+      productDraftIncidentIds: string[];
       published: boolean;
       publishError?: 'busy' | 'failed' | 'skipped';
       seq: number | null;
@@ -168,8 +179,10 @@ function writableFields(record: StoredProbeState): Record<string, unknown> {
 interface ProbePhaseOutcome {
   probes: readonly StatusProbe[];
   probesRun: number;
+  productProbesRun: number;
   impairmentCount: number;
   autoDraftIncidentId: string | null;
+  productDraftIncidentIds: string[];
   warnings: string[];
   previousTickAt: Date | null;
   components: StatusComponentDoc[];
@@ -305,8 +318,10 @@ export async function runStatusTick(input: TickInput, deps: TickDeps = {}): Prom
   return {
     ran: true,
     probesRun: phase.probesRun,
+    productProbesRun: phase.productProbesRun,
     impairmentCount: phase.impairmentCount,
     autoDraftIncidentId: phase.autoDraftIncidentId,
+    productDraftIncidentIds: phase.productDraftIncidentIds,
     published,
     ...(publishError ? { publishError } : {}),
     seq,
@@ -416,6 +431,34 @@ async function runProbePhase(args: {
     providerKeys: probeEnv.providerKeys,
   };
 
+  let productsLoaded = true;
+  const productsLoad = loadListedProducts().catch(error => {
+    productsLoaded = false;
+    warnings.push(`ecosystem_history_skipped:${errorClass(error)}`);
+    return [];
+  });
+  const productRun = productsLoad
+    .then(products =>
+      runProductProbePhase({
+        products,
+        states,
+        checkers: deps.productCheckers,
+        fetch: deps.productFetch ?? pinnedProductFetch,
+        resolveToken: deps.resolveProductToken ?? createTokenResolver(),
+        clock,
+        startTimer,
+        deadline,
+        timeoutCapMs: PROBE_TIMEOUT_MS,
+        scheduledAt,
+        mode,
+        warnings,
+      })
+    )
+    .catch(error => {
+      warnings.push(`product_probes_failed:${errorClass(error)}`);
+      return null;
+    });
+
   const timeoutMs = Math.min(PROBE_TIMEOUT_MS, deadline - clock().getTime());
   const results: (ProbeRunResult | null)[] = await Promise.all(
     due.map(probe => (timeoutMs > 0 ? runOneProbe(probe, base, timeoutMs, startTimer) : null))
@@ -519,19 +562,30 @@ async function runProbePhase(args: {
   });
   if (stored.length > 0) await StatusProbeState.bulkWrite(stored, { ordered: false });
   if (resultRows.length > 0) await StatusProbeResult.insertMany(resultRows, { ordered: false });
+  const productPhase = await productRun;
+  if (productPhase) {
+    for (const [probeKey, record] of productPhase.records) states.set(probeKey, record);
+    if (productPhase.ops.length > 0) await StatusProbeState.bulkWrite(productPhase.ops, { ordered: false });
+    if (productPhase.rows.length > 0) await StatusProbeResult.insertMany(productPhase.rows, { ordered: false });
+  }
   if (environment.readExternal) {
     const ageSeconds = externalCheckAgeSeconds(external.file, finishedAt) ?? EXTERNAL_CHECK_MISSING_AGE_SECONDS;
     await emit(deps.metrics, [externalCheckAgeMetric(ageSeconds)]);
   }
   if (external.ingest) await ingestExternal(external.file, finishedAt, warnings);
+  warnings.push(
+    ...(await runStatusDomainChecks({
+      fetch: probeEnv.vendorFetch,
+      statusPage: environment.page().statusPageUrl,
+      timeoutMs: Math.min(STATUS_DOMAIN_TIMEOUT_MS, deadline - clock().getTime()),
+      now: clock,
+    }).catch(error => [`status_domains_failed:${errorClass(error)}`]))
+  );
 
   const now = finishedAt;
   const overrides = await overridesInForce(now);
   const runtimes = buildComponentRuntimes({ components, probes: catalog.probes, states, overrides, now });
-  const products = await loadListedProducts().catch(error => {
-    warnings.push(`ecosystem_history_skipped:${errorClass(error)}`);
-    return [];
-  });
+  const products = await productsLoad;
   await recordComponentIntervals(
     [
       ...runtimes.map(runtime => ({
@@ -539,13 +593,20 @@ async function runProbePhase(args: {
         monitoring: runtime.component.monitoring,
         state: runtime.automaticState,
       })),
-      ...productIntervalEntries(products, runtimes),
+      ...productIntervalEntries(products, runtimes, productPhase?.views),
     ],
     now
   );
 
   const drafts = await runAutoDrafts(
-    { now, runtimes, probes: catalog.probes, probeStates: states },
+    {
+      now,
+      runtimes,
+      probes: catalog.probes,
+      probeStates: states,
+      // A failed load or product phase leaves no reading at all, so the product drafts are not judged this tick.
+      products: productsLoaded && productPhase ? productDraftStates(products, productPhase.views) : undefined,
+    },
     {
       notify: deps.notify,
       siteConfigured: deps.siteConfigured ?? statusSiteConfigured(process.env, environment.page().appUrl),
@@ -576,8 +637,10 @@ async function runProbePhase(args: {
   return {
     probes: catalog.probes,
     probesRun,
+    productProbesRun: productPhase?.probesRun ?? 0,
     impairmentCount: drafts.impairmentCount,
     autoDraftIncidentId: drafts.createdIncidentId,
+    productDraftIncidentIds: drafts.createdProductIncidentIds,
     warnings: kept,
     previousTickAt,
     components,

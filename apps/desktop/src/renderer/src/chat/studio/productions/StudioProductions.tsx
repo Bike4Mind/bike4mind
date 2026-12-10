@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import Alert from '@mui/joy/Alert';
 import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
@@ -30,10 +30,10 @@ import {
   type ProductionRenderJob,
   type ProductionsApi,
   type ProductionSummary,
-  type ProductionVideoTrack,
 } from '@shared/productions';
+import type { ProductionsEditingApi } from '@shared/productions';
 import { useAuthState } from '../../../auth/useAuthState';
-import { ArrowLeftIcon, ArrowUpIcon, PlusIcon, TrashIcon, VideoIcon } from '../../icons';
+import { ArrowLeftIcon, PlusIcon, TrashIcon, VideoIcon } from '../../icons';
 import { studioColor, studioFocusSx, studioMicroLabelSx, studioPanelSx, studioRadius } from '../design/studioTokens';
 import {
   call,
@@ -44,9 +44,12 @@ import {
   type ProductionsError,
 } from './useProductions';
 import { useRenderJobs } from './useRenderJobs';
+import { DirectButton, useDirectLauncher, type OnDirected } from './DirectButton';
+import { DirectPanel } from './DirectPanel';
 import { BrandKitPanel } from './BrandKitPanel';
 import { BriefPanel } from './BriefPanel';
 import { initialShortFilmBrief, ShortFilmBriefFields, shortFilmCreateFields } from './ShortFilmBriefFields';
+import { ProductionWorkspace } from './ProductionWorkspace';
 
 const STATE_LABEL: Record<GenerationJobState, string> = {
   pending: 'Queued',
@@ -532,7 +535,7 @@ function ProductionsList({
         !creating && (
           <CenteredState
             title="No productions yet"
-            body="Start one with New production, then add clips from your Library on the web. Order and export them here."
+            body="Start one with New production, add its shots, and let the AI make the takes. Cut and export it here."
             testId="studio-productions-empty"
           />
         )
@@ -620,91 +623,6 @@ function TitleField({
       sx={{ flex: 1, minWidth: 0, fontWeight: 600 }}
       data-testid="studio-production-title-input"
     />
-  );
-}
-
-function ClipOrder({
-  tracks,
-  disabled,
-  onMove,
-}: {
-  tracks: ProductionVideoTrack[];
-  disabled: boolean;
-  onMove: (track: ProductionVideoTrack, from: number, to: number) => void;
-}) {
-  if (tracks.every(track => track.clips.length === 0)) {
-    return (
-      <Typography
-        level="body-sm"
-        sx={{ color: studioColor('text-secondary') }}
-        data-testid="studio-production-no-clips"
-      >
-        No video clips yet. Add clips to the timeline on the web, then come back to order and export them.
-      </Typography>
-    );
-  }
-  return (
-    <Stack spacing={1.5}>
-      {tracks.map((track, trackIndex) => (
-        <Stack key={track.id} spacing={0.5} data-testid={`studio-production-track-${track.id}`}>
-          {tracks.length > 1 && (
-            <Typography level="body-xs" sx={{ color: studioColor('text-muted') }}>
-              Video track {trackIndex + 1}
-              {track.enabled ? '' : ' (hidden)'}
-            </Typography>
-          )}
-          {track.clips.map((clip, index) => (
-            <Stack
-              key={clip.id}
-              direction="row"
-              alignItems="center"
-              spacing={1}
-              sx={{
-                px: 1.25,
-                py: 0.75,
-                borderRadius: studioRadius('md'),
-                border: `1px solid ${studioColor('hairline')}`,
-                bgcolor: studioColor('raised'),
-              }}
-              data-testid={`studio-production-clip-${clip.id}`}
-            >
-              <Typography level="body-xs" sx={{ color: studioColor('text-muted'), width: 20, textAlign: 'right' }}>
-                {index + 1}
-              </Typography>
-              <Typography level="body-sm" noWrap sx={{ flex: 1, minWidth: 0, color: studioColor('text-strong') }}>
-                {clip.label}
-              </Typography>
-              <Typography level="body-xs" sx={{ color: studioColor('text-muted') }}>
-                {formatSeconds(clip.durationMs)}
-              </Typography>
-              <IconButton
-                size="sm"
-                variant="plain"
-                color="neutral"
-                aria-label={`Move ${clip.label} earlier`}
-                disabled={disabled || index === 0}
-                onClick={() => onMove(track, index, index - 1)}
-                data-testid={`studio-production-clip-up-${clip.id}`}
-              >
-                <ArrowUpIcon />
-              </IconButton>
-              <IconButton
-                size="sm"
-                variant="plain"
-                color="neutral"
-                aria-label={`Move ${clip.label} later`}
-                disabled={disabled || index === track.clips.length - 1}
-                onClick={() => onMove(track, index, index + 1)}
-                sx={{ '& svg': { transform: 'rotate(180deg)' } }}
-                data-testid={`studio-production-clip-down-${clip.id}`}
-              >
-                <ArrowUpIcon />
-              </IconButton>
-            </Stack>
-          ))}
-        </Stack>
-      ))}
-    </Stack>
   );
 }
 
@@ -939,19 +857,79 @@ function ExportPanel({
   );
 }
 
+const PLANNING_FIELDSET_STYLE = { border: 0, padding: 0, margin: 0, minWidth: 0 } as const;
+
 function ProductionEditor({
   api,
   id,
   onBack,
   onSaved,
+  onCopyCreated,
+  onExitError,
+  onDirected,
+  onOpenInChat,
+  directorRunning = false,
 }: {
-  api: ProductionsApi;
+  api: ProductionsApi & ProductionsEditingApi;
   id: string;
   onBack: () => void;
   onSaved: (summary: ProductionSummary) => void;
+  onCopyCreated: (copy: ProductionDetail) => void;
+  onExitError: (message: string) => void;
+  onDirected?: OnDirected;
+  onOpenInChat?: (sessionId: string) => void;
+  /** Main reports a turn open in a session directing this production, whether or not its panel is shown. */
+  directorRunning?: boolean;
 }) {
   const production = useProduction(api, id);
-  const { detail } = production;
+  const { detail, refresh } = production;
+  const [editsUnsaved, setEditsUnsaved] = useState(false);
+  const [unsaveable, setUnsaveable] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  const [directSessionId, setDirectSessionId] = useState<string | null>(null);
+  const [panelRunning, setPanelRunning] = useState(false);
+  const directing = panelRunning || directorRunning;
+  // Bumped once the reload after a director change lands, so the drafts start again from what it saved; saves stay
+  // paused until that reload settles, or a draft typed during the run would overwrite the director's work.
+  const [revision, setRevision] = useState(0);
+  const [syncing, setSyncing] = useState(false);
+  const syncRun = useRef(0);
+  const productionChanged = useCallback(() => {
+    const run = ++syncRun.current;
+    setSyncing(true);
+    void refresh().then(next => {
+      if (run !== syncRun.current) return;
+      setSyncing(false);
+      if (next) setRevision(value => value + 1);
+    });
+  }, [refresh]);
+  const wasDirecting = useRef(directing);
+  useEffect(() => {
+    const was = wasDirecting.current;
+    wasDirecting.current = directing;
+    if (was && !directing) productionChanged();
+  }, [directing, productionChanged]);
+  // Each director tool call re-reads the editor in place; the full reload above waits for the turn to end.
+  const [syncSignal, setSyncSignal] = useState(0);
+  const toolChanged = useCallback(() => {
+    setSyncSignal(value => value + 1);
+    void refresh();
+  }, [refresh]);
+  useEffect(
+    () =>
+      api.onChanged?.(event => {
+        if (event.id === id) toolChanged();
+      }),
+    [api, id, toolChanged]
+  );
+  const planningPaused = directing || syncing;
+  const direct: OnDirected | undefined = onDirected
+    ? async (sessionId, prompt) => {
+        setDirectSessionId(sessionId);
+        await onDirected(sessionId, prompt);
+      }
+    : undefined;
+  const launcher = useDirectLauncher({ productionId: id, onDirected: direct ?? (() => undefined) });
 
   const saved = (next: ProductionDetail | null) => {
     if (next) onSaved(toSummary(next));
@@ -962,13 +940,6 @@ function ProductionEditor({
     saved(next);
   };
 
-  const move = async (track: ProductionVideoTrack, from: number, to: number) => {
-    const order = track.clips.map(clip => clip.id);
-    const [moved] = order.splice(from, 1);
-    order.splice(to, 0, moved);
-    saved(await production.reorder(track.id, order));
-  };
-
   const header = (
     <Stack direction="row" alignItems="center" spacing={1}>
       <IconButton
@@ -976,7 +947,7 @@ function ProductionEditor({
         variant="plain"
         color="neutral"
         aria-label="Back to Productions"
-        onClick={onBack}
+        onClick={() => (unsaveable ? setLeaving(true) : onBack())}
         data-testid="studio-production-back-btn"
       >
         <ArrowLeftIcon />
@@ -1001,6 +972,7 @@ function ProductionEditor({
           {production.saving ? 'Saving...' : production.saveError ? 'Not saved' : 'Saved'}
         </Typography>
       )}
+      {detail && direct && <DirectButton launcher={launcher} disabled={production.saving || panelRunning} />}
     </Stack>
   );
 
@@ -1022,20 +994,34 @@ function ProductionEditor({
       </Stack>
     );
   }
-  return (
-    <Stack spacing={2} sx={{ maxWidth: 960, mx: 'auto' }} data-testid="studio-production-editor">
+  const editor = (
+    <Stack spacing={2} sx={{ maxWidth: 960, mx: 'auto', flex: 1, minWidth: 0 }} data-testid="studio-production-editor">
       {header}
+      {directing && (
+        <Typography level="body-xs" sx={{ color: studioColor('text-muted') }} data-testid="studio-production-locked">
+          The director is changing this production; editing resumes when it finishes.
+        </Typography>
+      )}
       <Typography level="body-xs" sx={{ color: studioColor('text-muted'), pl: 5 }}>
         {templateLabel(detail.template)} - {formatSeconds(detail.durationMs)}
-        {detail.otherClipCount > 0
-          ? ` - ${detail.otherClipCount} voice, music and caption clips (edit on the web)`
-          : ''}
       </Typography>
       {production.saveError && (
         <Typography level="body-sm" sx={{ color: studioColor('danger') }} data-testid="studio-production-save-error">
           {production.saveError}
         </Typography>
       )}
+      <ProductionWorkspace
+        key={`workspace-${revision}`}
+        api={api}
+        id={detail.id}
+        lockedByDirector={planningPaused}
+        syncSignal={syncSignal}
+        onTimelineSaved={() => void refresh().then(saved)}
+        onDirtyChange={setEditsUnsaved}
+        onUnsaveableChange={setUnsaveable}
+        onCopyCreated={onCopyCreated}
+        onExitError={onExitError}
+      />
       <Box
         sx={{
           display: 'grid',
@@ -1044,40 +1030,138 @@ function ProductionEditor({
           alignItems: 'start',
         }}
       >
-        <Section label="Clip order" testId="studio-production-clips">
-          <Typography level="body-xs" sx={{ color: studioColor('text-muted') }}>
-            Moving a clip plays the track&apos;s clips back to back in the new order. Voice, music and captions stay
-            where they are.
-          </Typography>
-          <ClipOrder
-            tracks={detail.videoTracks}
-            disabled={production.saving}
-            onMove={(track, from, to) => void move(track, from, to)}
+        {/* A disabled fieldset locks every control inside: the panels remount when the director's change lands, so
+            anything typed during the run would be thrown away. */}
+        <fieldset disabled={planningPaused} style={PLANNING_FIELDSET_STYLE}>
+          <BriefPanel
+            key={`brief-${revision}`}
+            api={api}
+            detail={detail}
+            onSaved={plannedSave}
+            paused={planningPaused}
           />
-        </Section>
-        <ExportPanel api={api} detail={detail} disabled={production.saving} />
-        <BriefPanel api={api} detail={detail} onSaved={plannedSave} />
-        <BrandKitPanel api={api} detail={detail} onSaved={plannedSave} />
+        </fieldset>
+        <fieldset disabled={planningPaused} style={PLANNING_FIELDSET_STYLE}>
+          <BrandKitPanel
+            key={`kit-${revision}`}
+            api={api}
+            detail={detail}
+            onSaved={plannedSave}
+            paused={planningPaused}
+          />
+        </fieldset>
       </Box>
+      <ExportPanel api={api} detail={detail} disabled={production.saving || editsUnsaved} />
+      {leaving && <LeaveDialog onStay={() => setLeaving(false)} onDiscard={onBack} />}
     </Stack>
+  );
+  if (!directSessionId) return editor;
+  return (
+    <Box
+      sx={{ display: 'flex', flexDirection: { xs: 'column', lg: 'row' }, alignItems: { lg: 'flex-start' }, gap: 2 }}
+      data-testid="studio-production-direct-layout"
+    >
+      {editor}
+      <DirectPanel
+        key={directSessionId}
+        sessionId={directSessionId}
+        onRunningChange={setPanelRunning}
+        onProductionChanged={toolChanged}
+        onClose={() => {
+          setDirectSessionId(null);
+          setPanelRunning(false);
+        }}
+        onOpenInChat={onOpenInChat}
+        onNewDirection={() => void launcher.open({ fresh: true })}
+      />
+    </Box>
+  );
+}
+
+/** Mirrors web Studio's leave guard: only an edit that cannot be sent on the way out asks first. */
+function LeaveDialog({ onStay, onDiscard }: { onStay: () => void; onDiscard: () => void }) {
+  return (
+    <Modal open onClose={onStay}>
+      <ModalDialog sx={{ maxWidth: 440 }} data-testid="production-leave-dialog">
+        <DialogTitle>Leave without saving?</DialogTitle>
+        <DialogContent>
+          Your latest edits cannot be saved until the issues listed in the editor are fixed.
+        </DialogContent>
+        <DialogActions>
+          <Button color="danger" onClick={onDiscard} data-testid="production-leave-discard-btn">
+            Discard edits
+          </Button>
+          <Button variant="outlined" color="neutral" onClick={onStay} data-testid="production-leave-cancel-btn">
+            Keep editing
+          </Button>
+        </DialogActions>
+      </ModalDialog>
+    </Modal>
   );
 }
 
 /**
- * The Studio place's Productions tab: the account's productions, then one opened to rename it,
- * reorder its clips, plan its brief and brand kit, and export it. Mirrors web Studio's list-then-editor flow.
+ * The Studio place's Productions tab: the account's productions, then one opened to edit its shots
+ * and timeline, plan its brief and brand kit, and export it. Mirrors web Studio's list-then-editor flow.
  */
-export function StudioProductions({ api = window.b4m.productions }: { api?: ProductionsApi }) {
+export function StudioProductions({
+  api = window.b4m.productions,
+  onDirected,
+  onOpenInChat,
+  directingProductionIds,
+}: {
+  api?: ProductionsApi & ProductionsEditingApi;
+  /** Sends a directed session's first turn; the editor shows its chat beside it. Without it there is no Direct. */
+  onDirected?: OnDirected;
+  onOpenInChat?: (sessionId: string) => void;
+  /** Productions with a directed session mid-turn, from main's session statuses. */
+  directingProductionIds?: ReadonlySet<string>;
+}) {
   const auth = useAuthState();
   const accountKey = `${auth?.environment.url ?? ''}:${auth?.user?.id ?? ''}:${auth?.status ?? ''}`;
   const list = useProductionList(api, accountKey);
   const [openId, setOpenId] = useState<string | null>(null);
+  const [exitError, setExitError] = useState<string | null>(null);
   useEffect(() => setOpenId(null), [accountKey]);
 
   return (
     <Box sx={{ color: studioColor('text') }} data-testid="studio-productions">
+      {exitError && (
+        <Alert
+          color="danger"
+          sx={{ maxWidth: 960, mx: 'auto', mb: 2 }}
+          data-testid="studio-productions-exit-error"
+          endDecorator={
+            <Button
+              size="sm"
+              variant="plain"
+              color="danger"
+              onClick={() => setExitError(null)}
+              data-testid="studio-productions-exit-error-dismiss-btn"
+            >
+              Dismiss
+            </Button>
+          }
+        >
+          {exitError}
+        </Alert>
+      )}
       {openId ? (
-        <ProductionEditor key={openId} api={api} id={openId} onBack={() => setOpenId(null)} onSaved={list.update} />
+        <ProductionEditor
+          key={openId}
+          api={api}
+          id={openId}
+          onBack={() => setOpenId(null)}
+          onSaved={list.update}
+          onCopyCreated={copy => {
+            list.add(toSummary(copy));
+            setOpenId(copy.id);
+          }}
+          onExitError={setExitError}
+          onDirected={onDirected}
+          onOpenInChat={onOpenInChat}
+          directorRunning={directingProductionIds?.has(openId) ?? false}
+        />
       ) : (
         <ProductionsList
           api={api}

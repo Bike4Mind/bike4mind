@@ -28,6 +28,7 @@ export const EFFECTS = [
   'guarded',
   'unverifiable',
   'consent',
+  'identity',
   'escape',
   'protected',
   'irreversible',
@@ -39,7 +40,7 @@ export type Effect = (typeof EFFECTS)[number];
 /** A mode's answer for an effect: run it, ask the user, or let the judge weigh it. */
 export type ModeAnswer = 'allow' | 'ask' | 'judge' | 'deny';
 
-const GUARDED = { ask: 'ask', auto: 'judge', full: 'allow' } as const;
+const GUARDED = { ask: 'ask', auto: 'allow', full: 'allow' } as const;
 const EVERY_MODE_ASKS = { ask: 'ask', auto: 'ask', full: 'ask' } as const;
 
 /** The whole mode policy: one row per effect. */
@@ -52,9 +53,10 @@ export const MODE_TABLE: Readonly<Record<Effect, Readonly<Record<ChatApprovalMod
   discard: GUARDED,
   'foreign-code': GUARDED,
   guarded: GUARDED,
-  unverifiable: { ask: 'ask', auto: 'judge', full: 'ask' },
-  consent: EVERY_MODE_ASKS,
-  escape: EVERY_MODE_ASKS,
+  unverifiable: GUARDED,
+  consent: GUARDED,
+  identity: { ask: 'ask', auto: 'ask', full: 'allow' },
+  escape: { ask: 'ask', auto: 'ask', full: 'allow' },
   protected: EVERY_MODE_ASKS,
   irreversible: EVERY_MODE_ASKS,
   refused: { ask: 'deny', auto: 'deny', full: 'deny' },
@@ -81,6 +83,7 @@ export const COVER: Readonly<Record<Effect, { rule: boolean; allowances: readonl
   guarded: { rule: true, allowances: ['exact'] },
   unverifiable: { rule: true, allowances: ['exact', 'shape'] },
   consent: { rule: true, allowances: ['exact'] },
+  identity: { rule: true, allowances: ['exact'] },
   escape: { rule: false, allowances: [] },
   protected: { rule: false, allowances: ['exact'] },
   irreversible: { rule: false, allowances: [] },
@@ -104,6 +107,8 @@ export interface DecisionPart {
   /** What the card and the log call this part: the sub-command, the folder, or the tool. */
   id: string;
   kind: 'command' | 'folder' | 'call';
+  /** For a command part: its position in the script. */
+  index?: number;
   /** Empty for a call no tool gates (a file read): only a deny or ask rule can stop it. */
   effects: readonly Effect[];
   /** The strongest rule that names this part: deny over ask over allow. */
@@ -131,6 +136,8 @@ export type PartVerdict = 'allow' | 'ask' | 'deny' | 'judge';
 export interface PartDecision {
   id: string;
   kind: DecisionPart['kind'];
+  /** For a command part: its position in the script. */
+  index?: number;
   verdict: PartVerdict;
   step: DecisionStep;
   /** The effect that decided the part; absent for an ungated part or a rule that settled it whole. */
@@ -183,7 +190,7 @@ function decideEffect(part: DecisionPart, effect: Effect, input: DecisionInput):
 }
 
 function decidePart(part: DecisionPart, input: DecisionInput): PartDecision {
-  const named = { id: part.id, kind: part.kind };
+  const named = { id: part.id, kind: part.kind, ...(part.index !== undefined ? { index: part.index } : {}) };
   if (part.rule?.list === 'deny') return { ...named, verdict: 'deny', step: 'deny-rule', rule: part.rule.text };
   if (part.effects.length === 0) {
     return part.rule?.list === 'ask'
