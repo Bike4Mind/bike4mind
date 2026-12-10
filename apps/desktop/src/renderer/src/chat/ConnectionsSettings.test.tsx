@@ -580,6 +580,59 @@ describe('Connections page', () => {
     expect(bridge.management.connects).toEqual([HOST_ID]);
   });
 
+  it('says why a host that keeps retrying failed, without an ssh command that may name another route', async () => {
+    const unresolved = {
+      kind: 'sshFailed',
+      detail: 'ssh: Could not resolve hostname devbox',
+      stderrTail: 'ssh: Could not resolve hostname devbox: nodename nor servname provided\n',
+    } as const;
+    const bridge = await mountWith({
+      status: 'reconnecting',
+      attempt: 1,
+      nextRetryAt: Date.now(),
+      lastFailure: unresolved,
+    });
+    expect(byTestId('connections-host-retry-failure')).toBeNull();
+
+    await act(async () =>
+      bridge.remote?.setState({ status: 'reconnecting', attempt: 2, nextRetryAt: Date.now(), lastFailure: unresolved })
+    );
+    await settle();
+    expect(textOf('connections-host-detail')).toBe('Attempt 2');
+    expect(textOf('connections-host-retry-failure-message')).toContain('Could not resolve hostname devbox');
+    expect(byTestId('connections-host-retry-failure-command')).toBeNull();
+    expect(byTestId('connections-host-failure')).toBeNull();
+
+    await act(async () => bridge.remote?.setState(current));
+    await settle();
+    expect(byTestId('connections-host-retry-failure')).toBeNull();
+  });
+
+  it('shows one block when a host operation already says what went wrong', async () => {
+    const bridge = await mountWith(current);
+    const refused = { kind: 'installBusy', detail: 'An install is still running', stderrTail: '' } as const;
+    const unresolved = { kind: 'sshFailed', detail: 'ssh: Could not resolve hostname devbox', stderrTail: '' } as const;
+    bridge.management.uninstallResults = [{ status: 'failed', failure: refused }];
+    try {
+      await act(async () => hostOperations.uninstall(HOST_ID, false));
+      await act(async () =>
+        bridge.remote?.setState({
+          status: 'reconnecting',
+          attempt: 2,
+          nextRetryAt: Date.now(),
+          lastFailure: unresolved,
+        })
+      );
+      await settle();
+      expect(textOf('connections-host-operation')).toContain(refused.detail);
+      expect(byTestId('connections-host-retry-failure')).toBeNull();
+    } finally {
+      await act(async () => hostOperations.dismiss(HOST_ID));
+    }
+    await settle();
+    expect(textOf('connections-host-retry-failure-message')).toContain('Could not resolve hostname devbox');
+  });
+
   it('keeps a refused uninstall visible when the unchanged host reconnects', async () => {
     const bridge = await mountWith(current);
     const refused = { kind: 'installBusy', detail: 'An install is still running', stderrTail: '' } as const;
