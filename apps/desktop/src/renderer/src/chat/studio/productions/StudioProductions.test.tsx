@@ -23,13 +23,16 @@ vi.mock('./DirectPanel', () => ({
     onRunningChange,
     onProductionChanged,
     onNewDirection,
+    onClose,
   }: {
     sessionId: string;
     onRunningChange: (running: boolean) => void;
     onProductionChanged: () => void;
     onNewDirection?: () => void;
+    onClose: () => void;
   }) => (
     <div data-testid="studio-production-direct-panel" data-session={sessionId}>
+      <button data-testid="fake-direct-close" onClick={() => onClose()} />
       <button data-testid="fake-direct-new" onClick={() => onNewDirection?.()} />
       <button data-testid="fake-direct-run" onClick={() => onRunningChange(true)} />
       <button
@@ -262,6 +265,27 @@ describe('Direct on the production page', () => {
     expect(find('studio-production-direct-dialog')).toBeNull();
     expect(onDirected).toHaveBeenCalledWith('live', undefined);
     expect(el('studio-production-direct-panel').getAttribute('data-session')).toBe('live');
+  });
+
+  it('opens with the Direct chat showing when the production already has one, and stays closed once closed', async () => {
+    const api = fakeApi();
+    const onDirected = await mountDirected(api, vi.fn(), { sessionId: 'live', title: 'Direct: shoe' });
+    await flush();
+    expect(find('studio-production-editor')).not.toBeNull();
+    expect(el('studio-production-direct-panel').getAttribute('data-session')).toBe('live');
+    expect(onDirected).not.toHaveBeenCalled();
+    await act(async () => el('fake-direct-close').click());
+    await flush();
+    expect(find('studio-production-direct-panel')).toBeNull();
+    expect(find('studio-production-editor')).not.toBeNull();
+  });
+
+  it('keeps the panel closed on load when the production has no Direct chat', async () => {
+    const api = fakeApi();
+    await mountDirected(api);
+    await flush();
+    expect(find('studio-production-editor')).not.toBeNull();
+    expect(find('studio-production-direct-panel')).toBeNull();
   });
 
   it('opens the Direct dialog when no session is directing the production', async () => {

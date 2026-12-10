@@ -610,6 +610,27 @@ function ProductionEditor({
   const [unsaveable, setUnsaveable] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const [directSessionId, setDirectSessionId] = useState<string | null>(null);
+  const hasDirect = onDirected !== undefined;
+  const [directLookupPending, setDirectLookupPending] = useState(hasDirect);
+  // Once per opened production, so closing the panel keeps it closed.
+  useEffect(() => {
+    if (!hasDirect) return;
+    let live = true;
+    // Started inside the chain so a synchronous throw still clears the spinner.
+    Promise.resolve()
+      .then(() => window.b4m.productionDirect.state({ id }))
+      .then(result => {
+        const session = result.ok ? result.value.session : null;
+        if (live && session) setDirectSessionId(current => current ?? session.sessionId);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (live) setDirectLookupPending(false);
+      });
+    return () => {
+      live = false;
+    };
+  }, [id, hasDirect]);
   const [panelRunning, setPanelRunning] = useState(false);
   const directing = panelRunning || directorRunning;
   // Bumped once the reload after a director change lands, so the drafts start again from what it saved; saves stay
@@ -707,7 +728,7 @@ function ProductionEditor({
       </Stack>
     );
   }
-  if (!detail) {
+  if (!detail || directLookupPending) {
     return (
       <Stack spacing={2} sx={{ maxWidth: 960, mx: 'auto' }}>
         {header}
