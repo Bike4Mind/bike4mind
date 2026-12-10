@@ -46,6 +46,7 @@ import { useStreamingMessageMerge } from './hooks/useStreamingMessageMerge';
 import { shouldShowEmptySessionSplash } from './emptySessionSplashGate';
 import { useSessionReadOnly } from './SessionReadOnlyContext';
 import { buildChatHistory } from './buildChatHistory';
+import { isUserTemporaryChat } from './TemporaryChatPill';
 import { useReplyChoices, type NewestTurn } from '@client/app/hooks/useReplyChoices';
 import { useSessionReconnectProbe } from './AgentExecution/useSessionReconnectProbe';
 import { useLatestReplySideEffectReplay } from './hooks/useLatestReplySideEffectReplay';
@@ -525,6 +526,7 @@ const SessionMiddle: React.FC<IProps> = ({ isFullWidth = false, sessionId, empty
               onAtBottomStateChange={setIsAtBottom}
               scrollbarWidth={settings.scrollbarWidth}
               contentMaxWidth={isFullWidth ? undefined : '950px'}
+              temporaryChat={isUserTemporaryChat(currentSession)}
               scrollerRef={handleScrollerRef}
               footer={
                 <>

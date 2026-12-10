@@ -5,9 +5,9 @@ import TemporaryChatPill, { isUserTemporaryChat } from './TemporaryChatPill';
 type TemporaryChatMarkerProps = React.ComponentProps<typeof TemporaryChatPill>;
 
 /**
- * The Temporary chat pill for the open session, or nothing when it is not a user's temporary chat. Sits in
- * the header of whichever surface shows the chat: the centre of SessionTop on desktop (reportAnchor), the
- * phone header (icon) and the floating and docked chat headers. On /new the splash explains the choice
+ * The Temporary chat pill for the open session, or nothing when it is not a user's temporary chat. Sits at
+ * the top of whichever surface shows the chat: the centre of SessionTop on desktop (reportAnchor), hanging
+ * under the phone top bar (Notebook Header), and the floating and docked chat headers. On /new the splash explains the choice
  * instead (TemporaryChatIntro).
  */
 const TemporaryChatMarker: React.FC<TemporaryChatMarkerProps> = props => {

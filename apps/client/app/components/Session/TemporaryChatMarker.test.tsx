@@ -64,14 +64,6 @@ describe('TemporaryChatMarker', () => {
     expect(await screen.findByRole('tooltip')).toHaveTextContent(TEMPORARY_CHAT_INTRO_TEXT);
   });
 
-  it('shrinks to a named clock icon for the phone header', () => {
-    openTemporaryChat();
-    wrap({ variant: 'icon' });
-    const pill = screen.getByTestId('temporary-chat-pill');
-    expect(pill).toHaveAccessibleName('Temporary chat');
-    expect(pill).not.toHaveTextContent('Temporary chat');
-  });
-
   // On /new the splash explains the choice (TemporaryChatIntro), so the pill stays out of the way.
   it('leaves a new chat to the splash even while the button is on', () => {
     useTemporaryChat.getState().setEnabled(true);

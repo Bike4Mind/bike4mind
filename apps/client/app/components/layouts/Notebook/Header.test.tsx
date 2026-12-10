@@ -57,6 +57,21 @@ describe('NotebookHeader (phone) on a chat', () => {
     expect(screen.getByRole('banner')).not.toHaveTextContent('Sunken Crown NPCs');
   });
 
+  // Under the bar, over the chat, and portalled out of it: nested in the layout its glass would not blur the chat.
+  it('hangs the Temporary chat pill under the bar on a temporary chat', () => {
+    hoisted.currentSession = { id: 's1', name: 'Sunken Crown NPCs', retentionMode: 'temporary' };
+    render(<NotebookHeader />, { wrapper: Wrapper });
+    const pill = screen.getByTestId('temporary-chat-pill');
+    expect(pill).toHaveTextContent('Temporary chat');
+    expect(screen.getByRole('banner')).not.toContainElement(pill);
+    expect(getComputedStyle(pill.parentElement!).position).toBe('fixed');
+  });
+
+  it('shows no Temporary chat pill on a standard chat', () => {
+    render(<NotebookHeader />, { wrapper: Wrapper });
+    expect(screen.queryByTestId('temporary-chat-pill')).toBeNull();
+  });
+
   it('holds the phone chat settings button', () => {
     render(<NotebookHeader />, { wrapper: Wrapper });
     expect(within(screen.getByRole('banner')).getByTestId('chat-settings-btn')).toHaveAttribute('data-compact', 'true');

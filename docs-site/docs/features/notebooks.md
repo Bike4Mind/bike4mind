@@ -38,7 +38,7 @@ Turn on **Temporary chat** with the clock button in the top right corner of a ne
 
 The button is not shown inside a project or in Data Lake mode.
 
-Once the chat has started, a **Temporary chat** label at the top of the chat marks it (on a phone, a clock icon in the top bar). Hover over it, or tap it, to see what a temporary chat does.
+Once the chat has started, a **Temporary chat** label at the top of the chat marks it. Hover over it, or tap it, to see what a temporary chat does.
 
 ---
 

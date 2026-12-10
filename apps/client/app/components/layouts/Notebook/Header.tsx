@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import Sheet from '@mui/joy/Sheet';
 import IconButton from '@mui/joy/IconButton';
 import Box from '@mui/joy/Box';
@@ -37,126 +38,152 @@ const NotebookHeader = () => {
   const menuDot = gearsMenuDot(useGearsNavSignal());
 
   return (
-    <Sheet
-      component="header"
-      className="notebook-header-container"
-      {...coachTopBar}
-      sx={{
-        display: { xs: 'flex', sm: 'none' },
-        alignItems: 'center',
-        position: 'fixed',
-        top: 0,
-        width: '100vw',
-        height: 'var(--notebook-header-height)',
-        zIndex: 'var(--joy-zIndex-appBar, 1)',
-        padding: '12px 16px',
-        gap: 1,
-        borderBottom: `1px solid ${mode === 'dark' ? gray[800] : gray[200]}`,
-        boxShadow: mode === 'dark' ? '0px 4px 10px 0px #0E12141A' : '0px 2px 10px 0px #0F131505',
-        backgroundColor: theme => theme.palette.background.surface2,
-        // Every button in the bar carries an 18px icon, a step under Joy's 20px for size sm.
-        '& .MuiIconButton-root': { '--Icon-fontSize': '18px' },
-      }}
-    >
-      <IconButton
-        className="notebook-header-menu-button"
-        data-testid="notebook-header-menu-btn"
-        aria-label={openSideNav ? 'Close menu' : 'Open menu'}
-        aria-expanded={openSideNav}
-        variant="outlined"
-        color="neutral"
-        size="sm"
-        onClick={() => {
-          setOpenSideNav(!openSideNav);
+    <>
+      <Sheet
+        component="header"
+        className="notebook-header-container"
+        {...coachTopBar}
+        sx={{
+          display: { xs: 'flex', sm: 'none' },
+          alignItems: 'center',
+          position: 'fixed',
+          top: 0,
+          width: '100vw',
+          height: 'var(--notebook-header-height)',
+          zIndex: 'var(--joy-zIndex-appBar, 1)',
+          padding: '12px 16px',
+          gap: 1,
+          borderBottom: `1px solid ${mode === 'dark' ? gray[800] : gray[200]}`,
+          boxShadow: mode === 'dark' ? '0px 4px 10px 0px #0E12141A' : '0px 2px 10px 0px #0F131505',
+          backgroundColor: theme => theme.palette.background.surface2,
+          // Every button in the bar carries an 18px icon, a step under Joy's 20px for size sm.
+          '& .MuiIconButton-root': { '--Icon-fontSize': '18px' },
         }}
-        sx={{ position: 'relative' }}
       >
-        <MenuIcon />
-        {menuDot && (
-          <Box
-            component="span"
-            aria-hidden
-            data-testid={`mobile-header-menu-dot-${menuDot}`}
-            sx={theme => ({
-              position: 'absolute',
-              top: '-4px',
-              right: '-4px',
-              width: '10px',
-              height: '10px',
-              borderRadius: '50%',
-              // Each in its tag's ink: the reward's green, Start here's blue.
-              backgroundColor: menuDot === 'claim' ? rewardGreen(theme).ink : inviteBlue(theme).ink,
-            })}
-          />
-        )}
-      </IconButton>
-      {isNotebookPage && headerSession ? (
-        <Box
-          className="notebook-header-session-container"
-          sx={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            width: '100%',
-            ml: 'auto',
-            gap: '20px',
-            position: 'relative',
+        <IconButton
+          className="notebook-header-menu-button"
+          data-testid="notebook-header-menu-btn"
+          aria-label={openSideNav ? 'Close menu' : 'Open menu'}
+          aria-expanded={openSideNav}
+          variant="outlined"
+          color="neutral"
+          size="sm"
+          onClick={() => {
+            setOpenSideNav(!openSideNav);
           }}
+          sx={{ position: 'relative' }}
         >
-          {/* No chat title: it rarely fits beside the buttons, and its actions are on the chat's row
+          <MenuIcon />
+          {menuDot && (
+            <Box
+              component="span"
+              aria-hidden
+              data-testid={`mobile-header-menu-dot-${menuDot}`}
+              sx={theme => ({
+                position: 'absolute',
+                top: '-4px',
+                right: '-4px',
+                width: '10px',
+                height: '10px',
+                borderRadius: '50%',
+                // Each in its tag's ink: the reward's green, Start here's blue.
+                backgroundColor: menuDot === 'claim' ? rewardGreen(theme).ink : inviteBlue(theme).ink,
+              })}
+            />
+          )}
+        </IconButton>
+        {isNotebookPage && headerSession ? (
+          <Box
+            className="notebook-header-session-container"
+            sx={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              width: '100%',
+              ml: 'auto',
+              gap: '20px',
+              position: 'relative',
+            }}
+          >
+            {/* No chat title: it rarely fits beside the buttons, and its actions are on the chat's row
               in the sidebar. The owner badge stays, so a shared chat still says whose it is. */}
-          <Box
-            className="notebook-header-session-item"
-            sx={{ display: 'flex', alignItems: 'center', flex: 1, minWidth: 0 }}
-          >
-            <SessionOwnerBadge session={headerSession} variant="compact" />
-          </Box>
-
-          {/* Icon Buttons */}
-          <Box
-            className="notebook-header-buttons-container"
-            sx={{ display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0 }}
-          >
-            <TemporaryChatMarker variant="icon" />
-            <SessionHandoffButton compact key={headerSession.id} sessionId={headerSession.id} />
-            <ChatSettingsMenu compact />
-
-            {/* New Note Button */}
-            <IconButton
-              aria-label={t('newChat', 'New chat')}
-              className="notebook-header-new-note-button"
-              onClick={() => {
-                setOpenSideNav(false);
-                navigate({ to: '/new' });
-              }}
-              variant="solid"
-              color="primary"
-              size="sm"
+            <Box
+              className="notebook-header-session-item"
+              sx={{ display: 'flex', alignItems: 'center', flex: 1, minWidth: 0 }}
             >
-              <MapsUgcOutlinedIcon />
-            </IconButton>
+              <SessionOwnerBadge session={headerSession} variant="compact" />
+            </Box>
+
+            {/* Icon Buttons */}
+            <Box
+              className="notebook-header-buttons-container"
+              sx={{ display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0 }}
+            >
+              <SessionHandoffButton compact key={headerSession.id} sessionId={headerSession.id} />
+              <ChatSettingsMenu compact />
+
+              {/* New Note Button */}
+              <IconButton
+                aria-label={t('newChat', 'New chat')}
+                className="notebook-header-new-note-button"
+                onClick={() => {
+                  setOpenSideNav(false);
+                  navigate({ to: '/new' });
+                }}
+                variant="solid"
+                color="primary"
+                size="sm"
+              >
+                <MapsUgcOutlinedIcon />
+              </IconButton>
+            </Box>
           </Box>
-        </Box>
-      ) : pageTitle ? (
-        <>
-          {/* Centred on the header, not on the space left by the menu button: the
+        ) : pageTitle ? (
+          <>
+            {/* Centred on the header, not on the space left by the menu button: the
               right slot is as wide as that button even when empty. */}
-          <Typography
-            data-testid="mobile-header-title"
-            noWrap
-            sx={{ flex: 1, minWidth: 0, textAlign: 'center', fontSize: '16px', fontWeight: 500, color: 'text.primary' }}
+            <Typography
+              data-testid="mobile-header-title"
+              noWrap
+              sx={{
+                flex: 1,
+                minWidth: 0,
+                textAlign: 'center',
+                fontSize: '16px',
+                fontWeight: 500,
+                color: 'text.primary',
+              }}
+            >
+              {pageTitle}
+            </Typography>
+            <Box sx={{ display: 'flex', justifyContent: 'flex-end', minWidth: '32px' }}>{pageAction}</Box>
+          </>
+        ) : (
+          // A new chat: the Temporary chat button sits opposite the menu button (it renders nothing elsewhere).
+          <Box sx={{ ml: 'auto', display: 'flex' }}>
+            <TemporaryChatToggle />
+          </Box>
+        )}
+      </Sheet>
+      {/* Hangs 8px under the bar, over the top of the chat, so it moves nothing below it. Portalled to the
+          body: nested in the app layout, Chrome does not blur the chat behind its glass. */}
+      {isNotebookPage &&
+        createPortal(
+          <Box
+            sx={{
+              display: { xs: 'flex', sm: 'none' },
+              position: 'fixed',
+              top: 'calc(var(--notebook-header-height) + 8px)',
+              left: '50%',
+              transform: 'translateX(-50%)',
+              zIndex: 'var(--joy-zIndex-appBar, 1)',
+            }}
           >
-            {pageTitle}
-          </Typography>
-          <Box sx={{ display: 'flex', justifyContent: 'flex-end', minWidth: '32px' }}>{pageAction}</Box>
-        </>
-      ) : (
-        // A new chat: the Temporary chat button sits opposite the menu button (it renders nothing elsewhere).
-        <Box sx={{ ml: 'auto', display: 'flex' }}>
-          <TemporaryChatToggle />
-        </Box>
-      )}
-    </Sheet>
+            <TemporaryChatMarker />
+          </Box>,
+          document.body
+        )}
+    </>
   );
 };
 
