@@ -145,7 +145,7 @@ describe('sharingService - refuseWholeInvite', () => {
 
     const result = await refuseWholeInvite(user, { id: '65a1f77bcf86cd7994390001' }, { db } as any);
 
-    expect(db.invites.closeInvite.mock.calls).toStrictEqual([['65a1f77bcf86cd7994390001']]);
+    expect(db.invites.closeInvite).not.toHaveBeenCalled();
     expect(db.invites.markRevoked.mock.calls).toStrictEqual([['65a1f77bcf86cd7994390001']]);
     expect(result?.revokedAt).toBeInstanceOf(Date);
   });
@@ -183,7 +183,8 @@ describe('sharingService - refuseWholeInvite', () => {
 
     await refuseWholeInvite(user, { id: '65a1f77bcf86cd7994390001' }, { db } as any);
 
-    expect(db.invites.closeInvite.mock.calls).toStrictEqual([['65a1f77bcf86cd7994390001']]);
+    expect(db.invites.closeInvite).not.toHaveBeenCalled();
+    expect(db.invites.markRevoked.mock.calls).toStrictEqual([['65a1f77bcf86cd7994390001']]);
   });
 
   it('throws NotFoundError when the invite does not exist', async () => {

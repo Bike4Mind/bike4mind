@@ -70,9 +70,8 @@ export const refuseWholeInvite = async (
   }
 
   await authorizeByInviteType(user, invite.type, invite.documentId, db, { requireManageGroups: true });
-  // Judged before closeInvite empties `pending`. canViewInvite reads revokedAt to tell a share link's
-  // holder it was revoked; same rule as cancelInvite and DELETE /api/invites/[id].
-  const wasLinkOnly = isLinkOnlyInvite(invite);
-  const closed = await db.invites.closeInvite(invite.id);
-  return wasLinkOnly ? ((await db.invites.markRevoked(invite.id)) ?? closed) : closed;
+  // canViewInvite reads revokedAt to tell a share link's holder it was revoked; same rule as cancelInvite
+  // and DELETE /api/invites/[id]. markRevoked also zeroes `remaining`, and a link invite has no `pending`.
+  if (isLinkOnlyInvite(invite)) return db.invites.markRevoked(invite.id);
+  return db.invites.closeInvite(invite.id);
 };
