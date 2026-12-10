@@ -460,9 +460,18 @@ interface KnowledgeViewerProps {
    * (see DataLakeRailViewer).
    */
   showLayoutControls?: boolean;
+  /**
+   * The notebook id the host is opening. It is known before SessionsContext settles its own
+   * `currentSessionId`, and is used only to pick the restoring state over the empty copy on a reload.
+   */
+  routeSessionId?: string | null;
 }
 
-const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({ autoHideOnEmpty = true, showLayoutControls = true }) => {
+const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
+  autoHideOnEmpty = true,
+  showLayoutControls = true,
+  routeSessionId,
+}) => {
   const { currentSession, currentSessionId } = useSessions();
   const workBenchFiles = useWorkBenchFiles(currentSessionId);
   const workBenchHydrated = useWorkBenchStore(state => state.sessionStates[currentSessionId ?? '']?.hydrated ?? false);
@@ -1519,8 +1528,9 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({ autoHideOnEmpty = tru
   if (knowledgeItems.length === 0) {
     // A restored pane waits on the notebook's sources (the auto-hide effect above clears the flag once
     // they settle), so show a spinner rather than claim the notebook is empty. Without a session id
-    // nothing loads and the flag never clears, so that case keeps the empty state.
-    const isRestoring = layoutRestoredOnLoad && autoHideOnEmpty && !!currentSessionId;
+    // nothing loads and the flag never clears, so that case keeps the empty state. On a reload the
+    // route id is known before the context's id, so it counts too.
+    const isRestoring = layoutRestoredOnLoad && autoHideOnEmpty && !!(currentSessionId ?? routeSessionId);
     return (
       <Stack
         className="knowledge-viewer-container"

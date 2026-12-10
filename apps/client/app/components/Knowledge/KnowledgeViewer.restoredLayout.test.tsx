@@ -251,6 +251,32 @@ describe('KnowledgeViewer pane restored on page load', () => {
     expect(screen.queryByTestId(RESTORING_TESTID)).toBeNull();
   });
 
+  it('shows the loading state on a reload while the context id is unset but the route names the notebook', async () => {
+    await reloadWithStoredLayout('vertical');
+    h.currentSessionId = null;
+    h.currentSession = null;
+
+    render(ui(settledClient('session-A'), { routeSessionId: 'session-A' }));
+    await act(async () => {});
+
+    expect(screen.getByTestId(RESTORING_TESTID)).toBeTruthy();
+    expect(screen.getByLabelText('Loading notebook')).toBeTruthy();
+    expect(screen.queryByTestId(EMPTY_STATE_TESTID)).toBeNull();
+    expect(screen.queryByText('No files or artifacts yet')).toBeNull();
+  });
+
+  it('keeps the empty state when neither the context nor the route has a notebook id', async () => {
+    await reloadWithStoredLayout('vertical');
+    h.currentSessionId = null;
+    h.currentSession = null;
+
+    render(ui(settledClient('session-A'), { routeSessionId: null }));
+    await act(async () => {});
+
+    expect(screen.getByTestId(EMPTY_STATE_TESTID)).toBeTruthy();
+    expect(screen.queryByTestId(RESTORING_TESTID)).toBeNull();
+  });
+
   it('closes the pane once the sources settle with nothing, after the loading state', async () => {
     await reloadWithStoredLayout('vertical');
     h.currentSession = null;

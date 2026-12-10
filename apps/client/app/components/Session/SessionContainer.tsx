@@ -496,7 +496,7 @@ const SessionContainerBody: FC<SessionContainerBodyProps> = ({
             ref={knowledgeRef}
             sx={{ transition: 'all 0.3s ease', ...layoutStyles.knowledge, ...knowledgePanePadding }}
           >
-            <KnowledgeViewer autoHideOnEmpty={autoHideOnEmpty} />
+            <KnowledgeViewer autoHideOnEmpty={autoHideOnEmpty} routeSessionId={currentSessionId} />
           </Box>
         )}
         {/* Resizable splitter - only show in vertical layout when KnowledgeViewer is visible (and not on mobile) */}
