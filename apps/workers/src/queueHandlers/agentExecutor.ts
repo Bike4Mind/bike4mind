@@ -157,7 +157,7 @@ import { createAttachmentLakeAccess } from '@bike4mind/server-utils/dataLakes/at
 import { resolveLatticeTools, buildSubagentLatticeToolPool } from './agentExecutor.latticeTools';
 import { resolveLoopTicketTools } from './agentExecutor.loopTicketTools';
 import { resolveLoopDirectiveTools } from './agentExecutor.loopDirectiveTools';
-import { reflectLoopRun } from './agentExecutor.loopReflection';
+import { LOOP_REFLECT_TIMEOUT_MS, reflectLoopRun } from './agentExecutor.loopReflection';
 import { requestLoopDispatch } from '@bike4mind/server-utils/utils/loopDispatch';
 // Artifact launch-gate. Same admin-AND-caller resolution the chat pipeline uses; see that module's
 // header for why the start-payload/doc precedence is the part worth pinning in a test.
@@ -303,7 +303,7 @@ import {
 } from './agentExecutor.schemas';
 import { enforceCheckpointDepth } from './agentExecutor.checkpointDepth';
 import { createInflightStepPersister } from './agentExecutor.inflightSteps';
-import { markFailedWithRetry } from './agentExecutor.failureCleanup';
+import { MARK_FAILED_MIN_REMAINING_MS, markFailedWithRetry } from './agentExecutor.failureCleanup';
 import { runIterationWithDeadlineGuard } from './agentExecutor.iterationDeadline';
 import { Config } from '@bike4mind/server-utils/utils/config';
 import { isGoneError } from '@bike4mind/server-utils/websocket/goneError';
@@ -4470,7 +4470,8 @@ async function runExecution(
 
     logger.error('[Error] Agent execution failed', { error: errorMessage, stack: errorStack });
 
-    if (loopId) {
+    // The reflection can take LOOP_REFLECT_TIMEOUT_MS, and the failure write after it must still fit in the Lambda.
+    if (loopId && context.getRemainingTimeInMillis() > LOOP_REFLECT_TIMEOUT_MS + MARK_FAILED_MIN_REMAINING_MS) {
       await reflectLoopRun(
         {
           executionId,
