@@ -13,6 +13,7 @@ import {
   OrgFeedbackSummaryRecoveryError,
   OrgFeedbackSummaryResult,
   OrgFeedbackSummarySubjectFence,
+  ORG_FEEDBACK_SUMMARY_STALE_DISPATCH_MS,
   type OrgFeedbackSummaryUsageFact,
 } from './OrgFeedbackSummaryAttemptModel';
 
@@ -339,6 +340,43 @@ describe('organization feedback attempt recovery with real transactions', () => 
     expect(await OrgFeedbackSummaryResult.countDocuments()).toBe(0);
     await expect(store().register(input)).rejects.toBeInstanceOf(OrgFeedbackSummaryRecoveryError);
     expect(await events().countDocuments()).toBe(1);
+  });
+
+  it('fails the job of an abandoned dispatch without resolving the attempt', async () => {
+    const attempt = await store().register(input);
+    const token = await store().claimDispatch(attempt, model);
+    expect(await store().markFailed(input, 'stale delivery')).toBe(false);
+    await OrgFeedbackSummaryAttempt.collection.updateOne(
+      { _id: attempt._id },
+      { $set: { dispatchedAt: new Date(Date.now() - ORG_FEEDBACK_SUMMARY_STALE_DISPATCH_MS - 1000) } }
+    );
+    expect(await store().markFailed(input, 'abandoned dispatch')).toBe(true);
+    expect(await OrgFeedbackSummaryJob.findOne({ summaryJobId }).lean()).toMatchObject({
+      status: 'failed',
+      activeKey: summaryJobId,
+    });
+    expect(await store().get(summaryJobId)).toMatchObject({ state: 'dispatched', dispatchToken: token });
+    expect(await events().countDocuments()).toBe(0);
+  });
+
+  it('erases results keyed by the attempt id even when the attempt id was stored as an ObjectId', async () => {
+    const attemptId = new mongoose.Types.ObjectId();
+    await mongoose.connection.db!.collection(OrgFeedbackSummaryAttempt.collection.name).insertOne({
+      _id: attemptId as unknown as string,
+      requestedBy: userId,
+      state: 'outcome_known',
+      accounting: 'recorded',
+      artifactStored: false,
+      revision: 0,
+      createdAt: new Date(),
+    });
+    await OrgFeedbackSummaryResult.collection.insertOne({
+      _id: String(attemptId),
+      outcome: {},
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    await store().eraseSubject(userId);
+    expect(await OrgFeedbackSummaryResult.countDocuments()).toBe(0);
   });
 
   it('bounds retained results to fourteen days and does not expose expired provider failures', async () => {

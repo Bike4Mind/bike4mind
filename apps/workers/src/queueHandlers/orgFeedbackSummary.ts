@@ -58,6 +58,12 @@ const DEFAULT_SUMMARY_MODEL = ChatModels.CLAUDE_5_5_HAIKU_BEDROCK;
 const SUMMARY_MAX_TOKENS = 2000;
 const SUMMARY_TIMEOUT_MS = 60_000;
 const MIN_SUMMARY_BUDGET_MS = 120_000;
+// Backends whose adapters honour `retryMode: 'single-attempt'`, so one dispatch is at most one paid call.
+const SINGLE_ATTEMPT_BACKENDS: readonly ModelBackend[] = [
+  ModelBackend.Bedrock,
+  ModelBackend.Anthropic,
+  ModelBackend.OpenAI,
+];
 
 class SummaryDispatchBusyError extends Error {}
 
@@ -152,14 +158,18 @@ async function generateSummary(
   const apiKeyTable = buildApiKeyTable(coreKeys);
 
   const models = await getAvailableModels(apiKeyTable);
-  const modelInfo = models.find(m => m.id === model);
+  let modelInfo = models.find(m => m.id === model);
+  if (modelInfo && !SINGLE_ATTEMPT_BACKENDS.includes(modelInfo.backend)) {
+    logger.warn(`Summary model ${model} lacks single-attempt recovery; using ${DEFAULT_SUMMARY_MODEL}`);
+    modelInfo = models.find(m => m.id === DEFAULT_SUMMARY_MODEL);
+  }
   if (!modelInfo) throw new Error(`Summary model ${model} is not available`);
 
-  if (![ModelBackend.Bedrock, ModelBackend.Anthropic, ModelBackend.OpenAI].includes(modelInfo.backend))
+  if (!SINGLE_ATTEMPT_BACKENDS.includes(modelInfo.backend))
     throw new Error('Summary model does not support single-attempt recording recovery');
 
   const llm = getLlmByModel(apiKeyTable, { modelInfo, logger, endUserId: message.userId });
-  if (!llm) throw new Error(`Failed to initialize LLM for ${model}`);
+  if (!llm) throw new Error(`Failed to initialize LLM for ${modelInfo.id}`);
 
   const systemPrompt = `You are summarizing user feedback for the administrators of an organization.
 
@@ -190,7 +200,7 @@ Write 200-400 words covering:
   let timedOut = false;
   try {
     await llm.complete(
-      model,
+      modelInfo.id,
       messages,
       {
         temperature: 0.3,
@@ -240,7 +250,7 @@ Write 200-400 words covering:
         ...(timedOut ? timedOutCompletionUsageFields(priced) : {}),
       }
     : undefined;
-  return { summary: responseText.trim(), usage: fact, failure };
+  return { summary: responseText.trim(), model: modelInfo.id, usage: fact, failure };
 }
 
 export async function runOrgFeedbackSummary(
@@ -271,6 +281,11 @@ export async function runOrgFeedbackSummary(
   if (job.status === 'completed') {
     if (attempt?.state === 'outcome_known') await attempts.retire(summaryJobId);
     await sendProgress(userId, summaryJobId, organizationId, 'completed', 100);
+    return;
+  }
+  // A SQS redelivery of a durably failed job has nothing left to recover; rethrowing would only reach the shared DLQ.
+  if (job.status === 'failed' && attempt?.state === 'completed') {
+    logger.warn(`Summary job ${summaryJobId} already failed with a terminal attempt; dropping redelivery`);
     return;
   }
 
@@ -326,7 +341,7 @@ export async function runOrgFeedbackSummary(
             organizationId,
             range: report.range,
             generatedAt: new Date().toISOString(),
-            model,
+            model: generated.model,
             summary: generated.summary,
             counts: {
               totals: report.totals,

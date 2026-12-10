@@ -88,6 +88,8 @@ export const OrgFeedbackSummaryResult: Model<SummaryResult> =
 const idFor = (kind: string, id: string) =>
   createHash('sha256').update(`org-feedback-summary:${kind}:${id}`).digest('hex');
 const timeoutMS = 20_000;
+// The consuming Lambda's timeout (infra/queues.ts, questExportQueue subscriber); no worker can own an older dispatch.
+export const ORG_FEEDBACK_SUMMARY_STALE_DISPATCH_MS = 10 * 60 * 1000;
 
 function database() {
   if (mongoose.connection.readyState !== 1 || !mongoose.connection.db)
@@ -417,11 +419,17 @@ export class OrgFeedbackSummaryAttemptStore {
     return this.transaction(async session => {
       const attempt = await this.attempts().findOne({ _id: idFor('attempt', owner.summaryJobId) }, { session });
       if (attempt?.state === 'completed' || attempt?.state === 'erased') return false;
+      // An abandoned dispatch keeps its attempt unresolved (no repeated inference) but must not pin the job window.
+      const abandonedDispatch =
+        attempt?.state === 'dispatched' &&
+        attempt.dispatchedAt !== undefined &&
+        Date.now() - attempt.dispatchedAt.getTime() > ORG_FEEDBACK_SUMMARY_STALE_DISPATCH_MS;
       if (
         attempt &&
         (attempt.state === 'dispatched' || attempt.state === 'outcome_known') &&
         attempt.dispatchToken !== dispatchToken &&
-        !(attempt.state === 'outcome_known' && observedOutcome)
+        !(attempt.state === 'outcome_known' && observedOutcome) &&
+        !abandonedDispatch
       )
         return false;
       if (attempt) {
@@ -470,7 +478,8 @@ export class OrgFeedbackSummaryAttemptStore {
       .find({ requestedBy: userId }, { projection: { _id: 1 }, timeoutMS })
       .toArray();
     if (attempts.length)
-      await this.results().deleteMany({ _id: { $in: attempts.map(attempt => attempt._id) } }, { timeoutMS });
+      // Results are keyed by the attempt id as a string; normalise in case a row was written with an ObjectId.
+      await this.results().deleteMany({ _id: { $in: attempts.map(attempt => String(attempt._id)) } }, { timeoutMS });
     await this.attempts().updateMany(
       // update-validators-off: Native driver operations do not support Mongoose validators.
       { requestedBy: userId },

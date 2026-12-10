@@ -495,6 +495,25 @@ it('isolates the completion websocket failure after durable completion', async (
   expect(h.retire).toHaveBeenCalledOnce();
   expect(h.updateOne.mock.calls.some(call => call[1].status === 'failed')).toBe(false);
 });
+it('falls back to the default model when the selected backend lacks single-attempt recovery', async () => {
+  h.getSettingsValue.mockResolvedValue('gemini-model');
+  h.getAvailableModels.mockResolvedValue([{ ...model, id: 'gemini-model', backend: ModelBackend.Gemini }, model]);
+  await run();
+  expect(h.complete).toHaveBeenCalledOnce();
+  expect(h.complete.mock.calls[0][0]).toBe(model.id);
+  expect(h.claimDispatch.mock.calls[0][1]).toMatchObject({ id: model.id, backend: ModelBackend.Bedrock });
+  expect(JSON.parse(h.upload.mock.calls[0][0] as string)).toMatchObject({ model: model.id });
+});
+it('acknowledges a redelivery of a durably failed job instead of sending it to the DLQ', async () => {
+  h.complete.mockRejectedValueOnce(new Error('provider failed'));
+  await expect(run()).rejects.toThrow('provider failed');
+  receipt!.state = 'completed';
+  h.findOne.mockResolvedValue({ ...job, status: 'failed' });
+  h.markFailed.mockClear();
+  await run();
+  expect(h.complete).toHaveBeenCalledOnce();
+  expect(h.markFailed).not.toHaveBeenCalled();
+});
 it('checks the reserve before claiming dispatch', async () => {
   await expect(
     runOrgFeedbackSummary(message, logger() as never, minimum => {

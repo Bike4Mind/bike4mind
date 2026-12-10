@@ -15,6 +15,7 @@ import { KnowledgeType, ChatModels, ModelBackend } from '@bike4mind/common';
 import {
   createMongoReplSet,
   MONGO_TEST_TIMEOUT_MS,
+  settleAutoIndexBuilds,
 } from '../../../../packages/database/src/__test__/createMongoServer';
 
 vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
@@ -70,6 +71,7 @@ let mongo: Awaited<ReturnType<typeof createMongoReplSet>>;
 beforeAll(async () => {
   mongo = await createMongoReplSet();
   await mongoose.connect(mongo.getUri());
+  await settleAutoIndexBuilds(mongoose);
   await OrgFeedbackSummaryJob.init();
 });
 afterAll(async () => {

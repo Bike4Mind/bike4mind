@@ -103,7 +103,7 @@ export const socialHolders = {
         alsoRedact: ['organizationId', 'summaryJobId', 'requestId', 'outcome', 'dispatchToken'],
       },
     ],
-    secretPaths: ['outcome'],
+    secretPaths: ['outcome', 'dispatchToken'],
   },
   OrgFeedbackSummaryResult: {
     kind: 'viaParent',
