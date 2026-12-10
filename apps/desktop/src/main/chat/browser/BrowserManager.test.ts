@@ -18,6 +18,8 @@ const contents = vi.hoisted(() => {
     subframes: [] as string[],
     stops: 0,
     inputEvents: [] as unknown[],
+    /** Every clearStorageData call's options, in order. */
+    clearedStorage: [] as unknown[],
     nextId: 0,
     /** Every contents made, in order, so a test can reach a tab's own handlers. */
     made: [] as Array<{
@@ -89,6 +91,9 @@ vi.mock('electron', () => {
       focus: () => undefined,
       reload: () => void contents.reloads.push(id),
       sendInputEvent: (input: unknown) => contents.inputEvents.push(input),
+      session: {
+        clearStorageData: async (options: unknown) => void contents.clearedStorage.push(options),
+      },
       executeJavaScript: (code: string) => contents.script(code),
       capturePage: (...args: unknown[]) => contents.capture(...args),
       debugger: {
@@ -234,6 +239,15 @@ describe('BrowserManager page deadlines', () => {
         () => resolve(value),
       ]);
     });
+
+  it('clears site data for exactly the origin it is given', async () => {
+    const page = await openPage();
+    contents.clearedStorage.length = 0;
+
+    await page.clearSiteData?.('http://localhost:3005/login?next=1');
+
+    expect(contents.clearedStorage).toEqual([{ origin: 'http://localhost:3005' }]);
+  });
 
   it('refuses deferred execution in an origin adopted after the call was made', async () => {
     const page = await openPage();

@@ -21,7 +21,7 @@ import type { MarketingGrant, MarketingRunCounters, MarketingToolContext, Market
 import { createMailpitClient } from './mailbox';
 import { renderCut } from './render';
 import { decideCursor, saveDraft, type DraftInput } from './saveDraft';
-import { synthesizeVoice } from './voice';
+import { ffprobeDurationMs, synthesizeVoice } from './voice';
 
 /** How long one approved install or seed command may run, in ms. */
 const BOOT_COMMAND_TIMEOUT_MS = 10 * 60_000;
@@ -265,7 +265,10 @@ async function performLogin(
     path: login.path,
     email: env[login.emailEnv] ?? '',
     codeLength: login.codeLength,
+    codeWaitMs: login.codeWaitSec * 1000,
     mailbox: createMailpitClient(login.mailbox.url),
+    mailboxUrl: login.mailbox.url,
+    emailEnv: login.emailEnv,
     signal,
   });
 }
@@ -366,7 +369,7 @@ export const marketingVoice = marketingTool(
     ['name', 'text']
   ),
   'Narrate in the brand voice (billed to your account)',
-  async (input, { grant, media }, context) => {
+  async (input, { grant, media, toolchain, exec }, context) => {
     const parsed = parseInput(voiceInput, input);
     claim(grant, 'voice', 1, MAX_VOICE_CALLS_PER_RUN, 'voice calls');
     const voice = await synthesizeVoice(media, {
@@ -375,12 +378,17 @@ export const marketingVoice = marketingTool(
       runFolder: grant.runFolder,
       name: parsed.name,
       signal: context.signal,
+      measureDurationMs: ffprobeDurationMs(toolchain, exec),
     });
     return JSON.stringify({
       audio: toRunRelative(grant, voice.path),
       words: `voice/${parsed.name}.words.json`,
       fabFileId: voice.fabFileId,
       durationMs: voice.durationMs,
+      timing: voice.timing,
+      ...(voice.timing === 'estimated' && {
+        note: 'The server returned no word timings, so these are estimated from the clip length. Caption by phrase, not word by word.',
+      }),
     });
   }
 );

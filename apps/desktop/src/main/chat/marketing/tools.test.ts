@@ -280,6 +280,7 @@ describe('marketing tools', () => {
         path: '/login',
         emailEnv: 'APP_EMAIL',
         codeLength: 6,
+        codeWaitSec: 90,
         mailbox: { kind: 'mailpit' as const, url: 'http://localhost:8025/mailpit/' },
       };
       const mailboxClient: MailboxClient = { messagesTo: vi.fn(), readText: vi.fn() };
@@ -303,7 +304,10 @@ describe('marketing tools', () => {
           path: '/login',
           email: EMAIL,
           codeLength: 6,
+          codeWaitMs: 90_000,
           mailbox: mailboxClient,
+          mailboxUrl: 'http://localhost:8025/mailpit/',
+          emailEnv: 'APP_EMAIL',
           signal,
         });
         expect(vi.mocked(performFormLogin)).not.toHaveBeenCalled();
@@ -408,6 +412,7 @@ describe('marketing tools', () => {
         fabFileId: 'fab-1',
         words: [{ text: 'Hi', start_ms: 0, end_ms: 300 }],
         durationMs: 300,
+        timing: 'provider',
       }));
       for (let index = 0; index < MAX_VOICE_CALLS_PER_RUN; index++) {
         const text = await run('marketing_voice', { name: `v-${index}`, text: 'Hi' });
@@ -417,6 +422,21 @@ describe('marketing tools', () => {
       await expect(run('marketing_voice', { name: 'extra', text: 'Hi' })).rejects.toThrow(/voice/);
       expect(vi.mocked(synthesizeVoice)).toHaveBeenCalledTimes(MAX_VOICE_CALLS_PER_RUN);
       expect(vi.mocked(synthesizeVoice).mock.calls[0]?.[1]).toMatchObject({ brand: grant.brand, runFolder });
+    });
+
+    it('says when the word timings are estimated and passes a clip measurer', async () => {
+      vi.mocked(synthesizeVoice).mockImplementation(async (_client, input) => ({
+        path: join(input.runFolder, 'voice', `${input.name}.mp3`),
+        fabFileId: 'fab-1',
+        words: [{ text: 'Hi', start_ms: 0, end_ms: 300 }],
+        durationMs: 300,
+        timing: 'estimated',
+      }));
+
+      const result: unknown = JSON.parse(await run('marketing_voice', { name: 'est', text: 'Hi' }));
+
+      expect(result).toMatchObject({ timing: 'estimated', note: expect.stringMatching(/estimated/) });
+      expect(vi.mocked(synthesizeVoice).mock.lastCall?.[1].measureDurationMs).toEqual(expect.any(Function));
     });
   });
 

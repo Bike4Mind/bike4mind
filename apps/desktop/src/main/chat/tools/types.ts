@@ -184,6 +184,11 @@ export interface BrowserPage {
    * default 1280x800 and puts the page back where the pane last asked for it.
    */
   setViewport(size: { width: number; height: number } | null): Promise<void>;
+  /**
+   * Clear the agent browser's cookies and storage for `origin`, signing it out of that site. Cookies
+   * are kept per host, not per port, so a localhost origin clears every localhost port's cookies.
+   */
+  clearSiteData?(origin: string): Promise<void>;
   close(): Promise<void>;
 }
 

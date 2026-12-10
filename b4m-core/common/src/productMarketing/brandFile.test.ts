@@ -171,6 +171,17 @@ describe('ProductBrandFrontmatterSchema', () => {
       expect(result.error?.issues.some(i => i.path.join('.') === 'login.mailbox.url')).toBe(true);
     });
 
+    it('defaults codeWaitSec to 120 and accepts one the brand file sets', () => {
+      expect(parseLogin(emailCode).data?.login).toMatchObject({ codeWaitSec: 120 });
+      expect(parseLogin({ ...emailCode, codeWaitSec: 300 }).data?.login).toMatchObject({ codeWaitSec: 300 });
+    });
+
+    it.each([5, 601, 30.5, '60'])('refuses codeWaitSec %s', codeWaitSec => {
+      const result = parseLogin({ ...emailCode, codeWaitSec });
+      expect(result.success).toBe(false);
+      expect(result.error?.issues.some(i => i.path.join('.') === 'login.codeWaitSec')).toBe(true);
+    });
+
     it.each([3, 9, 6.5, '6'])('refuses codeLength %s', codeLength => {
       const result = parseLogin({ ...emailCode, codeLength });
       expect(result.success).toBe(false);

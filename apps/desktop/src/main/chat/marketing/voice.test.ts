@@ -1,9 +1,9 @@
-import { mkdtemp, readFile, readdir, symlink } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, realpath, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { ProductBrandFrontmatter } from '@bike4mind/common';
-import { MAX_TTS_CHARS, synthesizeVoice } from './voice';
+import { estimateWordTimings, ffprobeDurationMs, MAX_TTS_CHARS, synthesizeVoice } from './voice';
 
 const brand: Pick<ProductBrandFrontmatter, 'voice'> = {
   voice: { voiceId: 'voice_test_1', model: 'eleven_test', stability: 0.4, similarityBoost: 0.8 },
@@ -43,7 +43,7 @@ describe('synthesizeVoice', () => {
       similarityBoost: 0.8,
       format: 'mp3',
     });
-    expect(result).toMatchObject({ fabFileId: 'fab_1', words: WORDS, durationMs: 900 });
+    expect(result).toMatchObject({ fabFileId: 'fab_1', words: WORDS, durationMs: 900, timing: 'provider' });
     expect((await readFile(result.path)).toString()).toBe('mp3-bytes');
     expect(JSON.parse(await readFile(join(folder, 'voice', 'main.words.json'), 'utf8'))).toEqual(WORDS);
   });
@@ -59,7 +59,25 @@ describe('synthesizeVoice', () => {
     expect(await readdir(folder)).toEqual([]);
   });
 
-  it('fails loudly without word timings', async () => {
+  it('estimates word timings from the measured clip when the server returns none', async () => {
+    const folder = await runFolder();
+    for (const word_timings of [undefined, []]) {
+      const synthesizeSpeech = vi.fn().mockResolvedValue({ ...okResponse, word_timings });
+      const measureDurationMs = vi.fn().mockResolvedValue(2000);
+
+      const result = await synthesizeVoice(
+        { synthesizeSpeech },
+        { text: 'Hello Acme', brand, runFolder: folder, name: 'main', signal, measureDurationMs }
+      );
+
+      expect(measureDurationMs).toHaveBeenCalledWith(join(await realpath(folder), 'voice', 'main.mp3'), signal);
+      expect(result).toMatchObject({ timing: 'estimated', durationMs: 2000 });
+      expect(result.words.map(word => word.text)).toEqual(['Hello', 'Acme']);
+      expect(JSON.parse(await readFile(join(folder, 'voice', 'main.words.json'), 'utf8'))).toEqual(result.words);
+    }
+  });
+
+  it('fails loudly without word timings when it cannot measure the clip', async () => {
     const folder = await runFolder();
     for (const word_timings of [undefined, []]) {
       const synthesizeSpeech = vi.fn().mockResolvedValue({ ...okResponse, word_timings });
@@ -68,6 +86,20 @@ describe('synthesizeVoice', () => {
       ).rejects.toThrow(/no word timings/);
     }
     expect(await readdir(folder)).toEqual([]);
+  });
+
+  it('fails without writing words when measuring the clip fails', async () => {
+    const synthesizeSpeech = vi.fn().mockResolvedValue({ ...okResponse, word_timings: undefined });
+    const folder = await runFolder();
+    const measureDurationMs = vi.fn().mockRejectedValue(new Error('Could not read the narration length with ffprobe.'));
+
+    await expect(
+      synthesizeVoice(
+        { synthesizeSpeech },
+        { text: 'Hi', brand, runFolder: folder, name: 'main', signal, measureDurationMs }
+      )
+    ).rejects.toThrow(/ffprobe/);
+    expect(await readdir(join(folder, 'voice'))).toEqual(['main.mp3']);
   });
 
   it('fails loudly without a saved file id', async () => {
@@ -195,5 +227,62 @@ describe('synthesizeVoice', () => {
       controller.abort();
       await expect(pending).rejects.toThrow(/aborted/);
     });
+  });
+});
+
+describe('estimateWordTimings', () => {
+  it('spreads words over the clip by length, with pauses after punctuation, inside the clip', () => {
+    const words = estimateWordTimings('Search a notebook. Every match lights up, fast.', 4000);
+
+    expect(words.map(word => word.text)).toEqual([
+      'Search',
+      'a',
+      'notebook.',
+      'Every',
+      'match',
+      'lights',
+      'up,',
+      'fast.',
+    ]);
+    expect(words[0]?.start_ms).toBe(0);
+    expect(words.at(-1)?.end_ms).toBe(4000);
+    for (const [index, word] of words.entries()) {
+      expect(Number.isInteger(word.start_ms) && Number.isInteger(word.end_ms)).toBe(true);
+      expect(word.end_ms).toBeGreaterThan(word.start_ms);
+      expect(word.start_ms).toBeGreaterThanOrEqual(words[index - 1]?.end_ms ?? 0);
+    }
+    // The sentence break leaves a longer gap than a plain word break.
+    const gapAfter = (index: number) => (words[index + 1]?.start_ms ?? 0) - (words[index]?.end_ms ?? 0);
+    expect(gapAfter(2)).toBeGreaterThan(gapAfter(0));
+  });
+
+  it('returns nothing for text without words or a clip without length', () => {
+    expect(estimateWordTimings('   ', 1000)).toEqual([]);
+    expect(estimateWordTimings('Hi there', 0)).toEqual([]);
+  });
+});
+
+describe('ffprobeDurationMs', () => {
+  const toolchain = { env: () => ({ PATH: '/usr/bin' }) };
+
+  it('reads the clip length in ms', async () => {
+    const exec = vi.fn().mockResolvedValue({ stdout: '3.2504\n', stderr: '', code: 0 });
+
+    await expect(ffprobeDurationMs(toolchain, exec)('/run/voice/main.mp3', signal)).resolves.toBe(3250);
+    expect(exec).toHaveBeenCalledWith(
+      'ffprobe',
+      ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', '/run/voice/main.mp3'],
+      expect.objectContaining({ env: { PATH: '/usr/bin' }, signal })
+    );
+  });
+
+  it.each([
+    { stdout: 'N/A', code: 0 },
+    { stdout: '', code: 1 },
+    { stdout: '0', code: 0 },
+  ])('fails on unreadable output %o', async result => {
+    const exec = vi.fn().mockResolvedValue({ stderr: '', ...result });
+
+    await expect(ffprobeDurationMs(toolchain, exec)('/a.mp3', signal)).rejects.toThrow(/ffprobe/);
   });
 });

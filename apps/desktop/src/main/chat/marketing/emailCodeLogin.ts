@@ -2,8 +2,8 @@ import type { BrowserPage } from '../tools/types';
 import { delay, LOGIN_SETTLE_MS, LOGIN_SNAPSHOT_CHARS, resolveOnAppOrigin, sameOrigin, USER_INPUT_TYPES } from './boot';
 import { extractCode, type MailboxClient, type MailboxMessage } from './mailbox';
 
-/** The whole wait for the code, mailbox reads included, in ms. */
-export const CODE_WAIT_MS = 30_000;
+/** The whole wait for the code, mailbox reads included, in ms, when the brand file sets none. */
+export const DEFAULT_CODE_WAIT_MS = 120_000;
 /** Wait before each mailbox check, in ms. */
 export const CODE_POLL_INTERVAL_MS = 1500;
 /** With an empty mailbox, a message counts as new if it arrived no earlier than this before the submit, in ms. */
@@ -12,8 +12,21 @@ export const CODE_CLOCK_SKEW_MS = 5000;
 const CODE_INPUT_TYPES = new Set(['text', 'number', 'tel']);
 const CODE_LABEL = /code|otp|one[-\s]?time|verif|pin|digit|token/i;
 const EMAIL_LABEL = /e-?mail/i;
-const NO_CODE_MESSAGE = `Login failed: no sign-in code arrived at the local mailbox within ${CODE_WAIT_MS / 1000} s`;
-const AMBIGUOUS_CODE_MESSAGE = `Login failed: no clear sign-in code arrived within ${CODE_WAIT_MS / 1000} s; a new message held more than one number of the code length and none next to a word like "code"`;
+
+/** The recipient as errors may show it: the variable it came from and the domain, never the whole address. */
+function recipientHint(email: string, emailEnv: string | undefined): string {
+  const at = email.lastIndexOf('@');
+  const masked = at > 0 ? `${email.charAt(0)}***${email.slice(at)}` : 'the address';
+  return emailEnv ? `${masked} (from ${emailEnv})` : masked;
+}
+
+function noCodeMessage(input: EmailCodeLoginInput, waitMs: number, ambiguous: boolean): string {
+  const where = `the mailbox at ${input.mailboxUrl} for ${recipientHint(input.email, input.emailEnv)}`;
+  if (ambiguous) {
+    return `Login failed: no clear sign-in code arrived in ${where} within ${waitMs / 1000} s; a new message held more than one number of the code length and none next to a word like "code"`;
+  }
+  return `Login failed: no sign-in code arrived in ${where} within ${waitMs / 1000} s. Check that the app sends mail to that mailbox and that the address has an account.`;
+}
 
 export interface EmailCodeLoginInput {
   /** The app's `run.url`; `path` must resolve on its origin. */
@@ -22,6 +35,12 @@ export interface EmailCodeLoginInput {
   email: string;
   codeLength: number;
   mailbox: MailboxClient;
+  /** Where `mailbox` reads from; named in errors only. */
+  mailboxUrl: string;
+  /** The env var the email came from; named in errors in place of the address. */
+  emailEnv?: string;
+  /** The whole wait for the code, in ms; DEFAULT_CODE_WAIT_MS when unset. */
+  codeWaitMs?: number;
   signal: AbortSignal;
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
   now?: () => number;
@@ -109,6 +128,7 @@ interface CodeWait {
   sleep: (ms: number, signal: AbortSignal) => Promise<void>;
   /** Set once a new message held candidates but no clear code; reported only if no code ever arrives. */
   sawAmbiguous: boolean;
+  timeoutMessage: (ambiguous: boolean) => string;
 }
 
 /** The code in one new message, or null when it has none or could not be read this time. */
@@ -149,9 +169,34 @@ async function waitForCode(wait: CodeWait): Promise<string> {
     return await pollForCode(wait, bound);
   } catch (error) {
     wait.signal.throwIfAborted();
-    if (wait.deadline.aborted) throw new Error(wait.sawAmbiguous ? AMBIGUOUS_CODE_MESSAGE : NO_CODE_MESSAGE);
+    if (wait.deadline.aborted) throw new Error(wait.timeoutMessage(wait.sawAmbiguous));
     throw error;
   }
+}
+
+function onLoginPath(url: string, loginUrl: string): boolean {
+  return sameOrigin(url, loginUrl) && new URL(url).pathname === new URL(loginUrl).pathname;
+}
+
+function assertOnLoginPath(url: string, loginUrl: string): void {
+  if (onLoginPath(url, loginUrl)) return;
+  const landed = new URL(url).pathname;
+  throw new Error(
+    `Login failed: ${new URL(loginUrl).pathname} went to ${landed} instead of showing the sign-in form, so the browser is still signed in to the app`
+  );
+}
+
+/**
+ * Opens the login page signed out. The agent browser keeps sign-ins across runs, and an app holding
+ * one (possibly another account's) sends /login on to its home page, where the email would land in
+ * whatever text field is there; so the app's site data is cleared first and every run signs in fresh.
+ * A page that cannot clear it must at least still be on the login path.
+ */
+async function openLoginPage(page: BrowserPage, loginUrl: string): Promise<void> {
+  if (page.clearSiteData) await page.clearSiteData(new URL(loginUrl).origin);
+  await page.navigate(loginUrl);
+  await page.settle(LOGIN_SETTLE_MS);
+  if (!page.clearSiteData && sameOrigin(page.currentUrl(), loginUrl)) assertOnLoginPath(page.currentUrl(), loginUrl);
 }
 
 function withoutSecrets(error: unknown, secrets: readonly string[]): unknown {
@@ -164,8 +209,8 @@ function withoutSecrets(error: unknown, secrets: readonly string[]): unknown {
 /**
  * Signs in through an app that emails a one-time code: submits the email on the login page, waits
  * for a new message to that address in the local mailbox, and enters the code it carries. Messages
- * already there before the submit are never used. Neither the email nor the code reaches a thrown
- * message, a log or `page.evaluate`; both go to the page only through `page.fill`.
+ * already there before the submit are never used. Neither the whole email nor the code reaches a
+ * thrown message, a log or `page.evaluate`; both go to the page only through `page.fill`.
  */
 export async function performEmailCodeLogin(page: BrowserPage, input: EmailCodeLoginInput): Promise<void> {
   const loginUrl = resolveOnAppOrigin(input.appUrl, input.path);
@@ -194,8 +239,7 @@ async function signInWithCode(
   const existing = await mailbox.messagesTo(email, signal);
   signal.throwIfAborted();
 
-  await page.navigate(loginUrl);
-  await page.settle(LOGIN_SETTLE_MS);
+  await openLoginPage(page, loginUrl);
   const emailPage = await inputsOnApp(page, loginUrl);
   const emailField = emailPage.inputs.find(action => USER_INPUT_TYPES.has(action.inputType ?? ''));
   if (!emailField) throw new Error('Login failed: no email field on the login page');
@@ -205,15 +249,17 @@ async function signInWithCode(
   await page.press('Enter');
   await page.settle(LOGIN_SETTLE_MS);
 
+  const waitMs = input.codeWaitMs ?? DEFAULT_CODE_WAIT_MS;
   const code = await waitForCode({
     mailbox,
     email,
     codeLength: input.codeLength,
     baseline,
     signal,
-    deadline: (input.deadline ?? AbortSignal.timeout)(CODE_WAIT_MS),
+    deadline: (input.deadline ?? AbortSignal.timeout)(waitMs),
     sleep: input.sleep ?? delay,
     sawAmbiguous: false,
+    timeoutMessage: ambiguous => noCodeMessage(input, waitMs, ambiguous),
   });
   secrets.push(code);
 

@@ -27,7 +27,7 @@ Write `.bike4mind/marketing/brand.md`: front matter between `---` lines, then a 
 - `neverSay`: phrases to avoid (ask the user)
 - `run`: `install` (optional), `start`, `url` (a local address), `readyPath` (optional), `timeoutSec`; each command on a single line
 - `login`: `kind: none`, or `kind: form` with `path`, `userEnv`, `passwordEnv`; the last two are variable names such as `DEMO_USER` and `DEMO_PASSWORD`, never values
-  - or `kind: email-code` with `path`, `emailEnv` (a variable name such as `DEMO_EMAIL`), `codeLength` (4 to 8, default 6) and `mailbox` with `kind: mailpit` and `url` (the local Mailpit web address, usually port 8025 on localhost). Pick it only when the app signs in with an emailed one-time code and the user runs a local Mailpit that receives the app's mail; the code is read from there
+  - or `kind: email-code` with `path`, `emailEnv` (a variable name such as `DEMO_EMAIL`), `codeLength` (4 to 8, default 6), `codeWaitSec` (optional, how long to wait for the code mail, 10 to 600, default 120) and `mailbox` with `kind: mailpit` and `url` (the local Mailpit web address, usually port 8025 on localhost). Pick it only when the app signs in with an emailed one-time code and the user runs a local Mailpit that receives the app's mail; the code is read from there
 - `seed`: `command`, the command that runs the seed script
 - `cadence` (optional): `maxDraftsPerDay`
 

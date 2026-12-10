@@ -3,7 +3,7 @@ import type { BrowserPage } from '../tools/types';
 import {
   CODE_CLOCK_SKEW_MS,
   CODE_POLL_INTERVAL_MS,
-  CODE_WAIT_MS,
+  DEFAULT_CODE_WAIT_MS,
   performEmailCodeLogin,
   type EmailCodeLoginInput,
 } from './emailCodeLogin';
@@ -75,7 +75,7 @@ function fakeMailpit(mailbox: Mailbox, clock: ReturnType<typeof fakeClock>): typ
     if (id === mailbox.hangingRead) {
       return new Promise<Response>((_resolve, reject) => {
         init?.signal?.addEventListener('abort', () => reject(init.signal?.reason));
-        clock.advance(CODE_WAIT_MS);
+        clock.advance(DEFAULT_CODE_WAIT_MS);
       });
     }
     const failures = mailbox.rawFailures.get(id) ?? 0;
@@ -89,7 +89,7 @@ function fakeMailpit(mailbox: Mailbox, clock: ReturnType<typeof fakeClock>): typ
   }) as typeof fetch;
 }
 
-type CodePage = BrowserPage & { url: string; submits: number };
+type CodePage = BrowserPage & { url: string; submits: number; signedIn: boolean };
 type TypeInput = {
   ref: string;
   kind: 'type';
@@ -110,6 +110,10 @@ const CODE_FORM: TypeInput[] = [
 
 interface PageOptions {
   redirectTo?: string;
+  /** Same-origin path a still-signed-in app sends /login to, until clearSiteData is called. */
+  signedInRedirect?: string;
+  /** Leave clearSiteData off the page, as a BrowserPage without it would. */
+  noClearSiteData?: boolean;
   onEmailSubmit?: () => void;
   codeForm?: TypeInput[];
   fill?: (ref: string, text: string) => Promise<string>;
@@ -119,10 +123,11 @@ function codePage(options: PageOptions = {}): CodePage {
   const page: CodePage = {
     url: '',
     submits: 0,
+    signedIn: options.signedInRedirect !== undefined,
     currentUrl: () => page.url,
     frameUrls: () => [page.url],
     navigate: vi.fn(async (url: string) => {
-      page.url = options.redirectTo ?? url;
+      page.url = options.redirectTo ?? (page.signedIn ? `${APP_URL}${options.signedInRedirect}` : url);
       return { url: page.url, title: 'Sign in', status: 200 };
     }),
     stop: vi.fn(),
@@ -161,6 +166,11 @@ function codePage(options: PageOptions = {}): CodePage {
     setViewport: vi.fn(async () => undefined),
     close: vi.fn(async () => undefined),
   };
+  if (!options.noClearSiteData) {
+    page.clearSiteData = vi.fn(async () => {
+      page.signedIn = false;
+    });
+  }
   return page;
 }
 
@@ -201,6 +211,8 @@ function setup(options: SetupOptions = {}) {
     email: EMAIL,
     codeLength: 6,
     mailbox: createMailpitClient(MAILBOX_URL, { fetchImpl: fakeMailpit(mailbox, clock) }),
+    mailboxUrl: MAILBOX_URL,
+    emailEnv: 'DEMO_EMAIL',
     signal: options.signal ?? new AbortController().signal,
     sleep,
     now: clock.now,
@@ -313,14 +325,62 @@ describe('performEmailCodeLogin', () => {
     const error = await failureOf(performEmailCodeLogin(harness.page, harness.input));
 
     expect(error.message).toBe(
-      `Login failed: no sign-in code arrived at the local mailbox within ${CODE_WAIT_MS / 1000} s`
+      `Login failed: no sign-in code arrived in the mailbox at ${MAILBOX_URL} for d***@acme-notes.test (from DEMO_EMAIL) within 120 s. Check that the app sends mail to that mailbox and that the address has an account.`
     );
-    expect(error.message).toContain('within 30 s');
-    const polls = CODE_WAIT_MS / CODE_POLL_INTERVAL_MS;
+    expect(error.message).not.toContain(EMAIL);
+    const polls = DEFAULT_CODE_WAIT_MS / CODE_POLL_INTERVAL_MS;
     expect(harness.sleep).toHaveBeenCalledTimes(polls);
     // One search before the submit, then one per poll; the poll that reaches the deadline does not search.
     expect(harness.mailbox.searches).toBe(1 + polls - 1);
     expect(harness.page.fill).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits as long as the brand file sets', async () => {
+    const harness = setup();
+
+    const error = await failureOf(performEmailCodeLogin(harness.page, { ...harness.input, codeWaitMs: 300_000 }));
+
+    expect(error.message).toContain('within 300 s');
+    expect(harness.sleep).toHaveBeenCalledTimes(300_000 / CODE_POLL_INTERVAL_MS);
+  });
+
+  it('signs out a browser still signed in to the app before opening the login page', async () => {
+    const harness = setup({ signedInRedirect: '/new', deliver: codeMail() });
+
+    await performEmailCodeLogin(harness.page, harness.input);
+
+    const { clearSiteData } = harness.page;
+    if (!clearSiteData) throw new Error('the fake page clears site data');
+    expect(clearSiteData).toHaveBeenCalledWith(APP_URL);
+    expect(vi.mocked(clearSiteData).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(harness.page.navigate).mock.invocationCallOrder[0] ?? 0
+    );
+    expect(harness.page.navigate).toHaveBeenCalledTimes(1);
+    expect(harness.page.fill).toHaveBeenNthCalledWith(1, '2', EMAIL);
+    expect(harness.page.fill).toHaveBeenLastCalledWith('5', CODE);
+  });
+
+  it('types nothing when the login page sends a signed-in browser on and it cannot sign out', async () => {
+    const harness = setup({ signedInRedirect: '/new', noClearSiteData: true });
+
+    const error = await failureOf(performEmailCodeLogin(harness.page, harness.input));
+
+    expect(error.message).toBe(
+      'Login failed: /login went to /new instead of showing the sign-in form, so the browser is still signed in to the app'
+    );
+    expect(harness.page.fill).not.toHaveBeenCalled();
+    expect(harness.page.press).not.toHaveBeenCalled();
+    expect(harness.mailbox.searches).toBe(1);
+  });
+
+  it('reads an 8-digit code into one field', async () => {
+    const harness = setup({
+      deliver: codeMail({ Snippet: 'Your sign-in code', Body: '<h2>Your sign-in code</h2> 13572468' }),
+    });
+
+    await performEmailCodeLogin(harness.page, { ...harness.input, codeLength: 8 });
+
+    expect(harness.page.fill).toHaveBeenLastCalledWith('5', '13572468');
   });
 
   it('bounds a slow message read by the same deadline', async () => {

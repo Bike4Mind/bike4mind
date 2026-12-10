@@ -96,6 +96,8 @@ const loginSchema = z.discriminatedUnion('kind', [
     path: sameOriginPathSchema,
     emailEnv: envVarNameSchema,
     codeLength: z.number().int().min(PRODUCT_LOGIN_CODE_LENGTH_MIN).max(PRODUCT_LOGIN_CODE_LENGTH_MAX).default(6),
+    // Generous by default: a cold dev server compiles the login page and the send route on first hit.
+    codeWaitSec: z.number().int().min(10).max(600).default(120),
     mailbox: mailboxSchema,
   }),
 ]);

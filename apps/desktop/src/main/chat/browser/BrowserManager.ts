@@ -496,6 +496,10 @@ class ElectronPage implements BrowserPage {
     if (!this.webContents.isDestroyed()) this.webContents.stop();
   }
 
+  async clearSiteData(origin: string): Promise<void> {
+    await this.contents.session.clearStorageData({ origin: new URL(origin).origin });
+  }
+
   /**
    * Run a page script, bounded.
    *

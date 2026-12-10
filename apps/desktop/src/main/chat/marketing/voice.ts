@@ -2,10 +2,14 @@ import { mkdir, realpath, writeFile } from 'node:fs/promises';
 import { join, sep } from 'node:path';
 import type { ProductBrandFrontmatter, TtsWordTiming } from '@bike4mind/common';
 import type { MediaApiClient } from '../media/MediaApiClient';
+import type { ExecFn, Toolchain } from './toolchain';
 
 /** Longest narration sent to TTS; a 25 s cut needs far less. Local because @bike4mind/common exports no such cap. */
 export const MAX_TTS_CHARS = 1500;
 const VOICE_NAME = /^[a-z0-9-]{1,40}$/;
+
+/** The length of an audio file, in ms. */
+export type MeasureAudioMs = (path: string, signal: AbortSignal) => Promise<number>;
 
 export interface SynthesizeVoiceInput {
   text: string;
@@ -13,17 +17,64 @@ export interface SynthesizeVoiceInput {
   runFolder: string;
   name: string;
   signal: AbortSignal;
+  /** Used only when the server returns no word timings; without it, missing timings fail the call. */
+  measureDurationMs?: MeasureAudioMs;
 }
+
+/** `provider`: real per-word timings; `estimated`: spread over the measured clip length by word length. */
+export type VoiceTiming = 'provider' | 'estimated';
 
 export interface SynthesizedVoice {
   path: string;
   fabFileId: string;
   words: TtsWordTiming[];
   durationMs: number;
+  timing: VoiceTiming;
 }
 
 const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
 const DOWNLOAD_TIMEOUT_MS = 60_000;
+const PROBE_TIMEOUT_MS = 60_000;
+/** Extra weight, in characters, for the pause after a word that ends a sentence or a clause. */
+const SENTENCE_PAUSE_CHARS = 6;
+const CLAUSE_PAUSE_CHARS = 3;
+
+/** Measures an audio file with ffprobe from the run's toolchain. */
+export function ffprobeDurationMs(toolchain: Pick<Toolchain, 'env'>, exec: ExecFn): MeasureAudioMs {
+  return async (path, signal) => {
+    const result = await exec('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', path], {
+      env: toolchain.env(),
+      timeoutMs: PROBE_TIMEOUT_MS,
+      signal,
+    });
+    const seconds = Number.parseFloat(result.stdout.trim());
+    if (result.code !== 0 || !Number.isFinite(seconds) || seconds <= 0) {
+      throw new Error('Could not read the narration length with ffprobe.');
+    }
+    return Math.round(seconds * 1000);
+  };
+}
+
+/**
+ * Word timings guessed from the clip length: each word gets time in proportion to its length, plus a
+ * pause after sentence and clause punctuation. Good enough for phrase captions, not for karaoke.
+ */
+export function estimateWordTimings(text: string, durationMs: number): TtsWordTiming[] {
+  const words = text.split(/\s+/).filter(Boolean);
+  const pauseAfter = (word: string) =>
+    /[.!?]["')\]]*$/.test(word) ? SENTENCE_PAUSE_CHARS : /[,;:]["')\]]*$/.test(word) ? CLAUSE_PAUSE_CHARS : 0;
+  const weights = words.map((word, index) => word.length + (index < words.length - 1 ? pauseAfter(word) : 0));
+  const total = weights.reduce((sum, weight) => sum + weight, 0);
+  if (total === 0 || durationMs <= 0) return [];
+  const msPerChar = durationMs / total;
+  let cursor = 0;
+  return words.map((word, index) => {
+    const start = Math.round(cursor * msPerChar);
+    const end = Math.max(start + 1, Math.round((cursor + word.length) * msPerChar));
+    cursor += weights[index] ?? 0;
+    return { text: word, start_ms: start, end_ms: Math.min(end, Math.max(durationMs, start + 1)) };
+  });
+}
 
 /** Reads a response body, aborting as soon as more than `limit` bytes have arrived. */
 async function readCapped(response: Response, limit: number): Promise<Buffer> {
@@ -63,8 +114,9 @@ async function audioBytes(
 
 /**
  * Narrates `text` in the brand voice and saves `<runFolder>/voice/<name>.mp3` plus `<name>.words.json`.
- * Throws before writing anything when the brand voice was not used, timings are missing or the file was not saved:
- * captions and the saved Production both depend on them.
+ * Throws before writing anything when the brand voice was not used or the file was not saved: the saved
+ * Production depends on both. A server that returns no word timings (one that predates them) gets
+ * estimated timings from the measured clip length when `measureDurationMs` is given, and fails otherwise.
  */
 export async function synthesizeVoice(
   client: Pick<MediaApiClient, 'synthesizeSpeech'>,
@@ -91,10 +143,7 @@ export async function synthesizeVoice(
   if (response.fallbackFrom !== undefined) {
     throw new Error(`The brand voice was not used: the speech provider fell back from ${response.fallbackFrom}.`);
   }
-  const words = response.word_timings;
-  if (words === undefined || words.length === 0) {
-    throw new Error('The speech provider returned no word timings, so captions cannot be built.');
-  }
+  const timings = timingSource(response.word_timings, input.measureDurationMs);
   if (response.fabFileId === undefined) {
     throw new Error('The narration was not saved to Files, so it cannot be attached to the Production.');
   }
@@ -107,7 +156,26 @@ export async function synthesizeVoice(
     throw new Error('Refused: voice folder escapes the run folder.');
   const path = join(folder, `${input.name}.mp3`);
   await writeFile(path, audio);
+
+  let words: TtsWordTiming[];
+  let durationMs: number;
+  if (timings.kind === 'provider') {
+    words = timings.words;
+    durationMs = Math.max(...words.map(word => word.end_ms));
+  } else {
+    durationMs = await timings.measure(path, input.signal);
+    words = estimateWordTimings(input.text, durationMs);
+    if (words.length === 0) throw new Error('The narration has no words to time, so captions cannot be built.');
+  }
   await writeFile(join(folder, `${input.name}.words.json`), JSON.stringify(words));
 
-  return { path, fabFileId: response.fabFileId, words, durationMs: Math.max(...words.map(word => word.end_ms)) };
+  return { path, fabFileId: response.fabFileId, words, durationMs, timing: timings.kind };
+}
+
+type TimingSource = { kind: 'provider'; words: TtsWordTiming[] } | { kind: 'estimated'; measure: MeasureAudioMs };
+
+function timingSource(words: TtsWordTiming[] | undefined, measure: MeasureAudioMs | undefined): TimingSource {
+  if (words !== undefined && words.length > 0) return { kind: 'provider', words };
+  if (measure) return { kind: 'estimated', measure };
+  throw new Error('The speech provider returned no word timings, so captions cannot be built.');
 }
