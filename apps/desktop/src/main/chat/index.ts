@@ -595,7 +595,6 @@ export function registerChat(
       // Only reached once a turn has run, long after pullRequests below exists. A background job
       // starting or ending can re-send the same status without a new turn, so only a real change settles one.
       if (statusChanged && (event.status === 'done' || event.unreadReply)) pullRequests.turnSettled(event.sessionId);
-      marketingLate.runner?.sessionStatus(event);
     },
     queueChanged: event => logDownstream('session/queueChanged', event),
     taskDecisions: decisions => logDownstream('session/taskDecisionsChanged', decisions),

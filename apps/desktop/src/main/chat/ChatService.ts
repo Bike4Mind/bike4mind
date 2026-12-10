@@ -625,14 +625,19 @@ const SESSION_PAUSED_MESSAGE = 'Your session expired before this reply finished.
 const RUN_LOST_MESSAGE =
   'The server no longer recognises this orchestration run, so its budget cannot be enforced and this turn was not sent. Turn Orchestrate off and on to start a new run.';
 
+/** How a turn's reply ended, for a caller waiting on it; `error` is set when the turn failed. */
+type SettledReply = { content: string; stopReason?: string; error?: string };
+
 type SendOptions = {
   loop?: {
     signal: AbortSignal;
     valid(session: ChatSession): Promise<boolean>;
     workspacePrepared(previous: ChatProject, session: ChatSession): void;
     skill: string;
-    settled(outcome: TurnOutcome, reply: { content: string; stopReason?: string }): void;
+    settled(outcome: TurnOutcome, reply: SettledReply): void;
   };
+  /** Called once when the turn this send starts has ended, however it ended. Not with `loop`. */
+  settled?: (outcome: TurnOutcome, reply: SettledReply) => void;
   /** Only launchSpawned may consume the initial-turn reservation. */
   spawnSeed?: true;
   /**
@@ -1023,6 +1028,9 @@ function childProject(project: ChatProject, worktree: { branch: string; base: st
  */
 export type AutomaticTurnResult = { ok: true } | { ok: false; busy: boolean; error: string };
 
+/** How an accepted automatic turn ended; `error` is the failure's message when it failed. */
+export type AutomaticTurnSettlement = { outcome: TurnOutcome; error?: string };
+
 /** What a linked web turn tells the send waiting on it (ChatService.sendLinkedTurn). */
 type LinkedTurnReport =
   | { kind: 'started'; replyId: string }
@@ -1167,7 +1175,7 @@ export class ChatService {
                 ]
               : ['This is a user-requested recurring loop. Run the task once. Do not create another loop.'];
           return new Promise<LoopOutcome>(resolve => {
-            const settled = (outcome: TurnOutcome, reply: { content: string; stopReason?: string }) => {
+            const settled = (outcome: TurnOutcome, reply: SettledReply) => {
               if (outcome !== 'completed') {
                 resolve({ ok: false, error: `Loop paused: turn ${outcome}. Start /loop again to resume.` });
                 return;
@@ -1565,11 +1573,13 @@ export class ChatService {
    * relay take. Refused while a turn runs or is being accepted, and while the user's own
    * messages are waiting (a failed turn holds them): the caller waits rather than lining up.
    * Resolves once the turn is accepted or refused, so a refusal is never mistaken for a start.
+   * `onSettled` runs once when an accepted turn ends, whatever the outcome; never for a refused one.
    */
   async startAutomaticTurn(
     sessionId: string,
     text: string,
-    automatic: ChatAutomaticOrigin
+    automatic: ChatAutomaticOrigin,
+    onSettled?: (settlement: AutomaticTurnSettlement) => void
   ): Promise<AutomaticTurnResult> {
     const queue = this.deps.queue;
     if (!queue) return { ok: false, busy: false, error: 'This conversation cannot take automatic turns.' };
@@ -1579,7 +1589,11 @@ export class ChatService {
     const entry = queue.enqueueAutomatic(sessionId, text, automatic);
     const taken = queue.take(sessionId, entry.id);
     if (!taken) return { ok: false, busy: true, error: 'This conversation is busy.' };
-    const result = await this.send(sessionId, taken.text, [], { released: taken });
+    const settled = onSettled
+      ? (outcome: TurnOutcome, reply: SettledReply) =>
+          onSettled({ outcome, ...(reply.error === undefined ? {} : { error: reply.error }) })
+      : undefined;
+    const result = await this.send(sessionId, taken.text, [], { released: taken, ...(settled ? { settled } : {}) });
     if (result.ok) return { ok: true };
     // Announces the entry gone; an automatic one is never handed to the composer.
     queue.giveBack(sessionId, [taken], 'refused', result.error);
@@ -4985,7 +4999,7 @@ export class ChatService {
       historyScope,
       undefined,
       released?.relay?.hops ?? seedHops ?? 0,
-      options.loop?.settled,
+      options.loop?.settled ?? options.settled,
       Boolean(options.loop)
     );
     this.noteNotify(sessionId, released?.relay);
@@ -5490,7 +5504,7 @@ export class ChatService {
      * `continueReply`, which is carrying an existing turn on and keeps the depth it had.
      */
     hops?: number,
-    onSettled?: (outcome: TurnOutcome, reply: { content: string; stopReason?: string }) => void,
+    onSettled?: (outcome: TurnOutcome, reply: SettledReply) => void,
     isLoopTurn = false
   ): string {
     const sessionId = session.id;
@@ -5502,7 +5516,7 @@ export class ChatService {
     this.turnMarkers.start(sessionId, { replyId, startedAt: new Date().toISOString() });
     if (hops !== undefined) this.turnRelay.set(sessionId, { hops, sends: 0 });
 
-    let finalReply = { content: '' } as { content: string; stopReason?: string };
+    let finalReply: SettledReply = { content: '' };
     void this.runReply(
       session,
       replyId,
@@ -5755,7 +5769,7 @@ export class ChatService {
     controller: AbortController,
     historyScope: string | null,
     resume?: ResumedReply,
-    completed?: (reply: { content: string; stopReason?: string }) => void,
+    completed?: (reply: SettledReply) => void,
     isLoopTurn = false
   ): Promise<TurnOutcome> {
     const sessionId = session.id;
@@ -6850,6 +6864,7 @@ export class ChatService {
             ? { stopReason: SERVER_CREDENTIALS_STOP }
             : {};
 
+      completed?.({ content, error: message, ...stop });
       if (segmentSettled) {
         // settleSegment already stored this reply whole, rounds and artifacts included; a
         // rewrite from the raw stream would drop them, so only the failure is added.

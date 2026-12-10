@@ -6,12 +6,13 @@ import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
 import type { PermissionList } from '@shared/permissions';
 import type { ChatStreamEvent, ChatToolCall } from '@shared/chat';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ChatService } from './ChatService';
+import { ChatService, type AutomaticTurnSettlement } from './ChatService';
 import type { MarketingGrant, MarketingGrants, MarketingServices } from './marketing/grant';
 import { testGrant } from './marketing/grantFixture.testHelper';
 import { MARKETING_RUN_TOOLS, MARKETING_TOOL_NAMES, MARKETING_TOOL_REFUSAL } from './marketing/grant';
 import type { Toolchain } from './marketing/toolchain';
 import { PermissionRuleSet, compileRule, parseRule, type CompiledRule } from './permissions/rules';
+import { MessageQueue } from './MessageQueue';
 import { toolProtectedLocations } from './protectedLocations';
 import { SessionStore } from './SessionStore';
 import type { AccessStore } from './tools/AccessStore';
@@ -71,6 +72,7 @@ describe('ChatService marketing runs', () => {
         exec: vi.fn(),
         readEnv: vi.fn(),
         sessionCredits: () => undefined,
+        runFinished: vi.fn(),
       }) as unknown as MarketingServices,
   };
 
@@ -99,6 +101,7 @@ describe('ChatService marketing runs', () => {
         }) as unknown as AuthenticatedApiClient,
       getEnvironmentUrl: () => 'http://localhost:3000',
       emit: event => events.push(event),
+      queue: new MessageQueue(() => undefined),
       ...(withMarketing ? { marketing: grants } : {}),
     });
     const made = { service, events, streams, post };
@@ -338,6 +341,39 @@ describe('ChatService marketing runs', () => {
     const refused = await vi.waitUntil(() => callsWith(made, 'error')[0], { timeout: 5000, interval: 10 });
     expect(refused.name).toBe('marketing_finish_run');
     expect(callsWith(made, 'done')).toHaveLength(0);
+  });
+
+  describe("a run's automatic turn", () => {
+    const origin = { kind: 'marketing-run', productId: 'a1b2c3d4e5f6', runId: 'run-1', summary: 'Acme' } as const;
+
+    it('reports a completed turn to the callback once', async () => {
+      const made = await harness(true);
+      const id = await askingSession(made, true);
+      const settled = vi.fn<(settlement: AutomaticTurnSettlement) => void>();
+
+      expect(await made.service.startAutomaticTurn(id, 'make posts', origin, settled)).toEqual({ ok: true });
+      await vi.waitUntil(() => made.streams.length === 1, { timeout: 5000, interval: 5 });
+      made.streams[0]?.write(frame({ type: 'content', text: 'Done.' }));
+      made.streams[0]?.write(frame('[DONE]'));
+
+      await vi.waitUntil(() => settled.mock.calls.length > 0, { timeout: 5000, interval: 10 });
+      expect(settled).toHaveBeenCalledExactlyOnceWith({ outcome: 'completed' });
+    });
+
+    it('reports a failed turn with its error message', async () => {
+      const made = await harness(true);
+      const id = await askingSession(made, true);
+      const settled = vi.fn<(settlement: AutomaticTurnSettlement) => void>();
+      made.post.mockRejectedValueOnce(new Error('The server took too long to answer.'));
+
+      expect(await made.service.startAutomaticTurn(id, 'make posts', origin, settled)).toEqual({ ok: true });
+
+      await vi.waitUntil(() => settled.mock.calls.length > 0, { timeout: 5000, interval: 10 });
+      expect(settled).toHaveBeenCalledExactlyOnceWith({
+        outcome: 'failed',
+        error: expect.stringMatching(/took too long/),
+      });
+    });
   });
 
   describe('under the real userData protection', () => {

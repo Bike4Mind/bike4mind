@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, utimes, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -6,10 +6,17 @@ import { PRODUCT_BRAND_FILE_PATH, type StudioCompositionResponse } from '@bike4m
 import type { ChatAutomaticOrigin, ChatSessionSummary, CreateCodeSessionResult } from '@shared/chat';
 import type { MarketingState } from '@shared/marketing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AutomaticTurnSettlement } from '../ChatService';
 import { ProductionsError } from '../productions/ProductionsClient';
 import { RUN_FOLDER_RETENTION_MS, RUN_INTERVAL_MS, RUN_WALL_CLOCK_MS } from './caps';
 import { commandSetFor, commandSetHash } from './commandSet';
-import { FOLLOW_UP_TICK_MS, MarketingRunner, storedProductName, type MarketingConnection } from './MarketingRunner';
+import {
+  FINISHED_TURN_GRACE_MS,
+  FOLLOW_UP_TICK_MS,
+  MarketingRunner,
+  storedProductName,
+  type MarketingConnection,
+} from './MarketingRunner';
 import { MarketingStore, marketingStatePath, productIdFor } from './MarketingStore';
 import { discoverProducts } from './products';
 import { Toolchain, type ExecFn } from './toolchain';
@@ -164,8 +171,13 @@ describe('MarketingRunner', () => {
   const lastTurn = () => chat.startAutomaticTurn.mock.calls.at(-1) as [string, string, ChatAutomaticOrigin];
   const isIdle = async () => (await runner.state()).activeRun === null;
   const settle = () => vi.waitFor(async () => expect(await isIdle()).toBe(true));
-  const finishTurn = (sessionId = lastSession()) =>
-    runner.sessionStatus({ sessionId, status: 'done', settledTurns: 1 });
+  /** Ends the run session's automatic turn as ChatService would, through the callback the runner gave it. */
+  const finishTurn = (sessionId = lastSession(), settlement: AutomaticTurnSettlement = { outcome: 'completed' }) => {
+    const call = chat.startAutomaticTurn.mock.calls.findLast(([id]) => id === sessionId);
+    const onSettled = call?.[3] as ((settlement: AutomaticTurnSettlement) => void) | undefined;
+    if (!onSettled) throw new Error(`no automatic turn for ${sessionId}`);
+    onSettled(settlement);
+  };
 
   beforeEach(async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], now: Date.now() });
@@ -466,13 +478,172 @@ describe('MarketingRunner', () => {
     expect(store.current().products[id]?.ledger.consecutiveFailures).toBe(0);
   });
 
-  it('ignores a status before the run has settled a turn', async () => {
-    const id = await ready(notes);
-    await runner.makePosts(id);
+  describe('ending a run', () => {
+    it('ends the run as soon as marketing_finish_run is called, while its turn still writes the summary', async () => {
+      const id = await ready(notes);
+      await runner.makePosts(id);
+      const sessionId = lastSession();
+      const grant = runner.grantFor(sessionId);
+      if (!grant) throw new Error('no grant');
 
-    runner.sessionStatus({ sessionId: lastSession(), status: 'done' });
+      runner.services()?.runFinished(grant);
+      await settle();
 
-    expect(runner.grantFor(lastSession())).toBeDefined();
+      expect(store.current().products[id]?.lastRun).toMatchObject({
+        outcome: 'failed',
+        message: expect.stringMatching(/finished without saving a draft/),
+      });
+      expect(store.current().products[id]?.ledger.backoffUntil).toBeDefined();
+      expect(background.killSession).toHaveBeenCalledWith(sessionId);
+      expect(chat.stop).not.toHaveBeenCalled();
+      // The session keeps its narrow tool set, every marketing tool refusing, until the turn ends.
+      expect(runner.grantFor(sessionId)?.state.finished).toBe(true);
+
+      finishTurn(sessionId);
+
+      expect(runner.grantFor(sessionId)).toBeUndefined();
+      expect(store.current().products[id]?.ledger.consecutiveFailures).toBe(1);
+    });
+
+    it('records a finished run that saved a draft as saved', async () => {
+      const id = await ready(notes);
+      await runner.makePosts(id);
+      const grant = runner.grantFor(lastSession());
+      if (!grant) throw new Error('no grant');
+      grant.state.savedAny = true;
+
+      runner.services()?.runFinished(grant);
+      await settle();
+
+      expect(store.current().products[id]?.lastRun?.outcome).toBe('saved');
+    });
+
+    it('stops a finished run whose turn is still open after the grace period', async () => {
+      const id = await ready(notes);
+      await runner.makePosts(id);
+      const sessionId = lastSession();
+      const grant = runner.grantFor(sessionId);
+      if (!grant) throw new Error('no grant');
+
+      runner.services()?.runFinished(grant);
+      await settle();
+      await vi.advanceTimersByTimeAsync(FINISHED_TURN_GRACE_MS);
+
+      expect(chat.stop).toHaveBeenCalledWith(sessionId);
+      expect(runner.grantFor(sessionId)).toBeUndefined();
+    });
+
+    it('ignores a finish from a grant that is not the active run', async () => {
+      const id = await ready(notes);
+      await runner.makePosts(id);
+      const grant = runner.grantFor(lastSession());
+      if (!grant) throw new Error('no grant');
+
+      runner.services()?.runFinished({ ...grant });
+
+      expect(await isIdle()).toBe(false);
+    });
+
+    it('ends the run at once as failed, with the reason, when its turn fails', async () => {
+      const id = await ready(notes);
+      await runner.makePosts(id);
+      const sessionId = lastSession();
+
+      finishTurn(sessionId, { outcome: 'failed', error: 'Request timed out' });
+      await settle();
+
+      expect(store.current().products[id]?.lastRun).toMatchObject({
+        outcome: 'failed',
+        message: 'The model turn failed: Request timed out',
+      });
+      expect(runner.grantFor(sessionId)).toBeUndefined();
+      expect(background.killSession).toHaveBeenCalledWith(sessionId);
+    });
+
+    it('ends the run as failed when its turn is stopped before the finish', async () => {
+      const id = await ready(notes);
+      await runner.makePosts(id);
+
+      finishTurn(lastSession(), { outcome: 'aborted' });
+      await settle();
+
+      expect(store.current().products[id]?.lastRun).toMatchObject({
+        outcome: 'failed',
+        message: expect.stringMatching(/stopped before it called marketing_finish_run/),
+      });
+    });
+
+    it('says the finish was never called when the turn completes without it', async () => {
+      const id = await ready(notes);
+      await runner.makePosts(id);
+
+      finishTurn();
+      await settle();
+
+      expect(store.current().products[id]?.lastRun).toMatchObject({
+        outcome: 'failed',
+        message: expect.stringMatching(/without calling marketing_finish_run/),
+      });
+    });
+
+    it('records the run once when the finish and then the turn end both arrive', async () => {
+      const id = await ready(notes);
+      await runner.makePosts(id);
+      const grant = runner.grantFor(lastSession());
+      if (!grant) throw new Error('no grant');
+      const recordRun = vi.spyOn(store, 'recordRun');
+
+      runner.services()?.runFinished(grant);
+      finishTurn(lastSession(), { outcome: 'failed', error: 'late' });
+      await settle();
+
+      expect(recordRun).toHaveBeenCalledOnce();
+      expect(store.current().products[id]?.lastRun?.message).not.toMatch(/late/);
+    });
+  });
+
+  describe('starting', () => {
+    it('shows a clicked run as starting before its session exists, then as running', async () => {
+      const id = await ready(notes);
+      let release: (() => void) | undefined;
+      chat.createCodeSession.mockImplementationOnce(async (): Promise<CreateCodeSessionResult> => {
+        await new Promise<void>(resolve => (release = resolve));
+        sessions += 1;
+        return { ok: true, session: { id: `session-${sessions}` } as ChatSessionSummary };
+      });
+
+      const started = runner.makePosts(id);
+      await vi.waitFor(() => expect(release).toBeDefined());
+
+      const starting = await runner.state();
+      expect(starting.activeRun).toMatchObject({ status: 'starting', productId: id });
+      expect(starting.products.find(product => product.id === id)?.status).toBe('starting');
+      expect(states.some(state => state.activeRun?.status === 'starting')).toBe(true);
+
+      release?.();
+      expect(await started).toEqual({ ok: true });
+      const running = await runner.state();
+      expect(running.activeRun).toMatchObject({ status: 'running', productId: id, sessionId: 'session-1' });
+      expect(running.products.find(product => product.id === id)?.status).toBe('running');
+    });
+
+    it('clears the starting state when the run is refused', async () => {
+      const id = await ready(notes);
+      chat.createCodeSession.mockResolvedValueOnce({ ok: false, error: 'no folder' });
+
+      await runner.makePosts(id);
+
+      await vi.waitFor(() => expect(states.at(-1)?.activeRun).toBeNull());
+    });
+
+    it('seeds the starter compositions into a new run folder', async () => {
+      const id = await ready(notes);
+      await runner.makePosts(id);
+      const runFolder = runner.grantFor(lastSession())?.runFolder ?? '';
+
+      await expect(access(join(runFolder, 'composition-9x16', 'index.html'))).resolves.toBeUndefined();
+      await expect(access(join(runFolder, 'composition-16x9', 'index.html'))).resolves.toBeUndefined();
+    });
   });
 
   it('tears down on quit: kills background processes, revokes the grant, records failure, keeps the cursor', async () => {
@@ -521,7 +692,7 @@ describe('MarketingRunner', () => {
     expect(chat.createCodeSession).toHaveBeenCalledOnce();
     expect(store.current().products[firstProduct ?? '']?.ledger.consecutiveFailures).toBe(1);
 
-    await runner.sessionStatus({ sessionId: firstSession, status: 'done', settledTurns: 1 });
+    finishTurn(firstSession, { outcome: 'aborted' });
     expect(store.current().products[firstProduct ?? '']?.ledger.consecutiveFailures).toBe(1);
 
     await vi.advanceTimersByTimeAsync(FOLLOW_UP_TICK_MS);

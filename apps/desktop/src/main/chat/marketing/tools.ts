@@ -10,6 +10,7 @@ import { bootProductApp, performFormLogin, type RunCommand } from './boot';
 import {
   MAX_BOOTS_PER_RUN,
   MAX_CAPTURES_PER_RUN,
+  MAX_CHECKS_PER_RUN,
   MAX_RENDERS_PER_RUN,
   MAX_VOICE_CALLS_PER_RUN,
   type ProductLedger,
@@ -19,7 +20,7 @@ import { captureScreens, type CaptureAspect } from './capture';
 import { performEmailCodeLogin } from './emailCodeLogin';
 import type { MarketingGrant, MarketingRunCounters, MarketingToolContext, MarketingToolName } from './grant';
 import { createMailpitClient } from './mailbox';
-import { renderCut } from './render';
+import { checkComposition, renderCut } from './render';
 import { decideCursor, saveDraft, type DraftInput } from './saveDraft';
 import { ffprobeDurationMs, synthesizeVoice } from './voice';
 
@@ -56,11 +57,17 @@ function parseInput<Schema extends z.ZodType>(schema: Schema, input: Record<stri
   throw new MarketingToolError(`Invalid input: ${issues.join('; ')}`);
 }
 
-/** The run's grant, only for the session it was issued to; every marketing tool refuses without one. */
+/**
+ * The run's grant, only for the session it was issued to; every marketing tool refuses without one,
+ * and after marketing_finish_run has ended the run.
+ */
 function requireRun(context: ToolContext): MarketingToolContext {
   const marketing = context.marketing;
   if (!marketing || !context.sessionId || marketing.grant.sessionId !== context.sessionId) {
     throw new MarketingToolError('This tool only runs inside a product marketing run.');
+  }
+  if (marketing.grant.state.finished) {
+    throw new MarketingToolError('This marketing run has finished. Write your summary and stop.');
   }
   return marketing;
 }
@@ -71,6 +78,18 @@ function claim(grant: MarketingGrant, counter: keyof MarketingRunCounters, amoun
     throw new MarketingToolError(`Refused: this run has used its ${max} ${label}.`);
   }
   grant.counters[counter] += amount;
+}
+
+/** What is left of the run's render and check budgets, for every check and render result. */
+function budgetLine(grant: MarketingGrant): string {
+  const renders = MAX_RENDERS_PER_RUN - grant.counters.renders;
+  const checks = MAX_CHECKS_PER_RUN - grant.counters.checks;
+  return `Renders left: ${renders} of ${MAX_RENDERS_PER_RUN}. Checks left: ${checks} of ${MAX_CHECKS_PER_RUN}.`;
+}
+
+async function requireToolchain(toolchain: MarketingToolContext['toolchain'], signal: AbortSignal): Promise<void> {
+  const report = await toolchain.preflight(signal);
+  if (!report.ok) throw new MarketingToolError(`The video toolchain is not ready: ${report.problems.join(' ')}`);
 }
 
 function replaceAll(text: string, needle: string, replacement: string): string {
@@ -393,12 +412,38 @@ export const marketingVoice = marketingTool(
   }
 );
 
+const checkInput = z.object({ composition_dir: runPathSchema }).strict();
+
+export const marketingCheck = marketingTool(
+  schema(
+    'marketing_check',
+    "Run `hyperframes check` on one composition in the run folder, after copying the run's screens/ and voice/ " +
+      'into it. Renders nothing and uses no render; call it after every edit until it passes, then marketing_render.',
+    { composition_dir: { type: 'string', description: 'The composition folder, relative to the run folder.' } },
+    ['composition_dir']
+  ),
+  'Check a marketing composition',
+  async (input, { grant, toolchain, exec }, context) => {
+    const parsed = parseInput(checkInput, input);
+    const compositionDir = await resolveRunPath(grant, parsed.composition_dir);
+    await requireToolchain(toolchain, context.signal);
+    claim(grant, 'checks', 1, MAX_CHECKS_PER_RUN, 'checks');
+    try {
+      await checkComposition(toolchain, exec, { compositionDir, runFolder: grant.runFolder, signal: context.signal });
+    } catch (error) {
+      throw new MarketingToolError(`${messageOf(error)}\n${budgetLine(grant)}`);
+    }
+    return `hyperframes check passed for ${parsed.composition_dir}. ${budgetLine(grant)}`;
+  }
+);
+
 const renderInput = z.object({ composition_dir: runPathSchema, aspect: z.enum(ASPECTS) }).strict();
 
 export const marketingRender = marketingTool(
   schema(
     'marketing_render',
-    'Check and render one Hyperframes composition in the run folder to out/<aspect>.mp4 with a poster frame.',
+    'Check, then render one Hyperframes composition in the run folder to out/<aspect>.mp4 with a poster frame. ' +
+      'Its check counts as a check; only a render that passed the check and started uses one of the renders.',
     {
       composition_dir: { type: 'string', description: 'The composition folder, relative to the run folder.' },
       aspect: { type: 'string', enum: ASPECTS },
@@ -409,20 +454,30 @@ export const marketingRender = marketingTool(
   async (input, { grant, toolchain, exec }, context) => {
     const parsed = parseInput(renderInput, input);
     const compositionDir = await resolveRunPath(grant, parsed.composition_dir);
-    claim(grant, 'renders', 1, MAX_RENDERS_PER_RUN, 'renders');
-    const report = await toolchain.preflight(context.signal);
-    if (!report.ok) throw new MarketingToolError(`The video toolchain is not ready: ${report.problems.join(' ')}`);
-    const cut = await renderCut(toolchain, exec, {
-      compositionDir,
-      runFolder: grant.runFolder,
-      aspect: parsed.aspect,
-      signal: context.signal,
-    });
+    // Refused before the check, so a run out of renders does not spend a check finding that out.
+    if (grant.counters.renders >= MAX_RENDERS_PER_RUN) {
+      throw new MarketingToolError(`Refused: this run has used its ${MAX_RENDERS_PER_RUN} renders.`);
+    }
+    await requireToolchain(toolchain, context.signal);
+    claim(grant, 'checks', 1, MAX_CHECKS_PER_RUN, 'checks');
+    let cut: Awaited<ReturnType<typeof renderCut>>;
+    try {
+      cut = await renderCut(toolchain, exec, {
+        compositionDir,
+        runFolder: grant.runFolder,
+        aspect: parsed.aspect,
+        signal: context.signal,
+        beforeRender: () => claim(grant, 'renders', 1, MAX_RENDERS_PER_RUN, 'renders'),
+      });
+    } catch (error) {
+      throw new MarketingToolError(`${messageOf(error)}\n${budgetLine(grant)}`);
+    }
     return JSON.stringify({
       video: toRunRelative(grant, cut.videoPath),
       poster: toRunRelative(grant, cut.posterPath),
       durationMs: cut.durationMs,
       bytes: cut.bytes,
+      budget: budgetLine(grant),
     });
   }
 );
@@ -574,7 +629,7 @@ export const marketingFinishRun = marketingTool(
     ['skipped']
   ),
   'Finish the marketing run',
-  async (input, { grant }) => {
+  async (input, { grant, runFinished }) => {
     const { skipped } = parseInput(finishInput, input);
     grant.state.skipped.push(...skipped.map(entry => ({ ref: entry.ref, reason: `${entry.reason}: ${entry.note}` })));
     const commits = (grant.state.candidates ?? []).flatMap(candidate =>
@@ -587,7 +642,12 @@ export const marketingFinishRun = marketingTool(
       skipped: grant.state.skipped,
     });
     const cursor = cursorSha ? `The cursor can move to ${cursorSha}.` : 'The cursor stays where it is.';
-    return `Run finished: ${grant.state.savedShas.length} commit draft(s) saved, ${grant.state.skipped.length} item(s) skipped. ${cursor}`;
+    grant.state.finished = true;
+    runFinished(grant);
+    return (
+      `Run finished: ${grant.state.savedShas.length} commit draft(s) saved, ${grant.state.skipped.length} item(s) ` +
+      `skipped. ${cursor} The run has ended: write a short summary and call no more tools.`
+    );
   }
 );
 
@@ -597,6 +657,7 @@ export const MARKETING_TOOLS: readonly ToolDefinition[] = [
   marketingBootApp,
   marketingCapture,
   marketingVoice,
+  marketingCheck,
   marketingRender,
   marketingSaveDraft,
   marketingFinishRun,

@@ -6,7 +6,7 @@ You are making short promotional video drafts for {{PRODUCT_NAME}} from its own 
 
 ## Tools
 
-The marketing tools are: `marketing_candidates`, `marketing_boot_app`, `marketing_capture`, `marketing_voice`, `marketing_render`, `marketing_save_draft`, `marketing_finish_run`. If they appear as deferred tools, load each one by its exact name before you need it. The browser tools (`browser_navigate`, `browser_snapshot`, `browser_click`, `browser_type`, `browser_scroll`, `browser_screenshot`) drive the product once it is running.
+The marketing tools are: `marketing_candidates`, `marketing_boot_app`, `marketing_capture`, `marketing_voice`, `marketing_check`, `marketing_render`, `marketing_save_draft`, `marketing_finish_run`. If they appear as deferred tools, load each one by its exact name before you need it. The browser tools (`browser_navigate`, `browser_snapshot`, `browser_click`, `browser_type`, `browser_scroll`, `browser_screenshot`) drive the product once it is running.
 
 Hard rules:
 - Start the product only with `marketing_boot_app`. Never run an install, start or seed command yourself with a shell tool; a shell command would stop this run on an approval card. The boot tool runs the user's approved commands for you.
@@ -67,17 +67,30 @@ Call `marketing_voice` with the narration, one call for the whole script. It sav
 
 ## Step 5: Compose
 
-Make one Hyperframes composition per aspect: `composition-9x16/` (primary, 1080x1920) and `composition-16x9/` (adapted, 1920x1080), both inside the run folder. If the Hyperframes skills are available, load them and follow their composition rules. Share assets, timing and wording between the two so they tell the same story.
+Make one Hyperframes composition per aspect: `composition-9x16/` (primary, 1080x1920) and `composition-16x9/` (adapted, 1920x1080), both inside the run folder. Each already holds a working starter, `index.html`, that passes the check as it is. Start from it: read it first, then edit it. Never write a composition from scratch. Share assets, timing and wording between the two so they tell the same story.
 
-- Screenshots are image layers. Give each one purposeful motion: a slow punch-in on the detail that matters, a pan across a wide screen, a highlight ring or glow on the control being described, a quick crossfade or push between scenes.
-- Captions come from the words file, grouped into short phrases that match the voice and stay inside the safe area of the frame.
-- Use the brand colors, typography and logo. Keep contrast high.
-- The voice file is the audio track. A music bed is optional and only from `generate_music`; with no music, nothing else is needed.
-- Gate: `marketing_render` checks each composition before it renders. If it reports check errors, fix the composition and call it again.
+Keep from the starter:
+- The root element and its attributes: `data-composition-id`, `data-start`, `data-duration`, `data-width`, `data-height`. Change only `data-duration`, to the cut's length.
+- The timeline script at the end: one paused GSAP timeline registered as `window.__timelines["main"]`. Add your tweens to it; never replace the registration.
+- The scene structure: every timed element is a `clip` with `data-start` and `data-duration`, and scenes on the same track never overlap in time. Only the scene on screen at a moment may be visible then.
 
-## Step 6: Render
+Edit:
+- Scenes: one per planned screen, with its kicker and title. Point each screenshot slot at a capture, for example `screens/<name>-1080x1920.png` in the 9:16 cut and `screens/<name>-1920x1080.png` in the 16:9 cut. Give each one purposeful motion: a slow punch-in on the detail that matters, a pan across a wide screen, a highlight ring on the control being described, a quick crossfade or push between scenes. In fallback mode, replace a slot's image with the rebuilt screen as HTML inside the same frame.
+- Captions: the caption clips come from the words file, grouped into short phrases that match the voice, each phrase a clip timed to its words, never two at once.
+- The title card (the hook, inside the first 2 seconds) and the end card (the closing line).
+- The brand: colors, typography and logo in the starter's CSS variables. Keep contrast high.
+- Voice: add it inside the root element as `<audio id="voice" data-start="0" data-duration="<seconds>" src="<audio>"></audio>`, where `<audio>` is the `audio` path `marketing_voice` returned. A music bed is optional and only from `generate_music`.
 
-Call `marketing_render` once per aspect with the composition folder and the aspect, which is exactly `9:16` or `16:9`. It checks the composition, renders `out/9x16.mp4` or `out/16x9.mp4`, makes a poster frame and refuses files that are too large. If it reports a size problem, simplify the composition (fewer layers, shorter) and try again within the run's limits.
+Layout rules the check enforces:
+- Text always sits above images and opaque panels, never under them: give text a higher `z-index` than any image or panel it overlaps, or keep them apart as the starter does (scene text above the screenshot frame, captions below it).
+- Keep everything inside the frame, and text inside the safe area the starter's comment gives.
+- Reference files only as `screens/...` and `voice/...` inside the composition. Never use `../`, an absolute path or a URL for an asset. The check and render tools copy the run's `screens/` and `voice/` into the composition before they run.
+
+## Step 6: Check, then render
+
+Call `marketing_check` after each round of edits, with the composition folder. It runs the check and renders nothing; it does not use a render. Fix every error it reports and check again until it passes. The run has 15 checks; each result says how many checks and renders are left.
+
+Once a composition passes, call `marketing_render` once per aspect with the composition folder and the aspect, which is exactly `9:16` or `16:9`. It checks the composition again, renders `out/9x16.mp4` or `out/16x9.mp4`, makes a poster frame and refuses files that are too large. Only a render that passed its check and started uses one of the run's 6 renders. If it reports a size problem, simplify the composition (fewer layers, shorter) and try again within the run's limits.
 
 ## Step 7: Copy
 
@@ -89,4 +102,4 @@ Call `marketing_save_draft` with the title, angle, the item (a commit with its 4
 
 ## Finish
 
-Always end the run with `marketing_finish_run`, even when you saved nothing. Pass the skip entries from Step 1 (an empty list if none). Do not include items you left for the next run.
+Always end the run with `marketing_finish_run`, even when you saved nothing. Pass the skip entries from Step 1 (an empty list if none). Do not include items you left for the next run. The call ends the run at once: after it, write a short summary and call no more tools.

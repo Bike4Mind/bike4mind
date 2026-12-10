@@ -36,7 +36,7 @@ const marketingToolNames = (): string[] =>
 describe('bundled marketing prompts', () => {
   it('run prompt names every marketing tool', () => {
     const names = marketingToolNames();
-    expect(names).toHaveLength(7);
+    expect(names).toHaveLength(8);
     const rendered = runPrompt(runInput);
     for (const name of names) expect(rendered).toContain(name);
     expect(read('run.md')).toContain('load each one by its exact name');
@@ -67,7 +67,8 @@ describe('bundled marketing prompts', () => {
     for (const text of [runPrompt(runInput), redoPrompt(redoInput)]) {
       expect(text).not.toMatch(/hyperframes check|npx|run the command/i);
       expect(text).toMatch(/Never run a shell command/);
-      expect(text).toMatch(/if it reports check errors, fix the composition and call it again/i);
+      expect(text).toMatch(/call `marketing_check` after (each|every) round of edits/i);
+      expect(text).toMatch(/until it passes/i);
     }
   });
 

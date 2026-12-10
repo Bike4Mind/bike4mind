@@ -1,8 +1,8 @@
-import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { renderCut } from './render';
+import { checkComposition, renderCut } from './render';
 import { Toolchain, type ExecFn } from './toolchain';
 
 interface Setup {
@@ -153,5 +153,86 @@ describe('renderCut', () => {
     await expect(failure).rejects.toThrow(/exit 2/);
     await expect(failure).rejects.toThrow(/line 59/);
     await expect(failure).rejects.not.toThrow(/line 19\b/);
+  });
+
+  it('runs beforeRender once the check passes and stops the render when it throws', async () => {
+    const s = await setup();
+    const beforeRender = vi.fn(() => {
+      throw new Error('Refused: this run has used its 6 renders.');
+    });
+
+    await expect(
+      renderCut(s.toolchain, s.exec, {
+        compositionDir: s.compositionDir,
+        runFolder: s.runFolder,
+        aspect: '9:16',
+        signal: s.signal,
+        beforeRender,
+      })
+    ).rejects.toThrow(/6 renders/);
+
+    expect(beforeRender).toHaveBeenCalledOnce();
+    expect(s.exec.mock.calls.some(([, args]) => args.includes('render'))).toBe(false);
+  });
+
+  it('never runs beforeRender when the check fails', async () => {
+    const s = await setup({ checkJson: { ok: false, lint: { findings: [{ severity: 'error', message: 'bad' }] } } });
+    const beforeRender = vi.fn();
+
+    await expect(
+      renderCut(s.toolchain, s.exec, {
+        compositionDir: s.compositionDir,
+        runFolder: s.runFolder,
+        aspect: '9:16',
+        signal: s.signal,
+        beforeRender,
+      })
+    ).rejects.toThrow(/lint: bad/);
+    expect(beforeRender).not.toHaveBeenCalled();
+  });
+});
+
+describe('checkComposition', () => {
+  it('copies the run screens and voice into the composition, then only checks it', async () => {
+    const s = await setup();
+    await mkdir(join(s.runFolder, 'screens'), { recursive: true });
+    await writeFile(join(s.runFolder, 'screens', 'home-1080x1920.png'), 'png');
+    await mkdir(join(s.runFolder, 'voice'), { recursive: true });
+    await writeFile(join(s.runFolder, 'voice', 'narration.mp3'), 'mp3');
+
+    await checkComposition(s.toolchain, s.exec, {
+      compositionDir: s.compositionDir,
+      runFolder: s.runFolder,
+      signal: s.signal,
+    });
+
+    expect(await readFile(join(s.compositionDir, 'screens', 'home-1080x1920.png'), 'utf8')).toBe('png');
+    expect(await readFile(join(s.compositionDir, 'voice', 'narration.mp3'), 'utf8')).toBe('mp3');
+    expect(s.exec).toHaveBeenCalledOnce();
+    expect(s.exec.mock.calls[0]?.[1]).toEqual(expect.arrayContaining(['check', '--json', s.compositionDir]));
+  });
+
+  it('throws the error findings', async () => {
+    const s = await setup({
+      checkJson: { ok: false, layout: { findings: [{ severity: 'error', message: 'hidden' }] } },
+    });
+
+    await expect(
+      checkComposition(s.toolchain, s.exec, {
+        compositionDir: s.compositionDir,
+        runFolder: s.runFolder,
+        signal: s.signal,
+      })
+    ).rejects.toThrow(/layout: hidden/);
+  });
+
+  it('refuses a composition dir outside the run folder without running anything', async () => {
+    const s = await setup();
+    const outside = await mkdtemp(join(tmpdir(), 'check-outside-'));
+
+    await expect(
+      checkComposition(s.toolchain, s.exec, { compositionDir: outside, runFolder: s.runFolder, signal: s.signal })
+    ).rejects.toThrow(/not inside the run folder/);
+    expect(s.exec).not.toHaveBeenCalled();
   });
 });

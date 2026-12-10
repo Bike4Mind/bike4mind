@@ -6,7 +6,13 @@ import type { StudioCompositionCreateBody } from '@bike4mind/common';
 import type { BackgroundProcessRegistry } from '../tools/BackgroundProcessRegistry';
 import type { BrowserContext, BrowserPage, ToolContext } from '../tools/types';
 import { bootProductApp, performFormLogin } from './boot';
-import { MAX_BOOTS_PER_RUN, MAX_CAPTURES_PER_RUN, MAX_RENDERS_PER_RUN, MAX_VOICE_CALLS_PER_RUN } from './caps';
+import {
+  MAX_BOOTS_PER_RUN,
+  MAX_CAPTURES_PER_RUN,
+  MAX_CHECKS_PER_RUN,
+  MAX_RENDERS_PER_RUN,
+  MAX_VOICE_CALLS_PER_RUN,
+} from './caps';
 import { listCandidates } from './candidates';
 import { captureScreens } from './capture';
 import { performEmailCodeLogin } from './emailCodeLogin';
@@ -14,7 +20,7 @@ import { createMailpitClient, type MailboxClient } from './mailbox';
 import type { MarketingGrant, MarketingServices } from './grant';
 import { TEST_APP_URL, testBrand, testGrant } from './grantFixture.testHelper';
 import { MarketingStore, marketingStatePath } from './MarketingStore';
-import { renderCut } from './render';
+import { checkComposition, renderCut } from './render';
 import { MARKETING_TOOLS } from './tools';
 import type { Toolchain } from './toolchain';
 import { synthesizeVoice } from './voice';
@@ -47,6 +53,7 @@ vi.mock('./voice', async importOriginal => ({
 vi.mock('./render', async importOriginal => ({
   ...(await importOriginal<typeof import('./render')>()),
   renderCut: vi.fn(),
+  checkComposition: vi.fn(),
 }));
 
 const PRODUCT = 'a1b2c3d4e5f6';
@@ -96,6 +103,7 @@ describe('marketing tools', () => {
     vi.mocked(captureScreens).mockReset();
     vi.mocked(synthesizeVoice).mockReset();
     vi.mocked(renderCut).mockReset();
+    vi.mocked(checkComposition).mockReset();
     const base = await realpath(await mkdtemp(join(tmpdir(), 'b4m-mtools-')));
     root = join(base, 'product');
     runFolder = join(base, 'userData', 'marketing', PRODUCT, 'run-1');
@@ -119,6 +127,7 @@ describe('marketing tools', () => {
       exec: vi.fn(async () => ({ stdout: '', stderr: '', code: 0 })),
       readEnv: vi.fn(async () => ({ APP_USER: 'demo@acme-notes.test', APP_PASSWORD: PASSWORD })),
       sessionCredits: () => 12,
+      runFinished: vi.fn(),
       now: () => new Date('2026-12-04T10:00:00.000Z'),
     };
     pageUrl = `${TEST_APP_URL}/notes`;
@@ -138,6 +147,7 @@ describe('marketing tools', () => {
       'marketing_boot_app',
       'marketing_capture',
       'marketing_voice',
+      'marketing_check',
       'marketing_render',
       'marketing_save_draft',
       'marketing_finish_run',
@@ -443,12 +453,15 @@ describe('marketing tools', () => {
   describe('marketing_render', () => {
     beforeEach(async () => {
       await mkdir(join(runFolder, 'comp-9x16'), { recursive: true });
-      vi.mocked(renderCut).mockImplementation(async (_toolchain, _exec, input) => ({
-        videoPath: join(input.runFolder, 'out', '9x16.mp4'),
-        posterPath: join(input.runFolder, 'out', '9x16.jpg'),
-        durationMs: 20_000,
-        bytes: 1000,
-      }));
+      vi.mocked(renderCut).mockImplementation(async (_toolchain, _exec, input) => {
+        input.beforeRender?.();
+        return {
+          videoPath: join(input.runFolder, 'out', '9x16.mp4'),
+          posterPath: join(input.runFolder, 'out', '9x16.jpg'),
+          durationMs: 20_000,
+          bytes: 1000,
+        };
+      });
     });
 
     it('renders a composition inside the run folder and returns relative paths', async () => {
@@ -478,14 +491,86 @@ describe('marketing tools', () => {
       expect(vi.mocked(renderCut)).not.toHaveBeenCalled();
     });
 
-    it('marketing_render stops at MAX_RENDERS_PER_RUN', async () => {
+    it('marketing_render stops at MAX_RENDERS_PER_RUN, refusing before it spends a check', async () => {
       for (let index = 0; index < MAX_RENDERS_PER_RUN; index++) {
         await run('marketing_render', { composition_dir: 'comp-9x16', aspect: '9:16' });
       }
+      const checksBefore = grant.counters.checks;
       await expect(run('marketing_render', { composition_dir: 'comp-9x16', aspect: '9:16' })).rejects.toThrow(
         /renders/
       );
       expect(vi.mocked(renderCut)).toHaveBeenCalledTimes(MAX_RENDERS_PER_RUN);
+      expect(grant.counters.checks).toBe(checksBefore);
+    });
+
+    it('spends a check, not a render, when the render fails its check', async () => {
+      vi.mocked(renderCut).mockRejectedValue(new Error('hyperframes check found 1 error(s):\n- lint: bad'));
+
+      const message = await run('marketing_render', { composition_dir: 'comp-9x16', aspect: '9:16' }).catch(
+        (error: Error) => error.message
+      );
+
+      expect(grant.counters).toMatchObject({ renders: 0, checks: 1 });
+      expect(message).toContain('lint: bad');
+      expect(message).toContain(`Renders left: ${MAX_RENDERS_PER_RUN} of ${MAX_RENDERS_PER_RUN}.`);
+      expect(message).toContain(`Checks left: ${MAX_CHECKS_PER_RUN - 1} of ${MAX_CHECKS_PER_RUN}.`);
+    });
+
+    it('counts a render that passed its check, and says what is left', async () => {
+      const result = JSON.parse(await run('marketing_render', { composition_dir: 'comp-9x16', aspect: '9:16' }));
+
+      expect(grant.counters).toMatchObject({ renders: 1, checks: 1 });
+      expect(result.budget).toBe(
+        `Renders left: ${MAX_RENDERS_PER_RUN - 1} of ${MAX_RENDERS_PER_RUN}. ` +
+          `Checks left: ${MAX_CHECKS_PER_RUN - 1} of ${MAX_CHECKS_PER_RUN}.`
+      );
+    });
+  });
+
+  describe('marketing_check', () => {
+    beforeEach(async () => {
+      await mkdir(join(runFolder, 'comp-9x16'), { recursive: true });
+    });
+
+    it('checks a composition inside the run folder without using a render', async () => {
+      const text = await run('marketing_check', { composition_dir: 'comp-9x16' });
+
+      expect(vi.mocked(checkComposition).mock.calls[0]?.[2]).toMatchObject({
+        compositionDir: join(runFolder, 'comp-9x16'),
+        runFolder,
+      });
+      expect(text).toMatch(/passed/);
+      expect(text).toContain(`Renders left: ${MAX_RENDERS_PER_RUN} of`);
+      expect(grant.counters).toMatchObject({ renders: 0, checks: 1 });
+      expect(vi.mocked(renderCut)).not.toHaveBeenCalled();
+    });
+
+    it('reports the findings with the budget left when the check fails', async () => {
+      vi.mocked(checkComposition).mockRejectedValue(new Error('hyperframes check found 1 error(s):\n- layout: hidden'));
+
+      const message = await run('marketing_check', { composition_dir: 'comp-9x16' }).catch(
+        (error: Error) => error.message
+      );
+
+      expect(message).toContain('layout: hidden');
+      expect(message).toContain(`Checks left: ${MAX_CHECKS_PER_RUN - 1} of ${MAX_CHECKS_PER_RUN}.`);
+    });
+
+    it('stops at MAX_CHECKS_PER_RUN, counting the checks renders run', async () => {
+      vi.mocked(renderCut).mockRejectedValue(new Error('hyperframes check found 1 error(s)'));
+      await run('marketing_render', { composition_dir: 'comp-9x16', aspect: '9:16' }).catch(() => undefined);
+      for (let index = 1; index < MAX_CHECKS_PER_RUN; index++) {
+        await run('marketing_check', { composition_dir: 'comp-9x16' });
+      }
+
+      await expect(run('marketing_check', { composition_dir: 'comp-9x16' })).rejects.toThrow(/15 checks/);
+      expect(vi.mocked(checkComposition)).toHaveBeenCalledTimes(MAX_CHECKS_PER_RUN - 1);
+    });
+
+    it('refuses a path outside the run folder before checking', async () => {
+      await expect(run('marketing_check', { composition_dir: '../other' })).rejects.toThrow(/relative/);
+      expect(vi.mocked(checkComposition)).not.toHaveBeenCalled();
+      expect(grant.counters.checks).toBe(0);
     });
 
     it('keeps absolute paths outside the run folder out of the error text', async () => {
@@ -574,6 +659,17 @@ describe('marketing tools', () => {
     it('keeps the cursor short of an item that was neither saved nor skipped', async () => {
       const text = await run('marketing_finish_run', { skipped: [] });
       expect(text).toMatch(/stays/);
+    });
+
+    it('tells the runner the run finished, and every marketing tool refuses afterwards', async () => {
+      const text = await run('marketing_finish_run', { skipped: [] });
+
+      expect(services.runFinished).toHaveBeenCalledExactlyOnceWith(grant);
+      expect(grant.state.finished).toBe(true);
+      expect(text).toMatch(/call no more tools/);
+      await expect(run('marketing_finish_run', { skipped: [] })).rejects.toThrow(/has finished/);
+      await expect(run('marketing_check', { composition_dir: 'x' })).rejects.toThrow(/has finished/);
+      await expect(async () => tool('marketing_render').approval?.({}, context())).rejects.toThrow(/has finished/);
     });
 
     it('refuses a skip without a reason, and one blamed on the daily cap', async () => {

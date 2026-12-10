@@ -149,8 +149,20 @@ describe('StudioProductions with product marketing', () => {
   });
 
   it('disables Make posts while a run is active', async () => {
-    const state = marketingState({ activeRun: { productId: PRODUCT_ID, sessionId: 's9', startedAt: NOW } });
+    const state = marketingState({
+      activeRun: { status: 'running', productId: PRODUCT_ID, sessionId: 's9', startedAt: NOW },
+    });
     await mount(fakeProductionsApi(), fakeMarketing(state));
+    expect(el(`studio-products-make-posts-${PRODUCT_ID}`).hasAttribute('disabled')).toBe(true);
+  });
+
+  it('shows a run that is still starting, with Make posts disabled', async () => {
+    const state = marketingState({
+      products: [product({ status: 'starting' })],
+      activeRun: { status: 'starting', productId: PRODUCT_ID, startedAt: NOW },
+    });
+    await mount(fakeProductionsApi(), fakeMarketing(state));
+    expect(el(`studio-products-status-${PRODUCT_ID}`).textContent).toBe('Starting...');
     expect(el(`studio-products-make-posts-${PRODUCT_ID}`).hasAttribute('disabled')).toBe(true);
   });
 
@@ -363,7 +375,9 @@ describe('StudioProductions with product marketing', () => {
     });
 
     it('disables Run now with the reason while a run is active', async () => {
-      const state = marketingState({ activeRun: { productId: PRODUCT_ID, sessionId: 's9', startedAt: NOW } });
+      const state = marketingState({
+        activeRun: { status: 'running', productId: PRODUCT_ID, sessionId: 's9', startedAt: NOW },
+      });
       const marketing = fakeMarketing(state);
       await mount(fakeProductionsApi(), marketing);
       await openDialog();

@@ -1,0 +1,219 @@
+<!doctype html>
+<!--
+  Starter composition, 16:9 (1920x1080), 20 s. Keep the root element's data-composition-id,
+  data-width, data-height and data-duration, and the window.__timelines registration at the end.
+
+  Layers, back to front: background, screenshot frame (z-index 1), scene text (z-index 10),
+  captions (z-index 20). Text never sits under a screenshot or an opaque panel: scene text lives
+  above the frame, captions below it. Every timed element is a .clip with data-start and
+  data-duration; scenes on one track never overlap in time.
+
+  Text stays inside the title-safe area: 192 to 1728 px across, 108 to 972 px down. Text sits
+  in the left column and the screenshot frame on the right, so they never overlap.
+
+  Replace each screenshot slot's src with a capture, for example screens/<name>-1920x1080.png,
+  and the scene text, captions and brand values below with the plan's own. Assets are referenced
+  only from inside this folder (screens/..., voice/...), never with "../". Add the narration inside
+  the root as <audio id="voice" data-start="0" data-duration="20" src="voice/<name>.mp3"></audio>.
+-->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <style>
+      :root {
+        --brand-background: #0b1220;
+        --brand-ink: #ffffff;
+        --brand-muted: #b8c2d6;
+        --brand-accent: #4cc2ff;
+        --brand-font: 'Helvetica Neue', Arial, sans-serif;
+      }
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background: var(--brand-background);
+      }
+      #root {
+        position: relative;
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background: var(--brand-background);
+        color: var(--brand-ink);
+        font-family: var(--brand-font);
+      }
+      .clip {
+        position: absolute;
+        inset: 0;
+      }
+      .card {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        justify-content: flex-start;
+        gap: 40px;
+        padding: 300px 220px 0 220px;
+        text-align: left;
+      }
+      .card-kicker {
+        font-size: 44px;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        color: var(--brand-accent);
+      }
+      .card-title {
+        font-size: 96px;
+        font-weight: 800;
+        line-height: 1.05;
+      }
+      .card-line {
+        font-size: 52px;
+        color: var(--brand-muted);
+      }
+      .scene-text {
+        position: absolute;
+        z-index: 10;
+        left: 220px;
+        width: 600px;
+        top: 160px;
+        height: 380px;
+        display: flex;
+        flex-direction: column;
+        justify-content: flex-end;
+        gap: 16px;
+      }
+      .scene-kicker {
+        font-size: 40px;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: var(--brand-accent);
+      }
+      .scene-title {
+        font-size: 64px;
+        font-weight: 800;
+        line-height: 1.08;
+      }
+      .shot-frame {
+        position: absolute;
+        z-index: 1;
+        left: 880px;
+        right: 60px;
+        top: 90px;
+        height: 900px;
+        overflow: hidden;
+        border-radius: 32px;
+        background: #1c2638;
+      }
+      .shot {
+        display: block;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        object-position: top center;
+        transform-origin: 50% 30%;
+      }
+      .caption {
+        z-index: 20;
+        top: 600px;
+        bottom: auto;
+        right: auto;
+        width: 820px;
+        height: 340px;
+        display: flex;
+        align-items: flex-start;
+        justify-content: flex-start;
+        padding: 0 0 0 220px;
+        text-align: left;
+        font-size: 48px;
+        font-weight: 700;
+        line-height: 1.2;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root" data-composition-id="main" data-start="0" data-duration="20" data-width="1920" data-height="1080">
+      <!-- Hook: the first 2 seconds. -->
+      <section id="title-card" class="clip card" data-start="0" data-duration="2.5" data-track-index="0">
+        <div class="card-kicker">Product name</div>
+        <h1 class="card-title">The hook line</h1>
+      </section>
+
+      <!-- Scenes: one capture each, text above the frame. -->
+      <section id="scene-1" class="clip" data-start="2.5" data-duration="5" data-track-index="0">
+        <div class="scene-text">
+          <div class="scene-kicker">Highlight one</div>
+          <h2 class="scene-title">What the viewer sees first</h2>
+        </div>
+        <div class="shot-frame">
+          <img
+            class="shot"
+            alt=""
+            src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1920' height='1080'%3E%3Crect width='1920' height='1080' fill='%23d9dee7'/%3E%3C/svg%3E"
+          />
+        </div>
+      </section>
+      <section id="scene-2" class="clip" data-start="7.5" data-duration="5" data-track-index="0">
+        <div class="scene-text">
+          <div class="scene-kicker">Highlight two</div>
+          <h2 class="scene-title">The next thing it does</h2>
+        </div>
+        <div class="shot-frame">
+          <img
+            class="shot"
+            alt=""
+            src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1920' height='1080'%3E%3Crect width='1920' height='1080' fill='%23cfd8e3'/%3E%3C/svg%3E"
+          />
+        </div>
+      </section>
+      <section id="scene-3" class="clip" data-start="12.5" data-duration="4.5" data-track-index="0">
+        <div class="scene-text">
+          <div class="scene-kicker">Highlight three</div>
+          <h2 class="scene-title">Why it matters</h2>
+        </div>
+        <div class="shot-frame">
+          <img
+            class="shot"
+            alt=""
+            src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1920' height='1080'%3E%3Crect width='1920' height='1080' fill='%23c4cfdc'/%3E%3C/svg%3E"
+          />
+        </div>
+      </section>
+
+      <!-- End card. -->
+      <section id="end-card" class="clip card" data-start="17" data-duration="3" data-track-index="0">
+        <h2 class="card-title">Product name</h2>
+        <div class="card-line">The closing line</div>
+      </section>
+
+      <!-- Captions: one phrase per clip, timed from the voice words file, never overlapping. -->
+      <div id="caption-1" class="clip caption" data-start="2.5" data-duration="2.5" data-track-index="1">First caption phrase</div>
+      <div id="caption-2" class="clip caption" data-start="5" data-duration="2.5" data-track-index="1">Second caption phrase</div>
+      <div id="caption-3" class="clip caption" data-start="7.5" data-duration="5" data-track-index="1">Third caption phrase</div>
+      <div id="caption-4" class="clip caption" data-start="12.5" data-duration="4.5" data-track-index="1">Fourth caption phrase</div>
+    </div>
+    <script>
+      const tl = gsap.timeline({ paused: true });
+      tl.fromTo('#title-card .card-title', { opacity: 0, y: 40 }, { opacity: 1, y: 0, duration: 0.4, ease: 'power3.out' }, 0);
+      for (const [id, start, duration] of [
+        ['#scene-1', 2.5, 5],
+        ['#scene-2', 7.5, 5],
+        ['#scene-3', 12.5, 4.5],
+      ]) {
+        tl.fromTo(`${id} .scene-text`, { opacity: 0, y: 30 }, { opacity: 1, y: 0, duration: 0.35, ease: 'power3.out' }, start);
+        tl.fromTo(`${id} .shot`, { scale: 1 }, { scale: 1.08, duration, ease: 'none' }, start);
+      }
+      tl.fromTo('#end-card .card-title', { opacity: 0, scale: 0.94 }, { opacity: 1, scale: 1, duration: 0.4, ease: 'power3.out' }, 17);
+      window.__timelines = window.__timelines || {};
+      window.__timelines['main'] = tl;
+      tl.seek(0);
+    </script>
+  </body>
+</html>

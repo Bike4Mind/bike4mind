@@ -7,7 +7,7 @@ import {
   type ProductBrandFrontmatter,
   type StudioCompositionResponse,
 } from '@bike4mind/common';
-import type { ChatSessionStatusEvent, ChatSessionSummary } from '@shared/chat';
+import type { ChatSessionSummary } from '@shared/chat';
 import { MARKETING_COMMANDS_CHANGED_MESSAGE } from '@shared/marketing';
 import type {
   MarketingCommandSet,
@@ -17,7 +17,7 @@ import type {
   MarketingState,
 } from '@shared/marketing';
 import type { BrowserManager } from '../browser/BrowserManager';
-import type { AutomaticTurnResult, ChatService } from '../ChatService';
+import type { AutomaticTurnResult, AutomaticTurnSettlement, ChatService } from '../ChatService';
 import type { FilesApiClient } from '../files/FilesApiClient';
 import type { MediaApiClient } from '../media/MediaApiClient';
 import { ProductionsError, type ProductionsClient } from '../productions/ProductionsClient';
@@ -38,13 +38,20 @@ import {
   type ProductLedger,
 } from './caps';
 import { commandSetFor, commandSetHash } from './commandSet';
-import { emptyRunScratch, type MarketingGrant, type MarketingGrants, type MarketingServices } from './grant';
+import {
+  emptyRunCounters,
+  emptyRunScratch,
+  type MarketingGrant,
+  type MarketingGrants,
+  type MarketingServices,
+} from './grant';
 import { productIdFor, type MarketingRunRecord, type MarketingStore, type MarketingStoreState } from './MarketingStore';
 import type { DiscoveredProduct } from './products';
 import { readProjectEnv } from './projectEnv';
 import { redoPrompt, runPrompt, setupPrompt } from './prompts';
 import { copyPreviousAssets, createRunFolder, pruneRunFolders } from './runFolders';
 import { decideCursor } from './saveDraft';
+import { seedStarterCompositions } from './starter';
 import type { ExecFn, Toolchain } from './toolchain';
 
 /**
@@ -53,6 +60,11 @@ import type { ExecFn, Toolchain } from './toolchain';
  * interval cap still holds.
  */
 export const FOLLOW_UP_TICK_MS = 60_000;
+/**
+ * After marketing_finish_run the run is over, but its turn still writes a closing summary; a turn
+ * still open this long (ms) after that is stopped, so it never waits on anything unattended.
+ */
+export const FINISHED_TURN_GRACE_MS = 2 * 60_000;
 const WAITING_PAGE_SIZE = 50;
 
 export const MARKETING_OFF_MESSAGE = 'Product marketing is off.';
@@ -125,9 +137,14 @@ type ActiveRun = {
   wallClock?: ReturnType<typeof setTimeout>;
   credits?: number;
   ending: boolean;
+  /** The run's own automatic turn has ended (see turnSettled). */
+  turnSettled: boolean;
 };
 
-type StartingLock = { kind: 'starting'; cancelled: boolean };
+/** How a run ended: its scratch decides the outcome unless it `failed`. */
+type RunEnding = { kind: 'finished' } | { kind: 'turn-ended' } | { kind: 'failed'; message: string };
+
+type StartingLock = { kind: 'starting'; productId: string; startedAt: Date; announced: boolean; cancelled: boolean };
 type RunLock = StartingLock | { kind: 'running'; run: ActiveRun };
 
 const refuse = (message: string): { ok: false; message: string } => ({ ok: false, message });
@@ -156,12 +173,25 @@ function emptyLedger(): ProductLedger {
   return { drafts: [], consecutiveFailures: 0 };
 }
 
+/** The failure a run records when its turn ended before marketing_finish_run; undefined lets its scratch decide. */
+function turnEndFailure(settlement: AutomaticTurnSettlement): string | undefined {
+  switch (settlement.outcome) {
+    case 'completed':
+      return undefined;
+    case 'aborted':
+      return "The run's turn was stopped before it called marketing_finish_run.";
+    case 'failed':
+    case 'expired':
+      return `The model turn failed: ${settlement.error?.trim() || 'no reason was given'}`;
+  }
+}
+
 /**
  * The product marketing scheduler and run lifecycle, and the MarketingGrants ChatService asks.
  * One run at a time across all products. Each run is a fresh Code session on the product holding
- * a grant for exactly its run folder and its approved commands; the run's end (the session's
- * turn settling, the wall-clock cap, a stop, sign-out or quit) always goes through `endRun`,
- * the only caller of MarketingStore.recordRun.
+ * a grant for exactly its run folder and its approved commands; the run's end (marketing_finish_run,
+ * its automatic turn ending, the wall-clock cap, a stop, sign-out or quit) always goes through
+ * `endRun`, the only caller of MarketingStore.recordRun.
  */
 export class MarketingRunner implements MarketingGrants {
   private lock: RunLock | null = null;
@@ -170,6 +200,12 @@ export class MarketingRunner implements MarketingGrants {
   private tickTimer: ReturnType<typeof setTimeout> | undefined;
   private nextTickAt: Date | null = null;
   private toolchainProblems: string[] = [];
+  /**
+   * Finished runs whose turn is still writing its summary, by session: the grant stays (refusing
+   * every marketing tool, see MarketingRunScratch.finished) so the session keeps the run's narrow
+   * tool set until the turn ends or FINISHED_TURN_GRACE_MS stops it.
+   */
+  private readonly lingering = new Map<string, ReturnType<typeof setTimeout>>();
 
   constructor(private readonly deps: MarketingRunnerDeps) {}
 
@@ -191,6 +227,7 @@ export class MarketingRunner implements MarketingGrants {
       exec: this.deps.exec,
       readEnv: readProjectEnv,
       sessionCredits: () => this.activeRun()?.credits,
+      runFinished: grant => this.runFinished(grant),
       now: this.deps.now,
     };
   }
@@ -215,7 +252,11 @@ export class MarketingRunner implements MarketingGrants {
     if (lock?.kind === 'starting') lock.cancelled = true;
     if (lock?.kind === 'running') {
       this.deps.chat.stop(lock.run.sessionId);
-      await this.endRun(lock.run, 'Desktop stopped the run before it finished.');
+      await this.endRun(lock.run, { kind: 'failed', message: 'Desktop stopped the run before it finished.' });
+    }
+    for (const sessionId of [...this.lingering.keys()]) {
+      this.deps.chat.stop(sessionId);
+      this.releaseGrant(sessionId);
     }
     this.pushState();
   }
@@ -312,8 +353,16 @@ export class MarketingRunner implements MarketingGrants {
 
   private async startRun(request: RunRequest): Promise<MarketingResult> {
     if (this.lock) return refuse(BUSY_MESSAGE);
-    const starting: StartingLock = { kind: 'starting', cancelled: false };
+    const starting: StartingLock = {
+      kind: 'starting',
+      productId: request.productId,
+      startedAt: this.deps.now(),
+      // A click shows "Starting" through the slow checks; an automatic attempt stays quiet until it launches.
+      announced: request.trigger === 'manual',
+      cancelled: false,
+    };
     this.lock = starting;
+    if (starting.announced) this.pushState();
     try {
       const prepared = await this.prepareRun(request);
       if (!prepared.ok) return prepared;
@@ -323,7 +372,10 @@ export class MarketingRunner implements MarketingGrants {
       this.deps.logger.warn(`MARKETING: a run could not start: ${messageOf(error)}`);
       return refuse(`The run could not start: ${messageOf(error)}`);
     } finally {
-      if (this.lock === starting) this.lock = null;
+      if (this.lock === starting) {
+        this.lock = null;
+        if (starting.announced) this.pushState();
+      }
     }
   }
 
@@ -395,6 +447,8 @@ export class MarketingRunner implements MarketingGrants {
           runFolder
         )
       : false;
+    // A redo with its earlier compositions in previous/ edits those instead.
+    if (!previousCopied) await seedStarterCompositions(runFolder);
 
     const created = await this.deps.chat.createCodeSession({ directory: prepared.realRoot, workspace: false });
     if (!created.ok) {
@@ -425,7 +479,7 @@ export class MarketingRunner implements MarketingGrants {
       runFolder,
       brand,
       commands: prepared.commands,
-      counters: { boots: 0, captures: 0, voice: 0, renders: 0, music: 0 },
+      counters: emptyRunCounters(),
       state: {
         ...emptyRunScratch(),
         ...(request.redo
@@ -447,6 +501,7 @@ export class MarketingRunner implements MarketingGrants {
       redo: request.redo !== undefined,
       grant,
       ending: false,
+      turnSettled: false,
     };
     if (starting.cancelled) {
       await this.removeSession(sessionId);
@@ -471,17 +526,18 @@ export class MarketingRunner implements MarketingGrants {
     const summary = request.redo ? `${productName}, redo of "${request.redo.production.title}"` : productName;
     let accepted: AutomaticTurnResult;
     try {
-      accepted = await this.deps.chat.startAutomaticTurn(sessionId, text, {
-        kind: 'marketing-run',
-        productId: request.productId,
-        runId,
-        summary,
-      });
+      accepted = await this.deps.chat.startAutomaticTurn(
+        sessionId,
+        text,
+        { kind: 'marketing-run', productId: request.productId, runId, summary },
+        settlement => this.turnSettled(run, settlement)
+      );
     } catch (error) {
       accepted = { ok: false, busy: false, error: messageOf(error) };
     }
     if (!accepted.ok) {
-      await this.endRun(run, `The run could not start: ${accepted.error}`);
+      run.turnSettled = true;
+      await this.endRun(run, { kind: 'failed', message: `The run could not start: ${accepted.error}` });
       return refuse(`The run could not start: ${accepted.error}`);
     }
     // Stopped while the turn was being accepted: the stop came too early to reach the reply.
@@ -518,11 +574,32 @@ export class MarketingRunner implements MarketingGrants {
     );
   }
 
-  /** The session's settled turn ends the run; a 'done' before its first settled turn is not the run's. */
-  sessionStatus(event: ChatSessionStatusEvent): void {
+  /** marketing_finish_run ends its run at once; the turn writing the summary is let finish (see `lingering`). */
+  private runFinished(grant: MarketingGrant): void {
     const run = this.activeRun();
-    if (!run || event.sessionId !== run.sessionId) return;
-    if (event.status === 'done' && (event.settledTurns ?? 0) > 0) void this.endRun(run);
+    if (!run || run.grant !== grant || run.ending) return;
+    void this.endRun(run, { kind: 'finished' });
+  }
+
+  /**
+   * The run's own automatic turn ended. Before marketing_finish_run that ends the run: failed for a
+   * failed or stopped turn, by its scratch for one that completed. After it, the grant goes.
+   */
+  private turnSettled(run: ActiveRun, settlement: AutomaticTurnSettlement): void {
+    run.turnSettled = true;
+    if (run.ending) {
+      this.releaseGrant(run.sessionId);
+      return;
+    }
+    const failure = turnEndFailure(settlement);
+    void this.endRun(run, failure === undefined ? { kind: 'turn-ended' } : { kind: 'failed', message: failure });
+  }
+
+  private releaseGrant(sessionId: string): void {
+    const timer = this.lingering.get(sessionId);
+    if (timer !== undefined) this.deps.clearTimer(timer);
+    this.lingering.delete(sessionId);
+    this.grants.delete(sessionId);
   }
 
   /** Keeps the active run's spent credits current, for the draft's cost line. */
@@ -534,19 +611,33 @@ export class MarketingRunner implements MarketingGrants {
   private async expire(run: ActiveRun): Promise<void> {
     if (run.ending) return;
     this.deps.chat.stop(run.sessionId);
-    await this.endRun(run, `The run reached its ${RUN_WALL_CLOCK_MS / 60_000}-minute limit and was stopped.`);
+    await this.endRun(run, {
+      kind: 'failed',
+      message: `The run reached its ${RUN_WALL_CLOCK_MS / 60_000}-minute limit and was stopped.`,
+    });
   }
 
   /**
    * The single teardown: revoke the grant, stop the session's background processes, record the
-   * outcome (backoff on failure, cursor only on success), release the lock. `failure` forces a
-   * failed outcome; without it the run's scratch decides.
+   * outcome (backoff on failure, cursor only on success), release the lock. A run that finished
+   * while its turn is still open keeps a refusing grant until that turn ends (see `lingering`).
    */
-  private async endRun(run: ActiveRun, failure?: string): Promise<void> {
+  private async endRun(run: ActiveRun, ending: RunEnding): Promise<void> {
     if (run.ending) return;
     run.ending = true;
     if (run.wallClock !== undefined) this.deps.clearTimer(run.wallClock);
-    this.grants.delete(run.sessionId);
+    if (ending.kind === 'finished' && !run.turnSettled) {
+      run.grant.state.finished = true;
+      this.lingering.set(
+        run.sessionId,
+        this.deps.setTimer(() => {
+          this.deps.chat.stop(run.sessionId);
+          this.releaseGrant(run.sessionId);
+        }, FINISHED_TURN_GRACE_MS)
+      );
+    } else {
+      this.releaseGrant(run.sessionId);
+    }
     try {
       await this.deps.background.killSession(run.sessionId);
     } catch (error) {
@@ -558,7 +649,7 @@ export class MarketingRunner implements MarketingGrants {
       this.deps.logger.warn(`MARKETING: could not close the run's browser: ${messageOf(error)}`);
     }
     try {
-      await this.deps.store.recordRun(run.productId, this.outcomeOf(run, failure));
+      await this.deps.store.recordRun(run.productId, this.outcomeOf(run, ending));
     } catch (error) {
       this.deps.logger.warn(`MARKETING: could not record the run: ${messageOf(error)}`);
     }
@@ -567,14 +658,15 @@ export class MarketingRunner implements MarketingGrants {
     this.pushState();
   }
 
-  private outcomeOf(run: ActiveRun, failure: string | undefined): MarketingRunRecord {
+  private outcomeOf(run: ActiveRun, ending: RunEnding): MarketingRunRecord {
     const base = { at: this.deps.now().toISOString(), trigger: run.trigger };
-    if (failure !== undefined) return { ...base, kind: 'failed', message: failure };
+    if (ending.kind === 'failed') return { ...base, kind: 'failed', message: ending.message };
     const { state } = run.grant;
+    const unfinished = ending.kind === 'turn-ended' ? ' The run ended without calling marketing_finish_run.' : '';
     if (run.redo) {
       return state.savedAny
         ? { ...base, kind: 'saved' }
-        : { ...base, kind: 'failed', message: 'The redo ended without saving a draft.' };
+        : { ...base, kind: 'failed', message: `The redo finished without saving a draft.${unfinished}` };
     }
     const commitsNewestFirst = (state.candidates ?? []).flatMap(candidate =>
       candidate.kind === 'commit' ? [candidate.sha] : []
@@ -595,7 +687,7 @@ export class MarketingRunner implements MarketingGrants {
     return {
       ...base,
       kind: 'failed',
-      message: 'The run ended without saving a draft or giving a reason to skip every candidate.',
+      message: `The run finished without saving a draft or giving a reason to skip every candidate.${unfinished}`,
     };
   }
 
@@ -615,6 +707,24 @@ export class MarketingRunner implements MarketingGrants {
 
   private activeRun(): ActiveRun | undefined {
     return this.lock?.kind === 'running' ? this.lock.run : undefined;
+  }
+
+  /** The run the renderer shows: an announced one still starting, or the one running. */
+  private activeRunState(): MarketingState['activeRun'] {
+    const lock = this.lock;
+    if (lock?.kind === 'starting') {
+      return lock.announced
+        ? { status: 'starting', productId: lock.productId, startedAt: lock.startedAt.toISOString() }
+        : null;
+    }
+    if (lock?.kind !== 'running') return null;
+    const { run } = lock;
+    return {
+      status: 'running',
+      productId: run.productId,
+      sessionId: run.sessionId,
+      startedAt: run.startedAt.toISOString(),
+    };
   }
 
   // --- Review ---
@@ -760,7 +870,7 @@ export class MarketingRunner implements MarketingGrants {
     const run = this.activeRun();
     if (!enabled && run?.productId === productId) {
       this.deps.chat.stop(run.sessionId);
-      await this.endRun(run, 'You paused product marketing for this product.');
+      await this.endRun(run, { kind: 'failed', message: 'You paused product marketing for this product.' });
     }
     return this.stateAndPush();
   }
@@ -800,10 +910,7 @@ export class MarketingRunner implements MarketingGrants {
 
   async state(): Promise<MarketingState> {
     const stored = this.deps.store.current();
-    const run = this.activeRun();
-    const activeRun = run
-      ? { productId: run.productId, sessionId: run.sessionId, startedAt: run.startedAt.toISOString() }
-      : null;
+    const activeRun = this.activeRunState();
     if (!stored.experimentEnabled) return { experimentEnabled: false, products: [], activeRun };
     const [discovered, waiting] = await Promise.all([this.deps.discover(), this.waitingCounts()]);
     return {
@@ -860,7 +967,8 @@ export class MarketingRunner implements MarketingGrants {
     if (commandSetHash(commands) !== approval.hash || commandSetHash(approval.commands) !== approval.hash) {
       return 'commands-changed';
     }
-    if (this.activeRun()?.productId === product.id) return 'running';
+    const active = this.activeRunState();
+    if (active?.productId === product.id) return active.status;
     if (!record.enabled) return 'paused';
     const backoff = record.ledger.backoffUntil ? Date.parse(record.ledger.backoffUntil) : NaN;
     if (backoff > now.getTime()) return 'backing-off';

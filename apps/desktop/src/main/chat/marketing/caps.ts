@@ -20,7 +20,10 @@ export const MAX_BOOTS_PER_RUN = 2;
 export const MAX_CAPTURES_PER_RUN = 48;
 export const MAX_VOICE_CALLS_PER_RUN = 4;
 export const MAX_TTS_CHARS = 1_500;
+/** Renders that passed their check and started; a failed check never spends one. */
 export const MAX_RENDERS_PER_RUN = 6;
+/** `hyperframes check` runs, from marketing_check and from each render's own check; bounds a fix loop. */
+export const MAX_CHECKS_PER_RUN = 15;
 export const MAX_UPLOADS_PER_DRAFT = 40;
 export const MAX_MUSIC_CALLS_PER_RUN = 1;
 

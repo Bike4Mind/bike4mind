@@ -20,6 +20,7 @@ export const MARKETING_TOOL_NAMES = [
   'marketing_boot_app',
   'marketing_capture',
   'marketing_voice',
+  'marketing_check',
   'marketing_render',
   'marketing_save_draft',
   'marketing_finish_run',
@@ -40,10 +41,23 @@ export type MarketingRunScratch = {
   bootedProcessId?: string;
   /** Set on a redo run; cleared once the redo is saved. */
   supersedes?: { id: string; depth: number; note: string };
+  /** Set by marketing_finish_run: the run has ended and every marketing tool refuses from then on. */
+  finished?: boolean;
 };
 
 /** Per-run tool counters, each bumped before the call it counts so a failing loop still reaches its cap. */
-export type MarketingRunCounters = { boots: number; captures: number; voice: number; renders: number; music: number };
+export type MarketingRunCounters = {
+  boots: number;
+  captures: number;
+  voice: number;
+  checks: number;
+  renders: number;
+  music: number;
+};
+
+export function emptyRunCounters(): MarketingRunCounters {
+  return { boots: 0, captures: 0, voice: 0, checks: 0, renders: 0, music: 0 };
+}
 
 /**
  * One marketing run's standing approval, held by the runner for exactly one session. `brand` and
@@ -75,6 +89,8 @@ export type MarketingServices = {
   readEnv: typeof readProjectEnv;
   /** Credits this run's session has spent so far, for the draft's cost line. */
   sessionCredits(): number | undefined;
+  /** marketing_finish_run was called under `grant`: the runner ends that run now, not when its turn ends. */
+  runFinished(grant: MarketingGrant): void;
   now?: () => Date;
 };
 
@@ -198,8 +214,8 @@ const GRANT_COVERABLE_TOOLS: ReadonlySet<string> = new Set([
 
 /**
  * Ungated reads the run prompts rely on ("read the product's repository freely", reuse
- * `previous/`, load the Hyperframes skills). The grant never sees them because they ask nobody;
- * they send nothing anywhere (`skill` only returns a skill's text).
+ * `previous/`). The grant never sees them because they ask nobody; they send nothing anywhere
+ * (`skill` only returns a skill's text).
  */
 const MARKETING_READ_TOOLS: ReadonlySet<string> = new Set(['file_read', 'glob_files', 'grep_search', 'skill']);
 

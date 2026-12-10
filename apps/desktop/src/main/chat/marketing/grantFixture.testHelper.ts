@@ -1,5 +1,5 @@
 import { ProductBrandFrontmatterSchema, type ProductBrandFrontmatter } from '@bike4mind/common';
-import { emptyRunScratch, type MarketingGrant } from './grant';
+import { emptyRunCounters, emptyRunScratch, type MarketingGrant } from './grant';
 
 export const TEST_APP_URL = 'http://localhost:4100';
 
@@ -35,7 +35,7 @@ export function testGrant(root: string, runFolder: string, overrides: Partial<Ma
     runFolder,
     brand: testBrand(),
     commands: { start: 'pnpm dev', seed: 'pnpm seed:demo', toolchain: [] },
-    counters: { boots: 0, captures: 0, voice: 0, renders: 0, music: 0 },
+    counters: emptyRunCounters(),
     state: emptyRunScratch(),
     ...overrides,
   };

@@ -1,5 +1,6 @@
 import { mkdir, realpath, stat } from 'node:fs/promises';
 import { join, sep } from 'node:path';
+import { syncRunAssets } from './starter';
 import { hyperframesArgs, type ExecFn, type Toolchain } from './toolchain';
 
 export type RenderAspect = '9:16' | '16:9';
@@ -18,12 +19,17 @@ const STDERR_TAIL_LINES = 40;
 const STDERR_TAIL_CHARS = 2000;
 const CHECK_SECTIONS = ['lint', 'runtime', 'layout', 'motion', 'contrast', 'craft', 'audio'] as const;
 
-export interface RenderCutInput {
+export interface CheckCompositionInput {
   /** Must resolve inside `runFolder`. */
   compositionDir: string;
   runFolder: string;
-  aspect: RenderAspect;
   signal: AbortSignal;
+}
+
+export interface RenderCutInput extends CheckCompositionInput {
+  aspect: RenderAspect;
+  /** Runs once the check has passed, right before the render starts; a throw stops the render. */
+  beforeRender?: () => void;
 }
 
 export interface RenderedCut {
@@ -79,24 +85,24 @@ function errorIssues(stdout: string, stderr: string, code: number): string[] {
   return issues;
 }
 
-/**
- * Validates, renders and measures one cut. Paths are fixed under `<runFolder>/out`; only the composition
- * directory comes from the caller and it must live inside the run folder.
- */
-export async function renderCut(toolchain: Toolchain, exec: ExecFn, input: RenderCutInput): Promise<RenderedCut> {
-  const stem = FILE_STEM[input.aspect];
-  if (stem === undefined) throw new Error(`Refused: unknown aspect ${String(input.aspect)}.`);
+/** The real run folder and composition directory, refused unless the second is strictly inside the first. */
+async function containedPaths(input: CheckCompositionInput): Promise<{ root: string; compositionDir: string }> {
   const root = await realpath(input.runFolder);
   const compositionDir = await realpath(input.compositionDir);
   if (!isInside(root, compositionDir) || compositionDir === root) {
     throw new Error('Refused: the composition directory is not inside the run folder.');
   }
-  const outDir = join(root, 'out');
-  await mkdir(outDir, { recursive: true });
-  const videoPath = join(outDir, `${stem}.mp4`);
-  const posterPath = join(outDir, `${stem}.jpg`);
-  const { signal } = input;
+  return { root, compositionDir };
+}
 
+async function runCheck(
+  toolchain: Toolchain,
+  exec: ExecFn,
+  root: string,
+  compositionDir: string,
+  signal: AbortSignal
+): Promise<void> {
+  await syncRunAssets(root, compositionDir);
   const check = await exec('npx', hyperframesArgs(['check', '--json', compositionDir]), {
     cwd: root,
     env: toolchain.env(),
@@ -112,6 +118,37 @@ export async function renderCut(toolchain: Toolchain, exec: ExecFn, input: Rende
   if (check.code !== 0) {
     throw new Error(`hyperframes check failed (exit ${check.code}): ${check.stderr.slice(-STDERR_TAIL_CHARS).trim()}`);
   }
+}
+
+/**
+ * Copies the run's screens and voice into the composition (see syncRunAssets) and runs
+ * `hyperframes check` on it; throws naming the error findings. Renders nothing.
+ */
+export async function checkComposition(
+  toolchain: Toolchain,
+  exec: ExecFn,
+  input: CheckCompositionInput
+): Promise<void> {
+  const { root, compositionDir } = await containedPaths(input);
+  await runCheck(toolchain, exec, root, compositionDir, input.signal);
+}
+
+/**
+ * Checks, renders and measures one cut. Paths are fixed under `<runFolder>/out`; only the composition
+ * directory comes from the caller and it must live inside the run folder.
+ */
+export async function renderCut(toolchain: Toolchain, exec: ExecFn, input: RenderCutInput): Promise<RenderedCut> {
+  const stem = FILE_STEM[input.aspect];
+  if (stem === undefined) throw new Error(`Refused: unknown aspect ${String(input.aspect)}.`);
+  const { root, compositionDir } = await containedPaths(input);
+  const outDir = join(root, 'out');
+  await mkdir(outDir, { recursive: true });
+  const videoPath = join(outDir, `${stem}.mp4`);
+  const posterPath = join(outDir, `${stem}.jpg`);
+  const { signal } = input;
+
+  await runCheck(toolchain, exec, root, compositionDir, signal);
+  input.beforeRender?.();
 
   await run(
     exec,

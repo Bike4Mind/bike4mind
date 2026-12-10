@@ -20,13 +20,20 @@ export const STATUS_LABEL: Record<MarketingProductStatus, string> = {
   'commands-unapproved': 'Commands need your review',
   'commands-changed': 'Commands changed, review again',
   ready: 'Ready',
+  starting: 'Starting...',
   running: 'Making posts',
   'backing-off': 'Waiting after a failed run',
   paused: 'Paused',
 };
 
 /** The statuses where the commands are approved, so the product can be run. */
-export const APPROVED_STATUSES: readonly MarketingProductStatus[] = ['ready', 'running', 'backing-off', 'paused'];
+export const APPROVED_STATUSES: readonly MarketingProductStatus[] = [
+  'ready',
+  'starting',
+  'running',
+  'backing-off',
+  'paused',
+];
 
 const formatWhen = (iso: string) =>
   new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });

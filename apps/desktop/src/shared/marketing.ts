@@ -8,7 +8,22 @@ import { productionIdSchema } from './productions';
  */
 
 export type MarketingProductStatus =
-  'needs-setup' | 'commands-unapproved' | 'commands-changed' | 'ready' | 'running' | 'backing-off' | 'paused';
+  | 'needs-setup'
+  | 'commands-unapproved'
+  | 'commands-changed'
+  | 'ready'
+  | 'starting'
+  | 'running'
+  | 'backing-off'
+  | 'paused';
+
+/**
+ * The one run in progress. 'starting' covers a Make posts click from the moment it is accepted
+ * until the run's session exists (checks, toolchain preflight, run folder); it has no session yet.
+ */
+export type MarketingActiveRun =
+  | { status: 'starting'; productId: string; startedAt: string }
+  | { status: 'running'; productId: string; sessionId: string; startedAt: string };
 
 export interface MarketingProduct {
   /** First 12 hex characters of a digest of the product root. */
@@ -56,7 +71,7 @@ export interface MarketingCommandSet {
 export interface MarketingState {
   experimentEnabled: boolean;
   products: MarketingProduct[];
-  activeRun: { productId: string; sessionId: string; startedAt: string } | null;
+  activeRun: MarketingActiveRun | null;
 }
 
 /** What approveCommands refuses with when the brand file changed under the user; the renderer matches it to reload the dialog. */
