@@ -797,7 +797,7 @@ describe('POST /api/user-api-keys - product scope entitlement', () => {
     };
   });
 
-  // Scopes the hasOptiAccess flag alone gates, derived so this file names no overlay product.
+  // Scopes gated by the access flag alone, derived from the registry rather than named.
   const offeredFor = (hasOptiAccess: boolean) =>
     genericApiKeyScopesFor({
       hasOptiAccess,
@@ -806,13 +806,13 @@ describe('POST /api/user-api-keys - product scope entitlement', () => {
       bypass: false,
       entitlements: new Set<string>(),
     }).map(s => s.value as string);
-  const optiGated = offeredFor(true).filter(value => !offeredFor(false).includes(value));
+  const flagGated = offeredFor(true).filter(value => !offeredFor(false).includes(value));
 
-  it('derives at least one scope gated by the opti-access flag', () => {
-    expect(optiGated.length).toBeGreaterThan(0);
+  it('derives at least one scope gated by the access flag', () => {
+    expect(flagGated.length).toBeGreaterThan(0);
   });
 
-  it.each(['hearth:read', 'overwatch:read', 'marketing-reports:write', ...optiGated])(
+  it.each(['hearth:read', 'overwatch:read', 'marketing-reports:write', ...flagGated])(
     'refuses %s to a user without that product and never calls the service',
     async scope => {
       const { req, res } = post({ name: 'k', scopes: ['me:read', scope] });
