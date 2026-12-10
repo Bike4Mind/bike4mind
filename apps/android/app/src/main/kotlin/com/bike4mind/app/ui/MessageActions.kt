@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.TransactionTooLargeException
 import android.widget.Toast
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
@@ -55,7 +56,8 @@ class MessageActions internal constructor(
                 clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(context.getString(R.string.app_name), text)))
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: RuntimeException) {
+            } catch (e: RuntimeException) {
+                if (!e.isTooLarge()) throw e
                 onProblem(context.getString(R.string.message_too_large))
                 return@launch
             }
@@ -71,11 +73,14 @@ class MessageActions internal constructor(
             context.startActivity(shareTextIntent(text, chooserTitle))
         } catch (_: ActivityNotFoundException) {
             onProblem(context.getString(R.string.message_share_no_app))
-        } catch (_: RuntimeException) {
+        } catch (e: RuntimeException) {
+            if (!e.isTooLarge()) throw e
             onProblem(context.getString(R.string.message_too_large))
         }
     }
 }
+
+private fun Throwable.isTooLarge(): Boolean = generateSequence(this) { it.cause }.any { it is TransactionTooLargeException }
 
 @Composable
 fun rememberMessageActions(onProblem: (String) -> Unit = {}): MessageActions {

@@ -12,7 +12,10 @@ data class SessionPage(val sessions: List<SessionSummary>, val nextCursor: Strin
 enum class QuestStatus {
     PENDING, RUNNING, DONE, STOPPED,
 
-    /** A stored turn with no status: written before status tracking, so finished. Only the transcript list maps to it. */
+    /**
+     * A stored turn with no status: written before status tracking, or an image turn still generating (ImageGeneration
+     * and ImageEdit in b4m-core/services leave it unset until they settle). Only the session quests list maps to it.
+     */
     LEGACY,
     UNKNOWN;
 

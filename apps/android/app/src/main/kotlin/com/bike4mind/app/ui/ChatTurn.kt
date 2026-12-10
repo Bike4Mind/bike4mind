@@ -148,7 +148,8 @@ internal fun Turn(
                 modifier = Modifier.testTag("chat-failed-turn"),
                 retryTag = "chat-failed-turn-retry-btn",
             )
-            reply.isNullOrEmpty() && !turn.settled -> PendingReplyIndicator()
+            // LEGACY is also an image turn still generating (status unset until it settles), so it keeps the indicator.
+            reply.isNullOrEmpty() && !turn.status.isTerminal -> PendingReplyIndicator()
             reply != null -> {
                 val shareable = turn.shareableReply
                 var selecting by rememberSaveable(turn.id) { mutableStateOf(false) }

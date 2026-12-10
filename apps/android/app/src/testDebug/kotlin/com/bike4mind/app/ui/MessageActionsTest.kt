@@ -27,6 +27,7 @@ import com.bike4mind.kit.sessions.QuestStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -152,6 +153,12 @@ class MessageActionsTest {
         assertEquals(listOf("Copy", "Share"), actionsOf("message-assistant").labels())
     }
 
+    @Test
+    fun aLegacyTurnWithNoReplyYetStillShowsThePendingIndicator() {
+        show(reply = "", status = QuestStatus.LEGACY)
+        compose.onNodeWithTag("message-pending").assertExists()
+    }
+
     private val tooLarge = RuntimeException(TransactionTooLargeException())
 
     private fun refusingActions(problems: MutableList<String>, clipboard: Clipboard = RefusingClipboard(tooLarge)) =
@@ -175,6 +182,20 @@ class MessageActionsTest {
         val problems = mutableListOf<String>()
         refusingActions(problems).copy("x".repeat(10))
         assertEquals(listOf(app.getString(R.string.message_too_large)), problems)
+    }
+
+    @Test
+    fun anUnrelatedShareFailureIsNotReportedAsTooLarge() {
+        val problems = mutableListOf<String>()
+        val actions = MessageActions(
+            object : ContextWrapper(app) {
+                override fun startActivity(intent: Intent?) = throw SecurityException("denied")
+            },
+            RefusingClipboard(tooLarge),
+            CoroutineScope(Dispatchers.Unconfined),
+        ) { problems += it }
+        assertThrows(SecurityException::class.java) { actions.share("x") }
+        assertEquals(emptyList<String>(), problems)
     }
 
     private class RefusingClipboard(private val failure: RuntimeException) : Clipboard {
