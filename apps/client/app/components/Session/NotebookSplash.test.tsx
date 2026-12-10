@@ -9,11 +9,12 @@ import NotebookSplash from './NotebookSplash';
 
 const apiGet = vi.fn();
 const isMobile = vi.fn(() => false);
+const splashSettings = { showSplashCards: false };
 
 vi.mock('@client/app/contexts/ApiContext', () => ({ api: { get: (url: string) => apiGet(url) } }));
 vi.mock('@client/app/contexts/UserContext', () => ({ useUser: () => ({ currentUser: { name: 'Ada' } }) }));
 vi.mock('@client/app/contexts/UserSettingsContext', () => ({
-  useUserSettings: () => ({ settings: { showSplashCards: false } }),
+  useUserSettings: () => ({ settings: splashSettings }),
 }));
 vi.mock('@client/app/hooks/data/modals', () => ({ useGetModals: () => [] }));
 vi.mock('@client/app/hooks/useIsMobile', () => ({ useIsMobile: () => isMobile() }));
@@ -122,9 +123,20 @@ describe('NotebookSplash column', () => {
     apiGet.mockReset();
     apiGet.mockReturnValue(new Promise(() => undefined));
     isMobile.mockReturnValue(false);
+    splashSettings.showSplashCards = false;
   });
 
   const column = () => screen.getByTestId('notebook-splash-column');
+  const CENTRED_OFFSET = 'max(calc(16px + 8vh), calc(50vh - 200px))';
+  // jsdom drops a max() value from computed style, so read padding-top from the column's own generated rule.
+  const columnPaddingTop = () => {
+    const css = [...document.querySelectorAll('style')].map(tag => tag.textContent ?? '').join('');
+    for (const cls of column().classList) {
+      const rule = css.match(new RegExp(`\\.${cls}\\{[^}]*?padding-top:([^;}]+)`));
+      if (rule) return rule[1];
+    }
+    return undefined;
+  };
 
   // Centring the column moved what was on screen whenever the tour offer (about 119px) arrived in the welcome
   // card or the composer below changed the pane height. A top offset that follows only the viewport leaves
@@ -133,7 +145,15 @@ describe('NotebookSplash column', () => {
     renderSplash();
 
     expect(getComputedStyle(column()).justifyContent).toBe('flex-start');
-    expect(getComputedStyle(column()).paddingTop).toBe('calc(16px + 8vh)');
+    expect(columnPaddingTop()).toBe(CENTRED_OFFSET);
+  });
+
+  // The greeting alone sits mid-pane; with the cards below it the offset stays short so they fit above the composer.
+  it('uses the short top offset while the prompt cards are on', () => {
+    splashSettings.showSplashCards = true;
+    renderSplash();
+
+    expect(columnPaddingTop()).toBe('calc(16px + 8vh)');
   });
 
   it('still scrolls when the content outgrows a short pane', () => {
@@ -148,7 +168,7 @@ describe('NotebookSplash column', () => {
 
     expect(getComputedStyle(column()).overflow).toBe('auto');
     expect(getComputedStyle(column()).justifyContent).toBe('flex-start');
-    expect(getComputedStyle(column()).paddingTop).toBe('calc(16px + 8vh)');
+    expect(columnPaddingTop()).toBe(CENTRED_OFFSET);
   });
 
   it('renders the welcome card below the greeting, so its late growth only pushes content further down', () => {

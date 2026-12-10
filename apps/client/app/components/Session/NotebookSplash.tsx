@@ -32,6 +32,9 @@ const SKY_LINES_RESERVED = { desktop: 2, mobile: 3 };
 // or the composer below resizing never moves what is already on screen. vh, not dvh, so a mobile toolbar
 // collapsing does not move it either.
 const SPLASH_TOP_OFFSET = 'calc(16px + 8vh)';
+// Without the prompt cards the greeting is alone, so it sits mid-pane: 200px is about half of the top bar, the
+// composer and the greeting block together. Still viewport-only, so nothing moves once it is on screen.
+const SPLASH_TOP_OFFSET_CENTRED = `max(${SPLASH_TOP_OFFSET}, calc(50vh - 200px))`;
 
 // Shake animation for the magic 8-ball logo
 const shakeAnimation = keyframes`
@@ -754,7 +757,7 @@ const NotebookSplash: React.FC = () => {
         flexDirection: 'column',
         justifyContent: 'flex-start',
         alignItems: 'center',
-        pt: SPLASH_TOP_OFFSET,
+        pt: settings.showSplashCards ? SPLASH_TOP_OFFSET : SPLASH_TOP_OFFSET_CENTRED,
         pb: { xs: 3, sm: 4 },
         px: { xs: 2, sm: 4 },
         gap: { xs: 3, sm: 3 },
