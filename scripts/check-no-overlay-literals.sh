@@ -43,7 +43,10 @@ LOCK_BENIGN_RE='integrity: sha[0-9]+-[A-Za-z0-9+/]+=*[}]'
 content_matches() {
   local excludes=() f path re stripped rc=0 list
   for f in ${SKIP_FILES[@]+"${SKIP_FILES[@]}"}; do excludes+=(":(exclude,literal)$f"); done
-  list=$(mktemp)
+  list=$(mktemp) || {
+    echo "ERROR: mktemp failed" >&2
+    return 2
+  }
   # C locale throughout: in a UTF-8 locale, regex matching and BSD sed skip or
   # reject bytes that are not valid UTF-8, which would drop a real match.
   LC_ALL=C git -c core.quotePath=false grep -z -lIE -e "$PATTERN" -- . ${excludes[@]+"${excludes[@]}"} > "$list" || rc=$?
@@ -66,10 +69,11 @@ content_matches() {
 }
 
 all_matches() {
-  local content names
+  local content tracked names
   content=$(content_matches) || return
-  names=$(git -c core.quotePath=false ls-files | LC_ALL=C grep -E -e "$PATTERN" || true)
-  printf '%s\n%s\n' "$content" "$names" | grep -v '^$' | sort -u || true
+  tracked=$(git -c core.quotePath=false ls-files) || return
+  names=$(LC_ALL=C grep -E -e "$PATTERN" <<< "$tracked") || [ $? -eq 1 ] || return 2
+  printf '%s\n%s\n' "$content" "$names" | { grep -v '^$' || [ $? -eq 1 ]; } | sort -u
 }
 
 if [ "${1:-}" = "--list" ]; then

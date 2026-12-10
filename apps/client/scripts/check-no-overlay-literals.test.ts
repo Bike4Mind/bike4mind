@@ -15,6 +15,7 @@ const SCRIPT_SOURCE = fs.readFileSync(
 const WORD = ['quan', 'tum'].join('');
 // Bracketed so an allowlist entry does not itself match the guarded pattern.
 const WORD_RE = ['quan[t]', 'um'].join('');
+const GIT = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
 
 const tempDirs: string[] = [];
 afterAll(() => {
@@ -174,6 +175,13 @@ describe('check-no-overlay-literals.sh', () => {
     expect(out).toContain('src/latin1.txt');
   });
 
+  it('strips a benign token from a non-UTF-8 file under a UTF-8 locale', () => {
+    const key = ['POT', 'ION', 'QUEST'].join('');
+    const latin1 = Buffer.from(`caf\u00e9 ${key}\n`, 'latin1');
+    const env = { ...process.env, LC_ALL: 'en_US.UTF-8' };
+    expect(runGuard({ 'src/latin1.txt': latin1 }, ['# empty'], [], env).status).toBe(0);
+  });
+
   it('fails closed when a candidate cannot be stripped', () => {
     const realSed = spawnSync('sh', ['-c', 'command -v sed'], { encoding: 'utf8' }).stdout.trim();
     const shimDir = fs.mkdtempSync(path.join(os.tmpdir(), 'overlay-literals-sed-'));
@@ -186,6 +194,20 @@ describe('check-no-overlay-literals.sh', () => {
     const { status, out } = runGuard({ 'src/secrets.ts': `${key}\n` }, ['# empty'], [], env);
     expect(status).toBe(1);
     expect(out).toContain('src/secrets.ts');
+  });
+
+  it.each([
+    ['mktemp', 'exit 1'],
+    ['git', `for a; do [ "$a" = ls-files ] && exit 128; done\nexec ${GIT} "$@"`],
+  ])('fails closed when %s fails', (tool, body) => {
+    const shimDir = fs.mkdtempSync(path.join(os.tmpdir(), 'overlay-literals-shim-'));
+    tempDirs.push(shimDir);
+    fs.writeFileSync(path.join(shimDir, tool), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    const env = { ...process.env, PATH: `${shimDir}${path.delimiter}${process.env.PATH ?? ''}` };
+    const files = { [`src/${WORD}.ts`]: 'plain\n', 'src/a.ts': `const x = '${WORD}';\n` };
+    for (const args of [[], ['--list']]) {
+      expect(runGuard(files, ['# empty'], args, env).status).toBeGreaterThan(1);
+    }
   });
 
   it('--list omits skipped and benign-only files', () => {
