@@ -41,6 +41,12 @@ export const MODERATION_POLICY = {
   strikeScoreFloor: 0.7,
 } as const;
 
+/**
+ * @deprecated Use {@link MODERATION_WELFARE_CATEGORIES} from `@bike4mind/common`. Kept so existing imports of
+ * this published package still compile.
+ */
+export const MODERATION_NON_STRIKE_CATEGORIES: readonly string[] = MODERATION_WELFARE_CATEGORIES;
+
 /** Whether a hit carries a {@link MODERATION_WELFARE_CATEGORIES} label. Pure. */
 export function isWelfareHit(hit: Pick<IModerationHit, 'categories'>): boolean {
   return (hit.categories ?? []).some(category => MODERATION_WELFARE_CATEGORIES.includes(category));

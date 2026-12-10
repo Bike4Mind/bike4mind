@@ -392,7 +392,10 @@ export interface ModerationReviewUser {
   moderation: IUserModeration;
   /** Whether a retained hit carries a {@link MODERATION_SEVERE_CATEGORIES} label newer than the last status change. */
   hasUnreviewedSevereHit: boolean;
-  /** Whether a retained hit carries a {@link MODERATION_WELFARE_CATEGORIES} label newer than the last status change. */
+  /**
+   * Whether a retained hit carries a {@link MODERATION_WELFARE_CATEGORIES} label newer than the last status change
+   * and inside {@link MODERATION_WELFARE_REVIEW_WINDOW_MS}.
+   */
   hasUnreviewedWelfareHit: boolean;
 }
 
@@ -1380,7 +1383,8 @@ export interface IUserRepository
   recordModerationHit: (userId: string, hit: IModerationHit) => Promise<IUserDocument | null>;
   /**
    * The admin text-moderation review list: users in a {@link MODERATION_REVIEW_STATUSES} status, plus
-   * users with a severe-category hit newer than their last status change. Most recent hit first.
+   * users with a severe-category hit newer than their last status change, plus users with a welfare
+   * (self-harm) hit newer than that and inside MODERATION_WELFARE_REVIEW_WINDOW_MS. Most recent hit first.
    */
   findModerationReviewQueue: (limit: number) => Promise<ModerationReviewUser[]>;
   /** How many users {@link findModerationReviewQueue} would list, counting stops at `limit`. */

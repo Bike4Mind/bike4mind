@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi, Mock } from 'vitest';
 import {
+  MODERATION_NON_STRIKE_CATEGORIES,
   MODERATION_POLICY,
   countHitsWithinWindow,
   evaluateModerationPolicy,
@@ -7,9 +8,15 @@ import {
   applyModerationHit,
   moderationEscalationAlert,
   isModerationStrike,
+  isWelfareHit,
   moderationStrikeWarning,
 } from './moderationPolicy';
-import { MODERATION_WELFARE_REVIEW_WINDOW_MS, type IModerationHit, type UserModerationStatus } from '@bike4mind/common';
+import {
+  MODERATION_WELFARE_CATEGORIES,
+  MODERATION_WELFARE_REVIEW_WINDOW_MS,
+  type IModerationHit,
+  type UserModerationStatus,
+} from '@bike4mind/common';
 
 const NOW = new Date('2026-07-03T12:00:00Z');
 const hoursAgo = (h: number) => new Date(NOW.getTime() - h * 60 * 60 * 1000);
@@ -463,5 +470,34 @@ describe('moderationPolicy - applyModerationHit bursts', () => {
     const results = await burst(users, [scored(['self-harm'], 0.9), scored(['self-harm'], 0.9)]);
 
     expect(results.map(r => r.alert?.reasons ?? null)).toEqual([['welfare'], null]);
+  });
+});
+
+describe('moderationPolicy - welfare category matching', () => {
+  it.each([
+    { categories: ['self-harm'] },
+    { categories: ['self-harm/intent'] },
+    { categories: ['self-harm/instructions'] },
+    { categories: ['violence', 'self-harm'] },
+  ])('treats $categories as a welfare hit', ({ categories }) => {
+    expect(isWelfareHit({ categories })).toBe(true);
+  });
+
+  // Exact labels only: a variant must fall through to the strike path, never into the welfare exemption.
+  it.each([
+    { categories: ['Self-Harm'] },
+    { categories: ['SELF-HARM'] },
+    { categories: ['self_harm'] },
+    { categories: ['self-harm/other'] },
+    { categories: ['selfharm'] },
+    { categories: ['harassment/threatening'] },
+    { categories: [] },
+  ])('does not treat $categories as a welfare hit, and still strikes on it', ({ categories }) => {
+    expect(isWelfareHit({ categories })).toBe(false);
+    expect(isModerationStrike({ categories, scores: Object.fromEntries(categories.map(c => [c, 0.9])) })).toBe(true);
+  });
+
+  it('keeps the deprecated non-strike alias equal to the welfare list', () => {
+    expect(MODERATION_NON_STRIKE_CATEGORIES).toBe(MODERATION_WELFARE_CATEGORIES);
   });
 });
