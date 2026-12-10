@@ -39,13 +39,14 @@ vi.mock('@bike4mind/services', () => ({
   sharingService: { cancelInviteById, authorizeByInviteType, resolveRedeemableInvite, resolveAddressedInvite },
 }));
 const recordSpaceAudit = vi.hoisted(() => vi.fn(async () => undefined));
+const markRevoked = vi.hoisted(() => vi.fn());
 vi.mock('@bike4mind/database', () => ({
   spaceAuditRepository: { record: recordSpaceAudit },
   withTransaction: async (fn: () => unknown) => fn(),
   spaceRepository: {},
   adminSettingsRepository: {},
   Invite: { findById: vi.fn() },
-  inviteRepository: {},
+  inviteRepository: { markRevoked },
   fabFileRepository: {},
   sessionRepository: {},
   projectRepository: {},
@@ -177,6 +178,32 @@ describe('DELETE /api/invites/[id]', () => {
       expect.objectContaining({ db: expect.any(Object) })
     );
     expect(res._getJSONData()).toEqual({ id: '507f1f77bcf86cd799439021', remaining: 0 });
+  });
+
+  it('stamps revokedAt on a link-only Session invite so its link reads as revoked', async () => {
+    const closed = { id: '507f1f77bcf86cd799439021', type: 'Session', isLinkOnly: true, remaining: 0 };
+    cancelInviteById.mockResolvedValue(closed);
+    markRevoked.mockResolvedValue({ ...closed, revokedAt: '2026-01-01T00:00:00.000Z' });
+    const { req, res } = createMocks({ method: 'DELETE', query: { id: closed.id } });
+    Object.assign(req, { user: { id: 'u1' } });
+    await mockRefs.deleteHandler!(req, res);
+
+    expect(markRevoked).toHaveBeenCalledWith(closed.id);
+    expect(res._getJSONData()).toMatchObject({ revokedAt: '2026-01-01T00:00:00.000Z' });
+  });
+
+  it('leaves revokedAt alone on a named Session invite', async () => {
+    cancelInviteById.mockResolvedValue({
+      id: '507f1f77bcf86cd799439021',
+      type: 'Session',
+      isLinkOnly: false,
+      remaining: 0,
+    });
+    const { req, res } = createMocks({ method: 'DELETE', query: { id: '507f1f77bcf86cd799439021' } });
+    Object.assign(req, { user: { id: 'u1' } });
+    await mockRefs.deleteHandler!(req, res);
+
+    expect(markRevoked).not.toHaveBeenCalled();
   });
 
   it('returns 400 when id is missing', async () => {

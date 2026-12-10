@@ -95,7 +95,7 @@ const handler = baseApi()
       if (await isDisabledSpaceInviteKey(id)) throw new NotFoundError('Invite not found');
 
       const updatedInvite = await withTransaction(async () => {
-        const cancelled = await sharingService.cancelInviteById(
+        let cancelled = await sharingService.cancelInviteById(
           req.user,
           { id },
           {
@@ -110,6 +110,15 @@ const handler = baseApi()
             },
           }
         );
+        // closeInvite alone leaves revokedAt unset; canViewInvite needs it to tell a share link's
+        // holder it was revoked. Same stamp as DELETE /api/v1/sessions/{id}/invites/{invite_id}.
+        if (
+          cancelled &&
+          (cancelled.type === InviteType.FabFile || cancelled.type === InviteType.Session) &&
+          isLinkOnlyInvite(cancelled)
+        ) {
+          cancelled = (await inviteRepository.markRevoked(cancelled.id)) ?? cancelled;
+        }
         if (cancelled?.type === InviteType.Space) {
           await spaceAuditRepository.record({
             spaceId: cancelled.documentId,
