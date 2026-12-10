@@ -219,6 +219,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/admin/moderation-incidents/[id]/view` | GET | jwt | `admin:*` | GET: `logs:read_restricted` | no | - | 1: `hooks/data/moderationIncidents.ts` |
 | `/api/admin/moderation-incidents/summary` | GET | jwt | `admin:*` | GET: `support:read` or `users:moderate` or `logs:read_restricted` | no | - | 1: `hooks/data/moderationIncidents.ts` |
 | `/api/admin/moderation-review` | GET | jwt | `admin:*` | GET: `support:read` or `users:moderate` | no | - | 1: `hooks/data/textModerationReview.ts` |
+| `/api/admin/moderation-review/[userId]/flagged-message` | GET | jwt | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/textModerationReview.ts` |
 | `/api/admin/morning-brief` | GET | jwt | - | GET: `support:read` | no | - | 1: `components/admin/MorningBriefCard.tsx` |
 | `/api/admin/oauth-clients` | GET, POST | jwt+key | `admin:*` | GET: `support:read` or `identity:manage`; POST: `settings:manage` | no | - | 1: `utils/oauthClientAPICalls.ts` |
 | `/api/admin/oauth-clients/[id]` | PATCH | jwt+key | `admin:*` | PATCH: `identity:manage` | no | - | 1: `utils/oauthClientAPICalls.ts` |
