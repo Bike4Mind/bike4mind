@@ -218,13 +218,17 @@ const handler = baseApi({
       const before =
         auditedFields.length > 0 || auditsStorageOverride ? await organizationRepository.findById(orgId) : null;
 
+      const mergeSent = loopsGreenCiMergeDisabled !== undefined;
       const profileSent =
-        loopsGreenCiMergeDisabled === undefined ||
-        currentCredits !== undefined ||
-        Object.values(profile).some(value => value !== undefined);
-      let updatedOrganization = !profileSent
-        ? null
-        : profile.sharingPolicy !== undefined || (req.user!.isAdmin && currentCredits !== undefined)
+        !mergeSent || currentCredits !== undefined || Object.values(profile).some(value => value !== undefined);
+      // The merge setting is not a profile field, so it is written beside the profile update, in its transaction.
+      const writeMergeSetting = async () => {
+        await organizationRepository.update({ id: orgId, loopsGreenCiMergeDisabled });
+        return organizationRepository.findById(orgId);
+      };
+      const updatedOrganization = !profileSent
+        ? await writeMergeSetting()
+        : profile.sharingPolicy !== undefined || (req.user!.isAdmin && currentCredits !== undefined) || mergeSent
           ? await withTransaction(async () => {
               if (req.user!.isAdmin && currentCredits !== undefined)
                 await applyAdminCreditEdit(req, orgId, currentCredits);
@@ -236,16 +240,12 @@ const handler = baseApi({
                   action: 'policy.updated',
                 });
               }
-              return updated;
+              return mergeSent ? writeMergeSetting() : updated;
             }).catch(async (error: unknown) => {
               await auditBalanceCapRefusal(req, error, 'org.credits.adjusted');
               throw error;
             })
           : await updateProfile();
-      if (loopsGreenCiMergeDisabled !== undefined) {
-        await organizationRepository.update({ id: orgId, loopsGreenCiMergeDisabled });
-        updatedOrganization = await organizationRepository.findById(orgId);
-      }
       if (!updatedOrganization) throw new NotFoundError('Organization not found');
 
       const changes: { field: string; before: unknown; after: unknown }[] = before

@@ -377,13 +377,15 @@ describe('PUT /api/organizations/[id] - loopsGreenCiMergeDisabled', () => {
     expect(credits.updateOrg).not.toHaveBeenCalled();
   });
 
-  it('also applies a profile field sent with it', async () => {
+  it('also applies a profile field sent with it, in one transaction', async () => {
+    credits.withTransaction.mockClear();
     const { req, res } = mocks({ id: 'owner1', isAdmin: false }, 'PUT');
     req.body = { loopsGreenCiMergeDisabled: false, name: 'renamed' };
     await mockRefs.putHandler!(req, res);
     expect(res._getStatusCode()).toBe(200);
     expect(update).toHaveBeenCalled();
     expect(credits.updateOrg).toHaveBeenCalledWith({ id: 'org1', loopsGreenCiMergeDisabled: false });
+    expect(credits.withTransaction).toHaveBeenCalledTimes(1);
   });
 
   it.each([
