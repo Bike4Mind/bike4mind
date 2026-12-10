@@ -15,12 +15,10 @@ function scheduledLabel(date: Date, now: number): string {
 /** The next scheduled run beside the run control; nothing for a scan that only runs by hand. */
 export function ScheduledRun({
   at,
-  unavailable,
   testId,
   level = 'body-md',
 }: {
   at: string | null;
-  unavailable?: boolean;
   testId: string;
   level?: 'body-md' | 'body-sm';
 }) {
@@ -29,13 +27,6 @@ export function ScheduledRun({
     const timer = setInterval(() => setNow(Date.now()), 60_000);
     return () => clearInterval(timer);
   }, []);
-  if (unavailable) {
-    return (
-      <Typography level={level} sx={{ color: 'admin.inkMuted' }} data-testid={testId}>
-        Schedule unavailable
-      </Typography>
-    );
-  }
   const date = at ? new Date(at) : undefined;
   if (!date || Number.isNaN(date.getTime())) return null;
   return (

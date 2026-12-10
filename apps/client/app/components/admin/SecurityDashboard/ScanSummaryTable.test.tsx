@@ -1,4 +1,3 @@
-import { CloudScanRequestProvider } from './CloudScanRequest';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
@@ -11,35 +10,23 @@ import type {
   IssueFilingStatus,
   SecurityDashboardOverview,
   SecurityDashboardProwlerSnapshot,
-  SecurityScanSchedules,
 } from '@client/app/hooks/data/admin';
 
 const mocks = vi.hoisted(() => ({
   overview: vi.fn(),
-  schedules: vi.fn(),
   prowler: vi.fn(),
   attack: vi.fn(),
   filing: vi.fn(),
-  runCloud: { mutate: vi.fn(), isPending: false },
   runProbes: { mutate: vi.fn(), isPending: false },
   currentUser: { isAdmin: true } as Record<string, unknown>,
   routes: [] as { path: string }[],
   navigate: vi.fn(),
 }));
 vi.mock('@client/app/hooks/data/admin', () => ({
-  SECURITY_DASHBOARD_CLOUD_QUERY_KEY: ['admin', 'security-dashboard', 'cloud'],
-  useSecurityDashboardCloud: () => ({
-    data: {
-      checkedAt: mocks.overview().data?.checks.find((check: { id: string }) => check.id === 'cloud')?.lastCheckedAt,
-    },
-    isLoading: false,
-  }),
   useSecurityDashboardOverview: mocks.overview,
-  useSecurityScanSchedules: mocks.schedules,
   useSecurityDashboardProwler: mocks.prowler,
   useAttackSimulationData: mocks.attack,
   useIssueFilingStatus: mocks.filing,
-  useRunCloudSecurityScan: () => mocks.runCloud,
   useRunAttackSimulation: () => mocks.runProbes,
 }));
 vi.mock('@client/app/contexts/UserContext', () => ({ useUser: () => ({ currentUser: mocks.currentUser }) }));
@@ -56,9 +43,9 @@ const theme = extendTheme({ ...getThemeConfig() });
 const NOW = new Date('2026-11-02T12:00:00.000Z');
 
 const overview: SecurityDashboardOverview = {
-  overallScore: 80,
-  totalChecks: 2,
-  passedChecks: 1,
+  overallScore: 70,
+  totalChecks: 1,
+  passedChecks: 0,
   lastUpdated: '2026-11-02T10:00:00.000Z',
   nextScanInMinutes: null,
   checks: [
@@ -72,22 +59,7 @@ const overview: SecurityDashboardOverview = {
       severityCounts: { critical: 0, high: 2, medium: 5, low: 0 },
       lastCheckedAt: '2026-11-01T12:00:00.000Z',
     },
-    {
-      id: 'cloud',
-      label: 'Cloud',
-      status: 'disabled',
-      enabled: false,
-      score: null,
-      summary: '',
-      severityCounts: { critical: 0, high: 0, medium: 0, low: 0 },
-      lastCheckedAt: null,
-    },
   ],
-};
-
-const schedules: SecurityScanSchedules = {
-  web: { enabled: true, dayOfWeek: 0, timeOfDay: '02:00', nextRunAt: '2026-11-05T12:00:00.000Z' },
-  cloud: { enabled: false, dayOfWeek: 0, timeOfDay: '02:00', nextRunAt: null },
 };
 
 const prowler: SecurityDashboardProwlerSnapshot = {
@@ -143,11 +115,9 @@ const Harness = ({ activeScan, onSelect }: { activeScan: SecurityScan; onSelect:
 const renderTable = (onSelect = vi.fn(), activeScan: SecurityScan = 'web') => {
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <CloudScanRequestProvider>
-        <CssVarsProvider theme={theme}>
-          <Harness activeScan={activeScan} onSelect={onSelect} />
-        </CssVarsProvider>
-      </CloudScanRequestProvider>
+      <CssVarsProvider theme={theme}>
+        <Harness activeScan={activeScan} onSelect={onSelect} />
+      </CssVarsProvider>
     </QueryClientProvider>
   );
   return onSelect;
@@ -161,14 +131,11 @@ describe('ScanSummaryTable', () => {
   beforeEach(() => {
     vi.useFakeTimers({ now: NOW, toFake: ['Date'] });
     mocks.overview.mockReturnValue({ data: overview, isError: false, refetch: vi.fn() });
-    mocks.schedules.mockReturnValue({ data: schedules, refetch: vi.fn() });
     mocks.prowler.mockReturnValue({ data: prowler, isLoading: false, isError: false, refetch: vi.fn() });
     mocks.attack.mockReturnValue({ data: attack, isLoading: false, isError: false, refetch: vi.fn() });
     mocks.filing.mockReturnValue({ data: filing, isError: false, refetch: vi.fn() });
-    for (const runner of [mocks.runCloud, mocks.runProbes]) {
-      runner.mutate.mockReset();
-      runner.isPending = false;
-    }
+    mocks.runProbes.mutate.mockReset();
+    mocks.runProbes.isPending = false;
     mocks.currentUser = { isAdmin: true };
     mocks.routes.splice(0, mocks.routes.length, { path: '/admin/ext/issue-filing' });
     vi.mocked(toast.success).mockReset();
@@ -181,10 +148,8 @@ describe('ScanSummaryTable', () => {
     expect(row('web')).toHaveTextContent('Website');
     expect(screen.queryByRole('columnheader', { name: 'Status' })).not.toBeInTheDocument();
     expect(screen.getByTestId('security-scans-summary-web-findings-high')).toHaveTextContent('2 high');
-    expect(screen.getByTestId('security-scans-summary-web-next')).toHaveTextContent('Scheduled in 3 days');
-
-    expect(screen.getByTestId('security-scans-summary-cloud-status')).toHaveTextContent('Not run');
-    expect(screen.queryByTestId('security-scans-summary-cloud-next')).not.toBeInTheDocument();
+    expect(screen.getByTestId('security-scans-summary-web-next')).toHaveTextContent('Scheduled in 6 days');
+    expect(screen.queryByTestId('security-scans-summary-cloud-row')).not.toBeInTheDocument();
 
     expect(screen.getByTestId('security-scans-summary-prowler-findings')).toHaveTextContent(/^None$/);
     expect(screen.getByTestId('security-scans-summary-prowler-next')).toHaveTextContent('Scheduled in 7 days');
@@ -195,7 +160,7 @@ describe('ScanSummaryTable', () => {
   it('gives each severity with findings its own pill and tone, and none to a zero count', () => {
     const counted = { ...overview.checks[0], severityCounts: { critical: 1, high: 16, medium: 4, low: 9 } };
     mocks.overview.mockReturnValue({
-      data: { ...overview, checks: [counted, overview.checks[1]] },
+      data: { ...overview, checks: [counted] },
       isError: false,
       refetch: vi.fn(),
     });
@@ -213,9 +178,9 @@ describe('ScanSummaryTable', () => {
   });
 
   it('keeps what the findings cannot say: disabled, running and a failed run', () => {
-    const disabled = { ...overview.checks[1], lastCheckedAt: '2026-11-01T12:00:00.000Z' };
+    const disabled = { ...overview.checks[0], status: 'disabled' as const };
     mocks.overview.mockReturnValue({
-      data: { ...overview, checks: [overview.checks[0], disabled] },
+      data: { ...overview, checks: [disabled] },
       isError: false,
       refetch: vi.fn(),
     });
@@ -226,7 +191,7 @@ describe('ScanSummaryTable', () => {
       refetch: vi.fn(),
     });
     renderTable();
-    expect(screen.getByTestId('security-scans-summary-cloud-status')).toHaveTextContent('Disabled');
+    expect(screen.getByTestId('security-scans-summary-web-status')).toHaveTextContent('Disabled');
     const runState = screen.getByTestId('security-scans-summary-active-defense-run-state');
     expect(runState).toHaveTextContent('Run failed');
     expect(runState).toHaveAttribute('data-tone', 'bad');
@@ -271,8 +236,14 @@ describe('ScanSummaryTable', () => {
     });
 
     it('does not mark a scan that never ran', () => {
+      mocks.overview.mockReturnValue({
+        data: { ...overview, checks: [{ ...overview.checks[0], lastCheckedAt: null }] },
+        isError: false,
+        refetch: vi.fn(),
+      });
       renderTable();
-      expect(screen.queryByTestId('security-scans-summary-cloud-stale')).not.toBeInTheDocument();
+      expect(screen.getByTestId('security-scans-summary-web-status')).toHaveTextContent('Not run');
+      expect(screen.queryByTestId('security-scans-summary-web-stale')).not.toBeInTheDocument();
     });
   });
 
@@ -280,8 +251,8 @@ describe('ScanSummaryTable', () => {
     const onSelect = renderTable();
     fireEvent.click(screen.getByTestId('security-scans-summary-prowler-row'));
     expect(onSelect).toHaveBeenLastCalledWith('prowler');
-    fireEvent.keyDown(screen.getByTestId('security-scans-summary-cloud-row'), { key: 'Enter' });
-    expect(onSelect).toHaveBeenLastCalledWith('cloud');
+    fireEvent.keyDown(screen.getByTestId('security-scans-summary-active-defense-row'), { key: 'Enter' });
+    expect(onSelect).toHaveBeenLastCalledWith('active-defense');
   });
 
   it('marks the row of the open scan and no other', () => {
@@ -296,23 +267,14 @@ describe('ScanSummaryTable', () => {
     expect(screen.getByTestId('security-scans-summary-web-status')).toHaveTextContent('Unavailable');
   });
 
-  it('says the schedule is unavailable, rather than showing none, when the schedules failed to load', () => {
-    mocks.schedules.mockReturnValue({ data: undefined, isError: true, refetch: vi.fn() });
+  it('shows the website next run from its fixed weekly slot, with no updating bar when idle', () => {
     renderTable();
-    for (const id of ['web', 'cloud']) {
-      expect(screen.getByTestId(`security-scans-summary-${id}-next`)).toHaveTextContent('Schedule unavailable');
-    }
-    expect(screen.getByTestId('security-scans-summary-prowler-next')).toHaveTextContent('Scheduled in 7 days');
-  });
-
-  it('skeletons the web and cloud next run, and hides the updating bar, until the schedules arrive', () => {
-    mocks.schedules.mockReturnValue({ data: undefined, isError: false, isFetching: true, refetch: vi.fn() });
-    renderTable();
-    for (const id of ['web', 'cloud']) {
-      expect(screen.queryByTestId(`security-scans-summary-${id}-next`)).not.toBeInTheDocument();
-    }
+    expect(screen.getByTestId('security-scans-summary-web-next')).toHaveAttribute(
+      'datetime',
+      '2026-11-08T02:00:00.000Z'
+    );
     expect(screen.getByTestId('security-scans-summary-web-run-link')).toBeInTheDocument();
-    expect(screen.getByTestId('security-scans-summary-cloud-run-btn')).toBeInTheDocument();
+    expect(screen.getByTestId('security-scans-summary-active-defense-run-btn')).toBeInTheDocument();
     expect(screen.queryByTestId('security-scans-summary-updating')).not.toBeInTheDocument();
   });
 
@@ -334,10 +296,9 @@ describe('ScanSummaryTable', () => {
       expect(screen.getByRole('columnheader', { name: 'Filed' })).toBeInTheDocument();
       expect(screen.queryByRole('columnheader', { name: 'Issues' })).not.toBeInTheDocument();
       expect(issues('web')).toHaveTextContent('2 created, 1 closed');
-      expect(issues('cloud')).toHaveTextContent('Not filed, filing is off');
     });
 
-    it('gives Prowler the cloud run, since both scans file under the cloud source', () => {
+    it('gives Prowler the run filed under the cloud source', () => {
       renderTable();
       expect(issues('prowler')).toHaveTextContent('Not filed, filing is off');
     });
@@ -402,7 +363,7 @@ describe('ScanSummaryTable', () => {
     it('says never filed in every row when no filing run exists yet', () => {
       mocks.filing.mockReturnValue({ data: { ...filing, latestRunPerSource: [] }, isError: false, refetch: vi.fn() });
       renderTable();
-      for (const id of ['web', 'cloud', 'prowler', 'active-defense']) {
+      for (const id of ['web', 'prowler', 'active-defense']) {
         expect(issues(id)).toHaveTextContent(/^Never filed$/);
       }
     });
@@ -425,14 +386,11 @@ describe('ScanSummaryTable', () => {
     const runButton = (id: string) => screen.getByTestId(`security-scans-summary-${id}-run-btn`);
     const runLink = (id: string) => screen.getByTestId(`security-scans-summary-${id}-run-link`);
 
-    it('gives the scans started here a visible Run button named for its scan', () => {
+    it('gives the scan started here a visible Run button named for its scan', () => {
       renderTable();
-      expect(runButton('cloud')).toHaveAccessibleName('Run cloud baseline scan');
       expect(runButton('active-defense')).toHaveAccessibleName('Run active defense probes');
-      for (const id of ['cloud', 'active-defense']) {
-        expect(runButton(id)).toHaveTextContent('Run');
-        expect(runButton(id).closest('[data-row-actions]')).toBeNull();
-      }
+      expect(runButton('active-defense')).toHaveTextContent('Run');
+      expect(runButton('active-defense').closest('[data-row-actions]')).toBeNull();
     });
 
     it('links the website scan to the workflow page it starts from, in a new tab', () => {
@@ -469,7 +427,7 @@ describe('ScanSummaryTable', () => {
       mocks.currentUser = { isAdmin: false, adminPermissions: ['support:read'] };
       const recent = { ...overview.checks[0], lastCheckedAt: '2026-11-02T11:00:00.000Z' };
       mocks.overview.mockReturnValue({
-        data: { ...overview, checks: [recent, overview.checks[1]] },
+        data: { ...overview, checks: [recent] },
         isError: false,
         refetch: vi.fn(),
       });
@@ -478,35 +436,29 @@ describe('ScanSummaryTable', () => {
       expect(screen.queryByTestId('security-scans-summary-web-run-cooldown')).not.toBeInTheDocument();
     });
 
-    it.each([
-      ['cloud', mocks.runCloud, 'Cloud baseline scan queued. Results appear here when it finishes.'],
-      ['active-defense', mocks.runProbes, 'Active defense probes started.'],
-    ] as const)('starts the %s scan with its own request without selecting the row', (id, runner, message) => {
+    it('starts the active defense probes with their own request without selecting the row', () => {
       const onSelect = renderTable();
-      fireEvent.click(runButton(id));
+      fireEvent.click(runButton('active-defense'));
 
-      expect(runner.mutate).toHaveBeenCalledTimes(1);
+      expect(mocks.runProbes.mutate).toHaveBeenCalledTimes(1);
       expect(onSelect).not.toHaveBeenCalled();
       act(() => {
-        if (id === 'cloud') runner.mutate.mock.calls[0][1].onSuccess({ canRun: true, queued: true });
-        else runner.mutate.mock.calls[0][1].onSuccess();
+        mocks.runProbes.mutate.mock.calls[0][1].onSuccess();
       });
-      expect(toast.success).toHaveBeenCalledWith(message);
+      expect(toast.success).toHaveBeenCalledWith('Active defense probes started.');
     });
 
-    it.each([
-      ['cloud', mocks.runCloud, 'Cloud baseline scan could not be started: Scan already running'],
-      ['active-defense', mocks.runProbes, 'Active defense probes could not be started: Scan already running'],
-    ] as const)("keeps a failed %s start under the table with the server's message", (id, runner, message) => {
+    it("keeps a failed start under the table with the server's message", () => {
+      const message = 'Active defense probes could not be started: Scan already running';
       renderTable();
-      expect(screen.queryByTestId(`security-scans-summary-${id}-start-error`)).not.toBeInTheDocument();
-      fireEvent.click(runButton(id));
+      expect(screen.queryByTestId('security-scans-summary-active-defense-start-error')).not.toBeInTheDocument();
+      fireEvent.click(runButton('active-defense'));
       act(() => {
-        runner.mutate.mock.calls[0][1].onError({ response: { data: { error: 'Scan already running' } } });
+        mocks.runProbes.mutate.mock.calls[0][1].onError({ response: { data: { error: 'Scan already running' } } });
       });
 
       expect(toast.error).toHaveBeenCalledWith(message);
-      const alert = screen.getByTestId(`security-scans-summary-${id}-start-error`);
+      const alert = screen.getByTestId('security-scans-summary-active-defense-start-error');
       expect(alert).toHaveTextContent(message);
       expect(alert).toHaveAttribute('role', 'alert');
     });
@@ -523,22 +475,6 @@ describe('ScanSummaryTable', () => {
 
       fireEvent.click(runButton('active-defense'));
       expect(screen.queryByTestId('security-scans-summary-active-defense-start-error')).not.toBeInTheDocument();
-    });
-
-    it('says when the scan is available again in place of the button during the cooldown', () => {
-      const recent = { ...overview.checks[1], status: 'pass' as const, lastCheckedAt: '2026-11-02T10:00:00.000Z' };
-      mocks.overview.mockReturnValue({
-        data: { ...overview, checks: [overview.checks[0], recent] },
-        isError: false,
-        refetch: vi.fn(),
-      });
-      renderTable();
-
-      expect(screen.getByTestId('security-scans-summary-cloud-run-cooldown')).toHaveTextContent(
-        /^Available in 22 hours$/
-      );
-      expect(screen.queryByTestId('security-scans-summary-cloud-run-btn')).not.toBeInTheDocument();
-      expect(runButton('active-defense')).not.toBeDisabled();
     });
 
     it('uses the 30 minute active defense cooldown from the last finished run', () => {
@@ -564,6 +500,7 @@ describe('ScanSummaryTable', () => {
       expect(screen.getByTestId('security-scans-summary-active-defense-run-cooldown')).toHaveTextContent(
         /^Available in 20 minutes$/
       );
+      expect(screen.queryByTestId('security-scans-summary-active-defense-run-btn')).not.toBeInTheDocument();
     });
 
     it('waits for the last run before allowing a start, without selecting the row', () => {
@@ -584,15 +521,12 @@ describe('ScanSummaryTable', () => {
       mocks.runProbes.isPending = true;
       renderTable();
       expect(runButton('active-defense')).toBeDisabled();
-      expect(runButton('cloud')).not.toBeDisabled();
     });
 
-    it('disables every Run button for an admin without settings:manage', () => {
+    it('disables the Run button for an admin without settings:manage', () => {
       mocks.currentUser = { isAdmin: false, adminPermissions: ['support:read'] };
       renderTable();
-      for (const id of ['cloud', 'active-defense']) {
-        expect(runButton(id)).toBeDisabled();
-      }
+      expect(runButton('active-defense')).toBeDisabled();
     });
   });
 
