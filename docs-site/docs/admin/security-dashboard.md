@@ -11,7 +11,7 @@ The Security Dashboard is the first place to look when something seems wrong wit
 
 You open it from **Security** in the admin sidebar. A help button in the page header opens this article.
 
-A delegated admin with `support:read` can open the page and read every view. Changing the website scan schedule, running the probes and the **Security settings** button need `settings:manage`; without it they show disabled. The website scan starts on GitHub, where starting a run needs write access to the repository. **Review cluster** and the held signup grants **Open** button also show disabled, with the reason on hover: the user list is for full administrators only, and held signup grants need `credits:adjust`. Without `settings:manage` the Abuse controls view is read-only and shows only the default values. See [Delegated admin permissions](./delegated-permissions.md).
+A delegated admin with `support:read` can open the page and read every view. Running the probes and the **Security settings** button need `settings:manage`; without it they show disabled. The website scan starts on GitHub, where starting a run needs write access to the repository. **Review cluster** and the held signup grants **Open** button also show disabled, with the reason on hover: the user list is for full administrators only, and held signup grants need `credits:adjust`. Without `settings:manage` the Abuse controls view is read-only and shows only the default values. See [Delegated admin permissions](./delegated-permissions.md).
 
 ## Views
 
@@ -87,7 +87,7 @@ A table at the top lists each scan type: **Website**, **Prowler** and **Active d
 |--------|-------------|
 | **Last run** | How long ago the latest run happened, with the exact UTC time on hover. A **Stale** marker appears when the latest run is more than 30 days old, and a marker shows a run that is in progress or that failed |
 | **Findings** | One pill for each severity that has open findings, for example "2 high" and "5 medium". It reads "None" when nothing was found, and "Not run", "Disabled" or "Unavailable" when there is no result to show |
-| **Next run** | How you start the scan. **Active defense** has a **Run** button; during the cooldown it is replaced by the time until you can run it again, for example "Available in 20 minutes". **Website** has a **Start on GitHub** link, which opens the scan's workflow page in a new tab so you can start the run there. The workflow does not know which deployment you came from. With its inputs left blank, it scans the site in the `OWASP_ZAP_TARGET` repository variable (the live site) and sends the result to the staging dashboard: to scan staging, set its **target** input to the staging URL, and to see the result on the production dashboard, set its **stage** input to `production`. **Prowler** has nothing to start: it runs weekly from an internal pipeline, every Monday at 03:43 UTC, so the cell reads "Runs weekly". A scan on a weekly schedule also shows when its next scheduled run starts |
+| **Next run** | How you start the scan. **Active defense** has a **Run** button; during the cooldown it is replaced by the time until you can run it again, for example "Available in 20 minutes". **Website** has a **Start on GitHub** link, which opens the scan's workflow page in a new tab so you can start an extra run there; the scan also runs on its own every Sunday at 02:00 UTC. The workflow does not know which deployment you came from. With its inputs left blank, it scans the site in the `OWASP_ZAP_TARGET` repository variable (the live site) and sends the result to the staging dashboard: to scan staging, set its **target** input to the staging URL, and to see the result on the production dashboard, set its **stage** input to `production`. **Prowler** has nothing to start: it runs weekly from an internal pipeline, every Monday at 03:43 UTC, so the cell reads "Runs weekly". A scan on a weekly schedule also shows when its next scheduled run starts |
 
 Select a row to open that scan's panel below the table. The selected row is highlighted, and the open panel is kept in the page address.
 
@@ -99,13 +99,13 @@ Every panel opens the same way: the scan's name, a line with its finding counts 
 
 | Panel | What it does |
 |-------|--------------|
-| **Website** | Results of the automated website vulnerability scan, with a link to start it on GitHub and a weekly schedule switch |
+| **Website** | Results of the automated website vulnerability scan, with a link to start an extra run on GitHub. It runs weekly on its own, on Sundays at 02:00 UTC |
 | **Prowler** | Results of a cloud account audit. It runs weekly from an internal pipeline, and the panel shows when the next run starts. Results appear here after each run |
 | **Active defense** | Live probes against the platform, the findings they reproduce, and the history of runs |
 
 ### Scan cooldowns
 
-After the probes run, the **Run** button is replaced by a message for a cooldown period. The message tells you how long remains before you can run them again. Turning the website scan's weekly schedule on or off takes effect right away.
+After the probes run, the **Run** button is replaced by a message for a cooldown period. The message tells you how long remains before you can run them again.
 
 ## Abuse controls view
 

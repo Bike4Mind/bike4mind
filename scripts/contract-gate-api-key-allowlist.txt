@@ -159,8 +159,6 @@ apps/client/pages/api/admin/security-dashboard/waf-logs-insights.ts
 apps/client/pages/api/admin/security-dashboard/waf-traffic.ts
 apps/client/pages/api/admin/security-dashboard/web-owasp-ingest.ts
 apps/client/pages/api/admin/security-dashboard/web.ts
-apps/client/pages/api/admin/security-scan-schedule/[scanType].ts
-apps/client/pages/api/admin/security-scan-schedules/index.ts
 apps/client/pages/api/admin/session-usage.ts
 apps/client/pages/api/admin/sessions/[id]/index.ts
 apps/client/pages/api/admin/sessions/[id]/quests.ts

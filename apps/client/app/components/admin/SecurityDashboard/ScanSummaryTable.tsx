@@ -4,7 +4,6 @@ import {
   useIssueFilingStatus,
   useSecurityDashboardOverview,
   useSecurityDashboardProwler,
-  useSecurityScanSchedules,
   type SecurityCheckSummary,
 } from '@client/app/hooks/data/admin';
 import type { AdminStatusTone } from '@client/app/utils/themes/admin';
@@ -22,7 +21,7 @@ import { IssueFilingStatusLine } from './IssueFilingStatusLine';
 import { StaleChip } from './ScanPanelHeader';
 import { ScheduledRun } from './ScheduledRun';
 import { RunScanControl, scanStartError, type ScanRunner } from './scanRunners';
-import { nextWeeklyRun, PROWLER_SCHEDULE } from './scanSchedule';
+import { nextWeeklyRun, PROWLER_SCHEDULE, ZAP_SCHEDULE } from './scanSchedule';
 import { countSeverities, PRIORITY_LEVELS, SEVERITY_LEVELS, SeverityPills } from './SeverityPills';
 
 type ScanState = { tone: AdminStatusTone; label: string };
@@ -43,10 +42,6 @@ type ScanSummaryRow = {
   severityCounts: SeverityCounts | null;
   /** null: no schedule, so the scan only runs when started by hand. */
   nextRunAt: string | null;
-  /** The schedules failed to load, so a missing next run does not mean manual. */
-  nextRunUnavailable?: boolean;
-  /** The schedules have not arrived yet, so the next run is not known. */
-  nextRunLoading?: boolean;
 };
 
 const NOT_RUN: ScanState = { tone: 'neutral', label: 'Not run' };
@@ -99,9 +94,7 @@ function checkRow(
   label: string,
   check: SecurityCheckSummary | undefined,
   overview: { loading: boolean; failed: boolean },
-  nextRunAt: string | null,
-  nextRunUnavailable: boolean,
-  nextRunLoading: boolean
+  nextRunAt: string | null
 ): ScanSummaryRow {
   const ran = Boolean(check?.lastCheckedAt);
   const noResult = overview.failed ? UNAVAILABLE : !ran ? NOT_RUN : check?.status === 'disabled' ? DISABLED : null;
@@ -116,16 +109,13 @@ function checkRow(
     levels: SEVERITY_LEVELS,
     severityCounts: check && ran ? check.severityCounts : null,
     nextRunAt,
-    nextRunUnavailable,
-    nextRunLoading,
   };
 }
 
 /**
  * One row per scan type with its latest result, its run control and, when the Issue filing page is
  * installed, the outcome of its latest filing run under a filing status line. Selecting a row opens
- * that scan's panel below. A start that failed stays under the table until the next attempt. The
- * weekly schedules stay in the panels.
+ * that scan's panel below. A start that failed stays under the table until the next attempt.
  */
 export function ScanSummaryTable({
   activeScan,
@@ -137,7 +127,6 @@ export function ScanSummaryTable({
   runners: Record<SecurityScan, ScanRunner>;
 }) {
   const overview = useSecurityDashboardOverview();
-  const schedules = useSecurityScanSchedules();
   const prowler = useSecurityDashboardProwler();
   const attack = useAttackSimulationData();
   const filingInstalled = hasIssueFilingPage();
@@ -145,10 +134,6 @@ export function ScanSummaryTable({
 
   const overviewState = { loading: !overview.data && !overview.isError, failed: !overview.data && overview.isError };
   const checks = overview.data?.checks ?? [];
-  const schedulesFailed = !schedules.data && schedules.isError;
-  const schedulesLoading = !schedules.data && !schedules.isError;
-  const webSchedule = schedules.data?.web;
-  const webNextRunAt = webSchedule?.enabled && webSchedule.nextRunAt ? webSchedule.nextRunAt : null;
 
   const prowlerSnapshot = prowler.data;
   const prowlerCounts = prowlerSnapshot ? countSeverities(prowlerSnapshot.findings ?? []) : null;
@@ -168,9 +153,7 @@ export function ScanSummaryTable({
       'Website',
       checks.find(check => check.id === 'web'),
       overviewState,
-      webNextRunAt,
-      schedulesFailed,
-      schedulesLoading
+      nextWeeklyRun(ZAP_SCHEDULE, new Date()).toISOString()
     ),
     {
       id: 'prowler',
@@ -212,10 +195,8 @@ export function ScanSummaryTable({
   const known = rows.map(unfiledFor).filter((count): count is number => count !== null);
   const unfiledTotal = known.length > 0 ? known.reduce((sum, count) => sum + count, 0) : null;
 
-  const allLoaded = !schedulesLoading && rows.every(row => !row.loading);
-  const queries = filingInstalled
-    ? [overview, schedules, prowler, attack, filing]
-    : [overview, schedules, prowler, attack];
+  const allLoaded = rows.every(row => !row.loading);
+  const queries = filingInstalled ? [overview, prowler, attack, filing] : [overview, prowler, attack];
   const refreshing = queries.some(query => query.isFetching && Boolean(query.data));
   const failedStarts = rows.flatMap(row => {
     const error = scanStartError(runners[row.id]);
@@ -308,15 +289,7 @@ export function ScanSummaryTable({
                   placement="row"
                   testId={`security-scans-summary-${row.id}-run`}
                 />
-                {row.nextRunLoading ? (
-                  <Skeleton variant="text" level="body-sm" width="8ch" />
-                ) : (
-                  <ScheduledRun
-                    at={row.nextRunAt}
-                    unavailable={row.nextRunUnavailable}
-                    testId={`security-scans-summary-${row.id}-next`}
-                  />
-                )}
+                <ScheduledRun at={row.nextRunAt} testId={`security-scans-summary-${row.id}-next`} />
               </Stack>
             ),
           },

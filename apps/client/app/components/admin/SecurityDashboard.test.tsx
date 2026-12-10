@@ -28,8 +28,6 @@ vi.mock('@client/app/hooks/data/admin', () => {
     // The probes' run control waits for the last run before it enables, so it answers as loaded.
     useAttackSimulationData: () => ({ data: { runs: [], findings: [] }, isError: false }),
     useRunAttackSimulation: () => mutation,
-    useSecurityScanSchedule: () => ({ data: undefined }),
-    useUpdateSecurityScanSchedule: () => mutation,
   };
 });
 vi.mock('./SecurityDashboard/IncidentView', () => ({
@@ -343,29 +341,15 @@ describe('SecurityDashboard scan panel headers', () => {
     expect(screen.getByTestId('prowler-findings-summary')).toHaveTextContent('No findings');
   });
 
-  it('keeps the weekly schedule switch on the website panel only', () => {
+  it('offers no schedule switch on the website panel, which runs on its own schedule', () => {
     fakeAdminRouter.reset({ tab: 'security-dashboard', securityView: 'scans' });
     renderPage();
-    expect(screen.getByTestId('web-security-schedule-toggle')).toBeInTheDocument();
-    expect(screen.getByTestId('web-security-schedule-toggle-detail')).toHaveTextContent('Every Sunday at 02:00 UTC.');
-
-    fireEvent.click(screen.getByTestId('scan-summary-stub-prowler'));
-    expect(screen.queryByLabelText('Weekly automated scan')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('web-security-schedule-toggle')).not.toBeInTheDocument();
+    expect(screen.getByTestId('web-security-run-scan-link')).toBeInTheDocument();
   });
 });
 
 describe('SecurityDashboard write controls for a delegate', () => {
-  // The website scan starts on GitHub and Prowler runs on its own, so neither panel has a run control to gate.
-  const SCAN_CONTROLS = {
-    web: ['web-security-schedule-toggle'],
-  } as const;
-  const SNAPSHOT = { status: 'pass', findings: [], checkedAt: '2026-11-02T10:00:00.000Z' };
-  // A Joy Switch carries its testid on the root and the disabled flag on its input.
-  const isDisabled = (element: HTMLElement) =>
-    element.matches(':disabled') || element.querySelector('input')?.disabled === true;
-  const controlsFor = (scan: keyof typeof SCAN_CONTROLS) =>
-    SCAN_CONTROLS[scan].flatMap(testId => screen.queryAllByTestId(testId));
-
   beforeEach(() => {
     Object.assign(mocks.query, { data: undefined, isLoading: false, isFetching: false, isError: false });
   });
@@ -386,42 +370,5 @@ describe('SecurityDashboard write controls for a delegate', () => {
     renderPage();
     fireEvent.click(screen.getByTestId('security-dashboard-settings-btn'));
     expect(fakeAdminRouter.search).toEqual({ tab: 'admin-settings', section: 'security' });
-  });
-
-  // null is a scan that loaded with nothing recorded; undefined would still be loading.
-  describe.each([
-    ['no', null],
-    ['a loaded', SNAPSHOT],
-  ] as const)('with %s scan', (_state, data) => {
-    it.each(Object.keys(SCAN_CONTROLS) as (keyof typeof SCAN_CONTROLS)[])(
-      'disables the %s write controls for a support reader',
-      scan => {
-        mocks.query.data = data;
-        signIn({ isAdmin: false, adminPermissions: ['support:read'] });
-        fakeAdminRouter.reset({ tab: 'security-dashboard', securityView: 'scans', securityScan: scan });
-        renderPage();
-        const controls = controlsFor(scan);
-        expect(controls.length).toBeGreaterThan(0);
-        for (const control of controls) expect(isDisabled(control)).toBe(true);
-        expect(screen.getAllByTestId('admin-missing-permission-action')[0]).toHaveAttribute(
-          'aria-label',
-          expect.stringContaining('settings:manage')
-        );
-      }
-    );
-
-    it.each(Object.keys(SCAN_CONTROLS) as (keyof typeof SCAN_CONTROLS)[])(
-      'leaves the %s write controls enabled for a settings manager',
-      scan => {
-        mocks.query.data = data;
-        signIn({ isAdmin: false, adminPermissions: ['support:read', 'settings:manage'] });
-        fakeAdminRouter.reset({ tab: 'security-dashboard', securityView: 'scans', securityScan: scan });
-        renderPage();
-        const controls = controlsFor(scan);
-        expect(controls.length).toBeGreaterThan(0);
-        for (const control of controls) expect(isDisabled(control)).toBe(false);
-        expect(screen.queryByTestId('admin-missing-permission-action')).not.toBeInTheDocument();
-      }
-    );
   });
 });
