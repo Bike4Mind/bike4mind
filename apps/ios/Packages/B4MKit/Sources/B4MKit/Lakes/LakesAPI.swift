@@ -65,8 +65,9 @@ public struct LakesClient: LakesAPI {
   // MARK: - Operations
 
   public func listLakes(cursor: String?, limit: Int) async throws -> Page<LakeSummary> {
-    let response = try await requester.send(
-      method: "GET", path: "api/v1/data-lakes", query: Self.pageQuery(cursor: cursor, limit: limit))
+    // `followed` matches the web list: public lakes appear only once followed, not every public lake.
+    let query = Self.pageQuery(cursor: cursor, limit: limit) + [URLQueryItem(name: "public_lakes", value: "followed")]
+    let response = try await requester.send(method: "GET", path: "api/v1/data-lakes", query: query)
     let reply = try Self.decode(LakeListReply.self, response)
     return Page(items: reply.data.map(\.summary), nextCursor: reply.nextCursor)
   }
@@ -116,7 +117,7 @@ public struct LakesClient: LakesAPI {
     LakeFile(
       id: reply.id, fileName: reply.fileName, mimeType: reply.mimeType, fileSize: Int(reply.fileSize),
       createdAt: reply.createdAt.flatMap { try? LenientISO8601DateTranscoder().decode($0) },
-      moderation: moderation(reply.moderationStatus), ingestionStatus: reply.ingestionStatus ?? "pending")
+      moderation: moderation(reply.moderationStatus), ingestionStatus: reply.ingestionStatus ?? "not_ingested")
   }
 
   private static func moderation(_ raw: String?) -> RemoteFileStatus {

@@ -104,6 +104,32 @@ final class LakesViewModelTests: XCTestCase {
     let cappedModel = LakesViewModel(api: capped, maxPages: 2)
     await cappedModel.load()
     XCTAssertEqual(cappedModel.lakes.map(\.id), ["a", "b"])
+    XCTAssertTrue(cappedModel.isTruncated)
+    XCTAssertFalse(model.isTruncated)
+  }
+
+  func testReturningToALoadedListKeepsItsPages() async {
+    let api = FakeLakes()
+    await api.setFilePages([
+      nil: Page(items: [file("1")], nextCursor: "c1"), "c1": Page(items: [file("2")], nextCursor: nil),
+    ])
+    let model = LakeFilesViewModel(lakeID: "l1", api: api)
+    await model.load()
+    await model.loadMore()
+    await model.load()
+    XCTAssertEqual(model.files.map(\.id), ["1", "2"])
+    await model.refresh()
+    XCTAssertEqual(model.files.map(\.id), ["1"])
+    let cursors = await api.fileCursors
+    XCTAssertEqual(cursors, [nil, "c1", nil])
+
+    let lakesAPI = FakeLakes()
+    await lakesAPI.setLakePages([nil: Page(items: [lake("a")], nextCursor: nil)])
+    let lakes = LakesViewModel(api: lakesAPI)
+    await lakes.load()
+    await lakes.load()
+    let lakeCursors = await lakesAPI.lakeCursors
+    XCTAssertEqual(lakeCursors, [nil])
   }
 
   func testForbiddenIsReported() async {
@@ -192,6 +218,14 @@ final class LakesViewModelTests: XCTestCase {
     XCTAssertEqual(model.phase, .processing)
     await model.refreshURL()
     XCTAssertEqual(model.phase, .blocked)
+  }
+
+  func testAnUnscannedFileWithoutAURLIsUnscannedNotProcessing() async {
+    let api = FakeLakes()
+    await api.setDownloads([download(url: nil, expiresAt: nil, moderation: .unscanned)])
+    let model = LakeFileViewModel(lakeID: "l1", file: file("f1"), api: api)
+    await model.load()
+    XCTAssertEqual(model.phase, .unscanned)
   }
 
   func testDownloadRefetchesARefusedURLOnce() async throws {

@@ -81,6 +81,14 @@ private struct LakesListScreen: View {
           .buttonStyle(.plain)
           .accessibilityIdentifier("lake-row-\(lake.id)")
         }
+        if model.isTruncated {
+          Text("Showing the first \(model.lakes.count) lakes. Open the rest on the web.")
+            .font(Tokens.Typography.caption)
+            .foregroundStyle(Tokens.Palette.secondaryText)
+            .frame(maxWidth: .infinity)
+            .listRowSeparator(.hidden)
+            .accessibilityIdentifier("lakes-truncated-note")
+        }
       }
       .listRowBackground(Color.clear)
     }

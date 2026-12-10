@@ -50,7 +50,11 @@ private struct LakeFilesScreen: View {
       ProgressView()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityIdentifier("lake-files-loading")
-    case (.failed(.notFound), true), (.failed(.forbidden), true):
+    case (.failed(.forbidden), true):
+      ContentUnavailableView(
+        "Data lakes are not available for this account", systemImage: "drop",
+        description: Text("Ask an admin to turn data lakes on."))
+    case (.failed(.notFound), true):
       ContentUnavailableView(
         "This lake isn't available", systemImage: "drop",
         description: Text("It may have been deleted, or it isn't shared with you."))

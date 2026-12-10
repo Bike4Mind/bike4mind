@@ -34,6 +34,7 @@ final class LakesClientTests: XCTestCase {
     XCTAssertEqual(url?.path(), "/api/v1/data-lakes")
     XCTAssertEqual(query(url, "limit"), "100")
     XCTAssertEqual(query(url, "cursor"), "c1")
+    XCTAssertEqual(query(url, "public_lakes"), "followed")
   }
 
   func testLakeReadsOneLake() async throws {
@@ -51,7 +52,7 @@ final class LakesClientTests: XCTestCase {
       (
         200,
         Data(
-          #"{"data":[{"id":"f1","file_name":"notes.md","mime_type":"application/octet-stream","file_size":1200,"moderation_status":"clean","ingestion_status":"ready","created_at":"2026-11-02T12:00:00.000Z"},{"id":"f2","file_name":"old.txt","mime_type":"text/plain","file_size":5,"moderation_status":null,"ingestion_status":"pending","created_at":"2026-11-02T12:00:00Z"}],"next_cursor":null}"#
+          #"{"data":[{"id":"f1","file_name":"notes.md","mime_type":"application/octet-stream","file_size":1200,"moderation_status":"clean","ingestion_status":"ready","created_at":"2026-11-02T12:00:00.000Z"},{"id":"f2","file_name":"old.txt","mime_type":"text/plain","file_size":5,"moderation_status":null,"ingestion_status":"not_ingested","created_at":"2026-11-02T12:00:00Z"}],"next_cursor":null}"#
             .utf8)
       )
     }
@@ -144,6 +145,7 @@ final class LakesClientTests: XCTestCase {
       ("text/plain", "a.txt", .text),
       ("application/json", "a.json", .text),
       ("image/png", "a.png", .image),
+      ("image/svg+xml", "a.svg", .other),
       ("application/pdf", "a.pdf", .pdf),
       ("application/zip", "a.zip", .other),
       ("", "scan.pdf", .pdf),

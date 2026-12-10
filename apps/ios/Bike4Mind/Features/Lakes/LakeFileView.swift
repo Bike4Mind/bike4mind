@@ -37,8 +37,11 @@ private struct LakeFileContent: View {
   @State private var pdf: PDFDocument?
   @State private var localError: String?
   @State private var imageRetried = false
+  @State private var imageFailed = false
   @State private var quickLook: URL?
   @State private var sharing: URL?
+  @State private var shareError: String?
+  @State private var onScreen = false
 
   var body: some View {
     content
@@ -60,10 +63,36 @@ private struct LakeFileContent: View {
       .sheet(isPresented: Binding(get: { sharing != nil }, set: { if !$0 { sharing = nil } })) {
         if let sharing { ActivitySheet(file: sharing) }
       }
-      .onDisappear {
-        // Quick Look and the share sheet still read the local copy while they are up.
-        if quickLook == nil, sharing == nil { downloader.removeFiles(fileID: model.file.id) }
+      .alert(
+        "Couldn't share this file", isPresented: Binding(get: { shareError != nil }, set: { if !$0 { shareError = nil } })
+      ) {
+        Button("OK", role: .cancel) {}
+      } message: {
+        Text(shareError ?? "")
       }
+      // File content is untrusted: only web links open, never tel:, sms: or other app schemes.
+      .environment(
+        \.openURL,
+        OpenURLAction { url in
+          TranscriptLinkPolicy.webPage(for: url).map { OpenURLAction.Result.systemAction($0) } ?? .discarded
+        }
+      )
+      .onAppear {
+        onScreen = true
+        downloader.removeFiles(except: model.file.id)
+      }
+      .onDisappear {
+        onScreen = false
+        removeLocalCopyIfUnused()
+      }
+      .onChange(of: quickLook) { removeLocalCopyIfUnused() }
+      .onChange(of: sharing) { removeLocalCopyIfUnused() }
+  }
+
+  /// Quick Look and the share sheet still read the local copy while they are up, so it goes once both close.
+  private func removeLocalCopyIfUnused() {
+    guard !onScreen, quickLook == nil, sharing == nil else { return }
+    downloader.removeFiles(fileID: model.file.id)
   }
 
   @ViewBuilder
@@ -87,6 +116,10 @@ private struct LakeFileContent: View {
       ContentUnavailableView(
         "This file can't be opened", systemImage: "exclamationmark.shield",
         description: Text("It didn't pass the safety check."))
+    case .unscanned:
+      ContentUnavailableView(
+        "This file can't be opened", systemImage: "exclamationmark.shield",
+        description: Text("It was added before files were safety-checked, so it can't be downloaded."))
     case .failed(let error):
       failure(error.message) { await model.load() }
     case .ready(let kind, let url):
@@ -96,11 +129,15 @@ private struct LakeFileContent: View {
 
   @ViewBuilder
   private func ready(kind: LakeFileKind, url: URL) -> some View {
-    if kind == .image {
+    if kind == .image, !imageFailed {
       ZoomableImageView(
-        url: url, onLoaded: {},
+        url: url, label: model.file.fileName, onLoaded: {},
         onFailure: {
-          guard !imageRetried else { return }
+          // One refetch covers an expired URL; after that, fall back to Quick Look and share.
+          guard !imageRetried else {
+            imageFailed = true
+            return
+          }
           imageRetried = true
           await model.refreshURL()
         }
@@ -194,10 +231,11 @@ private struct LakeFileContent: View {
     localError = nil
     do {
       let url = try await model.downloadFile(using: downloader)
-      let data = try await Task.detached { try Data(contentsOf: url) }.value
       switch kind {
-      case .markdown, .text: preview = LakeFileDownloader.previewText(data)
-      case .pdf: pdf = PDFDocument(data: data)
+      case .markdown, .text:
+        preview = try await Task.detached { try LakeFileDownloader.previewText(contentsOf: url) }.value
+      case .pdf:
+        pdf = await Task.detached { PDFHandle(document: PDFDocument(url: url)) }.value.document
       case .image, .other: break
       }
       localURL = url
@@ -206,8 +244,15 @@ private struct LakeFileContent: View {
     } catch LakeFileDownloadError.notReady {
       await model.refreshURL()
     } catch {
-      localError = "The download didn't finish. Check your connection and try again."
+      localError = Self.message(for: error)
     }
+  }
+
+  private static func message(for error: Error) -> String {
+    if case LakeFileDownloadError.tooLarge = error {
+      return "This file is too large to open on this device."
+    }
+    return "The download didn't finish. Check your connection and try again."
   }
 
   private func share() async {
@@ -219,10 +264,17 @@ private struct LakeFileContent: View {
       let url = try await model.downloadFile(using: downloader)
       localURL = url
       sharing = url
+    } catch is CancellationError {
+      return
     } catch {
-      localError = "The download didn't finish. Check your connection and try again."
+      shareError = Self.message(for: error)
     }
   }
+}
+
+/// Carries a parsed document off the detached parse task. Only that task touches it until it is handed over.
+private struct PDFHandle: @unchecked Sendable {
+  let document: PDFDocument?
 }
 
 private struct PDFKitView: UIViewRepresentable {

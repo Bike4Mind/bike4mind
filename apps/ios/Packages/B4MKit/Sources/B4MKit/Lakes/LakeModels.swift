@@ -9,7 +9,8 @@ public struct LakeFile: Identifiable, Hashable, Sendable {
   public let fileSize: Int
   public let createdAt: Date?
   public let moderation: RemoteFileStatus
-  /// The lake's indexing state for the file (`pending`, `ready`, `failed`, ...); passed through as sent.
+  /// The lake's indexing state for the file (`not_ingested`, `indexing`, `paused`, `ready`, `failed`); passed
+  /// through as sent.
   public let ingestionStatus: String
 
   public init(
@@ -43,6 +44,8 @@ public enum LakeFileKind: String, Sendable, Equatable {
     case "text/markdown", "text/x-markdown": self = .markdown
     case "application/pdf": self = .pdf
     case "application/json", "application/xml", "text/csv": self = .text
+    // Vector images do not decode as a bitmap, so they go to Quick Look.
+    case "image/svg+xml": self = .other
     case _ where mime.hasPrefix("image/"): self = .image
     case _ where mime.hasPrefix("text/"): self = ext == "md" || ext == "markdown" ? .markdown : .text
     case "", "application/octet-stream", "binary/octet-stream": self = Self.fromExtension(ext)

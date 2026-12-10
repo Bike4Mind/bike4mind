@@ -8,6 +8,8 @@ import Observation
 public final class LakesViewModel {
   public private(set) var lakes: [LakeSummary] = []
   public private(set) var state: ListLoadState = .idle
+  /// The walk stopped at `maxPages` with more lakes still listed, so `lakes` is not the whole set.
+  public private(set) var isTruncated = false
 
   @ObservationIgnored private let api: any LakesAPI
   @ObservationIgnored private let pageSize: Int
@@ -20,7 +22,9 @@ public final class LakesViewModel {
     self.maxPages = maxPages
   }
 
+  /// The first load. Coming back to a loaded screen keeps what is shown; pull to refresh reloads it.
   public func load() async {
+    if case .loaded = state { return }
     await refresh()
   }
 
@@ -38,13 +42,16 @@ public final class LakesViewModel {
       var pages = PageAccumulator<LakeSummary>()
       var cursor: String?
       var seenCursors = Set<String>()
-      for _ in 0..<maxPages {
+      var truncated = false
+      for index in 0..<maxPages {
         let page = try await api.listLakes(cursor: cursor, limit: pageSize)
         pages.append(page)
         guard let next = page.nextCursor, !page.items.isEmpty, seenCursors.insert(next).inserted else { break }
+        if index == maxPages - 1 { truncated = true }
         cursor = next
       }
       lakes = pages.items
+      isTruncated = truncated
       state = .loaded
     } catch is CancellationError {
       return
@@ -78,7 +85,9 @@ public final class LakeFilesViewModel {
 
   public var hasMore: Bool { pages.hasMore }
 
+  /// The first load. Coming back to a loaded screen keeps what is shown; pull to refresh reloads it.
   public func load() async {
+    if case .loaded = state { return }
     await refresh()
   }
 
@@ -138,6 +147,8 @@ public final class LakeFileViewModel {
     case processing
     /// The scan refused the file; it will never be downloadable.
     case blocked
+    /// Uploaded before scanning existed and never scanned; the server signs no URL for it, so retrying cannot help.
+    case unscanned
     case ready(kind: LakeFileKind, url: URL)
     case failed(APIError)
   }
@@ -164,7 +175,11 @@ public final class LakeFileViewModel {
     if case .ready = phase {} else { phase = .loading }
     do {
       guard let url = try await resolveURL() else {
-        phase = cached?.moderation == .blocked ? .blocked : .processing
+        switch cached?.moderation {
+        case .blocked: phase = .blocked
+        case .unscanned: phase = .unscanned
+        default: phase = .processing
+        }
         return
       }
       phase = .ready(kind: file.kind, url: url)
@@ -192,11 +207,13 @@ public final class LakeFileViewModel {
   public func downloadFile(using downloader: LakeFileDownloader) async throws -> URL {
     guard let url = try await resolveURL() else { throw LakeFileDownloadError.notReady }
     do {
-      return try await downloader.download(from: url, fileID: file.id, fileName: file.fileName)
+      return try await downloader.download(
+        from: url, fileID: file.id, fileName: file.fileName, expectedSize: file.fileSize)
     } catch LakeFileDownloadError.http(status: 403) {
       cached = nil
       guard let fresh = try await resolveURL() else { throw LakeFileDownloadError.notReady }
-      return try await downloader.download(from: fresh, fileID: file.id, fileName: file.fileName)
+      return try await downloader.download(
+        from: fresh, fileID: file.id, fileName: file.fileName, expectedSize: file.fileSize)
     }
   }
 
