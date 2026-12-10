@@ -21,7 +21,7 @@ const DEFAULT_SUMMARY = [
 ];
 const DEFAULT_CREDITS = [
   '\u2022 model-x \u2014 credits: 12.5 :white_check_mark:',
-  '\u2022 Model Y Mini \u2014 credits: 75 :x: _(exceeds threshold of 30)_',
+  '\u2022 Model Y Mini \u2014 credits: 95 :x: _(exceeds threshold of 30)_',
   '\u2022 model-z \u2014 credits: Credit Used data unavailable (chip missing or prior failure). :x:',
 ];
 
