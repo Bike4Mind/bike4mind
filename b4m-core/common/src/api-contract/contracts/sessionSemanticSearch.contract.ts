@@ -28,6 +28,7 @@ export const searchSessionsContract = defineEndpoint({
   tags: ['Sessions'],
   auth: 'apiKeyOrJwt',
   scopes: [ApiKeyScope.READ_NOTEBOOKS, ApiKeyScope.WRITE_NOTEBOOKS],
+  spendsCredits: true,
   request: SessionSemanticSearchRequestSchema,
   requestExample: EXAMPLE_REQUEST,
   emitsRateLimitHeaders: true,
