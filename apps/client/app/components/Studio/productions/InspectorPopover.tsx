@@ -53,6 +53,15 @@ const InspectorPopover = ({
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
+      // Escape in the title or a dialog elsewhere on the page is not meant for the inspector.
+      const { target } = event;
+      if (
+        target instanceof Element &&
+        target !== document.body &&
+        !ref.current?.contains(target) &&
+        !container?.contains(target)
+      )
+        return;
       if (event.target instanceof Element && event.target.closest('[role="listbox"], [aria-expanded="true"]')) return;
       onCloseRef.current();
       clipIn(container, clipId)?.focus();

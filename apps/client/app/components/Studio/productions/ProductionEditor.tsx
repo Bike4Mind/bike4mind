@@ -39,7 +39,7 @@ import ClipInspector from './ClipInspector';
 import { buildClipMeta } from './clipMeta';
 import DirectButton from './DirectButton';
 import { ExportPanel } from './ExportPanel';
-import { mergeSaveStatus } from './FieldSaveStatus';
+import { mergeSaveStatus } from './ProductionSaveStatus';
 import HookVariationButton from './HookVariationButton';
 import InspectorPopover from './InspectorPopover';
 import { PreviewSizeTag } from './outputAspects';
@@ -501,24 +501,25 @@ const ProductionEditor = ({
                             </IssueList>
                           )}
                         </StudioPanel>
-                        {selectedClipId && (
-                          <InspectorPopover
-                            container={timelineBox}
-                            clipId={selectedClipId}
-                            layoutKey={timeline}
-                            onClose={() => setSelectedClipId(null)}
-                          >
-                            <ClipInspector
-                              timeline={timeline}
+                        {selectedClipId &&
+                          timeline.tracks.some(track => track.clips.some(clip => clip.id === selectedClipId)) && (
+                            <InspectorPopover
+                              container={timelineBox}
                               clipId={selectedClipId}
-                              files={files}
-                              title={selectedLabel}
-                              sourceDurationsMs={context.sourceDurationsMs}
-                              onChange={setTimeline}
-                              onDeselect={() => setSelectedClipId(null)}
-                            />
-                          </InspectorPopover>
-                        )}
+                              layoutKey={timeline}
+                              onClose={() => setSelectedClipId(null)}
+                            >
+                              <ClipInspector
+                                timeline={timeline}
+                                clipId={selectedClipId}
+                                files={files}
+                                title={selectedLabel}
+                                sourceDurationsMs={context.sourceDurationsMs}
+                                onChange={setTimeline}
+                                onDeselect={() => setSelectedClipId(null)}
+                              />
+                            </InspectorPopover>
+                          )}
                       </Box>
                     </Stack>
                   </TabPanel>
