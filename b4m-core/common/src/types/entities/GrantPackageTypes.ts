@@ -7,6 +7,8 @@ export interface IGrantPackage {
   credits: number;
   storageMb?: number | null;
   tags?: string[];
+  /** Entitlement keys granted to every account the package reaches, alongside its tags. */
+  entitlements?: string[];
   totalCap: number | null;
   dailyCap: number | null;
   redeemedTotal: number;

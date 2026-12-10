@@ -20,6 +20,7 @@ const GrantPackageSchema = new Schema<IGrantPackage>(
     credits: { type: Number, required: true, min: 0 },
     storageMb: { type: Number, default: null },
     tags: { type: [String], default: [] },
+    entitlements: { type: [String], default: [] },
     totalCap: { type: Number, default: null },
     dailyCap: { type: Number, default: null },
     redeemedTotal: { type: Number, default: 0 },

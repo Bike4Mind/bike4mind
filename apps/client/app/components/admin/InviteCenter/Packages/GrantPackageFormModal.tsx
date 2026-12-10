@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   Alert,
+  Autocomplete,
   Button,
   DialogActions,
   DialogContent,
@@ -14,6 +15,8 @@ import {
 import { useMutation } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
+  MAX_INVITER_PENDING_CAP,
+  grantPackageInviterCapConflict,
   isGrantPackageExpired,
   requiresGrantReason,
   sanitizeLandingPath,
@@ -21,6 +24,7 @@ import {
   type GrantPackageReasonPolicy,
   type IGrantPackageDocument,
 } from '@bike4mind/common';
+import { KNOWN_ENTITLEMENT_KEYS } from '@bike4mind/server-utils/lib/entitlements/registry';
 import {
   ADMIN_REASON_HINT,
   ADMIN_REASON_PRESETS,
@@ -31,6 +35,7 @@ import {
   isAdminReasonComplete,
   type AdminReasonDraft,
 } from '@client/app/components/admin/shared';
+import { useFullAdminOnlyReason } from '@client/app/components/admin/shared/MissingPermission';
 import { createGrantPackage, updateGrantPackage } from '@client/app/utils/grantPackageAPICalls';
 import { createRegInvites } from '@client/app/utils/regInviteAPICalls';
 import { createPartnerSignupRule } from '@client/app/utils/partnerSignupRuleAPICalls';
@@ -59,7 +64,16 @@ type Draft = {
   expiresOn: string;
   /** Where invitees land after first sign-in; empty keeps the default. */
   landingPath: string;
+  entitlements: string[];
+  tags: string[];
+  /** Empty keeps the default storage. */
+  storageMb: string;
+  /** Empty means the package cannot be assigned to inviters. */
+  inviterDefaultPendingCap: string;
 };
+
+// Spread to a mutable array for Joy Autocomplete.
+const ENTITLEMENT_OPTIONS = [...KNOWN_ENTITLEMENT_KEYS];
 
 const expiryDay = (pkg: IGrantPackageDocument | null): string => dayOf(pkg?.expiresAt);
 
@@ -71,6 +85,10 @@ const toDraft = (pkg: IGrantPackageDocument | null): Draft => ({
   active: pkg?.active ?? true,
   expiresOn: expiryDay(pkg),
   landingPath: pkg?.landingPath ?? '',
+  entitlements: pkg?.entitlements ?? [],
+  tags: pkg?.tags ?? [],
+  storageMb: pkg?.storageMb != null ? String(pkg.storageMb) : '',
+  inviterDefaultPendingCap: pkg?.inviterDefaultPendingCap != null ? String(pkg.inviterDefaultPendingCap) : '',
 });
 
 const WHOLE = /^\d+$/;
@@ -81,6 +99,14 @@ const parseCap = (value: string): number | null | 'invalid' => {
   if (trimmed === '') return null;
   return WHOLE.test(trimmed) && Number(trimmed) >= 1 ? Number(trimmed) : 'invalid';
 };
+
+const parseInviterCap = (value: string): number | null | 'invalid' => {
+  const cap = parseCap(value);
+  return typeof cap === 'number' && cap > MAX_INVITER_PENDING_CAP ? 'invalid' : cap;
+};
+
+export const INVITER_CAP_NEEDS_DAILY_CAP_HINT =
+  'A package that inviters can be assigned needs a daily signups cap, which bounds what their invites pay out per day.';
 
 export function GrantPackageFormModal({ open, onClose, onSaved, editing, reasonPolicy }: Props) {
   const [draft, setDraft] = useState<Draft>(() => toDraft(editing));
@@ -96,6 +122,13 @@ export function GrantPackageFormModal({ open, onClose, onSaved, editing, reasonP
   const credits = WHOLE.test(creditsText) ? Number(creditsText) : null;
   const totalCap = parseCap(draft.totalCap);
   const dailyCap = parseCap(draft.dailyCap);
+  const storageMb = parseCap(draft.storageMb);
+  const inviterCap = parseInviterCap(draft.inviterDefaultPendingCap);
+  const inviterCapNeedsDailyCap =
+    typeof inviterCap === 'number' &&
+    dailyCap !== 'invalid' &&
+    grantPackageInviterCapConflict({ inviterDefaultPendingCap: inviterCap, dailyCap });
+  const entitlementsLocked = useFullAdminOnlyReason() !== null;
   // An edit that leaves the day alone keeps the stored instant; only a newly picked day is rounded to its end.
   const expiryChanged = !current || draft.expiresOn !== expiryDay(current);
   const expiresAt =
@@ -109,6 +142,9 @@ export function GrantPackageFormModal({ open, onClose, onSaved, editing, reasonP
     credits !== null &&
     totalCap !== 'invalid' &&
     dailyCap !== 'invalid' &&
+    storageMb !== 'invalid' &&
+    inviterCap !== 'invalid' &&
+    !inviterCapNeedsDailyCap &&
     !expiryInvalid &&
     !landingInvalid;
 
@@ -130,6 +166,10 @@ export function GrantPackageFormModal({ open, onClose, onSaved, editing, reasonP
         dailyCap,
         active: draft.active,
         landingPath: landingText === '' ? null : landingText,
+        entitlements: draft.entitlements,
+        tags: draft.tags,
+        storageMb,
+        inviterDefaultPendingCap: inviterCap,
         ...(expiryChanged ? { expiresAt } : {}),
         ...(reasonRequired ? { reason: composeAdminReason(reason) } : {}),
       };
@@ -181,11 +221,13 @@ export function GrantPackageFormModal({ open, onClose, onSaved, editing, reasonP
     onError: (error: unknown) => setFormError(getErrorMessage(error)),
   });
 
-  const blocked = !valid
-    ? 'Fill in a name, credits, valid caps, a future expiry date and a landing path that starts with a single /.'
-    : reasonRequired && !isAdminReasonComplete(reason)
-      ? ADMIN_REASON_HINT
-      : null;
+  const blocked = inviterCapNeedsDailyCap
+    ? INVITER_CAP_NEEDS_DAILY_CAP_HINT
+    : !valid
+      ? 'Fill in a name, credits, valid caps and storage, a future expiry date and a landing path that starts with a single /.'
+      : reasonRequired && !isAdminReasonComplete(reason)
+        ? ADMIN_REASON_HINT
+        : null;
   const set = (patch: Partial<Draft>) => setDraft(current => ({ ...current, ...patch }));
 
   return (
@@ -203,7 +245,7 @@ export function GrantPackageFormModal({ open, onClose, onSaved, editing, reasonP
               {formError}
             </Alert>
           )}
-          <FormControl required>
+          <FormControl required data-testid="grant-package-name-field">
             <FormLabel>Name</FormLabel>
             <Input
               value={draft.name}
@@ -211,7 +253,11 @@ export function GrantPackageFormModal({ open, onClose, onSaved, editing, reasonP
               slotProps={{ input: { 'data-testid': 'grant-package-name-input' } }}
             />
           </FormControl>
-          <FormControl required error={creditsText !== '' && credits === null}>
+          <FormControl
+            required
+            error={creditsText !== '' && credits === null}
+            data-testid="grant-package-credits-field"
+          >
             <FormLabel>Credits per signup</FormLabel>
             <Input
               value={draft.credits}
@@ -220,8 +266,52 @@ export function GrantPackageFormModal({ open, onClose, onSaved, editing, reasonP
               slotProps={{ input: { 'data-testid': 'grant-package-credits-input' } }}
             />
           </FormControl>
+          <FormControl data-testid="grant-package-entitlements-field">
+            <FormLabel>Entitlements</FormLabel>
+            <Autocomplete
+              multiple
+              freeSolo
+              autoSelect
+              options={ENTITLEMENT_OPTIONS}
+              value={draft.entitlements}
+              disabled={entitlementsLocked}
+              onChange={(_event, entitlements) => set({ entitlements })}
+              placeholder={draft.entitlements.length ? '' : 'Select entitlements to grant'}
+              slotProps={{ input: { 'data-testid': 'grant-package-entitlements-input' } }}
+            />
+            <FormHelperText>
+              {entitlementsLocked
+                ? 'What the invitee can access. Only full administrators can change entitlements.'
+                : 'What the invitee can access. Pick a known product, or type a lake grant as datalake:<slug>.'}
+            </FormHelperText>
+          </FormControl>
+          <FormControl data-testid="grant-package-tags-field">
+            <FormLabel>Tags</FormLabel>
+            <Autocomplete
+              multiple
+              freeSolo
+              autoSelect
+              options={[]}
+              value={draft.tags}
+              onChange={(_event, tags) => set({ tags })}
+              placeholder={draft.tags.length ? '' : 'Type a tag and press Enter'}
+              slotProps={{ input: { 'data-testid': 'grant-package-tags-input' } }}
+            />
+            <FormHelperText>Labels added to the invitee&apos;s account, for grouping and reporting.</FormHelperText>
+          </FormControl>
+          <FormControl error={storageMb === 'invalid'} data-testid="grant-package-storage-mb-field">
+            <FormLabel>Storage (MB)</FormLabel>
+            <Input
+              value={draft.storageMb}
+              inputMode="numeric"
+              placeholder="Default"
+              onChange={e => set({ storageMb: e.target.value })}
+              slotProps={{ input: { 'data-testid': 'grant-package-storage-mb-input' } }}
+            />
+            <FormHelperText>Storage limit for each invitee. Leave empty to keep the default.</FormHelperText>
+          </FormControl>
           <Stack direction="row" gap={1.5}>
-            <FormControl error={totalCap === 'invalid'} sx={{ flex: 1 }}>
+            <FormControl error={totalCap === 'invalid'} sx={{ flex: 1 }} data-testid="grant-package-total-cap-field">
               <FormLabel>Total signups cap</FormLabel>
               <Input
                 value={draft.totalCap}
@@ -231,7 +321,11 @@ export function GrantPackageFormModal({ open, onClose, onSaved, editing, reasonP
                 slotProps={{ input: { 'data-testid': 'grant-package-total-cap-input' } }}
               />
             </FormControl>
-            <FormControl error={dailyCap === 'invalid'} sx={{ flex: 1 }}>
+            <FormControl
+              error={dailyCap === 'invalid' || inviterCapNeedsDailyCap}
+              sx={{ flex: 1 }}
+              data-testid="grant-package-daily-cap-field"
+            >
               <FormLabel>Daily signups cap</FormLabel>
               <Input
                 value={draft.dailyCap}
@@ -243,7 +337,25 @@ export function GrantPackageFormModal({ open, onClose, onSaved, editing, reasonP
             </FormControl>
           </Stack>
           <FormHelperText>Leave a cap empty for no limit. Daily caps reset at midnight UTC.</FormHelperText>
-          <FormControl error={expiryInvalid}>
+          <FormControl
+            error={inviterCap === 'invalid' || inviterCapNeedsDailyCap}
+            data-testid="grant-package-inviter-default-pending-cap-field"
+          >
+            <FormLabel>Inviter default pending cap</FormLabel>
+            <Input
+              value={draft.inviterDefaultPendingCap}
+              inputMode="numeric"
+              placeholder="Not assignable"
+              onChange={e => set({ inviterDefaultPendingCap: e.target.value })}
+              slotProps={{ input: { 'data-testid': 'grant-package-inviter-default-pending-cap-input' } }}
+            />
+            <FormHelperText data-testid="grant-package-inviter-cap-hint">
+              {inviterCapNeedsDailyCap
+                ? INVITER_CAP_NEEDS_DAILY_CAP_HINT
+                : `How many open invites a new inviter assignment may hold, up to ${MAX_INVITER_PENDING_CAP}. Leave empty and the package cannot be assigned to inviters.`}
+            </FormHelperText>
+          </FormControl>
+          <FormControl error={expiryInvalid} data-testid="grant-package-expires-at-field">
             <FormLabel>Expires on</FormLabel>
             <OptionalDateInput
               value={draft.expiresOn}
@@ -259,7 +371,7 @@ export function GrantPackageFormModal({ open, onClose, onSaved, editing, reasonP
               Redeemable through the end of this day (UTC). Without a date the package never expires.
             </FormHelperText>
           </FormControl>
-          <FormControl error={landingInvalid}>
+          <FormControl error={landingInvalid} data-testid="grant-package-landing-path-field">
             <FormLabel>Landing path</FormLabel>
             <Input
               value={draft.landingPath}
@@ -272,7 +384,7 @@ export function GrantPackageFormModal({ open, onClose, onSaved, editing, reasonP
             </FormHelperText>
           </FormControl>
           {current && (
-            <FormControl orientation="horizontal" sx={{ gap: 1 }}>
+            <FormControl orientation="horizontal" sx={{ gap: 1 }} data-testid="grant-package-active-field">
               <Switch
                 checked={draft.active}
                 onChange={e => set({ active: e.target.checked })}

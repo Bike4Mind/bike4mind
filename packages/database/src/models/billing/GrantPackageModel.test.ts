@@ -243,3 +243,23 @@ describe('GrantPackageRepository admin reads and writes', () => {
     ).toBeNull();
   });
 });
+
+describe('GrantPackageRepository entitlements', () => {
+  it('defaults entitlements to empty and stores them on create and update', async () => {
+    const id = await createPackage({});
+    expect((await reload(id)).entitlements).toEqual([]);
+
+    const created = await grantPackageRepository.create({
+      name: 'Partner prospect',
+      credits: 0,
+      totalCap: null,
+      dailyCap: null,
+      entitlements: ['partner:pro'],
+      createdBy: 'synthetic-admin',
+    });
+    expect(created.entitlements).toEqual(['partner:pro']);
+
+    const updated = await grantPackageRepository.updatePackage(created.id, { entitlements: [] });
+    expect(updated?.entitlements).toEqual([]);
+  });
+});

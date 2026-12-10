@@ -235,6 +235,24 @@ describe('apply-to-existing', () => {
     expect(res._getJSONData()).toMatchObject({ applied: true, credits: 100 });
   });
 
+  it('merges the package entitlement keys with its tags and shows the seed check both', async () => {
+    h.requireActive.mockResolvedValue({ ...PKG, entitlements: ['partner:pro'] });
+    const { res, error } = await call('apply', 'post', { body });
+    expect(error).toBeNull();
+    expect(h.seedCheck).toHaveBeenCalledWith(expect.anything(), {
+      credits: 100,
+      tags: ['prospect', 'partner:pro'],
+    });
+    expect(h.users.addTagsToUser).toHaveBeenCalledWith('u1', ['prospect', 'partner:pro']);
+    expect(h.audit).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        details: expect.objectContaining({ tags: ['prospect', 'partner:pro'], entitlements: ['partner:pro'] }),
+      })
+    );
+    expect(res._getJSONData()).toMatchObject({ tags: ['prospect', 'partner:pro'] });
+  });
+
   it('runs the credit gate with the package credits and releases the window afterwards', async () => {
     expect((await call('apply', 'post', { body })).error).toBeNull();
     expect(h.gate).toHaveBeenCalledWith(100, 'admin-1', { heldSelfGrant: false });
@@ -333,6 +351,15 @@ describe('admin send', () => {
         details: expect.objectContaining({ outcomes: { sent: 1 } }),
       })
     );
+  });
+
+  it('shows the seed check the package entitlement keys as well as its tags', async () => {
+    h.requireActive.mockResolvedValue({ ...PKG, entitlements: ['partner:pro'] });
+    expect((await call('send', 'post', { body })).error).toBeNull();
+    expect(h.seedCheck).toHaveBeenCalledWith(expect.anything(), {
+      credits: 100,
+      tags: ['prospect', 'partner:pro'],
+    });
   });
 
   it('sends on behalf of an assigned user and records the admin on the invite', async () => {
