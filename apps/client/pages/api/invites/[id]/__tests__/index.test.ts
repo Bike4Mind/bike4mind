@@ -194,6 +194,25 @@ describe('DELETE /api/invites/[id]', () => {
     expect(res._getJSONData()).toMatchObject({ revokedAt: '2026-01-01T00:00:00.000Z' });
   });
 
+  it('stamps revokedAt on a Space invite link, matching the Space invite-links revoke', async () => {
+    const closed = {
+      id: '507f1f77bcf86cd799439021',
+      type: 'Space',
+      documentId: 'space-1',
+      isLinkOnly: true,
+      remaining: 0,
+    };
+    findInviteById.mockResolvedValueOnce({ ...closed, remaining: 5 });
+    cancelInviteById.mockResolvedValue(closed);
+    markRevoked.mockResolvedValue({ ...closed, revokedAt: '2026-01-01T00:00:00.000Z' });
+    const { req, res } = createMocks({ method: 'DELETE', query: { id: closed.id } });
+    Object.assign(req, { user: { id: 'u1' } });
+    await mockRefs.deleteHandler!(req, res);
+
+    expect(markRevoked).toHaveBeenCalledWith(closed.id);
+    expect(recordSpaceAudit).toHaveBeenCalledWith(expect.objectContaining({ action: 'invite_link.revoked' }));
+  });
+
   it('leaves revokedAt alone on a pre-flag named Session invite that the cancel left with no pending', async () => {
     // No isLinkOnly flag: isLinkOnlyInvite infers from recipients, and closeInvite has just emptied pending.
     const id = '507f1f77bcf86cd799439021';
