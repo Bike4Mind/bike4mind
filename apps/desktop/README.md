@@ -1311,14 +1311,14 @@ a hard-floor item, which asks every time and no rule or saved answer can cover (
 shared folders, `git clean`, publishing, a force-push to a shared branch, a remote delete, credentials
 sent off this computer, writing `.env`, printing the whole environment, merging a pull request, deleting
 container volumes, protected or unresolved settings and folders, WSL reaches, an irreversible action);
-a user ask rule; the same effectful call three times in a row; and a request to run outside the sandbox.
-Everything else runs, including a command Desktop cannot parse or fully follow, a `.env` read, signed git,
-outbound calls and a site you are signed in to. A command Desktop cannot parse still gets the floor and
+a user ask rule; the same effectful call three times in a row; a request to run outside the sandbox; and a site you are
+signed in to, which asks once per site per chat. Everything else runs, including a command Desktop cannot
+parse or fully follow, a `.env` read, signed git and outbound calls. A command Desktop cannot parse still gets the floor and
 your ask rules applied to the text of each part, and a deny rule that names only a part asks. No AI check is consulted. Explicit user
 permission rules retain precedence.
 
-"Full access" is a separate mode: it still asks for a command Desktop cannot follow and for a site you are
-signed in to, besides the hard floor and ask rules. Unless the sandbox setting below is on, commands
+"Full access" is a separate mode: it runs what "Approve for me" runs, including a run outside the sandbox
+and a site you are signed in to, and asks only for the hard floor and ask rules. Unless the sandbox setting below is on, commands
 run as the user without an OS sandbox, so these checks are not filesystem confinement.
 
 (The approval judge module and its `B4M_DESKTOP_APPROVAL_JUDGE` and "Desktop Approval Judge Model" settings

@@ -9876,14 +9876,15 @@ export class ChatService {
     // Approve for me approves: no judge is consulted. What is left here is a call the scan could not prove
     // safe, which is not by itself a reason to ask. It still asks for what the checks above held (a floor
     // stop, an ask rule, a repeated call, an irreversible step) and for a run outside the sandbox.
-    const leavesSandbox = prompt.reasonCodes?.includes('sandbox-escape') === true;
+    const asksInAuto =
+      prompt.reasonCodes?.some(code => code === 'sandbox-escape' || code === 'signed-in-site') === true;
     if (
       mode === 'auto' &&
       !askedByRule &&
       !floorHeld &&
       !stuck &&
       !prompt.irreversible &&
-      !leavesSandbox &&
+      !asksInAuto &&
       !signal.aborted
     ) {
       return {

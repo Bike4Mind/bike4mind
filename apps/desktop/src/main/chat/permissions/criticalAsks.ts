@@ -2,7 +2,7 @@ import type { ApprovalReasonCode } from './approvalReasons';
 
 /**
  * What Approve for me does for each approval reason code, with no judge call. Full access follows the
- * same table except that `sandbox-escape` runs there:
+ * same table except that `sandbox-escape` and `signed-in-site` run there:
  * - `critical`: the hard floor (`FLOOR_CODES` in hardFloor.ts); asks every time.
  * - `asks`: the user's ask rule, the repeat-call guard, a run outside the sandbox, and tools whose card is the interaction itself.
  * - `refuses`: a command refused outright.
@@ -38,6 +38,8 @@ export const CRITICALITY: Readonly<Record<ApprovalReasonCode, Criticality>> = {
   'unreadable-wsl': 'runs',
   // A run outside the macOS sandbox the model asked for.
   'sandbox-escape': 'asks',
+  // Acting as the user on a signed-in site: the card appears once per site per chat.
+  'signed-in-site': 'asks',
   // The gate's own reasons.
   'ask-rule': 'asks', // the user's own rule: it asks in every mode
   loop: 'asks', // the repeat-call guard

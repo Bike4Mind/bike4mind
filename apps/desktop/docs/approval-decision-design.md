@@ -115,6 +115,7 @@ The set is closed: a new reason to stop must be one of these or a deliberate add
 | `unverifiable` | The app cannot read what the command does | `unreadable`, `unfollowable`, `git-unlisted` |
 | `consent` | The risk is not one a mode is a decision about | `git-signing`, `unreadable-wsl`, `askInFull` with no floor code (a signed-in site) |
 | `escape` | Runs outside the sandbox the conversation is in | `sandbox-escape` |
+| `identity` | Acts as the user on a site they are signed in to; Approve for me and Ask mode ask once per site per chat, Full access runs | `signed-in-site` |
 | `protected` | A hard-floor item | every hard-floor code |
 | `irreversible` | Cannot be undone | `irreversible` |
 | `refused` | On the refuse list | `refused` |
@@ -251,6 +252,7 @@ to no effect. "Part" means the code can be placed on the sub-command that caused
 | `unreadable` | `unverifiable` | call |
 | `unreadable-wsl` | `consent` | call |
 | `sandbox-escape` | `escape`, `once` | call |
+| `signed-in-site` | `identity` | exact call |
 | `outside-folders` | `write-outside` | one folder part per folder |
 | `irreversible` | `irreversible` | call |
 | `delete-outside-folders` | `protected` | call |

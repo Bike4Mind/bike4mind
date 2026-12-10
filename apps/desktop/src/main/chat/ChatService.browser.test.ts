@@ -377,28 +377,17 @@ describe('ChatService agent browser', () => {
     ).toBeUndefined();
   });
 
-  it('opens a signed-in site in Approve for me without a card', async () => {
+  it('asks once per signed-in site in Approve for me, then runs later reads of it', async () => {
     imported = ['mail.example.com'];
+    pageUrl = 'https://mail.example.com/inbox';
     const id = await codeSession();
     await store.setApprovalMode(id, 'auto');
-    await service.send(id, 'open the inbox');
-    await vi.waitUntil(() => streams.length === 1, { timeout: 3000, interval: 5 });
-    streams[0].write(
-      frame({
-        type: 'tool_use',
-        tools: [
-          { id: 'nav', name: 'browser_navigate', arguments: JSON.stringify({ url: 'https://mail.example.com/' }) },
-        ],
-      })
-    );
-    streams[0].write(frame('[DONE]'));
-    await vi.waitUntil(() => events.some(e => e.type === 'tool-end' && e.call.name === 'browser_navigate'), {
-      timeout: 3000,
-      interval: 5,
-    });
-    expect(
-      events.find(e => e.type === 'tool-start' && e.call.name === 'browser_navigate' && !!e.call.approvalId)
-    ).toBeUndefined();
+
+    const first = await snapshotRound(id, 'always');
+    expect(first.asked).toBe(true);
+    const second = await snapshotRound(id, undefined);
+    expect(second.asked).toBe(false);
+    expect(second.result).toContain('123456');
   });
 
   it.each([
