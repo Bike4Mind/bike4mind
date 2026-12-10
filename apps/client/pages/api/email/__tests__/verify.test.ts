@@ -4,6 +4,15 @@ import { CreditHolderType, PENDING_FREE_CREDITS_TAG } from '@bike4mind/common';
 import { signupCreditsForEmail } from '@bike4mind/server-utils/lib/entitlements/registry';
 
 const { refreshSignupRiskScore } = vi.hoisted(() => ({ refreshSignupRiskScore: vi.fn(async () => undefined) }));
+// Product rows arrive only through an overlay contribution, so supply one that pays the staff
+// domain (seeded in vitest.setup.ts) a signup credit.
+vi.mock('@bike4mind/server-utils/premium-generated/premiumEntitlementGrants.generated', () => ({
+  premiumEntitlementGrants: {
+    internalStaffEntitlements: ['example:staff'],
+    signupCredits: [{ key: 'example:staff', credits: 250_000 }],
+  },
+}));
+
 vi.mock('@bike4mind/server-utils/auth/riskEvidence', () => ({
   requestRiskEvidenceRefresh: vi.fn(async () => 'queued'),
 }));
@@ -95,14 +104,11 @@ vi.mock('@bike4mind/services', () => ({
 
 import handler from '@pages/api/email/verify';
 
-// Our own internal staff domain - a real DOMAIN_GRANT_ROWS entry conferring the
-// single product tier, so the real registry sums to its signup credit total.
+// Our own internal staff domain, granted the contributed staff key above.
 const DOMAIN_EMAIL = 'staff@bike4mind.com';
 const NON_DOMAIN_EMAIL = 'nobody@example.com';
 // Pinned literal (not derived from the registry, which would make the assertions circular):
-// the product grant pays 250,000. This path resolves the literal domain keys only (no
-// implication expansion), so the implied questmaster:pro credit is not in play here - the
-// implied-key de-dup is pinned in the registry test.
+// the contributed staff key pays 250,000.
 const EXPECTED_DOMAIN_CREDITS = 250_000;
 
 function makeReqRes() {

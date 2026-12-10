@@ -1,3 +1,12 @@
+// Product rows arrive only through an overlay contribution, so supply one that pays the staff
+// domain (seeded in vitest.setup.ts) a signup credit.
+vi.mock('@bike4mind/server-utils/premium-generated/premiumEntitlementGrants.generated', () => ({
+  premiumEntitlementGrants: {
+    internalStaffEntitlements: ['example:staff'],
+    signupCredits: [{ key: 'example:staff', credits: 250_000 }],
+  },
+}));
+
 vi.mock('@server/auth/withAccountNotPurging', () => ({
   withAccountNotPurging: async (_id: string, write: () => Promise<unknown>) => write(),
 }));
@@ -339,14 +348,12 @@ beforeEach(() => {
   mockFindSetting.mockResolvedValue(null);
 });
 
-// bike4mind.com is seeded as an internal-staff domain in vitest.setup.ts, so the real
-// registry confers a product grant -> its signup-credit total for this address.
+// bike4mind.com is seeded as an internal-staff domain in vitest.setup.ts, so the registry
+// grants the contributed staff key above -> its signup-credit total for this address.
 const DOMAIN_EMAIL = 'newstaff@bike4mind.com';
 const NON_DOMAIN_EMAIL = 'nobody@example.com';
 // Pinned literal (not derived from the registry, which would make the assertions circular):
-// the product grant pays 250,000. This path resolves the literal domain keys only (no
-// implication expansion), so the implied questmaster:pro credit is not in play here - the
-// implied-key de-dup is pinned in the registry test.
+// the contributed staff key pays 250,000.
 const EXPECTED_DOMAIN_CREDITS = 250_000;
 
 function makeReqRes(email = DOMAIN_EMAIL) {
