@@ -406,8 +406,10 @@ const sourceQueueUrls = new sst.Linkable('sourceQueueUrls', {
 // Coupled to the `next` version in apps/client/package.json. next >=16.3.8 keys the response
 // cache by a scoped route-cache key; OpenNext <4.1.7 seeds and looks up the bare pathname, so
 // every prerendered route misses and runs its handler in the Lambda (e.g. /serwist/sw.js 500s).
+// next >=16.5 needs OpenNext >=4.2.2: older builds cannot bundle @next/safe-image-optimization
+// and call the pre-16.5 image optimizer signatures.
 // Keep this a string literal: scripts/check-opennext-build.mjs reads it out of this file.
-const openNextVersion = '4.1.8';
+const openNextVersion = '4.2.2';
 
 // The server role's static grants live in two managed policies (attached after `web` below), not in
 // `permissions:`. SST builds one inline policy per role from `link:` plus `permissions:` and AWS caps a
