@@ -179,4 +179,59 @@ final class TranscriptViewModelTests: XCTestCase {
 
     XCTAssertEqual(model.turns.map(\.id), ["1", "2"])
   }
+
+  func testALoadMoreDroppedByARefreshIsNotCachedAndTheNextPageLoadsOnItsOwn() async {
+    let api = FakeAPI()
+    let cache = SettledTranscriptCache()
+    await api.setQuestPages([
+      nil: Page(items: [Samples.quest("1")], nextCursor: "c2"),
+      "c2": Page(items: [Samples.quest("2")], nextCursor: nil),
+    ])
+    let model = TranscriptViewModel(sessionID: "s", api: api, pageSize: 1, cache: cache)
+    await model.load()
+    await api.holdQuestHistory(cursor: "c2")
+    let loadMore = Task { await model.loadMore() }
+    while await api.questCursors.count < 2 { await Task.yield() }
+
+    await api.setQuestPages([
+      nil: Page(items: [Samples.quest("9")], nextCursor: "r2"),
+      "r2": Page(items: [Samples.quest("10")], nextCursor: nil),
+    ])
+    await model.refresh()
+    XCTAssertEqual(model.turns.map(\.id), ["9"])
+    await api.releaseHeldQuestCursor()
+    await loadMore.value
+
+    XCTAssertEqual(model.turns.map(\.id), ["9", "10"])
+    XCTAssertNil(model.loadMoreError)
+    let cursors = await api.questCursors
+    XCTAssertEqual(cursors, [nil, "c2", nil, "r2"])
+    let cached = cache.load(sessionID: "s", pageSize: 1)?.pages.flatMap { $0.items.map(\.id) } ?? []
+    XCTAssertFalse(cached.contains("2"), "a dropped page must never reach the cache")
+  }
+
+  func testALoadMoreAcceptedBeforeTheRefreshReplacesIsReFetchedNotLost() async {
+    let api = FakeAPI()
+    await api.setQuestPages([
+      nil: Page(items: [Samples.quest("1")], nextCursor: "c2"),
+      "c2": Page(items: [Samples.quest("2")], nextCursor: nil),
+    ])
+    let model = TranscriptViewModel(sessionID: "s", api: api, pageSize: 1)
+    await model.load()
+    await api.holdQuestHistory(cursor: "c2")
+    let loadMore = Task { await model.loadMore() }
+    while await api.questCursors.count < 2 { await Task.yield() }
+    await api.holdNextQuestHistory()
+    let refresh = Task { await model.refresh() }
+    while await api.questCursors.count < 3 { await Task.yield() }
+
+    await api.releaseHeldQuestCursor()
+    await loadMore.value
+    await api.releaseQuestHistory()
+    await refresh.value
+
+    XCTAssertEqual(model.turns.map(\.id), ["1", "2"])
+    let cursors = await api.questCursors
+    XCTAssertEqual(cursors, [nil, "c2", nil, "c2"])
+  }
 }

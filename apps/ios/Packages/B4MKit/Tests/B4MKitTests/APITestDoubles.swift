@@ -122,8 +122,22 @@ actor FakeAPI: B4MAPI {
     if holdingNextQuestHistory {
       holdingNextQuestHistory = false
       await withCheckedContinuation { heldQuestHistory.append($0) }
+    } else if let cursor, cursor == heldQuestCursor {
+      heldQuestCursor = nil
+      await withCheckedContinuation { heldCursorRequest = $0 }
     }
     return page
+  }
+
+  private var heldQuestCursor: String?
+  private var heldCursorRequest: CheckedContinuation<Void, Never>?
+
+  /// Holds the next request for `cursor` (response captured first), released apart from `releaseQuestHistory()`.
+  func holdQuestHistory(cursor: String) { heldQuestCursor = cursor }
+
+  func releaseHeldQuestCursor() {
+    heldCursorRequest?.resume()
+    heldCursorRequest = nil
   }
 
   private var holdingNextQuestHistory = false
