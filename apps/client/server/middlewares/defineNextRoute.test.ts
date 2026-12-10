@@ -17,7 +17,8 @@ import type { IncomingMessage, ServerResponse } from 'http';
 import { createMocks } from 'node-mocks-http';
 import { z } from 'zod';
 
-const { mockValidate, mockFindById, mockApiKeyRateLimit, mockCheckClientVersion } = vi.hoisted(() => ({
+const { mockValidate, mockFindById, mockApiKeyRateLimit, mockCheckClientVersion, mockAccessTier } = vi.hoisted(() => ({
+  mockAccessTier: vi.fn(async (): Promise<'full' | 'nonSpending' | 'none'> => 'full'),
   mockValidate: vi.fn(),
   mockFindById: vi.fn(),
   mockApiKeyRateLimit: vi.fn(),
@@ -35,6 +36,10 @@ vi.mock('@bike4mind/server-utils/utils/apiKeyRateLimitCheck', async orig => ({
   checkApiKeyRateLimit: (...a: unknown[]) => mockApiKeyRateLimit(...a),
 }));
 
+vi.mock('@bike4mind/server-utils/utils/apiKeyAccessGate', () => ({
+  API_KEY_ACCESS_DENIED_MESSAGE: 'API keys require an active paid subscription',
+  resolveApiKeyAccessTier: mockAccessTier,
+}));
 vi.mock('@bike4mind/server-utils/utils/analyticsLog', () => ({ logEvent: vi.fn().mockResolvedValue(undefined) }));
 // Trust is not under test here; pass the key's own rate limit through.
 vi.mock('@bike4mind/server-utils/utils/apiKeyTrust', () => ({
@@ -213,6 +218,20 @@ describe('nextRouteForContract', () => {
       const { req, res } = fire({ apiKey: 'b4m_live_key' });
       await route(req, res);
       expect(res._getStatusCode()).toBe(200);
+    });
+
+    it('carries spendsCredits to the key gate, refusing a key narrowed to non-spending scopes', async () => {
+      validKey([ApiKeyScope.READ_FILES]);
+      mockAccessTier.mockResolvedValueOnce('nonSpending');
+      const handlerFn = vi.fn();
+      const route = nextRouteForContract(makeContract({ scopes: [ApiKeyScope.READ_FILES], spendsCredits: true })).post(
+        handlerFn
+      );
+      const { req, res } = fire({ apiKey: 'b4m_live_key' });
+      await route(req, res);
+      expect(res._getStatusCode()).toBe(403);
+      expect(res._getJSONData()).toMatchObject({ upgrade_url: expect.stringMatching(/\/subscribe$/) });
+      expect(handlerFn).not.toHaveBeenCalled();
     });
 
     it('403s an under-scoped key when the contract declares scopes', async () => {

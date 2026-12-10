@@ -1,6 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ForbiddenError } from '@bike4mind/common';
-import { apiKeyUpgradeUrl, narrowKeyToNonSpending, paidScopesRefusal } from './apiKeyNonSpendingScopes';
+import {
+  apiKeyUpgradeUrl,
+  BILLED_ROUTE_MESSAGE,
+  billedRouteRefusal,
+  narrowKeyToNonSpending,
+  paidScopesRefusal,
+} from './apiKeyNonSpendingScopes';
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -35,5 +41,14 @@ describe('paidScopesRefusal', () => {
     expect(error).toBeInstanceOf(ForbiddenError);
     expect(error.message).toContain('ai:chat');
     expect(error.additionalInfo).toEqual({ paid_scopes: ['ai:chat'], upgrade_url: '/subscribe' });
+  });
+});
+
+describe('billedRouteRefusal', () => {
+  it('says the route spends credits and carries the upgrade link', () => {
+    vi.stubEnv('APP_URL', '');
+    const error = billedRouteRefusal();
+    expect(error.message).toBe(BILLED_ROUTE_MESSAGE);
+    expect(error.additionalInfo).toEqual({ upgrade_url: '/subscribe' });
   });
 });

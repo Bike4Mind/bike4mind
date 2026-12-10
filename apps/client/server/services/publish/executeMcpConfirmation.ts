@@ -11,7 +11,8 @@ import { userApiKeyService } from '@bike4mind/services';
 import { apiKeyGrantsAdmin, withholdAdminRole } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
 import { assertAccountStateUsable } from '@bike4mind/server-utils/auth/assertAccountStateUsable';
 import { resolveRoleAdminPermissions } from '@bike4mind/server-utils/auth/adminRoles';
-import { isApiKeyAccessAllowed } from '@bike4mind/server-utils/utils/apiKeyAccessGate';
+import { resolveApiKeyAccessTier } from '@bike4mind/server-utils/utils/apiKeyAccessGate';
+import { narrowKeyToNonSpending } from '@bike4mind/server-utils/utils/apiKeyNonSpendingScopes';
 import { ConflictError, HTTPError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { getPublishedArtifactsStorage } from '@bike4mind/server-utils/utils/storage/index';
 import { assertOutboundActionAllowed } from '@server/auth/assertOutboundActionAllowed';
@@ -173,19 +174,26 @@ async function loadKeyActor(doc: McpConfirmation) {
   if (!user) throw new NotFoundError('Confirmation not found');
   assertAccountStateUsable(user);
   await resolveRoleAdminPermissions(user);
-  if (!(await isApiKeyAccessAllowed(user, key))) {
+  // The same tier apiKeyAuth applies, so a key it narrows to non-spending scopes replays on that narrowed grant
+  // (artifacts:publish survives narrowing) rather than reading as revoked.
+  const accessTier = await resolveApiKeyAccessTier(user, key);
+  if (accessTier === 'none') {
     throw new ConflictError('The API key that asked for this action is no longer valid', {
       errorCode: CREDENTIAL_REVOKED_ERROR_CODE,
     });
   }
-  if (!apiKeyGrantsAdmin(key.scopes)) withholdAdminRole(user);
+  const grant =
+    accessTier === 'nonSpending'
+      ? narrowKeyToNonSpending(key.scopes)
+      : { scopes: key.scopes, exposureCeiling: key.exposureCeiling };
+  if (!apiKeyGrantsAdmin(grant.scopes)) withholdAdminRole(user);
   const credential: PublicationCredential = {
     billingOrganizationId: apiKeyBillingOrgId(key),
     keyId: key.keyId,
-    exposureCeiling: key.exposureCeiling,
+    exposureCeiling: grant.exposureCeiling,
     confirmation: { id: doc._id, operation: doc.operation, frozen: doc.frozen },
   };
-  return { user, credential, apiKeyInfo: { keyId: key.keyId!, scopes: key.scopes } };
+  return { user, credential, apiKeyInfo: { keyId: key.keyId!, scopes: grant.scopes } };
 }
 
 /** Replays the frozen operation through its service and returns what the key's poll reports. */

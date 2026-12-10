@@ -173,6 +173,11 @@ export type EndpointContract<ReqSchema extends z.ZodTypeAny = z.ZodTypeAny> = {
   auth: AuthMode;
   /** OR-semantics: an API key needs ANY ONE of these. Only meaningful for apiKey auth. */
   scopes?: readonly ApiKeyScopeValue[];
+  /**
+   * The route bills credits. An API key whose owner lacks paid standing keeps only its non-spending scopes
+   * (NON_SPENDING_API_KEY_SCOPES), and is refused here even when one of them matches `scopes`.
+   */
+  spendsCredits?: boolean;
   /** The schema the handlers validate the request body with (all transports). */
   request?: ReqSchema;
   /** Whether OpenAPI clients must send a body when `request` is present. Defaults to true. */

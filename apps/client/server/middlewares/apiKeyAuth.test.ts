@@ -772,6 +772,10 @@ describe('apiKeyAuth per-scope paid switch on an MCP key', () => {
     vi.unstubAllEnvs();
   });
 
+  it('admits a paying owner on a billed route', async () => {
+    expect((await run([ApiKeyScope.READ_NOTEBOOKS], makeReq(), undefined, { spendsCredits: true })).passed).toBe(true);
+  });
+
   it('keeps every scope and the ceiling for a paying owner', async () => {
     const req = makeReq();
     expect((await run([ApiKeyScope.AI_CHAT], req)).passed).toBe(true);
@@ -801,6 +805,16 @@ describe('apiKeyAuth per-scope paid switch on an MCP key', () => {
         expect(req.user).toBeUndefined();
       }
     );
+
+    it('refuses a billed route even when a non-spending scope matches, with the upgrade link', async () => {
+      const req = makeReq();
+      const { passed, error } = await run([ApiKeyScope.READ_NOTEBOOKS], req, undefined, { spendsCredits: true });
+      expect(passed).toBe(false);
+      expect(error).toBeInstanceOf(ForbiddenError);
+      expect(error?.message).toBe('This endpoint spends credits and requires an active paid subscription');
+      expect((error as ForbiddenError).additionalInfo).toEqual({ upgrade_url: '/subscribe' });
+      expect(req.user).toBeUndefined();
+    });
 
     it('advertises only the narrowed scopes on a paid-scope refusal', async () => {
       const req = makeReq();

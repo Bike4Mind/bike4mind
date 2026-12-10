@@ -15,7 +15,7 @@ const m = vi.hoisted(() => ({
   },
   findUser: vi.fn(),
   validateById: vi.fn(),
-  accessAllowed: vi.fn(),
+  accessTier: vi.fn(),
   withholdAdminRole: vi.fn(),
   assertOutbound: vi.fn(),
   refund: vi.fn(),
@@ -48,7 +48,7 @@ vi.mock('@bike4mind/server-utils/auth/apiKeyAdminScope', () => ({
 }));
 vi.mock('@bike4mind/server-utils/auth/assertAccountStateUsable', () => ({ assertAccountStateUsable: vi.fn() }));
 vi.mock('@bike4mind/server-utils/auth/adminRoles', () => ({ resolveRoleAdminPermissions: vi.fn() }));
-vi.mock('@bike4mind/server-utils/utils/apiKeyAccessGate', () => ({ isApiKeyAccessAllowed: m.accessAllowed }));
+vi.mock('@bike4mind/server-utils/utils/apiKeyAccessGate', () => ({ resolveApiKeyAccessTier: m.accessTier }));
 vi.mock('@bike4mind/server-utils/utils/storage/index', () => ({
   getPublishedArtifactsStorage: () => ({ getMetadata: m.headObject, delete: m.deleteObject }),
 }));
@@ -123,7 +123,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   m.findUser.mockResolvedValue(ownerUser);
   m.validateById.mockResolvedValue(freshKey);
-  m.accessAllowed.mockResolvedValue(true);
+  m.accessTier.mockResolvedValue('full');
   m.assertOutbound.mockResolvedValue(undefined);
   m.refund.mockResolvedValue(undefined);
   m.updatePublishedPage.mockResolvedValue(undefined);
@@ -191,6 +191,27 @@ describe('approveMcpConfirmation', () => {
       additionalInfo: expect.objectContaining({ errorCode: 'action_expired' }),
     });
     expect(m.updatePublishedPage).not.toHaveBeenCalled();
+  });
+
+  it('replays a non-spending-tier key on its narrowed grant, at a private ceiling', async () => {
+    m.accessTier.mockResolvedValue('nonSpending');
+    m.validateById.mockResolvedValue({
+      ...freshKey,
+      scopes: ['artifacts:publish', 'ai:chat'],
+      exposureCeiling: 'public',
+      explicitScopeOnly: true,
+    });
+    rows(row(), row({ status: 'approved', result: { public_id: 'pg1' } }));
+    m.repo.claim.mockResolvedValue(row({ status: 'executing' }));
+
+    const settled = await approveMcpConfirmation(ID, OWNER, logger);
+
+    expect(m.accessTier).toHaveBeenCalledWith(ownerUser, expect.objectContaining({ explicitScopeOnly: true }));
+    expect(m.updatePublishedPage).toHaveBeenCalledWith(
+      expect.objectContaining({ credential: expect.objectContaining({ exposureCeiling: 'private' }) })
+    );
+    expect(m.repo.settle).toHaveBeenCalledWith(ID, { status: 'approved', result: { public_id: 'pg1' } });
+    expect(settled.status).toBe('approved');
   });
 
   it("hides another user's action as a 404", async () => {
@@ -405,7 +426,7 @@ describe('approveMcpConfirmation', () => {
   });
 
   it.each([
-    ['the access gate refuses the key', () => m.accessAllowed.mockResolvedValue(false), 'credential_revoked'],
+    ['the access gate refuses the key', () => m.accessTier.mockResolvedValue('none'), 'credential_revoked'],
     [
       'the key now belongs to another user',
       () => m.validateById.mockResolvedValue({ ...freshKey, userId: 'someone-else' }),

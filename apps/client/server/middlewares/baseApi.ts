@@ -65,6 +65,11 @@ interface BaseAPIOptions {
    */
   grandfatherLegacyKeys?: boolean;
   /**
+   * The route bills credits, so apiKeyAuth refuses a key whose owner lacks paid standing even when it holds a
+   * non-spending scope the route accepts (EndpointContract.spendsCredits).
+   */
+  spendsCredits?: boolean;
+  /**
    * OAuth reachability for this route. Relying-party OAuth access tokens are default-denied at
    * every JWT-authed route; set this to opt a route in.
    * - omitted (default): first-party-only (OAuth tokens rejected 403).
@@ -292,6 +297,7 @@ export function baseApi<Req extends Request = Request, Res extends Response = Re
         apiKeyAuth(resolvedOptions.requiredScopes, resolvedOptions.alsoRequiredScopes, {
           recordUse: resolvedOptions.recordsKeyUse ?? resolvedOptions.recordsActivity !== false,
           grandfatherLegacyKeys: resolvedOptions.grandfatherLegacyKeys,
+          spendsCredits: resolvedOptions.spendsCredits,
         })
       );
 

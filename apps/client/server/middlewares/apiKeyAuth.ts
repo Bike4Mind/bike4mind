@@ -35,6 +35,7 @@ import { assertAccountStateUsable } from '@bike4mind/server-utils/auth/assertAcc
 import { API_KEY_ACCESS_DENIED_MESSAGE, resolveApiKeyAccessTier } from '@bike4mind/server-utils/utils/apiKeyAccessGate';
 import {
   apiKeyUpgradeUrl,
+  billedRouteRefusal,
   narrowKeyToNonSpending,
   paidScopesRefusal,
 } from '@bike4mind/server-utils/utils/apiKeyNonSpendingScopes';
@@ -93,11 +94,17 @@ const hashApiKeyForLogging = (apiKey: string): string => {
  *   counted. ApiKeyUsageLog still records the call, as it does every authenticated request.
  * @param options.grandfatherLegacyKeys - Admit legacy keys that miss `requiredScopes`
  *   (baseApi's `grandfatherLegacyKeys`); see LEGACY_API_KEY_WINDOW in apiKeyScopeGate.ts.
+ * @param options.spendsCredits - The route bills credits (baseApi's `spendsCredits`), so a key narrowed to its
+ *   non-spending scopes is refused here whatever scope it holds.
  */
 export const apiKeyAuth = (
   requiredScopes?: ApiKeyScopeValue[],
   alsoRequiredScopes?: ApiKeyScopeValue[],
-  { recordUse = true, grandfatherLegacyKeys = false }: { recordUse?: boolean; grandfatherLegacyKeys?: boolean } = {}
+  {
+    recordUse = true,
+    grandfatherLegacyKeys = false,
+    spendsCredits = false,
+  }: { recordUse?: boolean; grandfatherLegacyKeys?: boolean; spendsCredits?: boolean } = {}
 ) => {
   return async (req: Request, res: Response, next: NextFunction) => {
     // If already authenticated via JWT, skip API key auth
@@ -281,6 +288,14 @@ export const apiKeyAuth = (
             paidScopes: narrowed.paidScopes,
           });
           throw paidScopesRefusal(refusedScopes.length > 0 ? refusedScopes : narrowed.paidScopes);
+        }
+        if (spendsCredits) {
+          req.logger?.warn('API key rejected: billed route requires paid standing', {
+            keyId: validation.keyId,
+            userId: validation.userId,
+            endpoint: endpointPath,
+          });
+          throw billedRouteRefusal();
         }
         keyScopes = narrowed.scopes;
         keyExposureCeiling = narrowed.exposureCeiling;
