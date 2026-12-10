@@ -314,6 +314,33 @@ describe('StudioProductions with product marketing', () => {
     expect(reloads).toContainEqual({ review: 'needs_review' });
   });
 
+  it('shows Starting... on the pushed state while the click is still being answered', async () => {
+    let push: (state: MarketingState) => void = () => undefined;
+    const backingOff = marketingState({ products: [product({ status: 'backing-off' })] });
+    const marketing = fakeMarketing(backingOff, {
+      makePosts: vi.fn(() => new Promise<{ ok: true }>(() => undefined)),
+      onState: vi.fn(listener => {
+        push = listener;
+        return () => undefined;
+      }),
+    });
+    await mount(fakeProductionsApi(), marketing);
+    expect(el(`studio-products-status-${PRODUCT_ID}`).textContent).toBe('Waiting after a failed run');
+
+    await click(`studio-products-make-posts-${PRODUCT_ID}`);
+    await act(async () =>
+      push(
+        marketingState({
+          products: [product({ status: 'starting' })],
+          activeRun: { status: 'starting', productId: PRODUCT_ID, startedAt: NOW },
+        })
+      )
+    );
+
+    expect(marketing.makePosts).toHaveBeenCalledTimes(1);
+    expect(el(`studio-products-status-${PRODUCT_ID}`).textContent).toBe('Starting...');
+  });
+
   it('keeps a pushed state over a slower reply to the first read', async () => {
     let answer: (state: MarketingState) => void = () => undefined;
     let push: (state: MarketingState) => void = () => undefined;

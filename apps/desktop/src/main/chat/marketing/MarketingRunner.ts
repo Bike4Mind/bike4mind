@@ -201,6 +201,9 @@ function turnEndFailure(settlement: AutomaticTurnSettlement): string | undefined
  */
 export class MarketingRunner implements MarketingGrants {
   private lock: RunLock | null = null;
+  /** What the last full state read from disk and the server; see pushState. */
+  private lastScan?: { discovered: DiscoveredProduct[]; waiting: ReadonlyMap<string, number> };
+  private pushSequence = 0;
   private readonly grants = new Map<string, MarketingGrant>();
   private started = false;
   private tickTimer: ReturnType<typeof setTimeout> | undefined;
@@ -919,10 +922,18 @@ export class MarketingRunner implements MarketingGrants {
   }
 
   async state(): Promise<MarketingState> {
+    if (!this.experimentEnabled()) return this.assemble();
+    const [discovered, waiting] = await Promise.all([this.deps.discover(), this.waitingCounts()]);
+    this.lastScan = { discovered, waiting };
+    return this.assemble();
+  }
+
+  /** The state from the last scan, with everything the runner holds in memory read fresh. */
+  private assemble(): MarketingState {
     const stored = this.deps.store.current();
     const activeRun = this.activeRunState();
     if (!stored.experimentEnabled) return { experimentEnabled: false, products: [], activeRun };
-    const [discovered, waiting] = await Promise.all([this.deps.discover(), this.waitingCounts()]);
+    const { discovered, waiting } = this.lastScan ?? { discovered: [], waiting: new Map<string, number>() };
     return {
       experimentEnabled: true,
       products: discovered.map(product => this.describe(product, stored, waiting)),
@@ -1027,9 +1038,19 @@ export class MarketingRunner implements MarketingGrants {
     return state;
   }
 
+  /**
+   * Publishes the state. The scan behind a full state (product discovery, the server's waiting-draft
+   * count) can take seconds, and a Make posts click must show "Starting" at once, so what the runner
+   * holds in memory is pushed first from the last scan; the rescan follows unless a newer push
+   * superseded it, so a slow scan never overwrites a newer state.
+   */
   private pushState(): void {
+    const sequence = ++this.pushSequence;
+    if (this.lastScan) this.deps.onState(this.assemble());
     void this.state()
-      .then(state => this.deps.onState(state))
+      .then(state => {
+        if (sequence === this.pushSequence) this.deps.onState(state);
+      })
       .catch(error => this.deps.logger.warn(`MARKETING: could not publish the state: ${messageOf(error)}`));
   }
 }

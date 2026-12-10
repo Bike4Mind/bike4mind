@@ -644,6 +644,20 @@ describe('MarketingRunner', () => {
       expect(running.products.find(product => product.id === id)?.status).toBe('running');
     });
 
+    it('pushes starting on the click, even while the rescan behind a full state is slow and the product backs off', async () => {
+      const id = await ready(notes);
+      await store.recordRun(id, { at: new Date().toISOString(), trigger: 'automatic', kind: 'failed', message: 'x' });
+      expect((await runner.state()).products.find(product => product.id === id)?.status).toBe('backing-off');
+      // The server's waiting-draft count is the slow part of a full state.
+      connection.productions.list.mockReturnValue(new Promise(() => undefined));
+      states = [];
+
+      void runner.makePosts(id);
+
+      expect(states.at(-1)?.activeRun).toMatchObject({ status: 'starting', productId: id });
+      expect(states.at(-1)?.products.find(product => product.id === id)?.status).toBe('starting');
+    });
+
     it('clears the starting state when the run is refused', async () => {
       const id = await ready(notes);
       chat.createCodeSession.mockResolvedValueOnce({ ok: false, error: 'no folder' });
