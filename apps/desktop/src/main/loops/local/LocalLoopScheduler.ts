@@ -897,7 +897,7 @@ export class LocalLoopScheduler {
 
   /**
    * End the run's marking, so its sessions become ordinary conversations, and remove the worktrees of a run that
-   * opened no PR. A worktree with a PR stays until the owner deletes its session; G5 can collect it.
+   * opened no PR. A worktree with a PR stays until the owner deletes its session and chooses to remove it.
    */
   private async retire(lane: Lane): Promise<void> {
     const sessions = this.deps.chat.loopRunSessions(lane.run.id);
