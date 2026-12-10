@@ -94,18 +94,22 @@ const CHAT_PATH_FUNCTIONS: Record<string, string> = {
   'functions.ts': 'slackQuestProcessor',
 };
 
+/** The web function's permissions are declared in a const above it, so that is the declaration they sit under. */
+const PERMISSIONS_OWNER: Record<string, string> = { 'web.ts': 'webRuntimePermissions' };
+
 describe('providerFederation wiring', () => {
   it.each(Object.entries(CHAT_PATH_FUNCTIONS))('%s spreads env and permissions into %s', (file, owner) => {
     const src = read(file);
     for (const spread of ['...providerFederation.environment,', '...providerFederation.permissions,']) {
+      const expectedOwner = spread.includes('permissions') ? (PERMISSIONS_OWNER[file] ?? owner) : owner;
       const at = src.indexOf(spread);
       expect(at, spread).toBeGreaterThan(-1);
       expect(src.indexOf(spread, at + 1), `${spread} appears once`).toBe(-1);
       const declarations = src
         .slice(0, at)
         .split('\n')
-        .filter(line => /handler:|new sst\.aws\./.test(line));
-      expect(declarations[declarations.length - 1]).toContain(owner);
+        .filter(line => /handler:|new sst\.aws\.|const web\w+Permissions = \[/.test(line));
+      expect(declarations[declarations.length - 1]).toContain(expectedOwner);
     }
   });
 
