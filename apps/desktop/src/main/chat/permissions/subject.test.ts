@@ -6,6 +6,19 @@ import { compileRule, parseRule, PermissionRuleSet } from './rules';
 
 const place = { roots: ['/work/project'], workingDirectory: '/work/project' };
 
+function compileFor(list: 'allow' | 'ask' | 'deny', text: string) {
+  const parsed = parseRule(text, { native: true });
+  if (!parsed.ok) throw new Error(parsed.reason);
+  const compiled = compileRule(
+    parsed.rule,
+    list,
+    { id: 'test', label: 'Test' },
+    { home: '/home/test', root: place.workingDirectory, cwd: place.workingDirectory }
+  );
+  if (!compiled) throw new Error(`Expected ${text} to compile`);
+  return compiled;
+}
+
 function shellPrompt(
   commands: { text: string; pattern: string; coverable: boolean; opaque?: string }[],
   directories: string[] = []
@@ -14,6 +27,55 @@ function shellPrompt(
 }
 
 describe('permissionSubject', () => {
+  it('lets an ask rule match a part of a script the scan could not read, and no allow rule cover it', () => {
+    const script = 'cd x && git push origin main';
+    const subject = permissionSubject({ name: 'bash_execute', input: { command: script } }, undefined, place);
+    expect(new PermissionRuleSet([compileFor('ask', 'Bash(git push:*)')]).evaluate(subject).decision).toBe('ask');
+    expect(
+      new PermissionRuleSet([compileFor('allow', 'Bash(cd:*)'), compileFor('allow', 'Bash(git push:*)')]).evaluate(
+        subject
+      ).decision
+    ).not.toBe('allow');
+  });
+
+  it.each([
+    'FOO=1 git push origin main',
+    'git -C . push origin main',
+    'command git push origin main',
+    'env X=1 git push origin main',
+    'nice git push origin main',
+    'if :; then git push origin main; fi',
+    'git -C "my repo" push origin main',
+    "git -c 'user.name=Jane Doe' push origin main",
+    'git --git-dir "a b/.git" push origin main',
+    'FOO="a b" git push origin main',
+  ])('lets an ask rule match the part %s of an unreadable script the way the readable path names it', part => {
+    const subject = permissionSubject(
+      { name: 'bash_execute', input: { command: `cd x && ${part}` } },
+      undefined,
+      place
+    );
+    expect(new PermissionRuleSet([compileFor('ask', 'Bash(git push:*)')]).evaluate(subject).decision).toBe('ask');
+  });
+
+  it.each(['git -c "user.name=Jane Doe" push origin main', "git -C 'my repo' push origin main"])(
+    'lets an ask rule match the readable command %s past a quoted global option',
+    async command => {
+      const scan = await scanShell(command, place.workingDirectory, place.roots);
+      if (!scan) throw new Error('Expected the command to parse');
+      const prompt = shellPrompt(scan.commands.map(entry => ({ ...entry, pattern: entry.always })));
+      const subject = permissionSubject({ name: 'bash_execute', input: { command } }, prompt, place);
+      expect(new PermissionRuleSet([compileFor('ask', 'Bash(git push:*)')]).evaluate(subject).decision).toBe('ask');
+    }
+  );
+
+  it('asks rather than refuses when a deny rule names only a text part, which may be a slice of a quoted string', () => {
+    const script = 'git commit -m "cleanup; rm stale fixtures"';
+    const subject = permissionSubject({ name: 'bash_execute', input: { command: script } }, undefined, place);
+    expect(new PermissionRuleSet([compileFor('deny', 'Bash(rm:*)')]).evaluate(subject).decision).toBe('ask');
+    expect(new PermissionRuleSet([compileFor('deny', 'Bash(git commit:*)')]).evaluate(subject).decision).toBe('deny');
+  });
+
   it('resolves a file tool path against the working directory', () => {
     expect(permissionSubject({ name: 'file_read', input: { path: 'src/a.ts' } }, undefined, place).paths).toEqual([
       '/work/project/src/a.ts',
@@ -40,7 +102,7 @@ describe('permissionSubject', () => {
     expect(new PermissionRuleSet([compiled]).evaluate(subject).decision).toBe('deny');
   });
 
-  it('treats an unparsed script as one command only an exact rule can cover', () => {
+  it('treats an unparsed script as one command only an exact rule can cover, with no part for a bare keyword', () => {
     const subject = permissionSubject(
       { name: 'bash_execute', input: { command: 'if (' } },
       { detail: '', key: 'k' },

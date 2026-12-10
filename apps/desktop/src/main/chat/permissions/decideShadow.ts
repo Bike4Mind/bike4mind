@@ -2,7 +2,6 @@ import type { ChatApprovalMode } from '@shared/chat';
 import { type ApprovalGate, partAllowed } from '../tools/ApprovalGate';
 import { scanShell } from '../tools/shellScan';
 import type { ApprovalAlways, ApprovalPart, ApprovalPrompt, ToolContext, ToolDefinition } from '../tools/types';
-import { onlyTheAppMayAnswer } from './approvalJudge';
 import { decide, type Decision, type DecisionPart, type PartVerdict } from './decide';
 import { type GateFacts, partsFromEffects, partsFromPrompt } from './decideInputs';
 import { placeUnread } from './decideUnread';
@@ -74,6 +73,7 @@ function legacyVerdict(call: ShadowCall, gathered: Gathered): ShadowResult['lega
   const prompt: ApprovalPrompt = gatedPrompt ?? { detail: call.name, key: `rule-ask\x00${call.name}` };
   const stuck = call.looping === true && mode === 'auto' && !prompt.repeatSafe;
   const escapesSandbox = prompt.reasonCodes?.includes('sandbox-escape') === true;
+  const asksInAuto = escapesSandbox || prompt.reasonCodes?.includes('signed-in-site') === true;
   if (verdict.decision === 'allow' && !floorHeld && !escapesSandbox) return { verdict: 'allow', by: 'allow-rule' };
 
   const always = prompt.always;
@@ -106,15 +106,16 @@ function legacyVerdict(call: ShadowCall, gathered: Gathered): ShadowResult['lega
     if (open.length === 0 && uncovered(outside).length === 0) return { verdict: 'allow', by: 'parts' };
   }
 
-  if (!askedByRule && !floorHeld && !prompt.irreversible && !prompt.askInFull) {
-    if (mode === 'full') return { verdict: 'allow', by: 'mode' };
-    if (mode === 'auto' && !stuck && !prompt.askInAuto) {
-      if (uncovered(always ? askedDirectories(always, mode) : []).length === 0) return { verdict: 'allow', by: 'mode' };
-    }
+  // Neither mode consults a judge: both run what no rule, floor stop, loop or irreversible step holds, and
+  // Approve for me also asks for a run outside the sandbox and for a signed-in site.
+  if (
+    !askedByRule &&
+    !floorHeld &&
+    !prompt.irreversible &&
+    (mode === 'full' || (mode === 'auto' && !stuck && !asksInAuto))
+  ) {
+    return { verdict: 'allow', by: 'mode' };
   }
-  const judged =
-    mode === 'auto' && !askedByRule && !floorHeld && !stuck && !prompt.irreversible && !onlyTheAppMayAnswer(prompt);
-  if (judged) return { verdict: 'judge', by: 'judge' };
   const by = askedByRule ? 'ask-rule' : floorHeld ? 'floor' : stuck ? 'loop' : 'mode';
   return { verdict: 'ask', by };
 }

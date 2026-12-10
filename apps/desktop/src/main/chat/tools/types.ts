@@ -888,6 +888,8 @@ export interface ApprovalPart {
   words?: string;
   expanded?: string;
   opaque?: string;
+  /** A text-level part of a script the scan could not read (shellText.ts): a deny rule naming it asks instead. */
+  fromText?: true;
   /**
    * Why this part asks, and the most permissive mode that still asks: 'ask' only in "Ask for approval",
    * 'auto' there and in "Approve for me". Only set with `byPart` or `byPartWithRules`.

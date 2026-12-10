@@ -388,29 +388,36 @@ describe('loopTool', () => {
       vi.restoreAllMocks();
     });
 
-    it.each(['ask', 'auto'] as const)(
-      'asks before starting a loop in %s mode, showing prompt, interval and end',
-      async mode => {
-        await startTurn(mode);
-        const until = new Date(Date.now() + 3_600_000).toISOString();
-        streams[0].write(toolTurn('c1', { action: 'start', prompt: 'tell me the time', interval: '1m', until }));
-        streams[0].write(frame('[DONE]'));
-        const asked = await vi.waitUntil(() => call('c1', 'awaiting-approval'), { timeout: 5000, interval: 5 });
-        expect(asked.approvalDetail).toContain('Prompt: tell me the time');
-        expect(asked.approvalDetail).toContain('Interval: 1m after each run completes');
-        expect(asked.approvalDetail).toMatch(/Until: \S/);
-        expect(asked.approvalOnceOnly).toBe(true);
-        expect(service.getLoop(id)).toBeNull();
+    it('asks before starting a loop in ask mode, showing prompt, interval and end', async () => {
+      await startTurn('ask');
+      const until = new Date(Date.now() + 3_600_000).toISOString();
+      streams[0].write(toolTurn('c1', { action: 'start', prompt: 'tell me the time', interval: '1m', until }));
+      streams[0].write(frame('[DONE]'));
+      const asked = await vi.waitUntil(() => call('c1', 'awaiting-approval'), { timeout: 5000, interval: 5 });
+      expect(asked.approvalDetail).toContain('Prompt: tell me the time');
+      expect(asked.approvalDetail).toContain('Interval: 1m after each run completes');
+      expect(asked.approvalDetail).toMatch(/Until: \S/);
+      expect(asked.approvalOnceOnly).toBe(true);
+      expect(service.getLoop(id)).toBeNull();
 
-        approvals.resolve(asked.approvalId as string, { decision: 'once' });
-        expect((await settled('c1')).status).toBe('done');
-        expect(service.getLoop(id)).toMatchObject({
-          prompt: 'tell me the time',
-          intervalMs: 60_000,
-          until: Date.parse(until),
-        });
-      }
-    );
+      approvals.resolve(asked.approvalId as string, { decision: 'once' });
+      expect((await settled('c1')).status).toBe('done');
+      expect(service.getLoop(id)).toMatchObject({
+        prompt: 'tell me the time',
+        intervalMs: 60_000,
+        until: Date.parse(until),
+      });
+    });
+
+    it('starts a loop unasked in auto mode', async () => {
+      await startTurn('auto');
+      streams[0].write(toolTurn('c1', { action: 'start', prompt: 'tell me the time', interval: '1m' }));
+      streams[0].write(frame('[DONE]'));
+      const done = await settled('c1');
+      expect(done.status).toBe('done');
+      expect(call('c1', 'awaiting-approval')).toBeUndefined();
+      expect(service.getLoop(id)).toMatchObject({ prompt: 'tell me the time', intervalMs: 60_000 });
+    });
 
     it('starts unasked in full mode, through the same path as /loop', async () => {
       await startTurn('full');
