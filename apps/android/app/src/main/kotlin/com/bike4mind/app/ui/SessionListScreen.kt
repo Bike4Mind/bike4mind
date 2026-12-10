@@ -174,6 +174,7 @@ fun SessionListScreen(
     onOpenBrief: () -> Unit,
     onOpenStudio: () -> Unit,
     onOpenArtifacts: () -> Unit,
+    onOpenLakes: () -> Unit,
     onOpenSettings: () -> Unit,
     selectedId: String? = null,
     refreshSignal: Int = 0,
@@ -198,6 +199,7 @@ fun SessionListScreen(
                     if (state.artifactsEnabled) {
                         TopBarIconButton(icon = R.drawable.ic_widgets, label = stringResource(R.string.sessions_artifacts), onClick = onOpenArtifacts, modifier = Modifier.testTag("sessions-artifacts-btn"))
                     }
+                    TopBarIconButton(icon = R.drawable.ic_lakes, label = stringResource(R.string.sessions_lakes), onClick = onOpenLakes, modifier = Modifier.testTag("sessions-lakes-btn"))
                     TopBarIconButton(icon = R.drawable.ic_photo_library, label = stringResource(R.string.sessions_studio), onClick = onOpenStudio, modifier = Modifier.testTag("sessions-studio-btn"))
                     TopBarIconButton(icon = R.drawable.ic_settings, label = stringResource(R.string.sessions_settings), onClick = onOpenSettings, modifier = Modifier.testTag("sessions-settings-btn"))
                 },
