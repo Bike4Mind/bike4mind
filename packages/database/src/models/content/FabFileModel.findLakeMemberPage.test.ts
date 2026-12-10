@@ -169,11 +169,20 @@ describe('FabFileRepository.findLakeMemberPage', () => {
     await makeFile({ fileName: 'null-session.txt', extra: { sessionId: null } });
     await makeFile({ fileName: 'session.txt', tags: ['other'], extra: { sessionId: 'session-1' } });
     await makeFile({ fileName: 'session-curated.txt', tags: ['curated-notebook'], extra: { sessionId: 'session-2' } });
+    await makeFile({ fileName: 'empty-session.txt', extra: { sessionId: '' } });
+    await makeFile({ fileName: 'session-no-tags.txt', extra: { sessionId: 'session-3', tags: undefined } });
+    await makeFile({ fileName: 'session-cased.txt', tags: ['Curated-Notebook'], extra: { sessionId: 'session-4' } });
+    await makeFile({ fileName: 'no-session-curated.txt', tags: ['curated-notebook'] });
 
     const all = await FabFile.find({}).lean();
     const kept = await FabFile.find(buildSessionSummaryExclusionFilter()).lean();
 
-    expect(kept.map(f => f.fileName).sort()).toEqual(['no-session.txt', 'null-session.txt', 'session-curated.txt']);
+    expect(kept.map(f => f.fileName).sort()).toEqual([
+      'no-session-curated.txt',
+      'no-session.txt',
+      'null-session.txt',
+      'session-curated.txt',
+    ]);
     expect(
       all
         .filter(f => !isExcludedSessionSummary(f))
