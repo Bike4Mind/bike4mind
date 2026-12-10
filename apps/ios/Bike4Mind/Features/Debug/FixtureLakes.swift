@@ -50,7 +50,7 @@
 
     func listLakeFiles(lakeID: String, cursor: String?, limit: Int) async throws -> Page<LakeFile> {
       guard Self.lakes.contains(where: { $0.id == lakeID }) else { throw APIError.notFound }
-      return Page(items: Self.files[lakeID] ?? [], nextCursor: nil)
+      return try await FixtureServices.page(Self.files[lakeID] ?? [], cursor: cursor)
     }
 
     func fileDownload(lakeID: String, fileID: String) async throws -> LakeFileDownload {

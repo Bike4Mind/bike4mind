@@ -99,7 +99,6 @@ async function call<T>(
 }
 
 const entitled: ApiKeyScopeAccess = {
-  hasOptiAccess: true,
   hasOverwatchAccess: true,
   hearthEnabled: true,
   bypass: false,

@@ -105,6 +105,20 @@ describe('write tools', () => {
     });
   });
 
+  describe('read-only roots', () => {
+    it('never writes or edits inside a read-only root', async () => {
+      const skill = await realpath(await mkdtemp(join(tmpdir(), 'b4m-skill-')));
+      await writeFile(join(skill, 'SKILL.md'), 'original\n', 'utf8');
+      const withSkill: ToolContext = { ...context, readOnlyRoots: [skill] };
+      await expect(resolveWritablePath(join(skill, 'SKILL.md'), withSkill)).rejects.toThrow(PathAccessDenied);
+      await expect(fileWrite.run({ path: join(skill, 'new.md'), content: 'x\n' }, withSkill)).rejects.toThrow();
+      await expect(
+        fileEdit.run({ path: join(skill, 'SKILL.md'), oldText: 'original', newText: 'changed' }, withSkill)
+      ).rejects.toThrow();
+      await expect(readFile(join(skill, 'SKILL.md'), 'utf8')).resolves.toBe('original\n');
+    });
+  });
+
   describe('file_write', () => {
     it('describes a new file as a creation before writing anything', async () => {
       const input = { path: join(root, 'fresh.txt'), content: 'hello\n' };

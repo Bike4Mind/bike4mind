@@ -1,10 +1,11 @@
 import { mkdir, mkdtemp, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, sep } from 'node:path';
+import { join, parse, sep } from 'node:path';
 import { realpath } from 'node:fs/promises';
 import { realpathSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  isNarrowReadOnlyRoot,
   MAX_WALK_NAMES,
   ownLocation,
   PathAccessDenied,
@@ -488,5 +489,41 @@ describe('realpathSyncNearest', () => {
     await symlink(join(base, 'loop-b'), join(base, 'loop-a'));
     expect(realpathSyncNearest(join(base, 'loop-a', 'x'))).toBeNull();
     expect(realpathSyncNearest(join(base, 'missing', 'x'))).toBe(join(base, 'missing', 'x'));
+  });
+});
+
+// An installed skill folder is read without asking, so one that is a link to somewhere broad
+// must not open that place up.
+describe('isNarrowReadOnlyRoot', () => {
+  let base: string;
+  let home: string;
+  let appData: string;
+
+  beforeEach(async () => {
+    base = await realpath(await mkdtemp(join(tmpdir(), 'b4m-narrow-')));
+    home = join(base, 'home');
+    appData = join(home, 'Library', 'App');
+    await mkdir(join(home, '.claude', 'skills', 'review'), { recursive: true });
+    await mkdir(appData, { recursive: true });
+  });
+
+  it('accepts an ordinary skill folder', async () => {
+    await expect(isNarrowReadOnlyRoot(join(home, '.claude', 'skills', 'review'), [appData], home)).resolves.toBe(true);
+  });
+
+  it.each([
+    ['the home folder', (dir: string) => symlink(home, dir)],
+    ['a folder holding the home folder', (dir: string) => symlink(base, dir)],
+    ['a folder holding a protected path', (dir: string) => symlink(join(home, 'Library'), dir)],
+    ['a folder inside a protected path', (dir: string) => symlink(appData, dir)],
+  ])('refuses a skill folder that is a link to %s', async (_label, link) => {
+    const dir = join(home, '.claude', 'skills', 'linked');
+    await link(dir);
+    await expect(isNarrowReadOnlyRoot(dir, [appData], home)).resolves.toBe(false);
+  });
+
+  it('refuses the filesystem root and a folder that does not exist', async () => {
+    await expect(isNarrowReadOnlyRoot(parse(base).root, [], home)).resolves.toBe(false);
+    await expect(isNarrowReadOnlyRoot(join(base, 'missing'), [], home)).resolves.toBe(false);
   });
 });

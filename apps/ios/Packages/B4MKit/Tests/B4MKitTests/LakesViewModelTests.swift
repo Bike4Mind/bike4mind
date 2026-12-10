@@ -37,8 +37,11 @@ private actor FakeLakes: LakesAPI {
   func listLakeFiles(lakeID: String, cursor: String?, limit: Int) async throws -> Page<LakeFile> {
     fileCursors.append(cursor)
     if let cursor, cursor == heldCursor {
+      heldCursor = nil
       await withCheckedContinuation { release = $0 }
     }
+    // Mirrors AuthorizedRequester, which maps a cancelled URLSession request to `.offline`.
+    if Task.isCancelled { throw APIError.offline }
     if let failure { throw failure }
     return filePages[cursor] ?? Page(items: [], nextCursor: nil)
   }
@@ -167,7 +170,7 @@ final class LakesViewModelTests: XCTestCase {
     XCTAssertEqual(cursors, [nil, "c1"])
   }
 
-  func testALoadMoreInFlightDuringARefreshIsDropped() async {
+  func testALoadMoreInFlightDuringARefreshIsDroppedAndTheNextPageLoadsOnItsOwn() async {
     let api = FakeLakes()
     await api.setFilePages([
       nil: Page(items: [file("1")], nextCursor: "c1"), "c1": Page(items: [file("2")], nextCursor: "c2"),
@@ -178,19 +181,138 @@ final class LakesViewModelTests: XCTestCase {
     let loadMore = Task { await model.loadMore() }
     while await api.fileCursors.count < 2 { await Task.yield() }
 
-    await api.setFilePages([nil: Page(items: [file("9")], nextCursor: "r1")])
+    await api.setFilePages([
+      nil: Page(items: [file("9")], nextCursor: "r1"), "r1": Page(items: [file("10")], nextCursor: nil),
+    ])
+    await model.refresh()
+    XCTAssertEqual(model.files.map(\.id), ["9"])
+    await api.releaseHeld()
+    await loadMore.value
+
+    XCTAssertEqual(model.files.map(\.id), ["9", "10"])
+    XCTAssertFalse(model.hasMore)
+    XCTAssertNil(model.loadMoreError)
+    let cursors = await api.fileCursors
+    XCTAssertEqual(cursors, [nil, "c1", nil, "r1"])
+  }
+
+  func testACancelledLoadMoreDroppedByARefreshRetriesOutsideItsTaskWithoutAnOfflineError() async {
+    let api = FakeLakes()
+    await api.setFilePages([
+      nil: Page(items: [file("1")], nextCursor: "c1"), "c1": Page(items: [file("2")], nextCursor: nil),
+    ])
+    let model = LakeFilesViewModel(lakeID: "l1", api: api)
+    await model.load()
+    await api.hold(cursor: "c1")
+    let loadMore = Task { await model.loadMore() }
+    while await api.fileCursors.count < 2 { await Task.yield() }
+
+    await api.setFilePages([
+      nil: Page(items: [file("9")], nextCursor: "r1"), "r1": Page(items: [file("10")], nextCursor: nil),
+    ])
+    await model.refresh()
+    loadMore.cancel()
+    await api.releaseHeld()
+    await loadMore.value
+
+    await waitUntil("retried page") { await model.files.map(\.id) == ["9", "10"] }
+    XCTAssertNil(model.loadMoreError)
+    let cursors = await api.fileCursors
+    XCTAssertEqual(cursors, [nil, "c1", nil, "r1"])
+  }
+
+  func testACancelledLoadMoreReportsNoOfflineError() async {
+    let api = FakeLakes()
+    await api.setFilePages([
+      nil: Page(items: [file("1")], nextCursor: "c1"), "c1": Page(items: [file("2")], nextCursor: nil),
+    ])
+    let model = LakeFilesViewModel(lakeID: "l1", api: api)
+    await model.load()
+    await api.hold(cursor: "c1")
+    let loadMore = Task { await model.loadMore() }
+    while await api.fileCursors.count < 2 { await Task.yield() }
+    loadMore.cancel()
+    await api.releaseHeld()
+    await loadMore.value
+
+    XCTAssertNil(model.loadMoreError)
+    XCTAssertEqual(model.files.map(\.id), ["1"])
+  }
+
+  func testAFailedRefreshKeepsTheLoadMoreThatWasInFlight() async {
+    let api = FakeLakes()
+    await api.setFilePages([
+      nil: Page(items: [file("1")], nextCursor: "c1"), "c1": Page(items: [file("2")], nextCursor: nil),
+    ])
+    let model = LakeFilesViewModel(lakeID: "l1", api: api)
+    await model.load()
+    await api.hold(cursor: "c1")
+    let loadMore = Task { await model.loadMore() }
+    while await api.fileCursors.count < 2 { await Task.yield() }
+
+    await api.setFailure(.server(status: 500))
+    await model.refresh()
+    await api.setFailure(nil)
+    await api.releaseHeld()
+    await loadMore.value
+
+    XCTAssertEqual(model.files.map(\.id), ["1", "2"])
+    let cursors = await api.fileCursors
+    XCTAssertEqual(cursors, [nil, "c1", nil])
+  }
+
+  func testARetryDroppedByASecondRefreshRetriesOncePerRefresh() async {
+    let api = FakeLakes()
+    await api.setFilePages([
+      nil: Page(items: [file("1")], nextCursor: "c1"), "c1": Page(items: [file("2")], nextCursor: nil),
+    ])
+    let model = LakeFilesViewModel(lakeID: "l1", api: api)
+    await model.load()
+    await api.hold(cursor: "c1")
+    let loadMore = Task { await model.loadMore() }
+    while await api.fileCursors.count < 2 { await Task.yield() }
+
+    await api.setFilePages([
+      nil: Page(items: [file("9")], nextCursor: "r1"), "r1": Page(items: [file("10")], nextCursor: nil),
+    ])
+    await model.refresh()
+    await api.hold(cursor: "r1")
+    await api.releaseHeld()
+    while await api.fileCursors.count < 4 { await Task.yield() }
+
+    await api.setFilePages([
+      nil: Page(items: [file("20")], nextCursor: "s1"), "s1": Page(items: [file("21")], nextCursor: nil),
+    ])
     await model.refresh()
     await api.releaseHeld()
     await loadMore.value
 
-    XCTAssertEqual(model.files.map(\.id), ["9"])
-    XCTAssertTrue(model.hasMore)
-    XCTAssertNil(model.loadMoreError)
+    XCTAssertEqual(model.files.map(\.id), ["20", "21"])
+    let cursors = await api.fileCursors
+    XCTAssertEqual(cursors, [nil, "c1", nil, "r1", nil, "s1"])
+  }
+
+  func testAFailedRetryReportsTheErrorAndStops() async {
+    let api = FakeLakes()
     await api.setFilePages([
-      nil: Page(items: [file("9")], nextCursor: "r1"), "r1": Page(items: [file("10")], nextCursor: nil),
+      nil: Page(items: [file("1")], nextCursor: "c1"), "c1": Page(items: [file("2")], nextCursor: nil),
     ])
-    await model.loadMore()
-    XCTAssertEqual(model.files.map(\.id), ["9", "10"])
+    let model = LakeFilesViewModel(lakeID: "l1", api: api)
+    await model.load()
+    await api.hold(cursor: "c1")
+    let loadMore = Task { await model.loadMore() }
+    while await api.fileCursors.count < 2 { await Task.yield() }
+
+    await api.setFilePages([nil: Page(items: [file("9")], nextCursor: "r1")])
+    await model.refresh()
+    await api.setFailure(.server(status: 500))
+    await api.releaseHeld()
+    await loadMore.value
+
+    XCTAssertEqual(model.files.map(\.id), ["9"])
+    XCTAssertEqual(model.loadMoreError, .server(status: 500))
+    let cursors = await api.fileCursors
+    XCTAssertEqual(cursors, [nil, "c1", nil, "r1"])
   }
 
   func testFileLoadMoreFailureKeepsRows() async {

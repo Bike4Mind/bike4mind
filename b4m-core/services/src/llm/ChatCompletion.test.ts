@@ -110,7 +110,13 @@ import { LakeMemoryFeature, KnowledgeRetrievalFeature } from './ChatCompletionFe
 import type { ISkill, IDataLakeDocument, IUserDocument } from '@bike4mind/common';
 import { runWithFakeTimers } from './__tests__/helpers/fakeTimers';
 import { INCOMPLETE_ANSWER_NOTICE, TRUNCATED_ANSWER_NOTICE } from './earlyStopStamp';
-import { AiAccessRefusedError, EmptyConversationError, insufficientCreditsError } from '@bike4mind/common';
+import {
+  AiAccessRefusedError,
+  EmptyConversationError,
+  ModerationThrottleError,
+  TooManyRequestsError,
+  insufficientCreditsError,
+} from '@bike4mind/common';
 import { FlaggedContentError, BedrockGuardrailsService, OpenaiModerationsService } from '@bike4mind/utils';
 import { applyModerationHit } from '../userService/moderationPolicy';
 
@@ -16746,6 +16752,24 @@ describe('prompt moderation', () => {
       expect(mockedGetLlmWithFallback).not.toHaveBeenCalled();
     }
   );
+
+  it('throws ModerationThrottleError when a throttled user is over the rate limit', async () => {
+    wireModMocks({ openaiKey: 'demo-key', guardrailId: null });
+    const internals = service as unknown as { user: IUserDocument; cacheRepository: unknown };
+    internals.user = {
+      ...internals.user,
+      moderation: { status: 'throttled', throttledUntil: new Date(Date.now() + 60_000) },
+    } as IUserDocument;
+    internals.cacheRepository = {
+      tryIncrementWithinLimitFixedWindow: vi.fn().mockResolvedValue({ success: false }),
+    };
+
+    const failure = await service.process({ body: startParams, logger: mockLogger }).catch((e: unknown) => e);
+
+    expect(failure).toBeInstanceOf(ModerationThrottleError);
+    expect(failure).toBeInstanceOf(TooManyRequestsError);
+    expect((failure as ModerationThrottleError).statusCode).toBe(429);
+  });
 
   it('leaves errorCode unset on a turn that fails for an unclassified reason', async () => {
     wireModMocks({ openaiKey: 'demo-key', guardrailId: null });

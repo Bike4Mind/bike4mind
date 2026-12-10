@@ -249,7 +249,13 @@ export function useSessionDraft(onCreated: (id: string) => void, onListChanged: 
   );
 
   const send = useCallback(
-    async (text: string, attachments: readonly ChatAttachment[] = []) => {
+    async (
+      text: string,
+      attachments: readonly ChatAttachment[] = [],
+      _notes?: readonly string[],
+      _onQueued?: () => void,
+      typedText?: string
+    ) => {
       const initial = current.current;
       if (!initial || sending.current) return false;
       const draftId = initial.id;
@@ -325,7 +331,12 @@ export function useSessionDraft(onCreated: (id: string) => void, onListChanged: 
             if (result.status === 'refused') throw new Error(result.error);
           }
         }
-        const result = await hostChat.sendMessage({ sessionId: id, text, attachments: [...attachments] });
+        const result = await hostChat.sendMessage({
+          sessionId: id,
+          text,
+          attachments: [...attachments],
+          ...(typedText !== undefined ? { typedText } : {}),
+        });
         if (!result.ok) throw new Error(result.error);
         accepted = true;
         if (created.sidebarSections) place?.placed(created.sidebarSections);

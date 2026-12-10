@@ -61,20 +61,6 @@ export enum ApiKeyScope {
   /** Append Hearth events, create channels, and advance actor cursors. */
   HEARTH_WRITE = 'hearth:write',
   /**
-   * Read OptiHashi problems, runs, and run artifacts. Deliberately split from
-   * {@link OPTIHASHI_COMPUTE}: a key that only inspects results is structurally
-   * unable to start a billable solve, so an agent-held key can be handed the
-   * read half alone. Like every scope, it authorizes but never entitles - the
-   * OptiHashi entitlement check still runs and can refuse on its own.
-   */
-  OPTIHASHI_READ = 'optihashi:read',
-  /**
-   * Submit OptiHashi compute (solve/decompose/schedule) and cancel a run. This
-   * is the spend half of the OptiHashi pair: it commissions external compute
-   * that costs real money, so it is never implied by {@link OPTIHASHI_READ}.
-   */
-  OPTIHASHI_COMPUTE = 'optihashi:compute',
-  /**
    * Read data lakes and their contents: list/browse lakes (including keyword search over
    * articles), read a lake's health, spend, batches, and access view. Split from
    * {@link DATALAKE_WRITE} so a key handed to an agent can look at a lake without being able to
@@ -104,7 +90,7 @@ export enum ApiKeyScope {
    * RLM answer endpoint. Deliberately NOT suffixed `:read` - {@link DATALAKE_READ} feeds the
    * New-Key modal's "Read-only" preset (`s.value.endsWith(':read')`), and a key an operator mints
    * expecting that preset to be free must not auto-join a scope that commissions billable work.
-   * Mirrors {@link OPTIHASHI_COMPUTE}'s split from {@link OPTIHASHI_READ}. Never implied by
+   * Mirrors {@link BOB_RUN}'s split from {@link BOB_READ}. Never implied by
    * {@link DATALAKE_READ} or {@link DATALAKE_WRITE} - spend on a lake is opt-in on its own. The
    * implication runs the other way for gating purposes: a key holding only this scope also passes
    * {@link DATALAKE_READ}'s gate, because the RLM answer endpoint's in-REPL tools call back into
@@ -187,7 +173,7 @@ export enum ApiKeyScope {
    * Start a Bob site read, a two-site comparison or a re-check. This is the spend half of
    * the Bob pair: it spends the key owner's credits and publishes a report as them, so it
    * is never implied by {@link BOB_READ}, and it is deliberately unsuffixed so it stays out
-   * of the Read-only and Read & write presets, as {@link OPTIHASHI_COMPUTE} does. Nor does
+   * of the Read-only and Read & write presets, as {@link DATALAKE_QUERY} does. Nor does
    * it imply {@link BOB_READ} at this repository's scope gate.
    *
    * Authorizes without entitling, like {@link BOB_READ}: the gate that enforces it lives in
@@ -339,6 +325,23 @@ export const MCP_FORBIDDEN_API_KEY_SCOPES: readonly ApiKeyScope[] = [
   ApiKeyScope.DATALAKE_SHARE,
 ];
 
+/**
+ * Scopes that spend no credits, so an owner without paid standing may hold them on an MCP key under the paid-only
+ * `apiKeyAccess` switch (apiKeyAccessGate.ts `resolveApiKeyAccessTier`). An allowlist: a scope added later needs paid
+ * standing until it is listed here on purpose.
+ */
+export const NON_SPENDING_API_KEY_SCOPES: readonly ApiKeyScope[] = [
+  ApiKeyScope.ME_READ,
+  ApiKeyScope.READ_NOTEBOOKS,
+  ApiKeyScope.READ_FILES,
+  ApiKeyScope.READ_PROJECTS,
+  ApiKeyScope.DATALAKE_READ,
+  ApiKeyScope.ARTIFACTS_PUBLISH,
+];
+
+export const isNonSpendingApiKeyScope = (scope: string): boolean =>
+  (NON_SPENDING_API_KEY_SCOPES as readonly string[]).includes(scope);
+
 /** Default lifetime of an MCP key when the minter sets no expiry. */
 export const MCP_API_KEY_DEFAULT_TTL_DAYS = 180;
 
@@ -379,14 +382,13 @@ const CUSTOMER_MINTED_CONFINED_SCOPES: readonly ApiKeyScope[] = [
 
 /**
  * Built-in scopes left out of the public API reference. An explicit list, not a rule: `admin:*`, the
- * confined integration scopes except the customer-minted `skills:read`, `slack:post`, `functions:invoke` and `functions:author`, and the `optihashi:*` family. Documentation only -
- * it never affects which scopes a key may hold or what the runtime accepts.
+ * confined integration scopes except the customer-minted `skills:read`, `slack:post`,
+ * `functions:invoke` and `functions:author`. Documentation only - it never affects which scopes a
+ * key may hold or what the runtime accepts.
  */
 export const UNDOCUMENTED_API_KEY_SCOPES: readonly ApiKeyScope[] = [
   ApiKeyScope.ADMIN,
   ...CONFINED_API_KEY_SCOPES.filter(scope => !CUSTOMER_MINTED_CONFINED_SCOPES.includes(scope)),
-  ApiKeyScope.OPTIHASHI_READ,
-  ApiKeyScope.OPTIHASHI_COMPUTE,
 ];
 
 /**

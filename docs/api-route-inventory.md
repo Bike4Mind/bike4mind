@@ -1208,6 +1208,7 @@ are left out of this file so that branches adding different routes do not confli
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/api/oauth/ai-token` | POST | handler | - | - | no | - | 0 |
+| `/api/oauth/authorization-server` | GET | handler | - | - | no | - | 0 |
 | `/api/oauth/code` | POST | jwt | - | - | no | - | 1: `routes/oauth/authorize.tsx` |
 | `/api/oauth/device/initiate` | POST | handler | - | - | no | - | 0 |
 | `/api/oauth/device/token` | POST | handler | - | - | no | - | 0 |
@@ -1218,6 +1219,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/oauth/grants/[clientId]` | DELETE | jwt | - | - | no | - | 1: `hooks/data/oauthGrants.ts` |
 | `/api/oauth/jwks` | GET | handler | - | - | no | - | 0 |
 | `/api/oauth/openid-configuration` | GET | handler | - | - | no | - | 0 |
+| `/api/oauth/protected-resource` | GET | handler | - | - | no | - | 0 |
 | `/api/oauth/refresh` | POST | handler | - | - | no | - | 0 |
 | `/api/oauth/token` | POST | handler | - | - | no | - | 0 |
 | `/api/oauth/userinfo` | GET | jwt+key | `admin:*`, `me:read` | - | no | - | 0 |

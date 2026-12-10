@@ -162,4 +162,12 @@ describe('createOptionalAuth', () => {
     expect(next).not.toHaveBeenCalled();
     expect(mockAuthenticate).not.toHaveBeenCalled();
   });
+
+  it('refuses an MCP connector token instead of degrading it to anonymous, since it is accepted only at /mcp', async () => {
+    const { req, res, next } = make({ authorization: 'Bearer b4mc_65f000000000000000000001.secret' });
+    await expect(createOptionalAuth(PUBLISH_SCOPES)(req, res, next)).rejects.toMatchObject({ statusCode: 401 });
+    expect(next).not.toHaveBeenCalled();
+    expect(keyShim.calls).toEqual([]);
+    expect(mockAuthenticate).not.toHaveBeenCalled();
+  });
 });

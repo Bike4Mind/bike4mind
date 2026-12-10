@@ -66,9 +66,11 @@ import com.bike4mind.app.capture.PickedFile
 import com.bike4mind.kit.capture.readyFileIds
 import com.bike4mind.kit.chat.ChatError
 import com.bike4mind.kit.feedback.Haptic
+import com.bike4mind.kit.sessions.TranscriptExporter
 
 class ChatViewModel(graph: AppGraph, sessionId: String?) : ViewModel() {
     val controller = graph.chat(sessionId, viewModelScope).also { it.start() }
+    val transcript = TranscriptExporter(viewModelScope) { graph.sessions.transcriptExport(it) }
     val attachments = graph.composerAttachments(viewModelScope)
     val dictation = graph.dictation(viewModelScope)
     internal val startedSession = StartedSessionLatch()
@@ -108,6 +110,8 @@ fun ChatScreen(
     val state by model.controller.state.collectAsStateWithLifecycle()
     val attachments by model.attachments.state.collectAsStateWithLifecycle()
     val dictation by model.dictation.state.collectAsStateWithLifecycle()
+    val transcriptBusy by model.transcript.busy.collectAsStateWithLifecycle()
+    val transcriptResult by model.transcript.result.collectAsStateWithLifecycle()
     var draft by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(caretAtEnd(composeDraft.orEmpty())) }
     // Saved so a rotation does not pull the keyboard back up after the user dismissed it.
     var focusComposer by rememberSaveable { mutableStateOf(composeDraft != null) }
@@ -119,6 +123,18 @@ fun ChatScreen(
         }
     }
     var problem by remember { mutableStateOf<String?>(null) }
+    val messageActions = rememberMessageActions(onProblem = { problem = it })
+    val transcriptFailed = stringResource(R.string.transcript_load_failed)
+    val transcriptShareTitle = stringResource(R.string.transcript_share)
+    LaunchedEffect(transcriptResult) {
+        val result = transcriptResult ?: return@LaunchedEffect
+        when (result) {
+            is TranscriptExporter.Result.Ready ->
+                if (result.share) messageActions.share(result.text, transcriptShareTitle) else messageActions.copy(result.text)
+            TranscriptExporter.Result.Failed -> problem = transcriptFailed
+        }
+        model.transcript.consume(result)
+    }
     var offeredScan by remember { mutableStateOf<Pair<PickedFile, String>?>(null) }
     var handoff by remember { mutableStateOf<Pair<PickedFile, String>?>(null) }
     val list = rememberLazyListState()
@@ -190,6 +206,13 @@ fun ChatScreen(
                         modifier = Modifier.testTag("chat-voice-btn"),
                         enabled = !state.sending,
                     )
+                    state.sessionId?.let { id ->
+                        ChatOverflowMenu(
+                            busy = transcriptBusy,
+                            onCopy = { model.transcript.export(id, share = false) },
+                            onShare = { model.transcript.export(id, share = true) },
+                        )
+                    }
                 },
             )
         },
@@ -202,7 +225,7 @@ fun ChatScreen(
                 verticalArrangement = Arrangement.spacedBy(Spacing.m),
             ) {
                 items(state.turns, key = { it.id }) { turn ->
-                    Turn(turn, state, onRetry = {
+                    Turn(turn, state, actions = messageActions, onRetry = {
                         haptics.perform(Haptic.TAP)
                         model.controller.retryTurn(turn.id)
                     }) { action, decision -> model.controller.respond(turn.id, action, decision) }

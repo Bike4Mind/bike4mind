@@ -6,10 +6,9 @@ import { getThemeConfig } from '@client/app/utils/themes';
 import { genericApiKeyScopesFor } from '@bike4mind/server-utils/app/constants/apiKeyScopes';
 import ApiReferenceTab from './ApiReferenceTab';
 
-const h = vi.hoisted(() => ({ hasOptiAccess: false }));
-vi.mock('@client/app/hooks/data/opti', () => ({ useOptiAccess: () => h.hasOptiAccess }));
+const h = vi.hoisted(() => ({ hasOverwatchAccess: false }));
 vi.mock('@client/app/hooks/data/productScopeAccess', () => ({
-  useOverwatchAccess: () => true,
+  useOverwatchAccess: () => h.hasOverwatchAccess,
   useHearthEnabled: () => true,
   useApiKeyScopeEntitlements: () => ({ bypass: false, entitlements: new Set<string>() }),
 }));
@@ -21,7 +20,7 @@ const TestWrapper = ({ children }: { children: React.ReactNode }) => (
 
 describe('ApiReferenceTab', () => {
   beforeEach(() => {
-    h.hasOptiAccess = false;
+    h.hasOverwatchAccess = false;
   });
 
   const showHandWritten = () => fireEvent.click(screen.getByTestId('api-reference-view-full'));
@@ -83,11 +82,10 @@ describe('ApiReferenceTab', () => {
     expect(screen.queryByTestId('api-reference-drift-banner')).toBeNull();
   });
 
-  it('lists the premium scopes in the scopes table only with Opti access', () => {
-    const offered = (hasOptiAccess: boolean) =>
+  it('lists the product scopes in the scopes table only with product access', () => {
+    const offered = (hasOverwatchAccess: boolean) =>
       genericApiKeyScopesFor({
-        hasOptiAccess,
-        hasOverwatchAccess: true,
+        hasOverwatchAccess,
         hearthEnabled: true,
         bypass: false,
         entitlements: new Set(),
@@ -100,7 +98,7 @@ describe('ApiReferenceTab', () => {
     expect(screen.queryByText(premiumScope)).toBeNull();
     unmount();
 
-    h.hasOptiAccess = true;
+    h.hasOverwatchAccess = true;
     render(<ApiReferenceTab />, { wrapper: TestWrapper });
     showHandWritten();
     expect(screen.getByText(premiumScope)).toBeInTheDocument();
