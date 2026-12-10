@@ -20,6 +20,7 @@ const stayingOnPage: BlockArgs = {
 
 const h = vi.hoisted(() => ({
   updateMutate: vi.fn(),
+  upload: vi.fn(),
   pickedFiles: [] as unknown[],
   blocker: {
     options: null as null | { shouldBlockFn: (args: BlockArgs) => boolean; enableBeforeUnload: boolean },
@@ -62,6 +63,7 @@ vi.mock('@client/app/hooks/data/studioCompositions', () => ({
   }),
 }));
 vi.mock('@client/app/utils/filesAPICalls', () => ({
+  createFabFileOnServerWithUpload: (...args: unknown[]) => h.upload(...args),
   getFabFileByIdFromServer: async (id: string) => ({
     id,
     fileName: 'hero.mp4',
@@ -264,6 +266,17 @@ describe('ProductionEditor', () => {
     const status = screen.getByTestId('production-save-status');
     expect(status).toHaveAttribute('data-status', 'error');
     expect(status).toHaveTextContent('Not saved: failed');
+  });
+
+  it('holds Direct while a brief product photo uploads', async () => {
+    let finish: (file: { id: string; fileName: string; mimeType: string }) => void = () => undefined;
+    h.upload.mockReturnValue(new Promise(resolve => (finish = resolve)));
+    renderEditor({ ...composition(), template: 'ad_campaign' });
+    const input = screen.getByTestId('production-brief-product-photo-upload-input');
+    fireEvent.change(input, { target: { files: [new File(['x'], 'shoe.png', { type: 'image/png' })] } });
+    await waitFor(() => expect(screen.getByTestId('production-direct-btn')).toBeDisabled());
+    await act(async () => finish({ id: VIDEO_FILE_ID, fileName: 'shoe.png', mimeType: 'image/png' }));
+    await waitFor(() => expect(screen.getByTestId('production-direct-btn')).toBeEnabled());
   });
 
   it('drops only the chosen take from a shot', async () => {

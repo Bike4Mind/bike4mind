@@ -34,7 +34,7 @@ import EmbeddedFileBrowser, { type EmbeddedFileBrowserHandle } from '@client/app
 import { StudioPanel } from '../design/StudioPanel';
 import { studioColor } from '../design/studioTokens';
 import BrandKitPanel from './BrandKitPanel';
-import BriefPanel from './BriefPanel';
+import BriefPanel, { PRODUCT_PHOTO_UPLOAD_KEY } from './BriefPanel';
 import ClipInspector from './ClipInspector';
 import { buildClipMeta } from './clipMeta';
 import DirectButton from './DirectButton';
@@ -376,7 +376,13 @@ const ProductionEditor = ({
                 status={savedStatus}
                 locked={locked}
                 onToggleOutput={ratio => setTimeline(current => toggleOutput(current, ratio))}
-                direct={<DirectButton composition={composition} blocked={blocksNavigation || locked} label="Direct" />}
+                direct={
+                  <DirectButton
+                    composition={composition}
+                    blocked={blocksNavigation || locked || dirtyFields.has(PRODUCT_PHOTO_UPLOAD_KEY)}
+                    label="Direct"
+                  />
+                }
               />
               {locked && (
                 <Alert

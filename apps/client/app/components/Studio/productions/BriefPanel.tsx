@@ -10,6 +10,9 @@ import { StudioPanel, StudioSectionLabel } from '../design/StudioPanel';
 import ProductPhotoField from './ProductPhotoField';
 import { useFieldAutosave, useReportDirty } from './useFieldAutosave';
 
+/** The dirty key of a product photo upload in flight; the editor holds Direct while it is set. */
+export const PRODUCT_PHOTO_UPLOAD_KEY = 'brief-product-photo';
+
 type BriefTextField = 'summary' | 'audience' | 'callToAction' | 'tone';
 
 type TextFieldSpec = { field: BriefTextField; label: string; placeholder: string; maxLength: number };
@@ -86,7 +89,7 @@ const BriefPanel = ({
   const layout = BRIEF_LAYOUTS[composition.template] ?? AD_LAYOUT;
   // An upload in flight counts as unsaved, so Direct waits and closing the tab asks first.
   const [photoUploading, setPhotoUploading] = useState(false);
-  useReportDirty('brief-product-photo', photoUploading);
+  useReportDirty(PRODUCT_PHOTO_UPLOAD_KEY, photoUploading);
 
   return (
     <StudioPanel testId="production-brief-panel" aria-label="Brief">
