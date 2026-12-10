@@ -169,7 +169,7 @@ describe('marketingGrantCovers', () => {
   });
 
   it('covers no tool outside the run tool set, and none of its reads', async () => {
-    for (const name of ['file_read', 'glob_files', 'grep_search']) {
+    for (const name of ['file_read', 'glob_files', 'grep_search', 'skill']) {
       expect(isMarketingRunTool(name)).toBe(true);
       expect(grantCanCover(name)).toBe(false);
       expect(await covers(name, { path: join(runFolder, 'x.txt') })).toBe(false);
@@ -178,7 +178,7 @@ describe('marketingGrantCovers', () => {
       expect(isMarketingRunTool(name)).toBe(false);
     }
     for (const name of MARKETING_RUN_TOOLS) {
-      if (!grantCanCover(name)) expect(['file_read', 'glob_files', 'grep_search']).toContain(name);
+      if (!grantCanCover(name)) expect(['file_read', 'glob_files', 'grep_search', 'skill']).toContain(name);
     }
   });
 });

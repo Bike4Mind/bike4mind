@@ -198,9 +198,10 @@ const GRANT_COVERABLE_TOOLS: ReadonlySet<string> = new Set([
 
 /**
  * Ungated reads the run prompts rely on ("read the product's repository freely", reuse
- * `previous/`). The grant never sees them because they ask nobody; they send nothing anywhere.
+ * `previous/`, load the Hyperframes skills). The grant never sees them because they ask nobody;
+ * they send nothing anywhere (`skill` only returns a skill's text).
  */
-const MARKETING_READ_TOOLS: ReadonlySet<string> = new Set(['file_read', 'glob_files', 'grep_search']);
+const MARKETING_READ_TOOLS: ReadonlySet<string> = new Set(['file_read', 'glob_files', 'grep_search', 'skill']);
 
 /**
  * The only tools a session holding a grant is offered or may call: what the grant can cover plus

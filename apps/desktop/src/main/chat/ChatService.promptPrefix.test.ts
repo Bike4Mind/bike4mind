@@ -519,6 +519,7 @@ describe('marketing tools in the tool prefix', () => {
         'file_read',
         'glob_files',
         'grep_search',
+        'skill',
         'file_write',
         'file_edit',
         'generate_music',
