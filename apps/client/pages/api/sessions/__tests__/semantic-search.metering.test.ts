@@ -347,6 +347,50 @@ describe('POST /api/sessions/semantic-search metering', () => {
     expect(m.reserveEmbedding).not.toHaveBeenCalled();
   });
 
+  it('completes a search whose expansion settles the key past its cap, billing every phase', async () => {
+    // Each stubbed reservation runs the cap gate as reserveRequestCredits does, on the request it was given.
+    const { assertKeyMonthlySpendWithinCapOnce } = await import('@bike4mind/services/billing/keyMonthlySpendCap');
+    const { keySpendMeterDb } = await import('@bike4mind/server-utils/billing/keySpendMeter');
+    const gate = (req: { apiKeyInfo?: { keyId?: string } }) =>
+      assertKeyMonthlySpendWithinCapOnce(req, req.apiKeyInfo?.keyId, keySpendMeterDb);
+    const period = new Date().toISOString().slice(0, 7);
+    let spent = 99;
+    m.findKeySpendState.mockImplementation(async () => ({
+      userId: 'u1',
+      name: 'k',
+      monthlySpendCap: 100,
+      monthSpend: { period, credits: spent },
+    }));
+    let meteredReq: { apiKeyInfo?: { keyId?: string } } | undefined;
+    m.meter.mockImplementation(req => {
+      meteredReq = req;
+    });
+    m.reserveText.mockImplementation(async () => {
+      await gate(meteredReq!);
+      return { settle: m.settle, refund: m.refund };
+    });
+    m.settle.mockImplementation(async () => {
+      spent = 150;
+      return 1;
+    });
+    m.reserveEmbedding.mockImplementation(async req => {
+      await gate(req);
+      return { refund: m.refundEmbedding };
+    });
+
+    const res = await call(100, undefined, { billingOwnerType: 'User', keyId: 'k1' });
+
+    expect(res._getStatusCode()).toBe(200);
+    expect(m.settle).toHaveBeenCalledTimes(2);
+    expect(recorded('embedding')).toHaveLength(2);
+
+    m.reserveText.mockClear();
+    await expect(call(100, undefined, { billingOwnerType: 'User', keyId: 'k1' })).rejects.toMatchObject({
+      statusCode: 422,
+      additionalInfo: { errorCode: 'spend_cap_exceeded' },
+    });
+  });
+
   it('checks an org-billed key against its org, the key and its user', async () => {
     m.findOrg.mockResolvedValue({ id: 'o2', currentCredits: 50 });
     m.findFreeze.mockResolvedValue({ scopeType: 'Organization', frozenAt: new Date('2026-11-01T00:00:00Z') });
