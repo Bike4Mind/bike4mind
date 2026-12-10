@@ -172,7 +172,7 @@ describe('sandboxProxy', () => {
     await proxy?.close();
     await origin.close();
     await echo.close();
-    await rm(dataDirectory, { recursive: true, force: true });
+    await rm(dataDirectory, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
   });
 
   describe('listening', () => {
@@ -458,6 +458,145 @@ describe('sandboxProxy', () => {
         return undefined;
       });
       for (const { socket } of [second, otherCall, retry]) socket.destroy();
+    });
+  });
+
+  describe('hardening', () => {
+    it('holds the tunnel cap against a burst of simultaneous CONNECTs', async () => {
+      dialPort = echo.port;
+      allowlist = [{ host: 'allowed.test' }];
+      await start({
+        maxTunnelsPerCall: 2,
+        resolveHost: async () => {
+          await new Promise(resolve => setTimeout(resolve, 50));
+          return ['127.0.0.1'];
+        },
+      });
+      const authorization = basicAuth(proxy.registerCall(IDENTITY));
+      const results = await Promise.all(
+        Array.from({ length: 6 }, () => connectThroughProxy(proxy.port, 'allowed.test:443', authorization))
+      );
+      expect(results.filter(result => result.status.includes('200'))).toHaveLength(2);
+      expect(results.filter(result => result.status.includes('429'))).toHaveLength(4);
+      for (const { socket } of results) socket.destroy();
+    });
+
+    it('does not dial when the client leaves during name resolution', async () => {
+      dialPort = echo.port;
+      allowlist = [{ host: 'allowed.test' }];
+      let dialed = false;
+      await start({
+        resolveHost: async () => {
+          await new Promise(resolve => setTimeout(resolve, 100));
+          return ['127.0.0.1'];
+        },
+        redirectDial: address => {
+          dialed = true;
+          return { address, port: echo.port };
+        },
+      });
+      const authorization = basicAuth(proxy.registerCall(IDENTITY));
+      const socket = net.connect({ host: '127.0.0.1', port: proxy.port });
+      socket.write(`CONNECT allowed.test:443 HTTP/1.1\r\nProxy-Authorization: ${authorization}\r\n\r\n`);
+      await new Promise(resolve => setTimeout(resolve, 20));
+      socket.destroy();
+      const [entry] = await readLog(1);
+      expect(entry?.decision).toBe('failed');
+      expect(dialed).toBe(false);
+    });
+
+    it('revokes every credential of a re-registered call id', async () => {
+      await start();
+      const first = proxy.registerCall(IDENTITY);
+      proxy.registerCall(IDENTITY);
+      proxy.revokeCall(IDENTITY.callId);
+      const result = await requestThroughProxy(proxy.port, {
+        url: 'http://allowed.test/',
+        authorization: basicAuth(first),
+      });
+      expect(result.status).toBe(407);
+    });
+
+    it('cuts the live tunnels of a revoked call', async () => {
+      dialPort = echo.port;
+      allowlist = [{ host: 'allowed.test' }];
+      await start();
+      const authorization = basicAuth(proxy.registerCall(IDENTITY));
+      const { socket } = await connectThroughProxy(proxy.port, 'allowed.test:443', authorization);
+      const closed = new Promise<void>(resolve => socket.once('close', () => resolve()));
+      proxy.revokeCall(IDENTITY.callId);
+      await closed;
+    });
+
+    it('logs a failed dial as failed, not allowed', async () => {
+      allowlist = [{ host: 'allowed.test' }];
+      const unused = net.createServer();
+      await new Promise<void>(resolve => unused.listen(0, '127.0.0.1', resolve));
+      const closedPort = (unused.address() as net.AddressInfo).port;
+      await new Promise<void>(resolve => unused.close(() => resolve()));
+      dialPort = closedPort;
+      await start();
+      const authorization = basicAuth(proxy.registerCall(IDENTITY));
+      const result = await connectThroughProxy(proxy.port, 'allowed.test:443', authorization);
+      expect(result.status).toContain('502');
+      const [entry] = await readLog(1);
+      expect(entry?.decision).toBe('failed');
+    });
+
+    it('prefers an exact entry over a wildcard and merges the plain-HTTP opt-in', () => {
+      const list: AllowedHost[] = [{ host: '*.foo.test' }, { host: 'a.foo.test', allowPlainHttp: true }];
+      expect(findAllowedHost(list, 'a.foo.test')).toEqual({ host: 'a.foo.test', allowPlainHttp: true });
+      expect(findAllowedHost([...list].reverse(), 'a.foo.test')).toEqual({ host: 'a.foo.test', allowPlainHttp: true });
+    });
+
+    it('classifies hex-mapped, compatible, NAT64, 6to4 and site-local addresses', () => {
+      for (const address of [
+        '::ffff:7f00:1',
+        '::127.0.0.1',
+        'fec0::1',
+        '64:ff9b::a00:1',
+        '2002:7f00:1::',
+        '198.18.0.1',
+      ]) {
+        expect(isPrivateAddress(address), address).toBe(true);
+      }
+      expect(isPrivateAddress('::ffff:5db8:d822')).toBe(false);
+      expect(isPrivateAddress('2002:5db8:d822::')).toBe(false);
+    });
+
+    it('re-frames a chunked body instead of sending it raw', async () => {
+      await start();
+      const authorization = basicAuth(proxy.registerCall(IDENTITY));
+      const result = await new Promise<number>((resolve, reject) => {
+        const request = http.request(
+          {
+            host: '127.0.0.1',
+            port: proxy.port,
+            method: 'GET',
+            path: 'http://allowed.test/',
+            headers: { 'Proxy-Authorization': authorization, 'Transfer-Encoding': 'chunked' },
+            agent: false,
+          },
+          response => {
+            response.resume();
+            resolve(response.statusCode ?? 0);
+          }
+        );
+        request.on('error', reject);
+        request.write('GET /smuggled HTTP/1.1\r\nHost: allowed.test\r\n\r\n');
+        request.end();
+      });
+      expect(result).toBe(200);
+      expect(origin.urls).toEqual(['/']);
+      expect(origin.received[0]?.['transfer-encoding']).toBe('chunked');
+    });
+
+    it('refuses a CONNECT target with characters a host cannot have', async () => {
+      await start();
+      const authorization = basicAuth(proxy.registerCall(IDENTITY));
+      const result = await connectThroughProxy(proxy.port, 'u@x.wild.test:443', authorization);
+      expect(result.status).toContain('400');
+      result.socket.destroy();
     });
   });
 

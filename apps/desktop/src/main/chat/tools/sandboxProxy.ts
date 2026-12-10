@@ -105,7 +105,13 @@ function matchesHost(pattern: string, host: string): boolean {
 /** The allowlist entry for this exact host, or undefined. */
 export function findAllowedHost(allowlist: readonly AllowedHost[], host: string): AllowedHost | undefined {
   const normalized = normalizeHost(host);
-  return allowlist.find(entry => matchesHost(entry.host, normalized));
+  const matches = allowlist.filter(entry => matchesHost(entry.host, normalized));
+  const first = matches[0];
+  if (!first) return undefined;
+  // An exact entry wins over a wildcard, and any matching entry may opt in to plain HTTP, so the
+  // order of the injected list never changes policy.
+  const exact = matches.find(entry => isExactEntry(entry, normalized));
+  return { host: (exact ?? first).host, allowPlainHttp: matches.some(entry => entry.allowPlainHttp === true) };
 }
 
 /** Port 443 is allowed for any listed host; port 80 only where the entry opts in to plain HTTP. */
@@ -124,7 +130,7 @@ export function isIpLiteral(host: string): boolean {
 }
 
 function ipv4IsPrivate(address: string): boolean {
-  const [a = 0, b = 0] = address.split('.').map(Number);
+  const [a = 0, b = 0, c = 0] = address.split('.').map(Number);
   return (
     a === 0 ||
     a === 10 ||
@@ -133,23 +139,54 @@ function ipv4IsPrivate(address: string): boolean {
     (a === 169 && b === 254) ||
     (a === 172 && b >= 16 && b <= 31) ||
     (a === 192 && b === 168) ||
+    (a === 192 && b === 0 && c === 0) ||
+    (a === 198 && (b === 18 || b === 19)) ||
     a >= 224
   );
+}
+
+/** The eight 16-bit groups of an IPv6 address, or undefined when it does not parse. */
+function ipv6Groups(address: string): number[] | undefined {
+  let text = address;
+  const dotted = /(\d+\.\d+\.\d+\.\d+)$/.exec(text)?.[1];
+  if (dotted) {
+    const [a = 0, b = 0, c = 0, d = 0] = dotted.split('.').map(Number);
+    text = `${text.slice(0, -dotted.length)}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
+  }
+  const [head = '', tail, ...extra] = text.split('::');
+  if (extra.length > 0) return undefined;
+  const front = head ? head.split(':') : [];
+  const back = tail ? tail.split(':') : [];
+  const fill = tail === undefined ? 0 : 8 - front.length - back.length;
+  if (fill < 0 || (tail === undefined && front.length !== 8)) return undefined;
+  const groups = [...front, ...Array<string>(fill).fill('0'), ...back].map(group => parseInt(group, 16));
+  return groups.length === 8 && groups.every(group => Number.isInteger(group)) ? groups : undefined;
+}
+
+function embeddedIpv4(high: number, low: number): string {
+  return `${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`;
 }
 
 /** Loopback, link-local, private, unspecified and multicast addresses, for IPv4 and IPv6. */
 export function isPrivateAddress(address: string): boolean {
   const normalized = normalizeHost(address);
   if (net.isIPv4(normalized)) return ipv4IsPrivate(normalized);
-  if (!net.isIPv6(normalized)) return false;
-  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(normalized);
-  if (mapped?.[1]) return ipv4IsPrivate(mapped[1]);
+  const groups = net.isIPv6(normalized) ? ipv6Groups(normalized) : undefined;
+  if (!groups) return false;
+  const [g0 = 0, g1 = 0, g2 = 0, g3 = 0, g4 = 0, g5 = 0, g6 = 0, g7 = 0] = groups;
+  const leadingZeros = g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0;
+  if (leadingZeros && g5 === 0 && g6 === 0 && g7 <= 1) return true; // :: and ::1
+  // IPv4-mapped, IPv4-compatible and NAT64 forms carry an IPv4 address.
+  if (leadingZeros && (g5 === 0xffff || g5 === 0)) return ipv4IsPrivate(embeddedIpv4(g6, g7));
+  if (g0 === 0x64 && g1 === 0xff9b && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) {
+    return ipv4IsPrivate(embeddedIpv4(g6, g7));
+  }
+  if (g0 === 0x2002) return ipv4IsPrivate(embeddedIpv4(g1, g2)); // 6to4
   return (
-    normalized === '::' ||
-    normalized === '::1' ||
-    /^f[cd]/.test(normalized) ||
-    /^fe[89ab]/.test(normalized) ||
-    normalized.startsWith('ff')
+    (g0 & 0xfe00) === 0xfc00 || // unique local
+    (g0 & 0xffc0) === 0xfe80 || // link-local
+    (g0 & 0xffc0) === 0xfec0 || // site-local
+    (g0 & 0xff00) === 0xff00 // multicast
   );
 }
 
@@ -219,6 +256,8 @@ function parseAuthority(authority: string, defaultPort: number): Target | undefi
   const match = /^(?:\[([^\]]+)\]|([^:]+))(?::(\d{1,5}))?$/.exec(authority);
   if (!match) return undefined;
   const host = normalizeHost(match[1] ?? match[2] ?? '');
+  const validHost = match[1] === undefined ? /^[a-z0-9._-]+$/.test(host) : net.isIPv6(host);
+  if (!validHost) return undefined;
   const port = match[3] ? Number(match[3]) : defaultPort;
   if (!host || port < 1 || port > 65535) return undefined;
   return { host, port };
@@ -241,9 +280,12 @@ const HOP_BY_HOP_HEADERS = new Set([
 ]);
 
 function forwardableHeaders(headers: http.IncomingHttpHeaders): http.OutgoingHttpHeaders {
+  const named = String(headers.connection ?? '')
+    .split(',')
+    .map(token => token.trim().toLowerCase());
   const forwarded: http.OutgoingHttpHeaders = {};
   for (const [name, value] of Object.entries(headers)) {
-    if (!HOP_BY_HOP_HEADERS.has(name)) forwarded[name] = value;
+    if (!HOP_BY_HOP_HEADERS.has(name) && !named.includes(name)) forwarded[name] = value;
   }
   return forwarded;
 }
@@ -263,7 +305,13 @@ function writeRawResponse(socket: Duplex, status: number, reason: string, body: 
 // The proxy
 // ---------------------------------------------------------------------------
 
-type RegisteredCall = SandboxCallIdentity & { username: string; openTunnels: number };
+type RegisteredCall = SandboxCallIdentity & {
+  username: string;
+  openTunnels: number;
+  revoked: boolean;
+  /** Cut every live connection of the call; run on revoke and on close. */
+  teardowns: Set<() => void>;
+};
 
 type Check = { ok: true; address: string } | { ok: false; decision: SandboxProxyDecision };
 
@@ -335,7 +383,17 @@ export async function startSandboxProxy(options: SandboxProxyOptions): Promise<S
     });
   };
 
+  const revokeById = (callId: string): void => {
+    const call = callsById.get(callId);
+    if (!call) return;
+    call.revoked = true;
+    callsById.delete(callId);
+    callsByUsername.delete(call.username);
+    for (const teardown of [...call.teardowns]) teardown();
+  };
+
   const server = http.createServer();
+  server.on('error', error => warn(`SANDBOX-NET: proxy server error: ${String(error)}`));
   server.requestTimeout = 0;
 
   const refusalReason = (decision: SandboxProxyDecision): string =>
@@ -376,38 +434,61 @@ export async function startSandboxProxy(options: SandboxProxyOptions): Promise<S
       response.end('b4m sandbox: expected an absolute-form request\n');
       return;
     }
-    const target: Target = { host: normalizeHost(url.hostname), port: Number(url.port) || HTTP_PORT };
     if (url.protocol !== 'http:') {
       response.writeHead(400, { Connection: 'close' });
       response.end('b4m sandbox: only http:// goes through here; use CONNECT for https\n');
       return;
     }
-    const check = await checkTarget(target, true);
-    if (!check.ok) {
-      response.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8', Connection: 'close' });
-      response.end(refusalBody(target.host));
-      record(call, target, 'http', check.decision, startedAt, counters, method);
-      return;
-    }
-    const dial = redirectDial(check.address, target.port);
-    const upstream = http.request({
-      host: dial.address,
-      port: dial.port,
-      method,
-      path: `${url.pathname}${url.search}`,
-      headers: { ...forwardableHeaders(request.headers), host: url.host },
-      agent: false,
-    });
-    upstream.setTimeout(idleTimeoutMs, () => upstream.destroy(new Error('idle timeout')));
-    request.on('data', (chunk: Buffer) => {
-      counters.toServer += chunk.length;
-    });
+    const target: Target = { host: normalizeHost(url.hostname), port: Number(url.port) || HTTP_PORT };
+    // eslint-disable-next-line prefer-const -- read by the closures below before its single assignment
+    let upstream: http.ClientRequest | undefined;
     let recorded = false;
     const finish = (decision: SandboxNetworkLogEntry['decision']): void => {
       if (recorded) return;
       recorded = true;
+      call.teardowns.delete(teardown);
       record(call, target, 'http', decision, startedAt, counters, method);
     };
+    const teardown = (): void => {
+      upstream?.destroy();
+      response.destroy();
+      finish('failed');
+    };
+    call.teardowns.add(teardown);
+    // Registered before the first await so a client that leaves during name resolution is noticed.
+    response.on('close', () => {
+      if (!response.writableFinished) upstream?.destroy();
+      finish('failed');
+    });
+    const check = await checkTarget(target, true);
+    if (recorded || call.revoked) {
+      finish('failed');
+      return;
+    }
+    if (!check.ok) {
+      response.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8', Connection: 'close' });
+      response.end(refusalBody(target.host));
+      finish(check.decision);
+      return;
+    }
+    const dial = redirectDial(check.address, target.port);
+    const headers = forwardableHeaders(request.headers);
+    // Node chunks a body only for methods that normally carry one; keep the client's framing explicit.
+    if (request.headers['transfer-encoding'] && !request.headers['content-length']) {
+      headers['transfer-encoding'] = 'chunked';
+    }
+    upstream = http.request({
+      host: dial.address,
+      port: dial.port,
+      method,
+      path: `${url.pathname}${url.search}`,
+      headers: { ...headers, host: url.host },
+      agent: false,
+    });
+    upstream.setTimeout(idleTimeoutMs, () => upstream?.destroy(new Error('idle timeout')));
+    request.on('data', (chunk: Buffer) => {
+      counters.toServer += chunk.length;
+    });
     upstream.on('response', upstreamResponse => {
       response.writeHead(
         upstreamResponse.statusCode ?? 502,
@@ -418,17 +499,21 @@ export async function startSandboxProxy(options: SandboxProxyOptions): Promise<S
         counters.fromServer += chunk.length;
       });
       upstreamResponse.on('end', () => finish('allowed'));
-      upstreamResponse.on('error', () => finish('failed'));
+      upstreamResponse.on('error', () => {
+        finish('failed');
+        response.destroy();
+      });
       upstreamResponse.pipe(response);
     });
     upstream.on('error', () => {
       finish('failed');
-      if (!response.headersSent) response.writeHead(502, { Connection: 'close' });
+      // A cut-off body must read as an error to the client, not as a short but complete one.
+      if (response.headersSent) {
+        response.destroy();
+        return;
+      }
+      response.writeHead(502, { Connection: 'close' });
       response.end();
-    });
-    response.on('close', () => {
-      if (!response.writableFinished) upstream.destroy();
-      finish('failed');
     });
     request.pipe(upstream);
   };
@@ -478,50 +563,77 @@ export async function startSandboxProxy(options: SandboxProxyOptions): Promise<S
       record(call, target, 'connect', 'refused-limit', startedAt, counters);
       return;
     }
-    const check = await checkTarget(target, false);
+    // The slot is taken before the first await, so a burst of CONNECTs cannot all pass the cap check.
+    call.openTunnels += 1;
+    let upstream: net.Socket | undefined;
+    let established = false;
+    let settled = false;
+    const release = (): void => {
+      settled = true;
+      call.openTunnels -= 1;
+      call.teardowns.delete(teardown);
+    };
+    const settle = (decision: SandboxNetworkLogEntry['decision']): void => {
+      if (settled) return;
+      release();
+      if (upstream) openSockets.delete(upstream);
+      clientSocket.destroy();
+      upstream?.destroy();
+      record(call, target, 'connect', decision, startedAt, counters);
+    };
+    const outcome = (): SandboxNetworkLogEntry['decision'] => (established ? 'allowed' : 'failed');
+    const teardown = (): void => settle(outcome());
+    call.teardowns.add(teardown);
+    clientSocket.on('close', teardown);
+    clientSocket.on('error', teardown);
+    // The server socket allows half-open, so a client that hangs up mid-resolution only sends FIN.
+    clientSocket.on('end', () => {
+      if (!established) teardown();
+    });
+
+    const check = await checkTarget(target, false).catch((): Check => ({ ok: false, decision: 'refused-address' }));
+    if (settled || call.revoked) {
+      settle('failed');
+      return;
+    }
     if (!check.ok) {
+      release();
       writeRawResponse(clientSocket, 403, refusalReason(check.decision), refusalBody(target.host));
       record(call, target, 'connect', check.decision, startedAt, counters);
       return;
     }
-    call.openTunnels += 1;
-    const dial = redirectDial(check.address, target.port);
-    const upstream = net.connect({ host: dial.address, port: dial.port });
-    openSockets.add(upstream);
-    let settled = false;
-    const settle = (decision: SandboxNetworkLogEntry['decision']): void => {
-      if (settled) return;
-      settled = true;
-      call.openTunnels -= 1;
-      openSockets.delete(upstream);
-      clientSocket.destroy();
-      upstream.destroy();
-      record(call, target, 'connect', decision, startedAt, counters);
-    };
-    let established = false;
-    upstream.once('connect', () => {
+    try {
+      const dial = redirectDial(check.address, target.port);
+      upstream = net.connect({ host: dial.address, port: dial.port });
+    } catch (error) {
+      warn(`SANDBOX-NET: could not dial: ${String(error)}`);
+      settle('failed');
+      return;
+    }
+    const connected = upstream;
+    openSockets.add(connected);
+    connected.once('connect', () => {
       established = true;
       clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
-      if (head.length > 0) upstream.write(head);
+      if (head.length > 0) connected.write(head);
       clientSocket.on('data', (chunk: Buffer) => {
         counters.toServer += chunk.length;
       });
-      upstream.on('data', (chunk: Buffer) => {
+      connected.on('data', (chunk: Buffer) => {
         counters.fromServer += chunk.length;
       });
-      clientSocket.pipe(upstream);
-      upstream.pipe(clientSocket);
+      clientSocket.pipe(connected);
+      connected.pipe(clientSocket);
     });
-    upstream.setTimeout(idleTimeoutMs);
-    upstream.on('timeout', () => settle('allowed'));
-    upstream.on('error', () => {
-      if (!established && !settled)
+    connected.setTimeout(idleTimeoutMs);
+    connected.on('timeout', teardown);
+    connected.on('error', () => {
+      if (!established && !settled) {
         writeRawResponse(clientSocket, 502, 'Bad Gateway', 'b4m sandbox: could not connect\n');
-      settle(established ? 'allowed' : 'failed');
+      }
+      teardown();
     });
-    upstream.on('close', () => settle('allowed'));
-    clientSocket.on('close', () => settle('allowed'));
-    clientSocket.on('error', () => settle('allowed'));
+    connected.on('close', teardown);
   };
 
   const port = await listenOnPermittedPort(server);
@@ -530,21 +642,19 @@ export async function startSandboxProxy(options: SandboxProxyOptions): Promise<S
     port,
     registerCall: identity => {
       const username = `call-${randomToken()}`;
-      const call: RegisteredCall = { ...identity, username, openTunnels: 0 };
+      revokeById(identity.callId);
+      const call: RegisteredCall = { ...identity, username, openTunnels: 0, revoked: false, teardowns: new Set() };
       callsByUsername.set(username, call);
       callsById.set(identity.callId, call);
       return `http://${username}:x@127.0.0.1:${port}`;
     },
-    revokeCall: callId => {
-      const call = callsById.get(callId);
-      if (!call) return;
-      callsById.delete(callId);
-      callsByUsername.delete(call.username);
-    },
+    revokeCall: revokeById,
     close: async () => {
       for (const socket of openSockets) socket.destroy();
       server.closeAllConnections();
       await new Promise<void>(resolve => server.close(() => resolve()));
+      // Destroyed sockets settle on a later tick; let their records queue before the final flush.
+      await new Promise<void>(resolve => setTimeout(resolve, 20));
       await log.flush();
     },
   };
