@@ -45,7 +45,6 @@ import { SessionStore } from '../main/chat/SessionStore';
 import { TurnExtensionsPreference } from '../main/chat/TurnExtensionsPreference';
 import { ShellSandboxPreference } from '../main/chat/ShellSandboxPreference';
 import { SANDBOX_NETWORK_FILE, SandboxNetworkStore } from '../main/chat/SandboxNetworkStore';
-import { registerProtectedWrite } from '../main/chat/tools/sandbox';
 import { AccessStore } from '../main/chat/tools/AccessStore';
 import { ApprovalGate } from '../main/chat/tools/ApprovalGate';
 import { BackgroundProcessRegistry } from '../main/chat/tools/BackgroundProcessRegistry';
@@ -231,7 +230,6 @@ export class HostRuntime {
     this.shellSandbox = new ShellSandboxPreference(join(dataDirectory, 'shell-sandbox.json'));
     const sandboxNetworkFile = join(dataDirectory, SANDBOX_NETWORK_FILE);
     this.sandboxNetwork = new SandboxNetworkStore(sandboxNetworkFile, environment.prerelease === true);
-    registerProtectedWrite(sandboxNetworkFile);
 
     // Declared before the two things that feed it, because both take it as a constructor
     // argument: the gate reports who is waiting on the user, the service reports who is

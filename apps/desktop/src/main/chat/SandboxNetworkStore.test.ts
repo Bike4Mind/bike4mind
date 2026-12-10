@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { SandboxNetworkStore } from './SandboxNetworkStore';
+import { buildProfile, buildProtectedOnlyProfile } from './tools/sandbox';
 
 describe('SandboxNetworkStore', () => {
   let directory: string;
@@ -101,6 +102,27 @@ describe('SandboxNetworkStore', () => {
       'c.example.com',
       'd.example.com',
     ]);
+  });
+
+  it('has both sandbox profiles deny writes to its file', () => {
+    make();
+    const rule = `(deny file-write* (prefix "${file}"))`;
+    expect(buildProfile([], [])).toContain(rule);
+    expect(buildProtectedOnlyProfile([])).toContain(rule);
+  });
+
+  it('keys a project by its normalized path', async () => {
+    const store = make();
+    await store.add('project', 'a.example.com', '/work/a/');
+    expect(await hostsOf(store, '/work/a')).toContain('a.example.com');
+    expect((await store.settings()).projects).toEqual([{ project: '/work/a', hosts: ['a.example.com'] }]);
+  });
+
+  it('keeps an add that overlaps the first read', async () => {
+    const store = make();
+    await Promise.all([store.add('user', 'a.example.com'), store.settings()]);
+    await store.add('user', 'b.example.com');
+    expect((await make().settings()).user).toEqual(['a.example.com', 'b.example.com']);
   });
 
   describe('the sandboxNetwork preference', () => {

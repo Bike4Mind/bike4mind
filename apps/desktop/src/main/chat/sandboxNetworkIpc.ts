@@ -28,7 +28,9 @@ function projectOf(scope: SandboxNetworkListScope, value: unknown): string | und
 export function registerSandboxNetworkIpc(ipcMain: Pick<IpcMain, 'handle'>, store: SandboxNetworkStore): void {
   ipcMain.handle(IPC_CHANNELS.chatGetSandboxNetwork, () => store.settings());
   ipcMain.handle(IPC_CHANNELS.chatSetSandboxNetwork, async (_event, enabled: unknown) => {
-    await store.setEnabled(typeof enabled === 'boolean' ? enabled : null);
+    if (enabled !== null && typeof enabled !== 'boolean')
+      throw new Error('Sandbox network must be on, off or default.');
+    await store.setEnabled(enabled);
     return store.settings();
   });
   ipcMain.handle(IPC_CHANNELS.chatAddSandboxHost, (_event, scope: unknown, host: unknown, project: unknown) => {

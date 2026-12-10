@@ -44,10 +44,15 @@ describe('registerSandboxNetworkIpc', () => {
     expect(() => call(IPC_CHANNELS.chatRemoveSandboxHost, 'user', 5)).toThrow();
   });
 
+  it.each([['yes'], [1], [undefined]])('refuses %j as the preference', async given => {
+    const { store, call } = register();
+    await expect(Promise.resolve().then(() => call(IPC_CHANNELS.chatSetSandboxNetwork, given))).rejects.toThrow();
+    expect(store.setEnabled).not.toHaveBeenCalled();
+  });
+
   it.each([
     [true, true],
     [false, false],
-    ['yes', null],
     [null, null],
   ])('stores %j as %j', async (given, stored) => {
     const { store, call } = register();

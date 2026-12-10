@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import type { SandboxNetworkListScope, SandboxNetworkSettings } from '@shared/chat';
+import { registerProtectedWrite } from './tools/sandbox';
 import { DEFAULT_ALLOWED_HOSTS, discoverRemoteHosts, validateHostInput } from './tools/sandboxHosts';
 import type { AllowedHost } from './tools/sandboxProxy';
 
@@ -18,6 +19,11 @@ function validHosts(value: unknown): string[] {
     return checked?.ok ? [checked.host] : [];
   });
   return [...new Set(hosts)];
+}
+
+/** A project's list key: the absolute path with `.`, `..` and any trailing separator removed. */
+export function projectKey(path: string): string {
+  return resolve(path);
 }
 
 function parse(raw: unknown): Stored {
@@ -45,6 +51,7 @@ function parse(raw: unknown): Stored {
  */
 export class SandboxNetworkStore {
   private cache: Stored | null = null;
+  private loading: Promise<Stored> | null = null;
   private writing: Promise<unknown> = Promise.resolve();
 
   constructor(
@@ -52,16 +59,23 @@ export class SandboxNetworkStore {
     /** Whether this build is a prerelease: the default for `sandboxNetwork`. */
     private readonly prerelease: boolean,
     private readonly discover: (project: string) => Promise<string[]> = discoverRemoteHosts
-  ) {}
+  ) {
+    // The profiles in tools/sandbox.ts deny every command writes to this file; only this class changes it.
+    registerProtectedWrite(filePath);
+  }
 
-  private async load(): Promise<Stored> {
-    if (this.cache) return this.cache;
-    try {
-      this.cache = parse(JSON.parse(await readFile(this.filePath, 'utf8')));
-    } catch {
-      this.cache = parse(null);
-    }
-    return this.cache;
+  /** One read at a time: a second caller shares it, so a late parse can never replace a newer write. */
+  private load(): Promise<Stored> {
+    if (this.cache) return Promise.resolve(this.cache);
+    this.loading ??= readFile(this.filePath, 'utf8')
+      .then(raw => parse(JSON.parse(raw)))
+      .catch(() => parse(null))
+      .then(stored => {
+        this.cache ??= stored;
+        this.loading = null;
+        return this.cache;
+      });
+    return this.loading;
   }
 
   private async save(next: Stored): Promise<void> {
@@ -90,7 +104,8 @@ export class SandboxNetworkStore {
   }
 
   /** What the proxy matches for a project: the defaults, the project's remotes, then both added lists. */
-  async effectiveAllowlist(project?: string): Promise<AllowedHost[]> {
+  async effectiveAllowlist(rawProject?: string): Promise<AllowedHost[]> {
+    const project = rawProject && projectKey(rawProject);
     const stored = await this.load();
     const remotes = project ? await this.discover(project) : [];
     const added = [...stored.user, ...(project ? (stored.projects[project] ?? []) : [])];
@@ -98,16 +113,18 @@ export class SandboxNetworkStore {
     return [...DEFAULT_ALLOWED_HOSTS, ...hosts];
   }
 
-  async add(scope: SandboxNetworkListScope, input: string, project?: string): Promise<SandboxNetworkSettings> {
+  async add(scope: SandboxNetworkListScope, input: string, rawProject?: string): Promise<SandboxNetworkSettings> {
     const checked = validateHostInput(input);
     if (!checked.ok) throw new Error(checked.reason);
+    const project = rawProject && projectKey(rawProject);
     await this.update(current =>
       this.withList(current, scope, project, hosts => [...new Set([...hosts, checked.host])])
     );
     return this.settings();
   }
 
-  async remove(scope: SandboxNetworkListScope, host: string, project?: string): Promise<SandboxNetworkSettings> {
+  async remove(scope: SandboxNetworkListScope, host: string, rawProject?: string): Promise<SandboxNetworkSettings> {
+    const project = rawProject && projectKey(rawProject);
     await this.update(current =>
       this.withList(current, scope, project, hosts => hosts.filter(entry => entry !== host))
     );
