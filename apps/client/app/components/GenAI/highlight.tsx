@@ -1,22 +1,17 @@
 import { ReactNode } from 'react';
 import { escapeRegex } from '@bike4mind/utils/escapeRegex';
 
-// Pre-compiled regex patterns for validation
-const SAFE_SEARCH_PATTERN = /^[\w\s\-.,!?]+$/;
 const MAX_SEARCH_LENGTH = 100; // Prevent extremely long search patterns
 const MAX_EXECUTION_TIME = 1000; // 1 second timeout
 
 export const highlightTextSearch = (node: ReactNode[] | string, search?: string) => {
   if (!search) return node;
 
-  // Additional validation to prevent malicious patterns
-  if (!SAFE_SEARCH_PATTERN.test(search)) {
-    return node;
-  }
+  const needle = search.slice(0, MAX_SEARCH_LENGTH);
 
   const markText = (text: string, pidx: number) => {
     // Escape special characters in the search string
-    const escapedSearch = escapeRegex(search.slice(0, MAX_SEARCH_LENGTH));
+    const escapedSearch = escapeRegex(needle);
 
     // Pre-compile the regex pattern
     const searchPattern = new RegExp(`(${escapedSearch})`, 'gi');
@@ -31,7 +26,7 @@ export const highlightTextSearch = (node: ReactNode[] | string, search?: string)
       const parts = text.split(searchPattern);
       clearTimeout(timeout);
       return parts.map((part, idx) =>
-        part.toLowerCase() === search.toLowerCase() ? <mark key={`${idx}_${pidx}`}>{part}</mark> : part
+        part.toLowerCase() === needle.toLowerCase() ? <mark key={`${idx}_${pidx}`}>{part}</mark> : part
       );
     } catch (error) {
       clearTimeout(timeout);
