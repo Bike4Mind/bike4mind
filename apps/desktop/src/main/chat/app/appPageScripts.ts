@@ -21,7 +21,7 @@ export type RefInspection =
        * with no approval to answer (Desktop's terminal and MCP server settings). Never clicked or typed in.
        */
       noDrive: string | null;
-      /** Set when the element answers the app's own permission prompt. Asked of the user in every mode. */
+      /** Set when the element answers the app's own permission prompt. Asked of the user in Ask mode and Full access, and in Approve for me when a rule or the floor holds it. */
       approval: ApprovalAnswer | null;
       /**
        * For a field in a form: what pressing Enter in it would answer, through the form's default

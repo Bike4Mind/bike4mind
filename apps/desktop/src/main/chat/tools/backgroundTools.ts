@@ -1,7 +1,7 @@
 import type { BackgroundProcessInfo } from '@shared/chat';
 import { shellCommandRan } from './sessionScripts';
 import { doubleWrapRefusal, refusalReason, resolveCwd, shellApproval, SHELL_DESCRIPTION_HINT } from './shellTools';
-import { requestsUnsandboxed, sandboxOffered, takeSandboxPlan, UNSANDBOXED_PROPERTIES } from './sandboxRouting';
+import { guardOffered, sandboxOffered, takeSandboxPlan, UNSANDBOXED_PROPERTIES } from './sandboxRouting';
 import {
   capOutput,
   optionalNumber,
@@ -158,23 +158,25 @@ export const bashBackground: ToolDefinition = {
 
     const cwd = await resolveCwd(input, context.roots, context.workingDirectory);
     shellCommandRan(context);
+    const plan = takeSandboxPlan(
+      {
+        sessionId,
+        callId: context.callId,
+        tool: 'bash_background',
+        cwd: typeof input.cwd === 'string' ? input.cwd : '',
+        command,
+      },
+      sandboxOffered(context, cwd),
+      guardOffered(cwd)
+    );
     const started = await registry.start({
       sessionId,
       command,
       cwd,
       roots: context.roots,
       protectedPaths: context.protectedPaths ?? [],
-      sandboxed: takeSandboxPlan(
-        {
-          sessionId,
-          callId: context.callId,
-          tool: 'bash_background',
-          cwd: typeof input.cwd === 'string' ? input.cwd : '',
-          command,
-        },
-        sandboxOffered(context, cwd),
-        requestsUnsandboxed(input)
-      ),
+      sandboxed: plan === 'full',
+      guarded: plan === 'guard',
       wakeOnExit: true,
       longRunning: input.keeps_running === true,
     });

@@ -12,7 +12,6 @@ import {
 import { isTypedPrompt } from '@shared/threadRewind';
 import type { BuildChannel } from '../../buildChannel';
 import type { CompletionMessage } from '../completions';
-import type { ApprovalPrompt } from '../tools/types';
 import type { ApprovalReasonCode } from './approvalReasons';
 import type { JudgeEpoch } from './judgeBreaker';
 import type { JudgeTiming } from './judgeConnection';
@@ -260,30 +259,6 @@ export function parseJudgeVerdict(reply: string): JudgeVerdict | null {
   const result = VerdictSchema.safeParse(parsed);
   if (!result.success) return null;
   return { ...result.data, reason: result.data.reason.slice(0, REASON_MAX) };
-}
-
-/**
- * Full-access stops that mean only "Desktop could not follow this command" (shellTools.ts): the
- * middle band the judge exists for. Must stay in sync with the reason codes there.
- */
-const JUDGED_FULL_STOPS: ReadonlySet<ApprovalReasonCode> = new Set<ApprovalReasonCode>([
-  'unreadable',
-  'unfollowable',
-  'git-unlisted',
-]);
-
-/**
- * Whether a call asks in every mode for a reason no verdict may settle (a signed-in site, a secret
- * read, a protected write): autoApproves refuses these in Full access, so the judge must too. An
- * unchecked command whose only Full-access stops are that it could not be followed stays the judge's.
- */
-export function onlyTheAppMayAnswer(
-  prompt: Pick<ApprovalPrompt, 'askInFull' | 'unchecked' | 'stopCodes' | 'reasonCodes'>
-): boolean {
-  if (prompt.askInFull !== true) return false;
-  const fullStops = prompt.stopCodes?.full ?? prompt.reasonCodes ?? [];
-  const onlyUnfollowed = fullStops.length > 0 && fullStops.every(code => JUDGED_FULL_STOPS.has(code));
-  return !(prompt.unchecked === true && onlyUnfollowed);
 }
 
 /**

@@ -3158,7 +3158,7 @@ function optionArgument(
 }
 
 /** wsl's options that report on WSL itself instead of starting a distro. */
-const WSL_REPORTS = new Set(['-l', '--list', '-v', '--version', '--status', '--help']);
+export const WSL_REPORTS: ReadonlySet<string> = new Set(['-l', '--list', '-v', '--version', '--status', '--help']);
 
 /** What `ungranted` holds for a wsl run in a distro the command does not name: the default one, or one by id. */
 export const UNNAMED_DISTRO = 'a WSL distro the command does not name';
@@ -3170,7 +3170,7 @@ export const SYSTEM_DISTRO = 'the WSL system distro';
 export const WSL_MANAGEMENT = 'a wsl option that manages WSL itself';
 
 /** wsl's options that run a command in a distro; any other, such as `--shutdown`, manages WSL itself. */
-const WSL_RUNS = new Set([
+export const WSL_RUNS: ReadonlySet<string> = new Set([
   'd',
   'u',
   'e',

@@ -30,7 +30,7 @@ describe('buildDeploymentOpenApiDocument', () => {
     ...addOnContract,
     path: '/api/v1/hidden-scope',
     operationId: 'hiddenScopeOp',
-    scopes: [ApiKeyScope.OPTIHASHI_COMPUTE],
+    scopes: [ApiKeyScope.ADMIN],
   };
   const doc = buildDeploymentOpenApiDocument('1.0.0', [addOnContract, hiddenScopeContract]) as any;
   const scopesList = (): string[] =>
@@ -55,8 +55,8 @@ describe('buildDeploymentOpenApiDocument', () => {
   });
 
   it('lists a built-in scope an add-on operation requires although the core spec leaves it unlisted', () => {
-    expect(PUBLIC_DOC_API_KEY_SCOPES).not.toContain(ApiKeyScope.OPTIHASHI_COMPUTE);
-    expect(scopesList()).toContain(ApiKeyScope.OPTIHASHI_COMPUTE);
+    expect(PUBLIC_DOC_API_KEY_SCOPES).not.toContain(ApiKeyScope.ADMIN);
+    expect(scopesList()).toContain(ApiKeyScope.ADMIN);
     expect(scopesList()).toEqual(expect.arrayContaining([...PUBLIC_DOC_API_KEY_SCOPES]));
   });
 

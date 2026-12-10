@@ -271,23 +271,37 @@ describe('generate-premium-glue.mjs', () => {
       expect(result.stderr).toContain('contractLevel');
     });
 
-    it('records level 1 for a package that declares only infra', () => {
-      const root = makeTree({
-        premiumDir: true,
-        packages: [{ name: '@fixture/fx', dir: 'fx', contributions: { infra: './src/infra' } }],
-      });
+    it.each([
+      ['declares only infra', { infra: './src/infra' }],
+      ['declares infra at a stale level', { infra: './src/infra', contractLevel: 1 }],
+      ['contributes resources but no secrets', { infraResources: { secrets: [] }, contractLevel: 2 }],
+    ])('records no level for a package that %s', (_label, contributions) => {
+      const root = makeTree({ premiumDir: true, packages: [{ name: '@fixture/fx', dir: 'fx', contributions }] });
 
       expect(run(root).status).toBe(0);
-      expect(read(root, INFRA_RESOURCES)).toContain('contributedContractLevels: readonly number[] = [1];');
+      expect(read(root, INFRA_RESOURCES)).toContain('contributedContractLevels: readonly number[] = [];');
     });
 
-    it('lists levels in ascending order and skips packages that contribute no infra', () => {
+    it('still rejects an invalid level on a package that contributes no secrets', () => {
+      const root = makeTree({
+        premiumDir: true,
+        packages: [{ name: '@fixture/fx', dir: 'fx', contributions: { infra: './src/infra', contractLevel: 0 } }],
+      });
+      const result = run(root);
+
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain('contractLevel');
+    });
+
+    it('lists levels in ascending order and skips packages that contribute no secrets', () => {
+      const secrets = (name: string) => ({ secrets: [{ name, env: true }] });
       const root = makeTree({
         premiumDir: true,
         packages: [
-          { name: '@fixture/a', dir: 'a', contributions: { infra: './src/infra', contractLevel: 4 } },
-          { name: '@fixture/b', dir: 'b', contributions: { infra: './src/infra', contractLevel: 2 } },
-          { name: '@fixture/c', dir: 'c', contributions: {} },
+          { name: '@fixture/a', dir: 'a', contributions: { infraResources: secrets('A_TOKEN'), contractLevel: 4 } },
+          { name: '@fixture/b', dir: 'b', contributions: { infraResources: secrets('B_TOKEN'), contractLevel: 2 } },
+          { name: '@fixture/c', dir: 'c', contributions: { infra: './src/infra', contractLevel: 1 } },
+          { name: '@fixture/d', dir: 'd', contributions: {} },
         ],
       });
 

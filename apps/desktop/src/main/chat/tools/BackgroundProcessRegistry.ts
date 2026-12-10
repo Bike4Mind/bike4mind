@@ -52,6 +52,8 @@ export interface StartRequest {
   protectedPaths: readonly string[];
   /** Run under the macOS sandbox, as approval routed it (sandboxRouting.ts). */
   sandboxed?: boolean;
+  /** Run under only the protected-locations profile (sandbox.ts `protectedOnlyCommand`). */
+  guarded?: boolean;
   /** The agent started it, so its exit is worth telling the conversation about. See `exited`. */
   wakeOnExit?: boolean;
   /** A server meant to keep running: its exit is news, but the agent is not waiting for it to finish. */
@@ -166,6 +168,7 @@ export class BackgroundProcessRegistry {
     const wrapped = wrapWithParentWatchdog(request.command);
     const launch = await launchCommand(wrapped, request.roots, request.protectedPaths, request.cwd, {
       sandboxed: request.sandboxed,
+      guarded: request.guarded,
     });
 
     const info = this.newInfo(request.sessionId, request.command, request.cwd, new Date().toISOString());

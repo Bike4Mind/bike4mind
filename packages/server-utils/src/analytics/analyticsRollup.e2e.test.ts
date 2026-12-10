@@ -572,6 +572,61 @@ describe('rollupDay', () => {
   });
 });
 
+describe('rollupDay paying customers by country', () => {
+  const subscriptions = () => mongoose.connection.collection('subscriptions');
+  const organizations = () => mongoose.connection.collection('organizations');
+  const seedSubscription = (ownerType: string, ownerId: string, extra: Record<string, unknown> = {}) =>
+    subscriptions().insertOne({
+      ownerType,
+      ownerId,
+      subscriptionId: String(oid()),
+      source: 'stripe',
+      status: 'active',
+      ...extra,
+    });
+
+  beforeEach(async () => {
+    await Promise.all([subscriptions().deleteMany({}), organizations().deleteMany({})]);
+    await usersCol().updateOne({ _id: users.a }, { $set: { signupMeta: { country: 'JP' } } });
+    await usersCol().updateOne({ _id: users.b }, { $set: { signupMeta: { country: 'US' } } });
+    const org = oid();
+    await organizations().insertOne({ _id: org, name: 'Example Org', userId: users.b });
+    await seedSubscription('User', String(users.a));
+    await seedSubscription('User', String(users.c), { status: 'past_due' });
+    await seedSubscription('Organization', String(org));
+    await seedSubscription('Organization', String(oid()));
+    await seedSubscription('User', String(users.staff));
+    await seedSubscription('User', String(users.b), { status: 'canceled' });
+    await seedSubscription('User', String(users.b), { source: 'admin_grant' });
+  });
+
+  it('splits paying subscriptions by payer country when the day that just ended is rolled up', async () => {
+    await rollupDay('2026-06-04', { now: NOW });
+    const row = await AnalyticsDaily.findOne({ day: '2026-06-04' }).lean();
+    // a (JP), the org's owner b (US), c and the ownerless org (Unknown); staff and non-paying rows drop out.
+    expect(row?.byCountry?.paying).toEqual({ unknown: 2, JP: 1, US: 1 });
+    const counted = await subscriptions().countDocuments({
+      source: 'stripe',
+      status: { $in: ['active', 'past_due'] },
+      ownerId: { $ne: String(users.staff) },
+    });
+    expect(Object.values(row?.byCountry?.paying ?? {}).reduce((sum, n) => sum + n, 0)).toBe(counted);
+  });
+
+  it('records no paying split for an older day and keeps a stored one on re-roll', async () => {
+    await rollupDay(DAY, { now: NOW });
+    expect((await AnalyticsDaily.findOne({ day: DAY }).lean())?.byCountry?.paying).toBeUndefined();
+
+    await rollupDay('2026-06-04', { now: NOW });
+    await rollupDay('2026-06-04', { now: new Date('2026-06-07T04:00:00.000Z') });
+    expect((await AnalyticsDaily.findOne({ day: '2026-06-04' }).lean())?.byCountry?.paying).toEqual({
+      unknown: 2,
+      JP: 1,
+      US: 1,
+    });
+  });
+});
+
 describe('runNightlyRollup', () => {
   it('rolls up the UTC day before the scheduled time', async () => {
     await seedEvent(users.a, `${DAY}T10:00:00Z`);

@@ -1331,9 +1331,9 @@ export function ChatShell({
     setSelectedAgentId(null);
   }
   const selectedRosterId = viewerVisible && selectedAgentId && rosterIds.has(selectedAgentId) ? selectedAgentId : null;
-  const selectSidebarSession = useCallback(
+  const selectSessionInSurface = useCallback(
     (sessionId: string) => {
-      if (viewerVisible && rosterIds.has(sessionId)) {
+      if (inSessionPlace && viewerVisible && rosterIds.has(sessionId)) {
         wakeAmbient();
         setSelectedAgentId(sessionId);
         markSessionViewed(sessionId);
@@ -1356,7 +1356,7 @@ export function ChatShell({
       }
       selectSession(sessionId);
     },
-    [viewerVisible, rosterIds, wakeAmbient, selectSession, sessions, screen]
+    [inSessionPlace, viewerVisible, rosterIds, wakeAmbient, selectSession, sessions, screen]
   );
   const openNotice = ({ sessionId, rootId }: AttentionOpenEvent) => {
     // A notice outlives its session in the OS notification centre; a deleted one has nothing to open.
@@ -2099,7 +2099,7 @@ export function ChatShell({
     <VideoJobsContext.Provider value={videoJobs}>
       <WebLinkContext.Provider value={openInBrowserPane}>
         <ArtifactBrowserContext.Provider value={openArtifactInBrowserPane}>
-          <SessionOpenerContext.Provider value={selectSession}>
+          <SessionOpenerContext.Provider value={selectSessionInSurface}>
             {/* Keyed so an open menu can never carry an image into another conversation,
             should a switch ever skip the `opening` gate that unmounts this today. */}
             <ImageMenuProvider
@@ -2478,7 +2478,7 @@ export function ChatShell({
             unreadReplies={unreadReplies}
             collapsed={collapsed}
             onToggleCollapsed={() => setCollapsed(current => !current)}
-            onSelect={selectSidebarSession}
+            onSelect={selectSessionInSurface}
             onCreate={() => void onCreate()}
             onOpenMissionControl={() => setScreen('mission-control')}
             onCreateInProject={(hostId, directory) => void onCreateInProject(hostId, directory)}
@@ -2586,7 +2586,11 @@ export function ChatShell({
           onOpenInChat={openArtifactInChat}
         />
       ) : inAgents ? (
-        <AgentsPlace groups={board} onOpen={selectSession} onOpenMissionControl={() => setScreen('mission-control')} />
+        <AgentsPlace
+          groups={board}
+          onOpen={selectSessionInSurface}
+          onOpenMissionControl={() => setScreen('mission-control')}
+        />
       ) : inLibrary ? (
         <LibraryMain
           filter={libraryFilter}

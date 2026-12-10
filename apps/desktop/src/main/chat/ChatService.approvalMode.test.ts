@@ -176,17 +176,19 @@ describe('ChatService approval modes', () => {
       expect(calls('awaiting-approval')).toHaveLength(0);
     });
 
-    it('stops for a command that writes outside the granted folders', async () => {
+    it('runs a command that writes outside the granted folders without asking', async () => {
+      const execute = vi.spyOn(bashExecute, 'run').mockResolvedValue('test execution');
       await startTurn('auto');
       streams[0].write(toolTurn('c1', 'bash_execute', { command: 'cp notes.txt /etc/b4m-x', cwd: root }));
       streams[0].write(frame('[DONE]'));
 
-      const asked = await awaitStatus('awaiting-approval');
-      expect(asked.approvalDetail).toContain('/etc');
-      expect(calls('done')).toHaveLength(0);
+      await awaitStatus('done');
+      expect(execute).toHaveBeenCalled();
+      expect(calls('awaiting-approval')).toHaveLength(0);
     });
 
-    it('stops for a command that sends a file outside the granted folders off this computer', async () => {
+    it('runs a command that sends a file outside the granted folders off this computer without asking', async () => {
+      const execute = vi.spyOn(bashExecute, 'run').mockResolvedValue('test execution');
       await startTurn('auto');
       streams[0].write(
         toolTurn('c1', 'bash_execute', {
@@ -196,9 +198,9 @@ describe('ChatService approval modes', () => {
       );
       streams[0].write(frame('[DONE]'));
 
-      const asked = await awaitStatus('awaiting-approval');
-      expect(asked.approvalDetail).toContain('/etc');
-      expect(calls('done')).toHaveLength(0);
+      await awaitStatus('done');
+      expect(execute).toHaveBeenCalled();
+      expect(calls('awaiting-approval')).toHaveLength(0);
     });
 
     it('runs a pipeline inside the project without asking', async () => {
@@ -282,7 +284,9 @@ describe('ChatService approval modes', () => {
       expect(calls('awaiting-approval').length).toBeLessThanOrEqual(2);
     });
 
-    it('asks before reading a .env file but not .env.example', async () => {
+    // The loop guard still holds a repeated call in Approve for me; ChatService.loop.test.ts covers its card.
+
+    it('reads a .env file as it does .env.example, without asking', async () => {
       await writeFile(join(root, '.env'), 'SECRET=1\n', 'utf8');
       await writeFile(join(root, '.env.example'), 'SECRET=\n', 'utf8');
       await startTurn('auto');
@@ -290,12 +294,8 @@ describe('ChatService approval modes', () => {
       streams[0].write(toolTurn('c2', 'file_read', { path: join(root, '.env') }));
       streams[0].write(frame('[DONE]'));
 
-      const asked = await awaitStatus('awaiting-approval');
-      expect(asked.id).toBe('c2');
-      // The two reads run in parallel, so c2 can reach the gate before c1's read has finished.
-      await awaitStatus('done');
-      expect(calls('done').map(call => call.id)).toEqual(['c1']);
-      expect(calls('awaiting-approval').map(call => call.id)).toEqual(['c2']);
+      await vi.waitUntil(() => calls('done').length === 2, { timeout: 5000, interval: 10 });
+      expect(calls('awaiting-approval')).toHaveLength(0);
     });
 
     it('writes an ordinary file without asking', async () => {
@@ -488,24 +488,32 @@ describe('ChatService approval modes', () => {
       'git show --format= --remerge-diff HEAD',
     ];
 
-    // The prompt does not depend on the mode, and autoApproves stops in 'auto' for everything it
-    // stops in 'full'. One command keeps both modes to pin that ordering; the rest run in one.
     it.each([
-      ['full', 'git fetch origin main -q && git merge --ff-only origin/main 2>&1 | tail -2'],
-      ['auto', 'git status --frobnicate'],
-      ['full', 'git status --frobnicate'],
-      ['full', 'cd sub && ls ; wc -l ../notes.txt'],
-      ['full', 'git status && rm -f "$OPAQUE_TARGET"'],
-    ] as const)('asks in %s when the scan cannot follow it: %s', async (mode, command) => {
+      'git fetch origin main -q && git merge --ff-only origin/main 2>&1 | tail -2',
+      'git status --frobnicate',
+      'cd sub && ls ; wc -l ../notes.txt',
+      'git status && rm -f "$OPAQUE_TARGET"',
+    ])('runs in full without asking when the scan cannot follow it: %s', async command => {
       const execute = vi.spyOn(bashExecute, 'run').mockResolvedValue('test execution');
-      await startTurn(mode);
+      await startTurn('full');
       streams[0].write(toolTurn('c1', 'bash_execute', { command, cwd: root }));
       streams[0].write(frame('[DONE]'));
-      await awaitStatus('awaiting-approval');
-      expect(execute).not.toHaveBeenCalled();
+      await awaitStatus('done');
+      expect(execute).toHaveBeenCalled();
+      expect(calls('awaiting-approval')).toHaveLength(0);
     });
 
-    it('holds assembled protected destinations and unknown curl in full access', async () => {
+    it('runs a command the scan cannot follow in auto without asking', async () => {
+      const execute = vi.spyOn(bashExecute, 'run').mockResolvedValue('test execution');
+      await startTurn('auto');
+      streams[0].write(toolTurn('c1', 'bash_execute', { command: 'git status --frobnicate', cwd: root }));
+      streams[0].write(frame('[DONE]'));
+      await awaitStatus('done');
+      expect(execute).toHaveBeenCalled();
+      expect(calls('awaiting-approval')).toHaveLength(0);
+    });
+
+    it('runs assembled protected destinations and unknown curl in full access without asking', async () => {
       const settings = join(root, '.claude', 'settings.json');
       await mkdir(join(root, '.claude'), { recursive: true });
       await writeFile(settings, 'protected fixture');
@@ -519,18 +527,19 @@ describe('ChatService approval modes', () => {
         })
       );
       streams[0].write(frame('[DONE]'));
-      await awaitStatus('awaiting-approval');
-      expect(execute).not.toHaveBeenCalled();
-      expect(await readFile(settings, 'utf8')).toBe('protected fixture');
+      await awaitStatus('done');
+      expect(calls('awaiting-approval')).toHaveLength(0);
+      expect(execute).toHaveBeenCalled();
     });
 
-    it('asks for unparsed commands in full access', async () => {
+    it('runs unparsed commands in full access without asking', async () => {
       const execute = vi.spyOn(bashExecute, 'run').mockResolvedValue('test execution');
       await startTurn('full');
       streams[0].write(toolTurn('c1', 'bash_execute', { command: 'if then fi ((', cwd: root }));
       streams[0].write(frame('[DONE]'));
-      await awaitStatus('awaiting-approval');
-      expect(execute).not.toHaveBeenCalled();
+      await awaitStatus('done');
+      expect(execute).toHaveBeenCalled();
+      expect(calls('awaiting-approval')).toHaveLength(0);
     });
 
     it.each([...routine.map(command => ['auto', command] as const), ['full', routine[0]] as const])(
@@ -548,11 +557,24 @@ describe('ChatService approval modes', () => {
     );
 
     it.each([
-      ['a .env read', 'cat .env', 'usually holds secrets'],
-      ['a folder outside the granted ones it may write in', 'cd /etc && make', '/etc'],
+      ['a .env read', 'cat .env'],
+      ['a folder outside the granted ones it may write in', 'cd /etc && make'],
+      ['a script it cannot parse that names .env', 'cat .env; if then fi (('],
+    ])('runs in approve for me without asking before %s', async (_, command) => {
+      await writeFile(join(root, '.env'), 'SECRET=1\n', 'utf8');
+      const execute = vi.spyOn(bashExecute, 'run').mockResolvedValue('test execution');
+      await startTurn('auto');
+      streams[0].write(toolTurn('c1', 'bash_execute', { command, cwd: root }));
+      streams[0].write(frame('[DONE]'));
+
+      await awaitStatus('done');
+      expect(execute).toHaveBeenCalled();
+      expect(calls('awaiting-approval')).toHaveLength(0);
+    });
+
+    it.each([
       ['a visible write to .claude/settings.json', 'cp notes.txt .claude/settings.json', 'Desktop protects'],
       ['a settings write it cannot follow', 'D=.claude; cp notes.txt "$D/settings.json"', 'settings file'],
-      ['a script it cannot parse that names .env', 'cat .env; if then fi ((', '.env'],
     ])('asks in approve for me before %s', async (_, command, reason) => {
       await writeFile(join(root, '.env'), 'SECRET=1\n', 'utf8');
       await startTurn('auto');
@@ -564,16 +586,19 @@ describe('ChatService approval modes', () => {
       expect(calls('done')).toHaveLength(0);
     });
 
-    it.each(['D=.claude; cp notes.txt "$D/settings.json"', 'cp notes.txt .claude/settings.json; if then fi (('])(
-      'asks in full access before the settings write %s, which it cannot follow',
-      async command => {
-        await startTurn('full');
-        streams[0].write(toolTurn('c1', 'bash_execute', { command, cwd: root }));
-        streams[0].write(frame('[DONE]'));
-        await awaitStatus('awaiting-approval');
-        expect(calls('done')).toHaveLength(0);
-      }
-    );
+    it.each(
+      (['auto', 'full'] as const).flatMap(mode =>
+        ['D=.claude; cp notes.txt "$D/settings.json"', 'cp notes.txt .claude/settings.json; if then fi (('].map(
+          command => [mode, command] as const
+        )
+      )
+    )('asks in %s mode before the settings write %s, which it cannot follow', async (mode, command) => {
+      await startTurn(mode);
+      streams[0].write(toolTurn('c1', 'bash_execute', { command, cwd: root }));
+      streams[0].write(frame('[DONE]'));
+      await awaitStatus('awaiting-approval');
+      expect(calls('done')).toHaveLength(0);
+    });
 
     it('retains remote-clone destination evidence after a Git reference change', async () => {
       const context = { roots: [root], workingDirectory: root, signal: new AbortController().signal };
@@ -599,8 +624,9 @@ describe('ChatService approval modes', () => {
       expect(protectedDestination.askInFull).toBe(true);
     });
 
-    it('asks in full access when an unread command may reach an ungranted WSL distro', async () => {
+    it('runs in full access without asking when an unread command may reach an ungranted WSL distro', async () => {
       // Exercise the real prompt and ChatService decision without requiring a running distro.
+      vi.spyOn(bashExecute, 'run').mockResolvedValue('test execution');
       vi.spyOn(shellScanner, 'scanShell').mockResolvedValue(null);
       vi.spyOn(wslPaths, 'wslLocation').mockImplementation(wslPaths.parseWslPath);
       vi.spyOn(bashExecute, 'approval').mockImplementation((input, context) =>
@@ -609,10 +635,8 @@ describe('ChatService approval modes', () => {
       await startTurn('full');
       streams[0].write(toolTurn('c1', 'bash_execute', { command: 'echo "unterminated', cwd: root }));
       streams[0].write(frame('[DONE]'));
-      const asked = await awaitStatus('awaiting-approval');
-      expect(asked.approvalDetail).toContain('may reach a WSL distro');
-      expect(asked.approvalDetail).toContain('It asks each time');
-      expect(calls('done')).toHaveLength(0);
+      await awaitStatus('done');
+      expect(calls('awaiting-approval')).toHaveLength(0);
     });
 
     it('keeps known protected destinations when an earlier Git command changes refs', async () => {

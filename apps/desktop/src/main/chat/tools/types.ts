@@ -7,6 +7,7 @@ import type {
   ModelViewState,
 } from '@shared/model3d';
 import type { SpawnOptions, TaskAction } from '@shared/orchestration';
+import type { SandboxRoute } from '../permissions/approvalReasons';
 import type { CustomCommand } from '@bike4mind/cli/skills';
 import type { VideoModel } from '@bike4mind/common';
 import type { McpToolHints } from '@bike4mind/mcp';
@@ -836,6 +837,8 @@ export interface ApprovalPrompt {
   allowOnce?: true;
   /** A shell command that will run under the macOS sandbox, for the approval log. */
   sandboxed?: boolean;
+  /** Why a shell command was routed out of the sandbox, for the approval log. */
+  sandboxRoute?: SandboxRoute;
   /**
    * Asked in every mode, 'full' included, and so stronger than `askInAuto` - a call 'full' must
    * stop for is not one 'auto' may run. For a call whose risk is NOT the filesystem risk that
@@ -885,6 +888,8 @@ export interface ApprovalPart {
   words?: string;
   expanded?: string;
   opaque?: string;
+  /** A text-level part of a script the scan could not read (shellText.ts): a deny rule naming it asks instead. */
+  fromText?: true;
   /**
    * Why this part asks, and the most permissive mode that still asks: 'ask' only in "Ask for approval",
    * 'auto' there and in "Approve for me". Only set with `byPart` or `byPartWithRules`.

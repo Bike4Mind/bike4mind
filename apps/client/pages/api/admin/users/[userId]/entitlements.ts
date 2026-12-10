@@ -37,8 +37,7 @@ interface EntitlementRow {
 
 /**
  * Admin-only "why does this user have (or lack) product access" resolver -
- * the fix for phantom-access visibility (b4m-optihashi-compute-gate cutover
- * dependency; admin-roles-product-access-redesign M2+M4). Unlike
+ * the fix for phantom-access visibility (admin-roles-product-access-redesign M2+M4). Unlike
  * `getUserEntitlements` (which returns only the held key set for gating),
  * this walks EVERY known product key and records every contributing source
  * -tag / domain / subscription / implied / admin bypass / developer-tag bypass - so an
