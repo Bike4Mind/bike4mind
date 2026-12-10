@@ -2056,17 +2056,6 @@ export function useConversation(
   const shareDirectory = useCallback(
     async (path: string | undefined, confirm: boolean, target = sessionId, keep = false) => {
       if (!target) return;
-      if (session?.id === target && isLinkedWebSession(session)) {
-        setLocalCopy({
-          sessionId: target,
-          reason: 'folder',
-          replay: async copyId => {
-            const shared = await window.b4m.chat.addContextDirectory(copyId, path);
-            return shared.status === 'refused' ? shared.error : null;
-          },
-        });
-        return;
-      }
       const result = await window.b4m.chat.addContextDirectory(target, path);
       if (result.status === 'cancelled') return;
       const stillOpen = activeSessionId.current === target && resetFor.current === target;
@@ -2086,7 +2075,7 @@ export function useConversation(
       if (stillOpen) setNotice(said);
       else if (keep) return said;
     },
-    [sessionId, session, applySummary]
+    [sessionId, applySummary]
   );
 
   /**

@@ -1,4 +1,5 @@
-import { mkdtemp } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { mkdtemp, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -12,6 +13,7 @@ import { MessageQueue } from './MessageQueue';
 import { SessionStore } from './SessionStore';
 import type { ModelCatalog } from './ModelCatalog';
 import type { AccessStore } from './tools/AccessStore';
+import { ApprovalGate } from './tools/ApprovalGate';
 
 vi.mock('../git/hostGitArgs', async importOriginal =>
   (await import('./plainFolderGit.testHelper')).skipGitOutsideRepositories(await importOriginal())
@@ -75,9 +77,11 @@ describe('ChatService linked web turns', () => {
     const boundPost = vi
       .fn()
       .mockImplementation((url: string) =>
-        url.includes('stop-reply')
-          ? stopReplyAnswer()
-          : Promise.resolve({ data: streamFor(streamCount++), status: 200 })
+        url.endsWith('/desktop-shell-result')
+          ? Promise.resolve({ status: 204 })
+          : url.includes('stop-reply')
+            ? stopReplyAnswer()
+            : Promise.resolve({ data: streamFor(streamCount++), status: 200 })
       );
     post = boundPost;
     const apiClient = {
@@ -151,6 +155,52 @@ describe('ChatService linked web turns', () => {
     ]);
     expect(stored?.importOrigin?.forkedAt).toBeUndefined();
   });
+
+  it.each(['once', 'deny', 'auto'] as const)(
+    'returns a local command result after %s without forking the chat',
+    async decision => {
+      const approvals = new ApprovalGate();
+      deps.approvals = approvals;
+      service = new ChatService(deps);
+      const folder = await realpath(await mkdtemp(join(tmpdir(), 'b4m-linked-shell-')));
+      expect(await service.shareDirectory(SESSION_ID, folder)).toMatchObject({ status: 'added' });
+      await store.setApprovalMode(SESSION_ID, decision === 'auto' ? 'auto' : 'full');
+      expect(await sendLinked('Print the working directory')).toMatchObject({ ok: true });
+      expect(post.mock.calls[0][1]).toMatchObject({ desktop_shell: true });
+
+      const callId = randomUUID();
+      const request = frame({
+        type: 'desktop_shell',
+        quest_id: 'q1',
+        call_id: callId,
+        input: { command: 'pwd -P', description: 'Print the working directory' },
+        expires_at: Date.now() + 20_000,
+      });
+      streamFor(0).write(request);
+      streamFor(0).write(request);
+      if (decision !== 'auto') {
+        await waitForEvent('tool-start');
+        const card = events.find(event => event.type === 'tool-start')?.call;
+        expect(card).toMatchObject({ status: 'awaiting-approval', approvalOnceOnly: true });
+        expect(post).toHaveBeenCalledTimes(1);
+        approvals.resolve(card!.approvalId!, { decision });
+      }
+
+      await waitForPost(2);
+      expect(post.mock.calls[1][0]).toBe('/api/v1/turns/desktop-shell-result');
+      expect(post.mock.calls[1][1]).toMatchObject({ call_id: callId });
+      expect(post.mock.calls[1][1].output).toContain(decision === 'deny' ? 'declined' : folder);
+      streamFor(0).write(frame({ type: 'settled', quest_id: 'q1', status: 'done', failed: false }));
+      streamFor(0).write(frame('[DONE]'));
+      await waitForEvent('done');
+      if (decision === 'auto') {
+        const toolStarts = events.filter(event => event.type === 'tool-start').map(event => event.call.status);
+        expect(toolStarts).toEqual(['running']);
+      }
+      expect(post).toHaveBeenCalledTimes(2);
+      expect((await store.get(SESSION_ID))?.importOrigin?.forkedAt).toBeUndefined();
+    }
+  );
 
   describe('when the server refuses the model', () => {
     const refuse = (status: number) =>
@@ -726,7 +776,12 @@ describe('ChatService linked web turns', () => {
     });
 
     it('refuses a chat that is not synced', async () => {
-      await store.addGrantedDirectory(SESSION_ID, '/tmp/shared');
+      await store.appendMessage(SESSION_ID, {
+        id: 'local-message',
+        role: 'user',
+        content: 'Continued locally',
+        createdAt: new Date().toISOString(),
+      });
       expect(await service.continueAsLocalCopy(SESSION_ID)).toEqual({
         ok: false,
         error: 'This conversation is not synced with the web.',
