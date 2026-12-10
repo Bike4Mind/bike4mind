@@ -57,6 +57,7 @@ describe('member library picker', () => {
   it('hides the picker when the library is empty', async () => {
     api.get.mockResolvedValue({ data: { items: [] } });
     const qc = renderPicker();
+    expect(screen.queryByTestId('organization-library-picker')).toBeNull();
     await waitForLibraryQuery(qc, 'success');
     expect(screen.queryByTestId('organization-library-picker')).toBeNull();
   });
