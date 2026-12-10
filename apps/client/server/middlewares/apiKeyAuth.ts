@@ -267,6 +267,7 @@ export const apiKeyAuth = (
       let keyExposureCeiling = validation.exposureCeiling;
       if (accessTier === 'nonSpending') {
         const narrowed = narrowKeyToNonSpending(keyScopes);
+        res.setHeader(API_KEY_SCOPES_HEADER, narrowed.scopes.join(','));
         if (
           decideScopeGate(requiredScopes, narrowed.scopes, staged, alsoRequiredScopes, { explicitScopeOnly: true })
             .outcome !== 'allow'
@@ -283,7 +284,6 @@ export const apiKeyAuth = (
         }
         keyScopes = narrowed.scopes;
         keyExposureCeiling = narrowed.exposureCeiling;
-        res.setHeader(API_KEY_SCOPES_HEADER, keyScopes.join(','));
       }
 
       // Subscription trust uses the authenticated owner through the request memo. An API key has no

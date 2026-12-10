@@ -57,7 +57,8 @@ vi.mock('@bike4mind/server-utils/utils/apiKeyTrust', () => ({
   resolveUntrustedKeyLimits: resolveUntrustedKeyLimitsMock,
 }));
 // The tier wraps the boolean switch as the real gate does: an owner it refuses may keep the non-spending tier on
-// an MCP key (unpaidMcpTierMock stands in for the paid-mode read).
+// an MCP key (unpaidMcpTierMock stands in for the paid-mode read). The real rule is pinned in
+// packages/server-utils/src/utils/apiKeyAccessGate.test.ts, so a drift there does not show up here.
 vi.mock('@bike4mind/server-utils/utils/apiKeyAccessGate', () => ({
   API_KEY_ACCESS_DENIED_MESSAGE: 'API keys require an active paid subscription',
   resolveApiKeyAccessTier: async (
@@ -800,6 +801,14 @@ describe('apiKeyAuth per-scope paid switch on an MCP key', () => {
         expect(req.user).toBeUndefined();
       }
     );
+
+    it('advertises only the narrowed scopes on a paid-scope refusal', async () => {
+      const req = makeReq();
+      const res = makeRes();
+      const next = vi.fn() as unknown as NextFunction;
+      await expect(apiKeyAuth([ApiKeyScope.AI_CHAT])(req, res, next)).rejects.toBeInstanceOf(ForbiddenError);
+      expect(vi.mocked(res.setHeader)).toHaveBeenLastCalledWith('X-Api-Key-Scopes', 'me:read,notebooks:read');
+    });
 
     it('still serves a non-spending route, narrowed to its non-spending scopes at a private ceiling', async () => {
       const req = makeReq();
