@@ -200,4 +200,11 @@ describe('GET /api/admin/moderation-review/[userId]/flagged-message', () => {
     await expect(runHandler(makeReq(), makeRes())).rejects.toThrow(ForbiddenError);
     expect(m.recordAudit).not.toHaveBeenCalled();
   });
+
+  it('gives a delegate the same admin-target refusal whether or not the quest is a hit', async () => {
+    m.findUserById.mockResolvedValue({ ...flaggedUser(['6650000000000000000000ee']), isAdmin: true });
+
+    await expect(runHandler(makeReq(), makeRes())).rejects.toThrow(/read the content of/);
+    expect(m.findQuestById).not.toHaveBeenCalled();
+  });
 });

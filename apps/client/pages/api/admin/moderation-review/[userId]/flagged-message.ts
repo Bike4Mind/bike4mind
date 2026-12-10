@@ -41,12 +41,13 @@ const handler = adminApi({
   if (!user) {
     throw new NotFoundError('User not found');
   }
+  // Owner rules first, so a refused target gets the same answer whatever questId was asked for.
+  await assertSupportReadableOwner(req.user, userId);
+
   const flagged = (user.moderation?.hits ?? []).some(hit => hit.questId === questId);
   if (!flagged) {
     throw new ForbiddenError("That message is not one of this user's moderation hits");
   }
-
-  await assertSupportReadableOwner(req.user, userId);
 
   const quest = await questRepository.findById(questId);
   if (!quest) {
