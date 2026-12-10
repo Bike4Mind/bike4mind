@@ -28,7 +28,11 @@ vi.mock('./ImageContainer', () => ({
   ),
 }));
 vi.mock('@client/app/components/common/HighlightedCode', () => ({
-  default: ({ code }: { code: string }) => <pre data-testid="highlighted-code">{code}</pre>,
+  default: ({ code, search }: { code: string; search?: string }) => (
+    <pre data-testid="highlighted-code" data-search={search}>
+      {code}
+    </pre>
+  ),
 }));
 vi.mock('@client/app/hooks/useContentTruncation', () => ({
   useContentTruncation: ({ content }: { content: string }) => ({
@@ -85,6 +89,23 @@ it('highlights the search term in the prompt text', () => {
   const { container } = render(ui('a Rainbow over a rainbow', vi.fn(), vi.fn(), 'rainbow'));
   const marks = Array.from(container.querySelectorAll('mark')).map(mark => mark.textContent);
   expect(marks).toEqual(['Rainbow', 'rainbow']);
+});
+
+it.each([
+  ['a heading', '# zebra crossing', 'h1 mark'],
+  ['a list item', '- zebra crossing', 'li mark'],
+  ['bold text', 'a **zebra** here', 'strong mark'],
+  ['italic text', 'an *zebra* here', 'em mark'],
+  ['link text', 'a [zebra](https://example.com) here', 'a mark'],
+  ['inline code', 'a `zebra` here', 'code mark'],
+])('highlights the search term in %s', (_, prompt, selector) => {
+  const { container } = render(ui(prompt, vi.fn(), vi.fn(), 'zebra'));
+  expect(container.querySelector(selector)).toHaveTextContent('zebra');
+});
+
+it('passes the search term to a prompt rendered as code', () => {
+  render(ui('const zebra = 1;\nconst b = 2;\nconsole.log(zebra);', vi.fn(), vi.fn(), 'zebra'));
+  expect(screen.getByTestId('highlighted-code')).toHaveAttribute('data-search', 'zebra');
 });
 
 it('marks nothing without a search term', () => {

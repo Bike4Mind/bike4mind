@@ -51,8 +51,6 @@ const EXPECTED_NOT_CONFINED: ReadonlySet<ApiKeyScope> = new Set([
   ApiKeyScope.MARKETING_REPORTS_WRITE,
   ApiKeyScope.HEARTH_READ,
   ApiKeyScope.HEARTH_WRITE,
-  ApiKeyScope.OPTIHASHI_READ,
-  ApiKeyScope.OPTIHASHI_COMPUTE,
   ApiKeyScope.DATALAKE_READ,
   ApiKeyScope.DATALAKE_WRITE,
   ApiKeyScope.DATALAKE_SHARE,
@@ -156,8 +154,6 @@ describe('public API reference scope classification', () => {
     ApiKeyScope.QA_INGEST,
     ApiKeyScope.RELEASE_NOTES_WRITE,
     ApiKeyScope.REWARDS_GRANT,
-    ApiKeyScope.OPTIHASHI_READ,
-    ApiKeyScope.OPTIHASHI_COMPUTE,
   ]);
 
   const EXPECTED_PUBLIC: ReadonlySet<ApiKeyScope> = new Set([

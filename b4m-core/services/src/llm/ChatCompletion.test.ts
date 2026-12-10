@@ -122,6 +122,8 @@ vi.mock('../userService/moderationPolicy', async importOriginal => {
     moderationThrottleKey: vi.fn(),
     // Real: the alert decision is pure, and these tests assert which hits raise one.
     moderationEscalationAlert: actual.moderationEscalationAlert,
+    isModerationStrike: actual.isModerationStrike,
+    moderationStrikeWarning: actual.moderationStrikeWarning,
   };
 });
 
@@ -16698,6 +16700,23 @@ describe('prompt moderation', () => {
     );
   });
 
+  it('records a self-harm flag as a non-strike hit and adds no rate-limit warning', async () => {
+    wireModMocks({ openaiKey: 'demo-key', guardrailId: null });
+    enableAdminFlags('ModerationEnabled');
+    vi.mocked(OpenaiModerationsService).mockImplementation(function (this: { checkPrompt: unknown }) {
+      this.checkPrompt = vi
+        .fn()
+        .mockRejectedValue(new FlaggedContentError('refusal text', ['self-harm'], { 'self-harm': 0.95 }));
+    } as never);
+
+    await service.process({ body: startParams, logger: mockLogger });
+
+    expect(applyModerationHit).toHaveBeenCalledWith(
+      expect.objectContaining({ hit: expect.objectContaining({ categories: ['self-harm'], strike: false }) })
+    );
+    expect((await service.db.quests.findById('q1'))?.reply).toBe('refusal text');
+  });
+
   it.each([
     ['openai', { openaiKey: 'demo-key', guardrailId: null }, OpenaiModerationsService],
     ['bedrock', { openaiKey: null, guardrailId: 'my-guardrail' }, BedrockGuardrailsService],
@@ -16713,13 +16732,16 @@ describe('prompt moderation', () => {
       // Resolves: a rethrow would send the queue path to retry and the wait route to a 500.
       await service.process({ body: startParams, logger: mockLogger });
 
+      // The default applyModerationHit mock leaves the account active at 1 strike: the reply warns.
+      const expectedReply =
+        'refusal text\n\n2 more flagged prompts in the next 24 hours will temporarily rate-limit your account.';
       const quest = await service.db.quests.findById('q1');
       expect(quest).toMatchObject({
         type: 'error',
         status: 'done',
         errorCode: 'content_blocked',
-        reply: 'refusal text',
-        replies: ['refusal text'],
+        reply: expectedReply,
+        replies: [expectedReply],
       });
       expect(mockedGetLlmWithFallback).not.toHaveBeenCalled();
     }

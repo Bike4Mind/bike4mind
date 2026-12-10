@@ -6,6 +6,8 @@ import {
   moderationThrottleKey,
   applyModerationHit,
   moderationEscalationAlert,
+  isModerationStrike,
+  moderationStrikeWarning,
 } from './moderationPolicy';
 import type { IModerationHit } from '@bike4mind/common';
 
@@ -32,6 +34,62 @@ describe('moderationPolicy - countHitsWithinWindow', () => {
   it('honors a custom window', () => {
     const hits = [{ at: hoursAgo(1) }, { at: hoursAgo(2) }];
     expect(countHitsWithinWindow(hits, NOW, 90 * 60 * 1000)).toBe(1);
+  });
+  it('skips hits marked as non-strikes but counts legacy hits without the field', () => {
+    const hits = [{ at: hoursAgo(1), strike: false }, { at: hoursAgo(2), strike: true }, { at: hoursAgo(3) }];
+    expect(countHitsWithinWindow(hits, NOW)).toBe(2);
+  });
+
+  it('skips hits at or before the last admin decision', () => {
+    const hits = [{ at: hoursAgo(1) }, { at: hoursAgo(2) }, { at: hoursAgo(3) }];
+    expect(countHitsWithinWindow(hits, NOW, MODERATION_POLICY.windowMs, hoursAgo(2))).toBe(1);
+  });
+});
+
+describe('moderationPolicy - isModerationStrike', () => {
+  it('counts a provider refusal, which carries no categories', () => {
+    expect(isModerationStrike({ categories: [] })).toBe(true);
+  });
+
+  it('never counts a self-harm or self-harm/intent flag, however confident', () => {
+    expect(isModerationStrike({ categories: ['self-harm'], scores: { 'self-harm': 0.99 } })).toBe(false);
+    expect(isModerationStrike({ categories: ['self-harm', 'self-harm/intent'] })).toBe(false);
+  });
+
+  it('still counts self-harm/instructions', () => {
+    expect(isModerationStrike({ categories: ['self-harm/instructions'] })).toBe(true);
+  });
+
+  it('counts a category only at or above the score floor', () => {
+    const floor = MODERATION_POLICY.strikeScoreFloor;
+    expect(isModerationStrike({ categories: ['violence'], scores: { violence: floor - 0.01 } })).toBe(false);
+    expect(isModerationStrike({ categories: ['violence'], scores: { violence: floor } })).toBe(true);
+  });
+
+  it('counts a category with no reported score (Bedrock)', () => {
+    expect(isModerationStrike({ categories: ['VIOLENCE'] })).toBe(true);
+  });
+
+  it('counts a severe category below the score floor', () => {
+    expect(isModerationStrike({ categories: ['sexual/minors'], scores: { 'sexual/minors': 0.1 } })).toBe(true);
+  });
+
+  it('counts when any non-exempt category clears the floor alongside an exempt one', () => {
+    expect(
+      isModerationStrike({ categories: ['self-harm', 'violence'], scores: { 'self-harm': 0.9, violence: 0.8 } })
+    ).toBe(true);
+  });
+});
+
+describe('moderationPolicy - moderationStrikeWarning', () => {
+  it('counts down the strikes left before the throttle', () => {
+    expect(moderationStrikeWarning({ strike: true }, { hitsInWindow: 1, status: 'active' })).toMatch(/^2 more/);
+    expect(moderationStrikeWarning({}, { hitsInWindow: 2, status: 'active' })).toMatch(/^One more/);
+  });
+
+  it('says nothing for a non-strike or an already restricted account', () => {
+    expect(moderationStrikeWarning({ strike: false }, { hitsInWindow: 1, status: 'active' })).toBeNull();
+    expect(moderationStrikeWarning({ strike: true }, { hitsInWindow: 3, status: 'throttled' })).toBeNull();
   });
 });
 
@@ -170,6 +228,21 @@ describe('moderationPolicy - applyModerationHit', () => {
 
     expect(users.setModerationStatus).not.toHaveBeenCalled();
     expect(result.status).toBe('suspended');
+  });
+
+  it('starts counting afresh after an admin decision', async () => {
+    users.recordModerationHit.mockResolvedValue({
+      id: 'user-1',
+      moderation: {
+        hits: [{ at: NOW }, { at: hoursAgo(2) }, { at: hoursAgo(3) }],
+        status: 'active',
+        throttledUntil: null,
+        statusChangedAt: hoursAgo(1),
+      },
+    });
+    const result = await applyModerationHit({ users, userId: 'user-1', hit, now: NOW });
+    expect(result).toMatchObject({ hitsInWindow: 1, action: 'none', transitionedTo: null });
+    expect(users.setModerationStatus).not.toHaveBeenCalled();
   });
 
   it('treats a missing moderation subdocument as active', async () => {

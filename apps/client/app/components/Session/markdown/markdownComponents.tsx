@@ -1,4 +1,4 @@
-import React, { ComponentProps, CSSProperties, ReactNode, createContext, useContext, useMemo } from 'react';
+import React, { ComponentProps, CSSProperties, createContext, useContext, useMemo } from 'react';
 import type { Components, ExtraProps } from 'react-markdown';
 import ImageContainer from '@client/app/components/Session/ImageContainer';
 
@@ -164,19 +164,11 @@ export const analyseTable = (table: HastNode): TableMeta => {
  * component map
  * ------------------------------------------------------------------------ */
 
-export interface MarkdownComponentsOptions {
-  /** Wraps matching runs of a search term in <mark>; identity when no search is active. */
-  highlightText: (node: ReactNode[] | string) => ReactNode;
-}
-
-const highlightStrings = (children: ReactNode, highlightText: MarkdownComponentsOptions['highlightText']): ReactNode =>
-  React.Children.map(children, child => (typeof child === 'string' ? highlightText(child) : child));
-
 /**
- * Builds the components map for one reply. A factory rather than a constant
- * because `highlightText` closes over the session's current search term.
+ * Builds the components map for one reply. Search marks are not added here but by
+ * rehypeSearchHighlight (GenAI/searchHighlight.ts), so this map never depends on the search term.
  */
-export const createMarkdownComponents = ({ highlightText }: MarkdownComponentsOptions): Components => {
+export const createMarkdownComponents = (): Components => {
   const Paragraph: Components['p'] = ({ node, children, color, ...props }) => {
     const childArray = React.Children.toArray(children);
     // An image-only paragraph is unwrapped: ImageContainer renders a <div>, and
@@ -194,7 +186,7 @@ export const createMarkdownComponents = ({ highlightText }: MarkdownComponentsOp
 
     return (
       <p {...props} data-testid="ai-response">
-        {highlightStrings(children, highlightText)}
+        {children}
       </p>
     );
   };
@@ -232,7 +224,7 @@ export const createMarkdownComponents = ({ highlightText }: MarkdownComponentsOp
     const { className } = useCellMeta(node);
     return (
       <th {...props} className={joinClass(props.className, className)}>
-        {highlightStrings(children, highlightText)}
+        {children}
       </th>
     );
   };
@@ -247,7 +239,7 @@ export const createMarkdownComponents = ({ highlightText }: MarkdownComponentsOp
       bar === undefined ? props.style : ({ ...props.style, '--b4m-md-bar': bar.toFixed(4) } as CSSProperties);
     return (
       <td {...props} className={joinClass(props.className, className)} style={style}>
-        {highlightStrings(children, highlightText)}
+        {children}
       </td>
     );
   };

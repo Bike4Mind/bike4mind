@@ -117,6 +117,8 @@ function deciderLabel(entry: ApprovalLogEntry): string {
       return `mode: ${decidedBy.mode}`;
     case 'rule':
       return `rule${decidedBy.source ? ` (${decidedBy.source})` : ''}`;
+    case 'named-site':
+      return `named by the user: ${decidedBy.host}`;
     case 'chat-allowance':
       return 'allowed earlier in this chat';
     case 'floor':

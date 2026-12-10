@@ -18,7 +18,7 @@ const QuerySchema = z.object({
   startDate: z.string().optional(),
   endDate: z.string().optional(),
   entityType: z.enum(INTEGRATION_AUDIT_ENTITY_TYPES).optional(),
-  // Shared const so this filter can never drift from the model's enum (e.g. omitting 'optihashi').
+  // Shared const so this filter can never drift from the model's enum (e.g. omitting an overlay provider).
   integrationName: z.enum(INTEGRATION_AUDIT_INTEGRATION_NAMES).optional(),
   outcome: z.enum(['success', 'failure', 'rate_limited']).optional(),
   userId: z.string().optional(),

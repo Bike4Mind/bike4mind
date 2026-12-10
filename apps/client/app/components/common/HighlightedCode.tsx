@@ -1,7 +1,8 @@
 import React, { type CSSProperties } from 'react';
 import { useTheme } from '@mui/joy/styles';
-import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
+import { Prism as SyntaxHighlighter, createElement, type SyntaxHighlighterProps } from 'react-syntax-highlighter';
 import { getMarkdownSyntaxTheme } from '../Session/markdown/syntaxTheme';
+import { markSearchMatches, searchPattern, type MarkableNode } from '@client/app/components/GenAI/searchHighlight';
 
 /**
  * The inner presentation of every code surface in the app: the panel the highlighted code
@@ -37,7 +38,20 @@ export interface HighlightedCodeProps {
    */
   customStyle?: CSSProperties;
   className?: string;
+  /** Marks this term in the code. A match that spans two syntax tokens is not marked. */
+  search?: string;
 }
+
+type Renderer = NonNullable<SyntaxHighlighterProps['renderer']>;
+
+const markingRenderer =
+  (pattern: RegExp): Renderer =>
+  ({ rows, stylesheet, useInlineStyles }) =>
+    rows.map((row, i) => {
+      // The rows are rebuilt on every render, so marking them in place is safe.
+      markSearchMatches(row as MarkableNode, pattern, []);
+      return createElement({ node: row, stylesheet, useInlineStyles, key: `code-segment${i}` });
+    });
 
 /**
  * Highlighted code on the shared surface, in the Observatory palette.
@@ -56,9 +70,11 @@ export const HighlightedCode: React.FC<HighlightedCodeProps> = ({
   wrapLongLines,
   customStyle,
   className,
+  search,
 }) => {
   const theme = useTheme();
   const syntaxTheme = getMarkdownSyntaxTheme(theme.palette.mode);
+  const pattern = searchPattern(search);
 
   return (
     <SyntaxHighlighter
@@ -70,6 +86,7 @@ export const HighlightedCode: React.FC<HighlightedCodeProps> = ({
       showLineNumbers={showLineNumbers}
       wrapLongLines={wrapLongLines}
       className={className}
+      renderer={pattern ? markingRenderer(pattern) : undefined}
       customStyle={customStyle ? { ...CODE_SURFACE_STYLE, ...customStyle } : CODE_SURFACE_STYLE}
     >
       {code}

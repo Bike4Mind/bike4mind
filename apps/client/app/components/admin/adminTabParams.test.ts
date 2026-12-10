@@ -384,6 +384,7 @@ describe('Security tab params', () => {
       securityScan: undefined,
       securityRange: undefined,
     });
+    expect(parseAdminSearch({ securityScan: 'cloud' }).securityScan).toBeUndefined();
   });
 
   it('accepts the abuse controls view', () => {

@@ -53,7 +53,7 @@ function desktopProject(directory: string): RuleSource {
 function views(lists: PermissionRuleLists, native: boolean): PermissionRuleView[] {
   return PERMISSION_LISTS.flatMap(list =>
     lists[list].map(rule => {
-      const parsed = parseRule(rule, { native });
+      const parsed = parseRule(rule, { native, list });
       return parsed.ok ? { rule, list } : { rule, list, problem: parsed.reason };
     })
   );
@@ -135,7 +135,7 @@ export class PermissionService {
   async setRules(scope: PermissionScope, lists: PermissionRuleLists): Promise<PermissionMutationResult> {
     for (const list of PERMISSION_LISTS) {
       for (const rule of lists[list] ?? []) {
-        const parsed = parseRule(rule, { native: true });
+        const parsed = parseRule(rule, { native: true, list });
         if (!parsed.ok) return { ok: false, error: `${rule}: ${parsed.reason}` };
       }
     }
@@ -155,7 +155,7 @@ export class PermissionService {
 
   /** Only the approval card calls this, with rules main derived from the call - never text from the renderer. */
   async rememberAllows(rules: readonly string[]): Promise<void> {
-    const valid = rules.filter(rule => parseRule(rule, { native: true }).ok);
+    const valid = rules.filter(rule => parseRule(rule, { native: true, list: 'allow' }).ok);
     if (valid.length === 0) return;
     await this.options.store.addUserAllows(valid);
     this.invalidate();
@@ -166,7 +166,7 @@ export class PermissionService {
    * project's main checkout, so every worktree of the repository and every session in it shares them.
    */
   async rememberProjectAllows(project: string, rules: readonly string[]): Promise<void> {
-    const valid = rules.filter(rule => parseRule(rule, { native: true }).ok);
+    const valid = rules.filter(rule => parseRule(rule, { native: true, list: 'allow' }).ok);
     if (valid.length === 0) return;
     await this.options.store.addProjectAllows(await this.projectRoot(project), valid);
     this.invalidate();
@@ -209,7 +209,7 @@ export class PermissionService {
       for (const list of PERMISSION_LISTS) {
         if (list === 'allow' && !allows) continue;
         for (const text of lists[list]) {
-          const parsed = parseRule(text, { native });
+          const parsed = parseRule(text, { native, list });
           if (!parsed.ok) {
             this.warnOnce(source, text, parsed.reason);
             continue;

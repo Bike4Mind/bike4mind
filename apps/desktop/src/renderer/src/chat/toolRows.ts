@@ -363,6 +363,30 @@ const PHRASES: Record<string, ToolPhrases> = {
     many: n => `Started ${n} videos`,
     active: 'Starting a video...',
   },
+  production_storyboard: {
+    didAlone: 'Wrote the storyboard',
+    toAlone: 'write the storyboard',
+    many: n => `Wrote the storyboard ${n} times`,
+    active: 'Writing the storyboard...',
+  },
+  production_generate_shot: {
+    didAlone: 'Made a shot',
+    toAlone: 'make a shot',
+    many: n => `Made ${n} shots`,
+    active: 'Making shots...',
+  },
+  production_add_audio: {
+    didAlone: 'Added audio',
+    toAlone: 'add audio',
+    many: n => `Added audio ${n} times`,
+    active: 'Adding audio...',
+  },
+  production_assemble: {
+    didAlone: 'Assembled the cut',
+    toAlone: 'assemble the cut',
+    many: n => `Assembled the cut ${n} times`,
+    active: 'Assembling the cut...',
+  },
 };
 
 /**

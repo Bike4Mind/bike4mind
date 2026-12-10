@@ -11,6 +11,20 @@ import { IMPLIED_ENTITLEMENTS } from '@bike4mind/server-utils/lib/entitlements/r
 const KEY = [...IMPLIED_ENTITLEMENTS].find(([, implied]) => implied.includes('questmaster:pro'))?.[0];
 if (!KEY) throw new Error('no registry key implies questmaster:pro');
 
+// The product's tag, implication and staff rows ship from its overlay, so supply them here.
+vi.mock('@bike4mind/server-utils/premium-generated/premiumEntitlementGrants.generated', () => {
+  const key = 'example:pro';
+  return {
+    premiumEntitlementGrants: {
+      tagGrants: [
+        { tag: 'opti', entitlements: [key] },
+        { tag: 'questmaster-pro', entitlements: ['questmaster:pro'] },
+      ],
+      impliedEntitlements: [{ ifHeld: key, alsoGrant: ['questmaster:pro'] }],
+    },
+  };
+});
+
 const mockProductAccess = vi.fn();
 
 vi.mock('@client/app/hooks/data/entitlements', async () => {

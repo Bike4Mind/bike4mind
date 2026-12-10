@@ -5,7 +5,6 @@ import type { SandboxRoute } from './approvalReasons';
 import { redact } from '../../devlog/redact';
 import type { McpToolHints } from '@bike4mind/mcp';
 import type { ApprovalReasonCode } from './approvalReasons';
-import type { JudgeRecord } from './approvalJudge';
 
 /** One line of the log: one approval decision. */
 export type ApprovalLogEntry = {
@@ -30,17 +29,10 @@ export type ApprovalLogEntry = {
   reasonCodes?: ApprovalReasonCode[];
   /** An MCP tool's own annotations, as its server declared them. */
   mcpHints?: McpToolHints;
-  /**
-   * What the approval judge made of the call in shadow (approvalJudge.ts), beside what `approval` says
-   * actually happened. Present only when the judge ran; it decided nothing.
-   */
-  judgeShadow?: JudgeRecord;
   /** Shell commands only, while the sandbox setting is on: whether this one was routed into the sandbox. */
   sandboxed?: boolean;
   /** Why a call ran outside the full sandbox without asking: it needs the network, signs, or starts its own sandbox. */
   sandboxRoute?: SandboxRoute;
-  /** The approval judge's verdict when it was on and so decided: an allow ran the call, anything else asked. */
-  judge?: JudgeRecord;
   approval: ChatToolApproval;
 };
 

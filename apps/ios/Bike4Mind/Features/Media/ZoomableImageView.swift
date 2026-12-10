@@ -4,6 +4,8 @@ import SwiftUI
 /// An image you can pinch to zoom, drag while zoomed, and double-tap to toggle between fit and 3x.
 struct ZoomableImageView: View {
   let url: URL
+  /// What VoiceOver reads for the image.
+  var label = "Generated image"
   let onLoaded: @MainActor () -> Void
   let onFailure: @MainActor () async -> Void
 
@@ -21,7 +23,7 @@ struct ZoomableImageView: View {
   var body: some View {
     Group {
       if let image {
-        Image(image, scale: 1, label: Text("Generated image"))
+        Image(image, scale: 1, label: Text(label))
           .resizable()
           .scaledToFit()
           .scaleEffect(scale)

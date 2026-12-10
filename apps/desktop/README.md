@@ -1312,7 +1312,7 @@ shared folders, `git clean`, publishing, a force-push to a shared branch, a remo
 sent off this computer, writing `.env`, printing the whole environment, merging a pull request, deleting
 container volumes, protected or unresolved settings and folders, WSL reaches, an irreversible action);
 a user ask rule; the same effectful call three times in a row; a request to run outside the sandbox; and a site you are
-signed in to, which asks once per site per chat. Everything else runs, including a command Desktop cannot
+signed in to, which asks once per site per chat unless your own typed messages name it (by address, or a well-known name such as GitHub) or a saved "Always allow this site" rule covers it. Everything else runs, including a command Desktop cannot
 parse or fully follow, a `.env` read, signed git and outbound calls. A command Desktop cannot parse still gets the floor and
 your ask rules applied to the text of each part, and a deny rule that names only a part asks. No AI check is consulted. Explicit user
 permission rules retain precedence. Unless the sandbox setting below is on, commands run as the user
@@ -1321,9 +1321,6 @@ with only a small write-deny guard, so these checks are not filesystem confineme
 "Full access" is a separate mode: it runs what "Approve for me" runs, including a run outside the sandbox
 and a site you are signed in to, and asks only for the hard floor and ask rules. Unless the sandbox setting below is on, commands
 run as the user with only a small write-deny guard, so these checks are not filesystem confinement.
-
-(The approval judge module and its `B4M_DESKTOP_APPROVAL_JUDGE` and "Desktop Approval Judge Model" settings
-still exist until the module is removed; they do not settle any "Approve for me" stop.)
 
 On macOS, Settings -> Permissions -> "Run commands in a sandbox" is Default, On or Off. Default is on in
 Approve for me and off in Ask and Full access; an explicit On or Off wins in every mode. When on, each shell
@@ -1363,7 +1360,8 @@ audit synchronization failures are logged and do not undo completed permission c
 
 Open Settings -> Permissions to add allow, ask, or deny rules for every project or one
 project. Rules use Claude Code syntax, for example `Bash(git status:*)`,
-`Read(~/notes/**)`, and `WebFetch(domain:docs.example.com)`. Deny takes precedence over
+`Read(~/notes/**)`, and `WebFetch(domain:docs.example.com)`; `BrowserSite(domain:mail.example.com)`
+is Desktop's own rule for a signed-in site, which no Claude Code file can grant. Deny takes precedence over
 ask, and ask over allow. A shell command needs an allow for every subcommand.
 Native tool rules such as `request_directory` also apply to interactive tools:
 a deny refuses the call, while an allow still requires the tool's interactive response.
@@ -1376,7 +1374,7 @@ spelled another way (`$X` or `${X}`), in the same folder; any other change asks 
 answers waiting cards those rules cover. For web fetches, both buttons cover every site;
 the saved rule is `WebFetch`.
 Use a `WebFetch(domain:...)` rule in Settings for a narrower persistent allow.
-Irreversible calls cannot save a standing allow. Browser cards cannot save a rule.
+Irreversible calls cannot save a standing allow. A signed-in-site card's second button reads "Always allow this site" and saves `BrowserSite(domain:<host>)` for that one host; every other browser card saves no rule.
 Settings also shows imported Claude Code sources read-only. Turn off "Use them here"
 to stop importing them. An untrusted
 project contributes ask and deny rules, but cannot grant itself an allow.

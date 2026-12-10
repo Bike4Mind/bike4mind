@@ -693,7 +693,13 @@ export function registerChat(
     changed: event => send(IPC_CHANNELS.studioChanged, event),
   });
   registerLibrary({ ipc: ipcMain, directory: userData, sessions: store, media, auth });
-  const productions = registerProductions({ ipc: ipcMain, sessions: store, media, auth });
+  const productions = registerProductions({
+    ipc: ipcMain,
+    sessions: store,
+    media,
+    auth,
+    reveal: path => shell.showItemInFolder(path),
+  });
   const directClient = () => {
     const api = auth.getSessionBoundApiClient();
     if (!api) throw new ProductionsError('signed-out', 'Sign in to direct a production.');

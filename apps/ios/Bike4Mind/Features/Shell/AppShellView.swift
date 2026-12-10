@@ -75,6 +75,10 @@ private struct ShellStack: View {
             MediaGalleryView()
           case .artifacts:
             ArtifactsView()
+          case .lakes:
+            LakesView()
+          case .lake(let id):
+            LakeDetailView(lakeID: id)
           case .brief(let id):
             BriefView(briefID: id)
           }
