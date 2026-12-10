@@ -616,6 +616,11 @@ type SendOptions = {
   };
   /** Only launchSpawned may consume the initial-turn reservation. */
   spawnSeed?: true;
+  /**
+   * The part of the text the person typed in this app's composer (the prompt minus any quote). Only a
+   * `turn/send` that carries it sets it; it is stored as ChatMessage.typedText.
+   */
+  typedText?: string;
   /** A taken queue entry must never fall back into the queue. */
   released?: ChatQueuedMessage;
   /** A spawned session inherits its parent's relay depth. */
@@ -4230,7 +4235,7 @@ export class ChatService {
       return {
         ok: true,
         queued: true,
-        message: this.deps.queue.enqueue(sessionId, prompt, attachments, turnOptions.notes),
+        message: this.deps.queue.enqueue(sessionId, prompt, attachments, turnOptions.notes, options.typedText),
       };
     }
 
@@ -4712,6 +4717,18 @@ export class ChatService {
     // stateless completions endpoint under - the same compromise the spawned-session report
     // makes - but `system` and `relay` are what the thread and the wire read, so it is never
     // shown or replayed as something this user said.
+    // The one place a message gets `typedText`; a guard test fails if another appears.
+    const typedText = (options.typedText ?? released?.typedText)?.trim();
+    const typedHere =
+      !!typedText &&
+      // Every typed line is part of what is stored, so a claim of text the message does not carry marks nothing.
+      typedText.split('\n').every(line => content.includes(line)) &&
+      !released?.relay &&
+      !released?.automatic &&
+      !options.spawnSeed &&
+      !options.loop &&
+      !skill &&
+      !content.includes(RUN_HERE_PREAMBLE);
     const userMessage: ChatMessage = {
       id: randomUUID(),
       role: 'user',
@@ -4722,6 +4739,7 @@ export class ChatService {
         ? { system: true, automatic: released.automatic, display: automaticDisplay(released.automatic) }
         : {}),
       ...(options.spawnSeed ? { seed: true } : {}),
+      ...(typedHere ? { typedText } : {}),
       ...(attached.length > 0 ? { attachments: attached } : {}),
       ...(skill ? { skill } : {}),
       ...(notes?.length ? { notes: [...notes] } : {}),

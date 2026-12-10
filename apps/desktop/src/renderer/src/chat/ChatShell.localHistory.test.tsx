@@ -238,7 +238,12 @@ describe('local model and history reachability', () => {
       const send = el('chat-send-btn') as HTMLButtonElement;
       expect(send.disabled).toBe(!local);
       await act(async () => send.click());
-      if (local) expect(sendMessage).toHaveBeenCalledWith({ sessionId: 'first', text: 'Private question' });
+      if (local)
+        expect(sendMessage).toHaveBeenCalledWith({
+          sessionId: 'first',
+          text: 'Private question',
+          typedText: 'Private question',
+        });
       else expect(sendMessage).not.toHaveBeenCalled();
     }
   );
