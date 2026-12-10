@@ -7,9 +7,9 @@ const MINUTE_MS = 60_000;
 export const FAST_KEY_FARMING_POLICY_VERSION = 1;
 export const FAST_KEY_FARMING_THRESHOLDS = {
   /** 2FA enrolled within this many minutes of signup. */
-  mfaWithinMinutes: 30,
+  mfaWithinMinutes: 5,
   /** First API key created within this many minutes of signup. */
-  keyWithinMinutes: 30,
+  keyWithinMinutes: 60,
 } as const;
 export type FastKeyFarmingThresholds = { mfaWithinMinutes: number; keyWithinMinutes: number };
 
