@@ -7,10 +7,12 @@ has a dedicated viewer; a retired in-chat QuestMaster plan tab shows the legacy 
 import HighlightedCode from '@client/app/components/common/HighlightedCode';
 import React, { useEffect, useMemo, useState, useCallback, useRef, useSyncExternalStore } from 'react';
 import { downloadData } from '@client/app/utils/download';
+import { isOptimisticId } from '@client/app/utils/llm';
 import { inlineBlessedScripts } from '@client/app/utils/inlineBlessedScripts';
 import {
   useSessions,
   useWorkBenchFiles,
+  useWorkBenchStore,
   useSystemPromptFiles,
   useWorkBenchActions,
 } from '@client/app/contexts/SessionsContext';
@@ -459,11 +461,21 @@ interface KnowledgeViewerProps {
    * (see DataLakeRailViewer).
    */
   showLayoutControls?: boolean;
+  /**
+   * The notebook id the host is opening. It is known before SessionsContext settles its own
+   * `currentSessionId`, and is used only to pick the restoring state over the empty copy on a reload.
+   */
+  routeSessionId?: string | null;
 }
 
-const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({ autoHideOnEmpty = true, showLayoutControls = true }) => {
+const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
+  autoHideOnEmpty = true,
+  showLayoutControls = true,
+  routeSessionId,
+}) => {
   const { currentSession, currentSessionId } = useSessions();
   const workBenchFiles = useWorkBenchFiles(currentSessionId);
+  const workBenchHydrated = useWorkBenchStore(state => state.sessionStates[currentSessionId ?? '']?.hydrated ?? false);
   const { systemFiles, isLoading: systemFilesLoading } = useSystemPromptFiles();
   const { subscribeToAction } = useWebsocket();
   const { setWorkBenchFiles } = useWorkBenchActions();
@@ -969,12 +981,13 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({ autoHideOnEmpty = tru
   // A pane restored open on page load comes back without its artifact tabs (recentArtifacts is
   // not persisted), so once the notebook's own sources have settled with nothing to show, close it
   // rather than tell the user the notebook is empty. Decided once per load; a pane opened by hand
-  // never carries the marker and keeps the empty state. knowledgeIds stands in for the workbench
-  // files, which load a round-trip after the session doc.
+  // never carries the marker and keeps the empty state. Pinned workbench files load a round-trip
+  // after the session doc, so retain the marker until that session's workbench fetch has settled.
   const knowledgeIds = currentSession?.id === currentSessionId ? currentSession?.knowledgeIds : undefined;
   useEffect(() => {
     if (!layoutRestoredOnLoad || !autoHideOnEmpty) return;
     if (!Array.isArray(knowledgeIds) || !messageFilesFetched || systemFilesLoading) return;
+    if (knowledgeIds.length > 0 && !workBenchHydrated) return;
     const hasContent = knowledgeItems.length > 0 || recentArtifacts.length > 0 || knowledgeIds.length > 0;
     if (hasContent) {
       useSessionLayout.setState({ layoutRestoredOnLoad: false });
@@ -985,6 +998,7 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({ autoHideOnEmpty = tru
     layoutRestoredOnLoad,
     autoHideOnEmpty,
     knowledgeIds,
+    workBenchHydrated,
     messageFilesFetched,
     systemFilesLoading,
     knowledgeItems.length,
@@ -1513,10 +1527,17 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({ autoHideOnEmpty = tru
   // rather than a blank rectangle. The file Select is intentionally omitted - with no options
   // and value={selectedTabIndex} it would misbehave.
   if (knowledgeItems.length === 0) {
+    // A restored pane waits on the notebook's sources (the auto-hide effect above clears the flag once
+    // they settle), so show a spinner rather than claim the notebook is empty. Without a session id
+    // nothing loads and the flag never clears, so that case keeps the empty state. On a reload the
+    // route id is known before the context's id, so it counts too - except an optimistic id, which
+    // is never fetched or opened, so nothing would ever clear the flag.
+    const pendingRouteSessionId = isOptimisticId(routeSessionId) ? null : routeSessionId;
+    const isRestoring = layoutRestoredOnLoad && autoHideOnEmpty && !!(currentSessionId ?? pendingRouteSessionId);
     return (
       <Stack
         className="knowledge-viewer-container"
-        data-testid="knowledge-viewer-empty-state"
+        data-testid={isRestoring ? 'knowledge-viewer-restoring' : 'knowledge-viewer-empty-state'}
         sx={(theme: Theme) => ({
           height: '100%',
           border: '1px solid',
@@ -1568,11 +1589,17 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({ autoHideOnEmpty = tru
             textAlign: 'center',
           }}
         >
-          <MenuBookIcon sx={{ fontSize: 40, opacity: 0.4 }} />
-          <Typography level="title-md">No files or artifacts yet</Typography>
-          <Typography level="body-sm" sx={{ color: 'text.tertiary', maxWidth: '36ch' }}>
-            Attach a file or generate an artifact and it will appear here.
-          </Typography>
+          {isRestoring ? (
+            <CircularProgress size="sm" aria-label="Loading notebook" />
+          ) : (
+            <>
+              <MenuBookIcon sx={{ fontSize: 40, opacity: 0.4 }} />
+              <Typography level="title-md">No files or artifacts yet</Typography>
+              <Typography level="body-sm" sx={{ color: 'text.tertiary', maxWidth: '36ch' }}>
+                Attach a file or generate an artifact and it will appear here.
+              </Typography>
+            </>
+          )}
         </Box>
       </Stack>
     );
