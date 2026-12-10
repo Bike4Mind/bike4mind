@@ -165,6 +165,10 @@ export const operations = {
     method: 'POST',
     path: '/api/v1/sessions',
   },
+  createSessionInvite: {
+    method: 'POST',
+    path: '/api/v1/sessions/{id}/invites',
+  },
   createSessionTurn: {
     method: 'POST',
     path: '/api/v1/turns',
@@ -397,6 +401,10 @@ export const operations = {
     method: 'GET',
     path: '/api/v1/data-lakes/{id}/files/{file_id}',
   },
+  getDataLakeFileDownload: {
+    method: 'GET',
+    path: '/api/v1/data-lakes/{id}/files/{file_id}/download',
+  },
   getDataLakeResearchConfig: {
     method: 'GET',
     path: '/api/v1/data-lakes/{id}/research/configs/{config_id}',
@@ -565,6 +573,10 @@ export const operations = {
     method: 'GET',
     path: '/api/v1/credits/transactions',
   },
+  listDataLakeFiles: {
+    method: 'GET',
+    path: '/api/v1/data-lakes/{id}/files',
+  },
   listDataLakeProposals: {
     method: 'GET',
     path: '/api/v1/data-lakes/{id}/proposals',
@@ -692,6 +704,10 @@ export const operations = {
   listSessionFiles: {
     method: 'GET',
     path: '/api/v1/sessions/{id}/files',
+  },
+  listSessionInvites: {
+    method: 'GET',
+    path: '/api/v1/sessions/{id}/invites',
   },
   listSessionQuests: {
     method: 'GET',
@@ -836,6 +852,10 @@ export const operations = {
   revokeRemoteDevice: {
     method: 'POST',
     path: '/api/v1/remote-hosts/devices/{deviceId}/revoke',
+  },
+  revokeSessionInvite: {
+    method: 'DELETE',
+    path: '/api/v1/sessions/{id}/invites/{invite_id}',
   },
   runFunctionTests: {
     method: 'POST',
