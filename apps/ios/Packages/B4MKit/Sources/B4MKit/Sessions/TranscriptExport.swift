@@ -17,7 +17,8 @@ public enum TranscriptExport {
     return sections.joined(separator: "\n\n")
   }
 
-  static func heading(_ title: String) -> String {
+  /// The title as one line, or "Untitled"; also the share sheet's subject.
+  public static func heading(_ title: String) -> String {
     let collapsed = title.components(separatedBy: .newlines)
       .map { $0.trimmingCharacters(in: .whitespaces) }
       .filter { !$0.isEmpty }
