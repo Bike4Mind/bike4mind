@@ -1409,7 +1409,7 @@ describe('the batched approval card', () => {
     expect(query('chat-tool-approval')).toHaveLength(2);
   });
 
-  it('answers one row on its own, with no batch id', () => {
+  it('answers one row on its own', () => {
     const onRespond = render([shell('a'), shell('b')]);
     act(() => query('chat-tool-approval-batch-deny')[1].click());
     expect(onRespond).toHaveBeenCalledExactlyOnceWith('approval-b', { decision: 'deny' });
@@ -1418,14 +1418,10 @@ describe('the batched approval card', () => {
   it.each([
     ['chat-tool-approval-batch-allow-all', 'once'],
     ['chat-tool-approval-batch-deny-all', 'deny'],
-  ] as const)('%s answers every call %s with one shared batch id', (testId, decision) => {
+  ] as const)('%s answers every call %s', (testId, decision) => {
     const onRespond = render([shell('a'), shell('b'), shell('c')]);
     click(testId);
-    expect(onRespond.mock.calls.map(([id]) => id)).toEqual(['approval-a', 'approval-b', 'approval-c']);
-    const answers = onRespond.mock.calls.map(([, answer]) => answer as { decision: string; batch?: string });
-    expect(answers.every(answer => answer.decision === decision)).toBe(true);
-    expect(answers[0].batch).toEqual(expect.any(String));
-    expect(new Set(answers.map(answer => answer.batch)).size).toBe(1);
+    expect(onRespond.mock.calls).toEqual(['approval-a', 'approval-b', 'approval-c'].map(id => [id, { decision }]));
   });
 
   it('rejects every call with the typed note', () => {
@@ -1441,8 +1437,8 @@ describe('the batched approval card', () => {
     click('chat-tool-approval-batch-note-send');
     expect(onRespond).toHaveBeenCalledTimes(2);
     const [first, second] = onRespond.mock.calls.map(([, answer]) => answer as Record<string, unknown>);
-    expect(first).toMatchObject({ decision: 'deny', note: 'just push, no PR' });
-    expect(second.batch).toBe(first.batch);
+    expect(first).toEqual({ decision: 'deny', note: 'just push, no PR' });
+    expect(second).toEqual(first);
   });
 });
 
