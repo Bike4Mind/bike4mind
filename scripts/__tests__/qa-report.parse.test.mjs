@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { summarize } from '../e2e-outcome.mjs';
 import {
   capTests,
   cleanError,
@@ -22,22 +23,58 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const fixture = () => JSON.parse(fs.readFileSync(path.join(here, 'fixtures/pw-results.json'), 'utf8'));
 
 describe('parseResults', () => {
-  it('counts exactly like the e2e-run.yml jq', () => {
+  it('counts skipped tests as skipped, not as passed or ran', () => {
     expect(parseResults(fixture()).counts).toEqual({
-      passed: 3,
+      passed: 2,
       failed: 1,
-      skipped: 0,
+      skipped: 1,
       notStarted: 1,
-      ran: 4,
-      total: 4,
+      ran: 3,
+      total: 5,
+    });
+  });
+
+  it('counts like the Slack summary in e2e-outcome.mjs', () => {
+    const counts = parseResults(fixture()).counts;
+    const slack = summarize(fixture(), { execution: 'failure' });
+    expect(counts).toMatchObject({
+      passed: slack.passed,
+      failed: slack.failed,
+      skipped: slack.skipped,
+      notStarted: slack.not_started,
+      total: slack.total,
     });
   });
 
   it('builds the suite summary the Slack post shows', () => {
     expect(parseResults(fixture()).suiteSummary).toEqual([
-      { name: 'Notebook', passed: 3, ran: 4, notRun: 0 },
-      { name: 'Data Lake', passed: 0, ran: 0, notRun: 1 },
+      { name: 'Notebook', passed: 2, ran: 3, notRun: 0, skipped: 1 },
+      { name: 'Data Lake', passed: 0, ran: 0, notRun: 1, skipped: 0 },
     ]);
+  });
+
+  it('counts a failed setup test as failed but not as ran', () => {
+    const report = fixture();
+    const setup = report.suites[0].specs[0];
+    setup.ok = false;
+    setup.tests[0].status = 'unexpected';
+    setup.tests[0].results[0].status = 'failed';
+    expect(parseResults(report).counts).toEqual({
+      passed: 2,
+      failed: 2,
+      skipped: 1,
+      notStarted: 1,
+      ran: 3,
+      total: 6,
+    });
+  });
+
+  it('counts a test skipped after a serial failure as not started', () => {
+    const report = fixture();
+    report.suites[1].suites[0].specs[3].tests[0].expectedStatus = 'passed';
+    const p = parseResults(report);
+    expect(p.counts).toMatchObject({ skipped: 0, notStarted: 2 });
+    expect(p.tests[4].status).toBe('notStarted');
   });
 
   it('maps statuses and keys, setup tests included', () => {
@@ -124,7 +161,7 @@ describe('mergeParsed', () => {
       parseResults(fixture(), { label: 'cell-a' }),
       parseResults(fixture(), { label: 'cell-b' }),
     ]);
-    expect(merged.counts).toEqual({ passed: 6, failed: 2, skipped: 0, notStarted: 2, ran: 8, total: 8 });
+    expect(merged.counts).toEqual({ passed: 4, failed: 2, skipped: 2, notStarted: 2, ran: 6, total: 10 });
     expect(merged.tests[0].testKey).toBe('cell-a::core.setup.ts > create admin');
     expect(merged.suiteSummary[2].name).toBe('cell-b Notebook');
   });

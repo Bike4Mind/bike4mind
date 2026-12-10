@@ -9,7 +9,7 @@
           "title": "create admin",
           "ok": true,
           "tests": [
-            { "projectName": "setup-core", "status": "expected", "results": [{ "status": "passed", "duration": 500, "retry": 0, "errors": [], "attachments": [] }] }
+            { "projectName": "setup-core", "expectedStatus": "passed", "status": "expected", "results": [{ "status": "passed", "duration": 500, "retry": 0, "errors": [], "attachments": [] }] }
           ]
         }
       ],
@@ -28,7 +28,7 @@
               "title": "creates",
               "ok": true,
               "tests": [
-                { "projectName": "notebook", "status": "expected", "results": [{ "status": "passed", "duration": 1200, "retry": 0, "errors": [], "attachments": [] }] }
+                { "projectName": "notebook", "expectedStatus": "passed", "status": "expected", "results": [{ "status": "passed", "duration": 1200, "retry": 0, "errors": [], "attachments": [] }] }
               ]
             },
             {
@@ -37,6 +37,7 @@
               "tests": [
                 {
                   "projectName": "notebook",
+                  "expectedStatus": "passed",
                   "status": "unexpected",
                   "results": [
                     { "status": "failed", "duration": 3000, "retry": 0, "errors": [{ "message": "\u001b[31mTimeout 1\u001b[39m" }], "attachments": [] },
@@ -63,6 +64,7 @@
               "tests": [
                 {
                   "projectName": "notebook",
+                  "expectedStatus": "passed",
                   "status": "flaky",
                   "results": [
                     { "status": "failed", "duration": 800, "retry": 0, "errors": [{ "message": "flaked once" }], "attachments": [] },
@@ -75,7 +77,7 @@
               "title": "archives",
               "ok": true,
               "tests": [
-                { "projectName": "notebook", "status": "skipped", "results": [{ "status": "skipped", "duration": 0, "retry": 0, "errors": [], "attachments": [] }] }
+                { "projectName": "notebook", "expectedStatus": "skipped", "status": "skipped", "results": [{ "status": "skipped", "duration": 0, "retry": 0, "errors": [], "attachments": [] }] }
               ]
             }
           ],
@@ -87,7 +89,7 @@
       "title": "data-lake.spec.ts",
       "file": "data-lake.spec.ts",
       "specs": [
-        { "title": "imports", "ok": true, "tests": [{ "projectName": "data-lake", "status": "skipped", "results": [] }] }
+        { "title": "imports", "ok": true, "tests": [{ "projectName": "data-lake", "expectedStatus": "passed", "status": "skipped", "results": [] }] }
       ],
       "suites": []
     }

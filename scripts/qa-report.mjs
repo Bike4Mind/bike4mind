@@ -11,8 +11,8 @@
  * Parsing works in camelCase; only the request bodies are snake_case, matching
  * the wire schemas (QaRunIngestRequestSchema, QaUploadRequestSchema).
  *
- * Counting mirrors the "Parse test results" jq in .github/workflows/e2e-run.yml;
- * keep the two in sync while that step exists.
+ * Counting mirrors summarize() in scripts/e2e-outcome.mjs, which builds the Slack summary;
+ * keep testBucket() in sync with it. Not imported, to keep this file dependency-free.
  */
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -64,7 +64,18 @@ const CONTENT_TYPES = {
 
 export const contentTypeFor = file => CONTENT_TYPES[path.extname(file).toLowerCase()] ?? 'application/octet-stream';
 
-const hasRun = test => (test.results ?? []).length > 0;
+/**
+ * passed | failed | skipped | notStarted, as the Slack summary buckets a test. A test.skip()
+ * still gets one result with status 'skipped', so only expectedStatus tells it from a test
+ * that never started (e.g. after a serial failure).
+ */
+export function testBucket(test) {
+  const results = test.results ?? [];
+  const ran = results.some(r => r.status !== 'skipped');
+  if (!ran) return test.expectedStatus === 'skipped' ? 'skipped' : 'notStarted';
+  if (test.status === 'unexpected' || results.at(-1)?.status === 'interrupted') return 'failed';
+  return test.status === 'expected' || test.status === 'flaky' ? 'passed' : 'notStarted';
+}
 
 function collectSpecs(suite, out = []) {
   for (const spec of suite.specs ?? []) out.push(spec);
@@ -82,11 +93,8 @@ export function suiteDisplayName(title) {
 }
 
 function mapStatus(test) {
-  if (!hasRun(test)) return 'notStarted';
-  if (test.status === 'expected') return 'passed';
-  if (test.status === 'unexpected') return 'failed';
-  if (test.status === 'flaky') return 'flaky';
-  return 'skipped';
+  const bucket = testBucket(test);
+  return bucket === 'passed' && test.status === 'flaky' ? 'flaky' : bucket;
 }
 
 export function cleanError(result) {
@@ -133,29 +141,33 @@ function walkTests(suite, titles, file, label, out) {
 }
 
 export function parseResults(json, { label } = {}) {
-  const counts = { passed: 0, failed: json?.stats?.unexpected ?? 0, skipped: 0, notStarted: 0, ran: 0, total: 0 };
+  const counts = { passed: 0, failed: 0, skipped: 0, notStarted: 0, ran: 0, total: 0 };
   const suiteSummary = [];
   const tests = [];
+  let setupFailed = 0;
   for (const top of json?.suites ?? []) {
     walkTests(top, [], top.file ?? top.title, label, tests);
-    if (SETUP_FILE.test(top.title)) continue;
-    const specs = collectSpecs(top);
-    const ran = specs.filter(s => (s.tests ?? []).some(hasRun));
-    const passed = ran.filter(s => s.ok === true).length;
-    const notRun = specs.filter(s => (s.tests ?? []).length > 0 && s.tests.every(t => !hasRun(t))).length;
-    counts.passed += passed;
-    counts.ran += ran.length;
-    counts.notStarted += notRun;
+    if (SETUP_FILE.test(top.title)) {
+      for (const spec of collectSpecs(top))
+        setupFailed += (spec.tests ?? []).filter(t => testBucket(t) === 'failed').length;
+      continue;
+    }
+    const local = { passed: 0, failed: 0, skipped: 0, notStarted: 0 };
+    for (const spec of collectSpecs(top)) for (const test of spec.tests ?? []) local[testBucket(test)]++;
+    for (const key of Object.keys(local)) counts[key] += local[key];
     suiteSummary.push({
       name: `${label ? `${label} ` : ''}${suiteDisplayName(top.title)}`,
-      passed,
-      ran: ran.length,
-      notRun,
+      passed: local.passed,
+      ran: local.passed + local.failed,
+      notRun: local.notStarted,
+      skipped: local.skipped,
     });
   }
-  // Same clamp as the jq: FAILED includes setup failures that are not in `ran`.
-  counts.skipped = Math.max(0, counts.ran - counts.passed - counts.failed);
-  counts.total = counts.passed + counts.skipped + counts.failed;
+  counts.ran = counts.passed + counts.failed;
+  // A failed setup test counts as failed but not as ran, so its run reads as failed (not env
+  // down) and its media and report are uploaded. The Slack summary reports it separately.
+  counts.failed += setupFailed;
+  counts.total = counts.passed + counts.failed + counts.skipped + counts.notStarted;
   const startMs = Date.parse(json?.stats?.startTime ?? '') || Date.now();
   return { tests, counts, suiteSummary, startMs, endMs: startMs + (json?.stats?.duration ?? 0) };
 }
@@ -647,7 +659,7 @@ export function buildRunPayload({ identity, parsed, metrics, reportPrefix }) {
     },
     suite_summary: parsed.suiteSummary
       .slice(0, 200)
-      .map(s => ({ name: s.name, passed: s.passed, ran: s.ran, not_run: s.notRun })),
+      .map(s => ({ name: s.name, passed: s.passed, ran: s.ran, not_run: s.notRun, skipped: s.skipped })),
     metrics,
     external_run_id: identity.externalRunId,
     tests: capTests(parsed.tests).map(t => {

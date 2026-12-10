@@ -164,6 +164,21 @@ const StatusFilters: FC<Props> = ({ search, facets, onChange }) => {
             </Option>
           ))}
         </Select>
+        <Select
+          size="sm"
+          data-testid="qa-filter-trigger"
+          aria-label="Trigger"
+          value={search.trigger ?? ''}
+          onChange={(_, v) => onChange({ trigger: v || undefined })}
+          sx={{ minWidth: 160 }}
+        >
+          <Option value="">All triggers</Option>
+          {withCurrent(facets?.triggers, search.trigger).map(t => (
+            <Option key={t} value={t}>
+              {t}
+            </Option>
+          ))}
+        </Select>
         <Input
           size="sm"
           data-testid="qa-filter-branch"

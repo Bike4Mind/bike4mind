@@ -52,6 +52,8 @@ export interface QaStatusSearch {
   tenant?: string;
   env?: string;
   branch?: string;
+  /** Exact run trigger, e.g. "Run via Schedule". */
+  trigger?: string;
   /** Inclusive local days, YYYY-MM-DD; see components/QaStatus/dateRange.ts. */
   from?: string;
   to?: string;
@@ -66,7 +68,7 @@ export function hasQaSearchKeys(search: Record<string, unknown>): boolean {
 
 export function parseQaStatusSearch(search: Record<string, unknown>): QaStatusSearch {
   const out: QaStatusSearch = {};
-  for (const key of ['product', 'tenant', 'env', 'branch', 'from', 'to'] as const) {
+  for (const key of ['product', 'tenant', 'env', 'branch', 'trigger', 'from', 'to'] as const) {
     const value = search[key];
     if (typeof value === 'string' && value) out[key] = value;
   }
@@ -82,6 +84,7 @@ function filterParams(search: QaStatusSearch): Record<string, string> {
   };
   if (search.tenant) params.tenant = search.tenant;
   if (search.env) params.env = search.env;
+  if (search.trigger) params.trigger = search.trigger;
   return params;
 }
 

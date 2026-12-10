@@ -4,7 +4,7 @@ import ErrorRoundedIcon from '@mui/icons-material/ErrorRounded';
 import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
 import KeyboardArrowRightIcon from '@mui/icons-material/KeyboardArrowRight';
 import type { QaRunSummary } from '@client/app/hooks/data/qaStatus';
-import { formatDuration, formatTime } from './format';
+import { formatDuration, formatTime, triggerLabel } from './format';
 import { dayLabel, groupRuns, isFailingRun, localDayKey } from './runGroups';
 
 interface Props {
@@ -63,6 +63,9 @@ const RunRow: FC<{ run: QaRunSummary } & Pick<Props, 'onOpenRun' | 'renderExpand
           {run.env}
           {run.tenant ? ` (${run.tenant})` : ''}
         </Typography>
+        <Typography level="body-sm" data-testid="qa-run-row-trigger" title={run.trigger} sx={col(110)}>
+          {triggerLabel(run.trigger)}
+        </Typography>
         <Typography
           level="body-sm"
           color={failing ? 'danger' : undefined}
@@ -74,6 +77,17 @@ const RunRow: FC<{ run: QaRunSummary } & Pick<Props, 'onOpenRun' | 'renderExpand
         {counts.failed > 0 && (
           <Chip size="sm" color="danger" variant="soft">
             {counts.failed} failed
+          </Chip>
+        )}
+        {counts.skipped > 0 && (
+          <Chip size="sm" color="neutral" variant="soft" data-testid="qa-run-skipped-chip">
+            {counts.skipped} skipped
+          </Chip>
+        )}
+        {/* An infra-error run already says how many ran in its env-down chip. */}
+        {counts.notStarted > 0 && run.status !== 'infra-error' && (
+          <Chip size="sm" color="warning" variant="soft" data-testid="qa-run-not-started-chip">
+            {counts.notStarted} not started
           </Chip>
         )}
         {run.status === 'infra-error' && (

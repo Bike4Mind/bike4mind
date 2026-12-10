@@ -11,7 +11,7 @@ const daysBefore = (n: number) => new Date(NOW.getTime() - n * 86_400_000);
 
 describe('parseQaFilters', () => {
   it('defaults branch to main and the range to the last 7 days, and drops empty selects', () => {
-    expect(parseQaFilters({ product: 'product-a', tenant: '', env: '' }, NOW)).toEqual({
+    expect(parseQaFilters({ product: 'product-a', tenant: '', env: '', trigger: '' }, NOW)).toEqual({
       product: 'product-a',
       branch: 'main',
       from: daysBefore(7),
@@ -27,6 +27,7 @@ describe('parseQaFilters', () => {
           tenant: 'tenant-a',
           env: 'staging',
           branch: 'feat/x',
+          trigger: 'Run via Schedule',
           range: '30d',
           from: '2026-11-01T00:00:00.000+08:00',
           to: '2026-11-14T00:00:00.000+08:00',
@@ -38,6 +39,7 @@ describe('parseQaFilters', () => {
       tenant: 'tenant-a',
       env: 'staging',
       branch: 'feat/x',
+      trigger: 'Run via Schedule',
       from: new Date('2026-10-31T16:00:00.000Z'),
       to: new Date('2026-11-13T16:00:00.000Z'),
     });
@@ -90,10 +92,13 @@ describe('parseQaFilters', () => {
 });
 
 describe('parseQaSummaryFilters', () => {
-  it('needs no product, ignores product and tenant, and defaults to the last 7 days', () => {
+  it('needs no product, ignores product, tenant and trigger, and defaults to the last 7 days', () => {
     expect(parseQaSummaryFilters({}, NOW)).toEqual({ branch: 'main', from: daysBefore(7), to: NOW });
     expect(
-      parseQaSummaryFilters({ product: 'product-a', tenant: 'tenant-a', env: 'staging', range: '30d' }, NOW)
+      parseQaSummaryFilters(
+        { product: 'product-a', tenant: 'tenant-a', env: 'staging', trigger: 'Run via Dispatch', range: '30d' },
+        NOW
+      )
     ).toEqual({
       env: 'staging',
       branch: 'main',

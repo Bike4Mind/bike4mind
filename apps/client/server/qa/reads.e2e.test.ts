@@ -65,15 +65,16 @@ const storage: QaMediaStorage = {
 };
 
 describe('getQaFacets', () => {
-  it('lists products, and tenants/envs/branches for the chosen product', async () => {
-    await seed({ hours: 1, tenant: 'tenant-a' });
+  it('lists products, and tenants/envs/branches/triggers for the chosen product', async () => {
+    await seed({ hours: 1, tenant: 'tenant-a', trigger: 'Run via Schedule' });
     await seed({ hours: 1, env: 'production', branch: 'feat-x' });
-    await seed({ hours: 1, product: 'product-b', env: 'dev' });
+    await seed({ hours: 1, product: 'product-b', env: 'dev', trigger: 'Run via Dispatch' });
     expect(await getQaFacets('product-a')).toEqual({
       products: ['product-a', 'product-b'],
       tenants: ['tenant-a'],
       envs: ['production', 'staging'],
       branches: ['feat-x', 'main'],
+      triggers: ['Run via Deployer', 'Run via Schedule'],
     });
   });
 });
@@ -273,6 +274,13 @@ describe('listQaRuns', () => {
     await seed({ hours: 2 });
     const { runs } = await listQaRuns({ ...FILTERS, from: new Date(hoursAgo(48)), to: new Date(hoursAgo(12)) });
     expect(runs.map(r => r.startedAt)).toEqual([hoursAgo(30)]);
+  });
+
+  it('lists only runs with the chosen trigger', async () => {
+    await seed({ hours: 1, trigger: 'Run via Dispatch' });
+    await seed({ hours: 2, trigger: 'Run via Schedule' });
+    const { runs } = await listQaRuns({ ...FILTERS, trigger: 'Run via Schedule' });
+    expect(runs.map(r => [r.startedAt, r.trigger])).toEqual([[hoursAgo(2), 'Run via Schedule']]);
   });
 });
 

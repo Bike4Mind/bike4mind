@@ -40,10 +40,19 @@ afterEach(async () => {
   await fs.rm(dir, { recursive: true, force: true });
 });
 
+/** Turns the fixture's one failing test into a pass. */
+function markPassing(report) {
+  const saves = report.suites[1].suites[0].specs[1];
+  saves.ok = true;
+  saves.tests[0].status = 'expected';
+  saves.tests[0].results.at(-1).status = 'passed';
+  report.stats.unexpected = 0;
+}
+
 async function writeFixture({ passing = false } = {}) {
   const raw = (await fs.readFile(path.join(here, 'fixtures/pw-results.json'), 'utf8')).replaceAll('__ATTACH__', dir);
   const report = JSON.parse(raw);
-  if (passing) report.stats.unexpected = 0;
+  if (passing) markPassing(report);
   await fs.writeFile(path.join(dir, 'pw-results.json'), JSON.stringify(report));
   await fs.writeFile(path.join(dir, 'shot.png'), 'png-bytes');
   await fs.writeFile(path.join(dir, 'video.webm'), 'webm-bytes');
@@ -137,7 +146,7 @@ describe('main', () => {
     ]);
     expect(saves).toMatchObject({ status: 'failed', duration_ms: 9000, retries: 2 });
     expect(body.report_prefix).toBe('product-a/100-1/report/');
-    expect(body.suite_summary[0]).toEqual({ name: 'Notebook', passed: 3, ran: 4, not_run: 0 });
+    expect(body.suite_summary[0]).toEqual({ name: 'Notebook', passed: 2, ran: 3, not_run: 0, skipped: 1 });
     expect(body.tests.every(t => !('attachments' in t))).toBe(true);
   });
 
@@ -236,12 +245,12 @@ describe('main', () => {
       log: makeLog(),
     });
     expect(JSON.parse(await fs.readFile(out, 'utf8'))).toEqual({
-      passed: 3,
+      passed: 2,
       failed: 1,
-      skipped: 0,
+      skipped: 1,
       notStarted: 1,
-      ran: 4,
-      total: 4,
+      ran: 3,
+      total: 5,
     });
   });
 
@@ -260,18 +269,18 @@ describe('main', () => {
       { fetch, sleep: noSleep, log: makeLog() }
     );
     expect(JSON.parse(await fs.readFile(out, 'utf8'))).toEqual({
-      passed: 3,
+      passed: 2,
       failed: 2,
-      skipped: 0,
+      skipped: 1,
       notStarted: 1,
-      ran: 5,
-      total: 5,
+      ran: 4,
+      total: 6,
     });
   });
 
   it('merges a downloaded matrix with per-artifact labels and latency metrics', async () => {
     const report = JSON.parse(await fs.readFile(path.join(here, 'fixtures/pw-results.json'), 'utf8'));
-    report.stats.unexpected = 0;
+    markPassing(report);
     for (const cell of ['cell-a', 'cell-b']) {
       await fs.mkdir(path.join(dir, 'dl', cell, 'playwright-report'), { recursive: true });
       await fs.mkdir(path.join(dir, 'dl', cell, 'e2e/test-results/ai-latency'), { recursive: true });
@@ -288,7 +297,7 @@ describe('main', () => {
       { fetch, sleep: noSleep, log: makeLog() }
     );
     const body = runBody(calls);
-    expect(body.counts.ran).toBe(8);
+    expect(body.counts.ran).toBe(6);
     expect(body.tests[0].test_key).toBe('cell-a::core.setup.ts > create admin');
     expect(body.metrics.map(m => [m.model, m.label])).toEqual([
       ['model-cell-a', 'ai-latency-short-answers'],
@@ -298,7 +307,7 @@ describe('main', () => {
 
   it('reads a per-prompt latency list beside single-cell summaries', async () => {
     const report = JSON.parse(await fs.readFile(path.join(here, 'fixtures/pw-results.json'), 'utf8'));
-    report.stats.unexpected = 0;
+    markPassing(report);
     await fs.mkdir(path.join(dir, 'dl', 'cell-a', 'playwright-report'), { recursive: true });
     await fs.writeFile(
       path.join(dir, 'dl', 'cell-a', 'playwright-report/spec-pw-results.json'),
@@ -351,7 +360,7 @@ describe('main', () => {
 
   it('posts a latency breach as a failed gate test only when the workflow flags one', async () => {
     const report = JSON.parse(await fs.readFile(path.join(here, 'fixtures/pw-results.json'), 'utf8'));
-    report.stats.unexpected = 0;
+    markPassing(report);
     await fs.mkdir(path.join(dir, 'dl', 'cell-a', 'playwright-report'), { recursive: true });
     await fs.writeFile(
       path.join(dir, 'dl', 'cell-a', 'playwright-report/spec-pw-results.json'),
@@ -388,7 +397,7 @@ describe('main', () => {
 
   it('posts a within-budget cell as a passed gate test when the workflow reports no breach', async () => {
     const report = JSON.parse(await fs.readFile(path.join(here, 'fixtures/pw-results.json'), 'utf8'));
-    report.stats.unexpected = 0;
+    markPassing(report);
     await fs.mkdir(path.join(dir, 'dl', 'cell-a', 'playwright-report'), { recursive: true });
     await fs.writeFile(
       path.join(dir, 'dl', 'cell-a', 'playwright-report/spec-pw-results.json'),

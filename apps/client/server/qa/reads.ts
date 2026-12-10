@@ -72,6 +72,7 @@ export interface QaFacets {
   tenants: string[];
   envs: string[];
   branches: string[];
+  triggers: string[];
 }
 
 export interface QaRunSummary {
@@ -208,6 +209,7 @@ function runMatch(f: QaFilters): Record<string, unknown> {
     branch: f.branch,
     ...(f.tenant ? { tenant: f.tenant } : {}),
     ...(f.env ? { env: f.env } : {}),
+    ...(f.trigger ? { trigger: f.trigger } : {}),
   };
 }
 
@@ -232,13 +234,20 @@ function toSummary(run: LeanRun): QaRunSummary {
 
 export async function getQaFacets(product?: string): Promise<QaFacets> {
   const scope = product ? { product } : {};
-  const [products, tenants, envs, branches] = await Promise.all([
+  const [products, tenants, envs, branches, triggers] = await Promise.all([
     QaRun.distinct('product'),
     QaRun.distinct('tenant', scope),
     QaRun.distinct('env', scope),
     QaRun.distinct('branch', scope),
+    QaRun.distinct('trigger', scope),
   ]);
-  return { products: strings(products), tenants: strings(tenants), envs: strings(envs), branches: strings(branches) };
+  return {
+    products: strings(products),
+    tenants: strings(tenants),
+    envs: strings(envs),
+    branches: strings(branches),
+    triggers: strings(triggers),
+  };
 }
 
 export async function getQaOverview(f: QaFilters): Promise<QaOverview> {
