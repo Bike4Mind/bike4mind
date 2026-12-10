@@ -392,6 +392,7 @@ export const FALLBACK_PREFERENCES: Record<string, string[]> = {
   'global.anthropic.claude-opus-5': ['claude-opus-5', 'claude-opus-4-8', 'claude-opus-4-7', 'gpt-6.2-sol'],
   'global.anthropic.claude-opus-4-7': ['claude-opus-4-7', 'claude-opus-4-6', 'claude-sonnet-5', 'gpt-6.2-sol'],
   'global.anthropic.claude-opus-4-6-v1': ['claude-opus-4-6', 'claude-sonnet-5', 'claude-sonnet-4-6', 'gpt-6.2-sol'],
+  // Opus 4.5 is deprecated but still served (Bedrock end of life 2027-05-23), so both chains stay until then.
   'global.anthropic.claude-opus-4-5-20251101-v1:0': [
     'claude-opus-4-8',
     'claude-sonnet-4-6',
@@ -402,14 +403,6 @@ export const FALLBACK_PREFERENCES: Record<string, string[]> = {
   'global.anthropic.claude-sonnet-5': ['claude-sonnet-5', 'claude-sonnet-4-6', 'gpt-6.2-sol'],
   'global.anthropic.claude-sonnet-5-5': ['claude-sonnet-5-5', 'claude-sonnet-5', 'claude-sonnet-4-6', 'gpt-6.2-sol'],
   'global.anthropic.claude-sonnet-4-6': ['claude-sonnet-4-6', 'claude-sonnet-5', 'gpt-6.2-sol'],
-  // Leads with Sonnet 5.5, not the direct twin: Anthropic retires claude-sonnet-4-5-20250929
-  // on 2026-11-30 and names Sonnet 5.5 as its replacement.
-  'us.anthropic.claude-sonnet-4-5-20250929-v1:0': [
-    'claude-sonnet-5-5',
-    'claude-sonnet-5',
-    'claude-sonnet-4-6',
-    'gpt-6.2-sol',
-  ],
   'us.anthropic.claude-haiku-4-5-20251001-v1:0': ['claude-haiku-4-5-20251001', 'gpt-6-luna'],
 
   // Claude 4.5/4.6 models fallback hierarchy
@@ -424,15 +417,9 @@ export const FALLBACK_PREFERENCES: Record<string, string[]> = {
   'claude-sonnet-5-5': ['claude-sonnet-5', 'claude-sonnet-4-6', 'gpt-6.2-sol'],
   'claude-sonnet-5': ['claude-sonnet-4-6', 'claude-sonnet-5-5', 'gpt-6.2-sol'],
   'claude-sonnet-4-6': ['claude-sonnet-5', 'claude-sonnet-5-5', 'claude-opus-4-8', 'gpt-6.2-sol'],
-  'claude-sonnet-4-5-20250929': [
-    'claude-sonnet-5-5',
-    'claude-sonnet-5',
-    'claude-sonnet-4-6',
-    'claude-haiku-4-5-20251001',
-    'gpt-6.2-sol',
-  ],
 
-  // GPT models fallback to Claude
+  // GPT models fallback to Claude. Both are deprecated but served until 2027-01-14, when
+  // DEPRECATED_MODEL_MAP (REDIRECT_NOT_BEFORE) starts redirecting them; delete these after that.
   'gpt-4o': ['claude-sonnet-4-6', 'claude-opus-4-6', 'gpt-5.5'],
   'gpt-4o-mini': ['claude-haiku-4-5-20251001', 'gpt-5.4-mini'],
 };
