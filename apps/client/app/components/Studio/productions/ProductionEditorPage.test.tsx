@@ -9,6 +9,7 @@ const h = vi.hoisted(() => ({ data: undefined as unknown }));
 
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ children, to: _to, ...rest }: { children: ReactNode; to: string }) => <a {...rest}>{children}</a>,
+  useNavigate: () => vi.fn(),
 }));
 vi.mock('@tanstack/react-query', () => ({ useIsMutating: () => 0 }));
 vi.mock('@client/app/hooks/useDocumentTitle', () => ({ useDocumentTitle: () => undefined }));
@@ -20,6 +21,20 @@ vi.mock('@client/app/hooks/data/studioCompositions', () => ({
 vi.mock('../v2/StudioV2Frame', () => ({ default: ({ children }: { children: ReactNode }) => <div>{children}</div> }));
 vi.mock('./ProductionEditor', () => ({ default: () => <div data-testid="production-editor" /> }));
 vi.mock('./ProductStoryView', () => ({ default: () => <div data-testid="product-story-view" /> }));
+vi.mock('@client/app/hooks/data/sessions', () => ({ useGetSession: () => ({ data: undefined }) }));
+vi.mock('./DirectChatPanel', () => ({ default: () => null }));
+vi.mock('./ExportPanel', () => ({ ReadyToExportBanner: () => null }));
+vi.mock('./useDirectedProductionRun', () => ({ useDirectedProductionRun: () => ({ isLocked: false }) }));
+vi.mock('./useProductionActions', () => ({
+  useProductionActions: () => ({ running: null, run: vi.fn(), creditsFor: () => null }),
+}));
+vi.mock('./useDirectRunProgress', () => ({
+  useDirectRunProgress: () => ({
+    executionId: null,
+    isActive: false,
+    progress: { steps: { assemble: { state: 'pending' } } },
+  }),
+}));
 
 import ProductionEditorPage from './ProductionEditorPage';
 
@@ -34,6 +49,8 @@ const composition = (template: StudioCompositionResponse['template']) =>
     title: 'Acme Notes launch',
     template,
     timeline: defaultStudioTimeline(template),
+    shots: [],
+    updatedAt: new Date(0).toISOString(),
   }) as unknown as StudioCompositionResponse;
 
 describe('ProductionEditorPage', () => {
