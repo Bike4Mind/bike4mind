@@ -14,9 +14,8 @@ import type { B4MLLMTools } from './llm';
  *              storage, posts somewhere, or spawns another agent.
  *
  * Same-risk tools must be classified alike, or agent mode auto-runs one while pausing its
- * twin for approval. The OptiHashi group is the live example: all five share one surface and
- * one autonomous loop (decompose -> formulate -> schedule -> advance), so splitting them
- * would interrupt that loop at every step.
+ * twin for approval. A contributed tool group whose members share one surface and one
+ * autonomous loop is the typical case: splitting them would interrupt that loop at every step.
  *
  * WHY THIS LIVES IN `common` AND NOT ON `ToolDefinition`: the natural home for the
  * declaration is the tool descriptor at its implementation site, but every consumer of a
@@ -135,11 +134,6 @@ const EXTERNAL_REGISTRY_SIDE_EFFECTS: Record<string, ToolSideEffects> = {
 
   // Premium overlay
   mission_status: 'none',
-  optihashi_schedule: 'local',
-  optihashi_formulate: 'local',
-  optihashi_edit_problem: 'local',
-  optihashi_decompose: 'local',
-  optihashi_solve: 'local',
   send_slack_message: 'external',
   coordinate_task: 'external',
   code_execute: 'external',

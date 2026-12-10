@@ -29,6 +29,8 @@ vi.mock('../userService/moderationPolicy', () => ({
   MODERATION_POLICY: {},
   moderationThrottleKey: vi.fn(),
   moderationEscalationAlert: vi.fn().mockReturnValue(null),
+  isModerationStrike: vi.fn().mockReturnValue(true),
+  moderationStrikeWarning: vi.fn().mockReturnValue(null),
 }));
 vi.mock('@bike4mind/llm-adapters', async importOriginal => {
   const actual = await importOriginal<typeof import('@bike4mind/llm-adapters')>();

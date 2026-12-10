@@ -229,6 +229,21 @@ function remoteRuntimeNextStep(failure: HostConnectFailure | HostInstallFailure)
   }
 }
 
+/** Retries before a retrying host shows why: the first is often a sleep or wake blip the next one fixes. */
+const RETRY_FAILURE_FIRST_ATTEMPT = 2;
+
+/**
+ * Why a host that keeps retrying failed its latest attempt, to show beside its status; null when
+ * there is nothing worth showing. Main records no failure for a dropped connection (HostLink.lose).
+ */
+export function retryFailure(state: HostConnectionState): HostConnectFailure | null {
+  if (state.status !== 'reconnecting' && state.status !== 'offline') return null;
+  const failure = state.lastFailure;
+  if (!failure) return null;
+  if (state.status === 'reconnecting' && state.attempt < RETRY_FAILURE_FIRST_ATTEMPT) return null;
+  return failure;
+}
+
 export function hostStatusView(
   state: HostConnectionState,
   desktopVersion: string,
@@ -311,11 +326,11 @@ export function hostActions(entry: HostEntry, desktopVersion: string): HostActio
     case 'connecting':
       return ['disconnect'];
     case 'reconnecting':
-      return ['reconnect', 'disconnect', 'uninstall'];
+      return [...keyReview(state), 'reconnect', 'disconnect', 'uninstall'];
     case 'connected':
       return [...buildActions(state, desktopVersion), 'reconnect', 'disconnect', 'uninstall'];
     case 'offline':
-      return [OFFLINE_RECOVERY[state.reason], 'uninstall', 'remove'];
+      return [...keyReview(state), OFFLINE_RECOVERY[state.reason], 'uninstall', 'remove'];
     case 'needsInstall':
       return ['install', 'remove'];
     case 'needsUpdate':
@@ -329,6 +344,12 @@ export function hostActions(entry: HostEntry, desktopVersion: string): HostActio
       // cannot reach the machine to uninstall until the key is trusted.
       return awaitsHostKeyReview(state.failure) ? ['reviewHostKey', 'remove'] : ['reconnect', 'uninstall', 'remove'];
   }
+}
+
+/** A saved host whose retries stop at an unknown host key retries in vain until the user reviews it. */
+function keyReview(state: HostConnectionState): HostAction[] {
+  const failure = retryFailure(state);
+  return failure && awaitsHostKeyReview(failure) ? ['reviewHostKey'] : [];
 }
 
 /** Whether a connection stopped because neither the user nor Desktop knows the machine's host key yet. */
