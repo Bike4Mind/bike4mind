@@ -154,8 +154,26 @@ describe('temporary session repository selectors', () => {
     const expired = await insertTemporary(new Date('2026-01-01'));
     await insertTemporary(new Date('2026-01-02'), { legalHold: true });
 
-    const cutoffs = { createdBefore: new Date('2026-02-01'), idleBefore: new Date('2026-02-01') };
+    const cutoffs = {
+      createdBefore: new Date('2026-02-01'),
+      idleBefore: new Date('2026-02-01'),
+      closedBefore: new Date('2026-02-01'),
+    };
     expect(await sessionRepository.findExpiredTemporarySessionIds(cutoffs, 10)).toEqual([expired]);
+  });
+
+  it('skips the ids a sweep run could not erase, so it reaches the ones after them', async () => {
+    const stuck = await insertTemporary(new Date('2026-01-01'));
+    const next = await insertTemporary(new Date('2026-01-02'));
+
+    const cutoffs = {
+      createdBefore: new Date('2026-02-01'),
+      idleBefore: new Date('2026-02-01'),
+      closedBefore: new Date('2026-02-01'),
+    };
+    expect(await sessionRepository.findExpiredTemporarySessionIds({ ...cutoffs, excludeIds: [stuck] }, 1)).toEqual([
+      next,
+    ]);
   });
 
   it('hands out the latest conversation only when it was created after the bound', async () => {

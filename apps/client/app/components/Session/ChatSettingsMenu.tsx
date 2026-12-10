@@ -127,15 +127,18 @@ const ChatSettingsMenu: React.FC<ChatSettingsMenuProps> = ({ compact = false, fu
     </List>
   );
 
+  // The filter is global and otherwise visible only inside the menu, so the gear says when it is on.
+  const buttonLabel = showPinnedOnly ? 'Chat settings: showing only pinned replies' : 'Chat settings';
+
   return (
     <Box ref={rootRef} sx={{ position: 'relative', display: 'flex' }}>
-      <Tooltip title="Chat settings" disableInteractive>
+      <Tooltip title={buttonLabel} disableInteractive>
         <IconButton
           ref={buttonRef}
-          variant="outlined"
-          color="neutral"
+          variant={showPinnedOnly ? 'soft' : 'outlined'}
+          color={showPinnedOnly ? 'primary' : 'neutral'}
           size="sm"
-          aria-label="Chat settings"
+          aria-label={buttonLabel}
           aria-haspopup="true"
           aria-expanded={open}
           data-testid="chat-settings-btn"

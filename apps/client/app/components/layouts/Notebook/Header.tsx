@@ -19,6 +19,7 @@ import { inviteBlue, rewardGreen } from '@client/app/components/common/gearRewar
 import { SessionHandoffButton } from '@client/app/components/Session/SessionHandoff';
 import { coachTopBar } from '@client/app/components/tutorial/coachCover';
 import TemporaryChatMarker from '@client/app/components/Session/TemporaryChatMarker';
+import { isUserTemporaryChat } from '@client/app/components/Session/TemporaryChatPill';
 import ChatSettingsMenu from '@client/app/components/Session/ChatSettingsMenu';
 import TemporaryChatToggle from '@client/app/components/Session/TemporaryChatToggle';
 
@@ -119,7 +120,9 @@ const NotebookHeader = () => {
               className="notebook-header-buttons-container"
               sx={{ display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0 }}
             >
-              <SessionHandoffButton compact key={headerSession.id} sessionId={headerSession.id} />
+              {!isUserTemporaryChat(headerSession) && (
+                <SessionHandoffButton compact key={headerSession.id} sessionId={headerSession.id} />
+              )}
               <ChatSettingsMenu compact />
 
               {/* New Note Button */}

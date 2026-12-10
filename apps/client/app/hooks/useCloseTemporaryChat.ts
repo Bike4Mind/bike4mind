@@ -1,5 +1,8 @@
 import { useEffect } from 'react';
-import { useLocation } from '@tanstack/react-router';
+import { useLocation, useNavigate } from '@tanstack/react-router';
+import { TEMPORARY_SESSION_IDLE_HOURS } from '@bike4mind/common';
+import { api } from '@client/app/contexts/ApiContext';
+import { consumeKeepOnNextPageHide } from '@client/app/utils/reloadKeepingTemporaryChat';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useSessions } from '@client/app/contexts/SessionsContext';
 import { useAccessToken } from '@client/app/hooks/useAccessToken';
@@ -10,6 +13,9 @@ const NOTEBOOK_PATH = /^\/notebooks\/([^/?#]+)/;
 // Module scope, not a ref: it must outlive a remount of the layout, see the unmount effect below.
 let openTemporaryChatId: string | null = null;
 let pendingUnmountClose: ReturnType<typeof setTimeout> | null = null;
+
+// Well inside the server's idle rule, so a tab left open on the chat keeps it.
+const KEEP_ALIVE_MS = (TEMPORARY_SESSION_IDLE_HOURS / 4) * 3_600_000;
 
 /** The notebook a path opens, or null on any other page. */
 export function notebookIdFromPath(pathname: string): string | null {
@@ -50,6 +56,7 @@ export function useCloseTemporaryChat(): void {
   const { pathname } = useLocation();
   const routeSessionId = notebookIdFromPath(pathname);
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
 
   // Leaving the chat's route closes it. Runs before the effect below records a new one.
   useEffect(() => {
@@ -62,14 +69,32 @@ export function useCloseTemporaryChat(): void {
 
   // Recorded only once the loaded session is the one on the route, so a stale session left over
   // from the previous route is never mistaken for the open one.
+  const openId =
+    currentSession && currentSession.id === routeSessionId && isUserTemporaryChat(currentSession)
+      ? currentSession.id
+      : null;
   useEffect(() => {
-    if (currentSession && currentSession.id === routeSessionId && isUserTemporaryChat(currentSession)) {
-      openTemporaryChatId = currentSession.id;
-    }
-  }, [currentSession, routeSessionId]);
+    if (openId) openTemporaryChatId = openId;
+  }, [openId]);
+
+  // Bumps the chat's updatedAt; a 404 means it is already gone, so leave for a new chat.
+  useEffect(() => {
+    if (!openId) return;
+    const timer = setInterval(() => {
+      api.put(`/api/sessions/${encodeURIComponent(openId)}`, {}).catch((error: { response?: { status?: number } }) => {
+        if (error?.response?.status !== 404 || openTemporaryChatId !== openId) return;
+        openTemporaryChatId = null;
+        void navigate({ to: '/new' });
+      });
+    }, KEEP_ALIVE_MS);
+    return () => clearInterval(timer);
+  }, [openId, navigate]);
 
   useEffect(() => {
-    const closeOnPageHide = () => {
+    const closeOnPageHide = (event: PageTransitionEvent) => {
+      // A page kept in the back/forward cache may be shown again, chat and all.
+      if (event.persisted) return;
+      if (consumeKeepOnNextPageHide()) return;
       const open = openTemporaryChatId;
       if (!open) return;
       openTemporaryChatId = null;
@@ -101,6 +126,7 @@ export function useCloseTemporaryChat(): void {
 /** Test seam: forget the open chat between tests. */
 export function resetCloseTemporaryChatForTests(): void {
   openTemporaryChatId = null;
+  consumeKeepOnNextPageHide();
   if (pendingUnmountClose) clearTimeout(pendingUnmountClose);
   pendingUnmountClose = null;
 }

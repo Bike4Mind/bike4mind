@@ -91,6 +91,10 @@ describe('ChatSettingsMenu', () => {
     openMenu();
     fireEvent.click(screen.getByRole('switch', { name: 'Show only pinned replies' }));
     expect(useNotebookSearch.getState().showPinnedOnly).toBe(true);
+    expect(screen.getByTestId('chat-settings-btn')).toHaveAttribute(
+      'aria-label',
+      'Chat settings: showing only pinned replies'
+    );
   });
 
   // On a phone the width row is left out and the menu opens as a bottom sheet, like the + menu.

@@ -3,6 +3,7 @@
 import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
 import RefreshRounded from '@mui/icons-material/RefreshRounded';
+import { reloadKeepingTemporaryChat } from '@client/app/utils/reloadKeepingTemporaryChat';
 import { useClientOutdatedStore } from '@client/app/stores/useClientOutdatedStore';
 import { useTemporaryChatPillAnchor } from '@client/app/stores/useTemporaryChatPillAnchor';
 import { PRIMARY_GLASS_BORDER, primaryGlassFill } from '@client/app/components/common/primaryGlass';
@@ -61,7 +62,7 @@ export const ClientOutdatedBanner = () => {
         color="primary"
         variant="solid"
         data-testid="client-outdated-reload-btn"
-        onClick={() => window.location.reload()}
+        onClick={reloadKeepingTemporaryChat}
         sx={{ ml: 1.5, borderRadius: '8px', flexShrink: 0 }}
       >
         Reload

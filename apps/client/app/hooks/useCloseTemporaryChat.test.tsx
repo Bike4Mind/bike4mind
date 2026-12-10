@@ -3,14 +3,21 @@ import { act, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ADMIN_ASSISTANT_SURFACE } from '@bike4mind/common';
+import { reloadKeepingTemporaryChat } from '@client/app/utils/reloadKeepingTemporaryChat';
 import { notebookIdFromPath, resetCloseTemporaryChatForTests, useCloseTemporaryChat } from './useCloseTemporaryChat';
 
-type FakeSession = { id: string; retentionMode?: string; surface?: string };
+type FakeSession = { id: string; retentionMode?: string; surface?: string; origin?: { channel: string } };
 const h = vi.hoisted(() => ({
   pathname: '/new',
   currentSession: null as FakeSession | null,
+  navigate: vi.fn(),
+  put: vi.fn(),
 }));
-vi.mock('@tanstack/react-router', () => ({ useLocation: () => ({ pathname: h.pathname }) }));
+vi.mock('@tanstack/react-router', () => ({
+  useLocation: () => ({ pathname: h.pathname }),
+  useNavigate: () => h.navigate,
+}));
+vi.mock('@client/app/contexts/ApiContext', () => ({ api: { put: h.put } }));
 vi.mock('@client/app/contexts/SessionsContext', () => ({ useSessions: () => ({ currentSession: h.currentSession }) }));
 vi.mock('@client/app/hooks/useAccessToken', () => ({
   useAccessToken: { getState: () => ({ accessToken: 'token-1' }) },
@@ -48,6 +55,8 @@ describe('useCloseTemporaryChat', () => {
   beforeEach(() => {
     resetCloseTemporaryChatForTests();
     fetchSpy.mockClear();
+    h.navigate.mockReset();
+    h.put.mockReset().mockResolvedValue({});
     vi.stubGlobal('fetch', fetchSpy);
     h.pathname = '/notebooks/t1';
     h.currentSession = temporary;
@@ -98,10 +107,58 @@ describe('useCloseTemporaryChat', () => {
     expect(deletes()).toEqual([['/api/sessions/t1', 'DELETE', true]]);
   });
 
+  it('keeps the chat when the page goes into the back/forward cache', () => {
+    render(ui());
+    act(() => {
+      window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+    });
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('keeps the chat through a reload the app asks for, and closes it on the next one', () => {
+    const reload = vi.fn();
+    const originalLocation = window.location;
+    // jsdom's location.reload is non-configurable, so spyOn cannot wrap it.
+    Object.defineProperty(window, 'location', { configurable: true, value: { ...originalLocation, reload } });
+    try {
+      render(ui());
+      reloadKeepingTemporaryChat();
+      act(() => {
+        window.dispatchEvent(new Event('pagehide'));
+      });
+      expect(reload).toHaveBeenCalledTimes(1);
+      expect(fetchSpy).not.toHaveBeenCalled();
+
+      act(() => {
+        window.dispatchEvent(new Event('pagehide'));
+      });
+      expect(deletes()).toEqual([['/api/sessions/t1', 'DELETE', true]]);
+    } finally {
+      Object.defineProperty(window, 'location', { configurable: true, value: originalLocation });
+    }
+  });
+
+  it('keeps an open chat alive, and leaves for a new chat once the server has erased it', async () => {
+    vi.useFakeTimers();
+    render(ui());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(6 * 3_600_000);
+    });
+    expect(h.put).toHaveBeenCalledWith('/api/sessions/t1', {});
+    expect(h.navigate).not.toHaveBeenCalled();
+
+    h.put.mockRejectedValue({ response: { status: 404 } });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(6 * 3_600_000);
+    });
+    expect(h.navigate).toHaveBeenCalledWith({ to: '/new' });
+  });
+
   it('never deletes an ordinary chat or the admin assistant session', () => {
     h.currentSession = { id: 't1' };
     const { rerender } = render(ui());
     open(rerender, '/notebooks/a1', { id: 'a1', retentionMode: 'temporary', surface: ADMIN_ASSISTANT_SURFACE });
+    open(rerender, '/notebooks/c1', { id: 'c1', retentionMode: 'temporary', origin: { channel: 'cli' } });
     act(() => {
       window.dispatchEvent(new Event('pagehide'));
     });
@@ -115,7 +172,7 @@ describe('useCloseTemporaryChat', () => {
     first.unmount();
     render(ui());
     act(() => {
-      vi.runAllTimers();
+      vi.runOnlyPendingTimers();
     });
     expect(fetchSpy).not.toHaveBeenCalled();
 
@@ -123,7 +180,7 @@ describe('useCloseTemporaryChat', () => {
     const second = render(ui());
     second.unmount();
     act(() => {
-      vi.runAllTimers();
+      vi.runOnlyPendingTimers();
     });
     expect(deletes()).toEqual([['/api/sessions/t1', 'DELETE', true]]);
   });

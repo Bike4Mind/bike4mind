@@ -1305,7 +1305,7 @@ export interface ISessionRepository extends IBaseRepository<ISessionDocument> {
    * Feeds the temporary-session cleanup job.
    */
   findExpiredTemporarySessionIds: (
-    cutoffs: { createdBefore: Date; idleBefore: Date },
+    cutoffs: { createdBefore: Date; idleBefore: Date; closedBefore: Date; excludeIds?: string[] },
     limit: number
   ) => Promise<string[]>;
 

@@ -2,17 +2,15 @@ import React, { useLayoutEffect, useRef } from 'react';
 import { Box, Tooltip, Typography } from '@mui/joy';
 import HistoryToggleOffOutlinedIcon from '@mui/icons-material/HistoryToggleOffOutlined';
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
-import { ADMIN_ASSISTANT_SURFACE, isTemporarySession } from '@bike4mind/common';
+import { isClosableTemporarySession } from '@bike4mind/common';
 import { useTemporaryChatPillAnchor } from '@client/app/stores/useTemporaryChatPillAnchor';
 import { TEMPORARY_CHAT_INTRO_TEXT } from './TemporaryChatIntro';
 
 /**
- * A temporary chat the user started from /new. The admin assistant's chats are temporary too, but they
- * keep their own retention, so the "deleted as soon as you close it" explanation would be wrong there.
+ * A temporary chat the user started from /new. The admin assistant's and the API's or CLI's are temporary
+ * too, but keep their own retention, so the "deleted as soon as you close it" explanation would be wrong there.
  */
-export const isUserTemporaryChat = (
-  session: { retentionMode?: string | null; surface?: string | null } | null | undefined
-): boolean => isTemporarySession(session) && session?.surface !== ADMIN_ASSISTANT_SURFACE;
+export const isUserTemporaryChat = isClosableTemporarySession;
 
 const stopPropagation = (event: React.SyntheticEvent) => event.stopPropagation();
 

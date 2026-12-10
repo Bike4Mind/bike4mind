@@ -84,7 +84,10 @@ const SessionTop: React.FC<SessionTopProps> = ({ onChatWidthToggle }) => {
             {/* Background subagent indicator — hidden when count is 0, so this
                 slot collapses cleanly for the typical non-orchestration session. */}
             <BackgroundAgentBadge sessionId={currentSessionId} />
-            {currentSessionId && <SessionHandoffButton key={currentSessionId} sessionId={currentSessionId} />}
+            {/* A closed temporary chat is deleted, so it cannot be continued on another device. */}
+            {currentSessionId && !temporaryChat && (
+              <SessionHandoffButton key={currentSessionId} sessionId={currentSessionId} />
+            )}
             <ChatSettingsMenu fullWidth={isFullWidth} onFullWidthChange={handleWidthChange} />
           </Box>
         )}

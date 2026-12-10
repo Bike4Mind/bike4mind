@@ -29,6 +29,7 @@ vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEO
 const now = new Date('2026-11-30T12:00:00Z');
 const expired = new Date('2026-10-30T12:00:00Z');
 const recent = new Date('2026-11-29T12:00:00Z');
+const closedPastGrace = new Date(now.getTime() - 2 * 3_600_000);
 const ownerId = new mongoose.Types.ObjectId().toString();
 const mediaKey = '12345678-1234-1234-1234-123456789abc.png';
 const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), log: vi.fn() };
@@ -186,7 +187,7 @@ describe('cleanupExpiredTemporarySessions', () => {
 
   // The web client soft-deletes a user's temporary chat as it is closed; the sweep erases it however new.
   it("erases a user's temporary chat once it is closed, with its messages and files", async () => {
-    const closed = await userTemporaryChat(recent, { deletedAt: now });
+    const closed = await userTemporaryChat(recent, { deletedAt: closedPastGrace });
     await message(closed);
     const fileId = await attachment(closed);
 
@@ -195,6 +196,24 @@ describe('cleanupExpiredTemporarySessions', () => {
     expect(await Session.collection.countDocuments({})).toBe(0);
     expect(await Quest.collection.countDocuments({ sessionId: closed })).toBe(0);
     expect(await FabFile.collection.findOne({ _id: fileId })).toMatchObject({ deletedAt: expect.any(Date) });
+  });
+
+  // Closing soft-deletes the attachment with the session (sessionService.deleteSession); its stored object must still go.
+  it('removes the stored object of an attachment the close already soft-deleted', async () => {
+    const closed = await userTemporaryChat(recent, { deletedAt: closedPastGrace });
+    const fileId = await attachment(closed);
+    await FabFile.collection.updateOne({ _id: fileId }, { $set: { deletedAt: closedPastGrace } });
+
+    await expect(run()).resolves.toEqual({ deleted: 1, failed: 0 });
+
+    expect(effects.files).toHaveBeenCalled();
+  });
+
+  it('keeps a just-closed chat until the grace period has passed, so in-flight work lands first', async () => {
+    await userTemporaryChat(recent, { deletedAt: new Date(now.getTime() - 10 * 60_000) });
+
+    await expect(run()).resolves.toEqual({ deleted: 0, failed: 0 });
+    expect(await Session.collection.countDocuments({})).toBe(1);
   });
 
   // A tab that was killed never sends the close, so an idle chat goes after TEMPORARY_SESSION_IDLE_HOURS.
@@ -209,9 +228,12 @@ describe('cleanupExpiredTemporarySessions', () => {
   });
 
   // The public API has no chat to close, so its temporary sessions keep the 30 days from creation.
-  it('keeps a recent temporary session made through the public API, deleted or idle, until its 30 days', async () => {
-    const api = { origin: { channel: 'api', apiKeyId: 'key-1' } };
-    await userTemporaryChat(recent, { ...api, deletedAt: now });
+  it.each([
+    ['the public API', { channel: 'api', apiKeyId: 'key-1' }],
+    ['the CLI', { channel: 'cli' }],
+  ])('keeps a recent temporary session made through %s, deleted or idle, until its 30 days', async (_, origin) => {
+    const api = { origin };
+    await userTemporaryChat(recent, { ...api, deletedAt: closedPastGrace });
     await userTemporaryChat(new Date(now.getTime() - 25 * 3_600_000), api);
     const old = await userTemporaryChat(expired, api);
 
@@ -224,7 +246,10 @@ describe('cleanupExpiredTemporarySessions', () => {
   // The admin assistant keeps its own 30 days from creation, even once its session is deleted.
   it("keeps the admin assistant's recent sessions, closed or idle", async () => {
     const closed = await notebook(recent, 'temporary');
-    await Session.collection.updateOne({ _id: new mongoose.Types.ObjectId(closed) }, { $set: { deletedAt: now } });
+    await Session.collection.updateOne(
+      { _id: new mongoose.Types.ObjectId(closed) },
+      { $set: { deletedAt: closedPastGrace } }
+    );
     await notebook(new Date(now.getTime() - 25 * 3_600_000), 'temporary');
 
     await expect(run()).resolves.toEqual({ deleted: 0, failed: 0 });
@@ -232,7 +257,7 @@ describe('cleanupExpiredTemporarySessions', () => {
   });
 
   it('keeps a closed user temporary chat under a legal hold', async () => {
-    await userTemporaryChat(recent, { deletedAt: now, legalHold: true });
+    await userTemporaryChat(recent, { deletedAt: closedPastGrace, legalHold: true });
 
     await expect(run()).resolves.toEqual({ deleted: 0, failed: 0 });
     expect(await Session.collection.countDocuments({})).toBe(1);
