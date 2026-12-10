@@ -4335,8 +4335,9 @@ FabFileSchema.index({ userId: 1, deletedAt: 1, fileName: 'text', updatedAt: -1 }
 // separate single-field `{ 'tags.name': 1 }` index is needed (dropped in a migration).
 FabFileSchema.index({ 'tags.name': 1, archivedAt: 1, deletedAt: 1 });
 
-// Serves findLakeMemberPage: each membership arm is a bounded `tags.name` range already in `_id`
-// order, so a page stops at its limit instead of sorting every live member of the lake.
+// Serves findLakeMemberPage for meta-tag-only scopes: the exact `tags.name` match is already in
+// `_id` order, so a page stops at its limit instead of sorting every live member. Scopes with a
+// tag-prefix arm still use an OR plus an in-memory sort over every live member.
 FabFileSchema.index({ 'tags.name': 1, _id: 1 });
 
 // Bounds the prefix arm of buildDataLakeMembershipFilter (see computeDataLakeStats above): that
