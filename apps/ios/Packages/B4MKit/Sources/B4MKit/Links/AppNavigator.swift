@@ -75,6 +75,7 @@ public final class AppNavigator {
     case .studio: return .studio
     case .brief: return .brief
     case .artifacts: return .artifacts
+    case .lakes, .lake: return .lakes
     case .settings: return .account
     case .session(let session): return .notebook(id: session.id)
     }
@@ -135,9 +136,10 @@ public final class AppNavigator {
     case .brief(let id):
       sessionPath = [.brief(id: id)]
     case .lakes:
-      externalURL = Self.webURLForLakes
+      sessionPath = [.lakes]
     case .lake(let id):
-      externalURL = Self.webURL(forLake: id)
+      guard DeepLinkRouter.isValidIdentifier(id) else { return }
+      sessionPath = [.lakes, .lake(id: id)]
     case .web(let url):
       externalURL = url
     }
@@ -153,6 +155,12 @@ public final class AppNavigator {
   public func openArtifacts() {
     isDrawerOpen = false
     sessionPath = [.artifacts]
+  }
+
+  /// Opens the Lakes list (the drawer row).
+  public func openLakes() {
+    isDrawerOpen = false
+    sessionPath = [.lakes]
   }
 
   /// Pushes a conversation above the current screen (the brief's approval), so Back returns to that screen.
@@ -194,14 +202,6 @@ public final class AppNavigator {
     return composeRequest
   }
 
-  static var webURLForLakes: URL? { URL(string: "https://\(DeepLinkRouter.appHost)/lakes") }
-
-  /// Same shape as the universal link `DeepLinkRouter` reads, so the web app resolves it the same way.
-  static func webURL(forLake id: String) -> URL? {
-    guard DeepLinkRouter.isValidIdentifier(id) else { return nil }
-    return URL(string: "https://\(DeepLinkRouter.appHost)/lakes/\(id)")
-  }
-
   public func consumeExternalURL() {
     externalURL = nil
   }
@@ -216,7 +216,9 @@ public final class AppNavigator {
     case .session(let id): return sessionPath.last?.sessionID == id
     case .media: return sessionPath.last == .studio
     case .brief(let id): return sessionPath.last == .brief(id: id)
-    case .lakes, .lake, .web, .compose: return false
+    case .lakes: return sessionPath.last == .lakes
+    case .lake(let id): return sessionPath.last == .lake(id: id)
+    case .web, .compose: return false
     }
   }
 }
@@ -233,6 +235,10 @@ public enum SessionsDestination: Hashable, Sendable {
   case artifacts
   /// A brief by id; a `nil` id is the latest brief (the drawer row).
   case brief(id: String?)
+  /// The Lakes list (the drawer row).
+  case lakes
+  /// One lake's files, pushed above the Lakes list.
+  case lake(id: String)
 
   public var sessionID: String? {
     guard case .session(let session) = self else { return nil }
@@ -254,6 +260,7 @@ public enum SidebarItem: Hashable, Sendable {
   case studio
   case brief
   case artifacts
+  case lakes
   case notebook(id: String)
   case allNotebooks
   case account

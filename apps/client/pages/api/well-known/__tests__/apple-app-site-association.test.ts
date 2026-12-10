@@ -55,7 +55,13 @@ describe('GET /api/well-known/apple-app-site-association', () => {
         details: [
           {
             appIDs: ['AB12CD34EF.com.bike4mind.app'],
-            components: [{ '/': '/ios/auth-callback' }, { '/': '/sessions/*' }, { '/': '/notebooks/*' }],
+            components: [
+              { '/': '/ios/auth-callback' },
+              { '/': '/sessions/*' },
+              { '/': '/notebooks/*' },
+              { '/': '/lakes' },
+              { '/': '/lakes/*' },
+            ],
           },
         ],
       },
