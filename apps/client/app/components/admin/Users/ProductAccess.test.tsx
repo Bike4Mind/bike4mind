@@ -4,10 +4,8 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import ProductAccess from './ProductAccess';
-import { getWorkspaceSurface, OPTI_SURFACE, type IUserDocument } from '@bike4mind/common';
-
-const KEY = getWorkspaceSurface(OPTI_SURFACE)?.requiredEntitlement;
-if (!KEY) throw new Error('OPTI_SURFACE has no registered requiredEntitlement');
+import type { IUserDocument } from '@bike4mind/common';
+import { FIXTURE_WORKSPACE_ENTITLEMENT as KEY } from '@client/__tests__/fixtures/workspaceSurfaces';
 
 const mockProductAccess = vi.fn();
 

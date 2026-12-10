@@ -71,7 +71,7 @@ describe('describeAlways', () => {
 
   it('keeps the scope bounded when a command reaches many long directories', () => {
     const directories = [
-      '/Users/jude/Javascript/optihashi/packages/infrastructure/stacks',
+      '/Users/jude/Javascript/acme/packages/infrastructure/stacks',
       '/Users/jude/Javascript/bike4mind/apps/client/app/components',
       '/Users/jude/Javascript/elsewhere/a/very/deeply/nested/directory/indeed',
       '/Users/jude/Documents/archive/2024/quarter-one/attachments',
@@ -96,18 +96,16 @@ describe('describeAlways', () => {
   });
 
   it('keeps every directory and its full path in the text behind the tooltip', () => {
-    const directories = ['/Users/jude/Javascript/optihashi', '/Users/jude/Javascript/bike4mind/apps/desktop'];
+    const directories = ['/Users/jude/Javascript/acme', '/Users/jude/Javascript/bike4mind/apps/desktop'];
     const scope = describeAlways(always(['ls *'], directories), CWD, HOME);
-    expect(scope?.full).toBe(
-      '`ls *`, /Users/jude/Javascript/optihashi/*, /Users/jude/Javascript/bike4mind/apps/desktop/*'
-    );
-    expect(scope?.shown).toBe('`ls *`, ~/Javascript/optihashi/*, ./apps/desktop/*');
+    expect(scope?.full).toBe('`ls *`, /Users/jude/Javascript/acme/*, /Users/jude/Javascript/bike4mind/apps/desktop/*');
+    expect(scope?.shown).toBe('`ls *`, ~/Javascript/acme/*, ./apps/desktop/*');
   });
 });
 
 describe('shortenDirectory', () => {
   it('collapses the home folder', () => {
-    expect(shortenDirectory('/Users/jude/Javascript/optihashi', CWD, HOME)).toBe('~/Javascript/optihashi');
+    expect(shortenDirectory('/Users/jude/Javascript/acme', CWD, HOME)).toBe('~/Javascript/acme');
     expect(shortenDirectory(HOME, CWD, HOME)).toBe('~');
   });
 

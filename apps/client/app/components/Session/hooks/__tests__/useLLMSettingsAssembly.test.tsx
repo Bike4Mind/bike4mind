@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook } from '@testing-library/react';
-import { getWorkspaceSurface, OPTI_SURFACE, type B4MLLMTools } from '@bike4mind/common';
+import { getWorkspaceSurface, type B4MLLMTools } from '@bike4mind/common';
 
 // Controllable LLM-store state. The hook reads it via `useLLM(useShallow(...))`;
 // the mock applies the (shallow-wrapped) selector to this object.
@@ -42,6 +42,12 @@ vi.mock('@client/app/utils/toolRecommender', () => ({
 
 import { useLLMSettingsAssembly } from '../useLLMSettingsAssembly';
 import { useSmartToolMemory } from '../smartToolMemory';
+import { FIXTURE_WORKSPACE_ID, premiumWorkspaceSurfaces } from '@client/__tests__/fixtures/workspaceSurfaces';
+
+vi.mock(
+  '@bike4mind/server-utils/premium-generated/premiumWorkspaceSurfaces.generated',
+  () => import('@client/__tests__/fixtures/workspaceSurfaces')
+);
 
 const render = () => renderHook(() => useLLMSettingsAssembly()).result;
 
@@ -284,12 +290,12 @@ describe('useLLMSettingsAssembly › resolveTools', () => {
 });
 
 describe('useLLMSettingsAssembly - resolveTools with a hidden workspace', () => {
-  const toolNamePrefix = getWorkspaceSurface(OPTI_SURFACE)?.toolNamePrefix;
-  if (!toolNamePrefix) throw new Error('OPTI_SURFACE has no registered toolNamePrefix');
+  const toolNamePrefix = getWorkspaceSurface(FIXTURE_WORKSPACE_ID, premiumWorkspaceSurfaces)?.toolNamePrefix;
+  if (!toolNamePrefix) throw new Error('FIXTURE_WORKSPACE_ID has no registered toolNamePrefix');
   const OPTI_TOOL = `${toolNamePrefix}schedule` as B4MLLMTools;
 
   beforeEach(() => {
-    userState.currentUser.preferences.hiddenSurfaces = ['opti'];
+    userState.currentUser.preferences.hiddenSurfaces = [FIXTURE_WORKSPACE_ID];
     llmState.toolMode = 'smart';
   });
 
@@ -342,7 +348,11 @@ describe('useLLMSettingsAssembly - resolveTools with a hidden workspace', () => 
     recommendToolsMock.mockReturnValue([]);
     mergeToolsMock.mockReturnValue([OPTI_TOOL] as B4MLLMTools[]);
 
-    const result = render().current.resolveTools({ prompt: 'x', supportsTools: true, activeSurface: 'opti' });
+    const result = render().current.resolveTools({
+      prompt: 'x',
+      supportsTools: true,
+      activeSurface: FIXTURE_WORKSPACE_ID,
+    });
 
     expect(result.effectiveTools).toEqual([OPTI_TOOL]);
   });

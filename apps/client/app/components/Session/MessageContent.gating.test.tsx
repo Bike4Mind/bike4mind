@@ -4,7 +4,7 @@ import { render, screen, fireEvent, waitFor, within } from '@testing-library/rea
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
-import { WORKSPACE_SURFACES, type IChatHistoryItem } from '@bike4mind/common';
+import { type IChatHistoryItem } from '@bike4mind/common';
 
 /**
  * Gating coverage for the per-reply "Send to Data Lake" menu item: it must be
@@ -195,6 +195,12 @@ import { replyPublisher, findPublishedByReply } from '@client/app/utils/publishA
 import { copyTextWithToast } from '@client/app/utils/copyToClipboard';
 import MessageContent from './MessageContent';
 import { SessionReadOnlyProvider } from './SessionReadOnlyContext';
+import { premiumWorkspaceSurfaces } from '@client/__tests__/fixtures/workspaceSurfaces';
+
+vi.mock(
+  '@bike4mind/server-utils/premium-generated/premiumWorkspaceSurfaces.generated',
+  () => import('@client/__tests__/fixtures/workspaceSurfaces')
+);
 
 const replyPublisherMock = replyPublisher as unknown as ReturnType<typeof vi.fn>;
 
@@ -864,8 +870,8 @@ describe('MessageContent - proactive answer feedback prompt', () => {
 });
 
 describe('MessageContent actions menu - Fork into', () => {
-  const main = WORKSPACE_SURFACES[0];
-  const opti = WORKSPACE_SURFACES[1];
+  const main = premiumWorkspaceSurfaces[0];
+  const workspace = premiumWorkspaceSurfaces[1];
 
   beforeEach(() => {
     isFeatureEnabled.mockReset();
@@ -885,7 +891,7 @@ describe('MessageContent actions menu - Fork into', () => {
   });
 
   it('lists every usable workspace, current first, when there is another one', () => {
-    workspaceTargets.value = { current: main, copyTargets: [main, opti], moveTargets: [opti] };
+    workspaceTargets.value = { current: main, copyTargets: [main, workspace], moveTargets: [workspace] };
 
     renderAndOpenActionsMenu();
 
@@ -896,7 +902,7 @@ describe('MessageContent actions menu - Fork into', () => {
   });
 
   it('opens the fork at the link its workspace presents to this user', async () => {
-    const home = WORKSPACE_SURFACES.find(surface => surface.id !== null);
+    const home = premiumWorkspaceSurfaces.find(surface => surface.id !== null);
     if (!home) throw new Error('expected a registered workspace');
     forkFlow.mutateAsync.mockResolvedValueOnce({ id: 'fork-1', surface: home.id });
     forkFlow.present.mockImplementationOnce(surface => ({

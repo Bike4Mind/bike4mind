@@ -1,9 +1,15 @@
-import { describe, it, expect } from 'vitest';
-import { WORKSPACE_SURFACES } from '@bike4mind/common';
+import { describe, it, expect, vi } from 'vitest';
+
 import { hostedWorkspaceAt, matchesRoutePath } from './premiumHostedWorkspace';
+import { premiumWorkspaceSurfaces } from '@client/__tests__/fixtures/workspaceSurfaces';
+
+vi.mock(
+  '@bike4mind/server-utils/premium-generated/premiumWorkspaceSurfaces.generated',
+  () => import('@client/__tests__/fixtures/workspaceSurfaces')
+);
 
 // Found by shape rather than by name, so these cases follow whichever workspace the registry carries.
-const workspace = WORKSPACE_SURFACES.find(surface => surface.id !== null);
+const workspace = premiumWorkspaceSurfaces.find(surface => surface.id !== null);
 if (!workspace?.id) throw new Error('expected a registered workspace');
 const ID = workspace.id;
 

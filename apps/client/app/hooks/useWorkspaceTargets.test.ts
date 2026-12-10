@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook } from '@testing-library/react';
-import { getWorkspaceSurface, OPTI_SURFACE } from '@bike4mind/common';
+import { getWorkspaceSurface } from '@bike4mind/common';
 
 const h = vi.hoisted(() => ({
   user: { currentUser: { id: 'user-1', tags: [] as string[] }, isAdmin: false } as Record<string, unknown>,
@@ -19,9 +19,15 @@ vi.mock('@client/app/premium-generated/premiumRoutes.generated', () => ({
 }));
 
 import { useHideableWorkspaces, useSessionHomeHref, useWorkspaceTargets } from './useWorkspaceTargets';
+import { FIXTURE_WORKSPACE_ID, premiumWorkspaceSurfaces } from '@client/__tests__/fixtures/workspaceSurfaces';
 
-const WORKSPACE_ENTITLEMENT = getWorkspaceSurface(OPTI_SURFACE)?.requiredEntitlement;
-if (!WORKSPACE_ENTITLEMENT) throw new Error('OPTI_SURFACE has no registered requiredEntitlement');
+vi.mock(
+  '@bike4mind/server-utils/premium-generated/premiumWorkspaceSurfaces.generated',
+  () => import('@client/__tests__/fixtures/workspaceSurfaces')
+);
+
+const WORKSPACE_ENTITLEMENT = getWorkspaceSurface(FIXTURE_WORKSPACE_ID, premiumWorkspaceSurfaces)?.requiredEntitlement;
+if (!WORKSPACE_ENTITLEMENT) throw new Error('FIXTURE_WORKSPACE_ID has no registered requiredEntitlement');
 
 const ids = (surfaces: { id: string | null }[]) => surfaces.map(surface => surface.id);
 
@@ -36,21 +42,21 @@ describe('useWorkspaceTargets', () => {
     const { result } = renderHook(() => useWorkspaceTargets({ userId: 'user-1', surface: undefined }));
 
     expect(result.current.current?.id).toBeNull();
-    expect(ids(result.current.copyTargets)).toEqual([null, 'opti']);
-    expect(ids(result.current.moveTargets)).toEqual(['opti']);
+    expect(ids(result.current.copyTargets)).toEqual([null, FIXTURE_WORKSPACE_ID]);
+    expect(ids(result.current.moveTargets)).toEqual([FIXTURE_WORKSPACE_ID]);
   });
 
   it('puts the current workspace first for an opti session', () => {
-    const { result } = renderHook(() => useWorkspaceTargets({ userId: 'user-1', surface: 'opti' }));
+    const { result } = renderHook(() => useWorkspaceTargets({ userId: 'user-1', surface: FIXTURE_WORKSPACE_ID }));
 
-    expect(ids(result.current.copyTargets)).toEqual(['opti', null]);
+    expect(ids(result.current.copyTargets)).toEqual([FIXTURE_WORKSPACE_ID, null]);
     expect(ids(result.current.moveTargets)).toEqual([null]);
   });
 
   it('offers no move to a user who does not own the session', () => {
     const { result } = renderHook(() => useWorkspaceTargets({ userId: 'someone-else', surface: undefined }));
 
-    expect(ids(result.current.copyTargets)).toEqual([null, 'opti']);
+    expect(ids(result.current.copyTargets)).toEqual([null, FIXTURE_WORKSPACE_ID]);
     expect(result.current.moveTargets).toEqual([]);
   });
 
@@ -83,16 +89,19 @@ describe('useWorkspaceTargets', () => {
   // the caller cannot use it would check a box whose click silently lands the copy somewhere else.
   it('omits the current workspace from copy targets when the caller cannot use it', () => {
     h.entitlements = []; // e.g. a share holder, or an owner whose entitlement lapsed
-    const { result } = renderHook(() => useWorkspaceTargets({ userId: 'user-1', surface: 'opti' }));
+    const { result } = renderHook(() => useWorkspaceTargets({ userId: 'user-1', surface: FIXTURE_WORKSPACE_ID }));
 
-    expect(result.current.current?.id).toBe('opti');
+    expect(result.current.current?.id).toBe(FIXTURE_WORKSPACE_ID);
     expect(ids(result.current.copyTargets)).toEqual([null]);
   });
 });
 
 describe('useWorkspaceTargets with a hidden workspace', () => {
   beforeEach(() => {
-    h.user = { currentUser: { id: 'user-1', tags: [], preferences: { hiddenSurfaces: ['opti'] } }, isAdmin: false };
+    h.user = {
+      currentUser: { id: 'user-1', tags: [], preferences: { hiddenSurfaces: [FIXTURE_WORKSPACE_ID] } },
+      isAdmin: false,
+    };
     h.entitlements = [WORKSPACE_ENTITLEMENT];
     h.routes = [{ path: '/opti' }];
   });
@@ -105,10 +114,10 @@ describe('useWorkspaceTargets with a hidden workspace', () => {
   });
 
   it('still resolves a session already in the hidden surface, and lets it copy in place or move out', () => {
-    const { result } = renderHook(() => useWorkspaceTargets({ userId: 'user-1', surface: 'opti' }));
+    const { result } = renderHook(() => useWorkspaceTargets({ userId: 'user-1', surface: FIXTURE_WORKSPACE_ID }));
 
-    expect(result.current.current?.id).toBe('opti');
-    expect(ids(result.current.copyTargets)).toEqual(['opti', null]);
+    expect(result.current.current?.id).toBe(FIXTURE_WORKSPACE_ID);
+    expect(ids(result.current.copyTargets)).toEqual([FIXTURE_WORKSPACE_ID, null]);
     expect(ids(result.current.moveTargets)).toEqual([null]);
   });
 
@@ -116,7 +125,7 @@ describe('useWorkspaceTargets with a hidden workspace', () => {
     h.user = { currentUser: { id: 'user-1', tags: [], preferences: { hiddenSurfaces: [] } }, isAdmin: false };
     const { result } = renderHook(() => useWorkspaceTargets({ userId: 'user-1', surface: undefined }));
 
-    expect(ids(result.current.moveTargets)).toEqual(['opti']);
+    expect(ids(result.current.moveTargets)).toEqual([FIXTURE_WORKSPACE_ID]);
   });
 });
 
@@ -129,14 +138,14 @@ describe('useHideableWorkspaces', () => {
 
   it("lists an entitled user's hideable workspaces, never the main list", () => {
     const { result } = renderHook(() => useHideableWorkspaces());
-    expect(ids(result.current)).toEqual(['opti']);
+    expect(ids(result.current)).toEqual([FIXTURE_WORKSPACE_ID]);
   });
 
   it('lists the workspace for a user whose access comes from the tag', () => {
-    h.user = { currentUser: { id: 'user-1', tags: ['opti'] }, isAdmin: false };
+    h.user = { currentUser: { id: 'user-1', tags: [FIXTURE_WORKSPACE_ID] }, isAdmin: false };
     h.entitlements = ['base'];
     const { result } = renderHook(() => useHideableWorkspaces());
-    expect(ids(result.current)).toEqual(['opti']);
+    expect(ids(result.current)).toEqual([FIXTURE_WORKSPACE_ID]);
   });
 
   it('lists nothing without access or without the route', () => {
@@ -158,18 +167,18 @@ describe('useSessionHomeHref', () => {
   const hrefFor = (surface?: string) => renderHook(() => useSessionHomeHref()).result.current({ id: 's 1', surface });
 
   it('opens a session in its workspace', () => {
-    expect(hrefFor('opti')).toBe('/opti?mode=canvas&session=s%201');
+    expect(hrefFor(FIXTURE_WORKSPACE_ID)).toBe('/acme?mode=canvas&session=s%201');
     expect(hrefFor()).toBe('/notebooks/s%201');
   });
 
   it('keeps the notebook route for a workspace the user cannot use', () => {
     h.entitlements = ['base'];
-    expect(hrefFor('opti')).toBe('/notebooks/s%201');
+    expect(hrefFor(FIXTURE_WORKSPACE_ID)).toBe('/notebooks/s%201');
   });
 
   it('keeps the notebook route for a workspace this build does not ship or register', () => {
     h.routes = [];
-    expect(hrefFor('opti')).toBe('/notebooks/s%201');
+    expect(hrefFor(FIXTURE_WORKSPACE_ID)).toBe('/notebooks/s%201');
     expect(hrefFor('some-private-surface')).toBe('/notebooks/s%201');
   });
 });

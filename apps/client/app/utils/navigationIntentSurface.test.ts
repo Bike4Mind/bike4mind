@@ -1,7 +1,20 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { NavigationIntent } from '@bike4mind/common';
 
 import { intentSurface, leadsIntoHiddenSurface } from './navigationIntentSurface';
+
+// The view registry still files its family actions under OPTI_SURFACE, so the contributed workspace
+// here carries that id for the action cases to reach it.
+vi.mock('@bike4mind/server-utils/premium-generated/premiumWorkspaceSurfaces.generated', async () => {
+  const { OPTI_SURFACE } = await import('@bike4mind/common');
+  const { fixtureWorkspaceRow } = await import('@client/__tests__/fixtures/workspaceSurfaces');
+  const { buildWorkspaceSurfaces } = await import('@bike4mind/common');
+  return {
+    premiumWorkspaceSurfaces: buildWorkspaceSurfaces([
+      fixtureWorkspaceRow({ id: OPTI_SURFACE, routePrefix: `/${OPTI_SURFACE}` }),
+    ]),
+  };
+});
 
 const intent = (navigationType: string, target: string) => ({ navigationType, target }) as NavigationIntent;
 const outside = { hiddenSurfaces: ['opti'], pathname: '/notebooks/abc', hostHandlesFamilyInPlace: false };

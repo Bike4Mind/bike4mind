@@ -1,24 +1,25 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ForbiddenError, WORKSPACE_SURFACES, type SurfaceAccessUser } from '@bike4mind/common';
+import { buildWorkspaceSurfaces, ForbiddenError, type SurfaceAccessUser } from '@bike4mind/common';
 import { cloneSession } from './clone';
 import { forkSession } from './fork';
 import { snipSession } from './snip';
 import { resolveCopySurface } from './surfaceTransition';
 
-/**
- * Copy grants (`SurfaceAccessUser.copyEntitlements`) on the server path every fork, snip and clone
- * shares: a session copied inside an entitlement-gated workspace stays there for a holder of the
- * workspace's own entitlement OR of a key the grant table lists for it, and falls back to the main
- * list for anyone else. The grant never stretches to an explicit target, which stays a transition.
- *
- * The gated workspace is found by shape rather than by name, so these cases follow whichever one the
- * registry carries.
- */
-const gated = WORKSPACE_SURFACES.find(surface => surface.id !== null && surface.requiredEntitlement !== null);
-if (!gated?.id || !gated.requiredEntitlement) throw new Error('expected an entitlement-gated workspace');
-const GATED = gated.id;
-const REQUIRED = gated.requiredEntitlement;
-const GRANTED = 'questmaster:pro';
+const GATED = 'acme';
+const REQUIRED = 'acme:pro';
+const workspaceSurfaces = buildWorkspaceSurfaces([
+  {
+    id: GATED,
+    label: 'Acme',
+    iconKey: 'acme',
+    routePrefix: '/acme',
+    sessionHref: '/acme?session={sessionId}',
+    requiredEntitlement: REQUIRED,
+    movable: true,
+    hideable: true,
+  },
+]);
+const GRANTED = 'acme-lite:pro';
 const copyEntitlements = { [GATED]: [GRANTED] };
 
 const access = (user: SurfaceAccessUser) => async () => user;
@@ -37,6 +38,7 @@ const sourceSession = {
 
 function forkAdapters() {
   return {
+    workspaceSurfaces,
     db: {
       users: { findById: vi.fn().mockResolvedValue({ id: 'caller-1' }) },
       sessions: {
@@ -58,6 +60,7 @@ function forkAdapters() {
 
 function cloneAdapters() {
   return {
+    workspaceSurfaces,
     db: {
       users: { findById: vi.fn().mockResolvedValue({ id: 'caller-1' }) },
       sessions: {
@@ -85,7 +88,7 @@ const copies = {
     await forkSession(
       'caller-1',
       { sessionId: 'session-1', messageId: 'm1' },
-      { db, resolveSurfaceAccess, workspaceSessionSettings: {} }
+      { workspaceSurfaces, db, resolveSurfaceAccess, workspaceSessionSettings: {} }
     );
     return db.sessions.create.mock.calls[0][0].surface;
   },
@@ -94,14 +97,18 @@ const copies = {
     await snipSession(
       'caller-1',
       { sessionId: 'session-1', messageId: 'm1' },
-      { db, resolveSurfaceAccess, workspaceSessionSettings: {} }
+      { workspaceSurfaces, db, resolveSurfaceAccess, workspaceSessionSettings: {} }
     );
     return db.sessions.create.mock.calls[0][0].surface;
   },
   // A share holder (the session's owner is someone else): clone is the copy a non-owner can make.
   clone: async (resolveSurfaceAccess: () => Promise<SurfaceAccessUser>) => {
     const { db } = cloneAdapters();
-    await cloneSession('caller-1', { id: 'session-1' }, { db, resolveSurfaceAccess, workspaceSessionSettings: {} });
+    await cloneSession(
+      'caller-1',
+      { id: 'session-1' },
+      { workspaceSurfaces, db, resolveSurfaceAccess, workspaceSessionSettings: {} }
+    );
     return db.sessions.create.mock.calls[0][0].surface;
   },
 };
@@ -126,16 +133,20 @@ describe.each(Object.entries(copies))('%s inside an entitlement-gated workspace'
 
 describe('resolveCopySurface with copy grants', () => {
   it('refuses an explicit target to a grant-only holder, since a target is a transition', async () => {
-    await expect(resolveCopySurface(GATED, GATED, grantHolder)).rejects.toBeInstanceOf(ForbiddenError);
-    await expect(resolveCopySurface(null, GATED, grantHolder)).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(resolveCopySurface(GATED, GATED, grantHolder, workspaceSurfaces)).rejects.toBeInstanceOf(
+      ForbiddenError
+    );
+    await expect(resolveCopySurface(null, GATED, grantHolder, workspaceSurfaces)).rejects.toBeInstanceOf(
+      ForbiddenError
+    );
   });
 
   it('ignores a grant listed for a different workspace', async () => {
     const elsewhere = access({ entitlements: [GRANTED], copyEntitlements: { 'some-other-surface': [GRANTED] } });
-    expect(await resolveCopySurface(GATED, undefined, elsewhere)).toBeUndefined();
+    expect(await resolveCopySurface(GATED, undefined, elsewhere, workspaceSurfaces)).toBeUndefined();
   });
 
   it('falls back to the main list when no access resolver is supplied', async () => {
-    expect(await resolveCopySurface(GATED, undefined, undefined)).toBeUndefined();
+    expect(await resolveCopySurface(GATED, undefined, undefined, workspaceSurfaces)).toBeUndefined();
   });
 });

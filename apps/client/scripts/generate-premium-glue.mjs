@@ -346,10 +346,9 @@ function generateRouteIndexing(packages) {
 // per-route list, so it keeps `LEGACY_SIDENAV_PATH` and warns. Delete this branch - and
 // the constant - once every overlay declares its own path.
 //
-// `LEGACY_SIDENAV_PATH` MUST stay equal to `OPTI_SURFACE`'s `routePrefix` in
-// b4m-core/common/src/surfaces.ts - the one registered workspace with a non-null id, so the bare
-// specifier's route is unambiguous today. A legacy overlay keeps its nav on hosting routes only
-// while the two match.
+// `LEGACY_SIDENAV_PATH` MUST stay equal to the route prefix of the workspace whose id is
+// `OPTI_SURFACE` (b4m-core/common/src/surfaces.ts), which that workspace's overlay now contributes
+// (workspaceSurfaces). A legacy overlay keeps its nav on hosting routes only while the two match.
 const LEGACY_SIDENAV_PATH = '/opti';
 
 // An appShell route path, interpolated raw into a generated string literal and compared

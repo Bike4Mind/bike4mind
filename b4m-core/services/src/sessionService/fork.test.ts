@@ -1,6 +1,20 @@
 import { describe, it, expect, vi } from 'vitest';
-import { MAX_TOOL_CALLS_CEILING } from '@bike4mind/common';
+import { buildWorkspaceSurfaces, MAX_TOOL_CALLS_CEILING } from '@bike4mind/common';
 import { forkSession } from './fork';
+
+const ACME = 'acme';
+const workspaceSurfaces = buildWorkspaceSurfaces([
+  {
+    id: 'acme',
+    label: 'Acme',
+    iconKey: 'acme',
+    routePrefix: '/acme',
+    sessionHref: '/acme?session={sessionId}',
+    requiredEntitlement: 'acme:pro',
+    movable: true,
+    hideable: true,
+  },
+]);
 
 const forkWithEmptyTable = (
   userId: string,
@@ -12,6 +26,7 @@ describe('forkSession', () => {
   const makeAdapters = () => {
     const created: Array<Record<string, unknown>> = [];
     return {
+      workspaceSurfaces,
       db: {
         users: { findById: vi.fn().mockResolvedValue({ id: 'caller-1' }) },
         sessions: {
@@ -58,7 +73,11 @@ describe('forkSession', () => {
     });
     db.chatHistories.findBySessionIdAndId.mockResolvedValueOnce({ id: 'm1', timestamp: new Date(10) });
 
-    await forkSession('caller-1', { sessionId: 'session-1', messageId: 'm1' }, { db, workspaceSessionSettings: {} });
+    await forkSession(
+      'caller-1',
+      { sessionId: 'session-1', messageId: 'm1' },
+      { workspaceSurfaces, db, workspaceSessionSettings: {} }
+    );
 
     expect(db.sessions.create).toHaveBeenCalledWith(expect.objectContaining({ retrievalTags: ['datalake:acme'] }));
   });
@@ -80,7 +99,11 @@ describe('forkSession', () => {
     });
     db.chatHistories.findBySessionIdAndId.mockResolvedValueOnce({ id: 'm1', timestamp: new Date(10) });
 
-    await forkSession('caller-1', { sessionId: 'session-1', messageId: 'm1' }, { db, workspaceSessionSettings: {} });
+    await forkSession(
+      'caller-1',
+      { sessionId: 'session-1', messageId: 'm1' },
+      { workspaceSurfaces, db, workspaceSessionSettings: {} }
+    );
 
     expect(db.sessions.create).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -107,7 +130,11 @@ describe('forkSession', () => {
     });
     db.chatHistories.findBySessionIdAndId.mockResolvedValueOnce({ id: 'm1', timestamp: new Date(10) });
 
-    await forkSession('caller-1', { sessionId: 'session-1', messageId: 'm1' }, { db, workspaceSessionSettings: {} });
+    await forkSession(
+      'caller-1',
+      { sessionId: 'session-1', messageId: 'm1' },
+      { workspaceSurfaces, db, workspaceSessionSettings: {} }
+    );
 
     expect(db.sessions.create).toHaveBeenCalledWith(
       expect.objectContaining({ systemPromptText: 'Answer like a pirate.', temperature: 0.2, maxToolCalls: 7 })
@@ -125,7 +152,11 @@ describe('forkSession', () => {
     });
     db.chatHistories.findBySessionIdAndId.mockResolvedValueOnce({ id: 'm1', timestamp: new Date(10) });
 
-    await forkSession('caller-1', { sessionId: 'session-1', messageId: 'm1' }, { db, workspaceSessionSettings: {} });
+    await forkSession(
+      'caller-1',
+      { sessionId: 'session-1', messageId: 'm1' },
+      { workspaceSurfaces, db, workspaceSessionSettings: {} }
+    );
 
     expect(db.sessions.create.mock.calls[0][0].maxToolCalls).toBe(MAX_TOOL_CALLS_CEILING);
   });
@@ -145,7 +176,11 @@ describe('forkSession', () => {
     });
     db.chatHistories.findBySessionIdAndId.mockResolvedValueOnce({ id: 'm1', timestamp: new Date(10) });
 
-    await forkSession('caller-1', { sessionId: 'session-1', messageId: 'm1' }, { db, workspaceSessionSettings: {} });
+    await forkSession(
+      'caller-1',
+      { sessionId: 'session-1', messageId: 'm1' },
+      { workspaceSurfaces, db, workspaceSessionSettings: {} }
+    );
 
     expect(db.sessions.create).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -177,7 +212,11 @@ describe('forkSession', () => {
     });
     db.chatHistories.findBySessionIdAndId.mockResolvedValueOnce({ id: 'm1', timestamp: new Date(10) });
 
-    await forkSession('caller-1', { sessionId: 'session-1', messageId: 'm1' }, { db, workspaceSessionSettings: {} });
+    await forkSession(
+      'caller-1',
+      { sessionId: 'session-1', messageId: 'm1' },
+      { workspaceSurfaces, db, workspaceSessionSettings: {} }
+    );
 
     expect(findAccessibleInIds).not.toHaveBeenCalled();
     expect(db.sessions.create).toHaveBeenCalledWith(expect.objectContaining({ knowledgeIds: [FILE_ID] }));
@@ -199,7 +238,11 @@ describe('forkSession', () => {
     });
     db.chatHistories.findBySessionIdAndId.mockResolvedValueOnce({ id: 'm1', timestamp: new Date(10) });
 
-    await forkSession('caller-1', { sessionId: 'session-1', messageId: 'm1' }, { db, workspaceSessionSettings: {} });
+    await forkSession(
+      'caller-1',
+      { sessionId: 'session-1', messageId: 'm1' },
+      { workspaceSurfaces, db, workspaceSessionSettings: {} }
+    );
 
     expect(db.sessions.create).toHaveBeenCalledWith(
       expect.objectContaining({ taggedAt, tags: [{ name: 'racing', strength: 0.9 }] })
@@ -231,7 +274,11 @@ describe('forkSession', () => {
     });
     db.chatHistories.findBySessionIdAndId.mockResolvedValueOnce({ id: 'm1', timestamp: new Date(10) });
 
-    await forkSession('caller-1', { sessionId: 'session-1', messageId: 'm1' }, { db, workspaceSessionSettings: {} });
+    await forkSession(
+      'caller-1',
+      { sessionId: 'session-1', messageId: 'm1' },
+      { workspaceSurfaces, db, workspaceSessionSettings: {} }
+    );
 
     expect(db.sessions.create.mock.calls[0][0].summaryTrigger).toBeUndefined();
     expect(db.sessions.create.mock.calls[0][0].summary).toBe('the gist');
@@ -251,7 +298,11 @@ describe('forkSession', () => {
     });
     db.chatHistories.findBySessionIdAndId.mockResolvedValueOnce({ id: 'm1', timestamp: new Date(10) });
 
-    await forkSession('caller-1', { sessionId: 'session-1', messageId: 'm1' }, { db, workspaceSessionSettings: {} });
+    await forkSession(
+      'caller-1',
+      { sessionId: 'session-1', messageId: 'm1' },
+      { workspaceSurfaces, db, workspaceSessionSettings: {} }
+    );
 
     expect(db.sessions.create).toHaveBeenCalledWith(
       expect.objectContaining({ summary: 'the gist', summaryAt, summaryTrigger: 'manual' })
@@ -271,7 +322,11 @@ describe('forkSession', () => {
     });
     db.chatHistories.findBySessionIdAndId.mockResolvedValueOnce({ id: 'm1', timestamp: new Date(10) });
 
-    await forkSession('caller-1', { sessionId: 'session-1', messageId: 'm1' }, { db, workspaceSessionSettings: {} });
+    await forkSession(
+      'caller-1',
+      { sessionId: 'session-1', messageId: 'm1' },
+      { workspaceSurfaces, db, workspaceSessionSettings: {} }
+    );
 
     expect(db.sessions.create.mock.calls[0][0].summaryTrigger).toBeUndefined();
   });
@@ -284,17 +339,17 @@ describe('forkSession', () => {
       name: 'Original',
       knowledgeIds: [],
       tags: [],
-      surface: 'opti',
+      surface: ACME,
     });
     db.chatHistories.findBySessionIdAndId.mockResolvedValueOnce({ id: 'm1', timestamp: new Date(10) });
 
     await forkWithEmptyTable(
       'caller-1',
       { sessionId: 'session-1', messageId: 'm1' },
-      { db, resolveSurfaceAccess: async () => ({ entitlements: ['optihashi:pro'] }) }
+      { workspaceSurfaces, db, resolveSurfaceAccess: async () => ({ entitlements: ['acme:pro'] }) }
     );
 
-    expect(db.sessions.create).toHaveBeenCalledWith(expect.objectContaining({ surface: 'opti' }));
+    expect(db.sessions.create).toHaveBeenCalledWith(expect.objectContaining({ surface: ACME }));
   });
 
   // E.g. the entitlement lapsed since the source was made: the fork must land where it can be opened.
@@ -305,14 +360,14 @@ describe('forkSession', () => {
       name: 'Original',
       knowledgeIds: [],
       tags: [],
-      surface: 'opti',
+      surface: ACME,
     });
     db.chatHistories.findBySessionIdAndId.mockResolvedValueOnce({ id: 'm1', timestamp: new Date(10) });
 
     await forkSession(
       'caller-1',
       { sessionId: 'session-1', messageId: 'm1' },
-      { db, workspaceSessionSettings: {}, resolveSurfaceAccess: async () => ({ entitlements: [] }) }
+      { workspaceSurfaces, db, workspaceSessionSettings: {}, resolveSurfaceAccess: async () => ({ entitlements: [] }) }
     );
 
     expect(db.sessions.create.mock.calls[0][0].surface).toBeUndefined();
@@ -322,13 +377,17 @@ describe('forkSession', () => {
     const { db } = makeAdapters();
     db.chatHistories.findBySessionIdAndId.mockResolvedValueOnce({ id: 'm1', timestamp: new Date(10) });
 
-    await forkSession('caller-1', { sessionId: 'session-1', messageId: 'm1' }, { db, workspaceSessionSettings: {} });
+    await forkSession(
+      'caller-1',
+      { sessionId: 'session-1', messageId: 'm1' },
+      { workspaceSurfaces, db, workspaceSessionSettings: {} }
+    );
 
     expect(db.sessions.create.mock.calls[0][0].surface).toBeUndefined();
   });
 
   describe('targetSurface', () => {
-    const OPTI_ACCESS = async () => ({ entitlements: ['optihashi:pro'] });
+    const ACME_ACCESS = async () => ({ entitlements: ['acme:pro'] });
     const NO_ACCESS = async () => ({ entitlements: [] });
     const forkFrom = async (
       surface: string | undefined,
@@ -347,37 +406,37 @@ describe('forkSession', () => {
       const run = forkSession(
         'caller-1',
         { sessionId: 'session-1', messageId: 'm1', targetSurface },
-        { db, resolveSurfaceAccess, workspaceSessionSettings: {} }
+        { workspaceSurfaces, db, resolveSurfaceAccess, workspaceSessionSettings: {} }
       );
       return { db, run };
     };
 
     it('forks a main-list session into opti for an entitled caller', async () => {
-      const { db, run } = await forkFrom(undefined, 'opti', OPTI_ACCESS);
+      const { db, run } = await forkFrom(undefined, ACME, ACME_ACCESS);
       await run;
-      expect(db.sessions.create).toHaveBeenCalledWith(expect.objectContaining({ surface: 'opti' }));
+      expect(db.sessions.create).toHaveBeenCalledWith(expect.objectContaining({ surface: ACME }));
     });
 
     it('forks an opti session into the main list', async () => {
-      const { db, run } = await forkFrom('opti', null, NO_ACCESS);
+      const { db, run } = await forkFrom(ACME, null, NO_ACCESS);
       await run;
       expect(db.sessions.create.mock.calls[0][0].surface).toBeUndefined();
     });
 
     it('403s a destination the caller is not entitled to, creating nothing', async () => {
-      const { db, run } = await forkFrom(undefined, 'opti', NO_ACCESS);
+      const { db, run } = await forkFrom(undefined, ACME, NO_ACCESS);
       await expect(run).rejects.toMatchObject({ statusCode: 403 });
       expect(db.sessions.create).not.toHaveBeenCalled();
     });
 
     it('400s an unregistered destination', async () => {
-      const { db, run } = await forkFrom(undefined, 'some-private-surface', OPTI_ACCESS);
+      const { db, run } = await forkFrom(undefined, 'some-private-surface', ACME_ACCESS);
       await expect(run).rejects.toMatchObject({ statusCode: 400 });
       expect(db.sessions.create).not.toHaveBeenCalled();
     });
 
     it('400s a targeted fork out of an unregistered surface', async () => {
-      const { db, run } = await forkFrom('some-private-surface', null, OPTI_ACCESS);
+      const { db, run } = await forkFrom('some-private-surface', null, ACME_ACCESS);
       await expect(run).rejects.toMatchObject({ statusCode: 400 });
       expect(db.sessions.create).not.toHaveBeenCalled();
     });
@@ -393,12 +452,16 @@ describe('forkSession', () => {
         surface: 'some-private-surface',
       });
       db.chatHistories.findBySessionIdAndId.mockResolvedValueOnce({ id: 'm1', timestamp: new Date(10) });
-      await forkSession('caller-1', { sessionId: 'session-1', messageId: 'm1' }, { db, workspaceSessionSettings: {} });
+      await forkSession(
+        'caller-1',
+        { sessionId: 'session-1', messageId: 'm1' },
+        { workspaceSurfaces, db, workspaceSessionSettings: {} }
+      );
       expect(db.sessions.create).toHaveBeenCalledWith(expect.objectContaining({ surface: 'some-private-surface' }));
     });
 
     it('refuses a targeted fork when the route supplied no access resolver', async () => {
-      const { run } = await forkFrom(undefined, 'opti');
+      const { run } = await forkFrom(undefined, ACME);
       await expect(run).rejects.toMatchObject({ statusCode: 403 });
     });
   });
@@ -413,7 +476,7 @@ describe('forkSession', () => {
     const newSession = await forkSession(
       'caller-1',
       { sessionId: 'session-1', messageId: 'm1' },
-      { db, workspaceSessionSettings: {} }
+      { workspaceSurfaces, db, workspaceSessionSettings: {} }
     );
 
     expect(db.chatHistories.findBySessionIdAndId).toHaveBeenCalledWith('session-1', 'm1');
@@ -433,7 +496,11 @@ describe('forkSession', () => {
       { id: 'm0', sessionId: 'session-1', prompt: 'a correction', correctsQuestId: 'quest-in-source-session' },
     ]);
 
-    await forkSession('caller-1', { sessionId: 'session-1', messageId: 'm1' }, { db, workspaceSessionSettings: {} });
+    await forkSession(
+      'caller-1',
+      { sessionId: 'session-1', messageId: 'm1' },
+      { workspaceSurfaces, db, workspaceSessionSettings: {} }
+    );
 
     expect(created[0]).not.toHaveProperty('correctsQuestId');
     expect(created[0]).toEqual({ sessionId: 'fork-1', prompt: 'a correction' });
@@ -450,7 +517,11 @@ describe('forkSession', () => {
       { id: 'm0', sessionId: 'session-1', prompt: 'earlier', promptMeta: { warnings: ['partial coverage'] } },
     ]);
 
-    await forkSession('caller-1', { sessionId: 'session-1', messageId: 'm1' }, { db, workspaceSessionSettings: {} });
+    await forkSession(
+      'caller-1',
+      { sessionId: 'session-1', messageId: 'm1' },
+      { workspaceSurfaces, db, workspaceSessionSettings: {} }
+    );
 
     expect(created[0].promptMeta).toEqual({
       warnings: ['partial coverage'],
@@ -473,7 +544,11 @@ describe('forkSession', () => {
       },
     ]);
 
-    await forkSession('caller-1', { sessionId: 'session-1', messageId: 'm1' }, { db, workspaceSessionSettings: {} });
+    await forkSession(
+      'caller-1',
+      { sessionId: 'session-1', messageId: 'm1' },
+      { workspaceSurfaces, db, workspaceSessionSettings: {} }
+    );
 
     expect(created[0].promptMeta).toEqual({
       session: { id: 'fork-1', userId: 'caller-1', organizationId: 'org-1' },
@@ -488,7 +563,11 @@ describe('forkSession', () => {
     db.chatHistories.findBySessionIdAndId.mockResolvedValueOnce(null);
 
     await expect(
-      forkSession('caller-1', { sessionId: 'session-1', messageId: 'missing' }, { db, workspaceSessionSettings: {} })
+      forkSession(
+        'caller-1',
+        { sessionId: 'session-1', messageId: 'missing' },
+        { workspaceSurfaces, db, workspaceSessionSettings: {} }
+      )
     ).rejects.toThrow('Message not found');
     expect(db.chatHistories.findBySessionIdAndId).toHaveBeenCalledWith('session-1', 'missing');
   });
@@ -504,7 +583,11 @@ describe('forkSession', () => {
     db.chatHistories.findBySessionIdAndId.mockResolvedValueOnce({ id: 'm1', timestamp: new Date(10) });
     db.organizations = { findById: vi.fn().mockResolvedValue({ userId: 'owner-1', users: [] }) };
 
-    await forkSession('caller-1', { sessionId: 'session-1', messageId: 'm1' }, { db, workspaceSessionSettings: {} });
+    await forkSession(
+      'caller-1',
+      { sessionId: 'session-1', messageId: 'm1' },
+      { workspaceSurfaces, db, workspaceSessionSettings: {} }
+    );
 
     expect(db.organizations.findById).toHaveBeenCalledWith('org-1');
     expect(db.sessions.create.mock.calls[0][0].organizationId).toBeUndefined();
@@ -521,7 +604,11 @@ describe('forkSession', () => {
     });
 
     await expect(
-      forkSession('caller-1', { sessionId: 'session-1', messageId: 'm1' }, { db, workspaceSessionSettings: {} })
+      forkSession(
+        'caller-1',
+        { sessionId: 'session-1', messageId: 'm1' },
+        { workspaceSurfaces, db, workspaceSessionSettings: {} }
+      )
     ).rejects.toMatchObject({ additionalInfo: { reason: 'temporary_session', action: 'copy' } });
 
     expect(db.sessions.create).not.toHaveBeenCalled();
