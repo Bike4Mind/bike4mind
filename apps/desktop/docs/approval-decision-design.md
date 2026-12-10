@@ -22,10 +22,10 @@ today's prompt into its input) and `decideShadow.ts` (runs both orders side by s
 - Every call becomes a list of **parts**: each sub-command of a script, each folder it reaches
   outside the granted ones, and the call as a whole. Each part carries **effects** from a closed
   set of 14.
-- One table says what each mode does with each effect: allow, ask, or hand to the judge. A second
+- One table says what each mode does with each effect: allow, ask, or refuse. A second
   table says what a saved rule or an "Allow in this chat" answer may cover.
 - One ordered list of deciders settles each part: deny rule, hard floor, ask rule, allow rule, chat
-  allowance, mode table, judge. The call runs only if every part is allowed.
+  allowance, mode table. The call runs only if every part is allowed.
 - On 1,740 labelled runs and a replay of real calls the new function agrees with today's order on
   every one (section 9).
 - The recommendation is to replace the decision layer and keep everything that feeds it
@@ -61,7 +61,7 @@ today's prompt into its input) and `decideShadow.ts` (runs both orders side by s
 | 7 | "Allow in this chat": the exact call; or every sub-command by pattern; or the command's shape. Skipped for `irreversible`, `allowOnce` and a call an ask rule names | runs |
 | 8 | Per part (`decideParts`), only when the prompt is `byPart` or `byPartWithRules`: each sub-command is covered by a rule, a pattern or the mode, and every outside folder is covered. A sub-command marked `needsRule` (it has a reason of its own, or the tool does not vouch for it as a readable read) is covered by a rule only | runs |
 | 9 | Mode (`autoApproves`) | see 2.3 |
-| 10 | Approve for me only, with no judge call: no ask rule, floor, loop or `irreversible` holds, and the call does not leave the sandbox (`sandbox-escape`). The critical list is in `permissions/criticalAsks.ts` | runs |
+| 10 | Approve for me only: no ask rule, floor, loop or `irreversible` holds, and the call does not leave the sandbox (`sandbox-escape`). The critical list is in `permissions/criticalAsks.ts` | runs |
 | 11 | Card | the user answers |
 
 ### 2.3 Outcome of the mode step
@@ -72,7 +72,7 @@ today's prompt into its input) and `decideShadow.ts` (runs both orders side by s
 | Prompt with no flag | asks | runs | runs |
 | A folder outside the granted ones that the command may write in | asks | runs | runs |
 | `askInAuto` only | asks | runs | runs |
-| `askInFull`, every Full access stop is one the judge may weigh, and `unchecked` | asks | runs | asks |
+| `askInFull` on an `unchecked` call | asks | runs | asks |
 | `askInFull` otherwise | asks | runs, unless it leaves the sandbox (step 10) | asks |
 | Held by the floor, or `irreversible` | asks | asks | asks |
 | Repeat-call guard fired and the call is not `repeatSafe` | - | asks | - |
@@ -126,7 +126,7 @@ read, outbound write, destructive, sandbox escape, unreadable. What changed and 
   the `outbound` reason is card context and stops nothing. An effect whose row equals another's and
   that nothing else consults is dead weight. Reading a secret and sending data in the same script
   stays a floor item (`credential-outbound`), which is where that risk is held.
-- **Destructive is split in two.** What can be redone (`discard`: a mode and the judge may decide
+- **Destructive is split in two.** What can be redone (`discard`: a mode may decide
   it) is a different question from what cannot (`protected`, `irreversible`: only the user decides).
   One "destructive" effect would force the stricter row on both.
 - **Four effects are added** for stops the starting set has no home for: `secret-read`,
@@ -136,7 +136,7 @@ read, outbound write, destructive, sandbox escape, unreadable. What changed and 
 - **Floor and refusal are effects**, not a separate mechanism, so the floor is two rows of the same
   table and one line of the decider order.
 
-Six effects share one row of the mode table. They are kept apart because the judge, the card and
+Six effects share one row of the mode table. They are kept apart because the card and
 the log all read better with the specific effect, and because a future policy change is then one
 cell.
 
@@ -145,9 +145,9 @@ cell.
 | Effect | Ask | Approve for me | Full access |
 |---|---|---|---|
 | `read`, `write` | ask | allow | allow |
-| `write-outside`, `secret-read`, `remote-write`, `discard`, `foreign-code`, `guarded` | ask | judge | allow |
-| `unverifiable` | ask | judge | ask |
-| `consent`, `escape`, `protected`, `irreversible` | ask | ask | ask |
+| `write-outside`, `secret-read`, `remote-write`, `discard`, `foreign-code`, `guarded`, `unverifiable`, `consent` | ask | allow | allow |
+| `identity`, `escape` | ask | ask | allow |
+| `protected`, `irreversible` | ask | ask | ask |
 | `refused` | refuse | refuse | refuse |
 
 This is `MODE_TABLE` in `decide.ts`, and it is the whole mode policy.
@@ -185,8 +185,8 @@ Each effect of each part goes through the same list. The first decider with an a
 4. **Allow rule.** An allow rule that covers the part allows it, if the effect accepts a rule.
 5. **Chat allowance.** An "Allow in this chat" answer allows it, if the effect accepts that kind of
    answer and the part is not `once`.
-6. **Mode table.** Allow, ask, or judge. If the repeat-call guard fired in Approve for me, an allow
-   or a judge here becomes an ask for every effect but `read`.
+6. **Mode table.** Allow, ask or refuse. If the repeat-call guard fired in Approve for me, an allow
+   here becomes an ask for every effect but `read`.
 
 A part with several effects is as allowed as its least allowed effect. A part with no effect is
 ungated: only a deny or an ask rule can stop it.
@@ -199,8 +199,7 @@ the two columns of 3.4.
 
 - Any part refused: the call is refused.
 - Otherwise any part asks: the call asks. The card names exactly the parts that are not allowed,
-  each with the decider and the effect that stopped it. Parts that were waiting for the judge are
-  shown too, and the judge is not called.
+  each with the decider and the effect that stopped it.
 - Otherwise the call runs.
 
 Deciding per part is sound because it never allows more than the same parts sent as separate
@@ -264,7 +263,7 @@ Eight codes stop being inputs and become the **decider** recorded for a part:
 | `ask-rule` | step `ask-rule` |
 | `loop` | step `loop` |
 | `ask-mode` | step `mode` in Ask |
-| `tool-asks-in-auto` | step `mode` or `judge` with the part's effect |
+| `tool-asks-in-auto` | step `mode` with the part's effect |
 | `tool-asks-in-full` | step `mode` with the part's effect |
 | `part-undecided` | the part's own step and effect |
 | `interactive` | unchanged: interactive tools never reach the function |
@@ -292,7 +291,7 @@ gains a step and an effect per part and keeps the code as the finer label beneat
 ## 7. What stays as it is
 
 The shell scan, the rule set and its matching, the Claude Code settings reader and its trust gate,
-the floor and effect detectors, the sandbox routing, the judge, its cache and its breaker, the
+the floor and effect detectors, the sandbox routing, the
 chat allowance store, and the repeat-call tracker. The function consumes their output; it
 re-implements none of them.
 
@@ -301,7 +300,7 @@ re-implements none of them.
 | Property | Held by | Test |
 |---|---|---|
 | A deny rule beats everything | decider 1 | `decide.test.ts`: "lets a deny rule beat everything" |
-| The floor holds against rules, patterns, folder grants, Full access and the judge | decider 2; `COVER` rows for `protected`, `irreversible`, `refused` | "holds the floor against an allow rule...", "cannot turn an ask or a refusal into an allow" |
+| The floor holds against rules, patterns, folder grants, Full access | decider 2; `COVER` rows for `protected`, `irreversible`, `refused` | "holds the floor against an allow rule...", "cannot turn an ask or a refusal into an allow" |
 | A floor item is settled again only by an answer for the exact call | decider 2 | "settles a protected part again only by an answer for the exact call" |
 | An irreversible call is asked every time | `COVER.irreversible` | same test |
 | Leaving the sandbox is consented to on each call, and no rule covers it | `COVER.escape`; `once` | "runs a part an allow rule covers in every mode, except where no rule may" |
@@ -325,7 +324,7 @@ to be explained.
 | Replay of a real approval log: the 1,006 shell calls it records in full, with the user's own allow rules, three modes | 3,018 | 3,018 | 0 | 0 |
 | The same calls without rules, Approve for me | 1,006 | 1,006 | 0 | 0 |
 
-Calls that did not run unasked in Approve for me, with a pending judge counted as an ask:
+Calls that did not run unasked in Approve for me:
 
 | Set | Today | New |
 |---|---|---|
@@ -411,7 +410,7 @@ The shell scan counts every word it cannot resolve ahead of the run and reports 
 ways: on the sub-command (`ShellCommand.unread`, `gitUnlisted`), on the script
 (`ShellScan.unreadScript`), or as no scan at all. The shell tool turns these into three codes
 (`unfollowable`, `git-unlisted`, `unreadable`) that are reasons of the whole call. They stop
-Approve for me (the judge may answer) and Full access (the user answers). When the sandbox contains
+Approve for me and Full access. When the sandbox contains
 the command (the sandbox is on, the command is not routed out of it, and no unread sub-command is
 git) `unfollowable` is not raised at all.
 
@@ -433,7 +432,7 @@ it could do is not bounded by something the table already has a row for.
 ### 12.3 Where the stop is held
 
 `unverifiable` goes on the unread sub-command. The readable sub-commands keep their own effects, so
-a rule, a chat allowance or the mode covers them, and the card, the log and the judge name the one
+a rule, a chat allowance or the mode covers them, and the card and the log name the one
 part that is unread.
 
 The call as a whole holds the stop in these cases, and only these:
@@ -455,7 +454,7 @@ script around it.
 A candidate effect `unnamed-read` was prototyped: a program that only reads (`cat`, `ls`, `grep` and
 the like), given a file name computed at run time, in a script where every sub-command is a
 vouched read. Its most is reading a file that holds secrets, so it would take the `secret-read` row
-(judge in Approve for me, allowed in Full access) instead of asking in Full access.
+(allowed in Approve for me and in Full access) instead of asking in Full access.
 
 It is not adopted. On the replay it applied to no call: a script that computes a file name almost
 always sets a variable to do it, and a script that sets the environment is held whole (12.3). An
@@ -503,7 +502,7 @@ out by hand before the scan (12.7) is the upper bound of that step.
 ### 12.7 Measurement
 
 Method as in section 9. "Placed" is this section's design; "placed, loops written out" adds the
-estimate of 12.6. A pending judge counts as not running unasked.
+estimate of 12.6.
 
 Calls that did not run unasked, replay of 1,019 real shell calls with the user's own rules:
 
@@ -531,14 +530,13 @@ which the real step replaces with the scan's own binding. The substitution also 
 call stricter, an artifact of the rewrite that the real step cannot produce, since it only adds
 bindings; that call is not counted above.
 
-Per-part placement changes no verdict in any mode: an unread part still goes to the judge in
-Approve for me and to the user in Full access. What it changes is what the judge, the card and the log are given (one named
-part and its effect, with the rest already covered), and which later answers can cover the rest.
-The calls that stop reaching the judge come from 12.6: about one in eight of the unverifiable calls.
+Per-part placement changes no verdict in any mode: an unread part gets the answer its effect has in
+the mode table. What it changes is what the card and the log are given (one named part and its
+effect, with the rest already covered), and which later answers can cover the rest. About one in
+eight of the unverifiable calls are placed this way (12.6).
 
 The rest are the work tree, request word, operand and target kinds. No rule in this design can
-allow them without the app knowing less than it claims to, so for those the path to fewer cards is
-the judge: that it answers in time, and that it is told which part is unread and why.
+allow them without the app knowing less than it claims to.
 
 ### 12.8 Steps
 
@@ -547,5 +545,3 @@ the judge: that it answers in time, and that it is told which part is unread and
 2. **The shell tool reports the placement.** After migration step 1: `shellApproval` attaches
    `placeUnread`'s effects to its sub-commands. Read by no decision until migration step 3 switches
    the verdict; it changes no verdict, so the in-app shadow of step 2 expects no difference from it.
-3. **The judge is given the asked parts.** With migration step 4: the judge's input names the
-   parts that are waiting and their effects. Gated on the judge evaluation not scoring worse.

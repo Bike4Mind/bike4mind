@@ -14,8 +14,9 @@ import { permissionSubject } from './subject';
  * The shadow comparison for the decision prototype: one call through today's gate order and through
  * `decide`, on the same prompt, rules and chat allowances. Test support only.
  *
- * `legacyVerdict` mirrors ChatService.awaitApproval up to the point it would show a card, and must stay in sync with it until the migration in
- * apps/desktop/docs/approval-decision-design.md retires that order.
+ * `legacyVerdict` mirrors ChatService.awaitApproval up to the point it would show a card, and
+ * must stay in sync with it until the migration in apps/desktop/docs/approval-decision-design.md
+ * retires that order.
  */
 
 export interface ShadowCall {
