@@ -146,6 +146,17 @@ describe('WatchService', () => {
       expect(listener).toHaveBeenLastCalledWith(snapshot);
     });
 
+    it('reads an agent with only an unread finished reply as done, not waiting on the user', async () => {
+      const { service } = setup();
+      service.observeStatus({ sessionId: 'a', status: 'needs-action', unreadReply: true });
+      await service.settled();
+
+      const snapshot = service.snapshot();
+      expect(snapshot.needsYouCount).toBe(0);
+      expect(snapshot.overall).not.toBe('needs-you');
+      expect(snapshot.orchestrations[0]?.agents[0]?.state).not.toBe('needs-you');
+    });
+
     it('answers a quick approval through the approval gate, once only', async () => {
       const { service, messages, status, respondToApproval } = setup();
       messages.set('a', [waitingMessage('approval-1')]);

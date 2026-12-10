@@ -560,7 +560,10 @@ export function ChatShell({
     return ids;
   }, [sessions, statuses]);
   // Both derive from the pushed status feed and the session list, so they move with no polling.
-  const needsYou = useMemo(() => needsYouBadgeCount(statuses, sessions), [statuses, sessions]);
+  const needsYou = useMemo(
+    () => needsYouBadgeCount(statuses, sessions, unreadReplies),
+    [statuses, sessions, unreadReplies]
+  );
   const board = useMemo(() => agentsBoard(sessions, statuses, unreadReplies), [sessions, statuses, unreadReplies]);
   const [collapsed, setCollapsed] = useState(false);
   const glow = useAmbientGlow();

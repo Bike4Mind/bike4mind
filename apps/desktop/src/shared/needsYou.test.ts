@@ -127,6 +127,12 @@ describe('needsYou', () => {
       expect(needsYouBadgeCount(waiting, sessions)).toBe(2);
     });
 
+    it('counts an unread finished reply, which the status map reads as done', () => {
+      const sessions = [session('chat'), session('read'), { ...session('shelved'), archived: true }];
+      const unread = new Set(['read', 'shelved', 'gone']);
+      expect(needsYouBadgeCount(statuses({ chat: 'needs-action' }), sessions, unread)).toBe(2);
+    });
+
     it('leaves archived and deleted sessions out', () => {
       const sessions = [{ ...session('shelved'), archived: true }, session('live')];
       const waiting = statuses({ shelved: 'needs-action', live: 'needs-action', gone: 'needs-action' });

@@ -1,6 +1,6 @@
 import { DEFAULT_NOTIFY_SCOPE, type NotifyScope } from './attention';
 import { deriveTaskAgentState } from './agentState';
-import type { ChatMessage, ChatSessionStatus, ChatSessionSummary, ChatToolCall } from './chat';
+import type { ChatMessage, ChatSessionStatus, ChatSessionStatusEvent, ChatSessionSummary, ChatToolCall } from './chat';
 import { descendantsOf } from './spawnTree';
 import { personasUnder } from './stagePersonas';
 import { describeToolInput } from './toolDetail';
@@ -9,6 +9,16 @@ import { describeToolInput } from './toolDetail';
  * The needs-you rules, shared by the renderer (which announces while a window is open) and main
  * (which announces when none is; see main/attention/needsYouMonitor.ts). Both must say the same thing.
  */
+
+/**
+ * The status a session shows. Main sends a finished reply nobody has opened as 'needs-action' with
+ * `unreadReply` (main/chat/SessionActivity.ts eventFor), so the Agents board and the dock badge can list
+ * it; but the user has nothing to act on, so every state label reads it as 'done'. Must stay the one rule
+ * for the renderer's status map (applyStatusEvents) and the menu bar's (WatchService).
+ */
+export function shownStatus(event: Pick<ChatSessionStatusEvent, 'status' | 'unreadReply'>): ChatSessionStatus {
+  return event.unreadReply ? 'done' : event.status;
+}
 
 /** Tool calls parked at the approval gate; shared with the peek drawer, which answers them. */
 export function pendingCallsIn(messages: readonly ChatMessage[]): ChatToolCall[] {
@@ -92,12 +102,20 @@ export function needsYouCount(
  * The dock badge: every session waiting on the user, whatever the notify scope. The scope decides
  * who may interrupt (notices, the chime); the badge answers whether anything is waiting at all, so a
  * plain session parked on an approval must show on it too. Archived and deleted sessions still never count.
+ * `unreadReplies` are finished replies a shownStatus map reads as 'done': they still badge (they are the
+ * Agents board's Finished and Failed rows). Main's own map keeps them 'needs-action' and passes none.
  */
 export function needsYouBadgeCount(
   statuses: ReadonlyMap<string, ChatSessionStatus>,
-  sessions: readonly ChatSessionSummary[]
+  sessions: readonly ChatSessionSummary[],
+  unreadReplies: ReadonlySet<string> = new Set()
 ): number {
-  return needsYouCount(statuses, sessions, 'all');
+  const alertable = alertableSessions(sessions, 'all');
+  return sessions.filter(
+    session =>
+      alertable.has(session.id) &&
+      (unreadReplies.has(session.id) || deriveTaskAgentState(session, statuses.get(session.id)) === 'needs-you')
+  ).length;
 }
 
 /** The top of `sessionId`'s spawn chain among the listed sessions; itself when it was not spawned. */
