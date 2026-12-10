@@ -33,6 +33,8 @@ const draft = (overrides: Partial<ProductionDetail> = {}): ProductionDetail => (
   outputs: [],
   videoTracks: [],
   otherClipCount: 0,
+  brief: {},
+  brandKit: { colors: [], productFileIds: [], characters: [] },
   review: { status: 'needs_review' },
   source: {
     kind: 'repo',

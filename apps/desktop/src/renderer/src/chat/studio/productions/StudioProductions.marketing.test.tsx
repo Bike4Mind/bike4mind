@@ -4,7 +4,13 @@ import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider } from '@mui/joy/styles';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MarketingApi, MarketingProduct, MarketingState } from '@shared/marketing';
-import type { ProductionDetail, ProductionSummary, ProductionsApi, ProductionsResult } from '@shared/productions';
+import type {
+  ProductionDetail,
+  ProductionsEditingApi,
+  ProductionSummary,
+  ProductionsApi,
+  ProductionsResult,
+} from '@shared/productions';
 import { StudioProductions } from './StudioProductions';
 
 window.matchMedia ??= ((query: string) => ({
@@ -112,7 +118,7 @@ async function mount(
     root?.render(
       <CssVarsProvider>
         <StudioProductions
-          api={api as unknown as ProductionsApi}
+          api={api as unknown as ProductionsApi & ProductionsEditingApi}
           marketing={marketing as unknown as MarketingApi | undefined}
           {...extra}
         />
@@ -420,6 +426,8 @@ describe('StudioProductions with product marketing', () => {
       outputs: [],
       videoTracks: [],
       otherClipCount: 0,
+      brief: {},
+      brandKit: { colors: [], productFileIds: [], characters: [] },
       deliverables: [{ aspectRatio: '9:16', fileId: 'a'.repeat(24), durationMs: 18_000 }],
     });
     const storyApi = () => ({
