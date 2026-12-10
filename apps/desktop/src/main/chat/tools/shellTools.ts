@@ -606,7 +606,7 @@ export async function shellApproval(
             reasonCodes: [...lead.map(entry => entry.code), ...(unread.reasonCodes ?? [])],
             effects: [
               ...(escapeSentence ? ['escape' as const] : []),
-              ...(settingsSentence || floorSentences.length > 0 ? ['protected' as const] : []),
+              ...(settingsSentence ? ['protected' as const] : []),
               ...(unread.effects ?? []),
             ],
             ...(escapeSentence ? { allowOnce: true as const } : {}),

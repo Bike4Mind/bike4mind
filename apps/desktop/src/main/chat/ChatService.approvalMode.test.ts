@@ -650,6 +650,22 @@ describe('ChatService approval modes', () => {
       expect(execute).toHaveBeenCalledTimes(status === 'done' ? 1 : 0);
     });
 
+    it('settles a call as stopped in Approve for me when its turn was stopped before the call was decided', async () => {
+      const execute = vi.spyOn(bashExecute, 'run').mockResolvedValue('test execution');
+      const session = await startTurn('auto');
+      // The gate is read just before the decision: stopping there leaves the turn aborted when it is made.
+      vi.spyOn(approvals, 'ready').mockImplementation(async () => service.stop(session.id));
+      streams[0].write(toolTurn('c1', 'bash_execute', { command: 'printf ok > out.txt', cwd: root }));
+      streams[0].write(frame('[DONE]'));
+      const ended = await vi.waitUntil(
+        () => calls('denied').find(call => call.id === 'c1') ?? calls('done').find(call => call.id === 'c1'),
+        { timeout: 5000, interval: 10 }
+      );
+      expect(ended.status).toBe('denied');
+      expect(ended.approval?.decidedBy).toEqual({ kind: 'system', reason: 'stopped' });
+      expect(execute).not.toHaveBeenCalled();
+    });
+
     it('runs in full access without asking when an unread command may reach an ungranted WSL distro', async () => {
       // Exercise the real prompt and ChatService decision without requiring a running distro.
       vi.spyOn(bashExecute, 'run').mockResolvedValue('test execution');

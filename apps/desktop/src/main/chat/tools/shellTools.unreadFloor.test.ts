@@ -2,9 +2,8 @@ import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { decide } from '../permissions/decide';
-import { partsFromEffects } from '../permissions/decideInputs';
-import { NO_FACTS } from '../permissions/decideInputs.testHelper';
+import { decideCall } from '../permissions/decideCall';
+import type { PermissionSubject } from '../permissions/rules';
 import { hardFloor } from '../permissions/hardFloor';
 import { shellApproval } from './shellTools';
 import type { ToolContext } from './types';
@@ -61,11 +60,27 @@ describe('hard floor on a command the scan cannot read', () => {
   });
 
   it.each(['git push \\\n--force origin main', 'npm \\\npublish', 'env | sort'])(
-    'reports the floor as an effect for %j padded past the scan limit, so every mode asks',
+    'holds %j padded past the scan limit at the floor, so every mode asks',
     async command => {
-      const prompt = await shellApproval('bash_execute', { command: `${PADDING}${command}` }, context);
-      const parts = partsFromEffects(prompt, NO_FACTS, 'bash_execute');
-      for (const mode of ['ask', 'auto', 'full'] as const) expect(decide({ mode, parts }).verdict, mode).toBe('ask');
+      const padded = `${PADDING}${command}`;
+      const prompt = await shellApproval('bash_execute', { command: padded }, context);
+      for (const mode of ['ask', 'auto', 'full'] as const) {
+        const { decision, parts } = decideCall({
+          name: 'bash_execute',
+          prompt,
+          subject: { tool: 'bash_execute' } as unknown as PermissionSubject,
+          rules: undefined,
+          command: padded,
+          mode,
+          looping: false,
+          sessionId: 's',
+        });
+        expect(decision.verdict, mode).toBe('ask');
+        expect(
+          parts.some(part => part.effects.includes('protected')),
+          mode
+        ).toBe(true);
+      }
     }
   );
 
