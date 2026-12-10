@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import type { CitableSource, IChatHistoryItem } from '@bike4mind/common';
+import { api } from '@client/app/contexts/ApiContext';
 import { getThemeConfig } from '@client/app/utils/themes';
 import PromptReplies from './PromptReplies';
 import ResearchModeResponseDisplay from './ResearchModeResponseDisplay';
@@ -12,6 +13,7 @@ import {
   createScrollGroup,
   formatTokens,
   gridColumnCount,
+  parametersForResult,
   resolveResultNames,
   resultStatus,
   type ResearchModeResult,
@@ -21,7 +23,7 @@ import type { ResearchModeConfiguration } from '../../types/ResearchMode';
 const { copyMock, toastSuccess, dispatchSpy } = vi.hoisted(() => ({
   copyMock: vi.fn(),
   toastSuccess: vi.fn(),
-  dispatchSpy: vi.fn(() => 0),
+  dispatchSpy: vi.fn((..._args: unknown[]) => 0),
 }));
 
 vi.mock('@client/app/hooks/useCopyToClipboard', () => ({
@@ -48,6 +50,13 @@ vi.mock('@client/app/hooks/useMessageEditMode', () => {
 // Stand-ins for the per-turn extras a comparison card must leave out, so their absence is observable.
 vi.mock('./ReplyAccessories', () => ({ default: () => <div data-testid="reply-accessories-stub" /> }));
 vi.mock('./EnableWebSearchAction', () => ({ default: () => <div data-testid="enable-web-search-stub" /> }));
+vi.mock('./NavigationButtons', () => ({
+  default: ({ leading }: { leading?: React.ReactNode }) => <>{leading}</>,
+}));
+vi.mock('./ReplyChoiceButtons', () => ({ default: () => <div data-testid="reply-choices-stub" /> }));
+vi.mock('./NotebookExecutionButtons', () => ({
+  NotebookExecutionButtons: () => <div data-testid="notebook-execution-stub" />,
+}));
 vi.mock('@client/app/utils/uiSideEffectDispatcher', async importOriginal => ({
   ...(await importOriginal<Record<string, unknown>>()),
   dispatchUiSideEffects: dispatchSpy,
@@ -296,6 +305,36 @@ describe('resolveResultNames', () => {
     );
     expect(resolved.map(r => r.name)).toEqual(['Gemini Neon (#1)', 'Gemini Neon (#2)']);
   });
+
+  it("tells duplicates apart by the settings stored on each result, not the configurations' current ones", () => {
+    const resolved = names(
+      [
+        result('a', { model: 'gemini-neon', parameters: { temperature: 0.2 } }),
+        result('b', { model: 'gemini-neon', parameters: { temperature: 0.9 } }),
+      ],
+      [
+        config('a', 'gemini-neon', { parameters: { temperature: 0.5 } }),
+        config('b', 'gemini-neon', { parameters: { temperature: 0.5 } }),
+      ]
+    );
+    expect(resolved.map(r => r.name)).toEqual(['Gemini Neon (T: 0.2)', 'Gemini Neon (T: 0.9)']);
+  });
+});
+
+describe('parametersForResult', () => {
+  const configurations = [config('a', 'gemini-neon', { parameters: { temperature: 0.5 } })];
+
+  it('prefers the settings stored on the result, whatever its configuration now sets or names', () => {
+    const stored = { temperature: 0.2, maxTokens: 300 };
+    expect(parametersForResult(configurations, result('a', { model: 'gemini-neon', parameters: stored }))).toBe(stored);
+    expect(parametersForResult([], result('a', { model: 'sol-6-2', parameters: stored }))).toBe(stored);
+  });
+
+  it('falls back to the configuration for a result without stored settings, while its model matches', () => {
+    expect(parametersForResult(configurations, result('a', { model: 'gemini-neon' }))).toEqual({ temperature: 0.5 });
+    expect(parametersForResult(configurations, result('a'))).toEqual({ temperature: 0.5 });
+    expect(parametersForResult(configurations, result('a', { model: 'sol-6-2' }))).toBeUndefined();
+  });
 });
 
 describe('configForResult', () => {
@@ -543,6 +582,61 @@ describe('ResearchModeResponseDisplay', () => {
     });
   });
 
+  describe('a result that stores the settings it ran with', () => {
+    const stored = { temperature: 0.2, maxTokens: 900 };
+    const edited = [config('cfg-x', 'gemini-neon', { parameters: { temperature: 0.7, maxTokens: 4000 } })];
+
+    it.each([
+      ['since edited', edited],
+      ['now gone', []],
+    ])('shows and adopts those settings, with its configuration %s', (_, configurations) => {
+      const onUseModel = vi.fn();
+      renderDisplay({
+        results: [result('cfg-x', { model: 'gemini-neon', parameters: stored })],
+        configurations,
+        onUseModel,
+      });
+      expect(activeCard().textContent).toMatch(/T: 0.2.*Max: 900/);
+      expect(activeCard().textContent).not.toMatch(/0\.7|4000/);
+      fireEvent.click(within(activeCard()).getByTestId('research-result-use-model-btn'));
+      expect(onUseModel).toHaveBeenCalledWith(expect.objectContaining({ model: 'gemini-neon', parameters: stored }));
+    });
+  });
+
+  describe("the turn's own actions", () => {
+    const actionTurn = (id: string) =>
+      ({
+        ...quest,
+        id,
+        status: 'done',
+        pendingAction: { tool: 'create_issue', params: { title: 'Bug' }, ts: Date.now() },
+        uiSideEffects: [{ type: 'populateProblem', payload: {} }],
+      }) as unknown as IChatHistoryItem;
+
+    it('renders a pending confirmation once, and confirms it against the real quest', async () => {
+      renderDisplay({ quest: actionTurn('quest-turn-confirm') });
+      const confirm = screen.getAllByTestId('mcp-confirm-btn');
+      expect(confirm).toHaveLength(1);
+      await act(async () => {
+        fireEvent.click(confirm[0]);
+      });
+      expect(api.post).toHaveBeenCalledWith(
+        '/api/mcp/confirm',
+        expect.objectContaining({ questId: 'quest-turn-confirm', sessionId: 'session-1' })
+      );
+    });
+
+    it('dispatches its side effects once, keyed by the real quest', () => {
+      const turn = actionTurn('quest-turn-effects');
+      renderDisplay({ quest: turn });
+      expect(dispatchSpy).toHaveBeenCalledTimes(1);
+      expect(dispatchSpy).toHaveBeenCalledWith(
+        turn.uiSideEffects,
+        expect.objectContaining({ dedupeKey: 'quest-turn-effects' })
+      );
+    });
+  });
+
   describe('reply rendering', () => {
     it('renders a reply as markdown, not as its source', () => {
       renderDisplay();
@@ -560,6 +654,15 @@ describe('ResearchModeResponseDisplay', () => {
       expect(within(card).getAllByText('Thoughts')).toHaveLength(1);
       expect(within(card).queryByText('Weighing it up')).toBeNull();
       expect(within(card).getByText('Final')).toBeInTheDocument();
+    });
+
+    it('shows the thinking once when unfolded', () => {
+      renderDisplay({
+        results: [result('a', { model: 'gemini-neon', response: '<think>Weighing it up</think>Final' })],
+      });
+      const card = activeCard();
+      fireEvent.click(within(card).getByText('Thoughts').parentElement!.querySelector('button')!);
+      expect(card.textContent?.match(/Weighing it up/g)).toHaveLength(1);
     });
 
     it('leaves out the per-turn accessories that would act on the synthetic id', () => {
@@ -744,19 +847,20 @@ describe('ResearchModeResponseDisplay', () => {
       expect(counter()).toBe('2 / 4');
     });
 
-    it('labels each view in the toggle with text and keeps its accessible name', () => {
+    it('labels each view in the toggle with text that is also its accessible name', () => {
       renderDisplay();
       const toggle = screen.getByTestId('research-results-view-toggle');
+      expect(toggle).toHaveAttribute('aria-label', 'View');
       expect(
         within(toggle)
           .getAllByRole('button')
           .map(button => [button.textContent, button.getAttribute('aria-label')])
       ).toEqual([
-        ['Tabs', 'Tab View'],
-        ['Grid', 'Grid View'],
-        ['Accordion', 'Accordion View'],
+        ['Tabs', null],
+        ['Grid', null],
+        ['Accordion', null],
       ]);
-      fireEvent.click(within(toggle).getByRole('button', { name: 'Grid View' }));
+      fireEvent.click(within(toggle).getByRole('button', { name: 'Grid' }));
       expect(screen.getByTestId('research-results-view-grid-btn')).toHaveAttribute('aria-pressed', 'true');
       expect(screen.getByTestId('research-results-view-tabs-btn')).toHaveAttribute('aria-pressed', 'false');
       expect(screen.getByTestId('research-results-grid')).toBeInTheDocument();
@@ -1143,6 +1247,19 @@ describe('PromptReplies comparisonCard', () => {
       replies: ['<think>Weighing it up</think>The answer'],
       status: 'done',
       uiSideEffects: [{ type: 'populateProblem', payload: {} }],
+      pendingAction: { tool: 'create_issue', params: { title: 'Bug' }, ts: Date.now() },
+      suggestedChoices: {
+        options: [
+          { label: 'Yes', description: 'Go ahead' },
+          { label: 'No', description: 'Stop here' },
+        ],
+      },
+      toolResults: [
+        {
+          tool_use_id: 'tool-1',
+          content: JSON.stringify({ nbformat: 4, nbformat_minor: 5, cells: [{ cell_type: 'code', source: '1' }] }),
+        },
+      ],
     }) as unknown as IChatHistoryItem;
 
   const renderReply = (id: string, comparisonCard?: boolean) =>
@@ -1152,20 +1269,24 @@ describe('PromptReplies comparisonCard', () => {
       </Providers>
     );
 
-  it('leaves a normal reply as it was: accessories, web search offer, open thinking, side effects', () => {
+  const TURN_ACTIONS = ['mcp-confirm-btn', 'reply-choices-stub', 'notebook-execution-stub'];
+
+  it('leaves a normal reply as it was: accessories, web search offer, open thinking, turn actions', () => {
     renderReply('quest-normal-reply');
     expect(screen.getByTestId('reply-accessories-stub')).toBeInTheDocument();
     expect(screen.getByTestId('enable-web-search-stub')).toBeInTheDocument();
     expect(screen.getByText('Weighing it up')).toBeInTheDocument();
     expect(dispatchSpy).toHaveBeenCalledTimes(1);
+    TURN_ACTIONS.forEach(testId => expect(screen.getByTestId(testId)).toBeInTheDocument());
   });
 
-  it('drops the accessories, the web search offer and the side effects, and folds the thinking', () => {
+  it('drops the accessories, the web search offer and the turn actions, and folds the thinking', () => {
     renderReply('quest-card-reply', true);
     expect(screen.getByText('The answer')).toBeInTheDocument();
     expect(screen.queryByTestId('reply-accessories-stub')).toBeNull();
     expect(screen.queryByTestId('enable-web-search-stub')).toBeNull();
     expect(screen.queryByText('Weighing it up')).toBeNull();
     expect(dispatchSpy).not.toHaveBeenCalled();
+    TURN_ACTIONS.forEach(testId => expect(screen.queryByTestId(testId)).toBeNull());
   });
 });

@@ -7,6 +7,7 @@ import {
   reasoningChannelOf,
   withholdsReasoning,
   type IMessage,
+  type ResearchModeParameters,
   type ThinkingVisibility,
 } from '@bike4mind/common';
 import {
@@ -27,6 +28,8 @@ export interface ResearchModeResult {
   /** The configuration's requested model, which its ledger row names; the only model the client sees. */
   model: string;
   label?: string;
+  /** The configuration's settings for this run; absent when it set none. */
+  parameters?: ResearchModeParameters;
   /** The model that ran, when a restricted user's request was substituted; it prices the usage. */
   runModel?: string;
   success: boolean;
@@ -37,6 +40,19 @@ export interface ResearchModeResult {
   completionInfo?: {
     inputTokens: number;
     outputTokens: number;
+  };
+}
+
+/** What a result records of the configuration it ran, so the client can name it and apply it again. */
+function configurationFields(config: z.infer<typeof ResearchModeConfigurationSchema>) {
+  // Picked one by one so nothing else on the configuration is stored with the result.
+  const { temperature, maxTokens, topP, presencePenalty, frequencyPenalty } = config.parameters ?? {};
+  const parameters = { temperature, maxTokens, topP, presencePenalty, frequencyPenalty };
+  return {
+    configurationId: config.id,
+    model: config.model,
+    label: config.label,
+    ...(Object.values(parameters).some(value => value !== undefined) && { parameters }),
   };
 }
 
@@ -142,9 +158,7 @@ export class ResearchModeService {
       } else {
         this.logger.error(`🔬 [Research Mode] Configuration ${configId} failed:`, result.reason);
         return {
-          configurationId: configId,
-          model: enabledConfigs[index].model,
-          label: enabledConfigs[index].label,
+          ...configurationFields(enabledConfigs[index]),
           success: false,
           streamedChars: 0,
           error: result.reason?.message || 'Unknown error',
@@ -167,14 +181,7 @@ export class ResearchModeService {
   ): Promise<ResearchModeResult> {
     // A Stop that landed before this configuration started must not reach the provider at all.
     if (abortSignal?.aborted) {
-      return {
-        configurationId: config.id,
-        model: config.model,
-        label: config.label,
-        success: false,
-        streamedChars: 0,
-        error: 'Cancelled',
-      };
+      return { ...configurationFields(config), success: false, streamedChars: 0, error: 'Cancelled' };
     }
 
     // Kept outside the try so a configuration that fails mid-stream still reports what it streamed.
@@ -299,9 +306,7 @@ export class ResearchModeService {
       this.logger.info(`🔬 [Research Mode] Configuration ${config.id} completed successfully`);
 
       return {
-        configurationId: config.id,
-        model: config.model,
-        label: config.label,
+        ...configurationFields(config),
         ...runModelField,
         success: true,
         response: finalResponse,
@@ -315,9 +320,7 @@ export class ResearchModeService {
         this.logger.warn(`\u{1F52C} [Research Mode] Configuration ${config.id} timed out: ${message}`);
         const usage = reportedUsage(completionInfo);
         return {
-          configurationId: config.id,
-          model: config.model,
-          label: config.label,
+          ...configurationFields(config),
           ...runModelField,
           success: false,
           streamedChars,
@@ -335,9 +338,7 @@ export class ResearchModeService {
       this.logger.error(`🔬 [Research Mode] Configuration ${config.id} failed:`, error);
 
       return {
-        configurationId: config.id,
-        model: config.model,
-        label: config.label,
+        ...configurationFields(config),
         ...runModelField,
         success: false,
         streamedChars,

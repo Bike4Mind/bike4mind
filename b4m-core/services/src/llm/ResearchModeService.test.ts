@@ -312,6 +312,7 @@ describe('ResearchModeService timeout', () => {
       {
         configurationId: 'a',
         model: 'model-a',
+        parameters: { maxTokens: 4000 },
         success: false,
         streamedChars: 8,
         error: 'Timeout after 220 seconds',
@@ -662,13 +663,17 @@ describe('ResearchModeService result identity', () => {
     vi.clearAllMocks();
   });
 
+  const PARAMETERS = { temperature: 0.3, maxTokens: 400 };
+
   const labeled = (ids: string[]) => {
     const mode = researchMode(ids);
-    mode.configurations.forEach(config => Object.assign(config, { label: `Label ${config.id}` }));
+    mode.configurations.forEach(config =>
+      Object.assign(config, { label: `Label ${config.id}`, parameters: { ...PARAMETERS } })
+    );
     return mode;
   };
 
-  it('names the requested model and label on a successful result', async () => {
+  it('names the requested model, label and settings on a successful result', async () => {
     useBackend(
       vi.fn().mockImplementation(async (_model, _messages, _options, cb: CompletionCallback) => {
         await cb(['done']);
@@ -678,19 +683,37 @@ describe('ResearchModeService result identity', () => {
 
     const results = await service.processResearchMode(labeled(['a', 'b']), [], baseOptions, onStream);
 
-    expect(results.map(r => [r.configurationId, r.model, r.label, r.success])).toEqual([
-      ['a', 'model-a', 'Label a', true],
-      ['b', 'model-b', 'Label b', true],
+    expect(results.map(r => [r.configurationId, r.model, r.label, r.parameters, r.success])).toEqual([
+      ['a', 'model-a', 'Label a', PARAMETERS, true],
+      ['b', 'model-b', 'Label b', PARAMETERS, true],
     ]);
   });
 
-  it('names the model and label on a failed result', async () => {
+  it('names the model, label and settings on a failed result', async () => {
     useBackend(vi.fn().mockRejectedValue(new Error('provider down')));
     const service = new ResearchModeService({}, modelInfos, logger);
 
     const [result] = await service.processResearchMode(labeled(['a']), [], baseOptions, onStream);
 
-    expect(result).toMatchObject({ model: 'model-a', label: 'Label a', success: false, error: 'provider down' });
+    expect(result).toMatchObject({
+      model: 'model-a',
+      label: 'Label a',
+      parameters: PARAMETERS,
+      success: false,
+      error: 'provider down',
+    });
+  });
+
+  it('stores only the generation settings of a configuration that carries anything else', async () => {
+    useBackend(vi.fn().mockResolvedValue(undefined));
+    const mode = labeled(['a']);
+    Object.assign(mode.configurations[0].parameters, { systemPrompt: 'a long prompt', topP: 0.9 });
+    const service = new ResearchModeService({}, modelInfos, logger);
+
+    const [result] = await service.processResearchMode(mode, [], baseOptions, onStream);
+
+    expect(result.parameters).toEqual({ ...PARAMETERS, topP: 0.9 });
+    expect(result.parameters).not.toHaveProperty('systemPrompt');
   });
 
   it('names the model and label on a configuration cancelled before it started', async () => {
@@ -703,7 +726,7 @@ describe('ResearchModeService result identity', () => {
     const [result] = await service.processResearchMode(labeled(['a']), [], baseOptions, onStream, controller.signal);
 
     expect(complete).not.toHaveBeenCalled();
-    expect(result).toMatchObject({ model: 'model-a', label: 'Label a', error: 'Cancelled' });
+    expect(result).toMatchObject({ model: 'model-a', label: 'Label a', parameters: PARAMETERS, error: 'Cancelled' });
   });
 
   it('names the model and label on a configuration whose processing rejects outright', async () => {
@@ -718,10 +741,10 @@ describe('ResearchModeService result identity', () => {
 
     const [result] = await service.processResearchMode(labeled(['a']), [], baseOptions, onStream);
 
-    expect(result).toMatchObject({ model: 'model-a', label: 'Label a', error: 'logger down' });
+    expect(result).toMatchObject({ model: 'model-a', label: 'Label a', parameters: PARAMETERS, error: 'logger down' });
   });
 
-  it('leaves the label unset for an unlabeled configuration', async () => {
+  it('leaves the label and settings unset for a configuration that set neither', async () => {
     useBackend(vi.fn().mockResolvedValue(undefined));
     const service = new ResearchModeService({}, modelInfos, logger);
 
@@ -729,6 +752,7 @@ describe('ResearchModeService result identity', () => {
 
     expect(result.model).toBe('model-a');
     expect(result.label).toBeUndefined();
+    expect(result).not.toHaveProperty('parameters');
   });
 });
 

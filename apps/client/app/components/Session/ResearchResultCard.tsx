@@ -117,7 +117,8 @@ export const ResearchResultCard: React.FC<ResearchResultCardProps> = ({
       id: `${quest.id}-${configId}`,
       // The turn's timing belongs to the parent quest; per card it would repeat under a synthetic id.
       turnTiming: undefined,
-      reply: text || undefined,
+      // Only replies: a reply beside it would be read again for thinking, showing it twice.
+      reply: undefined,
       replies: text ? [text] : [],
       status,
     }),
@@ -133,7 +134,7 @@ export const ResearchResultCard: React.FC<ResearchResultCardProps> = ({
   // These cards can run taller than the screen, so the actions stay in reach at its bottom edge.
   const stickyActions = variant === 'focus' || variant === 'single';
   const tokens = formatTokens(result.completionInfo?.outputTokens);
-  const parameters = entry.config?.parameters;
+  const { parameters } = entry;
 
   return (
     <Sheet

@@ -100,7 +100,7 @@ import EnableWebSearchAction from './EnableWebSearchAction';
 import AttachmentNotices from './AttachmentNotices';
 import { TurnTimingNotice } from './TurnTimingNotice';
 import { NotebookExecutionButtons } from './NotebookExecutionButtons';
-import type { UiSideEffect } from '@bike4mind/common';
+import type { IChatHistoryItem, UiSideEffect } from '@bike4mind/common';
 import {
   claimLiveDispatch,
   claimReplayDispatch,
@@ -1269,6 +1269,33 @@ const UiSideEffectDispatcher: FC<{
   return null;
 };
 
+/**
+ * A Research Mode turn's own actions, rendered once for the real quest. Its configurations run
+ * tools, which can leave a pending confirmation or UI side effects on the quest, and the cards
+ * (comparisonCard) render under synthetic ids these must never act on.
+ */
+export const ComparisonTurnActions: FC<{ quest: IChatHistoryItem }> = ({ quest }) => {
+  const viewerId = useUser(state => state.currentUser)?.id;
+  const senderId = quest.promptMeta?.session?.userId;
+  const completed = quest.status === 'done';
+  return (
+    <>
+      {quest.pendingAction && completed && (
+        <PendingActionButtons pendingAction={quest.pendingAction} messageId={quest.id} sessionId={quest.sessionId} />
+      )}
+      {quest.id && (
+        <UiSideEffectDispatcher
+          effects={quest.uiSideEffects}
+          completed={completed}
+          dedupeKey={quest.id}
+          sessionId={quest.sessionId}
+          sentByOther={!!senderId && !!viewerId && senderId !== viewerId}
+        />
+      )}
+    </>
+  );
+};
+
 // ReplyContainer: the main rendering workhorse
 
 const ReplyContainer: FC<ReplyContainerProps> = ({
@@ -1630,7 +1657,7 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
   const navSuggestions = completed && navigationIntents && navigationIntents.length > 0 ? navigationIntents : null;
   // Choices need a persisted turn in a session: a click records the pick against both ids.
   const choiceButtons =
-    completed && suggestedChoices?.options.length && messageId && currentSessionId ? (
+    completed && !comparisonCard && suggestedChoices?.options.length && messageId && currentSessionId ? (
       <ReplyChoiceButtons questId={messageId} sessionId={currentSessionId} suggestedChoices={suggestedChoices} />
     ) : null;
   // Partial grounding coverage: the knowledge-base scan behind this reply stopped short of the
@@ -2036,7 +2063,7 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
         </Stack>
       )}
 
-      {pendingAction && completed && (
+      {pendingAction && completed && !comparisonCard && (
         <PendingActionButtons
           pendingAction={pendingAction}
           messageId={messageId}
@@ -2065,7 +2092,7 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
         />
       )}
 
-      {notebookContent && completed && (
+      {notebookContent && completed && !comparisonCard && (
         <NotebookExecutionButtons
           jupyterNotebook={jupyterNotebook}
           notebookContent={notebookContent}

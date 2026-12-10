@@ -149,6 +149,13 @@ const turn = {
   researchModeResults: [
     { configurationId: 'cfg-a', success: true, response: 'From A', model: 'gemini-neon' },
     { configurationId: 'cfg-b', success: true, response: 'From B', model: 'sol-6-2' },
+    {
+      configurationId: 'cfg-c',
+      success: true,
+      response: 'From C',
+      model: 'gemini-neon',
+      parameters: { temperature: 0.5, maxTokens: 300, topP: 0.7, frequencyPenalty: 0.1 },
+    },
   ],
 } as unknown as IChatHistoryItem;
 
@@ -245,4 +252,21 @@ describe('MessageContent Research Mode selection', () => {
     expect(update).not.toHaveProperty('model');
     expect(update).toMatchObject({ temperature: 0.3 });
   });
+
+  it.each([
+    ['still names the model', [configuration('cfg-c', 'gemini-neon', 0.9)]],
+    ['is gone', []],
+  ])(
+    'applies the settings stored on the result while its configuration %s, whatever that now sets',
+    async (_, configurations) => {
+      const update = await select(configurations, 'cfg-c', 'From C', { model: 'gemini-neon', label: 'Gemini Neon' });
+      expect(update).toMatchObject({
+        model: 'gemini-neon',
+        temperature: 0.5,
+        max_tokens: 300,
+        top_p: 0.7,
+        frequency_penalty: 0.1,
+      });
+    }
+  );
 });

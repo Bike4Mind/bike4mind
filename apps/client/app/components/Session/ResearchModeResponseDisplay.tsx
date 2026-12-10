@@ -36,6 +36,7 @@ import type { ChatModelName, IChatHistoryItem } from '@bike4mind/common';
 import { toast } from 'sonner';
 import type { ResearchModeConfiguration } from '../../types/ResearchMode';
 import { useCopyToClipboard } from '../../hooks/useCopyToClipboard';
+import { ComparisonTurnActions } from './PromptReplies';
 import ResearchCompareModal, { type CompareLayout } from './ResearchCompareModal';
 import ResearchResultCard, {
   ResultName,
@@ -245,7 +246,7 @@ export const ResearchModeResponseDisplay: React.FC<ResearchModeResponseDisplayPr
         name: entry.name,
         model: entry.model,
         label: entry.result.label ?? entry.config?.label,
-        parameters: entry.config?.parameters,
+        parameters: entry.parameters,
         success: entry.result.success,
         response: entry.result.response,
         error: entry.result.error,
@@ -289,17 +290,15 @@ export const ResearchModeResponseDisplay: React.FC<ResearchModeResponseDisplayPr
   // Compact buttons fit one row in a card at the minimum column width; tooltips keep the full wording.
   const renderActions = (entry: ResultEntry, compact: boolean) => {
     if (entry.status !== 'done' || !entry.result.response) return undefined;
-    const modelConfig: ResearchModeConfiguration | undefined =
-      entry.config ??
-      (entry.model
-        ? {
-            id: entry.configId,
-            enabled: true,
-            model: entry.model as ChatModelName,
-            label: entry.result.label,
-            parameters: {},
-          }
-        : undefined);
+    const modelConfig: ResearchModeConfiguration | undefined = entry.model
+      ? {
+          id: entry.configId,
+          enabled: true,
+          model: entry.model as ChatModelName,
+          label: entry.result.label ?? entry.config?.label,
+          parameters: entry.parameters ?? {},
+        }
+      : undefined;
     const useModel =
       onUseModel && modelConfig
         ? () => {
@@ -399,8 +398,8 @@ export const ResearchModeResponseDisplay: React.FC<ResearchModeResponseDisplayPr
     anchorRef.current?.querySelector<HTMLElement>(`[role="tab"][data-index="${next}"]`)?.focus();
   };
 
-  const viewButton = (mode: ViewMode, title: string, text: string, icon: React.ReactNode) => (
-    <Button value={mode} startDecorator={icon} aria-label={title} data-testid={`research-results-view-${mode}-btn`}>
+  const viewButton = (mode: ViewMode, text: string, icon: React.ReactNode) => (
+    <Button value={mode} startDecorator={icon} data-testid={`research-results-view-${mode}-btn`}>
       {text}
     </Button>
   );
@@ -430,9 +429,9 @@ export const ResearchModeResponseDisplay: React.FC<ResearchModeResponseDisplayPr
                 aria-label="View"
                 data-testid="research-results-view-toggle"
               >
-                {viewButton('tabs', 'Tab View', 'Tabs', <TabsIcon fontSize="small" />)}
-                {viewButton('grid', 'Grid View', 'Grid', <GridIcon fontSize="small" />)}
-                {viewButton('accordion', 'Accordion View', 'Accordion', <AccordionIcon fontSize="small" />)}
+                {viewButton('tabs', 'Tabs', <TabsIcon fontSize="small" />)}
+                {viewButton('grid', 'Grid', <GridIcon fontSize="small" />)}
+                {viewButton('accordion', 'Accordion', <AccordionIcon fontSize="small" />)}
               </ToggleButtonGroup>
             </Stack>
 
@@ -650,6 +649,7 @@ export const ResearchModeResponseDisplay: React.FC<ResearchModeResponseDisplayPr
             })}
           </AccordionGroup>
         )}
+        <ComparisonTurnActions quest={quest} />
       </Box>
 
       <ResearchCompareModal

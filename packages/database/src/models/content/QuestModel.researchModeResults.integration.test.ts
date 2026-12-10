@@ -22,8 +22,9 @@ beforeEach(async () => {
 const seed = () => Quest.create({ sessionId: 'session-1', type: 'chat', timestamp: new Date() });
 
 describe('Quest researchModeResults', () => {
-  it('persists each result model and label through an update', async () => {
+  it('persists each result model, label and settings through an update', async () => {
     const quest = await seed();
+    const parameters = { temperature: 0.2, maxTokens: 800, topP: 0.9, presencePenalty: 0.1, frequencyPenalty: 0.3 };
 
     await questRepository.update({
       id: quest.id,
@@ -32,6 +33,7 @@ describe('Quest researchModeResults', () => {
           configurationId: 'cfg-1',
           model: 'model-a',
           label: 'Careful',
+          parameters,
           success: true,
           response: 'Answer',
           completionInfo: { inputTokens: 10, outputTokens: 20 },
@@ -41,9 +43,17 @@ describe('Quest researchModeResults', () => {
     });
 
     const [first, second] = (await questRepository.findById(quest.id))!.researchModeResults!;
-    expect(first).toMatchObject({ configurationId: 'cfg-1', model: 'model-a', label: 'Careful', success: true });
+    expect(first).toMatchObject({
+      configurationId: 'cfg-1',
+      model: 'model-a',
+      label: 'Careful',
+      parameters,
+      success: true,
+    });
     expect(second).toMatchObject({ configurationId: 'cfg-2', model: 'model-b', success: false });
     expect(second.label).toBeUndefined();
+    const [, storedSecond] = (await Quest.collection.findOne({ _id: quest._id }))!.researchModeResults;
+    expect(storedSecond).not.toHaveProperty('parameters');
   });
 
   it('does not store the server-only run model or streamed size', async () => {
@@ -73,5 +83,6 @@ describe('Quest researchModeResults', () => {
     expect(legacy).toMatchObject({ configurationId: 'legacy', success: true, response: 'Old answer' });
     expect(legacy.model).toBeUndefined();
     expect(legacy.label).toBeUndefined();
+    expect(legacy.parameters).toBeUndefined();
   });
 });

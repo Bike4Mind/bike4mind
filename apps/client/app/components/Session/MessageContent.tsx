@@ -12,7 +12,7 @@ import FallbackModelNote from '@client/app/components/Session/FallbackModelNote'
 import UserPrompt from '@client/app/components/Session/UserPrompt';
 import PromptAuthor from './PromptAuthor';
 import ResearchModeResponseDisplay from '@client/app/components/Session/ResearchModeResponseDisplay';
-import { configForResult } from '@client/app/components/Session/researchModeResults';
+import { parametersForResult } from '@client/app/components/Session/researchModeResults';
 import { useSessions, useWorkBenchFiles, useWorkBenchActions } from '@client/app/contexts/SessionsContext';
 import { useUser } from '@client/app/contexts/UserContext';
 import {
@@ -1048,8 +1048,12 @@ const MessageContent: React.FC<ContentProps> = memo(
                     },
                   });
 
-                  // The settings the result ran with, unless its configuration has since changed model.
-                  const selectedConfig = configForResult(researchMode?.configurations, configId, modelInfo.model);
+                  const parameters = parametersForResult(researchMode?.configurations, {
+                    configurationId: configId,
+                    model: modelInfo.model,
+                    parameters: messageData.researchModeResults?.find(result => result.configurationId === configId)
+                      ?.parameters,
+                  });
 
                   // Disable Research Mode and switch to selected model/parameters
                   setLLM({
@@ -1058,12 +1062,12 @@ const MessageContent: React.FC<ContentProps> = memo(
                       enabled: false,
                     },
                     ...(modelInfo.model ? { model: modelInfo.model } : {}),
-                    ...(selectedConfig?.parameters && {
-                      temperature: selectedConfig.parameters.temperature,
-                      max_tokens: selectedConfig.parameters.maxTokens,
-                      top_p: selectedConfig.parameters.topP,
-                      ...(selectedConfig.parameters.frequencyPenalty !== undefined && {
-                        frequency_penalty: selectedConfig.parameters.frequencyPenalty,
+                    ...(parameters && {
+                      temperature: parameters.temperature,
+                      max_tokens: parameters.maxTokens,
+                      top_p: parameters.topP,
+                      ...(parameters.frequencyPenalty !== undefined && {
+                        frequency_penalty: parameters.frequencyPenalty,
                       }),
                     }),
                   });

@@ -9,6 +9,8 @@ export interface ResultName {
   config?: ResearchModeConfiguration;
   /** Absent only for a result saved before results named their model, whose config is gone too. */
   model?: string;
+  /** The settings the result ran with (see parametersForResult). */
+  parameters?: ResearchModeConfiguration['parameters'];
   /** The model's display name, else `Model N`. */
   title: string;
   /** A custom label that differs from the model, and whatever tells duplicate models apart. */
@@ -38,9 +40,9 @@ const isFiniteNumber = (value: unknown): value is number => typeof value === 'nu
 const sameText = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 // The first parameter whose values tell every member of the group apart.
-function parameterTags(configs: (ResearchModeConfiguration | undefined)[]): string[] | undefined {
+function parameterTags(settings: (ResearchModeConfiguration['parameters'] | undefined)[]): string[] | undefined {
   for (const [key, tag] of PARAMETER_TAGS) {
-    const values = configs.map(config => config?.parameters?.[key]);
+    const values = settings.map(parameters => parameters?.[key]);
     if (values.every(isFiniteNumber) && new Set(values).size === values.length) {
       return values.map(value => `${tag}: ${value}`);
     }
@@ -63,6 +65,17 @@ export function configForResult(
 }
 
 /**
+ * The settings a result ran with: its stored ones, else, for a result saved before they were stored
+ * or one whose configuration set none, those of its configuration while the model still matches.
+ */
+export function parametersForResult(
+  configurations: readonly ResearchModeConfiguration[] | undefined,
+  result: Pick<ResearchModeResult, 'configurationId' | 'model' | 'parameters'>
+): ResearchModeConfiguration['parameters'] | undefined {
+  return result.parameters ?? configForResult(configurations, result.configurationId, result.model)?.parameters;
+}
+
+/**
  * Names each result by its model. Results carry their model and label since they were persisted
  * with them; older ones fall back to the client's current configuration of the same id.
  */
@@ -77,7 +90,8 @@ export function resolveResultNames(
     const title = model ? displayName(model) || model : `Model ${index + 1}`;
     const label = (result.label || config?.label || '').trim();
     const distinctLabel = label && !sameText(label, title) && !(model && sameText(label, model)) ? label : undefined;
-    return { config, model, title, label: distinctLabel };
+    const parameters = parametersForResult(configurations, result);
+    return { config, model, parameters, title, label: distinctLabel };
   });
 
   const groups = new Map<string, number[]>();
@@ -88,13 +102,13 @@ export function resolveResultNames(
   const suffixes = new Map<number, string>();
   for (const members of groups.values()) {
     if (members.length < 2) continue;
-    const tags = parameterTags(members.map(index => base[index].config));
+    const tags = parameterTags(members.map(index => base[index].parameters));
     members.forEach((index, position) => suffixes.set(index, tags?.[position] ?? `#${position + 1}`));
   }
 
-  return base.map(({ config, model, title, label }, index) => {
+  return base.map(({ config, model, parameters, title, label }, index) => {
     const detail = [label, suffixes.get(index)].filter(Boolean).join(', ') || undefined;
-    return { config, model, title, detail, name: detail ? `${title} (${detail})` : title };
+    return { config, model, parameters, title, detail, name: detail ? `${title} (${detail})` : title };
   });
 }
 
