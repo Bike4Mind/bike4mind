@@ -78,7 +78,11 @@ const directives = vi.hoisted(() => ({
   transition: vi.fn(),
   listToLoop: vi.fn(),
 }));
-const settings = vi.hoisted(() => ({ EnableLoops: true as unknown, LoopsDailyCreditsPerUser: 0 as unknown }));
+const settings = vi.hoisted(() => ({
+  EnableLoops: true as unknown,
+  EnableAgents: true as unknown,
+  LoopsDailyCreditsPerUser: 0 as unknown,
+}));
 const executions = vi.hoisted(() => ({
   sumCreditsByLoop: vi.fn(),
   sumLoopCreditsForUser: vi.fn(),
@@ -187,6 +191,7 @@ const validBody = { name: 'Digest', goal: 'Summarize the inbox', intervalMinutes
 beforeEach(() => {
   vi.clearAllMocks();
   settings.EnableLoops = true;
+  settings.EnableAgents = true;
   executions.sumCreditsByLoop.mockResolvedValue({});
   repo.listForUser.mockResolvedValue([]);
   repo.countForUser.mockResolvedValue(0);
@@ -242,6 +247,14 @@ describe('EnableLoops gate', () => {
 
   it.each(routes)('%s %s is a 404 while the setting is off, before touching the repository', async (mod, method) => {
     settings.EnableLoops = false;
+    await expect(call(mod, method, { query: { id: OID }, body: validBody }).result).rejects.toMatchObject({
+      statusCode: 404,
+    });
+    for (const fn of Object.values(repo)) expect(fn).not.toHaveBeenCalled();
+  });
+
+  it.each(routes)('%s %s is a 404 while EnableAgents, which loops depend on, is off', async (mod, method) => {
+    settings.EnableAgents = false;
     await expect(call(mod, method, { query: { id: OID }, body: validBody }).result).rejects.toMatchObject({
       statusCode: 404,
     });

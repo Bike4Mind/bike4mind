@@ -36,11 +36,16 @@ export const LOOP_RATE_WINDOW_MS = 60 * 1000;
 const OVERSEES_MAX = 5;
 const HANDOFF_TARGETS_MAX = 10;
 
-/** 404 rather than 403 while EnableLoops is off, so the routes don't reveal the feature exists. */
+/**
+ * 404 rather than 403 while EnableLoops, or the EnableAgents it depends on, is off, so the routes don't reveal the
+ * feature exists. The repository resolves an unset EnableAgents to its default (on).
+ */
 export async function assertLoopsEnabled(): Promise<void> {
-  if ((await adminSettingsRepository.getSettingsValue('EnableLoops')) !== true) {
-    throw new NotFoundError('Not found');
-  }
+  const [loops, agents] = await Promise.all([
+    adminSettingsRepository.getSettingsValue('EnableLoops'),
+    adminSettingsRepository.getSettingsValue('EnableAgents'),
+  ]);
+  if (loops !== true || agents === false) throw new NotFoundError('Not found');
 }
 
 /**
