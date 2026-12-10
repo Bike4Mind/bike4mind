@@ -1363,7 +1363,8 @@ audit synchronization failures are logged and do not undo completed permission c
 
 Open Settings -> Permissions to add allow, ask, or deny rules for every project or one
 project. Rules use Claude Code syntax, for example `Bash(git status:*)`,
-`Read(~/notes/**)`, and `WebFetch(domain:docs.example.com)`. Deny takes precedence over
+`Read(~/notes/**)`, and `WebFetch(domain:docs.example.com)`; `BrowserSite(domain:mail.example.com)`
+is Desktop's own rule for a signed-in site, which no Claude Code file can grant. Deny takes precedence over
 ask, and ask over allow. A shell command needs an allow for every subcommand.
 Native tool rules such as `request_directory` also apply to interactive tools:
 a deny refuses the call, while an allow still requires the tool's interactive response.
@@ -1376,7 +1377,7 @@ spelled another way (`$X` or `${X}`), in the same folder; any other change asks 
 answers waiting cards those rules cover. For web fetches, both buttons cover every site;
 the saved rule is `WebFetch`.
 Use a `WebFetch(domain:...)` rule in Settings for a narrower persistent allow.
-Irreversible calls cannot save a standing allow. Browser cards cannot save a rule.
+Irreversible calls cannot save a standing allow. A signed-in-site card's second button reads "Always allow this site" and saves `BrowserSite(domain:<host>)` for that one host; every other browser card saves no rule.
 Settings also shows imported Claude Code sources read-only. Turn off "Use them here"
 to stop importing them. An untrusted
 project contributes ask and deny rules, but cannot grant itself an allow.

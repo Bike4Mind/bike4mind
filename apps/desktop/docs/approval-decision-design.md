@@ -115,7 +115,7 @@ The set is closed: a new reason to stop must be one of these or a deliberate add
 | `unverifiable` | The app cannot read what the command does | `unreadable`, `unfollowable`, `git-unlisted` |
 | `consent` | The risk is not one a mode is a decision about | `git-signing`, `unreadable-wsl`, `askInFull` with no floor code (a signed-in site) |
 | `escape` | Runs outside the sandbox the conversation is in | `sandbox-escape` |
-| `identity` | Acts as the user on a site they are signed in to; Approve for me and Ask mode ask once per site per chat, Full access runs | `signed-in-site` |
+| `identity` | Acts as the user on a site they are signed in to; Approve for me asks once per site per chat unless the user's own typed messages name the site or a saved `BrowserSite(domain:<host>)` rule covers it; Ask mode asks once per site per chat; Full access runs | `signed-in-site` |
 | `protected` | A hard-floor item | every hard-floor code |
 | `irreversible` | Cannot be undone | `irreversible` |
 | `refused` | On the refuse list | `refused` |

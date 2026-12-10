@@ -248,6 +248,8 @@ import { loadDirectorBriefing, withDirectorContext } from './directedSession';
 import { ProductionsClient } from './productions/ProductionsClient';
 import { normalizeProductionId } from './SessionStore';
 import { userTypedText } from './typedUserText';
+import { RUN_HERE_PREAMBLE } from '@shared/runHere';
+import { isUserAuthored } from '@shared/threadRewind';
 import type { ProductionToolContext } from './tools/productionTools';
 import { devLog } from '../devlog/DevLogSink';
 import { CHAT_STREAM_TAG } from './devLogTag';
@@ -7408,7 +7410,10 @@ export class ChatService {
             : {}),
           report,
           isStanding: key => !!this.deps.approvals?.isStanding(sessionId, key),
-          userText: () => userTypedText(this.deps.store, sessionId),
+          // Only Approve for me reads what the user typed (to waive the signed-in-site card), so the
+          // transcript is not loaded and parsed for every gated browser step in the other modes.
+          userText: async () =>
+            (await this.currentApprovalMode(sessionId)) === 'auto' ? userTypedText(this.deps.store, sessionId) : [],
         };
 
         // Asked BEFORE 'running' is announced, so the UI never shows a command as under way
@@ -8540,14 +8545,7 @@ export class ChatService {
     const known = new Set<string>();
     for (const message of caller?.messages ?? []) {
       if (message.relay?.fromSessionId) known.add(message.relay.fromSessionId);
-      if (
-        message.role === 'user' &&
-        !message.system &&
-        !message.seed &&
-        !message.skill &&
-        // Content, not a flag: a run-here task can merge into a queued typed message on its way in.
-        !message.content.includes(RUN_HERE_PREAMBLE)
-      ) {
+      if (isUserAuthored(message)) {
         for (const mention of findSessionMentions(message.content)) known.add(mention.sessionId);
       }
     }
@@ -12752,12 +12750,7 @@ function withNotes(message: ChatMessage, text: string): string {
 /** Longest edited prompt quoted back to the model; the child has the whole of it. */
 const EDITED_PROMPT_QUOTE_CHARS = 4000;
 
-/**
- * Opens a suggestion the user ran here. Suggestion prompts are written as briefs for a new
- * session, often "you are a worker delegated from...", and read alone they invite delegating again.
- */
-export const RUN_HERE_PREAMBLE =
-  '[I chose to run this suggested task here, in this conversation. Do the work yourself; do not hand it to another session.]';
+export { RUN_HERE_PREAMBLE };
 
 /** The note the model gets about one suggestion the user acted on. See reportSuggestionOutcomes. */
 export function describeSuggestionOutcome(suggestion: ChatSpawnSuggestion): string {

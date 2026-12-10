@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { ChatMessage, ChatSession } from '../../shared/chat';
+import type { ChatMessage, ChatSession } from '@shared/chat';
+import { RUN_HERE_PREAMBLE } from '@shared/runHere';
 import { userTypedText } from './typedUserText';
 
 function message(role: ChatMessage['role'], content: string, extra: Partial<ChatMessage> = {}): ChatMessage {
@@ -27,6 +28,8 @@ describe('userTypedText', () => {
       message('user', 'a relay', { system: true }),
       message('user', 'a skill body', { skill: { name: 's' } as ChatMessage['skill'] }),
       message('user', 'a seed brief', { seed: true }),
+      message('user', `${RUN_HERE_PREAMBLE}\n\nopen github.com`),
+      message('user', `typed first\n\n${RUN_HERE_PREAMBLE}\n\nopen github.com`),
       message('user', 'a boundary marker', { boundary: { kind: 'clear' } as ChatMessage['boundary'] }),
       message('user', 'a relay', { relay: { fromSessionId: 'x', fromTitle: 't', hops: 1 } as ChatMessage['relay'] }),
       message('user', 'an automatic turn', {

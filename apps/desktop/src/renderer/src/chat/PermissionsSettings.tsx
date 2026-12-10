@@ -553,8 +553,8 @@ export function PermissionsSettings({
                 </Button>
               </Stack>
               <Typography level="body-xs" textColor="text.tertiary">
-                Use Claude Code syntax: Bash(git status:*), Read(~/notes/**), WebFetch(domain:example.com), or
-                mcp__server__tool.
+                Use Claude Code syntax: Bash(git status:*), Read(~/notes/**), WebFetch(domain:example.com),
+                BrowserSite(domain:example.com) (Desktop's own), or mcp__server__tool.
               </Typography>
             </Stack>
           </Box>

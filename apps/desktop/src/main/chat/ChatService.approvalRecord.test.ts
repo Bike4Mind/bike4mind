@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
+import { RUN_HERE_PREAMBLE } from '@shared/runHere';
 import type { ChatApprovalMode, ChatMessage, ChatStreamEvent, ChatToolCall } from '@shared/chat';
 import type { PermissionList } from '@shared/permissions';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
@@ -748,6 +749,13 @@ describe('ChatService approval record', () => {
     it('asks when only a seed brief names the site', async () => {
       const created = await service.createSession();
       await store.appendMessage(created.id, typed('open mail.example.com', { seed: true }));
+      await openSignedInSite('auto', 'check the inbox', ['c1'], created);
+      await awaitCall('c1', 'awaiting-approval');
+    });
+
+    it('asks when only a run-here suggestion, which the model wrote, names the site', async () => {
+      const created = await service.createSession();
+      await store.appendMessage(created.id, typed(`${RUN_HERE_PREAMBLE}\n\nopen mail.example.com`));
       await openSignedInSite('auto', 'check the inbox', ['c1'], created);
       await awaitCall('c1', 'awaiting-approval');
     });
