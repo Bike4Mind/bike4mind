@@ -58,6 +58,17 @@ describe('permissionSubject', () => {
     expect(new PermissionRuleSet([compileFor('ask', 'Bash(git push:*)')]).evaluate(subject).decision).toBe('ask');
   });
 
+  it.each(['git -c "user.name=Jane Doe" push origin main', "git -C 'my repo' push origin main"])(
+    'lets an ask rule match the readable command %s past a quoted global option',
+    async command => {
+      const scan = await scanShell(command, place.workingDirectory, place.roots);
+      if (!scan) throw new Error('Expected the command to parse');
+      const prompt = shellPrompt(scan.commands.map(entry => ({ ...entry, pattern: entry.always })));
+      const subject = permissionSubject({ name: 'bash_execute', input: { command } }, prompt, place);
+      expect(new PermissionRuleSet([compileFor('ask', 'Bash(git push:*)')]).evaluate(subject).decision).toBe('ask');
+    }
+  );
+
   it('asks rather than refuses when a deny rule names only a text part, which may be a slice of a quoted string', () => {
     const script = 'git commit -m "cleanup; rm stale fixtures"';
     const subject = permissionSubject({ name: 'bash_execute', input: { command: script } }, undefined, place);

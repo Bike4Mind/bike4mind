@@ -169,29 +169,35 @@ export function shellFloorReasons(facts: ShellFloorFacts, depth = 0): CodedReaso
     add('credential-write', 'Writes a .env file, which usually holds secrets.');
   }
   for (const command of facts.commands) {
-    const { words, wrapped } = commandWords(command.words);
-    if (isGitClean(words)) add('git-clean', 'Runs git clean, which deletes untracked files for good.');
-    if (publishes(words)) add('publish', 'Publishes a package or a release, which others can install at once.');
-    if (deletesRemotely(words)) add('remote-delete', 'Deletes something on a remote service, which cannot be undone.');
-    if (forcesSharedBranch(command.push, words)) {
-      add('force-push', 'Force-pushes to a default or unnamed branch, which can overwrite work others share.');
-    }
-    if (dumpsEnvironment(words, wrapped)) add('environment-dump', 'Prints the whole environment, secrets included.');
-    if (mergesPullRequest(words)) add('pr-merge', 'Merges a pull request into a branch others share.');
-    if (deletesContainerData(words)) {
-      add('volume-delete', 'Deletes container volumes, whose data cannot be brought back.');
-    }
-    // `eval "npm publish"` and `sh -c 'git clean -fdx'` run their argument as a script: read it the same way.
-    // The scan's text keeps its quotes, so split it quote-aware to take the script as one whole argument.
-    const runs = typeof command.words === 'string' ? commandWords(shellWords(command.words)).words : words;
-    const nested = depth < MAX_NESTING ? nestedScript(runs) : null;
-    if (nested) {
-      const commands = unreadShellParts(nested).map(part => ({ words: shellWords(part) }));
-      for (const [code, sentence] of shellFloorReasons(
-        { commands, envFiles: [], outbound: [], writes: [] },
-        depth + 1
-      )) {
-        add(code, sentence);
+    // The scan's text is either the source with its quotes or a coverable command's unquoted words joined,
+    // so a string is read both split on whitespace and quote-aware (`git -c "x=a b" push`): a false hit only asks.
+    const readings =
+      typeof command.words === 'string'
+        ? [commandWords(command.words), commandWords(shellWords(command.words))]
+        : [commandWords(command.words)];
+    for (const { words, wrapped } of readings) {
+      if (isGitClean(words)) add('git-clean', 'Runs git clean, which deletes untracked files for good.');
+      if (publishes(words)) add('publish', 'Publishes a package or a release, which others can install at once.');
+      if (deletesRemotely(words))
+        add('remote-delete', 'Deletes something on a remote service, which cannot be undone.');
+      if (forcesSharedBranch(command.push, words)) {
+        add('force-push', 'Force-pushes to a default or unnamed branch, which can overwrite work others share.');
+      }
+      if (dumpsEnvironment(words, wrapped)) add('environment-dump', 'Prints the whole environment, secrets included.');
+      if (mergesPullRequest(words)) add('pr-merge', 'Merges a pull request into a branch others share.');
+      if (deletesContainerData(words)) {
+        add('volume-delete', 'Deletes container volumes, whose data cannot be brought back.');
+      }
+      // `eval "npm publish"` and `sh -c 'git clean -fdx'` run their argument as a script: read it the same way.
+      const nested = depth < MAX_NESTING ? nestedScript(words) : null;
+      if (nested) {
+        const commands = unreadShellParts(nested).map(part => ({ words: shellWords(part) }));
+        for (const [code, sentence] of shellFloorReasons(
+          { commands, envFiles: [], outbound: [], writes: [] },
+          depth + 1
+        )) {
+          add(code, sentence);
+        }
       }
     }
   }
