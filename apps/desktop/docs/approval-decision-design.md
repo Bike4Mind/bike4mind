@@ -47,7 +47,7 @@ The files:
 | Answer | Outcome |
 |---|---|
 | deny | refused without a card: a deny rule names a part, or the floor refuses the call |
-| allow | runs; the approval log records who allowed it: a whole-call allow rule, a chat allowance, a named-site waiver (`{kind:'named-site', host}`), part rules, or the mode |
+| allow | runs; the approval log records who allowed it: a whole-call allow rule, a chat allowance, a named-site waiver (`{kind:'named-site', host}`), part rules, or the mode. In Approve for me, a call allowed only by the mode or the named-site waiver whose turn was stopped before it was decided does not run: it goes to the card, which settles it as stopped |
 | ask | a card naming the parts that are not allowed |
 
 A tool's own check can also refuse a call outright (a path outside every granted root), and an
@@ -135,6 +135,13 @@ the scan could not normalise needs an exact rule, an unreadable form needs a rul
 and nothing that reaches a permission file is covered. A part marked `once` accepts no chat
 allowance.
 
+A rule or a remembered pattern covers a single sub-command only on a script the scan decides part
+by part (`byPart` or `byPartWithRules`), and only when nothing holds the call as a whole
+(irreversible, once only, an ask rule, the floor); `decideCall` reports this as `perPart`. Any
+other call is settled whole: an allow rule for the whole call covers each of its sub-commands,
+remembered patterns cover them only when every sub-command is covered and the tool found no reason
+to ask (`askInAuto`), and folder grants still cover folder parts.
+
 ## 4. The decider order
 
 Each part first meets its deny rule. Then each effect of the part goes through the same list; the
@@ -152,8 +159,10 @@ first decider with an answer wins.
 5. **Repeat-call guard** (Approve for me only). If the same effectful call was repeated and the
    tool does not mark it `repeatSafe`, an effect other than `read` asks.
 6. **Named-site waiver** (Approve for me only). An `identity` effect runs when the site is named in
-   text the user typed in this chat; the log records `{kind:'named-site', host}`. The repeat-call
-   guard above still asks first.
+   text the user typed in this chat and acting on it is the call's one reason to ask (`signed-in-site`
+   is the prompt's only reason code); a part carrying any other guarded effect beside `identity` is
+   not waived. The log records `{kind:'named-site', host}`. The repeat-call guard above still asks
+   first.
 7. **Mode table.** Allow, ask or refuse, per section 3.3. In Approve for me this means `escape` and
    `identity` (a signed-in site no one named) ask and everything else runs; Full access allows all
    but the floor; Ask mode asks for everything.
