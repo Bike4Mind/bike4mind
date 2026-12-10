@@ -64,6 +64,11 @@
     <string name="chat_reply_failed">The reply failed.</string>
     <string name="chat_reply_failed_code">The reply failed (%1$s).</string>
     <string name="chat_reply_pending_label">Generating a reply</string>
+    <string name="message_action_copy">Copy</string>
+    <string name="message_action_share">Share</string>
+    <string name="message_actions_label">Show message actions</string>
+    <string name="message_share_no_app">No app on this device can share text.</string>
+    <string name="chat_copied">Copied</string>
     <string name="chat_agent_toggle">Agent</string>
     <string name="chat_agent_placeholder">Describe a task for the agent</string>
     <string name="chat_agent_no_attachments">An agent run cannot take attachments. Remove them, or turn off Agent.</string>

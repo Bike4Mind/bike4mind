@@ -122,6 +122,7 @@ internal fun Turn(
     turn: Quest,
     chat: ChatState,
     onRetry: () -> Unit = {},
+    actions: MessageActions = rememberMessageActions(),
     onRespond: (PendingAction, PendingActionDecision) -> Unit,
 ) {
     Column(
@@ -129,7 +130,7 @@ internal fun Turn(
         verticalArrangement = Arrangement.spacedBy(Spacing.s),
     ) {
         turn.prompt?.let { prompt ->
-            PromptBubble(prompt)
+            PromptBubble(prompt, actions)
         }
         val reply = turn.reply
         when {
@@ -143,7 +144,9 @@ internal fun Turn(
                 retryTag = "chat-failed-turn-retry-btn",
             )
             reply.isNullOrEmpty() && !turn.status.isTerminal -> PendingReplyIndicator()
-            reply != null -> MarkdownReply(reply, Modifier.testTag("message-assistant"))
+            reply != null -> MessageActionsBox(turn.shareableReply, actions) {
+                MarkdownReply(reply, Modifier.testTag("message-assistant"))
+            }
         }
         turn.pendingAction?.let { action ->
             ApprovalCard(action, chat.approval(turn.id, action)) { decision -> onRespond(action, decision) }
@@ -153,22 +156,24 @@ internal fun Turn(
 
 /** The user's prompt as typed, right-aligned in a tinted bubble; never parsed as Markdown, matching iOS. */
 @Composable
-private fun PromptBubble(prompt: String) {
+private fun PromptBubble(prompt: String, actions: MessageActions) {
     val dark = isSystemInDarkTheme()
     val colors = BrandTokens.Colors
     BoxWithConstraints(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-        Surface(
-            color = colors.promptBubble.pick(dark),
-            border = BorderStroke(1.dp, colors.borderSoft.pick(dark)),
-            shape = RoundedCornerShape(BrandTokens.Radius.xl),
-            modifier = Modifier.widthIn(max = maxWidth * 0.85f).testTag("message-user"),
-        ) {
-            Text(
-                prompt,
-                style = MaterialTheme.typography.bodyLarge,
-                color = colors.textPrimary.pick(dark),
-                modifier = Modifier.padding(horizontal = Spacing.m, vertical = Spacing.s),
-            )
+        MessageActionsBox(prompt.takeIf { it.isNotBlank() }, actions) {
+            Surface(
+                color = colors.promptBubble.pick(dark),
+                border = BorderStroke(1.dp, colors.borderSoft.pick(dark)),
+                shape = RoundedCornerShape(BrandTokens.Radius.xl),
+                modifier = Modifier.widthIn(max = maxWidth * 0.85f).testTag("message-user"),
+            ) {
+                Text(
+                    prompt,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = colors.textPrimary.pick(dark),
+                    modifier = Modifier.padding(horizontal = Spacing.m, vertical = Spacing.s),
+                )
+            }
         }
     }
 }

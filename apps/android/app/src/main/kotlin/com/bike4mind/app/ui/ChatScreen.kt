@@ -112,6 +112,7 @@ fun ChatScreen(
         }
     }
     var problem by remember { mutableStateOf<String?>(null) }
+    val messageActions = rememberMessageActions(onProblem = { problem = it })
     var offeredScan by remember { mutableStateOf<Pair<PickedFile, String>?>(null) }
     var handoff by remember { mutableStateOf<Pair<PickedFile, String>?>(null) }
     val list = rememberLazyListState()
@@ -155,7 +156,7 @@ fun ChatScreen(
                 verticalArrangement = Arrangement.spacedBy(Spacing.m),
             ) {
                 items(state.turns, key = { it.id }) { turn ->
-                    Turn(turn, state, onRetry = {
+                    Turn(turn, state, actions = messageActions, onRetry = {
                         haptics.perform(Haptic.TAP)
                         model.controller.retryTurn(turn.id)
                     }) { action, decision -> model.controller.respond(turn.id, action, decision) }
