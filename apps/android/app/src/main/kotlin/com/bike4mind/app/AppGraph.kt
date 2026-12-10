@@ -223,6 +223,10 @@ class AppGraph(context: Context, val environment: ServerEnvironment) {
         lakeFilesScope.launch { lakeTempFiles.clear() }
     }
 
+    fun sweepLakeTempLeftovers() {
+        lakeFilesScope.launch { lakeTempFiles.sweepLeftovers() }
+    }
+
     fun lakeList(scope: CoroutineScope) = LakeListController(lakes, scope)
 
     fun lakeDetail(id: String, scope: CoroutineScope) = LakeDetailController(id, lakes, scope)

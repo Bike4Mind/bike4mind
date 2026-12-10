@@ -70,7 +70,7 @@ fun LakeDetailScreen(graph: AppGraph, lakeId: String, onBack: () -> Unit) {
     // A file id restored after process death finds no row until page 1 reloads, and is dropped if page 1 lacks it
     // rather than popping the viewer open whenever a later page brings that file in.
     LaunchedEffect(state.loaded) {
-        if (state.loaded && state.files.none { it.id == openFileId }) openFileId = null
+        if (state.loaded) openFileId = openFileAfterFirstPage(openFileId, state.files)
     }
     openFileId?.let { id -> state.files.firstOrNull { it.id == id } }?.let { file ->
         BackHandler { openFileId = null }
@@ -218,3 +218,7 @@ internal fun kindIcon(kind: LakeFileKind): Int = when (kind) {
     LakeFileKind.PDF -> R.drawable.ic_file_pdf
     LakeFileKind.OTHER -> R.drawable.ic_file_other
 }
+
+/** [openFileId] if the loaded first page holds that file, else null. */
+internal fun openFileAfterFirstPage(openFileId: String?, files: List<LakeFile>): String? =
+    openFileId?.takeIf { id -> files.any { it.id == id } }

@@ -6,7 +6,7 @@ import java.io.InputStream
 import java.util.UUID
 
 /**
- * Lake files the viewer downloads to read (PDF, text) or to hand to another app, under cacheDir/lakes, which
+ * Lake files the viewer downloads to draw (PDF) or to hand to another app, under cacheDir/lakes, which
  * res/xml/capture_paths.xml exposes to the FileProvider. Names come from the file id and a sanitized extension,
  * never from the server's file name, so nothing can land outside [directory].
  */
@@ -14,15 +14,28 @@ class LakeTempFiles(cacheDir: File) {
     val directory = File(cacheDir, "lakes")
 
     /** A fresh path per open, so a viewer still writing never shares a file with the next one. */
+    @Synchronized
     fun newFile(fileId: String, fileName: String): File {
+        sweepLeftovers()
         directory.mkdirs()
         val id = fileId.filter { it.isLetterOrDigit() || it == '-' || it == '_' }.take(64).ifEmpty { "file" }
         val nonce = UUID.randomUUID().toString().take(8)
         return File(directory, "$id-$nonce.${extension(fileName)}")
     }
 
+    private var leftoversSwept = false
+
+    @Synchronized
     fun clear() {
         directory.listFiles()?.forEach { it.deleteRecursively() }
+    }
+
+    /** Files a dead process left behind: runs once per process, before the first [newFile], so never deletes one of ours. */
+    @Synchronized
+    fun sweepLeftovers() {
+        if (leftoversSwept) return
+        leftoversSwept = true
+        clear()
     }
 
     companion object {

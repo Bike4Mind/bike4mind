@@ -1,9 +1,17 @@
 package com.bike4mind.app.lakes
 
+import com.bike4mind.app.media.readStorageStream
+import com.bike4mind.kit.media.StorageHttpException
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpStatusCode
 import java.io.File
 import java.nio.file.Files
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -49,5 +57,29 @@ class LakeTempFilesTest {
         assertEquals("abc" to true, read(3))
         assertEquals("abcdef" to false, read(6))
         assertEquals("abcdef" to false, read(100))
+    }
+
+    @Test
+    fun aStoredTextIsCutWithoutReadingTheRestAndARefusalSurfacesItsStatus() = runBlocking {
+        var served = "abcdef"
+        var status = HttpStatusCode.OK
+        val http = HttpClient(MockEngine { respond(served, status) })
+        assertEquals("abc" to true, readStorageStream(http, "https://storage.test/t") { _, input -> LakeTempFiles.readTextCapped(input, 3) })
+        served = "ab"
+        assertEquals("ab" to false, readStorageStream(http, "https://storage.test/t") { _, input -> LakeTempFiles.readTextCapped(input, 3) })
+        status = HttpStatusCode.Forbidden
+        val refused = assertThrows(StorageHttpException::class.java) {
+            runBlocking { readStorageStream(http, "https://storage.test/t") { _, input -> LakeTempFiles.readTextCapped(input, 3) } }
+        }
+        assertEquals(403, refused.status)
+    }
+
+    @Test
+    fun theLeftoverSweepRunsOnceAndNeverTakesAFileThisProcessMade() {
+        val leftover = File(files.directory.apply { mkdirs() }, "old-1234.pdf").apply { writeText("x") }
+        val mine = files.newFile("abc", "a.pdf").apply { writeText("y") }
+        assertFalse(leftover.exists())
+        files.sweepLeftovers()
+        assertTrue(mine.exists())
     }
 }
