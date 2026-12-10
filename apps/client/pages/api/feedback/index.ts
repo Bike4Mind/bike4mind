@@ -324,7 +324,7 @@ const handler = baseApi()
       },
       readable,
       req.user?.isAdmin === true,
-      req.user?.impersonatedBy ?? req.user?.id
+      req.user?.id
     );
 
     const [items, total, organizationFacet] = await Promise.all([

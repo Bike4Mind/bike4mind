@@ -31,6 +31,14 @@ describe('matchRule', () => {
     expect(matchRule(report, undefined, rules)?._id).toBe('rule-0');
   });
 
+  it('breaks an order tie by the older rule id', () => {
+    const rules = [
+      { ...rule({ order: 1 }), _id: 'b-newer' },
+      { ...rule({ order: 1 }), _id: 'a-older' },
+    ];
+    expect(matchRule(report, undefined, rules)?._id).toBe('a-older');
+  });
+
   it('requires every set field to match', () => {
     expect(matchRule(report, undefined, [rule({ order: 0, type: [FeedbackType.BUG], platform: ['ios'] })])).toBe(
       undefined

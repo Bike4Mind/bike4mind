@@ -38,10 +38,17 @@ const migration: MigrationFile = {
       .select('_id')
       .lean();
     let assigned = 0;
+    let failed = 0;
+    // One bad report must not stop the migration chain; the escalation sweep retries it later.
     for (const report of reports) {
-      if (await assignFeedback(String(report._id))) assigned++;
+      try {
+        if (await assignFeedback(String(report._id))) assigned++;
+      } catch (err) {
+        failed++;
+        console.error(`Could not assign report ${String(report._id)}:`, err);
+      }
     }
-    console.log(`Assigned ${assigned} of ${reports.length} New reports.`);
+    console.log(`Assigned ${assigned} of ${reports.length} New reports (${failed} failed).`);
   },
 
   down: async () => {

@@ -14,7 +14,7 @@ export async function buildFeedbackListFilter(
   },
   readable: FilterQuery<unknown>,
   isAdmin: boolean,
-  /** The admin behind the request (the real one under impersonation), for `mine`. */
+  /** Whose reports `mine` means. Under impersonation this is the impersonated user, matching the rest of the view. */
   viewerId?: string
 ): Promise<FilterQuery<unknown>> {
   const clauses: FilterQuery<unknown>[] = [readable];

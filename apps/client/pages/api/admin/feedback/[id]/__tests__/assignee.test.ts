@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   findById: vi.fn(),
   updateOne: vi.fn(),
   teamFindOne: vi.fn(),
+  teamSort: vi.fn(),
   staff: new Set<string>(),
   audit: vi.fn(),
   notify: vi.fn(),
@@ -30,7 +31,14 @@ vi.mock('@server/middlewares/baseApi', () => ({
 }));
 vi.mock('@bike4mind/database', () => ({
   FeedbackModel: { findById: mocks.findById, updateOne: mocks.updateOne },
-  FeedbackRoutingTeamModel: { findOne: () => ({ lean: mocks.teamFindOne }) },
+  FeedbackRoutingTeamModel: {
+    findOne: () => ({
+      sort: (order: unknown) => {
+        mocks.teamSort(order);
+        return { lean: mocks.teamFindOne };
+      },
+    }),
+  },
   staffUserIds: async (ids: string[]) => new Set(ids.filter(id => mocks.staff.has(id))),
   withTransaction: async (fn: () => Promise<unknown>) => fn(),
 }));
@@ -78,6 +86,8 @@ describe('PATCH /api/admin/feedback/[id]/assignee', () => {
     expect(update.$set).toMatchObject({ assigneeId: STAFF, escalationLevel: 0, routingTeamId: 'team1' });
     expect(update.$set.assignedAt).toBeInstanceOf(Date);
     expect(update.$unset).toEqual({ lastEscalatedAt: '', routingRuleId: '' });
+    // A member of several teams gets a non-triage team, picked the same way every time.
+    expect(mocks.teamSort).toHaveBeenCalledWith({ isTriage: 1, name: 1 });
     expect(mocks.audit.mock.calls[0][1]).toMatchObject({
       action: 'feedback.reassigned',
       changes: [{ field: 'assigneeId', before: 'old', after: STAFF }],

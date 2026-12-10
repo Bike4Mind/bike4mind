@@ -38,7 +38,10 @@ const handler = adminApi({ auth: 'jwtOnly', adminPermissions: { PATCH: 'users:mo
       });
       if (!entry) throw new Error('Feedback reassignment requires an audit entry');
       // The new owner's own team runs the escalation ladder from here; with none, the triage team does.
-      const team = await FeedbackRoutingTeamModel.findOne({ 'members.userId': assigneeId }).lean();
+      // A member of several teams lands on a non-triage team first, then by name, so it never varies.
+      const team = await FeedbackRoutingTeamModel.findOne({ 'members.userId': assigneeId })
+        .sort({ isTriage: 1, name: 1 })
+        .lean();
       await FeedbackModel.updateOne(
         { _id: id },
         {

@@ -23,22 +23,25 @@ const listMatches = (list: readonly string[] | undefined, value: string | null |
 
 /** The first enabled rule, by `order`, whose every set field matches. Unset fields match anything. */
 export function matchRule<R extends Rule>(feedback: RoutableFeedback, ai: AiLabels, rules: R[]): R | undefined {
-  return [...rules]
-    .filter(rule => rule.enabled)
-    .sort((a, b) => a.order - b.order)
-    .find(
-      rule =>
-        listMatches(rule.aiArea, ai?.area) &&
-        listMatches(rule.aiSeverity, ai?.severity) &&
-        listMatches(rule.subject, feedback.subject) &&
-        listMatches(rule.type, feedback.type) &&
-        listMatches(rule.platform, feedback.clientContext?.platform) &&
-        listMatches(
-          rule.organizationId?.map(id => id.toLowerCase()),
-          feedback.organizationId ? String(feedback.organizationId).toLowerCase() : null
-        ) &&
-        (!rule.pathPrefix || !!feedback.clientContext?.path?.startsWith(rule.pathPrefix))
-    );
+  return (
+    [...rules]
+      .filter(rule => rule.enabled)
+      // Equal orders fall back to creation order (ObjectId), so the winner never varies.
+      .sort((a, b) => a.order - b.order || String(a._id).localeCompare(String(b._id)))
+      .find(
+        rule =>
+          listMatches(rule.aiArea, ai?.area) &&
+          listMatches(rule.aiSeverity, ai?.severity) &&
+          listMatches(rule.subject, feedback.subject) &&
+          listMatches(rule.type, feedback.type) &&
+          listMatches(rule.platform, feedback.clientContext?.platform) &&
+          listMatches(
+            rule.organizationId?.map(id => id.toLowerCase()),
+            feedback.organizationId ? String(feedback.organizationId).toLowerCase() : null
+          ) &&
+          (!rule.pathPrefix || !!feedback.clientContext?.path?.startsWith(rule.pathPrefix))
+      )
+  );
 }
 
 /** The present staff member with the fewest open reports; ties go to whoever was picked longest ago. */
@@ -113,7 +116,7 @@ export async function assignFeedback(feedbackId: string, now = new Date()): Prom
     FeedbackAiModel.findOne({ feedbackId: String(feedback._id) })
       .select('labels override')
       .lean(),
-    FeedbackRoutingRuleModel.find({ enabled: true }).sort({ order: 1 }).lean<Rule[]>(),
+    FeedbackRoutingRuleModel.find({ enabled: true }).sort({ order: 1, _id: 1 }).lean<Rule[]>(),
   ]);
   const rule = matchRule(feedback, ai?.override ?? ai?.labels, rules);
 
