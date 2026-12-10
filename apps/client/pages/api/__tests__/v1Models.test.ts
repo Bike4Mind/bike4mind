@@ -123,7 +123,7 @@ describe('GET /api/v1/models', () => {
     await run(req, res);
 
     expect(res._getStatusCode()).toBe(200);
-    expect(resolveRequestBillingOrgId).toHaveBeenCalledWith(req, orgId);
+    expect(resolveRequestBillingOrgId).toHaveBeenCalledWith(req, orgId, { audit: false });
     expect(getCallerModelList).toHaveBeenCalledWith({ id: 'u1' }, logger, { organizationId: orgId });
   });
 
