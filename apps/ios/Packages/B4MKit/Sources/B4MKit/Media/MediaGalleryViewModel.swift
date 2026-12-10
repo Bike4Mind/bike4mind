@@ -20,6 +20,7 @@ public final class MediaGalleryViewModel {
   @ObservationIgnored private var isRefreshing = false
   /// Bumped on every filter change so a slow response for the old filter cannot overwrite the new one.
   @ObservationIgnored private var generation = 0
+  @ObservationIgnored private var loadGuard = LoadMoreGuard()
 
   /// - Parameter onLatestImage: told about the newest image whenever a refresh lands its first page;
   ///   the app uses it to keep the "Latest generation" widget current.
@@ -53,6 +54,7 @@ public final class MediaGalleryViewModel {
     items = page.items
     hasMore = page.hasMore
     nextPage = 2
+    loadGuard.listReplaced()
     loadMoreError = nil
     state = .loaded
   }
@@ -61,6 +63,7 @@ public final class MediaGalleryViewModel {
     guard kind != self.kind else { return }
     self.kind = kind
     generation += 1
+    loadGuard.listReplaced()
     items = []
     hasMore = false
     nextPage = 1
@@ -71,6 +74,11 @@ public final class MediaGalleryViewModel {
   }
 
   public func refresh() async {
+    await performRefresh()
+    await retryDroppedLoadMore()
+  }
+
+  private func performRefresh() async {
     guard !isRefreshing else { return }
     isRefreshing = true
     let requested = generation
@@ -97,22 +105,36 @@ public final class MediaGalleryViewModel {
   }
 
   public func loadMore() async {
+    await performLoadMore()
+    await retryDroppedLoadMore()
+  }
+
+  private func performLoadMore() async {
     guard canLoadMore else { return }
     isLoadingMore = true
-    let requested = generation
     defer { isLoadingMore = false }
+    let ticket = loadGuard.begin()
     do {
       let page = try await api.listMedia(kind: kind, page: nextPage, limit: pageSize)
-      guard requested == generation else { return }
+      guard loadGuard.accept(ticket) else { return }
       let known = Set(items.map(\.id))
       items += page.items.filter { !known.contains($0.id) }
       hasMore = page.hasMore
       nextPage += 1
       loadMoreError = nil
+    } catch is CancellationError {
+      return
     } catch {
-      guard requested == generation else { return }
+      guard loadGuard.accept(ticket) else { return }
       loadMoreError = (error as? APIError) ?? .malformedResponse
     }
+  }
+
+  /// Runs the load-more a refresh or filter change dropped, once neither a refresh nor a load-more is running.
+  private func retryDroppedLoadMore() async {
+    guard !isRefreshing else { return }
+    guard loadGuard.takeRetry(), canLoadMore else { return }
+    await loadMore()
   }
 }
 

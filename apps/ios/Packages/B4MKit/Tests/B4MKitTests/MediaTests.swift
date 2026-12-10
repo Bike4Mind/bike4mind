@@ -231,12 +231,15 @@ actor FakeMediaAPI: MediaAPI {
   private(set) var detailCalls = 0
   private var gate: CheckedContinuation<Void, Never>?
   private var holdKind: MediaKind??
+  private var heldPage: Int?
 
   func setPages(_ pages: [Int: MediaPage]) { self.pages = pages }
   func setDetail(_ detail: [MediaItem]) { self.detail = detail }
   func setFailure(_ failure: APIError?) { self.failure = failure }
   /// Parks listings for `kind` until `release()`, to let a test change filters mid-flight.
   func hold(kind: MediaKind?) { holdKind = .some(kind) }
+  /// Parks the next listing of `page` until `release()`; the scripted page or failure is read on release.
+  func hold(page: Int) { heldPage = page }
 
   func release() {
     holdKind = nil
@@ -246,7 +249,12 @@ actor FakeMediaAPI: MediaAPI {
 
   func listMedia(kind: MediaKind?, page: Int, limit: Int) async throws -> MediaPage {
     listCalls.append((kind, page))
-    if case .some(let held) = holdKind, held == kind { await withCheckedContinuation { gate = $0 } }
+    if case .some(let held) = holdKind, held == kind {
+      await withCheckedContinuation { gate = $0 }
+    } else if page == heldPage {
+      heldPage = nil
+      await withCheckedContinuation { gate = $0 }
+    }
     if let failure { throw failure }
     return pages[page] ?? MediaPage(items: [], hasMore: false)
   }
@@ -377,6 +385,81 @@ final class MediaGalleryViewModelTests: XCTestCase {
     await api.release()
     await first.value
     XCTAssertEqual(model.items.map(\.id), ["fresh"])
+  }
+
+  func testALoadMoreDroppedByARefreshIsNotAppendedAndTheNextPageLoadsOnItsOwn() async {
+    let api = FakeMediaAPI()
+    await api.setPages([
+      1: MediaPage(items: [image("a")], hasMore: true), 2: MediaPage(items: [image("b")], hasMore: false),
+    ])
+    let model = MediaGalleryViewModel(api: api)
+    await model.load()
+    await api.hold(page: 2)
+    let loadMore = Task { await model.loadMore() }
+    while await api.listCalls.count < 2 { await Task.yield() }
+
+    await api.setPages([
+      1: MediaPage(items: [image("x")], hasMore: true), 2: MediaPage(items: [image("y")], hasMore: false),
+    ])
+    await model.refresh()
+    XCTAssertEqual(model.items.map(\.id), ["x"])
+    await api.release()
+    await loadMore.value
+
+    XCTAssertEqual(model.items.map(\.id), ["x", "y"])
+    XCTAssertNil(model.loadMoreError)
+    let calls = await api.listCalls
+    XCTAssertEqual(calls.map(\.page), [1, 2, 1, 2])
+  }
+
+  func testAFailedLoadMoreDroppedByARefreshReportsNoErrorAndRetries() async {
+    let api = FakeMediaAPI()
+    await api.setPages([1: MediaPage(items: [image("a")], hasMore: true)])
+    let model = MediaGalleryViewModel(api: api)
+    await model.load()
+    await api.hold(page: 2)
+    await api.setFailure(.rateLimited)
+    let loadMore = Task { await model.loadMore() }
+    while await api.listCalls.count < 2 { await Task.yield() }
+
+    await api.setFailure(nil)
+    await api.setPages([
+      1: MediaPage(items: [image("x")], hasMore: true), 2: MediaPage(items: [image("y")], hasMore: false),
+    ])
+    await model.refresh()
+    await api.setFailure(.rateLimited)
+    await api.release()
+    await loadMore.value
+
+    XCTAssertEqual(model.items.map(\.id), ["x"])
+    XCTAssertEqual(model.loadMoreError, .rateLimited)
+    let calls = await api.listCalls
+    XCTAssertEqual(calls.map(\.page), [1, 2, 1, 2])
+  }
+
+  func testALoadMoreForTheOldFilterIsRetriedForTheNewOne() async {
+    let api = FakeMediaAPI()
+    await api.setPages([
+      1: MediaPage(items: [image("a")], hasMore: true), 2: MediaPage(items: [image("b")], hasMore: false),
+    ])
+    let model = MediaGalleryViewModel(api: api)
+    await model.load()
+    await api.hold(page: 2)
+    let loadMore = Task { await model.loadMore() }
+    while await api.listCalls.count < 2 { await Task.yield() }
+
+    await api.setPages([
+      1: MediaPage(items: [image("i1")], hasMore: true), 2: MediaPage(items: [image("i2")], hasMore: false),
+    ])
+    await model.select(kind: .image)
+    XCTAssertEqual(model.items.map(\.id), ["i1"])
+    await api.release()
+    await loadMore.value
+
+    XCTAssertEqual(model.items.map(\.id), ["i1", "i2"])
+    let calls = await api.listCalls
+    XCTAssertEqual(calls.map(\.kind), [nil, nil, .image, .image])
+    XCTAssertEqual(calls.map(\.page), [1, 2, 1, 2])
   }
 
   func testNewestImageIsReportedAfterARefresh() async {

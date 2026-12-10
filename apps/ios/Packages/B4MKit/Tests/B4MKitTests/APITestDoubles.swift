@@ -107,9 +107,21 @@ actor FakeAPI: B4MAPI {
     heldSessionLists.removeAll()
   }
 
+  private var heldSessionCursors: Set<String?> = []
+  private var parkedSessionCursors: [String?: CheckedContinuation<Void, Never>] = [:]
+
+  /// Parks the next `listSessions` for `cursor` until `releaseSessionList(cursor:)`; the scripted page is read
+  /// on release.
+  func holdSessionList(cursor: String?) { heldSessionCursors.insert(cursor) }
+
+  func releaseSessionList(cursor: String?) { parkedSessionCursors.removeValue(forKey: cursor)?.resume() }
+
   func listSessions(cursor: String?, limit: Int) async throws -> Page<SessionSummary> {
     sessionCursors.append(cursor)
     if holdingSessionLists { await withCheckedContinuation { heldSessionLists.append($0) } }
+    if heldSessionCursors.remove(cursor) != nil {
+      await withCheckedContinuation { parkedSessionCursors[cursor] = $0 }
+    }
     try Task.checkCancellation()
     if let failure { throw failure }
     return sessionPages[cursor] ?? Page(items: [], nextCursor: nil)

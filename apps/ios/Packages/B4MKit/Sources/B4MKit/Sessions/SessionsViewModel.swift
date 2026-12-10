@@ -27,8 +27,9 @@ public final class SessionsViewModel {
   private var mutatingIDs: Set<String> = []
   /// Deletes in flight. A refresh or next page the server answers before it commits would show the row again.
   @ObservationIgnored private var pendingDeleteIDs: Set<String> = []
-  /// Bumped each time a refresh replaces the loaded pages, which makes an index taken before it meaningless.
-  @ObservationIgnored private var listEpoch = 0
+  /// Its epoch moves each time a refresh replaces the loaded pages, which drops a next page fetched for the old
+  /// ones and makes an index taken before it meaningless.
+  @ObservationIgnored private var loadGuard = LoadMoreGuard()
   @ObservationIgnored private let onDeleted: @MainActor (String) async -> Void
   @ObservationIgnored private let onRenamed: @MainActor (String, String) async -> Void
   /// Bumped by `reset()`. Work that awaited across a reset belongs to the previous account and must not write.
@@ -67,7 +68,10 @@ public final class SessionsViewModel {
 
   public func refresh() async {
     if let refreshTask { return await refreshTask.value }
-    let task = Task { await self.performRefresh() }
+    let task = Task {
+      await self.performRefresh()
+      await self.retryDroppedLoadMore()
+    }
     refreshTask = task
     await task.value
   }
@@ -83,7 +87,7 @@ public final class SessionsViewModel {
       let page = try await api.listSessions(cursor: nil, limit: pageSize)
       guard generation == self.generation else { return }
       pages.replace(with: page)
-      listEpoch += 1
+      loadGuard.listReplaced()
       sessions = visibleItems
       isShowingCachedRows = false
       loadMoreError = nil
@@ -104,20 +108,33 @@ public final class SessionsViewModel {
   }
 
   public func loadMore() async {
+    await performLoadMore()
+    await retryDroppedLoadMore()
+  }
+
+  private func performLoadMore() async {
     guard let cursor = pages.nextCursor, !isLoadingMore, refreshTask == nil, !isShowingCachedRows else { return }
     let generation = self.generation
     isLoadingMore = true
     defer { if generation == self.generation { isLoadingMore = false } }
+    let ticket = loadGuard.begin()
     do {
       let page = try await api.listSessions(cursor: cursor, limit: pageSize)
-      guard generation == self.generation else { return }
+      guard generation == self.generation, loadGuard.accept(ticket) else { return }
       pages.append(page)
       sessions = visibleItems
       loadMoreError = nil
     } catch {
-      guard generation == self.generation, !Self.isCancellation(error) else { return }
+      guard generation == self.generation, !Self.isCancellation(error), loadGuard.accept(ticket) else { return }
       loadMoreError = Self.apiError(from: error)
     }
+  }
+
+  /// Runs the load-more a refresh dropped, once neither that refresh nor a load-more is still running.
+  private func retryDroppedLoadMore() async {
+    guard refreshTask == nil else { return }
+    guard loadGuard.takeRetry(), pages.hasMore, !isLoadingMore, !isShowingCachedRows else { return }
+    await loadMore()
   }
 
   /// Pages until the list is exhausted or a page fails, so a title query can reach older notebooks. Waits out a
@@ -192,7 +209,7 @@ public final class SessionsViewModel {
 
     let original = sessions[index]
     let pageIndex = pages.items.firstIndex(where: { $0.id == id })
-    let epoch = listEpoch
+    let epoch = loadGuard.epoch
     remove(id)
     do {
       try await api.deleteSession(id: id)
@@ -206,7 +223,7 @@ public final class SessionsViewModel {
       if pages.items.contains(where: { $0.id == id }) {
         // A refresh or next page brought the row back while it was hidden; show the server's order.
         sessions = visibleItems
-      } else if epoch == listEpoch, !sessions.contains(where: { $0.id == id }) {
+      } else if epoch == loadGuard.epoch, !sessions.contains(where: { $0.id == id }) {
         // After a refresh the old index points into a different first page; the row returns with its page.
         if let pageIndex { pages.insertItem(original, at: pageIndex) }
         sessions.insert(original, at: min(index, sessions.count))
@@ -225,6 +242,7 @@ public final class SessionsViewModel {
   /// Sign-out: rows belong to the account that fetched them.
   public func reset() {
     generation += 1
+    loadGuard.cancel()
     pages = PageAccumulator()
     sessions = []
     state = .idle
