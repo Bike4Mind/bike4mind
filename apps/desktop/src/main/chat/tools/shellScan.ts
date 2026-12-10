@@ -7460,6 +7460,8 @@ export async function scanShell(
     const sends: ShellScan['sends'] = [];
     let setsEnvironment = false;
     const writtenCommands = new Set<number>();
+    // A list's or pipeline's command that a write redirect on the whole statement feeds, with that redirect's text.
+    const redirectedWords = new Map<number, string>();
     const writes = new Set<string>();
     const writtenTrees = new Set<string>();
     // Commands that write, or may change what git or a walk lists, in the order read; see `trusted`.
@@ -9430,7 +9432,8 @@ export async function scanShell(
         !runsOpaqueScript(name, wrappedRest);
       // Exact rules must name the unsafe syntax too: dropping an assignment or output redirect
       // would let `Bash(git status)` cover `GIT_CONFIG_PARAMETERS=... git status` or a file write.
-      const original = node.parent?.type === 'redirected_statement' ? node.parent.text : node.text;
+      const original =
+        node.parent?.type === 'redirected_statement' ? node.parent.text : (redirectedWords.get(node.id) ?? node.text);
       const expandedText = expanded === null ? '' : commandTokens(expanded).join(' ');
       const entry: ShellCommand = {
         text: normalised.join(' '),
@@ -10480,8 +10483,13 @@ export async function scanShell(
       if (hasWriteRedirect(node)) {
         readOnly = false;
         const command = receiver ? redirectedCommand(receiver) : null;
-        if (command) writtenCommands.add(command.id);
-        else commands.push({ text: node.text, always: node.text, coverable: false, words: node.text });
+        if (command) {
+          writtenCommands.add(command.id);
+          const redirects = node.namedChildren.filter(
+            (child): child is Node => child !== null && child.id !== body?.id && child.type.endsWith('redirect')
+          );
+          redirectedWords.set(command.id, [command.text, ...redirects.map(child => child.text)].join(' '));
+        } else commands.push({ text: node.text, always: node.text, coverable: false, words: node.text });
       }
       const before = unreadOperands;
       let uncertain = false;
