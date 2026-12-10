@@ -78,7 +78,8 @@ test.describe('Chat history list', () => {
 
     await test.step('send the first prompt of a new chat', async () => {
       await navigationPage.navigateToNewChat();
-      await modelSelector.selectTextModel('GPT-4.1 Mini', { disableSmartTools: true });
+      // A cheap model that PR previews also offer: they carry no OpenAI key.
+      await modelSelector.selectTextModel('Claude Haiku 4.5', { disableSmartTools: true });
       await chatPage.sendMessageAndWaitForResponse(prompts.capital.prompt);
       await expect(page).toHaveURL(/\/notebooks\/[^/?#]+/, { timeout: TIMEOUTS.ACTION });
     });
