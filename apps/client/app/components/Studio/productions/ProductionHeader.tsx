@@ -13,7 +13,7 @@ import {
   type StudioOutputAspectRatio,
 } from '@bike4mind/common';
 import { compositionErrorMessage, useUpdateStudioComposition } from '@client/app/hooks/data/studioCompositions';
-import ProductionSaveStatusText, { type ProductionSaveStatus } from './FieldSaveStatus';
+import ProductionSaveStatusText, { type ProductionSaveStatus } from './ProductionSaveStatus';
 import { SIZE_CHIP_HEIGHT, SizeChip, aspectTestId, aspectText, aspectTooltip } from './outputAspects';
 import { useReportDirty } from './useFieldAutosave';
 

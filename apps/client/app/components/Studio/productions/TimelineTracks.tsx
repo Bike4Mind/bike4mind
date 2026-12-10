@@ -24,7 +24,7 @@ import type { TimelineFile } from './useTimelineFiles';
 
 export type AddClipRequest = { kind: 'video' | 'image' | 'voice' | 'sfx' | 'music' | 'captions' };
 
-export const TRACK_LABELS: Record<StudioTimelineTrackKind, string> = {
+const TRACK_LABELS: Record<StudioTimelineTrackKind, string> = {
   video: 'Video',
   voice: 'Voice',
   sfx: 'Sound effects',
@@ -210,7 +210,7 @@ type TimelineTracksProps = {
 type LaneSpec = { kind: StudioTimelineTrackKind; track: StudioTimelineTrack | null; label: string };
 
 /** Only lanes with clips, so empty tracks do not repeat as blank rows. Captions always keep a lane to add to. */
-export const laneRows = (timeline: StudioTimeline): LaneSpec[] =>
+const laneRows = (timeline: StudioTimeline): LaneSpec[] =>
   STUDIO_TIMELINE_TRACK_KINDS.flatMap((kind): LaneSpec[] => {
     const tracks = timeline.tracks.filter(track => track.kind === kind && track.clips.length > 0);
     if (tracks.length === 0) {
@@ -233,7 +233,7 @@ const rulerStepMs = (durationMs: number) =>
 const percent = (ms: number, durationMs: number) => `${(ms / durationMs) * 100}%`;
 
 /** How long before the cut ends the music stops, or 0 when it runs to the end (or there is none). */
-export const musicShortfallMs = (timeline: StudioTimeline): number => {
+const musicShortfallMs = (timeline: StudioTimeline): number => {
   let end = -1;
   for (const track of timeline.tracks) {
     if (track.kind !== 'music' || !track.enabled) continue;
