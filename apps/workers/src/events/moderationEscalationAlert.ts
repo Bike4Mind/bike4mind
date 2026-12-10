@@ -47,8 +47,14 @@ export type ModerationEscalationMessageInput = {
 
 const severe = (alert: ModerationEscalation) => alert.reasons.includes('severe_category');
 const pendingSuspension = (alert: ModerationEscalation) => alert.reasons.includes('suspend_pending');
+const welfare = (alert: ModerationEscalation) => alert.reasons.includes('welfare');
+const welfareOnly = (alert: ModerationEscalation) => welfare(alert) && !severe(alert) && !pendingSuspension(alert);
+
+const WELFARE_ACTION =
+  'Read the flagged prompts. If the user seems to be in distress, reach out with support resources. Otherwise return them to active.';
 
 function titleOf(alert: ModerationEscalation): string {
+  if (welfareOnly(alert)) return 'Possible user welfare concern';
   if (severe(alert) && pendingSuspension(alert)) return 'Severe moderation hit; user pending suspension';
   if (severe(alert)) return 'Severe moderation hit';
   return 'User pending suspension for repeated moderation hits';
@@ -65,9 +71,12 @@ export function buildModerationEscalationMessage(input: ModerationEscalationMess
   const accountLine = account
     ? `${formatAccountAge(account.ageMs)}, ${FUNDING_LABELS[account.funding]}`
     : 'unavailable';
-  const action = severe(alert)
-    ? 'Review this user now: confirm the suspension or clear them from the review list.'
-    : 'Review the hits and appeal, then confirm the suspension, keep them throttled, or return them to active.';
+  const action = welfareOnly(alert)
+    ? WELFARE_ACTION
+    : severe(alert)
+      ? 'Review this user now: confirm the suspension or clear them from the review list.'
+      : 'Review the hits and appeal, then confirm the suspension, keep them throttled, or return them to active.';
+  const sections = welfare(alert) && !welfareOnly(alert) ? [action, WELFARE_ACTION] : [action];
   const buttons = appUrl
     ? [
         { label: 'Open user', url: toAbsoluteUrl(appUrl, `/admin/users/${encodeURIComponent(alert.userId)}`) },
@@ -85,7 +94,7 @@ export function buildModerationEscalationMessage(input: ModerationEscalationMess
       `*Account*\n${escapeSlackText(accountLine)}`,
       `*Flagged by*\n${MODERATION_SOURCE_LABELS[alert.source]}`,
     ],
-    sections: [escapeSlackText(action)],
+    sections: sections.map(escapeSlackText),
     buttons,
     context: [escapeSlackText(stage), level === 'page' ? 'page' : 'warning', 'text-prompt moderation'],
     summary: `${categories}; ${alert.hitsInWindow} hit(s) in 24h`,

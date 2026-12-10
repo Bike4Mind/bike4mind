@@ -81,6 +81,39 @@ describe('buildModerationEscalationMessage', () => {
     expect(message.text).toContain('Severe moderation hit; user pending suspension');
   });
 
+  it('warns with a welfare title and action for a welfare-only alert', () => {
+    const message = buildModerationEscalationMessage({
+      alert: { ...severeAlert, reasons: ['welfare'], categories: ['self-harm'], hitsInWindow: 0 },
+      account: null,
+      stage: 'production',
+      appUrl: 'https://app.example.com',
+    });
+    const pending = buildModerationEscalationMessage({
+      alert: { ...severeAlert, reasons: ['suspend_pending'], categories: ['hate'] },
+      account: null,
+      stage: 'production',
+      appUrl: 'https://app.example.com',
+    });
+
+    expect(message.text).toContain('Possible user welfare concern');
+    expect(textOf(message)).toContain('reach out with support resources');
+    expect(textOf(message)).not.toContain('confirm the suspension');
+    expect(message.attachments?.[0].color).toEqual(pending.attachments?.[0].color);
+  });
+
+  it('keeps the pending-suspension title and adds the welfare line when both apply', () => {
+    const message = buildModerationEscalationMessage({
+      alert: { ...severeAlert, reasons: ['suspend_pending', 'welfare'], categories: ['violence', 'self-harm'] },
+      account: null,
+      stage: 'production',
+      appUrl: 'https://app.example.com',
+    });
+
+    expect(message.text).toContain('User pending suspension');
+    expect(textOf(message)).toContain('confirm the suspension');
+    expect(textOf(message)).toContain('reach out with support resources');
+  });
+
   it('names the flagging source and omits the buttons without an app url', () => {
     const message = buildModerationEscalationMessage({
       alert: { ...severeAlert, source: 'provider' },

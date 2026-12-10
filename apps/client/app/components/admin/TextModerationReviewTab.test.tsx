@@ -29,6 +29,7 @@ const row = (id: string, status: string, overrides: Record<string, unknown> = {}
   email: `${id}@example.test`,
   createdAt: null,
   hasUnreviewedSevereHit: false,
+  hasUnreviewedWelfareHit: false,
   moderation: { status, hitCount: 1, lastHitAt: null, hits: [hit(['violence'])], ...overrides },
 });
 
@@ -107,6 +108,15 @@ describe('TextModerationReviewTab', () => {
     renderTab();
 
     expect(screen.getByText('Severe category')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('text-moderation-row-actions-u1'));
+    expect(screen.getByTestId('text-moderation-row-active-u1')).toBeInTheDocument();
+  });
+
+  it('marks an active user with an unreviewed self-harm hit as Welfare and offers Return to active', () => {
+    loaded([{ ...row('u1', 'active', { hits: [hit(['self-harm/instructions'])] }), hasUnreviewedWelfareHit: true }]);
+    renderTab();
+
+    expect(screen.getByText('Welfare')).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('text-moderation-row-actions-u1'));
     expect(screen.getByTestId('text-moderation-row-active-u1')).toBeInTheDocument();
   });
