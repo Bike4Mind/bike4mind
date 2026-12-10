@@ -214,7 +214,7 @@ export const SECRET_ROTATION_CONFIG: { [key: string]: SecretRotationEntry } = {
     rotationProcess: 'Rotate in LinkedIn developer portal and update SST Secret',
   },
 
-  // ── SecOps Ingest / Dispatch / Workflow Tokens ─────────────────────────────
+  // ── SecOps Ingest / Workflow Tokens ─────────────────────────────
   SECOPS_ZAP_INGEST_TOKEN: {
     description: 'SecOps — OWASP ZAP result ingest token',
     rotationIntervalDays: 180,
