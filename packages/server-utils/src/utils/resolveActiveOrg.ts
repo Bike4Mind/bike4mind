@@ -7,10 +7,18 @@ import { organizationRepository } from '@bike4mind/database/models/infra/admin/O
  *
  * The active org is client-supplied, so it can never be trusted blindly: a caller must not be
  * able to act as an org they don't belong to - whether that means scoping a data lake into
- * another org's namespace, or billing another org's credit pool (the two current callers). We
- * confirm membership via the same share-access gate the org read path uses
- * (`shareable.findAccessibleById`, as `organizationService.get` does); admins pass through since
- * the gates already grant them access to every org.
+ * another org's namespace, or billing another org's credit pool. We confirm membership via the
+ * same share-access gate the org read path uses (`shareable.findAccessibleById`, as
+ * `organizationService.get` does); admins pass through since the gates already grant them access
+ * to every org.
+ *
+ * Admin rule: a platform admin may name any existing org, including as the payer of a request,
+ * because acting on behalf of an org is a deliberate admin workflow shared with the non-billing
+ * callers. That spend is recorded rather than blocked: the billing entry points
+ * (resolveRequestBillingOrgId, resolveCompletionBillingOrgId) call `recordAdminNonMemberBilling`
+ * (./orgBillingAudit) once this resolves, which writes an `org.billing.admin_non_member` audit entry
+ * when the admin is not a member of the org. This resolver stays free of that write so its
+ * scoping-only callers (data lakes, projects, sessions, artifacts) are unaffected.
  *
  * Returns the validated org id when the caller supplied one they belong to, or `undefined` when
  * none was supplied (personal scope - the default). For a non-admin, an org they can't access and
