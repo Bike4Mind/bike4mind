@@ -101,4 +101,12 @@ describe('POST /api/admin/security-scan-schedule/[scanType] audit entries', () =
     expect(repo.create).not.toHaveBeenCalled();
     expect(recordAdminActionFromRequest).not.toHaveBeenCalled();
   });
+
+  it('rejects a scan type the scheduler does not start on read, before reading a schedule', async () => {
+    const { req, res } = createMocks({ method: 'GET', query: { scanType: 'cloud' } });
+    (req as any).user = { id: 'admin-1', isAdmin: true };
+
+    await expect(handlers.schedule.get(req, res)).rejects.toThrow('Invalid scan type. Must be: web');
+    expect(repo.findByStageAndScanType).not.toHaveBeenCalled();
+  });
 });

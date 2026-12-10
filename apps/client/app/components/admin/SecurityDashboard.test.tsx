@@ -350,6 +350,7 @@ describe('SecurityDashboard scan panel headers', () => {
     expect(screen.getByTestId('web-security-schedule-toggle-detail')).toHaveTextContent('Every Sunday at 02:00 UTC.');
 
     fireEvent.click(screen.getByTestId('scan-summary-stub-prowler'));
+    expect(screen.queryByTestId('web-security-schedule-toggle')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Weekly automated scan')).not.toBeInTheDocument();
   });
 });
