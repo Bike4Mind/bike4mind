@@ -35,7 +35,8 @@ public enum LakeFileKind: String, Sendable, Equatable {
   /// Decides from the MIME type, falling back to the extension when the type is empty or generic
   /// (uploads often arrive as `application/octet-stream`).
   public init(mimeType: String, fileName: String) {
-    let mime = mimeType.split(separator: ";").first.map(String.init)?
+    let mime =
+      mimeType.split(separator: ";").first.map(String.init)?
       .trimmingCharacters(in: .whitespaces).lowercased() ?? ""
     let ext = (fileName as NSString).pathExtension.lowercased()
     switch mime {
