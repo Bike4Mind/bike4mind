@@ -2,13 +2,10 @@ import { useSessions } from '@client/app/contexts/SessionsContext';
 import { Box, IconButton, Tooltip } from '@mui/joy';
 import Grid from '@mui/joy/Grid';
 import React, { useCallback, useState } from 'react';
-import SearchBar from './SearchBar';
-import useSessionLayout from '@client/app/hooks/useSessionLayout';
 import { useSearch } from '@tanstack/react-router';
 import { useGetProject } from '@client/app/hooks/data/projects';
 import { useGetSession } from '@client/app/hooks/data/sessions';
 import Breadcrumbs from '../common/Breadcrumbs';
-import { useTranslation } from 'react-i18next';
 import { useNotebookSearch } from '@client/app/contexts/NotebookSearchContext';
 import PushPinIcon from '@mui/icons-material/PushPin';
 import PushPinOutlinedIcon from '@mui/icons-material/PushPinOutlined';
@@ -30,23 +27,16 @@ import { isUserTemporaryChat } from './TemporaryChatPill';
 
 type SessionTopProps = {
   listClosed?: boolean;
-  /**
-   * Enable search bar
-   * @default true
-   */
-  enableSearch?: boolean;
   onChatWidthToggle?: (isFullWidth: boolean) => void;
 };
 
-const SessionTop: React.FC<SessionTopProps> = ({ enableSearch = true, onChatWidthToggle }) => {
+const SessionTop: React.FC<SessionTopProps> = ({ onChatWidthToggle }) => {
   const { currentSession, currentSessionId } = useSessions();
   const temporaryChat = isUserTemporaryChat(currentSession);
   const { data: cachedSession } = useGetSession(currentSessionId ?? null);
-  const layout = useSessionLayout(s => s.layout);
   const { projectId } = useSearch({ strict: false }) as { projectId?: string };
   const { data: project } = useGetProject(projectId as string);
-  const { t } = useTranslation();
-  const { search, setSearch, showPinnedOnly, setShowPinnedOnly } = useNotebookSearch();
+  const { showPinnedOnly, setShowPinnedOnly } = useNotebookSearch();
   const [isFullWidth, setIsFullWidth] = useState(false);
   const queryClient = useQueryClient();
   const { copied, handleCopyToClipboard } = useCopyToClipboard();
@@ -83,7 +73,7 @@ const SessionTop: React.FC<SessionTopProps> = ({ enableSearch = true, onChatWidt
           width: '100%',
           // The row's height must not depend on what it holds: DataLakeToggle mounts only after the
           // authed admin settings load (or never, when EnableDataLakes is off), and the new-chat
-          // splash below would move by its 32px either way. 32px = the pill and the search bar.
+          // splash below would move by its 32px either way. 32px = the pill and the icon buttons.
           minHeight: 32,
           justifyContent: 'space-between',
           alignItems: 'center',
@@ -113,10 +103,10 @@ const SessionTop: React.FC<SessionTopProps> = ({ enableSearch = true, onChatWidt
         {temporaryChat && <TemporaryChatMarker reportAnchor />}
         {/* Opposite the Data Lakes pill on a new chat; it renders nothing where the choice cannot apply. */}
         {!currentSessionId && <TemporaryChatToggle />}
-        {enableSearch && !!currentSession && (
+        {!!currentSession && (
           <Box
             sx={{
-              display: { xs: 'none', sm: 'flex' }, // Hide on mobile, searchbar now in NotebookHeader
+              display: { xs: 'none', sm: 'flex' },
               alignItems: 'center',
               justifySelf: 'end',
               gap: 1.5,
@@ -125,24 +115,6 @@ const SessionTop: React.FC<SessionTopProps> = ({ enableSearch = true, onChatWidt
             {/* Background subagent indicator — hidden when count is 0, so this
                 slot collapses cleanly for the typical non-orchestration session. */}
             <BackgroundAgentBadge sessionId={currentSessionId} />
-            {layout !== 'vertical' && layout !== 'pip' && (
-              <SearchBar
-                handleChange={setSearch}
-                value={search}
-                placeHolder={t('search')}
-                width={'11rem'}
-                height="32px"
-              />
-            )}
-            {(layout === 'vertical' || layout === 'pip') && (
-              <SearchBar
-                handleChange={setSearch}
-                value={search}
-                placeHolder={t('search')}
-                width={'11rem'}
-                height="32px"
-              />
-            )}
             <Tooltip title={copied ? 'Copied!' : 'Copy chat as Markdown'} disableInteractive>
               <IconButton
                 variant="outlined"

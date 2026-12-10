@@ -28,11 +28,7 @@ vi.mock('./ImageContainer', () => ({
   ),
 }));
 vi.mock('@client/app/components/common/HighlightedCode', () => ({
-  default: ({ code, search }: { code: string; search?: string }) => (
-    <pre data-testid="highlighted-code" data-search={search}>
-      {code}
-    </pre>
-  ),
+  default: ({ code }: { code: string }) => <pre data-testid="highlighted-code">{code}</pre>,
 }));
 vi.mock('@client/app/hooks/useContentTruncation', () => ({
   useContentTruncation: ({ content }: { content: string }) => ({
@@ -51,9 +47,9 @@ vi.mock('./CodeBlockHeader', () => ({
 }));
 
 const appTheme = extendTheme({ ...getThemeConfig() });
-const ui = (prompt: string, onEdit = vi.fn(), onSendMessage = vi.fn(), search?: string) => (
+const ui = (prompt: string, onEdit = vi.fn(), onSendMessage = vi.fn()) => (
   <CssVarsProvider theme={appTheme}>
-    <UserPrompt prompt={prompt} messageFiles={[]} search={search} onEdit={onEdit} onSendMessage={onSendMessage} />
+    <UserPrompt prompt={prompt} messageFiles={[]} onEdit={onEdit} onSendMessage={onSendMessage} />
   </CssVarsProvider>
 );
 
@@ -83,43 +79,6 @@ it('sends through the latest onSendMessage after a re-render', () => {
   fireEvent.click(screen.getByTestId('loaded-image'));
   expect(latest).toHaveBeenCalledWith('hi');
   expect(first).not.toHaveBeenCalled();
-});
-
-it('highlights the search term in the prompt text', () => {
-  const { container } = render(ui('a Rainbow over a rainbow', vi.fn(), vi.fn(), 'rainbow'));
-  const marks = Array.from(container.querySelectorAll('mark')).map(mark => mark.textContent);
-  expect(marks).toEqual(['Rainbow', 'rainbow']);
-});
-
-it.each([
-  ['a heading', '# zebra crossing', 'h1 mark'],
-  ['a list item', '- zebra crossing', 'li mark'],
-  ['bold text', 'a **zebra** here', 'strong mark'],
-  ['italic text', 'an *zebra* here', 'em mark'],
-  ['link text', 'a [zebra](https://example.com) here', 'a mark'],
-  ['inline code', 'a `zebra` here', 'code mark'],
-])('highlights the search term in %s', (_, prompt, selector) => {
-  const { container } = render(ui(prompt, vi.fn(), vi.fn(), 'zebra'));
-  expect(container.querySelector(selector)).toHaveTextContent('zebra');
-});
-
-it('passes the search term to a prompt rendered as code', () => {
-  render(ui('const zebra = 1;\nconst b = 2;\nconsole.log(zebra);', vi.fn(), vi.fn(), 'zebra'));
-  expect(screen.getByTestId('highlighted-code')).toHaveAttribute('data-search', 'zebra');
-});
-
-it('marks nothing without a search term', () => {
-  const { container } = render(ui('a rainbow'));
-  expect(container.querySelector('mark')).toBeNull();
-});
-
-it('keeps an approved image mounted when the search term changes', () => {
-  const { rerender, container } = render(ui(IMAGE_PROMPT));
-  fireEvent.click(screen.getByTestId('reply-image-load-btn'));
-  const img = screen.getByTestId('loaded-image');
-  rerender(ui(IMAGE_PROMPT, vi.fn(), vi.fn(), 'look'));
-  expect(screen.getByTestId('loaded-image')).toBe(img);
-  expect(container.querySelector('mark')).toHaveTextContent('look');
 });
 
 it('still renders text and fenced code', () => {

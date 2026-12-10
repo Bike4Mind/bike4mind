@@ -9,7 +9,6 @@ import ImageContainer from './ImageContainer';
 import { GetFileIcon } from '@client/app/utils/fabFileUtils';
 import { FC, memo, useState, useEffect, useMemo, useRef, ComponentProps } from 'react';
 import { useMessageEditMode } from '@client/app/hooks/useMessageEditMode';
-import { rehypeSearchHighlight } from '@client/app/components/GenAI/searchHighlight';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import KeyboardArrowDown from '@mui/icons-material/KeyboardArrowDown';
 import KeyboardArrowUp from '@mui/icons-material/KeyboardArrowUp';
@@ -174,9 +173,8 @@ const remarkPlugins: PluggableList = [remarkBreaks, [remarkMath, { singleDollarT
  */
 const PromptContent: FC<{
   content: string;
-  search?: string;
   onSendMessage?: UserPromptProps['onSendMessage'];
-}> = memo(({ content, search, onSendMessage }) => {
+}> = memo(({ content, onSendMessage }) => {
   const { isCode, language } = isCodeContent(content);
   const markdown = useMemo(() => (isCode ? '' : promoteInlineLatexDollars(content)), [isCode, content]);
 
@@ -198,13 +196,11 @@ const PromptContent: FC<{
     }),
     []
   );
-  // Search marks are a tree transform rather than a renderer concern, so a new search term leaves the
-  // components map, and every element it renders, in place.
-  const rehypePlugins = useMemo<PluggableList>(() => [rehypeKatex, [rehypeSearchHighlight, { search }]], [search]);
+  const rehypePlugins = useMemo<PluggableList>(() => [rehypeKatex], []);
 
   return isCode ? (
     <CodeBlockHeader code={content} language={language}>
-      <HighlightedCode code={content} language={language} search={search} />
+      <HighlightedCode code={content} language={language} />
     </CodeBlockHeader>
   ) : (
     <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={markdownComponents}>
@@ -220,10 +216,9 @@ PromptContent.displayName = 'PromptContent';
  */
 const TruncatablePromptContent: FC<{
   content: string;
-  search?: string;
   isEnabled?: boolean;
   onSendMessage?: UserPromptProps['onSendMessage'];
-}> = ({ content, search, isEnabled = true, onSendMessage }) => {
+}> = ({ content, isEnabled = true, onSendMessage }) => {
   const { needsTruncation, isExpanded, toggleExpanded, displayContent } = useContentTruncation({
     content,
     isEnabled,
@@ -257,7 +252,7 @@ const TruncatablePromptContent: FC<{
           '& p:last-child': { mb: '0 !important' },
         })}
       >
-        <PromptContent content={displayContent} search={search} onSendMessage={onSendMessage} />
+        <PromptContent content={displayContent} onSendMessage={onSendMessage} />
       </Typography>
 
       <ExpandCollapseButton needsTruncation={needsTruncation} isExpanded={isExpanded} onToggle={toggleExpanded} />
@@ -284,7 +279,7 @@ const EditButton: FC<{
   );
 };
 
-const UserPrompt: FC<UserPromptProps> = ({ prompt, messageFiles = [], search, onEdit, onSendMessage, messageId }) => {
+const UserPrompt: FC<UserPromptProps> = ({ prompt, messageFiles = [], onEdit, onSendMessage, messageId }) => {
   const [isEditMode, setIsEditMode] = useState(false);
   const [expandedSnippets, setExpandedSnippets] = useState<Record<string, boolean>>({});
 
@@ -346,7 +341,6 @@ const UserPrompt: FC<UserPromptProps> = ({ prompt, messageFiles = [], search, on
                     [section.meta.id]: !prev[section.meta.id],
                   }));
                 }}
-                search={search}
                 isEditMode={isEditMode}
                 onSendMessage={onSendMessage}
               />
@@ -364,7 +358,7 @@ const UserPrompt: FC<UserPromptProps> = ({ prompt, messageFiles = [], search, on
                 }}
               >
                 {!isEditMode ? (
-                  <TruncatablePromptContent content={section.content} search={search} onSendMessage={onSendMessage} />
+                  <TruncatablePromptContent content={section.content} onSendMessage={onSendMessage} />
                 ) : (
                   <EditModeContent
                     content={prompt}
@@ -485,7 +479,7 @@ const UserPrompt: FC<UserPromptProps> = ({ prompt, messageFiles = [], search, on
       >
         {!isEditMode ? (
           <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 2 }}>
-            <TruncatablePromptContent content={prompt} search={search} onSendMessage={onSendMessage} />
+            <TruncatablePromptContent content={prompt} onSendMessage={onSendMessage} />
 
             {/* Edit button */}
             {!!onEdit && (
@@ -522,10 +516,9 @@ const SnippetSection: FC<{
   section: { content: string; meta: { id: string } };
   isExpanded: boolean;
   onToggle: () => void;
-  search?: string;
   isEditMode: boolean;
   onSendMessage?: UserPromptProps['onSendMessage'];
-}> = ({ section, isExpanded, onToggle, search, isEditMode, onSendMessage }) => {
+}> = ({ section, isExpanded, onToggle, isEditMode, onSendMessage }) => {
   const {
     needsTruncation,
     isExpanded: isTruncationExpanded,
@@ -573,7 +566,7 @@ const SnippetSection: FC<{
               '& p:last-child': { mb: '0 !important' },
             })}
           >
-            <PromptContent content={contentToShow} search={search} onSendMessage={onSendMessage} />
+            <PromptContent content={contentToShow} onSendMessage={onSendMessage} />
           </Typography>
 
           {/* Only show expand button if not already manually expanded and truncation is needed */}

@@ -10,8 +10,6 @@ import SessionSidenavItem from '@client/app/components/Session/SidenavItem';
 import { useSessions } from '@client/app/contexts/SessionsContext';
 import { useRouter, useNavigate } from '@tanstack/react-router';
 import { useTranslation } from 'react-i18next';
-import { useNotebookSearch } from '@client/app/contexts/NotebookSearchContext';
-import SearchBarWithToggle from '@client/app/components/Session/SearchBarWithToggle';
 import { useGetFavoriteSessions, useGetSession } from '@client/app/hooks/data/sessions';
 import { gray } from '@client/app/utils/themes/colors';
 import SessionOwnerBadge from '@client/app/components/Session/SessionOwnerBadge';
@@ -45,7 +43,6 @@ const NotebookHeader = () => {
   const router = useRouter();
   const navigate = useNavigate();
   const isNotebookPage = router.state.location.pathname.startsWith('/notebooks/');
-  const { search, setSearch } = useNotebookSearch();
   const { t } = useTranslation();
   const { data: favoriteSessions = [] } = useGetFavoriteSessions();
   const pageTitle = useMobileHeaderStore(s => s.title);
@@ -141,7 +138,6 @@ const NotebookHeader = () => {
             sx={{ display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0 }}
           >
             <TemporaryChatMarker variant="icon" />
-            <SearchBarWithToggle handleChange={setSearch} value={search} placeHolder={t('search')} />
             <SessionHandoffButton compact key={headerSession.id} sessionId={headerSession.id} />
 
             {/* New Note Button */}

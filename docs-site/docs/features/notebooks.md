@@ -160,13 +160,6 @@ Control response creativity:
 
 ## Advanced Features
 
-### Search Within Notebook
-
-Use the search bar in the header to:
-- Find specific messages by text
-- Filter to show only pinned messages
-- Navigate long conversation histories
-
 ### Layout Options
 
 Customize your workspace:
@@ -233,9 +226,8 @@ See [Smart Tools](./smart-tools.md) for the full guide on every available tool.
 ### Managing Long Conversations
 
 1. **Fork** when starting a new direction
-2. **Search** to find specific exchanges
-3. **Pin** milestones and key decisions
-4. **Create snippets** to preserve important context
+2. **Pin** milestones and key decisions
+3. **Create snippets** to preserve important context
 
 ---
 

@@ -67,7 +67,6 @@ interface ChatHistoryProps {
   onDelete: (messageData: IChatHistoryItem) => void;
   onPinToggle: (messageData: IChatHistoryItem) => void;
   onSendMessage: (messageData: Partial<IChatHistoryItem>, options: SendMessageOptions) => Promise<void>;
-  search: string;
   model: string;
   canUseAdminTools: boolean;
   virtuosoRef: React.RefObject<VirtuosoHandle | null>;
@@ -96,7 +95,6 @@ const ChatHistory: React.FC<ChatHistoryProps> = memo(
     onDelete,
     onPinToggle,
     onSendMessage,
-    search,
     model,
     canUseAdminTools,
     virtuosoRef,
@@ -132,7 +130,6 @@ const ChatHistory: React.FC<ChatHistoryProps> = memo(
             onPinToggle={onPinToggle}
             onSendMessage={onSendMessage}
             isLastMessage={dataIndex === reversedHistory.length - 1}
-            search={search}
             model={model}
             totalMessages={reversedHistory.length}
             chatCompletion={isStreamingItem ? chatCompletion : undefined}
@@ -156,7 +153,6 @@ const ChatHistory: React.FC<ChatHistoryProps> = memo(
         onDelete,
         onPinToggle,
         onSendMessage,
-        search,
         model,
         canUseAdminTools,
         reversedHistory.length,

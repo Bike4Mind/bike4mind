@@ -95,7 +95,6 @@ const historyElement = (
     onDelete={vi.fn()}
     onPinToggle={vi.fn()}
     onSendMessage={vi.fn()}
-    search=""
     model="gpt-4o"
     canUseAdminTools={false}
     virtuosoRef={virtuosoRef as never}

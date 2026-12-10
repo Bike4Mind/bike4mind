@@ -7,9 +7,8 @@ import ImageContainer from '@client/app/components/Session/ImageContainer';
  *
  * The governing choice: elements render as bare semantic HTML and
  * `observatory.css` styles them by descendant selector. An override earns its
- * place here only by doing work CSS cannot - search highlighting, invalid-
- * nesting repair, or the cross-row analysis a table needs before a cell can
- * know how to set itself.
+ * place here only by doing work CSS cannot - invalid-nesting repair, or the
+ * cross-row analysis a table needs before a cell can know how to set itself.
  */
 
 /* --------------------------------------------------------------------------
@@ -164,10 +163,7 @@ export const analyseTable = (table: HastNode): TableMeta => {
  * component map
  * ------------------------------------------------------------------------ */
 
-/**
- * Builds the components map for one reply. Search marks are not added here but by
- * rehypeSearchHighlight (GenAI/searchHighlight.ts), so this map never depends on the search term.
- */
+/** Builds the components map for one reply. */
 export const createMarkdownComponents = (): Components => {
   const Paragraph: Components['p'] = ({ node, children, color, ...props }) => {
     const childArray = React.Children.toArray(children);
