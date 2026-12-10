@@ -855,6 +855,14 @@ const METADATA_ONLY_PROJECTION = { content: 0, chunks: 0, vector: 0, presignedUr
 const CITABLE_PROJECTION =
   '_id deletedAt archivedAt chunkCount vectorizedChunkCount embeddingModel fileName vectorized createdAt';
 
+/**
+ * Public summary fields plus every `IndexStateFile` key (services dataLakeService/retrievalUnavailable.ts),
+ * so `classifyIngestionStatus` sees the same input it would from a full document. Must stay in sync
+ * with that type.
+ */
+export const LAKE_MEMBER_PAGE_PROJECTION =
+  'fileName mimeType fileSize moderationStatus createdAt chunkCount vectorizedChunkCount error chunkStallReason notes chunkRebuildRequestedAt';
+
 /** Row cap for unbounded metadata listings. */
 const CHARGE_STATE_PROJECTION = {
   userId: 1,
@@ -1263,6 +1271,28 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
     const result = await this.fabFileModel
       .find({ _id: idCondition })
       .select('fileName mimeType fileSize moderationStatus createdAt')
+      .sort({ _id: 1 })
+      .limit(limit + 1)
+      .exec();
+
+    return { data: result.slice(0, limit).map(doc => doc.toJSON()), hasMore: result.length > limit };
+  }
+
+  /**
+   * See IFabFileRepository.findLakeMemberPage. The membership filter is itself a top-level `$or`, so
+   * nothing here may spread a second one beside it.
+   */
+  async findLakeMemberPage(scope: DataLakeMembershipScope, { afterId, limit }: { afterId?: string; limit: number }) {
+    if (afterId !== undefined && !mongoose.isObjectIdOrHexString(afterId)) return { data: [], hasMore: false };
+
+    const result = await this.fabFileModel
+      .find({
+        ...buildDataLakeMembershipFilter(scope),
+        deletedAt: null,
+        archivedAt: null,
+        ...(afterId !== undefined && { _id: { $gt: convertId(afterId) } }),
+      })
+      .select(LAKE_MEMBER_PAGE_PROJECTION)
       .sort({ _id: 1 })
       .limit(limit + 1)
       .exec();
