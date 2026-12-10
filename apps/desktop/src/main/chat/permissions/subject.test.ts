@@ -45,6 +45,10 @@ describe('permissionSubject', () => {
     'env X=1 git push origin main',
     'nice git push origin main',
     'if :; then git push origin main; fi',
+    'git -C "my repo" push origin main',
+    "git -c 'user.name=Jane Doe' push origin main",
+    'git --git-dir "a b/.git" push origin main',
+    'FOO="a b" git push origin main',
   ])('lets an ask rule match the part %s of an unreadable script the way the readable path names it', part => {
     const subject = permissionSubject(
       { name: 'bash_execute', input: { command: `cd x && ${part}` } },

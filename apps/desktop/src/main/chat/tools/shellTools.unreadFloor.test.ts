@@ -46,6 +46,10 @@ describe('hard floor on a command the scan cannot read', () => {
     ['rm -rf ~/elsewhere', 'delete-outside-folders'],
     ['rm -rf "$TARGET"', 'delete-outside-folders'],
     ['wsl --unregister Ubuntu', 'wsl-management'],
+    ['git -c "user.name=Jane Doe" push --force origin main', 'force-push'],
+    ["git -C 'my repo' push -f origin main", 'force-push'],
+    ['sh -c "git -c \'user.name=Jane Doe\' clean -fdx"', 'git-clean'],
+    ['rm -rf "/tmp/b4m other dir"', 'delete-outside-folders'],
   ])('holds %j padded past the scan limit', async (command, code) => {
     expect(await stops(`${PADDING}${command}`)).toContain(code);
   });

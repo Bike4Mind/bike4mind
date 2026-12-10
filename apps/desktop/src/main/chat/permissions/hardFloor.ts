@@ -11,7 +11,7 @@ import {
 } from './commandWords';
 import type { ApprovalPrompt } from '../tools/types';
 import { WSL_RUNS } from '../tools/shellScan';
-import { nestedScript, unreadShellParts, withoutQuotes } from './shellText';
+import { nestedScript, shellWords, unreadShellParts, withoutQuotes } from './shellText';
 import type { ApprovalReasonCode, CodedReason } from './approvalReasons';
 
 /**
@@ -129,8 +129,11 @@ export function refusedShellCommand(command: string): string | null {
 /** The facts about one shell command the floor reads; see ShellScan / ShellCommand in shellScan.ts. */
 export type ShellFloorFacts = {
   commands: readonly {
-    /** The command as matched by rules (`ShellCommand.words`). */
-    words: string;
+    /**
+     * The command as matched by rules (`ShellCommand.words`), or, for a command the scan could not read,
+     * its words already split so a quoted word stays whole (shellText.ts shellWords).
+     */
+    words: string | readonly string[];
     /** This part deletes recursively or forcefully, and names or runs in a folder outside the granted ones. */
     deletesOutside?: true;
     /** A `git push` target the scan read, when this part pushes. */
@@ -179,9 +182,11 @@ export function shellFloorReasons(facts: ShellFloorFacts, depth = 0): CodedReaso
       add('volume-delete', 'Deletes container volumes, whose data cannot be brought back.');
     }
     // `eval "npm publish"` and `sh -c 'git clean -fdx'` run their argument as a script: read it the same way.
-    const nested = depth < MAX_NESTING ? nestedScript(words) : null;
+    // The scan's text keeps its quotes, so split it quote-aware to take the script as one whole argument.
+    const runs = typeof command.words === 'string' ? commandWords(shellWords(command.words)).words : words;
+    const nested = depth < MAX_NESTING ? nestedScript(runs) : null;
     if (nested) {
-      const commands = unreadShellParts(nested).map(part => ({ words: withoutQuotes(part) }));
+      const commands = unreadShellParts(nested).map(part => ({ words: shellWords(part) }));
       for (const [code, sentence] of shellFloorReasons(
         { commands, envFiles: [], outbound: [], writes: [] },
         depth + 1
@@ -230,10 +235,11 @@ export type UnreadPlace = { roots: readonly string[]; cwd: string };
  */
 export function unreadShellFloor(command: string, place: UnreadPlace): CodedReason[] {
   const parts = unreadShellParts(command);
-  const programs = parts.map(part => commandWords(withoutQuotes(part)).words);
+  const partWords = parts.map(shellWords);
+  const programs = partWords.map(words => commandWords(words).words);
   const reasons = shellFloorReasons({
-    commands: parts.map((part, index) => ({
-      words: withoutQuotes(part),
+    commands: partWords.map((words, index) => ({
+      words,
       ...(deletesOutsideByText(programs[index], place) ? { deletesOutside: true as const } : {}),
     })),
     envFiles: [...command.matchAll(ENV_NAME)].map(match => match[1]).filter(isCredentialFile),
@@ -241,12 +247,7 @@ export function unreadShellFloor(command: string, place: UnreadPlace): CodedReas
     writes: [...withoutQuotes(command).matchAll(WRITE_TARGET)].map(match => match[1]),
   });
   // Read on the raw words: the scan's wrapper list steps past `wsl` to the command it runs.
-  const rawWords = parts.map(part =>
-    withoutQuotes(part)
-      .trim()
-      .split(/\s+/)
-      .filter(word => !/^[A-Za-z_]\w*=/.test(word))
-  );
+  const rawWords = partWords.map(words => words.filter(word => !/^[A-Za-z_]\w*=/.test(word)));
   if (rawWords.some(managesWsl) && !reasons.some(([code]) => code === 'wsl-management')) {
     reasons.push(['wsl-management', 'Runs a wsl option that manages WSL itself, such as --unregister or --shutdown.']);
   }
