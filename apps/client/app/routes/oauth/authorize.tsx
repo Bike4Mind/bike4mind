@@ -29,6 +29,8 @@ import { toConsentScopes } from './consentScopes';
 interface ConsentInfo {
   clientName: string;
   scopes: string[];
+  /** RFC 9207 issuer, echoed on the denial redirect too. */
+  iss?: string;
 }
 
 const OAuthAuthorizePage = () => {
@@ -46,13 +48,16 @@ const OAuthAuthorizePage = () => {
     client_id,
     redirect_uri,
     response_type,
-    scope = 'openid email profile',
+    // Left to the server when absent: a relying party gets the identity scopes, a connector its MCP defaults.
+    scope,
     state,
     code_challenge,
     code_challenge_method,
     nonce,
     prompt,
     screen_hint,
+    // RFC 8707: an MCP connector names the MCP endpoint it wants a token for.
+    resource,
   } = search;
 
   // Basic param validation
@@ -78,6 +83,7 @@ const OAuthAuthorizePage = () => {
         code_challenge_method,
         nonce,
         prompt,
+        resource,
         ...(consent ? { consent: true } : {}),
       }),
     })
@@ -96,14 +102,14 @@ const OAuthAuthorizePage = () => {
       .then(result => {
         if (!result) return; // Redirecting to login after token reset
 
-        const { code, consent_required, client_name, scopes, error, error_description } = result;
+        const { code, consent_required, client_name, scopes, iss, error, error_description } = result;
         if (error) {
           setStatus('error');
           setErrorMsg(error_description || error);
           return;
         }
         if (consent_required) {
-          setConsentInfo({ clientName: client_name || client_id!, scopes: scopes || [] });
+          setConsentInfo({ clientName: client_name || client_id!, scopes: scopes || [], iss });
           setStatus('consent');
           return;
         }
@@ -111,6 +117,7 @@ const OAuthAuthorizePage = () => {
         const url = new URL(redirect_uri!);
         url.searchParams.set('code', code);
         if (state) url.searchParams.set('state', state);
+        if (iss) url.searchParams.set('iss', iss);
         window.location.href = url.toString();
       })
       .catch(err => {
@@ -124,6 +131,7 @@ const OAuthAuthorizePage = () => {
     const url = new URL(redirect_uri!);
     url.searchParams.set('error', 'access_denied');
     if (state) url.searchParams.set('state', state);
+    if (consentInfo?.iss) url.searchParams.set('iss', consentInfo.iss);
     window.location.href = url.toString();
   };
 

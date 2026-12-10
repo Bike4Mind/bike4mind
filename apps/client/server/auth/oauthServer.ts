@@ -168,6 +168,8 @@ export async function generateAuthCode(params: {
   scopes: string[];
   codeChallenge?: string;
   nonce?: string;
+  /** RFC 8707 resource, for an MCP connector only. */
+  resource?: string;
 }): Promise<string> {
   const code = crypto.randomBytes(32).toString('base64url');
   const expiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
@@ -181,6 +183,7 @@ export async function generateAuthCode(params: {
     codeChallenge: params.codeChallenge ?? '',
     codeChallengeMethod: params.codeChallenge ? 'S256' : undefined,
     nonce: params.nonce,
+    ...(params.resource ? { resource: params.resource } : {}),
     expiresAt,
     used: false,
   });

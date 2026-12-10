@@ -6,6 +6,7 @@ import { logging } from '@server/middlewares/logging';
 import { deployRevision } from '@server/middlewares/deployRevision';
 import errorHandler from '@server/middlewares/errorHandler';
 import { apiKeyAuth } from '@server/middlewares/apiKeyAuth';
+import { connectorGrantAuth } from '@server/middlewares/connectorGrantAuth';
 import { checkBlockedIP } from './checkBlockedIP';
 import { oauthRouteGate } from '@server/middlewares/oauthRouteGate';
 import { impersonationGate, impersonationAnonymousGate } from './impersonationGate';
@@ -102,7 +103,12 @@ interface BaseAPIOptions {
    * Value of the `WWW-Authenticate` header on this route's 401 answers, naming the credential scheme it takes
    * (for example `Bearer`), so a client that arrives without one can learn how to authenticate.
    */
-  authChallenge?: string;
+  authChallenge?: string | (() => string);
+  /**
+   * Accept MCP connector access tokens (`b4mc_...`, connectorGrantAuth.ts) on this route. Only the hosted MCP route
+   * sets it; every other route accepts one only on a request the MCP route dispatches in-process.
+   */
+  acceptConnectorTokens?: boolean;
   /**
    * HTTP methods this route serves (GET implies HEAD). When set, any other method is answered
    * 405 with an `Allow` header AHEAD of the auth chain, so a wrong verb is never misreported as
@@ -240,7 +246,9 @@ export function baseApi<Req extends Request = Request, Res extends Response = Re
       const writeHead = res.writeHead.bind(res) as (...args: unknown[]) => Response;
       res.writeHead = ((...args: unknown[]) => {
         const status = typeof args[0] === 'number' ? args[0] : res.statusCode;
-        if (status === 401 && !res.hasHeader('WWW-Authenticate')) res.setHeader('WWW-Authenticate', authChallenge);
+        if (status === 401 && !res.hasHeader('WWW-Authenticate')) {
+          res.setHeader('WWW-Authenticate', typeof authChallenge === 'function' ? authChallenge() : authChallenge);
+        }
         return writeHead(...args);
       }) as typeof res.writeHead;
       next();
@@ -285,6 +293,15 @@ export function baseApi<Req extends Request = Request, Res extends Response = Re
     // validated/metered/billed - it simply isn't a credential this route knows,
     // and `auth` below rejects the request with 401.
     if (resolvedOptions.auth !== 'jwtOnly') {
+      // A connector token first: it is neither an API key nor a JWT, and is refused outright where not accepted.
+      router.use(
+        connectorGrantAuth({
+          requiredScopes: resolvedOptions.requiredScopes,
+          alsoRequiredScopes: resolvedOptions.alsoRequiredScopes,
+          acceptConnectorTokens: resolvedOptions.acceptConnectorTokens,
+        })
+      );
+
       // Check API key authentication FIRST, before JWT
       // This allows API keys to work independently without requiring JWT/SST setup.
       // requiredScopes (when set) makes an under-scoped key 403 here instead of authorizing.

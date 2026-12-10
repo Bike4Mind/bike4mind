@@ -52,6 +52,7 @@ import { parseSubscriptionDetailSearch } from './components/admin/Subscriptions/
 import { parseModelDetailSearch } from './components/admin/Models/modelDetailSearch';
 import { parseLakePageSearch } from './components/DataLakeWizard/lakePage/lakePageSearch';
 import { optionalStringSearchValue } from './utils/optionalStringSearchValue';
+import { parseOAuthAuthorizeSearch } from './routes/oauth/authorizeSearch';
 import {
   isIntegrationsPageSource,
   PERSONA_LOGIN_PAGE_PATH,
@@ -1638,27 +1639,7 @@ const oauthAuthorizeRoute = createRoute({
       <OAuthAuthorizePage />
     </Suspense>
   ),
-  validateSearch: (
-    search: Record<string, unknown>
-  ): {
-    client_id?: string;
-    redirect_uri?: string;
-    response_type?: string;
-    scope?: string;
-    state?: string;
-    code_challenge?: string;
-    code_challenge_method?: string;
-    nonce?: string;
-  } => ({
-    client_id: optionalStringParam(search, 'client_id'),
-    redirect_uri: optionalStringParam(search, 'redirect_uri'),
-    response_type: optionalStringParam(search, 'response_type'),
-    scope: optionalStringParam(search, 'scope'),
-    state: optionalStringParam(search, 'state'),
-    code_challenge: optionalStringParam(search, 'code_challenge'),
-    code_challenge_method: optionalStringParam(search, 'code_challenge_method'),
-    nonce: optionalStringParam(search, 'nonce'),
-  }),
+  validateSearch: parseOAuthAuthorizeSearch,
 });
 
 // OIDC RP-Initiated Logout (end_session_endpoint) - no layout, public. No consent redirect: signing

@@ -1,6 +1,7 @@
 import passport from 'passport';
 import type { Request, Response, NextFunction } from 'express';
 import { apiKeyAuth } from '@server/middlewares/apiKeyAuth';
+import { connectorGrantAuth } from '@server/middlewares/connectorGrantAuth';
 import type { ApiKeyScopeValue } from '@bike4mind/common';
 import { admitsOptionalAuthSession } from '@server/middlewares/oauthRouteGate';
 
@@ -33,17 +34,16 @@ export function createOptionalAuth(
   requiredScopes?: ApiKeyScopeValue[],
   { grandfatherLegacyKeys = false }: { grandfatherLegacyKeys?: boolean } = {}
 ): OptionalAuthMiddleware {
+  // An MCP connector token is honoured only on a request the hosted MCP route dispatches; anywhere else it 401s.
+  const connectorShim = connectorGrantAuth({ requiredScopes });
   const apiKeyShim = apiKeyAuth(requiredScopes, undefined, { grandfatherLegacyKeys });
-  return (req, res, next) => runOptionalAuth(apiKeyShim, req, res, next);
+  return (req, res, next) => runOptionalAuth([connectorShim, apiKeyShim], req, res, next);
 }
 
-async function runOptionalAuth(
-  apiKeyShim: ReturnType<typeof apiKeyAuth>,
-  req: Request,
-  res: Response,
-  next: NextFunction
-): Promise<void> {
-  // 1) X-API-Key shim - passes through when no key; 401s on an invalid key.
+type CredentialShim = (req: Request, res: Response, next: NextFunction) => unknown;
+
+/** Runs one credential shim to completion: resolves when it calls next() or returns, rejects on its error. */
+async function runShim(shim: CredentialShim, req: Request, res: Response): Promise<void> {
   let shimDone = false;
   await new Promise<void>((resolve, reject) => {
     const cb: NextFunction = (err?: unknown) => {
@@ -51,14 +51,27 @@ async function runOptionalAuth(
       if (err) return reject(err instanceof Error ? err : new Error(String(err)));
       resolve();
     };
-    Promise.resolve(apiKeyShim(req, res, cb))
+    Promise.resolve(shim(req, res, cb))
       .then(() => {
         if (!shimDone) resolve();
       })
       .catch(reject);
   });
-  if (res.headersSent) return;
-  if (req.user) return next();
+}
+
+async function runOptionalAuth(
+  shims: CredentialShim[],
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  // 1) Connector-token and API-key shims - each passes through when its credential is absent and 401s on an
+  //    invalid one.
+  for (const shim of shims) {
+    await runShim(shim, req, res);
+    if (res.headersSent) return;
+    if (req.user) return next();
+  }
 
   // 2) Optional Bearer JWT - only when a Bearer Authorization header is present
   //    (skip `ApiKey ...` and other schemes so we don't run the JWT strategy or

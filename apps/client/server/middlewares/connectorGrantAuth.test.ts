@@ -1,0 +1,150 @@
+import { describe, it, expect, vi, beforeEach, type Mock } from 'vitest';
+import type { Request } from 'express';
+
+const h = vi.hoisted(() => ({
+  resolve: vi.fn(),
+  isApiKeyAccessAllowed: vi.fn(async () => true),
+  resolveUntrustedKeyLimits: vi.fn(async (_u: unknown, key: { rateLimit: unknown }) => ({
+    rateLimit: key.rateLimit,
+    ownerUntrusted: false,
+  })),
+}));
+
+vi.mock('@server/auth/mcpConnector/accessToken', () => ({
+  isConnectorAccessToken: (t: string) => t.startsWith('b4mc_'),
+  resolveConnectorAccessToken: h.resolve,
+}));
+vi.mock('@bike4mind/server-utils/utils/apiKeyAccessGate', () => ({
+  API_KEY_ACCESS_DENIED_MESSAGE: 'denied',
+  isApiKeyAccessAllowed: h.isApiKeyAccessAllowed,
+}));
+vi.mock('@bike4mind/server-utils/utils/apiKeyTrust', () => ({
+  resolveUntrustedKeyLimits: h.resolveUntrustedKeyLimits,
+}));
+vi.mock('@bike4mind/server-utils/auth/assertAccountStateUsable', () => ({ assertAccountStateUsable: vi.fn() }));
+vi.mock('@bike4mind/server-utils/auth/ability', () => ({ default: () => ({ can: () => true }) }));
+
+import { ApiKeyScope, ForbiddenError, MCP_CONNECTOR_RATE_LIMIT, UnauthorizedError } from '@bike4mind/common';
+import { markInProcessDispatch } from '@server/mcp/hosted/dispatchMarker';
+import { connectorGrantAuth } from './connectorGrantAuth';
+
+const TOKEN = 'b4mc_fam1.secret';
+const grant = () => ({
+  user: { id: 'u1', isAdmin: true },
+  clientId: 'https://claude.example/client.json',
+  scopes: [ApiKeyScope.ME_READ, ApiKeyScope.READ_NOTEBOOKS],
+  familyId: 'fam1',
+  grantId: '64b000000000000000000001',
+  grantCreatedAt: new Date(0),
+});
+
+const request = (authorization?: string) =>
+  ({ headers: authorization ? { authorization } : {}, logger: { warn: vi.fn() } }) as unknown as Request & {
+    apiKeyFailureReason?: string;
+  };
+
+const run = async (
+  middleware: ReturnType<typeof connectorGrantAuth>,
+  req: Request
+): Promise<{ error?: unknown; nexted: boolean }> => {
+  const next = vi.fn();
+  try {
+    await middleware(req, {} as never, next);
+    return { nexted: next.mock.calls.length > 0 };
+  } catch (error) {
+    return { error, nexted: false };
+  }
+};
+
+describe('connectorGrantAuth', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    (h.resolve as Mock).mockResolvedValue({ ok: true, grant: grant() });
+  });
+
+  it('ignores any credential that is not a connector token', async () => {
+    for (const header of [undefined, 'Bearer b4m_live_x', 'Bearer eyJ.a.b', 'ApiKey b4mc_x.y']) {
+      const req = request(header);
+      expect(await run(connectorGrantAuth({ acceptConnectorTokens: true }), req)).toEqual({ nexted: true });
+      expect(req.user).toBeUndefined();
+    }
+    expect(h.resolve).not.toHaveBeenCalled();
+  });
+
+  it('refuses a connector token with a 401 on any route but the MCP endpoint', async () => {
+    const result = await run(connectorGrantAuth({ requiredScopes: [ApiKeyScope.ME_READ] }), request(`Bearer ${TOKEN}`));
+    expect(result.error).toBeInstanceOf(UnauthorizedError);
+    expect(h.resolve).not.toHaveBeenCalled();
+  });
+
+  it('accepts a connector token on a request the MCP endpoint dispatches in-process', async () => {
+    const req = request(`Bearer ${TOKEN}`);
+    markInProcessDispatch(req);
+    expect(await run(connectorGrantAuth({ requiredScopes: [ApiKeyScope.READ_NOTEBOOKS] }), req)).toEqual({
+      nexted: true,
+    });
+    expect(req.user?.id).toBe('u1');
+  });
+
+  it('authenticates as a personal, explicit-scope-only, private-ceiling MCP credential limited per grant', async () => {
+    const req = request(`Bearer ${TOKEN}`);
+    await run(connectorGrantAuth({ requiredScopes: [ApiKeyScope.ME_READ], acceptConnectorTokens: true }), req);
+
+    expect(req.apiKeyInfo).toEqual(
+      expect.objectContaining({
+        keyId: grant().grantId,
+        scopes: grant().scopes,
+        explicitScopeOnly: true,
+        exposureCeiling: 'private',
+        billingOwnerType: 'User',
+        rateLimit: { requestsPerMinute: 240, requestsPerDay: 5000 },
+      })
+    );
+    expect(req.apiKeyInfo).not.toHaveProperty('oauthExchangeClientId');
+    expect(req.apiKeyInfo).not.toHaveProperty('organizationId');
+    // A connector never holds the admin scope, so an admin's grant acts as an ordinary user.
+    expect((req.user as { isAdmin?: boolean }).isAdmin).toBe(false);
+  });
+
+  it('admits a grant only on a route naming a scope it holds', async () => {
+    const middleware = (requiredScopes?: ApiKeyScope[]) =>
+      connectorGrantAuth({ requiredScopes, acceptConnectorTokens: true });
+    expect((await run(middleware([ApiKeyScope.WRITE_FILES]), request(`Bearer ${TOKEN}`))).error).toBeInstanceOf(
+      ForbiddenError
+    );
+    expect((await run(middleware(undefined), request(`Bearer ${TOKEN}`))).error).toBeInstanceOf(ForbiddenError);
+  });
+
+  it('answers a revoked or expired token with a 401 and records why', async () => {
+    (h.resolve as Mock).mockResolvedValue({ ok: false, reason: 'revoked' });
+    const req = request(`Bearer ${TOKEN}`);
+    const result = await run(connectorGrantAuth({ acceptConnectorTokens: true }), req);
+    expect(result.error).toBeInstanceOf(UnauthorizedError);
+    expect(req.apiKeyFailureReason).toBe('connector_token:revoked');
+    expect(req.user).toBeUndefined();
+  });
+
+  it('applies the API-access setting the key path applies', async () => {
+    (h.isApiKeyAccessAllowed as Mock).mockResolvedValueOnce(false);
+    const result = await run(
+      connectorGrantAuth({ requiredScopes: [ApiKeyScope.ME_READ], acceptConnectorTokens: true }),
+      request(`Bearer ${TOKEN}`)
+    );
+    expect(result.error).toBeInstanceOf(ForbiddenError);
+  });
+
+  it('checks access and trust as a personal (User-billed) key with the MCP rate limits', async () => {
+    const req = request(`Bearer ${TOKEN}`);
+    await run(connectorGrantAuth({ requiredScopes: [ApiKeyScope.ME_READ], acceptConnectorTokens: true }), req);
+    expect(h.isApiKeyAccessAllowed).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'u1' }),
+      { billingOwnerType: 'User' },
+      req
+    );
+    expect(h.resolveUntrustedKeyLimits).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'u1' }),
+      { rateLimit: { ...MCP_CONNECTOR_RATE_LIMIT }, billingOwnerType: 'User' },
+      req
+    );
+  });
+});

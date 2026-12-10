@@ -82,6 +82,11 @@ const baseBody = {
 // A grammar-valid S256 challenge: 43 base64url chars (RFC 7636 Appendix B example).
 const VALID_CHALLENGE = 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM';
 
+// Every authorization response names the issuer (RFC 9207), read from APP_URL.
+beforeEach(() => {
+  vi.stubEnv('APP_URL', 'https://app.example');
+});
+
 describe('POST /api/oauth/code PKCE hardening', () => {
   beforeEach(() => {
     vi.clearAllMocks();

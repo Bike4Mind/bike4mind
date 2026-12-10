@@ -53,6 +53,9 @@ vi.mock('@bike4mind/database/models/infra/ops/CacheModel', () => ({}));
 vi.mock('@server/middlewares/logging', () => ({ logging: h.observe('logging') }));
 vi.mock('@server/middlewares/deployRevision', () => ({ deployRevision: h.observe('deployRevision') }));
 vi.mock('@server/auth/auth', () => ({ authMiddleware: [h.observe('authMiddleware')], auth: h.observe('auth') }));
+vi.mock('@server/middlewares/connectorGrantAuth', () => ({
+  connectorGrantAuth: () => h.observe('connectorGrantAuth'),
+}));
 vi.mock('@server/middlewares/apiKeyAuth', () => ({ apiKeyAuth: () => h.observe('apiKeyAuth') }));
 vi.mock('@server/middlewares/apiKeyAnomalyDetection', () => ({ apiKeyAnomalyDetection: () => h.observe('anomaly') }));
 vi.mock('@server/middlewares/apiKeyRateLimit', () => ({ apiKeyRateLimit: () => h.observe('rateLimit') }));
@@ -112,6 +115,7 @@ describe('baseApi stamps req.receivedAt on arrival', () => {
       'deployRevision',
       'logging',
       'authMiddleware',
+      'connectorGrantAuth',
       'apiKeyAuth',
       'anomaly',
       'rateLimit',

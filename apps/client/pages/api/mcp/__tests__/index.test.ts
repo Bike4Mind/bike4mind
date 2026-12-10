@@ -57,6 +57,12 @@ vi.mock('@server/middlewares/checkBlockedIP', () => ({
     },
 }));
 
+const mockResolveConnector = vi.hoisted(() => vi.fn());
+vi.mock('@server/auth/mcpConnector/accessToken', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  resolveConnectorAccessToken: (...a: unknown[]) => mockResolveConnector(...a),
+}));
+
 vi.mock('@server/middlewares/apiKeyAnomalyDetection', () => ({
   apiKeyAnomalyDetection: () => (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
@@ -384,7 +390,9 @@ describe('credential screen', () => {
 
     expect(mockExpiredKey).toHaveBeenCalledWith('b4m_live_test', expect.any(Object));
     expect(res.status).toBe(401);
-    expect(res.headers['www-authenticate']).toBe('Bearer');
+    expect(res.headers['www-authenticate']).toBe(
+      'Bearer resource_metadata="https://app.example.test/.well-known/oauth-protected-resource/mcp"'
+    );
     expect(res.json).toMatchObject({
       error: CREDENTIAL_MESSAGES.expired,
       errorCode: 'api_key_expired',
@@ -402,7 +410,9 @@ describe('credential screen', () => {
     const res = await post(toolCall('about_bike4mind'));
 
     expect(res.status).toBe(401);
-    expect(res.headers['www-authenticate']).toBe('Bearer');
+    expect(res.headers['www-authenticate']).toBe(
+      'Bearer resource_metadata="https://app.example.test/.well-known/oauth-protected-resource/mcp"'
+    );
     expect(res.json).toMatchObject({
       error: CREDENTIAL_MESSAGES.expired,
       errorCode: 'api_key_expired',
@@ -576,13 +586,15 @@ describe('keyless', () => {
   }, 60_000);
 
   it.each(['wait_for_job', 'no_such_tool'])(
-    'answers %s with HTTP 200 and the key guidance, not a 401',
+    'answers %s with a 401 whose challenge points at the protected-resource metadata, which starts sign-in',
     async name => {
+      vi.stubEnv('APP_URL', 'https://app.example.test');
       const res = await keyless(toolCall(name));
-      expect(res.status).toBe(200);
-      expect(res.headers['www-authenticate']).toBeUndefined();
-      expect(res.json).toMatchObject({ jsonrpc: '2.0', id: 1, result: { isError: true } });
-      const text = res.json.result.content[0].text as string;
+      expect(res.status).toBe(401);
+      expect(res.headers['www-authenticate']).toBe(
+        'Bearer resource_metadata="https://app.example.test/.well-known/oauth-protected-resource/mcp"'
+      );
+      const text = res.json.error as string;
       expect(text).toContain(
         'claude mcp add --transport http bike4mind https://localhost:3000/mcp --scope user --header'
       );
@@ -625,10 +637,9 @@ describe('keyless', () => {
 
   it('refuses a scope-bearing about fixture before tool registration', async () => {
     const res = await keyless(toolCall('scoped_about_fixture'));
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(401);
     expect(mockRegister).not.toHaveBeenCalled();
-    expect(res.json).toMatchObject({ jsonrpc: '2.0', id: 1, result: { isError: true } });
-    expect(res.json.result.content[0].text).toContain('claude mcp add --transport http bike4mind');
+    expect(res.json.error as string).toContain('claude mcp add --transport http bike4mind');
     expectNoKeyWork();
   }, 60_000);
 
@@ -722,6 +733,40 @@ describe('protocol', () => {
     });
     await route(req as never, res as never);
     expect(res._getStatusCode()).toBe(405);
+  }, 60_000);
+});
+
+describe('connector access token (OAuth sign-in)', () => {
+  const CONNECTOR = 'Bearer b4mc_fam1.secret';
+  const grant = (scopes: string[]) => ({
+    ok: true,
+    grant: {
+      user: { id: USER_ID, _id: USER_ID, groups: [], tags: [], aupAcceptedVersion: 'v1' },
+      clientId: 'https://claude.example/client.json',
+      scopes,
+      familyId: 'fam1',
+      grantId: '65a0000000000000000000aa',
+    },
+  });
+
+  it('serves the tools the grant holds, without an API key lookup', async () => {
+    mockResolveConnector.mockResolvedValue(grant([ApiKeyScope.ME_READ]));
+    const res = await post(rpc('tools/list'), { headers: { authorization: CONNECTOR } });
+    expect(res.status).toBe(200);
+    expect(mockResolveConnector).toHaveBeenCalledWith('b4mc_fam1.secret');
+    expect(mockValidate).not.toHaveBeenCalled();
+    expect((res.json.result.tools as unknown[]).length).toBeGreaterThan(0);
+  }, 60_000);
+
+  it('answers a revoked grant with a 401 that sends the client back to sign-in', async () => {
+    vi.stubEnv('APP_URL', 'https://app.example.test');
+    mockResolveConnector.mockResolvedValue({ ok: false, reason: 'revoked' });
+    const res = await post(rpc('tools/list'), { headers: { authorization: CONNECTOR } });
+    expect(res.status).toBe(401);
+    expect(res.json.error).toBe(CREDENTIAL_MESSAGES.connectorToken);
+    expect(res.headers['www-authenticate']).toBe(
+      'Bearer resource_metadata="https://app.example.test/.well-known/oauth-protected-resource/mcp"'
+    );
   }, 60_000);
 });
 

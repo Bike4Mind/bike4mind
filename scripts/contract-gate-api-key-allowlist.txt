@@ -533,6 +533,7 @@ apps/client/pages/api/notebooks/export.ts
 apps/client/pages/api/notebooks/import.ts
 apps/client/pages/api/notebooks/import/upload.ts
 apps/client/pages/api/oauth/ai-token.ts
+apps/client/pages/api/oauth/authorization-server.ts  # public RFC 8414 metadata (auth: false), fetched by MCP clients before sign-in
 apps/client/pages/api/oauth/code.ts
 apps/client/pages/api/oauth/device/initiate.ts
 apps/client/pages/api/oauth/device/token.ts
@@ -541,6 +542,7 @@ apps/client/pages/api/oauth/end-session.ts  # deliberately unauthenticated (auth
 apps/client/pages/api/oauth/federated-admin.ts
 apps/client/pages/api/oauth/jwks.ts
 apps/client/pages/api/oauth/openid-configuration.ts
+apps/client/pages/api/oauth/protected-resource.ts  # public RFC 9728 metadata (auth: false), named by the /mcp 401 challenge
 apps/client/pages/api/oauth/refresh.ts
 apps/client/pages/api/oauth/token.ts
 apps/client/pages/api/oauth/userinfo.ts

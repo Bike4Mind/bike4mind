@@ -4,6 +4,8 @@
  * OAuth 2.0 token endpoint. Handles only:
  * - grant_type=authorization_code  (PKCE for public clients, client_secret_post for confidential)
  * - grant_type=refresh_token       (relying-party clients only; rotated, grant-bound families)
+ * An MCP connector (`mcp-connector`) is handed to server/auth/mcpConnector/tokenEndpoint.ts for both, and gets only
+ * resource-bound opaque tokens.
  *
  * First-party/device refresh is a separate endpoint (POST /api/oauth/refresh); this one rejects any
  * other grant_type.
@@ -18,14 +20,12 @@ import {
 } from '@bike4mind/common';
 import { baseApi } from '@server/middlewares/baseApi';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
-import { isTokenVersionCurrent, authSessionService } from '@bike4mind/services';
 import {
   cacheRepository,
   oauthAuthorizationCodeRepository,
   oauthClientRepository,
   oauthClientSignInRepository,
   oauthGrantRepository,
-  oauthRefreshTokenRepository,
   userRepository,
 } from '@bike4mind/database';
 import { verifyPkce, validateClientSecret, validateClient, generateIdToken } from '@server/auth/oauthServer';
@@ -36,9 +36,10 @@ import { buildSessionDevice } from '@server/auth/sessionDevice';
 import { ACCESS_TOKEN_TTL_SECONDS, authTokenGenerator } from '@server/auth/tokenGenerator';
 import { grantCovers, oauthAccessTokenAudience } from '@server/auth/oauthConsent';
 import { logOAuthError } from '@server/auth/oauthErrorLog';
-import { mintRefreshFamily, refreshFamilyExpiresAt } from '@server/auth/oauthRefreshToken';
-import { assertAccountStateUsable } from '@bike4mind/server-utils/auth/assertAccountStateUsable';
-import { logAuthAudit } from '@server/utils/authAudit';
+import { mintRefreshFamily } from '@server/auth/oauthRefreshToken';
+import { redeemRefreshFamily } from '@server/auth/oauthRefreshRedeem';
+import { isClientMetadataDocumentUrl } from '@server/auth/mcpConnector/clientMetadataDocument';
+import { exchangeConnectorCode, refreshConnectorToken } from '@server/auth/mcpConnector/tokenEndpoint';
 import { requireNonSystemUser } from '@server/auth/requireNonSystemUser';
 import { getClientIp } from '@bike4mind/server-utils/utils/ip';
 
@@ -64,6 +65,8 @@ const AuthCodeRequestSchema = z.object({
     .regex(PKCE_CODE_VERIFIER_RE, 'code_verifier must be 43-128 unreserved characters (RFC 7636)')
     .optional(),
   client_secret: z.string().optional(),
+  // RFC 8707: only an MCP connector may name a resource (server/auth/mcpConnector/tokenEndpoint.ts).
+  resource: z.string().optional(),
   // Optional label a native client reports for the device; shown in the active-sessions list.
   deviceName: z
     .string()
@@ -78,7 +81,10 @@ const RefreshRequestSchema = z.object({
   client_id: z.string(),
   client_secret: z.string().optional(),
   scope: z.string().optional(),
+  resource: z.string().optional(),
 });
+
+const invalidTarget = { error: 'invalid_target', error_description: 'This client may not request a resource' };
 
 function idTokenUserParams(user: { id: string; email?: string | null; username?: string; oauthCredentials?: unknown }) {
   const email = user.email ?? '';
@@ -89,8 +95,6 @@ function idTokenUserParams(user: { id: string; email?: string | null; username?:
     picture: (user.oauthCredentials as { picture?: string } | undefined)?.picture ?? null,
   };
 }
-
-const invalidGrant = { error: 'invalid_grant', error_description: 'Invalid refresh token' };
 
 // Refresh counts in its own per-IP bucket (tokenRateLimitSubject), so a relying-party backend refreshing at
 // volume never spends the 20/min code-exchange budget of users behind the same egress IP. Its per-IP
@@ -120,7 +124,13 @@ const handler = baseApi({ auth: false })
         return res.status(400).json({ error: 'invalid_request', error_description: parsed.error.message });
       }
 
-      const { code, redirect_uri, client_id, code_verifier, client_secret, deviceName } = parsed.data;
+      const { code, redirect_uri, client_id, code_verifier, client_secret, deviceName, resource } = parsed.data;
+
+      // An MCP connector branches off before any session or id_token code below can run for it. A metadata-document
+      // client_id has no registration row; its redirect_uri was checked against the document when the code was minted.
+      if (isClientMetadataDocumentUrl(client_id)) {
+        return exchangeConnectorCode(res, parsed.data, logError);
+      }
 
       // Load the client and validate the redirect_uri (RFC 6749 3.1.2.3).
       const client = await validateClient(client_id, redirect_uri);
@@ -129,6 +139,14 @@ const handler = baseApi({ auth: false })
         return res
           .status(401)
           .json({ error: 'unauthorized_client', error_description: 'Invalid client_id or redirect_uri' });
+      }
+      if (client.clientType === 'mcp-connector') {
+        return exchangeConnectorCode(res, parsed.data, logError);
+      }
+      // Only a connector may ask for the MCP resource (or any resource).
+      if (resource !== undefined) {
+        logError('invalid_target', 400);
+        return res.status(400).json(invalidTarget);
       }
 
       // Confidential clients MUST authenticate at the token endpoint (RFC 6749
@@ -156,8 +174,8 @@ const handler = baseApi({ auth: false })
           .json({ error: 'invalid_grant', error_description: 'Invalid or expired authorization code' });
       }
 
-      // must match what was used during authorization
-      if (authCode.clientId !== client_id || authCode.redirectUri !== redirect_uri) {
+      // must match what was used during authorization; a resource-bound code is a connector's and never redeems here
+      if (authCode.clientId !== client_id || authCode.redirectUri !== redirect_uri || authCode.resource) {
         logError('invalid_grant', 400);
         return res
           .status(400)
@@ -302,7 +320,11 @@ const handler = baseApi({ auth: false })
         logError('invalid_request', 400);
         return res.status(400).json({ error: 'invalid_request', error_description: parsed.error.message });
       }
-      const { refresh_token, client_id, client_secret, scope } = parsed.data;
+      const { refresh_token, client_id, client_secret, scope, resource } = parsed.data;
+
+      if (isClientMetadataDocumentUrl(client_id)) {
+        return refreshConnectorToken(req, res, parsed.data, logError);
+      }
 
       // findByClientId filters isActive, so a deactivated client can no longer refresh. Only relying
       // parties hold these families: a first-party client never reaches a session through here.
@@ -310,6 +332,13 @@ const handler = baseApi({ auth: false })
       if (!client) {
         logError('invalid_client', 401);
         return res.status(401).json({ error: 'invalid_client', error_description: 'Unknown client' });
+      }
+      if (client.clientType === 'mcp-connector') {
+        return refreshConnectorToken(req, res, parsed.data, logError);
+      }
+      if (resource !== undefined) {
+        logError('invalid_target', 400);
+        return res.status(400).json(invalidTarget);
       }
       if (client.clientType !== 'relying-party') {
         logError('unauthorized_client', 400);
@@ -340,77 +369,17 @@ const handler = baseApi({ auth: false })
         });
       }
 
-      const presented = authSessionService.parseRefreshToken(refresh_token);
-      const family = presented ? await oauthRefreshTokenRepository.findByFamilyId(presented.sid) : null;
-      // A wrong client_id is rejected WITHOUT revoking, so another client cannot kill this family.
-      if (
-        !presented ||
-        !family ||
-        family.revokedAt ||
-        family.expiresAt <= new Date() ||
-        family.clientId !== client_id
-      ) {
-        logError('invalid_grant', 400);
-        return res.status(400).json(invalidGrant);
-      }
-
-      // Strict reuse detection (RFC 9700 2.2.2): a superseded secret on a live family means the chain
-      // leaked or was replayed, so the whole family dies, including the holder of the newest token.
-      const presentedHash = authSessionService.hashRefreshSecret(presented.secret);
-      if (presentedHash !== family.tokenHash) {
-        await oauthRefreshTokenRepository.revokeFamily(family.familyId);
-        await logAuthAudit(req, {
-          userId: family.userId,
-          event: 'oauth_refresh_reuse_revoked',
-          metadata: { clientId: client_id, familyId: family.familyId },
-        });
-        logError('invalid_grant', 400);
-        return res.status(400).json(invalidGrant);
-      }
-
-      // Every precondition is checked before the rotate below, so a failure here does not consume the token.
-      const user = await userRepository.findById(family.userId);
-      if (!user || !isTokenVersionCurrent(family.tokenVersion, user.tokenVersion)) {
-        logError('invalid_grant', 400);
-        return res.status(400).json(invalidGrant);
-      }
-      try {
-        requireNonSystemUser(user);
-        assertAccountStateUsable(user);
-      } catch {
-        logError('invalid_grant', 400);
-        return res.status(400).json(invalidGrant);
-      }
-      const grant = await oauthGrantRepository.findGrant(user.id, client_id);
-      // family.scopes always holds offline_access, so this also rejects a grant that dropped it.
-      if (!grant || !grantCovers(grant.scopes, family.scopes)) {
-        logError('invalid_grant', 400);
-        return res.status(400).json(invalidGrant);
-      }
-
-      const scopes = scope ? scope.split(' ').filter(Boolean) : family.scopes;
-      if (!scopes.every(s => family.scopes.includes(s))) {
-        logError('invalid_scope', 400);
-        return res.status(400).json({ error: 'invalid_scope', error_description: 'scope exceeds the original grant' });
-      }
-
-      const nextSecret = authSessionService.generateRefreshSecret();
-      const rotated = await oauthRefreshTokenRepository.rotate(family.familyId, {
-        expectedHash: presentedHash,
-        nextHash: authSessionService.hashRefreshSecret(nextSecret),
-        newExpiresAt: refreshFamilyExpiresAt(family.createdAt),
+      const redeemed = await redeemRefreshFamily(req, {
+        refreshToken: refresh_token,
+        clientId: client_id,
+        scope,
+        resource: null,
       });
-      if (!rotated) {
-        // A concurrent request rotated first: the same token was used twice, which is reuse.
-        await oauthRefreshTokenRepository.revokeFamily(family.familyId);
-        await logAuthAudit(req, {
-          userId: family.userId,
-          event: 'oauth_refresh_reuse_revoked',
-          metadata: { clientId: client_id, familyId: family.familyId, concurrent: true },
-        });
-        logError('invalid_grant', 400);
-        return res.status(400).json(invalidGrant);
+      if (!redeemed.ok) {
+        logError(redeemed.body.error, redeemed.status);
+        return res.status(redeemed.status).json(redeemed.body);
       }
+      const { user, scopes } = redeemed;
 
       const scopeStr = scopes.join(' ');
       const accessToken = authTokenGenerator.signAccessToken(user.id, user.tokenVersion ?? 0, {
@@ -430,7 +399,7 @@ const handler = baseApi({ auth: false })
       return res.json({
         access_token: accessToken,
         id_token: idToken,
-        refresh_token: authSessionService.buildRefreshToken(family.familyId, nextSecret),
+        refresh_token: redeemed.refreshToken,
         token_type: 'Bearer',
         expires_in: ACCESS_TOKEN_TTL_SECONDS,
         scope: scopeStr,

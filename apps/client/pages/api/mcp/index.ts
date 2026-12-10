@@ -36,6 +36,7 @@ import {
 import { createInProcessTransport, dispatchUserAgent } from '@server/mcp/hosted/inProcessTransport';
 import { createHostedBlobs, configuredOrigin } from '@server/mcp/hosted/blobs';
 import { acquireToolCallSlot, chargeHandshake, MCP_MAX_IN_FLIGHT } from '@server/mcp/hosted/inFlight';
+import { mcpAuthChallenge } from '@server/auth/mcpConnector/resource';
 
 const MAX_BODY_BYTES = 6 * 1024 * 1024;
 
@@ -96,8 +97,8 @@ const toolErrorBody = (req: Pick<Request, 'body'>, text: string) => ({
 });
 
 /**
- * Answers a credential refusal with a 401 and the Bearer challenge, on every method. A keyless tool call never gets
- * here: keylessHandler answers it with a tool error, because MCP clients take a 401 as the start of an OAuth sign-in.
+ * Answers a credential refusal with a 401 and the Bearer challenge, on every method. The challenge names the RFC 9728
+ * metadata, so an MCP client that supports OAuth starts sign-in from it.
  */
 function refuse(
   req: Request,
@@ -107,7 +108,7 @@ function refuse(
   expiry?: ExpiredKeyRefusal
 ) {
   res.status(401);
-  if (!res.headersSent) res.setHeader('WWW-Authenticate', 'Bearer');
+  if (!res.headersSent) res.setHeader('WWW-Authenticate', mcpAuthChallenge());
   return send({ ...expiry, error: text, ...(req.requestId ? { request_id: req.requestId } : {}) });
 }
 
@@ -199,7 +200,9 @@ async function serve(
 
 /**
  * No credential: discovery and the `about` tools, with every tool listed unfiltered so a client sees what a key
- * unlocks. No account is looked up and nothing is charged; the limiter counts per client IP.
+ * unlocks. Any other tool call is a 401 whose challenge points at the protected-resource metadata, which starts an
+ * OAuth sign-in in a client that supports it. No account is looked up and nothing is charged; the limiter counts per
+ * client IP.
  */
 const keylessHandler = baseApi({ auth: false, allowedMethods: ['POST'], maxBodySize: MAX_BODY_BYTES })
   .use(checkBlockedIP({ surface: 'app' }))
@@ -209,7 +212,7 @@ const keylessHandler = baseApi({ auth: false, allowedMethods: ['POST'], maxBodyS
     if (!toolsets) return;
     const name = message(req).params?.name;
     if (isToolCall(req) && !(typeof name === 'string' && KEYLESS_TOOL_NAMES.has(name))) {
-      return res.json(toolErrorBody(req, CREDENTIAL_MESSAGES.keylessToolCall(baseUrl(req))));
+      return refuse(req, res, CREDENTIAL_MESSAGES.keylessToolCall(baseUrl(req)));
     }
     return serve(req, res, { scopes: 'all', toolsets, keyless: true });
   });
@@ -223,7 +226,8 @@ const handler = baseApi({
   allowedMethods: ['POST'],
   maxBodySize: MAX_BODY_BYTES,
   skipApiKeyRateLimit: isHandshake,
-  authChallenge: 'Bearer',
+  authChallenge: mcpAuthChallenge,
+  acceptConnectorTokens: true,
 })
   .use(async (req, res, next) => {
     const refusal = screenKey(req.apiKeyInfo);
