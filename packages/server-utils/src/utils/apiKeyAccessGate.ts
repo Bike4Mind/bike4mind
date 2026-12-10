@@ -217,9 +217,13 @@ export async function resolveApiKeyAccessTier(
   req?: ActiveSubscriptionsRequest
 ): Promise<ApiKeyAccessTier> {
   if (await isApiKeyAccessAllowed(user, key, req)) return 'full';
-  // An exchange key's unpaid access is its OAuth client's call (`unpaidAccountsAllowed`), decided above.
-  if (!key?.explicitScopeOnly || key.oauthExchangeClientId) return 'none';
-  return (await readMode()) === 'paid' ? 'nonSpending' : 'none';
+  return key?.explicitScopeOnly && (await unpaidMcpKeyAdmitted(key)) ? 'nonSpending' : 'none';
+}
+
+/** Whether an MCP key billed this way keeps the nonSpending tier once isApiKeyAccessAllowed refuses its owner. */
+async function unpaidMcpKeyAdmitted(billing: ApiKeyBillingRef | undefined): Promise<boolean> {
+  // An exchange key's unpaid access is its OAuth client's call (`unpaidAccountsAllowed`), decided by the full check.
+  return !billing?.oauthExchangeClientId && (await readMode()) === 'paid';
 }
 
 function accessDenied(message: string): ForbiddenError {
@@ -247,7 +251,7 @@ export async function assertApiKeyMintAllowed(
   if (tier === 'full') return;
   if (tier === 'none') {
     // Point a refused non-MCP mint at the MCP key it could still have.
-    const mcpKeyWouldPass = !key.explicitScopeOnly && !billing?.oauthExchangeClientId && (await readMode()) === 'paid';
+    const mcpKeyWouldPass = !key.explicitScopeOnly && (await unpaidMcpKeyAdmitted(billing));
     throw accessDenied(mcpKeyWouldPass ? NON_SPENDING_ONLY_MESSAGE : API_KEY_ACCESS_DENIED_MESSAGE);
   }
 
