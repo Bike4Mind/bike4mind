@@ -193,4 +193,50 @@ final class LakesViewModelTests: XCTestCase {
     await model.refreshURL()
     XCTAssertEqual(model.phase, .blocked)
   }
+
+  func testDownloadRefetchesARefusedURLOnce() async throws {
+    let api = FakeLakes()
+    await api.setDownloads([
+      download(url: "https://x.test/1", expiresAt: Date().addingTimeInterval(900)),
+      download(url: "https://x.test/2", expiresAt: Date().addingTimeInterval(900)),
+    ])
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let recorder = RecordingFetch(statuses: [403, 200])
+    let model = LakeFileViewModel(lakeID: "l1", file: file("f1"), api: api)
+
+    _ = try await model.downloadFile(using: LakeFileDownloader(directory: directory, fetch: recorder.fetch))
+
+    XCTAssertEqual(recorder.requests.map(\.url?.absoluteString), ["https://x.test/1", "https://x.test/2"])
+    let calls = await api.downloadCalls
+    XCTAssertEqual(calls, 2)
+  }
+
+  func testDownloadFailsAfterASecondRefusal() async {
+    let api = FakeLakes()
+    await api.setDownloads([download(url: "https://x.test/1", expiresAt: Date().addingTimeInterval(900))])
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let recorder = RecordingFetch(statuses: [403])
+    let model = LakeFileViewModel(lakeID: "l1", file: file("f1"), api: api)
+
+    do {
+      _ = try await model.downloadFile(using: LakeFileDownloader(directory: directory, fetch: recorder.fetch))
+      XCTFail("expected a failure")
+    } catch {
+      XCTAssertEqual(error as? LakeFileDownloadError, .http(status: 403))
+    }
+    XCTAssertEqual(recorder.requests.count, 2)
+  }
+
+  func testDownloadOfAnUnscannedFileIsNotReady() async {
+    let api = FakeLakes()
+    await api.setDownloads([download(url: nil, expiresAt: nil, moderation: .pending)])
+    let model = LakeFileViewModel(lakeID: "l1", file: file("f1"), api: api)
+    do {
+      _ = try await model.downloadFile(using: LakeFileDownloader(fetch: RecordingFetch(statuses: [200]).fetch))
+      XCTFail("expected a failure")
+    } catch {
+      XCTAssertEqual(error as? LakeFileDownloadError, .notReady)
+    }
+  }
 }

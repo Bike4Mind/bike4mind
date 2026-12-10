@@ -30,9 +30,15 @@ struct LakeDetailView: View {
 private struct LakeFilesScreen: View {
   let model: LakeFilesViewModel
   let api: any LakesAPI
+  /// Pushed with `navigationDestination(item:)`: the shell's stack is bound to a typed `SessionsDestination`
+  /// path, so a `NavigationLink(value:)` of another type has nowhere to go.
+  @State private var openFile: LakeFile?
 
   var body: some View {
     content
+      .navigationDestination(item: $openFile) { file in
+        LakeFileView(lakeID: model.lakeID, file: file, api: api)
+      }
       .task { await model.load() }
       .refreshable { await model.refresh() }
   }
@@ -74,9 +80,14 @@ private struct LakeFilesScreen: View {
           InlineErrorBanner(message: error.message) { Task { await model.refresh() } }
         }
         ForEach(model.files) { file in
-          LakeFileRow(file: file)
-            .accessibilityIdentifier("lake-file-row-\(file.id)")
-            .task { await model.loadMoreIfNeeded(currentItem: file) }
+          Button {
+            openFile = file
+          } label: {
+            LakeFileRow(file: file)
+          }
+          .buttonStyle(.plain)
+          .accessibilityIdentifier("lake-file-row-\(file.id)")
+          .task { await model.loadMoreIfNeeded(currentItem: file) }
         }
         if model.isLoadingMore {
           ProgressView().frame(maxWidth: .infinity).listRowSeparator(.hidden)

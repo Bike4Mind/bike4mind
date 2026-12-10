@@ -188,6 +188,18 @@ public final class LakeFileViewModel {
     return download.url
   }
 
+  /// Downloads the file locally. A refused signed URL (403, typically expired) is refetched once before failing.
+  public func downloadFile(using downloader: LakeFileDownloader) async throws -> URL {
+    guard let url = try await resolveURL() else { throw LakeFileDownloadError.notReady }
+    do {
+      return try await downloader.download(from: url, fileID: file.id, fileName: file.fileName)
+    } catch LakeFileDownloadError.http(status: 403) {
+      cached = nil
+      guard let fresh = try await resolveURL() else { throw LakeFileDownloadError.notReady }
+      return try await downloader.download(from: fresh, fileID: file.id, fileName: file.fileName)
+    }
+  }
+
   /// Drops the cached URL (e.g. the signed URL was refused) and loads again.
   public func refreshURL() async {
     cached = nil
