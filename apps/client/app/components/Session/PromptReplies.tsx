@@ -568,6 +568,7 @@ const PromptReplies: FC<PromptReplyProps> = ({
   isExpandable,
   onEdit,
   comparisonCard,
+  footnoteScope,
 }) => {
   const replies = useMemo(() => extractReplies(messageData), [messageData]);
 
@@ -674,6 +675,7 @@ const PromptReplies: FC<PromptReplyProps> = ({
         jupyterNotebook={messageData.jupyterNotebook}
         notebookContent={notebookContent}
         comparisonCard={comparisonCard}
+        footnoteScope={footnoteScope}
       />
     </>
   );
@@ -1307,6 +1309,7 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
   jupyterNotebook,
   notebookContent,
   comparisonCard = false,
+  footnoteScope,
 }) => {
   const { currentSessionId } = useSessions();
   const [isEditMode, setIsEditMode] = useState(false);
@@ -1452,7 +1455,8 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
     }),
     [markdownComponents, codeComponent, markdownImage]
   );
-  const replyRemarkRehypeOptions = useMemo(() => ({ clobberPrefix: `fn-${messageId ?? 'reply'}-` }), [messageId]);
+  const footnotePrefix = footnoteScope ?? messageId ?? 'reply';
+  const replyRemarkRehypeOptions = useMemo(() => ({ clobberPrefix: `fn-${footnotePrefix}-` }), [footnotePrefix]);
 
   const cleanReply = useMemo(() => {
     return omitBetweenTags(reply || '', '<think>', '</think>');

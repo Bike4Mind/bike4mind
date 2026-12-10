@@ -37,26 +37,57 @@ export const ResultStatusDot: React.FC<{ status: ResultStatus }> = ({ status }) 
   />
 );
 
-/** Title over a muted detail line, as cards, tabs and chips all name a result. */
-export const ResultName: React.FC<{ entry: ResultEntry; level?: 'title-sm' | 'title-md' }> = ({
-  entry,
-  level = 'title-sm',
-}) => (
-  <Box sx={{ minWidth: 0, textAlign: 'left' }}>
-    <Typography level={level} fontWeight="lg" noWrap data-testid="research-result-title">
-      {entry.title}
-    </Typography>
-    {entry.detail && (
-      <Typography level="body-xs" textColor="text.tertiary" noWrap data-testid="research-result-detail">
-        {entry.detail}
+/**
+ * A result's model name and muted detail: stacked on a card, on one line in a tab or chip, where
+ * the detail truncates first and the tooltip carries the whole name.
+ */
+export const ResultName: React.FC<{ entry: ResultEntry; inline?: boolean }> = ({ entry, inline = false }) => {
+  const name = (
+    <Box
+      data-testid="research-result-name"
+      sx={{
+        minWidth: 0,
+        textAlign: 'left',
+        ...(inline && { display: 'flex', alignItems: 'baseline', gap: 0.75, overflow: 'hidden' }),
+      }}
+    >
+      <Typography
+        level="title-sm"
+        fontWeight="lg"
+        noWrap
+        data-testid="research-result-title"
+        sx={inline ? { flex: '0 1 auto', minWidth: 0 } : undefined}
+      >
+        {entry.title}
       </Typography>
-    )}
-  </Box>
-);
+      {entry.detail && (
+        <Typography
+          level="body-xs"
+          textColor="text.tertiary"
+          noWrap
+          data-testid="research-result-detail"
+          sx={inline ? { flex: '0 1000 auto', minWidth: 0 } : undefined}
+        >
+          {entry.detail}
+        </Typography>
+      )}
+    </Box>
+  );
+  return inline && entry.detail ? <Tooltip title={entry.name}>{name}</Tooltip> : name;
+};
 
 const isFiniteNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 
 const noopSend = async () => {};
+
+// A narrow card gives a table of many columns a readable width per column, scrolling it in its
+// wrapper rather than squeezing every column to one word per line.
+const WIDE_TABLE_SX = Object.fromEntries(
+  [4, 5, 6, 7, 8].map(columns => [
+    `& .b4m-md-table-wrap table:has(tr > :nth-child(${columns}))`,
+    { minWidth: `${columns * 8}em` },
+  ])
+);
 
 interface ResearchResultCardProps {
   entry: ResultEntry;
@@ -80,17 +111,17 @@ export const ResearchResultCard: React.FC<ResearchResultCardProps> = ({
   syncScroll = false,
 }) => {
   const { configId, result, status, text } = entry;
-  const replyQuest = useMemo(
+  const replyQuest = useMemo<IChatHistoryItem>(
     () => ({
+      ...quest,
       id: `${quest.id}-${configId}`,
-      sessionId: quest.sessionId,
-      type: quest.type,
-      timestamp: quest.timestamp,
-      prompt: quest.prompt,
+      // The turn's timing belongs to the parent quest; per card it would repeat under a synthetic id.
+      turnTiming: undefined,
+      reply: text || undefined,
       replies: text ? [text] : [],
       status,
     }),
-    [quest.id, quest.sessionId, quest.type, quest.timestamp, quest.prompt, configId, text, status]
+    [quest, configId, text, status]
   );
   const bodyRef = useCallback(
     (node: HTMLDivElement | null) => scrollGroup?.attach(configId, node),
@@ -98,6 +129,9 @@ export const ResearchResultCard: React.FC<ResearchResultCardProps> = ({
   );
 
   const scrolls = variant === 'grid' || variant === 'column';
+  const inModal = variant === 'column' || variant === 'single';
+  // These cards can run taller than the screen, so the actions stay in reach at its bottom edge.
+  const stickyActions = variant === 'focus' || variant === 'single';
   const tokens = formatTokens(result.completionInfo?.outputTokens);
   const parameters = entry.config?.parameters;
 
@@ -184,6 +218,7 @@ export const ResearchResultCard: React.FC<ResearchResultCardProps> = ({
           // The reply breaks long tokens anywhere, which crushes a wide table into split words in a
           // narrow card; keep words whole so the table scrolls in its own wrapper instead.
           '& .b4m-md-table-wrap': { overflowWrap: 'normal' },
+          ...(scrolls && WIDE_TABLE_SX),
         }}
       >
         {status === 'stopped' ? (
@@ -191,7 +226,12 @@ export const ResearchResultCard: React.FC<ResearchResultCardProps> = ({
             Error: {result.error || 'Unknown error'}
           </Typography>
         ) : (
-          <PromptReplies messageData={replyQuest} onSendMessage={noopSend} comparisonCard />
+          <PromptReplies
+            messageData={replyQuest}
+            onSendMessage={noopSend}
+            comparisonCard
+            footnoteScope={inModal ? `${replyQuest.id}-full` : undefined}
+          />
         )}
       </Box>
 
@@ -207,6 +247,14 @@ export const ResearchResultCard: React.FC<ResearchResultCardProps> = ({
             gap: 1,
             borderTop: '1px solid',
             borderColor: 'divider',
+            ...(stickyActions && {
+              position: 'sticky',
+              bottom: 0,
+              zIndex: 1,
+              bgcolor: 'background.surface',
+              borderBottomLeftRadius: 'inherit',
+              borderBottomRightRadius: 'inherit',
+            }),
           }}
         >
           {actions}

@@ -3,11 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
-import type { IChatHistoryItem } from '@bike4mind/common';
+import type { CitableSource, IChatHistoryItem } from '@bike4mind/common';
 import { getThemeConfig } from '@client/app/utils/themes';
 import PromptReplies from './PromptReplies';
 import ResearchModeResponseDisplay from './ResearchModeResponseDisplay';
 import {
+  configForResult,
   createScrollGroup,
   formatTokens,
   gridColumnCount,
@@ -17,7 +18,11 @@ import {
 } from './researchModeResults';
 import type { ResearchModeConfiguration } from '../../types/ResearchMode';
 
-const { copyMock, toastSuccess } = vi.hoisted(() => ({ copyMock: vi.fn(), toastSuccess: vi.fn() }));
+const { copyMock, toastSuccess, dispatchSpy } = vi.hoisted(() => ({
+  copyMock: vi.fn(),
+  toastSuccess: vi.fn(),
+  dispatchSpy: vi.fn(() => 0),
+}));
 
 vi.mock('@client/app/hooks/useCopyToClipboard', () => ({
   useCopyToClipboard: () => ({ copied: false, handleCopyToClipboard: copyMock }),
@@ -43,6 +48,20 @@ vi.mock('@client/app/hooks/useMessageEditMode', () => {
 // Stand-ins for the per-turn extras a comparison card must leave out, so their absence is observable.
 vi.mock('./ReplyAccessories', () => ({ default: () => <div data-testid="reply-accessories-stub" /> }));
 vi.mock('./EnableWebSearchAction', () => ({ default: () => <div data-testid="enable-web-search-stub" /> }));
+vi.mock('@client/app/utils/uiSideEffectDispatcher', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  dispatchUiSideEffects: dispatchSpy,
+}));
+vi.mock('@client/app/components/Session/ImageContainer', () => ({
+  default: ({ src }: { src: string }) => <img data-testid="generated-image-stub" src={src} alt="" />,
+}));
+// Every generated file resolves to a URL, so a turn's images render without a server.
+vi.mock('@client/app/hooks/data/generatedMedia', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  useGeneratedMediaUrls: (_sessionId: string | undefined, keys: string[]) => ({
+    urls: Object.fromEntries(keys.map(key => [key, `https://media.test/${key}`])),
+  }),
+}));
 
 const appTheme = extendTheme({ ...getThemeConfig() });
 
@@ -63,6 +82,15 @@ const DISPLAY_NAMES: Record<string, string> = {
 const getModelDisplayName = (id: string) => DISPLAY_NAMES[id] ?? id;
 
 const TABLE = '| Option | Score |\n| --- | --- |\n| Alpha | 1 |\n| Beta | 2 |';
+
+const CITABLE: CitableSource = {
+  id: 'https://example.com/essay',
+  type: 'web_url',
+  title: 'An Essay',
+  url: 'https://example.com/essay',
+  status: 'complete',
+  metadata: { sourceSystem: 'web_fetch', contentLength: 500 },
+};
 
 const result = (id: string, over: Partial<ResearchModeResult> = {}): ResearchModeResult => ({
   configurationId: id,
@@ -148,6 +176,7 @@ function deferred() {
 beforeEach(() => {
   copyMock.mockClear();
   toastSuccess.mockClear();
+  dispatchSpy.mockClear();
 });
 
 afterEach(() => {
@@ -240,6 +269,50 @@ describe('resolveResultNames', () => {
       twins
     );
     expect(resolved.map(r => r.name)).toEqual(['Opus 5.5 (#1)', 'Opus 5.5 (#2)']);
+  });
+
+  it('ignores a configuration whose model changed since the run, naming the result from itself', () => {
+    const [resolved] = resolveResultNames(
+      [result('a', { model: 'gemini-neon' })],
+      [config('a', 'grok-x', { label: 'Claude careful', parameters: { temperature: 0.2 } })],
+      getModelDisplayName
+    );
+    expect(resolved).toEqual({
+      config: undefined,
+      model: 'gemini-neon',
+      title: 'Gemini Neon',
+      detail: undefined,
+      name: 'Gemini Neon',
+    });
+  });
+
+  it('numbers duplicates when a stale configuration leaves no parameter to tell them apart', () => {
+    const resolved = names(
+      [result('a', { model: 'gemini-neon' }), result('b', { model: 'gemini-neon' })],
+      [
+        config('a', 'gemini-neon', { parameters: { temperature: 0.2 } }),
+        config('b', 'grok-x', { parameters: { temperature: 0.9 } }),
+      ]
+    );
+    expect(resolved.map(r => r.name)).toEqual(['Gemini Neon (#1)', 'Gemini Neon (#2)']);
+  });
+});
+
+describe('configForResult', () => {
+  const configurations = [config('a', 'gemini-neon'), config('b', 'grok-x')];
+
+  it('returns the configuration of the same id while its model still matches', () => {
+    expect(configForResult(configurations, 'a', 'gemini-neon')?.id).toBe('a');
+  });
+
+  it('trusts the id for a result saved without its model', () => {
+    expect(configForResult(configurations, 'b', undefined)?.id).toBe('b');
+  });
+
+  it('returns nothing for a configuration now set to another model, or one that is gone', () => {
+    expect(configForResult(configurations, 'a', 'grok-x')).toBeUndefined();
+    expect(configForResult(configurations, 'gone', 'grok-x')).toBeUndefined();
+    expect(configForResult(undefined, 'a', 'gemini-neon')).toBeUndefined();
   });
 });
 
@@ -424,6 +497,50 @@ describe('ResearchModeResponseDisplay', () => {
         'Gemini Neon (Careful) selected.'
       );
     });
+
+    it('keeps a tab to one line, the label beside the model name and the whole name in a tooltip', () => {
+      renderDisplay();
+      const name = within(screen.getAllByTestId('research-results-tab')[1]).getByTestId('research-result-name');
+      expect(getComputedStyle(name).display).toBe('flex');
+      expect(name).toHaveAttribute('aria-label', 'Gemini Neon (Careful)');
+      expect(getComputedStyle(within(activeCard()).getByTestId('research-result-name')).display).not.toBe('flex');
+    });
+  });
+
+  describe('a configuration whose model changed since the run', () => {
+    const configurations = [
+      config('cfg-x', 'grok-x', { label: 'Claude careful', parameters: { temperature: 0.2, maxTokens: 900 } }),
+    ];
+
+    it('names the card from the result and shows none of the configuration parameters', () => {
+      renderDisplay({ results: [result('cfg-x', { model: 'gemini-neon' })], configurations });
+      const card = activeCard();
+      expect(within(card).getByTestId('research-result-title')).toHaveTextContent('Gemini Neon');
+      expect(card.textContent).not.toMatch(/Claude careful|T: 0.2|Max: 900|grok/);
+    });
+
+    it("adopts the result's model with no parameters, and the toast names that model", () => {
+      const onUseModel = vi.fn();
+      renderDisplay({ results: [result('cfg-x', { model: 'gemini-neon' })], configurations, onUseModel });
+      fireEvent.click(within(activeCard()).getByTestId('research-result-use-model-btn'));
+      expect(onUseModel).toHaveBeenCalledWith({
+        id: 'cfg-x',
+        enabled: true,
+        model: 'gemini-neon',
+        label: undefined,
+        parameters: {},
+      });
+      expect(toastSuccess).toHaveBeenLastCalledWith('Now using Gemini Neon as your default model');
+    });
+
+    it('still uses the configuration while its model matches', () => {
+      const onUseModel = vi.fn();
+      renderDisplay({ results: [result('cfg-x', { model: 'grok-x' })], configurations, onUseModel });
+      expect(activeCard().textContent).toMatch(/T: 0.2.*Max: 900/);
+      fireEvent.click(within(activeCard()).getByTestId('research-result-use-model-btn'));
+      expect(onUseModel).toHaveBeenCalledWith(configurations[0]);
+      expect(toastSuccess).toHaveBeenLastCalledWith('Now using grok (Claude careful) as your default model');
+    });
   });
 
   describe('reply rendering', () => {
@@ -458,6 +575,31 @@ describe('ResearchModeResponseDisplay', () => {
       renderDisplay();
       expect(screen.queryByTestId('reply-accessories-stub')).toBeNull();
       expect(screen.queryByTestId('enable-web-search-stub')).toBeNull();
+    });
+
+    it("renders the turn's generated images and cited sources in the card", () => {
+      const turn = {
+        ...quest,
+        images: ['generated/chart.png'],
+        promptMeta: { citables: [CITABLE] },
+      } as unknown as IChatHistoryItem;
+      renderDisplay({ quest: turn, results: [result('a', { model: 'gemini-neon', response: 'Per the essay.' })] });
+      const card = activeCard();
+      expect(within(card).getByTestId('generated-image-stub')).toHaveAttribute(
+        'src',
+        'https://media.test/generated/chart.png'
+      );
+      expect(within(card).getByTestId('citable-sources')).toBeInTheDocument();
+      expect(within(card).getAllByTestId('citable-source-chip')).toHaveLength(1);
+    });
+
+    it('gives the full-screen copy of a reply footnote ids of its own', () => {
+      renderDisplay({ results: [result('a', { model: 'gemini-neon', response: 'Claim.[^1]\n\n[^1]: Source.' })] });
+      fireEvent.click(screen.getByTestId('research-results-fullscreen-btn'));
+      expect(activeCard().querySelector('[id="fn-quest-1-a-fn-1"]')).not.toBeNull();
+      expect(modal().querySelector('[id="fn-quest-1-a-full-fn-1"]')).not.toBeNull();
+      const ids = Array.from(document.querySelectorAll('[id]'), node => node.id).filter(id => id.startsWith('fn-'));
+      expect(new Set(ids).size).toBe(ids.length);
     });
 
     it('shows an error result as an error card without selection actions', () => {
@@ -576,6 +718,58 @@ describe('ResearchModeResponseDisplay', () => {
       expect(counter()).toBe('4 / 4');
     });
 
+    it('moves focus to the new tab after an arrow-key switch, as the only tab in the tab order', () => {
+      renderDisplay();
+      fireEvent.keyDown(within(activeCard()).getByTestId('research-result-body'), { key: 'ArrowRight' });
+      const tabs = screen.getAllByTestId('research-results-tab');
+      expect(document.activeElement).toBe(tabs[1]);
+      expect(tabs.map(tab => tab.getAttribute('tabindex'))).toEqual(['-1', '0', '-1', '-1']);
+      fireEvent.keyDown(tabs[1], { key: 'ArrowRight' });
+      expect(counter()).toBe('3 / 4');
+      expect(document.activeElement).toBe(screen.getAllByTestId('research-results-tab')[2]);
+    });
+
+    it('leaves the arrow keys to a wide table that scrolls sideways', () => {
+      renderDisplay();
+      const wrap = within(activeCard()).getByRole('table').parentElement as HTMLElement;
+      wrap.style.overflowX = 'auto';
+      Object.defineProperty(wrap, 'clientWidth', { configurable: true, value: 400 });
+      Object.defineProperty(wrap, 'scrollWidth', { configurable: true, value: 900 });
+      fireEvent.keyDown(within(wrap).getAllByRole('cell')[0], { key: 'ArrowRight' });
+      fireEvent.keyDown(wrap, { key: 'ArrowLeft' });
+      expect(counter()).toBe('1 / 4');
+
+      Object.defineProperty(wrap, 'scrollWidth', { configurable: true, value: 400 });
+      fireEvent.keyDown(wrap, { key: 'ArrowRight' });
+      expect(counter()).toBe('2 / 4');
+    });
+
+    it('labels each view in the toggle with text and keeps its accessible name', () => {
+      renderDisplay();
+      const toggle = screen.getByTestId('research-results-view-toggle');
+      expect(
+        within(toggle)
+          .getAllByRole('button')
+          .map(button => [button.textContent, button.getAttribute('aria-label')])
+      ).toEqual([
+        ['Tabs', 'Tab View'],
+        ['Grid', 'Grid View'],
+        ['Accordion', 'Accordion View'],
+      ]);
+      fireEvent.click(within(toggle).getByRole('button', { name: 'Grid View' }));
+      expect(screen.getByTestId('research-results-view-grid-btn')).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.getByTestId('research-results-view-tabs-btn')).toHaveAttribute('aria-pressed', 'false');
+      expect(screen.getByTestId('research-results-grid')).toBeInTheDocument();
+    });
+
+    it('pins the actions to the bottom edge of the scroller, with the full wording', () => {
+      renderDisplay({ onSelectResponse: vi.fn(), onUseModel: vi.fn() });
+      const actions = within(activeCard()).getByTestId('research-result-actions');
+      expect(getComputedStyle(actions).position).toBe('sticky');
+      expect(within(actions).getByTestId('research-result-select-btn')).toHaveTextContent('Select for Conversation');
+      expect(within(actions).getByTestId('research-result-use-model-btn')).toHaveTextContent('Use This Model');
+    });
+
     it('moves one step when the arrow key is pressed on a tab', () => {
       renderDisplay();
       const [first] = screen.getAllByTestId('research-results-tab');
@@ -682,6 +876,22 @@ describe('ResearchModeResponseDisplay', () => {
       expect(within(card).getByTestId('research-result-body').contains(actions)).toBe(false);
     });
 
+    it('uses compact actions that keep their full wording in tooltips, in a footer that does not pin', async () => {
+      renderDisplay({ onSelectResponse: vi.fn(), onUseModel: vi.fn() });
+      showGrid();
+      const actions = within(screen.getAllByTestId('research-result-card')[0]).getByTestId('research-result-actions');
+      expect(getComputedStyle(actions).position).not.toBe('sticky');
+      const select = within(actions).getByTestId('research-result-select-btn');
+      const useModel = within(actions).getByTestId('research-result-use-model-btn');
+      expect(select.textContent).toBe('Select');
+      expect(useModel.textContent).toBe('Use model');
+      fireEvent.mouseOver(select);
+      expect(await screen.findByRole('tooltip')).toHaveTextContent('Select for Conversation');
+      fireEvent.mouseLeave(select);
+      fireEvent.mouseOver(useModel);
+      expect(await screen.findByRole('tooltip', { name: /Use This Model/ })).toBeInTheDocument();
+    });
+
     it('offers sync scrolling only in the grid', () => {
       renderDisplay();
       expect(screen.queryByTestId('research-results-sync-btn')).toBeNull();
@@ -764,6 +974,45 @@ describe('ResearchModeResponseDisplay', () => {
       fireEvent.click(within(dialog).getAllByTestId('research-compare-chip')[0]);
       expect(singleTitle()).toBe('Opus 5.5');
       expect(within(dialog).getAllByTestId('research-compare-chip')[0]).toHaveAttribute('aria-pressed', 'true');
+    });
+
+    it('moves focus to the active chip after a keyboard switch, keeping one chip in the tab order', () => {
+      renderDisplay();
+      fireEvent.click(within(activeCard()).getByTestId('research-result-expand-btn'));
+      const single = within(modal()).getByTestId('research-compare-single');
+      fireEvent.keyDown(within(single).getByTestId('research-result-body'), { key: 'ArrowRight' });
+      const chips = () => within(modal()).getAllByTestId('research-compare-chip');
+      expect(document.activeElement).toBe(chips()[1]);
+      expect(chips().map(chip => chip.getAttribute('tabindex'))).toEqual(['-1', '0', '-1', '-1']);
+      fireEvent.keyDown(chips()[1], { key: '4' });
+      expect(document.activeElement).toBe(chips()[3]);
+      fireEvent.click(within(modal()).getByTestId('research-compare-prev-btn'));
+      expect(document.activeElement).toBe(chips()[3]);
+    });
+
+    it('leaves the arrow keys to a wide table that scrolls sideways', () => {
+      renderDisplay();
+      fireEvent.click(within(activeCard()).getByTestId('research-result-expand-btn'));
+      const wrap = within(within(modal()).getByTestId('research-compare-single')).getByRole('table')
+        .parentElement as HTMLElement;
+      wrap.style.overflowX = 'auto';
+      Object.defineProperty(wrap, 'clientWidth', { configurable: true, value: 400 });
+      Object.defineProperty(wrap, 'scrollWidth', { configurable: true, value: 900 });
+      fireEvent.keyDown(wrap, { key: 'ArrowRight' });
+      expect(modalCounter()).toBe('1 / 4');
+    });
+
+    it('pins the actions in the single view and compacts them in the columns', () => {
+      renderDisplay({ onSelectResponse: vi.fn() });
+      fireEvent.click(within(activeCard()).getByTestId('research-result-expand-btn'));
+      const single = within(modal()).getByTestId('research-compare-single');
+      expect(getComputedStyle(within(single).getByTestId('research-result-actions')).position).toBe('sticky');
+      fireEvent.click(within(modal()).getByTestId('research-compare-layout-side-btn'));
+      const columns = within(modal()).getByTestId('research-compare-columns');
+      within(columns)
+        .getAllByTestId('research-result-actions')
+        .forEach(actions => expect(getComputedStyle(actions).position).not.toBe('sticky'));
+      expect(within(columns).getAllByTestId('research-result-select-btn')[0].textContent).toBe('Select');
     });
 
     it('does not move the inline tabs while keys are pressed in the full-screen view', () => {
@@ -883,5 +1132,40 @@ describe('ResearchModeResponseDisplay', () => {
       fireEvent.click(screen.getByTestId('research-results-next-btn'));
       expect(within(activeCard()).queryByTestId('research-result-use-model-btn')).toBeNull();
     });
+  });
+});
+
+describe('PromptReplies comparisonCard', () => {
+  const turn = (id: string) =>
+    ({
+      ...quest,
+      id,
+      replies: ['<think>Weighing it up</think>The answer'],
+      status: 'done',
+      uiSideEffects: [{ type: 'populateProblem', payload: {} }],
+    }) as unknown as IChatHistoryItem;
+
+  const renderReply = (id: string, comparisonCard?: boolean) =>
+    render(
+      <Providers>
+        <PromptReplies messageData={turn(id)} onSendMessage={vi.fn()} comparisonCard={comparisonCard} />
+      </Providers>
+    );
+
+  it('leaves a normal reply as it was: accessories, web search offer, open thinking, side effects', () => {
+    renderReply('quest-normal-reply');
+    expect(screen.getByTestId('reply-accessories-stub')).toBeInTheDocument();
+    expect(screen.getByTestId('enable-web-search-stub')).toBeInTheDocument();
+    expect(screen.getByText('Weighing it up')).toBeInTheDocument();
+    expect(dispatchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops the accessories, the web search offer and the side effects, and folds the thinking', () => {
+    renderReply('quest-card-reply', true);
+    expect(screen.getByText('The answer')).toBeInTheDocument();
+    expect(screen.queryByTestId('reply-accessories-stub')).toBeNull();
+    expect(screen.queryByTestId('enable-web-search-stub')).toBeNull();
+    expect(screen.queryByText('Weighing it up')).toBeNull();
+    expect(dispatchSpy).not.toHaveBeenCalled();
   });
 });

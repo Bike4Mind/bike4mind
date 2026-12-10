@@ -56,6 +56,8 @@ export interface PromptReplyProps {
    * thinking and leaves out the per-turn accessories and actions that would act on that id.
    */
   comparisonCard?: boolean;
+  /** Prefixes footnote ids instead of the message id, for a second copy of a reply on the same page. */
+  footnoteScope?: string;
 }
 
 export interface ReplyContainerProps {
@@ -118,6 +120,7 @@ export interface ReplyContainerProps {
   /** The notebook JSON content (from generate_jupyter_notebook tool) */
   notebookContent?: string;
   comparisonCard?: boolean;
+  footnoteScope?: string;
 }
 
 export interface CopyCodeButtonProps {

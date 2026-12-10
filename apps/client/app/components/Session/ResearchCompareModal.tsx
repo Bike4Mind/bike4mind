@@ -54,11 +54,12 @@ export const ResearchCompareModal: React.FC<ResearchCompareModalProps> = ({
 }) => {
   const [scrollGroup] = useState(createScrollGroup);
   const columnsRef = useRef<HTMLDivElement>(null);
+  const chipsRef = useRef<HTMLDivElement>(null);
   const count = entries.length;
   const active = wrapIndex(index, count);
   const current = entries[active];
 
-  const jump = (target: number) => {
+  const jump = (target: number, fromKeyboard = false) => {
     const next = wrapIndex(target, count);
     onIndexChange(next);
     if (layout === 'side') {
@@ -66,6 +67,8 @@ export const ResearchCompareModal: React.FC<ResearchCompareModalProps> = ({
         ?.querySelector(`[data-column-index="${next}"]`)
         ?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
     }
+    // The chips are a roving tab stop, and the single view replaces the focused card.
+    if (fromKeyboard) chipsRef.current?.querySelector<HTMLElement>(`[data-index="${next}"]`)?.focus();
   };
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -73,13 +76,13 @@ export const ResearchCompareModal: React.FC<ResearchCompareModalProps> = ({
     const step = arrowStep(event);
     if (step) {
       event.preventDefault();
-      jump(active + step);
+      jump(active + step, true);
       return;
     }
     const key = plainKey(event);
     if (key && /^[1-9]$/.test(key) && Number(key) <= count) {
       event.preventDefault();
-      jump(Number(key) - 1);
+      jump(Number(key) - 1, true);
     }
   };
 
@@ -104,6 +107,7 @@ export const ResearchCompareModal: React.FC<ResearchCompareModalProps> = ({
             Compare results
           </Typography>
           <Stack
+            ref={chipsRef}
             direction="row"
             gap={0.75}
             sx={{ flex: 1, minWidth: 0, overflowX: 'auto', py: 0.5 }}
@@ -119,13 +123,14 @@ export const ResearchCompareModal: React.FC<ResearchCompareModalProps> = ({
                   variant={selected ? 'soft' : 'plain'}
                   color={selected ? 'primary' : 'neutral'}
                   aria-pressed={selected}
+                  tabIndex={selected ? 0 : -1}
                   data-testid="research-compare-chip"
                   data-index={entry.index}
                   onClick={() => jump(entry.index)}
                   startDecorator={<ResultStatusDot status={entry.status} />}
                   sx={{ flex: 'none', maxWidth: 280, justifyContent: 'flex-start', gap: 1 }}
                 >
-                  <ResultName entry={entry} />
+                  <ResultName entry={entry} inline />
                   {tokens && (
                     <Typography level="body-xs" textColor="inherit" sx={{ opacity: 0.8, flex: 'none' }}>
                       {tokens}

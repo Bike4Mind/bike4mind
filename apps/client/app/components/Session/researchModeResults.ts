@@ -49,6 +49,20 @@ function parameterTags(configs: (ResearchModeConfiguration | undefined)[]): stri
 }
 
 /**
+ * The configuration a result ran with. Ids survive a model edit, so a configuration whose model no
+ * longer matches the result's is stale and yields nothing; a result saved before results named
+ * their model trusts the id.
+ */
+export function configForResult(
+  configurations: readonly ResearchModeConfiguration[] | undefined,
+  configurationId: string,
+  model: string | undefined
+): ResearchModeConfiguration | undefined {
+  const config = configurations?.find(candidate => candidate.id === configurationId);
+  return config && (!model || config.model === model) ? config : undefined;
+}
+
+/**
  * Names each result by its model. Results carry their model and label since they were persisted
  * with them; older ones fall back to the client's current configuration of the same id.
  */
@@ -58,7 +72,7 @@ export function resolveResultNames(
   displayName: (modelId: string) => string = modelId => modelId
 ): ResultName[] {
   const base = results.map((result, index) => {
-    const config = configurations.find(candidate => candidate.id === result.configurationId);
+    const config = configForResult(configurations, result.configurationId, result.model);
     const model = result.model || config?.model || undefined;
     const title = model ? displayName(model) || model : `Model ${index + 1}`;
     const label = (result.label || config?.label || '').trim();
@@ -128,11 +142,25 @@ export function plainKey(event: React.KeyboardEvent): string | undefined {
   return event.key;
 }
 
+// ResearchResultCard's root. The walk stops there because the tab strip, chip strip and column row
+// scroll sideways too, and arrows on those switch results.
+const RESULT_CARD_SELECTOR = '[data-config-id]';
+
+/** Whether focus sits in a card's wide table or code block, which the arrows scroll instead. */
+function inHorizontalScroller(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  const card = target.closest(RESULT_CARD_SELECTOR);
+  for (let node: Element | null = target; card && node && node !== card; node = node.parentElement) {
+    if (node.scrollWidth > node.clientWidth && /^(auto|scroll)$/.test(getComputedStyle(node).overflowX)) return true;
+  }
+  return false;
+}
+
 export function arrowStep(event: React.KeyboardEvent): -1 | 1 | 0 {
   const key = plainKey(event);
-  if (key === 'ArrowLeft') return -1;
-  if (key === 'ArrowRight') return 1;
-  return 0;
+  if (key !== 'ArrowLeft' && key !== 'ArrowRight') return 0;
+  if (inHorizontalScroller(event.target)) return 0;
+  return key === 'ArrowLeft' ? -1 : 1;
 }
 
 export interface ScrollGroup {

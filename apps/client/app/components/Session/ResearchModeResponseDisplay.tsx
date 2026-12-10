@@ -13,6 +13,7 @@ import {
   Tab,
   TabList,
   Tabs,
+  ToggleButtonGroup,
   Tooltip,
   Typography,
 } from '@mui/joy';
@@ -81,6 +82,7 @@ type ViewMode = 'tabs' | 'grid' | 'accordion';
 const CHAT_PANE_SELECTOR = '[data-chat-pane]';
 const PANE_GUTTER_PX = 24;
 const MAX_GRID_COLUMN_PX = 720;
+const USE_MODEL_HINT = 'Apply this model and its settings as your default for future prompts';
 
 interface PaneLayout {
   width: number;
@@ -284,7 +286,8 @@ export const ResearchModeResponseDisplay: React.FC<ResearchModeResponseDisplayPr
     }
   };
 
-  const renderActions = (entry: ResultEntry) => {
+  // Compact buttons fit one row in a card at the minimum column width; tooltips keep the full wording.
+  const renderActions = (entry: ResultEntry, compact: boolean) => {
     if (entry.status !== 'done' || !entry.result.response) return undefined;
     const modelConfig: ResearchModeConfiguration | undefined =
       entry.config ??
@@ -307,10 +310,37 @@ export const ResearchModeResponseDisplay: React.FC<ResearchModeResponseDisplayPr
     if (!useModel && !onSelectResponse) return undefined;
     const selected = selectedConfigId === entry.configId;
     const loading = loadingConfigId === entry.configId;
+    const selectLabel = selected ? 'Selected (click to deselect)' : 'Select for Conversation';
+    const selectButton = onSelectResponse && (
+      <Button
+        size="sm"
+        variant={selected ? 'solid' : 'outlined'}
+        color={selected ? 'success' : 'primary'}
+        startDecorator={selected ? <CheckCircleIcon /> : <UncheckedIcon />}
+        aria-pressed={selected}
+        data-testid="research-result-select-btn"
+        onClick={() => toggleSelection(entry)}
+        disabled={!!loadingConfigId}
+        loading={loading}
+      >
+        {loading
+          ? pending?.deselect
+            ? 'Deselecting...'
+            : 'Selecting...'
+          : compact
+            ? selected
+              ? 'Selected'
+              : 'Select'
+            : selectLabel}
+      </Button>
+    );
     return (
       <>
         {useModel && (
-          <Tooltip title="Apply this model and its settings as your default for future prompts">
+          <Tooltip
+            title={compact ? `Use This Model: ${USE_MODEL_HINT.toLowerCase()}` : USE_MODEL_HINT}
+            describeChild={compact}
+          >
             <Button
               size="sm"
               variant="outlined"
@@ -319,30 +349,16 @@ export const ResearchModeResponseDisplay: React.FC<ResearchModeResponseDisplayPr
               data-testid="research-result-use-model-btn"
               onClick={useModel}
             >
-              Use This Model
+              {compact ? 'Use model' : 'Use This Model'}
             </Button>
           </Tooltip>
         )}
-        {onSelectResponse && (
-          <Button
-            size="sm"
-            variant={selected ? 'solid' : 'outlined'}
-            color={selected ? 'success' : 'primary'}
-            startDecorator={selected ? <CheckCircleIcon /> : <UncheckedIcon />}
-            aria-pressed={selected}
-            data-testid="research-result-select-btn"
-            onClick={() => toggleSelection(entry)}
-            disabled={!!loadingConfigId}
-            loading={loading}
-          >
-            {loading
-              ? pending?.deselect
-                ? 'Deselecting...'
-                : 'Selecting...'
-              : selected
-                ? 'Selected (click to deselect)'
-                : 'Select for Conversation'}
-          </Button>
+        {selectButton && compact ? (
+          <Tooltip title={selectLabel} describeChild>
+            {selectButton}
+          </Tooltip>
+        ) : (
+          selectButton
         )}
       </>
     );
@@ -362,7 +378,7 @@ export const ResearchModeResponseDisplay: React.FC<ResearchModeResponseDisplayPr
       variant={variant}
       onCopy={() => copyEntry(entry)}
       onExpand={variant === 'column' || variant === 'single' ? undefined : () => openCompare(entry.index, 'single')}
-      actions={renderActions(entry)}
+      actions={renderActions(entry, variant === 'grid' || variant === 'column')}
       scrollGroup={scroll?.group}
       syncScroll={scroll?.sync}
     />
@@ -377,22 +393,16 @@ export const ResearchModeResponseDisplay: React.FC<ResearchModeResponseDisplayPr
     const step = arrowStep(event);
     if (!step) return;
     event.preventDefault();
-    setActiveIndex(wrapIndex(active + step, count));
+    const next = wrapIndex(active + step, count);
+    setActiveIndex(next);
+    // The focused card is replaced by the next result's, so focus moves to that result's tab.
+    anchorRef.current?.querySelector<HTMLElement>(`[role="tab"][data-index="${next}"]`)?.focus();
   };
 
-  const viewButton = (mode: ViewMode, title: string, icon: React.ReactNode) => (
-    <Tooltip title={title}>
-      <IconButton
-        size="sm"
-        variant={viewMode === mode ? 'solid' : 'outlined'}
-        aria-label={title}
-        aria-pressed={viewMode === mode}
-        data-testid={`research-results-view-${mode}-btn`}
-        onClick={() => setViewMode(mode)}
-      >
-        {icon}
-      </IconButton>
-    </Tooltip>
+  const viewButton = (mode: ViewMode, title: string, text: string, icon: React.ReactNode) => (
+    <Button value={mode} startDecorator={icon} aria-label={title} data-testid={`research-results-view-${mode}-btn`}>
+      {text}
+    </Button>
   );
 
   const activeEntry = entries[active];
@@ -413,11 +423,17 @@ export const ResearchModeResponseDisplay: React.FC<ResearchModeResponseDisplayPr
               <Typography level="title-md" startDecorator={<ScienceIcon />}>
                 Research Mode Results ({count} configuration{count === 1 ? '' : 's'})
               </Typography>
-              <Stack direction="row" spacing={0.5}>
-                {viewButton('tabs', 'Tab View', <TabsIcon fontSize="small" />)}
-                {viewButton('grid', 'Grid View', <GridIcon fontSize="small" />)}
-                {viewButton('accordion', 'Accordion View', <AccordionIcon fontSize="small" />)}
-              </Stack>
+              <ToggleButtonGroup
+                size="sm"
+                value={viewMode}
+                onChange={(_, value) => value && setViewMode(value as ViewMode)}
+                aria-label="View"
+                data-testid="research-results-view-toggle"
+              >
+                {viewButton('tabs', 'Tab View', 'Tabs', <TabsIcon fontSize="small" />)}
+                {viewButton('grid', 'Grid View', 'Grid', <GridIcon fontSize="small" />)}
+                {viewButton('accordion', 'Accordion View', 'Accordion', <AccordionIcon fontSize="small" />)}
+              </ToggleButtonGroup>
             </Stack>
 
             <Stack direction="row" alignItems="center" useFlexGap flexWrap="wrap" gap={1}>
@@ -558,7 +574,7 @@ export const ResearchModeResponseDisplay: React.FC<ResearchModeResponseDisplayPr
                         sx={{ flex: 'none', gap: 1, maxWidth: 320 }}
                       >
                         <ResultStatusDot status={entry.status} />
-                        <ResultName entry={entry} />
+                        <ResultName entry={entry} inline />
                         {tokens && (
                           <Typography level="body-xs" textColor="text.tertiary" sx={{ flex: 'none' }}>
                             {tokens}
