@@ -23,13 +23,16 @@ vi.mock('./DirectPanel', () => ({
     onRunningChange,
     onProductionChanged,
     onNewDirection,
+    onClose,
   }: {
     sessionId: string;
     onRunningChange: (running: boolean) => void;
     onProductionChanged: () => void;
     onNewDirection?: () => void;
+    onClose: () => void;
   }) => (
     <div data-testid="studio-production-direct-panel" data-session={sessionId}>
+      <button data-testid="fake-direct-close" onClick={() => onClose()} />
       <button data-testid="fake-direct-new" onClick={() => onNewDirection?.()} />
       <button data-testid="fake-direct-run" onClick={() => onRunningChange(true)} />
       <button
@@ -222,7 +225,8 @@ describe('Direct on the production page', () => {
   async function mountDirected(
     api: ReturnType<typeof fakeApi>,
     onDirected = vi.fn(),
-    session: { sessionId: string; title: string } | null = null
+    session: { sessionId: string; title: string } | null = null,
+    directedSessions?: ReadonlyMap<string, string>
   ) {
     (window as unknown as { b4m: Record<string, unknown> }).b4m.productionDirect = {
       state: vi.fn(async () => ok({ ...directState, session })),
@@ -234,7 +238,11 @@ describe('Direct on the production page', () => {
     await act(async () =>
       root?.render(
         <CssVarsProvider>
-          <StudioProductions api={api as unknown as FullApi} onDirected={onDirected} />
+          <StudioProductions
+            api={api as unknown as FullApi}
+            onDirected={onDirected}
+            directedSessions={directedSessions}
+          />
         </CssVarsProvider>
       )
     );
@@ -262,6 +270,30 @@ describe('Direct on the production page', () => {
     expect(find('studio-production-direct-dialog')).toBeNull();
     expect(onDirected).toHaveBeenCalledWith('live', undefined);
     expect(el('studio-production-direct-panel').getAttribute('data-session')).toBe('live');
+  });
+
+  it('opens with the Direct chat showing when the production already has one, and stays closed once closed', async () => {
+    const api = fakeApi();
+    const onDirected = await mountDirected(
+      api,
+      vi.fn(),
+      { sessionId: 'live', title: 'Direct: shoe' },
+      new Map([[ID, 'live']])
+    );
+    expect(find('studio-production-editor')).not.toBeNull();
+    expect(el('studio-production-direct-panel').getAttribute('data-session')).toBe('live');
+    expect(onDirected).not.toHaveBeenCalled();
+    await act(async () => el('fake-direct-close').click());
+    await flush();
+    expect(find('studio-production-direct-panel')).toBeNull();
+    expect(find('studio-production-editor')).not.toBeNull();
+  });
+
+  it('keeps the panel closed on load when the production has no Direct chat', async () => {
+    const api = fakeApi();
+    await mountDirected(api, vi.fn(), null, new Map([['d'.repeat(24), 'other']]));
+    expect(find('studio-production-editor')).not.toBeNull();
+    expect(find('studio-production-direct-panel')).toBeNull();
   });
 
   it('opens the Direct dialog when no session is directing the production', async () => {
@@ -692,7 +724,7 @@ describe('StudioProductions', () => {
     expect(find('studio-productions-exit-error')).toBeNull();
   });
 
-  it('exports the checked sizes and shows the new job', async () => {
+  it('exports the selected sizes and shows the new job', async () => {
     const started = job({ id: 'j2', groupId: 'g2', state: 'pending', progress: null });
     const renders = vi.fn(async () => ok<ProductionRenderJob[]>([]));
     const api = fakeApi({
@@ -704,7 +736,11 @@ describe('StudioProductions', () => {
       }),
     });
     await openProduction(api);
-    await act(async () => el('studio-production-output-o2').querySelector('input')?.click());
+    expect(el('studio-production-output-o2').getAttribute('aria-pressed')).toBe('true');
+    await act(async () => el('studio-production-output-o2').click());
+    expect(el('studio-production-output-o2').getAttribute('aria-pressed')).toBe('false');
+    expect(el('studio-production-export-btn').textContent).toBe('Export');
+    expect(el('studio-production-export-btn').getAttribute('aria-label')).toBe('Export 1 size');
     await act(async () => el('studio-production-export-btn').click());
     await flush();
     expect(api.render).toHaveBeenCalledWith({ id: ID, outputIds: ['o1'] });
@@ -738,7 +774,9 @@ describe('StudioProductions', () => {
     expect(renders).toHaveBeenCalledTimes(2);
     await act(async () => vi.advanceTimersByTimeAsync(nextPollDelay(1)));
     expect(renders).toHaveBeenCalledTimes(3);
-    expect(find('studio-production-render-state-succeeded')).not.toBeNull();
+    expect(find('studio-production-render-progress-j1')).toBeNull();
+    expect(find('studio-production-render-state-succeeded')).toBeNull();
+    expect(find('studio-production-render-play-j1')).not.toBeNull();
     await act(async () => vi.advanceTimersByTimeAsync(RENDER_POLL.maxMs * 4));
     expect(renders).toHaveBeenCalledTimes(3);
   });
@@ -755,6 +793,25 @@ describe('StudioProductions', () => {
     expect(find('studio-production-renders-stalled')).not.toBeNull();
     await act(async () => el('studio-production-renders-refresh-btn').click());
     expect(renders).toHaveBeenCalledTimes(RENDER_POLL.maxPolls + 1);
+  });
+
+  it('shows the latest export batch and folds older ones behind a disclosure', async () => {
+    const api = fakeApi({
+      renders: vi.fn(async () =>
+        ok([
+          job({ id: 'j3', groupId: 'g3', state: 'succeeded', progress: 1, fileId: FILE }),
+          job({ id: 'j2', groupId: 'g2', state: 'failed', progress: null, errorMessage: 'Out of credits' }),
+          job({ id: 'j1', groupId: 'g1', state: 'succeeded', progress: 1, fileId: FILE }),
+        ])
+      ),
+    });
+    await openProduction(api);
+    expect(find('studio-production-render-j3')).not.toBeNull();
+    expect(find('studio-production-render-j2')).toBeNull();
+    expect(el('studio-production-renders-earlier-btn').textContent).toContain('Earlier exports (2)');
+    await act(async () => el('studio-production-renders-earlier-btn').click());
+    expect(find('studio-production-render-j1')).not.toBeNull();
+    expect(el('studio-production-render-state-failed').textContent).toBe('Failed');
   });
 
   it('stops polling when the editor closes', async () => {
@@ -816,11 +873,11 @@ describe('StudioProductions', () => {
     const api = fakeApi();
     await openProduction(api);
     await typeInto(el('production-brief-audience-input') as HTMLInputElement, 'Commuters');
-    expect(el('production-brief-panel-save-status').dataset.status).toBe('pending');
+    expect(el('studio-production-save-status').textContent).toBe('Unsaved changes');
     expect(api.updateBrief).not.toHaveBeenCalled();
     await act(async () => vi.advanceTimersByTimeAsync(FIELD_AUTOSAVE_DELAY_MS));
     expect(api.updateBrief).toHaveBeenCalledWith({ id: ID, brief: { audience: 'Commuters' } });
-    expect(el('production-brief-panel-save-status').dataset.status).toBe('saved');
+    expect(el('studio-production-save-status').textContent).toBe('Saved');
   });
 
   it('shows a refused brief save as not saved', async () => {
@@ -834,9 +891,7 @@ describe('StudioProductions', () => {
     await openProduction(api);
     await typeInto(el('production-brief-audience-input') as HTMLInputElement, 'X');
     await act(async () => vi.advanceTimersByTimeAsync(FIELD_AUTOSAVE_DELAY_MS));
-    const status = el('production-brief-panel-save-status');
-    expect(status.dataset.status).toBe('error');
-    expect(status.textContent).toContain('no');
+    expect(el('studio-production-save-status').textContent).toBe('Not saved: Saving the brief failed: no');
   });
 
   it('picks a brand kit logo from the Library and saves the kit', async () => {
@@ -861,8 +916,10 @@ describe('StudioProductions', () => {
   it('plays a finished export from its local copy', async () => {
     const api = fakeApi({ renders: vi.fn(async () => ok([job({ state: 'succeeded', progress: 1, fileId: FILE })])) });
     await openProduction(api);
+    expect(el('studio-production-render-play-j1').getAttribute('aria-label')).toBe('Play preview');
     await act(async () => el('studio-production-render-play-j1').click());
     await flush();
+    expect(el('studio-production-render-play-j1').getAttribute('aria-label')).toBe('Hide preview');
     expect(api.media).toHaveBeenCalledWith({ fileId: FILE });
     expect(el('studio-production-render-video').getAttribute('src')).toBe('b4m-media://productions-cache/x.mp4');
   });

@@ -73,7 +73,7 @@ describe('ToolCallList', () => {
       expect(attribution(html)).toEqual(['Redirected by you - Start a session']);
     });
 
-    // describeApproval returns null for every allowed outcome but a judge allow.
+    // describeApproval returns null for every allowed outcome but one decided by a `judge` log entry.
     it('draws nothing for a call let through', () => {
       const decidedBy = { kind: 'rule', rule: 'Bash(git commit:*)', source: 'Claude Code settings' } as const;
       const html = markup([

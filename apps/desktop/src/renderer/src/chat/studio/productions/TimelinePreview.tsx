@@ -16,6 +16,7 @@ import {
 } from '@bike4mind/common';
 import { studioColor, studioRadius } from '../design/studioTokens';
 import CropEditor from './CropEditor';
+import { aspectText } from './outputAspects';
 import {
   activeCaptionsAt,
   clipFadeGain,
@@ -37,12 +38,12 @@ const SAME_SHAPE_TOLERANCE = 0.01;
 const Viewport = styled('div')({
   position: 'relative',
   width: '100%',
-  height: 'min(56vh, 540px)',
+  height: 'min(60vh, 600px)',
   minHeight: '220px',
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'center',
-  background: studioColor('sunken'),
+  background: '#000',
   borderRadius: studioRadius('lg'),
   overflow: 'hidden',
 });
@@ -57,7 +58,8 @@ const Stage = styled('div')({
 
 const Layer = styled('div')({ position: 'absolute', inset: 0 });
 
-const ReframeControls = styled(Stack)({ position: 'absolute', top: 8, right: 8, zIndex: 1 });
+// Top left: the top right corner holds the preview's size tag.
+const ReframeControls = styled(Stack)({ position: 'absolute', top: 8, left: 8, zIndex: 1 });
 
 type PreviewProps = {
   timeline: StudioTimeline;
@@ -166,7 +168,7 @@ const TimelinePreview = ({
               aria-pressed={Boolean(reframing)}
               onClick={() => (reframing ? setReframeClipId(null) : startReframe(reframable.clip))}
             >
-              {reframing ? 'Done' : `Reframe ${output.aspectRatio}`}
+              {reframing ? 'Done' : `Reframe ${aspectText(output.aspectRatio)}`}
             </Button>
           )}
         </ReframeControls>
@@ -412,7 +414,7 @@ const ReframeLayer = ({
       <CropEditor
         rect={shown}
         heightPerWidth={aspectOf(sourceSize) / aspectOf(output)}
-        label={`Framing for ${output.aspectRatio}`}
+        label={`Framing for ${aspectText(output.aspectRatio)}`}
         onChange={rect => onCropChange(clip.id, rect)}
       />
     </Layer>

@@ -35,8 +35,11 @@ describe('generic deduct reason registry', () => {
 
   it('rejects an unknown reason until it is registered, then accepts it', () => {
     const reason = 'registry_test_late_reason';
+    expect(GenericDeductReasons).not.toContain(reason);
     expect(isGenericDeductReason(reason)).toBe(false);
-    expect(GenericCreditDeductTransaction.safeParse(deduct(reason)).success).toBe(false);
+    const before = GenericCreditDeductTransaction.safeParse(deduct(reason));
+    expect(before.success).toBe(false);
+    expect(before.error?.issues.map(issue => issue.path)).toEqual([['reason']]);
 
     registerGenericDeductReason(reason);
 

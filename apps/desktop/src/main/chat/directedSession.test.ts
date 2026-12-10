@@ -1,15 +1,21 @@
 import { describe, expect, it, vi } from 'vitest';
 import { buildDirectorSystemContext, directorContextLead } from '@bike4mind/common';
-import { loadDirectorBriefing, withDirectorContext } from './directedSession';
+import { DIRECT_ONE_TURN_RULE, loadDirectorBriefing, withDirectorContext } from './directedSession';
 
 const ID = 'a'.repeat(24);
 
 describe('directed session', () => {
   it('appends the director context to the system message of a directed session', () => {
     const message = withDirectorContext({ role: 'system', content: 'base', cacheSplitAt: 3 }, ID, undefined);
-    expect(message.content).toBe(`base\n\n${buildDirectorSystemContext(ID)}`);
+    expect(message.content).toBe(`base\n\n${buildDirectorSystemContext(ID)} ${DIRECT_ONE_TURN_RULE}`);
     expect(String(message.content)).toContain(directorContextLead(ID));
     expect(message.cacheSplitAt).toBe(3);
+  });
+
+  it('tells the director to run the whole pipeline in one turn', () => {
+    const content = String(withDirectorContext({ role: 'system', content: 'base' }, ID, undefined).content);
+    expect(content).toMatch(/When a message asks for a new or changed cut, carry the work .* in this one\s+turn/);
+    expect(content).toMatch(/never end the turn while a tool reports jobs still running/i);
   });
 
   it('leaves an undirected session alone', () => {

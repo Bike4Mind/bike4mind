@@ -4,17 +4,12 @@ import { useNavigate } from '@tanstack/react-router';
 import { isAxiosError } from 'axios';
 import { SETTING_TABS } from '@bike4mind/common';
 import ContextHelpButton from '@client/app/components/help/ContextHelpButton';
-import {
-  useSecurityDashboardCloud,
-  useSecurityDashboardProwler,
-  useSecurityDashboardWeb,
-} from '@client/app/hooks/data/admin';
+import { useSecurityDashboardProwler, useSecurityDashboardWeb } from '@client/app/hooks/data/admin';
 import { WafTrafficOverview } from './SecurityDashboard/WafTrafficOverview';
 import ActiveDefenseTab from './SecurityDashboard/ActiveDefenseTab';
 import { AbuseControlsView } from './SecurityDashboard/AbuseControlsView';
-import { CloudScanRequestProvider } from './SecurityDashboard/CloudScanRequest';
 import { IncidentView } from './SecurityDashboard/IncidentView';
-import { LastRunFact, ScanFact, ScanPanelHeader, WeeklyScheduleToggle } from './SecurityDashboard/ScanPanelHeader';
+import { LastRunFact, ScanFact, ScanPanelHeader } from './SecurityDashboard/ScanPanelHeader';
 import { RunScanControl, useScanRunners, type ScanRunner } from './SecurityDashboard/scanRunners';
 import { ScanSummaryTable } from './SecurityDashboard/ScanSummaryTable';
 import { SecurityFindingsTable, type SecurityFindingRow } from './SecurityDashboard/SecurityFindingsTable';
@@ -131,7 +126,6 @@ const WebScanPanel = ({ runner }: PanelProps) => {
             </>
           )}
         </ScanPanelHeader>
-        <WeeklyScheduleToggle scanType="web" testId="web-security-schedule-toggle" />
       </Stack>
       {snapshot ? (
         <FindingsCard
@@ -150,61 +144,6 @@ const WebScanPanel = ({ runner }: PanelProps) => {
           title="No website scan recorded yet"
           onRefresh={() => void refetch()}
           testId="web-security-refresh-btn"
-        />
-      )}
-    </Stack>
-  );
-};
-
-const CloudBaselinePanel = ({ runner }: PanelProps) => {
-  const { data: snapshot, isLoading, isFetching, refetch } = useSecurityDashboardCloud();
-  const findings = snapshot?.findings ?? [];
-
-  return (
-    <Stack gap={ADMIN_REGION_GAP} data-testid="security-dashboard-cloud-tab">
-      <Stack gap={1.5}>
-        <ScanPanelHeader
-          title="Cloud baseline"
-          testId="security-scans-cloud-header"
-          action={<RunScanControl runner={runner} placement="panel" testId="cloud-security-run-scan" />}
-        >
-          {snapshot && (
-            <>
-              <SeverityPills
-                counts={countSeverities(findings)}
-                levels={SEVERITY_LEVELS}
-                emptyLabel="No findings"
-                emptyLevel="body-sm"
-                testId="cloud-security-findings-summary"
-              />
-              <ScanFact data-testid="cloud-security-score">Score {snapshot.score} / 100</ScanFact>
-              <LastRunFact at={snapshot.checkedAt} testId="cloud-security-last-run" />
-            </>
-          )}
-        </ScanPanelHeader>
-        <WeeklyScheduleToggle scanType="cloud" testId="cloud-security-schedule-toggle" />
-      </Stack>
-      {snapshot ? (
-        <FindingsCard
-          title={`Findings (${findings.length})`}
-          updating={isFetching}
-          updatingTestId="security-scans-cloud-updating"
-        >
-          <SecurityFindingsTable
-            rows={findings}
-            testId="cloud-security"
-            framed={false}
-            onRetry={() => void refetch()}
-            renderDetail={finding => <FindingResource finding={finding} />}
-          />
-        </FindingsCard>
-      ) : isLoading ? (
-        <LoadingState label="Loading cloud baseline" testId="security-scans-cloud-loading" />
-      ) : (
-        <NoScanRecorded
-          title="No cloud baseline scan recorded yet"
-          onRefresh={() => void refetch()}
-          testId="cloud-security-refresh-btn"
         />
       )}
     </Stack>
@@ -284,7 +223,6 @@ const ProwlerPanel = ({ runner }: PanelProps) => {
 
 const SCAN_LABELS: Readonly<Record<SecurityScan, string>> = {
   web: 'Website',
-  cloud: 'Cloud baseline',
   prowler: 'Prowler',
   'active-defense': 'Active defense',
 };
@@ -293,8 +231,6 @@ const ScanPanel = ({ scan, runner }: { scan: SecurityScan; runner: ScanRunner })
   switch (scan) {
     case 'web':
       return <WebScanPanel runner={runner} />;
-    case 'cloud':
-      return <CloudBaselinePanel runner={runner} />;
     case 'prowler':
       return <ProwlerPanel runner={runner} />;
     case 'active-defense':
@@ -324,7 +260,7 @@ const VIEW_TABS: readonly ViewTab[] = [
 
 const isSecurityView = (id: string): id is SecurityView => SECURITY_VIEWS.some(view => view === id);
 
-const SecurityDashboardContent: React.FC = () => {
+const SecurityDashboard: React.FC = () => {
   const { view, scan, setView, setScan } = useSecurityDashboardSearch();
   const navigate = useNavigate();
   // Navigate with the slug rather than setting the tab store: the store-to-URL mirror would drop the section.
@@ -382,11 +318,5 @@ const SecurityDashboardContent: React.FC = () => {
     </Stack>
   );
 };
-
-const SecurityDashboard: React.FC = () => (
-  <CloudScanRequestProvider>
-    <SecurityDashboardContent />
-  </CloudScanRequestProvider>
-);
 
 export default SecurityDashboard;

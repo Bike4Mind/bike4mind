@@ -112,6 +112,18 @@ beforeEach(() => {
 });
 
 describe('UsersTab', () => {
+  it('labels the lastActiveAt count as seen, not active, and explains how it differs from WAU', async () => {
+    renderTab();
+
+    const header = await screen.findByTestId('admin-page-header');
+    await waitFor(() => expect(header).toHaveTextContent('1 seen this week'));
+    expect(header).not.toHaveTextContent(/active this week/i);
+    const help = screen.getByTestId('admin-users-seen-help-btn');
+    expect(help).toHaveAccessibleName('About seen this week');
+    fireEvent.focus(help);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(/not weekly active users in Analytics/);
+  });
+
   it("posts the page's ids for signup verdicts in the request body, not the URL", async () => {
     renderTab();
 

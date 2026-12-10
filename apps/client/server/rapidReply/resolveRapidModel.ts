@@ -22,7 +22,7 @@ export type RapidModelResolution =
  * Resolve a rapid-reply mapping's model id to a runnable backend, degrading instead of
  * failing.
  *
- * Stored mapping rows (and the OptiHashi fallback constant in the endpoint) pin model ids
+ * Stored mapping rows (and the /opti fallback constant in the endpoint) pin model ids
  * that age out from under them: the catalog sunsets one, an operator disables another, and
  * the row outlives its own target. Rapid reply is a best-effort latency optimization racing
  * the real completion, so every one of those states must resolve to *some* fast model or to

@@ -1,4 +1,3 @@
-import Button from '@mui/joy/Button';
 import Input from '@mui/joy/Input';
 import Stack from '@mui/joy/Stack';
 import Textarea from '@mui/joy/Textarea';
@@ -8,10 +7,9 @@ import {
   type StudioCompositionTemplate,
 } from '@bike4mind/common';
 import type { ProductionDetail, ProductionsApi } from '@shared/productions';
-import { FieldLabel, PlanningSection } from './FieldSaveStatus';
-import { LibraryThumb } from './LibraryThumb';
-import { useLibraryPicker } from './LibraryPicker';
-import { useFieldAutosave } from './useFieldAutosave';
+import { FieldLabel, PlanningSection, useReportStatus } from './FieldSaveStatus';
+import { ProductPhotoField } from './ProductPhotoField';
+import { useFieldAutosave, type FieldSaveStatus } from './useFieldAutosave';
 
 type BriefTextField = 'summary' | 'audience' | 'callToAction' | 'tone';
 
@@ -79,11 +77,13 @@ export function BriefPanel({
   detail,
   onSaved,
   paused = false,
+  onStatusChange,
 }: {
-  api: Pick<ProductionsApi, 'updateBrief' | 'libraryImages' | 'image'>;
+  api: Pick<ProductionsApi, 'updateBrief' | 'libraryImages' | 'image' | 'uploadImage'>;
   detail: ProductionDetail;
   onSaved: (next: ProductionDetail) => void;
   paused?: boolean;
+  onStatusChange?: (status: FieldSaveStatus) => void;
 }) {
   const {
     value: brief,
@@ -98,18 +98,11 @@ export function BriefPanel({
     },
     paused
   );
+  useReportStatus(status, onStatusChange);
   const layout = BRIEF_LAYOUTS[detail.template] ?? AD_LAYOUT;
-  const { pick, picker } = useLibraryPicker(api);
-
-  const pickProductPhoto = () =>
-    pick({
-      title: 'Choose the product photo',
-      multiple: false,
-      onPicked: ([image]) => image && set(current => withField(current, 'productFileId', image.id)),
-    });
 
   return (
-    <PlanningSection label="Brief" status={status} testId="production-brief-panel">
+    <PlanningSection label="Brief" testId="production-brief-panel">
       {layout.textFields.map(({ field, label, placeholder, maxLength }) => {
         const common = {
           size: 'sm' as const,
@@ -152,30 +145,24 @@ export function BriefPanel({
       {layout.productPhoto && (
         <Stack spacing={0.5}>
           <FieldLabel>Product photo</FieldLabel>
-          <Stack direction="row" spacing={1.5} alignItems="center">
-            {brief.productFileId && (
-              <LibraryThumb
-                api={api}
-                fileId={brief.productFileId}
-                label="Product photo"
-                size={56}
-                onRemove={() => set(current => withField(current, 'productFileId', ''))}
-                testId="production-brief-product-photo"
-              />
-            )}
-            <Button
-              size="sm"
-              variant="outlined"
-              color="neutral"
-              onClick={pickProductPhoto}
-              data-testid="production-brief-product-photo-btn"
-            >
-              {brief.productFileId ? 'Replace' : 'Choose from Library'}
-            </Button>
-          </Stack>
+          <ProductPhotoField
+            api={api}
+            fileId={brief.productFileId ?? null}
+            label="Product photo"
+            thumbSize={56}
+            disabled={paused}
+            pickLabels={{ empty: 'Choose from Library', set: 'Replace' }}
+            onChange={photo => set(current => withField(current, 'productFileId', photo?.id ?? ''))}
+            testIds={{
+              thumb: 'production-brief-product-photo',
+              pick: 'production-brief-product-photo-btn',
+              upload: 'brief-product-photo-upload-btn',
+              progress: 'brief-product-photo-upload-progress',
+              error: 'brief-product-photo-upload-error',
+            }}
+          />
         </Stack>
       )}
-      {picker}
     </PlanningSection>
   );
 }

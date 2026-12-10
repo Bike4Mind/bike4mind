@@ -7,6 +7,9 @@ import type { SessionStore } from '../SessionStore';
 import type { MediaStore } from '../media/MediaStore';
 import { registerProductions } from './registerProductions';
 import { ProductionsService } from './ProductionsService';
+import { pickAndUploadImage } from '../media/uploadPickedImage';
+
+vi.mock('../media/uploadPickedImage', () => ({ pickAndUploadImage: vi.fn() }));
 
 const ID = 'c'.repeat(24);
 const TIMELINE = defaultStudioTimeline('ad_campaign');
@@ -48,6 +51,7 @@ function setup() {
     media: vi
       .spyOn(ProductionsService.prototype, 'media')
       .mockResolvedValue({ ok: false, error: { kind: 'not-found', message: '' } }),
+    reveal: vi.spyOn(ProductionsService.prototype, 'reveal').mockResolvedValue({ ok: true, value: null }),
     updateBrief: vi
       .spyOn(ProductionsService.prototype, 'updateBrief')
       .mockResolvedValue({ ok: false, error: { kind: 'not-found', message: '' } }),
@@ -78,12 +82,15 @@ function setup() {
   };
   registerProductions({
     ipc: ipc as unknown as IpcMain,
-    sessions: {} as SessionStore,
+    sessions: { scopeKey: () => scope } as unknown as SessionStore,
     media: { clearReusableBucket: vi.fn(async () => {}) } as unknown as MediaStore,
-    auth: {} as AuthService,
+    auth: { getSessionBoundApiClient: () => (signedIn ? {} : null) } as unknown as AuthService,
   });
   return { handlers, spies };
 }
+
+let scope: string | null = 'account-a';
+let signedIn = true;
 
 const valid: Array<[keyof ReturnType<typeof setup>['spies'], string, unknown]> = [
   ['list', IPC_CHANNELS.productionsList, { skip: 20 }],
@@ -96,6 +103,7 @@ const valid: Array<[keyof ReturnType<typeof setup>['spies'], string, unknown]> =
   ['renders', IPC_CHANNELS.productionsRenders, { id: ID }],
   ['render', IPC_CHANNELS.productionsRender, { id: ID, outputIds: ['o1'] }],
   ['media', IPC_CHANNELS.productionsMedia, { fileId: ID }],
+  ['reveal', IPC_CHANNELS.productionsReveal, { fileId: ID }],
   [
     'create',
     IPC_CHANNELS.productionsCreate,
@@ -134,6 +142,52 @@ const valid: Array<[keyof ReturnType<typeof setup>['spies'], string, unknown]> =
   ['asset', IPC_CHANNELS.productionsAsset, { fileId: ID }],
   ['speechScript', IPC_CHANNELS.productionsSpeechScript, { fileId: ID }],
 ];
+
+describe('productions upload image', () => {
+  afterEach(() => {
+    scope = 'account-a';
+    signedIn = true;
+    vi.mocked(pickAndUploadImage).mockReset();
+  });
+
+  it('answers with the uploaded file', async () => {
+    vi.mocked(pickAndUploadImage).mockResolvedValue({ fileId: ID, name: 'shoe.png' });
+    const { handlers } = setup();
+    expect(await handlers.get(IPC_CHANNELS.productionsUploadImage)!({}, undefined)).toEqual({
+      ok: true,
+      value: { fileId: ID, name: 'shoe.png' },
+    });
+    const options = vi.mocked(pickAndUploadImage).mock.calls[0]![0];
+    expect(options.stillCurrent()).toBe(true);
+    scope = 'account-b';
+    expect(options.stillCurrent()).toBe(false);
+  });
+
+  it('answers null when the dialog is cancelled', async () => {
+    vi.mocked(pickAndUploadImage).mockResolvedValue(null);
+    const { handlers } = setup();
+    expect(await handlers.get(IPC_CHANNELS.productionsUploadImage)!({}, undefined)).toEqual({ ok: true, value: null });
+  });
+
+  it('turns an upload failure into a failed result', async () => {
+    vi.mocked(pickAndUploadImage).mockRejectedValue(new Error('Choose a PNG, JPEG, or WebP image.'));
+    const { handlers } = setup();
+    expect(await handlers.get(IPC_CHANNELS.productionsUploadImage)!({}, undefined)).toEqual({
+      ok: false,
+      error: { kind: 'failed', message: 'Choose a PNG, JPEG, or WebP image.' },
+    });
+  });
+
+  it('refuses when signed out without opening the dialog', async () => {
+    signedIn = false;
+    const { handlers } = setup();
+    expect(await handlers.get(IPC_CHANNELS.productionsUploadImage)!({}, undefined)).toMatchObject({
+      ok: false,
+      error: { kind: 'signed-out' },
+    });
+    expect(pickAndUploadImage).not.toHaveBeenCalled();
+  });
+});
 
 describe('registerProductions', () => {
   it.each(valid)('%s passes a valid request to the service', async (method, channel, request) => {

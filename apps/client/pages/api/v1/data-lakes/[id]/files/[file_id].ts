@@ -23,20 +23,18 @@ import {
   type DataLakeFileResponse,
 } from '@bike4mind/common';
 import { dataLakeService } from '@bike4mind/services';
-import { dataLakeRepository, fabFileRepository, withTransaction } from '@bike4mind/database';
+import { dataLakeRepository, withTransaction } from '@bike4mind/database';
 import { dispatchByMethod } from '@server/middlewares/dispatchByMethod';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { requireFeatureEnabled } from '@bike4mind/server-utils/middlewares/featureFlag';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
 import { resolveUserRateLimitPerMin } from '@bike4mind/server-utils/utils/userRateTier';
-import { NotFoundError } from '@bike4mind/server-utils/utils/errors';
-import { toObjectIdString } from '@bike4mind/server-utils/utils/objectId';
 import { toMemberAccessContext } from '@bike4mind/server-utils/dataLakes/toAccessContext';
+import { fileIdOrNotFound, loadLakeMemberFile } from '@server/dataLakes/loadLakeMemberFile';
 import { lakeConfigAuditPrincipal } from '@server/dataLakes/lakeConfigAuditPrincipal';
 import {
   addFileToWritableLake,
   assertLakeMembershipWritable,
-  lakeAccessDb,
   membershipWriteDb,
 } from '@server/dataLakes/lakeMembershipWrite';
 
@@ -49,30 +47,16 @@ const perUserRateLimit = () =>
     bucket: '/api/v1/data-lakes/[id]/files/[file_id]',
   });
 
-/** A malformed id can name no file, so it answers the same 404 as a missing one. */
-function fileIdOrNotFound(rawFileId: string): string {
-  const fileId = toObjectIdString(rawFileId);
-  if (!fileId) throw new NotFoundError('File not found');
-  return fileId;
-}
-
 const getRouter = nextRouteForContract(getDataLakeFileContract, { rateLimit: perUserRateLimit() })
   .use(requireFeatureEnabled('EnableDataLakes'))
   .get(async (req, res) => {
     const ctx = await toMemberAccessContext(req);
-    const lake = await dataLakeService.assertLakeAccess(req.validatedParams.id, ctx, {
-      db: lakeAccessDb,
-      logger: req.logger,
-    });
-    const fileId = fileIdOrNotFound(req.validatedParams.file_id);
-    const file = await fabFileRepository.findById(fileId);
-    // Deleted and archived files are out of every search, so they are not members to report on.
-    const isMember =
-      !!file &&
-      !file.deletedAt &&
-      !file.archivedAt &&
-      dataLakeService.satisfiesMembershipScope(dataLakeService.resolveLakeMembershipScope(lake), file);
-    if (!file || !isMember) throw new NotFoundError('File not found');
+    const { lake, file } = await loadLakeMemberFile(
+      req.validatedParams.id,
+      req.validatedParams.file_id,
+      ctx,
+      req.logger
+    );
 
     const body: DataLakeFileResponse = {
       lake_id: lake.id,

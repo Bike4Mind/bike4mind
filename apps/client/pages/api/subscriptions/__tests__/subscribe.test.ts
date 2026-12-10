@@ -367,6 +367,32 @@ describe('POST /api/subscriptions/subscribe - Stripe customer writes', () => {
     expect(res.statusCode).toBe(200);
   });
 
+  it('rethrows a Stripe retrieve error other than resource_missing', async () => {
+    mockCustomersRetrieve.mockRejectedValue(
+      Stripe.errors.StripeError.generate({ type: 'api_error', code: 'rate_limit', message: 'stripe unavailable' })
+    );
+    const { req, res } = makeReq('price_open');
+
+    await expect((handler as HandlerFn)(req, res)).rejects.toThrow('stripe unavailable');
+
+    expect(mockCreateCustomer).not.toHaveBeenCalled();
+    expect(mockUserUpdate).not.toHaveBeenCalled();
+    expect(mockSessionsCreate).not.toHaveBeenCalled();
+  });
+
+  it('recreates the customer when Stripe returns the stored one as deleted', async () => {
+    mockCustomersRetrieve.mockResolvedValue({ id: 'cus_existing', deleted: true });
+    const { req, res } = makeReq('price_open');
+
+    await (handler as HandlerFn)(req, res);
+
+    expect(mockCreateCustomer).toHaveBeenCalledTimes(1);
+    expect(mockUserUpdate).toHaveBeenCalledWith({ id: 'user_1', stripeCustomerId: 'cus_new' });
+    expect(mockCustomersUpdate).not.toHaveBeenCalled();
+    expect(mockSessionsCreate).toHaveBeenCalledWith(expect.objectContaining({ customer: 'cus_new' }));
+    expect(res.statusCode).toBe(200);
+  });
+
   describe('signup network on the customer, for Radar rules on renewal charges', () => {
     const signupMeta = {
       ip: '203.0.113.7',

@@ -478,6 +478,33 @@ export function StopIcon() {
   );
 }
 
+export function PlayIcon() {
+  return (
+    <Glyph>
+      <path d="M5 3.25v9.5L12.5 8z" fill="currentColor" />
+    </Glyph>
+  );
+}
+
+export function PauseIcon() {
+  return (
+    <Glyph>
+      <rect x="4" y="3.5" width="2.75" height="9" rx="0.6" fill="currentColor" stroke="none" />
+      <rect x="9.25" y="3.5" width="2.75" height="9" rx="0.6" fill="currentColor" stroke="none" />
+    </Glyph>
+  );
+}
+
+/** A spoken line: a speaker with one sound wave. */
+export function SpeakerIcon() {
+  return (
+    <Glyph>
+      <path d="M3 6.25h2.25L8.5 3.5v9L5.25 9.75H3z" />
+      <path d="M10.75 5.75a3.25 3.25 0 0 1 0 4.5" />
+    </Glyph>
+  );
+}
+
 /** Clear the finished list. Only ever offered beside tasks that have already ended. */
 export function TrashIcon() {
   return (
@@ -774,6 +801,17 @@ export function ImageIcon() {
       <rect x="2.5" y="3" width="11" height="10" rx="1.5" />
       <circle cx="6" cy="6.5" r="1.1" />
       <path d="M2.75 11.5 6.5 8.25l2.25 2 1.75-1.5 3 2.5" />
+    </Glyph>
+  );
+}
+
+/** Direct, the AI director: a clapperboard. */
+export function ClapperIcon() {
+  return (
+    <Glyph>
+      <rect x="2.5" y="7" width="11" height="6.5" rx="1" />
+      <path d="M2.5 7 12.7 4a.8.8 0 0 1 1 .55l.3 1L3.1 8.8" />
+      <path d="M6 6l1.2 1.6M9.4 5l1.2 1.6" />
     </Glyph>
   );
 }

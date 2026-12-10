@@ -12,6 +12,7 @@ import com.bike4mind.app.capture.MediaAudioRecorder
 import com.bike4mind.app.media.MediaGallerySaver
 import com.bike4mind.app.media.MediaImageLoader
 import com.bike4mind.app.media.downloadStorageFile
+import com.bike4mind.app.media.readStorageStream
 import com.bike4mind.app.push.AgentRunNotifications
 import com.bike4mind.app.push.FcmClient
 import com.bike4mind.app.push.SharedPreferencesPushTokenMemory
@@ -67,6 +68,12 @@ import com.bike4mind.kit.chat.ChatSendWire
 import com.bike4mind.kit.chat.LiveChatBackend
 import com.bike4mind.kit.credits.CreditsController
 import com.bike4mind.kit.environment.ServerEnvironment
+import com.bike4mind.app.lakes.LakeTempFiles
+import com.bike4mind.kit.lakes.LakeDetailController
+import com.bike4mind.kit.lakes.LakeDownloads
+import com.bike4mind.kit.lakes.LakeListController
+import com.bike4mind.kit.lakes.LakesBackend
+import com.bike4mind.kit.lakes.LakesWire
 import com.bike4mind.kit.media.FileMediaListCache
 import com.bike4mind.kit.media.LineageController
 import com.bike4mind.kit.media.MediaDetailController
@@ -211,6 +218,30 @@ class AppGraph(context: Context, val environment: ServerEnvironment) {
     val photos = PhotoUploader(captureWire, media)
     private val transcription = TranscriptionWire(environment, http, storageHttp)
     private val obligations = ObligationsWire(environment, http)
+    val lakes: LakesBackend = LakesWire(environment, http)
+    val lakeDownloads = LakeDownloads(lakes)
+
+    val lakeTempFiles = LakeTempFiles(appContext.cacheDir)
+    private val lakeFilesScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** Lake file bytes from a presigned URL; through [storageHttp] so the bearer token never goes to storage. */
+    suspend fun downloadLakeFile(url: String, target: File) = downloadStorageFile(storageHttp, url, target)
+
+    /** The first [limit] bytes of a lake text file as UTF-8, and whether it was cut; the rest is never downloaded. */
+    suspend fun readLakeText(url: String, limit: Int): Pair<String, Boolean> =
+        readStorageStream(storageHttp, url) { _, input -> LakeTempFiles.readTextCapped(input, limit) }
+
+    fun discardLakeTempFiles() {
+        lakeFilesScope.launch { lakeTempFiles.clear() }
+    }
+
+    fun sweepLakeTempLeftovers() {
+        lakeFilesScope.launch { lakeTempFiles.sweepLeftovers() }
+    }
+
+    fun lakeList(scope: CoroutineScope) = LakeListController(lakes, scope)
+
+    fun lakeDetail(id: String, scope: CoroutineScope) = LakeDetailController(id, lakes, scope)
 
     /** One "Hand to assistant" run for a scanned bill. */
     fun obligationHandoff() = ObligationHandoffController(captureWire, obligations)
@@ -341,8 +372,10 @@ class AppGraph(context: Context, val environment: ServerEnvironment) {
         voiceCatalog.reset()
         generationReset.await()
         mediaImages.clear()
+        lakeDownloads.clear()
         withContext(Dispatchers.IO) {
             mediaExports.deleteRecursively()
+            lakeTempFiles.clear()
             // A poll or fetch still in flight would write the last account's data back after the reset.
             agentRunMonitor.stopAll()
             widgetScope.coroutineContext.job.children.forEach { it.cancelAndJoin() }

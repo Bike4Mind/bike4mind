@@ -1,17 +1,20 @@
 import { useEffect, useRef } from 'react';
 import Box from '@mui/joy/Box';
-import Button from '@mui/joy/Button';
 import IconButton from '@mui/joy/IconButton';
 import Stack from '@mui/joy/Stack';
+import Tooltip from '@mui/joy/Tooltip';
 import Typography from '@mui/joy/Typography';
 import type { ChatMessage } from '@shared/chat';
 import { hostChat } from '../../../host/hostChat';
 import { useHostSessionCapabilities } from '../../../host/sessionCapabilities';
 import { useSessionHost } from '../../../host/sessionHost';
-import { CloseIcon } from '../../icons';
+import { ArrowRightIcon, ClapperIcon, CloseIcon, PlusIcon } from '../../icons';
 import { MessageThread } from '../../MessageThread';
 import { ReplyBox, useSessionMessages } from '../../orchestrator/AgentPeekDrawer';
 import { studioColor, studioPanelSx } from '../design/studioTokens';
+
+/** Wide enough for the cut player and its Export controls; the editor keeps the rest of a large window. */
+export const DIRECT_PANEL_WIDTH = 'clamp(440px, 38vw, 560px)';
 
 /** Counts the production tool calls that finished, so the editor reloads once per change the director made. */
 export const finishedProductionCalls = (messages: readonly ChatMessage[]): number =>
@@ -68,7 +71,7 @@ export function DirectPanel({
       data-testid="studio-production-direct-panel"
       sx={{
         ...studioPanelSx,
-        width: { xs: '100%', lg: 380 },
+        width: { xs: '100%', lg: DIRECT_PANEL_WIDTH },
         flexShrink: 0,
         height: { xs: 560, lg: 'calc(100vh - 160px)' },
         minHeight: 420,
@@ -81,6 +84,13 @@ export function DirectPanel({
       }}
     >
       <Stack direction="row" alignItems="center" spacing={1}>
+        <Box
+          component="span"
+          sx={{ display: 'inline-flex', color: studioColor('accent') }}
+          data-testid="studio-production-direct-icon"
+        >
+          <ClapperIcon />
+        </Box>
         <Typography level="title-sm" sx={{ flex: 1, color: studioColor('text-strong') }}>
           Direct
         </Typography>
@@ -94,37 +104,49 @@ export function DirectPanel({
           </Typography>
         )}
         {onNewDirection && (
-          <Button
-            size="sm"
-            variant="plain"
-            disabled={inFlight}
-            onClick={onNewDirection}
-            data-testid="studio-production-direct-new-btn"
-          >
-            New direction
-          </Button>
+          <Tooltip title="New direction" size="sm">
+            {/* A disabled button gets no pointer events, so the wrapper carries the hover. */}
+            <span>
+              <IconButton
+                size="sm"
+                variant="plain"
+                color="neutral"
+                aria-label="New direction"
+                disabled={inFlight}
+                onClick={onNewDirection}
+                data-testid="studio-production-direct-new-btn"
+              >
+                <PlusIcon />
+              </IconButton>
+            </span>
+          </Tooltip>
         )}
         {onOpenInChat && (
-          <Button
+          <Tooltip title="Open in Chat" size="sm">
+            <IconButton
+              size="sm"
+              variant="plain"
+              color="neutral"
+              aria-label="Open in Chat"
+              onClick={() => onOpenInChat(sessionId)}
+              data-testid="studio-production-direct-open-chat-btn"
+            >
+              <ArrowRightIcon />
+            </IconButton>
+          </Tooltip>
+        )}
+        <Tooltip title="Close" size="sm">
+          <IconButton
             size="sm"
             variant="plain"
             color="neutral"
-            onClick={() => onOpenInChat(sessionId)}
-            data-testid="studio-production-direct-open-chat-btn"
+            aria-label="Close the Direct chat"
+            onClick={onClose}
+            data-testid="studio-production-direct-close-btn"
           >
-            Open in Chat
-          </Button>
-        )}
-        <IconButton
-          size="sm"
-          variant="plain"
-          color="neutral"
-          aria-label="Close the Direct chat"
-          onClick={onClose}
-          data-testid="studio-production-direct-close-btn"
-        >
-          <CloseIcon />
-        </IconButton>
+            <CloseIcon />
+          </IconButton>
+        </Tooltip>
       </Stack>
       {loadError && (
         <Typography level="body-xs" sx={{ color: studioColor('danger') }}>

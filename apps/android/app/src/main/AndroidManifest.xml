@@ -148,6 +148,7 @@
                 <data android:pathPrefix="/sessions" />
                 <data android:pathPrefix="/notebooks" />
                 <data android:pathPrefix="/briefs" />
+                <data android:pathPrefix="/lakes" />
             </intent-filter>
         </activity>
 

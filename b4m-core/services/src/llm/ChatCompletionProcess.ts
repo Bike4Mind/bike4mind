@@ -263,8 +263,10 @@ import type { MusicToolConfig } from './tools/implementation/musicGeneration';
 import type { ImageToolConfig } from './tools/implementation/imageGeneration';
 import {
   applyModerationHit,
+  isModerationStrike,
   MODERATION_POLICY,
   moderationEscalationAlert,
+  moderationStrikeWarning,
   moderationThrottleKey,
   type ModerationEscalationAlert,
 } from '../userService/moderationPolicy';
@@ -315,6 +317,7 @@ import {
 } from './systemPromptSources';
 import { buildSystemPromptText, type SystemPromptTextDisclosure } from './systemPromptDisclosure';
 import { buildViewRegistryAdminMessages } from './viewRegistryPrompt';
+import { formatDateContext } from './alwaysOnPromptFloor';
 import { vetPreauthorizedLakeIds } from '../dataLakeService/vetPreauthorizedLakeIds';
 import { vetReaderConsentDatalakeTags } from './vetReaderConsentDatalakeTags';
 import {
@@ -378,7 +381,6 @@ import {
   withCallableFunctions,
   HELP_CENTER_PROMPT,
   ABSTENTION_PROMPT,
-  DATE_CONTEXT_PREFIX,
   ELISION_WARNING,
   CONTEXT_WINDOW_SAFETY_BUFFER_TOKENS,
   DATA_LAKE_TOOL_NAMES,
@@ -3247,8 +3249,7 @@ export class ChatCompletionProcess {
             // must never mask the block, so its own failure is swallowed with a warning.
             // A flag the turn's key is excepted from does neither: the turn continues.
             if (!(await this.keyModerationExceptionApplies('openai', moderationError.categories, questId, logger))) {
-              await this.recordModerationHit('openai', moderationError.categories, questId, logger);
-              throw moderationError;
+              throw await this.recordPromptModerationHit('openai', moderationError, questId, logger);
             }
           }
           logger.info(
@@ -3265,8 +3266,7 @@ export class ChatCompletionProcess {
             } catch (moderationError) {
               if (!(moderationError instanceof FlaggedContentError)) throw moderationError;
               if (!(await this.keyModerationExceptionApplies('bedrock', moderationError.categories, questId, logger))) {
-                await this.recordModerationHit('bedrock', moderationError.categories, questId, logger);
-                throw moderationError;
+                throw await this.recordPromptModerationHit('bedrock', moderationError, questId, logger);
               }
             }
             logger.info(
@@ -4450,17 +4450,9 @@ export class ChatCompletionProcess {
       // preview - reads were absent/erratic across minute boundaries). Day granularity
       // keeps the prefix byte-stable for a full day (busts only at local midnight), mirroring
       // the daily-salt pattern already used for telemetry (dateKey = new Date().toISOString().split('T')[0]).
-      const now = new Date();
-      const dateFormatOptions: Intl.DateTimeFormatOptions = {
-        weekday: 'long',
-        year: 'numeric',
-        month: 'long',
-        day: 'numeric',
-        ...(userTimezone && { timeZone: userTimezone }),
-      };
       const dateTimeContext = {
         role: 'system' as const,
-        content: `${DATE_CONTEXT_PREFIX}${now.toLocaleDateString('en-US', dateFormatOptions)}`,
+        content: formatDateContext(new Date(), userTimezone),
       };
       logger.debug(`🕐 Date context (tz=${userTimezone || 'server'}): ${dateTimeContext.content}`);
 
@@ -4509,6 +4501,7 @@ export class ChatCompletionProcess {
 
       // Extracted so the overflow-guard safety net below can rebuild with a trimmed
       // history without duplicating this (long, order-sensitive) system/context block.
+      // Keep alwaysOnPromptFloor.ts in sync when a source here starts shipping on every turn.
       const taggedContextMessages = buildTaggedContextMessages({
         dateContext: [dateTimeContext], // Always provide current date/time awareness
         extraContext: extraContextMessages, // Extra context messages from external sources, at the top
@@ -9201,23 +9194,42 @@ When using tools that require file IDs (like edit_image), use the ID shown above
     };
   }
 
+  /**
+   * Records a blocked prompt's hit and returns the error to throw: the original, or a copy whose
+   * message warns how close the account is to being rate-limited.
+   */
+  private async recordPromptModerationHit(
+    source: 'openai' | 'bedrock',
+    flag: FlaggedContentError,
+    questId: string,
+    logger: Logger
+  ): Promise<FlaggedContentError> {
+    const warning = await this.recordModerationHit(source, flag.categories, questId, logger, flag.scores);
+    return warning ? new FlaggedContentError(`${flag.message}\n\n${warning}`, flag.categories, flag.scores) : flag;
+  }
+
+  /** Records the hit and escalates per the policy. Returns the strike warning for the user, if any. */
   private async recordModerationHit(
     source: ModerationHitSource,
     categories: string[],
     questId: string,
-    logger: Logger
-  ): Promise<void> {
+    logger: Logger,
+    scores?: Record<string, number>
+  ): Promise<string | null> {
     try {
-      const hit = { at: new Date(), categories, source, questId };
+      const hit = { at: new Date(), categories, source, questId, strike: isModerationStrike({ categories, scores }) };
       const decision = await applyModerationHit({ users: this.db.users, userId: this.user.id, hit });
       logger.warn(
         `[Moderation] User ${this.user.id} flagged by ${source}` +
           (categories.length ? ` (${categories.join(', ')})` : '') +
-          `; ${decision.hitsInWindow} hit(s) in window -> status ${decision.status}`
+          (hit.strike ? '' : ' [not a strike]') +
+          `; ${decision.hitsInWindow} strike(s) in window -> status ${decision.status}`
       );
       this.sendModerationEscalationAlert(moderationEscalationAlert(this.user.id, hit, decision), logger);
+      return moderationStrikeWarning(hit, decision);
     } catch (recordError) {
       logger.error(`[Moderation] Failed to record ${source} moderation hit for user ${this.user.id}:`, recordError);
+      return null;
     }
   }
 

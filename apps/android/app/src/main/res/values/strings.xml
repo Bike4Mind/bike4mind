@@ -592,6 +592,41 @@
     <string name="artifacts_error_rate_limited">Too many requests. Try again in a moment.</string>
     <string name="artifacts_error_unreadable">This needs a newer version of Bike4Mind.</string>
     <string name="artifacts_error_server">The server could not load your artifacts (HTTP %1$d).</string>
+    <string name="sessions_lakes">Data lakes</string>
+    <string name="lakes_title">Data lakes</string>
+    <string name="lakes_loading">Loading data lakes</string>
+    <string name="lakes_load_failed">Couldn\'t load your data lakes</string>
+    <string name="lakes_empty_title">No data lakes yet</string>
+    <string name="lakes_empty_body">Data lakes you create or can read in Bike4Mind will appear here.</string>
+    <plurals name="lakes_file_count">
+        <item quantity="one">%1$d file</item>
+        <item quantity="other">%1$d files</item>
+    </plurals>
+    <string name="lakes_built_in">Built-in</string>
+    <string name="lake_loading">Loading files</string>
+    <string name="lake_load_failed">Couldn\'t load this data lake</string>
+    <string name="lake_empty_title">No files yet</string>
+    <string name="lake_empty_body">Files added to this data lake in Bike4Mind will appear here.</string>
+    <string name="lake_summary">%1$s, %2$s</string>
+    <string name="lake_file_row_description">%1$s, %2$s</string>
+    <string name="lake_file_processing_title">Still being checked</string>
+    <string name="lake_file_processing_body">This file was added recently and is still being checked. Try again in a moment.</string>
+    <string name="lake_file_open_failed">Couldn\'t open this file</string>
+    <string name="lake_file_image_unreadable">This image can\'t be shown here. The file may be damaged or in a format this device can\'t read.</string>
+    <string name="lake_file_image_too_large">This image is too large to show here.</string>
+    <string name="lake_file_pdf_unreadable">This PDF can\'t be shown here. It may be protected with a password.</string>
+    <string name="lake_file_truncated">Showing the first 1 MB of this file.</string>
+    <string name="lake_file_external_title">Opens in another app</string>
+    <string name="lake_file_external_body">This kind of file opens in an app on your device.</string>
+    <string name="lake_file_open_externally">Open in another app</string>
+    <string name="lake_file_no_app">No app on this device can open this file.</string>
+    <string name="lake_file_page">Page %1$d of %2$d</string>
+    <string name="lake_file_zoom_hint">%1$s. Pinch to zoom, double-tap to reset.</string>
+    <string name="lakes_error_offline">Couldn\'t reach Bike4Mind. Check your connection and try again.</string>
+    <string name="lakes_error_not_found">This data lake is no longer available to you.</string>
+    <string name="lakes_error_rate_limited">Too many requests. Try again in a moment.</string>
+    <string name="lakes_error_unreadable">This needs a newer version of Bike4Mind.</string>
+    <string name="lakes_error_server">The server could not load this (HTTP %1$d).</string>
     <string name="studio_tile_tracking_stopped">Status tracking stopped; the job may still be running</string>
 
     <!-- Home-screen widgets (widgets/HomeWidgets.kt) -->
