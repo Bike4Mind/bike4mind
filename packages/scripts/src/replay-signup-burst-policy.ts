@@ -82,7 +82,10 @@ async function main() {
   );
   console.table(summary.byVerdict);
   console.log('Dropped on shared egress:', summary.droppedBySharedEgress);
-  console.log('Not read by v2 on shared egress (outcome unknown, counted as dropped):', summary.notReadBySharedEgress);
+  console.log(
+    'Not read by v2 on shared egress (outcome unknown, counted as not recorded):',
+    summary.notReadBySharedEgress
+  );
   console.log(`Precision v2 ${percent(summary.precision.v2)} -> v3 ${percent(summary.precision.v3)}`);
   console.log(
     'Approximate: v2 never recorded siblingBlocked or siblingLockstep, or read corroboration on a hosting-labelled relay (v3 may record more); v2 kept common JA4 matches and truncated deleted scans (v3 may record fewer).'

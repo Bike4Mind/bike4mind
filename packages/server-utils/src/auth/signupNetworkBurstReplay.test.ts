@@ -101,6 +101,11 @@ describe('replaySignupBurstV3', () => {
       reason: 'notSharedEgress',
     });
     expect(replaySignupBurstV3(detection(null, signals), OPTS).reason).toBe('notSharedEgress');
+    expect(replaySignupBurstV3(detection(RESIDENTIAL_ASN, []), OPTS)).toEqual({
+      v3Records: true,
+      sharedEgress: null,
+      reason: 'notSharedEgress',
+    });
   });
 
   it('keeps a shared-egress burst only with a second-axis signal', () => {

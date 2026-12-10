@@ -61,9 +61,9 @@ export function replaySignupBurstV3(
   if (ip && (ip.observed === null || ip.observed >= opts.minUncorroboratedPerIp)) {
     return result(true, 'uncorroboratedCount');
   }
+  if (sharedEgress === null) return result(true, 'notSharedEgress');
   // An ASN-only detection has no IP burst left to replay once v3 skips its ASN threshold.
   if (!ip) return result(false, 'droppedOnSharedEgress');
-  if (sharedEgress === null) return result(true, 'notSharedEgress');
   if (SHARED_EGRESS_CORROBORATIONS.some(signal => keys.has(signal))) return result(true, 'secondAxis');
   return detection.network?.hosting === true
     ? result(false, 'notReadOnSharedEgress')
