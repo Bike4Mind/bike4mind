@@ -10172,18 +10172,19 @@ export async function scanShell(
     };
 
     /**
-     * Binds a top-level `NAME=VALUE` the script sets nowhere else, so a later `$NAME/x` reads as the path bash
-     * builds: a literal, a fresh temp file from mktemp (makesTempFile), names a lister prints (substitutionLister),
-     * or a line number (printsLineNumbers). A set the scan cannot pin (any other value, a second or conditional set,
-     * a subshell, unset, eval, sourcing, IFS) stays unbound, so a word using it stays unread.
-     */
-    /**
      * What an assignment value made only of literal text, `$PWD`/`${PWD}` and variables bound earlier (literalBindings)
      * is, as one plain word; null for anything else (substitution, tilde, glob, another expansion, a temp-file name).
      */
     const composedValue = (text: string): string | null => {
-      if (!/^"?[\w./+@${}-]+"?$/.test(text) || !text.includes('$')) return null;
-      for (const name of tempBindings.keys()) if (text.includes(name)) return null;
+      if (!/^[\w./+@${}-]+$/.test(text) || !text.includes('$')) return null;
+      // Bash does not brace-expand an assignment value, so a brace is allowed only inside `${NAME}`.
+      const names = [...text.matchAll(/\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))/g)].map(
+        found => found[1] ?? found[2] ?? ''
+      );
+      if (/[{}]/.test(text.replace(/\$\{[A-Za-z_]\w*\}/g, ''))) return null;
+      // Only PWD and names bound earlier in this command; HOME, OLDPWD, `_` and the rest stay unknown.
+      if (names.some(name => name !== 'PWD' && !literalBindings.has(name))) return null;
+      for (const name of tempBindings.keys()) if (names.includes(name)) return null;
       const resolved = operandWords(text, scope());
       const [word] = resolved ?? [];
       if (resolved?.length !== 1 || word === undefined || word.expandAt !== null || word.glob.includes(true))
@@ -10191,6 +10192,12 @@ export async function scanShell(
       return LITERAL_VALUE.test(word.text) ? word.text : null;
     };
 
+    /**
+     * Binds a top-level `NAME=VALUE` the script sets nowhere else, so a later `$NAME/x` reads as the path bash
+     * builds: a literal, a fresh temp file from mktemp (makesTempFile), names a lister prints (substitutionLister),
+     * or a line number (printsLineNumbers). A set the scan cannot pin (any other value, a second or conditional set,
+     * a subshell, unset, eval, sourcing, IFS) stays unbound, so a word using it stays unread.
+     */
     const bindLiteral = (node: Node): void => {
       if (node.type !== 'variable_assignment' || !runsFirst(node)) return;
       if (branching > 0 || sourced || state.lost || MAY_UNBIND.test(gateText)) return;
