@@ -138,9 +138,12 @@ test.describe('Prompts & AI Chat', () => {
       });
 
       await test.step('Delete removes the message, also after a reload', async () => {
-        const deletedId = await chatPage.aiMessages.last().getAttribute('data-testid');
+        // The older message: the one that streamed last stays on screen until a reload (see
+        // ChatPage.deleteMessage).
+        const message = chatPage.aiMessages.first();
+        const deletedId = await message.getAttribute('data-testid');
         expect(deletedId).toMatch(/^message-/);
-        await chatPage.deleteNewestMessage();
+        await chatPage.deleteMessage(message);
         await expect(chatPage.aiMessages).toHaveCount(1);
 
         await chatPage.reloadChat();

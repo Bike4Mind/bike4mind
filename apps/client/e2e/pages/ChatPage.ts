@@ -1,4 +1,4 @@
-import { expect, type Response } from '@playwright/test';
+import { expect, type Locator, type Response } from '@playwright/test';
 import { TIMEOUTS } from '../constants';
 import { BasePage } from './BasePage';
 import { readArtifactDocumentText } from '../helpers/artifact-text';
@@ -273,11 +273,11 @@ export class ChatPage extends BasePage {
   }
 
   /**
-   * Opens the More options menu on the newest message and clicks one of its `message-menu-*` items.
-   * The action row is only rendered once the turn has finished streaming, and only shown on hover.
+   * Opens the More options menu on `message` (the newest one by default) and clicks one of its
+   * `message-menu-*` items. The action row is only rendered once the turn has finished streaming,
+   * and only shown on hover.
    */
-  async clickMessageMenuItem(item: MessageMenuItem) {
-    const message = this.aiMessage.last();
+  async clickMessageMenuItem(item: MessageMenuItem, message: Locator = this.aiMessage.last()) {
     await message.hover();
     await message.getByTestId('message-actions-menu-btn').click({ timeout: TIMEOUTS.VISIBLE });
     // The menu renders in a portal, outside the message wrapper.
@@ -315,16 +315,30 @@ export class ChatPage extends BasePage {
     await this.waitForStreamingComplete(timeout, previousResponse);
   }
 
-  /** Clicks the copy button on the newest reply. */
+  /**
+   * Clicks the copy button on the newest reply. Found by the accessible name its Tooltip gives it
+   * (Joy sets aria-label from a string title), not the `message-copy-btn` test id, until that id
+   * has reached the stages CI runs against. `.last()`: a reasoning block above the action row can
+   * carry its own copy button.
+   */
   async copyNewestReply() {
     const message = this.aiMessage.last();
     await message.hover();
-    await message.getByTestId('message-copy-btn').click({ timeout: TIMEOUTS.VISIBLE });
+    await message
+      .getByRole('button', { name: 'Copy to Clipboard', exact: true })
+      .last()
+      .click({ timeout: TIMEOUTS.VISIBLE });
   }
 
-  /** Deletes the newest message through the menu and its "Delete Message?" confirmation. */
-  async deleteNewestMessage() {
-    await this.clickMessageMenuItem('message-menu-delete');
+  /**
+   * Deletes `message` through its menu and the "Delete Message?" confirmation.
+   *
+   * Don't pass the reply that streamed last: the chat keeps rendering it from the finished stream's
+   * state (useStreamingMessageMerge falls back to chatCompletion.quest once the quest leaves the
+   * cache), so it stays on screen until a reload even though the server deleted it.
+   */
+  async deleteMessage(message: Locator) {
+    await this.clickMessageMenuItem('message-menu-delete', message);
     const dialog = this.page.getByRole('dialog').filter({ hasText: 'Delete Message?' });
     await expect(dialog).toBeVisible({ timeout: TIMEOUTS.MODAL });
     await dialog.getByTestId('confirm-modal-confirm-btn').click();
