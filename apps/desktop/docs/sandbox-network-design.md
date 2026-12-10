@@ -149,7 +149,11 @@ Additions:
 - **Storage is a protected location:** both lists live in the app's data folder (the Electron
   userData folder, for example `sandbox-network.json`). The full profile already denies reads and
   writes there. The protected-locations profile gains a write denial for the same folder, so no
-  shell command on any route can change the lists. Only the main process writes them.
+  shell command on a route that carries a profile can change the lists. The routes with no profile
+  (a nesting call, an `unsandboxed: true` retry, and Full access with the sandbox off) can still
+  write the file, which would let a command add a host for later sandboxed calls. How to close
+  this is an open design question for step 2 (for example keep the lists where a plain shell write
+  cannot reach, or have the main process verify them against a stored hash).
 - **From a refusal:** when the proxy refuses a host, the tool result names it, and the chat shows
   an "Allow <host> for this project" action.
   - The action runs in the main process only, never as a model tool call.
@@ -185,7 +189,10 @@ and Approve for me, and runs in Full access. No new prompt kind is added.
     For other ssh remotes, the call keeps routing outside.
 - **Agent-socket route (later, separate step, only if the rewrite cannot cover a real case):**
   - `ssh` would run with a `ProxyCommand` that makes a `CONNECT host:22` to the proxy, with port 22
-    allowed only for listed git hosts.
+    allowed only for listed git hosts. macOS `/usr/bin/nc` cannot send `Proxy-Authorization`, so
+    this route must also decide how the proxy authenticates that connection (for example a
+    per-call port that skips the credential check, or a small shipped helper), and 4.1's rule that
+    a request with no known credential gets 407 would need the matching carve-out.
   - `UserKnownHostsFile` would point at an app-managed file, and the call would get `SSH_AUTH_SOCK`.
   - What it adds, in design terms: one more socket path in the profile, through which the call can
     ask the agent to sign with any loaded key. Connections remain limited to listed git hosts on
@@ -314,6 +321,8 @@ can use. It is never set for a call that has an unread sub-command.
   retries outside. Measure the refusal rate on Canary before widening the defaults.
 - **Token in the environment:** `GH_TOKEN` is visible to every program in the call. It is set only
   under the decision in 4.7, and the call reaches only listed hosts.
+- **Allowlist file on no-profile routes:** a call on a route with no profile can write the
+  allowlist file and add a host for later sandboxed calls. Step 2 of section 9 must close this.
 - **Proxy availability:** if the proxy is down, calls route outside as today, logged. A sandboxed
   command never has unfiltered network.
 - **Performance:** one extra loopback hop per connection. Tunnels are byte copies, so there is no
