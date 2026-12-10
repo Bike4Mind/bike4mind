@@ -209,6 +209,7 @@ function applyUser(
       content: capOutput(text, MAX_IMPORTED_TEXT_CHARS),
       createdAt,
       system: true,
+      untyped: true,
       boundary: { kind: 'compact' },
     });
     return;
@@ -216,7 +217,7 @@ function applyUser(
   const command = slashCommand(text);
   const system = !command && APP_TAG.test(text);
   const content = capOutput(command ?? text, MAX_IMPORTED_TEXT_CHARS);
-  messages.push({ id, role: 'user', content, createdAt, ...(system ? { system: true } : {}) });
+  messages.push({ id, role: 'user', content, createdAt, untyped: true, ...(system ? { system: true } : {}) });
   // Only ever a fallback title, and the state is saved per transcript: no need for all of it.
   if (!system && !state.firstPrompt && content) state.firstPrompt = content.slice(0, 200);
 

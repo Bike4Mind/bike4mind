@@ -991,6 +991,12 @@ export interface ChatMessage {
    */
   seed?: true;
   /**
+   * Set on a user-role message nobody typed into this app's composer in this chat: a loop's prompt,
+   * or a message imported from another app or the web. Nothing that trusts what the user typed
+   * counts it (isUserAuthored).
+   */
+  untyped?: true;
+  /**
    * What the THREAD shows in place of `content`, on messages the app wrote rather than either
    * speaker.
    *

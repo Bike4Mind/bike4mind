@@ -1361,7 +1361,7 @@ audit synchronization failures are logged and do not undo completed permission c
 Open Settings -> Permissions to add allow, ask, or deny rules for every project or one
 project. Rules use Claude Code syntax, for example `Bash(git status:*)`,
 `Read(~/notes/**)`, and `WebFetch(domain:docs.example.com)`; `BrowserSite(domain:mail.example.com)`
-is Desktop's own rule for a signed-in site, which no Claude Code file can grant. Deny takes precedence over
+is Desktop's own rule for a signed-in site: a Claude Code file cannot grant it as an allow, though its ask and deny still apply. Deny takes precedence over
 ask, and ask over allow. A shell command needs an allow for every subcommand.
 Native tool rules such as `request_directory` also apply to interactive tools:
 a deny refuses the call, while an allow still requires the tool's interactive response.

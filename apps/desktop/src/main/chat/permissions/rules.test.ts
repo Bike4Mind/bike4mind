@@ -66,9 +66,8 @@ describe('parseRule', () => {
     expect(parsed('Write').tools).toEqual(['file_write']);
     expect(parsed('WebFetch').tools).toEqual(['web_fetch']);
     expect(parsed('WebSearch').tools).toEqual(['web_search']);
-    // BrowserSite is Desktop's own name in the table: it parses only as a native rule.
     for (const [name, mapping] of Object.entries(CLAUDE_CODE_TOOLS)) {
-      expect(parsed(name, name === 'BrowserSite').tools).toEqual(mapping.tools);
+      expect(parsed(name).tools).toEqual(mapping.tools);
     }
   });
 
@@ -1025,10 +1024,10 @@ describe('a BrowserSite rule with no site', () => {
     expect(parseRule('BrowserSite(domain:*.com)', { native: true, list }).ok).toBe(true);
   });
 
-  it('is refused when it comes from a Claude Code settings file, in any list', () => {
-    for (const list of ['allow', 'ask', 'deny'] as const) {
-      expect(parseRule('BrowserSite(domain:mail.example.com)', { list }).ok).toBe(false);
-    }
+  it('is refused as an allow from a Claude Code settings file, while its deny and ask stay in force', () => {
+    expect(parseRule('BrowserSite(domain:mail.example.com)', { list: 'allow' }).ok).toBe(false);
+    expect(parseRule('BrowserSite(domain:mail.example.com)', { list: 'ask' }).ok).toBe(true);
+    expect(parseRule('BrowserSite(domain:mail.example.com)', { list: 'deny' }).ok).toBe(true);
   });
 
   it('accepts a wildcard over a multi-label suffix, as documented on coversEverySite', () => {
