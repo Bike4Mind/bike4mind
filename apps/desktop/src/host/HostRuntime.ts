@@ -475,7 +475,7 @@ export class HostRuntime {
   sendMessage(request: SendMessageRequest) {
     return this.service.send(request.sessionId, request.text, request.attachments, {
       notes: rendererNotes(request.notes),
-      ...(typeof request.typedText === 'string' ? { typedText: request.typedText } : {}),
+      ...(typeof request.typedText === 'string' ? { typedText: request.typedText.slice(0, request.text.length) } : {}),
     });
   }
 

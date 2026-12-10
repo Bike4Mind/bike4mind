@@ -302,6 +302,11 @@ describe('turn/send and typed text', () => {
     expect(options).toMatchObject({ typedText: 'mine' });
   });
 
+  it('caps a typed part at the length of the text it came with', async () => {
+    const [, , , options] = (await sendThroughProtocol({ text: 'abc', typedText: 'abcdef' })) ?? [];
+    expect(options).toMatchObject({ typedText: 'abc' });
+  });
+
   it('ignores a typed part that is not a string', async () => {
     const [, , , options] = (await sendThroughProtocol({ text: 'x', typedText: 5 as never })) ?? [];
     expect(options).not.toHaveProperty('typedText');

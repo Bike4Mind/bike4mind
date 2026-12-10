@@ -4718,9 +4718,11 @@ export class ChatService {
     // makes - but `system` and `relay` are what the thread and the wire read, so it is never
     // shown or replayed as something this user said.
     // The one place a message gets `typedText`; a guard test fails if another appears.
-    const typedText = options.typedText ?? released?.typedText;
+    const typedText = (options.typedText ?? released?.typedText)?.trim();
     const typedHere =
-      typedText !== undefined &&
+      !!typedText &&
+      // Every typed line is part of what is stored, so a claim of text the message does not carry marks nothing.
+      typedText.split('\n').every(line => content.includes(line)) &&
       !released?.relay &&
       !released?.automatic &&
       !options.spawnSeed &&
@@ -4737,7 +4739,7 @@ export class ChatService {
         ? { system: true, automatic: released.automatic, display: automaticDisplay(released.automatic) }
         : {}),
       ...(options.spawnSeed ? { seed: true } : {}),
-      ...(typedHere ? { typedText: typedText.trim() } : {}),
+      ...(typedHere ? { typedText } : {}),
       ...(attached.length > 0 ? { attachments: attached } : {}),
       ...(skill ? { skill } : {}),
       ...(notes?.length ? { notes: [...notes] } : {}),

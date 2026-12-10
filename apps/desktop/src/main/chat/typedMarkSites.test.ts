@@ -21,7 +21,7 @@ describe('typedText', () => {
   const sets = (file: string) =>
     readFileSync(file, 'utf8')
       .split('\n')
-      .filter(line => /\btypedText:\s/.test(line));
+      .filter(line => /[{,]\s*typedText\s*(?::|,|\})/.test(line));
   const files = [...sourceFiles(SOURCE_ROOT)];
 
   it('is set on a stored message in one place only', () => {

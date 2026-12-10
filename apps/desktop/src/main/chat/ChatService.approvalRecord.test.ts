@@ -789,6 +789,26 @@ describe('ChatService approval record', () => {
       expect(done.approval?.decidedBy).toEqual({ kind: 'named-site', host: 'mail.example.com' });
     });
 
+    it('asks when only the title of a mentioned session names the site, and runs when the typed words do', async () => {
+      const mention = `@[Notes on mail.example.com](session:aaaaaaaa-0000-4000-8000-000000000001)`;
+      await openSignedInSite('auto', `see ${mention}`, ['c1']);
+      await awaitCall('c1', 'awaiting-approval');
+      await openSignedInSite('auto', `see ${mention} and ${NAMING}`, ['c2']);
+      await awaitCall('c2', 'done');
+    });
+
+    it('stores no typed part when the text does not carry it, or when it is empty', async () => {
+      const claimed = await service.createSession();
+      await service.send(claimed.id, 'hello', [], { typedText: 'open mail.example.com' });
+      await vi.waitUntil(() => streams.length >= 1, { timeout: 5000, interval: 5 });
+      const empty = await service.createSession();
+      await service.send(empty.id, 'hello', [], { typedText: '  ' });
+      await vi.waitUntil(() => streams.length >= 2, { timeout: 5000, interval: 5 });
+      const firstUser = async (id: string) => (await store.get(id))?.messages.find(message => message.role === 'user');
+      expect((await firstUser(claimed.id))?.typedText).toBeUndefined();
+      expect((await firstUser(empty.id))?.typedText).toBeUndefined();
+    });
+
     it('stores the typed part on a send that carries it and on nothing else', async () => {
       const created = await service.createSession();
       await service.send(created.id, 'Regarding:\n> quoted\n\n  hello ', [], { typedText: '  hello ' });

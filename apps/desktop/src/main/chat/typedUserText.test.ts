@@ -46,6 +46,12 @@ describe('userTypedText', () => {
     expect(await userTypedText(storeOf(chat), 'root')).toEqual(['typed one', 'typed two']);
   });
 
+  it('ignores the title inside a session mention', async () => {
+    const mention = '@[Notes on mail.example.com](session:aaaaaaaa-0000-4000-8000-000000000001)';
+    const chat = session('root', [message('user', `see ${mention} please`, { typedText: `see ${mention} please` })]);
+    expect(await userTypedText(storeOf(chat), 'root')).toEqual(['see  please']);
+  });
+
   it('reads only the part the person typed, not the quote above it', async () => {
     const chat = session('root', [
       message('user', 'Regarding:\n> assistant said github.com\n\nmy words', { typedText: 'my words' }),

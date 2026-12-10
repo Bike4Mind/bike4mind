@@ -1,4 +1,5 @@
 import { isAgentSession, type ChatSession } from '@shared/chat';
+import { findSessionMentions } from '@shared/sessionMention';
 import { isTypedHere } from '@shared/threadRewind';
 
 /** Parent links followed to a chat's root. Spawn depth is capped far below this; it only bounds a corrupt cycle. */
@@ -35,5 +36,12 @@ async function rootChat(store: SessionReader, from: ChatSession): Promise<ChatSe
 
 function typedMessages(session: ChatSession | null): string[] {
   if (!session) return [];
-  return session.messages.filter(isTypedHere).map(message => message.typedText ?? '');
+  return session.messages.filter(isTypedHere).map(message => withoutMentions(message.typedText ?? ''));
+}
+
+/** A mention's title is the mentioned chat's, not words the person typed. */
+function withoutMentions(text: string): string {
+  return findSessionMentions(text)
+    .reverse()
+    .reduce((rest, { start, end }) => `${rest.slice(0, start)}${rest.slice(end)}`, text);
 }
