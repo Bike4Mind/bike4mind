@@ -3,10 +3,9 @@
 Status: design with a working prototype. Nothing here is wired into the app: the prototype is
 imported only by its own tests. Decisions this document leaves open are marked **Undecided**.
 
-> **Superseded in part.** "Approve for me" no longer calls an AI judge: it asks only for a deny rule, the
-> hard floor, an ask rule, the repeat-call guard and a sandbox escape, and runs everything else. Every
-> judge cell, "Judge" decider and judge-settled outcome for Approve for me below describes the earlier
-> design; the mode tables in section 2 are current.
+> **Current policy.** Approve for me asks only for a deny rule, the hard floor, an ask rule, the
+> repeat-call guard and a sandbox escape, and runs everything else; the mode tables in sections 2 and
+> 3.3 give it per effect.
 
 
 Desktop decides, before every tool call, whether to run it, ask the user, or refuse it. That
