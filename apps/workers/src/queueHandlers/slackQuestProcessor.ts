@@ -68,7 +68,13 @@ import { getFilesStorage, getGeneratedImageStorage } from '@bike4mind/server-uti
 import { logEvent } from '@bike4mind/server-utils/utils/analyticsLog';
 import { summarizeSession, contextSummarizeSession } from '@bike4mind/server-utils/managers/sessionManager';
 import { accessibleBy } from '@casl/mongoose';
-import { isTerminalCreditRefusal, IUserDocument, Permission, stripSearchResultCardFences } from '@bike4mind/common';
+import {
+  isTerminalCreditRefusal,
+  IUserDocument,
+  ModerationThrottleError,
+  Permission,
+  stripSearchResultCardFences,
+} from '@bike4mind/common';
 import { isAiAccessRefusal } from '@bike4mind/services/userService/accountState';
 import { getMcpClientAdapter } from '@bike4mind/server-utils/utils/getMcpClientAdapter';
 import { LLMEvents, SessionEvents } from '@bike4mind/server-utils/utils/eventBus';
@@ -495,8 +501,11 @@ export const handler = withEventContext(async (event, logger) => {
       callableFunctionsResolver: () => resolveCallableFunctionsEnabled(user),
     });
   } catch (processError) {
-    // A credit or AI-access refusal fails identically on every retry, so it is an expected outcome, not a fault.
-    const isExpectedRefusal = isTerminalCreditRefusal(processError) || isAiAccessRefusal(processError);
+    // A credit, AI-access or moderation-throttle refusal fails identically on every retry, so it is an expected outcome, not a fault.
+    const isExpectedRefusal =
+      isTerminalCreditRefusal(processError) ||
+      isAiAccessRefusal(processError) ||
+      processError instanceof ModerationThrottleError;
     const failureLog = { questId: params.questId, error: processError };
     if (isExpectedRefusal) {
       logger.warn('[SLACK-NOTIFY] Chat processing refused before a reply was delivered', failureLog);
