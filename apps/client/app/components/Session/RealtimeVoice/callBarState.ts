@@ -17,6 +17,20 @@ export function getCallBarKind(phase: RealtimeVoicePhase, dropped: boolean): Cal
   }
 }
 
+/**
+ * On <html> while the phone call dock is up. The composer hides on it in CSS (SessionBottom), so
+ * the tap that starts a call does not wait for the composer to re-render before anything moves.
+ */
+export const CALL_DOCK_ATTR = 'data-realtime-voice-dock';
+
+/** The call as the composer bar shows it. Nothing on phones: there the call dock (RealtimeVoiceDock) takes the composer's place. */
+export function getComposerCallKind(
+  call: { phase: RealtimeVoicePhase; dropped: boolean },
+  isMobile: boolean
+): CallBarKind | null {
+  return isMobile ? null : getCallBarKind(call.phase, call.dropped);
+}
+
 export function getLiveState(p: { mode: Mode | null; muted: boolean }): LiveState {
   if (p.muted) return 'muted';
   return p.mode === 'speaking' ? 'speaking' : 'listening';

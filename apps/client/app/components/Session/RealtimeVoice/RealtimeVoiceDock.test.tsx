@@ -1,0 +1,169 @@
+import React from 'react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
+import { getThemeConfig } from '@client/app/utils/themes';
+
+const h = vi.hoisted(() => ({
+  post: vi.fn(),
+  startSession: vi.fn(),
+  startCall: vi.fn(),
+  enabled: { current: true },
+  mobile: { current: true },
+}));
+
+vi.mock('@client/app/contexts/ApiContext', () => ({ api: { post: h.post } }));
+vi.mock('@elevenlabs/client', () => ({ Conversation: { startSession: h.startSession } }));
+vi.mock('./callCues', () => ({
+  primeCallCues: vi.fn(),
+  playReadyCue: vi.fn(),
+  playEndCue: vi.fn(),
+  releaseCallCues: vi.fn(),
+}));
+vi.mock('@client/app/hooks/data/settings', () => ({ useGetSettingsValue: () => h.enabled.current }));
+vi.mock('@client/app/hooks/useIsMobile', () => ({ useIsMobile: () => h.mobile.current }));
+vi.mock('./useStartRealtimeCall', () => ({
+  useStartRealtimeCall: () => ({ startCall: h.startCall, creditsModal: null }),
+}));
+vi.mock('./RealtimeVoiceGlow', () => ({ RealtimeVoiceGlow: () => <div data-testid="realtime-voice-glow" /> }));
+
+import { CALL_DOCK_ATTR } from './callBarState';
+import { RealtimeVoiceDock } from './RealtimeVoiceDock';
+import { DOCK_EXIT_MS } from './RealtimeVoiceDockView';
+import { useRealtimeVoiceStore } from './useRealtimeVoice';
+
+const appTheme = extendTheme({ ...getThemeConfig() });
+const Wrapper: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <CssVarsProvider theme={appTheme}>{children}</CssVarsProvider>
+);
+
+const renderDock = () => render(<RealtimeVoiceDock />, { wrapper: Wrapper });
+const setCall = (state: Partial<ReturnType<typeof useRealtimeVoiceStore.getState>>) =>
+  act(() => {
+    useRealtimeVoiceStore.setState(state);
+  });
+
+const IDLE = {
+  phase: 'idle',
+  mode: null,
+  muted: false,
+  agentMuted: false,
+  dropped: false,
+  droppedSessionId: null,
+  connectedAt: null,
+  errorMessage: null,
+  canPickVoice: false,
+  callVoiceId: null,
+} as const;
+
+beforeEach(() => {
+  h.enabled.current = true;
+  h.mobile.current = true;
+  h.startCall.mockClear();
+  useRealtimeVoiceStore.setState(IDLE);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  document.documentElement.removeAttribute(CALL_DOCK_ATTR);
+});
+
+describe('RealtimeVoiceDock', () => {
+  it('renders nothing when the setting is off', () => {
+    h.enabled.current = false;
+    useRealtimeVoiceStore.setState({ phase: 'connecting' });
+    renderDock();
+    expect(screen.queryByTestId('realtime-voice-dock')).toBeNull();
+  });
+
+  it('renders nothing when not on a phone', () => {
+    h.mobile.current = false;
+    useRealtimeVoiceStore.setState({ phase: 'connecting' });
+    renderDock();
+    expect(screen.queryByTestId('realtime-voice-dock')).toBeNull();
+  });
+
+  it('renders nothing while no call is running', () => {
+    renderDock();
+    expect(screen.queryByTestId('realtime-voice-dock')).toBeNull();
+    expect(document.documentElement).not.toHaveAttribute(CALL_DOCK_ATTR);
+  });
+
+  it('leaves the composer in place while the call connects', () => {
+    useRealtimeVoiceStore.setState({ phase: 'connecting' });
+    renderDock();
+    expect(screen.queryByTestId('realtime-voice-dock')).toBeNull();
+    expect(document.documentElement).not.toHaveAttribute(CALL_DOCK_ATTR);
+  });
+
+  it('shows the dock in the body and flags the html element once connected', () => {
+    useRealtimeVoiceStore.setState({ phase: 'connected', connectedAt: Date.now() });
+    renderDock();
+    expect(document.body).toContainElement(screen.getByTestId('realtime-voice-dock'));
+    expect(document.documentElement).toHaveAttribute(CALL_DOCK_ATTR);
+  });
+
+  it.each([
+    ['speaking', false, 'speaking'],
+    ['listening', true, 'muted'],
+    ['speaking', true, 'speaking'],
+    ['listening', false, 'listening'],
+    [null, false, 'listening'],
+  ] as const)('maps connected mode %s with mic muted %s to the %s state', (mode, muted, state) => {
+    useRealtimeVoiceStore.setState({ phase: 'connected', mode, muted, connectedAt: Date.now() });
+    renderDock();
+    expect(screen.getByTestId('realtime-voice-dock')).toHaveAttribute('data-state', state);
+  });
+
+  it('plays the closing transition when the call ends, then unmounts', () => {
+    vi.useFakeTimers();
+    useRealtimeVoiceStore.setState({ phase: 'connected', mode: 'speaking', connectedAt: Date.now() });
+    renderDock();
+    expect(document.documentElement).toHaveAttribute(CALL_DOCK_ATTR);
+
+    setCall({ phase: 'idle', mode: null, connectedAt: null });
+    expect(screen.getByTestId('realtime-voice-dock')).toHaveAttribute('data-open', 'false');
+    expect(document.documentElement).not.toHaveAttribute(CALL_DOCK_ATTR);
+    expect(screen.getByTestId('realtime-voice-dock')).toHaveAttribute('data-state', 'speaking');
+
+    act(() => {
+      vi.advanceTimersByTime(DOCK_EXIT_MS);
+    });
+    expect(screen.queryByTestId('realtime-voice-dock')).toBeNull();
+  });
+
+  describe('dropped call', () => {
+    beforeEach(() => {
+      useRealtimeVoiceStore.setState({
+        phase: 'error',
+        dropped: true,
+        droppedSessionId: 'nb-1',
+        connectedAt: 1,
+      });
+    });
+
+    it('shows the dropped state and calls again through startCall', () => {
+      renderDock();
+      expect(screen.getByTestId('realtime-voice-dock')).toHaveAttribute('data-state', 'dropped');
+      fireEvent.click(screen.getByTestId('realtime-voice-dock-again-btn'));
+      expect(h.startCall).toHaveBeenCalledTimes(1);
+    });
+
+    it('clears the dropped flag from the close button', () => {
+      renderDock();
+      fireEvent.click(screen.getByTestId('realtime-voice-dock-dismiss-btn'));
+      expect(useRealtimeVoiceStore.getState()).toMatchObject({ dropped: false, droppedSessionId: null });
+    });
+  });
+
+  it('adds the settings button only when the voice can be picked', () => {
+    useRealtimeVoiceStore.setState({ phase: 'connected', connectedAt: Date.now(), canPickVoice: true });
+    const { unmount } = renderDock();
+    expect(screen.getByTestId('realtime-voice-dock-settings-btn')).toBeInTheDocument();
+    unmount();
+
+    useRealtimeVoiceStore.setState({ canPickVoice: false });
+    renderDock();
+    expect(screen.queryByTestId('realtime-voice-dock-settings-btn')).toBeNull();
+  });
+});

@@ -1,8 +1,9 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { toast } from 'sonner';
 import { useIsMobile } from '@client/app/hooks/useIsMobile';
-import { formatElapsed, getCallBarKind, getLiveState, type CallBarKind } from './callBarState';
+import { getCallBarKind, getLiveState, type CallBarKind } from './callBarState';
 import { RealtimeVoiceCallBarView } from './RealtimeVoiceCallBarView';
+import { useCallElapsed } from './useCallElapsed';
 import { isRealtimeCallActive, useRealtimeVoiceStore } from './useRealtimeVoice';
 import { useStartRealtimeCall } from './useStartRealtimeCall';
 
@@ -63,15 +64,7 @@ export const RealtimeVoiceCallBar: React.FC<RealtimeVoiceCallBarProps> = ({ curr
   const { startCall, creditsModal } = useStartRealtimeCall(currentSessionId);
   const kind = getCallBarKind(phase, dropped);
   const isMobile = useIsMobile();
-
-  // Ticks only while live, so a dropped call holds the time it lasted.
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (kind !== 'live') return;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [kind]);
+  const elapsed = useCallElapsed(kind, connectedAt);
 
   if (!kind) return null;
 
@@ -80,7 +73,7 @@ export const RealtimeVoiceCallBar: React.FC<RealtimeVoiceCallBarProps> = ({ curr
       <RealtimeVoiceCallBarView
         kind={kind}
         liveState={getLiveState({ mode, muted })}
-        elapsed={connectedAt === null ? '' : formatElapsed(now - connectedAt)}
+        elapsed={elapsed}
         isMuted={muted}
         hasText={text.trim() !== ''}
         onToggleMute={toggleMute}

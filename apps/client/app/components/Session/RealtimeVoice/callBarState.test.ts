@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { formatElapsed, getCallBarKind, getLiveState } from './callBarState';
+import { formatElapsed, getCallBarKind, getComposerCallKind, getLiveState } from './callBarState';
 
 describe('getCallBarKind', () => {
   it.each([
@@ -12,6 +12,19 @@ describe('getCallBarKind', () => {
     ['idle', true, null],
   ] as const)('maps phase %s (dropped %s) to %s', (phase, dropped, expected) => {
     expect(getCallBarKind(phase, dropped)).toBe(expected);
+  });
+});
+
+describe('getComposerCallKind', () => {
+  it('follows the call on wide screens', () => {
+    expect(getComposerCallKind({ phase: 'connected', dropped: false }, false)).toBe('live');
+    expect(getComposerCallKind({ phase: 'error', dropped: true }, false)).toBe('dropped');
+  });
+
+  it('shows nothing on phones, where the dock has the call', () => {
+    expect(getComposerCallKind({ phase: 'connecting', dropped: false }, true)).toBeNull();
+    expect(getComposerCallKind({ phase: 'connected', dropped: false }, true)).toBeNull();
+    expect(getComposerCallKind({ phase: 'error', dropped: true }, true)).toBeNull();
   });
 });
 

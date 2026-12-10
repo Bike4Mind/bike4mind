@@ -1,4 +1,4 @@
-import { Box, IconButton, Tooltip, Typography } from '@mui/joy';
+import { Box, CircularProgress, IconButton, Tooltip, Typography } from '@mui/joy';
 import GraphicEq from '@mui/icons-material/GraphicEq';
 import React, { useId } from 'react';
 import { estimateElevenLabsConversationalCost } from '@bike4mind/voice';
@@ -6,6 +6,7 @@ import { useGetSettingsValue } from '@client/app/hooks/data/settings';
 import { useIsMobile } from '@client/app/hooks/useIsMobile';
 import { visuallyHidden } from '@client/app/utils/a11yStyles';
 import { toolbarIconSx } from '@client/app/components/Session/toolbarIconSx';
+import { useRealtimeVoiceStore } from './useRealtimeVoice';
 import { HOLD_CREDITS, useStartRealtimeCall } from './useStartRealtimeCall';
 
 // The pricing POST /api/voice/realtime/sessions reserves against and /end bills pro rata per second.
@@ -27,6 +28,8 @@ const RealtimeVoiceButton: React.FC<RealtimeVoiceButtonProps> = ({ currentSessio
   const { needsCredits, startCall, creditsModal } = useStartRealtimeCall(currentSessionId);
   const hintId = useId();
   const isMobile = useIsMobile();
+  const connecting = useRealtimeVoiceStore(s => s.phase === 'connecting');
+  const end = useRealtimeVoiceStore(s => s.end);
 
   if (!enabled) return null;
 
@@ -37,26 +40,54 @@ const RealtimeVoiceButton: React.FC<RealtimeVoiceButtonProps> = ({ currentSessio
       <Tooltip
         placement="top"
         describeChild
+        // An empty title closes it: over the spinner it would only be in the way.
         title={
-          <Box>
-            {START_LABEL}
-            <Typography level="body-xs" textColor="inherit" data-testid="realtime-voice-cost-hint">
-              {hint}
-            </Typography>
-          </Box>
+          connecting ? (
+            ''
+          ) : (
+            <Box>
+              {START_LABEL}
+              <Typography level="body-xs" textColor="inherit" data-testid="realtime-voice-cost-hint">
+                {hint}
+              </Typography>
+            </Box>
+          )
         }
       >
         <IconButton
           size="sm"
           variant="outlined"
           color="neutral"
-          onClick={startCall}
+          onClick={connecting ? end : startCall}
           data-testid="realtime-voice-btn"
-          aria-label={START_LABEL}
+          data-connecting={connecting || undefined}
+          aria-label={connecting ? 'Cancel call' : START_LABEL}
+          aria-busy={connecting}
           aria-describedby={hintId}
-          sx={isMobile ? { width: 38 } : undefined}
+          sx={{
+            ...(isMobile && { width: 38 }),
+            // Answers the press at once; the call's own controls take a moment to arrive.
+            transition: 'transform 160ms cubic-bezier(.32, .72, 0, 1)',
+            '&:active': { transform: 'scale(.9)' },
+          }}
         >
-          <GraphicEq sx={toolbarIconSx()} />
+          {connecting ? (
+            <CircularProgress
+              data-testid="realtime-voice-btn-spinner"
+              size="sm"
+              color="neutral"
+              thickness={2}
+              sx={{
+                '--CircularProgress-size': '18px',
+                '--CircularProgress-trackThickness': '2px',
+                '--CircularProgress-progressThickness': '2px',
+                '--CircularProgress-progressColor': 'var(--joy-palette-text-primary)',
+                '--CircularProgress-trackColor': 'var(--joy-palette-neutral-outlinedBorder)',
+              }}
+            />
+          ) : (
+            <GraphicEq sx={toolbarIconSx()} />
+          )}
           <Box component="span" id={hintId} sx={visuallyHidden}>
             {hint}
           </Box>

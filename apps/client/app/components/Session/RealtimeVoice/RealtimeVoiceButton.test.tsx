@@ -52,6 +52,25 @@ describe('RealtimeVoiceButton', () => {
     userState.currentUser = { currentCredits: 1_000_000 };
   });
 
+  it('spins in place of its icon while the call connects, and a tap then cancels it', () => {
+    storeState.phase = 'connecting';
+    renderButton();
+    const button = screen.getByTestId('realtime-voice-btn');
+    expect(screen.getByTestId('realtime-voice-btn-spinner')).toBeInTheDocument();
+    expect(button).toHaveAccessibleName('Cancel call');
+    expect(button).toHaveAttribute('aria-busy', 'true');
+
+    fireEvent.click(button);
+    expect(storeState.end).toHaveBeenCalledTimes(1);
+    expect(storeState.start).not.toHaveBeenCalled();
+  });
+
+  it('shows no spinner when no call is connecting', () => {
+    renderButton();
+    expect(screen.queryByTestId('realtime-voice-btn-spinner')).toBeNull();
+    expect(screen.getByTestId('realtime-voice-btn')).toHaveAccessibleName('Voice call');
+  });
+
   it('renders nothing while realtime voice is off', () => {
     settings.voiceRealtimeEnabled = false;
     renderButton();

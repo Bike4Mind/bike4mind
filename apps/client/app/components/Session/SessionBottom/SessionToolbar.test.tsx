@@ -470,13 +470,17 @@ describe('SessionToolbar - realtime call bar', () => {
     expect(dropped.compareDocumentPosition(actionsRowOf() as Element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it('puts the bar in the composer row on phones too', () => {
+  it.each([
+    ['connecting', false],
+    ['connected', false],
+    ['error', true],
+  ] as const)('leaves the call to the dock on phones (%s)', (phase, dropped) => {
     mocks.realtimeVoice = true;
-    useRealtimeVoiceStore.setState({ phase: 'connected' });
+    useRealtimeVoiceStore.setState({ phase, dropped, droppedSessionId: null, connectedAt: 1 });
     render(<SessionToolbar {...baseProps} isMobile />, { wrapper: Wrapper });
 
-    expect(screen.getByTestId('realtime-voice-call-bar')).toBeInTheDocument();
-    expect(actionsRowOf()).not.toBeVisible();
+    expect(screen.queryByTestId('realtime-voice-call-bar')).toBeNull();
+    expect(actionsRowOf()).toBeVisible();
   });
 
   it('shows no bar when realtime voice is off', () => {

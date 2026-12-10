@@ -1,0 +1,102 @@
+import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { useGetSettingsValue } from '@client/app/hooks/data/settings';
+import { useIsMobile } from '@client/app/hooks/useIsMobile';
+import { CALL_DOCK_ATTR, getCallBarKind } from './callBarState';
+import { REALTIME_VOICES, getPreferredVoiceId, useRealtimeVoicePreference } from './realtimeVoices';
+import { DOCK_EXIT_MS, RealtimeVoiceDockView, type RealtimeVoiceDockViewProps } from './RealtimeVoiceDockView';
+import type { GlowState } from './RealtimeVoiceGlow';
+import { usePresence } from './usePresence';
+import { useRealtimeVoiceStore } from './useRealtimeVoice';
+import { useStartRealtimeCall } from './useStartRealtimeCall';
+
+type CallLook = Pick<RealtimeVoiceDockViewProps, 'state' | 'micMuted' | 'agentMuted'>;
+
+const sameLook = (a: CallLook, b: CallLook) =>
+  a.state === b.state && a.micMuted === b.micMuted && a.agentMuted === b.agentMuted;
+
+const Dock: React.FC = () => {
+  const phase = useRealtimeVoiceStore(s => s.phase);
+  const dropped = useRealtimeVoiceStore(s => s.dropped);
+  const droppedSessionId = useRealtimeVoiceStore(s => s.droppedSessionId);
+  const mode = useRealtimeVoiceStore(s => s.mode);
+  const micMuted = useRealtimeVoiceStore(s => s.muted);
+  const agentMuted = useRealtimeVoiceStore(s => s.agentMuted);
+  const canPickVoice = useRealtimeVoiceStore(s => s.canPickVoice);
+  const callVoiceId = useRealtimeVoiceStore(s => s.callVoiceId);
+  const toggleMute = useRealtimeVoiceStore(s => s.toggleMute);
+  const toggleAgentMute = useRealtimeVoiceStore(s => s.toggleAgentMute);
+  const end = useRealtimeVoiceStore(s => s.end);
+  const dismissDropped = useRealtimeVoiceStore(s => s.dismissDropped);
+  const setSamplePlaying = useRealtimeVoiceStore(s => s.setSamplePlaying);
+  // Subscribed so a pick re-renders; the id itself is read through the list check.
+  useRealtimeVoicePreference(s => s.voiceId);
+  const setVoiceId = useRealtimeVoicePreference(s => s.setVoiceId);
+  const { startCall, creditsModal } = useStartRealtimeCall(droppedSessionId);
+
+  // While connecting the composer stays and the start button spins; the dock comes once the call is live.
+  const kind = getCallBarKind(phase, dropped);
+  const shown = kind === 'live' || kind === 'dropped';
+  const { mounted, visible } = usePresence(shown, DOCK_EXIT_MS, opening => {
+    document.documentElement.toggleAttribute(CALL_DOCK_ATTR, opening);
+    // Puts the keyboard away: the composer it belongs to is leaving.
+    if (opening && document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  });
+  useEffect(() => () => document.documentElement.removeAttribute(CALL_DOCK_ATTR), []);
+
+  const state: GlowState | null = !shown
+    ? null
+    : kind === 'dropped'
+      ? 'dropped'
+      : mode === 'speaking'
+        ? 'speaking'
+        : micMuted
+          ? 'muted'
+          : 'listening';
+  const current: CallLook | null = state && { state, micMuted, agentMuted };
+  // The store resets the moment a call ends; the closing transition still shows its last look.
+  const [lastLook, setLastLook] = useState(current);
+  if (current && (!lastLook || !sameLook(current, lastLook))) setLastLook(current);
+  const look = current ?? lastLook;
+
+  return (
+    <>
+      {mounted &&
+        look &&
+        createPortal(
+          <RealtimeVoiceDockView
+            {...look}
+            visible={visible}
+            onToggleMic={toggleMute}
+            onToggleAgent={toggleAgentMute}
+            onEnd={end}
+            onCallAgain={startCall}
+            onDismiss={dismissDropped}
+            voice={
+              canPickVoice
+                ? {
+                    options: REALTIME_VOICES,
+                    selectedId: getPreferredVoiceId(),
+                    callVoiceId: kind === 'live' ? callVoiceId : undefined,
+                    onSelect: setVoiceId,
+                    onSamplePlaying: setSamplePlaying,
+                  }
+                : undefined
+            }
+          />,
+          document.body
+        )}
+      {creditsModal}
+    </>
+  );
+};
+
+/**
+ * On phones a realtime call's controls stand where the composer was; the composer steps aside for
+ * them (SessionBottom) and the chat stays. Wider screens keep the call in the composer bar.
+ */
+export const RealtimeVoiceDock: React.FC = () => {
+  const enabled = !!useGetSettingsValue('voiceRealtimeEnabled');
+  const isMobile = useIsMobile();
+  return enabled && isMobile ? <Dock /> : null;
+};

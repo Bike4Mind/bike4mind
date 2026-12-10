@@ -89,7 +89,7 @@ import {
   getInCallPlaceholder,
   sendComposerTextIntoCall,
 } from '@client/app/components/Session/RealtimeVoice/RealtimeVoiceCallBar';
-import { getCallBarKind } from '@client/app/components/Session/RealtimeVoice/callBarState';
+import { CALL_DOCK_ATTR, getComposerCallKind } from '@client/app/components/Session/RealtimeVoice/callBarState';
 import { useRealtimeVoiceStore } from '@client/app/components/Session/RealtimeVoice/useRealtimeVoice';
 import { RealtimeVoiceHorizon } from '@client/app/components/Session/RealtimeVoice/RealtimeVoiceHorizon';
 import { useModerationScanFallback } from './useModerationScanFallback';
@@ -210,7 +210,6 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments
   const hasModels = !!accessibleModels && accessibleModels.length > 0;
   // No model to send with: the placeholder says so instead of inviting a message.
   const noModels = !isModelsLoading && !hasModels;
-  const inCallPlaceholder = useRealtimeVoiceStore(s => getInCallPlaceholder(getCallBarKind(s.phase, s.dropped)));
 
   // Keeps enabledMcpServers in sync with the database (init + stale-server cleanup)
   useMcpServerSync();
@@ -268,6 +267,8 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments
   const { files, setFiles, clearFiles } = useSessionFiles(currentSessionId);
   const isMobile = useIsMobile();
   const isPWA = useIsPWA();
+  const composerCallKind = useRealtimeVoiceStore(s => getComposerCallKind(s, isMobile));
+  const inCallPlaceholder = getInCallPlaceholder(composerCallKind);
 
   // Toggle state for file upload mode (false = message files, true = session files)
   const [attachScopeMode, setAttachScopeMode] = useState<AttachScopeMode>('auto');
@@ -619,6 +620,22 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments
         // The status line above the box (its own padding) replaces the top padding.
         paddingTop: 0,
         position: 'relative',
+        // On phones a realtime call's dock (RealtimeVoiceDock) stands in the composer's place. The
+        // composer keeps its box, so the chat above does not move as it leaves and returns.
+        ...(isMobile && {
+          transition:
+            'opacity 360ms ease 120ms, transform 560ms cubic-bezier(.32, .72, 0, 1) 120ms, filter 360ms ease 120ms, visibility 0s',
+          [`html[${CALL_DOCK_ATTR}] &`]: {
+            opacity: 0,
+            visibility: 'hidden',
+            transform: 'translate3d(0, 16px, 0) scale(.97)',
+            filter: 'blur(6px)',
+            pointerEvents: 'none',
+            transition:
+              'opacity 240ms ease, transform 320ms cubic-bezier(.4, 0, .2, 1), filter 240ms ease, visibility 0s linear 320ms',
+          },
+          '@media (prefers-reduced-motion: reduce)': { transform: 'none !important', filter: 'none !important' },
+        }),
       }}
       display={'flex'}
       flexDirection={'column'}
@@ -737,7 +754,7 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments
             isCompactLayout || isMobile || isDockedLayout || isFloatingLayout ? 0 : '.625rem .625rem 8px 8px',
         })}
       >
-        <RealtimeVoiceHorizon />
+        {composerCallKind && <RealtimeVoiceHorizon />}
         <Box>
           <Grid container spacing={0} mt={'0vh'} sx={{ width: '100%', height: '100%' }} alignContent="center">
             <Grid xs={12}>

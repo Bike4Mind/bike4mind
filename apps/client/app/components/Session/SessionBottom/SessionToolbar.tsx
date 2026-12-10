@@ -31,7 +31,7 @@ import {
   RealtimeVoiceCallBar,
   useRealtimeCallErrorToast,
 } from '@client/app/components/Session/RealtimeVoice/RealtimeVoiceCallBar';
-import { getCallBarKind } from '@client/app/components/Session/RealtimeVoice/callBarState';
+import { getComposerCallKind } from '@client/app/components/Session/RealtimeVoice/callBarState';
 import { useRealtimeVoiceStore } from '@client/app/components/Session/RealtimeVoice/useRealtimeVoice';
 import { useRealtimeTurnsInChat } from '@client/app/components/Session/RealtimeVoice/useRealtimeTurnsInChat';
 import { useGetSettingsValue } from '@client/app/hooks/data/settings';
@@ -147,7 +147,7 @@ export function SessionToolbar(props: SessionToolbarProps) {
   const temporaryChatOn = useTemporaryChat(s => s.enabled);
   const voiceCallActive = useConversationalVoiceStore(s => isCallActivePhase(s.phase));
   const realtimeVoiceEnabled = !!useGetSettingsValue('voiceRealtimeEnabled');
-  const callBarKind = useRealtimeVoiceStore(s => (realtimeVoiceEnabled ? getCallBarKind(s.phase, s.dropped) : null));
+  const callBarKind = useRealtimeVoiceStore(s => (realtimeVoiceEnabled ? getComposerCallKind(s, isMobile) : null));
   const callOwnsRow = callBarKind !== null && callBarKind !== 'dropped';
   useRealtimeCallErrorToast(realtimeVoiceEnabled);
   useRealtimeTurnsInChat();
