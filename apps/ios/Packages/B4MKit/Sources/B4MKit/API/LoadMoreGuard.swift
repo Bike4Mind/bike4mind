@@ -36,9 +36,17 @@ public struct LoadMoreGuard: Sendable {
     return false
   }
 
+  public var isRetryArmed: Bool { retryArmed }
+
   /// Returns whether a retry was armed, and disarms it.
   public mutating func takeRetry() -> Bool {
     defer { retryArmed = false }
     return retryArmed
+  }
+
+  /// A cancelled URLSession request surfaces as `APIError.offline` (AuthorizedRequester maps every URLError),
+  /// so the task's own cancellation flag is the reliable signal that a view went away, not a real failure.
+  public static func isCancellation(_ error: any Error) -> Bool {
+    Task.isCancelled || error is CancellationError
   }
 }

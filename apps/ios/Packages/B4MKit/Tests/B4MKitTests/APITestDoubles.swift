@@ -122,7 +122,8 @@ actor FakeAPI: B4MAPI {
     if heldSessionCursors.remove(cursor) != nil {
       await withCheckedContinuation { parkedSessionCursors[cursor] = $0 }
     }
-    try Task.checkCancellation()
+    // Mirrors AuthorizedRequester, which maps a cancelled URLSession request to `.offline`.
+    if Task.isCancelled { throw APIError.offline }
     if let failure { throw failure }
     return sessionPages[cursor] ?? Page(items: [], nextCursor: nil)
   }
@@ -138,6 +139,8 @@ actor FakeAPI: B4MAPI {
       heldQuestCursor = nil
       await withCheckedContinuation { heldCursorRequest = $0 }
     }
+    // Mirrors AuthorizedRequester, which maps a cancelled URLSession request to `.offline`.
+    if Task.isCancelled { throw APIError.offline }
     return page
   }
 

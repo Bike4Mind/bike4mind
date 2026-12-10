@@ -218,6 +218,8 @@ private final class FakeArtifactsAPI: ArtifactsAPI {
       heldCursor = nil
       await withCheckedContinuation { release = $0 }
     }
+    // Mirrors AuthorizedRequester, which maps a cancelled URLSession request to `.offline`.
+    if Task.isCancelled { throw APIError.offline }
     return try (pages[cursor] ?? .success(Page(items: [], nextCursor: nil))).get()
   }
 
@@ -250,6 +252,45 @@ final class ArtifactsViewModelTests: XCTestCase {
     XCTAssertEqual(model.artifacts.map(\.id), ["9", "10"])
     XCTAssertNil(model.loadMoreError)
     XCTAssertEqual(api.listCalls, [nil, "c1", nil, "r1"])
+  }
+
+  func testACancelledLoadMoreDroppedByARefreshRetriesOutsideItsTaskWithoutAnOfflineError() async {
+    let api = FakeArtifactsAPI()
+    api.pages[nil] = .success(Page(items: [row("1")], nextCursor: "c1"))
+    api.pages["c1"] = .success(Page(items: [row("2")], nextCursor: nil))
+    let model = ArtifactsViewModel(api: api)
+    await model.load()
+    api.hold(cursor: "c1")
+    let loadMore = Task { await model.loadMore() }
+    while api.listCalls.count < 2 { await Task.yield() }
+
+    api.pages[nil] = .success(Page(items: [row("9")], nextCursor: "r1"))
+    api.pages["r1"] = .success(Page(items: [row("10")], nextCursor: nil))
+    await model.refresh()
+    loadMore.cancel()
+    api.releaseHeld()
+    await loadMore.value
+
+    await waitUntil("retried page") { await model.artifacts.map(\.id) == ["9", "10"] }
+    XCTAssertNil(model.loadMoreError)
+    XCTAssertEqual(api.listCalls, [nil, "c1", nil, "r1"])
+  }
+
+  func testACancelledLoadMoreReportsNoOfflineError() async {
+    let api = FakeArtifactsAPI()
+    api.pages[nil] = .success(Page(items: [row("1")], nextCursor: "c1"))
+    api.pages["c1"] = .success(Page(items: [row("2")], nextCursor: nil))
+    let model = ArtifactsViewModel(api: api)
+    await model.load()
+    api.hold(cursor: "c1")
+    let loadMore = Task { await model.loadMore() }
+    while api.listCalls.count < 2 { await Task.yield() }
+    loadMore.cancel()
+    api.releaseHeld()
+    await loadMore.value
+
+    XCTAssertNil(model.loadMoreError)
+    XCTAssertEqual(model.artifacts.map(\.id), ["1"])
   }
 
   func testAFailedLoadMoreDroppedByARefreshReportsNoErrorAndRetries() async {

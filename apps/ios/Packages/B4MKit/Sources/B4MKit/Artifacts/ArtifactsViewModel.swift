@@ -84,8 +84,9 @@ public final class ArtifactsViewModel {
       pages.append(page)
       artifacts = pages.items
       loadMoreError = nil
-    } catch is CancellationError {
-      return
+    } catch let error where LoadMoreGuard.isCancellation(error) {
+      // No error for a cancelled request, but a page a refresh replaced still arms its retry.
+      _ = loadGuard.accept(ticket)
     } catch {
       guard loadGuard.accept(ticket) else { return }
       loadMoreError = Self.apiError(from: error)
@@ -95,6 +96,11 @@ public final class ArtifactsViewModel {
   /// Runs the load-more a refresh dropped, once neither that refresh nor a load-more is still running.
   private func retryDroppedLoadMore() async {
     guard refreshTask == nil else { return }
+    if Task.isCancelled {
+      // SwiftUI cancels a row's .task when the row goes away; a retry run inside it could not fetch.
+      if loadGuard.isRetryArmed { Task { await self.retryDroppedLoadMore() } }
+      return
+    }
     guard loadGuard.takeRetry(), pages.hasMore, !isLoadingMore else { return }
     await loadMore()
   }

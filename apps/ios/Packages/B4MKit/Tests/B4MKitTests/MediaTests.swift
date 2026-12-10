@@ -255,6 +255,8 @@ actor FakeMediaAPI: MediaAPI {
       heldPage = nil
       await withCheckedContinuation { gate = $0 }
     }
+    // Mirrors AuthorizedRequester, which maps a cancelled URLSession request to `.offline`.
+    if Task.isCancelled { throw APIError.offline }
     if let failure { throw failure }
     return pages[page] ?? MediaPage(items: [], hasMore: false)
   }
@@ -410,6 +412,49 @@ final class MediaGalleryViewModelTests: XCTestCase {
     XCTAssertNil(model.loadMoreError)
     let calls = await api.listCalls
     XCTAssertEqual(calls.map(\.page), [1, 2, 1, 2])
+  }
+
+  func testACancelledLoadMoreDroppedByARefreshRetriesOutsideItsTaskWithoutAnOfflineError() async {
+    let api = FakeMediaAPI()
+    await api.setPages([
+      1: MediaPage(items: [image("a")], hasMore: true), 2: MediaPage(items: [image("b")], hasMore: false),
+    ])
+    let model = MediaGalleryViewModel(api: api)
+    await model.load()
+    await api.hold(page: 2)
+    let loadMore = Task { await model.loadMore() }
+    while await api.listCalls.count < 2 { await Task.yield() }
+
+    await api.setPages([
+      1: MediaPage(items: [image("x")], hasMore: true), 2: MediaPage(items: [image("y")], hasMore: false),
+    ])
+    await model.refresh()
+    loadMore.cancel()
+    await api.release()
+    await loadMore.value
+
+    await waitUntil("retried page") { await model.items.map(\.id) == ["x", "y"] }
+    XCTAssertNil(model.loadMoreError)
+    let calls = await api.listCalls
+    XCTAssertEqual(calls.map(\.page), [1, 2, 1, 2])
+  }
+
+  func testACancelledLoadMoreReportsNoOfflineError() async {
+    let api = FakeMediaAPI()
+    await api.setPages([
+      1: MediaPage(items: [image("a")], hasMore: true), 2: MediaPage(items: [image("b")], hasMore: false),
+    ])
+    let model = MediaGalleryViewModel(api: api)
+    await model.load()
+    await api.hold(page: 2)
+    let loadMore = Task { await model.loadMore() }
+    while await api.listCalls.count < 2 { await Task.yield() }
+    loadMore.cancel()
+    await api.release()
+    await loadMore.value
+
+    XCTAssertNil(model.loadMoreError)
+    XCTAssertEqual(model.items.map(\.id), ["a"])
   }
 
   func testAFailedLoadMoreDroppedByARefreshReportsNoErrorAndRetries() async {

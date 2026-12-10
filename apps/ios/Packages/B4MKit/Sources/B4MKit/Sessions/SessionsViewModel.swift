@@ -27,8 +27,8 @@ public final class SessionsViewModel {
   private var mutatingIDs: Set<String> = []
   /// Deletes in flight. A refresh or next page the server answers before it commits would show the row again.
   @ObservationIgnored private var pendingDeleteIDs: Set<String> = []
-  /// Its epoch moves each time a refresh replaces the loaded pages, which drops a next page fetched for the old
-  /// ones and makes an index taken before it meaningless.
+  /// Its epoch moves each time a refresh replaces the loaded pages or `reset()` discards them, which drops a next
+  /// page fetched for the old ones and makes an index taken before it meaningless.
   @ObservationIgnored private var loadGuard = LoadMoreGuard()
   @ObservationIgnored private let onDeleted: @MainActor (String) async -> Void
   @ObservationIgnored private let onRenamed: @MainActor (String, String) async -> Void
@@ -125,7 +125,13 @@ public final class SessionsViewModel {
       sessions = visibleItems
       loadMoreError = nil
     } catch {
-      guard generation == self.generation, !Self.isCancellation(error), loadGuard.accept(ticket) else { return }
+      guard generation == self.generation else { return }
+      if LoadMoreGuard.isCancellation(error) {
+        // No error for a cancelled request, but a page a refresh replaced still arms its retry.
+        _ = loadGuard.accept(ticket)
+        return
+      }
+      guard loadGuard.accept(ticket) else { return }
       loadMoreError = Self.apiError(from: error)
     }
   }
@@ -133,6 +139,11 @@ public final class SessionsViewModel {
   /// Runs the load-more a refresh dropped, once neither that refresh nor a load-more is still running.
   private func retryDroppedLoadMore() async {
     guard refreshTask == nil else { return }
+    if Task.isCancelled {
+      // SwiftUI cancels a row's .task when the row goes away; a retry run inside it could not fetch.
+      if loadGuard.isRetryArmed { Task { await self.retryDroppedLoadMore() } }
+      return
+    }
     guard loadGuard.takeRetry(), pages.hasMore, !isLoadingMore, !isShowingCachedRows else { return }
     await loadMore()
   }
@@ -272,11 +283,5 @@ public final class SessionsViewModel {
 
   private static func apiError(from error: any Error) -> APIError {
     (error as? APIError) ?? .malformedResponse
-  }
-
-  // A cancelled URLSession request surfaces as `APIError.offline` (AuthorizedRequester maps every URLError),
-  // so the task's own cancellation flag is the reliable signal that a view went away, not a real failure.
-  private static func isCancellation(_ error: any Error) -> Bool {
-    Task.isCancelled || error is CancellationError
   }
 }

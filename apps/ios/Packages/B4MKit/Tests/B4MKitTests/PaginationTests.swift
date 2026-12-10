@@ -145,6 +145,33 @@ final class SessionsViewModelTests: XCTestCase {
     XCTAssertEqual(cursors, [nil, "c2", nil, "r2"])
   }
 
+  func testACancelledLoadMoreDroppedByARefreshRetriesOutsideItsTaskWithoutAnOfflineError() async {
+    let api = FakeAPI()
+    await api.setSessionPages([
+      nil: Page(items: [Samples.session("a")], nextCursor: "c2"),
+      "c2": Page(items: [Samples.session("b")], nextCursor: nil),
+    ])
+    let model = SessionsViewModel(api: api, cache: InMemorySessionListCache())
+    await model.refresh()
+    await api.holdSessionList(cursor: "c2")
+    let loadMore = Task { await model.loadMore() }
+    while await api.sessionCursors.count < 2 { await Task.yield() }
+
+    await api.setSessionPages([
+      nil: Page(items: [Samples.session("x")], nextCursor: "r2"),
+      "r2": Page(items: [Samples.session("y")], nextCursor: nil),
+    ])
+    await model.refresh()
+    loadMore.cancel()
+    await api.releaseSessionList(cursor: "c2")
+    await loadMore.value
+
+    await waitUntil("retried page") { await model.sessions.map(\.id) == ["x", "y"] }
+    XCTAssertNil(model.loadMoreError)
+    let cursors = await api.sessionCursors
+    XCTAssertEqual(cursors, [nil, "c2", nil, "r2"])
+  }
+
   func testARetryArmedBeforeAnAccountResetNeverFiresForTheNextAccount() async {
     let api = FakeAPI()
     await api.setSessionPages([

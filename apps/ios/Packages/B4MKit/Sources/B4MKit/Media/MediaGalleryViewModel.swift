@@ -122,8 +122,9 @@ public final class MediaGalleryViewModel {
       hasMore = page.hasMore
       nextPage += 1
       loadMoreError = nil
-    } catch is CancellationError {
-      return
+    } catch let error where LoadMoreGuard.isCancellation(error) {
+      // No error for a cancelled request, but a page a refresh replaced still arms its retry.
+      _ = loadGuard.accept(ticket)
     } catch {
       guard loadGuard.accept(ticket) else { return }
       loadMoreError = (error as? APIError) ?? .malformedResponse
@@ -133,6 +134,11 @@ public final class MediaGalleryViewModel {
   /// Runs the load-more a refresh or filter change dropped, once neither a refresh nor a load-more is running.
   private func retryDroppedLoadMore() async {
     guard !isRefreshing else { return }
+    if Task.isCancelled {
+      // SwiftUI cancels a row's .task when the row goes away; a retry run inside it could not fetch.
+      if loadGuard.isRetryArmed { Task { await self.retryDroppedLoadMore() } }
+      return
+    }
     guard loadGuard.takeRetry(), canLoadMore else { return }
     await loadMore()
   }

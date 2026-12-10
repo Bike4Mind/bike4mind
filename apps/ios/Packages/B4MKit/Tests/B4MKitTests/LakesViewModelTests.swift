@@ -40,6 +40,8 @@ private actor FakeLakes: LakesAPI {
       heldCursor = nil
       await withCheckedContinuation { release = $0 }
     }
+    // Mirrors AuthorizedRequester, which maps a cancelled URLSession request to `.offline`.
+    if Task.isCancelled { throw APIError.offline }
     if let failure { throw failure }
     return filePages[cursor] ?? Page(items: [], nextCursor: nil)
   }
@@ -192,6 +194,49 @@ final class LakesViewModelTests: XCTestCase {
     XCTAssertNil(model.loadMoreError)
     let cursors = await api.fileCursors
     XCTAssertEqual(cursors, [nil, "c1", nil, "r1"])
+  }
+
+  func testACancelledLoadMoreDroppedByARefreshRetriesOutsideItsTaskWithoutAnOfflineError() async {
+    let api = FakeLakes()
+    await api.setFilePages([
+      nil: Page(items: [file("1")], nextCursor: "c1"), "c1": Page(items: [file("2")], nextCursor: nil),
+    ])
+    let model = LakeFilesViewModel(lakeID: "l1", api: api)
+    await model.load()
+    await api.hold(cursor: "c1")
+    let loadMore = Task { await model.loadMore() }
+    while await api.fileCursors.count < 2 { await Task.yield() }
+
+    await api.setFilePages([
+      nil: Page(items: [file("9")], nextCursor: "r1"), "r1": Page(items: [file("10")], nextCursor: nil),
+    ])
+    await model.refresh()
+    loadMore.cancel()
+    await api.releaseHeld()
+    await loadMore.value
+
+    await waitUntil("retried page") { await model.files.map(\.id) == ["9", "10"] }
+    XCTAssertNil(model.loadMoreError)
+    let cursors = await api.fileCursors
+    XCTAssertEqual(cursors, [nil, "c1", nil, "r1"])
+  }
+
+  func testACancelledLoadMoreReportsNoOfflineError() async {
+    let api = FakeLakes()
+    await api.setFilePages([
+      nil: Page(items: [file("1")], nextCursor: "c1"), "c1": Page(items: [file("2")], nextCursor: nil),
+    ])
+    let model = LakeFilesViewModel(lakeID: "l1", api: api)
+    await model.load()
+    await api.hold(cursor: "c1")
+    let loadMore = Task { await model.loadMore() }
+    while await api.fileCursors.count < 2 { await Task.yield() }
+    loadMore.cancel()
+    await api.releaseHeld()
+    await loadMore.value
+
+    XCTAssertNil(model.loadMoreError)
+    XCTAssertEqual(model.files.map(\.id), ["1"])
   }
 
   func testAFailedRefreshKeepsTheLoadMoreThatWasInFlight() async {
