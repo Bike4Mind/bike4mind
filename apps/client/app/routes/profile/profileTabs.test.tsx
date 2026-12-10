@@ -206,6 +206,7 @@ describe('ProfilePage tab strip', () => {
       search: { tab: 'admin-settings' },
       replace: true,
     });
+    expect(mockNavigate).toHaveBeenCalledTimes(1);
   });
 
   it('redirects legacy Settings deep links to the matching sub-tab', () => {
@@ -224,6 +225,7 @@ describe('ProfilePage tab strip', () => {
         search: { tab: 'settings', subtab },
         replace: true,
       });
+      expect(mockNavigate).toHaveBeenCalledTimes(1);
       unmount();
     }
   });
@@ -243,6 +245,7 @@ describe('ProfilePage tab strip', () => {
         search: { tab: 'usage' },
         replace: true,
       });
+      expect(mockNavigate).toHaveBeenCalledTimes(1);
       unmount();
     }
   });
@@ -256,6 +259,7 @@ describe('ProfilePage tab strip', () => {
       search: { tab: 'security' },
       replace: true,
     });
+    expect(mockNavigate).toHaveBeenCalledTimes(1);
   });
 
   it('does not redirect for a current, valid tab', () => {
@@ -263,6 +267,38 @@ describe('ProfilePage tab strip', () => {
     renderPage();
 
     expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it('falls back to the Profile tab and corrects the URL for an unknown ?tab= value', () => {
+    searchValue = { tab: 'foo' };
+    renderPage();
+
+    expect(within(screen.getByTestId('profile-tab')).getByTestId('profile-tab-label')).toHaveAttribute(
+      'data-active',
+      'true'
+    );
+    expect(mockNavigate).toHaveBeenCalledWith({ to: '/profile', search: { tab: '' }, replace: true });
+  });
+
+  it('treats Object.prototype names and non-string ?tab= values as unknown', () => {
+    for (const tab of ['constructor', 'toString', 42]) {
+      vi.clearAllMocks();
+      searchValue = { tab };
+      const { unmount } = renderPage();
+      expect(mockNavigate).toHaveBeenCalledTimes(1);
+      expect(mockNavigate).toHaveBeenCalledWith({ to: '/profile', search: { tab: '' }, replace: true });
+      unmount();
+    }
+  });
+
+  it('does not treat the empty Profile value or any current tab as unknown', () => {
+    for (const tab of ['', 'community', 'settings', 'api-keys', 'usage', 'integrations', 'security', 'published']) {
+      vi.clearAllMocks();
+      searchValue = { tab };
+      const { unmount } = renderPage();
+      expect(mockNavigate).not.toHaveBeenCalled();
+      unmount();
+    }
   });
 
   it('does not redirect anyone away from ?tab=security', () => {
