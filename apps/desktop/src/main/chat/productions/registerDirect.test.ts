@@ -1,0 +1,120 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { StudioCompositionResponse } from '@bike4mind/common';
+import type { ChatSessionSummary } from '@shared/chat';
+import { createDirect, directedSessionFor } from './registerDirect';
+import { ProductionsError } from './ProductionsClient';
+
+const ID = 'a'.repeat(24);
+
+const composition = {
+  id: ID,
+  template: 'ad_campaign',
+  brief: { summary: 'Old brief' },
+  brandKit: { colors: [], productFileIds: [], characters: [{ id: 'c1', name: 'Ava', fileId: 'f'.repeat(24) }] },
+  shots: [{ id: 'shot-1', title: 'Hook', prompt: 'a runner', fileIds: [] }],
+  timeline: { durationMs: 15_000, outputs: [], tracks: [] },
+} as unknown as StudioCompositionResponse;
+
+const PRICING = { imageCredits: 10, videoModelIds: [], musicModelIds: null };
+const extras = () => ({ saveSteps: vi.fn(async () => undefined), pricing: async () => PRICING });
+
+const summary = (overrides: Partial<ChatSessionSummary>): ChatSessionSummary =>
+  ({ id: 's', title: 't', updatedAt: '2026-01-01T00:00:00Z', ...overrides }) as ChatSessionSummary;
+
+describe('Direct main half', () => {
+  it('finds the newest unarchived session directing the production', () => {
+    const sessions = [
+      summary({ id: 'old', productionId: ID, updatedAt: '2026-01-01T00:00:00Z' }),
+      summary({ id: 'new', productionId: ID, updatedAt: '2026-02-01T00:00:00Z' }),
+      summary({ id: 'gone', productionId: ID, updatedAt: '2026-03-01T00:00:00Z', archived: true }),
+      summary({ id: 'other', productionId: 'b'.repeat(24), updatedAt: '2026-04-01T00:00:00Z' }),
+    ];
+    expect(directedSessionFor(sessions, ID)?.id).toBe('new');
+  });
+
+  it('creates a directed session and builds the web prompt', async () => {
+    const createDirectedSession = vi.fn(async () => summary({ id: 'fresh' }));
+    const direct = createDirect({
+      getProduction: async () => composition,
+      listSessions: async () => [],
+      createDirectedSession,
+      ...extras(),
+    });
+    const result = await direct.start({ id: ID, brief: 'A new shoe ad' });
+    expect(createDirectedSession).toHaveBeenCalledWith(ID, 'Direct: A new shoe ad');
+    expect(result.ok && result.value.sessionId).toBe('fresh');
+    const prompt = result.ok ? result.value.prompt : '';
+    expect(prompt).toContain('Direct this production: A new shoe ad');
+    expect(prompt).toContain(`Production id: ${ID}`);
+    expect(prompt).toContain('Saved characters: Ava.');
+    expect(prompt).toContain('It already has 1 shot from an earlier brief.');
+  });
+
+  it('offers the existing session and the saved brief', async () => {
+    const direct = createDirect({
+      getProduction: async () => composition,
+      listSessions: async () => [summary({ id: 'live', title: 'Direct: shoe', productionId: ID })],
+      createDirectedSession: vi.fn(),
+      ...extras(),
+    });
+    await expect(direct.state({ id: ID })).resolves.toEqual({
+      ok: true,
+      value: {
+        session: { sessionId: 'live', title: 'Direct: shoe' },
+        brief: 'Old brief',
+        template: 'ad_campaign',
+        durationMs: 15_000,
+        steps: {},
+        pricing: PRICING,
+      },
+    });
+  });
+
+  it('saves changed steps before the run and names a picked product photo', async () => {
+    const deps = {
+      getProduction: async () => composition,
+      listSessions: async () => [],
+      createDirectedSession: vi.fn(async () => summary({ id: 'fresh' })),
+      ...extras(),
+    };
+    const photo = 'e'.repeat(24);
+    const result = await createDirect(deps).start({
+      id: ID,
+      brief: 'A shoe ad',
+      steps: { music: false },
+      productFileId: photo,
+    });
+    expect(deps.saveSteps).toHaveBeenCalledWith(ID, {
+      clips: true,
+      voiceover: true,
+      music: false,
+      soundEffects: true,
+      captions: true,
+    });
+    expect(result.ok && result.value.prompt).toContain(`Product photo (Files id): ${photo}`);
+  });
+
+  it('leaves unchanged steps alone', async () => {
+    const deps = {
+      getProduction: async () => composition,
+      listSessions: async () => [],
+      createDirectedSession: vi.fn(async () => summary({ id: 'fresh' })),
+      ...extras(),
+    };
+    await createDirect(deps).start({ id: ID, brief: 'A shoe ad', steps: {} });
+    expect(deps.saveSteps).not.toHaveBeenCalled();
+  });
+
+  it('reports a production failure with its kind', async () => {
+    const direct = createDirect({
+      getProduction: async () => Promise.reject(new ProductionsError('signed-out', 'Sign in.')),
+      listSessions: async () => [],
+      createDirectedSession: vi.fn(),
+      ...extras(),
+    });
+    await expect(direct.start({ id: ID, brief: 'x' })).resolves.toEqual({
+      ok: false,
+      error: { kind: 'signed-out', message: 'Sign in.' },
+    });
+  });
+});
