@@ -138,8 +138,10 @@ export function checkStaleModelReferences(input: StaleReferenceInput): StaleMode
     if (problem) found.push({ surface, key, referencedId, problem });
   };
 
+  // A chain FOR a model switched off on purpose is kept for when it comes back, not a broken route.
+  const disabledIds = new Set(input.models.filter(m => m.disabled).map(m => m.id));
   for (const [chainKey, chain] of Object.entries(input.fallbackChains ?? {})) {
-    check('fallback-chain-key', chainKey, chainKey);
+    if (!disabledIds.has(chainKey)) check('fallback-chain-key', chainKey, chainKey);
     for (const referencedId of chain) check('fallback-chain', chainKey, referencedId);
   }
 

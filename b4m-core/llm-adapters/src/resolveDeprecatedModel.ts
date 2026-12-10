@@ -1,5 +1,5 @@
 import { Logger } from '@bike4mind/observability';
-import { isModelDeprecated, type ModelInfo, type SupersededModelInfo } from '@bike4mind/common';
+import { isDedicatedApiModel, isModelDeprecated, type ModelInfo, type SupersededModelInfo } from '@bike4mind/common';
 import { recordDeprecatedModelRequest } from './modelSunsetMetrics';
 /**
  * Runtime safety net for deprecated model IDs.
@@ -85,9 +85,9 @@ export const DEPRECATED_MODEL_MAP: Record<string, string> = {
   // original's intent (thinking, vision, tools, 1M context) at $0.25/$1.50.
   'gemini-2.5-flash': 'gemini-3.1-flash-lite',
   // Google closed the 2.5 line to new users (no shutdown date) and points them at 3.1 Flash-Lite
-  // and 3.5 Flash. Flash-Lite costs more ($0.10/$0.40 -> $0.25/$1.50 per 1M in/out); 2.5 Pro ->
-  // 3.5 Flash trades Pro quality for GA and a near-equal price ($1.25/$10 -> $1.50/$9).
-  'gemini-2.5-pro': 'gemini-3.5-flash',
+  // and 3.5 Flash. Flash-Lite costs more ($0.10/$0.40 -> $0.25/$1.50 per 1M in/out). 2.5 Pro goes
+  // to 3.8 Flash, not the now-deprecated 3.5 Flash: cheaper ($1.25/$10 -> $0.75/$3.75) and current.
+  'gemini-2.5-pro': 'gemini-3.8-flash',
   'gemini-2.5-flash-lite': 'gemini-3.1-flash-lite',
   // Shut down by Google on 2026-03-09, so a pinned session hard-fails without this. Google names
   // 3.1 Pro Preview as the replacement, at the same price.
@@ -107,10 +107,10 @@ export const DEPRECATED_MODEL_MAP: Record<string, string> = {
   // above it Grok 4.5's input rate is $4, accepted for the only current Grok 4 successor.
   'grok-4-0709': 'grok-4.5',
   // Discontinued upstream by Moonshot: api.moonshot.ai no longer serves kimi-k2.5, so a pinned
-  // session hard-fails without this. K2.6 is the capability successor and the cheapest current
-  // direct Kimi ($0.95/$4 against k2.5's $0.60/$3 per 1M) - a modest increase, and the only
-  // option that keeps the family, the 256K context, vision and tools.
-  'kimi-k2.5': 'kimi-k2.6',
+  // session hard-fails without this. K2.6, the first successor, is now deprecated too. K2.7 Code
+  // is the cheapest current direct Kimi ($0.95/$4 against k2.5's $0.60/$3 per 1M, k2.6's price)
+  // that keeps the family, the 256K context, vision and tools. Its thinking cannot be turned off.
+  'kimi-k2.5': 'kimi-k2.7-code',
   // Grok 3 Mini, the cheaper budget target this used to name, is now deprecated in the catalog,
   // so Grok 4.5 is the only current xAI reasoning model left. It is a raise over Grok 3 Mini
   // Fast ($0.60/$4 -> $2/$6 per 1M), accepted because the alternative is a dead redirect.
@@ -133,6 +133,8 @@ export const DEPRECATED_MODEL_MAP: Record<string, string> = {
   // Google names 3.1 Flash-Lite Image, which the catalog does not serve. 3.1 Flash Image is the
   // served flash-tier successor, at $0.50/$60 against $0.30/$30 per 1M.
   'gemini-2.5-flash-image': 'gemini-3.1-flash-image',
+  // Google shuts Argon down on 2026-12-15 and routes its calls to Carbon itself; same $2/$10 per 1M.
+  'gemini-4-argon': 'gemini-4-carbon',
 };
 
 /**
@@ -150,6 +152,7 @@ export const REDIRECT_NOT_BEFORE: Readonly<Record<string, string>> = {
   'gpt-4o-mini': '2027-01-14',
   'gpt-image-2': '2027-02-10',
   'gemini-2.5-flash-image': '2027-03-15',
+  'gemini-4-argon': '2026-12-15',
 };
 
 /**
@@ -229,12 +232,17 @@ export function resolveDeprecatedModelId(modelId: string, context?: string): str
 /** Statuses whose replacedBy is a live redirect rather than a plan. */
 const SUNSET_STATUSES: ReadonlySet<string> = new Set(['deprecated', 'retired']);
 
+/** Target statuses chat can still reach: a deprecated or retired target is walked on from. */
+const CALLABLE_TARGET_STATUSES: ReadonlySet<string> = new Set(['active', 'deprecated', 'retired']);
+
 /**
  * The overlay getAvailableModels installs: every catalog model that is both
  * sunset and names a successor. An active model carrying a replacedBy hint is a
  * plan for later, so it must not redirect traffic today. Neither does a
  * deprecated row whose deprecationDate is still ahead: it waits for that UTC day,
  * like REDIRECT_NOT_BEFORE. A retired row redirects whatever its dates say.
+ * A successor chat cannot call (a dedicated-API model, or a catalog row such as
+ * discovered/unlisted) is skipped. This ignores API keys on purpose: the overlay is global.
  */
 export function catalogSuccessors(
   lifecycles: ReadonlyMap<string, { status?: string; replacedBy?: string; deprecationDate?: string }>,
@@ -244,6 +252,10 @@ export function catalogSuccessors(
   for (const [modelId, lifecycle] of lifecycles) {
     if (!lifecycle.replacedBy || !SUNSET_STATUSES.has(lifecycle.status ?? '')) continue;
     if (lifecycle.status === 'deprecated' && lifecycle.deprecationDate && !isModelDeprecated(lifecycle, now)) continue;
+    const targetStatus = lifecycles.get(lifecycle.replacedBy)?.status;
+    if (isDedicatedApiModel(lifecycle.replacedBy) || (targetStatus && !CALLABLE_TARGET_STATUSES.has(targetStatus))) {
+      continue;
+    }
     successors.set(modelId, lifecycle.replacedBy);
   }
   return successors;

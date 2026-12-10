@@ -62,6 +62,18 @@ describe('checkStaleModelReferences', () => {
     ]);
   });
 
+  it('skips a chain keyed on a disabled model, but flags a chain pointing at one', () => {
+    const found = run({
+      models: [...MODELS, { id: 'paused', disabled: true }],
+      fallbackChains: { paused: ['live-1'], 'live-2': ['paused'] },
+    });
+
+    expect(forSurface(found, 'fallback-chain-key')).toEqual([]);
+    expect(forSurface(found, 'fallback-chain')).toEqual([
+      { surface: 'fallback-chain', key: 'live-2', referencedId: 'paused', problem: 'not-invocable' },
+    ]);
+  });
+
   it('flags the generic default chain under its own surface', () => {
     const found = forSurface(run({ defaultChain: ['live-1', 'gone-1'] }), 'fallback-default');
     expect(found).toEqual([

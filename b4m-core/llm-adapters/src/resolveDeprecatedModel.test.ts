@@ -227,7 +227,6 @@ const UNMAPPED_LEGACY: ReadonlySet<string> = new Set<string>([
  * and no cheaper successor keeps its intent. Anything not listed must not cost more.
  */
 const KNOWN_COST_RAISES: ReadonlySet<string> = new Set<string>([
-  'gemini-2.5-pro -> gemini-3.5-flash',
   'gemini-2.5-flash-lite -> gemini-3.1-flash-lite',
   'grok-3-mini -> grok-4.5',
   'grok-4-0709 -> grok-4.5',
@@ -393,7 +392,7 @@ describe('DEPRECATED_MODEL_MAP invariants', () => {
 });
 
 it.each([
-  ['gemini-2.5-pro', 'gemini-3.5-flash'],
+  ['gemini-2.5-pro', 'gemini-3.8-flash'],
   ['gemini-2.5-flash-lite', 'gemini-3.1-flash-lite'],
 ])('maps retired %s to %s', (retired, successor) => {
   expect(DEPRECATED_MODEL_MAP[retired]).toBe(successor);
@@ -613,6 +612,24 @@ describe('catalogSuccessors', () => {
     expect([...catalogSuccessors(lifecycles, new Date('2027-01-14T00:00:00Z'))]).toEqual([
       ['soon', 'next'],
       ['gone', 'next'],
+    ]);
+  });
+
+  it('skips a successor chat cannot call, and keeps sunset or code-only targets', () => {
+    const successors = catalogSuccessors(
+      new Map([
+        ['to-dedicated', { status: 'retired', replacedBy: 'deep-research-preview-04-2026' }],
+        ['to-discovered', { status: 'retired', replacedBy: 'found' }],
+        ['to-deprecated', { status: 'retired', replacedBy: 'old' }],
+        ['to-code-only', { status: 'retired', replacedBy: 'no-row' }],
+        ['found', { status: 'discovered' }],
+        ['old', { status: 'deprecated' }],
+      ])
+    );
+
+    expect([...successors]).toEqual([
+      ['to-deprecated', 'old'],
+      ['to-code-only', 'no-row'],
     ]);
   });
 });
