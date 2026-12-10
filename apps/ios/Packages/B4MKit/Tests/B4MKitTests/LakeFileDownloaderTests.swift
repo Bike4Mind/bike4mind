@@ -7,6 +7,7 @@ final class RecordingFetch: @unchecked Sendable {
   private var statuses: [Int]
   private let body: Data
   private(set) var requests: [URLRequest] = []
+  private(set) var temporaries: [URL] = []
 
   init(statuses: [Int], body: Data = Data("# hi".utf8)) {
     self.statuses = statuses
@@ -20,6 +21,7 @@ final class RecordingFetch: @unchecked Sendable {
     }
     let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try body.write(to: temporary)
+    lock.withLock { temporaries.append(temporary) }
     let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
     return (temporary, response)
   }
@@ -72,7 +74,8 @@ final class LakeFileDownloaderTests: XCTestCase {
     }
     XCTAssertTrue(listed.requests.isEmpty)
 
-    let unlisted = LakeFileDownloader(directory: directory, maxBytes: 3, fetch: RecordingFetch(statuses: [200]).fetch)
+    let unlistedFetch = RecordingFetch(statuses: [200])
+    let unlisted = LakeFileDownloader(directory: directory, maxBytes: 3, fetch: unlistedFetch.fetch)
     do {
       _ = try await unlisted.download(from: URL(string: "https://bucket.test/a")!, fileID: "f1", fileName: "a")
       XCTFail("expected a failure")
@@ -80,6 +83,8 @@ final class LakeFileDownloaderTests: XCTestCase {
       XCTAssertEqual(error as? LakeFileDownloadError, .tooLarge)
     }
     XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appendingPathComponent("f1/a").path))
+    XCTAssertEqual(unlistedFetch.temporaries.count, 1)
+    XCTAssertFalse(unlistedFetch.temporaries.contains { FileManager.default.fileExists(atPath: $0.path) })
   }
 
   func testUsesASanitizedFileIDWhenTheNameIsUnusable() async throws {

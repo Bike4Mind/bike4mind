@@ -91,9 +91,11 @@ private struct LakeFileContent: View {
   }
 
   /// Quick Look and the share sheet still read the local copy while they are up, so it goes once both close.
+  /// A full-screen Quick Look can close before this view reappears, so the next appearance downloads again.
   private func removeLocalCopyIfUnused() {
     guard !onScreen, quickLook == nil, sharing == nil else { return }
     downloader.removeFiles(fileID: model.file.id)
+    localURL = nil
   }
 
   @ViewBuilder
