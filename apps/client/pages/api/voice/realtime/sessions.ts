@@ -48,6 +48,7 @@ import {
   mintRealtimeConversationToken,
   RealtimeAgentNotReadyError,
 } from '@server/voice/realtimeVoiceAgent';
+import type { RealtimeAgentInfo } from '@server/voice/realtimeVoiceAgent';
 import { Request } from 'express';
 import { z } from 'zod';
 
