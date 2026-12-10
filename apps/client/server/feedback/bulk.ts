@@ -24,7 +24,7 @@ export async function feedbackBulk(req: Request): Promise<FeedbackBulkResponse> 
     const filter =
       body.selection.mode === 'explicit'
         ? { _id: { $in: body.selection.ids } }
-        : await buildFeedbackListFilter(body.selection.filters, {}, true);
+        : await buildFeedbackListFilter(body.selection.filters, {}, true, req.user?.impersonatedBy ?? req.user?.id);
     const reports = await FeedbackModel.find(filter)
       .select('userId status type resolution resolutionDuplicateId updatedAt')
       .sort({ _id: 1 })

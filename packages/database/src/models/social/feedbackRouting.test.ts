@@ -1,0 +1,162 @@
+import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
+import type { MongoMemoryServer } from 'mongodb-memory-server';
+import mongoose from 'mongoose';
+import { FeedbackStatus, FeedbackType, type IFeedbackRoutingRule } from '@bike4mind/common';
+import { connectTestDB, disconnectTestDB, cleanupTestDB } from '../../__test__/utils';
+import { FeedbackModel } from './FeedbackModel';
+import { FeedbackRoutingRuleModel, FeedbackRoutingTeamModel } from './FeedbackRoutingModel';
+import { assignFeedback, matchRule, pickMember } from './feedbackRouting';
+import { User } from '../auth/UserModel';
+
+const rule = (fields: Partial<IFeedbackRoutingRule> & { order: number }) => ({
+  _id: `rule-${fields.order}`,
+  teamId: 't',
+  enabled: true,
+  ...fields,
+});
+const report = {
+  subject: 'product' as const,
+  type: FeedbackType.BUG,
+  organizationId: null,
+  clientContext: { path: '/notebooks/abc', platform: 'web' as const },
+};
+
+describe('matchRule', () => {
+  it('returns the first enabled match by order, not by array position', () => {
+    const rules = [
+      rule({ order: 2 }),
+      rule({ order: 1, enabled: false }),
+      rule({ order: 0, type: [FeedbackType.BUG] }),
+    ];
+    expect(matchRule(report, undefined, rules)?._id).toBe('rule-0');
+  });
+
+  it('requires every set field to match', () => {
+    expect(matchRule(report, undefined, [rule({ order: 0, type: [FeedbackType.BUG], platform: ['ios'] })])).toBe(
+      undefined
+    );
+    expect(matchRule(report, undefined, [rule({ order: 0, pathPrefix: '/notebooks' })])?._id).toBe('rule-0');
+    expect(matchRule(report, undefined, [rule({ order: 0, pathPrefix: '/admin' })])).toBe(undefined);
+    expect(matchRule(report, undefined, [rule({ order: 0, subject: ['help'] })])).toBe(undefined);
+  });
+
+  it('matches AI fields only when labels exist', () => {
+    const aiRule = rule({ order: 0, aiArea: ['billing'], aiSeverity: ['blocking'] });
+    expect(matchRule(report, undefined, [aiRule])).toBe(undefined);
+    expect(matchRule(report, { area: 'billing', severity: 'minor' }, [aiRule])).toBe(undefined);
+    expect(matchRule(report, { area: 'billing', severity: 'blocking' }, [aiRule])?._id).toBe('rule-0');
+  });
+
+  it('matches organization ids case-insensitively', () => {
+    const orgRule = rule({ order: 0, organizationId: ['AAAAAAAAAAAAAAAAAAAAAAAA'] });
+    expect(matchRule({ ...report, organizationId: 'aaaaaaaaaaaaaaaaaaaaaaaa' }, undefined, [orgRule])?._id).toBe(
+      'rule-0'
+    );
+    expect(matchRule(report, undefined, [orgRule])).toBe(undefined);
+  });
+});
+
+describe('pickMember', () => {
+  const staff = new Set(['a', 'b', 'c']);
+  it('picks the fewest open, skipping away and non-staff members', () => {
+    const members = [
+      { userId: 'a', away: false },
+      { userId: 'b', away: true },
+      { userId: 'x', away: false },
+      { userId: 'c', away: false },
+    ];
+    const counts = new Map([
+      ['a', 3],
+      ['c', 1],
+    ]);
+    expect(pickMember(members, counts, staff)?.userId).toBe('c');
+  });
+
+  it('breaks a tie by the oldest last pick, never-picked first', () => {
+    const members = [
+      { userId: 'a', away: false, lastAssignedAt: new Date(2000) },
+      { userId: 'b', away: false, lastAssignedAt: new Date(1000) },
+      { userId: 'c', away: false },
+    ];
+    expect(pickMember(members, new Map(), staff)?.userId).toBe('c');
+    expect(pickMember(members.slice(0, 2), new Map(), staff)?.userId).toBe('b');
+  });
+
+  it('returns undefined when nobody can take it', () => {
+    expect(pickMember([{ userId: 'a', away: true }], new Map(), staff)).toBe(undefined);
+  });
+});
+
+describe('assignFeedback', () => {
+  let mongoServer: MongoMemoryServer;
+  beforeAll(async () => {
+    mongoServer = await connectTestDB();
+  }, 30000);
+  afterAll(async () => {
+    if (mongoServer) await disconnectTestDB(mongoServer);
+  }, 30000);
+  beforeEach(async () => {
+    await cleanupTestDB();
+  });
+
+  const makeUser = async (isAdmin: boolean) =>
+    String(
+      (
+        await User.collection.insertOne({
+          username: `u${new mongoose.Types.ObjectId()}`,
+          email: `${new mongoose.Types.ObjectId()}@example.com`,
+          isAdmin,
+          adminRoleIds: [],
+        })
+      ).insertedId
+    );
+  const makeReport = async (fields: Record<string, unknown> = {}) =>
+    String(
+      (
+        await FeedbackModel.create({
+          userId: 'reporter',
+          username: 'reporter',
+          status: FeedbackStatus.New,
+          subject: 'product',
+          type: FeedbackType.BUG,
+          contentStored: false,
+          ...fields,
+        })
+      )._id
+    );
+
+  it('assigns a matched rule team member, and only once', async () => {
+    const staffer = await makeUser(true);
+    const team = await FeedbackRoutingTeamModel.create({ name: 'Bugs', members: [{ userId: staffer, away: false }] });
+    const ruleDoc = await FeedbackRoutingRuleModel.create({ order: 0, teamId: String(team._id), type: ['Bug'] });
+    const id = await makeReport();
+
+    const first = await assignFeedback(id);
+    expect(first).toMatchObject({ assigneeId: staffer, ruleId: String(ruleDoc._id) });
+    expect(await assignFeedback(id)).toBe(null);
+    const saved = await FeedbackModel.findById(id).lean();
+    expect(saved).toMatchObject({ assigneeId: staffer, routingTeamId: String(team._id), escalationLevel: 0 });
+    const updatedTeam = await FeedbackRoutingTeamModel.findById(team._id).lean();
+    expect(updatedTeam?.members[0].lastAssignedAt).toBeInstanceOf(Date);
+  });
+
+  it('falls back to triage when no rule matches or the team has no staff present', async () => {
+    const triager = await makeUser(true);
+    const notStaff = await makeUser(false);
+    await FeedbackRoutingTeamModel.create({ name: 'Triage', isTriage: true, members: [{ userId: triager }] });
+    const empty = await FeedbackRoutingTeamModel.create({ name: 'Empty', members: [{ userId: notStaff }] });
+    await FeedbackRoutingRuleModel.create({ order: 0, teamId: String(empty._id), type: ['Bug'] });
+
+    expect(await assignFeedback(await makeReport())).toMatchObject({ assigneeId: triager, ruleId: undefined });
+    expect(await assignFeedback(await makeReport({ type: FeedbackType.FEEDBACK }))).toMatchObject({
+      assigneeId: triager,
+    });
+  });
+
+  it('leaves closed reports and setups with no triage team alone', async () => {
+    expect(await assignFeedback(await makeReport())).toBe(null);
+    const staffer = await makeUser(true);
+    await FeedbackRoutingTeamModel.create({ name: 'Triage', isTriage: true, members: [{ userId: staffer }] });
+    expect(await assignFeedback(await makeReport({ status: FeedbackStatus.Closed }))).toBe(null);
+  });
+});
