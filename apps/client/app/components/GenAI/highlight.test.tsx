@@ -38,8 +38,22 @@ describe('highlightTextSearch', () => {
     expect(shape(highlightTextSearch(text, search))).toEqual(expected);
   });
 
-  it('returns the input untouched for a search with characters outside the safe set', () => {
-    expect(highlightTextSearch('a+b (c)', 'a+b')).toBe('a+b (c)');
+  it.each([
+    ['caf\u00e9', 'a caf\u00e9 stop', ['a ', ['mark', 'caf\u00e9'], ' stop']],
+    ["don't", "I don't know", ['I ', ['mark', "don't"], ' know']],
+    ['10:30', 'at 10:30 sharp', ['at ', ['mark', '10:30'], ' sharp']],
+    ['zebracorn:', 'zebracorn: here', ['', ['mark', 'zebracorn:'], ' here']],
+    ['"quoted"', 'say "quoted" now', ['say ', ['mark', '"quoted"'], ' now']],
+    ['a+b', 'a+b (c)', ['', ['mark', 'a+b'], ' (c)']],
+    ['(c)', 'a+b (c)', ['a+b ', ['mark', '(c)'], '']],
+    ['\u{1F600}', 'hi \u{1F600} there', ['hi ', ['mark', '\u{1F600}'], ' there']],
+  ])('highlights %j even though it has characters outside plain ASCII words', (search, text, expected) => {
+    expect(shape(highlightTextSearch(text, search))).toEqual(expected);
+  });
+
+  it('compares against the truncated query when the search exceeds the length cap', () => {
+    const long = 'a'.repeat(150);
+    expect(shape(highlightTextSearch(`x ${'a'.repeat(100)} y`, long))).toEqual(['x ', ['mark', 'a'.repeat(100)], ' y']);
   });
 
   it('returns the node untouched when there is nothing to search for', () => {
