@@ -64,7 +64,9 @@ private struct ChatScreen: View {
       .toolbar {
         ToolbarItem(placement: .topBarTrailing) { transcriptMenu }
       }
-      .sheet(item: $transcriptShare) { share in TranscriptShareSheet(share: share) }
+      .sheet(item: $transcriptShare) { share in
+        TranscriptShareSheet(share: share).presentationDetents([.medium, .large])
+      }
       .alert("Couldn't load the whole conversation", isPresented: $exportFailed) {
         Button("OK", role: .cancel) {}
       } message: {
@@ -135,7 +137,7 @@ private struct ChatScreen: View {
         exportFailed = true
         return
       }
-      let text = TranscriptExport.text(title: title, turns: model.turns)
+      let text = TranscriptExport.text(title: title, turns: model.exportTurns)
       switch action {
       case .copy:
         UIPasteboard.general.string = text

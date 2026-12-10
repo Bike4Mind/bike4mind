@@ -87,6 +87,7 @@ public final class TranscriptViewModel {
       publish(cacheToken: requestToken)
       state = .loaded
     } catch {
+      guard !Task.isCancelled else { return }
       state = .failed((error as? APIError) ?? .malformedResponse)
     }
   }
@@ -157,6 +158,8 @@ public final class TranscriptViewModel {
       publish(cacheToken: requestToken)
       loadMoreError = nil
     } catch {
+      // A cancelled export or a view going away is not a failed page; a footer banner would say it was.
+      guard !Task.isCancelled else { return }
       loadMoreError = (error as? APIError) ?? .malformedResponse
     }
   }
@@ -169,6 +172,7 @@ public final class TranscriptViewModel {
     while isRefreshing, !Task.isCancelled {
       try? await Task.sleep(for: .milliseconds(50))
     }
+    guard !Task.isCancelled else { return false }
     if !pages.hasLoadedFirstPage || revalidateLastPage {
       await load()
       if !pages.hasLoadedFirstPage || revalidateLastPage { return false }

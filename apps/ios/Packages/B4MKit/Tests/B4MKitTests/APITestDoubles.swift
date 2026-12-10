@@ -122,6 +122,7 @@ actor FakeAPI: B4MAPI {
     if holdingNextQuestHistory {
       holdingNextQuestHistory = false
       await withCheckedContinuation { heldQuestHistory.append($0) }
+      if Task.isCancelled { throw CancellationError() }
     }
     return page
   }

@@ -93,6 +93,17 @@ final class ChatViewModelTests: XCTestCase {
     XCTAssertTrue(sent.isEmpty)
   }
 
+  func testAPromptThatFailedToSendIsLeftOutOfTheExport() async {
+    await api.setSendResult(.failure(.offline))
+    let model = makeModel(realtime: FakeRealtime())
+    model.draft = "Never delivered"
+    await model.send()
+
+    XCTAssertEqual(model.turns.map(\.prompt), ["Never delivered"])
+    XCTAssertTrue(model.exportTurns.isEmpty)
+    XCTAssertEqual(TranscriptExport.text(title: "Chat", turns: model.exportTurns), "# Chat")
+  }
+
   func testFailedSendIsShownAndRetryable() async throws {
     await api.setSendResult(.failure(.offline))
     let model = makeModel(realtime: FakeRealtime())

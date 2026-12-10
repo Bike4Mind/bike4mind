@@ -42,6 +42,17 @@ final class TranscriptExportTests: XCTestCase {
     XCTAssertEqual(TranscriptExport.closingOpenFence("````\n```\n"), "````\n```\n\n````")
   }
 
+  func testUnclosedFenceInCRLFTextIsClosed() {
+    let cut = "Intro\r\n```swift\r\nlet a = 1"
+    XCTAssertEqual(TranscriptExport.closingOpenFence(cut), cut + "\n```")
+    XCTAssertEqual(TranscriptExport.closingOpenFence("~~~\r\na\r\n~~~"), "~~~\r\na\r\n~~~")
+  }
+
+  func testBacktickRunWithABacktickInItsInfoStringIsNotAFence() {
+    XCTAssertEqual(TranscriptExport.closingOpenFence("```x``` is inline"), "```x``` is inline")
+    XCTAssertEqual(TranscriptExport.closingOpenFence("~~~x~~~\ncode"), "~~~x~~~\ncode\n~~~")
+  }
+
   func testEmptyAndWhitespaceSidesAreSkipped() {
     let text = TranscriptExport.text(
       title: "t",

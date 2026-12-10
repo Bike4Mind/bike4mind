@@ -50,7 +50,8 @@ public enum TranscriptExport {
   /// fence is closed with the same marker it opened with.
   static func closingOpenFence(_ text: String) -> String {
     var open: (marker: Character, length: Int)?
-    for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+    // `isNewline`, not "\n": a CRLF pair is a single Character, so splitting on "\n" never splits it.
+    for line in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
       guard let fence = fence(in: line) else { continue }
       if let current = open {
         let isCloser =
@@ -73,6 +74,9 @@ public enum TranscriptExport {
     guard let marker = afterIndent.first, marker == "`" || marker == "~" else { return nil }
     let length = afterIndent.prefix(while: { $0 == marker }).count
     guard length >= 3 else { return nil }
-    return (marker, length, afterIndent.dropFirst(length))
+    let rest = afterIndent.dropFirst(length)
+    // CommonMark: a backtick fence's info string cannot hold a backtick, so "```x```" is inline code.
+    if marker == "`", rest.contains("`") { return nil }
+    return (marker, length, rest)
   }
 }
