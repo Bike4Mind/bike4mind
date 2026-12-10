@@ -253,7 +253,11 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
       await applyUserTierRateLimit(req, res, user);
 
       // The same gates, in the same order, as the web composer's /api/ai/llm.
-      const billingOrganizationId = await resolveRequestBillingOrgId(caller, body.organization_id);
+      // An admin naming an organization is audited from this request, which `caller` alone cannot supply.
+      const billingOrganizationId = await resolveRequestBillingOrgId(
+        Object.assign(Object.create(req), caller),
+        body.organization_id
+      );
       assertAiAccessAllowed(user);
       await assertSpendNotFrozen(spendFreezeSubjectForRequest(caller, billingOrganizationId ?? null), {
         db: { spendFreezes: spendFreezeRepository },
