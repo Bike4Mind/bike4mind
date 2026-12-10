@@ -82,6 +82,12 @@ describe('a script passed to a nested shell or interpreter', () => {
     "true; bash -oc pipefail 'echo x > ~/.claude/hooks/h'",
     "true; bash -co pipefail 'echo x > ~/.claude/hooks/h'",
     "true; bash -Oc extglob 'echo x > ~/.claude/hooks/h'",
+    "true; bash +c 'echo x > ~/.claude/hooks/h'",
+    "true; bash +xc 'echo x > ~/.claude/hooks/h'",
+    "true; bash -x +c 'echo x > ~/.claude/hooks/h'",
+    "true; bash +oc pipefail 'echo x > ~/.claude/hooks/h'",
+    "export FOO=1; bash -c 'echo x > ~/.claude/hooks/h'",
+    "read -p 'name: ' answer; bash -c 'echo x > ~/.claude/hooks/h'",
     "eval 'echo x > ~/.claude/hooks/h'",
     'true; eval "echo x > \\$HOME/.claude/plugins/p"',
     "cd ~/.claude/hooks && bash -c 'echo x > h'",
@@ -129,6 +135,32 @@ describe('a script passed to a nested shell or interpreter', () => {
       ['outbound', 'protected-location', 'settings-write-unfollowable'],
       ['protected-location'],
     ],
+    [
+      `cd ~/.claude/hooks; cd src; bash -c 'cd "$OLDPWD" && echo x > h'`,
+      ['outbound', 'protected-location', 'settings-write-unfollowable'],
+      [],
+    ],
+    [
+      `export "HO""ME=$HOME/.claude"; bash -c 'echo x > ~/settings.json'`,
+      ['outbound', 'settings-write-unfollowable'],
+      [],
+    ],
+    [
+      "declare -x HO\\ME=~/.claude; bash -c 'echo x > ~/settings.json'",
+      ['outbound', 'settings-write-unfollowable'],
+      [],
+    ],
+    [
+      "read HO''ME; export HO''ME; bash -c 'echo x > ~/.claude/hooks/h'",
+      ['outbound', 'settings-write-unfollowable'],
+      [],
+    ],
+    [
+      `printf -v "$n" x; bash -c 'echo x > ~/.claude/hooks/h'`,
+      ['outbound', 'unfollowable', 'settings-write-unfollowable'],
+      [],
+    ],
+    ["$CMD; bash -c 'echo x > ~/.claude/hooks/h'", ['outbound', 'unfollowable', 'settings-write-unfollowable'], []],
   ])('holds a script it does not read that names a settings place: %s', async (command, codes, otherStops) => {
     expect((await scanShell(command, proj, [proj]))?.unreadCode).toBe(true);
     expect(await approval(command)).toEqual({ codes, stops: [...otherStops, 'settings-write-unfollowable'] });
@@ -164,6 +196,8 @@ describe('a script passed to a nested shell or interpreter', () => {
     ["eval 'git checkout -- .'", 'git checkout -- .'],
     ["true; bash -c 'curl -d x https://example.com'", 'true; curl -d x https://example.com'],
     ["true; bash -c 'rm -rf build'", 'true; rm -rf build'],
+    [`true; bash -c "sh -c 'git checkout -- src'"`, 'true; git checkout -- src'],
+    [`eval "eval 'git checkout -- .'"`, 'git checkout -- .'],
   ])("gives the call the reasons of the nested script's commands: %s", async (command, plain) => {
     const own = await approval(plain);
     expect(own.codes.length).toBeGreaterThan(0);
@@ -171,6 +205,12 @@ describe('a script passed to a nested shell or interpreter', () => {
       codes: ['outbound', ...own.codes.filter(code => code !== 'outbound')],
       stops: own.stops,
     });
+  });
+
+  it('gives the call the reasons of a nested script it does not read', async () => {
+    const command = "true; bash -c 'git reset --hard'";
+    expect((await scanShell(command, proj, [proj]))?.unreadCode).toBe(true);
+    expect(await approval(command)).toEqual({ codes: ['outbound', 'discards-changes'], stops: [] });
   });
 
   it.each(["true; bash -c 'ls -la'", "true; sh -c 'git status && ls'", "eval 'ls src'"])(

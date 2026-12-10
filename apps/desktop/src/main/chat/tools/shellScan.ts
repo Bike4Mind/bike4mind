@@ -6430,8 +6430,77 @@ const SCANNED_SHELLS = new Set(['sh', 'bash', 'dash']);
  */
 const INHERITED_PLACE_VARIABLES = /(?<![\w${])(?:HOME|CDPATH|OLDPWD|PWD)\b|\$\{(?:HOME|CDPATH|OLDPWD|PWD):?=/;
 
-/** A nested script that goes back to the previous folder (`cd -`, `~-`) or names the current one by `~+`. */
-const PREVIOUS_FOLDER = /(?:^|[\s;&|(){}])cd\s+-(?=$|[\s;&|)}])|~[-+]/;
+/** A nested script that goes back to the previous folder (`cd -`, `~-`, `$OLDPWD`) or names the current one by `~+`. */
+const PREVIOUS_FOLDER = /(?:^|[\s;&|(){}])cd\s+-(?=$|[\s;&|)}])|~[-+]|OLDPWD/;
+
+/** A plain unquoted shell name, the only form of a variable name the scan reads in a builtin that sets one. */
+const PLAIN_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/** Whether a builtin before `node` in its script sets a variable whose name the scan does not read (`setsUnreadName`). */
+function earlierUnreadName(node: Node): boolean {
+  let root = node;
+  while (root.parent) root = root.parent;
+  return root
+    .descendantsOfType(['declaration_command', 'command'])
+    .some(other => other !== null && other.endIndex <= node.startIndex && setsUnreadName(other));
+}
+
+/** `read` options that take the next word as their value; `-a` names an array. */
+const READ_VALUED_OPTIONS = new Set(['a', 'd', 'i', 'n', 'N', 'p', 't', 'u']);
+
+/**
+ * Whether `node`, a builtin that sets or unsets a variable, names one in a form other than a plain unquoted literal, so
+ * which variable it sets is not read: `export "HO""ME=x"`, `read HO''ME`, `printf -v "$n"`.
+ */
+function setsUnreadName(node: Node): boolean {
+  const children = node.namedChildren.filter(
+    (child): child is Node => child !== null && child.type !== 'comment' && !child.type.endsWith('redirect')
+  );
+  if (node.type === 'declaration_command') {
+    return children.some(child => {
+      if (child.type === 'variable_name') return false;
+      if (child.type === 'variable_assignment') {
+        const name = child.childForFieldName('name');
+        return name?.type !== 'variable_name' || !PLAIN_NAME.test(name.text);
+      }
+      return child.type !== 'word' || !(PLAIN_NAME.test(child.text) || /^[-+][A-Za-z]+$/.test(child.text));
+    });
+  }
+  if (node.type !== 'command') return false;
+  const name = node.childForFieldName('name')?.text ?? '';
+  const args = children.filter(child => child.type !== 'command_name' && child.type !== 'variable_assignment');
+  const plain = (word: Node | undefined): boolean => word === undefined || PLAIN_NAME.test(word.text);
+  switch (name) {
+    case 'read':
+    case 'unset': {
+      // Every operand is a name; of `read`'s options, `-a` takes a name and the others a value.
+      for (let at = 0; at < args.length; at++) {
+        const word = args[at] as Node;
+        if (!/^-[A-Za-z]+$/.test(word.text)) {
+          if (!plain(word)) return true;
+          continue;
+        }
+        const option = word.text.slice(1);
+        const valued = name === 'read' ? [...option].findIndex(letter => READ_VALUED_OPTIONS.has(letter)) : -1;
+        if (valued === -1) continue;
+        const inline = option.slice(valued + 1);
+        const value = inline === '' ? args[++at]?.text : inline;
+        if (option[valued] === 'a' && value !== undefined && !PLAIN_NAME.test(value)) return true;
+      }
+      return false;
+    }
+    case 'printf': {
+      const at = args.findIndex(word => /^-v/.test(word.text));
+      if (at === -1) return false;
+      const value = (args[at] as Node).text.slice(2);
+      return value === '' ? !plain(args[at + 1]) : !PLAIN_NAME.test(value);
+    }
+    case 'getopts':
+      return !plain(args[1]);
+    default:
+      return false;
+  }
+}
 
 /** Long shell options that take the next word as their value. */
 const SHELL_VALUED_OPTIONS = new Set(['--rcfile', '--init-file']);
@@ -6462,7 +6531,7 @@ function nestedShellScript(run: string, args: readonly string[]): string | null 
       continue;
     }
     const letters = [...word.slice(1)];
-    if (word.startsWith('-') && letters.includes('c')) given = true;
+    if (letters.includes('c')) given = true;
     // Each `o` or `O` in a group takes the next word, in order: `-oc pipefail 'script'`.
     at += letters.filter(letter => letter === 'o' || letter === 'O').length;
   }
@@ -9309,7 +9378,8 @@ export async function scanShell(
         unreadOperands++;
       }
       const nested = nestedShellScript(run, runArgs);
-      const nestedScan = nested === undefined ? null : await foldNestedScript(nested);
+      const { folded: nestedScan, words: nestedWords } =
+        nested === undefined ? { folded: null, words: [] } : await foldNestedScript(nested, node);
       const nestedWrites = nestedScan !== null && !nestedScan.readOnly;
       if (
         nested === undefined &&
@@ -9577,9 +9647,9 @@ export async function scanShell(
         entry.outbound = send;
       }
       // A nested script's parts are this part's: their effects (shellEffects.ts) and deletes are its own.
+      if (nestedWords.length > 0) entry.nestedWords = nestedWords;
       if (nestedScan) {
         const nestedParts = nestedScan.commands;
-        if (nestedParts.length > 0) entry.nestedWords = nestedParts.map(nestedPart => nestedPart.words);
         if (nestedParts.some(nestedPart => nestedPart.deletes)) {
           entry.deletes = true;
           if (part && nestedParts.every(nestedPart => !nestedPart.deletes || nestedPart.deletedPlaces)) {
@@ -10311,11 +10381,22 @@ export async function scanShell(
      * scan; true when it writes. One the scan cannot follow, or cannot read at all (null), counts as unread code.
      * The script starts with no variables of this one bound, as a child shell sees only exported ones.
      */
-    const foldNestedScript = async (script: string | null): Promise<ShellScan | null> => {
+    const foldNestedScript = async (
+      script: string | null,
+      node: Node
+    ): Promise<{ folded: ShellScan | null; words: string[] }> => {
+      const inner = script === null ? null : await scanShell(script, state.cwd, roots);
+      // What each command says it does holds whether or not the script is followed, down every level of nesting.
+      const words = (inner?.commands ?? []).flatMap(entry => [entry.words, ...(entry.nestedWords ?? [])]);
       const followable =
-        script !== null && !state.lost && !INHERITED_PLACE_VARIABLES.test(command) && !PREVIOUS_FOLDER.test(script);
-      const inner = followable ? await scanShell(script, state.cwd, roots) : null;
+        script !== null &&
+        !state.lost &&
+        !INHERITED_PLACE_VARIABLES.test(command) &&
+        !PREVIOUS_FOLDER.test(script) &&
+        !commands.some(entry => entry.unread) &&
+        !earlierUnreadName(node);
       if (
+        !followable ||
         inner === null ||
         inner.unread ||
         inner.unreadScript ||
@@ -10324,7 +10405,7 @@ export async function scanShell(
         inner.commands.some(entry => entry.unread || entry.gitUnlisted)
       ) {
         unreadCode = true;
-        return null;
+        return { folded: null, words };
       }
       if (inner.unreadCode) unreadCode = true;
       for (const path of inner.paths ?? []) addPath(path);
@@ -10338,7 +10419,7 @@ export async function scanShell(
       for (const folder of inner.dotlessGlobFolders ?? []) dotlessGlobFolders.add(folder);
       // The shell running it is already an outbound reason of its own when the script can send.
       if (inner.potentialOutbound) potentialOutbound = true;
-      return inner;
+      return { folded: inner, words };
     };
 
     const redirect = async (node: Node): Promise<void> => {

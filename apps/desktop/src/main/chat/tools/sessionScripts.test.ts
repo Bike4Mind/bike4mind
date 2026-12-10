@@ -138,6 +138,10 @@ describe('sessionScriptRun', () => {
     ['git -c core.editor=./tools/hook.js commit', './tools/hook.js'],
     ['bash -c "cd sub && ./y.sh"', './y.sh'],
     ['bash -c "cd sub; bash y.sh"', 'y.sh'],
+    ['bash -c "$(echo) ./run.sh"', './run.sh'],
+    ['bash -c "$X ./run.sh"', './run.sh'],
+    ['bash -c "`echo` ./run.sh"', './run.sh'],
+    ["bash -c 'eval ./run.sh'", './run.sh'],
     ['bash +ec "cd sub; bash y.sh"', 'y.sh'],
     ['sudo -u bob bash -c "cd sub && ./y.sh"', './y.sh'],
     ['timeout -s KILL 5 bash -c "cd sub && ./y.sh"', './y.sh'],
@@ -216,11 +220,19 @@ describe('sessionScriptRun', () => {
     'diff <(cat run.sh) data.txt',
     'cat run.sh | sudo tee out.txt',
     'command -v ./run.sh',
-    "bash -c 'cat run.sh'",
-    "bash -c 'echo x > run.sh'",
-    "sh -c 'grep x setup.sh | wc -l'",
   ])('ignores %s', async command => {
     expect(await runs(command)).toBeNull();
+  });
+
+  it('does not take a file the same call writes for one its -c string runs', async () => {
+    const output = join(root, 'out.txt');
+    await writeFile(output, 'x\n', 'utf8');
+    await recordSessionWrite(context, output);
+    const command = "true; bash -c 'echo x > out.txt'";
+    expect((await sessionScriptRun(command, root, session, [output]))?.names ?? null).toBeNull();
+    expect((await sessionScriptRun("bash -c 'echo x > out.txt; ./run.sh'", root, session, [output]))?.names).toEqual([
+      './run.sh',
+    ]);
   });
 
   it('only counts files the same session wrote', async () => {

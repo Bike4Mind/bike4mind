@@ -641,7 +641,7 @@ export async function shellApproval(
   for (const written of scan.writes) await recordSessionWrite(context, written);
   for (const tree of scan.writtenTrees) await recordSessionTreeWrite(context, tree);
   let scriptCheckFailed = false;
-  const script = await sessionScriptRun(command, startDirectory, context.sessionId).catch(() => {
+  const script = await sessionScriptRun(command, startDirectory, context.sessionId, scan.writes).catch(() => {
     scriptCheckFailed = true;
     return null;
   });
