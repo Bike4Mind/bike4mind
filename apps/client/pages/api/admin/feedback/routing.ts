@@ -139,7 +139,7 @@ const handler = adminApi({
           await FeedbackRoutingTeamModel.create(doc);
         }
         // The webhook URL is a credential: the audit says whether one is set, never what it is.
-        const redact = (team: typeof data | null) =>
+        const redact = <T extends { slackWebhookUrl?: string }>(team: T | null) =>
           team && { ...team, slackWebhookUrl: team.slackWebhookUrl ? 'set' : undefined };
         await audit(req, `${id ? 'edited' : 'added'} feedback team ${data.name}`, redact(before), redact(data));
       } else {
