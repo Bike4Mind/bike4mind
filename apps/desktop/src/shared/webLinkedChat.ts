@@ -8,10 +8,7 @@ import { isImportedMessageId, type ChatImportOrigin } from './claudeImport';
  * ChatService.sendLinkedTurn.
  */
 
-type LinkedSessionFields = Pick<
-  ChatSession,
-  'mode' | 'importOrigin' | 'messages' | 'grantedDirectories' | 'orchestrate' | 'model'
->;
+type LinkedSessionFields = Pick<ChatSession, 'mode' | 'importOrigin' | 'messages' | 'orchestrate' | 'model'>;
 
 /**
  * How long a running mark holds without being renewed. Each sync that still sees the reply
@@ -30,15 +27,14 @@ export function isLinkedReplyRunning(
 }
 
 /**
- * Still synced with its web notebook: a basic chat (no folders shared with its local tools, no
- * orchestration) that nothing has continued locally. A prompt the renderer is still drawing
+ * Still synced with its web notebook: a basic chat without orchestration that nothing has
+ * continued locally. A prompt the renderer is still drawing
  * optimistically is not stored yet, so it does not count as a local message.
  */
 export function isLinkedWebSession(session: LinkedSessionFields): boolean {
   const origin = session.importOrigin;
   if (origin?.kind !== 'b4m-web' || origin.forkedAt) return false;
   if (session.mode !== 'chat' || session.orchestrate) return false;
-  if (session.grantedDirectories?.length) return false;
   return session.messages.every(
     message => isImportedMessageId(message.id) || message.id.startsWith(OPTIMISTIC_ID_PREFIX)
   );
@@ -125,9 +121,8 @@ export function linkedSendBlocker(
 }
 
 /**
- * Whether this send goes to the web session. Anything a server turn cannot do (local files,
- * local tools, skills, rewinding history, a model on this machine or none at all) needs a local
- * copy instead; see ChatService.continueAsLocalCopy.
+ * Whether this send goes to the web session. Skills, rewinding history and on-device models
+ * still need a local copy; see ChatService.continueAsLocalCopy.
  */
 export function isLinkedWebSend(session: LinkedSessionFields, request: LinkedSendRequest): boolean {
   return isLinkedWebSession(session) && linkedSendBlocker(session, request) === null;
