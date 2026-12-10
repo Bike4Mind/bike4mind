@@ -18,7 +18,6 @@ import { shellEffectReasons } from './shellEffects';
 /** What a code means when the tool says it stops Full access, beyond the hard-floor codes. */
 const FULL_STOP_EFFECTS: Partial<Record<ApprovalReasonCode, Effect>> = {
   'sandbox-escape': 'escape',
-  // Must stay in sync with JUDGED_FULL_STOPS in approvalJudge.ts: the stops the judge may weigh.
   unreadable: 'unverifiable',
   unfollowable: 'unverifiable',
   'git-unlisted': 'unverifiable',
@@ -36,6 +35,7 @@ const AUTO_STOP_EFFECTS: Partial<Record<ApprovalReasonCode, Effect>> = {
   'remote-package': 'foreign-code',
   'remote-clone': 'foreign-code',
   'git-program': 'foreign-code',
+  'signed-in-site': 'identity',
   'git-path-unplaced': 'foreign-code',
 };
 
@@ -239,6 +239,7 @@ const OWN_EFFECTS: ReadonlySet<Effect> = new Set(['remote-write', 'discard', 'fo
 const STOPS_FULL: ReadonlySet<Effect> = new Set(['unverifiable', 'consent', 'escape', 'protected', 'irreversible']);
 const STOPS_AUTO: ReadonlySet<Effect> = new Set([
   ...STOPS_FULL,
+  'identity',
   'write-outside',
   'secret-read',
   'remote-write',

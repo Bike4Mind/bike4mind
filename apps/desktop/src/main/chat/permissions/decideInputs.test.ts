@@ -362,7 +362,11 @@ describe('partsFromEffects', () => {
       ['escape'],
     ],
     ['a permission click inside an app', { irreversible: true, askInFull: true }, ['irreversible']],
-    ['a browser call as the user', { askInAuto: true, askInFull: true }, ['consent']],
+    [
+      'a browser call as the user',
+      { reasonCodes: ['signed-in-site'], stopCodes: { auto: ['signed-in-site'], full: [] }, askInAuto: true },
+      ['identity'],
+    ],
     ['a .env file read', { askInAuto: true }, ['guarded']],
     ['a screen capture, a simulator call that reaches out, or a loop', { askInAuto: true }, ['guarded']],
     ['an unreadable command', { reasonCodes: ['unreadable'], askInAuto: true, askInFull: true }, ['unverifiable']],
