@@ -28,7 +28,7 @@ const handler = nextRouteForContract(listModelsContract, {
   const organizationId =
     requestedOrgId === undefined
       ? defaultBillingOrgId(req)
-      : ((await resolveRequestBillingOrgId(req, requestedOrgId)) ?? undefined);
+      : ((await resolveRequestBillingOrgId(req, requestedOrgId, { audit: false })) ?? undefined);
   const { models } = await getCallerModelList(req.user, req.logger, { organizationId });
   const page = paginateById(callablePublicModels(models), { limit, cursor, scope: CURSOR_SCOPE });
 
