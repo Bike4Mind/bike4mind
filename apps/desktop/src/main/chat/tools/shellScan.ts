@@ -175,6 +175,12 @@ export interface ShellScan {
   unreadScript?: true;
   /** A command has words written after one of its redirects (`git push > /dev/null --force`); it asks every time. */
   argumentsAfterRedirect?: true;
+  /**
+   * The script runs code the scan did not read: inline interpreter code, a shell reading its script from stdin, or a
+   * nested shell script the scan could not follow. It stays opaque to rules and modes; only the settings-place check
+   * of shellTools reads it.
+   */
+  unreadCode?: true;
   /** Set when the script exports or rebinds an environment variable every later part inherits, so its parts are not decided one by one. */
   setsEnvironment?: true;
   /** A `git config` key the script sets that makes git run a program, such as `core.fsmonitor`. */
@@ -7535,6 +7541,7 @@ export async function scanShell(
     const touchedBy: number[] = [];
     const laterChecks: { own: ReadonlySet<number>; anywhere: boolean; alongside: ReadonlySet<number> }[] = [];
     let readOnly = true;
+    let unreadCode = false;
     // What each command names, and whether it only reads; a writer's places, cwd included, go to `writtenPlaces`.
     let part: { places: string[]; reads: boolean } | null = null;
     const writtenPlaces = new Set<string>();
@@ -9287,7 +9294,9 @@ export async function scanShell(
       const nested = nestedShellScript(run, runArgs);
       let nestedWrites = false;
       if (nested !== undefined) nestedWrites = await foldNestedScript(nested);
-      else if (runsInlineCode(run, runArgs.map(unquote), node)) unreadOperands++;
+      else if (!packageCommand([run, ...runArgs])?.unread && runsInlineCode(run, runArgs.map(unquote), node)) {
+        unreadCode = true;
+      }
       for (const output of effects.outputs) {
         noteWrite(output);
         await check(output, state.cwd);
@@ -9492,11 +9501,20 @@ export async function scanShell(
       const arithmetic = tokens.some(token => EVALUATES_ARITHMETIC.test(token));
       const name = programName(unquote(wrapped ?? ''));
       const findRun = name === 'find' ? findActions(wrappedRest) : null;
+      // A program find runs on each name reads code the scan did not read as its xargs form would.
+      for (const found of findRun?.runs ?? []) {
+        const [program = '', ...args] = withoutWrappers(found);
+        const runName = programName(unquote(program));
+        if (nestedShellScript(runName, args) !== undefined || runsInlineCode(runName, args.map(unquote), node)) {
+          unreadCode = true;
+        }
+      }
       const opaque = [tokens, ...(findRun?.runs ?? [])].map(run => opaqueForm(run)).find(form => form !== null) ?? null;
       // An alias git reads as plain words stays coverable: rules match the text as written and the expansion's words.
       const coverable =
         !assigns &&
         !writes &&
+        !nestedWrites &&
         !arithmetic &&
         configured === null &&
         droppedOnlySafeOptions(tokens) &&
@@ -10257,7 +10275,7 @@ export async function scanShell(
 
     /**
      * Scans a script a command hands a shell, from where that command runs, and adds what it names and writes to this
-     * scan; true when it writes. One the scan cannot follow, or cannot read at all (null), leaves the command unread.
+     * scan; true when it writes. One the scan cannot follow, or cannot read at all (null), counts as unread code.
      * The script starts with no variables of this one bound, as a child shell sees only exported ones.
      */
     const foldNestedScript = async (script: string | null): Promise<boolean> => {
@@ -10270,9 +10288,10 @@ export async function scanShell(
         inner.gitSigningRisk ||
         inner.commands.some(entry => entry.unread || entry.gitUnlisted)
       ) {
-        unreadOperands++;
-        return true;
+        unreadCode = true;
+        return false;
       }
+      if (inner.unreadCode) unreadCode = true;
       for (const path of inner.paths ?? []) addPath(path);
       for (const path of inner.writes) writes.add(path);
       for (const path of inner.writtenTrees) writtenTrees.add(path);
@@ -10798,6 +10817,7 @@ export async function scanShell(
       ...(unreadOperands > 0 ? { unread: true as const } : {}),
       ...(unreadScript ? { unreadScript: true as const } : {}),
       ...(argumentsAfterRedirect ? { argumentsAfterRedirect: true as const } : {}),
+      ...(unreadCode ? { unreadCode: true as const } : {}),
       ...(setsEnvironment ? { setsEnvironment: true as const } : {}),
       ...(gitProgram ? { gitProgram } : {}),
       ...(pathUnplaced ? { gitPathUnplaced: true as const } : {}),
