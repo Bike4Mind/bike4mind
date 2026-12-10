@@ -45,6 +45,19 @@ describe('generic deduct reason registry', () => {
     expect(listGenericDeductReasons()).toContain(reason);
   });
 
+  it('accepts a contributed reason only through the registry, never as a built-in', () => {
+    const reason = 'registry_test_contributed_charge';
+    expect(GenericDeductReasons).not.toContain(reason);
+
+    const before = GenericCreditDeductTransaction.safeParse(deduct(reason));
+    expect(before.success).toBe(false);
+    expect(before.error?.issues.map(issue => issue.path)).toEqual([['reason']]);
+
+    registerGenericDeductReason(reason);
+
+    expect(GenericCreditDeductTransaction.safeParse(deduct(reason)).success).toBe(true);
+  });
+
   it('is idempotent, including for a built-in reason', () => {
     const before = listGenericDeductReasons().length;
     registerGenericDeductReason(GenericDeductReasons[0]);
